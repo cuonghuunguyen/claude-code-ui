@@ -1,7 +1,7 @@
 // New project and Clone repository (docs/spec.md "Projects"): URL checks, git's progress lines, and the clone process.
 import { spawn } from "node:child_process";
-import { AUTH_FAILURE, AUTH_HINT, HARDEN, localRemotePath, redactUrls, remoteEnv, tidy } from "./git-remote.ts";
-import { killProcessTree, trackTree, untrackTree } from "./git-runner.ts";
+import { AUTH_FAILURE, AUTH_HINT, HARDEN, localRemotePath, redactUrls, tidy } from "./git-remote.ts";
+import { BATCH_SSH, killProcessTree, trackTree, untrackTree } from "./git-runner.ts";
 
 export type CloneProgress = { line: string; phase?: string; percent?: number };
 export type CloneFailure = { code: "auth_failed" | "git_failed" | "cancelled"; message: string };
@@ -37,12 +37,21 @@ export function parseProgress(chunk: string): CloneProgress | undefined {
   return { line: redactUrls(line), ...(m && { phase: m[1], percent: Number(m[2]) }) };
 }
 
+/**
+ * Env of `git init` and `git clone` in a folder that is not a repository yet: no prompt of any kind (credentials from the user's helpers and ssh-agent only),
+ * and none of the repository pin (`GIT_DIR`, `GIT_WORK_TREE`, ...) the other git calls get: a parent inside a repository must not make the new one part of it.
+ */
+export function newRepoEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "", SSH_ASKPASS: "", GCM_INTERACTIVE: "never" };
+  for (const k of ["GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_CEILING_DIRECTORIES"]) delete env[k];
+  if (!(env.GIT_SSH_COMMAND || env.GIT_SSH)) env.GIT_SSH_COMMAND = BATCH_SSH;
+  return env;
+}
+
 /** Clones in `parent`: own process (the git worker thread cannot stream), its own process group, killed by `signal`. Resolves undefined on success. */
 export const runClone: CloneRun = async ({ parent, url, name, onProgress, signal }) => {
   if (signal.aborted) return { code: "cancelled", message: "cancelled" };
-  const env = await remoteEnv(parent, "");
-  // A cancel that came while the env was built.
-  if (signal.aborted) return { code: "cancelled", message: "cancelled" };
+  const env = newRepoEnv();
   return new Promise((done) => {
     const child = spawn("git", [...HARDEN, "clone", "--progress", "--", url.trim(), name], { cwd: parent, env, windowsHide: true, detached: process.platform !== "win32", stdio: ["ignore", "ignore", "pipe"] });
     const pid = child.pid;

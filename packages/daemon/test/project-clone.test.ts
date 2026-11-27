@@ -89,6 +89,13 @@ describe.skipIf(process.platform === "win32")("project.create", () => {
     expect(projects.has(join(p, "new-app"))).toBe(true);
     expect(sent).toContainEqual({ type: "sessions.changed" });
   });
+  it("inside a parent that is a repository, the new project gets its own repository", async () => {
+    const { call } = setup();
+    const outer = parent();
+    execFileSync("git", ["init", "-q"], { cwd: outer });
+    await call("project.create", { path: outer, name: "inner" });
+    expect(execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd: join(outer, "inner") }).toString().trim()).toBe(join(outer, "inner"));
+  });
   it("without git init the folder has no repository", async () => {
     const { call } = setup();
     const p = parent();
@@ -120,6 +127,12 @@ describe.skipIf(process.platform === "win32")("project.clone", () => {
     expect(existsSync(join(p, "cloned", "a.txt"))).toBe(true);
     expect(projects.has(join(p, "cloned"))).toBe(true);
     expect(sent.some((m) => m.type === "project.clone.progress" && m.reqId === "1")).toBe(true);
+  });
+  it("a clone into a parent that is a repository is a repository of its own", async () => {
+    const outer = parent();
+    execFileSync("git", ["init", "-q"], { cwd: outer });
+    expect(await setup().call("project.clone", { path: outer, url: bare, name: "inner", id: "c7" })).toMatchObject({ type: "reply" });
+    expect(existsSync(join(outer, "inner", ".git"))).toBe(true);
   });
   it("an existing folder is refused before git runs", async () => {
     const p = parent();

@@ -7,9 +7,9 @@ import type { ProjectTypes } from "./areas.ts";
 import type { DaemonContext } from "./daemon-context.ts";
 import type { Area, Connection, Msg, Respond } from "./dispatch.ts";
 import { createEntry } from "./fs-ops.ts";
-import { HARDEN, tidy, writeEnv } from "./git-remote.ts";
+import { HARDEN, tidy } from "./git-remote.ts";
 import { runGit } from "./git-runner.ts";
-import { cloneUrlError, runClone, type CloneRun } from "./project-clone.ts";
+import { cloneUrlError, newRepoEnv, runClone, type CloneRun } from "./project-clone.ts";
 
 export type ProjectAreaContext = Pick<DaemonContext, "allowed" | "refused" | "projects" | "broadcast" | "fsOps">;
 
@@ -50,7 +50,7 @@ export function createProjectArea(ctx: ProjectAreaContext, conn: Connection, run
     if (!cwd) return r.fail("path_not_allowed", `outside the allowlisted roots: ${made.path}`);
     if (msg.gitInit !== false) {
       try {
-        await runGit({ cwd, args: [...HARDEN, "init"], env: await writeEnv(cwd), timeout: 30_000 });
+        await runGit({ cwd, args: [...HARDEN, "init"], env: newRepoEnv(), timeout: 30_000 });
       } catch (e) {
         const err = e as { stderr?: string; message: string };
         return r.fail("git_failed", tidy(err.stderr || err.message, 4000));
