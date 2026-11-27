@@ -36,6 +36,8 @@ async function render(over: Partial<Props> = {}) {
     onCwd: () => {},
     models,
     onOpenProject: () => {},
+    onNewProject: () => {},
+    onCloneRepo: () => {},
     onUpload: async () => "/tmp/u/x.txt",
     onSearch: () => async () => [],
     onCommands: async () => [],
@@ -208,7 +210,7 @@ it("startSession with a command: create, then mode and effort, then session.bash
 });
 
 it("switching to another tab and back keeps the new-session draft and the chosen mode (each tab keeps its draft prompt)", async () => {
-  const props = { projects: ["/p/a"], cwd: "/p/a", onCwd: () => {}, models, onOpenProject: () => {}, onUpload: async () => "", onSearch: () => async () => [], onCommands: async () => [], onStart: async () => {} };
+  const props = { projects: ["/p/a"], cwd: "/p/a", onCwd: () => {}, models, onOpenProject: () => {}, onNewProject: () => {}, onCloneRepo: () => {}, onUpload: async () => "", onSearch: () => async () => [], onCommands: async () => [], onStart: async () => {} };
   const el = document.createElement("div");
   document.body.append(el);
   const root = createRoot(el);
@@ -269,10 +271,12 @@ it("/skills and /help alone open the Slash commands dialog instead of starting a
   expect(box.value).toBe("");
 });
 
-it("the project chip is an app-styled popup: picking a project sets the draft cwd, Open project… opens the dialog, no native select", async () => {
+it("the project chip is an app-styled popup: picking a project sets the draft cwd, Open project…, New project… and Clone repository… open their dialogs, no native select", async () => {
   const onCwd = vi.fn();
   const onOpenProject = vi.fn();
-  const { el } = await render({ onCwd, onOpenProject });
+  const onNewProject = vi.fn();
+  const onCloneRepo = vi.fn();
+  const { el } = await render({ onCwd, onOpenProject, onNewProject, onCloneRepo });
   expect(el.querySelector("select")).toBeNull();
   const chip = () => el.querySelector<HTMLElement>('[data-testid="project-chip"]')!;
   expect(chip().getAttribute("aria-label")).toBe("Project");
@@ -288,6 +292,12 @@ it("the project chip is an app-styled popup: picking a project sets the draft cw
   await names();
   await act(async () => document.querySelector<HTMLElement>('[data-testid="project-popup-open"]')!.click());
   expect(onOpenProject).toHaveBeenCalledTimes(1);
+  await names();
+  await act(async () => document.querySelector<HTMLElement>('[data-testid="project-popup-new"]')!.click());
+  expect(onNewProject).toHaveBeenCalledTimes(1);
+  await names();
+  await act(async () => document.querySelector<HTMLElement>('[data-testid="project-popup-clone"]')!.click());
+  expect(onCloneRepo).toHaveBeenCalledTimes(1);
   expect(onCwd).toHaveBeenCalledTimes(1);
 });
 

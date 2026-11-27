@@ -82,6 +82,9 @@ export const ROUTES: { readonly [T in ClientMessage["type"]]: Route } = {
   "session.ids": HUB,
   "project.open": PATH,
   "project.remove": PATH,
+  "project.create": PATH,
+  "project.clone": PATH,
+  "project.cloneCancel": PATH,
   // Named, not Hub: a Side's settings are readable with `side` (the sync result of the Hub's settings, sides.test.ts).
   "settings.get": NAMED,
   "settings.set": HUB,

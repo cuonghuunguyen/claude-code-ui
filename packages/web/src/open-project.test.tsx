@@ -1093,3 +1093,56 @@ it("Enter, Tab and arrows while an input method composes the folder name go to t
   await key("Enter");
   expect(onPick).toHaveBeenCalled();
 });
+
+describe("New project and Clone repository", () => {
+  const set = (el: HTMLInputElement, v: string) =>
+    act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(el, v);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  const q = <T extends HTMLElement>(id: string) => document.querySelector<T>(`[data-testid="${id}"]`);
+  const mount = async (props: Partial<Parameters<typeof OpenProjectDialog>[0]>) => {
+    const el = document.createElement("div");
+    document.body.append(el);
+    root = createRoot(el);
+    await act(async () => root!.render(<OpenProjectDialog open onOpenChange={() => {}} list={list} onPick={async () => {}} {...props} />));
+  };
+
+  it("clone: the name follows the URL until it is edited; progress and Cancel show while it runs, then the refusal is shown and the form is usable again", async () => {
+    let progress!: (p: { line: string; percent?: number }) => void;
+    let fail!: (e: Error) => void;
+    const onClone = vi.fn((_a: unknown, onProgress: typeof progress) => new Promise<unknown>((_res, rej) => ((progress = onProgress), (fail = rej))));
+    const onCancelClone = vi.fn(async () => {});
+    await mount({ mode: "clone", onClone, onCancelClone });
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Clone repository");
+    await set(q<HTMLInputElement>("clone-url")!, "https://github.com/o/my-repo.git");
+    expect(q<HTMLInputElement>("project-name")!.value).toBe("my-repo");
+    await set(q<HTMLInputElement>("project-name")!, "mine");
+    await set(q<HTMLInputElement>("clone-url")!, "https://github.com/o/other.git");
+    expect(q<HTMLInputElement>("project-name")!.value).toBe("mine");
+    await act(async () => q("project-submit")!.click());
+    expect(onClone.mock.calls[0]![0]).toMatchObject({ parent: "/home/u", url: "https://github.com/o/other.git", name: "mine" });
+    await act(async () => progress({ line: "Receiving objects:  42% (4/9)", percent: 42 }));
+    expect(q("clone-progress")!.textContent).toContain("Receiving objects");
+    expect(q("project-submit")).toBeNull();
+    await act(async () => q("clone-cancel")!.click());
+    expect(onCancelClone).toHaveBeenCalledWith(expect.objectContaining({ parent: "/home/u", id: expect.any(String) }));
+    await act(async () => fail(Object.assign(new Error("Permission denied (publickey)."), { code: "auth_failed" })));
+    expect(q("project-error")!.textContent).toBe("Permission denied (publickey).");
+    expect(q("project-submit")).not.toBeNull();
+  });
+
+  it("new project: Create sends the parent, the name and the git init choice; Enter in the browser goes into a folder and picks nothing", async () => {
+    const onCreate = vi.fn(async () => {});
+    const onPick = vi.fn(async () => {});
+    await mount({ mode: "new", onCreate, onPick });
+    expect(q<HTMLButtonElement>("project-submit")!.disabled).toBe(true);
+    await set(q<HTMLInputElement>("project-name")!, "app");
+    expect(q("project-target")!.textContent).toContain("/home/u/app");
+    await act(async () => q("project-git-init")!.click());
+    await act(async () => q("project-submit")!.click());
+    expect(onCreate).toHaveBeenCalledWith({ parent: "/home/u", name: "app", gitInit: false });
+    await act(async () => void q<HTMLInputElement>("folder-input")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    expect(onPick).not.toHaveBeenCalled();
+  });
+});

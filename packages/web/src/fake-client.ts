@@ -71,6 +71,9 @@ export function connect(opts: Opts): Client {
     async search(): Promise<SessionsSearchResult> {
       return { scannedFiles: 0, scannedBytes: 0, ms: 0 };
     },
+    async stream<T>(msg: unknown): Promise<T> {
+      return (this as unknown as { request(m: Req): Promise<T> }).request(msg as Req);
+    },
     onFsChanged: (l) => (fs.add(l), () => void fs.delete(l)),
     onTerminal: (l) => (terminal.add(l), () => void terminal.delete(l)),
     probe() {},
