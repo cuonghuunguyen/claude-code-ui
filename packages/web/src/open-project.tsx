@@ -104,7 +104,8 @@ export function OpenProjectDialog({
           initialFocus={mode === "clone" ? form.urlRef : mode === "new" ? () => form.nameRef.current ?? input.current ?? true : input}
           finalFocus={() => (picked.current && finalFocus?.current) || true}
           onKeyDown={trapTab}
-          className="-translate-x-1/2 fixed top-[max(48px,calc((100dvh-480px)/2))] left-1/2 z-50 flex max-h-[min(100dvh-96px,480px)] w-[min(100vw-24px,640px)] flex-col rounded-2xl border bg-card text-foreground shadow-floating outline-none"
+          className="-translate-x-1/2 fixed top-[max(48px,calc((100dvh-480px)/2))] left-1/2 z-50 flex max-h-[min(100dvh-96px,var(--op-h,480px))] w-[min(100vw-24px,640px)] flex-col overflow-hidden rounded-2xl border bg-card text-foreground shadow-floating outline-none"
+          style={mode === "open" ? undefined : ({ "--op-h": "640px" } as React.CSSProperties)}
           data-testid="open-project-dialog"
           // App shortcuts and Esc (stop turn) skip while an aria-modal dialog shows; Base UI does not set it.
           aria-modal="true"
@@ -644,7 +645,7 @@ function Browser({
           />
         </label>
       </div>
-      <div className="flex min-h-30 flex-1 flex-col overflow-y-auto px-1.5 pt-1.5 pb-2" inert={locked || undefined}>
+      <div className={cn("flex flex-1 flex-col overflow-y-auto px-1.5 pt-1.5 pb-2", footer ? "min-h-16" : "min-h-30")} inert={locked || undefined}>
         <ul id="folder-list" role="listbox" aria-label={t("sidebar.op.recentAndFolders")} className="flex flex-col gap-px" data-testid="folder-list">
           {rows.map((row, i) => {
             const common = {
@@ -825,7 +826,7 @@ function ProjectForm({ mode, form, parent, side, sideLabel = "" }: { mode: Proje
   const percent = run?.progress?.percent;
   return (
     <form
-      className="flex flex-col gap-2 border-t px-4 py-3"
+      className="flex shrink-0 flex-col gap-2 border-t px-4 py-3"
       onSubmit={(e) => {
         e.preventDefault();
         if (parent && !running) void form.submit(parent, side, sideLabel);
