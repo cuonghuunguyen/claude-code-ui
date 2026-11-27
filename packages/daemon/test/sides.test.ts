@@ -17,7 +17,7 @@ import { createSettings, DEFAULTS } from "../src/settings.ts";
 import { ROUTES } from "../src/side-routes.ts";
 import { createDaemon } from "../src/server.ts";
 import { checkMessage, checkScript, createRouter, createSides, dockerExecArgs, dockerSide, parseDistros, runSide, setupMessage, setupScript, wslArgs, wslSide, type SavedSide, type SideProcess } from "../src/sides.ts";
-import { fakeQuery } from "./fake-query.ts";
+import { fakeQuery, permissionQuery } from "./fake-query.ts";
 
 const dir = (p: string) => realpathSync(mkdtempSync(join(tmpdir(), p)));
 const webRoot = dir("web-");
@@ -35,7 +35,7 @@ function inProcessSide(root = wslRoot, session = sideSession, onDaemon?: (d: Ret
     token: "",
     roots: [root],
     appSettings: createSettings(),
-    query: fakeQuery as never,
+    query: ((o: never) => sideQuery(o)) as never,
     projects: createProjects(),
     history: {
       listSessions: (async () => [session, ...Object.keys(sideMessages)].map((id) => ({ sessionId: id, cwd: root, summary: "side work", lastModified: 1000 }))) as never,
@@ -52,6 +52,8 @@ function inProcessSide(root = wslRoot, session = sideSession, onDaemon?: (d: Ret
   sidePush = host.push;
   return { stdin, stdout, stderr: new PassThrough(), kill: () => stdin.end(), on: (e, l) => exit.on(e, l) };
 }
+/** The query of the in-process side: a test swaps it (GH-1023: a worker that waits for a permission). */
+let sideQuery: typeof fakeQuery = fakeQuery;
 let sidePush: (p: PushPayload) => void = () => {};
 /** Extra sessions of the side by id, with their transcript (GH-336 artifact parts). */
 const sideMessages: Record<string, unknown[]> = {};
@@ -1045,6 +1047,25 @@ describe.skipIf(process.platform === "win32")("docker sides", () => {
     const list = await c.request({ type: "session.list" });
     expect(list.result.sessions.some((s: { id: string }) => s.id === worker.sessionId)).toBe(true);
     expect(list.result.cwdSides[dockRoot]).toBe("docker:dev");
+    c.ws.close();
+  });
+
+  it("GH-1023: worker.remove on a worker in a container is refused while its coordinator tree is busy", async () => {
+    const c = await client(await dport());
+    await c.request({ type: "side.start", side: "docker:dev" });
+    expect(await c.request({ type: "settings.set", patch: { orchestration: { enabled: true } } })).toMatchObject({ type: "reply" });
+    await expect.poll(async () => (await c.request({ type: "settings.get", side: "docker:dev" })).result?.settings.orchestration.enabled).toBe(true);
+    const coord = await c.request({ type: "session.create", cwd: dockRoot });
+    sideQuery = permissionQuery as never;
+    try {
+      // The worker waits for a permission: its coordinator tree is busy in the Side's own daemon, which holds the link.
+      const r = (await sideDaemon.orchestration.tools(coord.result.session.id).find((t) => t.name === "worker_start")!.handler({ name: "w3", cwd: dockRoot, prompt: "go" } as never, {})) as { content: { text: string }[] };
+      const worker = JSON.parse(r.content[0]!.text);
+      await expect.poll(() => sideDaemon.orchestration.treeBusy(coord.result.session.id)).toBe(true);
+      expect(await c.request({ type: "worker.remove", sessionId: worker.sessionId })).toMatchObject({ type: "error", code: "coordinator_busy" });
+    } finally {
+      sideQuery = fakeQuery;
+    }
     c.ws.close();
   });
 
