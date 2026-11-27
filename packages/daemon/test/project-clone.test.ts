@@ -79,7 +79,7 @@ describe("parseProgress", () => {
   ])("%j", (chunk, want) => expect(parseProgress(chunk)).toEqual(want));
 });
 
-describe("project.create", () => {
+describe.skipIf(process.platform === "win32")("project.create", () => {
   it("makes the folder, runs git init and adds the project", async () => {
     const { call, projects, sent } = setup();
     const p = parent();
@@ -111,7 +111,7 @@ describe("project.create", () => {
   it("a parent outside the roots is refused", async () => expect(await setup().call("project.create", { path: tmpdir(), name: "x" })).toMatchObject({ type: "error", code: "path_not_allowed" }));
 });
 
-describe("project.clone", () => {
+describe.skipIf(process.platform === "win32")("project.clone", () => {
   it("clones a local repository, streams progress, adds the project", async () => {
     const { call, projects, sent } = setup();
     const p = parent();

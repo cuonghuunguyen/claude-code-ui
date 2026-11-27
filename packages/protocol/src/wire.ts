@@ -233,7 +233,7 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "project.remove"; cwd: string }
   /** New project: a new folder `name` in `path` (the parent, inside the roots), `git init` unless `gitInit` is false; added to the projects. Reply ProjectOpenResult. Errors: bad_name, exists, path_not_allowed, not_found, git_failed (the folder stays, not added). */
   | { type: "project.create"; path: string; name: string; gitInit?: boolean; side?: string }
-  /** Clone `url` into `name` in `path` (the parent) on the Side that owns `path`, then add it to the projects. `id` (client-made) names the clone for `project.cloneCancel` and tags the `project.clone.progress` stream. The clone runs on the Daemon until it ends, also when the browser closes. Reply ProjectOpenResult. Errors: bad_url, bad_name, exists, path_not_allowed, not_found, auth_failed, git_failed, cancelled. */
+  /** Clone `url` into `name` in `path` (the parent) on the Side that owns `path`, then add it to the projects. `id` (client-made) names the clone for `project.cloneCancel` and tags the `project.clone.progress` stream. The clone runs on the Daemon until it ends, also when the browser closes. Reply ProjectOpenResult. Errors: bad_url, bad_name, exists, path_not_allowed, not_a_dir, auth_failed, git_failed, cancelled. */
   | { type: "project.clone"; path: string; url: string; name: string; id: string; side?: string }
   /** Stops the running clone `id` (kills git); the partial folder stays. The clone answers `cancelled`. Reply `{}`. */
   | { type: "project.cloneCancel"; path: string; id: string; side?: string }

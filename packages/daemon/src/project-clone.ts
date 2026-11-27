@@ -41,6 +41,8 @@ export function parseProgress(chunk: string): CloneProgress | undefined {
 export const runClone: CloneRun = async ({ parent, url, name, onProgress, signal }) => {
   if (signal.aborted) return { code: "cancelled", message: "cancelled" };
   const env = await remoteEnv(parent, "");
+  // A cancel that came while the env was built.
+  if (signal.aborted) return { code: "cancelled", message: "cancelled" };
   return new Promise((done) => {
     const child = spawn("git", [...HARDEN, "clone", "--progress", "--", url.trim(), name], { cwd: parent, env, windowsHide: true, detached: process.platform !== "win32", stdio: ["ignore", "ignore", "pipe"] });
     const pid = child.pid;
@@ -71,6 +73,7 @@ export const runClone: CloneRun = async ({ parent, url, name, onProgress, signal
       if (finished) return;
       finished = true;
       clearTimeout(timer);
+      flush();
       signal.removeEventListener("abort", onAbort);
       untrackTree(pid);
       done(r);
