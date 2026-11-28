@@ -2,7 +2,7 @@
 // repository's hooks run like in a terminal; they never prompt. Later Git ops (rollback, checkout) extend this module.
 import { createHash, randomUUID } from "node:crypto";
 import { chmodSync, closeSync, existsSync, fstatSync, lstatSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { lstat, open, rm } from "node:fs/promises";
+import { lstat, open, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { rewordArgv, tagCreateArgv } from "@claude-ui/protocol";
 import type { GitCommitMenu, GitTagInfo, GitTagSigning, GitCommitted, GitOperation, GitOperationKind, GitRollbackFile, GitRollbackPreview, GitStash, HistoryReason } from "@claude-ui/protocol";
@@ -829,12 +829,26 @@ export async function gitReword(cwd: string, o: { hash: unknown; message: unknow
   });
 }
 
+/** The autostash of a rebase that never started: `rebase-merge/` with an `autostash` and no `head-name`. Removes the folder and returns the stash commit; undefined otherwise. */
+async function refusedAutostash(top: string, env: NodeJS.ProcessEnv): Promise<string | undefined> {
+  const dir = hostOf(top, (await run(top, ["rev-parse", "--git-path", "rebase-merge"], env, { raw: true })).out.trim());
+  if (existsSync(join(dir, "head-name"))) return undefined;
+  const hash = (await readFile(join(dir, "autostash"), "utf8").catch(() => "")).trim();
+  if (!isHash(hash)) return undefined;
+  await rm(dir, { recursive: true, force: true });
+  return hash;
+}
+
 /** After a failed reword rebase: drops what it left (an operation without a conflict stop, then the temporary `amend!` commit) so the branch is as before. Best effort. */
 async function undoReword(top: string, env: NodeJS.ProcessEnv, temporary: string, headHash: string): Promise<void> {
   try {
-    if (await gitOperation(top)) await run(top, ["rebase", "--abort"], env);
+    // A rebase that never started (a pre-rebase hook refused it) leaves, in git 2.43, `rebase-merge/` holding only the autostash: `rebase --abort` fails there.
+    const stashed = await refusedAutostash(top, env);
+    if (!stashed && (await gitOperation(top))) await run(top, ["rebase", "--abort"], env);
     const now = (await run(top, ["rev-parse", "HEAD"], env)).out;
     if (now === temporary) await run(top, ["reset", "--soft", headHash], env);
+    // Put the local changes back as they were (staged stays staged); one that does not apply stays in the stash list, like git's own autostash.
+    if (stashed && !(await run(top, ["stash", "apply", "--index", stashed], env).then(() => true, () => false))) await run(top, ["stash", "store", "-m", "autostash", stashed], env);
   } catch {
     // The original failure is the answer.
   }

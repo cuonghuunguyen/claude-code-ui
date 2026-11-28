@@ -8,15 +8,17 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import type * as ChildProcess from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { hermeticGit, TEST_GITCONFIG } from "./vitest.global.ts";
 
 // Normally set by vitest.global.ts (inside the run's temp root, removed at the end). A file run without it (an IDE runner) makes its own and removes it on exit.
 if (process.env.GIT_CONFIG_GLOBAL === undefined) {
   const dir = mkdtempSync(join(tmpdir(), "vitest-gitcfg-"));
   const file = join(dir, "gitconfig");
-  writeFileSync(file, "[core]\n\tautocrlf = false\n");
+  writeFileSync(file, TEST_GITCONFIG);
   process.env.GIT_CONFIG_GLOBAL = file;
   process.on("exit", () => rmSync(dir, { recursive: true, force: true }));
 }
+hermeticGit();
 
 // The Claude CLI exports this in its own shells (and so in an agent's): the daemon passes it on to a worker's query only, and a test that
 // compares a coordinator's env with a worker's must not inherit it from the shell that runs the suite.

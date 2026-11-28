@@ -54,20 +54,27 @@ export function prepareSockDir(dir: string, uid: number | undefined = process.ge
   if (uid !== undefined) chmodSync(dir, 0o700);
 }
 
+/** One file at `path`, undefined when none: device, inode and change time (an inode number alone is reused at once by ext4). */
+const fileId = (path: string) => {
+  const st = statSync(path, { throwIfNoEntry: false, bigint: true });
+  return st && `${st.dev}:${st.ino}:${st.ctimeNs}`;
+};
+
 /**
  * Listens on `path`. EADDRINUSE: a live Hub owns it (`onLive`); else the file is stale
  * (a dead Hub's) and is removed only if it is still the file seen at EADDRINUSE, so two starts never remove each other's new socket.
+ * The same file is the same inode and change time: ext4 gives the socket a start creates right after removing the stale file that file's inode number.
  * shortcut: the stat -> rm gap stays (no atomic compare-and-remove on a path), upgrade when a lock file is needed.
  */
 export function claimSocket(server: Server, path: string, o: { onLive: () => void; onError: (e: Error) => void; connect?: (p: string) => Socket }) {
   server.on("error", (e: NodeJS.ErrnoException) => {
     if (e.code !== "EADDRINUSE") return o.onError(e);
-    const seen = statSync(path, { throwIfNoEntry: false })?.ino;
+    const seen = fileId(path);
     const probe = (o.connect ?? ((p: string) => netConnect(p)))(path);
     probe.once("connect", () => (probe.destroy(), o.onLive()));
     probe.once("error", () => {
       probe.destroy();
-      if (statSync(path, { throwIfNoEntry: false })?.ino === seen) rmSync(path, { force: true });
+      if (fileId(path) === seen) rmSync(path, { force: true });
       listenPrivate(server, path);
     });
   });

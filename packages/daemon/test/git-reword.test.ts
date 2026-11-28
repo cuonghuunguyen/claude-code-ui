@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -337,12 +337,14 @@ describe.skipIf(process.platform === "win32")("gitReword signing", () => {
   });
   it("an abort signal cancels: code cancelled, repository as before, lock free", async () => {
     const r = repo();
-    signer(r, HANG);
+    const started = join(r.root, "signer-started");
+    signer(r, `touch "${started}"\n${HANG}`);
     const before = state(r.dir);
     const ctl = new AbortController();
     const p = reword(r, head(r.dir, "HEAD~1"), "new", { signal: ctl.signal });
     const seen = expect(p).rejects.toMatchObject({ code: "cancelled" });
-    await new Promise((x) => setTimeout(x, 500));
+    // Aborts while the signer hangs, not before git reached it; a reword that failed first fails here, not as an unhandled rejection later.
+    await Promise.race([vi.waitFor(() => expect(existsSync(started)).toBe(true), { timeout: 10_000 }), seen]);
     ctl.abort();
     await seen;
     expect(state(r.dir)).toEqual(before);

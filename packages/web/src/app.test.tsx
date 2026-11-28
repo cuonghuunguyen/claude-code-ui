@@ -1301,7 +1301,8 @@ async function remount(over: Record<string, unknown>) {
 }
 const pickOption = async (trigger: string, name: string) => {
   await act(async () => el.querySelector<HTMLElement>(trigger)!.click());
-  await act(async () => [...document.querySelectorAll<HTMLElement>("[role=option]")].find((o) => o.textContent === name)!.click());
+  // Only the open popup: a chooser popup closed just before is still in the document (data-closed) until its exit ends, with an option of the same name.
+  await act(async () => [...document.querySelectorAll<HTMLElement>("[data-open] [role=option]")].find((o) => o.textContent === name)!.click());
 };
 const optionsOf = async (scope: string) => {
   await act(async () => el.querySelector<HTMLElement>(`${scope} [data-testid="mode-select"]`)!.click());
