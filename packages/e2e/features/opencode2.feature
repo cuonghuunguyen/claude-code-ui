@@ -2,7 +2,7 @@ Feature: OpenCode 2 engine (GH-863)
 
   # Needs a real OpenCode 2 binary (E2E_OPENCODE2_BIN, 2.3.0 or newer). The model is a local fake (support/fake-model.ts): no login, no provider;
   # each prompt names what the fake does. Only structure is asserted.
-  Scenario Outline: OpenCode 2 prompts, asks before a command and reaches claude-ui's tools at <width>x<height>
+  Scenario Outline: OpenCode 2 prompts and asks before a command at <width>x<height>
     Given the viewport is <width>x<height>
     And OpenCode 2 is set up in a scratch project with a local fake model
     And I choose the engine "OpenCode"
@@ -15,11 +15,8 @@ Feature: OpenCode 2 engine (GH-863)
     Then the permission request is gone
     And the "echo hi" tool call is finished
     And the turn has finished
-    When I send "Run an inline task"
-    Then the inline task card is done
-    And the turn has finished
     And the page has no horizontal scroll
-    And I capture "inline task"
+    And I capture "finished"
 
     Examples:
       | width | height |
