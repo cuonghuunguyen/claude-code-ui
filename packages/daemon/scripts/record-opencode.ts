@@ -1,5 +1,5 @@
 // Records the event stream of a real OpenCode server running one scenario, into <out>/<scenario>.events.jsonl (cut it with scripts/cut-turn.ts).
-// Usage: npm run record-opencode -w @claude-ui/daemon -- --v1|--v2 --bin <opencode binary> --scenario plain|permission|question|interrupt|subagent|inline --out <dir>
+// Usage: npm run record-opencode -w @claude-ui/daemon -- --v1|--v2 --bin <opencode binary> --scenario plain|permission|question|interrupt|subagent|inline|steer --out <dir>
 //          [--model deepseek/deepseek-flash] [--auth <auth.json>]
 // The server is started by the daemon's own code (opencode-server.ts), in a scratch folder with its own XDG dirs. The OpenCode login is not copied: <out>/data/opencode/auth.json
 // is a symlink to the original (--auth, default ~/.local/share/opencode/auth.json). Sessions are created and answered the way the engines do (rules of the "default" mode).
@@ -10,6 +10,7 @@ import { join, resolve } from "node:path";
 import { createOpenCodeEngine } from "../src/opencode-engine.ts";
 import { createOpenCode2Engine } from "../src/opencode2-engine.ts";
 import { createOpenCodeServer } from "../src/opencode-server.ts";
+import { STEER_PROMPT, STEER_TEXT } from "../test/conformance/steer.ts";
 
 export type Entry = { t: number; kind: "event"; directory?: string; type: string; properties: Record<string, any> } | { t: number; kind: "action"; action: string; [k: string]: unknown };
 
@@ -22,6 +23,8 @@ const SCENARIOS = {
   subagent: { prompt: "Start one subagent (the task or subagent tool, agent general) that reads the file notes.txt with its read tool and reports the first line. After it reported, reply with one short sentence. Use no other tool." },
   // What an inline task run does: a plain session turn with one read tool call (the engine's inline run creates such a session). Cut like any turn.
   inline: { prompt: "Use the read tool to read the file notes.txt, then reply with the first line of it in one short sentence. Use no other tool." },
+  // Steering: the Bash call asks; the recorder sends a second prompt while the turn waits for the answer, then allows once.
+  steer: { prompt: STEER_PROMPT },
 } as const;
 type Name = keyof typeof SCENARIOS;
 
@@ -33,7 +36,7 @@ const scenarioName = arg("--scenario") as Name | undefined;
 const outDir = arg("--out");
 const modelArg = arg("--model") ?? "deepseek/deepseek-flash";
 const auth = resolve(arg("--auth") ?? join(homedir(), ".local/share/opencode/auth.json"));
-if (!major || !bin || !scenarioName || !SCENARIOS[scenarioName] || !outDir) (console.error("usage: record-opencode --v1|--v2 --bin <opencode> --scenario plain|permission|question|interrupt|subagent|inline --out <dir> [--model p/m] [--auth file]"), process.exit(2));
+if (!major || !bin || !scenarioName || !SCENARIOS[scenarioName] || !outDir) (console.error("usage: record-opencode --v1|--v2 --bin <opencode> --scenario plain|permission|question|interrupt|subagent|inline|steer --out <dir> [--model p/m] [--auth file]"), process.exit(2));
 // ADR 0002 and the owner's rule: the paid DeepSeek model, never a free one.
 if (modelArg !== "deepseek/deepseek-flash") (console.error(`refusing the model ${modelArg}: recordings use deepseek/deepseek-flash (DeepSeek V4.1 Flash)`), process.exit(2));
 if (!existsSync(auth)) (console.error(`no OpenCode login at ${auth}`), process.exit(2));
@@ -124,11 +127,17 @@ try {
   const mine = (e: Extract<Entry, { kind: "event" }>) => (e.properties.sessionID ?? e.properties.info?.sessionID ?? e.properties.part?.sessionID) === id;
   const ended = () => (major === 2 ? entries.slice(from).some((e) => e.kind === "event" && mine(e) && /^session\.execution\.(succeeded|interrupted|failed)$/.test(e.type)) : entries.slice(from).some((e) => e.kind === "event" && mine(e) && (e.type === "session.idle" || (e.type === "session.status" && e.properties.status?.type === "idle"))));
 
-  if (scenarioName === "permission") {
+  if (scenarioName === "permission" || scenarioName === "steer") {
     await wait("a permission request", () => ended() || !!seen("permission.asked", from));
     const ask = seen("permission.asked", from);
     if (!ask) throw new Error("the turn ended without a permission request: the model did not call a tool that asks");
     const requestID = (ask.properties.id ?? ask.properties.requestID) as string;
+    if (scenarioName === "steer") {
+      const steerID = `msg_${(Date.now() + 1).toString(16).padStart(12, "0")}rec000000000000`.slice(0, 30);
+      action("steer", { messageID: steerID, text: STEER_TEXT });
+      if (major === 2) await (await server.client()).session.prompt({ sessionID: id, id: steerID, text: STEER_TEXT });
+      else await server.request(`/session/${id}/prompt_async`, { method: "POST", directory: cwd, timeoutMs: 0, body: { messageID: steerID, parts: [{ id: `prt_${steerID.slice(4)}`, type: "text", text: STEER_TEXT }], agent: "build", model: { providerID, modelID } } });
+    }
     action("permission.reply", { requestID, reply: "once" });
     if (major === 2) await (await server.client()).permission.reply({ sessionID: id, requestID, decision: "once" });
     else await server.request(`/permission/${requestID}/reply`, { method: "POST", directory: cwd, body: { reply: "once" } });

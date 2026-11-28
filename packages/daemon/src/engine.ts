@@ -54,8 +54,8 @@ export interface EngineSession {
   interrupt(): Promise<void>;
   /** Runs an inline task (GH-734) as a child of the running `inline_task` call; an Engine without it throws a ToolError. */
   inlineTask: InlineRunner;
-  /** Runs a Fork run (docs/spec.md "Fork runs") as a child of the running `fork` call, foreground: settles when the fork ended. OpenCode only; absent = the Engine forks through its own tool. */
-  forkRun?(spec: ForkSpec, hooks: InlineHooks): Promise<ForkResult>;
+  /** The daemon `fork` tool's run (docs/spec.md "Fork runs"): a child of the running `fork` call, foreground, settles when the fork ended. Claude runs a fork run through its own Agent tool (`subagent_type: "fork"`); the daemon offers the `fork` tool to OpenCode sessions only (`fork-guidance.ts`), so Claude's throws. */
+  forkRun(spec: ForkSpec, hooks: InlineHooks): Promise<ForkResult>;
   stopSubagent(callId: string): Promise<boolean>;
   backgroundShell(toolUseId: string): Promise<boolean>;
   /** Allow and retry (GH-711), Claude only: approves the classifier-denied call once and sends the follow-up message; throws DeniedRetryError (`unsupported` on the other Engines). */

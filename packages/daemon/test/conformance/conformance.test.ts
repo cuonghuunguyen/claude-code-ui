@@ -1,7 +1,7 @@
 // Engine conformance suite (ADR 0012): every adapter replays recorded fixtures through a whole Session, and the Parts it emits must have the structure of one
 // engine-neutral reference sequence per scenario. A feature the adapter's support table marks as a gap is skipped, the reason in the test name.
 import { describe, expect, it } from "vitest";
-import { gapReason, isSupported } from "@claude-ui/protocol";
+import { FLAG_OF, gapReason, isSupported, type Feature } from "@claude-ui/protocol";
 import { DRIVERS } from "./drivers.ts";
 import { compare, normalize, type Pattern } from "./normalize.ts";
 import { SCENARIOS, type Variant } from "./scenarios.ts";
@@ -40,7 +40,7 @@ describe.each(DRIVERS)("$label", (driver) => {
     const run = await driver.open({});
     try {
       expect(run.engine.support).toBe(driver.support);
-      expect(run.engine.capabilities.shell).toBe(isSupported(driver.support.shell));
+      for (const [feature, flag] of Object.entries(FLAG_OF)) expect(run.engine.capabilities[flag as keyof typeof run.engine.capabilities], `${flag} of ${feature}`).toBe(isSupported(driver.support[feature as Feature]));
     } finally {
       await run.close();
     }

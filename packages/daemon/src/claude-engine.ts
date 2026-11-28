@@ -36,6 +36,8 @@ import {
   type RewindPreview,
   type SupportTable,
 } from "@claude-ui/protocol";
+import { ToolError } from "./daemon-mcp.ts";
+import type { ForkResult } from "./inline-types.ts";
 import { sharedDirs } from "./shared-dirs.ts";
 import { claudeEnv } from "./claude-env.ts";
 import { runBash, type BashResult, type BashRun } from "./bash.ts";
@@ -918,6 +920,11 @@ export class ClaudeSession implements EngineSession {
     else this.setMode(mode);
   }
 
+  /** Claude runs a fork run through its own Agent tool; the daemon `fork` tool is offered to OpenCode sessions only. */
+  forkRun(): Promise<ForkResult> {
+    throw new ToolError(CLAUDE_FORKS_ITSELF);
+  }
+
   /** Claude has no agents (EngineCapabilities.agents). */
   setAgent(_agent: string): Promise<void> {
     throw new Error("this session's engine has no agents");
@@ -1572,8 +1579,10 @@ export class ClaudeSession implements EngineSession {
   }
 }
 
+export const CLAUDE_FORKS_ITSELF = "Claude runs a fork run with its own Agent tool; the daemon fork tool is for OpenCode sessions.";
+
 /** Claude has every feature of the table. */
-export const CLAUDE_SUPPORT: SupportTable = { shell: "supported", permissions: "supported", questions: "supported", interrupt: "supported", subagents: "supported", inlineTask: "supported", deniedRetry: "supported" };
+export const CLAUDE_SUPPORT: SupportTable = { shell: "supported", permissions: "supported", questions: "supported", interrupt: "supported", subagents: "supported", inlineTask: "supported", deniedRetry: "supported", forkRun: "supported", rewind: "supported", steering: "supported" };
 export const CLAUDE_CAPABILITIES: EngineCapabilities = capabilitiesFromSupport(CLAUDE_SUPPORT, ALL_CAPABILITIES);
 
 export const claudeEngine: Engine = {

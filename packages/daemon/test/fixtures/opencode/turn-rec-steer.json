@@ -1,0 +1,1300 @@
+{
+ "events": [
+  {
+   "type": "message.updated",
+   "properties": {
+    "sessionID": "ses_ROOT",
+    "info": {
+     "id": "msg_01a2232afa57rec00000000000",
+     "role": "user",
+     "sessionID": "ses_ROOT",
+     "time": {
+      "created": 1795886348921
+     },
+     "agent": "build",
+     "model": {
+      "providerID": "deepseek",
+      "modelID": "deepseek-flash"
+     }
+    }
+   }
+  },
+  {
+   "type": "message.part.updated",
+   "properties": {
+    "sessionID": "ses_ROOT",
+    "part": {
+     "id": "prt_01a2232afa57rec00000000000",
+     "type": "text",
+     "text": "Run the shell command `touch steer.txt` with the Bash tool, then reply in one short sentence. Use no other tool.",
+     "messageID": "msg_01a2232afa57rec00000000000",
+     "sessionID": "ses_ROOT"
+    },
+    "time": 1795886348958
+   }
+  },
+  {
+   "type": "session.status",
+   "properties": {
+    "sessionID": "ses_ROOT",
+    "status": {
+     "type": "busy"
+    }
+   }
+  },
+  {
+   "type": "message.updated",
+   "properties": {
+    "sessionID": "ses_ROOT",
+    "info": {
+     "id": "msg_ASSISTANT",
+     "parentID": "msg_01a2232afa57rec00000000000",
+     "role": "assistant",
+     "mode": "build",
+     "agent": "build",
+     "path": {
+      "cwd": "/work/proj",
+      "root": "/"
+     },
+     "cost": 0,
+     "tokens": {
+      "input": 0,
+      "output": 0,
+      "reasoning": 0,
+      "cache": {
+       "read": 0,
+       "write": 0
+      }
+     },
+     "modelID": "deepseek-flash",
+     "providerID": "deepseek",
+     "time": {
+      "created": 1795886352446
+     },
+     "sessionID": "ses_ROOT"
+    }
+   }
+  },
+  {
+   "type": "message.updated",
+   "properties": {
+    "sessionID": "ses_ROOT",
+    "info": {
+     "role": "user",
+     "time": {
+      "created": 1795886348921
+     },
+     "agent": "build",
+     "model": {
+      "providerID": "deepseek",
+      "modelID": "deepseek-flash"
+     },
+     "id": "msg_01a2232afa57rec00000000000",
+     "sessionID": "ses_ROOT",
+     "summary": {
+      "diffs": []
+     }
+    }
+   }
+  },
+  {
+   "type": "session.status",
+   "properties": {
+    "sessionID": "ses_ROOT",
+    "status": {
+     "type": "busy"
+    }
+   }
+  },
+  {
+   "type": "message.part.updated",
+   "properties": {
+    "sessionID": "ses_ROOT",
+    "part": {
+     "id": "prt_2232b1525001ntRoDIQm9LAsud",
+     "messageID": "msg_ASSISTANT",
+     "sessionID": "ses_ROOT",
+     "type": "step-start"
+    },
+    "time": 1795886355750
+   }
+  },
+  {
+   "type": "message.part.updated",
+   "properties": {
+    "sessionID": "ses_ROOT",
+    "part": {
+     "id": "prt_2232b1605001ZChO9Gh5rhvGBv",
+     "messageID": "msg_ASSISTANT",
+     "sessionID": "ses_ROOT",
+     "type": "reasoning",
+     "text": "",
+     "time": {
+      "start": 1795886355973
+     }
+    },
+    "time": 1795886355973
+   }
+  },
+  {
+   "type": "message.part.delta",
+   "properties": {
+    "sessionID": "ses_ROOT",
+    "messageID": "msg_ASSISTANT",
+    "partID": "prt_2232b1605001ZChO9Gh5rhvGBv",
+    "field": "text",
+    "delta": "The"
+   }
+  },
+  {
+   "type": "message.part.delta",
+   "properties": {
+    "sessionID": "ses_ROOT",
+    "messageID": "msg_ASSISTANT",
+    "partID": "prt_2232b1605001ZChO9Gh5rhvGBv",
+    "field": "text",
+    "delta": " user"
+   }
+  },
+  {
+   "type": "message.part.delta",
+   "properties": {
+    "sessionID": "ses_ROOT",
+    "messageID": "msg_ASSISTANT",
+    "partID": "prt_2232b1605001ZChO9Gh5rhvGBv",
+    "field": "text",
+    "delta": " is"
+   }
+  },
+  {
+   "type": "message.part.delta",
+   "properties": {
+    "sessionID": "ses_ROOT",
+    "messageID": "msg_ASSISTANT",
+    "partID": "prt_2232b1605001ZChO9Gh5rhvGBv",
+    "field": "text",
+    "delta": " asking"
+   }
+  },
+  {
+   "type": "message.part.delta",
+   "properties": {
+    "sessionID": "ses_ROOT",
+    "messageID": "msg_ASSISTANT",
+    "partID": "prt_2232b1605001ZChO9Gh5rhvGBv",
+    "field": "text",
+    "delta": " me"
+   }
+  },
+  {
+   "type": "message.part.delta",
+   "properties": {
+    "sessionID": "ses_ROOT",
+    "messageID": "msg_ASSISTANT",
+    "partID": "prt_2232b1605001ZChO9Gh5rhvGBv",
+    "field": "text",
+    "delta": " to"
+   }
+  },
+  {
+   "type": "message.part.delta",
+   "properties": {
+    "sessionID": "ses_ROOT",
+    "messageID": "msg_ASSISTANT",
+    "partID": "prt_2232b1605001ZChO9Gh5rhvGBv",
+    "field": "text",
+    "delta": " run"
+   }
+  },
+  {
+   "type": "message.part.delta",
+   "properties": {
+    "sessionID": "ses_ROOT",
+    "messageID": "msg_ASSISTANT",
+    "partID": "prt_2232b1605001ZChO9Gh5rhvGBv",
+    "field": "text",
+    "delta": " `"
+   }
+  },
+  {
+   "type": "message.part.delta",
+   "properties": {
+    "sessionID": "ses_ROOT",
+    "messageID": "msg_ASSISTANT",
+    "partID": "prt_2232b1605001ZChO9Gh5rhvGBv",
+    "field": "text",
+    "delta": "touch"
+   }
+  },
+  {
+   "type": "message.part.delta",
+   "properties": {
+    "sessionID": "ses_ROOT",
+    "messageID": "msg_ASSISTANT",
+    "partID": "prt_2232b1605001ZChO9Gh5rhvGBv",
+    "field": "text",
+    "delta": " steer"
+   }
+  },
+  {
+   "type": "message.part.delta",
+   "properties": {
+    "sessionID": "ses_ROOT",
+    "messageID": "msg_ASSISTANT",
+    "partID": "prt_2232b1605001ZChO9Gh5rhvGBv",
+    "field": "text",
+    "delta": ".txt"
+   }
+  },
+  {
+   "type": "message.part.delta",
+   "properties": {
+    "sessionID": "ses_ROOT",
+    "messageID": "msg_ASSISTANT",
+    "partID": "prt_2232b1605001ZChO9Gh5rhvGBv",
+    "field": "text",
+    "delta": "`"
+   }
+  },
+  {
+   "type": "message.part.delta",
+   "properties": {
+    "sessionID": "ses_ROOT",
+    "messageID": "msg_ASSISTANT",
+    "partID": "prt_2232b1605001ZChO9Gh5rhvGBv",
+    "field": "text",
+    "delta": " and"
+   }
+  },
+  {
+   "type": "message.part.delta",
+   "properties": {
+    "sessionID": "ses_ROOT",
+    "messageID": "msg_ASSISTANT",
+    "partID": "prt_2232b1605001ZChO9Gh5rhvGBv",
+    "field": "text",
+    "delta": " reply"
+   }
+  },
+  {
+   "type": "message.part.delta",
+   "properties": {
+    "sessionID": "ses_ROOT",
+    "messageID": "msg_ASSISTANT",
+    "partID": "prt_2232b1605001ZChO9Gh5rhvGBv",
+    "field": "text",
+    "delta": " in"
+   }
+  },
+  {
+   "type": "message.part.delta",
+   "properties": {
+    "sessionID": "ses_ROOT",
+    "messageID": "msg_ASSISTANT",
+    "partID": "prt_2232b1605001ZChO9Gh5rhvGBv",
+    "field": "text",
+    "delta": " one"
+   }
+  },
+  {
+   "type": "message.part.delta",
+   "properties": {
+    "sessionID": "ses_ROOT",
+    "messageID": "msg_ASSISTANT",
+    "partID": "prt_2232b1605001ZChO9Gh5rhvGBv",
+    "field": "text",
+    "delta": " short"
+   }
+  },
+  {
+   "type": "message.part.delta",
+   "properties": {
+    "sessionID": "ses_ROOT",
+    "messageID": "msg_ASSISTANT",
+    "partID": "prt_2232b1605001ZChO9Gh5rhvGBv",
+    "field": "text",
+    "delta": " sentence"
+   }
+  },
+  {
+   "type": "message.part.delta",
+   "properties": {
+    "sessionID": "ses_ROOT",
+    "messageID": "msg_ASSISTANT",
+    "partID": "prt_2232b1605001ZChO9Gh5rhvGBv",
+    "field": "text",
+    "delta": ","
+   }
+  },
+  {
+   "type": "message.part.delta",
+   "properties": {
+    "sessionID": "ses_ROOT",
+    "messageID": "msg_ASSISTANT",
+    "partID": "prt_2232b1605001ZChO9Gh5rhvGBv",
+    "field": "text",
+    "delta": " with"
+   }
+  },
+  {
+   "type": "message.part.delta",
+   "properties": {
+    "sessionID": "ses_ROOT",
+    "messageID": "msg_ASSISTANT",
+    "partID": "prt_2232b1605001ZChO9Gh5rhvGBv",
+    "field": "text",
+    "delta": " no"
+   }
+  },
+  {
+   "type": "message.part.delta",
+   "properties": {
+    "sessionID": "ses_ROOT",
+    "messageID": "msg_ASSISTANT",
+    "partID": "prt_2232b1605001ZChO9Gh5rhvGBv",
+    "field": "text",
+    "delta": " other"
+   }
+  },
+  {
+   "type": "message.part.delta",
+   "properties": {
+    "sessionID": "ses_ROOT",
+    "messageID": "msg_ASSISTANT",
+    "partID": "prt_2232b1605001ZChO9Gh5rhvGBv",
+    "field": "text",
+    "delta": " tool"
+   }
+  },
+  {
+   "type": "message.part.delta",
+   "properties": {
+    "sessionID": "ses_ROOT",
+    "messageID": "msg_ASSISTANT",
+    "partID": "prt_2232b1605001ZChO9Gh5rhvGBv",
+    "field": "text",
+    "delta": "."
+   }
+  },
+  {
+   "type": "message.part.delta",
+   "properties": {
+    "sessionID": "ses_ROOT",
+    "messageID": "msg_ASSISTANT",
+    "partID": "prt_2232b1605001ZChO9Gh5rhvGBv",
+    "field": "text",
+    "delta": " Note"
+   }
+  },
+  {
+   "type": "message.part.delta",
+   "properties": {
+    "sessionID": "ses_ROOT",
+    "messageID": "msg_ASSISTANT",
+    "partID": "prt_2232b1605001ZChO9Gh5rhvGBv",
+    "field": "text",
+    "delta": " the"
+   }
+  },
+  {
+   "type": "message.part.delta",
+   "properties": {
+    "sessionID": "ses_ROOT",
+    "messageID": "msg_ASSISTANT",
+    "partID": "prt_2232b1605001ZChO9Gh5rhvGBv",
+    "field": "text",
+    "delta": " instruction"
+   }
+  },
+  {
+   "type": "message.part.delta",
+   "properties": {
+    "sessionID": "ses_ROOT",
+    "messageID": "msg_ASSISTANT",
+    "partID": "prt_2232b1605001ZChO9Gh5rhvGBv",
+    "field": "text",
+    "delta": " says"
+   }
+  },
+  {
+   "type": "message.part.delta",
+   "properties": {
+    "sessionID": "ses_ROOT",
+    "messageID": "msg_ASSISTANT",
+    "partID": "prt_2232b1605001ZChO9Gh5rhvGBv",
+    "field": "text",
+    "delta": " \""
+   }
+  },
+  {
+   "type": "message.part.delta",
+   "properties": {
+    "sessionID": "ses_ROOT",
+    "messageID": "msg_ASSISTANT",
+    "partID": "prt_2232b1605001ZChO9Gh5rhvGBv",
+    "field": "text",
+    "delta": "Use"
+   }
+  },
+  {
+   "type": "message.part.delta",
+   "properties": {
+    "sessionID": "ses_ROOT",
+    "messageID": "msg_ASSISTANT",
+    "partID": "prt_2232b1605001ZChO9Gh5rhvGBv",
+    "field": "text",
+    "delta": " no"
+   }
+  },
+  {
+   "type": "message.part.delta",
+   "properties": {
+    "sessionID": "ses_ROOT",
+    "messageID": "msg_ASSISTANT",
+    "partID": "prt_2232b1605001ZChO9Gh5rhvGBv",
+    "field": "text",
+    "delta": " other"
+   }
+  },
+  {
+   "type": "message.part.delta",
+   "properties": {
+    "sessionID": "ses_ROOT",
+    "messageID": "msg_ASSISTANT",
+    "partID": "prt_2232b1605001ZChO9Gh5rhvGBv",
+    "field": "text",
+    "delta": " tool"
+   }
+  },
+  {
+   "type": "message.part.delta",
+   "properties": {
+    "sessionID": "ses_ROOT",
+    "messageID": "msg_ASSISTANT",
+    "partID": "prt_2232b1605001ZChO9Gh5rhvGBv",
+    "field": "text",
+    "delta": "\","
+   }
+  },
+  {
+   "type": "message.part.delta",
+   "properties": {
+    "sessionID": "ses_ROOT",
+    "messageID": "msg_ASSISTANT",
+    "partID": "prt_2232b1605001ZChO9Gh5rhvGBv",
+    "field": "text",
+    "delta": " so"
+   }
+  },
+  {
+   "type": "message.part.delta",
+   "properties": {
+    "sessionID": "ses_ROOT",
+    "messageID": "msg_ASSISTANT",
+    "partID": "prt_2232b1605001ZChO9Gh5rhvGBv",
+    "field": "text",
+    "delta": " I"
+   }
+  },
+  {
+   "type": "message.part.delta",
+   "properties": {
+    "sessionID": "ses_ROOT",
+    "messageID": "msg_ASSISTANT",
+    "partID": "prt_2232b1605001ZChO9Gh5rhvGBv",
+    "field": "text",
+    "delta": " should"
+   }
+  },
+  {
+   "type": "message.part.delta",
+   "properties": {
+    "sessionID": "ses_ROOT",
+    "messageID": "msg_ASSISTANT",
+    "partID": "prt_2232b1605001ZChO9Gh5rhvGBv",
+    "field": "text",
+    "delta": " just"
+   }
+  },
+  {
+   "type": "message.part.delta",
+   "properties": {
+    "sessionID": "ses_ROOT",
+    "messageID": "msg_ASSISTANT",
+    "partID": "prt_2232b1605001ZChO9Gh5rhvGBv",
+    "field": "text",
+    "delta": " run"
+   }
+  },
+  {
+   "type": "message.part.delta",
+   "properties": {
+    "sessionID": "ses_ROOT",
+    "messageID": "msg_ASSISTANT",
+    "partID": "prt_2232b1605001ZChO9Gh5rhvGBv",
+    "field": "text",
+    "delta": " the"
+   }
+  },
+  {
+   "type": "message.part.delta",
+   "properties": {
+    "sessionID": "ses_ROOT",
+    "messageID": "msg_ASSISTANT",
+    "partID": "prt_2232b1605001ZChO9Gh5rhvGBv",
+    "field": "text",
+    "delta": " bash"
+   }
+  },
+  {
+   "type": "message.part.delta",
+   "properties": {
+    "sessionID": "ses_ROOT",
+    "messageID": "msg_ASSISTANT",
+    "partID": "prt_2232b1605001ZChO9Gh5rhvGBv",
+    "field": "text",
+    "delta": " command"
+   }
+  },
+  {
+   "type": "message.part.delta",
+   "properties": {
+    "sessionID": "ses_ROOT",
+    "messageID": "msg_ASSISTANT",
+    "partID": "prt_2232b1605001ZChO9Gh5rhvGBv",
+    "field": "text",
+    "delta": " and"
+   }
+  },
+  {
+   "type": "message.part.delta",
+   "properties": {
+    "sessionID": "ses_ROOT",
+    "messageID": "msg_ASSISTANT",
+    "partID": "prt_2232b1605001ZChO9Gh5rhvGBv",
+    "field": "text",
+    "delta": " then"
+   }
+  },
+  {
+   "type": "message.part.delta",
+   "properties": {
+    "sessionID": "ses_ROOT",
+    "messageID": "msg_ASSISTANT",
+    "partID": "prt_2232b1605001ZChO9Gh5rhvGBv",
+    "field": "text",
+    "delta": " reply"
+   }
+  },
+  {
+   "type": "message.part.delta",
+   "properties": {
+    "sessionID": "ses_ROOT",
+    "messageID": "msg_ASSISTANT",
+    "partID": "prt_2232b1605001ZChO9Gh5rhvGBv",
+    "field": "text",
+    "delta": "."
+   }
+  },
+  {
+   "type": "message.part.delta",
+   "properties": {
+    "sessionID": "ses_ROOT",
+    "messageID": "msg_ASSISTANT",
+    "partID": "prt_2232b1605001ZChO9Gh5rhvGBv",
+    "field": "text",
+    "delta": " This"
+   }
+  },
+  {
+   "type": "message.part.delta",
+   "properties": {
+    "sessionID": "ses_ROOT",
+    "messageID": "msg_ASSISTANT",
+    "partID": "prt_2232b1605001ZChO9Gh5rhvGBv",
+    "field": "text",
+    "delta": " is"
+   }
+  },
+  {
+   "type": "message.part.delta",
+   "properties": {
+    "sessionID": "ses_ROOT",
+    "messageID": "msg_ASSISTANT",
+    "partID": "prt_2232b1605001ZChO9Gh5rhvGBv",
+    "field": "text",
+    "delta": " straightforward"
+   }
+  },
+  {
+   "type": "message.part.delta",
+   "properties": {
+    "sessionID": "ses_ROOT",
+    "messageID": "msg_ASSISTANT",
+    "partID": "prt_2232b1605001ZChO9Gh5rhvGBv",
+    "field": "text",
+    "delta": "."
+   }
+  },
+  {
+   "type": "message.part.updated",
+   "properties": {
+    "sessionID": "ses_ROOT",
+    "part": {
+     "id": "prt_2232b1605001ZChO9Gh5rhvGBv",
+     "messageID": "msg_ASSISTANT",
+     "sessionID": "ses_ROOT",
+     "type": "reasoning",
+     "text": "The user is asking me to run `touch steer.txt` and reply in one short sentence, with no other tool. Note the instruction says \"Use no other tool\", so I should just run the bash command and then reply. This is straightforward.",
+     "time": {
+      "start": 1795886355973,
+      "end": 1795886356312
+     }
+    },
+    "time": 1795886356312
+   }
+  },
+  {
+   "type": "message.part.updated",
+   "properties": {
+    "sessionID": "ses_ROOT",
+    "part": {
+     "id": "prt_2232b176d001j27LLjQHH66fRI",
+     "messageID": "msg_ASSISTANT",
+     "sessionID": "ses_ROOT",
+     "type": "tool",
+     "tool": "bash",
+     "callID": "call_00_j0R5zVlaDxp5lpX829zj1554",
+     "state": {
+      "status": "pending",
+      "input": {},
+      "raw": ""
+     }
+    },
+    "time": 1795886356333
+   }
+  },
+  {
+   "type": "message.part.updated",
+   "properties": {
+    "sessionID": "ses_ROOT",
+    "part": {
+     "type": "tool",
+     "tool": "bash",
+     "callID": "call_00_j0R5zVlaDxp5lpX829zj1554",
+     "state": {
+      "status": "running",
+      "input": {
+       "command": "touch steer.txt"
+      },
+      "time": {
+       "start": 1795886356441
+      }
+     },
+     "id": "prt_2232b176d001j27LLjQHH66fRI",
+     "sessionID": "ses_ROOT",
+     "messageID": "msg_ASSISTANT"
+    },
+    "time": 1795886356441
+   }
+  },
+  {
+   "type": "permission.asked",
+   "properties": {
+    "id": "per_2232b18e0001VxWg70vamStg1T",
+    "sessionID": "ses_ROOT",
+    "permission": "bash",
+    "patterns": [
+     "touch steer.txt"
+    ],
+    "metadata": {
+     "command": "touch steer.txt"
+    },
+    "always": [
+     "touch *"
+    ],
+    "tool": {
+     "messageID": "msg_ASSISTANT",
+     "callID": "call_00_j0R5zVlaDxp5lpX829zj1554"
+    }
+   }
+  }
+ ],
+ "on": {
+  "once": {
+   "events": [
+    {
+     "type": "message.updated",
+     "properties": {
+      "sessionID": "ses_ROOT",
+      "info": {
+       "id": "msg_STEER",
+       "role": "user",
+       "sessionID": "ses_ROOT",
+       "time": {
+        "created": 1795886356785
+       },
+       "agent": "build",
+       "model": {
+        "providerID": "deepseek",
+        "modelID": "deepseek-flash"
+       }
+      }
+     }
+    },
+    {
+     "type": "message.part.updated",
+     "properties": {
+      "sessionID": "ses_ROOT",
+      "part": {
+       "id": "prt_01a2232b1908rec00000000000",
+       "type": "text",
+       "text": "Also say the word blue in your reply.",
+       "messageID": "msg_STEER",
+       "sessionID": "ses_ROOT"
+      },
+      "time": 1795886356815
+     }
+    },
+    {
+     "type": "permission.replied",
+     "properties": {
+      "sessionID": "ses_ROOT",
+      "requestID": "per_2232b18e0001VxWg70vamStg1T",
+      "reply": "once"
+     }
+    },
+    {
+     "type": "message.part.updated",
+     "properties": {
+      "sessionID": "ses_ROOT",
+      "part": {
+       "type": "tool",
+       "tool": "bash",
+       "callID": "call_00_j0R5zVlaDxp5lpX829zj1554",
+       "state": {
+        "metadata": {
+         "output": ""
+        },
+        "status": "running",
+        "input": {
+         "command": "touch steer.txt"
+        },
+        "time": {
+         "start": 1795886356441
+        }
+       },
+       "id": "prt_2232b176d001j27LLjQHH66fRI",
+       "sessionID": "ses_ROOT",
+       "messageID": "msg_ASSISTANT"
+      },
+      "time": 1795886356912
+     }
+    },
+    {
+     "type": "message.part.updated",
+     "properties": {
+      "sessionID": "ses_ROOT",
+      "part": {
+       "type": "tool",
+       "tool": "bash",
+       "callID": "call_00_j0R5zVlaDxp5lpX829zj1554",
+       "state": {
+        "status": "completed",
+        "input": {
+         "command": "touch steer.txt"
+        },
+        "output": "(no output)",
+        "metadata": {
+         "output": "(no output)",
+         "exit": 0,
+         "truncated": false
+        },
+        "title": "touch steer.txt",
+        "time": {
+         "start": 1795886356441,
+         "end": 1795886357006
+        }
+       },
+       "id": "prt_2232b176d001j27LLjQHH66fRI",
+       "sessionID": "ses_ROOT",
+       "messageID": "msg_ASSISTANT"
+      },
+      "time": 1795886357006
+     }
+    },
+    {
+     "type": "message.part.updated",
+     "properties": {
+      "sessionID": "ses_ROOT",
+      "part": {
+       "id": "prt_2232b1a45001pasrk6fgf0jPOr",
+       "reason": "tool-calls",
+       "messageID": "msg_ASSISTANT",
+       "sessionID": "ses_ROOT",
+       "type": "step-finish",
+       "tokens": {
+        "total": 12980,
+        "input": 11227,
+        "output": 39,
+        "reasoning": 50,
+        "cache": {
+         "write": 0,
+         "read": 1664
+        }
+       },
+       "cost": 0.001742442
+      },
+      "time": 1795886357061
+     }
+    },
+    {
+     "type": "message.updated",
+     "properties": {
+      "sessionID": "ses_ROOT",
+      "info": {
+       "id": "msg_ASSISTANT",
+       "parentID": "msg_01a2232afa57rec00000000000",
+       "role": "assistant",
+       "mode": "build",
+       "agent": "build",
+       "path": {
+        "cwd": "/work/proj",
+        "root": "/"
+       },
+       "cost": 0.001742442,
+       "tokens": {
+        "total": 12980,
+        "input": 11227,
+        "output": 39,
+        "reasoning": 50,
+        "cache": {
+         "write": 0,
+         "read": 1664
+        }
+       },
+       "modelID": "deepseek-flash",
+       "providerID": "deepseek",
+       "time": {
+        "created": 1795886352446,
+        "completed": 1795886357086
+       },
+       "sessionID": "ses_ROOT",
+       "finish": "tool-calls"
+      }
+     }
+    },
+    {
+     "type": "message.updated",
+     "properties": {
+      "sessionID": "ses_ROOT",
+      "info": {
+       "id": "msg_ASSISTANT",
+       "parentID": "msg_01a2232afa57rec00000000000",
+       "role": "assistant",
+       "mode": "build",
+       "agent": "build",
+       "path": {
+        "cwd": "/work/proj",
+        "root": "/"
+       },
+       "cost": 0.001742442,
+       "tokens": {
+        "total": 12980,
+        "input": 11227,
+        "output": 39,
+        "reasoning": 50,
+        "cache": {
+         "write": 0,
+         "read": 1664
+        }
+       },
+       "modelID": "deepseek-flash",
+       "providerID": "deepseek",
+       "time": {
+        "created": 1795886352446,
+        "completed": 1795886357086
+       },
+       "sessionID": "ses_ROOT",
+       "finish": "tool-calls"
+      }
+     }
+    },
+    {
+     "type": "session.status",
+     "properties": {
+      "sessionID": "ses_ROOT",
+      "status": {
+       "type": "busy"
+      }
+     }
+    },
+    {
+     "type": "message.updated",
+     "properties": {
+      "sessionID": "ses_ROOT",
+      "info": {
+       "id": "msg_ASSISTANT_2",
+       "parentID": "msg_STEER",
+       "role": "assistant",
+       "mode": "build",
+       "agent": "build",
+       "path": {
+        "cwd": "/work/proj",
+        "root": "/"
+       },
+       "cost": 0,
+       "tokens": {
+        "input": 0,
+        "output": 0,
+        "reasoning": 0,
+        "cache": {
+         "read": 0,
+         "write": 0
+        }
+       },
+       "modelID": "deepseek-flash",
+       "providerID": "deepseek",
+       "time": {
+        "created": 1795886357099
+       },
+       "sessionID": "ses_ROOT"
+      }
+     }
+    },
+    {
+     "type": "message.updated",
+     "properties": {
+      "sessionID": "ses_ROOT",
+      "info": {
+       "role": "user",
+       "time": {
+        "created": 1795886348921
+       },
+       "agent": "build",
+       "model": {
+        "providerID": "deepseek",
+        "modelID": "deepseek-flash"
+       },
+       "summary": {
+        "diffs": []
+       },
+       "id": "msg_01a2232afa57rec00000000000",
+       "sessionID": "ses_ROOT"
+      }
+     }
+    },
+    {
+     "type": "session.status",
+     "properties": {
+      "sessionID": "ses_ROOT",
+      "status": {
+       "type": "busy"
+      }
+     }
+    },
+    {
+     "type": "message.part.updated",
+     "properties": {
+      "sessionID": "ses_ROOT",
+      "part": {
+       "id": "prt_2232b1d52001KYLqYtBZWYsYol",
+       "messageID": "msg_ASSISTANT_2",
+       "sessionID": "ses_ROOT",
+       "type": "step-start"
+      },
+      "time": 1795886357843
+     }
+    },
+    {
+     "type": "message.part.updated",
+     "properties": {
+      "sessionID": "ses_ROOT",
+      "part": {
+       "id": "prt_2232b1eaa001DgCxaflAA4y7Bz",
+       "messageID": "msg_ASSISTANT_2",
+       "sessionID": "ses_ROOT",
+       "type": "text",
+       "text": "",
+       "time": {
+        "start": 1795886358186
+       }
+      },
+      "time": 1795886358186
+     }
+    },
+    {
+     "type": "message.part.delta",
+     "properties": {
+      "sessionID": "ses_ROOT",
+      "messageID": "msg_ASSISTANT_2",
+      "partID": "prt_2232b1eaa001DgCxaflAA4y7Bz",
+      "field": "text",
+      "delta": "Created"
+     }
+    },
+    {
+     "type": "message.part.delta",
+     "properties": {
+      "sessionID": "ses_ROOT",
+      "messageID": "msg_ASSISTANT_2",
+      "partID": "prt_2232b1eaa001DgCxaflAA4y7Bz",
+      "field": "text",
+      "delta": " steer"
+     }
+    },
+    {
+     "type": "message.part.delta",
+     "properties": {
+      "sessionID": "ses_ROOT",
+      "messageID": "msg_ASSISTANT_2",
+      "partID": "prt_2232b1eaa001DgCxaflAA4y7Bz",
+      "field": "text",
+      "delta": ".txt"
+     }
+    },
+    {
+     "type": "message.part.delta",
+     "properties": {
+      "sessionID": "ses_ROOT",
+      "messageID": "msg_ASSISTANT_2",
+      "partID": "prt_2232b1eaa001DgCxaflAA4y7Bz",
+      "field": "text",
+      "delta": ","
+     }
+    },
+    {
+     "type": "message.part.delta",
+     "properties": {
+      "sessionID": "ses_ROOT",
+      "messageID": "msg_ASSISTANT_2",
+      "partID": "prt_2232b1eaa001DgCxaflAA4y7Bz",
+      "field": "text",
+      "delta": " and"
+     }
+    },
+    {
+     "type": "message.part.delta",
+     "properties": {
+      "sessionID": "ses_ROOT",
+      "messageID": "msg_ASSISTANT_2",
+      "partID": "prt_2232b1eaa001DgCxaflAA4y7Bz",
+      "field": "text",
+      "delta": " blue"
+     }
+    },
+    {
+     "type": "message.part.delta",
+     "properties": {
+      "sessionID": "ses_ROOT",
+      "messageID": "msg_ASSISTANT_2",
+      "partID": "prt_2232b1eaa001DgCxaflAA4y7Bz",
+      "field": "text",
+      "delta": " is"
+     }
+    },
+    {
+     "type": "message.part.delta",
+     "properties": {
+      "sessionID": "ses_ROOT",
+      "messageID": "msg_ASSISTANT_2",
+      "partID": "prt_2232b1eaa001DgCxaflAA4y7Bz",
+      "field": "text",
+      "delta": " included"
+     }
+    },
+    {
+     "type": "message.part.delta",
+     "properties": {
+      "sessionID": "ses_ROOT",
+      "messageID": "msg_ASSISTANT_2",
+      "partID": "prt_2232b1eaa001DgCxaflAA4y7Bz",
+      "field": "text",
+      "delta": " as"
+     }
+    },
+    {
+     "type": "message.part.delta",
+     "properties": {
+      "sessionID": "ses_ROOT",
+      "messageID": "msg_ASSISTANT_2",
+      "partID": "prt_2232b1eaa001DgCxaflAA4y7Bz",
+      "field": "text",
+      "delta": " requested"
+     }
+    },
+    {
+     "type": "message.part.delta",
+     "properties": {
+      "sessionID": "ses_ROOT",
+      "messageID": "msg_ASSISTANT_2",
+      "partID": "prt_2232b1eaa001DgCxaflAA4y7Bz",
+      "field": "text",
+      "delta": "."
+     }
+    },
+    {
+     "type": "message.part.updated",
+     "properties": {
+      "sessionID": "ses_ROOT",
+      "part": {
+       "id": "prt_2232b1eaa001DgCxaflAA4y7Bz",
+       "messageID": "msg_ASSISTANT_2",
+       "sessionID": "ses_ROOT",
+       "type": "text",
+       "text": "Created steer.txt, and blue is included as requested.",
+       "time": {
+        "start": 1795886358186,
+        "end": 1795886358276
+       }
+      },
+      "time": 1795886358287
+     }
+    },
+    {
+     "type": "message.part.updated",
+     "properties": {
+      "sessionID": "ses_ROOT",
+      "part": {
+       "id": "prt_2232b1f41001WeDU4hQQfge1O6",
+       "reason": "stop",
+       "messageID": "msg_ASSISTANT_2",
+       "sessionID": "ses_ROOT",
+       "type": "step-finish",
+       "tokens": {
+        "total": 13015,
+        "input": 203,
+        "output": 12,
+        "reasoning": 0,
+        "cache": {
+         "write": 0,
+         "read": 12800
+        }
+       },
+       "cost": 0.00007605
+      },
+      "time": 1795886358339
+     }
+    },
+    {
+     "type": "message.updated",
+     "properties": {
+      "sessionID": "ses_ROOT",
+      "info": {
+       "id": "msg_ASSISTANT_2",
+       "parentID": "msg_STEER",
+       "role": "assistant",
+       "mode": "build",
+       "agent": "build",
+       "path": {
+        "cwd": "/work/proj",
+        "root": "/"
+       },
+       "cost": 0.00007605,
+       "tokens": {
+        "total": 13015,
+        "input": 203,
+        "output": 12,
+        "reasoning": 0,
+        "cache": {
+         "write": 0,
+         "read": 12800
+        }
+       },
+       "modelID": "deepseek-flash",
+       "providerID": "deepseek",
+       "time": {
+        "created": 1795886357099,
+        "completed": 1795886358499
+       },
+       "sessionID": "ses_ROOT",
+       "finish": "stop"
+      }
+     }
+    },
+    {
+     "type": "message.updated",
+     "properties": {
+      "sessionID": "ses_ROOT",
+      "info": {
+       "id": "msg_ASSISTANT_2",
+       "parentID": "msg_STEER",
+       "role": "assistant",
+       "mode": "build",
+       "agent": "build",
+       "path": {
+        "cwd": "/work/proj",
+        "root": "/"
+       },
+       "cost": 0.00007605,
+       "tokens": {
+        "total": 13015,
+        "input": 203,
+        "output": 12,
+        "reasoning": 0,
+        "cache": {
+         "write": 0,
+         "read": 12800
+        }
+       },
+       "modelID": "deepseek-flash",
+       "providerID": "deepseek",
+       "time": {
+        "created": 1795886357099,
+        "completed": 1795886358499
+       },
+       "sessionID": "ses_ROOT",
+       "finish": "stop"
+      }
+     }
+    },
+    {
+     "type": "session.status",
+     "properties": {
+      "sessionID": "ses_ROOT",
+      "status": {
+       "type": "busy"
+      }
+     }
+    },
+    {
+     "type": "session.status",
+     "properties": {
+      "sessionID": "ses_ROOT",
+      "status": {
+       "type": "idle"
+      }
+     }
+    },
+    {
+     "type": "session.idle",
+     "properties": {
+      "sessionID": "ses_ROOT"
+     }
+    },
+    {
+     "type": "message.updated",
+     "properties": {
+      "sessionID": "ses_ROOT",
+      "info": {
+       "role": "user",
+       "time": {
+        "created": 1795886356785
+       },
+       "agent": "build",
+       "model": {
+        "providerID": "deepseek",
+        "modelID": "deepseek-flash"
+       },
+       "id": "msg_STEER",
+       "sessionID": "ses_ROOT",
+       "summary": {
+        "diffs": []
+       }
+      }
+     }
+    }
+   ]
+  }
+ }
+}

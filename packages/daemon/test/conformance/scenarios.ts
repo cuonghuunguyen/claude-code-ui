@@ -1,7 +1,7 @@
 // Scenarios of the conformance suite. Each has one engine-neutral reference sequence, written by hand (not taken from any adapter), and the fixture each adapter replays.
 import type { Feature } from "@claude-ui/protocol";
 import type { AdapterName, Fixtures, Run } from "./drivers.ts";
-import { INLINE_PROMPT } from "./drivers.ts";
+import { FORK_SPEC, INLINE_PROMPT, STEER_PROMPT, STEER_TEXT } from "./drivers.ts";
 import type { Optional, Pattern } from "./normalize.ts";
 
 export type Variant = { adapters: AdapterName[]; steps: Pattern[] };
@@ -156,5 +156,67 @@ SCENARIOS.push(
       { kind: "assistant_text", child: true },
     ],
     optional: ["thinking", "interrupted"],
+  },
+);
+
+// Fork run, rewind and steering. A fork run: Claude forks by itself (the card and its children are in the recording); OpenCode starts it through the daemon `fork` tool's call of the engine,
+// the parent turn being a held call of that tool (hand-fork-call) and the fork's own turn the recorded read (rec-inline).
+SCENARIOS.push(
+  {
+    name: "fork run with child tool calls",
+    feature: "forkRun",
+    fixtures: { claude: "fork-run", opencode1: "hand-fork-call,rec-inline", opencode2: "hand-fork-call,rec-inline" },
+    async play(run) {
+      run.start("fork a run that reads notes.txt");
+      await run.waitFor("the fork call", (p) => p.type === "subagent" && p.agentType === "fork");
+      await run.fork(FORK_SPEC);
+      if (run.adapter === "claude") {
+        // The parent answers after the fork's end notice, a turn the CLI starts itself: wait for it before the session settles.
+        await run.waitFor("the answer after the fork run", () => {
+          const done = run.events.findIndex((e) => e.part.type === "subagent" && e.part.status === "done");
+          return done >= 0 && run.events.slice(done + 1).some((e) => e.part.type === "assistant_text" && !e.part.parentId);
+        });
+      } else await run.session.interrupt();
+      await run.settle();
+    },
+    expected: [
+      { adapters: ["claude"], steps: [{ kind: "user_text", child: false }, { kind: "subagent", fork: true, status: "done" }, { kind: "tool", status: "done", child: true }, { kind: "tool_result", error: false, child: true }, { kind: "assistant_text", child: true }, { kind: "assistant_text", child: false }] },
+      { adapters: ["opencode1", "opencode2"], steps: [{ kind: "user_text", child: false }, { kind: "subagent", fork: true }, { kind: "tool", tool: "Read", status: "done", child: true }, { kind: "tool_result", error: false, child: true }, { kind: "assistant_text", child: true }] },
+    ],
+    optional: ["thinking", "interrupted", { kind: "user_text", child: true }, { kind: "tool", status: "done", child: true }, { kind: "tool_result", error: false, child: true }, { kind: "assistant_text", child: false }, { kind: "tool_result", error: false, child: false }],
+  },
+  {
+    name: "rewind the conversation to a prompt",
+    feature: "rewind",
+    fixtures: { claude: "two-turn-text", opencode1: "text,text", opencode2: "rec-plain,rec-plain" },
+    async play(run) {
+      await run.prompt("first");
+      await run.prompt("second");
+      const second = run.events.map((e) => e.part).filter((p) => p.type === "user_text" && !p.parentId).at(-1)!;
+      const preview = await run.session.previewRewind(second.id);
+      if (preview.modes && !preview.modes.includes("conversation")) throw new Error(`no conversation rewind: ${preview.modes}`);
+      await run.session.rewind(second.id, "conversation");
+    },
+    // The second prompt and its answer are cut, the first stay; the marker follows them.
+    expected: [{ kind: "user_text" }, { kind: "assistant_text" }, { kind: "rewind" }],
+    optional: ["thinking", "tool", "tool_result"],
+  },
+  {
+    name: "steering message while a turn runs",
+    feature: "steering",
+    manual: true,
+    fixtures: { claude: "rec-steer", opencode1: "rec-steer", opencode2: "rec-steer" },
+    async play(run) {
+      run.start(STEER_PROMPT);
+      await run.waitFor("a permission request", (p) => p.type === "permission_request" && !p.settled);
+      // The turn runs (held by the request): a prompt is a steering message to it.
+      run.session.prompt(STEER_TEXT);
+      const ask = run.events.map((e) => e.part).find((p) => p.type === "permission_request")!;
+      if (ask.type !== "permission_request" || !run.session.respond(ask.requestId, { decision: "allow" })) throw new Error("the request was not pending");
+      await run.settle();
+    },
+    // One turn: the steering message shows as a second prompt in it, and the turn ends with an answer, no interrupt, no failure.
+    expected: [{ kind: "user_text" }, { kind: "tool", tool: "Bash", status: "done" }, { kind: "permission", tool: "Bash", settled: true, decision: "allow" }, { kind: "user_text" }, { kind: "tool_result", error: false }, { kind: "assistant_text" }],
+    optional: ["thinking", "assistant_text"],
   },
 );
