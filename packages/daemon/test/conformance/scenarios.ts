@@ -13,6 +13,8 @@ export type Scenario = {
   fixtures: Fixtures;
   /** The scenario answers permission requests itself (see OpenOptions). */
   manual?: boolean;
+  /** The files a rewind restores, as the runtime reports them (see OpenOptions). */
+  changed?: string[];
   play(run: Run): Promise<void>;
   /** The reference sequence; a list of variants when adapters legitimately show the same thing in different parts: each adapter may match only the variants that name it. */
   expected: Pattern[] | Variant[];
@@ -265,5 +267,52 @@ SCENARIOS.push(
       { kind: "assistant_text", child: true },
     ],
     optional: ["thinking", "interrupted"],
+  },
+);
+
+// Background subagent and file rewind. A background subagent: the call returns at once, the card runs until the child ended, and the parent reports back in a turn the engine did not start
+// by a prompt (Claude: the CLI starts it; OpenCode 1 answers in the same busy period, OpenCode 2 in a second turn). File rewind: the engine asks its runtime to restore the files of a prompt.
+SCENARIOS.push(
+  {
+    name: "background subagent reports back",
+    feature: "backgroundSubagents",
+    fixtures: { claude: "rec-subagent-bg", opencode1: "rec-subagent-bg", opencode2: "rec-subagent" },
+    async play(run) {
+      run.start("have a background subagent read notes.txt");
+      // The answer after the card ended is the report-back: the session may be idle before it (Claude, OpenCode 1), so settle only after it.
+      await run.waitFor("the report after the background subagent", () => {
+        const done = run.events.findIndex((e) => e.part.type === "subagent" && e.part.status === "done");
+        return done >= 0 && run.events.slice(done + 1).some((e) => e.part.type === "assistant_text" && !e.part.parentId);
+      });
+      await run.settle();
+    },
+    expected: [
+      { kind: "user_text", child: false },
+      { kind: "subagent", status: "done", fork: false },
+      { kind: "tool", tool: "Read", status: "done", child: true },
+      { kind: "tool_result", error: false, child: true },
+      { kind: "assistant_text", child: true },
+      { kind: "assistant_text", child: false },
+    ],
+    optional: ["thinking", { kind: "assistant_text", child: false }, { kind: "tool_result", error: false, child: false }, { kind: "user_text", child: true }],
+  },
+  {
+    name: "rewind the files and the conversation to a prompt",
+    feature: "fileRewind",
+    fixtures: { claude: "two-turn-text", opencode1: "text,text", opencode2: "rec-plain,rec-plain" },
+    changed: ["notes.txt"],
+    async play(run) {
+      await run.prompt("first");
+      await run.prompt("second");
+      const second = run.events.map((e) => e.part).filter((p) => p.type === "user_text" && !p.parentId).at(-1)!;
+      const preview = await run.session.previewRewind(second.id);
+      if (preview.filesChanged.join() !== "notes.txt") throw new Error(`the preview lists ${JSON.stringify(preview.filesChanged)}, not notes.txt`);
+      if (preview.modes && !preview.modes.includes("both")) throw new Error(`no rewind of files with the conversation: ${preview.modes}`);
+      await run.session.rewind(second.id, "both");
+      // The runtime was told to restore the files of the rewound prompt, not another one.
+      if (run.filesRestored().join() !== second.id) throw new Error(`the files restored for ${JSON.stringify(run.filesRestored())}, not for ${second.id}`);
+    },
+    expected: [{ kind: "user_text" }, { kind: "assistant_text" }, { kind: "rewind" }],
+    optional: ["thinking", "tool", "tool_result"],
   },
 );

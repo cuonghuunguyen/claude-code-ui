@@ -19,8 +19,11 @@ export function fixtureTurns(file: URL): Line[][] {
   return turns.filter((t) => t.length > 0);
 }
 
+/** What the player answers a file rewind with: `changed` are the files a rewind restores (none = a checkpoint with no change); `rewound` hears every `rewindFiles` call. */
+export type RewindHooks = { changed?: string[]; rewound?: (userMessageId: string, dryRun: boolean) => void };
+
 /** `query` option of a Session: turn n of the fixture answers the n-th prompt. */
-export const fixtureQuery = (file: URL) => {
+export const fixtureQuery = (file: URL, rewind: RewindHooks = {}) => {
   const turns = fixtureTurns(file);
   return ({ prompt, options }: { prompt: AsyncIterable<SDKUserMessage> | string; options?: { canUseTool?: CanUseTool } }) => {
     // The recorder's Stop: the turn goes on after the engine called interrupt().
@@ -94,7 +97,11 @@ export const fixtureQuery = (file: URL) => {
       }
     })();
     return Object.assign(q, {
-      rewindFiles: async () => ({ canRewind: true, filesChanged: [], insertions: 0, deletions: 0 }),
+      rewindFiles: async (id: string, o?: { dryRun?: boolean }) => {
+        rewind.rewound?.(id, !!o?.dryRun);
+        const files = rewind.changed ?? [];
+        return { canRewind: true, filesChanged: files, insertions: files.length, deletions: 0 };
+      },
       setModel: async () => {},
       setPermissionMode: async () => {},
       applyFlagSettings: async () => {},

@@ -1,0 +1,36 @@
+// The proof of every support-table feature (ADR 0012): a scenario of scenarios.ts, a check of conformance.test.ts, or "flag only" with the reason the feature
+// has no behaviour of an Engine session to run. `Record<Feature, Proof>` fails to compile when a feature has no entry; conformance.test.ts fails when an entry names nothing.
+import type { Feature } from "@claude-ui/protocol";
+
+export type Proof = { scenario: string } | { check: string } | { flagOnly: string };
+
+/** The names of the checks that prove a feature (each is a test of the `describe.each` of every adapter). */
+export const CHECKS = {
+  deniedRetry: "Allow and retry follows its support table entry",
+  agents: "agents follow the support table entry",
+  effort: "effort follows the support table entry",
+  contextUsage: "context usage follows the support table entry",
+} as const;
+
+export const PROOFS: Record<Feature, Proof> = {
+  shell: { scenario: "bash mode" },
+  permissions: { scenario: "permission request allowed once" },
+  questions: { scenario: "question answered" },
+  interrupt: { scenario: "interrupt ends the turn" },
+  subagents: { scenario: "subagent run with child tool calls" },
+  backgroundSubagents: { scenario: "background subagent reports back" },
+  inlineTask: { scenario: "inline task with child tool calls" },
+  forkRun: { scenario: "fork run with child tool calls" },
+  rewind: { scenario: "rewind the conversation to a prompt" },
+  fileRewind: { scenario: "rewind the files and the conversation to a prompt" },
+  steering: { scenario: "steering message while a turn runs" },
+  deniedRetry: { check: CHECKS.deniedRetry },
+  agents: { check: CHECKS.agents },
+  effort: { check: CHECKS.effort },
+  contextUsage: { check: CHECKS.contextUsage },
+  aside: { flagOnly: "The Aside is a forked Session the daemon opens (aside.open, the catalogue's forkForAside), not a call of the running EngineSession." },
+  planMeter: { flagOnly: "Plan usage is read per Claude account by the daemon (plan-usage.ts), not by a Session." },
+  account: { flagOnly: "The account is a daemon setting chosen when a query starts, not a Session behaviour." },
+  providers: { flagOnly: "Provider sign-in and the model list are catalogue calls per Side, not a Session behaviour." },
+  slashCommands: { flagOnly: "No reader in the web app or the daemon; the flag stays on the wire for older clients." },
+};

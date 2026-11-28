@@ -65,6 +65,7 @@ export type EngineCapabilities = {
   /** What the config dialogs (MCP servers, skills, plugins) can do on this Engine. Absent = Claude's full set. */
   config?: ConfigCapabilities;
 };
+/** The wire fallback for a daemon that sends no capabilities (`capabilitiesOf`): not an Engine's flags. Each Engine's flags derive from its support table (`capabilitiesFromSupport`). */
 export const ALL_CAPABILITIES: EngineCapabilities = { permissionModes: PERMISSION_MODES, effort: true, rewind: true, fork: true, steering: true, slashCommands: true, planMeter: true, account: true, contextUsage: true, shell: true };
 /** The session's flags; absent (a daemon before Engines) = ALL_CAPABILITIES. */
 export const capabilitiesOf = (s: { capabilities?: EngineCapabilities; engine?: Engine }): EngineCapabilities =>

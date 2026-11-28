@@ -3,7 +3,7 @@
 // Per-connection state: the session subscriptions and feeds and the running transcript search; `close` releases them.
 import { existsSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join } from "node:path";
-import { DEFAULT_ENGINE, ENGINES, EFFORTS, imageBlock, KNOWN_HASH_MAX, LOCAL_SIDE, KNOWN_ID_MAX, KNOWN_MAX, MAX_SEARCH_CHARS, MIN_SEARCH_CHARS, MAX_UPLOAD_BYTES, PERMISSION_MODES, BACK_MARKS_MAX, type AsideOpenResult, type PromptResult, type QuickCompactResult, type RewindMode, type SessionIdsResult } from "@claude-ui/protocol";
+import { DEFAULT_ENGINE, ENGINES, EFFORTS, imageBlock, KNOWN_HASH_MAX, LOCAL_SIDE, KNOWN_ID_MAX, KNOWN_MAX, MAX_SEARCH_CHARS, MIN_SEARCH_CHARS, isSupported, MAX_UPLOAD_BYTES, PERMISSION_MODES, BACK_MARKS_MAX, type AsideOpenResult, type PromptResult, type QuickCompactResult, type RewindMode, type SessionIdsResult } from "@claude-ui/protocol";
 import type { SessionsTypes } from "./areas.ts";
 import type { DaemonContext } from "./daemon-context.ts";
 import type { Area, Connection, Handlers, Msg, Respond } from "./dispatch.ts";
@@ -13,6 +13,7 @@ import { transcriptFile } from "./claude-catalogue.ts";
 import { searchTranscripts } from "./content-search.ts";
 import { DeniedRetryError } from "./denied-retry.ts";
 import { EngineError, isModel } from "./engine-catalogue.ts";
+import { UnsupportedError } from "./engine.ts";
 import { real } from "./fd-check.ts";
 import { createFeeds } from "./feed.ts";
 import { localSettingsFile } from "./local-settings.ts";
@@ -123,7 +124,11 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     const cwd = typeof msg.cwd === "string" && allowed(msg.cwd);
     if (!cwd) return r.fail("cwd_not_allowed", `outside the allowlisted roots: ${msg.cwd}`);
     try {
-      if (typeof msg.sessionId === "string") void (await find(r, msg.sessionId))?.refreshAgents();
+      if (typeof msg.sessionId === "string") {
+        const s = await find(r, msg.sessionId);
+        // An Engine whose `agents` is a gap has none to read: the web never asks (the chooser needs the flag).
+        if (s && isSupported(s.support.agents)) void s.refreshAgents().catch(() => {});
+      }
       const catalogue = catalogues.byName(msg.engine ?? DEFAULT_ENGINE);
       if (!catalogue) return r.fail("bad_request", `no engine ${msg.engine}`);
       return r.reply(await catalogue.agents(cwd));
@@ -335,7 +340,7 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     try {
       await s.setAgent(msg.agent);
     } catch (e) {
-      return r.fail("set_failed", (e as Error).message);
+      return r.fail(e instanceof UnsupportedError ? e.code : "set_failed", (e as Error).message);
     }
     return r.reply({ session: s.info() });
   };

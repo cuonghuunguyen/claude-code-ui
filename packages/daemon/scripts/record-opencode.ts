@@ -1,5 +1,5 @@
 // Records the event stream of a real OpenCode server running one scenario, into <out>/<scenario>.events.jsonl (cut it with scripts/cut-turn.ts).
-// Usage: npm run record-opencode -w @claude-ui/daemon -- --v1|--v2 --bin <opencode binary> --scenario plain|permission|question|interrupt|subagent|inline|steer --out <dir>
+// Usage: npm run record-opencode -w @claude-ui/daemon -- --v1|--v2 --bin <opencode binary> --scenario plain|permission|question|interrupt|subagent|subagent-bg|inline|steer --out <dir>
 //          [--model deepseek/deepseek-flash] [--auth <auth.json>]
 // The server is started by the daemon's own code (opencode-server.ts), in a scratch folder with its own XDG dirs. The OpenCode login is not copied: <out>/data/opencode/auth.json
 // is a symlink to the original (--auth, default ~/.local/share/opencode/auth.json). Sessions are created and answered the way the engines do (rules of the "default" mode).
@@ -21,6 +21,8 @@ const SCENARIOS = {
   interrupt: { prompt: "Write a 600 word essay about rivers. Do not use tools." },
   // A subagent that reads a file of the scratch folder (a read in the folder asks for no permission). OpenCode 1 names the tool `task`, OpenCode 2 `subagent`.
   subagent: { prompt: "Start one subagent (the task or subagent tool, agent general) that reads the file notes.txt with its read tool and reports the first line. After it reported, reply with one short sentence. Use no other tool." },
+  // A background subagent: OpenCode 1 `task` with its `background` option (the call returns at once, the parent reports when the child ended); OpenCode 2's `subagent` is background-only (as `subagent`).
+  "subagent-bg": { prompt: "Start one subagent in the background (the task tool with background true, or the subagent tool, agent general) that reads the file notes.txt with its read tool and reports the first line. When it reported back, reply with one short sentence. Use no other tool." },
   // What an inline task run does: a plain session turn with one read tool call (the engine's inline run creates such a session). Cut like any turn.
   inline: { prompt: "Use the read tool to read the file notes.txt, then reply with the first line of it in one short sentence. Use no other tool." },
   // Steering: the Bash call asks; the recorder sends a second prompt while the turn waits for the answer, then allows once.
@@ -36,7 +38,7 @@ const scenarioName = arg("--scenario") as Name | undefined;
 const outDir = arg("--out");
 const modelArg = arg("--model") ?? "deepseek/deepseek-flash";
 const auth = resolve(arg("--auth") ?? join(homedir(), ".local/share/opencode/auth.json"));
-if (!major || !bin || !scenarioName || !SCENARIOS[scenarioName] || !outDir) (console.error("usage: record-opencode --v1|--v2 --bin <opencode> --scenario plain|permission|question|interrupt|subagent|inline|steer --out <dir> [--model p/m] [--auth file]"), process.exit(2));
+if (!major || !bin || !scenarioName || !SCENARIOS[scenarioName] || !outDir) (console.error("usage: record-opencode --v1|--v2 --bin <opencode> --scenario plain|permission|question|interrupt|subagent|subagent-bg|inline|steer --out <dir> [--model p/m] [--auth file]"), process.exit(2));
 // ADR 0002 and the owner's rule: the paid DeepSeek model, never a free one.
 if (modelArg !== "deepseek/deepseek-flash") (console.error(`refusing the model ${modelArg}: recordings use deepseek/deepseek-flash (DeepSeek V4.1 Flash)`), process.exit(2));
 if (!existsSync(auth)) (console.error(`no OpenCode login at ${auth}`), process.exit(2));
@@ -174,7 +176,7 @@ try {
   }
   await wait("the turn to end", ended);
   // A subagent goes on after the parent's turn ended (OpenCode 2 reports back with a second turn): wait until the stream is quiet.
-  if (scenarioName === "subagent") {
+  if (scenarioName === "subagent" || scenarioName === "subagent-bg") {
     let last = entries.length;
     let quietSince = Date.now();
     await wait("a quiet stream", () => (entries.length !== last ? ((last = entries.length), (quietSince = Date.now()), false) : Date.now() - quietSince > 8000), 300_000);

@@ -2,7 +2,7 @@
 // stream of the server feeds every open session; prompts, permissions and questions go back as HTTP calls.
 import { limitOfApiError, type LimitStop } from "./opencode-limit.ts";
 import { randomUUID } from "node:crypto";
-import { agentMentions, capabilitiesFromSupport, permissionModesFor, type Effort, type EffortLevel, type EngineCapabilities, type ModelInfo, type PermissionMode, type PermissionUpdate, type Question, type RewindMode, type RewindPreview, type SlashCommand, type SupportTable } from "@claude-ui/protocol";
+import { agentMentions, capabilitiesFromSupport, gapReason, permissionModesFor, type ConfigCapabilities, type Effort, type EffortLevel, type EngineCapabilities, type ModelInfo, type PermissionMode, type PermissionUpdate, type Question, type RewindMode, type RewindPreview, type SlashCommand, type SupportTable } from "@claude-ui/protocol";
 import { ASIDE_NO_EDIT } from "./aside.ts";
 import { DeniedRetryError, NO_AUTO_MODE } from "./denied-retry.ts";
 import type { Engine, EngineSession, Reply, Restored } from "./engine.ts";
@@ -25,9 +25,14 @@ import type { Session, SessionOpts, SessionSettings } from "./session.ts";
 export const OPENCODE_MODES: PermissionMode[] = ["config", "default", "acceptEdits", "dontAsk", "plan", "bypassPermissions"];
 /** Modes offered: config first (the default, GH-705); plan is the plan agent (GH-684). */
 export const OPENCODE_PERMISSION_MODES: PermissionMode[] = ["config", "default", "acceptEdits", "dontAsk", "bypassPermissions"];
-/** What OpenCode 1 has: every feature of the table. */
-export const OPENCODE_SUPPORT: SupportTable = { shell: "supported", permissions: "supported", questions: "supported", interrupt: "supported", subagents: "supported", inlineTask: "supported", deniedRetry: { gap: NO_AUTO_MODE }, forkRun: "supported", rewind: "supported", steering: "supported" };
-export const OPENCODE_CAPABILITIES: EngineCapabilities = capabilitiesFromSupport(OPENCODE_SUPPORT, { permissionModes: OPENCODE_PERMISSION_MODES, agents: true, providers: true, effort: true, fork: true, slashCommands: true, planMeter: false, account: false, contextUsage: true, config: { mcpScopes: ["project", "user"], pluginRemoveScopes: ["project", "user"], mcpTransports: ["stdio", "http"], skillStates: ["on", "ask", "off"], gaps: { mcpTools: "OpenCode does not list the tools of a server.", skillTokens: "OpenCode does not report a token count.", pluginSwitch: "OpenCode has no switch for a plugin. Uninstall removes it from opencode.json.", pluginUpdate: "OpenCode has no update for a plugin.", pluginCatalog: "OpenCode has no plugin catalog. Type an npm package or a path.", pluginRemoveScope: "A plugin found in a plugins folder (.opencode/plugins or ~/.config/opencode/plugins) is removed by deleting its file.", pluginStatus: "OpenCode reports no load result or error for a plugin.", marketplaces: "OpenCode has no marketplaces." } } });
+/** What OpenCode 1 has: every feature of the table except the Claude account features. */
+export const OPENCODE_SUPPORT: SupportTable = {
+  shell: "supported", permissions: "supported", questions: "supported", interrupt: "supported", deniedRetry: { gap: NO_AUTO_MODE }, subagents: "supported", backgroundSubagents: "supported", inlineTask: "supported", forkRun: "supported", rewind: "supported", fileRewind: "supported", steering: "supported",
+  effort: "supported", aside: "supported", agents: "supported", contextUsage: "supported", planMeter: { gap: "OpenCode reports no plan usage." }, account: { gap: "OpenCode has no Claude account switch; providers sign in instead." }, providers: "supported", slashCommands: "supported",
+};
+/** What the config dialogs (MCP servers, skills, plugins) can do on OpenCode 1. */
+export const OPENCODE_CONFIG: ConfigCapabilities = { mcpScopes: ["project", "user"], pluginRemoveScopes: ["project", "user"], mcpTransports: ["stdio", "http"], skillStates: ["on", "ask", "off"], gaps: { mcpTools: "OpenCode does not list the tools of a server.", skillTokens: "OpenCode does not report a token count.", pluginSwitch: "OpenCode has no switch for a plugin. Uninstall removes it from opencode.json.", pluginUpdate: "OpenCode has no update for a plugin.", pluginCatalog: "OpenCode has no plugin catalog. Type an npm package or a path.", pluginRemoveScope: "A plugin found in a plugins folder (.opencode/plugins or ~/.config/opencode/plugins) is removed by deleting its file.", pluginStatus: "OpenCode reports no load result or error for a plugin.", marketplaces: "OpenCode has no marketplaces." } };
+export const OPENCODE_CAPABILITIES: EngineCapabilities = capabilitiesFromSupport(OPENCODE_SUPPORT, { permissionModes: OPENCODE_PERMISSION_MODES, config: OPENCODE_CONFIG });
 
 export type Rule = { permission: string; pattern: string; action: "allow" | "ask" | "deny" };
 /** An entry of `GET /agent`. */
@@ -509,10 +514,10 @@ class OpenCodeSession implements EngineSession {
   }
   /** Auto mode is Claude's (EngineCapabilities.permissionModes has no auto). */
   allowDenied(_toolUseId: string): string | undefined {
-    throw new DeniedRetryError("unsupported", NO_AUTO_MODE);
+    throw new DeniedRetryError("unsupported", gapReason(OPENCODE_SUPPORT.deniedRetry)!);
   }
   alwaysAllowDenied(_toolUseId: string, _scope: "session" | "local"): Promise<string | undefined> {
-    throw new DeniedRetryError("unsupported", NO_AUTO_MODE);
+    throw new DeniedRetryError("unsupported", gapReason(OPENCODE_SUPPORT.deniedRetry)!);
   }
 
   async setEffort(effort: Effort) {

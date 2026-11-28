@@ -165,6 +165,10 @@ export class Session {
   /** The Engine runtime of this session (engine use). */
   readonly run: EngineSession;
   private readonly engine: Engine;
+  /** What this session's Engine has and lacks (ADR 0012). */
+  get support() {
+    return this.engine.support;
+  }
 
   constructor(
     readonly cwd: string,
@@ -342,7 +346,7 @@ export class Session {
     return this.run.prompt(text, images);
   }
   localDraft() {
-    return this.run.localDraft?.();
+    return this.run.localDraft();
   }
   setModel(model: string) {
     return this.run.setModel(model);

@@ -1,6 +1,6 @@
 # Engine interface with capability flags, not per-engine UI
 
-Sessions run on an Engine (Claude or OpenCode) behind one daemon interface that emits the shared Part/Event stream. The web app shows one UI and reads capability flags from the session info (permission modes, effort, rewind, fork, steering, slash commands, plan meter, account, shell) to hide or disable controls; it never branches on the engine name.
+Sessions run on an Engine (Claude or OpenCode) behind one daemon interface that emits the shared Part/Event stream. The web app shows one UI and reads capability flags from the session info, each derived from the adapter's support table (permission modes, effort, rewind, fork, steering, slash commands, plan meter, account, shell) to hide or disable controls; it never branches on the engine name.
 
 Considered: a second Session class and OpenCode-specific Part types (duplicates every feature, UI forks); emulating missing features in the daemon (fake checkpoints and plan meter, diverges from the Engine's truth). Capability flags make "full parity" mean "every feature the Engine supports", and a new Engine only fills the flags.
 
@@ -11,7 +11,7 @@ Considered: a second Session class and OpenCode-specific Part types (duplicates 
 
 ## Amendment: support tables and the conformance suite
 
-A capability flag is no longer written by hand per adapter. Each adapter (Claude, OpenCode 1, OpenCode 2) has a support table (`Engine.support`, type `SupportTable` in `packages/protocol/src/support.ts`): per feature, `"supported"` or `{ gap: reason }`. The flags of `EngineCapabilities` derive from it (`capabilitiesFromSupport`); the wire shape does not change, and the gap reason stays in the daemon. A flag not yet covered by a table stays hand-written until its feature joins the table.
+A capability flag is no longer written by hand per adapter. Each adapter (Claude, OpenCode 1, OpenCode 2) has a support table (`Engine.support`, type `SupportTable` in `packages/protocol/src/support.ts`): per feature, `"supported"` or `{ gap: reason }`. The flags of `EngineCapabilities` derive from it (`capabilitiesFromSupport`); the wire shape does not change, and the gap reason stays in the daemon. Every boolean flag derives from the table (`FLAG_OF`); an adapter writes only data (`permissionModes`, `config`), and a flag written by hand in an adapter is a type error. `aside` is the table name of the wire flag `fork` (the Aside, not a Fork run).
 
 The engine conformance suite (`packages/daemon/test/conformance`) runs every scenario against every adapter, replaying recorded fixtures through a whole `Session`, and compares the Parts it emits with one hand-written, engine-neutral reference sequence per scenario (structure only: part kinds, tool status, error flags; no text, ids or timestamps). A scenario whose feature is a gap for the adapter is skipped, the reason in the test name.
 
@@ -23,3 +23,15 @@ The engine conformance suite (`packages/daemon/test/conformance`) runs every sce
 - Fork run, rewind and steering are table features (`forkRun`, `rewind`, `steering`). `rewind` and `steering` set their flags (`FLAG_OF`); `forkRun` has no flag (the daemon offers its `fork` tool by Engine). The parent turn of a fork run on OpenCode is hand-written like the inline task's (`hand-fork-call`); Claude's fork run is a recording.
 - A method an Engine reaches another way is not a gap: Claude runs a fork run with its own Agent tool, so `forkRun` is `supported` (the scenario replays its recording) and its `EngineSession.forkRun`, the daemon tool's path, throws. No `EngineSession` method is optional.
 - A rewind is compared as the web app's part index applies it: the steps from its prompt on are dropped and a `rewind` step stays.
+- `localDraft` is required like every method: Claude runs no local command (its `prompt()` always returns an id), so its answer is "no draft", which is the truth and not a placeholder, and it has no table entry. `setAgent` and `refreshAgents` of Claude throw the reason of its `agents` gap (`gap()`); callers check the table first (`area-sessions.ts`), so nothing reaches the throw in normal use.
+- Background subagents and file rewind are table features without a flag (`backgroundSubagents`, `fileRewind`): a recording proves the first on every adapter (OpenCode 1.19.5 runs `task` with `background`; OpenCode 2's `subagent` is background-only), the second runs a rewind of files with the conversation against a runtime that reports changed files (Claude `rewindFiles`, OpenCode's revert).
+
+## Parity is enforced by the conformance suite
+
+Each feature of the table has one proof, listed in `packages/daemon/test/conformance/proofs.ts` (`Record<Feature, Proof>`: a feature without an entry does not compile):
+
+- a scenario: the same recorded turns through every adapter, compared with one reference sequence;
+- a check: a test that the engine's behaviour follows its table entry (Allow and retry, agents, effort, context usage), for a feature no recording shows or one that has no Part of its own;
+- "flag only", with the reason the feature has no behaviour of an Engine session to run (`aside`, `planMeter`, `account`, `providers`, `slashCommands`: the daemon or the catalogue does it, not a Session).
+
+The suite fails when a `supported` feature's scenario or check fails, and when a proof names no scenario or check (a meta test). A `gap` skips the scenario and states the reason in the test name; the method of a gap throws the table's reason (`gap()`), so no `EngineSession` method is optional and none is a silent no-op. A new Engine adapter fills a table and passes the suite; a feature added to the table needs an entry for every adapter and a proof.
