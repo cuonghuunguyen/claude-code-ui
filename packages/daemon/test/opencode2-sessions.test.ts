@@ -217,6 +217,19 @@ describe("OpenCode 2 sessions", { timeout: TEST_MS }, () => {
     expect(d.requests("POST", new RegExp(`/permission/${second.requestId}/reply$`))[0]!.body).toEqual({ decision: "always" });
   });
 
+  it("Stop interrupts the running turn: one interrupted marker, no turn result, no warning notice, idle", async () => {
+    const d = await boot({ script: ["hold"] });
+    const s = await d.open();
+    await s.prompt("work");
+    await until(() => !!s.find("assistant_text", (p) => p.text === "working"));
+    await d.ok({ type: "session.interrupt", sessionId: s.id });
+    await until(() => s.states().at(-1) === "idle");
+    await sleep(100);
+    expect(s.parts().filter((p) => p.type === "turn_interrupted")).toHaveLength(1);
+    expect(s.parts().some((p) => p.type === "turn_result")).toBe(false);
+    expect(s.parts().some((p) => p.type === "notice")).toBe(false);
+  });
+
   it("Stop while the prompt is still being prepared ends the turn at once and the prompt is never sent", async () => {
     // An effort needs the model list; the fake answers it after 600 ms, so the prompt is being prepared.
     const d = await boot({ script: ["hold"], env: { FAKE_OPENCODE2_MODEL_DELAY: "600" } });

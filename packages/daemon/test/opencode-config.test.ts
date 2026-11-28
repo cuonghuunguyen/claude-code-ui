@@ -832,6 +832,7 @@ describe("OpenCode config saved while a session of the folder is busy", { timeou
     expect(applied(r)).toBe(false);
     expect(d.requests("POST", "/instance/dispose")).toHaveLength(0);
     // OpenCode still has the old rule until a dispose: the list keeps showing what the user saved.
+    if (kind === "plugins") expect(strip(d.file("opencode.jsonc")).plugin).toContain("later");
     if (kind === "skills") expect((await d.ok({ type: "skills.list", cwd: d.project, engine: "opencode" })).skills.find((s: any) => s.name === "review").state).toBe("off");
     // The turn ends: the session is idle and the folder is reloaded without another change of the user.
     await status({});

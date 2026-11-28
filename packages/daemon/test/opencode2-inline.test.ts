@@ -238,7 +238,7 @@ describe("OpenCode 2 inline task", () => {
     await sleep(0);
     expect(r.emitted.filter((p) => p.id === "c1").at(-1)).toMatchObject({ type: "tool_call", status: "denied", parentId: "call_1" });
     child("session.execution.succeeded");
-    expect(await done).toMatchObject({ status: "denied", denied: ["Bash: rm x"] });
+    expect(await done).toMatchObject({ status: "denied", denied: ["Bash: rm x"], error: "The user denied Bash: rm x." });
   });
 
   it("a denial the run worked around stays done with the denied list; a rule denial (permission.rejected) is listed once and its card is denied under the call", async () => {

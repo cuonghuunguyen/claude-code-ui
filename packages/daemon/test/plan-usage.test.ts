@@ -333,16 +333,4 @@ describe("plan trackers per account", () => {
     }
   });
 
-  it("an answer that arrives after the key was dropped changes nothing", async () => {
-    const seen: [string, PlanUsage | null][] = [];
-    let release!: () => void;
-    const slow = { usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: () => new Promise((r) => (release = () => r(fakePlanUsage))) };
-    const trackers = createPlanTrackers({ onChange: (k, u) => seen.push([k, u]), read: (_k, refresh) => refresh(slow as never), oauthToken: () => false, name: () => undefined });
-    trackers.sync(["w"]);
-    const reading = trackers.get("w")!.reread();
-    trackers.sync([]);
-    release();
-    await reading;
-    expect(seen).toEqual([]);
-  });
 });

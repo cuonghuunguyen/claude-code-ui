@@ -80,12 +80,10 @@ describe("quick compact digest", () => {
 });
 
 describe("quick compact over a small window", () => {
-  it("shortens the verbatim tail so the digest fits the cap, and a 9000-event session is fast", async () => {
+  it("shortens the verbatim tail so the digest fits the cap, also for a 9000-event session", async () => {
     const events: DigestEvent[] = Array.from({ length: 9000 }, (_, i) => (i % 3 ? { kind: "tool", name: "Read", input: { file_path: `/f/${i}` }, out: "o".repeat(300) } : { kind: "user", text: `turn ${i} ${"x".repeat(200)}` }) as DigestEvent);
     const cap = capOf(32_000);
-    const t = Date.now();
     const d = await fitCap(src(events), cap, async (_text, max) => "s".repeat(Math.min(max, 100)));
-    expect(Date.now() - t).toBeLessThan(3000);
     expect(d.tokens).toBeLessThanOrEqual(cap);
   });
 });

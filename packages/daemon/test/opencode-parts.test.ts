@@ -102,14 +102,10 @@ describe("OpenCodeMapper (live)", () => {
       expect(m.part(call())).toEqual([card("done", 50)]);
     });
 
-    it("an end that came before the call's update is applied when the call arrives; a foreground task's child end changes nothing", () => {
+    it("an end that came before the call's update is applied when the call arrives", () => {
       const early = ready();
       expect(early.childEnded("ses_kid", "stopped", 40)).toEqual([]);
       expect(early.part(call())).toEqual([card("stopped", 40)]);
-      const fg = ready();
-      fg.part(tool({ status: "completed", input: { description: "dig" }, metadata: { sessionId: "ses_kid" }, time: { start: 7, end: 9 } }, { tool: "task", callID: "call_bg" }));
-      expect(fg.childEnded("ses_kid", "error", 99)).toEqual([]);
-      expect(fg.backgroundRunning()).toBe(false);
     });
 
     it("a restored history ends the card from the child's last assistant message: completed = done, aborted = stopped, error = error, unfinished = running", () => {

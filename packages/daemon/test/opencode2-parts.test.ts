@@ -38,6 +38,15 @@ it("a turn has the same part ids live and from storage: reasoning, text and tool
   expect([...liveParts].reverse().find((p) => p.id === "call_1")).toMatchObject({ tool: "Read", input: { file_path: "a.txt" }, status: "done" });
 });
 
+it("a turn's tokens are the sum of its steps (reasoning counts as output, cache write is cache creation), its cost too, and a new turn starts from zero", () => {
+  const m = new OpenCode2Mapper();
+  m.step("m1", { input: 10, output: 5, reasoning: 2, cache: { read: 1, write: 0 } }, 0.5);
+  m.step("m2", { input: 20, output: 10, reasoning: 0, cache: { read: 0, write: 3 } }, 0.25);
+  expect(m.turn()).toEqual({ usage: { inputTokens: 30, outputTokens: 17, cacheReadTokens: 1, cacheCreationTokens: 3 }, cost: 0.75 });
+  m.resetTurn();
+  expect(m.turn().usage.inputTokens).toBe(0);
+});
+
 it("a bash mode command and a compaction show the same parts live and from storage (shapes of OpenCode 2.3.0)", () => {
   const live = new OpenCode2Mapper();
   const compaction = [

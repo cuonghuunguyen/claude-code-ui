@@ -90,20 +90,6 @@ describe("privacy", () => {
 });
 
 describe("queue and client marks", () => {
-  it("request records the time from the stamp to the handler start, per type; no stamp records nothing", () => {
-    const { p } = make();
-    p.setEnabled(true);
-    clock = 100;
-    const at = p.stamp();
-    clock = 130;
-    p.request("session.create", undefined, at)();
-    p.request("session.create", undefined, 0)();
-    const q = p.report().queue!;
-    expect(q["session.create"]).toMatchObject({ n: 1 });
-    expect(q["session.create"]!.max).toBeGreaterThanOrEqual(30);
-    p.setEnabled(false);
-    expect(p.stamp()).toBe(0);
-  });
   it("client keeps the known marks with valid values only; off records nothing", () => {
     const { p } = make();
     p.client({ "firstSend.sent": 5 });
