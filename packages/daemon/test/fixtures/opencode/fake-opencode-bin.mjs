@@ -3,7 +3,7 @@
 // `msg_ASSISTANT` in a script is an assistant message id of its own per played turn. Prompts replay scripted turns (turn-*.json, cut from a real OpenCode 1.18 recording): a node `{events, on?, abort?}`; `events` play on the
 // event stream (`ses_ROOT` = the prompted session, the recorded user message id = the posted `messageID`); a node that ends at a
 // permission.asked / question.asked waits for its reply, which plays `on[reply]` (`once`, `always`, `reject`, `reject:message`, `answer`).
-// `msg_STEER` (steering, turn-rec-steer.json): the message id of the steering prompt. A prompt_async that reaches a busy session while the held turn names `msg_STEER` is that steer: it plays no script and sets the id; a branch that names `msg_STEER` waits until the steer was posted.
+// A `{sleep: ms}` element of `events` pauses the turn. `msg_STEER` (steering, turn-rec-steer.json): the message id of the steering prompt. A prompt_async that reaches a busy session while the held turn names `msg_STEER` is that steer: it plays no script and sets the id; a branch that names `msg_STEER` waits until the steer was posted.
 // POST /session/:id/summarize plays the next script like a prompt and answers at once.
 // POST /session/:id/shell plays turn-shell.json (a bash command run without a model call) and answers when it is done.
 // GET /skill lists the built-in `customize-opencode` and the folders with a SKILL.md under <dir>/.opencode/skills, <dir>/.claude/skills, $XDG_CONFIG_HOME/opencode/skills and $HOME/.claude/skills (a denied skill stays listed, like the real server).
@@ -75,6 +75,7 @@ const busy = new Set(data.busy ?? []);
 /** What POST /__status set: a session's status as GET /session/status answers it (e.g. `retry`), over the busy set. */
 const statuses = new Map(Object.entries(data.statuses ?? {}));
 let generation = 0;
+let stops = 0; // aborts so far: a turn with a pause (`{sleep}`) ends by one, not by another session's prompt
 let zombie = false;
 let dying = false;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -170,6 +171,9 @@ function store(e) {
 /** Plays a node's events one by one; an abort (or another turn) ends the playback. */
 async function play(node, sessionId, directory, messageID, recorded) {
   const mine = ++generation;
+  const slow = node.events.some((e) => e.sleep);
+  const stopped = stops;
+  const ended = () => (slow ? stops !== stopped : generation !== mine);
   const steerable = JSON.stringify(node).includes("msg_STEER");
   const userId = recorded ?? node.events.find((e) => e.type === "message.updated" && e.properties.info.role === "user")?.properties.info.id;
   current = Object.assign(node, { sessionId, directory, messageID, userId, ...(steerable && { steerable }) });
@@ -177,7 +181,7 @@ async function play(node, sessionId, directory, messageID, recorded) {
   // A branch with the steering message waits for it, so a client that never sends it times out instead of passing.
   if (text.includes("msg_STEER")) {
     while (!steerId) {
-      if (generation !== mine) return;
+      if (ended()) return;
       await sleep(10);
     }
     text = text.replaceAll("msg_STEER", steerId);
@@ -186,7 +190,12 @@ async function play(node, sessionId, directory, messageID, recorded) {
   // `msg_ASSISTANT`: an assistant message id of its own per played turn (two turns of one script must not share it).
   text = text.replaceAll("msg_ASSISTANT", `msg_asst${mine}`);
   for (const e of JSON.parse(text)) {
-    if (generation !== mine) return;
+    if (ended()) return;
+    // `{sleep: ms}`: a pause of the turn (turn-hand-inline-slow.json).
+    if (e.sleep) {
+      await sleep(e.sleep);
+      continue;
+    }
     await sleep(3);
     const p = e.properties;
     if (e.type === "session.status") (statuses.delete(p.sessionID), p.status.type === "idle" ? busy.delete(p.sessionID) : busy.add(p.sessionID));
@@ -502,6 +511,7 @@ const server = createServer(async (req, res) => {
     // FAKE_OPENCODE_ABORT_DELAY_MS: the aborted loop ends that late (OpenCode answers the abort first, the loop unwinds after it).
     const end = () => {
       generation++;
+      stops++;
       asks = [];
       busy.delete(m[1]);
       // OpenCode 1.19.5 aborting a session that waits to retry (status `retry`, see POST /__status): idle, no session.error.

@@ -196,6 +196,11 @@ SCENARIOS.push(
       const preview = await run.session.previewRewind(second.id);
       if (preview.modes && !preview.modes.includes("conversation")) throw new Error(`no conversation rewind: ${preview.modes}`);
       await run.session.rewind(second.id, "conversation");
+      // OpenCode cuts at the message the daemon names: it must be the rewound prompt (the part alone would not show a wrong cut).
+      if (run.adapter !== "claude") {
+        const cuts = run.requests(/\/revert(\/stage)?$/);
+        if (cuts.length !== 1 || (cuts[0] as { messageID?: string }).messageID !== second.id) throw new Error(`the revert cut at ${JSON.stringify(cuts)}, not at ${second.id}`);
+      }
     },
     // The second prompt and its answer are cut, the first stay; the marker follows them.
     expected: [{ kind: "user_text" }, { kind: "assistant_text" }, { kind: "rewind" }],
@@ -218,5 +223,47 @@ SCENARIOS.push(
     // One turn: the steering message shows as a second prompt in it, and the turn ends with an answer, no interrupt, no failure.
     expected: [{ kind: "user_text" }, { kind: "tool", tool: "Bash", status: "done" }, { kind: "permission", tool: "Bash", settled: true, decision: "allow" }, { kind: "user_text" }, { kind: "tool_result", error: false }, { kind: "assistant_text" }],
     optional: ["thinking", "assistant_text"],
+  },
+  {
+    name: "steering message while the answer streams",
+    feature: "steering",
+    fixtures: { claude: "rec-interrupt", opencode1: "rec-interrupt", opencode2: "rec-interrupt" },
+    async play(run) {
+      // No request holds the turn: the session is running, and a prompt is a steering message to it.
+      run.start("count slowly from 1 to 100");
+      await run.waitFor("answer text", (p) => p.type === "assistant_text");
+      run.session.prompt(STEER_TEXT);
+      await run.session.interrupt();
+      await run.settle();
+    },
+    expected: [{ kind: "user_text" }, { kind: "assistant_text" }, { kind: "user_text" }, { kind: "interrupted" }],
+    optional: ["thinking", "assistant_text", "interrupted"],
+  },
+  {
+    name: "inline task whose run starts before its call shows",
+    feature: "inlineTask",
+    fixtures: { claude: "hand-inline-call", claudeInline: "rec-inline", opencode1: "hand-inline-slow,hand-inline-call", opencode2: "hand-inline-slow,hand-inline-call" },
+    async play(run) {
+      // The run's turn is the first script (hand-inline-slow: rec-inline with a pause), the parent's the second. The run starts and runs on after the engine gave up waiting for the call (about a second): its first steps are held and shown under the call when it appears.
+      const result = run.inline(INLINE_PROMPT);
+      await new Promise((r) => setTimeout(r, 1300));
+      run.start("use an inline task to read notes.txt");
+      await run.waitFor("the inline_task call", (p) => p.type === "tool_call" && p.tool.endsWith("inline_task") && p.status === "running");
+      const done = await result;
+      if (done.status !== "done") throw new Error(`the inline task ended ${done.status}: ${done.error ?? done.text}`);
+      // The held steps come out under the call from their first appearance (the last state of a part alone would hide a missing link).
+      const orphan = run.events.find((e) => e.part.type === "tool_call" && e.part.tool === "Read" && !e.part.parentId);
+      if (orphan) throw new Error(`a step of the run showed without its call: ${JSON.stringify(orphan.part)}`);
+      await run.session.interrupt();
+      await run.settle();
+    },
+    expected: [
+      { kind: "user_text", child: false },
+      { kind: "tool", tool: "mcp__claude-ui__inline_task", child: false },
+      { kind: "tool", tool: "Read", status: "done", child: true },
+      { kind: "tool_result", error: false, child: true },
+      { kind: "assistant_text", child: true },
+    ],
+    optional: ["thinking", "interrupted"],
   },
 );

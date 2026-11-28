@@ -36,6 +36,7 @@ export const fixtureQuery = (file: URL) => {
       // The messages of the engine the CLI took while a turn ran (steering): the echoes of the recording (`isReplay`) carry their uuids, in order, as the engine matches an echo by uuid.
       const taken: SDKUserMessage[] = [];
       let echoes = 0;
+      let carry: Promise<IteratorResult<SDKUserMessage> | { done: true; value: undefined } | undefined> | undefined;
       let steering: Promise<IteratorResult<SDKUserMessage> | { done: true; value: undefined } | undefined> | undefined;
       // A turn the CLI starts by itself (a fork run or a background task ends: its first message belongs to a subagent or is a task notice) plays without input.
       const unprompted = (t: Line[] | undefined) => {
@@ -45,8 +46,8 @@ export const fixtureQuery = (file: URL) => {
       for (;;) {
         // The turn after an unprompted one needs no input: the CLI starts it itself.
         const self = n > 0 && unprompted(turns[n]);
-        const next = self ? { done: false as const, value: { shouldQuery: true } as SDKUserMessage } : input ? await Promise.race([input.next(), stopped]) : n === 0 ? { done: false as const, value: { shouldQuery: true } as SDKUserMessage } : { done: true as const, value: undefined };
-        if (next.done) return;
+        const next = self ? { done: false as const, value: { shouldQuery: true } as SDKUserMessage } : input ? await Promise.race([carry ?? input.next(), stopped]).finally(() => (carry = undefined)) : n === 0 ? { done: false as const, value: { shouldQuery: true } as SDKUserMessage } : { done: true as const, value: undefined };
+        if (!next || next.done) return;
         const m = next.value;
         if (m.shouldQuery === false) {
           // A transcript append (bash mode: the CLI is told of the command, no turn): init, the replay echo, an empty result.
@@ -69,7 +70,15 @@ export const fixtureQuery = (file: URL) => {
           } else if (line.type === "__action") {
             // The engine's steering message: the CLI reads it while the turn runs (here: while the recorded request waits for the engine's answer), and echoes it later.
             if (line.action === "steer") steering = Promise.race([input?.next(), stopped]);
-            else if (line.action === "interrupt") await Promise.race([stopPressed, stopped]);
+            else if (line.action === "interrupt") {
+              // A message the engine sent while the turn was held (steering) is read by the CLI into the interrupted turn: it starts no turn of its own. One that comes after the Stop is the next prompt.
+              carry ??= Promise.race([input?.next(), stopped]);
+              await Promise.race([stopPressed, stopped]);
+              let early: unknown;
+              void carry.then((v) => (early = v));
+              await new Promise((r) => setTimeout(r, 0));
+              if (early && !(early as { done?: boolean }).done) carry = undefined;
+            }
             else throw new Error(`unknown recorder action ${(line as { action: string }).action}`);
           } else if (line.type === "user" && "isReplay" in line && line.isReplay && (steering || taken[echoes])) {
             if (steering) {

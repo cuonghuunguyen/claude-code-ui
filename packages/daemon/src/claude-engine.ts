@@ -922,7 +922,7 @@ export class ClaudeSession implements EngineSession {
 
   /** Claude runs a fork run through its own Agent tool; the daemon `fork` tool is offered to OpenCode sessions only. */
   forkRun(): Promise<ForkResult> {
-    throw new ToolError(CLAUDE_FORKS_ITSELF);
+    return Promise.reject(new ToolError(CLAUDE_FORKS_ITSELF));
   }
 
   /** Claude has no agents (EngineCapabilities.agents). */
