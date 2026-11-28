@@ -285,6 +285,13 @@ SCENARIOS.push(
         return done >= 0 && run.events.slice(done + 1).some((e) => e.part.type === "assistant_text" && !e.part.parentId);
       });
       await run.settle();
+      // The card runs until the child ended: judged by first emissions (the final state alone shows `done` either way). No child step comes after the card ended, and the card showed `running` before.
+      const parts = run.events.map((e) => e.part);
+      const ended = parts.findIndex((p) => p.type === "subagent" && p.status !== "running" && p.status !== "pending");
+      const lastChild = parts.reduce((last, p, i) => (p.parentId ? i : last), -1);
+      if (ended < 0 || lastChild < 0) throw new Error(`no ended card (${ended}) or no child step (${lastChild})`);
+      if (!parts.slice(0, ended).some((p) => p.type === "subagent" && p.status === "running")) throw new Error("the card never showed running");
+      if (lastChild > ended) throw new Error(`the card ended (event ${ended}) before the child's last step (event ${lastChild})`);
     },
     expected: [
       { kind: "user_text", child: false },

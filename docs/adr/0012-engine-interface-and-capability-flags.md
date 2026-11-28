@@ -1,6 +1,6 @@
 # Engine interface with capability flags, not per-engine UI
 
-Sessions run on an Engine (Claude or OpenCode) behind one daemon interface that emits the shared Part/Event stream. The web app shows one UI and reads capability flags from the session info, each derived from the adapter's support table (permission modes, effort, rewind, fork, steering, slash commands, plan meter, account, shell) to hide or disable controls; it never branches on the engine name.
+Sessions run on an Engine (Claude or OpenCode) behind one daemon interface that emits the shared Part/Event stream. The web app shows one UI and reads capability flags from the session info (effort, rewind, fork, steering, slash commands, plan meter, account, shell, context usage, agents, providers; each flag derives from the adapter's support table) and the permission modes it offers (data the adapter lists) to hide or disable controls; it never branches on the engine name.
 
 Considered: a second Session class and OpenCode-specific Part types (duplicates every feature, UI forks); emulating missing features in the daemon (fake checkpoints and plan meter, diverges from the Engine's truth). Capability flags make "full parity" mean "every feature the Engine supports", and a new Engine only fills the flags.
 
