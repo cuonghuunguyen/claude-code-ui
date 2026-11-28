@@ -148,6 +148,12 @@ it("prepareSockDir refuses a symlink in place of the folder", () => {
 it("claimSocket: two Daemons that meet a stale socket file: exactly one owns the socket, the other leaves", async () => {
   const sock = sockPath("c.sock");
   if (posixOnly) writeFileSync(sock, ""); // stale: a regular file of a dead Daemon (a Windows pipe dies with its process: nothing stale to meet, the two just race)
+  if (posixOnly) {
+    // A real stale file is seconds old. Kernels before 6.13 stamp ctime from a coarse clock (1-10 ms): wait until a new file gets a later one than the stale file.
+    const stale = statSync(sock, { bigint: true }).ctimeNs;
+    const tick = join(dir, "tick");
+    while ((writeFileSync(tick, ""), statSync(tick, { bigint: true }).ctimeNs) <= stale) await new Promise((r) => setTimeout(r, 1));
+  }
   const a = createServer();
   const b = createServer();
   const live: string[] = [];

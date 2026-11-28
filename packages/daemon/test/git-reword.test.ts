@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -216,7 +216,29 @@ describe("gitReword rebase", () => {
     await expect(reword(r, head(r.dir, "HEAD~1"), "c2 renamed")).rejects.toMatchObject({ code: "git_failed", message: expect.stringContaining("no rebase today") });
     expect(state(r.dir)).toEqual(before);
     expect(run(r.dir, "log", "--format=%s")).not.toContain("amend!");
+    expect(run(r.dir, "stash", "list")).toBe("");
     noOperation(r.dir);
+  });
+  it("a refused rebase whose clean-up fails keeps the local changes in the stash list and the error says so", async () => {
+    const r = repo();
+    put(r.dir, "staged.txt", "precious\n");
+    run(r.dir, "add", "staged.txt");
+    const before = run(r.dir, "status", "--porcelain");
+    // Another git process holds the branch when the hook refuses: the reset that drops the temporary commit fails.
+    const lock = join(r.dir, ".git", "refs", "heads", "main.lock");
+    const hook = join(r.dir, ".git", "hooks", "pre-rebase");
+    writeFileSync(hook, `#!/bin/sh\ntouch "${lock}"\necho no rebase today >&2\nexit 1\n`);
+    chmodSync(hook, 0o755);
+    const e = await reword(r, head(r.dir, "HEAD~1"), "c2 renamed").catch((x: Error) => x);
+    expect(e).toMatchObject({ code: "git_failed", message: expect.stringContaining("no rebase today") });
+    const where = /stash list \(autostash \w+\): git stash apply --index (\w+)/.exec((e as Error).message);
+    expect(where).not.toBeNull();
+    expect(run(r.dir, "stash", "list", "--format=%H")).toBe(where![1]);
+    // The user's way back, once the other process let go.
+    rmSync(lock);
+    run(r.dir, "stash", "apply", "--index", where![1]);
+    expect(run(r.dir, "status", "--porcelain")).toBe(before);
+    expect(readFileSync(join(r.dir, "staged.txt"), "utf8")).toBe("precious\n");
   });
 });
 
