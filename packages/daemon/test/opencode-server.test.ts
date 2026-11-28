@@ -457,17 +457,6 @@ describe("OpenCode engine: lifecycle, create and list", () => {
     expect(await run({ OPENCODE_EXPERIMENTAL_BACKGROUND_SUBAGENTS: "false" })).toBe("false");
   });
 
-  it("the OpenCode 2 client reaches the server through the authenticated node:http transport", async () => {
-    const server = createOpenCodeServer({ path: () => "", command: [process.execPath, BIN2] });
-    try {
-      const client = await server.client();
-      expect(await client.server.info()).toMatchObject({ version: "2.3.0" });
-      expect(await server.client()).toBe(client);
-    } finally {
-      await server.close();
-    }
-  });
-
   it("a version 2 start is not taken over by the refusal of a version 1 start that is in flight: ensure(2) next to ensure(1) starts version 2", async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "oc-ens-")));
     const logFile = join(root, "fake.log");

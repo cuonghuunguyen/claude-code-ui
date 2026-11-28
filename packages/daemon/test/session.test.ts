@@ -857,23 +857,21 @@ describe("worker requests (GH-835)", () => {
   const cwd = mkdtempSync(join(tmpdir(), "worker-request-"));
   const parts = (events: Event[], type: "permission_request" | "question") => events.filter((e) => e.part.type === type).map((e) => e.part as { escalated?: boolean; settled: boolean });
 
-  it("a worker's permission request is marked escalated in its first event, a plain session's is not", async () => {
-    for (const worker of [true, false]) {
-      const s = new Session(cwd, { query: permissionQuery as never, worker: () => worker });
+  it("a worker's permission request and question are marked escalated in their first event, a plain session's are not; the user's answer settles it", async () => {
+    const start = (query: unknown, worker: boolean, text: string) => {
+      const s = new Session(cwd, { query: query as never, worker: () => worker });
       const events: Event[] = [];
       s.subscribe(0, (e) => events.push(e));
-      s.prompt(JSON.stringify({ tool: "Edit", input: { file_path: "src/a.ts", old_string: "a", new_string: "b" } }));
+      s.prompt(text);
+      return { s, events };
+    };
+    for (const worker of [true, false]) {
+      const { s, events } = start(permissionQuery, worker, JSON.stringify({ tool: "Edit", input: { file_path: "src/a.ts", old_string: "a", new_string: "b" } }));
       await until(events, (e) => e.part.type === "permission_request");
       expect(parts(events, "permission_request")[0]!.escalated).toBe(worker ? true : undefined);
       expect(s.info().state).toBe("needs_input");
     }
-  });
-
-  it("a worker's question is escalated in its first event; the user's answer settles it", async () => {
-    const s = new Session(cwd, { query: questionQuery as never, worker: () => true });
-    const events: Event[] = [];
-    s.subscribe(0, (e) => events.push(e));
-    s.prompt("ask");
+    const { s, events } = start(questionQuery, true, "ask");
     await until(events, (e) => e.part.type === "question");
     expect(parts(events, "question")[0]!.escalated).toBe(true);
     const q = events.find((e) => e.part.type === "question")!.part as Extract<Event["part"], { type: "question" }>;

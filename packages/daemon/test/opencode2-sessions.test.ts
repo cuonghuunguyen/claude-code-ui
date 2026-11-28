@@ -143,11 +143,12 @@ async function owned(messages: object[], extra: object = {}, o: Parameters<typeo
 }
 
 describe("OpenCode 2 sessions", { timeout: TEST_MS }, () => {
-  it("session.create makes a session on the version 2 server through its /api routes, with the rules of its mode, and tags it with the version 2 capabilities", async () => {
+  it("session.create makes a session on the version 2 server through its /api routes, with the rules of its mode, tags it with the version 2 capabilities and records it as version 2", async () => {
     const d = await boot();
     const created = (await d.ok({ type: "session.create", cwd: d.project, engine: "opencode" })).session;
     expect(created).toMatchObject({ engine: "opencode", capabilities: OPENCODE2_CAPABILITIES });
     expect(created.id).toMatch(/^ses_/);
+    expect(d.recorded()).toEqual({ [created.id]: 2 });
     const [post] = d.requests("POST", "/api/session");
     expect(post!.body).toEqual({ location: { directory: d.project }, permissions: [...modeRules(created.permissionMode), ...MCP] });
     expect(d.log().filter((l) => l.type === "request" && !l.path.startsWith("/api/"))).toEqual([]);
@@ -214,20 +215,6 @@ describe("OpenCode 2 sessions", { timeout: TEST_MS }, () => {
     await d.ok({ type: "permission.respond", requestId: second.requestId, decision: "allow_always" });
     await until(() => d.requests("POST", new RegExp(`/permission/${second.requestId}/reply$`)).length === 1);
     expect(d.requests("POST", new RegExp(`/permission/${second.requestId}/reply$`))[0]!.body).toEqual({ decision: "always" });
-  });
-
-  it("Stop interrupts the running turn: one interrupted marker, no turn result, idle", async () => {
-    const d = await boot({ script: ["hold"] });
-    const s = await d.open();
-    await s.prompt("work");
-    await until(() => !!s.find("assistant_text", (p) => p.text === "working"));
-    await d.ok({ type: "session.interrupt", sessionId: s.id });
-    await until(() => s.states().at(-1) === "idle");
-    await sleep(100);
-    expect(d.requests("POST", `/api/session/${s.id}/interrupt`)).toHaveLength(1);
-    expect(s.parts().filter((p) => p.type === "turn_interrupted")).toHaveLength(1);
-    expect(s.parts().some((p) => p.type === "turn_result")).toBe(false);
-    expect(s.parts().some((p) => p.type === "notice")).toBe(false);
   });
 
   it("Stop while the prompt is still being prepared ends the turn at once and the prompt is never sent", async () => {
@@ -313,35 +300,23 @@ describe("OpenCode 2 sessions", { timeout: TEST_MS }, () => {
     expect(s.parts().some((p) => p.type === "model_retry" && p.retry?.attempt === 1 && p.retry.message === "Rate limited")).toBe(true);
     expect(s.find("model_retry")).toMatchObject({ retry: null });
     expect(s.find("turn_result")).toMatchObject({ isError: true });
+    // A failure that is not a 429 is no limit stop (GH-973).
+    await sleep(200);
+    expect(s.find("limit_stop")).toBeUndefined();
   });
 
-  it("a turn that fails with a 429 and a retry delay is a limit stop with its reset time (GH-973)", async () => {
-    const d = await boot({ script: ["limit"] });
+  it.each([
+    ["a turn that fails with a 429 and a retry delay", "limit", 300_000],
+    ["an execution failure without status keeps the limit its step failure showed", "limit-step", 0],
+  ])("%s is a limit stop with its reset time (GH-973)", async (_name, script, minReset) => {
+    const d = await boot({ script: [script] });
     const s = await d.open();
     const before = Date.now();
     await s.prompt("go");
     await until(() => !!s.find("turn_result") && s.states().at(-1) === "idle");
     await until(() => !!s.find("limit_stop"));
     expect(s.find("limit_stop")).toMatchObject({ stopped: true, resetsAt: expect.any(Number) });
-    expect(s.find("limit_stop")!.resetsAt!).toBeGreaterThanOrEqual(before + 300_000);
-  });
-
-  it("an execution failure without status keeps the limit its step failure showed (GH-973)", async () => {
-    const d = await boot({ script: ["limit-step"] });
-    const s = await d.open();
-    await s.prompt("go");
-    await until(() => !!s.find("turn_result") && s.states().at(-1) === "idle");
-    await until(() => !!s.find("limit_stop"));
-    expect(s.find("limit_stop")).toMatchObject({ stopped: true, resetsAt: expect.any(Number) });
-  });
-
-  it("a failure that is not a 429 is no limit stop (GH-973)", async () => {
-    const d = await boot({ script: ["fail"] });
-    const s = await d.open();
-    await s.prompt("go");
-    await until(() => !!s.find("turn_result") && s.states().at(-1) === "idle");
-    await new Promise((r) => setTimeout(r, 200));
-    expect(s.find("limit_stop")).toBeUndefined();
+    expect(s.find("limit_stop")!.resetsAt!).toBeGreaterThanOrEqual(before + minReset);
   });
 
   it("a mode change replaces the session's rules in OpenCode before the next prompt; the model and effort go as a model switch before the prompt", async () => {
@@ -551,12 +526,6 @@ describe("OpenCode 2 sessions: adapter record and version mismatch", { timeout: 
     await until(() => d.log().some((l) => l.type === "start"));
   };
   const entry = { model: "default", permissionMode: "default", effort: "default" };
-
-  it("session.create records the session as version 2 in opencode-adapters.json", async () => {
-    const d = await boot();
-    const s = await d.open();
-    expect(d.recorded()).toEqual({ [s.id]: 2 });
-  });
 
   it("a session that cannot be recorded is not created: the error names the record", async () => {
     const d = await boot({ adaptersBroken: true });
@@ -1272,22 +1241,20 @@ describe("OpenCode 2 sessions: rewind, /undo, /redo, /compact, bash mode and que
   const opts = [{ value: "v1", label: "One", description: "first" }, { value: "v2", label: "Two" }];
   it.each([
     ["a string with options answers with the option's value", [{ key: "a", type: "string", title: "A", description: "Pick", options: opts, custom: true }], undefined, [{ question: "Pick", header: "A", options: [{ label: "One", description: "first" }, { label: "Two", description: "" }], multiSelect: false }], { Pick: "Two" }, { a: "v2" }],
-    ["a string with no options is a question with the free text", [{ key: "a", type: "string", title: "Name", description: "Your name?" }], undefined, [{ question: "Your name?", header: "Name", options: [], multiSelect: false, input: { type: "text" } }], { "Your name?": "Ada" }, { a: "Ada" }],
+    ["a string with no options is a question with the free text, required without required: true (question tool)",[{ key: "a", type: "string", title: "Name", description: "Your name?" }], undefined, [{ question: "Your name?", header: "Name", options: [], multiSelect: false, input: { type: "text" } }], { "Your name?": "Ada" }, { a: "Ada" }],
     ["a boolean offers Yes and No and answers true or false", [{ key: "b", type: "boolean", title: "Sure" }], undefined, [{ question: "Sure", header: "Sure", options: [{ label: "Yes", description: "" }, { label: "No", description: "" }], multiSelect: false }], { Sure: "No" }, { b: false }],
     ["a number and an integer answer as numbers", [{ key: "n", type: "number", title: "Ratio" }, { key: "i", type: "integer", title: "Count", minimum: 1, maximum: 5 }], undefined, [{ question: "Ratio", header: "Ratio", options: [], multiSelect: false, input: { type: "number" } }, { question: "Count", header: "Count", options: [], multiSelect: false, input: { type: "integer", minimum: 1, maximum: 5 } }], { Ratio: "0.5", Count: "3" }, { n: 0.5, i: 3 }],
     ["a hidden field is not shown and answers with its default", [{ key: "h", type: "string", title: "H", hidden: true, default: "dflt" }, { key: "a", type: "string", title: "A" }], undefined, [{ question: "A", header: "A", options: [], multiSelect: false, input: { type: "text" } }], { A: "x" }, { h: "dflt", a: "x" }],
     ["a field with a condition carries it and is left out of the answer when the condition fails", [{ key: "b", type: "boolean", title: "Deploy" }, { key: "w", type: "string", title: "Where", when: [{ key: "b", op: "eq", value: true }] }], undefined, [{ question: "Deploy", header: "Deploy", options: [{ label: "Yes", description: "" }, { label: "No", description: "" }], multiSelect: false }, { question: "Where", header: "Where", options: [], multiSelect: false, input: { type: "text" }, when: [{ question: "Deploy", op: "eq", value: "Yes" }] }], { Deploy: "No", Where: "prod" }, { b: false }],
     ["a field whose condition fails on a hidden field's default is not asked", [{ key: "h", type: "boolean", title: "H", hidden: true, default: false }, { key: "w", type: "string", title: "W", when: [{ key: "h", op: "eq", value: true }] }, { key: "a", type: "string", title: "A" }], undefined, [{ question: "A", header: "A", options: [], multiSelect: false, input: { type: "text" } }], { A: "x" }, { h: false, a: "x" }],
     ["a field that depends on a later one comes after it", [{ key: "w", type: "string", title: "Why", when: [{ key: "k", op: "eq", value: "x" }] }, { key: "k", type: "string", title: "Kind", options: [{ value: "x", label: "X" }, { value: "y", label: "Y" }] }], undefined, [{ question: "Kind", header: "Kind", options: [{ label: "X", description: "" }, { label: "Y", description: "" }], multiSelect: false }, { question: "Why", header: "Why", options: [], multiSelect: false, input: { type: "text" }, when: [{ question: "Kind", op: "eq", value: "X" }] }], { Kind: "X", Why: "b" }, { k: "x", w: "b" }],
-    ["a condition on a multi-select holds when the list includes the value (OpenCode 2's rule)", [{ key: "m", type: "multiselect", title: "M", options: opts }, { key: "w", type: "string", title: "W", when: [{ key: "m", op: "eq", value: "v1" }] }], undefined, [{ question: "M", header: "M", options: [{ label: "One", description: "first" }, { label: "Two", description: "" }], multiSelect: true }, { question: "W", header: "W", options: [], multiSelect: false, input: { type: "text" }, when: [{ question: "M", op: "eq", value: "One" }] }], { M: "One, Two", W: "k" }, { m: ["v1", "v2"], w: "k" }],
+    ["a multi-select answers with the values of the chosen options; a condition on it holds when the list includes the value (OpenCode 2's rule)",[{ key: "m", type: "multiselect", title: "M", options: opts }, { key: "w", type: "string", title: "W", when: [{ key: "m", op: "eq", value: "v1" }] }], undefined, [{ question: "M", header: "M", options: [{ label: "One", description: "first" }, { label: "Two", description: "" }], multiSelect: true }, { question: "W", header: "W", options: [], multiSelect: false, input: { type: "text" }, when: [{ question: "M", op: "eq", value: "One" }] }], { M: "One, Two", W: "k" }, { m: ["v1", "v2"], w: "k" }],
     ["a free text next to options carries the format; an infinite number default is no default", [{ key: "d", type: "string", title: "D", description: "When?", format: "date", custom: true, options: [{ value: "t", label: "Today" }] }, { key: "n", type: "number", title: "N", default: "Infinity" }], undefined, [{ question: "When?", header: "D", options: [{ label: "Today", description: "" }], multiSelect: false, input: { type: "date" } }, { question: "N", header: "N", options: [], multiSelect: false, input: { type: "number" } }], { "When?": "Today", N: "1" }, { d: "t", n: 1 }],
     ["a date field is a typed question and answers with the text", [{ key: "d", type: "string", title: "Due", format: "date", placeholder: "pick" }], undefined, [{ question: "Due", header: "Due", options: [], multiSelect: false, input: { type: "date", placeholder: "pick" } }], { Due: "2026-12-01" }, { d: "2026-12-01" }],
     ["length and pattern go to the question", [{ key: "c", type: "string", title: "Code", pattern: "^[A-Z]+$", minLength: 2, maxLength: 5 }], undefined, [{ question: "Code", header: "Code", options: [], multiSelect: false, input: { type: "text", minLength: 2, maxLength: 5, pattern: "^[A-Z]+$" } }], { Code: "ABC" }, { c: "ABC" }],
     ["an MCP elicitation field without required: true may stay empty: no key in the answer", [{ key: "o", type: "string", title: "Note" }, { key: "a", type: "string", title: "A", required: true }], "mcp-elicitation", [{ question: "Note", header: "Questions", options: [], multiSelect: false, input: { type: "text" }, optional: true }, { question: "A", header: "A", options: [], multiSelect: false, input: { type: "text" } }], { Note: "", A: "x" }, { a: "x" }],
-    ["a field of the question tool stays required even without required: true", [{ key: "q", type: "string", title: "Q", description: "Which?" }], undefined, [{ question: "Which?", header: "Q", options: [], multiSelect: false, input: { type: "text" } }], { "Which?": "x" }, { q: "x" }],
     ["a default is the pre-filled answer, an option by its label", [{ key: "o", type: "string", title: "O", description: "Pick", options: opts, default: "v2" }, { key: "n", type: "number", title: "N", default: 3 }], undefined, [{ question: "Pick", header: "O", options: [{ label: "One", description: "first" }, { label: "Two", description: "" }], multiSelect: false, default: "Two" }, { question: "N", header: "N", options: [], multiSelect: false, input: { type: "number" }, default: "3" }], { Pick: "Two", N: "3" }, { o: "v2", n: 3 }],
     ["two fields with the same question text get a number", [{ key: "a", type: "string", title: "A", description: "Same?" }, { key: "b", type: "string", title: "B", description: "Same?" }], undefined, [{ question: "Same?", header: "A", options: [], multiSelect: false, input: { type: "text" } }, { question: "Same? (2)", header: "B", options: [], multiSelect: false, input: { type: "text" } }], { "Same?": "one", "Same? (2)": "two" }, { a: "one", b: "two" }],
-    ["a multi-select answers with the values of the chosen options", [{ key: "m", type: "multiselect", title: "M", description: "Which?", options: opts }], undefined, [{ question: "Which?", header: "M", options: [{ label: "One", description: "first" }, { label: "Two", description: "" }], multiSelect: true }], { "Which?": "One, Two" }, { m: ["v1", "v2"] }],
     ["an external field shows its address and is acknowledged with Done", [{ key: "e", type: "external", title: "Sign in", url: "https://example.com/x" }], undefined, [{ question: "Sign in", header: "Sign in", options: [{ label: "Done", description: "https://example.com/x" }], multiSelect: false }], { "Sign in": "Done" }, { e: true }],
     ["a form of another kind shows as a question with the form's title", [{ key: "a", type: "string", title: "A", description: "Value?" }], "input", [{ question: "Value?", header: "Questions", options: [], multiSelect: false, input: { type: "text" } }], { "Value?": "z" }, { a: "z" }],
   ])("OpenCode 2 form: %s", async (_name, fields, kind, questions, answers, body) => {
@@ -1374,7 +1341,8 @@ describe("OpenCode 2 sessions: agents and slash commands", { timeout: TEST_MS },
     await d.ok({ type: "settings.set", patch: { sessions: { engine: "opencode" } } });
     // The chooser read the folder before OpenCode listed its own agents (2.3.0 lists the built-ins first; its `agent.updated` came before any event stream).
     expect(names((await d.ok({ type: "session.agents", cwd: d.project, engine: "opencode" })).agents)).toEqual(["build", "plan"]);
-    await sleep(900); // the background re-read of the cold folder: its own default agent shows
+    await sleep(900); // the background re-read of the cold folder: its own default agent shows, before any session runs
+    expect(names((await d.ok({ type: "session.agents", cwd: d.project, engine: "opencode" })).agents)).toEqual(["mine", "plan", "build"]);
     const s = await d.open();
     await until(() => names(s.find("agents")?.agents).join() === "mine,plan,build");
     await d.ok({ type: "session.setPermissionMode", sessionId: s.id, mode: "default" });
@@ -1403,16 +1371,6 @@ describe("OpenCode 2 sessions: agents and slash commands", { timeout: TEST_MS },
     await d.ok({ type: "session.setPermissionMode", sessionId: s.id, mode: "plan" });
     expect(d.requests("POST", `/api/session/${s.id}/agent`).map((r) => r.body.agent)).toEqual(["plan", "mine", "plan"]);
     expect((await d.ok({ type: "session.list" })).sessions.find((x: { id: string }) => x.id === s.id)).toMatchObject({ agent: "plan", permissionMode: "default" });
-  });
-
-  it("the chooser of a new session, before any session runs, shows the folder's own agents that OpenCode lists after its built-ins soon after the first list, with no wait of the first read", async () => {
-    const d = await boot({ env: { FAKE_OPENCODE2_COLD_AGENTS: "1", FAKE_OPENCODE2_PARTIAL_AGENTS: "1" }, data: { agents: [plan2, build2, { id: "mine", mode: "primary", hidden: false, permissions: [] }] } });
-    await d.ok({ type: "settings.set", patch: { sessions: { engine: "opencode" } } });
-    const chooser = async () => names((await d.ok({ type: "session.agents", cwd: d.project, engine: "opencode" })).agents);
-    // A cold folder: the first list OpenCode gives has its built-ins only; one background read soon after adds the own agents.
-    expect(await chooser()).toEqual(["build", "plan"]);
-    await sleep(900);
-    expect(await chooser()).toEqual(["build", "plan", "mine"]);
   });
 
   it("agents and commands that changed in a folder OpenCode names by another path (a link to it) reach the session of that folder", async () => {

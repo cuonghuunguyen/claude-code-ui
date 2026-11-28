@@ -71,12 +71,6 @@ describe("settings area", () => {
     expect(sent.some((m) => m.type === "settings_changed")).toBe(true);
   });
 
-  it("a Project override naming an unknown Claude account is refused and not saved", async () => {
-    const { ctx, call } = setup(true);
-    expect(await call("settings.set", { patch: { projects: { overrides: { local: { "/p": { account: "nope" } } } } } })).toMatchObject({ type: "error", code: "bad_settings" });
-    expect(ctx.appSettings.get().projects.overrides).toEqual({});
-  });
-
   it("two clients saving different Projects at the same time both persist; the same Project is last write wins", async () => {
     const { ctx, call } = setup(true);
     await Promise.all([
@@ -105,6 +99,7 @@ describe("settings area", () => {
       { side: "local", cwd: "", overrides: null },
     ];
     for (const m of bad) expect(await call("settings.project", m), JSON.stringify(m)).toMatchObject({ type: "error", code: "bad_settings" });
+    expect(await call("settings.set", { patch: { projects: { overrides: { local: { "/p": { account: "nope" } } } } } })).toMatchObject({ type: "error", code: "bad_settings" });
     expect(ctx.appSettings.get().projects.overrides).toEqual({ local: { "/b": { mode: "auto" } } });
     expect(sent).toEqual([]);
   });

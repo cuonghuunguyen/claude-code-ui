@@ -325,6 +325,9 @@ describe("plan trackers per account", () => {
       reads.length = 0;
       await vi.advanceTimersByTimeAsync(3 * 3600_000);
       expect(reads).toEqual([]);
+      // reset() rereads every kept tracker.
+      await trackers.reset();
+      expect(reads.sort()).toEqual(["", "x"]);
     } finally {
       vi.useRealTimers();
     }
@@ -341,12 +344,5 @@ describe("plan trackers per account", () => {
     release();
     await reading;
     expect(seen).toEqual([]);
-  });
-
-  it("reset() resets every tracker", async () => {
-    const { trackers, reads } = make();
-    trackers.sync(["", "w"]);
-    await trackers.reset();
-    expect(reads.sort()).toEqual(["", "w"]);
   });
 });

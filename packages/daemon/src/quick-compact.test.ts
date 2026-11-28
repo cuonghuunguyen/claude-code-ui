@@ -48,13 +48,6 @@ describe("quick compact digest", () => {
     expect(d.text).toContain("/out");
   });
 
-  it("under the cap calls no model", async () => {
-    const summarise = vi.fn(async () => "S");
-    const d = await fitCap(src(filler(4)), capOf(200_000), summarise);
-    expect(summarise).not.toHaveBeenCalled();
-    expect(d.summarised).toBe(false);
-  });
-
   it("over the cap summarises only the oldest part and fits the cap", async () => {
     const events = [{ kind: "user", text: "OLDEST-MARK" } as DigestEvent, ...filler(120), { kind: "user", text: "RECENT-MARK" } as DigestEvent];
     const full = buildDigest(src(events));
@@ -71,7 +64,10 @@ describe("quick compact digest", () => {
     expect(tokensOf(d.text)).toBe(d.tokens);
   });
 
-  it("collapses old tool lines before it calls a model", async () => {
+  it("under the cap calls no model; over it collapses old tool lines before it calls a model", async () => {
+    const small = vi.fn(async () => "S");
+    expect((await fitCap(src(filler(4)), capOf(200_000), small)).summarised).toBe(false);
+    expect(small).not.toHaveBeenCalled();
     const tools: DigestEvent[] = Array.from({ length: 200 }, (_, i) => ({ kind: "tool", name: "Read", input: { file_path: `/a/${"p".repeat(300)}${i}` }, out: "o".repeat(500) }));
     const events = [{ kind: "user", text: "start" } as DigestEvent, ...tools, ...filler(40)];
     const full = buildDigest(src(events));

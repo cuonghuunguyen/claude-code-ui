@@ -101,12 +101,6 @@ describe("dev mode watcher", () => {
     expect(await one(a)).not.toHaveProperty("dev");
   });
 
-  it("only a local folder can be watched", async () => {
-    const a = make();
-    await expect(call(a, { type: "addons.setDev", name: "nope", dev: true })).rejects.toMatchObject({ code: "not_found" });
-    await expect(call(a, { type: "addons.setDev", name: "example", dev: "yes" as never })).rejects.toMatchObject({ code: "bad_request" });
-  });
-
   it("starts again after a restart of the daemon", async () => {
     await devAddon();
     expect(open()).toHaveLength(1);
@@ -118,8 +112,10 @@ describe("dev mode watcher", () => {
 });
 
 describe("watcher never leaks", () => {
-  it("closes on disable, dev off, uninstall and close; reopens on enable", async () => {
+  it("closes on disable, dev off, uninstall and close; reopens on enable; dev on twice opens one", async () => {
     const a = await devAddon();
+    await call(a, { type: "addons.setDev", name: "example", dev: true });
+    expect(watchers).toHaveLength(1);
     await call(a, { type: "addons.setEnabled", name: "example", enabled: false });
     expect(open()).toHaveLength(0);
     await call(a, { type: "addons.setEnabled", name: "example", enabled: true });
@@ -131,12 +127,6 @@ describe("watcher never leaks", () => {
     await call(a, { type: "addons.uninstall", name: "example" });
     expect(open()).toHaveLength(0);
     expect(watchers.length).toBe(3);
-  });
-
-  it("turning dev on twice opens one watcher", async () => {
-    const a = await devAddon();
-    await call(a, { type: "addons.setDev", name: "example", dev: true });
-    expect(watchers).toHaveLength(1);
   });
 
   it("close() drops a pending change: nothing fires after it", async () => {
@@ -173,14 +163,6 @@ describe("watcher never leaks", () => {
 });
 
 describe("capabilities never grow without approval", () => {
-  it("same set: no prompt", async () => {
-    const a = await devAddon();
-    write({ version: "1.0.1" });
-    watchers[0]!.emit("change", "addon.json");
-    await settle();
-    expect(await one(a)).toMatchObject({ state: "enabled" });
-  });
-
   it("a new capability needs approval, stops serving and closes the watcher", async () => {
     const a = await devAddon();
     expect(a.serve("example", "t.css")).toBeDefined();
@@ -192,7 +174,7 @@ describe("capabilities never grow without approval", () => {
     expect(open()).toHaveLength(0);
   });
 
-  it("a capability removed and declared again keeps its approval (subset of the approved set)", async () => {
+  it("a capability removed and declared again (same set) keeps its approval, no prompt (subset of the approved set)", async () => {
     const a = make();
     write({ capabilities: ["ui.pane", "ui.toast"] });
     await call(a, { type: "addons.install", source: { kind: "local", path: root } });

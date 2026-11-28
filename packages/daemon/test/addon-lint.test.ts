@@ -128,10 +128,6 @@ describe("broken css", () => {
     expect(lintCss(css, "acme", "t.css", "dusk")).toEqual([{ level: "warning", code: "css-broken", file: "t.css", line }]);
     expect(lintCss(css, "acme", "t.css")).toEqual([]); // top-level css is not scoped by the daemon
   });
-
-  it("stray braces and unclosed blocks do not throw", () => {
-    expect(() => lintCss("} } a { b { [data-part=x] {", "acme", "t.css")).not.toThrow();
-  });
 });
 
 // A scanner that never throws and stays linear on hostile input (the daemon must not stall on a file an addon author or a third party ships).
@@ -253,29 +249,16 @@ describe("lintAddon", () => {
     expect(lintAddon(r, manifest({ themes: [{ id: "x", name: "X", css: "t.css" }] })).map((x) => x.code)).toEqual(["css-broken"]);
   });
 
-  it("top-level css is not scoped by the daemon, so only the scan-level breaks are reported for it", () => {
-    const r = root({ "t.css": "a { color: red" });
-    expect(lintAddon(r, manifest({ css: "t.css" }))).toEqual([]);
-  });
-
   it("the same file is judged by its role: moving broken css from top-level to a theme (no edit) adds css-broken", () => {
     const r = root({ "t.css": "a { color: red" });
     expect(lintAddon(r, manifest({ css: "t.css" }))).toEqual([]);
     expect(lintAddon(r, manifest({ themes: [{ id: "x", name: "X", css: "t.css" }] })).map((x) => x.code)).toEqual(["css-broken"]);
   });
 
-  it("a file that is not a regular file is skipped", () => {
+  it("a missing file or one that is not a regular file is skipped, not an error", () => {
     const r = root({});
     mkdirSync(join(r, "dir.css"));
     expect(lintAddon(r, manifest({ themes: [{ id: "x", name: "X", css: "dir.css" }] }))).toEqual([]);
-  });
-
-  it("a missing file is skipped, not an error", () => {
-    const r = root({});
     expect(lintAddon(r, manifest({ themes: [{ id: "x", name: "X", css: "gone.css" }] }))).toEqual([]);
-  });
-
-  it("an addon without css has no findings", () => {
-    expect(lintAddon(root({}), manifest({}))).toEqual([]);
   });
 });

@@ -128,7 +128,7 @@ describe("inline_task group", () => {
       await expect(call({ prompt: "p", files: ["bin.dat"] })).rejects.toThrow(/binary/);
     });
     // Regression: a file over 64 KB (256 KB together) was a tool error; 2 of 104 calls failed that way.
-    it("runs with a file over the budget: the prompt names its path and size, the run gets Read and Grep", async () => {
+    it("runs with a file over the budget (a binary one is not read): the prompt names its path and size, the run gets Read and Grep; no tools added when every file fits", async () => {
       const { call, calls } = make();
       writeFileSync(join(cwd, "huge.log"), "x".repeat(INLINE_FILES_BUDGET_BYTES + 1));
       await call({ prompt: "p", files: ["a.ts", "huge.log"] });
@@ -139,6 +139,13 @@ describe("inline_task group", () => {
       expect(spec.tools).toEqual(["Read", "Grep", "Glob"]);
       await call({ prompt: "p", files: ["huge.log"], tools: ["Bash"] });
       expect(calls[1]!.spec.tools).toEqual(["Bash", "Read", "Grep"]);
+      const bin = Buffer.alloc(INLINE_FILES_BUDGET_BYTES + 1, 1);
+      bin[5] = 0;
+      writeFileSync(join(cwd, "huge.bin"), bin);
+      await call({ prompt: "p", files: ["huge.bin"] });
+      expect(calls[2]!.spec.text).toContain("not-included");
+      await call({ prompt: "p", files: ["a.ts"], tools: ["Bash"] });
+      expect(calls[3]!.spec.tools).toEqual(["Bash"]);
     });
     it("appends files in order while they fit, leaves out the first that does not and every later one that does not", async () => {
       const { call, calls } = make();
@@ -148,19 +155,6 @@ describe("inline_task group", () => {
       expect(t).toContain('<file path="half.txt">');
       expect(t).toContain('<file path="half.txt" size="122 KB" not-included>');
       expect(t).toContain('<file path="a.ts">');
-    });
-    it("adds no tools when every file fits", async () => {
-      const { call, calls } = make();
-      await call({ prompt: "p", files: ["a.ts"], tools: ["Bash"] });
-      expect(calls[0]!.spec.tools).toEqual(["Bash"]);
-    });
-    it("does not read a file that is left out, and does not check it for binary", async () => {
-      const { call, calls } = make();
-      const bin = Buffer.alloc(INLINE_FILES_BUDGET_BYTES + 1, 1);
-      bin[5] = 0;
-      writeFileSync(join(cwd, "huge.bin"), bin);
-      await call({ prompt: "p", files: ["huge.bin"] });
-      expect(calls[0]!.spec.text).toContain("not-included");
     });
   });
 

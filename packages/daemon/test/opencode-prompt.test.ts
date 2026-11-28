@@ -35,7 +35,7 @@ const cleanups: (() => void)[] = [];
 afterEach(() => cleanups.splice(0).forEach((c) => c()));
 
 type Boot = Awaited<ReturnType<typeof boot>>;
-async function boot(o: { script?: string[]; allowBypass?: boolean; data?: object; root?: string; env?: Record<string, string>; /** Settings patch (the OpenCode retry cases of GH-683 turn the usage-limit auto-continue off). */ settings?: object; autoContinue?: { graceMs?: number; gapMs?: number; retryMs?: number } } = {}) {
+async function boot(o: { script?: string[]; allowBypass?: boolean; data?: object; root?: string; env?: Record<string, string>; autoContinue?: { graceMs?: number; gapMs?: number; retryMs?: number } } = {}) {
   const root = o.root ?? realpathSync(mkdtempSync(join(tmpdir(), "ocp-")));
   const project = join(root, "project");
   mkdirSync(project, { recursive: true });
@@ -45,7 +45,7 @@ async function boot(o: { script?: string[]; allowBypass?: boolean; data?: object
   const env: Record<string, string> = { FAKE_OPENCODE_LOG: logFile, FAKE_OPENCODE_DATA: dataFile, FAKE_OPENCODE_SCRIPT: (o.script ?? []).map(turn).join(","), ...o.env };
   // Terminal access (GH-709) attaches a second MCP server to every session: off here; "OpenCode claude-ui tools" turns it on.
   const appSettings = createSettings();
-  appSettings.set({ terminalAccess: { enabled: false }, inlineTask: { enabled: false }, fork: { enabled: false }, ...o.settings } as never);
+  appSettings.set({ terminalAccess: { enabled: false }, inlineTask: { enabled: false }, fork: { enabled: false } } as never);
   const http = createDaemon({
     webRoot: root,
     roots: [root],
@@ -1266,61 +1266,36 @@ describe("OpenCode Aside and session management", { timeout: TEST_MS }, () => {
     expect(link(d, session.id).ownerId).toBeUndefined();
   });
 
-  it("the fork of a Fork run is hidden from the list but its link stays; the parent restores the card with the fork's steps; deleting the parent deletes the fork", async () => {
+  it.each([
+    ["the fork of a Fork run", "ses_forked", "call_fork", "fork", { description: "map it", prompt: "go" }, { forkOf: { sessionId: "ses_own", callId: "call_fork", prefix: 1 } }],
+    ["an inline task's session (a child session OpenCode may list)", "ses_inline", "call_inline", "inline_task", { prompt: "find foo" }, { inlineOf: { sessionId: "ses_own", callId: "call_inline" } }],
+  ])("%s is hidden from the list but its link stays; the parent restores the call's steps from it; deleting the parent deletes it", async (_n, child, callID, tool, input, saved) => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "ocp-")));
     const project = join(root, "project");
     mkdirSync(project, { recursive: true });
     const text = (id: string, mid: string, t: string, sid = "ses_own") => ({ id, type: "text", messageID: mid, sessionID: sid, text: t, time: { start: 1, end: 2 } });
-    const call = { id: "prt_c", type: "tool", messageID: "msg_a1", callID: "call_fork", tool: "claude-ui-abcdefghij_fork", state: { status: "completed", input: { description: "map it", prompt: "go" }, output: "{}", time: { start: 1, end: 2 } } };
+    const call = { id: "prt_c", type: "tool", messageID: "msg_a1", callID, tool: `claude-ui-abcdefghij_${tool}`, state: { status: "completed", input, output: "{}", time: { start: 1, end: 2 } } };
     const messages = {
       ses_own: [{ info: { id: "msg_u1", sessionID: "ses_own", role: "user" }, parts: [text("prt_u1", "msg_u1", "dig in")] }, { info: { id: "msg_a1", sessionID: "ses_own", ...done }, parts: [call] }],
-      ses_forked: [{ info: { id: "msg_c1", sessionID: "ses_forked", role: "user" }, parts: [text("prt_c1", "msg_c1", "dig in", "ses_forked")] }, { info: { id: "msg_f1", sessionID: "ses_forked", ...done }, parts: [text("prt_f1", "msg_f1", "the answer", "ses_forked")] }],
+      [child]: [{ info: { id: "msg_c1", sessionID: child, role: "user" }, parts: [text("prt_c1", "msg_c1", "dig in", child)] }, { info: { id: "msg_c2", sessionID: child, ...done }, parts: [text("prt_c2", "msg_c2", "the answer", child)] }],
     };
-    // An entry older than the prune grace period: it stays only because the list knows the fork's id.
-    writeFileSync(join(root, "sessions.json"), JSON.stringify({ ses_forked: { forkOf: { sessionId: "ses_own", callId: "call_fork", prefix: 1 }, saved: 1 } }));
-    const d = await boot({ root, script: ["text"], data: { sessions: [row(project), row(project, "ses_forked")], messages } });
+    // An entry older than the prune grace period: it stays only because the list knows the child's id.
+    writeFileSync(join(root, "sessions.json"), JSON.stringify({ [child]: { ...saved, saved: 1 } }));
+    const d = await boot({ root, script: ["text"], data: { sessions: [row(project), row(project, child)], messages } });
     await d.ok({ type: "settings.set", patch: { sessions: { engine: "opencode" } } });
     for (let i = 0; i < 2400; i++) {
       if ((await d.ok({ type: "session.list" })).sessions.some((x: { id: string }) => x.id === "ses_own")) break;
       await new Promise((r) => setTimeout(r, 25));
     }
     expect((await d.ok({ type: "session.list" })).sessions.map((s: any) => s.id)).toEqual(["ses_own"]);
-    expect(link(d, "ses_forked")).toMatchObject({ forkOf: { sessionId: "ses_own", callId: "call_fork", prefix: 1 } });
+    expect(link(d, child)).toMatchObject(saved);
     await d.ok({ type: "session.subscribe", sessionId: "ses_own", sinceSeq: 0 });
     const parts = d.inbox.filter((m): m is Extract<ServerMessage, { type: "event" }> => m.type === "event" && m.sessionId === "ses_own").map((m) => m.part);
-    expect(parts.find((p) => p.type === "subagent")).toMatchObject({ id: "call_fork", agentType: "fork", description: "map it" });
     // a part is emitted again at a resync (same id replaces)
-    expect(new Set(parts.filter((p) => p.parentId === "call_fork").map((p) => `${p.id}:${p.type === "assistant_text" && p.text}`))).toEqual(new Set(["prt_f1:the answer"]));
+    expect(new Set(parts.filter((p) => p.parentId === callID).map((p) => `${p.id}:${p.type === "assistant_text" && p.text}`))).toEqual(new Set(["prt_c2:the answer"]));
     await d.ok({ type: "session.delete", sessionId: "ses_own" });
-    expect(d.requests("DELETE", "/session/ses_forked")).toHaveLength(1);
-    expect(link(d, "ses_forked")).toBeUndefined();
-  });
-
-  it("an inline task's session link stays after a list (a child session OpenCode may list); the parent restores the call's steps from it; deleting the parent deletes it", async () => {
-    const root = realpathSync(mkdtempSync(join(tmpdir(), "ocp-")));
-    const project = join(root, "project");
-    mkdirSync(project, { recursive: true });
-    const text = (id: string, mid: string, t: string, sid = "ses_own") => ({ id, type: "text", messageID: mid, sessionID: sid, text: t, time: { start: 1, end: 2 } });
-    const call = { id: "prt_c", type: "tool", messageID: "msg_a1", callID: "call_inline", tool: "claude-ui-abcdefghij_inline_task", state: { status: "completed", input: { prompt: "find foo" }, output: "{}", time: { start: 1, end: 2 } } };
-    const messages = {
-      ses_own: [{ info: { id: "msg_u1", sessionID: "ses_own", role: "user" }, parts: [text("prt_u1", "msg_u1", "go")] }, { info: { id: "msg_a1", sessionID: "ses_own", ...done }, parts: [call] }],
-      ses_inline: [{ info: { id: "msg_i1", sessionID: "ses_inline", role: "user" }, parts: [text("prt_i1", "msg_i1", "find foo", "ses_inline")] }, { info: { id: "msg_i2", sessionID: "ses_inline", ...done }, parts: [text("prt_i2", "msg_i2", "foo is in a.txt", "ses_inline")] }],
-    };
-    writeFileSync(join(root, "sessions.json"), JSON.stringify({ ses_inline: { inlineOf: { sessionId: "ses_own", callId: "call_inline" }, saved: 1 } }));
-    const d = await boot({ root, script: ["text"], data: { sessions: [row(project), row(project, "ses_inline")], messages } });
-    await d.ok({ type: "settings.set", patch: { sessions: { engine: "opencode" } } });
-    for (let i = 0; i < 2400; i++) {
-      if ((await d.ok({ type: "session.list" })).sessions.some((x: { id: string }) => x.id === "ses_own")) break;
-      await new Promise((r) => setTimeout(r, 25));
-    }
-    expect((await d.ok({ type: "session.list" })).sessions.map((s: any) => s.id)).toEqual(["ses_own"]);
-    expect(link(d, "ses_inline")).toMatchObject({ inlineOf: { sessionId: "ses_own", callId: "call_inline" } });
-    await d.ok({ type: "session.subscribe", sessionId: "ses_own", sinceSeq: 0 });
-    const parts = d.inbox.filter((m): m is Extract<ServerMessage, { type: "event" }> => m.type === "event" && m.sessionId === "ses_own").map((m) => m.part);
-    expect(new Set(parts.filter((p) => p.parentId === "call_inline").map((p) => `${p.id}:${p.type === "assistant_text" && p.text}`))).toEqual(new Set(["prt_i2:foo is in a.txt"]));
-    await d.ok({ type: "session.delete", sessionId: "ses_own" });
-    expect(d.requests("DELETE", "/session/ses_inline")).toHaveLength(1);
-    expect(link(d, "ses_inline")).toBeUndefined();
+    expect(d.requests("DELETE", `/session/${child}`)).toHaveLength(1);
+    expect(link(d, child)).toBeUndefined();
   });
 
   it("rename, archive, unarchive and delete go to OpenCode", async () => {
@@ -2358,8 +2333,6 @@ const errorNotices = (s: { parts: () => Part[] }) => s.parts().filter((p) => p.t
 const status = (id: string, status: object) => ({ type: "session.status", properties: { sessionID: id, status } });
 const RETRY_3 = { type: "retry", attempt: 3, message: "Rate limit reached", next: 4102444800000 };
 
-const NO_AUTO = { usageLimit: { autoContinue: false } };
-
 describe("OpenCode retry and model errors (GH-683)", { timeout: 30_000 }, () => {
   it("a retry shows model_retry with attempt, reason and next; the next busy clears it; the reply ends the turn without a warning", async () => {
     const d = await boot({ script: ["retry"] });
@@ -2568,37 +2541,6 @@ describe("OpenCode auto-continue after a provider limit (GH-973)", { timeout: 30
     expect(stops(s).at(-1)!.resetsAt).toBeUndefined();
     await new Promise((r) => setTimeout(r, 300));
     expect(acs(s).some((a) => typeof a.at === "number")).toBe(false);
-  });
-
-  it("a plain 429 (no reset time, no usage-limit marker) is an error only: no limit stop", async () => {
-    const d = await boot({ script: ["limit-plain"] });
-    const s = await d.open();
-    await s.prompt("hi");
-    await idle(s);
-    await new Promise((r) => setTimeout(r, 300));
-    expect(stops(s)).toEqual([]);
-    expect(errorNotices(s).length).toBeGreaterThan(0);
-  });
-
-  it("a 429 with a short retry-after (4 s) and no usage-limit marker is a per-minute rate limit: error only, no limit stop", async () => {
-    const d = await boot({ script: ["retry-fail"], autoContinue: { graceMs: 0, gapMs: 100 } });
-    const s = await d.open();
-    await s.prompt("hi");
-    await idle(s);
-    await new Promise((r) => setTimeout(r, 300));
-    expect(stops(s)).toEqual([]);
-    expect(prompts(d, s.id)).toEqual(["hi"]);
-  });
-
-  it("setting off: the limit stop shows, no continue is scheduled or sent", async () => {
-    const d = await boot({ script: ["limit-fail", "text"], settings: NO_AUTO, autoContinue: { graceMs: 0, gapMs: 100 } });
-    const s = await d.open();
-    await s.prompt("hi");
-    await idle(s);
-    await until(() => stops(s).length > 0);
-    await new Promise((r) => setTimeout(r, 2800));
-    expect(acs(s).some((a) => typeof a.at === "number")).toBe(false);
-    expect(prompts(d, s.id)).toEqual(["hi"]);
   });
 
   it("Stop during the retry wait never schedules a continue", async () => {

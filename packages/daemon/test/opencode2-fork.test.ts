@@ -15,7 +15,7 @@ const BUILD = [{ action: "*", resource: "*", effect: "allow" }, { action: "brows
 const PARENT = [{ id: "msg_u1", type: "user", text: "hello" }, { id: "msg_a1", type: "assistant", time: { completed: 1 }, content: [] }, { id: "msg_u2", type: "user", text: "do it" }, { id: "msg_a2", type: "assistant", content: [] }];
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-function rig(o: { script?: (emit: (type: string, d?: Json) => void) => void; parent?: Json[]; copied?: Json[]; stored?: Json[] | ((promptId: string) => Json[]); model?: string; failFork?: boolean } = {}) {
+function rig(o: { script?: (emit: (type: string, d?: Json) => void) => void; parent?: Json[]; stored?: Json[] | ((promptId: string) => Json[]); model?: string; failFork?: boolean } = {}) {
   const calls: { name: string; input: Json }[] = [];
   const handlers = new Set<{ event: (dir: string | undefined, p: { type: string; properties: Json }) => void; resync: () => void }>();
   const emit = (type: string, d: Json) => handlers.forEach((h) => h.event("/p", { type, properties: d }));
@@ -45,7 +45,7 @@ function rig(o: { script?: (emit: (type: string, d?: Json) => void) => void; par
     permission: { reply: rec("permission.reply"), request: { list: rec("permission.request.list", () => ({ data: [] })) } },
     message: {
       list: rec("message.list", (i) => {
-        if (i.sessionID === "ses_fork") return { data: (typeof o.stored === "function" ? o.stored(promptId) : o.stored) ?? o.copied ?? [{ id: "msg_c_1", type: "user" }, { id: "msg_c_2", type: "assistant" }, { id: "msg_c_3", type: "idle" }], cursor: {} };
+        if (i.sessionID === "ses_fork") return { data: (typeof o.stored === "function" ? o.stored(promptId) : o.stored) ?? [{ id: "msg_c_1", type: "user" }, { id: "msg_c_2", type: "assistant" }, { id: "msg_c_3", type: "idle" }], cursor: {} };
         // The fork point is read first (oldest, then newest), the history of a parent later.
         return { data: i.order === "desc" ? [...parent].reverse() : i.limit === 1 ? parent.slice(0, 1) : parent, cursor: {} };
       }),
@@ -107,21 +107,15 @@ describe("OpenCode 2 Fork run", () => {
     const [prompt] = r.called("session.prompt");
     expect(prompt).toMatchObject({ sessionID: "ses_fork" });
     expect(prompt!.text).toBe(`${FORK_PREAMBLE}\n\ncount the files`);
+    // The fork's rules are written before its prompt.
+    const names = r.calls.map((c) => c.name);
+    expect(names.indexOf("session.update")).toBeLessThan(names.indexOf("session.prompt"));
+    // The link for the card's restore: the parent, the call and the number of copied messages.
+    expect(r.links).toEqual([{ forkId: "ses_fork", sessionId: "ses_parent", callId: "call_1", prefix: 3 }]);
     // Linked: the fork stays for the card's restore and is deleted with its parent, not at the end of the run.
     await sleep(0);
     expect(r.called("session.remove")).toEqual([]);
     expect(r.called("session.interrupt")).toEqual([]);
-  });
-
-  it("saves the fork's link before the prompt: the parent, the call and the number of copied messages", async () => {
-    const r = rig({ script: answer, copied: [{ id: "msg_c_1", type: "user" }, { id: "msg_c_2", type: "assistant" }] });
-    r.callRunning();
-    await r.run.forkRun(SPEC, hooks());
-    expect(r.links).toEqual([{ forkId: "ses_fork", sessionId: "ses_parent", callId: "call_1", prefix: 2 }]);
-    // The count is read before the fork's own messages exist (OpenCode adds its notice at the first prompt).
-    const names = r.calls.map((c) => c.name);
-    expect(names.lastIndexOf("message.list")).toBeGreaterThan(-1);
-    expect(names.indexOf("session.update")).toBeLessThan(names.indexOf("session.prompt"));
   });
 
   it("the fork's steps show under the call, its prompt is not echoed, the fork call shows as a Fork run card", async () => {

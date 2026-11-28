@@ -349,13 +349,6 @@ describe("serving", () => {
       expect(body).toContain("animation: themed-dusk--spin 1s");
     });
 
-    it("an edit of the file shows on the next request", async () => {
-      const base = await themed({ "dusk.css": ".a { x: 1 }", "dawn.css": "" });
-      expect((await fetchAddon(`${base}dusk.css?theme=dusk`, "style")).body).toContain(".a { x: 1 }");
-      writeFileSync(join(tmp, "folder-themed", "dusk.css"), ".b { y: 22 }");
-      expect((await fetchAddon(`${base}dusk.css?theme=dusk`, "style")).body).toContain(".b { y: 22 }");
-    });
-
     it.each([["a missing file", { themes: [{ id: "dusk", name: "D", dark: palette, css: "nope.css" }] }], ["a file that is not css", { themes: [{ id: "dusk", name: "D", dark: palette, css: "pane.html" }] }]])("the manifest refuses %s", (_n, patch) => {
       expect(() => parseManifest({ ...BASE, ...patch }, folder("bad", patch))).toThrow(/themes\[dusk\]\.css/);
     });

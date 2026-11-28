@@ -496,22 +496,6 @@ describe("OpenCode skills dialog", { timeout: TEST_MS }, () => {
     expect(Object.entries(d.rules()).at(-1)).toEqual(["team-docs", "allow"]);
   });
 
-  it("skills.setState while a session of the folder is busy keeps the new state shown and is not confirmed", async () => {
-    const d = await bootSkills();
-    const id: string = (await d.ok({ type: "session.create", cwd: d.project, engine: "opencode" })).session.id;
-    const port = d.log().find((l) => l.type === "start")!.port;
-    await fetch(`http://127.0.0.1:${port}/__status`, { method: "POST", body: JSON.stringify({ sessionId: id, status: { type: "busy" } }) });
-    const r = await d.set("review", "off");
-    expect(r.confirmed).toBe(false);
-    expect(d.requests("POST", "/instance/dispose")).toHaveLength(0);
-    // OpenCode still has the old rule until a dispose: the list keeps showing what the user saved.
-    expect(d.states(await d.skills()).review).toBe("off");
-    await fetch(`http://127.0.0.1:${port}/__status`, { method: "POST", body: JSON.stringify({ sessionId: id }) });
-    const done = await d.set("mine", "off");
-    expect(done.confirmed).toBe(true);
-    expect(d.states(done)).toMatchObject({ review: "off", mine: "off" });
-  });
-
   it("skills.setState refuses a file whose permission is one string and writes nothing", async () => {
     const d = await bootSkills(`{ "permission": "allow" }\n`);
     const r = await d.request({ type: "skills.setState", cwd: d.project, engine: "opencode", name: "review", state: "off" });
@@ -567,16 +551,6 @@ describe("OpenCode Plugins dialog", { timeout: TEST_MS }, () => {
     await d.plugins({ type: "plugins.uninstall", pluginId: "opts-plugin", scope: "project" });
     expect(strip(d.file("opencode.json")).plugin).toEqual(["listed-one", "listed-two", "new-plugin"]);
     expect(d.file("opencode.json")).toContain("// keep this comment");
-  });
-
-  it("plugins.install while a session of the folder is busy saves without a dispose and says so", async () => {
-    const d = await boot({ file: PLUGIN_FILE, fileName: "opencode.json" });
-    const id: string = (await d.ok({ type: "session.create", cwd: d.project, engine: "opencode" })).session.id;
-    await fetch(`http://127.0.0.1:${d.port()}/__status`, { method: "POST", body: JSON.stringify({ sessionId: id, status: { type: "busy" } }) });
-    const r = await d.plugins({ type: "plugins.install", pluginId: "later", scope: "project" });
-    expect(r.applied).toBe(false);
-    expect(strip(d.file("opencode.json")).plugin).toContain("later");
-    expect(d.requests("POST", "/instance/dispose")).toHaveLength(0);
   });
 
   it("plugins.uninstall with scope user removes the plugin from the global file only, keeps its comment and restarts OpenCode; a folder plugin is still refused", async () => {
@@ -857,6 +831,8 @@ describe("OpenCode config saved while a session of the folder is busy", { timeou
     const r = await d.ok({ cwd: d.project, engine: "opencode", ...msg });
     expect(applied(r)).toBe(false);
     expect(d.requests("POST", "/instance/dispose")).toHaveLength(0);
+    // OpenCode still has the old rule until a dispose: the list keeps showing what the user saved.
+    if (kind === "skills") expect((await d.ok({ type: "skills.list", cwd: d.project, engine: "opencode" })).skills.find((s: any) => s.name === "review").state).toBe("off");
     // The turn ends: the session is idle and the folder is reloaded without another change of the user.
     await status({});
     await d.ok({ type: "session.prompt", sessionId: id, text: "hi" });
