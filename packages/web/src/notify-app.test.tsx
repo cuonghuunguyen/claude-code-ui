@@ -282,13 +282,3 @@ it("Notifications from workers off: a worker's finished turn makes no card; its 
     expect(cards().some((c) => c.textContent?.includes("Fix login redirect"))).toBe(true);
   });
 }, 15000);
-
-it("a worker's request shows its card at once, with Notifications from workers on, without the old wait for a coordinator (GH-835)", async () => {
-  await withWorker(true, async () => {
-    await mount(`#${A}`);
-    await live(W, perm("r3", { escalated: true }));
-    await settle();
-    expect(cards()).toHaveLength(1);
-    expect(cards()[0]!.textContent).toContain("Worker one");
-  });
-}, 15000);

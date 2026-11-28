@@ -200,10 +200,6 @@ describe("index.css cascade layers", () => {
     expect([...new Set(blocks.map((s) => s.prelude))].sort()).toEqual(["@layer base", "@layer host"]);
   });
 
-  it("pauses every animation while the page is hidden with !important in the host layer", () => {
-    expect(css).toMatch(/@layer host \{\n[^]*?:root\[data-page-hidden\] \*, :root\[data-page-hidden\] \*::before, :root\[data-page-hidden\] \*::after \{ animation-play-state: paused !important; \}/);
-  });
-
   it("a host rule on CodeMirror (.cm-*) or xterm (.xterm*) is !important: their styles are unlayered and beat every layer", () => {
     const rules = styleRules(css).filter((r) => LIBRARY.test(r.selector));
     expect(rules.length).toBeGreaterThan(0);

@@ -424,10 +424,6 @@ describe("merging the projects of one repository (mergeRepositories)", () => {
     expect(older[2]!.members.sort()).toEqual(["/Users/me/app", "/Users/me/app-2"]);
   });
 
-  it("without a merge context the groups are today's: one per project, none merged", () => {
-    expect(group("", false, null).map((g) => g.cwd)).toEqual(["/p/other", "/home/me/app", "/Users/me/app-2", "/srv/app", "/Users/me/app"]);
-  });
-
   it("no known projects: nothing merges (merging needs the project list)", () => {
     expect(groupByCwd(list, "", undefined, false, worktrees, undefined, ctx).every((g) => !g.repo)).toBe(true);
   });

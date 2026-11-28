@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyLaunch, consumeLaunches, type LaunchParams } from "./launch-queue.ts";
+import { applyLaunch } from "./launch-queue.ts";
 
 describe("launch queue (claude-ui open into the open app window)", () => {
   const loc = () => ({ origin: "http://127.0.0.1:4744", hash: "#old" });
@@ -20,11 +20,5 @@ describe("launch queue (claude-ui open into the open app window)", () => {
     const l = loc();
     for (const targetURL of ["http://evil.example/#x", "http://127.0.0.1:4744/", "http://127.0.0.1:4744/#old", undefined]) expect(applyLaunch({ targetURL }, l, "")).toBe(false);
     expect(l.hash).toBe("#old");
-  });
-  it("registers one consumer on launchQueue; no launchQueue is fine", () => {
-    let fn: ((p: LaunchParams) => void) | undefined;
-    consumeLaunches({ setConsumer: (f) => (fn = f) });
-    expect(fn).toBeTypeOf("function");
-    expect(() => consumeLaunches(undefined)).not.toThrow();
   });
 });

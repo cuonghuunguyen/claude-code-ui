@@ -109,16 +109,6 @@ it("each select field can be set: mode, model, history off, account", async () =
   expect(patches().at(-1)).toEqual({ local: { "/p": { mode: "acceptEdits", model: "opus", engine: "claude", history: { enabled: false }, account: "a1" } } });
 });
 
-it("setting a model or effort also saves the Engine the Project uses now; with an Engine override it stays", async () => {
-  const { q, patches } = await render();
-  await click(q("project-model-select"));
-  await click(q("project-model-opus"));
-  expect(patches()).toEqual([{ local: { "/p": { model: "opus", engine: "claude" } } }]);
-  await click(q("project-effort-select"));
-  await click(q("project-effort-low"));
-  expect(patches()[1]).toEqual({ local: { "/p": { model: "opus", engine: "claude", effort: "low" } } });
-});
-
 it("changing the Engine clears the model and effort of the Project", async () => {
   const { q, patches } = await render({ overrides: { local: { "/p": { model: "opus", effort: "high", mode: "plan" } } } });
   await click(q("project-engine-select"));

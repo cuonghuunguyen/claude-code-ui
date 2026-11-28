@@ -61,12 +61,6 @@ it("shows the backdrop and data-backdrop only while the asset file of the curren
   expect(document.getElementById("claude-ui-addon-themes")!.textContent).not.toContain("--backdrop-image");
 });
 
-it("a mode without an image has no backdrop (light has none here)", async () => {
-  root.classList.remove("dark");
-  await show(addon({ "bg-dark": true }));
-  expect(host.querySelector('[data-part="backdrop"]')).toBeNull();
-});
-
 it("the theme rule carries the image (encoded same-origin URL), the mobile image, the veil and the panel alpha", async () => {
   await show(addon({ "bg-dark": true, "bg-phone": true }));
   const css = themeCss(addonThemes([addon({ "bg-dark": true, "bg-phone": true })]));

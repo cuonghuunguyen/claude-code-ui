@@ -4,7 +4,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { PARTS, PART_NAMES } from "@claude-ui/protocol";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { AddonPreview } from "./addon-preview.tsx";
 
 const el = document.createElement("div");
@@ -30,6 +30,9 @@ it("draws every listed part", async () => {
 });
 
 it("draws each documented state of a part", async () => {
+  // data-focus-opened drops after 1200 ms: a slow render under load must not outlast it.
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => void vi.useRealTimers());
   await show();
   expect(values('[data-part="session-item"]', "data-state")).toEqual(["closed", "error", "idle", "needs_input", "running"]);
   expect(values('[data-part="tab"]', "data-state")).toEqual(expect.arrayContaining(["idle", "needs_input", "running", "unread"]));

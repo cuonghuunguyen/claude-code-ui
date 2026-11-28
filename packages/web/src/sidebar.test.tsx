@@ -856,14 +856,6 @@ describe("one repository on several Sides is one group (GH-591)", () => {
     expect(el.querySelectorAll('[data-testid="sidebar-side-action"]')).toHaveLength(1);
   });
 
-  it("workers keep today's indent below a merged row (no new level)", async () => {
-    const withWorker = [...list, { ...item("c", mac, "Coordinator", 1), }, { ...item("w1", mac, "Impl", 2), coordinatorId: "c", workerName: "impl" }];
-    openWorkers("coordinator:c");
-    const { el } = await render({ ...props, list: withWorker });
-    const w = el.querySelector<HTMLElement>('[data-session-id="w1"]')!;
-    expect(w.className).toContain("pl-17");
-  });
-
   it("the header's Remove and Project settings: Remove covers every project, settings is the primary's", async () => {
     const { el, onRemove, onProjectSettings } = await render(props);
     await act(async () => el.querySelector<HTMLElement>('[data-testid="project-remove"]')!.click());

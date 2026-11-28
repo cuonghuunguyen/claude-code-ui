@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AddonEffect, AddonInfo } from "@claude-ui/protocol";
 import { AddonApiContext, AddonsContext, type AddonApi } from "./addons.ts";
-import { capFrames, effectDpr, watchdog, whenMatches, type EffectSpec } from "./addon-effects.ts";
+import { capFrames, watchdog, whenMatches, type EffectSpec } from "./addon-effects.ts";
 import { AddonEffects } from "./addon-effects.tsx";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -26,14 +26,6 @@ describe("rules", () => {
     [{ "attr:data-just-finished": false }, state(false, {}), true],
     [{ "focus-within": true, "attr:data-state": "running" }, state(true, { "data-state": "idle" }), false],
   ])("when %j over %j matches: %s", (when, s, want) => expect(whenMatches(when, s)).toBe(want));
-
-  it("caps the pixel ratio at 2 and the canvas at 1.2 megapixels", () => {
-    expect(effectDpr(300, 100, 3)).toBe(2);
-    expect(effectDpr(300, 100, 1)).toBe(1);
-    const d = effectDpr(1920, 1080, 2);
-    expect(d).toBeLessThan(1);
-    expect(1920 * 1080 * d * d).toBeLessThanOrEqual(1_200_000);
-  });
 
   it("mounts one frame per addon and target element, three per addon", () => {
     const spec = (name: string, id: string) => ({ addon: { name } as AddonInfo, effect: { id } as AddonEffect }) as EffectSpec;

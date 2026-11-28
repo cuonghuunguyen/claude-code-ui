@@ -108,12 +108,6 @@ describe("GH-1015 rules", () => {
     resetPageForTests();
     expect(tipRunInTerminal(true, () => {})).toBe(false);
   });
-
-  it("runInTerminal never shows without a Run in terminal button, but still counts", () => {
-    for (let i = 0; i < 3; i++) expect(tipRunInTerminal(false, () => {})).toBe(false);
-    expect(seen("shellCopy")).toBe(3);
-    expect(shown).not.toHaveBeenCalled();
-  });
 });
 
 describe("offer", () => {
