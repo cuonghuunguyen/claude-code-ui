@@ -36,6 +36,8 @@ export type Run = {
   inline(text: string): Promise<InlineResult>;
   /** The bodies of the requests the adapter sent to the OpenCode server (its fake logs them) whose path matches; none for Claude. */
   requests(path: RegExp): unknown[];
+  /** The ids of the prompts whose files the engine asked its runtime to restore (a rewind that is not dry): Claude's `rewindFiles` calls, OpenCode's reverts that restore files. */
+  filesRestored(): string[];
   /** Drives a fork run the way the engine starts it: OpenCode through the daemon `fork` tool's call of the engine, Claude by the CLI itself (settles when the fork card ended). */
   fork(spec: ForkSpec): Promise<void>;
   close(): Promise<void>;
@@ -45,7 +47,8 @@ export type Run = {
 export type Fixtures = { claude?: string; claudeInline?: string; opencode1?: string; opencode2?: string };
 
 /** `manual`: the scenario answers permission requests itself; by default the driver allows each once so a recorded turn that asks (turn-edit) completes. */
-export type OpenOptions = { manual?: boolean };
+/** `changed`: the files a rewind would restore (the runtime reports them; none = the turns changed no file). */
+export type OpenOptions = { manual?: boolean; changed?: string[] };
 
 export type Driver = { adapter: AdapterName; label: string; /** The adapter's support table, known before a session opens: it decides which scenarios are skipped. */ support: SupportTable; open(fixtures: Fixtures, options?: OpenOptions): Promise<Run> };
 
@@ -84,7 +87,7 @@ const turnEnded = (events: Event[], from: number) => events.slice(from).some((e)
 const commandEnded = (events: Event[], from: number) =>
   events.slice(from).some((e) => (e.part.type === "bash" && e.part.status !== "running") || (e.part.type === "tool_call" && e.part.tool === "Bash" && (e.part.status === "done" || e.part.status === "error"))) && idle(events);
 
-function runOf(adapter: AdapterName, engine: Engine, session: Session, cleanup: () => Promise<void>, manual = false, logFile?: string): Run {
+function runOf(adapter: AdapterName, engine: Engine, session: Session, cleanup: () => Promise<void>, manual = false, logFile?: string, claudeRestored: string[] = []): Run {
   const events: Event[] = [];
   const asked = new Set<string>();
   let started = 0;
@@ -97,7 +100,7 @@ function runOf(adapter: AdapterName, engine: Engine, session: Session, cleanup: 
       queueMicrotask(() => session.respond(p.requestId, { decision: "allow" }));
     }
   });
-  return {
+  const run: Run = {
     adapter,
     engine,
     session,
@@ -118,6 +121,11 @@ function runOf(adapter: AdapterName, engine: Engine, session: Session, cleanup: 
       return session.run.inlineTask({ text, title: text.slice(0, 60), tools: ["Read"], mcp: [], maxTurns: 5 }, { signal: new AbortController().signal, toolUseId: INLINE_CALL, input: { prompt: INLINE_PROMPT } });
     },
     requests: (path) => (logFile && existsSync(logFile) ? readFileSync(logFile, "utf8").trim().split("\n").map((l) => JSON.parse(l) as { type: string; method?: string; path?: string; body?: unknown }).filter((r) => r.type === "request" && r.method === "POST" && path.test(r.path ?? "")).map((r) => r.body) : []),
+    filesRestored() {
+      if (adapter === "claude") return claudeRestored;
+      // OpenCode 1's revert restores the files with the conversation; OpenCode 2 says so (`files: true`).
+      return run.requests(/\/revert(\/stage)?$/).flatMap((b) => { const r = b as { messageID: string; files?: boolean }; return adapter === "opencode1" || r.files ? [r.messageID] : []; });
+    },
     async fork(spec) {
       // Claude's CLI forks by itself: the fork card ends when the recording's fork turn is played.
       if (adapter === "claude") return until("the fork run to end", () => events.some((e) => e.part.type === "subagent" && e.part.agentType === "fork" && e.part.status === "done"));
@@ -134,6 +142,7 @@ function runOf(adapter: AdapterName, engine: Engine, session: Session, cleanup: 
       await cleanup();
     },
   };
+  return run;
 }
 
 const scratch = () => realpathSync(mkdtempSync(join(tmpdir(), "conformance-")));
@@ -145,12 +154,13 @@ const claude: Driver = {
   async open(f, o) {
     const cwd = scratch();
     // A scenario without a Claude fixture (bash mode: the daemon runs the shell) still needs a query; the fixture is never replayed because the command makes no turn.
-    const turns = fixtureQuery(claudeFixture(f.claude ?? "two-turn-text"));
+    const restored: string[] = [];
+    const turns = fixtureQuery(claudeFixture(f.claude ?? "two-turn-text"), { changed: o?.changed, rewound: (id, dryRun) => dryRun || restored.push(id) });
     const inline = f.claudeInline ? fixtureQuery(claudeFixture(f.claudeInline)) : undefined;
     // An inline task runs its own query with the prompt text; the session's query takes the messages of the user.
     const query: typeof turns = (p) => (typeof p.prompt === "string" && inline ? inline(p) : turns(p)) as ReturnType<typeof turns>;
     const session = new Session(cwd, { engine: claudeEngine, query: query as never });
-    return runOf("claude", claudeEngine, session, async () => rmSync(cwd, { recursive: true, force: true }), o?.manual);
+    return runOf("claude", claudeEngine, session, async () => rmSync(cwd, { recursive: true, force: true }), o?.manual, undefined, restored);
   },
 };
 
@@ -165,12 +175,15 @@ function opencode(adapter: "opencode1" | "opencode2"): Driver {
       const script = (v2 ? f.opencode2 : f.opencode1)?.split(",").filter(Boolean).map(v2 ? turn2 : turn1).join(",") ?? "";
       const logDir = scratch();
       const logFile = join(logDir, "requests.jsonl");
-      const env: Record<string, string> = { FAKE_OPENCODE_LOG: logFile, ...(v2 ? { FAKE_OPENCODE2_SCRIPT: script } : { FAKE_OPENCODE_SCRIPT: script, FAKE_OPENCODE_STORE_TURNS: "1" }) };
+      const diff = o?.changed && JSON.stringify(o.changed.map((file) => ({ file, additions: 1, deletions: 0 })));
+      const env: Record<string, string> = { FAKE_OPENCODE_LOG: logFile, ...(v2 ? { FAKE_OPENCODE2_SCRIPT: script, ...(diff && { FAKE_OPENCODE2_USER_DIFF: diff }) } : { FAKE_OPENCODE_SCRIPT: script, FAKE_OPENCODE_STORE_TURNS: "1", ...(diff && { FAKE_OPENCODE_USER_DIFF: diff }) }) };
       // OpenCode 2 lists the subagent's session by its parent; the recorded turns name it `ses_child`.
       const dataDir = v2 ? scratch() : undefined;
       if (dataDir) {
         const file = join(dataDir, "data.json");
-        writeFileSync(file, JSON.stringify({ sessions: [{ id: "ses_child", directory: cwd, title: "subagent", time: { created: 1, updated: 2 }, parentID: "ses_parent" }] }));
+        // The models: the fake's own two and the one the recordings ran (its window is what the context usage is measured against).
+        const model = (providerID: string, id: string) => ({ id, modelID: id, providerID, type: "chat", name: id, capabilities: { tools: true, input: ["text"], output: ["text"] }, variants: [], enabled: true, status: "active", limit: { context: 1000, output: 100 } });
+        writeFileSync(file, JSON.stringify({ sessions: [{ id: "ses_child", directory: cwd, title: "subagent", time: { created: 1, updated: 2 }, parentID: "ses_parent" }], models: [model("fake", "m"), model("fake", "n"), model("deepseek", "deepseek-flash")] }));
         env.FAKE_OPENCODE2_DATA = file;
       }
       const server = createOpenCodeServer({ path: () => "", command: [process.execPath, v2 ? BIN2 : BIN1], env: () => env });

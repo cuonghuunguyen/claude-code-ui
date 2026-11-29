@@ -18,7 +18,7 @@ import {
   type SettingSource,
 } from "@anthropic-ai/claude-agent-sdk";
 import {
-  ALL_CAPABILITIES,
+  PERMISSION_MODES,
   bashRecords,
   capabilitiesFromSupport,
   escapeBash,
@@ -46,7 +46,7 @@ import { perf, type PerfSpanHandle } from "./perf.ts";
 import { DeniedRetryError, followUp, followUpAlways, OneShots, retryKey } from "./denied-retry.ts";
 import { addLocalAllowRule, localSettingsFile, SettingsFileError } from "./local-settings.ts";
 import { interleaveRuns, type TranscriptEnd } from "./transcript.ts";
-import type { Engine, EngineSession, Reply, Restored } from "./engine.ts";
+import { gap, type Engine, type EngineSession, type Reply, type Restored } from "./engine.ts";
 import { openInlineTranscript } from "./inline-transcript.ts";
 import { gitDirty, runInlineClaude, type InlineBridge } from "./inline-claude.ts";
 import type { InlineHooks, InlineResult, InlineSpec } from "./inline-types.ts";
@@ -925,11 +925,12 @@ export class ClaudeSession implements EngineSession {
     return Promise.reject(new ToolError(CLAUDE_FORKS_ITSELF));
   }
 
-  /** Claude has no agents (EngineCapabilities.agents). */
-  setAgent(_agent: string): Promise<void> {
-    throw new Error("this session's engine has no agents");
-  }
-  async refreshAgents() {}
+  /** Claude has no agents: the table's gap (`CLAUDE_SUPPORT.agents`). */
+  setAgent = async (_agent: string): Promise<void> => gap(CLAUDE_SUPPORT, "agents");
+  refreshAgents = async (): Promise<void> => gap(CLAUDE_SUPPORT, "agents");
+
+  /** Claude runs no local command (its `prompt()` always returns an id), so there is never a draft. */
+  localDraft = (): Promise<undefined> => Promise.resolve(undefined);
 
   /** Applies from the next turn on; "default" goes back to the model's default effort. */
   async setEffort(effort: Effort) {
@@ -1581,9 +1582,13 @@ export class ClaudeSession implements EngineSession {
 
 export const CLAUDE_FORKS_ITSELF = "Claude runs a fork run with its own Agent tool; the daemon fork tool is for OpenCode sessions.";
 
-/** Claude has every feature of the table. */
-export const CLAUDE_SUPPORT: SupportTable = { shell: "supported", permissions: "supported", questions: "supported", interrupt: "supported", subagents: "supported", inlineTask: "supported", deniedRetry: "supported", forkRun: "supported", rewind: "supported", steering: "supported" };
-export const CLAUDE_CAPABILITIES: EngineCapabilities = capabilitiesFromSupport(CLAUDE_SUPPORT, ALL_CAPABILITIES);
+/** What Claude has: every feature of the table except the ones it has no use for (primary agents, providers). */
+export const CLAUDE_SUPPORT: SupportTable = {
+  shell: "supported", permissions: "supported", questions: "supported", interrupt: "supported", deniedRetry: "supported", subagents: "supported", backgroundSubagents: "supported", inlineTask: "supported", forkRun: "supported", rewind: "supported", fileRewind: "supported", steering: "supported",
+  effort: "supported", aside: "supported", agents: { gap: "Claude has no primary agents to choose." }, contextUsage: "supported", planMeter: "supported", account: "supported", providers: { gap: "Claude models come from the Claude login, not from providers." }, slashCommands: "supported",
+};
+/** No `config`: Claude has the full set of the config dialogs. */
+export const CLAUDE_CAPABILITIES: EngineCapabilities = capabilitiesFromSupport(CLAUDE_SUPPORT, { permissionModes: PERMISSION_MODES });
 
 export const claudeEngine: Engine = {
   name: "claude",

@@ -1,6 +1,6 @@
 // Records raw SDK messages of a real multi-turn streaming session into a JSONL fixture for adapter and conformance tests.
 // Usage: npm run record-fixture -w @claude-ui/daemon -- <out.jsonl> [prompt...]                      plain turns (the prompts, or two default ones)
-//        npm run record-fixture -w @claude-ui/daemon -- <out.jsonl> --scenario permission|question|interrupt|subagent|inline|steer
+//        npm run record-fixture -w @claude-ui/daemon -- <out.jsonl> --scenario permission|question|interrupt|subagent|subagent-bg|inline|steer
 // Scenario runs add two kinds of line to the SDK messages, in the order they happened (see scripts/README.md):
 //   {"type":"__can_use_tool","toolName","toolUseID","input","reply"}  the SDK asked `canUseTool` and the recorder answered `reply`
 //   {"type":"__action","action":"interrupt"}                           the recorder called `query.interrupt()`
@@ -14,7 +14,7 @@ import { query, type CanUseTool, type PermissionResult, type SDKMessage, type SD
 import { runInlineClaude, type InlineClaudeDeps } from "../src/inline-claude.ts";
 import { STEER_PROMPT, STEER_TEXT } from "../test/conformance/steer.ts";
 
-type Scenario = { prompts: string[]; canUseTool?: (tool: string, input: Record<string, unknown>) => PermissionResult; interruptAfterDeltas?: number; /** The prompt runs as an inline task of the daemon (inline-claude.ts), not as a session turn: the file holds the messages of that run's query. */ inline?: boolean; /** A message sent while the turn runs (at the first permission ask); the CLI echoes it (`replay-user-messages`). */ steer?: string };
+type Scenario = { prompts: string[]; canUseTool?: (tool: string, input: Record<string, unknown>) => PermissionResult; interruptAfterDeltas?: number; /** The prompt runs as an inline task of the daemon (inline-claude.ts), not as a session turn: the file holds the messages of that run's query. */ inline?: boolean; /** A message sent while the turn runs (at the first permission ask); the CLI echoes it (`replay-user-messages`). */ steer?: string; /** A background run reports back in a turn of its own: the recording ends at the `result` after the task notice. */ background?: boolean };
 
 const SCENARIOS: Record<string, Scenario> = {
   // A Bash call that writes (a read-only one such as echo runs without asking): the CLI asks, the recorder allows once.
@@ -35,6 +35,8 @@ const SCENARIOS: Record<string, Scenario> = {
   interrupt: { prompts: ["Write a 600 word essay about rivers. Do not use tools."], interruptAfterDeltas: 3 },
   // A subagent (Agent tool) that reads a file of the scratch folder (a read in the folder asks for no permission).
   subagent: { prompts: ["Start one subagent with the Agent tool (type general-purpose, run in the foreground: run_in_background false) that reads the file notes.txt with its Read tool and reports the first line. After it reported, reply with one short sentence. Use no other tool."], canUseTool: (_tool, input) => ({ behavior: "allow", updatedInput: input }) },
+  // A background subagent: the call returns at once, the parent's turn ends, and the CLI starts a second turn by itself when the subagent ended (a task notice, then the report).
+  "subagent-bg": { prompts: ["Start one subagent with the Agent tool (type general-purpose, run_in_background true) that reads the file notes.txt with its Read tool and reports the first line. When it reported back, reply with one short sentence. Use no other tool."], canUseTool: (_tool, input) => ({ behavior: "allow", updatedInput: input }), background: true },
   // Steering: a Bash call asks; before the recorder answers, a second message goes in. The CLI echoes both (replay-user-messages).
   steer: { prompts: [STEER_PROMPT], steer: STEER_TEXT, canUseTool: (_tool, input) => ({ behavior: "allow", updatedInput: input }) },
   // The query of an inline task run: the daemon's own runner (runInlineClaude) with the real SDK, granted Read only.
@@ -139,6 +141,7 @@ const q = query({
 });
 let turns = 0;
 let echoed = false;
+let noticed = false;
 let deltas = 0;
 let interrupted = false;
 for await (const m of q as AsyncIterable<SDKMessage>) {
@@ -150,15 +153,20 @@ for await (const m of q as AsyncIterable<SDKMessage>) {
     await q.interrupt();
   }
   if (scenario?.steer && m.type === "user" && "isReplay" in m && m.isReplay && JSON.stringify(m.message.content).includes(scenario.steer)) echoed = true;
+  if (scenario?.background && m.type === "system" && String(m.subtype).startsWith("task_notification")) noticed = true;
   if (m.type === "result") {
     console.error("result:", m.subtype, m.duration_ms, m.total_cost_usd);
+    if (scenario?.background) {
+      if (noticed) break;
+      continue;
+    }
     // Steering: stop at the result after the echo of the steering message (the CLI may answer it as a turn of its own: then after that one).
     if (scenario?.steer ? echoed : ++turns === prompts.length) break;
   }
 }
 }
 // Machine-specific text of a scenario run: the scratch folder (also in its dashed form, the CLI's project key) is named /work/proj, the home folder /home/user, the CLI's temp folder /tmp/claude-user.
-// The CLI's scratchpad folder carries the user id (`/private/tmp/claude-<uid>/...`): named /tmp/claude-user.
-const text = (scenario ? lines.join("\n").replaceAll(cwd, "/work/proj").replaceAll(cwd.replaceAll("/", "-"), "-work-proj").replaceAll(homedir(), "/home/user").replace(/\/private\/tmp\/claude-\d+/g, "/tmp/claude-user") : lines.join("\n")) + "\n";
+// The CLI's scratchpad folder carries the user id (`/tmp/claude-<uid>/...`, `/private/tmp/...` on macOS): named /tmp/claude-user.
+const text = (scenario ? lines.join("\n").replaceAll(cwd, "/work/proj").replaceAll(cwd.replaceAll("/", "-"), "-work-proj").replaceAll(homedir(), "/home/user").replace(/(?:\/private)?\/tmp\/claude-\d+/g, "/tmp/claude-user") : lines.join("\n")) + "\n";
 writeFileSync(out, text);
 console.error(`wrote ${lines.length} lines to ${out}`);

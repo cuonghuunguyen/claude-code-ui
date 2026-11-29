@@ -1,7 +1,17 @@
 // The Engine interface (CONTEXT.md "Engine", ADR 0012): the agent runtime behind a Session: the Claude Engine and the OpenCode Engine.
-import type { Effort, Engine as EngineName, EngineCapabilities, PermissionMode, RewindMode, RewindPreview, SupportTable } from "@claude-ui/protocol";
+import { gapReason, type Effort, type Engine as EngineName, type EngineCapabilities, type Feature, type PermissionMode, type RewindMode, type RewindPreview, type SupportTable } from "@claude-ui/protocol";
 import type { ForkResult, ForkSpec, InlineHooks, InlineRunner } from "./inline-types.ts";
 import type { Session, SessionOpts, SessionSettings } from "./session.ts";
+
+/** A call of a feature the Engine's support table marks as a gap; the message is the table's reason. */
+export class UnsupportedError extends Error {
+  readonly code = "unsupported" as const;
+}
+
+/** The body of an `EngineSession` method of a gap: throws the table's reason (ADR 0012: no method is optional and none is a silent no-op). */
+export const gap = (table: SupportTable, feature: Feature): never => {
+  throw new UnsupportedError(gapReason(table[feature]) ?? `${feature} is not supported`);
+};
 
 export interface Engine {
   readonly name: EngineName;
@@ -43,13 +53,13 @@ export interface EngineSession {
   /** The message id of the prompt (its `user_text` is emitted); undefined = the Engine ran the text as its own command and echoes nothing. */
   prompt(text: string, images?: string[]): string | undefined;
   /** After a `prompt()` that returned undefined: settles when the local command ended; the prompt `/undo` took back, if any. */
-  localDraft?(): Promise<{ text: string; images: string[] } | undefined>;
+  localDraft(): Promise<{ text: string; images: string[] } | undefined>;
   setModel(model: string): Promise<void>;
   setPermissionMode(mode: PermissionMode): Promise<void>;
   setEffort(effort: Effort): Promise<void>;
-  /** Engines with `agents` (OpenCode); the others throw. */
+  /** An Engine whose `agents` is a gap throws its reason (`gap()`). */
   setAgent(agent: string): Promise<void>;
-  /** Engines with `agents`: reads the agent list again and emits the `agents` part (the chooser's retry); the others do nothing. */
+  /** Engines with `agents`: reads the agent list again and emits the `agents` part (the chooser's retry); an Engine whose `agents` is a gap throws its reason (`gap()`). */
   refreshAgents(): Promise<void>;
   interrupt(): Promise<void>;
   /** Runs an inline task (GH-734) as a child of the running `inline_task` call; an Engine without it throws a ToolError. */

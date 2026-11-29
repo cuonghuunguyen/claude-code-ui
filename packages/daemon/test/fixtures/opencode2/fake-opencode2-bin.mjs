@@ -6,7 +6,7 @@
 // PATCH /api/session/:id (permissions, title, archived, metadata); DELETE /api/session/:id.
 // Revert (as 2.3.0): POST …/revert/stage {messageID, files?} (stored messages stay listed; `session.revert` marks the cut), POST …/revert/commit, DELETE …/revert
 // (clear: `session.revert.cleared`, then an empty `execution.started`/`succeeded`, as 2.3.0 sends; FAKE_OPENCODE2_CLEAR_ACTIVE_MS: the session active that long meanwhile; FAKE_OPENCODE2_CLEAR_DELAY_MS: it starts that late, a prompt posted meanwhile runs after it), a prompt while staged commits first. A prompt's turn sends `session.inbox.delivered` after its `execution.started`. GET …/diff?from=&to= sums the
-// fake `diff` lists ([{file, additions, deletions}]) of the user messages from `from` up to `to` (excluded; default the next user message).
+// fake `diff` lists ([{file, additions, deletions}]; FAKE_OPENCODE2_USER_DIFF, a JSON list, is the `diff` of every user message) of the user messages from `from` up to `to` (excluded; default the next user message).
 // POST …/compact: a compaction turn (`summary` stored; a session without messages fails "Nothing to compact yet"). POST …/shell {id, command}: answers when the
 // command ends (FAKE_OPENCODE2_SHELL_START_MS delays `session.shell.started`); output `out:<command>`, `exit <n>` in the command = that exit code, `sleep` in it runs until DELETE /api/shell/:sh (killed). GET /api/shell/:sh/output.
 // Forms: GET …/form, GET /api/form, POST …/form/:fid/reply {answer}, DELETE …/form/:fid (cancel: the turn ends interrupted, as 2.3.0).
@@ -286,7 +286,7 @@ function takePrompt(s, body, res, command = false) {
   const userId = body.id ?? id("msg");
   const held = running.get(s.id);
   const steer = held?.steerable && !held.steerId && !command;
-  const user = { id: userId, time: { created: Date.now() }, text: body.text, ...(body.files && { files: body.files.map((f) => ({ data: f.uri.split(",")[1], mime: /^data:([^;,]+)/.exec(f.uri)?.[1], source: f.source, name: f.name })) }), type: "user" };
+  const user = { id: userId, time: { created: Date.now() }, text: body.text, ...(process.env.FAKE_OPENCODE2_USER_DIFF && { diff: JSON.parse(process.env.FAKE_OPENCODE2_USER_DIFF) }), ...(body.files && { files: body.files.map((f) => ({ data: f.uri.split(",")[1], mime: /^data:([^;,]+)/.exec(f.uri)?.[1], source: f.source, name: f.name })) }), type: "user" };
   messages.get(s.id).push(user);
   s.time.updated = Date.now();
   if (steer) {

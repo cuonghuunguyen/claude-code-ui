@@ -5,13 +5,13 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { InstalledPlugin, PluginsListResult, PluginWriteResult } from "@claude-ui/protocol";
 import { EngineError, type EngineConfig } from "./engine-catalogue.ts";
-import { OPENCODE_CAPABILITIES } from "./opencode-engine.ts";
+import { OPENCODE_CONFIG } from "./opencode-engine.ts";
 import { ConfigFileError, editLists, editProjectList, globalDir, globalFiles, globalWriteTarget, listsOf, projectLists, writeTarget } from "./opencode-config-file.ts";
 import type { OpenCodeServer } from "./opencode-server.ts";
 
 /** The longest a list waits for OpenCode before it answers from the config files. */
 const WAIT_MS = 3000;
-export const REMOVE_GAP = OPENCODE_CAPABILITIES.config!.gaps.pluginRemoveScope!;
+export const REMOVE_GAP = OPENCODE_CONFIG.gaps.pluginRemoveScope!;
 
 const fail = (code: string, message: string) => new EngineError(code, message);
 /** A list entry is the spec string or `[spec, options]`. */

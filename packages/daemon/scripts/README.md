@@ -12,14 +12,14 @@ Files named `rec-*` (`turn-rec-*.json`) are cut from a real recording by these t
 
 ## Scenarios
 
-`plain`, `permission`, `question`, `interrupt`, `subagent`, `inline`, `steer` (the prompts are in the scripts; `steer` and its texts: `test/conformance/steer.ts`). `permission` makes the model run `touch conformance.txt` (a read-only command such as `echo` runs without asking). The recorder answers allow once / the first option of the question; `interrupt` stops after three text deltas.
+`plain`, `permission`, `question`, `interrupt`, `subagent`, `subagent-bg`, `inline`, `steer` (the prompts are in the scripts; `steer` and its texts: `test/conformance/steer.ts`). `permission` makes the model run `touch conformance.txt` (a read-only command such as `echo` runs without asking). The recorder answers allow once / the first option of the question; `interrupt` stops after three text deltas.
 
-`subagent` and `inline` read `notes.txt` of the scratch folder (a read there asks for no permission). `subagent`: a subagent (Claude `Agent`, OpenCode 1 `task`, OpenCode 2 `subagent`) reads it. The Claude recorder gives the CLI the daemon's own environment (`CLAUDE_CODE_FORK_SUBAGENT=0`, `forwardSubagentText`): without it the CLI starts the agent in the background and the turn holds no child step. OpenCode 2 has no foreground subagent: the call returns at once and the parent reports in a second turn (the recorder waits until the stream is quiet). `steer`: a Bash call asks; before the answer, a second message goes in (the steering message); then the recorder allows once. Claude: the recorder starts the CLI with `replay-user-messages` (the daemon does), pushes the message from `canUseTool` and stops at the `result` after the message's echo; the CLI answered both in one turn. OpenCode 1 and 2: `prompt_async` / `session.prompt` while the turn waits; both answer in one turn (a second assistant message / step). `inline`: Claude runs the daemon's own runner (`runInlineClaude`, Read granted) on the real SDK and records the query's messages; OpenCode records a plain turn with one read call, which is what the child session of an inline run does.
+`subagent` and `inline` read `notes.txt` of the scratch folder (a read there asks for no permission). `subagent`: a subagent (Claude `Agent`, OpenCode 1 `task`, OpenCode 2 `subagent`) reads it. The Claude recorder gives the CLI the daemon's own environment (`CLAUDE_CODE_FORK_SUBAGENT=0`, `forwardSubagentText`): without it the CLI starts the agent in the background and the turn holds no child step. OpenCode 2 has no foreground subagent: the call returns at once and the parent reports in a second turn (the recorder waits until the stream is quiet). `subagent-bg`: as `subagent`, run in the background: Claude `Agent` with `run_in_background`, OpenCode 1 `task` with `background` (1.19.5 has it; the call returns at once and the parent reports when the child ended; the recorder waits until the stream is quiet). The Claude recorder keeps reading after the first `result` and stops at the `result` after the `task_notification`; the player plays that second turn without input. OpenCode 2's `subagent` is background-only: the conformance suite reuses the `subagent` recording. `steer`: a Bash call asks; before the answer, a second message goes in (the steering message); then the recorder allows once. Claude: the recorder starts the CLI with `replay-user-messages` (the daemon does), pushes the message from `canUseTool` and stops at the `result` after the message's echo; the CLI answered both in one turn. OpenCode 1 and 2: `prompt_async` / `session.prompt` while the turn waits; both answer in one turn (a second assistant message / step). `inline`: Claude runs the daemon's own runner (`runInlineClaude`, Read granted) on the real SDK and records the query's messages; OpenCode records a plain turn with one read call, which is what the child session of an inline run does.
 
 ## Claude
 
 ```
-env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN npm run record-fixture -w @claude-ui/daemon -- <out.jsonl> --scenario permission|question|interrupt|subagent|inline
+env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN npm run record-fixture -w @claude-ui/daemon -- <out.jsonl> --scenario permission|question|interrupt|subagent|subagent-bg|inline|steer
 ```
 
 Without `--scenario` the old behaviour stays: plain turns from the prompts given. The run refuses to start while an API key variable is set (ADR 0002). A scenario run uses a scratch folder (`/work/proj` in the file) and replaces the home folder by `/home/user`.
@@ -34,7 +34,7 @@ Besides the SDK messages, a scenario file holds, in the order they happened:
 
 ```
 # version 2: npm install --prefix <dir> @opencode/cli@2.3.0  (binary: <dir>/node_modules/.bin/opencode2)
-npm run record-opencode -w @claude-ui/daemon -- --v1|--v2 --bin <opencode binary> --scenario plain|permission|question|interrupt|subagent|inline|steer --out <dir> [--model deepseek/deepseek-flash] [--auth <auth.json>]
+npm run record-opencode -w @claude-ui/daemon -- --v1|--v2 --bin <opencode binary> --scenario plain|permission|question|interrupt|subagent|subagent-bg|inline|steer --out <dir> [--model deepseek/deepseek-flash] [--auth <auth.json>]
 npm run cut-turn -w @claude-ui/daemon -- --v1|--v2 <dir>/<scenario>.events.jsonl <out turn-rec-*.json>
 ```
 

@@ -5,7 +5,7 @@
 import { limitOfFailure, type LimitStop } from "./opencode-limit.ts";
 import { randomUUID } from "node:crypto";
 import type { OpenCodeClient } from "@opencode/client";
-import { agentMentions, capabilitiesFromSupport, checkAnswer, permissionModesFor, type Effort, type EffortLevel, type EngineCapabilities, type ModelInfo, type Part, type PermissionMode, type PermissionUpdate, type Question, type QuestionInput, type RewindMode, type RewindPreview, type SlashCommand, type SupportTable } from "@claude-ui/protocol";
+import { agentMentions, capabilitiesFromSupport, gapReason, checkAnswer, permissionModesFor, type ConfigCapabilities, type Effort, type EffortLevel, type EngineCapabilities, type ModelInfo, type Part, type PermissionMode, type PermissionUpdate, type Question, type QuestionInput, type RewindMode, type RewindPreview, type SlashCommand, type SupportTable } from "@claude-ui/protocol";
 import { ASIDE_NO_EDIT } from "./aside.ts";
 import { DAEMON_SERVER } from "./daemon-mcp.ts";
 import { DeniedRetryError, NO_AUTO_MODE } from "./denied-retry.ts";
@@ -13,7 +13,7 @@ import type { Engine, EngineSession, Reply, Restored } from "./engine.ts";
 import { INLINE_TIMEOUT_MS, withDenials, type ForkResult, type ForkSpec, type InlineHooks, type InlineResult, type InlineSpec } from "./inline-types.ts";
 import { ascending } from "./opencode-id.ts";
 import { INLINE_SYSTEM, clip } from "./opencode-inline.ts";
-import { CLEAR_ALIASES, clearSession, DONT_ASK, LOCAL_COMMANDS, OPENCODE_CAPABILITIES, OPENCODE_PERMISSION_MODES, splitLabels, withVisualize, type CreateHeir, type ForkLink, type InlineLink, type OpenCodeMcpRoute } from "./opencode-engine.ts";
+import { CLEAR_ALIASES, clearSession, DONT_ASK, LOCAL_COMMANDS, OPENCODE_CONFIG, OPENCODE_PERMISSION_MODES, splitLabels, withVisualize, type CreateHeir, type ForkLink, type InlineLink, type OpenCodeMcpRoute } from "./opencode-engine.ts";
 import { findCall, mcpKeys, mcpName, mcpTimeoutMs, showDaemonCard, WORKER_START, type McpServerKey } from "./opencode-shared.ts";
 import { FORK_PREAMBLE } from "./opencode-fork.ts";
 import { FORK_META, forkCut } from "./opencode2-fork.ts";
@@ -26,18 +26,18 @@ import { OpenCode2Mapper, bashPart, failureText, mapTool2, type Failure, type Op
 import type { OpenCodeServer } from "./opencode-server.ts";
 import type { Session, SessionOpts, SessionSettings } from "./session.ts";
 
-/** What OpenCode 2 has: every feature of the table. */
-export const OPENCODE2_SUPPORT: SupportTable = { shell: "supported", permissions: "supported", questions: "supported", interrupt: "supported", subagents: "supported", inlineTask: "supported", deniedRetry: { gap: NO_AUTO_MODE }, forkRun: "supported", rewind: "supported", steering: "supported" };
-/** What the OpenCode 2 adapter has: as OpenCode 1's, rest of the table-derived flags (`rewind`, `steering`, `shell`) come from `OPENCODE2_SUPPORT` (`/compact`, `/undo`, `/redo` are the daemon's commands, the others OpenCode's; `fork`: the Aside). */
-export const OPENCODE2_CAPABILITIES: EngineCapabilities = capabilitiesFromSupport(OPENCODE2_SUPPORT, {
-  ...OPENCODE_CAPABILITIES,
-  // The config dialogs (GH-864): OpenCode 2 signs an MCP server in through the OAuth attempt of its integration (`mcpAuth` is no gap here), reports a plugin's load result
-  // (a row shows its error) and updates an outdated plugin (`pluginStatus` and `pluginUpdate` are no gaps here).
-  config: (({ pluginStatus: _status, pluginUpdate: _update, mcpAuth: _auth, ...gaps }) => ({
-    ...OPENCODE_CAPABILITIES.config!,
-    gaps,
-  }))(OPENCODE_CAPABILITIES.config!.gaps as Record<string, string>),
-});
+/** What OpenCode 2 has: the features of OpenCode 1 (its own proofs run them against the 2.x server). `subagent` is background-only here. */
+export const OPENCODE2_SUPPORT: SupportTable = {
+  shell: "supported", permissions: "supported", questions: "supported", interrupt: "supported", deniedRetry: { gap: NO_AUTO_MODE }, subagents: "supported", backgroundSubagents: "supported", inlineTask: "supported", forkRun: "supported", rewind: "supported", fileRewind: "supported", steering: "supported",
+  effort: "supported", aside: "supported", agents: "supported", contextUsage: "supported", planMeter: { gap: "OpenCode reports no plan usage." }, account: { gap: "OpenCode has no Claude account switch; providers sign in instead." }, providers: "supported", slashCommands: "supported",
+};
+/**
+ * The config dialogs (GH-864): OpenCode 2 signs an MCP server in through the OAuth attempt of its integration (`mcpAuth` is no gap here), reports a plugin's load result
+ * (a row shows its error) and updates an outdated plugin (`pluginStatus` and `pluginUpdate` are no gaps here).
+ */
+export const OPENCODE2_CONFIG: ConfigCapabilities = (({ pluginStatus: _status, pluginUpdate: _update, mcpAuth: _auth, ...gaps }) => ({ ...OPENCODE_CONFIG, gaps }))(OPENCODE_CONFIG.gaps as Record<string, string>);
+/** What the OpenCode 2 adapter has (`/compact`, `/undo`, `/redo` are the daemon's commands, the others OpenCode's; `aside` is the `fork` flag). Nothing is taken from OpenCode 1's flags. */
+export const OPENCODE2_CAPABILITIES: EngineCapabilities = capabilitiesFromSupport(OPENCODE2_SUPPORT, { permissionModes: OPENCODE_PERMISSION_MODES, config: OPENCODE2_CONFIG });
 
 /** A permission rule of OpenCode 2. */
 export type Rule2 = { action: string; resource: string; effect: "allow" | "deny" | "ask" };
@@ -685,10 +685,10 @@ class OpenCode2Session implements EngineSession {
     this.changed("agent");
   }
   allowDenied(_toolUseId: string): string | undefined {
-    throw new DeniedRetryError("unsupported", NO_AUTO_MODE);
+    throw new DeniedRetryError("unsupported", gapReason(OPENCODE2_SUPPORT.deniedRetry)!);
   }
   alwaysAllowDenied(_toolUseId: string, _scope: "session" | "local"): Promise<string | undefined> {
-    throw new DeniedRetryError("unsupported", NO_AUTO_MODE);
+    throw new DeniedRetryError("unsupported", gapReason(OPENCODE2_SUPPORT.deniedRetry)!);
   }
 
   /** Replaces the session's rules in OpenCode with the ones of `mode` and `agent` (default: the session's). */

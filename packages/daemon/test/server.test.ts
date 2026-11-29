@@ -144,16 +144,18 @@ describe("daemon", () => {
   });
 
   it("session.create and session.list carry the Engine's capability flags", async () => {
+    // Claude's flags derive from its support table: the two features it lacks (agents, providers) are sent as false.
+    const CLAUDE = { ...ALL_CAPABILITIES, agents: false, providers: false };
     const c = await client();
     const created = (await c.request({ type: "session.create", cwd: webRoot })) as { result: { session: { id: string; capabilities?: unknown } } };
-    expect(created.result.session.capabilities).toEqual(ALL_CAPABILITIES);
+    expect(created.result.session.capabilities).toEqual(CLAUDE);
     const id = created.result.session.id;
     expect(id).toMatch(/^[0-9a-f-]{36}$/);
     await c.request({ type: "session.subscribe", sessionId: id, sinceSeq: 0 });
     await c.request({ type: "session.prompt", sessionId: id, text: "hi" });
     await c.waitFor((m) => m.type === "event" && m.part.type === "turn_result");
     const listed = (await c.request({ type: "session.list" })) as { result: { sessions: { id: string; capabilities?: unknown }[] } };
-    expect(listed.result.sessions.find((x) => x.id === id)?.capabilities).toEqual(ALL_CAPABILITIES);
+    expect(listed.result.sessions.find((x) => x.id === id)?.capabilities).toEqual(CLAUDE);
   });
 
   it.skipIf(!posix)("session.bash runs in the session cwd and streams a bash part; empty command => bad_command; prompt while running => bash_running", async () => {
