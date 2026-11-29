@@ -14,13 +14,11 @@ const row = (rect: { left: number; right: number }, display?: boolean) => {
 };
 beforeEach(() => void (document.body.innerHTML = ""));
 
-it("finds a row inside the window", () => {
-  const el = row({ left: 0, right: 300 });
-  expect(sessionRow("s1")).toBe(el);
-});
-it("ignores a row of a closed phone drawer (moved off screen), a display:none row and another session", () => {
+it("finds the row of the session only when it is inside the window and displayed, not in a closed phone drawer", () => {
   row({ left: -400, right: -40 });
   row({ left: 0, right: 300 }, false);
   expect(sessionRow("s1")).toBeUndefined();
   expect(sessionRow("s2")).toBeUndefined();
+  const el = row({ left: 0, right: 300 });
+  expect(sessionRow("s1")).toBe(el);
 });

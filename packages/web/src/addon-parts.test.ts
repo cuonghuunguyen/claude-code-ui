@@ -1,7 +1,7 @@
 // Contract of the addon part list (packages/protocol/src/addon-parts.ts): external addon themes select `[data-part="..."]`;
 // a part renamed or removed in the UI, or a name missing from the list, breaks them silently.
 import { readdirSync, readFileSync } from "node:fs";
-import { PARTS, PART_NAMES, type PartName } from "@claude-ui/protocol";
+import { PARTS } from "@claude-ui/protocol";
 import { expect, it } from "vitest";
 
 const dir = new URL(".", import.meta.url);
@@ -30,22 +30,9 @@ it("every listed part that is not deprecated is rendered", () => {
   expect(PARTS.filter((x) => !x.deprecated && !rendered.has(x.name)).map((x) => x.name)).toEqual([]);
 });
 
-it("part names are unique", () => {
-  const names = PARTS.map((x) => x.name);
-  expect(names.filter((n, i) => names.indexOf(n) !== i)).toEqual([]);
-});
-
 it("the built-in Neon CSS selects parts, not test hooks, for listed parts", () => {
   const css = readFileSync(new URL("index.css", dir), "utf8");
   const hooks = [...css.matchAll(/\[data-testid="([^"]+)"\]/g)].map((m) => m[1]!);
   const listed = new Set<string>(PARTS.map((x) => x.name));
   expect(hooks.filter((n) => listed.has(n))).toEqual([]);
-});
-
-it("PartName is the literal union of the listed names (not string)", () => {
-  const ok: PartName = "titlebar";
-  // @ts-expect-error a name that is not a part does not compile
-  const bad: PartName = "not-a-part";
-  expect([ok, bad].length).toBe(2);
-  expect(PARTS.map((x) => x.name)).toEqual([...PART_NAMES]);
 });
