@@ -110,9 +110,19 @@ describe("backslash math delimiters (GH-798)", () => {
   it("a stray opener does not pair across a blank line, and an unclosed one is fast", () => {
     expect(backslashMathToDollars("group with \\( only\n\nlater \\(x\\)")).toBe("group with \\( only\n\nlater $$x$$");
     expect(backslashMathToDollars("a ` b\n\n\\(x\\)")).toBe("a ` b\n\n$$x$$");
-    const t = Date.now();
-    backslashMathToDollars("\\(".repeat(50000));
-    expect(Date.now() - t).toBeLessThan(500);
+    // Fast = linear: 8x the openers cost about 10x the time (the 2000-character body cap); a scan without the cap grows 64x,
+    // a pathological pattern more. A ratio, so no wall-clock bound depends on the machine; the best of interleaved runs, so
+    // CPU load slows both sizes alike.
+    const time = (n: number) => {
+      const t = performance.now();
+      backslashMathToDollars("\\(".repeat(n));
+      return performance.now() - t;
+    };
+    time(2000);
+    let small = Infinity;
+    let large = Infinity;
+    for (let i = 0; i < 3; i++) (small = Math.min(small, time(2000))), (large = Math.min(large, time(16000)));
+    expect(large / small).toBeLessThan(30);
   });
   it("leaves code spans, fences and escaped backslashes literal", () => {
     for (const t of ["`\\(a\\)`", "``x \\[a\\] ``", "```\n\\(a\\)\n```", "~~~tex\n\\[a\\]\n~~~", "\\\\(a\\\\)", "plain"]) expect(backslashMathToDollars(t)).toBe(t);

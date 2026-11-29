@@ -891,6 +891,8 @@ class OpenCode2Session implements EngineSession {
     this.engine.record(this.id);
     this.beginTurn();
     this.session.setState("running");
+    // A resync whose reads began before this turn saw no compaction: it must not end the turn (as a prompt's post).
+    this.posts++;
     const client = await this.server.client();
     // The compaction's events must find the stream open (as a prompt's).
     await this.server.streamReady();
