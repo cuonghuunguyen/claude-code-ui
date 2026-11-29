@@ -3,6 +3,7 @@
 // `msg_ASSISTANT` in a script is an assistant message id of its own per played turn. Prompts replay scripted turns (turn-*.json, cut from a real OpenCode 1.18 recording): a node `{events, on?, abort?}`; `events` play on the
 // event stream (`ses_ROOT` = the prompted session, the recorded user message id = the posted `messageID`); a node that ends at a
 // permission.asked / question.asked waits for its reply, which plays `on[reply]` (`once`, `always`, `reject`, `reject:message`, `answer`).
+// A `{sleep: ms}` element of `events` pauses the turn. `msg_STEER` (steering, turn-rec-steer.json): the message id of the steering prompt. A prompt_async that reaches a busy session while the held turn names `msg_STEER` is that steer: it plays no script and sets the id; a branch that names `msg_STEER` waits until the steer was posted.
 // POST /session/:id/summarize plays the next script like a prompt and answers at once.
 // POST /session/:id/shell plays turn-shell.json (a bash command run without a model call) and answers when it is done.
 // GET /skill lists the built-in `customize-opencode` and the folders with a SKILL.md under <dir>/.opencode/skills, <dir>/.claude/skills, $XDG_CONFIG_HOME/opencode/skills and $HOME/.claude/skills (a denied skill stays listed, like the real server).
@@ -11,7 +12,7 @@
 // MCP load and OpenCode 1.19.5's broken state (GH-682): with FAKE_OPENCODE_MCP_LOAD_MS the first GET|POST /mcp or GET /command of a directory starts its "MCP load" (one shared wait per directory); those requests wait for it, and one whose connection closes before the load ends puts the directory into `broken` (OpenCode keeps the interruption as the folder's MCP state). A broken directory answers 499 (empty body) to GET|POST /mcp, GET /command and POST /mcp/:name/disconnect, and its prompt_async plays a turn OpenCode aborts on its own: assistant message `msg_selfabort_<n>` with MessageAbortedError, idle, NO session.error. POST /instance/dispose?directory= (authed) repairs it (and drops the directory's MCP servers and load).
 // Fork, DELETE and PATCH {title|time} of a session. Revert: POST /session/:id/revert|unrevert set and clear `revert` of the row (session.updated); the next prompt_async removes the cut messages (message.removed) and clears it.
 // Test routes (no auth): POST /__revert {sessionId, messageID} and /__unrevert {sessionId} (an unrevert from OpenCode's own UI), POST /__script {files} queues turns, POST /__emit {directory?, events} sends payloads, POST /__drop closes the event streams, POST /__status {sessionId, status?} sets what GET /session/status answers for a session (a `retry` status; no status clears it; a played session.status clears it too; an abort while it is `retry` ends the session with idle and no session.error, like OpenCode 1.19.5), POST /__agents {agents} sets what GET /agent answers, POST /__config {config} what GET /config answers, POST /__fail {path} makes the next request to that path answer 500, POST /__break {directory} puts a directory into the broken MCP state, POST /__heal {directory} takes it out (OpenCode repaired itself), POST /__zombie stops listening but keeps the open connections and resets every one that sends a request (a server that died while the kernel has not closed its sockets yet), POST /__deaf stops listening and drops every connection while the process stays (a dead server whose exit is not seen), POST /__dying keeps listening but resets every new connection before reading it while the process stays (Windows: the pid of a killed server is gone, its exit not seen yet, and its listening socket still completes the handshake, then resets: read or write ECONNRESET after the connect).
-// Env: FAKE_OPENCODE_CONFIG_CACHE (GET /config keeps the project files as read until a dispose), FAKE_OPENCODE_SCRIPT (comma separated turn files), FAKE_OPENCODE_STREAM_DELAY_MS (the event stream answers late), FAKE_OPENCODE_VERSION, FAKE_OPENCODE_VERSION_DELAY_MS (`--version` answers that late), FAKE_OPENCODE_LOG (JSON lines of `--version` runs, starts and requests), FAKE_OPENCODE_DATA (JSON {sessions, messages, busy?, asks?, statuses?: session id -> status}), FAKE_OPENCODE_CRASH=1 (exit right after the listening line), FAKE_OPENCODE_HANG=1 (`serve` prints nothing and stays alive), FAKE_OPENCODE_DB_V2=1 (`serve` exits 1 with OpenCode 1's message about a database OpenCode 2 created), FAKE_OPENCODE_BROKEN (comma separated directories that are broken from the start), FAKE_OPENCODE_MCP_LOAD_MS (see MCP load), FAKE_OPENCODE_PROMPT_DELAY_MS (POST /session/:id/prompt_async plays its turn at once but answers that late), FAKE_OPENCODE_DISCONNECT_DELAY_MS (POST /mcp/:name/disconnect answers that late; a client that leaves meanwhile breaks the directory like any cut-off MCP request), FAKE_OPENCODE_SESSION_DELAY_MS (the first GET /session and the first POST /session of a directory answer that late: a cold folder), FAKE_OPENCODE_MESSAGE_DELAY_MS (GET /session/:id/message answers that late; the session row does not), FAKE_OPENCODE_PROMPT_LATE_MS (prompt_async reaches the session that late: its turn plays after it), FAKE_OPENCODE_ABORT_DELAY_MS (an abort answers at once, the aborted turn ends that late; logged as `aborted`), FAKE_OPENCODE_ABORT_ANSWER_MS (the abort ends the turn at once, or nothing, and answers that late), FAKE_OPENCODE_PROVIDERS_DELAY_MS (GET /config/providers answers that late), FAKE_OPENCODE_PATCH_DELAY_MS (a PATCH of a session's permission block answers that late), FAKE_OPENCODE_SESSION_CREATE_DELAY_MS (every POST /session answers that late), FAKE_OPENCODE_SESSION_FAIL_AFTER (POST /session answers 500 once that many sessions exist).
+// Env: FAKE_OPENCODE_STORE_TURNS (the messages and parts of a played turn are stored: GET /session/:id/message lists them), FAKE_OPENCODE_CONFIG_CACHE (GET /config keeps the project files as read until a dispose), FAKE_OPENCODE_SCRIPT (comma separated turn files), FAKE_OPENCODE_STREAM_DELAY_MS (the event stream answers late), FAKE_OPENCODE_VERSION, FAKE_OPENCODE_VERSION_DELAY_MS (`--version` answers that late), FAKE_OPENCODE_LOG (JSON lines of `--version` runs, starts and requests), FAKE_OPENCODE_DATA (JSON {sessions, messages, busy?, asks?, statuses?: session id -> status}), FAKE_OPENCODE_CRASH=1 (exit right after the listening line), FAKE_OPENCODE_HANG=1 (`serve` prints nothing and stays alive), FAKE_OPENCODE_DB_V2=1 (`serve` exits 1 with OpenCode 1's message about a database OpenCode 2 created), FAKE_OPENCODE_BROKEN (comma separated directories that are broken from the start), FAKE_OPENCODE_MCP_LOAD_MS (see MCP load), FAKE_OPENCODE_PROMPT_DELAY_MS (POST /session/:id/prompt_async plays its turn at once but answers that late), FAKE_OPENCODE_DISCONNECT_DELAY_MS (POST /mcp/:name/disconnect answers that late; a client that leaves meanwhile breaks the directory like any cut-off MCP request), FAKE_OPENCODE_SESSION_DELAY_MS (the first GET /session and the first POST /session of a directory answer that late: a cold folder), FAKE_OPENCODE_MESSAGE_DELAY_MS (GET /session/:id/message answers that late; the session row does not), FAKE_OPENCODE_PROMPT_LATE_MS (prompt_async reaches the session that late: its turn plays after it), FAKE_OPENCODE_ABORT_DELAY_MS (an abort answers at once, the aborted turn ends that late; logged as `aborted`), FAKE_OPENCODE_ABORT_ANSWER_MS (the abort ends the turn at once, or nothing, and answers that late), FAKE_OPENCODE_PROVIDERS_DELAY_MS (GET /config/providers answers that late), FAKE_OPENCODE_PATCH_DELAY_MS (a PATCH of a session's permission block answers that late), FAKE_OPENCODE_SESSION_CREATE_DELAY_MS (every POST /session answers that late), FAKE_OPENCODE_SESSION_FAIL_AFTER (POST /session answers 500 once that many sessions exist).
 import { createServer } from "node:http";
 import { Server } from "node:net";
 import { appendFileSync, existsSync, readdirSync, readFileSync } from "node:fs";
@@ -74,6 +75,7 @@ const busy = new Set(data.busy ?? []);
 /** What POST /__status set: a session's status as GET /session/status answers it (e.g. `retry`), over the busy set. */
 const statuses = new Map(Object.entries(data.statuses ?? {}));
 let generation = 0;
+let stops = 0; // aborts so far: a turn with a pause (`{sleep}`) ends by one, not by another session's prompt
 let zombie = false;
 let dying = false;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -148,25 +150,58 @@ const loads = new Map(); // directory -> its MCP load (a wait)
 const PROVIDERS_MS = Number(process.env.FAKE_OPENCODE_PROVIDERS_MS ?? 0);
 const provBroken = new Set();
 let aborts = 0;
+let steerId; // the messageID of the steering prompt (msg_STEER)
 const warm = new Set();
 let pendingOauth = {}; // provider -> method index of the last authorize
+
+/** FAKE_OPENCODE_STORE_TURNS=1: the messages and parts of a played turn are stored, so GET /session/:id/message lists them (rewind and fork read them). */
+function store(e) {
+  const p = e.properties;
+  const list = (data.messages[p.sessionID] ??= []);
+  const entry = (id) => list.find((x) => x.info.id === id) ?? (list.push({ info: { id }, parts: [] }), list.at(-1));
+  if (e.type === "message.updated") entry(p.info.id).info = p.info;
+  else if (e.type === "message.part.updated") {
+    const parts = entry(p.part.messageID).parts;
+    const at = parts.findIndex((x) => x.id === p.part.id);
+    if (at >= 0) parts[at] = p.part;
+    else parts.push(p.part);
+  }
+}
 
 /** Plays a node's events one by one; an abort (or another turn) ends the playback. */
 async function play(node, sessionId, directory, messageID, recorded) {
   const mine = ++generation;
+  const slow = node.events.some((e) => e.sleep);
+  const stopped = stops;
+  const ended = () => (slow ? stops !== stopped : generation !== mine);
+  const steerable = JSON.stringify(node).includes("msg_STEER");
   const userId = recorded ?? node.events.find((e) => e.type === "message.updated" && e.properties.info.role === "user")?.properties.info.id;
-  current = Object.assign(node, { sessionId, directory, messageID, userId });
+  current = Object.assign(node, { sessionId, directory, messageID, userId, ...(steerable && { steerable }) });
   let text = JSON.stringify(node.events).replaceAll("ses_ROOT", sessionId).replaceAll("ses_CHILD", `${sessionId}_child`);
+  // A branch with the steering message waits for it, so a client that never sends it times out instead of passing.
+  if (text.includes("msg_STEER")) {
+    while (!steerId) {
+      if (ended()) return;
+      await sleep(10);
+    }
+    text = text.replaceAll("msg_STEER", steerId);
+  }
   if (userId && messageID) text = text.replaceAll(userId, messageID);
   // `msg_ASSISTANT`: an assistant message id of its own per played turn (two turns of one script must not share it).
   text = text.replaceAll("msg_ASSISTANT", `msg_asst${mine}`);
   for (const e of JSON.parse(text)) {
-    if (generation !== mine) return;
+    if (ended()) return;
+    // `{sleep: ms}`: a pause of the turn (turn-hand-inline-slow.json).
+    if (e.sleep) {
+      await sleep(e.sleep);
+      continue;
+    }
     await sleep(3);
     const p = e.properties;
     if (e.type === "session.status") (statuses.delete(p.sessionID), p.status.type === "idle" ? busy.delete(p.sessionID) : busy.add(p.sessionID));
     if (e.type === "permission.asked" || e.type === "question.asked") asks.push({ type: e.type, ...p });
     if (e.type === "permission.replied" || e.type === "question.replied") asks = asks.filter((a) => a.id !== p.requestID);
+    if (process.env.FAKE_OPENCODE_STORE_TURNS === "1") store(e);
     send(directory, e);
   }
 }
@@ -454,6 +489,13 @@ const server = createServer(async (req, res) => {
     }
     // The prompt reaches the session that late (a request held before OpenCode's handler, e.g. by the folder's start): an abort sent meanwhile finds nothing to end.
     await sleep(Number(process.env.FAKE_OPENCODE_PROMPT_LATE_MS ?? 0));
+    // The steering prompt of a held turn that names msg_STEER: noted, nothing played.
+    if (current?.steerable && busy.has(s.id) && !steerId) {
+      steerId = body.messageID;
+      res.writeHead(204);
+      return res.end();
+    }
+    steerId = undefined;
     const file = broken.has(dir ?? "") ? undefined : scripts.shift();
     if (broken.has(dir ?? "")) play(selfAbort(++aborts), s.id, dir, body.messageID);
     else if (file) play(JSON.parse(readFileSync(resolve(file), "utf8")), s.id, dir, body.messageID);
@@ -469,6 +511,7 @@ const server = createServer(async (req, res) => {
     // FAKE_OPENCODE_ABORT_DELAY_MS: the aborted loop ends that late (OpenCode answers the abort first, the loop unwinds after it).
     const end = () => {
       generation++;
+      stops++;
       asks = [];
       busy.delete(m[1]);
       // OpenCode 1.19.5 aborting a session that waits to retry (status `retry`, see POST /__status): idle, no session.error.

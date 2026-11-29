@@ -1255,7 +1255,7 @@ export function createDaemon(opts: {
         () => appSettings.get().fork.enabled,
         async (id, spec, signal, input) => {
           const s = sessions.get(id);
-          if (!s?.run.forkRun) throw new ToolError("This engine cannot run forks.");
+          if (!s) throw new ToolError("no such session");
           return s.run.forkRun(spec, { signal: signal ?? new AbortController().signal, input });
         },
       ),

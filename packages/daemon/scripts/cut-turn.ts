@@ -93,6 +93,9 @@ export function cutV1(entries: Entry[]) {
   // A subagent's session is `ses_CHILD` (the fake names it after the prompted session; one subagent per recording).
   if (kids.length > 1) throw new Error(`${kids.length} subagent sessions: the fake knows one ses_CHILD`);
   const ids = new Map<string, string>([[sid, "ses_ROOT"], ...kids.map((k) => [k, "ses_CHILD"] as [string, string])]);
+  // The steering prompt's message id: the fake fills the id the daemon posted.
+  const steer = entries.find((e) => e.kind === "action" && e.action === "steer") as Json | undefined;
+  if (steer) ids.set(steer.messageID as string, "msg_STEER");
   let n = 0;
   for (const e of [...first, ...rest]) {
     const info = e.properties.info as Json | undefined;
@@ -135,8 +138,13 @@ export function cutV2(entries: Entry[]) {
   childAssistants.forEach((id, i) => ids.set(id, `msg_c${i + 1}`));
   // The fake fills one `$CALL` (the first call, where a form or a failure names it); the other calls keep a literal id.
   calls.forEach((c, i) => ids.set(c, i === 0 ? "$CALL" : `call_${i + 1}`));
+  // The steering prompt (the recorder's `steer` action): OpenCode delivers it to the turn at the end of the running step. The fake holds the turn there until the daemon posted it.
+  const steerId = (entries.find((e) => e.kind === "action" && e.action === "steer") as Json | undefined)?.messageID as string | undefined;
+  const steerDelivered = steerId ? entries.findIndex((e) => e.kind === "event" && e.type === "session.inbox.delivered" && e.properties.inboxID === steerId) : -1;
+  if (steerId && steerDelivered < 0) throw new Error("the recording has a steer action but no delivery of the steering message");
   const steps: Json[] = [];
   for (const e of before) {
+    if (steerDelivered >= 0 && entries.indexOf(e) > steerDelivered && !steps.some((x) => x.wait === "steer")) steps.push({ wait: "steer" });
     if (e.type === "form.created") {
       const f = e.properties.form as Json;
       steps.push({ form: { fields: f.fields, ...(f.title !== "Questions" && { title: f.title }) } }, { wait: "form" });

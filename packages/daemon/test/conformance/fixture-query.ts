@@ -5,8 +5,8 @@ import { readFileSync } from "node:fs";
 import { fakeUsage } from "../fake-query.ts";
 import type { CanUseTool, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 
-/** A line of the recorder (scripts/record-fixture.ts) that is not an SDK message: the engine asked `canUseTool`, or the recorder pressed Stop. */
-export type RecorderLine = { type: "__can_use_tool"; toolName: string; toolUseID: string; input: Record<string, unknown>; reply: { behavior: "allow" | "deny" } } | { type: "__action"; action: "interrupt" };
+/** A line of the recorder (scripts/record-fixture.ts) that is not an SDK message: the engine asked `canUseTool`, the recorder pressed Stop, or it sent a steering message. */
+export type RecorderLine = { type: "__can_use_tool"; toolName: string; toolUseID: string; input: Record<string, unknown>; reply: { behavior: "allow" | "deny" } } | { type: "__action"; action: "interrupt" | "steer" };
 type Line = SDKMessage | RecorderLine;
 
 export function fixtureTurns(file: URL): Line[][] {
@@ -33,9 +33,21 @@ export const fixtureQuery = (file: URL) => {
     const input = typeof prompt === "string" ? undefined : prompt[Symbol.asyncIterator]();
     const q = (async function* () {
       let n = 0;
+      // The messages of the engine the CLI took while a turn ran (steering): the echoes of the recording (`isReplay`) carry their uuids, in order, as the engine matches an echo by uuid.
+      const taken: SDKUserMessage[] = [];
+      let echoes = 0;
+      let carry: Promise<IteratorResult<SDKUserMessage> | { done: true; value: undefined } | undefined> | undefined;
+      let steering: Promise<IteratorResult<SDKUserMessage> | { done: true; value: undefined } | undefined> | undefined;
+      // A turn the CLI starts by itself (a fork run or a background task ends: its first message belongs to a subagent or is a task notice) plays without input.
+      const unprompted = (t: Line[] | undefined) => {
+        const first = t?.[0] as { type: string; parent_tool_use_id?: string | null; subtype?: string } | undefined;
+        return !!first && (!!first.parent_tool_use_id || (first.type === "system" && String(first.subtype).startsWith("task_")));
+      };
       for (;;) {
-        const next = input ? await Promise.race([input.next(), stopped]) : n === 0 ? { done: false as const, value: { shouldQuery: true } as SDKUserMessage } : { done: true as const, value: undefined };
-        if (next.done) return;
+        // The turn after an unprompted one needs no input: the CLI starts it itself.
+        const self = n > 0 && unprompted(turns[n]);
+        const next = self ? { done: false as const, value: { shouldQuery: true } as SDKUserMessage } : input ? await Promise.race([carry ?? input.next(), stopped]).finally(() => (carry = undefined)) : n === 0 ? { done: false as const, value: { shouldQuery: true } as SDKUserMessage } : { done: true as const, value: undefined };
+        if (!next || next.done) return;
         const m = next.value;
         if (m.shouldQuery === false) {
           // A transcript append (bash mode: the CLI is told of the command, no turn): init, the replay echo, an empty result.
@@ -44,6 +56,7 @@ export const fixtureQuery = (file: URL) => {
           yield { type: "result", subtype: "success", uuid: randomUUID(), session_id: "x", is_error: false, duration_ms: 1, total_cost_usd: 0, result: "", usage: { input_tokens: 0, output_tokens: 0 }, permission_denials: [] } as never;
           continue;
         }
+        if (!self) taken.push(m);
         const turn = turns[n++];
         if (!turn) throw new Error(`fixture has no turn ${n}`);
         for (const line of turn) {
@@ -55,13 +68,33 @@ export const fixtureQuery = (file: URL) => {
             if (!got) throw new Error(`${line.toolName}: the engine gave no answer to canUseTool`);
             if (got.behavior !== line.reply.behavior) throw new Error(`${line.toolName}: the engine answered ${got.behavior}, the recording continues after ${line.reply.behavior}`);
           } else if (line.type === "__action") {
-            if (line.action !== "interrupt") throw new Error(`unknown recorder action ${line.action}`);
-            await Promise.race([stopPressed, stopped]);
+            // The engine's steering message: the CLI reads it while the turn runs (here: while the recorded request waits for the engine's answer), and echoes it later.
+            if (line.action === "steer") steering = Promise.race([input?.next(), stopped]);
+            else if (line.action === "interrupt") {
+              // A message the engine sent while the turn was held (steering) is read by the CLI into the interrupted turn: it starts no turn of its own. One that comes after the Stop is the next prompt.
+              carry ??= Promise.race([input?.next(), stopped]);
+              await Promise.race([stopPressed, stopped]);
+              let early: unknown;
+              void carry.then((v) => (early = v));
+              await new Promise((r) => setTimeout(r, 0));
+              if (early && !(early as { done?: boolean }).done) carry = undefined;
+            }
+            else throw new Error(`unknown recorder action ${(line as { action: string }).action}`);
+          } else if (line.type === "user" && "isReplay" in line && line.isReplay && (steering || taken[echoes])) {
+            if (steering) {
+              const steer = await steering;
+              steering = undefined;
+              if (!steer || steer.done) return;
+              taken.push(steer.value);
+            }
+            // The echo of the engine's own message: the uuid of the message the engine sent.
+            yield { ...line, uuid: taken[echoes++]!.uuid } as never;
           } else yield line;
         }
       }
     })();
     return Object.assign(q, {
+      rewindFiles: async () => ({ canRewind: true, filesChanged: [], insertions: 0, deletions: 0 }),
       setModel: async () => {},
       setPermissionMode: async () => {},
       applyFlagSettings: async () => {},

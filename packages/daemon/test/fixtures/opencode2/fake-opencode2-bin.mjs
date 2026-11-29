@@ -29,6 +29,7 @@
 // FAKE_OPENCODE2_SCRIPT: comma-separated turn files, one per prompt in order (a prompt after the last one gets a plain "pong" turn). A turn is a JSON list of steps:
 //   {event, data}   emits the event (`$SESSION`, `$USER`, `$A1`..`$A9` (assistant message ids), `$PERM` (a permission id) are replaced)
 //   {wait: "permission"}  holds the turn until `…/permission/:rid/reply` came; {when: "once"|"always"|"reject"|"allowed"} on a step skips it unless that was the reply (`allowed` = once or always); `$REJECT` is the reply's message
+//   {wait: "steer"}  (turn-rec-steer.json) holds the turn until the daemon posts a prompt for the running session: that prompt is the steering message (stored, `session.inbox.enqueued`, no turn of its own), delivered (`session.inbox.delivered`) when the hold ends; a turn without this step never takes one
 //   {hold: true}    holds the turn until `…/interrupt`, which then ends it as the user's stop (`step.failed` aborted, `execution.interrupted`)
 //   {sleep: ms}
 //   {form: {fields, title?, sessionID?, kind?}}  asks a question form (of `sessionID`, default the turn's) (`form.created`, metadata kind question, tool `$A1`/`$CALL`); {wait: "form"} holds until it is answered ("replied")
@@ -228,6 +229,9 @@ async function runTurn(sid, userId, steps) {
   let interrupt;
   const stop = new Promise((r) => (interrupt = r));
   const turn = { stopped: false, interrupt: () => ((turn.stopped = true), interrupt()), reply: (decision, message) => ((vars.$REJECT = message ?? "The user rejected this tool call"), reply?.(decision)), form: (r) => formDone?.(r) };
+  // A script with a `{wait: "steer"}` step takes the steering prompt posted while it runs (takePrompt) and holds there until it came.
+  turn.steerable = steps.some((x) => x.wait === "steer");
+  turn.steering = new Promise((r) => (turn.steer = (id) => ((turn.steerId = id), r())));
   running.set(sid, turn);
   const sleep = (ms) => Promise.race([new Promise((r) => setTimeout(r, ms)), stop]);
   let last;
@@ -237,7 +241,12 @@ async function runTurn(sid, userId, steps) {
     if (step.sleep) await sleep(step.sleep);
     else if (step.hold) await stop;
     else if (step.shell) agentShell(sid, fill(step.shell, vars), dir);
-    else if (step.wait === "permission") {
+    else if (step.wait === "steer") {
+      await Promise.race([turn.steering, stop]);
+      if (turn.stopped) break;
+      // The steering message goes in at the end of the running step, as 2.3.0 does.
+      emit("session.inbox.delivered", { sessionID: sid, inboxID: turn.steerId }, dir);
+    } else if (step.wait === "permission") {
       last = await Promise.race([new Promise((r) => (reply = r)), stop]);
       if (turn.stopped) break;
       emit("permission.replied", { sessionID: sid, requestID: vars.$PERM, reply: last }, dir);
@@ -275,9 +284,17 @@ async function runTurn(sid, userId, steps) {
 function takePrompt(s, body, res, command = false) {
   if (s.revert) commitRevert(s);
   const userId = body.id ?? id("msg");
+  const held = running.get(s.id);
+  const steer = held?.steerable && !held.steerId && !command;
   const user = { id: userId, time: { created: Date.now() }, text: body.text, ...(body.files && { files: body.files.map((f) => ({ data: f.uri.split(",")[1], mime: /^data:([^;,]+)/.exec(f.uri)?.[1], source: f.source, name: f.name })) }), type: "user" };
   messages.get(s.id).push(user);
   s.time.updated = Date.now();
+  if (steer) {
+    // The steering prompt of a held turn: stored and queued, no turn of its own.
+    emit("session.inbox.enqueued", { inboxID: userId, sessionID: s.id, item: { type: "user", payload: { text: body.text }, delivery: "steer" } }, s.directory);
+    held.steer(userId);
+    return json(res, 200, { data: { id: userId, sessionID: s.id, time: user.time, type: "user", payload: { text: body.text } } });
+  }
   const file = scripts[nextTurn++];
   const steps = file ? JSON.parse(readFileSync(file, "utf8")) : pongTurn;
   emit("session.inbox.enqueued", { inboxID: userId, sessionID: s.id, item: { type: "user", payload: { text: body.text }, delivery: "steer" } }, s.directory);

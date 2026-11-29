@@ -1,12 +1,12 @@
 // One driver per adapter: runs a whole Session on that adapter's Engine, replaying a recorded fixture, and collects the Part events the Session emits.
 // The Claude adapter replays an SDK recording (fixture-query.ts); OpenCode 1 and 2 run the fake `opencode` binary of test/fixtures with scripted turns.
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Event, SupportTable } from "@claude-ui/protocol";
 import type { Engine } from "../../src/engine.ts";
-import type { InlineResult } from "../../src/inline-types.ts";
+import type { ForkSpec, InlineResult } from "../../src/inline-types.ts";
 import { CLAUDE_SUPPORT, claudeEngine } from "../../src/claude-engine.ts";
 import { createOpenCodeEngine, OPENCODE_SUPPORT } from "../../src/opencode-engine.ts";
 import { createOpenCode2Engine, OPENCODE2_SUPPORT } from "../../src/opencode2-engine.ts";
@@ -18,6 +18,7 @@ export type AdapterName = "claude" | "opencode1" | "opencode2";
 
 /** A running session of one adapter. */
 export type Run = {
+  adapter: AdapterName;
   engine: Engine;
   session: Session;
   events: Event[];
@@ -33,6 +34,10 @@ export type Run = {
   bash(command: string): Promise<void>;
   /** Runs an inline task for the running `inline_task` call of the turn (the daemon tool calls the engine this way) and returns its result. */
   inline(text: string): Promise<InlineResult>;
+  /** The bodies of the requests the adapter sent to the OpenCode server (its fake logs them) whose path matches; none for Claude. */
+  requests(path: RegExp): unknown[];
+  /** Drives a fork run the way the engine starts it: OpenCode through the daemon `fork` tool's call of the engine, Claude by the CLI itself (settles when the fork card ended). */
+  fork(spec: ForkSpec): Promise<void>;
   close(): Promise<void>;
 };
 
@@ -48,6 +53,9 @@ const TIMEOUT_MS = 15_000;
 /** The `inline_task` call of the parent turn fixtures (hand-inline-call): its tool_use id and its input. */
 export const INLINE_CALL = "toolu_inline";
 export const INLINE_PROMPT = "Read notes.txt and reply with its first line.";
+/** The input of the `fork` call of the parent turn fixtures (hand-fork-call): the engine finds the call by its input. */
+export const FORK_SPEC: ForkSpec = { description: "read the notes", prompt: "Read notes.txt and reply with its first line." };
+export { STEER_PROMPT, STEER_TEXT } from "./steer.ts";
 const claudeFixture = (name: string) => new URL(`../../../protocol/test/fixtures/${name}.jsonl`, import.meta.url);
 const BIN1 = fileURLToPath(new URL("../fixtures/opencode/fake-opencode-bin.mjs", import.meta.url));
 const BIN2 = fileURLToPath(new URL("../fixtures/opencode2/fake-opencode2-bin.mjs", import.meta.url));
@@ -76,7 +84,7 @@ const turnEnded = (events: Event[], from: number) => events.slice(from).some((e)
 const commandEnded = (events: Event[], from: number) =>
   events.slice(from).some((e) => (e.part.type === "bash" && e.part.status !== "running") || (e.part.type === "tool_call" && e.part.tool === "Bash" && (e.part.status === "done" || e.part.status === "error"))) && idle(events);
 
-function runOf(engine: Engine, session: Session, cleanup: () => Promise<void>, manual = false): Run {
+function runOf(adapter: AdapterName, engine: Engine, session: Session, cleanup: () => Promise<void>, manual = false, logFile?: string): Run {
   const events: Event[] = [];
   const asked = new Set<string>();
   let started = 0;
@@ -90,6 +98,7 @@ function runOf(engine: Engine, session: Session, cleanup: () => Promise<void>, m
     }
   });
   return {
+    adapter,
     engine,
     session,
     events,
@@ -107,6 +116,13 @@ function runOf(engine: Engine, session: Session, cleanup: () => Promise<void>, m
     async inline(text) {
       // The call the daemon tool would be serving: Claude names it by its tool_use id, OpenCode finds it by its input.
       return session.run.inlineTask({ text, title: text.slice(0, 60), tools: ["Read"], mcp: [], maxTurns: 5 }, { signal: new AbortController().signal, toolUseId: INLINE_CALL, input: { prompt: INLINE_PROMPT } });
+    },
+    requests: (path) => (logFile && existsSync(logFile) ? readFileSync(logFile, "utf8").trim().split("\n").map((l) => JSON.parse(l) as { type: string; method?: string; path?: string; body?: unknown }).filter((r) => r.type === "request" && r.method === "POST" && path.test(r.path ?? "")).map((r) => r.body) : []),
+    async fork(spec) {
+      // Claude's CLI forks by itself: the fork card ends when the recording's fork turn is played.
+      if (adapter === "claude") return until("the fork run to end", () => events.some((e) => e.part.type === "subagent" && e.part.agentType === "fork" && e.part.status === "done"));
+      const r = await session.run.forkRun(spec, { signal: new AbortController().signal, input: { description: spec.description, prompt: spec.prompt } });
+      if (r.status !== "done") throw new Error(`the fork run ended ${r.status}: ${r.error ?? r.text}`);
     },
     async bash(command) {
       const from = events.length;
@@ -134,7 +150,7 @@ const claude: Driver = {
     // An inline task runs its own query with the prompt text; the session's query takes the messages of the user.
     const query: typeof turns = (p) => (typeof p.prompt === "string" && inline ? inline(p) : turns(p)) as ReturnType<typeof turns>;
     const session = new Session(cwd, { engine: claudeEngine, query: query as never });
-    return runOf(claudeEngine, session, async () => rmSync(cwd, { recursive: true, force: true }), o?.manual);
+    return runOf("claude", claudeEngine, session, async () => rmSync(cwd, { recursive: true, force: true }), o?.manual);
   },
 };
 
@@ -147,7 +163,9 @@ function opencode(adapter: "opencode1" | "opencode2"): Driver {
     async open(f, o) {
       const cwd = scratch();
       const script = (v2 ? f.opencode2 : f.opencode1)?.split(",").filter(Boolean).map(v2 ? turn2 : turn1).join(",") ?? "";
-      const env: Record<string, string> = v2 ? { FAKE_OPENCODE2_SCRIPT: script } : { FAKE_OPENCODE_SCRIPT: script };
+      const logDir = scratch();
+      const logFile = join(logDir, "requests.jsonl");
+      const env: Record<string, string> = { FAKE_OPENCODE_LOG: logFile, ...(v2 ? { FAKE_OPENCODE2_SCRIPT: script } : { FAKE_OPENCODE_SCRIPT: script, FAKE_OPENCODE_STORE_TURNS: "1" }) };
       // OpenCode 2 lists the subagent's session by its parent; the recorded turns name it `ses_child`.
       const dataDir = v2 ? scratch() : undefined;
       if (dataDir) {
@@ -173,11 +191,12 @@ function opencode(adapter: "opencode1" | "opencode2"): Driver {
         [engine, id] = [e, row.id];
       }
       const session = new Session(cwd, { engine, permissionMode: "default" }, { id });
-      return runOf(engine, session, async () => {
+      return runOf(adapter, engine, session, async () => {
         await server.close();
         rmSync(cwd, { recursive: true, force: true });
+        rmSync(logDir, { recursive: true, force: true });
         if (dataDir) rmSync(dataDir, { recursive: true, force: true });
-      }, o?.manual);
+      }, o?.manual, logFile);
     },
   };
 }
