@@ -12,6 +12,18 @@ const tmp = (p: string) => mkdtempSync(join(tmpdir(), p));
 const hasTar = spawnSync("tar", ["--version"]).status === 0 && process.platform !== "win32";
 const sha256 = (b: Buffer | string) => createHash("sha256").update(b).digest("hex");
 const sha512 = (b: Buffer | string) => `sha512-${createHash("sha512").update(b).digest("base64")}`;
+/**
+ * The system tools of a fake shell environment: links to every program of /usr/bin and /bin except Node.js. A machine whose node is in /usr/bin (a distro package,
+ * or a link to nvm's) must not hand it to a test that runs without one. Made on first use.
+ */
+let sysBin: string | undefined;
+const SYS = () => {
+  if (sysBin) return sysBin;
+  const dir = tmp("sys-bin-");
+  const seen = new Set(["node", "nodejs"]);
+  for (const d of ["/usr/bin", "/bin"]) for (const f of existsSync(d) ? readdirSync(d) : []) if (!seen.has(f)) (seen.add(f), symlinkSync(join(d, f), join(dir, f)));
+  return (sysBin = dir);
+};
 
 describe("target", () => {
   it("parses the probe lines and skips noise", () => {
@@ -110,7 +122,7 @@ describe("target", () => {
     fake(real, { exec: real });
     const shim = join(bin, "shim");
     mkdirSync(shim);
-    const n = (path: string) => spawnSync("sh", ["-c", `${USABLE_NODE_FN}; usable_node x64; echo "rc=$? n=$n"`], { encoding: "utf8", env: { PATH: `${path}:/usr/bin:/bin` } }).stdout.trim();
+    const n = (path: string) => spawnSync("sh", ["-c", `${USABLE_NODE_FN}; usable_node x64; echo "rc=$? n=$n"`], { encoding: "utf8", env: { PATH: `${path}:${SYS()}` } }).stdout.trim();
     fake(join(shim, "node"), { exec: real });
     expect(n(shim)).toBe(`rc=0 n=${real}`);
     fake(real, { exec: real, ok: false });
@@ -474,7 +486,7 @@ describe.skipIf(!hasTar)("bundle setup script in sh (fake HOME, fake Node.js)", 
     writeFileSync(join(side, "cli.js"), "side");
     return assembleBundle({ partFiles: { ...(!o.noNode && { "node.tar.gz": join(w, "node.tar.gz") }), "node-pty.tgz": join(w, "node-pty.tgz"), "sdk.tgz": join(w, "sdk.tgz"), "claude.tgz": join(w, "claude.tgz") }, sideDir: side, version: "1.2.3", outDir: home });
   }
-  const run = (home: string, script: string) => spawnSync("sh", ["-c", script], { cwd: home, encoding: "utf8", env: { PATH: "/usr/bin:/bin", HOME: home, ANTHROPIC_API_KEY: "x" } });
+  const run = (home: string, script: string) => spawnSync("sh", ["-c", script], { cwd: home, encoding: "utf8", env: { PATH: SYS(), HOME: home, ANTHROPIC_API_KEY: "x" } });
 
   it("unpacks without Node.js, npm or build tools, keeps this target's prebuild only, runs the side on its own Node.js", async () => {
     const { setupScript } = await import("../src/sides.ts");
@@ -495,7 +507,7 @@ describe.skipIf(!hasTar)("bundle setup script in sh (fake HOME, fake Node.js)", 
     const again = run(home, setupScript(tar, KEY, "docker", "needed", B));
     expect(again.stdout).not.toContain("installing");
     expect(again.stdout).toContain("bundled side started");
-    const never = spawnSync("sh", ["-c", setupScript("", KEY, "docker", "never")], { cwd: home, encoding: "utf8", env: { PATH: "/nonexistent:/bin", HOME: home, ANTHROPIC_API_KEY: "x" } });
+    const never = spawnSync("sh", ["-c", setupScript("", KEY, "docker", "never")], { cwd: home, encoding: "utf8", env: { PATH: `/nonexistent:${SYS()}`, HOME: home, ANTHROPIC_API_KEY: "x" } });
     expect(never.stdout).toContain("bundled side started");
   });
 
@@ -507,7 +519,7 @@ describe.skipIf(!hasTar)("bundle setup script in sh (fake HOME, fake Node.js)", 
       writeFileSync(join(bin, "node"), `#!/bin/sh\ncase "$1" in -e) echo claude-ui-node-ok;; -p) echo "$0";; esac\nfor a in "$@"; do case "$a" in --version) echo 1.2.3; exit 0;; side) echo "found node side started"; exit 0;; esac; done\n`, { mode: 0o755 });
       return bin;
     };
-    const runOn = (home: string, script: string, path: string) => spawnSync("sh", ["-c", script], { cwd: home, encoding: "utf8", env: { PATH: `${path}:/usr/bin:/bin`, HOME: home, ANTHROPIC_API_KEY: "x" } });
+    const runOn = (home: string, script: string, path: string) => spawnSync("sh", ["-c", script], { cwd: home, encoding: "utf8", env: { PATH: `${path}:${SYS()}`, HOME: home, ANTHROPIC_API_KEY: "x" } });
     const sideDir = (home: string) => join(home, ".local/share/claude-ui/side", KEY);
 
     it("unpacks without node/, runs the side on the found Node.js", async () => {

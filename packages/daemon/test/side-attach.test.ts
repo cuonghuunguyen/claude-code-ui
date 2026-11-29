@@ -148,19 +148,26 @@ it("prepareSockDir refuses a symlink in place of the folder", () => {
 it("claimSocket: two Daemons that meet a stale socket file: exactly one owns the socket, the other leaves", async () => {
   const sock = sockPath("c.sock");
   if (posixOnly) writeFileSync(sock, ""); // stale: a regular file of a dead Daemon (a Windows pipe dies with its process: nothing stale to meet, the two just race)
+  if (posixOnly) {
+    // A real stale file is seconds old. Kernels before 6.13 stamp ctime from a coarse clock (1-10 ms): wait until a new file gets a later one than the stale file.
+    const stale = statSync(sock, { bigint: true }).ctimeNs;
+    const tick = join(dir, "tick");
+    while ((writeFileSync(tick, ""), statSync(tick, { bigint: true }).ctimeNs) <= stale) await new Promise((r) => setTimeout(r, 1));
+  }
   const a = createServer();
   const b = createServer();
   const live: string[] = [];
   const errors: Error[] = [];
-  const listening = (s: Server) => new Promise<void>((ok) => s.once("listening", ok));
-  const first = listening(a);
-  claimSocket(a, sock, { onLive: () => live.push("a"), onError: (e) => errors.push(e) });
-  claimSocket(b, sock, { onLive: () => live.push("b"), onError: (e) => errors.push(e) });
-  await Promise.race([first, new Promise((r) => setTimeout(r, 2000))]);
-  await new Promise((r) => setTimeout(r, 200));
-  expect([a.listening, b.listening].filter(Boolean).length).toBe(1);
-  expect(live.length + [a.listening, b.listening].filter(Boolean).length).toBe(2);
+  // Each claim ends in exactly one of: listening, onLive, onError.
+  const claim = (s: Server, name: string) =>
+    new Promise<void>((ok) => {
+      s.once("listening", () => ok());
+      claimSocket(s, sock, { onLive: () => (live.push(name), ok()), onError: (e) => (errors.push(e), ok()) });
+    });
+  await Promise.all([claim(a, "a"), claim(b, "b")]);
   expect(errors).toEqual([]);
+  expect([a.listening, b.listening].filter(Boolean).length).toBe(1);
+  expect(live).toHaveLength(1);
   a.close();
   b.close();
 });
