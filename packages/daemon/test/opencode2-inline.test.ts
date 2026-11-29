@@ -113,22 +113,6 @@ describe("OpenCode 2 inline task", () => {
     expect(r.called("session.interrupt")).toEqual([]);
   });
 
-  it("a permission ask of the inline session shows in the parent and is answered under the inline session's id; a denied call shows denied under the call", async () => {
-    let child!: (type: string, d?: Json) => void;
-    const r = rig({ script: (c) => ((child = c), c("session.execution.started"), c("session.tool.input.started", { assistantMessageID: "msg_a1", id: "c1", name: "shell" }), c("session.tool.called", { assistantMessageID: "msg_a1", id: "c1", input: { command: "rm x" } }), c("permission.asked", { id: "per_1", action: "shell", resources: ["rm x"], source: { type: "tool", messageID: "msg_a1", id: "c1" } })) });
-    r.callRunning();
-    const done = r.run.inlineTask(spec({ tools: ["Bash"] }), hooks());
-    for (let i = 0; i < 40 && !r.asks.length; i++) await sleep(25);
-    expect(r.asks[0]!.part).toMatchObject({ type: "permission_request", id: "per_1", tool: "Bash", input: { command: "rm x" } });
-    r.asks[0]!.reply({ kind: "deny", message: "no" });
-    await sleep(0);
-    expect(r.called("permission.reply")).toEqual([{ sessionID: "ses_child", requestID: "per_1", decision: "reject", message: "no" }]);
-    expect(r.emitted.filter((p) => p.id === "c1").at(-1)).toMatchObject({ type: "tool_call", status: "denied", parentId: "call_1" });
-    child("session.execution.succeeded");
-    // Done with no answer after a denial: the run could not do its task.
-    expect(await done).toMatchObject({ status: "denied", denied: ["Bash: rm x"], error: "The user denied Bash: rm x." });
-  });
-
   it("the turn cap interrupts it with limit turns; Stop from the card and the abort signal end it as stopped; a failed execution is an error", async () => {
     const step = (c: (type: string, d?: Json) => void, n: number) => (c("session.step.started", { assistantMessageID: `msg_${n}` }), c("session.step.ended", { assistantMessageID: `msg_${n}`, finish: "tool-calls", tokens }));
     const capped = rig({ script: (c) => [1, 2].forEach((n) => step(c, n)) });
@@ -254,7 +238,7 @@ describe("OpenCode 2 inline task", () => {
     await sleep(0);
     expect(r.emitted.filter((p) => p.id === "c1").at(-1)).toMatchObject({ type: "tool_call", status: "denied", parentId: "call_1" });
     child("session.execution.succeeded");
-    expect(await done).toMatchObject({ status: "denied", denied: ["Bash: rm x"] });
+    expect(await done).toMatchObject({ status: "denied", denied: ["Bash: rm x"], error: "The user denied Bash: rm x." });
   });
 
   it("a denial the run worked around stays done with the denied list; a rule denial (permission.rejected) is listed once and its card is denied under the call", async () => {
@@ -312,13 +296,17 @@ describe("OpenCode 2 inline task", () => {
     expect(await running).toMatchObject({ status: "done", text: "foo is in a.txt" });
   });
 
-  it("a Deny in OpenCode 2's real event order (reply reject, tool aborted, step failed, execution interrupted) ends denied with the turn counted, not stopped; the denied call ids are saved with the link", async () => {
+  it("a permission ask of the inline session shows in the parent and is answered under the inline session's id; a Deny in OpenCode 2's real event order (reply reject, tool aborted, step failed, execution interrupted) shows the call denied under the call and ends denied with the turn counted, not stopped; the denied call ids are saved with the link", async () => {
     let child!: (type: string, d?: Json) => void;
     const r = rig({ script: (c) => ((child = c), c("session.execution.started"), c("session.step.started", { model: { providerID: "fake", id: "small" }, assistantMessageID: "msg_a1" }), c("session.tool.input.started", { assistantMessageID: "msg_a1", id: "c1", name: "shell" }), c("session.tool.called", { assistantMessageID: "msg_a1", id: "c1", input: { command: "echo blocked" } }), c("permission.asked", { id: "per_1", action: "shell", resources: ["echo blocked"], source: { type: "tool", messageID: "msg_a1", id: "c1" } })) });
     r.callRunning();
     const done = r.run.inlineTask(spec({ tools: ["Bash"] }), hooks());
     for (let i = 0; i < 200 && !r.asks.length; i++) await sleep(20);
-    r.asks[0]!.reply({ kind: "deny" });
+    expect(r.asks[0]!.part).toMatchObject({ type: "permission_request", id: "per_1", tool: "Bash", input: { command: "echo blocked" } });
+    r.asks[0]!.reply({ kind: "deny", message: "no" });
+    await sleep(0);
+    expect(r.called("permission.reply")).toEqual([{ sessionID: "ses_child", requestID: "per_1", decision: "reject", message: "no" }]);
+    expect(r.emitted.filter((p) => p.id === "c1").at(-1)).toMatchObject({ type: "tool_call", status: "denied", parentId: "call_1" });
     child("permission.replied", { requestID: "per_1", reply: "reject" });
     child("session.tool.failed", { assistantMessageID: "msg_a1", id: "c1", error: { type: "aborted" } });
     child("session.step.failed", { assistantMessageID: "msg_a1", error: { type: "aborted" } });

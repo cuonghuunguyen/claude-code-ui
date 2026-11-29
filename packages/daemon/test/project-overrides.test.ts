@@ -13,14 +13,10 @@ const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user
 const settings = (local: Record<string, ProjectOverrides>) => parseSettings({ projects: { overrides: { local } } });
 
 describe("projectOverrides", () => {
-  it("unset gives nothing (the global value applies), set gives the override, cleared gives nothing again", () => {
+  it("unset gives nothing (the global value applies), set gives the override; only this daemon's entries count, not another Side's", () => {
     expect(projectOverrides(settings({}), "/p")).toEqual({});
     expect(projectOverrides(settings({ "/p": { mode: "plan" } }), "/p")).toEqual({ mode: "plan" });
     expect(projectOverrides(settings({ "/p": { mode: "plan" } }), "/other")).toEqual({});
-    expect(projectOverrides(settings({}), "/p")).toEqual({});
-  });
-
-  it("only this daemon's entries count: another Side's key is not a local Project", () => {
     expect(projectOverrides(parseSettings({ projects: { overrides: { "ssh:box": { "/p": { mode: "plan" } } } } }), "/p")).toEqual({});
   });
 
@@ -44,13 +40,9 @@ describe("projectOverrides", () => {
       return { main, wt };
     };
 
-    it("a linked Worktree uses the values of its main checkout's Project", () => {
+    it("a linked Worktree uses the values of its main checkout's Project; its own entry wins", () => {
       const { main, wt } = repo();
       expect(projectOverrides(settings({ [main]: { mode: "acceptEdits", history: { enabled: false } } }), wt)).toEqual({ mode: "acceptEdits", history: { enabled: false } });
-    });
-
-    it("the Worktree's own entry wins over the main checkout's", () => {
-      const { main, wt } = repo();
       expect(projectOverrides(settings({ [main]: { mode: "plan" }, [wt]: { mode: "auto" } }), wt)).toEqual({ mode: "auto" });
     });
 

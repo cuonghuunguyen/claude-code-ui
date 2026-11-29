@@ -38,7 +38,7 @@ it("a turn has the same part ids live and from storage: reasoning, text and tool
   expect([...liveParts].reverse().find((p) => p.id === "call_1")).toMatchObject({ tool: "Read", input: { file_path: "a.txt" }, status: "done" });
 });
 
-it("a turn's tokens are the sum of its steps and a new turn starts from zero", () => {
+it("a turn's tokens are the sum of its steps (reasoning counts as output, cache write is cache creation), its cost too, and a new turn starts from zero", () => {
   const m = new OpenCode2Mapper();
   m.step("m1", { input: 10, output: 5, reasoning: 2, cache: { read: 1, write: 0 } }, 0.5);
   m.step("m2", { input: 20, output: 10, reasoning: 0, cache: { read: 0, write: 3 } }, 0.25);
@@ -108,7 +108,7 @@ const ITEMS = [
   { content: "e", status: "pending" },
 ];
 
-it("a completed todowrite call of the session is also a todo_update, live; a failed one is not", () => {
+it("a completed todowrite call of the session is also a todo_update, live and in history with the same id; a failed one is not", () => {
   const m = new OpenCode2Mapper({ todos: true });
   const run = (id: string, end: string) => {
     const before = [...m.event("session.tool.input.started", { ...base, id, name: "todowrite" }), ...m.event("session.tool.called", { ...base, id, input: { todos: TODOS } })];
@@ -122,12 +122,9 @@ it("a completed todowrite call of the session is also a todo_update, live; a fai
   expect(ok.after.some((p) => p.type === "tool_result")).toBe(true);
   expect(ok.after.find((p) => p.type === "todo_update")).toEqual({ type: "todo_update", id: "call_t:todos", items: ITEMS });
   expect(run("call_u", "session.tool.failed").after.some((p) => p.type === "todo_update")).toBe(false);
-});
-
-it("a completed todowrite call in history is a todo_update with the same id", () => {
   const msg: OpenCode2Message = { id: A, type: "assistant", content: [{ type: "tool", id: "call_t", name: "todowrite", state: { status: "completed", input: { todos: TODOS }, content: [] }, time: { created: 1 } }] };
-  const parts = new OpenCode2Mapper({ todos: true }).history([msg]);
-  expect(parts.find((p) => p.type === "todo_update")).toEqual({ type: "todo_update", id: "call_t:todos", items: ITEMS });
+  const stored = new OpenCode2Mapper({ todos: true }).history([msg]);
+  expect(stored.find((p) => p.type === "todo_update")).toEqual({ type: "todo_update", id: "call_t:todos", items: ITEMS });
 });
 
 it("a mapper without the todos option (inline and Fork runs) emits no todo_update", () => {
