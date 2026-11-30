@@ -25,6 +25,7 @@ import {
   alwaysRule,
   createAdapter,
   imageBlock,
+  inlineNotice,
   inlineNoticeText,
   inlineOrphan,
   permissionModesFor,
@@ -49,13 +50,15 @@ import { DeniedRetryError, followUp, followUpAlways, OneShots, retryKey } from "
 import { addLocalAllowRule, localSettingsFile, SettingsFileError } from "./local-settings.ts";
 import { interleaveRuns, type TranscriptEnd } from "./transcript.ts";
 import { gap, type CompactPlan, type Engine, type EngineSession, type Reply, type Restored } from "./engine.ts";
-import { openInlineTranscript } from "./inline-transcript.ts";
+import { markInlineStopped, openInlineTranscript, readInlineStopped, type InlineStopReason } from "./inline-transcript.ts";
 import { gitDirty, runInlineClaude, type InlineBridge } from "./inline-claude.ts";
-import { INLINE_BACKGROUND_TIMEOUT_MS, type InlineHooks, type InlineResult, type InlineSpec } from "./inline-types.ts";
+import { INLINE_BACKGROUND_TIMEOUT_MS, INLINE_ENDED_KEEP, INLINE_ENDED_KEEP_MS, type InlineHooks, type InlineProgress, type InlineResult, type InlineSpec, type InlineTaskOutput } from "./inline-types.ts";
 import type { Session, SessionOpts, SessionSettings } from "./session.ts";
 import { isVisualizeWrite } from "./visualize-write.ts";
 
 /** The SDK types the rest of the daemon's session code names; session.ts imports them from here, never from the SDK. */
+/** A running background inline run (GH-1075). */
+type BgInline = { title: string; startedAt: number; model: string; progress?: InlineProgress; silent?: true };
 export type QueryFn = typeof sdkQuery;
 export type { ModelInfo, Options, Query, SessionMessage };
 
@@ -279,12 +282,15 @@ export class ClaudeSession implements EngineSession {
    * command moved to the background (GH-485) and of a background inline task (GH-1075). `turn` false: appended without a turn (a kill, a stop).
    */
   private notices: { turn: boolean; content: string }[] = [];
-  /** Background inline runs (GH-1075) by call id. `silent`: close or /clear stopped it; its end sends no notice. */
-  private readonly bgInline = new Map<string, { title: string; silent?: true }>();
+  /** Background inline runs (GH-1075) by call id. `silent`: close or /clear stopped it; its end sends no notice. `progress`: the runner's latest (`inline_task_output`). */
+  private readonly bgInline = new Map<string, BgInline>();
   /** Restore: background inline calls that ended with the daemon; the first prompt tells the model (GH-1075). */
-  private orphans: { id: string; title: string }[] = [];
-  /** Final result JSON of background inline runs that ended, by call id: a placeholder streamed after the end must not replace it. */
-  private readonly endedBg = new Map<string, string>();
+  private orphans: { id: string; title: string; reason?: InlineStopReason }[] = [];
+  /**
+   * Background inline runs that ended, by call id, in end order: the final result JSON (a placeholder streamed after the end must not replace it) and what
+   * `inline_task_output` reads. Kept for INLINE_ENDED_KEEP runs and INLINE_ENDED_KEEP_MS.
+   */
+  private readonly endedInline = new Map<string, { output: string; title: string; result: InlineResult; steps: string[]; at: number }>();
   /** Session-scoped grants the user gave (destination "session"): re-applied at each query start, the CLI forgets them on exit. */
   private grants: PermissionUpdate[] = [];
   /** SDK task ID of each running subagent run by its Agent call's toolUseId (task_started, a resume's too; dropped at task_notification). */
@@ -397,9 +403,12 @@ export class ClaudeSession implements EngineSession {
     // No query runs: a call or run without its end in the transcript (the CLI exited mid-run) is no longer running.
     for (const part of this.adapter.endCalls()) this.session.emit(part);
     // A background inline run whose notice is not in the transcript ended with the daemon (GH-1075): stopped, and the model is told on the next prompt.
+    // A close or /clear recorded its cause (`markInlineStopped`); without one the daemon stopped it.
+    const stoppedDir = this.opts.subagentsDir?.(this.id, this.cwd);
     for (const o of this.adapter.endInline()) {
-      this.session.emit(o.part);
-      this.orphans.push({ id: o.id, title: o.title });
+      const reason = stoppedDir ? readInlineStopped(stoppedDir, o.id) : undefined;
+      this.session.emit(reason ? { ...o.part, output: JSON.stringify(inlineOrphan(reason)) } : o.part);
+      this.orphans.push({ id: o.id, title: o.title, ...(reason && { reason }) });
     }
     this.session.setState("idle");
     void this.refreshUsage();
@@ -717,8 +726,7 @@ export class ClaudeSession implements EngineSession {
   async close() {
     this.bashRun?.kill();
     for (const b of this.bashShells.values()) ((b.cleared = true), b.run.kill());
-    this.notices = [];
-    for (const b of this.bgInline.values()) b.silent = true;
+    this.stopInlineSilently("closed");
     for (const stop of [...this.inlineRuns.values()]) stop();
     clearTimeout(this.externalQuiet);
     clearTimeout(this.staleTimer);
@@ -911,7 +919,7 @@ export class ClaudeSession implements EngineSession {
       this.own.add(u);
       this.timeline.push(u);
       this.lastAssistant = u;
-      this.input.push({ type: "user", uuid: u, shouldQuery: false, message: { role: "user", content: inlineNoticeText({ id: o.id, toolUseId: o.id, title: o.title, result: inlineOrphan() }) }, parent_tool_use_id: null });
+      this.input.push({ type: "user", uuid: u, shouldQuery: false, message: { role: "user", content: inlineNoticeText({ id: o.id, toolUseId: o.id, title: o.title, result: inlineOrphan(o.reason) }) }, parent_tool_use_id: null });
     }
     const uuid = randomUUID();
     this.known.add(uuid);
@@ -1024,6 +1032,22 @@ export class ClaudeSession implements EngineSession {
     return [...new Set([...(up ? [up] : []), ...sessionDirs(this.grants), ...shared])];
   }
 
+  /**
+   * Drops the queued notices and marks every running background inline run silent (close or /clear: its end sends no notice). A later restore finds
+   * these calls without a notice, so the real cause is recorded for each (the dropped notices' too) under this session's id.
+   */
+  private stopInlineSilently(reason: InlineStopReason) {
+    const dir = this.opts.subagentsDir?.(this.id, this.cwd);
+    const ids = [...this.bgInline.keys()];
+    for (const n of this.notices) {
+      const id = inlineNotice(n.content)?.toolUseId;
+      if (id) ids.push(id);
+    }
+    this.notices = [];
+    for (const b of this.bgInline.values()) b.silent = true;
+    if (dir) for (const id of ids) markInlineStopped(dir, id, reason);
+  }
+
   /** Background inline runs (GH-1075): the run's end is delivered as a notice. */
   readonly inlineBackground = true;
 
@@ -1033,19 +1057,22 @@ export class ClaudeSession implements EngineSession {
     // Background (GH-1075): the call already returned its placeholder; the end updates the card and sends the notice.
     const id = hooks.toolUseId;
     if (!id) return Promise.reject(new ToolError("A background inline task needs its call id."));
-    const entry: { title: string; silent?: true } = { title: spec.title };
-    this.bgInline.set(id, entry);
     const t0 = Date.now();
-    return this.runInline(spec, hooks)
+    const entry: BgInline = { title: spec.title, startedAt: t0, model: spec.model ?? hooks.settings?.model ?? "haiku" };
+    this.bgInline.set(id, entry);
+    return this.runInline(spec, { ...hooks, progress: (p) => (entry.progress = p) })
       .catch((e: unknown): InlineResult => ({ status: "error", error: (e as Error).message || String(e), text: "", model: spec.model ?? hooks.settings?.model ?? "haiku", turns: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, filesChanged: [], durationMs: Date.now() - t0 }))
       .then((r) => (this.inlineEnded(id, entry, r), r));
   };
 
   /** A background inline run ended (GH-1075): the card gets the final result at once; the notice waits for the turn (gate) unless close or /clear stopped it. */
-  private inlineEnded(id: string, entry: { title: string; silent?: true }, r: InlineResult) {
+  private inlineEnded(id: string, entry: BgInline, r: InlineResult) {
     this.bgInline.delete(id);
+    // The live notice echo is skipped, so the adapter never sees the end: it forgets the call here.
+    this.adapter.forgetInline(id);
     const output = JSON.stringify({ ...r, background: true });
-    this.endedBg.set(id, output);
+    this.endedInline.set(id, { output, title: entry.title, result: r, steps: entry.progress?.steps ?? r.steps ?? [], at: Date.now() });
+    while (this.endedInline.size > INLINE_ENDED_KEEP) this.endedInline.delete(this.endedInline.keys().next().value!);
     this.session.emit({ type: "tool_result", id: `${id}:result`, toolUseId: id, output, isError: false });
     if (entry.silent || !this.session.isLive()) return;
     this.notices.push({ turn: r.status !== "stopped", content: inlineNoticeText({ id, toolUseId: id, title: entry.title, result: r }) });
@@ -1091,6 +1118,30 @@ export class ClaudeSession implements EngineSession {
       model ? { ...spec, model } : spec,
       hooks,
     );
+  }
+
+  /** `inline_task_output` (GH-1075): the progress of a running background run, or the result of one that ended less than an hour ago (the last 20). */
+  inlineOutput(id: string): InlineTaskOutput | undefined {
+    const b = this.bgInline.get(id);
+    if (b) {
+      const p = b.progress;
+      return { status: "running", title: b.title, model: p?.model ?? b.model, turns: p?.turns ?? 0, tokens: p?.tokens ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, durationMs: Date.now() - b.startedAt, steps: p?.steps ?? [] };
+    }
+    const e = this.endedInline.get(id);
+    if (!e) return undefined;
+    if (Date.now() - e.at > INLINE_ENDED_KEEP_MS) return this.endedInline.delete(id), undefined;
+    const r = e.result;
+    return { status: r.status, title: e.title, model: r.model, turns: r.turns, tokens: r.tokens, durationMs: r.durationMs, steps: e.steps, result: r };
+  }
+
+  /** `inline_task_stop` (GH-1075): stops a running background run; its stopped notice is appended without a turn. An ended one reports its status. */
+  inlineStop(id: string): { status: string; ended?: true } | undefined {
+    if (this.bgInline.has(id)) {
+      this.inlineRuns.get(id)?.();
+      return { status: "stopped" };
+    }
+    const e = this.inlineOutput(id);
+    return e && { status: e.status, ended: true };
   }
 
   /**
@@ -1140,6 +1191,9 @@ export class ClaudeSession implements EngineSession {
 
   /** Claude Code `/rewind` to before this prompt: files via `rewindFiles()`, conversation via `resumeSessionAt` on the next prompt. */
   async rewind(userMessageId: string, mode: RewindMode) {
+    // A background inline run writes files and reports into this conversation: a rewind under it would restore files it then changes, or cut the call its notice names.
+    // The user stops it first (Stop on its card). Claude Code keeps background shells running through a rewind, but its shells report nothing into a cut conversation.
+    if (this.bgInline.size) throw new Error("A background inline task is running: stop it first (Stop on its card), then rewind.");
     const q = this.control(userMessageId);
     const forkAt = this.checkpoints.get(userMessageId);
     if (mode !== "code" && forkAt === undefined) throw new Error("cannot rewind the conversation to before the first prompt");
@@ -1152,7 +1206,11 @@ export class ClaudeSession implements EngineSession {
         this.rewinding = false;
       }
     }
-    if (mode === "code") return;
+    if (mode === "code") {
+      // A notice that came during the rewind waits for nothing else: no turn follows it.
+      this.flushNotices();
+      return;
+    }
     // The running CLI holds the full conversation: drop it; the next prompt resumes the transcript truncated at forkAt.
     // resumeDropsTurn is not passed: it refuses any discarded range longer than one turn (verified with SDK 0.3.285).
     this.dropQuery();
@@ -1536,7 +1594,7 @@ export class ClaudeSession implements EngineSession {
     // A CLI started while the setting was on goes on suggesting after it is turned off: no new chip then.
     const late = m.type === "prompt_suggestion" && !this.opts.promptSuggestions?.();
     // A background inline run that ended before the CLI streamed its placeholder result (GH-1075): the final result stays on the card.
-    if (!late) for (const part of this.adapter.convert(m)) this.session.emit(part.type === "tool_result" && this.endedBg.has(part.toolUseId) ? { ...part, output: this.endedBg.get(part.toolUseId)! } : part);
+    if (!late) for (const part of this.adapter.convert(m)) this.session.emit(part.type === "tool_result" && this.endedInline.has(part.toolUseId) ? (this.adapter.forgetInline(part.toolUseId), { ...part, output: this.endedInline.get(part.toolUseId)!.output }) : part);
     if (m.type === "prompt_suggestion" && !late) this.session.suggested = true;
     if (m.type === "rate_limit_event") void this.trackers.get(q)?.rateLimit(m.rate_limit_info, q);
     if (m.type === "rate_limit_event" && m.rate_limit_info.status === "rejected" && m.rate_limit_info.resetsAt) this.limitResetsAt = m.rate_limit_info.resetsAt * 1000;
@@ -1582,12 +1640,9 @@ export class ClaudeSession implements EngineSession {
     // A command moved to the background keeps running here (list, Kill); its end notice is dropped: the heir's CLI does not know it.
     for (const b of this.bashShells.values()) b.cleared = true;
     // A notice queued before `cleared` was set (the command ended during the /clear turn) would start a CLI turn here at the setState below.
-    this.notices = [];
     // A background inline run asks and reports through this conversation: /clear stops it (its card shows Stopped, no notice; GH-1075).
-    for (const [id, b] of this.bgInline) {
-      b.silent = true;
-      this.inlineRuns.get(id)?.();
-    }
+    this.stopInlineSilently("cleared");
+    for (const id of [...this.bgInline.keys()]) this.inlineRuns.get(id)?.();
     heir.tasks = this.tasks;
     heir.taskSessions = [...this.taskSessions, this.id];
     this.tasks = new Map();

@@ -222,6 +222,8 @@ export default {
   "session.run.stopBody": "\"{summary}\" sẽ dừng ngay. Claude được báo ở tin nhắn tiếp theo của bạn.",
   "session.run.stopConfirm": "Dừng",
   "session.run.daemonStopped": "Daemon đã dừng khi tác vụ này đang chạy.",
+  "session.run.closedStopped": "Phiên đã đóng khi tác vụ này đang chạy.",
+  "session.run.clearedStopped": "Cuộc hội thoại đã bị xóa khi tác vụ này đang chạy.",
   "session.toolCard.exploring": "Đang khám phá",
   "session.toolCard.explored": "Đã khám phá",
   "session.toolCard.openSubagentLabel": "Mở lượt chạy subagent {description}",

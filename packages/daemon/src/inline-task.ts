@@ -6,7 +6,7 @@ import { z } from "zod";
 import { randomBytes } from "node:crypto";
 import { inlinePlaceholder } from "@claude-ui/protocol";
 import { DAEMON_SERVER, ToolError, type DaemonTool, type DaemonToolCtx, type DaemonToolGroup } from "./daemon-mcp.ts";
-import { INLINE_BUILTINS, INLINE_DEFAULT_TOOLS, INLINE_MAX_PER_SESSION, INLINE_TIMEOUT_MS, type InlineBuiltin, type InlineResult, type InlineSpec } from "./inline-types.ts";
+import { INLINE_BUILTINS, INLINE_DEFAULT_TOOLS, INLINE_MAX_PER_SESSION, INLINE_TIMEOUT_MS, type InlineBuiltin, type InlineResult, type InlineSpec, type InlineTaskOutput } from "./inline-types.ts";
 
 export const INLINE_INSTRUCTIONS = `inline_task is a filter: raw input and output stay in the run, the part matching your criterion comes back. Reach for it before Agent (Explore, haiku, general-purpose) when you can name the criterion.
 
@@ -25,7 +25,7 @@ Use cases and their criterion:
 
 Keep for yourself or a subagent the tasks where choosing what matters is the work. Act directly when 1-2 tool calls suffice or the next step needs the raw output.
 
-Set run_in_background when the run takes minutes (full test suite, build, e2e) and you have other work; its result arrives as a notice; end your turn or go on, do not poll.`;
+Set run_in_background for runs of minutes (tests, build, e2e) when you have other work: the result arrives as a notice, do not poll. inline_task_output reads progress, inline_task_stop stops it.`;
 
 /** Bytes of `files` appended to the prompt. Assumption: the smallest default run context is 200k tokens; minus output, system and tools, and at 2-3 bytes per token for dense input (minified JSON, base64), 250,000 bytes stay inside it. A file that does not fit is not appended; the run reads it with Read or Grep. */
 export const INLINE_FILES_BUDGET_BYTES = 250_000;
@@ -45,6 +45,10 @@ export type InlineTaskDeps = {
    * end, after the engine delivered its result (card update, notice). The run has its own abort: the call's signal ends with the call.
    */
   start: (sessionId: string, spec: InlineSpec, toolUseId: string | undefined, input: Record<string, unknown>) => Promise<InlineResult>;
+  /** `inline_task_output`: the progress or result of run `id` of this session; undefined when the session knows no such run (never another session's). */
+  output: (sessionId: string, id: string) => InlineTaskOutput | undefined;
+  /** `inline_task_stop`: stops run `id` of this session. `ended`: it had ended already (its status is returned). Undefined: unknown id. */
+  stop: (sessionId: string, id: string) => { status: string; ended?: true } | undefined;
   /** The canonical form of a path (symlinks resolved); the path itself when it does not exist. */
   real?: (path: string) => string;
 };
@@ -171,5 +175,31 @@ export function createInlineTask(deps: InlineTaskDeps): DaemonToolGroup {
     },
   } satisfies DaemonTool<typeof shape>;
 
-  return { id: "inline", enabled: deps.enabled, instructions: INLINE_INSTRUCTIONS, tools: [inlineTask], timeoutMs: INLINE_TIMEOUT_MS + 60_000 };
+  const idShape = { id: z.string().min(1).max(200).describe("The task id from the placeholder result of the inline_task call (run_in_background).") };
+  const unknown = (id: string) => new ToolError(`No inline task ${id} in this session.`);
+  // Deferred (not alwaysLoad): the model needs them only after it started a background run.
+  const inlineTaskOutput = {
+    name: "inline_task_output",
+    description: "Reads the progress of a background inline_task of this session (status, model, turns, tokens, last steps; the result once it ended). Does not wait: the result arrives as a notice, so do not poll.",
+    shape: idShape,
+    permission: "allow",
+    async run({ sessionId }: DaemonToolCtx, a: { id: string }) {
+      const out = deps.output(sessionId, a.id);
+      if (!out) throw unknown(a.id);
+      return out;
+    },
+  } satisfies DaemonTool<typeof idShape>;
+  const inlineTaskStop = {
+    name: "inline_task_stop",
+    description: "Stops a running background inline_task of this session. A stopped notice is then added to the conversation without a new turn.",
+    shape: idShape,
+    permission: "allow",
+    async run({ sessionId }: DaemonToolCtx, a: { id: string }) {
+      const r = deps.stop(sessionId, a.id);
+      if (!r) throw unknown(a.id);
+      return r.ended ? { status: r.status, note: "The task had already ended." } : { status: r.status };
+    },
+  } satisfies DaemonTool<typeof idShape>;
+
+  return { id: "inline", enabled: deps.enabled, instructions: INLINE_INSTRUCTIONS, tools: [inlineTask, inlineTaskOutput, inlineTaskStop], timeoutMs: INLINE_TIMEOUT_MS + 60_000 };
 }

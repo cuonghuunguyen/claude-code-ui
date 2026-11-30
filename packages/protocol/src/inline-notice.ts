@@ -11,13 +11,16 @@ const STATUS: Record<string, InlineNoticeStatus> = { done: "completed", error: "
 
 /** The `inline_task` result of a background call while it runs. `id`: the task id (Claude: the call's tool_use id). */
 export function inlinePlaceholder(id: string, title: string) {
-  return { status: "running", background: true, id, title, note: "Runs in the background. Its result arrives as a notice; do not poll." } as const;
+  return { status: "running", background: true, id, title, note: "Runs in the background. Its result arrives as a notice; do not poll. inline_task_output reads progress, inline_task_stop stops it." } as const;
 }
 
 /** The result of a background call whose run ended with no notice (the daemon stopped while it ran). */
-export function inlineOrphan() {
-  return { status: "stopped", background: true, orphan: true, text: "", filesChanged: [] as string[] };
+export function inlineOrphan(reason?: InlineStopReason) {
+  return { status: "stopped", background: true, orphan: true, ...(reason && { reason }), text: "", filesChanged: [] as string[] };
 }
+/** Why a background run stopped with no notice: the session was closed or the conversation cleared; no reason = the daemon stopped. */
+export type InlineStopReason = "closed" | "cleared";
+const REASON_TEXT: Record<InlineStopReason, string> = { closed: "the session was closed", cleared: "the conversation was cleared" };
 
 type Result = Record<string, unknown> & { status?: unknown; error?: unknown; limit?: unknown; filesChanged?: unknown; text?: unknown };
 
@@ -25,7 +28,7 @@ const clean = (s: string) => s.replace(/[<>\n\r]+/g, " ").trim();
 
 function summary(title: string, r: Result, status: InlineNoticeStatus, orphan: boolean): string {
   const t = `Inline task "${clean(title)}"`;
-  if (orphan) return `${t} stopped: the daemon restarted`;
+  if (orphan) return `${t} stopped: ${REASON_TEXT[r.reason as InlineStopReason] ?? "the daemon restarted"}`;
   switch (status) {
     case "completed":
       return `${t} completed`;

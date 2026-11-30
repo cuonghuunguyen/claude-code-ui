@@ -18,7 +18,7 @@ In a Claude Code session the tool is always loaded (OpenCode sessions do not do 
 >
 > Grant the least: tools default to Read, Grep, Glob; add Bash, Write, Edit or an MCP server only when needed.
 >
-> Set run_in_background when the run takes minutes (full test suite, build, e2e) and you have other work; its result arrives as a notice; end your turn or go on, do not poll.
+> Set run_in_background for runs of minutes (tests, build, e2e) when you have other work: the result arrives as a notice, do not poll. inline_task_output reads progress, inline_task_stop stops it.
 
 ## Scenarios
 
@@ -54,7 +54,9 @@ In a Claude Code session the agent can start an inline task in the background (`
 - The card shows **Background** and **Running** while the task runs. Its steps and permission requests show as for any inline task; a request while the session is idle sets the session to needs input.
 - When the task ends, the card shows the result and Claude gets it as a notice, which starts a new turn.
 - **Stop** on the card asks first. A stopped task starts no turn: Claude is told with your next message.
-- Stopping the session's turn (Esc or Stop) does not stop a background task. Closing or deleting the session, `/clear` and a daemon restart do. After a restart the card shows Stopped with the note "The daemon stopped while this ran.", and Claude is told with your next message.
+- Stopping the session's turn (Esc or Stop) does not stop a background task. Closing or deleting the session, `/clear` and a daemon restart do. After a restart the card shows Stopped with the note "The daemon stopped while this ran." (after a close or `/clear`: "The session was closed while this ran." or "The conversation was cleared while this ran."), and Claude is told with your next message.
+- Claude can read a running task's progress (`inline_task_output`) and stop it (`inline_task_stop`); it does not need to poll, the result arrives as a notice.
+- Rewinding the session is refused while a background task runs: stop the task first.
 - Time limit: 30 minutes. The session counts as working while the task runs, so it is not closed when idle and an update waits for it.
 - OpenCode sessions do not support background runs yet.
 

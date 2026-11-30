@@ -209,7 +209,7 @@ export function InlineTaskCard({ call, result, awaiting, run }: { call: ToolCall
   const status: ToolStatus = out?.status === "running" ? "running" : active ? call.status : out?.status === "stopped" ? "stopped" : out?.status === "error" ? "error" : out?.status === "denied" ? "denied" : call.status;
   const note =
     out &&
-    (out.status === "limit" ? t(LIMIT_NOTE[out.limit ?? "turns"]) : out.status === "stopped" ? t(out.orphan ? "session.run.daemonStopped" : "session.run.stoppedPartial") : out.status === "error" ? t("session.run.error", { error: out.error ?? "" }) : undefined);
+    (out.status === "limit" ? t(LIMIT_NOTE[out.limit ?? "turns"]) : out.status === "stopped" ? t(out.orphan ? (out.reason === "closed" ? "session.run.closedStopped" : out.reason === "cleared" ? "session.run.clearedStopped" : "session.run.daemonStopped") : "session.run.stoppedPartial") : out.status === "error" ? t("session.run.error", { error: out.error ?? "" }) : undefined);
   const denied = out?.denied?.length ? t("session.run.denied", { steps: out.denied.join("; ") }) : undefined;
   return (
     <RunCard

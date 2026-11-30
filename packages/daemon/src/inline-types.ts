@@ -37,6 +37,8 @@ export type InlineHooks = {
   settings?: { model?: string; openCodeModel?: string };
   /** Started with run_in_background (GH-1075): the engine delivers the result itself (card update, notice); `signal` never aborts. */
   background?: boolean;
+  /** Background run: called after each message of the run with its progress (`inline_task_output`). */
+  progress?: (p: InlineProgress) => void;
 };
 export type InlineStatus = "done" | "limit" | "stopped" | "error" | "denied";
 export type InlineResult = {
@@ -56,6 +58,23 @@ export type InlineResult = {
   filesChanged: string[];
   durationMs: number;
 };
+/** Live progress of a background run, pushed by the runner after each message (GH-1075). */
+export type InlineProgress = { model: string; turns: number; tokens: InlineResult["tokens"]; steps: string[] };
+/** What `inline_task_output` returns for one run of the calling session: progress while it runs, plus the result once it ended. */
+export type InlineTaskOutput = {
+  status: "running" | InlineStatus;
+  title: string;
+  model: string;
+  turns: number;
+  tokens: InlineResult["tokens"];
+  durationMs: number;
+  /** The last 5 step lines. */
+  steps: string[];
+  result?: InlineResult;
+};
+/** Ended background runs stay readable for this long, and at most this many per session (GH-1075). */
+export const INLINE_ENDED_KEEP_MS = 60 * 60_000;
+export const INLINE_ENDED_KEEP = 20;
 /** The engine-neutral entry: step parts go to the parent session (parentId = the call), the final result back to the tool. */
 export type InlineRunner = (spec: InlineSpec, hooks: InlineHooks) => Promise<InlineResult>;
 

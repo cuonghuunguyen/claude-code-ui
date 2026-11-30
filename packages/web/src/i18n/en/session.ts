@@ -220,6 +220,8 @@ export default {
   "session.run.stopBody": "\"{summary}\" stops now. Claude is told on your next message.",
   "session.run.stopConfirm": "Stop",
   "session.run.daemonStopped": "The daemon stopped while this ran.",
+  "session.run.closedStopped": "The session was closed while this ran.",
+  "session.run.clearedStopped": "The conversation was cleared while this ran.",
   "session.toolCard.exploring": "Exploring",
   "session.toolCard.explored": "Explored",
   "session.toolCard.openSubagentLabel": "Open subagent run {description}",

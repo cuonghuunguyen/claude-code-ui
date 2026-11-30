@@ -1273,6 +1273,9 @@ export function createDaemon(opts: {
           // Its own abort (Stop on the card, close, /clear, daemon exit): the call's signal ends when the call returns its placeholder.
           return s.run.inlineTask(spec, { signal: new AbortController().signal, toolUseId, input, settings: inlineTaskSettings(appSettings.get(), s.cwd), background: true });
         },
+        // Only the calling session's own runs: the id is looked up in that session alone.
+        output: (id, taskId) => sessions.get(id)?.run.inlineOutput?.(taskId),
+        stop: (id, taskId) => sessions.get(id)?.run.inlineStop?.(taskId),
       }),
       ...createForkGroups(
         () => appSettings.get().fork.enabled,
