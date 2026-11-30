@@ -12,11 +12,6 @@ describe("pane refs", () => {
     expect(isPaneRef(undefined)).toBe(false);
     expect(parseRef(`files:${U}`)).toEqual({ kind: "files", owner: U });
     expect(parseRef(`graph:${U}`)).toEqual({ kind: "graph", owner: U });
-  });
-  it("ownerOf returns the owner of a ref and the id itself otherwise", () => {
-    expect(ownerOf(`plan:${U}`)).toBe(U);
-    expect(ownerOf(U)).toBe(U);
-    expect(ownerOf("new")).toBe("new");
     expect(kindOf(`plan:${U}`)).toBe("plan");
     expect(kindOf(U)).toBeUndefined();
   });

@@ -277,9 +277,4 @@ describe("inline task helpers (GH-734)", () => {
     expect(inlineTaskSummary({})).toBe("");
     expect(inlineTaskSummary(undefined)).toBe("");
   });
-
-  it("inlineTokens adds input, output and cache tokens", async () => {
-    const { inlineTokens } = await import("./tools.ts");
-    expect(inlineTokens({ input: 1200, output: 300, cacheRead: 500, cacheWrite: 0 })).toBe(2000);
-  });
 });

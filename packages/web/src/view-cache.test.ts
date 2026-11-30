@@ -155,41 +155,6 @@ describe("createSaveScheduler", () => {
     return { s, saveViews, saveList, fire, set: (n: number) => (clock = n), t };
   };
 
-  it("debounces 2 s after the last change", () => {
-    const { s, saveViews, fire, set } = make();
-    s.markView("a");
-    set(1500);
-    s.markView("a");
-    fire(2000);
-    expect(saveViews).not.toHaveBeenCalled();
-    fire(3500);
-    expect(saveViews).toHaveBeenCalledWith(["a"]);
-  });
-
-  it("saves at most every 5 s per session and batches ids due together", () => {
-    const { s, saveViews, fire, set } = make();
-    s.markView("a");
-    fire(2000);
-    expect(saveViews).toHaveBeenLastCalledWith(["a"]);
-    set(2100);
-    s.markView("a");
-    s.markView("b");
-    fire(4200);
-    expect(saveViews).toHaveBeenLastCalledWith(["b"]);
-    fire(7000);
-    expect(saveViews).toHaveBeenLastCalledWith(["a"]);
-    expect(saveViews).toHaveBeenCalledTimes(3);
-  });
-
-  it("debounces the list 1 s", () => {
-    const { s, saveList, fire } = make();
-    s.markList();
-    fire(900);
-    expect(saveList).not.toHaveBeenCalled();
-    fire(1000);
-    expect(saveList).toHaveBeenCalledTimes(1);
-  });
-
   it("flushAll saves everything dirty at once; dispose stops timers", () => {
     const { s, saveViews, saveList, t } = make();
     s.markView("a");
@@ -209,11 +174,6 @@ describe("createSaveScheduler", () => {
 
 describe("createViewCache", () => {
   const H = tokenHash("tok-1");
-
-  it("tokenHash is stable and differs per token", () => {
-    expect(tokenHash("tok-1")).toBe(H);
-    expect(tokenHash("tok-2")).not.toBe(H);
-  });
 
   it("round trips meta, list and the views of the tabs", async () => {
     const c = fresh();

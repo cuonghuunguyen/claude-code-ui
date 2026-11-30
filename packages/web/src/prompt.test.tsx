@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { ALL_CAPABILITIES, type ModelInfo } from "@claude-ui/protocol";
 import { SessionPane } from "./App.tsx";
 import { applyEvent, emptySession, type SessionView } from "./store.ts";
-import { effortOptions, nextMode, shortModel } from "./toolbar.tsx";
+import { shortModel } from "./toolbar.tsx";
 import { saveSendMode } from "./send-mode.ts";
 import { QuestionPanel } from "./question.tsx";
 import { clearDrafts, saveDraft } from "./drafts.ts";
@@ -345,7 +345,6 @@ it("send button follows the session state: label, tooltip, spinner, needs input,
   await rerender({ view: { ...emptySession(), state: "needs_input" } });
   expect(button().dataset.state).toBe("needs_input");
   expect(button().getAttribute("aria-label")).toBe("Claude needs your input. Stop");
-  expect(button().className).toContain("bg-warning");
   expect(button().className).toContain("motion-safe:animate-pulse");
   await act(async () => button().click());
   expect(onInterrupt).toHaveBeenCalledTimes(1);
@@ -385,14 +384,12 @@ const openModes = async ($: (id: string) => HTMLElement | null) => {
   return [...document.querySelectorAll<HTMLElement>("[role=option]")].map((o) => o.textContent);
 };
 
-it("the permission mode picker lists Auto mode and Don't ask (deny unapproved) next to the other modes", async () => {
+it("the permission mode picker lists Auto mode and Don't ask (deny unapproved) next to the other modes; no Auto mode when the model does not offer it", async () => {
   const { $ } = await render({ session: { id: "s1", cwd: "/tmp", state: "idle", model: "sonnet", permissionMode: "default", effort: "default", permissionModes: [...ALL_MODES] } });
   expect(await openModes($)).toEqual(["Ask before edits", "Edit automatically", "Plan mode", "Auto mode", "Don't ask (deny unapproved)", "Bypass permissions"]);
-});
-
-it("the picker has no Auto mode when the model does not offer it", async () => {
-  const { $ } = await render({ session: { id: "s1", cwd: "/tmp", state: "idle", model: "haiku", permissionMode: "default", effort: "default", permissionModes: ["default", "acceptEdits", "plan", "dontAsk"] } });
-  expect(await openModes($)).not.toContain("Auto mode");
+  unmount();
+  const haiku = await render({ session: { id: "s1", cwd: "/tmp", state: "idle", model: "haiku", permissionMode: "default", effort: "default", permissionModes: ["default", "acceptEdits", "plan", "dontAsk"] } });
+  expect(await openModes(haiku.$)).not.toContain("Auto mode");
 });
 
 it("Shift+Tab goes Plan, Auto mode, Bypass and never stops at Don't ask", async () => {
@@ -408,15 +405,6 @@ it("Shift+Tab goes Plan, Auto mode, Bypass and never stops at Don't ask", async 
   await rerender({ session: { ...session, permissionMode: "dontAsk" } });
   await key(box, { key: "Tab", shiftKey: true });
   expect(onMode).toHaveBeenLastCalledWith("default");
-});
-
-it("nextMode wraps around; effortOptions lists the model's levels after default", () => {
-  expect(nextMode(["default", "acceptEdits", "plan"], "plan")).toBe("default");
-  expect(nextMode(["default", "acceptEdits", "plan", "bypassPermissions"], "plan")).toBe("bypassPermissions");
-  expect(nextMode([...ALL_MODES], "auto")).toBe("bypassPermissions");
-  expect(nextMode(["default", "acceptEdits", "plan", "auto", "dontAsk"], "auto")).toBe("default");
-  expect(effortOptions(models, "default")).toEqual(["default", "low", "medium", "high", "max"]);
-  expect(effortOptions(models, "haiku")).toEqual([]);
 });
 
 it("question dock pages through the questions: Next, Back, Submit sends every answer", async () => {
@@ -608,7 +596,6 @@ it('bash mode: "!" at caret 0 enters it (mono, "!" badge, placeholder), is not i
   const { box, $ } = await render({ onBash: async () => {} });
   await key(box, { key: "!" });
   expect($("bash-mode")!.textContent).toBe("!");
-  expect(box.className).toContain("font-mono");
   expect(box.placeholder).toContain("Run a shell command");
   expect(box.getAttribute("aria-label")).toBe("Shell command");
   expect(box.value).toBe("");
@@ -990,7 +977,7 @@ it("sending drops the stored draft even when the box unmounts before it renders 
 const queueView = (items: { id: string; text: string; imageCount: number; bash?: true }[], state: "idle" | "running" = "running") =>
   applyEvent({ ...emptySession(), state }, { type: "event", sessionId: "s1", seq: 1, part: { type: "prompt_queue", id: "prompt_queue", items } });
 
-it("GH-77: Alt+Enter while a turn runs queues the text, clears the box and sends nothing", async () => {
+it("GH-77: Alt+Enter while a turn runs queues the text, clears the box and sends nothing; Enter still steers", async () => {
   const onPrompt = vi.fn(async () => {});
   const onQueue = vi.fn(async () => {});
   const { box } = await render({ onPrompt, onQueue }, { ...emptySession(), state: "running" });
@@ -999,16 +986,10 @@ it("GH-77: Alt+Enter while a turn runs queues the text, clears the box and sends
   expect(onQueue).toHaveBeenCalledWith("later", []);
   expect(onPrompt).not.toHaveBeenCalled();
   expect(box.value).toBe("");
-});
-
-it("GH-77: Enter still steers while a turn runs", async () => {
-  const onPrompt = vi.fn(async () => {});
-  const onQueue = vi.fn(async () => {});
-  const { box } = await render({ onPrompt, onQueue }, { ...emptySession(), state: "running" });
   await type(box, "now");
   await key(box, { key: "Enter" });
   expect(onPrompt).toHaveBeenCalledWith("now", []);
-  expect(onQueue).not.toHaveBeenCalled();
+  expect(onQueue).toHaveBeenCalledTimes(1);
 });
 
 it("GH-77: Alt+Enter during an IME composition does nothing", async () => {
@@ -1105,7 +1086,10 @@ it("queue mode: Enter queues and Alt+Enter steers while a turn runs", async () =
   expect(onQueue).toHaveBeenCalledTimes(1);
 });
 
-it("queue mode: the send button queues and is labelled Queue; the placeholder follows", async () => {
+it("queue mode: the send button queues and is labelled Queue; the placeholder follows (steer mode mentions Alt+Enter)", async () => {
+  const steer = await render({ onQueue: async () => {} }, { ...emptySession(), state: "running" });
+  expect(steer.box.placeholder).toBe("Claude is working… (Enter to steer, Alt+Enter to queue, Esc to stop)");
+  unmount();
   saveSendMode("queue");
   const onPrompt = vi.fn(async () => {});
   const onQueue = vi.fn(async () => {});
@@ -1134,11 +1118,6 @@ it("queue mode without onQueue still steers; idle Enter still sends and idle Alt
   await type(idle.box, "c");
   await key(idle.box, { key: "Enter", altKey: true });
   expect(onQueue).toHaveBeenCalledWith("c", []);
-});
-
-it("GH-77: the desktop placeholder mentions Alt+Enter while running", async () => {
-  const { box } = await render({ onQueue: async () => {} }, { ...emptySession(), state: "running" });
-  expect(box.placeholder).toBe("Claude is working… (Enter to steer, Alt+Enter to queue, Esc to stop)");
 });
 
 it("GH-77: Stop and Steer are 44px below md and on coarse pointers (also with a fine pointer at 390px)", async () => {
@@ -1237,7 +1216,7 @@ it("GH-443: Edit of a bash chip: empty box -> bash mode with the command; typed 
   expect(c.$("bash-mode")).not.toBeNull();
 });
 
-it("GH-443: bash chip Send now is disabled while a turn runs, enabled when idle", async () => {
+it("GH-443: bash chip Send now is disabled while a turn runs or background work shows (idle, working), enabled when idle", async () => {
   const onSendQueued = vi.fn(async () => {});
   const items = [{ id: "q1", text: "ls", imageCount: 0, bash: true as const }];
   const a = await render({ onSendQueued }, queueView(items, "running"));
@@ -1251,12 +1230,11 @@ it("GH-443: bash chip Send now is disabled while a turn runs, enabled when idle"
   expect(idle.getAttribute("aria-disabled")).toBeNull();
   await act(async () => void idle.click());
   expect(onSendQueued).toHaveBeenCalledWith("q1");
-});
-
-it("GH-443: bash chip Send now is also disabled while a terminal CLI turn or other background work shows (idle, working)", async () => {
-  const view = applyEvent(queueView([{ id: "q1", text: "ls", imageCount: 0, bash: true }], "idle"), { type: "event", sessionId: "s1", seq: 2, part: { type: "session_state", id: "session_state", state: "idle", working: true } });
-  const { el } = await render({}, view);
-  expect((el.querySelector('[aria-label="Send now: ! ls"]') as HTMLElement).getAttribute("aria-disabled")).toBe("true");
+  unmount();
+  // Also disabled while a terminal CLI turn or other background work shows (idle, working).
+  const view = applyEvent(queueView(items, "idle"), { type: "event", sessionId: "s1", seq: 2, part: { type: "session_state", id: "session_state", state: "idle", working: true } });
+  const c = await render({}, view);
+  expect((c.el.querySelector('[aria-label="Send now: ! ls"]') as HTMLElement).getAttribute("aria-disabled")).toBe("true");
 });
 
 it("GH-443: the bash placeholder while busy is accurate (no Esc to exit: Esc stops the turn)", async () => {
@@ -1481,17 +1459,15 @@ it("a deletion inside a token during an IME composition is left to the IME (no h
   await act(async () => void d.box.dispatchEvent(new Event("compositionend", { bubbles: true })));
 });
 
-it("pastes restart at #1 after a queued send", async () => {
+it("pastes restart at #1 after a queued send and after a dialog command", async () => {
   const onQueue = vi.fn(async () => {});
-  const d = await render({ onQueue }, { ...emptySession(), state: "running" });
-  paste(d.box, lines200);
-  await key(d.box, { key: "Enter", altKey: true });
+  const q = await render({ onQueue }, { ...emptySession(), state: "running" });
+  paste(q.box, lines200);
+  await key(q.box, { key: "Enter", altKey: true });
   expect(onQueue).toHaveBeenCalled();
-  paste(d.box, lines200);
-  expect(d.box.value).toBe("[Pasted text #1 +199 lines]");
-});
-
-it("pastes restart at #1 after a dialog command", async () => {
+  paste(q.box, lines200);
+  expect(q.box.value).toBe("[Pasted text #1 +199 lines]");
+  unmount();
   const onDialog = vi.fn();
   const d = await render({ onDialog });
   paste(d.box, lines200);

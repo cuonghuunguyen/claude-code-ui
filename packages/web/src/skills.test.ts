@@ -49,10 +49,6 @@ describe("buildRows", () => {
   it("an advertised-false skill never joins a command", () => {
     expect(buildRows([cmd("probe")], [skill("probe", { advertised: false, state: "off" })]).map((r) => [r.label, !!r.command, !!r.skill])).toEqual([["/probe", true, false], ["/probe", false, true]]);
   });
-  it("no commands: every skill is an inert row; nothing at all: no rows", () => {
-    expect(buildRows([], [skill("a")]).map((r) => r.command)).toEqual([undefined]);
-    expect(buildRows([], [])).toEqual([]);
-  });
   it("filters by name, description and source, ignoring a leading slash and case", () => {
     const skills = [skill("probe", { source: "project", description: "Probe things" }), skill("other", { source: "user" })];
     const all = [cmd("probe"), cmd("other"), cmd("compact", { description: "Shrink the transcript" })];

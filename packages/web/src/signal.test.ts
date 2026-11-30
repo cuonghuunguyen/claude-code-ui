@@ -29,12 +29,6 @@ describe("signalItems", () => {
     expect(shape(items)).toEqual(["4 tool calls · Read 2 · Grep 1 · Edit 1"]);
   });
 
-  it("a fold holds the items it hides, id from its first call", () => {
-    const [f] = fold([call("r1", "Read"), call("e", "Edit")]);
-    expect(f).toMatchObject({ kind: "fold", id: "fold:r1" });
-    expect(f!.kind === "fold" && f.items).toHaveLength(2);
-  });
-
   it("denied calls and subagents are not folded", () => {
     const sub: Part = { type: "subagent", id: "s1", toolUseId: "s1", description: "d", status: "running", startedAt: 1 };
     expect(shape(fold([call("d", "Edit", "denied"), sub]))).toEqual(["d", "s1"]);

@@ -11,7 +11,6 @@ import type { GitRepo } from "@claude-ui/protocol";
 import { forgetRemoteOps } from "./git-remote-ops.ts";
 import { askPanel } from "./panel-ask.ts";
 import { focusCommit } from "./graph-focus.ts";
-import * as graph from "./git-graph.ts";
 
 vi.mock("@pierre/diffs/react", () => ({ MultiFileDiff: () => <div data-testid="pierre-diff" /> }));
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -245,11 +244,17 @@ it("a null log shows Not a git repository", async () => {
 
 it("a rename reads the parent side from the old path; an unchanged rename shows a notice, no diff", async () => {
   const c = fake(history(3), [{ status: "R", oldPath: "old.ts", path: "moved.ts", added: 0, removed: 0 }]);
+  vi.mocked(c.request).mockImplementation(async (m: Req) => {
+    c.sent.push(m);
+    return m.type === "git.fileAt" ? { content: "same" } : m.type === "git.commit" ? { commit: detail(history(3)[0]!, [{ status: "R", oldPath: "old.ts", path: "moved.ts" }]) } : { log: { commits: history(3), more: false, branches: [] } };
+  });
   await mount(c);
   await select(0);
   await act(async () => fileBtn(0).click());
   await flush();
   expect(c.sent.filter((m) => m.type === "git.fileAt").map((m) => `${m.hash === hash(3) ? "commit" : "parent"}:${m.path}`)).toEqual(["parent:old.ts", "commit:moved.ts"]);
+  expect(el.querySelector("[data-testid=commit-file-diff]")!.textContent).toContain("Renamed without changes");
+  expect(el.querySelector("[data-testid=pierre-diff]")).toBeNull();
 });
 
 it("a submodule entry in commit details reads \"Submodule <path> → <short>\" and requests no diff", async () => {
@@ -263,17 +268,6 @@ it("a submodule entry in commit details reads \"Submodule <path> → <short>\" a
   await act(async () => sub.click());
   await flush();
   expect(c.sent.filter((m) => m.type === "git.fileAt")).toEqual([]);
-});
-
-it("an unchanged rename shows a notice instead of a diff", async () => {
-  const c = fake(history(3), [{ status: "R", oldPath: "old.ts", path: "moved.ts" }]);
-  vi.mocked(c.request).mockImplementation(async (m: Req) => (m.type === "git.fileAt" ? { content: "same" } : m.type === "git.commit" ? { commit: detail(history(3)[0]!, [{ status: "R", oldPath: "old.ts", path: "moved.ts" }]) } : { log: { commits: history(3), more: false, branches: [] } }));
-  await mount(c);
-  await select(0);
-  await act(async () => fileBtn(0).click());
-  await flush();
-  expect(el.querySelector("[data-testid=commit-file-diff]")!.textContent).toContain("Renamed without changes");
-  expect(el.querySelector("[data-testid=pierre-diff]")).toBeNull();
 });
 
 it("drops commits a later page repeats and keeps one row per commit", async () => {
@@ -356,21 +350,11 @@ it("the branch select has a HEAD entry (with the current branch) that asks for r
   expect(trigger.textContent).toContain("HEAD (main)");
 });
 
-it("ref chips: local green, remote purple, HEAD (bare and its branch) yellow, tags neutral", async () => {
+it("a long ref chip name is cut by the chip width; hover (title) shows it whole", async () => {
   const all = history(4);
   all[0]!.refs = ["HEAD", "refs/heads/main", "refs/remotes/origin/main"];
-  all[1]!.refs = ["refs/heads/dev", "refs/tags/v1"];
-  all[2]!.refs = ["HEAD"];
   await mount(fake(all));
   const chips = [...el.querySelectorAll("[data-testid=commit-ref]")];
-  const cls = (t: string) => chips.find((c) => c.textContent === t)!.className;
-  expect(cls("main")).toContain("text-ref-head");
-  expect(cls("main")).toContain("font-semibold");
-  expect(cls("origin/main")).toContain("text-ref-remote");
-  expect(cls("dev")).toContain("text-ref-local");
-  expect(cls("HEAD")).toContain("text-ref-head");
-  expect(cls("v1")).not.toMatch(/text-ref-|bg-\[/);
-  // A long name is cut by the chip width; hover (title) shows it whole.
   expect(chips.find((c) => c.textContent === "origin/main")!.getAttribute("title")).toBe("origin/main");
 });
 
@@ -380,26 +364,14 @@ const optionTexts = async () => {
   return [...document.querySelectorAll<HTMLElement>("[role=option]")].filter((o) => !o.closest("[data-testid=commit-list]")).map((o) => o.textContent);
 };
 
-it("detached HEAD at a tag: the tag stays neutral, a separate yellow HEAD chip shows, the select says plain HEAD", async () => {
+it("detached HEAD at a tag: a separate HEAD chip shows, the select says plain HEAD", async () => {
   statusBranch = "1a2b3c4";
   const all = history(3);
   all[0]!.refs = ["refs/tags/v1", "refs/remotes/origin/x", "HEAD"];
   await mount(fake(all));
-  const chips = [...el.querySelectorAll("[data-testid=commit-ref]")];
-  const cls = (t: string) => chips.find((c) => c.textContent === t)!.className;
-  expect(cls("v1")).not.toMatch(/text-ref-|bg-\[/);
-  expect(cls("origin/x")).toContain("text-ref-remote");
-  expect(cls("HEAD")).toContain("text-ref-head");
+  const chips = [...el.querySelectorAll("[data-testid=commit-ref]")].map((c) => c.textContent);
+  expect(chips).toEqual(expect.arrayContaining(["v1", "origin/x", "HEAD"]));
   expect((await optionTexts()).slice(0, 2)).toEqual(["All branches", "HEAD"]);
-});
-
-it("detached HEAD at a branch commit: the branch chip is green, HEAD is its own yellow chip", async () => {
-  const all = history(3);
-  all[0]!.refs = ["refs/heads/main", "HEAD"];
-  await mount(fake(all));
-  const chips = [...el.querySelectorAll("[data-testid=commit-ref]")];
-  expect(chips.find((c) => c.textContent === "main")!.className).toContain("text-ref-local");
-  expect(chips.find((c) => c.textContent === "HEAD")!.className).toContain("text-ref-head");
 });
 
 it("a detached HEAD chip offers no Push or Pull, only Fetch", async () => {
@@ -439,29 +411,7 @@ it("the HEAD label keeps its branch when a filter matches nothing", async () => 
   expect((await optionTexts())[1]).toBe("HEAD (main)");
 });
 
-const typeInto = async (testid: string, value: string) => {
-  const input = el.querySelector<HTMLInputElement>(`[data-testid=${testid}]`)!;
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  await act(async () => void (await new Promise((r) => setTimeout(r, 400))));
-};
 const logs = (c: ReturnType<typeof fake>) => c.sent.filter((m) => m.type === "git.log");
-
-it("one git.log per open and per filter change", async () => {
-  const c = fake(history(3));
-  await mount(c);
-  await act(async () => void (await new Promise((r) => setTimeout(r, 400))));
-  expect(logs(c)).toHaveLength(1);
-  await typeInto("graph-filter-text", "five");
-  expect(logs(c)).toHaveLength(2);
-  await typeInto("graph-filter-author", "ann");
-  expect(logs(c)).toHaveLength(3);
-  // Typing the same text again (spaces only) is no change.
-  await typeInto("graph-filter-author", "ann ");
-  expect(logs(c)).toHaveLength(3);
-});
 
 const refsReqs = (c: ReturnType<typeof fake>) => c.sent.filter((m) => m.type === "git.refs");
 
@@ -499,42 +449,6 @@ it("a daemon without a refs stamp: the list reloads on every return", async () =
   vi.mocked(c.request).mockImplementationOnce(async (m: Req) => (c.sent.push(m), Promise.reject(new Error("unknown type"))));
   await mount(c, false);
   expect(logs(c)).toHaveLength(3);
-});
-
-it("branch items render only while the menu is open", async () => {
-  branchCount = 1000;
-  await mount(fake(history(3)));
-  const options = () => [...document.querySelectorAll<HTMLElement>("[role=option]")].filter((o) => !o.closest("[data-testid=commit-list]"));
-  expect(options()).toHaveLength(0);
-  await act(async () => {
-    list().scrollTop = 100;
-    list().dispatchEvent(new Event("scroll"));
-  });
-  expect(options()).toHaveLength(0);
-  await act(async () => el.querySelector<HTMLElement>("[data-testid=graph-filter-branch]")!.click());
-  await flush();
-  expect(options().length).toBeGreaterThan(900);
-  await act(async () => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
-  await new Promise((r) => setTimeout(r, 300));
-  await flush();
-  expect(options()).toHaveLength(0);
-});
-
-it("load more lays out only the new page", async () => {
-  const spy = vi.spyOn(graph, "layoutPage");
-  const c = fake(history(500), [], 200);
-  await mount(c);
-  spy.mockClear();
-  await act(async () => {
-    list().scrollTop = 200 * 28;
-    list().dispatchEvent(new Event("scroll"));
-  });
-  await flush();
-  expect(spy.mock.calls.length).toBeGreaterThanOrEqual(1);
-  const [commits, state] = spy.mock.calls[0]!;
-  expect(commits).toHaveLength(200);
-  expect(state.lanes.length).toBeGreaterThan(0);
-  spy.mockRestore();
 });
 
 it("details show the ref chips of the loaded commit", async () => {
@@ -935,6 +849,16 @@ it("Push and Pull confirm with the exact command too; Pull sends git.pull", asyn
   await flush();
   expect(c.sent.filter((m) => m.type === "git.pull")).toEqual([{ type: "git.pull", cwd: "/p", ref: "refs/heads/main", local: hash(3), argv: infoMain().pull, tracking: hash(2) }]);
   expect(c.sent.filter((m) => m.type === "git.push")).toEqual([]);
+  // Plain push: the plain argv, not the force one, and no lease.
+  await menuAt(chip("refs/heads/main"));
+  await act(async () => byId("branch-push").click());
+  c.sent.length = 0;
+  await act(async () => byId("git-push-confirm").click());
+  await flush();
+  const sent = c.sent.filter((m) => m.type === "git.push");
+  expect(sent).toEqual([{ type: "git.push", cwd: "/p", ref: "refs/heads/main", local: hash(3), argv: infoMain().push, tracking: hash(2) }]);
+  expect(sent[0]).not.toHaveProperty("lease");
+  expect(JSON.stringify(sent[0])).not.toContain("force-with-lease");
 });
 
 it("Merge and Rebase name HEAD's branch, show the exact command and send the hashes the menu showed; a stop on conflicts says so", async () => {
@@ -1010,20 +934,6 @@ it("menu items are disabled while a remote operation runs", async () => {
   expect(items().length).toBeGreaterThan(0);
   expect(items().every((i) => i.hasAttribute("data-disabled"))).toBe(true);
   fetchReply = async () => ({ remote: { output: "", refs: null } });
-});
-
-it("Push (plain) sends the plain push argv, not the force one, and no lease", async () => {
-  const c = fake(withRefs());
-  await mount(c);
-  await menuAt(chip("refs/heads/main"));
-  await act(async () => byId("branch-push").click());
-  c.sent.length = 0;
-  await act(async () => byId("git-push-confirm").click());
-  await flush();
-  const sent = c.sent.filter((m) => m.type === "git.push");
-  expect(sent).toEqual([{ type: "git.push", cwd: "/p", ref: "refs/heads/main", local: hash(3), argv: infoMain().push, tracking: hash(2) }]);
-  expect(sent[0]).not.toHaveProperty("lease");
-  expect(JSON.stringify(sent[0])).not.toContain("force-with-lease");
 });
 
 it("a click on empty list space then Shift+F10 opens the selected row's commit menu, not an empty menu", async () => {

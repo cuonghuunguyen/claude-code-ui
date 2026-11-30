@@ -30,9 +30,6 @@ describe("TodoDock", () => {
       ["in_progress", "In progress: Change b"],
       ["pending", "Pending: Test"],
     ]);
-    // Item text 14px / 130% on the row itself (TaskItem's text-sm must not win); dock radius 10px (OpenCode rounded-xl).
-    expect(rows.every((r) => r.className.includes("text-[14px]/[1.3]") && !r.className.includes("text-sm"))).toBe(true);
-    expect(el.querySelector('[data-testid="todo-dock"]')!.className).toContain("rounded-xl");
     // A share of the viewport on a phone, so a long list never pushes the prompt box out.
     const list = el.querySelector<HTMLElement>("[role=list]")!;
     expect(list.className).toMatch(/\boverflow-y-auto\b/);

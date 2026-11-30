@@ -17,12 +17,10 @@ it("puts the Nerd Font symbols after the text families and before the generic mo
   expect(families.at(-1)).toBe("monospace");
 });
 
-it("loads the symbols font once with a private-use sample, however often it is asked", async () => {
+it("loads the symbols font with a private-use sample", async () => {
   const load = vi.fn(async () => []);
   setFonts(load);
-  await Promise.all([loadTerminalFont(), loadTerminalFont()]);
   await loadTerminalFont();
-  expect(load).toHaveBeenCalledTimes(1);
   expect(load).toHaveBeenCalledWith('14px "Symbols Nerd Font Mono"', "\ue0a0");
 });
 

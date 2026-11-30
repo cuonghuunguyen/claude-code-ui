@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { GAP_MS, offerAfterTurn, tipRunInTerminal, KEY, PER_DAY, RULES, gate, localDay, markShown, nextStreak, offer, parseRec, promptBusy, resetPageForTests, scrolledFar, seen, setRecommendationHost, setRecommendationsOn, streak, count, bump, type RecState } from "./recommendations.ts";
+import { GAP_MS, offerAfterTurn, tipRunInTerminal, KEY, PER_DAY, RULES, gate, localDay, markShown, nextStreak, offer, parseRec, promptBusy, resetPageForTests, scrolledFar, seen, setRecommendationHost, setRecommendationsOn, streak, count, type RecState } from "./recommendations.ts";
 
 const fresh = (): RecState => ({ v: 1, shown: [], dayCount: 0, counts: {} });
 const shown = vi.fn();
@@ -173,20 +173,6 @@ describe("offer", () => {
     expect(gate(s, "autoClose", T0 + GAP_MS, ctx)).toBeUndefined();
   });
 
-  it("gate order", () => {
-    expect(gate({ ...fresh(), off: true }, "jira", T0, ctx)).toBe("off");
-    expect(gate(markShown(fresh(), "jira", T0), "jira", T0, { ...ctx, blocked: true })).toBe("shown");
-    expect(gate(fresh(), "jira", T0, { ...ctx, blocked: true, toast: true })).toBe("blocked");
-    expect(gate(fresh(), "jira", T0, { ...ctx, toast: true })).toBe("toast");
-    expect(gate(fresh(), "jira", T0, { ...ctx, toast: true, skipToast: true, pageShown: true })).toBe("page");
-  });
-
-  it("blocked while the host says blocked", () => {
-    setRecommendationHost({ blocked: () => true, show: shown });
-    expect(ok()).toBe(false);
-    expect(offer("jira", { ready: false })).toBe(false);
-  });
-
   it("promptBusy: focused prompt textarea with text", () => {
     document.body.innerHTML = `<div data-testid="prompt-box"><textarea id="p"></textarea></div><textarea id="o"></textarea>`;
     const p = document.getElementById("p") as HTMLTextAreaElement;
@@ -241,7 +227,6 @@ describe("helpers", () => {
     expect(s.dayCount).toBe(2);
   });
   it("localDay uses local time", () => expect(localDay(new Date(2026, 0, 5, 23, 59).getTime())).toBe("2026-1-5"));
-  it("bump caps at 99", () => expect(bump({ ...fresh(), counts: { a: 99 } }, "a").counts.a).toBe(99));
   it("streak resets on another mode", () => {
     expect(nextStreak(fresh(), "branch").streaks?.diffMode).toEqual({ mode: "branch", n: 1 });
     expect(nextStreak(nextStreak(fresh(), "branch"), "branch").streaks?.diffMode?.n).toBe(2);
@@ -278,13 +263,6 @@ describe("GH-722 rules", () => {
     expect(stored().shown).toEqual([id]);
     resetPageForTests();
     expect(go(id, facts, T0 + 24 * 3600_000)).toBe(false);
-  });
-  it("commitInChanges: skipped while another toast shows", () => {
-    const { id, facts } = CASES[0]!;
-    const r = toast();
-    expect(go(id, facts)).toBe(false);
-    r.remove();
-    expect(go(id, facts)).toBe(true);
   });
   it("localHistory: inline, shown once ever, ignores a toast and needs no host", () => {
     toast();

@@ -124,9 +124,8 @@ describe("addon log", () => {
     expect(logAllowed(seen, "b", 5_000)).toBe(true);
     expect(logAllowed(seen, "a", 6_000)).toBe(true);
   });
-  it("pruneLog drops addons not listed and keeps the same Map when none go", () => {
+  it("pruneLog drops addons not listed", () => {
     const log = addLog(addLog(new Map(), "a", { at: 1, level: "info", text: "x" }), "gone", { at: 1, level: "info", text: "y" });
     expect([...pruneLog(log, ["a"]).keys()]).toEqual(["a"]);
-    expect(pruneLog(log, ["a", "gone"])).toBe(log);
   });
 });

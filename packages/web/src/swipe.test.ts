@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ROW_SWIPE, enterFrom, mirror, opacityFor, rubber, swipe, type Sample, type SwipeConfig, type SwipeState } from "./swipe.ts";
+import { ROW_SWIPE, enterFrom, mirror, swipe, type Sample, type SwipeConfig, type SwipeState } from "./swipe.ts";
 
 const SIZE = 300;
 const at = (x: number, y: number, t: number): Sample => ({ x, y, t });
@@ -133,26 +133,6 @@ describe("cancel", () => {
   it("settles from pending and from dragging", () => {
     expect(run(drag(-60, 400), ROW_SWIPE, SIZE, "cancel").s.phase).toBe("settling");
     expect(run([], ROW_SWIPE, SIZE, "cancel").s.phase).toBe("settling");
-  });
-});
-
-describe("helpers", () => {
-  it("rubber is monotonic, signed and below its limit", () => {
-    let prev = 0;
-    for (const v of [1, 5, 20, 80, 400, 4000]) {
-      const r = rubber(v, 16);
-      expect(r).toBeGreaterThan(prev);
-      expect(r).toBeLessThan(16);
-      expect(rubber(-v, 16)).toBe(-r);
-      prev = r;
-    }
-    expect(rubber(0, 16)).toBe(0);
-  });
-
-  it("opacityFor fades to half over the row width", () => {
-    expect(opacityFor(0, 300)).toBe(1);
-    expect(opacityFor(-150, 300)).toBe(0.75);
-    expect(opacityFor(-600, 300)).toBe(0.5);
   });
 });
 

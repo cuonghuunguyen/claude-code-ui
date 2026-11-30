@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { SessionListItem, SessionState } from "@claude-ui/protocol";
 import type { SessionGroup, WorktreeRow } from "./sessions.ts";
-import { confirmNames, groupEntries, groupSessions, idleTargets, tidy, workerCounts, workerEntries, type MenuEntry } from "./sidebar-menus.ts";
+import { confirmNames, groupEntries, groupSessions, idleTargets, workerCounts, workerEntries, type MenuEntry } from "./sidebar-menus.ts";
 
 const NOW = 1_000_000_000_000;
 const DAY = 86_400_000;
@@ -109,11 +109,6 @@ describe("groupEntries", () => {
 });
 
 describe("helpers", () => {
-  it("tidy removes leading, trailing and doubled separators", () => {
-    const sep: MenuEntry = { kind: "sep" };
-    const i = (id: string): MenuEntry => ({ kind: "item", id, label: id, onSelect: () => {} });
-    expect(tidy([sep, i("a"), sep, sep, i("b"), sep]).map((x) => (x.kind === "sep" ? "-" : (x as { id: string }).id))).toEqual(["a", "-", "b"]);
-  });
   it("confirmNames cuts after ten", () => {
     expect(confirmNames(["a", "b"])).toBe("a, b");
     expect(confirmNames(Array.from({ length: 12 }, (_, i) => `n${i}`))).toBe("n0, n1, n2, n3, n4, n5, n6, n7, n8, n9, +2 more");

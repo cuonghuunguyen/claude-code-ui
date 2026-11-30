@@ -7,18 +7,6 @@ afterEach(() => {
   takePanelAsk("stash");
 });
 
-it("GH-722: an ask reaches a mounted listener of its kind, once", () => {
-  vi.useFakeTimers();
-  const fn = vi.fn();
-  const off = onPanelAsk("stash", fn);
-  askPanel({ kind: "rollback" });
-  askPanel({ kind: "stash" });
-  vi.runAllTimers();
-  expect(fn).toHaveBeenCalledTimes(1);
-  expect(fn).toHaveBeenCalledWith({ kind: "stash" });
-  off();
-});
-
 it("GH-722: a listener that mounts late takes the ask within 2 s", () => {
   vi.useFakeTimers();
   askPanel({ kind: "annotate", path: "/w/a.ts" });

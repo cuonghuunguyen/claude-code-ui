@@ -2,7 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
-import { canMain, withPanes, DEFAULT_LAYOUT, activePane, areaOf, loadLayout, loadPaneTabs, movePane, parsePaneTabs, parseLayout, rememberPane, resetLayout, saveLayout, withPane, useLayout, useMinWidth } from "./layout.ts";
+import { withPanes, DEFAULT_LAYOUT, activePane, areaOf, loadLayout, loadPaneTabs, movePane, parsePaneTabs, parseLayout, rememberPane, resetLayout, saveLayout, withPane, useLayout, useMinWidth } from "./layout.ts";
 
 afterEach(() => (vi.restoreAllMocks(), resetLayout(), localStorage.clear()));
 
@@ -52,7 +52,7 @@ it("the terminal may have the main home", () => {
   expect(areaOf(loadLayout(), "terminal")).toBe("main");
 });
 
-it("movePane to main refuses changes (same object) and moves plan", () => {
+it("movePane to main refuses changes (same object) and moves plan and an addon pane", () => {
   const l = DEFAULT_LAYOUT;
   expect(movePane(l, "changes", "main")).toBe(l);
   const n = movePane(l, "plan", "main");
@@ -60,6 +60,7 @@ it("movePane to main refuses changes (same object) and moves plan", () => {
   expect(n.areas.side).not.toContain("plan");
   expect(areaOf(n, "plan")).toBe("main");
   expect(movePane(n, "plan", "side").areas.side.at(-1)).toBe("plan");
+  expect(areaOf(movePane(withPanes(l, ["addon:example:stats"]), "addon:example:stats", "main"), "addon:example:stats")).toBe("main");
 });
 
 it("movePane moves files and graph to main; changes stays (same object)", () => {
@@ -231,9 +232,4 @@ it("withPanes appends a new addon pane to the side area and keeps one a user pla
   expect(withPanes(DEFAULT_LAYOUT, [])).toBe(DEFAULT_LAYOUT);
   // Not yet in any area: the side panel, as withPanes will place it.
   expect(areaOf(DEFAULT_LAYOUT, "addon:example:stats")).toBe("side");
-});
-
-it("canMain is true for an addon pane and false for Changes", () => {
-  expect(canMain("addon:example:stats")).toBe(true);
-  expect(canMain("changes")).toBe(false);
 });

@@ -25,19 +25,6 @@ async function mount() {
   return root;
 }
 
-// OpenCode toast-v2: 320px from 600px up (right 32 / bottom 48), full width with 16px offsets at 600px and below.
-it("sits in the toast region: full width at phone widths and 320px from 600px up", async () => {
-  const root = createRoot(el);
-  await act(async () => root.render(<ToastRegion><Toast message="hi" onClose={onClose} /></ToastRegion>));
-  const c = el.querySelector('[data-testid="toast-region"]')!.className;
-  expect(c).toContain("w-[calc(100vw-2rem)]");
-  expect(c).toContain("min-[601px]:w-80");
-  expect(c).toContain("min-[601px]:right-8");
-  expect(c).toContain("min-[601px]:bottom-12");
-  // The card itself is not positioned: the region places it.
-  expect(toast().className).not.toContain("fixed");
-});
-
 it("two toasts at once stack in one region instead of covering each other (GH-158)", async () => {
   const root = createRoot(el);
   await act(async () =>

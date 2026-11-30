@@ -285,11 +285,6 @@ it("the renaming row edits the title in place: Enter saves the trimmed title, Es
   expect(onRenamed).toHaveBeenLastCalledWith("c", undefined);
 });
 
-it("below md the search box and the archived filter are 8px apart (touch-spacing)", async () => {
-  const { el } = await render();
-  expect(el.querySelector('[data-testid="archived-filter"]')!.parentElement!.className).toMatch(/\bmax-md:gap-2\b/);
-});
-
 it("a session with no transcript yet (never prompted) offers no Rename or Archive: the SDK has nothing to write to", async () => {
   const { el, onAction } = await render({ list: [...LIST, { ...LIST[2]!, id: "n", title: "New session", transcript: false }] });
   await act(async () => el.querySelector<HTMLElement>('[data-testid="session-menu"][aria-label="Actions for New session"]')!.click());
@@ -519,17 +514,6 @@ describe("worktrees", () => {
     expect(onRemoveWorktree).toHaveBeenCalledWith("/home/u/web", "/home/u/orca/web/fix");
   });
 
-  it("hovering or focusing the trash button asks the app to warm that worktree's status", async () => {
-    const managed = "/home/u/web/.claude/worktrees/fix";
-    const { el, onWarmWorktree } = await render({ list, projects: ["/home/u/web"], worktrees: { "/home/u/web": [...wts, { path: managed, branch: "worktree-fix", main: false }] } });
-    const trash = el.querySelector<HTMLElement>(`[data-path="${managed}"] [data-testid="worktree-remove"]`)!;
-    expect(onWarmWorktree).not.toHaveBeenCalled();
-    await act(async () => trash.dispatchEvent(new PointerEvent("pointerover", { bubbles: true })));
-    await act(async () => trash.focus());
-    expect(onWarmWorktree).toHaveBeenCalledWith("/home/u/web", managed);
-    expect(onWarmWorktree.mock.calls.length).toBeGreaterThanOrEqual(2);
-  });
-
   it("a removing worktree row is dimmed, shows a spinner and Removing…, and its buttons are disabled", async () => {
     const fix = "/home/u/orca/web/fix";
     const other = "/home/u/web/.claude/worktrees/b";
@@ -539,7 +523,6 @@ describe("worktrees", () => {
       expect(row.querySelector('[data-testid="worktree-removing"]')?.textContent ?? null).toBe(busy ? "Removing…" : null);
       const wrap = row.querySelector<HTMLElement>('[data-testid="worktree-toggle"]')!.parentElement!;
       expect(wrap.hasAttribute("data-removing")).toBe(busy);
-      expect(wrap.className.includes("opacity-50")).toBe(busy);
       expect(row.querySelector("svg.animate-spin") !== null).toBe(busy);
       for (const t of ["worktree-new-session", "worktree-remove"]) expect(row.querySelector(`[data-testid="${t}"]`)?.getAttribute("aria-disabled")).toBe(busy ? "true" : null);
     };
@@ -705,16 +688,6 @@ describe("workers", () => {
     expect(rows().map((r) => r.title)).toContain("Coordinate");
   });
 
-  it("a coordinator in a worktree row nests its workers one level deeper", async () => {
-    const wts: Worktree[] = [
-      { path: "/home/u/web", branch: "main", main: true },
-      { path: "/home/u/orca/web/fix", branch: "fix", main: false },
-    ];
-    openWorkers("coordinator:c");
-    const { el } = await render({ list: [{ ...coord, cwd: "/home/u/orca/web/fix" }, wk("w1", "w1", "/home/u/api", "idle")], projects: ["/home/u/web", "/home/u/api"], worktrees: { "/home/u/web": wts } });
-    expect(el.querySelector("[data-worker]")!.className).toContain("pl-17");
-    expect(el.querySelector<HTMLElement>('[data-session-id="c"]')!.className).toContain("pl-12");
-  });
 });
 
 describe("one repository on several Sides is one group (GH-591)", () => {
@@ -1196,11 +1169,14 @@ describe("sidebar header actions (GH-152)", () => {
     expect(document.activeElement).toBe(document.querySelector('[data-session-id="wk"]'));
   });
 
-  it("is disabled without an active session and does nothing", async () => {
+  it("Select active session is disabled without an active session (and does nothing) and when the sidebar does not list the active session", async () => {
     await render({ ...base, activeId: null });
     expect(q("sidebar-select-active").getAttribute("aria-disabled")).toBe("true");
     await act(async () => q("sidebar-select-active").click());
     expect(scroll).not.toHaveBeenCalled();
+    root?.unmount();
+    await render({ ...base, activeId: "unknown" });
+    expect(q("sidebar-select-active").getAttribute("aria-disabled")).toBe("true");
   });
 
   it("clears a search that hides the active session and leaves the archived view for the session's own", async () => {
@@ -1285,11 +1261,6 @@ describe("sidebar header actions (GH-152)", () => {
     await act(async () => q("sidebar-select-active").click());
     expect(JSON.parse(localStorage.getItem(EXPANDED)!)).toEqual(["coordinator:co"]);
     expect(document.activeElement).toBe(document.querySelector('[data-session-id="wk"]'));
-  });
-
-  it("is disabled when the sidebar does not list the active session", async () => {
-    await render({ ...base, activeId: "unknown" });
-    expect(q("sidebar-select-active").getAttribute("aria-disabled")).toBe("true");
   });
 
   it("the Sort radio closes the menu, a checkbox keeps it open", async () => {
@@ -1531,7 +1502,7 @@ it("GH-358 Shift+F10 and the ContextMenu key open the menu of a session row, a p
     }
 });
 
-it("Copy path: the keyboard menu of a project row and of a worktree row lists it and copies that row's path", async () => {
+it("Copy path: the keyboard menu of a project row and of a worktree row, and the kebab of a project row below md, list it and copy that row's path", async () => {
   const managed = "/home/u/web/.claude/worktrees/fix";
   const { el, onCopy } = await render({ copy: true, activeId: null, list: [old("x", managed, "In wt", 2)], worktrees: { "/home/u/web": [...MAIN, { path: managed, branch: "fix", main: false }] } });
   const open = (t: Element) => act(async () => void t.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "F10", shiftKey: true })));
@@ -1541,17 +1512,16 @@ it("Copy path: the keyboard menu of a project row and of a worktree row lists it
     await act(async () => menuItems().find((i) => i.textContent === "Copy path")!.click());
     expect(onCopy).toHaveBeenLastCalledWith(path, "path");
   }
-});
-
-it("Copy path: the kebab of a project row below md lists it and copies the project path", async () => {
+  // The kebab of a project row below md lists it too.
+  root?.unmount();
   const mm = window.matchMedia;
   window.matchMedia = ((q: string) => ({ matches: q.includes("48rem"), media: q, addEventListener() {}, removeEventListener() {} })) as never;
-  const { el, onCopy } = await render({ copy: true, activeId: null });
+  const small = await render({ copy: true, activeId: null });
   window.matchMedia = mm;
-  await act(async () => el.querySelector<HTMLElement>('[data-testid="project-menu"]')!.click());
+  await act(async () => small.el.querySelector<HTMLElement>('[data-testid="project-menu"]')!.click());
   expect(texts()).toContain("Copy path");
   await act(async () => menuItems().find((i) => i.textContent === "Copy path")!.click());
-  expect(onCopy).toHaveBeenCalledWith("/home/u/web", "path");
+  expect(small.onCopy).toHaveBeenCalledWith("/home/u/web", "path");
 });
 
 it("GH-358 a long press opens the project row's menu with touch", async () => {

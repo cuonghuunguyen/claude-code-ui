@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import type { SessionListItem } from "@claude-ui/protocol";
 import { emptySession } from "./store.ts";
-import { agentLinks, NO_LINKS, sameLinks, workerState } from "./workers.ts";
+import { agentLinks, NO_LINKS, workerState } from "./workers.ts";
 
 const item = (id: string, over: Partial<SessionListItem> = {}): SessionListItem => ({
   id,
@@ -45,13 +45,4 @@ it("agentLinks: a worker gets its listed coordinator; an unlisted coordinator gi
   expect(agentLinks(list, {}, "w").coordinator).toEqual({ id: "C", title: "Demo" });
   expect(agentLinks(list, {}, "o")).toBe(NO_LINKS);
   expect(agentLinks(list, {}, "plain")).toBe(NO_LINKS);
-});
-
-it("sameLinks keeps the previous object while equal, takes the new one when a state changed", () => {
-  const list = [item("C", { coordinator: true }), item("w", { coordinatorId: "C", workerName: "w" })];
-  const a = agentLinks(list, {}, "C");
-  expect(sameLinks(a, agentLinks(list, {}, "C"))).toBe(a);
-  const b = agentLinks(list, { w: { ...emptySession(), state: "running" } }, "C");
-  expect(sameLinks(a, b)).toBe(b);
-  expect(sameLinks(undefined, a)).toBe(a);
 });

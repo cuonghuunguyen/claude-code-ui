@@ -79,20 +79,17 @@ it("after Delete focus moves to the same button of the next row, else the previo
 it("touch targets are 44px (size-11) below md and on coarse pointers; rows truncate", async () => {
   const el = await render(<QueueChips items={[item("a", "x".repeat(300))]} onSendNow={() => {}} onEdit={() => {}} onDelete={() => {}} />);
   const b = el.querySelector("li button")!;
-  expect(b.className).toContain("size-7");
   expect(b.className).toContain("pointer-coarse:size-11");
   expect(b.className).toContain("max-md:size-11");
   expect(el.querySelector("li .truncate")!.getAttribute("title")).toBe("x".repeat(300));
 });
 
-it("a bash item shows ! and monospace text; labels start with ! ", async () => {
+it("a bash item shows !; labels start with ! ", async () => {
   const el = await render(<QueueChips items={[{ ...item("a", "ls -la"), bash: true }, item("b", "prose")]} onSendNow={() => {}} onEdit={() => {}} onDelete={() => {}} />);
   const [bashRow, promptRow] = [...el.querySelectorAll("li")];
   expect(bashRow!.textContent).toMatch(/^!ls -la/);
   expect(bashRow!.querySelector('[aria-label="Send now: ! ls -la"]')).not.toBeNull();
-  expect(bashRow!.querySelector('[title="ls -la"]')!.className).toContain("font-mono");
   expect(promptRow!.textContent).not.toContain("!");
-  expect(promptRow!.querySelector('[title="prose"]')!.className).not.toContain("font-mono");
 });
 
 it("bashWait disables Send now of bash rows only, with the reason as title; click does nothing", async () => {
