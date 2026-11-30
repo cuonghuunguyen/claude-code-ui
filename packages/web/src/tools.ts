@@ -162,7 +162,12 @@ export const inlineTaskTool = (tool: string) => tool === INLINE_TOOL;
 export type InlineTokens = { input: number; output: number; cacheRead: number; cacheWrite: number };
 /** The tool result of `inline_task` (daemon InlineResult); every field but `status` may be missing in a result of an older or odd daemon. */
 export type InlineTaskResult = {
-  status: "done" | "limit" | "stopped" | "error" | "denied";
+  /** `running`: the placeholder of a background run (GH-1075); the final result replaces it. */
+  status: "running" | "done" | "limit" | "stopped" | "error" | "denied";
+  /** Started with run_in_background (GH-1075). */
+  background?: boolean;
+  /** A background run that ended with the daemon (restore found no notice). */
+  orphan?: boolean;
   limit?: "turns" | "tokens" | "time";
   error?: string;
   denied?: string[];
@@ -189,11 +194,13 @@ export function inlineTaskResult(output: unknown): InlineTaskResult | undefined 
   const raw = terminalResult(output);
   if (!raw || Array.isArray(raw)) return;
   const status = raw.status;
-  if (status !== "done" && status !== "limit" && status !== "stopped" && status !== "error" && status !== "denied") return;
+  if (status !== "running" && status !== "done" && status !== "limit" && status !== "stopped" && status !== "error" && status !== "denied") return;
   const tk = raw.tokens as Record<string, unknown> | null | undefined;
   const parts = tk && typeof tk === "object" ? [num(tk.input), num(tk.output), num(tk.cacheRead), num(tk.cacheWrite)] : [];
   return {
     status,
+    ...(raw.background === true ? { background: true } : {}),
+    ...(raw.orphan === true ? { orphan: true } : {}),
     ...(raw.limit === "turns" || raw.limit === "tokens" || raw.limit === "time" ? { limit: raw.limit } : {}),
     ...(typeof raw.error === "string" ? { error: raw.error } : {}),
     ...(strings(raw.denied) ? { denied: strings(raw.denied) } : {}),

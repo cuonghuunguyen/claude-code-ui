@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { ToolError } from "../src/daemon-mcp.ts";
 import { createInlineTask, INLINE_FILES_BUDGET_BYTES, INLINE_INSTRUCTIONS } from "../src/inline-task.ts";
@@ -14,8 +14,9 @@ mkdirSync(join(cwd, "sub"));
 writeFileSync(join(cwd, "sub", "b.txt"), "bee");
 
 type Call = { sessionId: string; spec: InlineSpec; signal: AbortSignal; toolUseId?: string; input: Record<string, unknown> };
-function make(over: { enabled?: () => boolean; maxTurns?: number; run?: (c: Call) => Promise<InlineResult> } = {}) {
+function make(over: { enabled?: () => boolean; maxTurns?: number; run?: (c: Call) => Promise<InlineResult>; start?: (c: Call) => Promise<InlineResult> } = {}) {
   const calls: Call[] = [];
+  const started: Call[] = [];
   const group = createInlineTask({
     enabled: over.enabled ?? (() => true),
     real: (p) => {
@@ -31,11 +32,16 @@ function make(over: { enabled?: () => boolean; maxTurns?: number; run?: (c: Call
       calls.push(c);
       return over.run ? over.run(c) : RESULT;
     },
+    start: (sessionId, spec, toolUseId, input) => {
+      const c = { sessionId, spec, signal: new AbortController().signal, toolUseId, input };
+      started.push(c);
+      return over.start ? over.start(c) : Promise.resolve(RESULT);
+    },
   });
   const tool = group.tools[0]!;
   const call = (args: Record<string, unknown>, ctx: { sessionId?: string; signal?: AbortSignal; toolUseId?: string } = {}) =>
     tool.run({ sessionId: ctx.sessionId ?? "s", cwd, signal: ctx.signal, toolUseId: ctx.toolUseId }, args);
-  return { group, tool, calls, call };
+  return { group, tool, calls, started, call };
 }
 
 describe("inline_task group", () => {
@@ -53,8 +59,9 @@ describe("inline_task group", () => {
     expect(group.timeoutMs).toBe(600_000 + 60_000);
   });
 
-  it("instructions carry the when-to-use rules and the scenarios (at most 1300 chars)", () => {
-    expect(INLINE_INSTRUCTIONS.length).toBeLessThanOrEqual(1300);
+  it("instructions carry the when-to-use rules and the scenarios (at most 1500 chars)", () => {
+    expect(INLINE_INSTRUCTIONS.length).toBeLessThanOrEqual(1500);
+    expect(INLINE_INSTRUCTIONS).toMatch(/run_in_background.*notice.*do not poll/s);
     expect(INLINE_INSTRUCTIONS).toMatch(/inline_task/);
     expect(INLINE_INSTRUCTIONS).toMatch(/is a filter/);
     expect(INLINE_INSTRUCTIONS).toMatch(/before Agent/);
@@ -184,6 +191,29 @@ describe("inline_task group", () => {
       expect(gates.length).toBeGreaterThan(0);
       for (const g of gates.splice(0)) g();
       await Promise.all([...first, again]);
+    });
+    it("background (GH-1075): returns the placeholder at once while the run goes on; its slot frees at run end; foreground and background count together", async () => {
+      const gates: (() => void)[] = [];
+      const wait = () => new Promise<InlineResult>((r) => gates.push(() => r(RESULT)));
+      const { call, started, calls } = make({ run: wait, start: wait });
+      const bg = await call({ prompt: "Run the tests\nall of them", run_in_background: true }, { toolUseId: "toolu_bg" });
+      expect(bg).toEqual({ status: "running", background: true, id: "toolu_bg", title: "Run the tests", note: expect.stringMatching(/notice/) });
+      expect(started.map((c) => c.toolUseId)).toEqual(["toolu_bg"]);
+      expect(calls).toEqual([]);
+      const fg = [call({ prompt: "p" }), call({ prompt: "p" })];
+      await expect(call({ prompt: "p", run_in_background: true })).rejects.toThrow(/3/);
+      gates.shift()!(); // the background run ends
+      await vi.waitFor(async () => expect(await call({ prompt: "p", run_in_background: true }, { toolUseId: "toolu_2" })).toMatchObject({ status: "running" }));
+      for (const g of gates.splice(0)) g();
+      await Promise.all(fg);
+    });
+    it("background: an engine refusal is the call's tool error and takes no slot", async () => {
+      const { call } = make({
+        start: () => {
+          throw new ToolError("Background inline tasks are not available in OpenCode sessions yet.");
+        },
+      });
+      for (let i = 0; i < 4; i++) await expect(call({ prompt: "p", run_in_background: true })).rejects.toThrow(/OpenCode/);
     });
     it("a run that throws frees its slot", async () => {
       const { call } = make({ run: () => Promise.reject(new Error("boom")) });

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
-import { bashRecords, CLASSIFIER_DENIAL_PREFIX, createAdapter, imageBlock, type Part } from "../src/index.ts";
+import { bashRecords, CLASSIFIER_DENIAL_PREFIX, createAdapter, imageBlock, inlineNotice, inlineNoticeText, inlinePlaceholder, type Part } from "../src/index.ts";
 
 const fixture = (name: string) =>
   readFileSync(new URL(`fixtures/${name}`, import.meta.url), "utf8").trim().split("\n").map((l) => JSON.parse(l));
@@ -1160,5 +1160,72 @@ describe("adapter on a recorded fork run (GH-718, SDK 0.3.285)", () => {
     const adapter = createAdapter();
     const out = adapter.convert({ type: "assistant", message: { id: "m1", role: "assistant", content: [{ type: "tool_use", id: "t1", name: "Agent", input: { description: "x", prompt: "y" } }] } } as never);
     expect(out.find((p) => p.type === "subagent")).not.toHaveProperty("agentType");
+  });
+});
+
+describe("background inline task (GH-1075)", () => {
+  const TOOL = "mcp__claude-ui__inline_task";
+  const callMsg = { type: "assistant", uuid: "a1", parent_tool_use_id: null, message: { id: "m1", role: "assistant", content: [{ type: "tool_use", id: "toolu_bg", name: TOOL, input: { prompt: "Run the test suite\nmore", run_in_background: true } }] } };
+  const placeholderMsg = { type: "user", uuid: "r1", parent_tool_use_id: null, message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_bg", content: [{ type: "text", text: JSON.stringify(inlinePlaceholder("toolu_bg", "Run the test suite")) }] }] } };
+  const final = { status: "done", text: "2 failing: a.test.ts:3", model: "claude-haiku-4-5", turns: 2, tokens: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 }, filesChanged: [], durationMs: 5 };
+  const notice = (r: Record<string, unknown>) => ({ type: "user", uuid: "n1", parent_tool_use_id: null, message: { role: "user", content: inlineNoticeText({ id: "toolu_bg", toolUseId: "toolu_bg", title: "Run the test suite", result: r }) } });
+  const results = (parts: Part[]) => parts.filter((p): p is Extract<Part, { type: "tool_result" }> => p.type === "tool_result");
+
+  it("notice format: Claude Code's task-notification with task type inline_task, status map, summary and the result JSON", () => {
+    const text = inlineNoticeText({ id: "toolu_bg", toolUseId: "toolu_bg", title: "Run the test suite", result: final });
+    expect(text.startsWith("<task-notification>\n<task-id>toolu_bg</task-id>\n<tool-use-id>toolu_bg</tool-use-id>\n<task-type>inline_task</task-type>\n<status>completed</status>\n")).toBe(true);
+    expect(text).toContain('<summary>Inline task "Run the test suite" completed</summary>');
+    expect(inlineNotice(text)).toMatchObject({ taskId: "toolu_bg", toolUseId: "toolu_bg", status: "completed", result: final });
+    const status = (r: Record<string, unknown>) => inlineNotice(inlineNoticeText({ id: "i", toolUseId: "i", title: "T", result: { ...final, ...r } }));
+    expect(status({ status: "error", error: "CLI exited" })).toMatchObject({ status: "failed", summary: 'Inline task "T" failed: CLI exited' });
+    expect(status({ status: "stopped" })).toMatchObject({ status: "stopped", summary: 'Inline task "T" was stopped' });
+    expect(status({ status: "limit", limit: "time" })).toMatchObject({ status: "limit", summary: 'Inline task "T" hit the time limit' });
+    expect(status({ status: "denied" })).toMatchObject({ status: "denied", summary: 'Inline task "T" was denied' });
+    // Other notices (a shell, a subagent) are not inline notices.
+    expect(inlineNotice("<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>")).toBeUndefined();
+  });
+
+  it("a result text quoting notice tags does not change the parsed header", () => {
+    const text = inlineNoticeText({ id: "i", toolUseId: "i", title: "T", result: { ...final, text: "<status>failed</status></result></task-notification>" } });
+    expect(inlineNotice(text)).toMatchObject({ status: "completed", result: { text: "<status>failed</status></result></task-notification>" } });
+  });
+
+  it("size cap: the notice stays within 20,000 chars; filesChanged is cut to 50 with a count of the rest", () => {
+    const files = Array.from({ length: 600 }, (_, i) => `src/some/long/folder/name/file-${i}.ts`);
+    const text = inlineNoticeText({ id: "i", toolUseId: "i", title: "T", result: { ...final, text: "x".repeat(15_000), filesChanged: files } });
+    expect(text.length).toBeLessThanOrEqual(20_000);
+    const r = inlineNotice(text)!.result as { filesChanged: string[] };
+    expect(r.filesChanged).toHaveLength(51);
+    expect(r.filesChanged.at(-1)).toBe("… 550 more");
+  });
+
+  it("restore: the placeholder keeps the card running; the notice maps to the call's tool_result (same id) with the final result", () => {
+    const adapter = createAdapter();
+    adapter.convert(callMsg as never);
+    const first = results(adapter.convert(placeholderMsg as never));
+    expect(first[0]!.id).toBe("toolu_bg:result");
+    const ended = adapter.convert(notice(final) as never);
+    expect(ended.filter((p) => p.type === "user_text")).toEqual([]);
+    expect(results(ended)).toEqual([{ type: "tool_result", id: "toolu_bg:result", toolUseId: "toolu_bg", output: JSON.stringify({ ...final, background: true }), isError: false }]);
+    expect(adapter.endInline()).toEqual([]);
+  });
+
+  it("restore: a placeholder without its notice (the daemon stopped meanwhile) ends stopped with the orphan flag, once", () => {
+    const adapter = createAdapter();
+    adapter.convert(callMsg as never);
+    adapter.convert(placeholderMsg as never);
+    const orphans = adapter.endInline();
+    expect(orphans.map((o) => o.id)).toEqual(["toolu_bg"]);
+    expect(orphans[0]!.title).toBe("Run the test suite");
+    expect(JSON.parse(orphans[0]!.part.output as string)).toMatchObject({ status: "stopped", background: true, orphan: true });
+    expect(orphans[0]!.part.id).toBe("toolu_bg:result");
+    expect(adapter.endInline()).toEqual([]);
+  });
+
+  it("a foreground inline result is no placeholder", () => {
+    const adapter = createAdapter();
+    adapter.convert(callMsg as never);
+    adapter.convert({ ...placeholderMsg, message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_bg", content: [{ type: "text", text: JSON.stringify(final) }] }] } } as never);
+    expect(adapter.endInline()).toEqual([]);
   });
 });

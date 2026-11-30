@@ -65,6 +65,8 @@ export interface EngineSession {
   interrupt(): Promise<void>;
   /** Runs an inline task (GH-734) as a child of the running `inline_task` call; an Engine without it throws a ToolError. */
   inlineTask: InlineRunner;
+  /** Runs an inline task in the background (GH-1075, `run_in_background`): the engine delivers its end as a notice. OpenCode: not yet. */
+  readonly inlineBackground?: boolean;
   /** The daemon `fork` tool's run (docs/spec.md "Fork runs"): a child of the running `fork` call, foreground, settles when the fork ended. Claude runs a fork run through its own Agent tool (`subagent_type: "fork"`); the daemon offers the `fork` tool to OpenCode sessions only (`fork-guidance.ts`), so Claude's throws. */
   forkRun(spec: ForkSpec, hooks: InlineHooks): Promise<ForkResult>;
   stopSubagent(callId: string): Promise<boolean>;

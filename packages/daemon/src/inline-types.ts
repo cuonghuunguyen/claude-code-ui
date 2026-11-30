@@ -7,6 +7,8 @@ export type InlineBuiltin = (typeof INLINE_BUILTINS)[number];
 export const INLINE_DEFAULT_TOOLS: InlineBuiltin[] = ["Read", "Grep", "Glob"];
 export const INLINE_OUTPUT_TOKENS = 16_000;
 export const INLINE_TIMEOUT_MS = 600_000;
+/** Time limit of a background run (GH-1075): equal to BASH_BACKGROUND_WAIT_MS, so an update restart never waits longer than the run can live. */
+export const INLINE_BACKGROUND_TIMEOUT_MS = 30 * 60_000;
 export const INLINE_MAX_PER_SESSION = 3;
 export const INLINE_TEXT_CHARS = 16_000;
 
@@ -33,6 +35,8 @@ export type InlineHooks = {
    * Claude `model`, OpenCode `openCodeModel` ("" or absent = OpenCode's `small_model`, else the parent's model).
    */
   settings?: { model?: string; openCodeModel?: string };
+  /** Started with run_in_background (GH-1075): the engine delivers the result itself (card update, notice); `signal` never aborts. */
+  background?: boolean;
 };
 export type InlineStatus = "done" | "limit" | "stopped" | "error" | "denied";
 export type InlineResult = {

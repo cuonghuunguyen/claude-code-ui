@@ -3,6 +3,8 @@
 import { closeSync, openSync, readSync, statSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
 import { z } from "zod";
+import { randomBytes } from "node:crypto";
+import { inlinePlaceholder } from "@claude-ui/protocol";
 import { DAEMON_SERVER, ToolError, type DaemonTool, type DaemonToolCtx, type DaemonToolGroup } from "./daemon-mcp.ts";
 import { INLINE_BUILTINS, INLINE_DEFAULT_TOOLS, INLINE_MAX_PER_SESSION, INLINE_TIMEOUT_MS, type InlineBuiltin, type InlineResult, type InlineSpec } from "./inline-types.ts";
 
@@ -21,7 +23,9 @@ Use cases and their criterion:
 - Edit whose exact content is in the prompt (rename, version, config key): files changed, typecheck result.
 - Download or format conversion: path and size, or the data.
 
-Keep for yourself or a subagent the tasks where choosing what matters is the work. Act directly when 1-2 tool calls suffice or the next step needs the raw output.`;
+Keep for yourself or a subagent the tasks where choosing what matters is the work. Act directly when 1-2 tool calls suffice or the next step needs the raw output.
+
+Set run_in_background when the run takes minutes (full test suite, build, e2e) and you have other work; its result arrives as a notice; end your turn or go on, do not poll.`;
 
 /** Bytes of `files` appended to the prompt. Assumption: the smallest default run context is 200k tokens; minus output, system and tools, and at 2-3 bytes per token for dense input (minified JSON, base64), 250,000 bytes stay inside it. A file that does not fit is not appended; the run reads it with Read or Grep. */
 export const INLINE_FILES_BUDGET_BYTES = 250_000;
@@ -36,6 +40,11 @@ export type InlineTaskDeps = {
   settings: () => { maxTurns: number };
   /** Runs the task in the session's engine; throws a ToolError when the engine cannot. */
   run: (sessionId: string, spec: InlineSpec, signal: AbortSignal, toolUseId: string | undefined, input: Record<string, unknown>) => Promise<InlineResult>;
+  /**
+   * Starts a background run (GH-1075, `run_in_background`): throws a ToolError at once when the engine cannot; the promise settles at the run's
+   * end, after the engine delivered its result (card update, notice). The run has its own abort: the call's signal ends with the call.
+   */
+  start: (sessionId: string, spec: InlineSpec, toolUseId: string | undefined, input: Record<string, unknown>) => Promise<InlineResult>;
   /** The canonical form of a path (symlinks resolved); the path itself when it does not exist. */
   real?: (path: string) => string;
 };
@@ -54,8 +63,9 @@ const shape = {
   mcp: z.array(z.string().min(1)).max(10).optional().describe("MCP servers of this session to grant: a server name (all its tools) or mcp__<server>__<tool> (one tool)."),
   model: z.string().min(1).max(100).optional().describe("Model of the run. Default: the Inline tasks setting."),
   maxTurns: z.number().int().min(1).max(30).optional().describe("Most model turns. Default: the Inline tasks setting."),
+  run_in_background: z.boolean().optional().describe("Run without blocking; the result arrives later as a notice. Use for runs over ~2 minutes. Claude sessions only."),
 };
-type Args = { prompt: string; files?: string[]; tools?: InlineBuiltin[]; mcp?: string[]; model?: string; maxTurns?: number };
+type Args = { prompt: string; files?: string[]; tools?: InlineBuiltin[]; mcp?: string[]; model?: string; maxTurns?: number; run_in_background?: boolean };
 
 /** Reads at most `max` bytes: a file that grew after its stat does not go over the budget. */
 function readUpTo(path: string, max: number) {
@@ -140,13 +150,23 @@ export function createInlineTask(deps: InlineTaskDeps): DaemonToolGroup {
         model: a.model,
         maxTurns: a.maxTurns ?? deps.settings().maxTurns,
       };
+      const free = () => {
+        const n = (running.get(sessionId) ?? 1) - 1;
+        if (n > 0) running.set(sessionId, n);
+        else running.delete(sessionId);
+      };
+      if (a.run_in_background) {
+        // Throws at once when the engine cannot: no slot taken. The slot frees at the run's end, not at this call's return.
+        const done = deps.start(sessionId, spec, toolUseId, a as Record<string, unknown>);
+        running.set(sessionId, (running.get(sessionId) ?? 0) + 1);
+        void done.then(free, free);
+        return inlinePlaceholder(toolUseId ?? `inl_${randomBytes(6).toString("hex")}`, spec.title);
+      }
       running.set(sessionId, (running.get(sessionId) ?? 0) + 1);
       try {
         return await deps.run(sessionId, spec, signal ?? new AbortController().signal, toolUseId, a as Record<string, unknown>);
       } finally {
-        const n = (running.get(sessionId) ?? 1) - 1;
-        if (n > 0) running.set(sessionId, n);
-        else running.delete(sessionId);
+        free();
       }
     },
   } satisfies DaemonTool<typeof shape>;

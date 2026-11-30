@@ -1266,6 +1266,13 @@ export function createDaemon(opts: {
           // Each Engine takes its own model from the setting when the spec names none.
           return s.run.inlineTask(spec, { signal, toolUseId, input, settings: inlineTaskSettings(appSettings.get(), s.cwd) });
         },
+        start: (id, spec, toolUseId, input) => {
+          const s = sessions.get(id);
+          if (!s) throw new ToolError("This engine cannot run inline tasks.");
+          if (!s.run.inlineBackground) throw new ToolError("Background inline tasks are not available in OpenCode sessions yet.");
+          // Its own abort (Stop on the card, close, /clear, daemon exit): the call's signal ends when the call returns its placeholder.
+          return s.run.inlineTask(spec, { signal: new AbortController().signal, toolUseId, input, settings: inlineTaskSettings(appSettings.get(), s.cwd), background: true });
+        },
       }),
       ...createForkGroups(
         () => appSettings.get().fork.enabled,

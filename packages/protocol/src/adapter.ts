@@ -1,5 +1,6 @@
 // Adapter: converts raw SDK messages into parts (CONTEXT.md "Adapter").
 // One adapter instance per session; it holds the accumulated text of streaming blocks and the known tool calls.
+import { INLINE_TASK_TOOL, inlineNotice, inlineOrphan, isInlinePlaceholder } from "./inline-notice.ts";
 import type { SDKMessage, SlashCommand as SDKSlashCommand } from "@anthropic-ai/claude-agent-sdk";
 import { alwaysRuleString } from "./always-rule.ts";
 import type { Part, TodoItem, ToolStatus } from "./parts.ts";
@@ -96,6 +97,12 @@ function userString(id: string, content: string): Part[] {
   if (HIDDEN_COMMANDS.has(command?.split(" ")[0] ?? "")) return [];
   return [{ type: "user_text", id, text: command ?? content, images: [] }];
 }
+const NOTICE_STATUS = { completed: "done", failed: "error", stopped: "stopped", limit: "limit", denied: "denied" } as const;
+/** The title of an `inline_task` call: the first line of its prompt, at most 60 chars (as the daemon makes it). */
+const inlineTitle = (input: unknown) => {
+  const p = (input as { prompt?: unknown } | null)?.prompt;
+  return typeof p === "string" ? (p.split("\n")[0] ?? "").trim().slice(0, 60) : "";
+};
 const ABORTED = new Set(["aborted_streaming", "aborted_tools"]);
 
 // Text/thinking part id = `<API message id>:<content block index>`. Streamed blocks know their index from the
@@ -114,6 +121,8 @@ export function createAdapter(opts: { resumed?: boolean } = {}) {
   const tasks = new Map<string, string>();
   // Background Bash call -> its task output file (GH-442 shells list).
   const outputs = new Map<string, string>();
+  // Background inline task calls (GH-1075) whose result is still the placeholder, by call id -> title: running until their notice.
+  const inlineBg = new Map<string, string>();
   // Bash mode commands moved to the background (GH-485), by task ID: running until their notice.
   const bashShells = new Map<string, Extract<Part, { type: "bash" }>>();
   // Subagent run ID -> time of its latest message, the end of a run that stopped without a notice.
@@ -170,6 +179,25 @@ export function createAdapter(opts: { resumed?: boolean } = {}) {
     const next = { ...call, exitCode: Number(code) };
     calls.set(call.id, next);
     return [next];
+  }
+
+  /** A background inline task's end notice (GH-1075): the call's result becomes the final result (same part id), as the live card got it. */
+  function inlineEnded(n: NonNullable<ReturnType<typeof inlineNotice>>): Part[] {
+    const id = n.toolUseId;
+    if (!id) return [];
+    inlineBg.delete(id);
+    const r = n.result ?? { status: NOTICE_STATUS[n.status], text: "", filesChanged: [] };
+    return [{ type: "tool_result", id: `${id}:result`, toolUseId: id, output: JSON.stringify({ ...r, background: true }), isError: false }];
+  }
+
+  /**
+   * Restore: background inline calls whose notice is not in the transcript (the daemon stopped while they ran). Each ends stopped with the
+   * orphan flag (its card says so); `id` and `title` let the engine tell the model. Once: the list is cleared.
+   */
+  function endInline(): { id: string; title: string; part: Extract<Part, { type: "tool_result" }> }[] {
+    const out = [...inlineBg].map(([id, title]) => ({ id, title, part: { type: "tool_result" as const, id: `${id}:result`, toolUseId: id, output: JSON.stringify(inlineOrphan()), isError: false } }));
+    inlineBg.clear();
+    return out;
   }
 
   /** SendMessage resumed the ended background run of task `taskId`: it runs again in its own subagent part. */
@@ -324,6 +352,8 @@ export function createAdapter(opts: { resumed?: boolean } = {}) {
           if ((m as { isCompactSummary?: boolean }).isCompactSummary) return [{ type: "compaction", id, summary: content }];
           if (synthetic && boundary) return [{ ...boundary, summary: content }];
           if (content.startsWith("<task-notification>")) {
+            const inline = inlineNotice(content);
+            if (inline) return inlineEnded(inline);
             const tags = new Map([...content.matchAll(NOTIFICATION_TAG)].map((t) => [t[1], t[2]]));
             const shell = bashShells.get(tags.get("task-id") ?? "");
             if (shell) {
@@ -376,6 +406,7 @@ export function createAdapter(opts: { resumed?: boolean } = {}) {
             result.original = original;
           }
           parts.push(result);
+          if (call?.type === "tool_call" && call.tool === INLINE_TASK_TOOL && isInlinePlaceholder(output)) inlineBg.set(b.tool_use_id, inlineTitle(call.input));
           // Only the tools' own results: any other output may quote these texts.
           const resumed = typeof output === "string" && call?.type === "tool_call" && call.tool === "SendMessage" ? RESUMED.exec(output) : null;
           if (resumed) parts.push(...resume(resumed[1]!));
@@ -524,5 +555,5 @@ export function createAdapter(opts: { resumed?: boolean } = {}) {
   const outputFile = (toolUseId: string) => outputs.get(toolUseId);
 
   /** deny: marks a tool call denied now; its later tool_result keeps status denied. */
-  return { allowRetry, deniedCall, convert, commands, deny, edit, endCalls, openCalls, outputFile, taskCall };
+  return { allowRetry, deniedCall, convert, commands, deny, edit, endCalls, endInline, openCalls, outputFile, taskCall };
 }

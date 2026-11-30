@@ -25,6 +25,8 @@ import {
   alwaysRule,
   createAdapter,
   imageBlock,
+  inlineNoticeText,
+  inlineOrphan,
   permissionModesFor,
   ruleString,
   type Effort,
@@ -49,7 +51,7 @@ import { interleaveRuns, type TranscriptEnd } from "./transcript.ts";
 import { gap, type CompactPlan, type Engine, type EngineSession, type Reply, type Restored } from "./engine.ts";
 import { openInlineTranscript } from "./inline-transcript.ts";
 import { gitDirty, runInlineClaude, type InlineBridge } from "./inline-claude.ts";
-import type { InlineHooks, InlineResult, InlineSpec } from "./inline-types.ts";
+import { INLINE_BACKGROUND_TIMEOUT_MS, type InlineHooks, type InlineResult, type InlineSpec } from "./inline-types.ts";
 import type { Session, SessionOpts, SessionSettings } from "./session.ts";
 import { isVisualizeWrite } from "./visualize-write.ts";
 
@@ -272,8 +274,15 @@ export class ClaudeSession implements EngineSession {
   private bashRun?: BashRun & { id: string; toBackground(): void };
   /** Bash mode commands moved to the background (GH-485), by bash part id. `cleared`: a /clear took the query; its end notice is dropped. */
   private bashShells = new Map<string, { run: BashRun; since: number; cleared?: true }>();
-  /** End notices of those commands that wait for the turn (or a bash mode command) to end: the CLI takes them after the turn. */
-  private bashNotices: { status: string; id: string; content: string }[] = [];
+  /**
+   * Daemon notices that wait for the turn (or a bash mode command) to end: the CLI takes them after the turn, in end order. The end of a `!`
+   * command moved to the background (GH-485) and of a background inline task (GH-1075). `turn` false: appended without a turn (a kill, a stop).
+   */
+  private notices: { turn: boolean; content: string }[] = [];
+  /** Background inline runs (GH-1075) by call id. `silent`: close or /clear stopped it; its end sends no notice. */
+  private readonly bgInline = new Map<string, { title: string; silent?: true }>();
+  /** Restore: background inline calls that ended with the daemon; the first prompt tells the model (GH-1075). */
+  private orphans: { id: string; title: string }[] = [];
   /** Session-scoped grants the user gave (destination "session"): re-applied at each query start, the CLI forgets them on exit. */
   private grants: PermissionUpdate[] = [];
   /** SDK task ID of each running subagent run by its Agent call's toolUseId (task_started, a resume's too; dropped at task_notification). */
@@ -385,6 +394,11 @@ export class ClaudeSession implements EngineSession {
     this.logTranscript(restored.history as SessionMessage[], this.adapter);
     // No query runs: a call or run without its end in the transcript (the CLI exited mid-run) is no longer running.
     for (const part of this.adapter.endCalls()) this.session.emit(part);
+    // A background inline run whose notice is not in the transcript ended with the daemon (GH-1075): stopped, and the model is told on the next prompt.
+    for (const o of this.adapter.endInline()) {
+      this.session.emit(o.part);
+      this.orphans.push({ id: o.id, title: o.title });
+    }
     this.session.setState("idle");
     void this.refreshUsage();
   }
@@ -406,7 +420,7 @@ export class ClaudeSession implements EngineSession {
 
   /** After the session_state idle event. */
   idle() {
-    this.flushBashNotices();
+    this.flushNotices();
     // The turn of an Allow and retry follow-up ended: an approval its call did not use must not serve a later, unrelated identical call.
     if (this.retryRan) this.dropApprovals();
     // A login or account change came while busy: the finished turn drops the old CLI, the next prompt resumes in a new one.
@@ -533,7 +547,8 @@ export class ClaudeSession implements EngineSession {
     const card = made instanceof Promise ? await made : made;
     // The SDK may abort while the card's git read runs.
     if (made instanceof Promise && signal.aborted) return { behavior: "deny", message: "Request cancelled" };
-    const title = card?.title ?? sdkTitle;
+    // A background inline run asks while the parent may be idle (GH-1075): the request names the run.
+    const title = bridge?.background !== undefined ? `Background inline task "${bridge.background}" asks to use ${tool}` : (card?.title ?? sdkTitle);
     return new Promise((resolve) => {
       const requestId = randomUUID();
       const part: Parameters<Session["request"]>[0]["part"] =
@@ -589,6 +604,11 @@ export class ClaudeSession implements EngineSession {
         // A step of an inline run: no interrupt (it would end the whole run as an error); the model sees the denial and goes on.
         return resolve(r.message ? { behavior: "deny", message: `${REJECTED} To tell you how to proceed, the user said:\n${r.message}` } : bridge ? { behavior: "deny", message: REJECTED } : { behavior: "deny", message: REJECTED, interrupt: true });
       case "interrupt":
+        // The parent's Stop never stops a background inline run (GH-1075): its pending step is denied, the run goes on.
+        if (bridge?.background !== undefined) {
+          denyCard();
+          return resolve({ behavior: "deny", message: REJECTED });
+        }
         // Stop: an inline run ends as stopped.
         bridge?.stop();
         if (part.type === "question") return resolve({ behavior: "deny", message: REJECTED });
@@ -695,7 +715,8 @@ export class ClaudeSession implements EngineSession {
   async close() {
     this.bashRun?.kill();
     for (const b of this.bashShells.values()) ((b.cleared = true), b.run.kill());
-    this.bashNotices = [];
+    this.notices = [];
+    for (const b of this.bgInline.values()) b.silent = true;
     for (const stop of [...this.inlineRuns.values()]) stop();
     clearTimeout(this.externalQuiet);
     clearTimeout(this.staleTimer);
@@ -825,7 +846,7 @@ export class ClaudeSession implements EngineSession {
       if (!this.session.isLive() || (!bg && generation !== this.generation)) return;
       if (bg) return shell?.cleared ? undefined : this.bashEnded(id, command, r);
       this.appendBashRecords([id, outId], bashRecords(command, r.stdout, r.stderr, r.exitCode));
-      this.flushBashNotices();
+      this.flushNotices();
     });
   }
 
@@ -851,18 +872,17 @@ export class ClaudeSession implements EngineSession {
     const cmd = escapeBash(command);
     const summary = status === "killed" ? `Background command "${cmd}" was stopped` : status === "failed" ? `Background command "${cmd}" failed with exit code ${r.exitCode}` : `Background command "${cmd}" completed (exit code 0)`;
     const content = `<task-notification>\n<task-id>${id}</task-id>\n<status>${status}</status>\n<summary>${summary}</summary>\n</task-notification>\n${bashRecords(command, r.stdout, r.stderr, r.exitCode)[1]}`;
-    this.bashNotices.push({ status, id, content });
-    this.flushBashNotices();
+    this.notices.push({ turn: status !== "killed", content });
+    this.flushNotices();
   }
 
-  private flushBashNotices() {
-    if (!this.bashNotices.length || !this.session.takesQueued()) return;
-    for (const { status, content } of this.bashNotices.splice(0)) {
+  private flushNotices() {
+    if (!this.notices.length || !this.session.takesQueued()) return;
+    for (const { turn, content } of this.notices.splice(0)) {
       const uuid = randomUUID();
       this.known.add(uuid);
       this.own.add(uuid);
       this.timeline.push(uuid);
-      const turn = status !== "killed";
       // No reply follows a killed notice: it is the rewind fork point like the other records.
       if (!turn) this.lastAssistant = uuid;
       if (!this.query) this.start(turn);
@@ -881,6 +901,15 @@ export class ClaudeSession implements EngineSession {
     if (this.staleLogin && this.session.currentState() === "idle" && this.session.releaseQuery()) {
       this.staleLogin = false;
       console.log(`session ${this.id}: Claude login changed, CLI closed`);
+    }
+    // Restore found background inline runs that ended with the daemon: the model learns before this prompt, without a turn of their own (GH-1075).
+    for (const o of this.orphans.splice(0)) {
+      const u = randomUUID();
+      this.known.add(u);
+      this.own.add(u);
+      this.timeline.push(u);
+      this.lastAssistant = u;
+      this.input.push({ type: "user", uuid: u, shouldQuery: false, message: { role: "user", content: inlineNoticeText({ id: o.id, toolUseId: o.id, title: o.title, result: inlineOrphan() }) }, parent_tool_use_id: null });
     }
     const uuid = randomUUID();
     this.known.add(uuid);
@@ -994,9 +1023,35 @@ export class ClaudeSession implements EngineSession {
   }
 
   /** Inline task (GH-734): a minimized query on a small model; its steps are child parts of the running `inline_task` call. */
+  readonly inlineBackground = true;
   inlineTask = (spec: InlineSpec, hooks: InlineHooks): Promise<InlineResult> => {
+    if (!hooks.background) return this.runInline(spec, hooks);
+    // Background (GH-1075): the call already returned its placeholder; the end updates the card and sends the notice.
+    const id = hooks.toolUseId;
+    if (!id) return Promise.reject(new ToolError("A background inline task needs its call id."));
+    const entry: { title: string; silent?: true } = { title: spec.title };
+    this.bgInline.set(id, entry);
+    const t0 = Date.now();
+    return this.runInline(spec, hooks)
+      .catch((e: unknown): InlineResult => ({ status: "error", error: (e as Error).message || String(e), text: "", model: spec.model ?? hooks.settings?.model ?? "haiku", turns: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, filesChanged: [], durationMs: Date.now() - t0 }))
+      .then((r) => (this.inlineEnded(id, entry, r), r));
+  };
+
+  /** A background inline run ended (GH-1075): the card gets the final result at once; the notice waits for the turn (gate) unless close or /clear stopped it. */
+  private inlineEnded(id: string, entry: { title: string; silent?: true }, r: InlineResult) {
+    this.bgInline.delete(id);
+    this.session.emit({ type: "tool_result", id: `${id}:result`, toolUseId: id, output: JSON.stringify({ ...r, background: true }), isError: false });
+    if (entry.silent || !this.session.isLive()) return;
+    this.notices.push({ turn: r.status !== "stopped", content: inlineNoticeText({ id, toolUseId: id, title: entry.title, result: r }) });
+    this.flushNotices();
+    // Nothing started a turn: clients drop `working`.
+    if (this.session.currentState() === "idle") this.session.setState("idle");
+  }
+
+  private runInline(spec: InlineSpec, hooks: InlineHooks): Promise<InlineResult> {
     // The Settings model applies when the spec names none.
     const model = spec.model ?? hooks.settings?.model;
+    const background = hooks.background ? spec.title : undefined;
     return runInlineClaude(
       {
         query: (p) => (this.opts.query ?? sdkQuery)(p as never),
@@ -1017,7 +1072,7 @@ export class ClaudeSession implements EngineSession {
         supportsAuto: (m) => !!this.opts.supportsAuto?.(m, this.cwd),
         defaultModel: () => "haiku", // server.ts fills spec.model from Settings.inlineTask.model
         emit: (p) => this.session.emit(p),
-        canUseTool: (tool, input, o, bridge) => this.askPermission(tool, input, o, bridge),
+        canUseTool: (tool, input, o, bridge) => this.askPermission(tool, input, o, background === undefined ? bridge : { ...bridge, background }),
         gitDirty,
         env: () => this.cliEnv(),
         runs: this.inlineRuns,
@@ -1025,11 +1080,12 @@ export class ClaudeSession implements EngineSession {
           const dir = this.opts.subagentsDir?.(this.id, this.cwd);
           return dir ? openInlineTranscript({ dir, sessionId: this.id, cwd: this.cwd, toolUseId, description: title }) : undefined;
         },
+        ...(hooks.background && { limits: { timeoutMs: INLINE_BACKGROUND_TIMEOUT_MS } }),
       },
       model ? { ...spec, model } : spec,
       hooks,
     );
-  };
+  }
 
   /**
    * Stops the task of call `callId`: a subagent run (Stop agent; the parent turn goes on with the run's error result) or a
@@ -1150,7 +1206,7 @@ export class ClaudeSession implements EngineSession {
    * run, background shell) of the own query runs: an update restart waits for it (docs/spec.md "Updates").
    */
   working() {
-    return this.session.currentState() === "running" || this.session.currentState() === "needs_input" || this.session.pendingCount() > 0 || this.tasks.size > 0 || this.cliTurn || !!this.bashRun || [...this.bashShells.values()].some((b) => Date.now() - b.since < BASH_BACKGROUND_WAIT_MS);
+    return this.session.currentState() === "running" || this.session.currentState() === "needs_input" || this.session.pendingCount() > 0 || this.tasks.size > 0 || this.cliTurn || !!this.bashRun || this.bgInline.size > 0 || [...this.bashShells.values()].some((b) => Date.now() - b.since < BASH_BACKGROUND_WAIT_MS);
   }
 
   /** A turn, a decision or a rewind is under way, or a subagent run of the own query still runs: a sync now would cut into it. */
@@ -1319,7 +1375,7 @@ export class ClaudeSession implements EngineSession {
     if (running === this.externalTurn) return;
     this.externalTurn = running;
     this.session.emit({ type: "external_turn", id: "external_turn", running });
-    if (!running) this.flushBashNotices();
+    if (!running) this.flushNotices();
   }
 
   /** The query to send control requests to, started (resumed) without a prompt if none runs. */
@@ -1519,7 +1575,12 @@ export class ClaudeSession implements EngineSession {
     // A command moved to the background keeps running here (list, Kill); its end notice is dropped: the heir's CLI does not know it.
     for (const b of this.bashShells.values()) b.cleared = true;
     // A notice queued before `cleared` was set (the command ended during the /clear turn) would start a CLI turn here at the setState below.
-    this.bashNotices = [];
+    this.notices = [];
+    // A background inline run asks and reports through this conversation: /clear stops it (its card shows Stopped, no notice; GH-1075).
+    for (const [id, b] of this.bgInline) {
+      b.silent = true;
+      this.inlineRuns.get(id)?.();
+    }
     heir.tasks = this.tasks;
     heir.taskSessions = [...this.taskSessions, this.id];
     this.tasks = new Map();
