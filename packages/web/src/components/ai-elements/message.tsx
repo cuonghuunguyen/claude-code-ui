@@ -23,6 +23,7 @@ import {
   useContext,
   useEffect,
   use,
+  useRef,
   useMemo,
   useState,
 } from "react";
@@ -33,7 +34,7 @@ import { VisualizeContext, VisualizeFence } from "../../visualize-block.tsx";
 import { useDark } from "../../theme.ts";
 import { useT } from "../../i18n.ts";
 import { backslashMathToDollars, markdownNeeds, useMarkdownPlugins } from "../../markdown-plugins.ts";
-import { DETAILS_COMPONENTS, DetailsStreamingContext, hasUnclosedDetails } from "../../markdown-details.tsx";
+import { DETAILS_COMPONENTS, DetailsOpenContext, DetailsStreamingContext, hasUnclosedDetails } from "../../markdown-details.tsx";
 import { MathPlaceholderParagraph, MermaidPlaceholder } from "../../markdown-placeholders.tsx";
 
 export type MessageProps = HTMLAttributes<HTMLDivElement> & {
@@ -356,8 +357,10 @@ export const MessageResponse = memo(
       [on, waitMermaid, addonRenderers],
     );
     const components = useMemo(() => ({ ...DETAILS_COMPONENTS, ...(waitMath && { p: MathPlaceholderParagraph }), ...props.components }), [waitMath, props.components]);
+    const opened = useRef<Map<string, boolean>>(new Map());
     const unclosedDetails = !!props.isAnimating && hasUnclosedDetails(text);
     return (
+      <DetailsOpenContext value={opened.current}>
       <DetailsStreamingContext value={unclosedDetails}>
       <Streamdown
         className={cn(
@@ -372,6 +375,7 @@ export const MessageResponse = memo(
         {...(waitMath && { children: backslashMathToDollars(text) })}
       />
       </DetailsStreamingContext>
+      </DetailsOpenContext>
     );
   },
   (prevProps, nextProps) =>

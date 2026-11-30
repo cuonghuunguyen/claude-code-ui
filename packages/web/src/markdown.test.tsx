@@ -34,6 +34,8 @@ describe("tables in a chat reply", () => {
 });
 
 describe("collapsible <details> sections (GH-1052)", () => {
+  // jsdom has no scrollTo; the streaming renderer calls it from an animation frame.
+  Element.prototype.scrollTo ??= () => {};
   const reply = "Short answer.\n\n<details>\n<summary>Why this works</summary>\n\n## Background\n\nInner **bold** text.\n\n```ts\nconst a = 1;\n```\n\n</details>\n\nAfter.";
   const mount = async (node: React.ReactNode) => {
     const el = document.createElement("div");
@@ -83,6 +85,27 @@ describe("collapsible <details> sections (GH-1052)", () => {
     const b = await mount(<MessageResponse mode="streaming" isAnimating>{`${open}\n\n</details>`}</MessageResponse>);
     expect(b.el.querySelector("[data-details-streaming]")).toBeNull();
     b.unmount();
+  });
+
+  it("a section opened while streaming stays open when the reply ends (mode switches to static)", async () => {
+    const text = "Short.\n\n<details>\n<summary>Why</summary>\n\nBody text.\n\n</details>\n\nTail";
+    const el = document.createElement("div");
+    document.body.append(el);
+    const root = createRoot(el);
+    await act(async () => root.render(<MessageResponse mode="streaming" isAnimating>{text}</MessageResponse>));
+    await act(async () => trigger(el).click());
+    expect(trigger(el).getAttribute("aria-expanded")).toBe("true");
+    await act(async () => root.render(<MessageResponse mode="static">{text}</MessageResponse>));
+    expect(trigger(el).getAttribute("aria-expanded")).toBe("true");
+    expect(el.textContent).toContain("Body text.");
+    root.unmount();
+    el.remove();
+  });
+
+  it("a <details> inside a code fence is no open section", async () => {
+    const { el, unmount } = await mount(<MessageResponse mode="streaming" isAnimating>{"Use:\n\n```html\n<div>\n<details>\n```\n\nDone"}</MessageResponse>);
+    expect(el.querySelector("[data-details]")).toBeNull();
+    unmount();
   });
 
   it("a user message keeps typed <details> as visible text", async () => {
