@@ -1178,20 +1178,74 @@ describe("Session questions", () => {
     expect(lastPart(events, q.id)).toMatchObject({ detached: true, settled: true, answers });
   });
 
-  it("a detached question stays stored until its answer is delivered; a failed delivery stores it again", async () => {
-    const stored: string[][] = [];
+  /** A QuestionStore in memory, as the daemon's sessions.json keeps it: stored requestIds by session, claims by requestId. */
+  const memoryStore = () => {
+    const stored = new Map<string, string[]>();
+    const claimed = new Set<string>();
+    const of = (id: string) => stored.get(id) ?? [];
+    const store = {
+      put: (id: string, parts: { requestId: string }[]) => (parts.forEach((p) => claimed.delete(p.requestId)), stored.set(id, [...of(id).filter((r) => !parts.some((p) => p.requestId === r)), ...parts.map((p) => p.requestId)])),
+      drop: (id: string, ids: string[]) => stored.set(id, of(id).filter((r) => !ids.includes(r))),
+      move: (from: string, to: string, ids: string[]) => (stored.set(to, [...of(to), ...ids]), stored.set(from, of(from).filter((r) => !ids.includes(r)))),
+      claim: (id: string, r: string) => of(id).includes(r) && !claimed.has(r) && !!claimed.add(r),
+    };
+    return { store, of, claimed };
+  };
+
+  it("a detached question stays stored until its answer is delivered; a failed delivery stores it again, unclaimed", async () => {
+    const m = memoryStore();
     let deliver!: (err?: string) => void;
-    const { s, q } = await ask({ detachQuestion: () => true, questionAnswered: () => new Promise<string | undefined>((r) => (deliver = r)), detachedChanged: (_: string, open: { requestId: string }[]) => void stored.push(open.map((p) => p.requestId)) });
-    expect(stored.at(-1)).toEqual([q.requestId]);
+    const { s, q } = await ask({ detachQuestion: () => true, questionAnswered: () => new Promise<string | undefined>((r) => (deliver = r)), questionStore: m.store });
+    expect(m.of(s.id)).toEqual([q.requestId]);
     vi.spyOn(console, "warn").mockImplementation(() => {});
     s.answer(q.requestId, { "Which package manager?": "npm" });
-    expect(stored.at(-1)).toEqual([q.requestId]);
+    expect(m.of(s.id)).toEqual([q.requestId]);
+    expect(m.claimed.has(q.requestId)).toBe(true);
     deliver("no CLI");
-    await vi.waitFor(() => expect(stored.length).toBe(2));
-    expect(stored.at(-1)).toEqual([q.requestId]);
+    await vi.waitFor(() => expect(m.claimed.has(q.requestId)).toBe(false));
+    expect(m.of(s.id)).toEqual([q.requestId]);
     s.answer(q.requestId, { "Which package manager?": "npm" });
     deliver();
-    await vi.waitFor(() => expect(stored.at(-1)).toEqual([]));
+    await vi.waitFor(() => expect(m.of(s.id)).toEqual([]));
+  });
+
+  it("GH-1077: an answer in delivery during /clear whose delivery fails opens again on the new session, stored there; the moved open card settles as moved", async () => {
+    const m = memoryStore();
+    let deliver!: (err?: string) => void;
+    const opts = { detachQuestion: () => true, questionAnswered: () => new Promise<string | undefined>((r) => (deliver = r)), questionStore: m.store };
+    const { s, events, q } = await ask(opts);
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    s.answer(q.requestId, { "Which package manager?": "npm" });
+    const heir = new Session("/tmp", { query: questionQuery as never, ...opts });
+    const heirEvents: Event[] = [];
+    heir.subscribe(0, (e) => heirEvents.push(e));
+    s.handDetachedTo(heir);
+    expect(m.of(heir.id)).toEqual([q.requestId]);
+    expect(m.of(s.id)).toEqual([]);
+    deliver("no CLI");
+    await vi.waitFor(() => expect(heir.detachedQuestion(q.requestId)).toBeDefined());
+    expect(s.detachedQuestion(q.requestId)).toBeUndefined();
+    expect(lastPart(events, q.id)).toMatchObject({ settled: true });
+    expect(lastPart(heirEvents, q.id)).toMatchObject({ settled: false, detached: true });
+    expect(m.of(heir.id)).toEqual([q.requestId]);
+    expect(m.claimed.has(q.requestId)).toBe(false);
+    // The open card moves too: it settles here as moved (the push says so) and opens on the next heir.
+    const next = new Session("/tmp", { query: questionQuery as never, ...opts });
+    heir.handDetachedTo(next);
+    expect(lastPart(heirEvents, q.id)).toMatchObject({ settled: true, closed: "moved" });
+    expect(next.detachedQuestion(q.requestId)).toMatchObject({ settled: false });
+    expect(m.of(next.id)).toEqual([q.requestId]);
+  });
+
+  it("GH-1077: a detached question another daemon already claimed or delivered closes on answer: nothing is sent, answer() is false", async () => {
+    const m = memoryStore();
+    const sent: string[] = [];
+    const { s, events, q } = await ask({ detachQuestion: () => true, questionAnswered: async (_: Session, text: string) => void sent.push(text), questionStore: m.store });
+    m.store.drop(s.id, [q.requestId]);
+    expect(s.answer(q.requestId, { "Which package manager?": "npm" })).toBe(false);
+    expect(sent).toEqual([]);
+    expect(lastPart(events, q.id)).toMatchObject({ settled: true, closed: "elsewhere" });
+    expect(s.detachedQuestion(q.requestId)).toBeUndefined();
   });
 
   it("a failed answer delivery opens the detached question again, so the answer is not lost silently", async () => {

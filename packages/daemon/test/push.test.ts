@@ -90,6 +90,14 @@ describe("notifier (same rules as Orca)", () => {
     expect(replaced.map((p) => p.body)).toEqual(["No longer needs input · answered · Delete?"]);
   });
 
+  it("GH-1077: a detached question moved by /clear, or handled by another daemon, replaces its notification as moved or handled elsewhere, not cancelled", () => {
+    n.observe(question({ detached: true }));
+    n.observe(question({ detached: true, settled: true, closed: "moved" }));
+    n.observe(question({ detached: true }));
+    n.observe(question({ detached: true, settled: true, closed: "elsewhere" }));
+    expect(replaced.map((p) => p.body)).toEqual(["No longer needs input · moved to the new session · Delete?", "No longer needs input · handled elsewhere · Delete?"]);
+  });
+
   it("a settled escalated request replaces its notification at once, silently, also while its tab is focused", () => {
     n.observe(state("running"));
     n.observe(question({ escalated: true }));

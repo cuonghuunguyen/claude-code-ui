@@ -49,7 +49,7 @@ import { createPromptQueue } from "./prompt-queue.ts";
 import { briefPrompt, find as findMark } from "./back-marks.ts";
 import { createBackReminders, TICK_MS as BACK_TICK_MS, type Due } from "./back-reminders.ts";
 import { CONTINUE_GAP_MS, CONTINUE_PROMPT, createAutoContinue } from "./auto-continue.ts";
-import { listModels, queuedQuery, Session, type SessionSettings, type Transcript } from "./session.ts";
+import { listModels, queuedQuery, type QuestionStore, Session, type SessionSettings, type Transcript } from "./session.ts";
 import { createTerminals } from "./terminals.ts";
 import { ConfigError, createConfig, runCli, timed, type CliRunner} from "./config.ts";
 import { createPlugins } from "./plugins.ts";
@@ -60,7 +60,8 @@ import type { KeepAwake } from "./keep-awake.ts";
 import { EDITORS, type Launcher, type OpenCommand } from "./open-external.ts";
 import { createRouter, type Sides } from "./sides.ts";
 import { createListVersions } from "./list-versions.ts";
-import { createSessionSettings, type Link } from "./session-settings.ts";
+import { createSessionSettings } from "./session-settings.ts";
+import { claimLive } from "./coordinator-question.ts";
 import { createUploads } from "./uploads.ts";
 import { createFirstSend } from "./first-send.ts";
 import { createUpdater, type Updater } from "./update.ts";
@@ -343,6 +344,25 @@ export function createDaemon(opts: {
       console.error("saving session settings failed:", err);
     }
   };
+  /** GH-851/GH-1077: coordinators' open detached questions in sessions.json, shared by the daemons of the user (other ports); the claim keeps two daemons from delivering one answer twice. */
+  const questionStore: QuestionStore = {
+    put: (id, parts) => saveSettings(() => settings.questions(id, (qs) => [...qs.filter((q) => !parts.some((p) => p.requestId === q.requestId)), ...parts.map((p) => ({ ...p, settled: false }))])),
+    drop: (id, requestIds) => saveSettings(() => settings.questions(id, (qs) => qs.filter((q) => !requestIds.includes(q.requestId)))),
+    // ponytail: read, then two saves; another daemon's claim in between is lost in the copy (same race as the missing file lock, json-file.ts).
+    move(from, to, requestIds) {
+      const moved = (settings.get(from)?.questions ?? []).filter((q) => requestIds.includes(q.requestId));
+      // The new session first: a crash in between leaves the question in both entries, never in none.
+      saveSettings(() => settings.questions(to, (qs) => [...qs.filter((q) => !requestIds.includes(q.requestId)), ...moved]));
+      saveSettings(() => settings.questions(from, (qs) => qs.filter((q) => !requestIds.includes(q.requestId))));
+    },
+    claim(id, requestId) {
+      let ok = false;
+      saveSettings(() =>
+        settings.questions(id, (qs) => qs.map((q) => (q.requestId !== requestId || claimLive(q.claimedBy) ? q : ((ok = true), { ...q, claimedBy: { pid: process.pid, at: Date.now() } })))),
+      );
+      return ok;
+    },
+  };
   // Account-wide, so not a session event: every connection gets each change. One tracker per Claude account in use (GH-900): the global account and every
   // account a Project overrides it with. `account_usage` carries each; `plan_usage` stays the global account's (an older page shows only that).
   const plans = createPlanTrackers({
@@ -393,7 +413,7 @@ export function createDaemon(opts: {
     // `live` of the session list changed (CLI started or dropped).
     detachQuestion: (id: string) => orchestration.detachesQuestion(id),
     questionAnswered: (s: Session, text: string) => orchestration.questionAnswered(s.id, text),
-    detachedChanged: (id: string, open: NonNullable<Link["questions"]>) => saveSettings(() => settings.set(id, { questions: open.length ? open : undefined })),
+    questionStore,
     onLiveChange: (id: string) => {
       broadcast({ type: "sessions.changed" });
       orchestration.liveChanged(id);
@@ -416,8 +436,7 @@ export function createDaemon(opts: {
       // Workers, queued events and the server's binding follow the live query (orchestration "/clear").
       orchestration.handOver(from.id, heir.id);
       // GH-851: so are the coordinator's open questions (stored under the new id: a restart restores them there).
-      const moved = from.takeDetached();
-      if (moved.length) heir.restoreDetached(moved, true);
+      from.handDetachedTo(heir);
       broadcast({ type: "sessions.changed" });
     },
     worker: (id: string) => !!settings.get(id)?.coordinatorId,
@@ -1196,7 +1215,7 @@ export function createDaemon(opts: {
     s.subscribe(Infinity, () => touched.set(s.id, Date.now()));
     // GH-851: a coordinator's question still open at the last daemon stop shows again.
     const questions = settings.get(s.id)?.questions;
-    if (questions?.length) s.restoreDetached(questions);
+    if (questions?.length) s.restoreDetached(questions.filter((q) => !claimLive(q.claimedBy)).map(({ claimedBy: _, ...q }) => q));
     return s;
   }
 
