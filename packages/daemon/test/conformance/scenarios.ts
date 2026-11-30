@@ -329,10 +329,11 @@ SCENARIOS.push(
 SCENARIOS.push({
   name: "background inline task ends with the call's final result and a notice",
   feature: "inlineTask",
-  fixtures: { claude: "hand-inline-bg-call", claudeInline: "rec-inline", opencode1: "hand-inline-call,rec-inline,text", opencode2: "hand-inline-call,rec-inline" },
+  fixtures: { claude: "hand-inline-bg-call", claudeInline: "rec-inline", opencode1: "hand-inline-bg-call,rec-inline,text", opencode2: "hand-inline-bg-call,rec-inline" },
   async play(run) {
     run.start("use an inline task to read notes.txt");
-    await run.waitFor("the inline_task call", (p) => p.type === "tool_call" && p.tool.endsWith("inline_task") && p.status === "running");
+    // OpenCode: the call has completed with the placeholder naming the task id (the run finds its call by it).
+    await run.waitFor("the inline_task call", (p) => p.type === "tool_call" && p.tool.endsWith("inline_task"));
     const result = await run.inlineBackground(INLINE_PROMPT);
     if (result.status !== "done") throw new Error(`the inline task ended ${result.status}: ${result.error ?? result.text}`);
     // The card: the call's own result part, replaced by the run's final result.
