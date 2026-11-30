@@ -269,6 +269,12 @@ export async function runInlineClaude(deps: InlineClaudeDeps, spec: InlineSpec, 
         emit(p);
       }
       const out = [...usages.values()].reduce((n, u) => n + u.output, 0);
+      hooks.progress?.({
+        model: usedModel ?? model,
+        turns: Math.min(usages.size, spec.maxTurns),
+        tokens: [...usages.values()].reduce((a, u) => ({ input: a.input + u.input, output: a.output + u.output, cacheRead: a.cacheRead + u.cacheRead, cacheWrite: a.cacheWrite + u.cacheWrite }), { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }),
+        steps: [...steps.values()].slice(-LAST_STEPS).map((st) => (st.failed ? `${st.line} (failed)` : st.line)),
+      });
       if (!why && out > maxOutput) stop({ status: "limit", limit: "tokens" });
       if (why) break;
     }

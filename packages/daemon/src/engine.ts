@@ -1,6 +1,6 @@
 // The Engine interface (CONTEXT.md "Engine", ADR 0012): the agent runtime behind a Session: the Claude Engine and the OpenCode Engine.
 import { gapReason, type Effort, type Engine as EngineName, type EngineCapabilities, type Feature, type PermissionMode, type RewindMode, type RewindPreview, type SupportTable } from "@claude-ui/protocol";
-import type { ForkResult, ForkSpec, InlineHooks, InlineRunner } from "./inline-types.ts";
+import type { ForkResult, ForkSpec, InlineHooks, InlineRunner, InlineTaskOutput } from "./inline-types.ts";
 import type { Session, SessionOpts, SessionSettings } from "./session.ts";
 
 /** A call of a feature the Engine's support table marks as a gap; the message is the table's reason. */
@@ -67,6 +67,10 @@ export interface EngineSession {
   inlineTask: InlineRunner;
   /** Runs an inline task in the background (GH-1075, `run_in_background`): the engine delivers its end as a notice. OpenCode: not yet. */
   readonly inlineBackground?: boolean;
+  /** `inline_task_output` (GH-1075): progress or result of background run `id` of this session; undefined when it knows no such run. */
+  inlineOutput?(id: string): InlineTaskOutput | undefined;
+  /** `inline_task_stop` (GH-1075): stops background run `id`; `ended`: it had ended already. Undefined when this session knows no such run. */
+  inlineStop?(id: string): { status: string; ended?: true } | undefined;
   /** The daemon `fork` tool's run (docs/spec.md "Fork runs"): a child of the running `fork` call, foreground, settles when the fork ended. Claude runs a fork run through its own Agent tool (`subagent_type: "fork"`); the daemon offers the `fork` tool to OpenCode sessions only (`fork-guidance.ts`), so Claude's throws. */
   forkRun(spec: ForkSpec, hooks: InlineHooks): Promise<ForkResult>;
   stopSubagent(callId: string): Promise<boolean>;

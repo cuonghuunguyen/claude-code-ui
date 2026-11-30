@@ -121,3 +121,10 @@ it("background run that ended with the daemon: Stopped with a note", async () =>
   expect(q("run-card")!.getAttribute("data-status")).toBe("stopped");
   expect(q("run-note")!.textContent).toBe("The daemon stopped while this ran.");
 });
+
+it("background run that a session close or a /clear stopped: the note names the cause", async () => {
+  for (const [reason, note] of [["closed", "The session was closed while this ran."], ["cleared", "The conversation was cleared while this ran."]] as const) {
+    await act(async () => root.render(<ToolCard call={call("done")} result={result(JSON.stringify({ status: "stopped", background: true, orphan: true, reason, text: "", filesChanged: [] }))} awaiting />));
+    expect(q("run-note")!.textContent).toBe(note);
+  }
+});

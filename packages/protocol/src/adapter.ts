@@ -200,6 +200,11 @@ export function createAdapter(opts: { resumed?: boolean } = {}) {
     return out;
   }
 
+  /** The daemon delivered the end of background inline run `id` itself (the live notice echo is skipped): its placeholder is no orphan, and the entry goes. */
+  function forgetInline(id: string) {
+    inlineBg.delete(id);
+  }
+
   /** SendMessage resumed the ended background run of task `taskId`: it runs again in its own subagent part. */
   function resume(taskId: string): Part[] {
     const id = tasks.get(taskId);
@@ -555,5 +560,5 @@ export function createAdapter(opts: { resumed?: boolean } = {}) {
   const outputFile = (toolUseId: string) => outputs.get(toolUseId);
 
   /** deny: marks a tool call denied now; its later tool_result keeps status denied. */
-  return { allowRetry, deniedCall, convert, commands, deny, edit, endCalls, endInline, openCalls, outputFile, taskCall };
+  return { allowRetry, deniedCall, convert, commands, deny, edit, endCalls, endInline, forgetInline, openCalls, outputFile, taskCall };
 }

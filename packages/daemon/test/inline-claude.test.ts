@@ -1,3 +1,6 @@
+import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Options, PermissionResult, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { Part } from "@claude-ui/protocol";
 import { describe, expect, it, vi } from "vitest";
@@ -549,7 +552,7 @@ describe("ClaudeSession background inline runs (GH-1075)", () => {
   type Seen = { content: string; shouldQuery?: boolean };
   const end = () => ({ type: "result", subtype: "success", uuid: `res-${Math.random()}`, session_id: "x", is_error: false, duration_ms: 1, total_cost_usd: 0, result: "", usage: { input_tokens: 0, output_tokens: 0 }, permission_denials: [] });
   /** A parent CLI that answers each input with a result (`work` waits for `release`), and later queries are the inline runs. */
-  async function idleParent(inline: (o: Options) => unknown, restored?: unknown[]) {
+  async function idleParent(inline: (o: Options) => unknown, restored?: unknown[], extra: Record<string, unknown> = {}) {
     const { Session } = await import("../src/session.ts");
     const seen: Seen[] = [];
     let send: (m: unknown) => void = () => {};
@@ -577,10 +580,10 @@ describe("ClaudeSession background inline runs (GH-1075)", () => {
             await new Promise<void>((r) => (wake = r));
           }
         })(),
-        { supportedCommands: async () => [], mcpServerStatus: async () => [], getSettings: async () => ({}), getContextUsage: async () => ({}), interrupt: async () => {}, close: () => ((closed = true), wake()) },
+        { supportedCommands: async () => [], mcpServerStatus: async () => [], getSettings: async () => ({}), getContextUsage: async () => ({}), interrupt: async () => {}, rewindFiles: async () => ({ canRewind: true, filesChanged: [] }), close: () => ((closed = true), wake()) },
       ) as never;
     };
-    const s = restored ? Session.restore("restored-1", "/tmp", restored as never, { query: query as never }) : new Session("/tmp", { query: query as never });
+    const s = restored ? Session.restore("restored-1", "/tmp", restored as never, { query: query as never, ...extra }) : new Session("/tmp", { query: query as never, ...extra });
     const events: import("@claude-ui/protocol").Event[] = [];
     s.subscribe(0, (e) => events.push(e));
     if (!restored) {
@@ -732,5 +735,192 @@ describe("ClaudeSession background inline runs (GH-1075)", () => {
     expect(t.seen[0]).toMatchObject({ shouldQuery: false, content: expect.stringContaining('<summary>Inline task "Run the tests" stopped: the daemon restarted</summary>') });
     expect(t.seen[1]!.content).toBe("next");
     await t.s.close();
+  });
+
+  describe("model tools and lows (GH-1075 slice 2)", () => {
+    const history = (id = "toolu_bg") => {
+      const msg = (type: string, uuid: string, content: unknown) => ({ type, uuid, session_id: "x", parent_tool_use_id: null, message: { id: `m-${uuid}`, role: type, content } });
+      return [
+        msg("user", "u1", "run the tests"),
+        msg("assistant", "a1", [{ type: "tool_use", id, name: "mcp__claude-ui__inline_task", input: { prompt: "Run the tests", run_in_background: true } }]),
+        msg("user", "r1", [{ type: "tool_result", tool_use_id: id, content: [{ type: "text", text: JSON.stringify({ status: "running", background: true, id, title: "Run the tests", note: "x" }) }] }]),
+      ];
+    };
+
+    it("inlineOutput: progress while it runs (model, turns, tokens, last steps, duration); the result once it ended; unknown id undefined; another session knows nothing", async () => {
+      const g = gated();
+      const t = await idleParent(g.inline);
+      const other = await idleParent(g.inline);
+      const p = t.s.run.inlineTask!({ ...SPEC, title: "Run the tests" }, bg());
+      await vi.waitFor(() => expect(t.s.run.inlineOutput!("toolu_bg")).toMatchObject({ status: "running", title: "Run the tests", turns: 1 }));
+      const live = t.s.run.inlineOutput!("toolu_bg")!;
+      expect(live.model).toBe("claude-haiku-4-5-20251001");
+      expect(live.tokens.output).toBe(5);
+      expect(live.durationMs).toBeGreaterThanOrEqual(0);
+      expect(live.result).toBeUndefined();
+      expect(t.s.run.inlineOutput!("nope")).toBeUndefined();
+      expect(other.s.run.inlineOutput!("toolu_bg")).toBeUndefined();
+      g.go();
+      await p;
+      const done = t.s.run.inlineOutput!("toolu_bg")!;
+      expect(done).toMatchObject({ status: "done", title: "Run the tests", result: { status: "done", text: "2 failing: a.test.ts:3" } });
+      await t.s.close();
+      await other.s.close();
+    });
+
+    it("inlineStop: stops a running run (stopped notice without a turn); an ended run reports its status; unknown id undefined", async () => {
+      const g = gated();
+      const t = await idleParent(g.inline);
+      const p = t.s.run.inlineTask!(SPEC, bg());
+      await vi.waitFor(() => expect(t.s.working()).toBe(true));
+      expect(t.s.run.inlineStop!("toolu_bg")).toEqual({ status: "stopped" });
+      expect((await p).status).toBe("stopped");
+      await vi.waitFor(() => expect(t.notices()).toHaveLength(1));
+      expect(t.notices()[0]).toMatchObject({ shouldQuery: false, content: expect.stringContaining("<status>stopped</status>") });
+      expect(t.s.run.inlineStop!("toolu_bg")).toEqual({ status: "stopped", ended: true });
+      expect(t.s.run.inlineStop!("nope")).toBeUndefined();
+      await t.s.close();
+    });
+
+    it("a stop that comes while the run is finishing still ends it stopped (no completed notice with a turn)", async () => {
+      let finish = () => {};
+      const t = await idleParent(() =>
+        Object.assign(
+          (async function* () {
+            yield assistant("m1", [text("all passed")]);
+            yield result();
+            // The run's abort is gone once the loop ends; the result is still being collected.
+            await new Promise<void>((r) => (finish = r));
+          })(),
+          { close: () => {} },
+        ),
+      );
+      const p = t.s.run.inlineTask!(SPEC, { ...bg(), });
+      await vi.waitFor(() => expect(t.s.run.inlineOutput!("toolu_bg")?.turns).toBe(1));
+      // The finishing window: the run's abort is already unregistered (the real window is the git status read after the loop).
+      (t.s.run as unknown as { inlineRuns: Map<string, () => void> }).inlineRuns.delete("toolu_bg");
+      expect(t.s.run.inlineStop!("toolu_bg")).toEqual({ status: "stopped" });
+      finish();
+      await p;
+      await vi.waitFor(() => expect(t.notices()).toHaveLength(1));
+      expect(t.notices()[0]).toMatchObject({ shouldQuery: false, content: expect.stringContaining("<status>stopped</status>") });
+      await t.s.close();
+    });
+
+    it("ended runs stay readable for 20 runs and 1 hour", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        const t = await idleParent((o) => Object.assign((async function* () { yield assistant("m", [text("x")]); yield result(); })(), { close: () => {} }));
+        for (let i = 0; i < 22; i++) await t.s.run.inlineTask!({ ...SPEC, title: `r${i}` }, bg(`toolu_${i}`));
+        expect(t.s.run.inlineOutput!("toolu_0")).toBeUndefined();
+        expect(t.s.run.inlineOutput!("toolu_1")).toBeUndefined();
+        expect(t.s.run.inlineOutput!("toolu_2")).toMatchObject({ status: "done" });
+        expect(t.s.run.inlineOutput!("toolu_21")).toMatchObject({ status: "done" });
+        vi.setSystemTime(Date.now() + 61 * 60_000);
+        expect(t.s.run.inlineOutput!("toolu_21")).toBeUndefined();
+        await t.s.close();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("close() records why the run stopped: a later restore says the session was closed, not that the daemon restarted", async () => {
+      const dir = mkdtempSync(join(tmpdir(), "inline-stop-"));
+      const g = gated();
+      const first = await idleParent(g.inline, undefined, { subagentsDir: () => dir });
+      const p = first.s.run.inlineTask!(SPEC, bg());
+      await first.s.close();
+      await p;
+      const t = await idleParent(gated().inline, history(), { subagentsDir: () => dir });
+      expect(finalOf(t.s.snapshot().snapshot.page.parts.map((part) => ({ part })) as never)).toMatchObject({ status: "stopped", orphan: true, reason: "closed" });
+      t.s.prompt("next");
+      await vi.waitFor(() => expect(t.seen.length).toBeGreaterThanOrEqual(2));
+      expect(t.seen[0]!.content).toContain("stopped: the session was closed</summary>");
+      await t.s.close();
+    });
+
+    it("/clear records why the run stopped: the old transcript restores with 'the conversation was cleared'", async () => {
+      const dir = mkdtempSync(join(tmpdir(), "inline-clear-"));
+      const g = gated();
+      const t = await idleParent(g.inline, undefined, { subagentsDir: () => dir });
+      const p = t.s.run.inlineTask!(SPEC, bg());
+      await vi.waitFor(() => expect(t.s.working()).toBe(true));
+      t.send({ type: "conversation_reset", new_conversation_id: "c2", trigger: "clear", user_message_uuid: "u-clear", uuid: "cr1", session_id: "x" });
+      t.send({ type: "system", subtype: "init", uuid: "init2", session_id: "x2" });
+      expect((await p).status).toBe("stopped");
+      await vi.waitFor(() => expect(readdirSync(dir).some((f) => f.endsWith(".stopped.json"))).toBe(true));
+      expect(JSON.parse(readFileSync(join(dir, "inline-toolu_bg.stopped.json"), "utf8"))).toEqual({ reason: "cleared" });
+      await t.s.close();
+    });
+
+    it("/clear while a background run's ask is pending cancels the ask", async () => {
+      const t = await idleParent((o) =>
+        Object.assign(
+          (async function* () {
+            yield assistant("m1", [toolUse("t1", "Bash", { command: "npm test" })]);
+            await o.canUseTool!("Bash", { command: "npm test" }, { signal: o.abortController!.signal, toolUseID: "t1", suggestions: [] } as never);
+            yield result();
+          })(),
+          { close: () => {} },
+        ),
+      );
+      const p = t.s.run.inlineTask!({ ...SPEC, tools: ["Bash"] }, bg());
+      await vi.waitFor(() => expect(t.s.info().state).toBe("needs_input"));
+      t.send({ type: "conversation_reset", new_conversation_id: "c2", trigger: "clear", user_message_uuid: "u-clear", uuid: "cr1", session_id: "x" });
+      t.send({ type: "system", subtype: "init", uuid: "init2", session_id: "x2" });
+      await p;
+      expect(t.s.pendingCount()).toBe(0);
+      expect(t.s.info().state).not.toBe("needs_input");
+    });
+
+    it("a notice that ended while another run's ask was pending (parent idle) is sent when the last answer lands", async () => {
+      const gate = gated();
+      let n = 0;
+      const t = await idleParent((o) => {
+        if (n++ > 0) return Object.assign((async function* () { yield assistant("q", [text("quick")]); yield result(); })(), { close: () => {} });
+        return Object.assign(
+          (async function* () {
+            yield assistant("m1", [toolUse("t1", "Bash", { command: "npm test" })]);
+            const r = (await o.canUseTool!("Bash", { command: "npm test" }, { signal: new AbortController().signal, toolUseID: "t1", suggestions: [] } as never))!;
+            yield toolResult("t1", r.behavior === "allow" ? "ok" : "denied", r.behavior !== "allow");
+            yield result();
+          })(),
+          { close: () => {} },
+        );
+      });
+      void gate;
+      const a = t.s.run.inlineTask!({ ...SPEC, title: "A", tools: ["Bash"] }, bg("toolu_a"));
+      await vi.waitFor(() => expect(t.s.info().state).toBe("needs_input"));
+      await t.s.run.inlineTask!({ ...SPEC, title: "B" }, bg("toolu_b"));
+      expect(t.notices()).toHaveLength(0);
+      const req = t.events.find((e) => e.part.type === "permission_request")!.part as { requestId: string };
+      t.s.respond(req.requestId, { decision: "allow" } as never);
+      await a;
+      await vi.waitFor(() => expect(t.notices()).toHaveLength(2));
+      expect(t.notices().map((m) => /<task-id>(\w+)/.exec(m.content)?.[1]).sort()).toEqual(["toolu_a", "toolu_b"]);
+      await t.s.close();
+    });
+
+    it("a rewind is refused while a background inline run runs: stop it first; afterwards it works", async () => {
+      const g = gated();
+      const t = await idleParent(g.inline, undefined, {});
+      const userId = t.events.find((e) => e.part.type === "user_text")!.part.id;
+      const p = t.s.run.inlineTask!(SPEC, bg());
+      await vi.waitFor(() => expect(t.s.working()).toBe(true));
+      await expect(t.s.rewind(userId, "code")).rejects.toThrow(/background inline task is running: stop it first/);
+      t.s.run.inlineStop!("toolu_bg");
+      await p;
+      await expect(t.s.rewind(userId, "code")).resolves.not.toThrow();
+      await t.s.close();
+    });
+
+    it("after the files of a rewind are restored, a waiting notice is sent", async () => {
+      const t = await idleParent(gated().inline);
+      const userId = t.events.find((e) => e.part.type === "user_text")!.part.id;
+      (t.s.run as unknown as { notices: { turn: boolean; content: string }[] }).notices.push({ turn: false, content: "<task-notification>\n<task-id>toolu_x</task-id>\n<tool-use-id>toolu_x</tool-use-id>\n<task-type>inline_task</task-type>\n<status>stopped</status>\n<summary>s</summary>\n</task-notification>" });
+      await t.s.rewind(userId, "code");
+      await vi.waitFor(() => expect(t.notices()).toHaveLength(1));
+      await t.s.close();
+    });
   });
 });

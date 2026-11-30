@@ -168,6 +168,8 @@ export type InlineTaskResult = {
   background?: boolean;
   /** A background run that ended with the daemon (restore found no notice). */
   orphan?: boolean;
+  /** Why an orphan stopped: the session was closed or the conversation cleared (no reason: the daemon stopped). */
+  reason?: "closed" | "cleared";
   limit?: "turns" | "tokens" | "time";
   error?: string;
   denied?: string[];
@@ -201,6 +203,7 @@ export function inlineTaskResult(output: unknown): InlineTaskResult | undefined 
     status,
     ...(raw.background === true ? { background: true } : {}),
     ...(raw.orphan === true ? { orphan: true } : {}),
+    ...(raw.reason === "closed" || raw.reason === "cleared" ? { reason: raw.reason } : {}),
     ...(raw.limit === "turns" || raw.limit === "tokens" || raw.limit === "time" ? { limit: raw.limit } : {}),
     ...(typeof raw.error === "string" ? { error: raw.error } : {}),
     ...(strings(raw.denied) ? { denied: strings(raw.denied) } : {}),

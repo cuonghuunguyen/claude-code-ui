@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { ToolError } from "../src/daemon-mcp.ts";
 import { createInlineTask, INLINE_FILES_BUDGET_BYTES, INLINE_INSTRUCTIONS } from "../src/inline-task.ts";
-import { INLINE_MAX_PER_SESSION, type InlineResult, type InlineSpec } from "../src/inline-types.ts";
+import { INLINE_MAX_PER_SESSION, type InlineResult, type InlineSpec, type InlineTaskOutput } from "../src/inline-types.ts";
 
 const RESULT: InlineResult = { status: "done", text: "found", model: "claude-haiku-4-5", turns: 2, tokens: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0 }, filesChanged: [], durationMs: 1 };
 const cwd = realpathSync(mkdtempSync(join(tmpdir(), "inline-task-")));
@@ -14,7 +14,8 @@ mkdirSync(join(cwd, "sub"));
 writeFileSync(join(cwd, "sub", "b.txt"), "bee");
 
 type Call = { sessionId: string; spec: InlineSpec; signal: AbortSignal; toolUseId?: string; input: Record<string, unknown> };
-function make(over: { enabled?: () => boolean; maxTurns?: number; run?: (c: Call) => Promise<InlineResult>; start?: (c: Call) => Promise<InlineResult> } = {}) {
+type Mine = { output?: (sessionId: string, id: string) => InlineTaskOutput | undefined; stop?: (sessionId: string, id: string) => { status: string; ended?: true } | undefined };
+function make(over: Mine & { enabled?: () => boolean; maxTurns?: number; run?: (c: Call) => Promise<InlineResult>; start?: (c: Call) => Promise<InlineResult> } = {}) {
   const calls: Call[] = [];
   const started: Call[] = [];
   const group = createInlineTask({
@@ -37,6 +38,8 @@ function make(over: { enabled?: () => boolean; maxTurns?: number; run?: (c: Call
       started.push(c);
       return over.start ? over.start(c) : Promise.resolve(RESULT);
     },
+    output: over.output ?? (() => undefined),
+    stop: over.stop ?? (() => undefined),
   });
   const tool = group.tools[0]!;
   const call = (args: Record<string, unknown>, ctx: { sessionId?: string; signal?: AbortSignal; toolUseId?: string } = {}) =>
@@ -49,7 +52,7 @@ describe("inline_task group", () => {
     let on = true;
     const { group, tool } = make({ enabled: () => on });
     expect(group.id).toBe("inline");
-    expect(group.tools.map((t) => t.name)).toEqual(["inline_task"]);
+    expect(group.tools.map((t) => t.name)).toEqual(["inline_task", "inline_task_output", "inline_task_stop"]);
     expect(tool.permission).toBe("allow");
     // Always in the first prompt: behind tool search the agents rarely found it.
     expect(tool.alwaysLoad).toBe(true);
@@ -61,7 +64,7 @@ describe("inline_task group", () => {
 
   it("instructions carry the when-to-use rules and the scenarios (at most 1500 chars)", () => {
     expect(INLINE_INSTRUCTIONS.length).toBeLessThanOrEqual(1500);
-    expect(INLINE_INSTRUCTIONS).toMatch(/run_in_background.*notice.*do not poll/s);
+    expect(INLINE_INSTRUCTIONS).toMatch(/run_in_background.*notice.*do not poll.*inline_task_output.*inline_task_stop/s);
     expect(INLINE_INSTRUCTIONS).toMatch(/inline_task/);
     expect(INLINE_INSTRUCTIONS).toMatch(/is a filter/);
     expect(INLINE_INSTRUCTIONS).toMatch(/before Agent/);
@@ -219,5 +222,37 @@ describe("inline_task group", () => {
       const { call } = make({ run: () => Promise.reject(new Error("boom")) });
       for (let i = 0; i < 5; i++) await expect(call({ prompt: "p" })).rejects.toThrow("boom");
     });
+  });
+});
+
+describe("inline_task_output and inline_task_stop (GH-1075)", () => {
+  const RUNNING: InlineTaskOutput = { status: "running", title: "Run the tests", model: "claude-haiku-4-5", turns: 2, tokens: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0 }, durationMs: 1200, steps: ["Bash: npm test"] };
+  const tool = (g: ReturnType<typeof make>, name: string) => g.group.tools.find((t) => t.name === name)!;
+  const ctx = (sessionId: string) => ({ sessionId, cwd });
+
+  it("are deferred allow tools (not always loaded); the input is the task id", () => {
+    const g = make();
+    for (const n of ["inline_task_output", "inline_task_stop"]) {
+      expect(tool(g, n).permission).toBe("allow");
+      expect(tool(g, n).alwaysLoad).not.toBe(true);
+      expect(Object.keys(tool(g, n).shape)).toEqual(["id"]);
+    }
+  });
+
+  it("output returns the run's progress for the calling session's id; nothing is read from another session", async () => {
+    const seen: [string, string][] = [];
+    const g = make({ output: (s, id) => (seen.push([s, id]), s === "mine" && id === "toolu_a" ? RUNNING : undefined) });
+    expect(await tool(g, "inline_task_output").run(ctx("mine"), { id: "toolu_a" })).toEqual(RUNNING);
+    // Same id asked from another session: the id is not known there.
+    await expect(tool(g, "inline_task_output").run(ctx("other"), { id: "toolu_a" })).rejects.toThrow(new ToolError("No inline task toolu_a in this session."));
+    expect(seen).toEqual([["mine", "toolu_a"], ["other", "toolu_a"]]);
+  });
+
+  it("stop returns the status; an ended run says it already ended; an unknown id is a tool error", async () => {
+    const g = make({ stop: (s, id) => (s !== "mine" ? undefined : id === "toolu_a" ? { status: "stopped" } : id === "toolu_done" ? { status: "done", ended: true } : undefined) });
+    expect(await tool(g, "inline_task_stop").run(ctx("mine"), { id: "toolu_a" })).toEqual({ status: "stopped" });
+    expect(await tool(g, "inline_task_stop").run(ctx("mine"), { id: "toolu_done" })).toEqual({ status: "done", note: expect.stringMatching(/already ended/) });
+    await expect(tool(g, "inline_task_stop").run(ctx("mine"), { id: "nope" })).rejects.toThrow("No inline task nope in this session.");
+    await expect(tool(g, "inline_task_stop").run(ctx("other"), { id: "toolu_a" })).rejects.toThrow(ToolError);
   });
 });

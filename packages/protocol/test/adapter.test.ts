@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
-import { bashRecords, CLASSIFIER_DENIAL_PREFIX, createAdapter, imageBlock, inlineNotice, inlineNoticeText, inlinePlaceholder, type Part } from "../src/index.ts";
+import { bashRecords, CLASSIFIER_DENIAL_PREFIX, createAdapter, imageBlock, inlineNotice, inlineNoticeText, inlineOrphan, inlinePlaceholder, type Part } from "../src/index.ts";
 
 const fixture = (name: string) =>
   readFileSync(new URL(`fixtures/${name}`, import.meta.url), "utf8").trim().split("\n").map((l) => JSON.parse(l));
@@ -1226,6 +1226,21 @@ describe("background inline task (GH-1075)", () => {
     expect(JSON.parse(orphans[0]!.part.output as string)).toMatchObject({ status: "stopped", background: true, orphan: true });
     expect(orphans[0]!.part.id).toBe("toolu_bg:result");
     expect(adapter.endInline()).toEqual([]);
+  });
+
+  it("the live adapter drops a background call at its end (forgetInline): the map does not grow, and it is no orphan", () => {
+    const adapter = createAdapter();
+    adapter.convert(callMsg as never);
+    adapter.convert(placeholderMsg as never);
+    adapter.forgetInline("toolu_bg");
+    expect(adapter.endInline()).toEqual([]);
+  });
+
+  it("an orphan notice names why the run stopped: closed, cleared; no reason = the daemon restarted", () => {
+    const summary = (reason?: "closed" | "cleared") => inlineNotice(inlineNoticeText({ id: "i", toolUseId: "i", title: "T", result: inlineOrphan(reason) }))!.summary;
+    expect(summary()).toBe('Inline task "T" stopped: the daemon restarted');
+    expect(summary("closed")).toBe('Inline task "T" stopped: the session was closed');
+    expect(summary("cleared")).toBe('Inline task "T" stopped: the conversation was cleared');
   });
 
   it("a foreground inline result is no placeholder", () => {
