@@ -413,21 +413,21 @@ export function activeOnly(groups: SessionGroup[], workers: Map<string, SessionL
 
 /**
  * Classic layout: one list per project, the sessions of the main checkout and of every worktree merged newest first (as the flat order),
- * no worktree rows; `branch` names the branch of each session that sits in a linked worktree. In a merged group (`repo`) it also names the
- * Side of a session not on this machine (`sideName`: the short label of a project's Side) and the clone folder, joined by " · ".
+ * no worktree rows; `branch` names the branch of each session that sits in a linked worktree, and in a merged group (`repo`) also the
+ * clone folder, joined by " · ". `side`: in a merged group, the project cwd of a session not on this machine (the row shows its Side badge).
  */
-export function classicGroup(g: SessionGroup, sideName?: (cwd: string) => string | undefined): { group: SessionGroup; branch: Map<string, string> } {
+export function classicGroup(g: SessionGroup): { group: SessionGroup; branch: Map<string, string>; side: Map<string, string> } {
   const branch = new Map<string, string>();
+  const side = new Map<string, string>();
   for (const r of g.worktrees) {
-    const parts = [
-      !r.main && (r.branch ?? r.path.split("/").filter(Boolean).pop() ?? r.path),
-      g.repo && r.side !== LOCAL_SIDE && sideName?.(r.project ?? r.path),
-      g.repo && r.clone,
-    ].filter(Boolean);
-    if (parts.length) for (const s of r.sessions) branch.set(s.id, parts.join(" · "));
+    const parts = [!r.main && (r.branch ?? r.path.split("/").filter(Boolean).pop() ?? r.path), g.repo && r.clone].filter(Boolean);
+    for (const s of r.sessions) {
+      if (parts.length) branch.set(s.id, parts.join(" · "));
+      if (g.repo && r.side !== LOCAL_SIDE) side.set(s.id, r.project ?? r.path);
+    }
   }
   const sessions = [...g.sessions, ...g.worktrees.flatMap((r) => r.sessions)].sort((a, b) => b.lastActivity - a.lastActivity);
-  return { group: { ...g, sessions, worktrees: [] }, branch };
+  return { group: { ...g, sessions, worktrees: [] }, branch, side };
 }
 
 /** Sidebar view settings, per browser (docs/spec.md "Layout"). */
