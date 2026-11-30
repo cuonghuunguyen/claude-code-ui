@@ -78,6 +78,8 @@ export type SessionOpts = Partial<Omit<SessionSettings, "agent">> & {
   fork?: () => boolean;
   /** The visualize plugin folder to load into the CLI (GH-690), or undefined while the setting is off; read at every query start. */
   visualizePlugin?: () => string | undefined;
+  /** The markdown-style plugin folder (GH-1052): always on, so the server gives it unconditionally; the Claude CLI loads it, OpenCode gets its text as `system`. */
+  markdownStylePlugin?: () => string | undefined;
   /**
    * The plan usage tracker of the Claude account the CLI of a session in `cwd` runs on (GH-900): told of each rate_limit_event, refreshed after each turn.
    * Read together with `claudeEnv` at every CLI start, so a CLI reports into the account it bills.

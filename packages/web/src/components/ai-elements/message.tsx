@@ -33,6 +33,7 @@ import { VisualizeContext, VisualizeFence } from "../../visualize-block.tsx";
 import { useDark } from "../../theme.ts";
 import { useT } from "../../i18n.ts";
 import { backslashMathToDollars, markdownNeeds, useMarkdownPlugins } from "../../markdown-plugins.ts";
+import { DETAILS_COMPONENTS, DetailsStreamingContext, hasUnclosedDetails } from "../../markdown-details.tsx";
 import { MathPlaceholderParagraph, MermaidPlaceholder } from "../../markdown-placeholders.tsx";
 
 export type MessageProps = HTMLAttributes<HTMLDivElement> & {
@@ -354,8 +355,10 @@ export const MessageResponse = memo(
       ],
       [on, waitMermaid, addonRenderers],
     );
-    const components = useMemo(() => (waitMath ? { p: MathPlaceholderParagraph, ...props.components } : props.components), [waitMath, props.components]);
+    const components = useMemo(() => ({ ...DETAILS_COMPONENTS, ...(waitMath && { p: MathPlaceholderParagraph }), ...props.components }), [waitMath, props.components]);
+    const unclosedDetails = !!props.isAnimating && hasUnclosedDetails(text);
     return (
+      <DetailsStreamingContext value={unclosedDetails}>
       <Streamdown
         className={cn(
           "size-full [&>*:first-child]:mt-0 [&>*:last-child]:mb-0",
@@ -368,6 +371,7 @@ export const MessageResponse = memo(
         // While the math plugin loads a `\[ \]` block is a `$$` block, so the placeholder paragraph reserves its height.
         {...(waitMath && { children: backslashMathToDollars(text) })}
       />
+      </DetailsStreamingContext>
     );
   },
   (prevProps, nextProps) =>

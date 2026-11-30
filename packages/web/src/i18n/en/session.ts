@@ -139,6 +139,8 @@ export default {
   "session.shell.copy": "Copy",
   "session.shell.run": "Run in terminal",
   "session.ai.branchPage": "{current} of {total}",
+  "session.details.label": "Details",
+  "session.details.streaming": "Still writing",
   "session.ai.thinking": "Thinking...",
   "session.ai.thoughtFewSeconds": "Thought for a few seconds",
   "session.ai.thoughtSeconds": "Thought for {count} seconds",

@@ -616,7 +616,7 @@ export class ClaudeSession implements EngineSession {
     const dirs = this.workingDirs(up);
     const rules = sessionRules(this.grants);
     const disallowed = this.opts.disallowedTools?.(this.id);
-    const visualize = this.opts.visualizePlugin?.();
+    const plugins = [this.opts.markdownStylePlugin?.(), this.opts.visualizePlugin?.()].filter((p): p is string => !!p).map((path) => ({ type: "local" as const, path }));
     // The account of this CLI: its env (below, cliEnv()) and its plan tracker come from the same settings, read here in one tick.
     const plan = this.opts.plan?.(this.cwd);
     const q = (this.query = (this.opts.query ?? sdkQuery)({
@@ -639,7 +639,7 @@ export class ClaudeSession implements EngineSession {
         // hook_started/hook_response: the stale-turn check waits for a running hook (GH-239); the adapter ignores them.
         includeHookEvents: true,
         promptSuggestions: this.opts.promptSuggestions?.(),
-        ...(visualize && { plugins: [{ type: "local" as const, path: visualize }] }),
+        ...(plugins.length && { plugins }),
         settingSources: SETTING_SOURCES,
         // Thinking text is omitted by default; summaries feed the thinking parts.
         extraArgs: { "thinking-display": "summarized", "replay-user-messages": null, ...(this.opts.chrome?.() && !this.bashPinned && { chrome: null }) },

@@ -72,6 +72,7 @@ import { createInlineTask } from "./inline-task.ts";
 import type { AddressInfo } from "node:net";
 import { serveAppIcon } from "./app-icon.ts";
 import { serveStatic } from "./static.ts";
+import { markdownStylePluginDir } from "./markdown-style.ts";
 import { VISUALIZE_HEADERS, VISUALIZE_SHELL, visualizePluginDir } from "./visualize.ts";
 import { listSessionsOffThread, patchScan, type Scanned, transcriptStamp } from "./session-scan.ts";
 
@@ -376,6 +377,7 @@ export function createDaemon(opts: {
     fork: () => appSettings.get().fork.enabled,
     claudeEnv: (cwd: string) => claudeEnvFor(cwd),
     visualizePlugin: () => (appSettings.get().chat.visualize ? visualizePluginDir() : undefined),
+    markdownStylePlugin: () => markdownStylePluginDir(),
     // `resetsAt`: the event's, else the plan fallback of the Session's own account (claude-engine.ts).
     onLimitStop: (id: string, at: number | undefined, relative?: boolean) => {
       sessions.get(id)?.setLimitStop(at);

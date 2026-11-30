@@ -1,0 +1,8 @@
+{
+  "name": "markdown-style",
+  "version": "0.1.0",
+  "description": "Answer first, depth folded in <details> sections: the response format rule of claude-ui replies.",
+  "author": { "name": "claude-ui" },
+  "license": "MIT",
+  "homepage": "https://github.com/cuonghuunguyen/claude-code-ui"
+}

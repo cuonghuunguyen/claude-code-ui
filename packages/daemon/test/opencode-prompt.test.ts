@@ -13,6 +13,7 @@ import { createProjects } from "../src/projects.ts";
 import { createSettings } from "../src/settings.ts";
 import { createDaemon } from "../src/server.ts";
 import { mcpName, type Rule } from "../src/opencode-engine.ts";
+import { markdownStylePluginDir, markdownStyleSystem } from "../src/markdown-style.ts";
 import { visualizePluginDir, visualizeSystem } from "../src/visualize.ts";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { calls, fakeQuery } from "./fake-query.ts";
@@ -156,7 +157,7 @@ describe("OpenCode prompting", { timeout: TEST_MS }, () => {
     expect(second.parts.map((p: { type: string }) => p.type)).toEqual(["text"]);
   });
 
-  it("the visualize skill goes as `system` of a prompt while the setting is on, not when it is off", async () => {
+  it("the response format rule is always `system` of a prompt, the visualize skill is added while the setting is on", async () => {
     const d = await boot({ script: ["text", "text"] });
     const s = await d.open();
     await s.prompt("one");
@@ -166,8 +167,9 @@ describe("OpenCode prompting", { timeout: TEST_MS }, () => {
     await until(() => d.requests("POST", `/session/${s.id}/prompt_async`).length === 2);
     const [on, off] = d.requests("POST", `/session/${s.id}/prompt_async`).map((r) => r.body);
     expect(on.system).toEqual(expect.stringMatching(/\S/));
-    expect(on.system).toBe(visualizeSystem(visualizePluginDir(), "opencode"));
-    expect(off.system).toBeUndefined();
+    const rule = markdownStyleSystem(markdownStylePluginDir())!;
+    expect(on.system).toBe(`${rule}\n\n${visualizeSystem(visualizePluginDir(), "opencode")}`);
+    expect(off.system).toBe(rule);
   });
 
   it("/visualize sends the typed text plus a hidden directive part and the system text, never POST /command; with the setting off it is a plain prompt", async () => {
@@ -182,10 +184,10 @@ describe("OpenCode prompting", { timeout: TEST_MS }, () => {
     await until(() => d.requests("POST", `/session/${s.id}/prompt_async`).length === 3);
     const [a, bare, off] = d.requests("POST", `/session/${s.id}/prompt_async`).map((r) => r.body);
     expect(a.parts).toMatchObject([{ type: "text", text: "/visualize draw x" }, { type: "text", text: "Answer this with a visualize fence: draw x", synthetic: true }]);
-    expect(a.system).toBe(visualizeSystem(visualizePluginDir(), "opencode"));
+    expect(a.system).toBe(`${markdownStyleSystem(markdownStylePluginDir())}\n\n${visualizeSystem(visualizePluginDir(), "opencode")}`);
     expect(bare.parts[1]).toMatchObject({ synthetic: true, text: expect.stringContaining("last answer") });
     expect(off.parts).toHaveLength(1);
-    expect(off.system).toBeUndefined();
+    expect(off.system).toBe(markdownStyleSystem(markdownStylePluginDir()));
     expect(d.requests("POST", `/session/${s.id}/command`)).toHaveLength(0);
   });
 
