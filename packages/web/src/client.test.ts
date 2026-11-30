@@ -414,8 +414,10 @@ describe("batched apply of received messages (GH-760)", () => {
       onEvents: (es) => log.push(`events ${es.map((e) => e.seq).join(",")}`),
       onSessionsChanged: () => log.push("changed"),
     });
-    await until(() => log.length === 3);
-    expect(log).toEqual(["events 1,2", "changed", "events 3"]);
+    // Order only: events 1 and 2 may come in two socket reads and so two batches (GH-1034).
+    const order = () => log.flatMap((l) => (l.startsWith("events ") ? l.slice(7).split(",") : [l]));
+    await until(() => order().includes("3"));
+    expect(order()).toEqual(["1", "2", "changed", "3"]);
     c.close();
     d.stop();
   });
