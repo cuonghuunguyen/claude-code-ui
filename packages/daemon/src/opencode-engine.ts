@@ -43,14 +43,17 @@ export const primaryAgents = (list: OpenCodeAgent[]) => list.filter((a) => !a.hi
 /** The agents a prompt can `@`-mention: not hidden, not primary-only (mode subagent or all). */
 export const subagents = (list: OpenCodeAgent[]) => list.filter((a) => !a.hidden && (a.mode === "subagent" || a.mode === "all"));
 /**
- * The rules of `permission` that must win over the permission mode: for each key, its deny rules and the rules that follow its first deny (the
+ * The rules of `permission` that must win over the permission mode: each deny rule and the rules that follow a deny covering their permission (the
  * exceptions to it: plan's plan-file `edit` allow). An agent's allow rules before that (`bash * allow`) are not appended: they would turn
  * Ask before edits into allow, while the deny still wins.
  */
 export const denialsOf = (permission: readonly Rule[]): Rule[] => {
-  const first = new Map<string, number>();
-  permission.forEach((r, i) => r.action === "deny" && !first.has(r.permission) && first.set(r.permission, i));
-  return permission.filter((r, i) => i >= (first.get(r.permission) ?? Infinity));
+  const denies: string[] = [];
+  return permission.filter((r) => {
+    if (r.action === "deny") denies.push(r.permission);
+    // A deny on a wildcard permission (`*`) covers the permissions its pattern matches: their later rules are its exceptions too.
+    return denies.some((d) => wild(d, r.permission));
+  });
 };
 const MARK = "claude-ui";
 const marker = (pattern: string): Rule => ({ permission: MARK, pattern, action: "allow" });
