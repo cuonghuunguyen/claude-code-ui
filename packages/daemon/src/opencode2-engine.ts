@@ -286,6 +286,8 @@ class OpenCode2Session implements EngineSession {
   private revertAt: string | undefined;
   /** Message ids of the reverts this session staged itself whose `session.revert.staged` event has not arrived: late events are not reverts made elsewhere. */
   private ownStaged: string[] = [];
+  /** How many reverts this session cleared itself (`/redo` of the newest undone prompt) whose `session.revert.cleared` event has not arrived. */
+  private ownClears = 0;
   /**
    * A revert clear was asked or seen and no step ran since. OpenCode 2.3.0 follows a clear with an empty execution (`execution.started`/`succeeded`, no step),
    * which is no turn: `run` = its start was skipped (its end is skipped too); `prompted` = a prompt or command of ours was posted since (its turn's start is
@@ -904,7 +906,8 @@ class OpenCode2Session implements EngineSession {
       this.revertAt = next?.id;
       if (!next) this.markClear();
       if (next) this.ownStaged.push(next.id);
-      await (next ? client.session.revert.stage({ sessionID: this.id, messageID: next.id, files: true }) : client.session.revert.clear({ sessionID: this.id })).catch((err) => ((this.revertAt = before), next && this.unOwn(next.id), Promise.reject(err)));
+      else this.ownClears++;
+      await (next ? client.session.revert.stage({ sessionID: this.id, messageID: next.id, files: true }) : client.session.revert.clear({ sessionID: this.id })).catch((err) => ((this.revertAt = before), next ? this.unOwn(next.id) : (this.ownClears = Math.max(0, this.ownClears - 1)), Promise.reject(err)));
       await this.resync(); // the messages between the old and the new revert point come back
     } catch (err) {
       say(`/${cmd} failed: ${(err as Error).message}`);
@@ -931,6 +934,12 @@ class OpenCode2Session implements EngineSession {
     } finally {
       this.posting.delete(post);
     }
+  }
+
+  /** The stream was lost: events of our reverts may be lost with it, and a stale mark would swallow a later external one. */
+  forgetOwnReverts() {
+    this.ownStaged = [];
+    this.ownClears = 0;
   }
 
   private unOwn(id: string) {
@@ -1239,6 +1248,8 @@ class OpenCode2Session implements EngineSession {
         return void (this.resyncing?.then(() => this.resync()) ?? this.resync());
       }
       case "session.revert.cleared":
+        // The event of a clear of ours (its resync ran): it may arrive after we staged another revert, which it must not reset.
+        if (this.ownClears > 0) return void this.ownClears--;
         // The cut messages come back; a read already in flight may predate the clear.
         this.revertAt = undefined;
         this.markClear();
@@ -2069,7 +2080,7 @@ class OpenCode2EngineImpl implements Engine {
           else if (payload.type === "permission.replied" || payload.type === "form.replied" || payload.type === "form.cancelled")
             for (const o of this.sessions.values()) o.event(payload.type, payload.properties);
         },
-        resync: () => (this.modelLists.clear(), this.listsChanged(undefined), this.sessions.forEach((o) => void o.resync())),
+        resync: () => (this.modelLists.clear(), this.listsChanged(undefined), this.sessions.forEach((o) => (o.forgetOwnReverts(), void o.resync()))),
       },
       2,
     );

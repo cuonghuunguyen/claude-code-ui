@@ -27,6 +27,13 @@ describe("every table feature has a proof", () => {
   });
 });
 
+/** Every part in order of its first event as `type:id` (`<parent id` for a child), `*n` = n events: names the part a step came from when a run fails. */
+const partIds = (events: { part: { type: string; id: string; parentId?: string } }[]) => {
+  const seen = new Map<string, number>();
+  for (const { part: p } of events) seen.set(`${p.type}:${p.id}${p.parentId ? `<${p.parentId}` : ""}`, (seen.get(`${p.type}:${p.id}${p.parentId ? `<${p.parentId}` : ""}`) ?? 0) + 1);
+  return [...seen].map(([k, n]) => (n > 1 ? `${k}*${n}` : k)).join(" ");
+};
+
 const until = async (what: string, done: () => boolean) => {
   for (const end = Date.now() + 10_000; !done(); await new Promise((r) => setTimeout(r, 10))) if (Date.now() > end) throw new Error(`${what} did not come`);
 };
@@ -41,7 +48,7 @@ describe.each(DRIVERS)("$label", (driver) => {
         const steps = normalize(run.events);
         const variants: Pattern[][] = scenario.expected.length > 0 && "steps" in scenario.expected[0]! ? (scenario.expected as Variant[]).filter((v) => v.adapters.includes(driver.adapter)).map((v) => v.steps) : [scenario.expected as Pattern[]];
         const differences = variants.map((v) => compare(steps, v, scenario.optional));
-        expect(differences.some((d) => d === undefined), `${differences.join(" | ")}\nactual: ${JSON.stringify(steps)}`).toBe(true);
+        expect(differences.some((d) => d === undefined), `${differences.join(" | ")}\nactual: ${JSON.stringify(steps)}\nparts: ${partIds(run.events)}`).toBe(true);
       } finally {
         await run.close();
       }

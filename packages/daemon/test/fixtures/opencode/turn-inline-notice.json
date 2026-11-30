@@ -25,7 +25,7 @@
     "sessionID": "ses_ROOT",
     "part": {
      "type": "text",
-     "text": "<task-notification>\n<task-id>inl_conformance</task-id>\n<task-type>inline_task</task-type>\n<status>completed</status>\n</task-notification>",
+     "text": "<task-notification>\n<task-id>inl_conformance</task-id>\n<tool-use-id>call_inline</tool-use-id>\n<task-type>inline_task</task-type>\n<status>completed</status>\n</task-notification>",
      "messageID": "msg_1b7e9b8f40017FyPb0ZOeQT1PR",
      "sessionID": "ses_ROOT",
      "id": "prt_1b7e9b8f8001U7eRTm4q0k1rS5",

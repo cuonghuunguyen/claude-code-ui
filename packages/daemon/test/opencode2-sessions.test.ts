@@ -954,6 +954,18 @@ describe("OpenCode 2 sessions: rewind, /undo, /redo, /compact, bash mode and que
     expect(stages(d).at(-1)).toEqual({ messageID: "msg_u3", files: true });
   });
 
+  it("/undo, /redo, /undo: OpenCode's late `revert.cleared` event of the /redo is not taken for a clear made elsewhere", async () => {
+    // The event of the clear arrives after the second /undo set its own revert point.
+    const { d, s } = await opened({}, { env: { FAKE_OPENCODE2_CLEAR_EVENT_MS: "400" } });
+    expect(await s.prompt("/undo")).toMatchObject({ draft: { text: "three" } });
+    await s.prompt("/redo");
+    expect(await s.prompt("/undo")).toMatchObject({ draft: { text: "three" } });
+    await sleep(800); // the event arrived
+    expect(s.parts().filter((p) => p.type === "rewind").map((p) => (p as { userMessageId: string }).userMessageId)).toEqual(["msg_u3", "msg_u3"]);
+    await s.prompt("/redo");
+    expect(d.requests("DELETE", "/api/session/ses_own/revert")).toHaveLength(2);
+  });
+
   /** The stream drops and the daemon read the session again after it reconnected. */
   const reconnect = async (d: Awaited<ReturnType<typeof boot>>) => {
     const reads = d.requests("GET", "/api/form").length;
