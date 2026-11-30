@@ -10,7 +10,7 @@ import WebSocket from "ws";
 import { TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type ServerMessage } from "@claude-ui/protocol";
 import { transcriptFile } from "../src/claude-catalogue.ts";
 import { createDaemon } from "../src/server.ts";
-import { calls, closedQueries, fakeQuery, history as chain, inputs, permissionQuery } from "./fake-query.ts";
+import { aborts, calls, closedQueries, fakeQuery, history as chain, inputs, permissionQuery } from "./fake-query.ts";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { vi } from "vitest";
@@ -33,6 +33,17 @@ function closableQuery({ prompt, options }: Parameters<typeof fakeQuery>[0]) {
   const q = fakeQuery({ prompt: wrapped as never, options });
   const close = q.close;
   q.close = () => (stop(), close());
+  return q;
+}
+
+/**
+ * permissionQuery whose close() also aborts the open permission wait, as the real SDK does. Without it the query sits in canUseTool
+ * and Session.close() waits its 5 s cap for it to end.
+ */
+function closablePermissionQuery(a: Parameters<typeof permissionQuery>[0]) {
+  const q = permissionQuery(a);
+  const close = q.close;
+  q.close = () => (aborts.forEach((c) => c.abort()), close());
   return q;
 }
 
@@ -457,7 +468,7 @@ describe("Aside and keep computer awake (GH-523)", () => {
     const keepAwake = createKeepAwake({ inhibitor: { cmd: "inh", args: [] }, spawn: (() => (spawned++, child)) as never });
     const appSettings = createSettings({ file: join(mkdtempSync(join(tmpdir(), "as-set-")), "settings.json") });
     appSettings.set({ power: { keepAwake: true } });
-    const t = await start({ extra: { query: permissionQuery, keepAwake, appSettings } });
+    const t = await start({ extra: { query: closablePermissionQuery, keepAwake, appSettings } });
     await t.request({ type: "session.create", cwd: webRoot });
     const { session } = (await t.request({ type: "aside.open", sessionId: OWNER, text: "q" })).result;
     // The Aside's turn waits for permission: running state holds the inhibitor.
