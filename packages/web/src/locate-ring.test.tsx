@@ -119,3 +119,26 @@ it("ringLocate scrolls nearest, smooth unless reduced motion; the ring is static
   expect(el.scrollIntoView).toHaveBeenLastCalledWith({ block: "nearest", inline: "nearest", behavior: "auto" });
   expect(el.hasAttribute("data-locate")).toBe(true);
 });
+
+it("the shake reveals a row hidden by a collapsed group or the search, rings it and keeps the focus", async () => {
+  localStorage.setItem("claude-ui.collapsed", JSON.stringify(["/p/alpha"]));
+  await mount({ sessionId: "a" });
+  expect(document.querySelector('[data-session-id="a"]')).toBeNull();
+  const input = document.createElement("input");
+  document.body.append(input);
+  input.focus();
+  shake();
+  await act(async () => {});
+  expect(document.querySelector('[data-session-id="a"]')!.hasAttribute("data-locate")).toBe(true);
+  expect(document.activeElement).toBe(input);
+});
+
+it("a closed drawer (sidebar off screen) stays as it is: no expand, no ring", async () => {
+  localStorage.setItem("claude-ui.collapsed", JSON.stringify(["/p/alpha"]));
+  const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ width: 300, right: -20, left: -320, top: 0, bottom: 800, height: 800, x: -320, y: 0, toJSON() {} });
+  await mount({ sessionId: "a" });
+  shake();
+  await act(async () => {});
+  rect.mockRestore();
+  expect(document.querySelector('[data-session-id="a"]')).toBeNull();
+});

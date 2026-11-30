@@ -417,19 +417,19 @@ export function SessionList({
     });
   };
   const activeSession = list.find((s) => s.id === activeId);
-  // Select active session: open what hides the row (clearing a search or switching to the row's archived view first), then scroll to it; `focus`: move the focus to it.
-  const [reveal, setReveal] = useState<{ id: string; focus: boolean }>();
+  // Select active session: open what hides the row (clearing a search or switching to the row's archived view first), then scroll to it; `focus`: move the focus to it; `ring`: ring it (shake to locate, never moves the focus).
+  const [reveal, setReveal] = useState<{ id: string; focus: boolean; ring: boolean }>();
   const activeKeys = (() => {
     if (!activeSession) return undefined;
     const a = activeSession.archived;
     const nv = nestWorkers(list, a);
     return revealKeys(activeSession.id, groupByCwd(nv.top, "", projects, a, worktrees, nv.workers, merge), nv.workers, a);
   })();
-  const revealActive = (focus: boolean) => {
+  const revealActive = (focus: boolean, ring = false) => {
     const keys = activeKeys;
     if (!activeSession || !keys) return;
     const a = activeSession.archived;
-    if (focus) {
+    if (focus || ring) {
       setQuery("");
       setArchived(a);
     }
@@ -444,7 +444,7 @@ export function SessionList({
       saveExpandedWorkers(next);
       return next;
     });
-    setReveal({ id: activeSession.id, focus });
+    setReveal({ id: activeSession.id, focus, ring });
   };
   const servedReveal = useRef(revealSeq);
   useEffect(() => {
@@ -461,12 +461,18 @@ export function SessionList({
   useEffect(() => {
     if (!reveal) return;
     const row = listRef.current?.querySelector<HTMLElement>(`[data-session-id="${CSS.escape(reveal.id)}"]`);
-    row?.scrollIntoView({ block: "nearest" });
+    if (!reveal.ring) row?.scrollIntoView({ block: "nearest" });
     if (reveal.focus) row?.focus();
+    if (reveal.ring) ringLocate(row);
     setReveal(undefined);
   }, [reveal]);
-  // GH-517: shake to locate; a row hidden in a collapsed group or by the search is left alone.
-  useShakeToLocate(() => ringLocate(activeId ? listRef.current?.querySelector<HTMLElement>(`[data-session-id="${CSS.escape(activeId)}"]`) : null));
+  // GH-517: shake to locate: reveal the active row like Select active session (no focus move), then ring it.
+  useShakeToLocate(() => {
+    const el = listRef.current;
+    const r = el?.getBoundingClientRect();
+    // A hidden sidebar (display none, or a closed drawer moved off screen to the left) stays as it is.
+    if (known && el?.checkVisibility?.() !== false && !(r && r.width > 0 && r.right <= 0)) revealActive(false, true);
+  });
   const setAll = (update: (c: Set<string>) => Iterable<string>) =>
     setCollapsed((c) => {
       const next = new Set(update(c));
