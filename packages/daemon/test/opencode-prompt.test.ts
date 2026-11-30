@@ -176,7 +176,7 @@ describe("OpenCode prompting", { timeout: TEST_MS }, () => {
     expect(off.system).toBe(rule);
   });
 
-  it("/visualize sends the typed text plus a hidden directive part and the system text, never POST /command; with the setting off it is a plain prompt", async () => {
+  it("/visualize sends the typed text plus a hidden directive part and the system text, never POST /command; with the setting off it is a plain prompt", { tags: ["regression"] }, async () => {
     const d = await boot({ script: ["text", "text", "text"] });
     const s = await d.open();
     await s.prompt("/visualize draw x");
@@ -1195,7 +1195,7 @@ describe("OpenCode rewind", { timeout: TEST_MS }, () => {
     expect(names).toContain("review");
   });
 
-  it("/visualize is listed while the setting is on, not when off, and not when OpenCode has its own (that one runs as a server command)", async () => {
+  it("/visualize is listed while the setting is on, not when off, and not when OpenCode has its own (that one runs as a server command)", { tags: ["regression"] }, async () => {
     const off = await boot({ script: [] });
     await off.ok({ type: "settings.set", patch: { chat: { visualize: false } } });
     expect((await off.ok({ type: "session.commands", cwd: off.project, engine: "opencode" })).commands.map((c: { name: string }) => c.name)).not.toContain("visualize");

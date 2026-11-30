@@ -1,4 +1,5 @@
 // @module-tag user-visible
+// @module-tag smoke
 // @vitest-environment jsdom
 import { EditorView } from "@codemirror/view";
 import { afterEach, describe, expect, it } from "vitest";

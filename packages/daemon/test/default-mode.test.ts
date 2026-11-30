@@ -1,4 +1,4 @@
-// @module-tag user-visible
+// @module-tag regression
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

@@ -63,7 +63,7 @@ it("a failed move's error does not show once the call has ended", async () => {
   expect(el.querySelector('[role="alert"]')).toBeNull();
 });
 
-it("Run in background shows on a subagent's running foreground Bash call (GH-492)", async () => {
+it("Run in background shows on a subagent's running foreground Bash call (GH-492)", { tags: ["regression"] }, async () => {
   const handler = vi.fn(async () => {});
   await render(call({ parentId: "agent1" }), handler);
   expect(button()).not.toBeNull();

@@ -152,7 +152,7 @@ it("GH-176 session.artifacts is asked once with the cursor; a publish older than
 });
 
 
-it("GH-512 Artifacts in the main area, no artifacts tab open: a cut session.artifacts is asked again after reconnect", async () => {
+it("GH-512 Artifacts in the main area, no artifacts tab open: a cut session.artifacts is asked again after reconnect", { tags: ["regression"] }, async () => {
   localStorage.setItem("claude-ui.layout", JSON.stringify({ side: "right", areas: { side: ["files", "changes", "graph", "plan"], bottom: ["terminal"], main: ["artifacts"] } }));
   const old = { type: "tool_call", id: "old", toolUseId: "old", tool: "Artifact", input: { file_path: "/p/demo/old.html" }, status: "done", endedAt: 1 };
   let down = true;
@@ -173,7 +173,7 @@ it("GH-512 Artifacts in the main area, no artifacts tab open: a cut session.arti
   localStorage.removeItem("claude-ui.layout");
 });
 
-it("GH-512 a cut session.edits is asked again after reconnect", async () => {
+it("GH-512 a cut session.edits is asked again after reconnect", { tags: ["regression"] }, async () => {
   let down = true;
   replies["session.edits"] = () => (down ? Promise.reject(new Error("disconnected")) : { parts: [] });
   replies["session.page"] = () => new Promise(() => {});

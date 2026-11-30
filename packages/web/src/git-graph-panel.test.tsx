@@ -385,7 +385,7 @@ it("a detached HEAD chip offers no Push or Pull, only Fetch", async () => {
   expect(itemTexts()).toEqual(["New Branch…", "New Tag…"]);
 });
 
-it("the HEAD label comes from the first page's head: it follows a checkout on Refresh and needs no HEAD commit in the page; the panel sends no git.status", async () => {
+it("the HEAD label comes from the first page's head: it follows a checkout on Refresh and needs no HEAD commit in the page; the panel sends no git.status", { tags: ["regression"] }, async () => {
   const c = fake(history(3).map((x) => ({ ...x, refs: [] })));
   await mount(c);
   expect((await optionTexts())[1]).toBe("HEAD (main)");
@@ -416,7 +416,7 @@ const logs = (c: ReturnType<typeof fake>) => c.sent.filter((m) => m.type === "gi
 
 const refsReqs = (c: ReturnType<typeof fake>) => c.sent.filter((m) => m.type === "git.refs");
 
-it("a hidden panel keeps its list; shown again it asks git.refs, sends no git.log while refs are unchanged and one after they changed", async () => {
+it("a hidden panel keeps its list; shown again it asks git.refs, sends no git.log while refs are unchanged and one after they changed", { tags: ["regression"] }, async () => {
   const c = fake(history(3));
   await mount(c);
   expect(logs(c)).toHaveLength(1);
@@ -436,7 +436,7 @@ it("a hidden panel keeps its list; shown again it asks git.refs, sends no git.lo
   expect(rowEls().length).toBeGreaterThan(0);
 });
 
-it("a daemon without a refs stamp: the list reloads on every return", async () => {
+it("a daemon without a refs stamp: the list reloads on every return", { tags: ["regression"] }, async () => {
   noStamp = true;
   const c = fake(history(3));
   await mount(c);
@@ -452,7 +452,7 @@ it("a daemon without a refs stamp: the list reloads on every return", async () =
   expect(logs(c)).toHaveLength(3);
 });
 
-it("details show the ref chips of the loaded commit", async () => {
+it("details show the ref chips of the loaded commit", { tags: ["regression"] }, async () => {
   await mount(fake(history(3)));
   await select(0);
   const d = el.querySelector("[data-testid=commit-details]")!;

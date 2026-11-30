@@ -1,4 +1,4 @@
-// @module-tag user-visible
+// @module-tag contract
 // OpenCode error texts (GH-683): cut from the recorded events of OpenCode 1.19.5 (rate limit, model not found, provider 404).
 import { describe, expect, it } from "vitest";
 import { errorKey, errorText } from "../src/opencode-errors.ts";

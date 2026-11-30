@@ -626,7 +626,7 @@ describe("OpenCode 2 sessions: adapter record and version mismatch", { timeout: 
     expect(Object.keys(kept)).not.toContain("ses_gone");
   });
 
-  it("changing opencode.path from the OpenCode 2 binary to an OpenCode 1 binary pushes sessions.changed and the next list has the OpenCode 1 sessions", async () => {
+  it("changing opencode.path from the OpenCode 2 binary to an OpenCode 1 binary pushes sessions.changed and the next list has the OpenCode 1 sessions", { tags: ["regression"] }, async () => {
     const d = await boot();
     const wrap = (name: string, bin: string, dataEnv: string, data: object, version: string) => {
       const dataFile = join(d.root, `${name}.json`);
@@ -813,7 +813,7 @@ describe("OpenCode 2 sessions: rename, archive, delete and Aside", { timeout: TE
     expect([...d.requests("POST", /\/fork$/), ...r.requests("POST", /\/fork$/)]).toEqual([]);
   });
 
-  it("an Aside left open by a stopped daemon is deleted in OpenCode 2 at the next start, with its link and record", async () => {
+  it("an Aside left open by a stopped daemon is deleted in OpenCode 2 at the next start, with its link and record", { tags: ["regression"] }, async () => {
     // The popup was never closed (reload, crash): the fork, its owner link and its adapter record are what the stopped daemon left.
     const d = await boot({
       data: { sessions: [row("ses_own", "PROJECT", "Owner", 5000), row("ses_fork", "PROJECT", "what is two", 6000)], messages: { ses_own: [msg("msg_u1", "user")], ses_fork: [msg("msg_u2", "user")] } },
@@ -942,7 +942,7 @@ describe("OpenCode 2 sessions: rewind, /undo, /redo, /compact, bash mode and que
     expect(s.parts().filter((p) => p.type === "user_text" && /^\/(undo|redo)/.test((p as { text: string }).text))).toEqual([]);
   });
 
-  it("/undo twice then /redo: OpenCode's late `revert.staged` event of the first undo is not taken for a revert made elsewhere", async () => {
+  it("/undo twice then /redo: OpenCode's late `revert.staged` event of the first undo is not taken for a revert made elsewhere", { tags: ["regression"] }, async () => {
     // The event of the first stage arrives after the second /undo set its own revert point.
     const { d, s } = await opened({}, { env: { FAKE_OPENCODE2_STAGE_EVENT_MS: "400" } });
     expect(await s.prompt("/undo")).toMatchObject({ draft: { text: "three" } });
@@ -964,7 +964,7 @@ describe("OpenCode 2 sessions: rewind, /undo, /redo, /compact, bash mode and que
   /** How often user message `id` was sent to the client. */
   const sent = (s: ReturnType<Awaited<ReturnType<typeof boot>>["view"]>, id: string) => s.parts().filter((p) => p.type === "user_text" && p.id === id).length;
 
-  it("a prompt sent here is not sent again by a reconnect; undone and redone, it comes back with its user message once, and later reconnects do not send it again", async () => {
+  it("a prompt sent here is not sent again by a reconnect; undone and redone, it comes back with its user message once, and later reconnects do not send it again", { tags: ["regression"] }, async () => {
     const { d, s } = await opened();
     const id: string = (await s.prompt("four")).messageId ?? lastOf(s.parts(), (p) => p.type === "user_text" && (p as { text: string }).text === "four")!.id;
     await until(() => s.parts().some((p) => p.type === "turn_result"));
@@ -1005,7 +1005,7 @@ describe("OpenCode 2 sessions: rewind, /undo, /redo, /compact, bash mode and que
     expect(s.states()).not.toContain("running");
   });
 
-  it("a turn started in OpenCode's own app after a clear whose empty execution never came shows as a turn", async () => {
+  it("a turn started in OpenCode's own app after a clear whose empty execution never came shows as a turn", { tags: ["regression"] }, async () => {
     const { d, s } = await opened();
     await d.fake("/__clear/ses_own?empty=0");
     await d.fake("/__run/ses_own");
@@ -1014,7 +1014,7 @@ describe("OpenCode 2 sessions: rewind, /undo, /redo, /compact, bash mode and que
     expect(s.states().at(-1)).toBe("idle");
   });
 
-  it("a prompt sent here, cut and cleared in OpenCode's own app (the cut seen live or only by the read after a reconnect), comes back once", async () => {
+  it("a prompt sent here, cut and cleared in OpenCode's own app (the cut seen live or only by the read after a reconnect), comes back once", { tags: ["regression"] }, async () => {
     const { d, s } = await opened();
     for (const missed of [false, true]) {
       const text = missed ? "five" : "four";
@@ -1036,7 +1036,7 @@ describe("OpenCode 2 sessions: rewind, /undo, /redo, /compact, bash mode and que
     }
   });
 
-  it("the empty execution after a clear is no turn even when it starts late, and a prompt sent right after a redo ends at its own turn's end", async () => {
+  it("the empty execution after a clear is no turn even when it starts late, and a prompt sent right after a redo ends at its own turn's end", { tags: ["regression"] }, async () => {
     const { d, s } = await opened({}, { env: { FAKE_OPENCODE2_CLEAR_DELAY_MS: "2500" } });
     await s.prompt("/undo");
     await s.prompt("/redo");
@@ -1384,7 +1384,7 @@ describe("OpenCode 2 sessions: agents and slash commands", { timeout: TEST_MS },
   const build2 = { id: "build", mode: "primary", hidden: false, permissions: [...base, ...BUILD] };
   const names = (list: { name: string }[] | undefined) => (list ?? []).map((a) => a.name);
 
-  it("GH-1063: a deny on action * keeps the agent's later exceptions for other actions, in the agent's order", () => {
+  it("GH-1063: a deny on action * keeps the agent's later exceptions for other actions, in the agent's order", { tags: ["regression"] }, () => {
     // Checked on 2.3.0 (a real run): `* deny` then `read allow` lets the session read; the action `*` matches every action, the last matching rule wins.
     const rule = (action: string, resource: string, effect: "allow" | "deny" | "ask") => ({ action, resource, effect });
     const locked = [rule("*", "*", "deny"), rule("shell", "git *", "ask"), rule("read", "*", "allow")];

@@ -127,7 +127,7 @@ it("a custom side name replaces label and short, the icon is returned, the Windo
 });
 
 describe("sideStatus", () => {
-  it("sideStatus keeps the details out of the text", () => {
+  it("sideStatus keeps the details out of the text", { tags: ["regression"] }, () => {
     expect(sideStatus({ id: "ssh:b", label: "SSH: b", state: "error", message: "Failed.\nnpm ERR!" })).toEqual({ text: "Failed.", details: "npm ERR!", action: "retry" });
   });
 });

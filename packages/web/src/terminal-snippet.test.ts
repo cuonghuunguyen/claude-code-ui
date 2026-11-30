@@ -60,15 +60,15 @@ it("terminalSnippet keeps a cwd with a backtick inside inline code", () => {
   expect(terminalSnippet("x", { title: "T", cwd: "/a`b" })!.split("\n")[0]).toBe('Output of terminal "T" in ``/a`b``:');
 });
 
-it("selectionAnchorCell keeps a visible end", () => {
+it("selectionAnchorCell keeps a visible end", { tags: ["regression"] }, () => {
   expect(selectionAnchorCell({ x: 5, y: 10 }, 80, 24, 0)).toEqual({ x: 5, y: 10 });
 });
-it("selectionAnchorCell clamps an end below the screen to the bottom row", () => {
+it("selectionAnchorCell clamps an end below the screen to the bottom row", { tags: ["regression"] }, () => {
   expect(selectionAnchorCell({ x: 5, y: 200 }, 80, 24, 100)).toEqual({ x: 5, y: 123 });
 });
-it("selectionAnchorCell clamps an end above the screen to the top row", () => {
+it("selectionAnchorCell clamps an end above the screen to the top row", { tags: ["regression"] }, () => {
   expect(selectionAnchorCell({ x: 5, y: 3 }, 80, 24, 100)).toEqual({ x: 5, y: 100 });
 });
-it("selectionAnchorCell keeps the column inside the row", () => {
+it("selectionAnchorCell keeps the column inside the row", { tags: ["regression"] }, () => {
   expect(selectionAnchorCell({ x: 80, y: 10 }, 80, 24, 0)).toEqual({ x: 79, y: 10 });
 });

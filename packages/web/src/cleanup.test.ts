@@ -77,7 +77,7 @@ describe("cleanup", () => {
     expect([...defaultSelection(rows)].sort()).toEqual(["wk:closed", "wt:/m"]);
   });
 
-  it("GH-663: a worker of a busy coordinator tree is blocked and nothing of an open tree is pre-ticked", () => {
+  it("GH-663: a worker of a busy coordinator tree is blocked and nothing of an open tree is pre-ticked", { tags: ["regression"] }, () => {
     const worktrees = { "/r": [main, managed] };
     const list = [s("c", "/r", { coordinator: true, state: "running", title: "Coord" }), s("w", "/r/.claude/worktrees/a", { coordinatorId: "c", state: "closed", live: false })];
     const [w] = cleanupCandidates({ kind: "all" }, list, worktrees, state).workers;

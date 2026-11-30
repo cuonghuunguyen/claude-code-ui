@@ -229,7 +229,7 @@ describe("daemon", () => {
     await b.waitFor((m) => m.type === "event" && m.part.type === "turn_result" && m.seq > seen);
   });
 
-  it("session.media replies the payload a paged snapshot left out; errors unknown_media and bad_request (GH-274)", async () => {
+  it("session.media replies the payload a paged snapshot left out; errors unknown_media and bad_request (GH-274)", { tags: ["regression"] }, async () => {
     const sessionId = "6c3d4e5f-7081-4b92-8ca3-b4c5d6e7f809";
     const png = `data:image/png;base64,${"iVBOR".repeat(4000)}`;
     const turn = [
@@ -859,7 +859,7 @@ describe("daemon", () => {
     expect(await restored("haiku", "auto")).toBe("default");
   });
 
-  it("stores an upload in its session's folder and replies the path", async () => {
+  it("stores an upload in its session's folder and replies the path", { tags: ["regression"] }, async () => {
     const c = await client();
     const created = (await c.request({ type: "session.create", cwd: webRoot })) as { result: { session: { id: string } } };
     const id = created.result.session.id;
@@ -875,14 +875,14 @@ describe("daemon", () => {
     expect(existsSync(join(uploadParent, "..", "x"))).toBe(false);
   });
 
-  it("refuses an upload above the size limit", async () => {
+  it("refuses an upload above the size limit", { tags: ["regression"] }, async () => {
     const c = await client();
     const created = (await c.request({ type: "session.create", cwd: webRoot })) as { result: { session: { id: string } } };
     const big = Buffer.alloc(MAX_UPLOAD_BYTES + 1).toString("base64");
     expect(await c.request({ type: "fs.upload", name: "big", data: big, sessionId: created.result.session.id })).toMatchObject({ code: "too_large" });
   });
 
-  it("a session gets only its own upload folder as an additional directory, so Claude reads an attachment without a permission request and not another session's", async () => {
+  it("a session gets only its own upload folder as an additional directory, so Claude reads an attachment without a permission request and not another session's", { tags: ["regression"] }, async () => {
     // A prompt with an image is a block array; the CLI does not expand @path there and Claude calls Read on the upload.
     const c = await client();
     const make = async () => ((await c.request({ type: "session.create", cwd: webRoot })) as { result: { session: { id: string } } }).result.session.id;
@@ -898,7 +898,7 @@ describe("daemon", () => {
     expect([...dirs(a), ...dirs(b)]).not.toContain(uploadParent);
   });
 
-  it("draft uploads go to the session created with the draft token; a second create cannot claim them", async () => {
+  it("draft uploads go to the session created with the draft token; a second create cannot claim them", { tags: ["regression"] }, async () => {
     const c = await client();
     const T = randomBytes(32).toString("hex");
     const data = Buffer.from("hi").toString("base64");
@@ -945,7 +945,7 @@ describe("daemon", () => {
     b.ws.close();
   });
 
-  it("a restored session keeps its upload folder", async () => {
+  it("a restored session keeps its upload folder", { tags: ["regression"] }, async () => {
     const id = "6d3d4e5f-6071-4829-9bac-1d2e3f4a5b6c";
     const cwd = join(webRoot, "restore-proj");
     mkdirSync(cwd, { recursive: true });
@@ -1640,7 +1640,7 @@ describe("daemon", () => {
       }));
   });
 
-  describe.skipIf(process.platform === "win32")("a .git that leaves the roots (GH-290)", () => {
+  describe.skipIf(process.platform === "win32")("a .git that leaves the roots (GH-290)", { tags: ["regression"] }, () => {
     /** An outer repository outside the roots with one commit; a project in the roots whose .git is a symlink to it or a gitdir file. */
     const outer = () => {
       const out = realpathSync(mkdtempSync(join(tmpdir(), "gh290-out-")));
@@ -1986,7 +1986,7 @@ describe("daemon", () => {
     }
   });
 
-  it.skipIf(!posix)("fs.list refuses a folder swapped for a symlink between the root check and the read (GH-323)", async () => {
+  it.skipIf(!posix)("fs.list refuses a folder swapped for a symlink between the root check and the read (GH-323)", { tags: ["regression"] }, async () => {
     const outsideDir = mkdtempSync(join(tmpdir(), "outside-"));
     writeFileSync(join(outsideDir, "outside-secret.txt"), "x");
     const dir = join(webRoot, "swap-list");
@@ -2004,7 +2004,7 @@ describe("daemon", () => {
     expect(JSON.stringify(reply)).not.toContain("outside-secret");
   });
 
-  it.skipIf(!posix)("fs.watch sends nothing for a watched file whose folder became a link (GH-323)", { timeout: 10_000 }, async () => {
+  it.skipIf(!posix)("fs.watch sends nothing for a watched file whose folder became a link (GH-323)", { tags: ["regression"], timeout: 10_000 }, async () => {
     const outsideDir = mkdtempSync(join(tmpdir(), "outside-"));
     writeFileSync(join(outsideDir, "f.txt"), "outside");
     const dir = join(webRoot, "swap-watch");
@@ -2305,7 +2305,7 @@ describe("daemon", () => {
     }
   });
 
-  it("session.list shows a worktree added or removed from a terminal, and a branch checkout, on the very next list", async () => {
+  it("session.list shows a worktree added or removed from a terminal, and a branch checkout, on the very next list", { tags: ["regression"] }, async () => {
     const listed: unknown[] = [];
     const { root, repo, git, d, list } = await repoDaemon("wtstamp-", listed);
     try {
@@ -2329,7 +2329,7 @@ describe("daemon", () => {
     }
   });
 
-  it("session.list reuses a project's git worktree list while its git files are unchanged; worktree.create and remove show at once", async () => {
+  it("session.list reuses a project's git worktree list while its git files are unchanged; worktree.create and remove show at once", { tags: ["regression"] }, async () => {
     const { repo, git, d, c, list } = await repoDaemon("wtcache-");
     try {
       expect((await list()).worktrees).toEqual([`${repo}@main`]);
@@ -2350,7 +2350,7 @@ describe("daemon", () => {
     }
   });
 
-  it("a session created in a worktree just made from a terminal does not add the worktree as its own project", async () => {
+  it("a session created in a worktree just made from a terminal does not add the worktree as its own project", { tags: ["regression"] }, async () => {
     const { root, repo, git, projects, d, c, list } = await repoDaemon("wtadd-");
     try {
       expect((await list()).projects).toEqual([repo]);
@@ -2365,7 +2365,7 @@ describe("daemon", () => {
     }
   });
 
-  it("a git worktree list that failed is read again on the next session.list, not reused", async () => {
+  it("a git worktree list that failed is read again on the next session.list, not reused", { tags: ["regression"] }, async () => {
     const { repo, d, list } = await repoDaemon("wtfail-");
     const before = process.env.PATH;
     const restore = () => void (process.env.PATH = before);
@@ -2417,7 +2417,7 @@ describe("daemon", () => {
     }
   });
 
-  it("GH-663: a worktree of an idle worker is blocked and not removed while its coordinator waits for the user", async () => {
+  it("GH-663: a worktree of an idle worker is blocked and not removed while its coordinator waits for the user", { tags: ["regression"] }, async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "wthold-")));
     const repo = join(root, "repo");
     mkdirSync(repo);
@@ -2545,7 +2545,7 @@ describe("daemon", () => {
     }
   });
 
-  it("worktree.remove with the shown status refuses (stale) after a file was written since, and keeps the worktree", async () => {
+  it("worktree.remove with the shown status refuses (stale) after a file was written since, and keeps the worktree", { tags: ["regression"] }, async () => {
     const { root, repo, d, c } = await wtDaemon("wtshown-");
     try {
       const wt = join(root, "wt");
@@ -2981,7 +2981,7 @@ describe("daemon", () => {
     }
   });
 
-  it("settings.set turning focus.nextForYou off clears the shown suggestions (GH-305)", async () => {
+  it("settings.set turning focus.nextForYou off clears the shown suggestions (GH-305)", { tags: ["regression"] }, async () => {
     const suggesting = (args: Parameters<typeof fakeQuery>[0]) => {
       const q = fakeQuery(args);
       return Object.assign(
@@ -4045,7 +4045,7 @@ describe("/clear", () => {
     };
     const titles = async (c: Awaited<ReturnType<typeof client>>) => ((await c.request({ type: "session.list" })) as { result: { sessions: { id: string; title: string }[] } }).result.sessions;
 
-    it("is dropped by the next list: not listed as 'New session', tabs told, not restored again", async () => {
+    it("is dropped by the next list: not listed as 'New session', tabs told, not restored again", { tags: ["regression"] }, async () => {
       const id = randomUUID();
       const { d, state } = gone(id);
       await new Promise<void>((r) => d.listen(0, "127.0.0.1", r));
@@ -4063,7 +4063,7 @@ describe("/clear", () => {
       }
     });
 
-    it("stays when the scan missed the file but it still exists", async () => {
+    it("stays when the scan missed the file but it still exists", { tags: ["regression"] }, async () => {
       const id = randomUUID();
       const { d, state } = gone(id);
       await new Promise<void>((r) => d.listen(0, "127.0.0.1", r));
@@ -4078,7 +4078,7 @@ describe("/clear", () => {
       }
     });
 
-    it("stays while its CLI runs", async () => {
+    it("stays while its CLI runs", { tags: ["regression"] }, async () => {
       const id = randomUUID();
       const { d, state } = gone(id, { query: permissionQuery });
       await new Promise<void>((r) => d.listen(0, "127.0.0.1", r));
@@ -4096,7 +4096,7 @@ describe("/clear", () => {
       }
     });
 
-    it("a new session whose first prompt failed before any transcript is still listed as 'New session'", async () => {
+    it("a new session whose first prompt failed before any transcript is still listed as 'New session'", { tags: ["regression"] }, async () => {
       const failing = () => ({
         // eslint-disable-next-line require-yield
         async *[Symbol.asyncIterator]() {
@@ -4831,7 +4831,7 @@ describe("default permission mode from Claude settings (permissions.defaultMode)
     }
   });
 
-  it.skipIf(process.platform === "win32")("a session in a linked worktree reads the main checkout's local file", async () => {
+  it.skipIf(process.platform === "win32")("a session in a linked worktree reads the main checkout's local file", { tags: ["regression"] }, async () => {
     const t = await setup();
     const git = (...args: string[]) => execFileSync("git", ["-c", "user.email=a@example.com", "-c", "user.name=a", ...args], { cwd: t.project, stdio: "pipe" });
     git("init", "-q");
@@ -4843,7 +4843,7 @@ describe("default permission mode from Claude settings (permissions.defaultMode)
     t.d.close();
   });
 
-  it.skipIf(process.platform === "win32")("session.subscribe sends the plan folders of a worktree session from the main checkout's local file", async () => {
+  it.skipIf(process.platform === "win32")("session.subscribe sends the plan folders of a worktree session from the main checkout's local file", { tags: ["regression"] }, async () => {
     const t = await setup();
     const git = (...args: string[]) => execFileSync("git", ["-c", "user.email=a@example.com", "-c", "user.name=a", ...args], { cwd: t.project, stdio: "pipe" });
     git("init", "-q");
@@ -5704,7 +5704,7 @@ describe("idle close", () => {
   });
 });
 
-describe("keep-alive ping on a side's virtual connection (GH-263)", () => {
+describe("keep-alive ping on a side's virtual connection (GH-263)", { tags: ["regression"] }, () => {
   const nap = (ms: number) => new Promise((r) => setTimeout(r, ms));
   const pingDaemon = () => createDaemon({ webRoot, roots: [webRoot], query: fakeQuery as never, token, pingMs: 30, history: { ...history, getSessionInfo: async () => undefined } as never });
 
@@ -5767,7 +5767,7 @@ describe("keep-alive ping on a side's virtual connection (GH-263)", () => {
   });
 });
 
-describe("keep-alive counts progress (GH-760)", () => {
+describe("keep-alive counts progress (GH-760)", { tags: ["regression"] }, () => {
   const nap = (ms: number) => new Promise((r) => setTimeout(r, ms));
   const pingDaemon = () => createDaemon({ webRoot, roots: [webRoot], query: fakeQuery as never, token, pingMs: 30, history: { ...history, getSessionInfo: async () => undefined } as never });
   /** A socket that never pongs; `buffered` is read at every tick. */
@@ -5917,7 +5917,7 @@ describe("uploads after the session id changes under a running CLI", () => {
   };
   const covered = (path: string, o: { additionalDirectories?: string[] }) => !!o.additionalDirectories?.some((g) => path.startsWith(`${g}${sep}`));
 
-  it("after /clear an upload with the heir's id lands in the folder the running CLI was granted", async () => {
+  it("after /clear an upload with the heir's id lands in the folder the running CLI was granted", { tags: ["regression"] }, async () => {
     const { P, d, c, old, heir } = await setup();
     try {
       const granted = calls.at(-1)!;
@@ -5934,7 +5934,7 @@ describe("uploads after the session id changes under a running CLI", () => {
     }
   });
 
-  it("after /clear and an idle close the heir's next upload lands in the folder its next query is granted", async () => {
+  it("after /clear and an idle close the heir's next upload lands in the folder its next query is granted", { tags: ["regression"] }, async () => {
     const { P, d, c, old, heir } = await setup({ idleCloseMs: 60 });
     try {
       await c.request({ type: "session.unsubscribe", sessionId: old });
@@ -5956,7 +5956,7 @@ describe("uploads after the session id changes under a running CLI", () => {
     }
   });
 
-  it("the sweep spares the parent's folder while a live heir's CLI reads it", async () => {
+  it("the sweep spares the parent's folder while a live heir's CLI reads it", { tags: ["regression"] }, async () => {
     const { P, d, c, old, heir } = await setup({ uploadSweepFirstMs: 30, uploadSweepMs: 100 });
     try {
       const up = (await c.request({ type: "fs.upload", name: "f.txt", data: "aGk=", sessionId: heir })) as { result: { path: string } };
@@ -5980,7 +5980,7 @@ describe("upload sweep wiring", () => {
     for (const x of [join(dir, "f.txt"), dir, join(P, id)]) utimesSync(x, t, t);
     return join(P, id);
   };
-  it("sweeps orphans on a timer and spares live sessions, transcript-only sessions and sessions whose transcript read fails", async () => {
+  it("sweeps orphans on a timer and spares live sessions, transcript-only sessions and sessions whose transcript read fails", { tags: ["regression"] }, async () => {
     const P = join(mkdtempSync(join(tmpdir(), "up-")), "uploads");
     const [known, broken, orphan, later] = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
     const d = createDaemon({

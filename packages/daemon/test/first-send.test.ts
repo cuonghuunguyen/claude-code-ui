@@ -1,4 +1,5 @@
 // @module-tag user-visible
+// @module-tag smoke
 import { expect, it, vi } from "vitest";
 import { createFirstSend, sendOnce } from "../src/first-send.ts";
 

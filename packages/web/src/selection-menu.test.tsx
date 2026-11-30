@@ -82,7 +82,7 @@ it("pointerdown outside dismisses; on the menu it does not", () => {
   act(() => void q("#out")!.dispatchEvent(new Event("pointerdown", { bubbles: true })));
   expect(onDismiss).toHaveBeenCalledOnce();
 });
-it("keepOnPointerDown: pointerdown on a kept element does not dismiss; elsewhere it does", () => {
+it("keepOnPointerDown: pointerdown on a kept element does not dismiss; elsewhere it does", { tags: ["regression"] }, () => {
   mount({ keepOnPointerDown: (el) => el.id === "in" });
   act(() => void q("#in")!.dispatchEvent(new Event("pointerdown", { bubbles: true })));
   expect(onDismiss).not.toHaveBeenCalled();

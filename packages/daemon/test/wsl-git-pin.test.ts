@@ -1,4 +1,4 @@
-// @module-tag user-visible
+// @module-tag regression
 // GH-275 x #317: the repository pin (GIT_DIR, GIT_COMMON_DIR, GIT_WORK_TREE) must reach git in the distro.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";

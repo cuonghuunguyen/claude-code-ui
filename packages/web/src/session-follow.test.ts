@@ -129,7 +129,7 @@ describe("reconnect with hundreds of Sessions", () => {
     expect(t.fake.subs().filter((c) => c.msg.background)).toHaveLength(4);
   });
 
-  it("a queued Session opened before its turn keeps its hold: the queue skips it", async () => {
+  it("a queued Session opened before its turn keeps its hold: the queue skips it", { tags: ["regression"] }, async () => {
     const t = setup();
     seedMany(t);
     void t.follow.resync();

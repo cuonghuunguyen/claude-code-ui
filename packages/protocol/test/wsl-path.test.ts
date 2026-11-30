@@ -1,4 +1,5 @@
 // @module-tag contract
+// @module-tag regression
 import { describe, expect, it } from "vitest";
 import { wslHostPath, wslPathOf } from "../src/wsl-path.ts";
 

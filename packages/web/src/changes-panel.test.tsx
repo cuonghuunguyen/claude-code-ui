@@ -342,7 +342,7 @@ it("the changes pane tab shows the changed file count, like OpenCode's Files Cha
   expect(el.querySelector("[data-testid=pane-changes]")!.textContent).toBe("changes");
 });
 
-it("GH-512 PaneTabs overflows into the more menu at phone width; the selected tab stays", async () => {
+it("GH-512 PaneTabs overflows into the more menu at phone width; the selected tab stays", { tags: ["regression"] }, async () => {
   const RO = globalThis.ResizeObserver;
   const ow = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetWidth");
   const cw = Object.getOwnPropertyDescriptor(Element.prototype, "clientWidth");
@@ -630,7 +630,7 @@ it("Uncommitted lists git.diff files with kinds and +N -N; the diff is HEAD (git
   expect(el.querySelector("[data-testid=pierre-diff]")).not.toBeNull();
 });
 
-it("GH-610 an untracked addition shows U (Untracked, text-destructive), an indexed new file A (Added, text-success)", async () => {
+it("GH-610 an untracked addition shows U (Untracked, text-destructive), an indexed new file A (Added, text-success)", { tags: ["regression"] }, async () => {
   saveDiffMode("uncommitted");
   const git = { status: REPO, diff: D([{ status: "A", path: "tracked.ts", added: 1, removed: 0 }, { status: "A", path: "loose.ts", added: 1, removed: 0, untracked: true }]) };
   const client = fakeClient({ "/p/tracked.ts": "x\n", "/p/loose.ts": "y\n" }, git);

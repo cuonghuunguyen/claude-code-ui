@@ -341,7 +341,7 @@ describe("side chooser", () => {
     expect(input()!.value).toBe("/home/u/");
   });
 
-  it("a ready side's message shows as a status note in plain text; no message, no note", async () => {
+  it("a ready side's message shows as a status note in plain text; no message, no note", { tags: ["regression"] }, async () => {
     const text = "Some sessions of WSL: Ubuntu are left out: <img src=x onerror=alert(1)> <b>bold</b>";
     const { kind, click } = await renderSides(sides("ready", text));
     await click(kind("WSL"));
@@ -644,7 +644,7 @@ describe("side chooser", () => {
       expect(onStartSide).not.toHaveBeenCalled();
     });
 
-    it("a failed start of an installed side shows Retry (never again) as the one primary and Reinstall (force) as the secondary; a failed force leaves Retry (force) alone", async () => {
+    it("a failed start of an installed side shows Retry (never again) as the one primary and Reinstall (force) as the secondary; a failed force leaves Retry (force) alone", { tags: ["regression"] }, async () => {
       const start = vi.fn(async (_id: string, _setup?: string) => {}).mockRejectedValueOnce(new Error("npm failed")).mockRejectedValueOnce(new Error("npm failed again"));
       const { kind, click, byId, status } = await withCheck(chk("installed"), start);
       await click(kind("WSL"));
@@ -678,7 +678,7 @@ describe("side chooser", () => {
       expect(start.mock.calls).toEqual([["wsl:Ubuntu", "needed"], ["wsl:Ubuntu", "needed"]]);
     });
 
-    it("a failed install with a check that says install shows one primary Retry install and Check again; while it checks no button shows (GH-618)", async () => {
+    it("a failed install with a check that says install shows one primary Retry install and Check again; while it checks no button shows (GH-618)", { tags: ["regression"] }, async () => {
       let release!: () => void;
       const check = vi.fn(async (_id: string) => chk("install")).mockResolvedValueOnce(chk("install")).mockImplementationOnce(() => new Promise<SideCheck>((r) => (release = () => r(chk("install")))));
       const start = vi.fn(async (_id: string, _setup?: string) => {}).mockRejectedValueOnce(new Error("Installing claude-ui in WSL: Ubuntu failed. Check its network and npm, then retry.\nnpm ERR! 403"));
@@ -742,7 +742,7 @@ describe("side chooser", () => {
     });
 
     describe("keyboard focus", () => {
-      it("Check again hands the focus to the panel while it checks (no buttons then), then to the primary button", async () => {
+      it("Check again hands the focus to the panel while it checks (no buttons then), then to the primary button", { tags: ["regression"] }, async () => {
         let release!: () => void;
         const check = vi.fn(async (_id: string) => chk("install")).mockResolvedValueOnce(chk("install")).mockImplementationOnce(() => new Promise<SideCheck>((r) => (release = () => r(chk("install")))));
         const { kind, click, byId } = await renderSides(sides(), undefined, false, check);
@@ -757,7 +757,7 @@ describe("side chooser", () => {
         expect(document.activeElement).toBe(byId("side-install"));
       });
 
-      it("a focus elsewhere in the dialog stays put while it checks and after", async () => {
+      it("a focus elsewhere in the dialog stays put while it checks and after", { tags: ["regression"] }, async () => {
         let release!: () => void;
         const check = vi.fn(async (_id: string) => chk("install")).mockResolvedValueOnce(chk("install")).mockImplementationOnce(() => new Promise<SideCheck>((r) => (release = () => r(chk("install")))));
         const { kind, click, byId } = await renderSides(sides(), undefined, false, check);
@@ -853,7 +853,7 @@ describe("side chooser", () => {
       expect(input()!.value).toBe("/home/u/");
     });
 
-    it("Check again that finds an older hub moves the focus to Install, not the body", async () => {
+    it("Check again that finds an older hub moves the focus to Install, not the body", { tags: ["regression"] }, async () => {
       const old = Object.assign(new Error("unknown message type side.check"), { code: "unknown_type" });
       const check = vi.fn(async (_id: string) => chk("install")).mockRejectedValueOnce(new Error("timed out")).mockRejectedValueOnce(old);
       const { kind, click, byId } = await renderSides(sides(), undefined, false, check);
@@ -890,7 +890,7 @@ describe("side chooser", () => {
       expect(select.compareDocumentPosition(byId("side-check")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     });
 
-    it("the buttons are real buttons in Tab order (select, Install, Check again) and 44 px high below md", async () => {
+    it("the buttons are real buttons in Tab order (select, Install, Check again) and 44 px high below md", { tags: ["regression"] }, async () => {
       const { kind, click, byId } = await withCheck(chk("install"));
       await click(kind("WSL"));
       const order = [byId("side-target")!, byId("side-install")!, byId("side-check-again")!];

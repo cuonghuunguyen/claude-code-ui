@@ -203,7 +203,7 @@ describe("Jira over the wire", () => {
     }
   });
 
-  it("a new Jira origin clears the token, a path change keeps it, an http address is refused (GH-451)", async () => {
+  it("a new Jira origin clears the token, a path change keeps it, an http address is refused (GH-451)", { tags: ["regression"] }, async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "wtj-")));
     mkdirSync(join(root, "cfg"));
     const secretsFile = join(root, "cfg", "secrets.json");
@@ -297,7 +297,7 @@ describe("Jira over the wire", () => {
     }
   });
 
-  it("a Hub's settings sync never drops or binds this machine's Jira tokens; its own settings change does (GH-915)", async () => {
+  it("a Hub's settings sync never drops or binds this machine's Jira tokens; its own settings change does (GH-915)", { tags: ["regression"] }, async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "wtj-")));
     mkdirSync(join(root, "cfg"));
     const secretsFile = join(root, "cfg", "secrets.json");
@@ -317,7 +317,7 @@ describe("Jira over the wire", () => {
     expect(JSON.parse(readFileSync(secretsFile, "utf8")).jiraTokens).toEqual({ [OWN]: PROJECT_TOKEN });
   });
 
-  it("a token for a Project without its own Jira URL is refused and the global token stays (GH-915)", async () => {
+  it("a token for a Project without its own Jira URL is refused and the global token stays (GH-915)", { tags: ["regression"] }, async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "wtj-")));
     mkdirSync(join(root, "cfg"));
     const secretsFile = join(root, "cfg", "secrets.json");
@@ -331,7 +331,7 @@ describe("Jira over the wire", () => {
     expect(JSON.parse(readFileSync(secretsFile, "utf8"))).toMatchObject({ jiraToken: JIRA_TOKEN, jiraTokens: { "https://acme.atlassian.net": JIRA_TOKEN } });
   });
 
-  it("a stored non-local http Jira URL stays, is never sent the token and says why (GH-451)", async () => {
+  it("a stored non-local http Jira URL stays, is never sent the token and says why (GH-451)", { tags: ["regression"] }, async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "wtj-")));
     mkdirSync(join(root, "cfg"));
     const settingsFile = join(root, "cfg", "settings.json");
@@ -342,7 +342,7 @@ describe("Jira over the wire", () => {
     for (const req of [{ type: "jira.test" }, { type: "jira.search" }] as const) expect(await c.request(req)).toMatchObject({ code: "jira_not_configured", message: expect.stringContaining("https") });
     expect(jiraFetch).not.toHaveBeenCalled();
   });
-  it("a hand edit of settings.json to another host never sends the token (GH-487)", async () => {
+  it("a hand edit of settings.json to another host never sends the token (GH-487)", { tags: ["regression"] }, async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "wtj-")));
     mkdirSync(join(root, "cfg"));
     const settingsFile = join(root, "cfg", "settings.json");
@@ -381,7 +381,7 @@ describe("Jira over the wire", () => {
     for (const text of [...c.raw, ...logs]) expect(text).not.toContain(JIRA_TOKEN);
   });
 
-  it("a crash between the URL write and the token clear leaves a token that is never sent (GH-487)", async () => {
+  it("a crash between the URL write and the token clear leaves a token that is never sent (GH-487)", { tags: ["regression"] }, async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "wtj-")));
     mkdirSync(join(root, "cfg"));
     fake = await fakeJira({ auth: `Bearer ${JIRA_TOKEN}`, issues: [] });
@@ -395,7 +395,7 @@ describe("Jira over the wire", () => {
     expect(fakeB.requests).toEqual([]);
   });
 
-  it("an old-format secrets.json token is not sent, is reported as reset and must be entered again (GH-487)", async () => {
+  it("an old-format secrets.json token is not sent, is reported as reset and must be entered again (GH-487)", { tags: ["regression"] }, async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "wtj-")));
     mkdirSync(join(root, "cfg"));
     const secretsFile = join(root, "cfg", "secrets.json");

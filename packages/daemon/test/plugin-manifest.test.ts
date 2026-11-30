@@ -1,4 +1,4 @@
-// @module-tag user-visible
+// @module-tag contract
 // GH-454: the orchestration plugin's manifests and agent files.
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";

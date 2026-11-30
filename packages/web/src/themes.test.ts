@@ -69,7 +69,7 @@ describe("swatchOf", () => {
 
 describe("palette contrast", () => {
   // Active tab / chip surface (side) must stand off the bar (bg); text needs 4.5:1 with a margin; title text must read above subtitle text.
-  it.each(THEMES.slice(1).flatMap((t) => (["light", "dark"] as const).filter((m) => t[m]).map((m) => [t.id, m] as const)))("%s %s", (id, mode) => {
+  it.each(THEMES.slice(1).flatMap((t) => (["light", "dark"] as const).filter((m) => t[m]).map((m) => [t.id, m] as const)))("%s %s", { tags: ["regression"] }, (id, mode) => {
     const p = THEMES.find((t) => t.id === id)![mode]!;
     expect(ratio(p.side, p.bg), "side on bg").toBeGreaterThanOrEqual(1.1);
     expect(lum(p.side) < lum(p.bg), "light side darker than bg, dark side lighter").toBe(mode === "light");

@@ -290,7 +290,7 @@ describe("Session", () => {
     expect(snapshot.aux.every((a) => "ref" in a.part)).toBe(true);
   });
 
-  it("snapshot and page leave out large media; media() returns it; live events keep it (GH-274)", () => {
+  it("snapshot and page leave out large media; media() returns it; live events keep it (GH-274)", { tags: ["regression"] }, () => {
     const data = "iVBOR".repeat(4000);
     const png = `data:image/png;base64,${data}`;
     const msg = (type: string, uuid: string, content: unknown, extra: object = {}) => ({ type, uuid, session_id: "s", parent_tool_use_id: null, message: { role: type, content, ...extra } });
@@ -593,7 +593,7 @@ describe("Session", () => {
     ]);
   });
 
-  describe.skipIf(!canSymlink)("Shared folders of a worker (GH-755)", () => {
+  describe.skipIf(!canSymlink)("Shared folders of a worker (GH-755)", { tags: ["regression"] }, () => {
     it("a worker query gets the shared folder as a working directory, next to the upload folder; a user session and a worker in a plain folder do not", () => {
       const { wt, shared } = sharedFixture();
       started({ query: fakeQuery as never, worker: () => true, uploadDir: () => "/up/x" }, wt);
@@ -873,7 +873,7 @@ describe("Session /clear", () => {
     expect(heirs[0]!.untitled()).toBe(false);
   });
 
-  it("the new session after /clear reads the output of a shell started before it", async () => {
+  it("the new session after /clear reads the output of a shell started before it", { tags: ["regression"] }, async () => {
     const heirs: Session[] = [];
     const s = new Session("/repo", { query: clearQuery as never, onCleared: (h) => heirs.push(h) });
     const events: Event[] = [];
@@ -1626,7 +1626,7 @@ describe("Session context usage", () => {
     expect(onLimitStop).not.toHaveBeenCalled();
   });
 
-  it("setLimitStop emits limit_stop, the next turn clears it, the snapshot carries it (GH-305)", async () => {
+  it("setLimitStop emits limit_stop, the next turn clears it, the snapshot carries it (GH-305)", { tags: ["regression"] }, async () => {
     const s = new Session("/tmp", { query: fakeQuery as never });
     const events: Event[] = [];
     s.subscribe(0, (e) => events.push(e));
@@ -1740,7 +1740,7 @@ describe("Session context usage", () => {
     expect(usageCalls.at(-1)!.options).toMatchObject({ resume: id, resumeSessionAt: firstTurnLastAssistant, persistSession: false });
   });
 
-  describe("a call-less task-notification in the transcript (GH-513)", () => {
+  describe("a call-less task-notification in the transcript (GH-513)", { tags: ["regression"] }, () => {
     const rec = (uuid: string, content: string) => ({ type: "user", uuid, session_id: "x", message: { role: "user", content }, parent_tool_use_id: null, parent_agent_id: null });
     const own = "<task-notification>\n<task-id>t1</task-id>\n<task-type>artifact-auto-react</task-type>\n<summary>artifact auto-reply subscriptions paused by the interrupt</summary>\n</task-notification>";
     const monitor = "<task-notification>\n<task-id>t2</task-id>\n<summary>Monitor event: build finished</summary>\n<event>done</event>\n</task-notification>";
@@ -2041,7 +2041,7 @@ describe("self-started turn and sync", () => {
   });
 });
 
-describe("Session event log (GH-139)", () => {
+describe("Session event log (GH-139)", { tags: ["regression"] }, () => {
   const N = 1000;
   const make = () => {
     let release!: () => void;
@@ -2407,7 +2407,7 @@ describe("Session bash mode in the background (GH-485)", () => {
     expect(u.ctl.killed).toBe(1);
   });
 
-  it("a notice of a command that ended during the /clear turn is dropped and starts no turn in the old session", async () => {
+  it("a notice of a command that ended during the /clear turn is dropped and starts no turn in the old session", { tags: ["regression"] }, async () => {
     const t = setup(clearQuery);
     t.s.prompt("hi");
     await until(t.events, (e) => e.part.type === "turn_result");
@@ -2995,7 +2995,7 @@ describe("shellOutput of a restored session (GH-442)", () => {
   });
 });
 
-describe("Next for you (GH-305)", () => {
+describe("Next for you (GH-305)", { tags: ["regression"] }, () => {
   const result = () => ({ type: "result", subtype: "success", uuid: randomUUID(), session_id: "x", is_error: false, duration_ms: 1, total_cost_usd: 0, result: "", usage: { input_tokens: 0, output_tokens: 0 }, permission_denials: [] });
   async function setup(opts: ConstructorParameters<typeof Session>[1] = {}) {
     let next!: (m: unknown) => void;

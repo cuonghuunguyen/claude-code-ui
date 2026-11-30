@@ -145,7 +145,7 @@ it("startSession sends the draft token and the effort (recorded as the Project's
   expect(requests[0]).not.toHaveProperty("draft");
 });
 
-it("startSession spends the draft token as soon as session.create replied, before the prompt; a reused session does not spend another", async () => {
+it("startSession spends the draft token as soon as session.create replied, before the prompt; a reused session does not spend another", { tags: ["regression"] }, async () => {
   const order: string[] = [];
   const request = vi.fn(async (msg: { type: string }) => {
     order.push(msg.type);

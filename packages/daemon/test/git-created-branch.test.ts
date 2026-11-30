@@ -101,14 +101,14 @@ describe("Created branch marker", () => {
     }
   });
 
-  it("marker write retries a held config.lock and succeeds", async () => {
+  it("marker write retries a held config.lock and succeeds", { tags: ["regression"] }, async () => {
     const { main, opts } = plain();
     lockConfig(2);
     await createWorktree(main, { ...opts, name: "retry", branch: "retry" });
     expect(marked(main, "retry")).toBe(true);
   });
 
-  it("marker write failing 5 times: create succeeds, warning logged, the branch is kept on remove", async () => {
+  it("marker write failing 5 times: create succeeds, warning logged, the branch is kept on remove", { tags: ["regression"] }, async () => {
     const { main, opts } = plain();
     lockConfig(5);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -123,7 +123,7 @@ describe("Created branch marker", () => {
     }
   });
 
-  it("rollback when onCreated throws on a remote checkout deletes the new tracking branch and the worktree, keeps the remote ref", async () => {
+  it("rollback when onCreated throws on a remote checkout deletes the new tracking branch and the worktree, keeps the remote ref", { tags: ["regression"] }, async () => {
     const { main, opts } = plain();
     const o = join(realpathSync(mkdtempSync(join(tmpdir(), "wtcb-o-"))), "o.git");
     run(main, "init", "-q", "--bare", "-b", "main", o);
@@ -147,7 +147,7 @@ describe("Created branch marker", () => {
     expect(out(main, "worktree", "list", "--porcelain").includes("worktrees")).toBe(false);
   });
 
-  it("a worktree-* branch checked out through the Branch tab is marked false and survives removal", async () => {
+  it("a worktree-* branch checked out through the Branch tab is marked false and survives removal", { tags: ["regression"] }, async () => {
     const { main, opts } = plain();
     run(main, "branch", "worktree-mine");
     const r = await createWorktree(main, { ...opts, checkout: "refs/heads/worktree-mine" });
@@ -160,7 +160,7 @@ describe("Created branch marker", () => {
     expect(has(main, "worktree-old")).toBe(false);
   });
 
-  it("a worktree-* checkout whose false mark cannot be written is undone: no worktree, the branch stays", async () => {
+  it("a worktree-* checkout whose false mark cannot be written is undone: no worktree, the branch stays", { tags: ["regression"] }, async () => {
     const { main, opts } = plain();
     run(main, "branch", "worktree-mine");
     lockConfig(5);

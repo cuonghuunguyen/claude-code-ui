@@ -54,7 +54,7 @@ it("shows Always allow next to Allow and retry, only with a handler, on a classi
   expect(q("allow-and-retry")?.textContent).toBe("Allowed once");
 });
 
-it("a denied step inside an inline task shows the reason but no Allow and retry or Always allow; one inside a normal subagent keeps both (GH-791)", async () => {
+it("a denied step inside an inline task shows the reason but no Allow and retry or Always allow; one inside a normal subagent keeps both (GH-791)", { tags: ["regression"] }, async () => {
   const h = async () => {};
   const inlineCall = { type: "tool_call", id: "i1", toolUseId: "i1", tool: "mcp__claude-ui__inline_task", input: { text: "x" }, status: "running" } as ToolCall;
   const step = call({ id: "s1", toolUseId: "s1", parentId: "i1" });

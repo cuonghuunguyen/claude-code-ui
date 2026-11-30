@@ -1,4 +1,4 @@
-// @module-tag user-visible
+// @module-tag regression
 // git.status requests for one folder that arrive while its read runs share that read (one set of git processes, not one per request).
 import { mkdtempSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";

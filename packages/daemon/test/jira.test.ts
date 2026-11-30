@@ -54,7 +54,7 @@ describe("createJira", () => {
     expect((await j.search("dark")).map((t) => t.key)).toEqual(["PRJ-2"]);
   });
 
-  it("search: key-shaped text with no such ticket runs the summary search", async () => {
+  it("search: key-shaped text with no such ticket runs the summary search", { tags: ["regression"] }, async () => {
     fake = await fakeJira({ auth: `Bearer ${TOKEN}`, issues: [{ key: "PRJ-7", type: "Bug", summary: "fix 123 crash on save", status: "To Do" }] });
     const j = createJira({ config: () => ({ url: fake!.url, email: "" }), token: () => TOKEN });
     expect((await j.search("fix-123")).map((t) => t.key)).toEqual(["PRJ-7"]);
@@ -106,7 +106,7 @@ describe("createJira", () => {
     expect(failed.code).toBe("jira_failed");
     expect(failed.message).toContain("forced 500");
   });
-  it("never sends the token to another origin than the one it was saved for (GH-487)", async () => {
+  it("never sends the token to another origin than the one it was saved for (GH-487)", { tags: ["regression"] }, async () => {
     fake = await fakeJira({ auth: `Bearer ${TOKEN}`, issues: ISSUES });
     const s = createSecrets();
     s.setJiraToken(TOKEN, "https://jira.example.com");

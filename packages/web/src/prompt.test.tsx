@@ -252,7 +252,7 @@ const fileEvent = (box: HTMLElement, type: "paste" | "drop", files: File[], dirs
   return e;
 };
 
-it.each(["paste", "drop"] as const)("GH-613: a folder %s with a file is skipped with an error; the file is attached, its name not inserted as text", async (type) => {
+it.each(["paste", "drop"] as const)("GH-613: a folder %s with a file is skipped with an error; the file is attached, its name not inserted as text", { tags: ["regression"] }, async (type) => {
   const onUpload = vi.fn(async (f: File) => `/u/${f.name}`);
   const { box, $ } = await render({ onUpload });
   const e = fileEvent(type === "paste" ? box : box.parentElement!, type, [new File(["hi"], "a.txt", { type: "text/plain" })], ["dir"]);
@@ -1059,7 +1059,7 @@ it("GH-77: Edit takes the message back before the typed text; the chip button de
   expect(el.querySelectorAll('[data-testid="image-strip"] img, img[alt]').length).toBeGreaterThan(0);
 });
 
-it("a taken-back message deleted from the box stays deleted when the hidden tab shows again", async () => {
+it("a taken-back message deleted from the box stays deleted when the hidden tab shows again", { tags: ["regression"] }, async () => {
   const onDequeue = vi.fn(async () => ({ text: "old text", images: [] }));
   const { box, el, rerender } = await render({ onDequeue }, queueView([{ id: "q1", text: "old text", imageCount: 0 }]));
   await act(async () => void (el.querySelector('[aria-label="Edit: old text"]') as HTMLElement).click());
@@ -1192,7 +1192,7 @@ it("GH-77: after Delete of the first of two chips focus moves to the next Delete
   expect(document.activeElement?.getAttribute("aria-label")).toBe("Delete: two");
 });
 
-it("GH-443: bash mode while a turn runs: Enter calls onBash, box clears, no error, nothing steers or queues", async () => {
+it("GH-443: bash mode while a turn runs: Enter calls onBash, box clears, no error, nothing steers or queues", { tags: ["regression"] }, async () => {
   const onBash = vi.fn(async () => ({ itemId: "q1" }));
   const onQueue = vi.fn(async () => {});
   const onPrompt = vi.fn(async () => {});
@@ -1208,7 +1208,7 @@ it("GH-443: bash mode while a turn runs: Enter calls onBash, box clears, no erro
   expect(onPrompt).not.toHaveBeenCalled();
 });
 
-it("GH-443: bash mode while blocked (external turn) still sends the command", async () => {
+it("GH-443: bash mode while blocked (external turn) still sends the command", { tags: ["regression"] }, async () => {
   const onBash = vi.fn(async () => ({ itemId: "q1" }));
   const view = applyEvent(emptySession(), { type: "event", sessionId: "s1", seq: 1, part: { type: "external_turn", id: "external_turn", running: true } });
   const { box, $ } = await render({ onBash, onQueue: async () => {} }, view);
@@ -1220,7 +1220,7 @@ it("GH-443: bash mode while blocked (external turn) still sends the command", as
   expect($("prompt-error")).toBeNull();
 });
 
-it("GH-443: Edit of a bash chip: empty box -> bash mode with the command; typed text -> !cmd line in prompt mode", async () => {
+it("GH-443: Edit of a bash chip: empty box -> bash mode with the command; typed text -> !cmd line in prompt mode", { tags: ["regression"] }, async () => {
   const onDequeue = vi.fn(async () => ({ text: "ls -la", images: [], bash: true }));
   const view = queueView([{ id: "q1", text: "ls -la", imageCount: 0, bash: true }]);
   const a = await render({ onDequeue }, view);
@@ -1242,7 +1242,7 @@ it("GH-443: Edit of a bash chip: empty box -> bash mode with the command; typed 
   expect(c.$("bash-mode")).not.toBeNull();
 });
 
-it("GH-443: bash chip Send now is disabled while a turn runs or background work shows (idle, working), enabled when idle", async () => {
+it("GH-443: bash chip Send now is disabled while a turn runs or background work shows (idle, working), enabled when idle", { tags: ["regression"] }, async () => {
   const onSendQueued = vi.fn(async () => {});
   const items = [{ id: "q1", text: "ls", imageCount: 0, bash: true as const }];
   const a = await render({ onSendQueued }, queueView(items, "running"));
@@ -1263,7 +1263,7 @@ it("GH-443: bash chip Send now is disabled while a turn runs or background work 
   expect((c.el.querySelector('[aria-label="Send now: ! ls"]') as HTMLElement).getAttribute("aria-disabled")).toBe("true");
 });
 
-it("GH-443: the bash placeholder while busy is accurate (no Esc to exit: Esc stops the turn)", async () => {
+it("GH-443: the bash placeholder while busy is accurate (no Esc to exit: Esc stops the turn)", { tags: ["regression"] }, async () => {
   const { box } = await render({ onBash: async () => {}, onQueue: async () => {} }, { ...emptySession(), state: "running" });
   await key(box, { key: "!" });
   expect(box.placeholder).toBe("Queue a shell command: it runs when the current work ends");
@@ -1541,7 +1541,7 @@ it("/btw alone asks for a question and opens nothing", async () => {
   expect(d.el.querySelector('[data-testid="prompt-error"]')?.textContent).toContain("Type a question after /btw");
 });
 
-it("GH-908 a refused Aside shows the reason and leaves the box empty, so the next /btw is not appended to the old one", async () => {
+it("GH-908 a refused Aside shows the reason and leaves the box empty, so the next /btw is not appended to the old one", { tags: ["regression"] }, async () => {
   const onAside = vi.fn(() => Promise.reject(new Error("An aside needs a reply in this session first")));
   const d = await render({ onAside });
   await type(d.box, "/btw hi");

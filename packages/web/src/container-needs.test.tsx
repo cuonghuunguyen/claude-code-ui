@@ -72,7 +72,7 @@ describe("What this container needs", () => {
 describe("side panel, Docker", () => {
   const side = (o: Partial<SideInfo> = {}): SideInfo => ({ id: "docker:dev", label: "Docker: dev", state: "off", ...o });
 
-  it("bundle with parts download says the host must download them; cached or unknown shows the plain bundle", async () => {
+  it("bundle with parts download says the host must download them; cached or unknown shows the plain bundle", { tags: ["regression"] }, async () => {
     const rowOf = async (parts?: "cached" | "download") => {
       document.body.innerHTML = "";
       await mount(<SidePanel side={side()} state={{ check: { ...bundleCheck, facts: { ...bundleCheck.facts, install: { method: "bundle", ...(parts && { parts }) } } } }} onRun={() => {}} onCheck={() => {}} />);

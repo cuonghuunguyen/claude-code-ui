@@ -299,7 +299,7 @@ describe.skipIf(process.platform === "win32")("queued bash commands", { timeout:
     return () => c.request({ type: "permission.respond", requestId: (req as any).part.requestId, decision: "allow" });
   }
 
-  it("session.bash during a turn is queued (itemId, bash chip), runs when the turn ends, output as a bash part, chip gone", async () => {
+  it("session.bash during a turn is queued (itemId, bash chip), runs when the turn ends, output as a bash part, chip gone", { tags: ["regression"] }, async () => {
     const h = await harness(permissionQuery);
     const c = await h.client();
     const id = await h.session(c);
@@ -316,7 +316,7 @@ describe.skipIf(process.platform === "win32")("queued bash commands", { timeout:
     c.ws.close();
   });
 
-  it("mixed queue prompt, bash, prompt runs in submit order", async () => {
+  it("mixed queue prompt, bash, prompt runs in submit order", { tags: ["regression"] }, async () => {
     const h = await harness(permissionQuery);
     const c = await h.client();
     const id = await h.session(c);
@@ -342,7 +342,7 @@ describe.skipIf(process.platform === "win32")("queued bash commands", { timeout:
     c.ws.close();
   });
 
-  it("dequeue of a bash item returns bash: true", async () => {
+  it("dequeue of a bash item returns bash: true", { tags: ["regression"] }, async () => {
     const h = await harness(permissionQuery);
     const c = await h.client();
     const id = await h.session(c);
@@ -354,7 +354,7 @@ describe.skipIf(process.platform === "win32")("queued bash commands", { timeout:
     c.ws.close();
   });
 
-  it("Send now of a bash item during a turn: session_busy, item stays", async () => {
+  it("Send now of a bash item during a turn: session_busy, item stays", { tags: ["regression"] }, async () => {
     const h = await harness(permissionQuery);
     const c = await h.client();
     const id = await h.session(c);
@@ -367,7 +367,7 @@ describe.skipIf(process.platform === "win32")("queued bash commands", { timeout:
     c.ws.close();
   });
 
-  it("Send now of a bash item on an idle session (a held queue) runs it at once and does not release a usage-limit pause", async () => {
+  it("Send now of a bash item on an idle session (a held queue) runs it at once and does not release a usage-limit pause", { tags: ["regression"] }, async () => {
     limitState.repeatEvent = true;
     limitState.continueHits = false;
     limitState.inSeconds = 60;
@@ -395,7 +395,7 @@ describe.skipIf(process.platform === "win32")("queued bash commands", { timeout:
     c.ws.close();
   });
 
-  it("session.bash failures other than busy still fail: empty => bad_command; folder outside roots => cwd_not_allowed; nothing queued", async () => {
+  it("session.bash failures other than busy still fail: empty => bad_command; folder outside roots => cwd_not_allowed; nothing queued", { tags: ["regression"] }, async () => {
     const h = await harness(permissionQuery);
     const c = await h.client();
     const gone = join(h.dir, "gone");
@@ -409,7 +409,7 @@ describe.skipIf(process.platform === "win32")("queued bash commands", { timeout:
     c.ws.close();
   });
 
-  it("session.bash while the queue sends a prompt (sync pending) queues behind it, in submit order", async () => {
+  it("session.bash while the queue sends a prompt (sync pending) queues behind it, in submit order", { tags: ["regression"] }, async () => {
     const gates: (() => void)[] = [];
     const real = Session.prototype.sync;
     let gated = false;
@@ -441,7 +441,7 @@ describe.skipIf(process.platform === "win32")("queued bash commands", { timeout:
     }
   });
 
-  it("a queued bash item that fails stays at the head with its error on the chip", async () => {
+  it("a queued bash item that fails stays at the head with its error on the chip", { tags: ["regression"] }, async () => {
     const h = await harness(permissionQuery);
     const c = await h.client();
     const gone = join(h.dir, "gone2");

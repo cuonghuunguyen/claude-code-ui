@@ -1,4 +1,4 @@
-// @module-tag user-visible
+// @module-tag regression
 // @vitest-environment jsdom
 import { omittedImage } from "@claude-ui/protocol";
 import { act } from "react";

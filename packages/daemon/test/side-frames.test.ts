@@ -41,7 +41,7 @@ async function setup(o: { before?: string; maxLineChars?: number } = {}) {
   return { sides, feed, got, shown, proves, conn, stdout };
 }
 
-describe("side frames (GH-278)", () => {
+describe("side frames (GH-278)", { tags: ["regression"] }, () => {
   let err: ReturnType<typeof vi.spyOn>;
   const rejections: unknown[] = [];
   const onRejection = (e: unknown) => rejections.push(e);

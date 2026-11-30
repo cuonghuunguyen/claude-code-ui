@@ -143,7 +143,7 @@ function CloseHost({ onClose = () => {}, onSelect = () => {}, onCloseGroup = () 
   return <TabsBar {...noop} compact tabs={tabs} activeId="b1" info={(id) => INFO2[id]!} onSelect={onSelect} onCloseGroup={onCloseGroup} onClose={(id) => { onClose(id); setTabs((t) => t.filter((x) => x !== id)); }} />;
 }
 
-it("GH-277 compact: each group menu row has a visible close item labelled Close <title>", async () => {
+it("GH-277 compact: each group menu row has a visible close item labelled Close <title>", { tags: ["regression"] }, async () => {
   const el = await mount(<TabsBar {...noop} compact tabs={["a1", "a2", "b1"]} activeId="b1" info={(id) => INFO2[id]!} />);
   await act(async () => chip(el, A).click());
   await settle();
@@ -158,7 +158,7 @@ it("GH-277 compact: each group menu row has a visible close item labelled Close 
   }
 });
 
-it("GH-277 compact: clicking a row's close item calls onClose with that id only, not Close group, and keeps the menu open", async () => {
+it("GH-277 compact: clicking a row's close item calls onClose with that id only, not Close group, and keeps the menu open", { tags: ["regression"] }, async () => {
   const onClose = vi.fn();
   const onSelect = vi.fn();
   const onCloseGroup = vi.fn();
@@ -173,7 +173,7 @@ it("GH-277 compact: clicking a row's close item calls onClose with that id only,
   expect(menu()).not.toBeNull();
 });
 
-it("GH-277 compact: closing one row updates the menu and the chip count drops by one", async () => {
+it("GH-277 compact: closing one row updates the menu and the chip count drops by one", { tags: ["regression"] }, async () => {
   const el = await mount(<CloseHost />);
   expect(chip(el, A).textContent).toMatch(/3$/);
   await act(async () => chip(el, A).click());
@@ -186,7 +186,7 @@ it("GH-277 compact: closing one row updates the menu and the chip count drops by
   expect(chip(el, A).getAttribute("aria-label")).toMatch(/, 2 tabs/);
 });
 
-it("GH-277 compact, keyboard: ArrowDown reaches the close item, Enter closes that tab, focus moves to the next row's close item", async () => {
+it("GH-277 compact, keyboard: ArrowDown reaches the close item, Enter closes that tab, focus moves to the next row's close item", { tags: ["regression"] }, async () => {
   const el = await mount(<CloseHost />);
   await act(async () => chip(el, A).focus());
   await keydown(chip(el, A), "ArrowDown");
@@ -210,7 +210,7 @@ it("GH-277 compact, keyboard: ArrowDown reaches the close item, Enter closes tha
   expect(document.activeElement).not.toBe(document.body);
 });
 
-it("GH-277 compact: closing the last tab of a group with its close item leaves focus on a control", async () => {
+it("GH-277 compact: closing the last tab of a group with its close item leaves focus on a control", { tags: ["regression"] }, async () => {
   function Host() {
     const [tabs, setTabs] = useState(["a1", "b1"]);
     return <TabsBar {...noop} compact tabs={tabs} activeId={tabs[tabs.length - 1]} onClose={(id) => setTabs((t) => t.filter((x) => x !== id))} info={(id) => INFO2[id]!} />;
@@ -224,7 +224,7 @@ it("GH-277 compact: closing the last tab of a group with its close item leaves f
   expect(document.activeElement).not.toBe(document.body);
 });
 
-it("GH-277 not compact: the chip context menu lists the group's tabs with close items; closing one keeps the menu open", async () => {
+it("GH-277 not compact: the chip context menu lists the group's tabs with close items; closing one keeps the menu open", { tags: ["regression"] }, async () => {
   const onClose = vi.fn();
   const onSelect = vi.fn();
   const el = await mount(<TabsBar {...noop} tabs={["a1", "a2", "b1"]} activeId="b1" info={(id) => INFO2[id]!} onClose={onClose} onSelect={onSelect} />);
@@ -242,7 +242,7 @@ it("GH-277 not compact: the chip context menu lists the group's tabs with close 
   expect(menu()).not.toBeNull();
 });
 
-it("GH-277 not compact: a collapsed group's context menu still lists its tabs", async () => {
+it("GH-277 not compact: a collapsed group's context menu still lists its tabs", { tags: ["regression"] }, async () => {
   const el = await mount(<TabsBar {...noop} tabs={["a1", "a2", "b1"]} activeId="b1" info={(id) => INFO2[id]!} />);
   await act(async () => chip(el, A).click());
   await act(async () => void chip(el, A).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: 5, clientY: 5 })));

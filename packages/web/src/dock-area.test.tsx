@@ -308,7 +308,7 @@ it("GH-402 DropStrip with `accepts` takes a strip tab drag", async () => {
   expect(onDropTab).toHaveBeenCalled();
 });
 
-it("GH-512 a narrow side header puts the last panes into the more menu; the active pane stays a tab", async () => {
+it("GH-512 a narrow side header puts the last panes into the more menu; the active pane stays a tab", { tags: ["regression"] }, async () => {
   const RO = globalThis.ResizeObserver;
   const ow = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetWidth");
   const cw = Object.getOwnPropertyDescriptor(Element.prototype, "clientWidth");

@@ -1,4 +1,5 @@
 // @module-tag user-visible
+// @module-tag smoke
 // GH-549 / ADR 0009: Hub restart reattach, several Hubs on one Hub and updates of an SSH Side. In-process attach servers, fake timers, no ssh.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EventEmitter } from "node:events";

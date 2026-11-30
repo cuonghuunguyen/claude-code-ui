@@ -53,7 +53,7 @@ it("the shipped skill has a description and yields a non-empty system text", () 
   expect(visualizeSystem(dir)).toEqual(expect.stringMatching(/\S/));
 });
 
-it("visualizeSystem for OpenCode puts the HTML in the fence (no uploads folder, no file write); the Claude text is unchanged; a drifted SKILL.md falls back untransformed", () => {
+it("visualizeSystem for OpenCode puts the HTML in the fence (no uploads folder, no file write); the Claude text is unchanged; a drifted SKILL.md falls back untransformed", { tags: ["regression"] }, () => {
   const dir = visualizePluginDir()!;
   const oc = visualizeSystem(dir, "opencode")!;
   expect(oc).not.toMatch(/Write tool|<session id>|additional working directory|uploads\//);

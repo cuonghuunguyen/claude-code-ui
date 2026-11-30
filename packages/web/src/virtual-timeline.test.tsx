@@ -408,7 +408,7 @@ it("a rewind that removes later items leaves the timeline at the bottom of what 
   expect(text()).not.toContain("message 60");
 });
 
-it("the virtualizer's own re-renders (scroll start and end, a hidden tab shown again and scrolled back) render no item again (GH-51)", async () => {
+it("the virtualizer's own re-renders (scroll start and end, a hidden tab shown again and scrolled back) render no item again (GH-51)", { tags: ["regression"] }, async () => {
   const items = Array.from({ length: 100 }, (_, i) => `item ${i}`);
   const rendered: string[] = [];
   const renderItem = (item: string) => (rendered.push(item), <p>{item}</p>);

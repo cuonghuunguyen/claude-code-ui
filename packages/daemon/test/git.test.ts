@@ -1131,7 +1131,7 @@ describe("gitLog / gitShow / gitFileAt", () => {
   }
 
   // A `git` shell-script wrapper first on PATH: node cannot spawn an extensionless script on Windows (no shell, no .cmd lookup).
-  it.skipIf(process.platform === "win32")("passes user text to git only as one value after the option terminators", async () => {
+  it.skipIf(process.platform === "win32")("passes user text to git only as one value after the option terminators", { tags: ["regression"] }, async () => {
     const r = graphRepo();
     const calls = await recorded(async () => {
       await gitLog(r.dir, { ref: "refs/heads/f", author: "-x y", text: "--all -p", allowed: all });
@@ -1250,7 +1250,7 @@ describe("gitLog / gitShow / gitFileAt", () => {
     await expect(gitShow(sub, r.c1, inSub)).rejects.toMatchObject({ code: "cwd_not_allowed" });
     await expect(gitFileAt(sub, r.c1, "a.txt", inSub, 1000)).rejects.toMatchObject({ code: "cwd_not_allowed" });
   });
-  it.skipIf(process.platform === "win32")("git.log page 0, git.commit and a file diff each run at most 2 git processes", async () => {
+  it.skipIf(process.platform === "win32")("git.log page 0, git.commit and a file diff each run at most 2 git processes", { tags: ["regression"] }, async () => {
     // One repository built (about 15 git processes, seconds under a full suite) and copied: each step needs a folder no cache has seen.
     const r = graphRepo();
     const copy = () => {
@@ -1267,7 +1267,7 @@ describe("gitLog / gitShow / gitFileAt", () => {
     expect((await recorded(() => Promise.all([gitFileAt(d5, r.c1, "a.txt", all, 1000), gitFileAt(d5, r.c3, "a.txt", all, 1000)]))).length).toBeLessThanOrEqual(2);
   });
 
-  it.skipIf(process.platform === "win32")("a repeated git.log with unchanged refs runs no git process; a commit, branch or tag reads again", async () => {
+  it.skipIf(process.platform === "win32")("a repeated git.log with unchanged refs runs no git process; a commit, branch or tag reads again", { tags: ["regression"] }, async () => {
     const r = graphRepo();
     const first = await gitLog(r.dir, { allowed: all });
     const again = await recorded(() => gitLog(r.dir, { allowed: all }));
@@ -1289,13 +1289,13 @@ describe("gitLog / gitShow / gitFileAt", () => {
     expect((await gitLog(r.dir, { allowed: all }))!.commits[0]!.refs).toContain("refs/tags/t9");
   });
 
-  it.skipIf(process.platform === "win32")("fresh skips the page cache", async () => {
+  it.skipIf(process.platform === "win32")("fresh skips the page cache", { tags: ["regression"] }, async () => {
     const r = graphRepo();
     await gitLog(r.dir, { allowed: all });
     expect((await recorded(() => gitLog(r.dir, { allowed: all, fresh: true }))).length).toBeGreaterThanOrEqual(1);
   });
 
-  it("refsStamp changes on commit, branch create and delete, checkout, tag and pack-refs; not on a working-tree edit", async () => {
+  it("refsStamp changes on commit, branch create and delete, checkout, tag and pack-refs; not on a working-tree edit", { tags: ["regression"] }, async () => {
     const r = graphRepo();
     const tick = () => new Promise((res) => setTimeout(res, 30));
     let last = await refsStamp(r.dir);
@@ -1319,7 +1319,7 @@ describe("gitLog / gitShow / gitFileAt", () => {
     expect(await refsStamp(mkdtempSync(join(tmpdir(), "nogit-")))).toBe("-");
   });
 
-  it("page 0 carries head and refs: head is refs/heads/main attached, absent detached", async () => {
+  it("page 0 carries head and refs: head is refs/heads/main attached, absent detached", { tags: ["regression"] }, async () => {
     const r = graphRepo();
     const a = (await gitLog(r.dir, { allowed: all }))!;
     expect(a.head).toBe("refs/heads/main");
@@ -1333,7 +1333,7 @@ describe("gitLog / gitShow / gitFileAt", () => {
     expect(d.refs).toBeTypeOf("string");
   });
 
-  it.skipIf(process.platform === "win32")("gitShow has no refs and is cached by hash; an unknown or non-commit hash is not_found", async () => {
+  it.skipIf(process.platform === "win32")("gitShow has no refs and is cached by hash; an unknown or non-commit hash is not_found", { tags: ["regression"] }, async () => {
     const r = graphRepo();
     const c = (await gitShow(r.dir, r.c3, all))!;
     expect(c.refs).toEqual([]);
@@ -1356,7 +1356,7 @@ describe("gitLog / gitShow / gitFileAt", () => {
     await expect(gitFileAt(r.dir, h, "we\nnone.txt", all, 1000)).rejects.toMatchObject({ code: "not_found" });
   });
 
-  it("an empty .git folder in a project does not show the repository above the roots", async () => {
+  it("an empty .git folder in a project does not show the repository above the roots", { tags: ["regression"] }, async () => {
     const outer = graphRepo();
     const roots = join(outer.dir, "roots");
     const proj = join(roots, "proj");
@@ -1371,7 +1371,7 @@ describe("gitLog / gitShow / gitFileAt", () => {
   });
 
 
-  describe("git runs on the repository that was validated (GH-290)", () => {
+  describe("git runs on the repository that was validated (GH-290)", { tags: ["regression"] }, () => {
     const seenEnv = async (fn: () => Promise<unknown>) => {
       const envs: NodeJS.ProcessEnv[] = [];
       setGitRunner(async (o: GitRunOptions) => {
@@ -1523,7 +1523,7 @@ describe("gitLog / gitShow / gitFileAt", () => {
     });
   });
 
-  describe.skipIf(process.platform === "win32")("gitEscapes (GH-290)", () => {
+  describe.skipIf(process.platform === "win32")("gitEscapes (GH-290)", { tags: ["regression"] }, () => {
     const mk = () => {
       const base = realpathSync(mkdtempSync(join(tmpdir(), "esc-")));
       const roots = join(base, "roots");
@@ -1575,12 +1575,12 @@ describe("gitLog / gitShow / gitFileAt", () => {
       const d = realpathSync(mkdtempSync(join(tmpdir(), "gh282-")));
       return d;
     };
-    it("a .git file without a gitdir line counts as outside the roots (fail closed)", async () => {
+    it("a .git file without a gitdir line counts as outside the roots (fail closed)", { tags: ["regression"] }, async () => {
       const d = proj();
       writeFileSync(join(d, ".git"), "nonsense\n");
       expect(await gitEscapes(d, () => true)).toBe(true);
     });
-    it("a gitdir to another UNC share is not resolved on Windows, and the repository counts as outside", async () => {
+    it("a gitdir to another UNC share is not resolved on Windows, and the repository counts as outside", { tags: ["regression"] }, async () => {
       const d = proj();
       writeFileSync(join(d, ".git"), "gitdir: \\\\evil-gh282\\share\\x\n");
       const orig = Object.getOwnPropertyDescriptor(process, "platform")!;
@@ -1594,7 +1594,7 @@ describe("gitLog / gitShow / gitFileAt", () => {
     });
   });
 
-  it("gitStatus during a graph read returns the last status without git, or waits when it has none", async () => {
+  it("gitStatus during a graph read returns the last status without git, or waits when it has none", { tags: ["regression"] }, async () => {
     const a = graphRepo();
     const b = graphRepo();
     const primed = (await gitStatus(a.dir, { allowed: () => true }))!;
@@ -1804,7 +1804,7 @@ describe("limiter", () => {
     }
   });
 
-  it("runs at most n tasks at a time, in order; a failed task frees its slot", async () => {
+  it("runs at most n tasks at a time, in order; a failed task frees its slot", { tags: ["regression"] }, async () => {
     const run = limiter(2);
     let active = 0;
     let most = 0;
@@ -1840,7 +1840,7 @@ describe("WSL projects opened by their UNC path", () => {
     return sourcesProcSub ? args[5]! : Buffer.from(b64, "base64").toString();
   };
 
-  it("listWorktrees of a UNC WSL cwd maps the POSIX paths git prints to the same UNC form", async () => {
+  it("listWorktrees of a UNC WSL cwd maps the POSIX paths git prints to the same UNC form", { tags: ["regression"] }, async () => {
     const out = "worktree /home/me/repo\0HEAD abcdef1234\0branch refs/heads/main\0\0worktree /mnt/c/wt\0HEAD abcdef1234\0detached\0\0";
     setGitRunner(async () => ({ stdout: Buffer.from(out), stderr: "" }));
     const list = await listWorktrees("\\\\wsl.localhost\\Ubuntu\\home\\me\\repo", () => true);
@@ -2053,7 +2053,7 @@ describe("submodule rows", { timeout: 90_000 }, () => {
   });
 });
 
-describe("repository config redirection (GH-319)", () => {
+describe("repository config redirection (GH-319)", { tags: ["regression"] }, () => {
   const mk = () => {
     const base = realpathSync(mkdtempSync(join(tmpdir(), "cfg-")));
     const roots = join(base, "roots");

@@ -53,19 +53,19 @@ function mount(selected: string | undefined, onSelect = vi.fn()) {
 const tabs = () => [...el.querySelectorAll("[role=tab]")].map((n) => (n as HTMLElement).dataset.overflowKey);
 const more = () => el.querySelector<HTMLElement>("[data-testid=pane-overflow]");
 
-it("hidden tabs move into the more menu", async () => {
+it("hidden tabs move into the more menu", { tags: ["regression"] }, async () => {
   mount(undefined);
   expect(tabs()).toEqual(["changes", "files"]);
   expect(more()).not.toBeNull();
   expect(more()!.getAttribute("aria-label")).toBe("3 more panes");
 });
 
-it("the selected tab stays visible", () => {
+it("the selected tab stays visible", { tags: ["regression"] }, () => {
   mount("artifacts");
   expect(tabs()).toEqual(["changes", "artifacts"]);
 });
 
-it("all tabs show when the row is wide", () => {
+it("all tabs show when the row is wide", { tags: ["regression"] }, () => {
   width = 400;
   mount(undefined);
   width = 200;
@@ -73,7 +73,7 @@ it("all tabs show when the row is wide", () => {
   expect(more()).toBeNull();
 });
 
-it("a menu item selects its key and keeps data-testid / data-command", async () => {
+it("a menu item selects its key and keeps data-testid / data-command", { tags: ["regression"] }, async () => {
   const onSelect = mount("changes");
   await act(async () => more()!.click());
   const items = [...document.querySelectorAll<HTMLElement>("[role=menuitem]")];
@@ -82,7 +82,7 @@ it("a menu item selects its key and keeps data-testid / data-command", async () 
   expect(onSelect).toHaveBeenCalledWith("artifacts");
 });
 
-it("a keyboard-opened menu focuses its first item", async () => {
+it("a keyboard-opened menu focuses its first item", { tags: ["regression"] }, async () => {
   mount(undefined);
   await act(async () => {
     more()!.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 0 }));

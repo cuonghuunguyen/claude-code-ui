@@ -45,7 +45,7 @@ const file = (text: string) => {
 };
 
 describe("session-scan", () => {
-  it("lists the same sessions as the SDK's listSessions(), from a worker thread", async () => {
+  it("lists the same sessions as the SDK's listSessions(), from a worker thread", { tags: ["regression"] }, async () => {
     config();
     const sessions = await listSessionsOffThread();
     expect(sessions).toEqual(await listSessions());
@@ -89,7 +89,7 @@ describe("session-scan", () => {
     expect(scanThreadConfig.broken).toBe(false);
   });
 
-  it("scans on the main thread when the thread cannot start or fails", async () => {
+  it("scans on the main thread when the thread cannot start or fails", { tags: ["regression"] }, async () => {
     config();
     scanThreadConfig.script = `throw new Error("boom");`;
     expect(await listSessionsOffThread()).toEqual(await listSessions());
@@ -97,7 +97,7 @@ describe("session-scan", () => {
     expect(await listSessionsOffThread()).toHaveLength(1);
   });
 
-  it("starts a new thread after the thread exited", async () => {
+  it("starts a new thread after the thread exited", { tags: ["regression"] }, async () => {
     config();
     scanThreadConfig.script = `require("node:worker_threads").parentPort.on("message", () => process.exit(1));`;
     expect(await listSessionsOffThread()).toEqual(await listSessions());
@@ -107,7 +107,7 @@ describe("session-scan", () => {
     expect(scanThreadConfig.broken).toBe(false);
   });
 
-  it("scans on the main thread from then on when the SDK cannot be imported in the thread", async () => {
+  it("scans on the main thread from then on when the SDK cannot be imported in the thread", { tags: ["regression"] }, async () => {
     config();
     const realUrl = scanThreadConfig.sdkUrl;
     scanThreadConfig.sdkUrl = "file:///no/such/sdk.mjs";
@@ -122,7 +122,7 @@ describe("session-scan", () => {
     }
   });
 
-  it("drops a thread that does not answer in time, answers on the main thread and starts a new thread next", async () => {
+  it("drops a thread that does not answer in time, answers on the main thread and starts a new thread next", { tags: ["regression"] }, async () => {
     config();
     const realTimeout = scanThreadConfig.timeoutMs;
     scanThreadConfig.timeoutMs = 200;
@@ -139,7 +139,7 @@ describe("session-scan", () => {
     }
   });
 
-  it("rejects with the SDK's error when listSessions() throws in the thread", async () => {
+  it("rejects with the SDK's error when listSessions() throws in the thread", { tags: ["regression"] }, async () => {
     scanThreadConfig.reset();
     scanThreadConfig.script = `require("node:worker_threads").parentPort.on("message", ({ id }) => require("node:worker_threads").parentPort.postMessage({ id, error: "bad dir" }));`;
     await expect(listSessionsOffThread()).rejects.toThrow(/bad dir/);
@@ -159,7 +159,7 @@ describe("session-scan", () => {
     expect(sessions).toHaveLength(N_HEAVY);
   });
 
-  it("keeps the main event loop free while it scans many transcripts", { timeout: 60_000 }, async () => {
+  it("keeps the main event loop free while it scans many transcripts", { tags: ["regression"], timeout: 60_000 }, async () => {
     config(600, 120);
     const h = monitorEventLoopDelay({ resolution: 10 });
     await listSessionsOffThread(); // starts the thread, loads the SDK
@@ -171,7 +171,7 @@ describe("session-scan", () => {
     expect(h.max / 1e6).toBeLessThan(100);
   });
 
-  it("transcriptStamp changes when a transcript is added, grows or is touched; undefined without the folder", async () => {
+  it("transcriptStamp changes when a transcript is added, grows or is touched; undefined without the folder", { tags: ["regression"] }, async () => {
     const root = config();
     const dir = join(root, "projects");
     const stamp = async (d: string) => {
@@ -193,7 +193,7 @@ describe("session-scan", () => {
     expect(await transcriptStamp(join(root, "none"))).toBeUndefined();
   });
 
-  it("lastEntryTime finds the last user or assistant entry in the last 32 KB", async () => {
+  it("lastEntryTime finds the last user or assistant entry in the last 32 KB", { tags: ["regression"] }, async () => {
     const f = file(
       [entry("user", "2026-01-01T00:00:00.000Z"), entry("assistant", "2026-01-01T00:05:00.000Z"), '{"type":"last-prompt"}', '{"type":"cost-state"}', entry("attachment", "2026-01-02T00:00:00.000Z")].join("\n") + "\n",
     );
@@ -203,7 +203,7 @@ describe("session-scan", () => {
     expect(r?.version).toBe(`${st.mtimeMs}:${st.size}`);
   });
 
-  it("lastEntryTime reads the full tail only when the last 32 KB hold no entry", async () => {
+  it("lastEntryTime reads the full tail only when the last 32 KB hold no entry", { tags: ["regression"] }, async () => {
     const filler = '{"type":"progress","n":1}\n';
     const user = entry("user", "2026-01-01T00:00:00.000Z") + "\n";
     const near = file(user + filler.repeat(Math.ceil((64 * 1024) / filler.length)));

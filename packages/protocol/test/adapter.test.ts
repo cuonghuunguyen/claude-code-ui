@@ -296,7 +296,7 @@ describe("adapter on the CLI's synthetic nudge (SDK 0.3.285)", () => {
     expect(run([plain, flagged, meta])).toEqual([]);
   });
 
-  it("drops a subagent hand-back the CLI queued while a turn ran: getSessionMessages() flags it is_meta (GH-61)", () => {
+  it("drops a subagent hand-back the CLI queued while a turn ran: getSessionMessages() flags it is_meta (GH-61)", { tags: ["regression"] }, () => {
     // Record of transcript 2b1645ed (Windows CLI, GH-50 acceptance): the queued_command attachment as getSessionMessages() returns it.
     const handBack = {
       type: "user",
@@ -350,7 +350,7 @@ describe("adapter on CLI markup in a transcript (getSessionMessages, SDK 0.3.285
 });
 
 describe("adapter on unknown messages", () => {
-  it("a prompt_suggestion message becomes the prompt_suggestion head part, not a raw part (GH-305)", () => {
+  it("a prompt_suggestion message becomes the prompt_suggestion head part, not a raw part (GH-305)", { tags: ["regression"] }, () => {
     expect(run([{ type: "prompt_suggestion", suggestion: "run the tests", uuid: "p1", session_id: "s" }])).toEqual([{ type: "prompt_suggestion", id: "prompt_suggestion", text: "run the tests" }]);
   });
 

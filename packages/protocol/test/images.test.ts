@@ -1,4 +1,5 @@
 // @module-tag contract
+// @module-tag regression
 import { describe, expect, it } from "vitest";
 import { MEDIA_INLINE_MAX, omitMedia, omittedImage, parseOmitted, type Part } from "../src/index.ts";
 

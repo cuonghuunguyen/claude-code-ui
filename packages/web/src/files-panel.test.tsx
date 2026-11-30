@@ -459,7 +459,7 @@ it("markdown tab: Source / Preview / Split (aria-pressed), the preview renders t
   localStorage.clear();
 });
 
-it("markdown preview: a table has no max height (Streamdown's 300px cap is off)", async () => {
+it("markdown preview: a table has no max height (Streamdown's 300px cap is off)", { tags: ["regression"] }, async () => {
   localStorage.clear();
   localStorage.setItem("claude-ui.markdown-view", "preview");
   const rows = Array.from({ length: 40 }, (_, i) => `| r${i} | v${i} |`).join("\n");

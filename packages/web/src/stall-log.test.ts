@@ -40,7 +40,7 @@ function rig(over: Partial<StallSeams> = {}) {
 }
 
 describe("stall log", () => {
-  it("lag is the delay beyond the 250 ms tick", () => {
+  it("lag is the delay beyond the 250 ms tick", { tags: ["regression"] }, () => {
     const r = rig();
     r.log.start();
     r.tick(250);
@@ -49,7 +49,7 @@ describe("stall log", () => {
     expect(r.log.lag30()).toEqual({ max: 1000, total: 1500 });
   });
 
-  it("does not sample while hidden: the wait of a throttled timer is not lag", () => {
+  it("does not sample while hidden: the wait of a throttled timer is not lag", { tags: ["regression"] }, () => {
     const r = rig();
     r.log.start();
     r.hide(true);
@@ -67,7 +67,7 @@ describe("stall log", () => {
     expect(r.warn).toHaveBeenCalledTimes(1);
   });
 
-  it("lag30 covers the last three windows, then forgets", () => {
+  it("lag30 covers the last three windows, then forgets", { tags: ["regression"] }, () => {
     const r = rig();
     r.log.start();
     r.tick(1_250);
@@ -76,7 +76,7 @@ describe("stall log", () => {
     expect(r.log.lag30()).toEqual({ max: 0, total: 0 });
   });
 
-  it("a page resumed after a suspension does not count the suspension as lag", () => {
+  it("a page resumed after a suspension does not count the suspension as lag", { tags: ["regression"] }, () => {
     const r = rig();
     r.log.start();
     r.tick(250);
@@ -92,7 +92,7 @@ describe("stall log", () => {
     expect(r.warn).not.toHaveBeenCalled();
   });
 
-  it("stop ends the visibility listener", () => {
+  it("stop ends the visibility listener", { tags: ["regression"] }, () => {
     const r = rig();
     r.log.start();
     expect(r.unsubscribed()).toBe(0);

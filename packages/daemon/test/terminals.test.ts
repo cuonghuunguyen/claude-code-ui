@@ -1,4 +1,5 @@
 // @module-tag user-visible
+// @module-tag smoke
 import { chmodSync, closeSync, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { EventEmitter } from "node:events";
 import { tmpdir } from "node:os";
@@ -335,7 +336,7 @@ describe("closing a worktree's terminals", () => {
 // A write that lands while ConPTY closes its pipe fails asynchronously (EAGAIN is libuv's name for ERROR_NO_DATA, "the
 // pipe is being closed"; EOF for a closed one), and an unhandled 'error' event ended the daemon. GH-268: the same for
 // node-pty's output socket, conout worker and console-list child; a shell that exits by itself leaked its terminal.
-describe("Windows terminals: node-pty pipe and worker errors (GH-266, GH-268)", () => {
+describe("Windows terminals: node-pty pipe and worker errors (GH-266, GH-268)", { tags: ["regression"] }, () => {
   /** `live`: stands for the GC roots of the running conout worker thread (its 'message' listener reaches the agent and the pty). */
   const live = new Set<object>();
   /** A fake ConPTY IPty: sockets are plain EventEmitters, so emit("error") throws when nothing listens, as Node does. */
@@ -704,7 +705,7 @@ describe("Windows terminals: node-pty pipe and worker errors (GH-266, GH-268)", 
   });
 });
 
-describe("node-pty Windows internals (GH-268)", () => {
+describe("node-pty Windows internals (GH-268)", { tags: ["regression"] }, () => {
   // Fails on a node-pty upgrade that renames what windowsInternals() in terminals.ts guards: recheck it, then update this test.
   const src = (f: string) => readFileSync(join(nodePtyRoot(), "lib", f), "utf8");
 

@@ -34,7 +34,7 @@ const during = async <T>(fn: () => Promise<T> | T) => {
   }
 };
 
-describe("GH-298 refs stamp and repository top without sync fs", () => {
+describe("GH-298 refs stamp and repository top without sync fs", { tags: ["regression"] }, () => {
   it("git.refs reads no file synchronously", async () => {
     const dir = repo();
     const r = await during(() => gitRefs(dir, () => true));

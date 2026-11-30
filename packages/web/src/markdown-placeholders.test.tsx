@@ -1,4 +1,4 @@
-// @module-tag user-visible
+// @module-tag regression
 // @vitest-environment jsdom
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";

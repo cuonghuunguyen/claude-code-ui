@@ -184,21 +184,21 @@ describe("plan usage", () => {
     expect(t.current()).toBeUndefined();
   });
 
-  it("env token (CLAUDE_CODE_OAUTH_TOKEN): no plan limits from get_usage gives the unavailable state, not null", async () => {
+  it("env token (CLAUDE_CODE_OAUTH_TOKEN): no plan limits from get_usage gives the unavailable state, not null", { tags: ["regression"] }, async () => {
     const seen: (PlanUsage | null)[] = [];
     const t = createPlanTracker({ onChange: (u) => seen.push(u), oauthToken: true });
     await t.refresh(usageQ(envTokenUsage) as never);
     expect(seen).toEqual([{ plan: null, windows: [], status: "allowed", auth: "oauth_token" }]);
   });
 
-  it("without the env token the same reply stays null (API key, Bedrock, Vertex)", async () => {
+  it("without the env token the same reply stays null (API key, Bedrock, Vertex)", { tags: ["regression"] }, async () => {
     const seen: (PlanUsage | null)[] = [];
     const t = createPlanTracker({ onChange: (u) => seen.push(u) });
     await t.refresh(usageQ(envTokenUsage) as never);
     expect(seen).toEqual([null]);
   });
 
-  it("env token: a rate_limit_event's unifiedWindows fill the session and week windows, kept by the next get_usage read", async () => {
+  it("env token: a rate_limit_event's unifiedWindows fill the session and week windows, kept by the next get_usage read", { tags: ["regression"] }, async () => {
     vi.useFakeTimers({ now: at("2026-10-01T10:00:00Z") });
     try {
       const t = createPlanTracker({ onChange: () => {}, oauthToken: true });
@@ -222,7 +222,7 @@ describe("plan usage", () => {
     }
   });
 
-  it("event windows past their reset read 0% after the reset-time reread", async () => {
+  it("event windows past their reset read 0% after the reset-time reread", { tags: ["regression"] }, async () => {
     vi.useFakeTimers({ now: at("2026-10-01T10:00:00Z") });
     try {
       const seen: (PlanUsage | null)[] = [];
@@ -238,7 +238,7 @@ describe("plan usage", () => {
     }
   });
 
-  it("a login session ignores unifiedWindows: get_usage rows win", async () => {
+  it("a login session ignores unifiedWindows: get_usage rows win", { tags: ["regression"] }, async () => {
     const t = createPlanTracker({ onChange: () => {} });
     const q = usageQ(fakePlanUsage) as never;
     await t.refresh(q);
@@ -247,14 +247,14 @@ describe("plan usage", () => {
     expect(t.current()!.auth).toBeUndefined();
   });
 
-  it("env token with a scope override whose fetch fails (rate_limits null) shows the unavailable state before any value", async () => {
+  it("env token with a scope override whose fetch fails (rate_limits null) shows the unavailable state before any value", { tags: ["regression"] }, async () => {
     const seen: (PlanUsage | null)[] = [];
     const t = createPlanTracker({ onChange: (u) => seen.push(u), oauthToken: true });
     await t.refresh(usageQ({ ...fakePlanUsage, subscription_type: null, rate_limits: null }) as never);
     expect(seen).toEqual([{ plan: null, windows: [], status: "allowed", auth: "oauth_token" }]);
   });
 
-  it("eventWindows: percent from the 0-1 fraction (can pass 100), missing windows left out, none -> undefined", () => {
+  it("eventWindows: percent from the 0-1 fraction (can pass 100), missing windows left out, none -> undefined", { tags: ["regression"] }, () => {
     expect(eventWindows({ five_hour: { utilization: 1.05, resetsAt: s("2026-10-01T11:00:00Z") } }, at("2026-10-01T10:00:00Z"))).toEqual([
       { kind: "session", label: "Current session", percent: 105, resetsAt: at("2026-10-01T11:00:00Z"), severity: "normal", active: true },
     ]);
@@ -262,7 +262,7 @@ describe("plan usage", () => {
     expect(eventWindows({})).toBeUndefined();
   });
 
-  it("usesOauthToken: env token alone only; Bedrock, Vertex or Foundry on keeps the usage hidden (null)", () => {
+  it("usesOauthToken: env token alone only; Bedrock, Vertex or Foundry on keeps the usage hidden (null)", { tags: ["regression"] }, () => {
     expect(usesOauthToken({ CLAUDE_CODE_OAUTH_TOKEN: "x" })).toBe(true);
     expect(usesOauthToken({})).toBe(false);
     for (const k of ["CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"]) {
@@ -271,7 +271,7 @@ describe("plan usage", () => {
     }
   });
 
-  it("eventWindows rejects NaN and Infinity", () => {
+  it("eventWindows rejects NaN and Infinity", { tags: ["regression"] }, () => {
     const ok = { utilization: 0.5, resetsAt: s("2026-10-01T11:00:00Z") };
     expect(eventWindows({ five_hour: { ...ok, utilization: NaN } }, 0)).toBeUndefined();
     expect(eventWindows({ five_hour: { ...ok, resetsAt: Infinity } }, 0)).toBeUndefined();

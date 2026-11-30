@@ -227,7 +227,7 @@ describe("OpenCode engine: lifecycle, create and list", () => {
     expect(d.starts()).toHaveLength(3);
   });
 
-  it("a version 1 binary that finds a database OpenCode 2 created says so and how to recover", async () => {
+  it("a version 1 binary that finds a database OpenCode 2 created says so and how to recover", { tags: ["regression"] }, async () => {
     const d = await boot({ env: { FAKE_OPENCODE_DB_V2: "1", FAKE_OPENCODE_DATA_DIR: "/fake/data" } });
     const r = await d.request({ type: "session.create", cwd: d.project, engine: "opencode" });
     expect(r).toMatchObject({ type: "error", code: "opencode_failed" });

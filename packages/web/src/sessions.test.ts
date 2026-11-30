@@ -521,7 +521,7 @@ it("removeWorktreeText adds 'Branch <b> stays.' for a kept branch; keepsBranch t
   expect(keepsBranch(l, "/a", { createdBranch: true })).toBe(false);
 });
 
-it("keepsBranch: a detached row and a worktree-* branch with createdBranch false", () => {
+it("keepsBranch: a detached row and a worktree-* branch with createdBranch false", { tags: ["regression"] }, () => {
   const l = [{ path: "/d", branch: "abc1234", main: false, detached: true as const }, { path: "/w", branch: "worktree-x", main: false }];
   expect(keepsBranch(l, "/d", {})).toBe(false);
   expect(keepsBranch(l, "/w", {})).toBe(true);

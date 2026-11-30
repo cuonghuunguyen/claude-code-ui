@@ -1,4 +1,4 @@
-// @module-tag user-visible
+// @module-tag contract
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { alwaysOf, modeBlock, modeOf, splitLabels } from "../src/opencode-engine.ts";

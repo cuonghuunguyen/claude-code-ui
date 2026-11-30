@@ -1,4 +1,4 @@
-// @module-tag user-visible
+// @module-tag regression
 import { mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

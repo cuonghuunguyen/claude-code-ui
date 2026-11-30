@@ -13,7 +13,7 @@ describe("wsl-git runner", () => {
   const base = (): GitRunOptions => ({ cwd: UNC, args: ["worktree", "remove", "--force", "--", "\\\\wsl$\\Ubuntu\\home\\me\\wt", "\\\\wsl$\\Other\\x"], env: { PATH: "C:\\x", GIT_SSH: "C:\\ssh.exe", GIT_TERMINAL_PROMPT: "0", GIT_CEILING_DIRECTORIES: "\\\\wsl.localhost\\Ubuntu\\home\\me;C:\\win;\\\\wsl$\\Other\\q" } });
   const ready = (d: string) => (d.toLowerCase() === "ubuntu" ? "wsl:Ubuntu" : undefined);
 
-  it("a UNC WSL cwd goes to the ready side with the POSIX path and the same-distro path args translated", async () => {
+  it("a UNC WSL cwd goes to the ready side with the POSIX path and the same-distro path args translated", { tags: ["regression"] }, async () => {
     const local = vi.fn(async () => out);
     const sideRun = vi.fn(async () => out);
     await wslGitRunner({ local, side: ready, sideRun })(base());
@@ -22,7 +22,7 @@ describe("wsl-git runner", () => {
     expect(sideRun).toHaveBeenCalledWith("wsl:Ubuntu", expect.objectContaining({ cwd: "/home/me/repo", args: ["worktree", "remove", "--force", "--", "/home/me/wt", "\\\\wsl$\\Other\\x"], env: { GIT_TERMINAL_PROMPT: "0", GIT_CEILING_DIRECTORIES: "/home/me" } }));
   });
 
-  it("no ready side: one wsl.exe process through the local runner, never git with a UNC cwd", async () => {
+  it("no ready side: one wsl.exe process through the local runner, never git with a UNC cwd", { tags: ["regression"] }, async () => {
     const local = vi.fn(async (_: GitRunOptions) => out);
     const r = base();
     await wslGitRunner({ local, side: () => undefined })(r);
@@ -36,7 +36,7 @@ describe("wsl-git runner", () => {
     expect(local.mock.calls.every(([c]) => c.file === "wsl.exe")).toBe(true);
   });
 
-  it("a side gone during the call falls back to wsl.exe once; a git failure from the side does not", async () => {
+  it("a side gone during the call falls back to wsl.exe once; a git failure from the side does not", { tags: ["regression"] }, async () => {
     const local = vi.fn(async (_: GitRunOptions) => out);
     await wslGitRunner({ local, side: ready, sideRun: async () => Promise.reject(new SideGone("x")) })(base());
     expect(local).toHaveBeenCalledTimes(1);
@@ -47,7 +47,7 @@ describe("wsl-git runner", () => {
     expect(local2).not.toHaveBeenCalled();
   });
 
-  it("other cwds use the local runner unchanged", async () => {
+  it("other cwds use the local runner unchanged", { tags: ["regression"] }, async () => {
     const local = vi.fn(async (_: GitRunOptions) => out);
     const sideRun = vi.fn(async () => out);
     const run = wslGitRunner({ local, side: ready, sideRun });
@@ -59,7 +59,7 @@ describe("wsl-git runner", () => {
     expect(sideRun).not.toHaveBeenCalled();
   });
 
-  it.skipIf(process.platform === "win32")("the script quotes every argument", () => {
+  it.skipIf(process.platform === "win32")("the script quotes every argument", { tags: ["regression"] }, () => {
     const args = ["a'b", "x  y", "$(id)", "é", "*"];
     expect(wslGitScript("/t", ["a'b"], {})).toContain("exec git 'a'\\''b'");
     const script = wslGitScript("/", args, { K: "v w" }).replace("exec git", "exec printf '%s\\0'");

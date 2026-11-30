@@ -45,7 +45,7 @@ describe("applyEvent", () => {
     expect([...s.parts.keys()]).toEqual(["u1", "b"]);
   });
 
-  it("limit_stop sets and clears limitStop and adds no timeline item (GH-305)", () => {
+  it("limit_stop sets and clears limitStop and adds no timeline item (GH-305)", { tags: ["regression"] }, () => {
     const s = applyEvent(emptySession(), ev(1, { type: "limit_stop", id: "limit_stop", stopped: true, resetsAt: 5000 }));
     expect(s.limitStop).toEqual({ resetsAt: 5000 });
     expect(s.order).toEqual([]);
@@ -71,7 +71,7 @@ describe("applyEvent", () => {
     expect(applyEvent(s, ev(2, { type: "model_retry", id: "model_retry", retry: null })).retry).toBeUndefined();
   });
 
-  it("prompt_suggestion sets and clears the suggestion and adds no timeline item (GH-305)", () => {
+  it("prompt_suggestion sets and clears the suggestion and adds no timeline item (GH-305)", { tags: ["regression"] }, () => {
     const s = applyEvent(emptySession(), ev(1, { type: "prompt_suggestion", id: "prompt_suggestion", text: "run the tests" }));
     expect(s.suggestion).toBe("run the tests");
     expect(s.order).toEqual([]);

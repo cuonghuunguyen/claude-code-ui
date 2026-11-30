@@ -129,7 +129,7 @@ describe("preview status", () => {
 });
 
 describe("lock flag", () => {
-  it("a worktree locked or unlocked after a status read is seen by the next status (the lock is in the facts stamp)", async () => {
+  it("a worktree locked or unlocked after a status read is seen by the next status (the lock is in the facts stamp)", { tags: ["regression"] }, async () => {
     const { main } = repo();
     const path = wt(main, "lk");
     expect((await worktreeStatus(main, path, allowed)).blocked).toBeUndefined();

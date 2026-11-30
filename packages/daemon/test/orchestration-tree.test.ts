@@ -565,7 +565,7 @@ describe("worker tree: remove of a parent", () => {
   });
 });
 
-describe("worker tree: a busy tree holds its workers and worktrees (GH-663)", () => {
+describe("worker tree: a busy tree holds its workers and worktrees (GH-663)", { tags: ["regression"] }, () => {
   const inDir = (cwd: string, p: string) => cwd === p || cwd.startsWith(`${p}/`);
 
   it("web remove of a closed worker is refused while its coordinator tree is busy; the tool keeps working", async () => {

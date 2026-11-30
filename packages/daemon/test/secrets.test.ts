@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { createSecrets } from "../src/secrets.ts";
 
-it("a corrupt secrets.json logs no file content (GH-451)", () => {
+it("a corrupt secrets.json logs no file content (GH-451)", { tags: ["regression"] }, () => {
   for (const content of ["tok-SECRET-1", '{"jiraToken":"tok-SECRET-1"']) {
     const file = join(mkdtempSync(join(tmpdir(), "secrets-")), "secrets.json");
     writeFileSync(file, content);
@@ -23,7 +23,7 @@ it("a corrupt secrets.json logs no file content (GH-451)", () => {
   }
 });
 
-it("the token is returned only for the origin it was saved for; an old-format token counts as not set and is flagged (GH-487)", () => {
+it("the token is returned only for the origin it was saved for; an old-format token counts as not set and is flagged (GH-487)", { tags: ["regression"] }, () => {
   const A = "https://a.example.com";
   const file = join(mkdtempSync(join(tmpdir(), "secrets-")), "secrets.json");
   writeFileSync(file, '{"jiraToken":"tok"}');
@@ -48,7 +48,7 @@ it("the token is returned only for the origin it was saved for; an old-format to
   expect(createSecrets({ file }).jiraTokenReset()).toBe(false);
 });
 
-it("bindJiraToken binds a token saved without URL in one write and never rebinds one with an origin (GH-487)", () => {
+it("bindJiraToken binds a token saved without URL in one write and never rebinds one with an origin (GH-487)", { tags: ["regression"] }, () => {
   const file = join(mkdtempSync(join(tmpdir(), "secrets-")), "secrets.json");
   const s = createSecrets({ file });
   s.bindJiraToken("https://a.example.com"); // no token: nothing written
@@ -61,7 +61,7 @@ it("bindJiraToken binds a token saved without URL in one write and never rebinds
   expect(s.jiraToken("https://a.example.com")).toBe("tok");
 });
 
-it("bindJiraToken: the token typed in Settings › Jira without URL replaces a Project's token of the first global URL's origin (GH-915)", () => {
+it("bindJiraToken: the token typed in Settings › Jira without URL replaces a Project's token of the first global URL's origin (GH-915)", { tags: ["regression"] }, () => {
   const X = "https://acme.atlassian.net";
   const s = createSecrets();
   s.setJiraToken("tok-project", X, "");

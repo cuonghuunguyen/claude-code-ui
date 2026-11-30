@@ -57,7 +57,7 @@ describe("createDaemonMcp", () => {
     expect(await instructions(mixed.mcpServerFor("s") as never)).toBe("Demo tools.");
     expect(make([{ ...only, enabled: () => false }]).mcpServers("s")).toBeUndefined();
   });
-  it("a tool with alwaysLoad is listed with _meta anthropic/alwaysLoad; the others are not", async () => {
+  it("a tool with alwaysLoad is listed with _meta anthropic/alwaysLoad; the others are not", { tags: ["regression"] }, async () => {
     const g = group({ tools: [{ name: "first", description: "d", shape: {}, permission: "allow", alwaysLoad: true, run: async () => "ok" }, { name: "second", description: "d", shape: {}, permission: "allow", run: async () => "ok" }] });
     const [a, b] = InMemoryTransport.createLinkedPair();
     await make([g]).mcpServerFor("s")!.connect(a);
