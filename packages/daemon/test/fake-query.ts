@@ -137,8 +137,13 @@ export const yielded: SDKMessage[] = [];
  */
 export function permissionQuery({ prompt, options }: { prompt: AsyncIterable<SDKUserMessage>; options?: Options }) {
   calls.push(options ?? {});
+  // close() must also end the wait for the next prompt: q.return() alone is queued behind it and the daemon's close() runs into its 5 s cap.
+  let stop = () => {};
+  const stopped = new Promise<IteratorResult<never>>((r) => (stop = () => r({ done: true, value: undefined as never })));
+  const it = prompt[Symbol.asyncIterator]();
+  const ending = { [Symbol.asyncIterator]: () => ({ next: () => Promise.race([it.next(), stopped]), return: async () => ({ done: true as const, value: undefined as never }) }) };
   const q = (async function* () {
-    for await (const m of prompt) {
+    for await (const m of ending as AsyncIterable<SDKUserMessage>) {
       const text = m.message.content;
       const { tool = "Bash", input = { command: "npm test" }, ...extra } = typeof text === "string" && text.startsWith("{") ? JSON.parse(text) : {};
       const toolUseID = randomUUID();
@@ -165,7 +170,7 @@ export function permissionQuery({ prompt, options }: { prompt: AsyncIterable<SDK
       yield turns[0]!.at(-1)!;
     }
   })();
-  return Object.assign(q, { supportedCommands: async () => [], close: () => void q.return(undefined) });
+  return Object.assign(q, { supportedCommands: async () => [], close: () => (stop(), void q.return(undefined)) });
 }
 
 /** Fake query(): a prompt of JSON `{calls: [{tool, input}, ...]}` makes one assistant message with all those tool calls and asks canUseTool for each at once (parallel tool use). */

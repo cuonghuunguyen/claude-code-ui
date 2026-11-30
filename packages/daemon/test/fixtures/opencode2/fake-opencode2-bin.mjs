@@ -34,7 +34,7 @@
 //   {sleep: ms}
 //   {form: {fields, title?, sessionID?, kind?}}  asks a question form (of `sessionID`, default the turn's) (`form.created`, metadata kind question, tool `$A1`/`$CALL`); {wait: "form"} holds until it is answered ("replied")
 //     or cancelled ("cancelled": the call fails aborted and the turn ends interrupted); `$ANSWER` is the answer
-// FAKE_OPENCODE2_MODEL_DELAY / _PROMPT_DELAY / _MESSAGE_DELAY: ms the model routes / the prompt route / the message read wait. FAKE_OPENCODE2_SWALLOW_STOP: an interrupt sends no end events. POST /__drop ends the event streams; POST /__forget/<id> drops a session; POST /__stage/<id>/<message id> and /__clear/<id> revert as OpenCode's own app.
+// FAKE_OPENCODE2_MODEL_DELAY / _PROMPT_DELAY / _MESSAGE_DELAY: ms the model routes / the prompt route / the message read wait. FAKE_OPENCODE2_STAGE_EVENT_MS: ms before `session.revert.staged` of a POST …/revert/stage is sent. FAKE_OPENCODE2_SWALLOW_STOP: an interrupt sends no end events. POST /__drop ends the event streams; POST /__forget/<id> drops a session; POST /__stage/<id>/<message id> and /__clear/<id> revert as OpenCode's own app.
 // POST …/synthetic {text}: stored as a `synthetic` message, no turn. Instruction entries: PUT/DELETE …/instructions/entries/:key and GET …/entries.
 // Provider login (GH-879, as 2.3.0): GET /api/integration (per folder; FAKE_OPENCODE2_COLD_INTEGRATIONS: the first n reads list none, a folder not loaded yet), POST /api/integration/:id/connect/key
 // {key, answer?} (a credential), POST …/connect/oauth {methodID, answer?} -> an attempt (`browser`: auto, ended by POST /__oauth {result: "success"|"failed"}; `code`: mode code, an answer
@@ -640,7 +640,9 @@ const server = createServer((req, res) => {
         const list = messages.get(s.id) ?? [];
         if (!list.some((x) => x.id === body.messageID)) return json(res, 404, { _tag: "MessageNotFoundError", message: `Message not found: ${body.messageID}` });
         s.revert = { messageID: body.messageID, files: body.files === false ? [] : (diffOf(s, body.messageID, "none") ?? []) };
-        emit("session.revert.staged", { sessionID: s.id, revert: s.revert }, s.directory);
+        // FAKE_OPENCODE2_STAGE_EVENT_MS: the event reaches the stream that late, as under load (after the reply, and after the next request of the client).
+        const staged = { sessionID: s.id, revert: s.revert };
+        setTimeout(() => emit("session.revert.staged", staged, s.directory), Number(process.env.FAKE_OPENCODE2_STAGE_EVENT_MS ?? 0));
         return json(res, 200, { data: s.revert });
       }
       if (sub === "revert/commit") return (s.revert && commitRevert(s), res.writeHead(204), res.end());

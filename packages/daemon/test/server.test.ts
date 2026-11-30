@@ -1193,10 +1193,12 @@ describe("daemon", () => {
   });
 
   it("searches files under a cwd inside the allowlisted roots for @-mentions", async () => {
-    mkdirSync(join(webRoot, "proj"), { recursive: true });
-    writeFileSync(join(webRoot, "proj", "notes.md"), "");
+    // Own folder: other tests leave files (html1020-*/note.txt) in the shared webRoot that match the query.
+    const own = mkdtempSync(join(webRoot, "mention-"));
+    mkdirSync(join(own, "proj"), { recursive: true });
+    writeFileSync(join(own, "proj", "notes.md"), "");
     const c = await client();
-    expect(await c.request({ type: "fs.search", cwd: webRoot, query: "prnot" })).toMatchObject({ result: { paths: ["proj/notes.md"] } });
+    expect(await c.request({ type: "fs.search", cwd: own, query: "prnot" })).toMatchObject({ result: { paths: ["proj/notes.md"] } });
     // An embedded repository: its files are found (the server passes the repositories of the cwd).
     const ws = join(webRoot, "ws-nested");
     mkdirSync(join(ws, "api/src"), { recursive: true });
