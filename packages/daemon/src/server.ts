@@ -61,6 +61,7 @@ import { EDITORS, type Launcher, type OpenCommand } from "./open-external.ts";
 import { createRouter, type Sides } from "./sides.ts";
 import { createListVersions } from "./list-versions.ts";
 import { createSessionSettings } from "./session-settings.ts";
+import { claimLive } from "./coordinator-question.ts";
 import { createUploads } from "./uploads.ts";
 import { createFirstSend } from "./first-send.ts";
 import { createUpdater, type Updater } from "./update.ts";
@@ -343,21 +344,11 @@ export function createDaemon(opts: {
       console.error("saving session settings failed:", err);
     }
   };
-  /** A claim of a stored question by a daemon process that still runs (this one included): the question is being delivered there. */
-  const claimLive = (pid: number | undefined) => {
-    if (pid === undefined) return false;
-    if (pid === process.pid) return true;
-    try {
-      process.kill(pid, 0);
-      return true;
-    } catch (e) {
-      return (e as NodeJS.ErrnoException).code === "EPERM";
-    }
-  };
   /** GH-851/GH-1077: coordinators' open detached questions in sessions.json, shared by the daemons of the user (other ports); the claim keeps two daemons from delivering one answer twice. */
   const questionStore: QuestionStore = {
     put: (id, parts) => saveSettings(() => settings.questions(id, (qs) => [...qs.filter((q) => !parts.some((p) => p.requestId === q.requestId)), ...parts.map((p) => ({ ...p, settled: false }))])),
     drop: (id, requestIds) => saveSettings(() => settings.questions(id, (qs) => qs.filter((q) => !requestIds.includes(q.requestId)))),
+    // ponytail: read, then two saves; another daemon's claim in between is lost in the copy (same race as the missing file lock, json-file.ts).
     move(from, to, requestIds) {
       const moved = (settings.get(from)?.questions ?? []).filter((q) => requestIds.includes(q.requestId));
       // The new session first: a crash in between leaves the question in both entries, never in none.
@@ -367,7 +358,7 @@ export function createDaemon(opts: {
     claim(id, requestId) {
       let ok = false;
       saveSettings(() =>
-        settings.questions(id, (qs) => qs.map((q) => (q.requestId !== requestId || claimLive(q.claimedBy) ? q : ((ok = true), { ...q, claimedBy: process.pid })))),
+        settings.questions(id, (qs) => qs.map((q) => (q.requestId !== requestId || claimLive(q.claimedBy) ? q : ((ok = true), { ...q, claimedBy: { pid: process.pid, at: Date.now() } })))),
       );
       return ok;
     },

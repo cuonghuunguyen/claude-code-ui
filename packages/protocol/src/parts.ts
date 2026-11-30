@@ -162,7 +162,7 @@ export type Part = { parentId?: string } & (
       at?: number;
       /** Orchestration: a coordinator's question. The daemon already answered the tool call and the session is not `needs_input`; the user's answer goes to the session as a new prompt starting with `QUESTION_ANSWER`. */
       detached?: true;
-      /** A detached question settled without an answer here: `moved` = a /clear moved it to the new session; `elsewhere` = another daemon that shares sessions.json delivered its answer. */
+      /** A detached question settled without an answer here: `moved` = a /clear moved it to the new session; `elsewhere` = another daemon that shares sessions.json handled it (delivered its answer or moved it). */
       closed?: "moved" | "elsewhere";
     }
   /** `working`: only with `idle`; a background task (subagent run, background shell) of the session's own query still runs (Session.working()). */

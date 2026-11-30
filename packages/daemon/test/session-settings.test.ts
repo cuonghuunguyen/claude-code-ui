@@ -2,6 +2,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, write
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { claimLive } from "../src/coordinator-question.ts";
 import { createSessionSettings, PRUNE_GRACE_MS } from "../src/session-settings.ts";
 
 const posix = process.platform !== "win32";
@@ -81,6 +82,27 @@ describe("session settings (sessions.json)", () => {
     expect(createSessionSettings({ file: f }).ids()).toEqual(["s1", "s3"]);
     a.delete(["s1"]);
     expect(b.ids()).toEqual(["s3"]);
+  });
+
+  it("GH-1077: the entry cap never removes an entry with open detached questions (their answer must stay claimable)", () => {
+    const s = createSessionSettings({ file: file(), max: 2 });
+    const q = { type: "question" as const, id: "q1", requestId: "q1", toolUseId: "t1", questions: [], settled: false, detached: true as const };
+    s.questions("coord", () => [q]);
+    s.set("a", { effort: "low" });
+    s.set("b", { effort: "low" });
+    expect(s.ids()).toEqual(["coord", "b"]);
+    expect(s.get("coord")?.questions).toEqual([q]);
+  });
+
+  it("GH-1077: a question claim holds while its process runs; void after a crash, from before the boot, or with this process's reused pid", () => {
+    const env = { pid: 10, startedAt: 5000, bootAt: 1000, kill: (pid: number) => (pid === 20 ? true : (() => { throw Object.assign(new Error("gone"), { code: "ESRCH" }); })()) };
+    expect(claimLive(undefined, env)).toBe(false);
+    expect(claimLive({ pid: 20, at: 2000 }, env)).toBe(true);
+    expect(claimLive({ pid: 30, at: 2000 }, env)).toBe(false);
+    expect(claimLive({ pid: 20, at: 500 }, env)).toBe(false);
+    expect(claimLive({ pid: 10, at: 6000 }, env)).toBe(true);
+    expect(claimLive({ pid: 10, at: 4000 }, env)).toBe(false);
+    expect(claimLive({ pid: 40, at: 2000 }, { ...env, kill: () => { throw Object.assign(new Error("perm"), { code: "EPERM" }); } })).toBe(true);
   });
 
   it("prune keeps a transcript-less entry another daemon saved within the grace period; older ones go (GH-91)", () => {
