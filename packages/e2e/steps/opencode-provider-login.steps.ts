@@ -19,9 +19,9 @@ Given("OpenCode has the fake login plugin and no saved login", async ({ $test })
   rmSync(join(run, "opencode-data", "opencode", "auth.json"), { force: true });
 });
 
-When("I open Settings › OpenCode", async ({ page }) => {
+When("I open Settings › Engines › OpenCode", async ({ page }) => {
   await openSettings(page);
-  await t(page, "settings-group-opencode").click();
+  await t(page, "settings-group-engines").click();
   await expect(t(page, "settings-opencode")).toBeVisible();
 });
 

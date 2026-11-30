@@ -1628,13 +1628,12 @@ describe("daemon", () => {
         expect(await repos()).toEqual(["again"]);
       }));
 
-    it("git.repos applies the git settings: repositoryScanMaxDepth 0 lists nothing for a workspace folder", () =>
+    it("git.repos applies the git settings: autoRepositoryDetection false lists nothing for a workspace folder", () =>
       own(async (c, ws) => {
         mk(join(ws, "api"));
-        await c.request({ type: "settings.set", patch: { git: { repositoryScanMaxDepth: 0 } } });
+        await c.request({ type: "settings.set", patch: { git: { autoRepositoryDetection: false } } });
         expect(await c.request({ type: "git.repos", cwd: ws })).toMatchObject({ result: { repos: [] } });
       }));
-
   });
 
   describe.skipIf(process.platform === "win32")("a .git that leaves the roots (GH-290)", () => {

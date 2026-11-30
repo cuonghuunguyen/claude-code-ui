@@ -111,9 +111,19 @@ const name = z.string().regex(NAME, "name must be 1 to 40 characters: a-z, 0-9 a
 const text = (what: string) => z.string().trim().min(1, `${what} must not be empty`).max(100_000);
 const requestId = z.string().min(1).max(100);
 
+/**
+ * Limits that were settings before GH-1078. `maxDepth`: coordinatorId hops from the root coordinator; a worker at this depth may not start
+ * workers. `maxChildren`: live direct workers of one coordinator. `stallMinutes`: a running worker silent this long raises `stalled`.
+ * `keepWarmMinutes`: an idle coordinator that waits gets a keep-warm message this long after its last turn (under the 1 hour cache lifetime).
+ * `workerCapTotal`: live workers of this daemon, all trees; 0 = no limit.
+ */
+export const ORCHESTRATION_LIMITS = { maxDepth: 2, maxChildren: 4, stallMinutes: 55, keepWarmMinutes: 55, workerCapTotal: 0 };
+
 export type OrchestrationDeps = {
   links: SessionSettingsStore;
   settings: () => Settings["orchestration"];
+  /** Tests: other limits than ORCHESTRATION_LIMITS, read at each use (a test may change the object). */
+  limits?: Partial<typeof ORCHESTRATION_LIMITS>;
   /** Whether a client shows the session in a tab (a holding subscription): the auto-close keeps its CLI, as the idle close does. */
   held?: (id: string) => boolean;
   /** Sessions of this daemon run. */
@@ -172,6 +182,7 @@ function settled(s: Session, ms: number): Promise<boolean> {
 type Waiter = { coordinator: string; match: (e: WorkerEvent) => boolean; done: (r: { events: WorkerEvent[] } | Error) => void };
 
 export function createOrchestration(deps: OrchestrationDeps) {
+  const lim = () => ({ ...ORCHESTRATION_LIMITS, ...deps.limits });
   const stopWait = deps.stopWaitMs ?? STOP_WAIT_MS;
   /** The tool's `mode`, else Settings `workerMode` unless it is `coordinator` (then the coordinator's own mode applies). */
   const requestedMode = (m: PermissionMode | undefined): { mode: PermissionMode | undefined; fromSetting: boolean } => {
@@ -293,15 +304,15 @@ export function createOrchestration(deps: OrchestrationDeps) {
   const liveChildren = (c: string) =>
     workers(c).filter((w) => starting.has(w.id) || deps.sessions.get(w.id)?.live()).length + [...reserved].filter((k) => k.startsWith(`${c}\0`)).length;
   const checkDepth = (c: string) => {
-    const max = deps.settings().maxDepth;
+    const max = lim().maxDepth;
     const d = depthOf(c);
     if (d >= max)
-      throw new ToolError(`Worker tree depth limit reached: you are a worker at depth ${d} and the limit is ${max} (Settings > Orchestration > Maximum tree depth). Do the work yourself or report to your coordinator.`);
+      throw new ToolError(`Worker tree depth limit reached: you are a worker at depth ${d} and the limit is ${max}. Do the work yourself or report to your coordinator.`);
   };
   const checkChildren = (c: string) => {
-    const max = deps.settings().maxChildren;
+    const max = lim().maxChildren;
     const n = liveChildren(c);
-    if (n >= max) throw new ToolError(`Children limit reached: ${n} of your workers run (Settings > Orchestration > Maximum workers per coordinator). Close one with worker_close first.`);
+    if (n >= max) throw new ToolError(`Children limit reached: ${n} of your workers run, the most one coordinator may run. Close one with worker_close first.`);
   };
   /** The agent type as the CLI knows it: exact name, else the one `*:name` plugin agent. Tool errors for lookup failure, unknown, ambiguous. */
   const resolveAgent = async (given: string, cwd: string, openCode = false) => {
@@ -368,9 +379,10 @@ export function createOrchestration(deps: OrchestrationDeps) {
     deps.settings().closeFinished && !linkOf(s.id)?.keepOpen && !deps.held?.(s.id) && !starting.has(s.id) && !s.working() && !waitingOnWorkers(s.id) && !(queues.get(s.id) ?? []).length;
   /** The cap a new CLI process under coordinator `c` would pass: its root's tree cap, then the total maximum (0 = off). The message, or undefined. */
   const capHit = (c: string) => {
-    const { workerCap, workerCapTotal } = deps.settings();
+    const { workerCap } = deps.settings();
+    const { workerCapTotal } = lim();
     if (running(rootOf(c)) >= workerCap) return `Worker cap reached: ${workerCap} workers run in your coordinator tree (Settings > Orchestration > Maximum workers per tree). Close one with worker_close first.`;
-    if (workerCapTotal > 0 && running() >= workerCapTotal) return `Total worker limit reached: ${workerCapTotal} workers run on this daemon (Settings > Orchestration > Maximum workers in total). Close one with worker_close first.`;
+    if (workerCapTotal > 0 && running() >= workerCapTotal) return `Total worker limit reached: ${workerCapTotal} workers run on this daemon. Close one with worker_close first.`;
   };
   const checkCap = (c: string) => {
     const m = capHit(c);
@@ -574,7 +586,7 @@ export function createOrchestration(deps: OrchestrationDeps) {
   /** Looks for stalls: a new turn the CLI never started, a running worker that sends nothing for `stallMinutes`. */
   function sweep(now = Date.now()) {
     keepWarm(now);
-    const minutes = deps.settings().stallMinutes;
+    const minutes = lim().stallMinutes;
     for (const [id, since] of open) {
       const s = deps.sessions.get(id);
       if (!s || stallOf(id)) continue;
@@ -599,9 +611,9 @@ export function createOrchestration(deps: OrchestrationDeps) {
       if (minutes > 0 && !stallOf(id) && now - w.turnEnd >= minutes * 60_000 && now - w.busyAt >= NO_START_MS) (waiting.delete(id), stall(s, "idle_waiting"));
     }
   }
-  /** Wakes idle coordinators that wait (workers, subagents, background commands) with a one-line message, so their prompt cache outlives its lifetime (Settings keepWarmMinutes). */
+  /** Wakes idle coordinators that wait (workers, subagents, background commands) with a one-line message, so their prompt cache outlives its lifetime (`keepWarmMinutes`). */
   function keepWarm(now: number) {
-    const minutes = deps.settings().keepWarmMinutes;
+    const minutes = lim().keepWarmMinutes;
     if (!(minutes > 0) || !deps.settings().enabled) return;
     for (const id of served) {
       // Only an orchestrator: a plain session never gets a tick, whatever it runs in the background.

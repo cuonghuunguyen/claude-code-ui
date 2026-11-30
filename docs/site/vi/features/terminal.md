@@ -22,7 +22,7 @@ Với Git Bash trên Windows, đặt `SHELL` thành `C:\Program Files\Git\bin\ba
 
 ## Cần biết {#good-to-know}
 
-- Terminal là một [khung](panes): nó nằm trong bảng dưới, bên dưới phiên và bảng bên. Bảng dưới có thể đổi kích thước và phóng to tối đa. **Vị trí terminal** trong [Cài đặt › Bố cục › Terminal](../reference/settings#terminal), hoặc việc di chuyển tab của nó, đặt terminal vào bảng bên hoặc vùng chính.
+- Terminal là một [khung](panes): nó nằm trong bảng dưới, bên dưới phiên và bảng bên. Bảng dưới có thể đổi kích thước và phóng to tối đa. Việc di chuyển tab của nó (menu của tab) đặt terminal vào bảng bên hoặc vùng chính.
 - Ở vùng chính, các terminal của một dự án gộp thành một tab ("Terminal · *dự án*") vẫn tồn tại khi bạn làm việc trong dự án khác. Sau khi tải lại, mỗi thư mục hiển thị terminal bạn đã chọn trong đó.
 
 - Terminal sống trong daemon. Chúng vẫn còn sau khi tải lại trang hoặc mất kết nối, và kết quả gần nhất được phát lại.

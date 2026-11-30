@@ -2,7 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
-import { canMain, withPanes, DEFAULT_LAYOUT, activePane, areaOf, loadLayout, loadPaneTabs, loadTerminalDock, movePane, parsePaneTabs, parseLayout, rememberPane, resetLayout, saveLayout, saveTerminalDock, withPane, useLayout, useMinWidth, useTerminalDock } from "./layout.ts";
+import { canMain, withPanes, DEFAULT_LAYOUT, activePane, areaOf, loadLayout, loadPaneTabs, movePane, parsePaneTabs, parseLayout, rememberPane, resetLayout, saveLayout, withPane, useLayout, useMinWidth } from "./layout.ts";
 
 afterEach(() => (vi.restoreAllMocks(), resetLayout(), localStorage.clear()));
 
@@ -48,8 +48,8 @@ it("parseLayout keeps files and graph in main and still drops changes from main 
 it("the terminal may have the main home", () => {
   expect(movePane(DEFAULT_LAYOUT, "terminal", "main").areas).toMatchObject({ bottom: [], main: ["terminal"] });
   expect(movePane(DEFAULT_LAYOUT, "changes", "main")).toBe(DEFAULT_LAYOUT);
-  saveTerminalDock("main");
-  expect(loadTerminalDock()).toBe("main");
+  saveLayout(movePane(loadLayout(), "terminal", "main"));
+  expect(areaOf(loadLayout(), "terminal")).toBe("main");
 });
 
 it("movePane to main refuses changes (same object) and moves plan", () => {
@@ -100,11 +100,11 @@ it("saveLayout keeps non-default layouts, removes the key for the default and th
 });
 
 it("terminal dock = area of the terminal pane", () => {
-  expect(loadTerminalDock()).toBe("bottom");
-  saveTerminalDock("side");
+  expect(areaOf(loadLayout(), "terminal")).toBe("bottom");
+  saveLayout(movePane(loadLayout(), "terminal", "side"));
   expect(areaOf(loadLayout(), "terminal")).toBe("side");
-  expect(loadTerminalDock()).toBe("side");
-  saveTerminalDock("bottom");
+  expect(areaOf(loadLayout(), "terminal")).toBe("side");
+  saveLayout(movePane(loadLayout(), "terminal", "bottom"));
   expect(localStorage.getItem("claude-ui.layout")).toBeNull();
 });
 
@@ -115,17 +115,17 @@ it("blocked storage keeps the layout in memory", () => {
   vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
     throw new Error("blocked");
   });
-  saveTerminalDock("side");
-  expect(loadTerminalDock()).toBe("side");
+  saveLayout(movePane(loadLayout(), "terminal", "side"));
+  expect(areaOf(loadLayout(), "terminal")).toBe("side");
 });
 
-it("useLayout / useTerminalDock re-render on save and on another tab's storage event", async () => {
+it("useLayout re-renders on save and on another tab's storage event", async () => {
   const el = document.body.appendChild(document.createElement("div"));
   const root = createRoot(el);
-  const Probe = () => createElement("span", null, `${useTerminalDock()} ${useLayout().side}`);
+  const Probe = () => createElement("span", null, `${areaOf(useLayout(), "terminal")} ${useLayout().side}`);
   await act(async () => root.render(createElement(Probe)));
   expect(el.textContent).toBe("bottom right");
-  await act(async () => saveTerminalDock("side"));
+  await act(async () => saveLayout(movePane(loadLayout(), "terminal", "side")));
   expect(el.textContent).toBe("side right");
   localStorage.setItem("claude-ui.layout", JSON.stringify({ ...DEFAULT_LAYOUT, side: "left" }));
   await act(async () => void window.dispatchEvent(new StorageEvent("storage", { key: "claude-ui.layout" })));
@@ -186,10 +186,10 @@ it("rememberPane stores the pane under its area and as narrow; session only as n
   expect(loadPaneTabs()).toBe(loadPaneTabs());
 });
 
-it("Reset layout forgets the remembered tabs; saveTerminalDock does not", () => {
+it("Reset layout forgets the remembered tabs; moving the terminal does not", () => {
   rememberPane("changes");
-  saveTerminalDock("side");
-  saveTerminalDock("bottom");
+  saveLayout(movePane(loadLayout(), "terminal", "side"));
+  saveLayout(movePane(loadLayout(), "terminal", "bottom"));
   expect(localStorage.getItem("claude-ui.paneTabs")).not.toBeNull();
   resetLayout();
   expect(localStorage.getItem("claude-ui.paneTabs")).toBeNull();

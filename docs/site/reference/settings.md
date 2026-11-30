@@ -4,16 +4,16 @@ Open **Settings** with <kbd>Ctrl</kbd>+<kbd>,</kbd> (<kbd>⌘</kbd> <kbd>,</kbd>
 
 ![The Settings dialog](/screenshots/settings.png)
 
-The groups sit under four headings:
+The 11 groups sit under four headings:
 
 | Heading | Groups |
 | --- | --- |
-| App | Appearance, General, Layout, Notifications, Keyboard |
-| Sessions | Orchestration, Focus, Chat, New sessions, Usage limits, Local history |
-| Integrations | Git, Jira, Claude account, OpenCode, Open in app |
-| System | Sides, Launcher, Performance, Help & about |
+| App | Appearance, General, Layout |
+| Sessions | Sessions, Orchestration |
+| Integrations | Engines, Jira, Files & Git |
+| System | Sides, Launcher, Help & diagnostics |
 
-Most settings are **kept in this browser** only. Orchestration, Focus, Chat, New sessions, Usage limits (except the ring), Local history, Git, Jira, Claude account, OpenCode, Sides, Launcher, Performance and desktop notifications are saved in the daemon and apply to every browser.
+Most App settings are **kept in this browser** only. Sessions, Orchestration, Engines, Jira, Files & Git, Sides, the Launcher shortcut, the performance monitor and desktop notifications are saved in the daemon and apply to every browser. Rarely changed rows sit in a collapsed **Advanced (n)** block at the end of their section.
 
 ## Appearance
 
@@ -28,17 +28,17 @@ The theme button at the top right still cycles System, Light and Dark inside the
 
 ## General
 
-### Timeline
-
-| Setting | Does |
-| --- | --- |
-| Signal only | Folds each run of tool calls into one line, like "4 tool calls · Read 3 · Grep 1". Your prompts, Claude's text, errors and waiting requests stay. Also <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>S</kbd>. |
-
 ### Sending
 
 | Setting | Does |
 | --- | --- |
 | While Claude works, Enter | **Steers the turn** (default; <kbd>Alt</kbd>+<kbd>Enter</kbd> queues) or **queues the message** (<kbd>Alt</kbd>+<kbd>Enter</kbd> steers). A queued message waits and starts its own turn when Claude is idle. The send button follows the choice. |
+
+### Timeline
+
+| Setting | Does |
+| --- | --- |
+| Signal only | Folds each run of tool calls into one line, like "4 tool calls · Read 3 · Grep 1". Your prompts, Claude's text, errors and waiting requests stay. Also <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>S</kbd>. |
 
 ### Screen
 
@@ -46,6 +46,30 @@ The theme button at the top right still cycles System, Light and Dark inside the
 | --- | --- |
 | Keep screen awake | Holds the screen on while claude-ui is open. See [Keep screen awake](../features/keep-awake). |
 | Only while a session is running | Holds it only while a session runs or waits for you. |
+
+### Notifications
+
+| Setting | Does |
+| --- | --- |
+| In-app notifications | A card in this page when another session needs input or finishes. On by default. |
+| Push notifications | Notifications from this browser, also with the page closed. Needs HTTPS or localhost. |
+| Desktop notifications on *computer* | The daemon's computer shows a system notification when no browser has push on. For every browser. |
+
+See [Notifications](../features/notifications).
+
+### Keyboard
+
+Opens the [Keyboard shortcuts](shortcuts) dialog, where you can rebind every shortcut. **Show shortcut tips**: after the 2nd, 5th and 10th click on a button, a tip shows its shortcut or offers to assign one. Not on touch screens.
+
+### Addons
+
+**Manage…** opens the Addons dialog, which installs, approves and updates addons.
+
+### Recommendations
+
+| Setting | Does |
+| --- | --- |
+| Show recommendations | Suggests a setting or feature once, at the moment it helps. At most 5 a day. Kept in this browser. |
 
 ## Layout
 
@@ -63,6 +87,7 @@ The theme button at the top right still cycles System, Light and Dark inside the
 | Tab grouping | By project, By worktree, or None |
 | Compact tabs | Shows each group as one chip. Open its tabs from the chip. Needs a tab grouping. |
 | Auto-close idle tabs after | Off, 1 hour or 1 day. Never closes pinned, running or unread tabs, or tabs with a draft. Sessions keep running. |
+| Shake mouse to locate the active session (in **Advanced**) | A quick left-right shake of the mouse scrolls to the active tab and session and outlines them. Not on phones. |
 
 ### Changes
 
@@ -70,97 +95,53 @@ The theme button at the top right still cycles System, Light and Dark inside the
 | --- | --- |
 | Default diff view | Session changes, Uncommitted, Against branch |
 
-### Terminal
+The terminal is a tab like Files and Git graph: move it with its tab menu. See [Panes & layout](../features/panes).
+
+## Sessions
+
+### New sessions
 
 | Setting | Does |
 | --- | --- |
-| Terminal position | **Bottom** (default), **Side panel** or **Main area** (a tab next to the session). See [Panes & layout](../features/panes). |
+| Default permission mode | The [permission mode](../features/permissions) of a new Claude session when the Claude settings (`permissions.defaultMode`) set none. Default: **Auto**, which runs as Default on a model without auto mode. OpenCode sessions start in **Use OpenCode config**. |
 
-## Notifications
+A project's last choice of Engine, model and effort is kept by the daemon and used by its next new session ([Projects](../features/projects#last-choice-of-a-project)); it has no row.
 
-| Setting | Does |
-| --- | --- |
-| In-app notifications | A card in this page when another session needs input or finishes. On by default. |
-| Push notifications | Notifications from this browser, also with the page closed. Needs HTTPS or localhost. |
-| Desktop notifications on *computer* | The daemon's computer shows a system notification when no browser has push on. For every browser. |
-
-See [Notifications](../features/notifications).
-
-## Keyboard
-
-Opens the [Keyboard shortcuts](shortcuts) dialog, where you can rebind every shortcut. **Show shortcut tips**: after the 2nd, 5th and 10th click on a button, a tip shows its shortcut or offers to assign one. Not on touch screens.
-
-## Orchestration
-
-Lets a session start and steer worker sessions. Off by default. **Notifications from workers** turns notifications for worker sessions on or off. Every setting is described on the [Orchestration](../features/orchestration#settings) page.
-
-## Focus
-
-| Setting | Does |
-| --- | --- |
-| Next for you | After a turn, Claude predicts your next prompt; finished rows on Focus show it as a chip. Off by default. Uses a small extra request per turn that reuses the prompt cache. Applies to sessions started or resumed after the change. |
-
-## Chat
+### Features
 
 | Setting | Does |
 | --- | --- |
 | Inline visualizations | Claude can draw charts, diagrams and small interactive widgets in its replies ([details](../features/visualize)). On by default. Applies to sessions started or resumed after the change; off: they show as code. |
+| Next for you | After a turn, Claude predicts your next prompt; finished rows on Focus show it as a chip. Off by default. Uses a small extra request per turn that reuses the prompt cache. |
+| Let the agent fork itself | The agent may start a subagent as a fork that inherits the conversation and returns only its result. On by default. |
+| Let sessions use open terminals | The agent can list and read the terminals of its project and, after you allow it, run a command in one. On by default. |
+| Let the agent run inline tasks | The agent can hand a mid-size task to a small model and get only the result back. On by default. An inline task has no turn limit unless the call sets one. |
+| Claude model / OpenCode model | Model of an inline task per engine. Claude default `haiku`; OpenCode empty = OpenCode's small model. |
 
-## New sessions
-
-| Setting | Does |
-| --- | --- |
-| Default permission mode | The [permission mode](../features/permissions) of a new Claude session when the Claude settings (`permissions.defaultMode`) set none. Default: **Auto**, which runs as Default on a model without auto mode. OpenCode sessions start in **Use OpenCode config**. Saved in the daemon. |
-| Last choice of a project | Not editable (the daemon keeps it, `projects.lastUsed`): the Engine, model and effort of the last session created in a project, used by its next new session when no Project override or pick applies ([Projects](../features/projects#last-choice-of-a-project)). |
-
-## Usage limits
+### Usage
 
 | Setting | Does |
 | --- | --- |
 | Continue automatically after a usage limit resets | Sends "continue" to a session that the plan limit stopped, once the limit resets. |
 | Usage ring shows | Highest usage, Session (5 h) or Weekly. Kept in this browser. |
 
-## Local history
+## Orchestration
+
+Lets a session start and steer worker sessions. Off by default.
 
 | Setting | Does |
 | --- | --- |
-| Keep local history | On by default. Keeps the previous content of a file each time you save it, Claude edits it or a git action replaces it, so you can compare and restore it from the Timeline in [Files](../features/timeline#local-history-file-timeline). Up to 50 entries and 256 KB per file, in the daemon's config folder. |
-| Excluded paths | Glob patterns of files that never get a history, matched on the absolute path with `/` separators. Example: `**/dist/**`. |
+| Enable orchestration | Every session may start and supervise worker sessions; a worker may start its own, two levels deep at most. |
+| Maximum workers per tree | Workers one root coordinator's tree may run at the same time (1 to 20, default 4). |
+| Close finished workers | A worker that ends its turn with nothing pending closes its Claude process. |
+| Worker mode | Permission mode of a new worker when the coordinator names none. |
+| Notifications from workers | Notifications when a worker finishes or fails. |
 
-## Git
+Fixed limits: a coordinator runs at most 4 workers of its own, workers nest two levels deep, a silent worker raises a stall after 55 minutes, a waiting coordinator gets a keep-warm message 55 minutes after its last turn, and the daemon has no total worker limit. See [Orchestration](../features/orchestration#settings).
 
-The same settings as VS Code's Git extension, with the same names and values. They apply to every project and decide which repositories the repository selector and the file tree marks find.
+## Engines
 
-| Setting | Does |
-| --- | --- |
-| Auto repository detection | `true` (default), `subFolders`, `openEditors` or `false`. |
-| Repository scan max depth | How deep to scan for repositories. Default `1`; `-1` = no limit. |
-| Repository scan ignored folders | Folder names skipped while scanning. Default `node_modules`. |
-| Scan repositories | Extra paths to search, relative to the project folder. |
-| Ignored repositories | Repositories to leave out. |
-| Detect submodules / Detect submodules limit | Find submodules, at most this many (default `10`). |
-| Ignore submodules | Ignore submodule changes in the file tree. |
-| Open repository in parent folders | `always` (default), `never` or `prompt` (behaves as `always` here). |
-| Commit message instruction | What Claude is asked when it writes a commit message for the checked files ([Git operations](../features/git#commit-message-instruction)). Empty: the built-in instruction. |
-| Commit message instruction for *project* | Only for that project; wins over the instruction above. Empty: use the instruction above. |
-| Commit message engine | `claude` (default) or `opencode`: which engine writes the commit message ([Commit message engine](../features/git#commit-message-engine)). A Project can override it. |
-| Commit message model (Claude) | Model used by Claude. Default `haiku`. Empty: the default. |
-| Commit message model (OpenCode) | Model used by OpenCode, as `provider/model`. Needed for the engine `opencode`, and for the fallback when Claude is not logged in. |
-
-## Jira
-
-One Jira connection for the **Ticket** tab of [Create worktree](../features/projects#create-a-worktree).
-
-| Setting | Does |
-| --- | --- |
-| Jira URL | Cloud: `https://<site>.atlassian.net`. Data Center or Server: the https address of your Jira (http only for `localhost` and `127.0.0.1`). Changing the host clears the saved token. |
-| Email | Your Atlassian account email. Only for Jira Cloud. |
-| API token / Personal access token | Cloud: an API token from id.atlassian.com › Security › API tokens. Data Center or Server: a personal access token from your Jira profile. Saved on the daemon's computer only (`secrets.json`), never shown again: the row then says **Token set**, with **Replace** and **Clear**. |
-| Branch template | How a ticket names its branch. Default `{type}/{key}-{summary}`: `{type}` is `bugfix` for a Bug, `feature` for a Story, Task or New Feature, else empty; `{key}` is the ticket key; `{summary}` is the summary, shortened. |
-| Ticket filter (JQL) | The tickets the Ticket tab lists, e.g. `project = ABC AND statusCategory != Done`. Typed text searches inside it; a key or ticket URL ignores it. Empty: your open tickets. |
-| Test connection | Shows "Connected as *your name*" or the error. |
-
-## Claude account
+### Claude account
 
 Picks the account that the Claude CLI processes of the daemon use. The list holds **CLI login** (the login of the official Claude CLI), your **token accounts**, and **Default (daemon environment)** when the daemon starts with a Claude token in its environment. The checked row is active.
 
@@ -174,7 +155,13 @@ Picks the account that the Claude CLI processes of the daemon use. The list hold
 
 With two or more accounts you can also switch from the plan meter (the usage ring) or with **Switch Claude account…** in the [command palette](../features/palette). With a cloud provider (Bedrock, Vertex, Foundry) in the daemon's environment the CLI uses it and the account has no effect.
 
-## OpenCode
+### Claude in Chrome
+
+| Setting | Does |
+| --- | --- |
+| Claude in Chrome | Sessions can use your Chrome through the Claude in Chrome extension, like `claude --chrome`. Off by default. Never for orchestration workers. |
+
+### OpenCode
 
 For the [OpenCode engine](../features/opencode).
 
@@ -185,7 +172,53 @@ For the [OpenCode engine](../features/opencode).
 | **Restart OpenCode** | Restarts the server. Refused while an OpenCode session runs. |
 | **Providers** | Lists the providers. **Connect** takes an API key, or opens the login page of the provider in your browser. **Log out** removes a saved login. A provider that comes from an environment variable or the OpenCode config shows without a button. **Show providers** starts the server when it is stopped. |
 
-## Open in app
+## Jira
+
+One Jira connection for the **Ticket** tab of [Create worktree](../features/projects#create-a-worktree). Branch template and Ticket filter sit in the collapsed **Advanced** block at the end.
+
+| Setting | Does |
+| --- | --- |
+| Jira URL | Cloud: `https://<site>.atlassian.net`. Data Center or Server: the https address of your Jira (http only for `localhost` and `127.0.0.1`). Changing the host clears the saved token. |
+| Email | Your Atlassian account email. Only for Jira Cloud. |
+| API token / Personal access token | Cloud: an API token from id.atlassian.com › Security › API tokens. Data Center or Server: a personal access token from your Jira profile. Saved on the daemon's computer only (`secrets.json`), never shown again: the row then says **Token set**, with **Replace** and **Clear**. |
+| Branch template (in **Advanced**) | How a ticket names its branch. Default `{type}/{key}-{summary}`: `{type}` is `bugfix` for a Bug, `feature` for a Story, Task or New Feature, else empty; `{key}` is the ticket key; `{summary}` is the summary, shortened. |
+| Ticket filter (JQL) (in **Advanced**) | The tickets the Ticket tab lists, e.g. `project = ABC AND statusCategory != Done`. Typed text searches inside it; a key or ticket URL ignores it. Empty: your open tickets. |
+| Test connection | Shows "Connected as *your name*" or the error. |
+
+## Files & Git
+
+### Git repositories
+
+The same settings as VS Code's Git extension, with the same names and values. They apply to every project and decide which repositories the repository selector and the file tree marks find. Repositories are scanned one folder deep, at most 10 submodules are listed, and a repository in a parent folder always opens.
+
+| Setting | Does |
+| --- | --- |
+| Auto repository detection | `true` (default), `subFolders`, `openEditors` or `false`. |
+| Repository scan ignored folders (in **Advanced**) | Folder names skipped while scanning. Default `node_modules`. |
+| Scan repositories (in **Advanced**) | Extra paths to search, relative to the project folder. |
+| Ignored repositories (in **Advanced**) | Repositories to leave out. |
+| Detect submodules (in **Advanced**) | Find submodules. |
+| Ignore submodules (in **Advanced**) | Ignore submodule changes in the file tree. |
+
+### Commit message
+
+| Setting | Does |
+| --- | --- |
+| Commit message engine | `claude` (default) or `opencode`: which engine writes the commit message ([Commit message engine](../features/git#commit-message-engine)). A Project can override it. |
+| Commit message model (Claude) | Model used by Claude. Default `haiku`. Empty: the default. |
+| Commit message model (OpenCode) | Model used by OpenCode, as `provider/model`. Needed for the engine `opencode`, and for the fallback when Claude is not logged in. |
+| Commit message instruction | What Claude is asked when it writes a commit message for the checked files ([Git operations](../features/git#commit-message-instruction)). Empty: the built-in instruction. |
+| Keep commit message generator warm | Keeps one Claude process ready for Generate (faster start, one idle process). Claude only. Off by default. |
+| Commit message instruction for *project* | Only for that project; wins over the instruction above. Empty: use the instruction above. |
+
+### Local history
+
+| Setting | Does |
+| --- | --- |
+| Keep local history | On by default. Keeps the previous content of a file each time you save it, Claude edits it or a git action replaces it, so you can compare and restore it from the Timeline in [Files](../features/timeline#local-history-file-timeline). Up to 50 entries and 256 KB per file, in the daemon's config folder. |
+| Excluded paths | Glob patterns of files that never get a history, matched on the absolute path with `/` separators. Example: `**/dist/**`. |
+
+### Open in app
 
 **Editor command** and **Name in the menu** add your own program to the file menus (**Open in** *name*). Use `{path}` for the file or folder and `{root}` for the session folder. Only a browser on the daemon's computer can change it; other browsers see it read-only. See [Files](../features/files#open-in-the-file-manager-an-editor-or-the-default-app).
 
@@ -197,34 +230,19 @@ Shown when a WSL distro, container or SSH host is listed. This computer is alway
 | --- | --- |
 | Start with Claude UI | Starts the side with Claude UI, from the next start. Off also removes the side's projects from the sidebar. |
 | Update automatically | Installs a new Claude UI build from the bundle. Needs Start with Claude UI. |
-| Keep running without Claude UI (minutes) | The Grace period: how long a Hub that Claude UI started on that machine keeps running with no Claude UI attached, no browser connected and no turn running (default 30). A Hub you started there never ends by it. |
 | Update | Shown when the Claude UI on an SSH host is older than yours: runs `claude-ui update` there. |
 
-See [WSL, Docker & SSH](../features/wsl-docker).
+A Hub that Claude UI started on a side keeps running for 30 minutes with no Claude UI attached, no browser connected and no turn running; a Hub you started there never ends by it. See [WSL, Docker & SSH](../features/wsl-docker).
 
 ## Launcher
-
-Start options of claude-ui on the daemon's computer. They apply from the next start; a command-line flag or an environment variable of that start wins (see [CLI flags](cli)).
 
 | Setting | Does |
 | --- | --- |
 | Launcher shortcut | Adds Claude UI to Applications (macOS), the app menu (Linux) or the Start menu (Windows). A click opens claude-ui in the browser when it runs, else starts it in a terminal window. |
-| Port | Port of the web UI. Default 4280. |
-| Roots | Directories claude-ui may open. Empty: the home directory. |
-| Open browser at start | Opens the web UI in this computer's browser at start. |
-| Tailscale | Serves on your tailnet and prints the https link. |
-| LAN | Also listens on the local network, plain HTTP. Read the warning in the dialog. |
-| Allow bypass permissions | Offers the Bypass permissions mode. |
-| Check for updates | Checks npm for a newer version at start. |
-| Desktop notification on this computer | A desktop notification when no browser has push on. |
 
-## Performance
+Port, roots, Tailscale, LAN, bypass permissions, update check, desktop notification and opening the browser are start options: set them with [CLI flags](cli) or environment variables.
 
-| Setting | Does |
-| --- | --- |
-| Performance monitor | Measures responsiveness on the daemon's computer. Durations and counts only; nothing leaves the computer. Below it: the results, **Clear** and **Export JSON**. |
-
-## Help & about
+## Help & diagnostics
 
 ### Guide
 
@@ -233,6 +251,16 @@ Start options of claude-ui on the daemon's computer. They apply from the next st
 ### About
 
 The version of the web app and of the daemon. Include both in a bug report.
+
+### Performance
+
+| Setting | Does |
+| --- | --- |
+| Performance monitor | Measures responsiveness on the daemon's computer. Durations and counts only; nothing leaves the computer. Below it: the results, **Clear** and **Export JSON**. |
+
+### Browser logs
+
+**Keep browser logs**: errors, warnings and messages of this browser, kept on this device for 7 days (at most 5000 entries). Pairing tokens are removed; nothing is sent anywhere.
 
 ## Not in Settings
 

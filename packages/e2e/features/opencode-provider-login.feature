@@ -4,7 +4,7 @@ Feature: OpenCode provider login (GH-657)
     Given the viewport is <width>x<height>
     And OpenCode has the fake login plugin and no saved login
     And OpenCode is set up in a scratch project
-    When I open Settings › OpenCode
+    When I open Settings › Engines › OpenCode
     And I show the OpenCode providers
     And I search the OpenCode providers for "groq"
     And I open the provider row "Groq"

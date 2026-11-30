@@ -57,5 +57,5 @@ worker is refused: wait, or ask it to close them.
 
 ## Limits
 
-Depth: a worker at Maximum tree depth cannot start workers (tool error). Children: Maximum workers
-per coordinator. Both count live workers; Maximum workers per tree counts the root coordinator's whole tree, every depth; another coordinator's tree does not count.
+Depth: a worker two levels deep cannot start workers (tool error). Children: at most 4 live workers
+per coordinator. Both are fixed limits and count live workers; Maximum workers per tree counts the root coordinator's whole tree, every depth; another coordinator's tree does not count.

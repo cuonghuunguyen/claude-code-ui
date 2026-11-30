@@ -8,7 +8,7 @@ Claude có thể vẽ biểu đồ, sơ đồ hoặc widget tương tác nhỏ n
 2. Claude ghi hình vào một tệp trong thư mục uploads của phiên và hiện nó trong cuộc trò chuyện. Khi đang viết bạn thấy "Đang vẽ…"; hình hiện khi khối hoàn chỉnh. Xóa phiên thì tệp bị xóa theo: các câu trả lời cũ báo không đọc được tệp.
 3. **Show code** phía trên hình đổi hình thành mã nguồn của nó.
 
-Tắt trong [Cài đặt › Sessions › Chat](../reference/settings#chat). Áp dụng cho phiên bắt đầu hoặc tiếp tục sau khi đổi. Tắt: hình hiện dưới dạng mã.
+Tắt trong [Cài đặt › Phiên › Tính năng](../reference/settings#features). Áp dụng cho phiên bắt đầu hoặc tiếp tục sau khi đổi. Tắt: hình hiện dưới dạng mã.
 
 ## Cần biết {#good-to-know}
 

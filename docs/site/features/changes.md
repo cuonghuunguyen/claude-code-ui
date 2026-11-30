@@ -25,7 +25,7 @@ A project folder can hold several repositories: nested ones, or submodules. In t
 
 - A project folder that is not a repository itself but holds some still gets the git modes.
 - A submodule with other commits than recorded shows a **submodule** badge instead of a text diff. One with uncommitted changes shows "modified content (N files)". An embedded repository folder shows a **repository** row. **Show changes in** *path* on these rows switches the selector.
-- Which repositories are found follows the settings in [Settings › Git](../reference/settings#git).
+- Which repositories are found follows the settings in [Settings › Files & Git](../reference/settings#git-repositories).
 
 ## Tell Claude about a change
 

@@ -35,8 +35,8 @@ async function render({ project, overrides, legacy = false, sides, docker, failG
   const onShortcuts = vi.fn();
   const onAddons = vi.fn();
   const onProjectSettings = vi.fn();
-  let settings: Settings = { orchestration: { enabled: false, workerCap: 4, workerCapTotal: 0, maxDepth: 2, maxChildren: 4, stallMinutes: 20, keepWarmMinutes: 55, workerMode: "coordinator", workerNotifications: true, closeFinished: true }, sessions: { defaultMode: "auto", engine: "claude" }, opencode: { path: "" }, usageLimit: { autoContinue: true }, focus: { nextForYou: false }, notifications: { desktop: true }, power: { keepAwake: false }, performance: { monitor: true }, chrome: { enabled: false }, chat: { visualize: true }, terminalAccess: { enabled: true }, inlineTask: { enabled: true, model: "haiku", openCodeModel: "", maxTurns: 10 }, fork: { enabled: true }, claude: { account: "" }, history: { enabled: true, exclude: ["**/node_modules/**", "**/.git/**"] }, jira: { url: "", email: "", template: "{type}/{key}-{summary}", jql: "" }, git: { autoRepositoryDetection: true, repositoryScanMaxDepth: 1, repositoryScanIgnoredFolders: ["node_modules"], scanRepositories: [], ignoredRepositories: [], detectSubmodules: true, detectSubmodulesLimit: 10, ignoreSubmodules: false, openRepositoryInParentFolders: "always", commitMessageInstruction: "", commitMessageInstructions: {}, commitMessageWarm: false, commitMessageEngine: "claude", commitMessageModel: "haiku", commitMessageOpenCodeModel: "" }, launcher: { port: 4280, roots: [], tailscale: false, lan: false, allowBypass: false, updateCheck: true, osNotify: true, open: true }, labels: { projects: {}, sides: {} }, projects: { overrides: overrides ?? {} }, editor: { command: "", name: "" }, back: { marks: {} }, app: { icon: "", name: "" } };
-  if (legacy) (delete (settings as Partial<Settings>).power, delete (settings as Partial<Settings>).app, delete (settings as Partial<Settings>).launcher);
+  let settings: Settings = { orchestration: { enabled: false, workerCap: 4, workerMode: "coordinator", workerNotifications: true, closeFinished: true }, sessions: { defaultMode: "auto", engine: "claude" }, opencode: { path: "" }, usageLimit: { autoContinue: true }, focus: { nextForYou: false }, notifications: { desktop: true }, power: { keepAwake: false }, performance: { monitor: true }, chrome: { enabled: false }, chat: { visualize: true }, terminalAccess: { enabled: true }, inlineTask: { enabled: true, model: "haiku", openCodeModel: "" }, fork: { enabled: true }, claude: { account: "" }, history: { enabled: true, exclude: ["**/node_modules/**", "**/.git/**"] }, jira: { url: "", email: "", template: "{type}/{key}-{summary}", jql: "" }, git: { autoRepositoryDetection: true, repositoryScanIgnoredFolders: ["node_modules"], scanRepositories: [], ignoredRepositories: [], detectSubmodules: true, ignoreSubmodules: false, commitMessageInstruction: "", commitMessageInstructions: {}, commitMessageWarm: false, commitMessageEngine: "claude", commitMessageModel: "haiku", commitMessageOpenCodeModel: "" }, labels: { projects: {}, sides: {} }, projects: { overrides: overrides ?? {} }, editor: { command: "", name: "" }, back: { marks: {} }, app: { icon: "", name: "" } };
+  if (legacy) (delete (settings as Partial<Settings>).power, delete (settings as Partial<Settings>).app);
   let refuse: string | undefined;
   const calls: Request[] = [];
   let jiraToken = false;
@@ -49,7 +49,7 @@ async function render({ project, overrides, legacy = false, sides, docker, failG
       if (refuse) throw new Error(refuse);
       const v = (msg.patch.orchestration ?? {}) as Record<string, unknown>;
       if (typeof v.workerCap === "number" && (v.workerCap < 1 || v.workerCap > 20 || !Number.isInteger(v.workerCap))) throw new Error("Maximum workers per tree must be a whole number from 1 to 20");
-      settings = { orchestration: { ...settings.orchestration, ...v }, sessions: { ...settings.sessions, ...((msg.patch.sessions ?? {}) as object) }, usageLimit: { ...settings.usageLimit, ...((msg.patch.usageLimit ?? {}) as object) }, chat: { ...settings.chat, ...((msg.patch.chat ?? {}) as object) }, terminalAccess: { ...settings.terminalAccess, ...((msg.patch.terminalAccess ?? {}) as object) }, inlineTask: { ...settings.inlineTask, ...((msg.patch.inlineTask ?? {}) as object) }, fork: { ...settings.fork, ...((msg.patch.fork ?? {}) as object) }, focus: { ...settings.focus, ...((msg.patch.focus ?? {}) as object) }, notifications: { ...settings.notifications, ...((msg.patch.notifications ?? {}) as object) }, power: { ...settings.power, ...((msg.patch.power ?? {}) as object) }, performance: { ...settings.performance, ...((msg.patch.performance ?? {}) as object) }, chrome: { ...settings.chrome, ...((msg.patch.chrome ?? {}) as object) }, jira: { ...settings.jira, ...((msg.patch.jira ?? {}) as object) }, opencode: { ...settings.opencode, ...((msg.patch.opencode ?? {}) as object) }, git: { ...settings.git, ...((msg.patch.git ?? {}) as object) }, ...(settings.launcher && { launcher: { ...settings.launcher, ...((msg.patch.launcher ?? {}) as object) } }), labels: { ...settings.labels, ...((msg.patch.labels ?? {}) as object) }, ...(settings.app && { app: { ...settings.app, ...((msg.patch.app ?? {}) as object) } }) } as Settings;
+      settings = { orchestration: { ...settings.orchestration, ...v }, sessions: { ...settings.sessions, ...((msg.patch.sessions ?? {}) as object) }, usageLimit: { ...settings.usageLimit, ...((msg.patch.usageLimit ?? {}) as object) }, chat: { ...settings.chat, ...((msg.patch.chat ?? {}) as object) }, terminalAccess: { ...settings.terminalAccess, ...((msg.patch.terminalAccess ?? {}) as object) }, inlineTask: { ...settings.inlineTask, ...((msg.patch.inlineTask ?? {}) as object) }, fork: { ...settings.fork, ...((msg.patch.fork ?? {}) as object) }, focus: { ...settings.focus, ...((msg.patch.focus ?? {}) as object) }, notifications: { ...settings.notifications, ...((msg.patch.notifications ?? {}) as object) }, power: { ...settings.power, ...((msg.patch.power ?? {}) as object) }, performance: { ...settings.performance, ...((msg.patch.performance ?? {}) as object) }, chrome: { ...settings.chrome, ...((msg.patch.chrome ?? {}) as object) }, jira: { ...settings.jira, ...((msg.patch.jira ?? {}) as object) }, opencode: { ...settings.opencode, ...((msg.patch.opencode ?? {}) as object) }, git: { ...settings.git, ...((msg.patch.git ?? {}) as object) }, labels: { ...settings.labels, ...((msg.patch.labels ?? {}) as object) }, ...(settings.app && { app: { ...settings.app, ...((msg.patch.app ?? {}) as object) } }) } as Settings;
     }
     if (msg.type === "opencode.status") return { state: "running", version: "1.18.34" };
     if (msg.type === "launcher.shortcut") return { installed: msg.on };
@@ -188,53 +188,9 @@ it("a switch sends a patch of its field only", async () => {
   expect(q("settings-orchestration-enabled")?.getAttribute("aria-checked")).toBe("true");
 });
 
-it("Orchestration shows Maximum tree depth and Maximum workers per coordinator and saves them", async () => {
-  const { q, calls, pick } = await render();
-  await pick("orchestration");
-  expect((q("settings-orchestration-maxDepth") as HTMLInputElement).value).toBe("2");
-  expect((q("settings-orchestration-maxChildren") as HTMLInputElement).value).toBe("4");
-  expect(document.querySelector('label[for="settings-orchestration-maxDepth"]')?.textContent).toBe("Maximum tree depth");
-  expect(document.querySelector('label[for="settings-orchestration-maxChildren"]')?.textContent).toBe("Maximum workers per coordinator");
-  const input = q("settings-orchestration-maxDepth") as HTMLInputElement;
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "3");
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  await act(async () => input.dispatchEvent(new FocusEvent("focusout", { bubbles: true })));
-  expect(calls.at(-1)).toEqual({ type: "settings.set", patch: { orchestration: { maxDepth: 3 } } });
-});
-
-it("Orchestration shows Stall alert after (minutes) and saves it", async () => {
-  const { q, calls, pick } = await render();
-  await pick("orchestration");
-  expect((q("settings-orchestration-stallMinutes") as HTMLInputElement).value).toBe("20");
-  expect(document.querySelector('label[for="settings-orchestration-stallMinutes"]')?.textContent).toBe("Stall alert after (minutes)");
-  const input = q("settings-orchestration-stallMinutes") as HTMLInputElement;
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "0");
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  await act(async () => input.dispatchEvent(new FocusEvent("focusout", { bubbles: true })));
-  expect(calls.at(-1)).toEqual({ type: "settings.set", patch: { orchestration: { stallMinutes: 0 } } });
-});
-
-it("Orchestration shows Keep coordinator cache warm (minutes) and saves it", async () => {
-  const { q, calls, pick } = await render();
-  await pick("orchestration");
-  expect((q("settings-orchestration-keepWarmMinutes") as HTMLInputElement).value).toBe("55");
-  expect(document.querySelector('label[for="settings-orchestration-keepWarmMinutes"]')?.textContent).toBe("Keep coordinator cache warm (minutes)");
-  const input = q("settings-orchestration-keepWarmMinutes") as HTMLInputElement;
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "4");
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  await act(async () => input.dispatchEvent(new FocusEvent("focusout", { bubbles: true })));
-  expect(calls.at(-1)).toEqual({ type: "settings.set", patch: { orchestration: { keepWarmMinutes: 4 } } });
-});
-
-it("two number fields edited before the refetch of the first save both keep their edit (GH-498)", async () => {
+it("two fields edited before the refetch of the first save both keep their edit (GH-498)", async () => {
   const { q, calls, pick, bump } = await render();
-  await pick("orchestration");
+  await pick("sessions");
   const type = async (id: string, v: string) => {
     const input = q(id) as HTMLInputElement;
     await act(async () => {
@@ -243,13 +199,13 @@ it("two number fields edited before the refetch of the first save both keep thei
     });
     return input;
   };
-  const first = await type("settings-orchestration-maxDepth", "3");
-  const second = await type("settings-orchestration-maxChildren", "5");
+  const first = await type("settings-inlineTask-model", "sonnet");
+  const second = await type("settings-inlineTask-openCodeModel", "p/m");
   await act(async () => first.dispatchEvent(new FocusEvent("focusout", { bubbles: true })));
   await bump(); // settings_changed of the first save arrives: the dialog refetches
-  expect((q("settings-orchestration-maxChildren") as HTMLInputElement).value).toBe("5");
+  expect((q("settings-inlineTask-openCodeModel") as HTMLInputElement).value).toBe("p/m");
   await act(async () => second.dispatchEvent(new FocusEvent("focusout", { bubbles: true })));
-  expect(calls.filter((c) => c.type === "settings.set").map((c) => (c as { patch: unknown }).patch)).toEqual([{ orchestration: { maxDepth: 3 } }, { orchestration: { maxChildren: 5 } }]);
+  expect(calls.filter((c) => c.type === "settings.set").map((c) => (c as { patch: unknown }).patch)).toEqual([{ inlineTask: { model: "sonnet" } }, { inlineTask: { openCodeModel: "p/m" } }]);
 });
 
 it("Enter in a field commits it without a keypress that can activate the Back button the focus falls to on a phone (GH-500)", async () => {
@@ -260,24 +216,9 @@ it("Enter in a field commits it without a keypress that can activate the Back bu
   expect(enter.defaultPrevented).toBe(true);
   await pick("orchestration");
   const enter2 = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
-  await act(async () => void q("settings-orchestration-maxDepth")!.dispatchEvent(enter2));
+  await act(async () => void q("settings-orchestration-workerCap")!.dispatchEvent(enter2));
   expect(enter2.defaultPrevented).toBe(true);
   expect(q("settings-panel")!.className).not.toContain("max-md:hidden");
-});
-
-it("Maximum workers in total shows 0 = no limit and saves a patch of its field", async () => {
-  const { q, calls, pick } = await render();
-  await pick("orchestration");
-  expect((q("settings-orchestration-workerCapTotal") as HTMLInputElement).value).toBe("0");
-  expect(document.querySelector('label[for="settings-orchestration-workerCapTotal"]')?.textContent).toBe("Maximum workers in total");
-  expect(document.getElementById(q("settings-orchestration-workerCapTotal")!.getAttribute("aria-describedby")!)?.textContent).toContain("0 = no limit");
-  const input = q("settings-orchestration-workerCapTotal") as HTMLInputElement;
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "6");
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  await act(async () => input.dispatchEvent(new FocusEvent("focusout", { bubbles: true })));
-  expect(calls.at(-1)).toEqual({ type: "settings.set", patch: { orchestration: { workerCapTotal: 6 } } });
 });
 
 it("an out-of-range cap shows the daemon's error in a Banner", async () => {
@@ -353,9 +294,9 @@ it("Esc closes the dialog and the focus returns to the prompt box", async () => 
 
 it("shows Focus: the Next for you switch is off by default and sends its patch only (GH-305)", async () => {
   const { q, calls, pick } = await render();
-  await pick("focus");
-  expect(q("settings-focus")?.textContent).toContain("Next for you");
-  expect(q("settings-focus")?.textContent).toContain("nearly free, not free");
+  await pick("sessions");
+  expect(q("settings-features")?.textContent).toContain("Next for you");
+  expect(q("settings-features")?.textContent).toContain("nearly free, not free");
   expect(q("settings-focus-nextForYou")?.getAttribute("aria-checked")).toBe("false");
   await act(async () => q("settings-focus-nextForYou")!.click());
   expect(calls.at(-1)).toEqual({ type: "settings.set", patch: { focus: { nextForYou: true } } });
@@ -364,8 +305,8 @@ it("shows Focus: the Next for you switch is off by default and sends its patch o
 
 it("shows Chat: the Inline visualizations switch is on by default and sends its patch only (GH-690)", async () => {
   const { q, calls, pick } = await render();
-  await pick("chat");
-  expect(q("settings-chat")?.textContent).toContain("Inline visualizations");
+  await pick("sessions");
+  expect(q("settings-features")?.textContent).toContain("Inline visualizations");
   expect(q("settings-chat-visualize")?.getAttribute("aria-checked")).toBe("true");
   await act(async () => q("settings-chat-visualize")!.click());
   expect(calls.at(-1)).toEqual({ type: "settings.set", patch: { chat: { visualize: false } } });
@@ -374,30 +315,24 @@ it("shows Chat: the Inline visualizations switch is on by default and sends its 
 
 it("shows Terminal access: the switch is on by default and sends its patch only (GH-709)", async () => {
   const { q, calls, pick } = await render();
-  await pick("terminalAccess");
-  expect(q("settings-terminalAccess")?.textContent).toContain("Let sessions use open terminals");
+  await pick("sessions");
+  expect(q("settings-features")?.textContent).toContain("Let sessions use open terminals");
   expect(q("settings-terminalAccess-enabled")?.getAttribute("aria-checked")).toBe("true");
   await act(async () => q("settings-terminalAccess-enabled")!.click());
   expect(calls.at(-1)).toEqual({ type: "settings.set", patch: { terminalAccess: { enabled: false } } });
   expect(q("settings-terminalAccess-enabled")?.getAttribute("aria-checked")).toBe("false");
 });
 
-it("shows Inline tasks under Sessions: switch, Claude model, OpenCode model and max turns, each saving its own patch (GH-734)", async () => {
+it("shows Inline tasks under Sessions: switch, Claude model and OpenCode model, each saving its own patch (GH-734)", async () => {
   const { q, calls, pick } = await render();
-  await pick("inlineTask");
-  expect(q("settings-group-inlineTask")?.textContent).toContain("Inline tasks");
-  expect(q("settings-inlineTask")?.textContent).toContain("Inline tasks");
+  await pick("sessions");
   const label = (id: string) => document.querySelector(`label[for="settings-inlineTask-${id}"]`)?.textContent;
   expect(label("enabled")).toBe("Let the agent run inline tasks");
   expect(label("model")).toBe("Claude model");
   expect(label("openCodeModel")).toBe("OpenCode model");
-  expect(label("maxTurns")).toBe("Maximum turns");
   expect(q("settings-inlineTask-enabled")?.getAttribute("aria-checked")).toBe("true");
   expect((q("settings-inlineTask-model") as HTMLInputElement).value).toBe("haiku");
   expect((q("settings-inlineTask-openCodeModel") as HTMLInputElement).value).toBe("");
-  expect((q("settings-inlineTask-maxTurns") as HTMLInputElement).value).toBe("10");
-  const maxTurns = q("settings-inlineTask-maxTurns") as HTMLInputElement;
-  expect([maxTurns.min, maxTurns.max]).toEqual(["1", "30"]);
   const type = async (id: string, value: string) => {
     const input = q(`settings-inlineTask-${id}`) as HTMLInputElement;
     await act(async () => {
@@ -412,13 +347,11 @@ it("shows Inline tasks under Sessions: switch, Claude model, OpenCode model and 
   expect(calls.at(-1)).toEqual({ type: "settings.set", patch: { inlineTask: { model: "sonnet" } } });
   await type("openCodeModel", "deepseek/deepseek-v4-flash");
   expect(calls.at(-1)).toEqual({ type: "settings.set", patch: { inlineTask: { openCodeModel: "deepseek/deepseek-v4-flash" } } });
-  await type("maxTurns", "20");
-  expect(calls.at(-1)).toEqual({ type: "settings.set", patch: { inlineTask: { maxTurns: 20 } } });
 });
 
 it("the Inline tasks text fields are single-line inputs with a visible focus ring and 44px height on touch (GH-734)", async () => {
   const { q, pick } = await render();
-  await pick("inlineTask");
+  await pick("sessions");
   for (const id of ["model", "openCodeModel"]) {
     const input = q(`settings-inlineTask-${id}`) as HTMLInputElement;
     expect(input.type).toBe("text");
@@ -429,7 +362,7 @@ it("the Inline tasks text fields are single-line inputs with a visible focus rin
 
 it("shows Usage limits: the continue switch is on by default and sends its patch only", async () => {
   const { q, calls, pick } = await render();
-  await pick("usageLimit");
+  await pick("sessions");
   expect(q("settings-usageLimit")?.textContent).toContain("Continue automatically after a usage limit resets");
   expect(q("settings-usageLimit")?.textContent).toContain("A daemon restart drops scheduled continues");
   expect(q("settings-usageLimit-autoContinue")?.getAttribute("aria-checked")).toBe("true");
@@ -451,28 +384,6 @@ it("Default diff view is a per-browser choice: picking Session changes saves it 
   localStorage.removeItem("claude-ui.diffMode");
 });
 
-
-it("Terminal position: Bottom by default, Side panel saved per browser; offers Main area (GH-397)", async () => {
-  localStorage.removeItem("claude-ui.layout");
-  const { q, pick } = await render();
-  await pick("layout");
-  expect(q("settings-terminal-position")?.textContent).toContain("Bottom");
-  await act(async () => q("settings-terminal-position")!.click());
-  await act(async () => document.querySelector<HTMLElement>("[data-testid=settings-terminal-position-side]")!.click());
-  expect(JSON.parse(localStorage.getItem("claude-ui.layout")!).areas.side).toContain("terminal");
-  expect(q("settings-terminal-position")?.textContent).toContain("Side panel");
-  act(() => root?.unmount());
-  document.body.innerHTML = "";
-  localStorage.removeItem("claude-ui.layout");
-  const again = await render();
-  await again.pick("layout");
-  expect(again.q("settings-terminal-position")?.textContent).toContain("Bottom");
-  await act(async () => again.q("settings-terminal-position")!.click());
-  await act(async () => document.querySelector<HTMLElement>("[data-testid=settings-terminal-position-main]")!.click());
-  expect(JSON.parse(localStorage.getItem("claude-ui.layout")!).areas.main).toContain("terminal");
-  expect(again.q("settings-terminal-position")?.textContent).toContain("Main area");
-  localStorage.removeItem("claude-ui.layout");
-});
 
 it("Sidebar section: Merge sides of one repository mirrors the sidebar menu's option: on by default, stored in the sidebarView object (GH-591)", async () => {
   localStorage.clear();
@@ -514,7 +425,7 @@ it("Sidebar section: Show only active sessions is the sidebar's own per-browser 
 
 it("shows a Guide section whose Restart guide button calls onRestartGuide", async () => {
   const { q, onRestartGuide, pick } = await render();
-  await pick("about");
+  await pick("help");
   expect(q("settings-guide")!.textContent).toContain("Guided tour");
   expect(document.getElementById("settings-guide-tour-hint")!.textContent).toMatch(/Kept in this browser\.$/);
   const button = q("settings-guide-restart") as HTMLButtonElement;
@@ -527,33 +438,41 @@ it("shows a Guide section whose Restart guide button calls onRestartGuide", asyn
 it("lists the groups under category headings: App, Sessions, Integrations, System", async () => {
   const { q } = await render();
   const ids = [...document.querySelectorAll('[role=tab]')].map((t) => t.textContent);
-  expect(ids).toEqual(["Appearance", "General", "Layout", "Notifications", "Keyboard", "Addons", "Orchestration", "New sessions", "Focus", "Chat", "Terminal access", "Inline tasks", "Fork subagents", "Usage limits", "Local history", "Claude account", "Git", "Jira", "OpenCode", "Claude in Chrome", "Launcher", "Sides", "Performance", "Help & about"]);
+  expect(ids).toEqual(["Appearance", "General", "Layout", "Sessions", "Orchestration", "Engines", "Jira", "Files & Git", "Sides", "Launcher", "Help & diagnostics"]);
   expect(q("settings-groups")?.getAttribute("role")).toBe("tablist");
   const heads = [...q("settings-groups")!.querySelectorAll('[data-testid^="settings-category-"]')];
   expect(heads.map((h) => h.textContent)).toEqual(["App", "Sessions", "Integrations", "System"]);
   expect(heads.every((h) => h.getAttribute("aria-hidden") === "true")).toBe(true);
   // Each heading sits right before the first group of its category.
-  expect(q("settings-category-sessions")!.nextElementSibling).toBe(q("settings-group-orchestration"));
+  expect(q("settings-category-sessions")!.nextElementSibling).toBe(q("settings-group-sessions"));
 });
 
-it("General holds Timeline, Sending, Screen and Recommendations; Layout holds Sidebar, Tabs, Changes and Terminal (hint names the Terminal tab); Help & about holds Guide and About (no daemon version from an older daemon)", async () => {
+it("General holds Timeline, Sending, Screen, Notifications, Keyboard, Addons and Recommendations; Layout holds Sidebar, Tabs and Changes; Help & diagnostics holds Guide and About (no daemon version from an older daemon)", async () => {
   const { q, pick } = await render();
   const order = () => [...q("settings-panel")!.querySelectorAll(":scope > section")].map((s) => s.getAttribute("data-testid"));
   await pick("general");
-  expect(order()).toEqual(["settings-timeline", "settings-sending", "settings-screen", "settings-recs"]);
+  expect(order()).toEqual(["settings-sending", "settings-timeline", "settings-screen", "settings-notifications", "settings-keyboard", "settings-addons", "settings-recs"]);
   await pick("layout");
-  expect(order()).toEqual(["settings-sidebar", "settings-tabs", "settings-changes", "settings-terminal"]);
-  expect(q("settings-terminal")!.querySelector("#settings-terminal-position-hint")!.textContent).toContain("with Main area, as the session's Terminal tab");
-  await pick("about");
-  expect(order()).toEqual(["settings-guide", "settings-about", "settings-browser-logs"]);
+  expect(order()).toEqual(["settings-sidebar", "settings-tabs", "settings-changes"]);
+  expect(q("settings-terminal")).toBeNull();
+  await pick("help");
+  expect(order()).toEqual(["settings-guide", "settings-about", "settings-performance", "settings-browser-logs"]);
   expect(q("settings-about-web")).not.toBeNull();
   expect(q("settings-about-daemon")).toBeNull();
 });
 
 it("a remembered group id from before the merge opens the group that holds its section now", async () => {
-  for (const [old, now] of [["timeline", "General"], ["sending", "General"], ["screen", "General"], ["sidebar", "Layout"], ["tabs", "Layout"], ["changes", "Layout"], ["terminal", "Layout"], ["guide", "Help & about"]]) {
+  const OLD: [string, string][] = [["timeline", "General"], ["sending", "General"], ["screen", "General"], ["notifications", "General"], ["keyboard", "General"], ["addons", "General"], ["changes", "Layout"], ["sidebar", "Layout"], ["tabs", "Layout"], ["terminal", "Layout"], ["focus", "Sessions"], ["chat", "Sessions"], ["terminalAccess", "Sessions"], ["inlineTask", "Sessions"], ["fork", "Sessions"], ["usageLimit", "Sessions"], ["account", "Engines"], ["claude", "Engines"], ["opencode", "Engines"], ["chrome", "Engines"], ["git", "Files & Git"], ["history", "Files & Git"], ["open-in-app", "Files & Git"], ["performance", "Help & diagnostics"], ["about", "Help & diagnostics"], ["guide", "Help & diagnostics"]];
+  for (const [old, now] of OLD) {
     await render({ group: old });
-    expect(document.querySelector('[role=tab][aria-selected=true]')?.textContent).toBe(now);
+    expect(document.querySelector('[role=tab][aria-selected=true]')?.textContent, old).toBe(now);
+    act(() => root?.unmount());
+    document.body.innerHTML = "";
+  }
+  for (const [id, now] of [["account", "Engines"], ["opencode", "Engines"], ["git", "Files & Git"]]) {
+    saveGroup(id!);
+    await render({ group: id });
+    expect(document.querySelector('[role=tab][aria-selected=true]')?.textContent, id).toBe(now);
     act(() => root?.unmount());
     document.body.innerHTML = "";
   }
@@ -561,7 +480,7 @@ it("a remembered group id from before the merge opens the group that holds its s
 
 it("shows the Claude in Chrome switch with its hint and saves chrome.enabled (GH-514)", async () => {
   const { calls, q, pick } = await render();
-  await pick("chrome");
+  await pick("engines");
   expect(q("settings-chrome-enabled")!.getAttribute("aria-checked")).toBe("false");
   expect(document.body.textContent).toContain("daemon's computer");
   expect(document.body.textContent).toContain("same claude.ai account");
@@ -571,7 +490,7 @@ it("shows the Claude in Chrome switch with its hint and saves chrome.enabled (GH
 
 it("lists Performance after Usage limits and before About: a switch sends its patch, and the results load from perf.report", async () => {
   const { q, pick, calls } = await render();
-  await pick("performance");
+  await pick("help");
   const sw = q("settings-performance-monitor")!;
   expect(sw.getAttribute("aria-checked")).toBe("true");
   expect(calls.some((c) => c.type === "perf.report")).toBe(true);
@@ -584,6 +503,17 @@ it("Jira (GH-447): URL, email for Cloud only, template; the token is write-only 
   const { q, pick, calls } = await render();
   await pick("jira");
   expect(q("settings-jira-token-reset")).toBeNull();
+  // Branch template and JQL sit in an Advanced block, collapsed by default.
+  const adv = q("settings-jira-advanced-toggle")!;
+  expect(adv.textContent).toContain("Advanced (2)");
+  expect(adv.getAttribute("aria-expanded")).toBe("false");
+  expect(q("settings-jira-template")!.closest("[hidden]")).not.toBeNull();
+  expect(q("settings-jira-jql")!.closest("[hidden]")).not.toBeNull();
+  expect(q("settings-jira-url")!.closest("[hidden]")).toBeNull();
+  await act(async () => adv.click());
+  expect(adv.getAttribute("aria-expanded")).toBe("true");
+  expect(q("settings-jira-template")!.closest("[hidden]")).toBeNull();
+  expect(q("settings-jira-jql")!.closest("[hidden]")).toBeNull();
   const set = async (id: string, v: string) => {
     const input = (q(id) as HTMLInputElement);
     await act(async () => {
@@ -653,7 +583,7 @@ it("General has Show recommendations, on by default; off is stored", async () =>
 
 it("the Keyboard section's Customize button opens the shortcuts dialog", async () => {
   const { q, onShortcuts, pick } = await render();
-  await pick("keyboard");
+  await pick("general");
   expect(q("settings-keyboard")?.textContent).toContain("Keyboard");
   await act(async () => q("settings-shortcuts")!.click());
   expect(onShortcuts).toHaveBeenCalledOnce();
@@ -661,7 +591,7 @@ it("the Keyboard section's Customize button opens the shortcuts dialog", async (
 
 it("the Addons section's Manage button opens the Addons dialog", async () => {
   const { q, onAddons, pick } = await render();
-  await pick("addons");
+  await pick("general");
   expect(q("settings-addons")?.textContent).toContain("Addons");
   await act(async () => q("settings-manage-addons")!.click());
   expect(onAddons).toHaveBeenCalledOnce();
@@ -670,7 +600,7 @@ it("the Addons section's Manage button opens the Addons dialog", async () => {
 it("Keyboard has a Show shortcut tips switch, on by default, kept in this browser", async () => {
   localStorage.removeItem("claude-ui.key-tips");
   const { q, pick } = await render();
-  await pick("keyboard");
+  await pick("general");
   expect(q("settings-key-tips")!.getAttribute("aria-checked")).toBe("true");
   await act(async () => q("settings-key-tips")!.click());
   expect(q("settings-key-tips")!.getAttribute("aria-checked")).toBe("false");
@@ -708,22 +638,20 @@ it("arrow keys move through the groups (roving tabindex), Home and End jump, and
   expect(document.activeElement).toBe(q("settings-group-general"));
   await key("ArrowDown");
   await key("ArrowDown");
-  expect(document.activeElement).toBe(q("settings-group-notifications"));
-  expect(q("settings-group-notifications")!.getAttribute("aria-selected")).toBe("true");
+  // The category heading between Layout and Sessions is skipped.
+  expect(document.activeElement).toBe(q("settings-group-sessions"));
+  expect(q("settings-group-sessions")!.getAttribute("aria-selected")).toBe("true");
   expect(q("settings-group-appearance")!.getAttribute("tabindex")).toBe("-1");
-  expect(q("settings-group-notifications")!.getAttribute("tabindex")).toBe("0");
-  expect(q("settings-notifications")).not.toBeNull();
+  expect(q("settings-group-sessions")!.getAttribute("tabindex")).toBe("0");
+  expect(q("settings-features")).not.toBeNull();
   await key("ArrowDown");
-  await key("ArrowDown");
-  await key("ArrowDown");
-  // The category heading between Addons and Orchestration is skipped.
   expect(document.activeElement).toBe(q("settings-group-orchestration"));
   await key("End");
-  expect(document.activeElement).toBe(q("settings-group-about"));
+  expect(document.activeElement).toBe(q("settings-group-help"));
   await key("ArrowDown");
   expect(document.activeElement).toBe(q("settings-group-appearance"));
   await key("ArrowUp");
-  expect(document.activeElement).toBe(q("settings-group-about"));
+  expect(document.activeElement).toBe(q("settings-group-help"));
   await key("Home");
   expect(document.activeElement).toBe(q("settings-group-appearance"));
 });
@@ -784,12 +712,12 @@ it("Tab from the group list reaches the first visible control of the panel, not 
   q("settings-back")!.style.display = "none";
   await act(async () => q("settings-group-general")!.focus());
   await act(async () => void document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true })));
-  expect(document.activeElement).toBe(q("settings-signal-only"));
+  expect(document.activeElement).toBe(q("settings-send-mode"));
 });
 
 it("Settings > Notifications is a group with In-app, Push and Desktop rows, in that order (GH-158)", async () => {
   const { q, pick } = await render();
-  await pick("notifications");
+  await pick("general");
   expect(q("settings-notifications")?.querySelector("h3")?.textContent).toBe("Notifications");
   const rows = [...q("settings-notifications")!.querySelectorAll('[role="switch"]')].map((b) => b.getAttribute("data-testid"));
   expect(rows).toEqual(["settings-in-app", "settings-push", "settings-notifications-desktop"]);
@@ -797,7 +725,7 @@ it("Settings > Notifications is a group with In-app, Push and Desktop rows, in t
 
 it("the Push switch shows the browser's subscription and calls the toggle", async () => {
   const { q, pick, toggle } = await render({ push: { on: true, supported: true, busy: false, error: undefined } });
-  await pick("notifications");
+  await pick("general");
   expect(q("settings-push")?.getAttribute("aria-checked")).toBe("true");
   await act(async () => q("settings-push")!.click());
   expect(toggle).toHaveBeenCalledTimes(1);
@@ -805,7 +733,7 @@ it("the Push switch shows the browser's subscription and calls the toggle", asyn
 
 it("Push unsupported: aria-disabled with the reason, a click does nothing; an error is an alert under the row", async () => {
   const { q, pick, toggle } = await render({ push: { on: false, supported: false, busy: false, error: "blocked for this site" } });
-  await pick("notifications");
+  await pick("general");
   expect(q("settings-push")?.getAttribute("aria-disabled")).toBe("true");
   expect(document.getElementById(q("settings-push")!.getAttribute("aria-describedby")!)?.textContent).toContain("Web Push needs HTTPS or localhost");
   await act(async () => q("settings-push")!.click());
@@ -815,7 +743,7 @@ it("Push unsupported: aria-disabled with the reason, a click does nothing; an er
 
 it("the Desktop row names the daemon's host and writes notifications.desktop; without a host it says the daemon's computer", async () => {
   const { q, pick, calls } = await render();
-  await pick("notifications");
+  await pick("general");
   expect(q("settings-notifications")?.textContent).toContain("Desktop notifications on box");
   await act(async () => q("settings-notifications-desktop")!.click());
   expect(calls.find((c) => c.type === "settings.set")).toMatchObject({ patch: { notifications: { desktop: false } } });
@@ -824,12 +752,12 @@ it("the Desktop row names the daemon's host and writes notifications.desktop; wi
 
 it("no daemon host: the daemon's computer; --no-os-notify: the switch is aria-disabled with the flag hint and does not save", async () => {
   const a = await render({ daemon: null });
-  await a.pick("notifications");
+  await a.pick("general");
   expect(a.q("settings-notifications")?.textContent).toContain("Desktop notifications on the daemon's computer");
   act(() => root?.unmount());
   document.body.innerHTML = "";
   const { q, pick, calls } = await render({ daemon: { host: "box", desktopForcedOff: true } });
-  await pick("notifications");
+  await pick("general");
   expect(q("settings-notifications-desktop")?.getAttribute("aria-disabled")).toBe("true");
   expect(q("settings-notifications")?.textContent).toContain("--no-os-notify");
   await act(async () => q("settings-notifications-desktop")!.click());
@@ -842,7 +770,7 @@ it("the In-app switch is on by default, writes the per-browser choice and tells 
   const on = (e: Event) => heard.push((e as CustomEvent<boolean>).detail);
   window.addEventListener("claude-ui:in-app", on);
   const { q, pick } = await render();
-  await pick("notifications");
+  await pick("general");
   expect(q("settings-in-app")?.getAttribute("aria-checked")).toBe("true");
   expect(document.getElementById(q("settings-in-app")!.getAttribute("aria-describedby")!)?.textContent).toContain("Kept in this browser");
   await act(async () => q("settings-in-app")!.click());
@@ -857,20 +785,20 @@ it("the In-app switch is on by default, writes the per-browser choice and tells 
 it("Help & about, the last group, shows the web version and the daemon's as selectable text, with no extra request", async () => {
   const { q, pick, calls } = await render({ daemon: { host: "box", version: "1.2.3" } });
   const before = calls.length;
-  await pick("about");
+  await pick("help");
   const about = q("settings-about")!;
   expect(about.textContent).toContain("Web app");
   expect(q("settings-about-web")!.textContent).toBe(WEB_VERSION);
   expect(q("settings-about-daemon")!.textContent).toBe("1.2.3");
   expect(getComputedStyle(q("settings-about-web")!).userSelect).not.toBe("none");
-  expect(calls.length).toBe(before);
+  expect(calls.slice(before).filter((c) => c.type !== "perf.report")).toEqual([]);
 });
 
-it("the Sending section follows Timeline in General and holds the per-browser send mode, steer by default, sending no settings.set", async () => {
+it("the Sending section leads General, before Timeline, and holds the per-browser send mode, steer by default, sending no settings.set", async () => {
   localStorage.removeItem("claude-ui.sendMode");
   const { q, calls, pick } = await render();
   await pick("general");
-  expect(q("settings-timeline")!.nextElementSibling).toBe(q("settings-sending"));
+  expect(q("settings-sending")!.nextElementSibling).toBe(q("settings-timeline"));
   expect(q("settings-sending")!.textContent).toContain("While Claude works, Enter");
   expect(q("settings-sending")!.textContent).toContain("Kept in this browser.");
   expect(q("settings-send-mode")?.textContent).toContain("Steers the turn");
@@ -885,7 +813,7 @@ it("the Sending section follows Timeline in General and holds the per-browser se
 it("Usage limits: Usage ring shows is a per-browser choice, Highest usage by default, and sends no settings.set", async () => {
   localStorage.removeItem("claude-ui.usageRing");
   const { q, calls, pick } = await render();
-  await pick("usageLimit");
+  await pick("sessions");
   expect(q("settings-usage-ring")?.textContent).toContain("Highest usage");
   await act(async () => q("settings-usage-ring")!.click());
   await act(async () => document.querySelector<HTMLElement>("[data-testid=settings-usage-ring-weekly]")!.click());
@@ -1005,9 +933,8 @@ it("Keep screen awake sends no power patch when the daemon cannot keep its compu
   }
 });
 
-it("an older daemon shows no Keep computer awake row (GH-523), no Launcher group (GH-553) and no App icon row", async () => {
+it("an older daemon shows no Keep computer awake row (GH-523), and no App icon row", async () => {
   const { q, pick } = await render({ legacy: true });
-  expect(q("settings-group-launcher")).toBeNull();
   await pick("general");
   expect(q("settings-computer-awake")).toBeNull();
   await pick("appearance");
@@ -1015,27 +942,31 @@ it("an older daemon shows no Keep computer awake row (GH-523), no Launcher group
   expect(q("settings-app-icon")).toBeNull();
 });
 
-it("Settings › Git shows the nine settings with VS Code's labels and defaults; the parent-folders hint names the difference", async () => {
+it("Settings › Git shows the six settings with VS Code's labels and defaults; five sit in a collapsed Advanced block", async () => {
   const { q, pick } = await render();
-  await pick("git");
+  await pick("files");
   expect(q("settings-git-intro")?.textContent).toContain("Same settings as VS Code's Git extension");
   const label = (k: string) => document.querySelector(`label[for="settings-git-${k}"]`)?.textContent ?? q(`settings-git-${k}`)?.querySelector("[id$=-label]")?.textContent;
-  expect(["autoRepositoryDetection", "repositoryScanMaxDepth", "repositoryScanIgnoredFolders", "scanRepositories", "ignoredRepositories", "detectSubmodules", "detectSubmodulesLimit", "ignoreSubmodules", "openRepositoryInParentFolders"].map(label)).toEqual(["Auto repository detection", "Repository scan max depth", "Repository scan ignored folders", "Scan repositories", "Ignored repositories", "Detect submodules", "Detect submodules limit", "Ignore submodules", "Open repository in parent folders"]);
+  expect(["autoRepositoryDetection", "repositoryScanIgnoredFolders", "scanRepositories", "ignoredRepositories", "detectSubmodules", "ignoreSubmodules"].map(label)).toEqual(["Auto repository detection", "Repository scan ignored folders", "Scan repositories", "Ignored repositories", "Detect submodules", "Ignore submodules"]);
   expect(q("settings-git-autoRepositoryDetection")?.textContent).toContain("true");
-  expect((q("settings-git-repositoryScanMaxDepth") as HTMLInputElement).value).toBe("1");
   expect(q("settings-git-repositoryScanIgnoredFolders")?.querySelectorAll('[data-testid$="-item"]')).toHaveLength(1);
   expect(q("settings-git-repositoryScanIgnoredFolders")?.textContent).toContain("node_modules");
   expect(q("settings-git-scanRepositories")?.querySelectorAll('[data-testid$="-item"]')).toHaveLength(0);
   expect(q("settings-git-detectSubmodules")?.getAttribute("aria-checked")).toBe("true");
   expect(q("settings-git-ignoreSubmodules")?.getAttribute("aria-checked")).toBe("false");
-  expect((q("settings-git-detectSubmodulesLimit") as HTMLInputElement).value).toBe("10");
-  expect(q("settings-git-openRepositoryInParentFolders")?.textContent).toContain("always");
-  expect(document.getElementById("settings-git-openRepositoryInParentFolders-hint")?.textContent).toContain("VS Code: prompt");
+  const toggle = q("settings-git-advanced-toggle")!;
+  expect(toggle.textContent).toContain("Advanced (5)");
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  expect(q("settings-git-detectSubmodules")!.closest("[hidden]")).not.toBeNull();
+  expect(q("settings-git-autoRepositoryDetection")!.closest("[hidden]")).toBeNull();
+  await act(async () => toggle.click());
+  expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  expect(q("settings-git-detectSubmodules")!.closest("[hidden]")).toBeNull();
 });
 
 it("Settings › Git: the warm commit message generator switch is off by default and saves a boolean", async () => {
   const { q, pick, calls } = await render();
-  await pick("git");
+  await pick("files");
   const sw = q("settings-git-commitMessageWarm")!;
   expect(sw.getAttribute("aria-checked")).toBe("false");
   expect(document.getElementById("settings-git-commitMessageWarm-hint")?.textContent).toContain("Generate");
@@ -1046,7 +977,7 @@ it("Settings › Git: the warm commit message generator switch is off by default
 
 it("Settings › Git: the commit message engine saves; OpenCode without a model warns and holds the warm switch off", async () => {
   const { q, pick, calls } = await render();
-  await pick("git");
+  await pick("files");
   expect(q("settings-git-commitMessageEngine")?.textContent).toContain("Claude");
   expect((q("settings-git-commitMessageModel") as HTMLInputElement).placeholder).toBe("haiku");
   expect(q("settings-git-modelMissing")).toBeNull();
@@ -1062,7 +993,7 @@ it("Settings › Git: the commit message engine saves; OpenCode without a model 
 
 it("Auto repository detection saves true/false as booleans and subFolders as a string", async () => {
   const { q, pick, calls } = await render();
-  await pick("git");
+  await pick("files");
   const choose = async (v: string) => {
     await act(async () => q("settings-git-autoRepositoryDetection")!.click());
     await act(async () => document.querySelector<HTMLElement>(`[data-testid="settings-git-autoRepositoryDetection-${v}"]`)!.click());
@@ -1083,7 +1014,7 @@ const key = async (el: HTMLElement, k: string) => void (await act(async () => el
 
 it("a list setting adds, edits and removes an item, saving the whole array each time", async () => {
   const { q, pick, calls } = await render();
-  await pick("git");
+  await pick("files");
   const id = "settings-git-repositoryScanIgnoredFolders";
   const sets = () => calls.filter((c) => c.type === "settings.set");
   await act(async () => q(`${id}-add`)!.click());
@@ -1110,7 +1041,7 @@ it("a list setting adds, edits and removes an item, saving the whole array each 
 
 it("a refused list entry keeps the input open and shows the daemon's message", async () => {
   const { q, pick, refuse } = await render();
-  await pick("git");
+  await pick("files");
   const id = "settings-git-scanRepositories";
   refuse("Scan repositories must be at most 50 relative paths without .. or .git, of at most 260 characters");
   await act(async () => q(`${id}-add`)!.click());
@@ -1122,7 +1053,7 @@ it("a refused list entry keeps the input open and shows the daemon's message", a
 
 it("list buttons are 44px below md", async () => {
   const { q, pick } = await render();
-  await pick("git");
+  await pick("files");
   const id = "settings-git-repositoryScanIgnoredFolders";
   expect(q(`${id}-edit`)!.className).toContain("max-md:size-11");
   expect(q(`${id}-remove`)!.className).toContain("max-md:size-11");
@@ -1314,29 +1245,6 @@ it("Sides group: an SSH row with a message has a Retry button that sends side.st
   expect(calls.slice(n)).toContainEqual(expect.objectContaining({ type: "side.start", side: "ssh:box" }));
 });
 
-it("Sides group: every non-local Side has a Grace period field (default 30 min) that sends side.prefs graceMinutes; local has none", async () => {
-  const { q, pick, calls } = await render({ sides: [LOCAL, { id: "ssh:box", label: "SSH: box", state: "reconnecting" }, { id: "ssh:two", label: "SSH: two", state: "ready", graceMinutes: 45 }, { id: "wsl:Ubuntu", label: "WSL: Ubuntu", state: "ready" }] });
-  await pick("sides");
-  expect(q("settings-side-ssh:box")?.textContent).toContain("Reconnecting…");
-  const box = q("settings-side-grace-ssh:box") as HTMLInputElement;
-  expect(box.value).toBe("30");
-  expect((q("settings-side-grace-ssh:two") as HTMLInputElement).value).toBe("45");
-  expect((q("settings-side-grace-wsl:Ubuntu") as HTMLInputElement).value).toBe("30");
-  expect(q("settings-side-grace-local")).toBeNull();
-  const type = async (el: HTMLInputElement, v: string) =>
-    act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(el, v);
-      el.dispatchEvent(new Event("input", { bubbles: true }));
-      el.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
-    });
-  await type(box, "90");
-  expect(calls.at(-1)).toEqual({ type: "side.prefs", side: "ssh:box", graceMinutes: 90 });
-  const n = calls.length;
-  await type(box, "0");
-  expect(calls).toHaveLength(n);
-  expect(box.value).toBe("30");
-});
-
 it("Sides group: a version mismatch shows its text; Update (side.updateRemote) only when the remote is older", async () => {
   const mm = (remoteOlder: boolean) => ({ local: "2.0.0", remote: "1.0.0", localSchema: [2, 2] as [number, number], remoteOlder });
   const { q, pick, calls } = await render({ sides: [LOCAL, { id: "ssh:old", label: "SSH: old", state: "error", mismatch: mm(true) }, { id: "ssh:new", label: "SSH: new", state: "error", mismatch: mm(false) }] });
@@ -1382,7 +1290,7 @@ it("renders Vietnamese: group list, daemon rows with their hints, and select lab
   }
 });
 
-it("Vietnamese Orchestration shows Close finished workers on with its translated label and the stall row", async () => {
+it("Vietnamese Orchestration shows Close finished workers on with its translated label and no removed rows", async () => {
   const { setLocalePref } = await import("./i18n.ts");
   act(() => setLocalePref("vi"));
   try {
@@ -1390,7 +1298,7 @@ it("Vietnamese Orchestration shows Close finished workers on with its translated
     await pick("orchestration");
     expect(q("settings-orchestration-closeFinished")?.getAttribute("aria-label")).toBe("Đóng worker đã xong");
     expect(q("settings-orchestration-closeFinished")?.getAttribute("aria-checked")).toBe("true");
-    expect(document.querySelector('label[for="settings-orchestration-stallMinutes"]')?.textContent).toBe("Cảnh báo treo sau (phút)");
+    expect(q("settings-orchestration-stallMinutes")).toBeNull();
   } finally {
     act(() => setLocalePref("system"));
   }
@@ -1428,12 +1336,11 @@ it("Sides group: an SSH host row has the pencil and shows its custom name (GH-51
   expect(q("settings-side-start-ssh:box")?.getAttribute("aria-checked")).toBe("false");
 });
 
-it("Launcher group lists the start options, the intro and the URL of the saved port (GH-553)", async () => {
+it("Launcher group shows the intro and the shortcut row, and none of the removed start options (GH-553)", async () => {
   const { q, pick } = await render({ daemon: { host: "box", shortcut: { installed: false } } });
   await pick("launcher");
-  for (const k of ["port", "roots", "lan", "allowBypass", "tailscale", "open", "updateCheck", "osNotify"]) expect(q(`settings-launcher-${k}`), k).not.toBeNull();
-  expect(q("settings-launcher-intro")?.textContent).toContain("next start");
-  expect(q("settings-launcher-url")?.textContent).toBe("From the next start: http://127.0.0.1:4280/");
+  for (const k of ["port", "roots", "lan", "allowBypass", "tailscale", "open", "updateCheck", "osNotify"]) expect(q(`settings-launcher-${k}`), k).toBeNull();
+  expect(q("settings-launcher-intro")?.textContent).toContain("start options");
   expect(q("settings-launcher-shortcut")?.getAttribute("aria-checked")).toBe("false");
 });
 
@@ -1445,23 +1352,11 @@ it("the Launcher shortcut switch sends launcher.shortcut and shows the reply (GH
   expect(q("settings-launcher-shortcut")?.getAttribute("aria-checked")).toBe("true");
 });
 
-it("no shortcut row without daemon.shortcut; the options still show (GH-553)", async () => {
+it("no shortcut row without daemon.shortcut; the intro still shows (GH-553)", async () => {
   const { q, pick } = await render();
   await pick("launcher");
   expect(q("settings-launcher-shortcut")).toBeNull();
-  expect(q("settings-launcher-port")).not.toBeNull();
-});
-
-it("a port change shows the new URL (GH-553)", async () => {
-  const { q, pick } = await render();
-  await pick("launcher");
-  const input = q("settings-launcher-port") as HTMLInputElement;
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "4999");
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  await act(async () => input.dispatchEvent(new FocusEvent("focusout", { bubbles: true })));
-  expect(q("settings-launcher-url")?.textContent).toBe("From the next start: http://127.0.0.1:4999/");
+  expect(q("settings-launcher-intro")).not.toBeNull();
 });
 
 const typeText = async (el: HTMLTextAreaElement, v: string) => {
@@ -1485,7 +1380,7 @@ it("Settings names the project and opens its Project settings; without a project
 
 it("Settings › Git: the global commit message instruction shows the built-in one as placeholder and saves on blur", async () => {
   const { q, pick, calls } = await render();
-  await pick("git");
+  await pick("files");
   const ta = q("settings-git-commitMessageInstruction-input") as HTMLTextAreaElement;
   expect(ta.placeholder).toContain("conventional commit message");
   expect(q("settings-git-projectInstruction")).toBeNull();
@@ -1496,7 +1391,7 @@ it("Settings › Git: the global commit message instruction shows the built-in o
 
 it("Settings › Git: the project row saves the map with the key; blank removes the key and keeps the others", async () => {
   const { q, pick, calls } = await render({ project: { cwd: "/p/app", name: "app" } });
-  await pick("git");
+  await pick("files");
   const id = "settings-git-projectInstruction";
   expect(q(id)?.textContent).toContain("Commit message instruction for app");
   await typeText(q(`${id}-input`) as HTMLTextAreaElement, "Use Vietnamese.");
@@ -1508,7 +1403,7 @@ it("Settings › Git: the project row saves the map with the key; blank removes 
 
 it("Claude account (GH-615): add clears the token field and lists the account with Token set, never a token; Remove deletes it", async () => {
   const { q, pick, calls } = await render();
-  await pick("account");
+  await pick("engines");
   const type = async (id: string, v: string) => {
     const input = q(id) as HTMLInputElement;
     await act(async () => {
@@ -1531,9 +1426,9 @@ it("Claude account (GH-615): add clears the token field and lists the account wi
 
 it("Settings › OpenCode: the daemon judges the path (a Windows-style path is sent) and its refusal shows once under the field; empty and absolute paths are saved; status and Check again", async () => {
   const { q, calls, pick, refuse } = await render();
-  await pick("opencode");
+  await pick("engines");
   expect(q("settings-opencode-status")?.textContent).toBe("OpenCode 1.18.34 · running");
-  expect(document.querySelector("label")?.textContent).toContain("OpenCode binary path");
+  expect(q("settings-opencode-path")!.closest("label")?.textContent).toContain("OpenCode binary path");
   const input = q("settings-opencode-path") as HTMLInputElement;
   const type = async (v: string) => {
     await act(async () => {
@@ -1568,13 +1463,15 @@ it("Settings › OpenCode: the daemon judges the path (a Windows-style path is s
   expect(sets().at(-1)).toEqual({ type: "settings.set", patch: { opencode: { path: "" } } });
 });
 
-it("Open in app group shows only when the daemon lists editors (GH-646)", async () => {
+it("Open in app section (Files & Git) shows only when the daemon lists editors (GH-646)", async () => {
   const withEditors = await render({ daemon: { host: "box", editors: [] } as never });
-  expect(withEditors.q("settings-group-open-in-app")).not.toBeNull();
+  await withEditors.pick("files");
+  expect(withEditors.q("settings-openapp")).not.toBeNull();
   act(() => root?.unmount());
   document.body.innerHTML = "";
   const without = await render();
-  expect(without.q("settings-group-open-in-app")).toBeNull();
+  await without.pick("files");
+  expect(without.q("settings-openapp")).toBeNull();
 });
 
 it("opening Settings with a target group (saveGroup) lands on that group's settings below md; a plain open shows the list (GH-679)", async () => {
@@ -1593,36 +1490,36 @@ it("opening Settings with a target group (saveGroup) lands on that group's setti
 
 it("shows Fork subagents under Sessions with one switch that saves its patch, and says it is for Claude Code sessions (GH-718)", async () => {
   const { q, calls, pick } = await render();
-  await pick("fork");
-  expect(q("settings-group-fork")?.textContent).toContain("Fork subagents");
+  await pick("sessions");
   expect(document.querySelector('label[for="settings-fork-enabled"]')?.textContent).toBe("Let the agent fork itself");
-  expect(q("settings-fork")?.textContent).toContain("The agent may start a subagent as a fork");
+  expect(q("settings-features")?.textContent).toContain("The agent may start a subagent as a fork");
   expect(q("settings-fork-enabled")?.getAttribute("aria-checked")).toBe("true");
   await act(async () => q("settings-fork-enabled")!.click());
   expect(calls.at(-1)).toEqual({ type: "settings.set", patch: { fork: { enabled: false } } });
   expect(q("settings-fork-enabled")?.getAttribute("aria-checked")).toBe("false");
 });
 
-const OVERRIDES = { local: { "/p/app": { mode: "plan", inlineTask: { model: "sonnet" }, history: { enabled: false }, account: "", jira: { url: "https://acme.example.com", jql: "project = A" } } }, "ssh:box": { "/p/app": { mode: "auto", account: "x" } } } as Settings["projects"]["overrides"];
+const OVERRIDES = { local: { "/p/app": { mode: "plan", inlineTask: { model: "sonnet" }, history: { enabled: false }, commitMessage: { model: "opus" }, account: "", jira: { url: "https://acme.example.com", jql: "project = A" } } }, "ssh:box": { "/p/app": { mode: "auto", account: "x" } } } as Settings["projects"]["overrides"];
 
 it("Settings marks each global row the shown Project overrides, with a button that opens its Project settings", async () => {
   const { q, pick, onProjectSettings } = await render({ project: { cwd: "/p/app", name: "app" }, overrides: OVERRIDES });
   await pick("sessions");
   expect(q("settings-sessions-defaultMode-overridden")?.textContent).toContain("Overridden in this project");
   expect(q("settings-sessions-defaultMode")!.getAttribute("aria-describedby")).toContain("settings-sessions-defaultMode-overridden-text");
-  await pick("inlineTask");
+  await pick("sessions");
   expect(q("settings-inlineTask-model-overridden")).not.toBeNull();
   expect(q("settings-inlineTask-openCodeModel-overridden")).toBeNull();
-  expect(q("settings-inlineTask-maxTurns-overridden")).toBeNull();
-  await pick("history");
+  await pick("files");
   expect(q("settings-history-enabled-overridden")).not.toBeNull();
+  expect(q("settings-git-commitMessageModel-overridden")).not.toBeNull();
+  expect(q("settings-git-commitMessageEngine-overridden")).toBeNull();
   await act(async () => q("settings-history-enabled-overridden-open")!.click());
   expect(onProjectSettings).toHaveBeenCalledTimes(1);
 });
 
 it("Settings marks the Claude account group and names the overridden Jira fields", async () => {
   const { q, pick } = await render({ project: { cwd: "/p/app", name: "app" }, overrides: OVERRIDES });
-  await pick("account");
+  await pick("engines");
   expect(q("settings-account-overridden")).not.toBeNull();
   await pick("jira");
   expect(q("settings-jira-overridden")?.textContent).toContain("Jira URL, Ticket filter (JQL)");
@@ -1636,15 +1533,15 @@ it("Settings shows no marker without a shown Project or for a Project with no ov
   await act(async () => root?.unmount());
   document.body.innerHTML = "";
   const other = await render({ project: { cwd: "/p/other", name: "other" }, overrides: OVERRIDES });
-  await other.pick("history");
+  await other.pick("files");
   expect(other.q("settings-history-enabled-overridden")).toBeNull();
   await act(async () => root?.unmount());
   document.body.innerHTML = "";
   const side = await render({ project: { cwd: "/p/app", name: "app", side: "ssh:box" }, overrides: OVERRIDES });
   await side.pick("sessions");
   expect(side.q("settings-sessions-defaultMode-overridden")).not.toBeNull();
-  await side.pick("history");
+  await side.pick("files");
   expect(side.q("settings-history-enabled-overridden")).toBeNull();
-  await side.pick("account");
+  await side.pick("engines");
   expect(side.q("settings-account-overridden")).toBeNull();
 });

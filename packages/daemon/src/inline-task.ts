@@ -36,8 +36,6 @@ const TITLE_CHARS = 60;
 export type InlineTaskDeps = {
   /** Setting `inlineTask.enabled`. */
   enabled: () => boolean;
-  /** Setting `inlineTask`: the default `maxTurns` (read at each call). */
-  settings: () => { maxTurns: number };
   /** Runs the task in the session's engine; throws a ToolError when the engine cannot. */
   run: (sessionId: string, spec: InlineSpec, signal: AbortSignal, toolUseId: string | undefined, input: Record<string, unknown>) => Promise<InlineResult>;
   /**
@@ -66,7 +64,7 @@ const shape = {
   tools: z.array(z.enum(INLINE_BUILTINS)).max(INLINE_BUILTINS.length).optional().describe("Built-in tools the run may use. Default: Read, Grep, Glob."),
   mcp: z.array(z.string().min(1)).max(10).optional().describe("MCP servers of this session to grant: a server name (all its tools) or mcp__<server>__<tool> (one tool)."),
   model: z.string().min(1).max(100).optional().describe("Model of the run. Default: the Inline tasks setting."),
-  maxTurns: z.number().int().min(1).max(30).optional().describe("Most model turns. Default: the Inline tasks setting."),
+  maxTurns: z.number().int().min(1).max(30).optional().describe("Most model turns. Default: no limit."),
   run_in_background: z.boolean().optional().describe("Run without blocking; the result arrives later as a notice. Use for runs over ~2 minutes. Claude sessions only."),
 };
 type Args = { prompt: string; files?: string[]; tools?: InlineBuiltin[]; mcp?: string[]; model?: string; maxTurns?: number; run_in_background?: boolean };
@@ -152,7 +150,7 @@ export function createInlineTask(deps: InlineTaskDeps): DaemonToolGroup {
         tools: withReadGrep(a.tools ?? [...INLINE_DEFAULT_TOOLS], left),
         mcp,
         model: a.model,
-        maxTurns: a.maxTurns ?? deps.settings().maxTurns,
+        ...(a.maxTurns !== undefined && { maxTurns: a.maxTurns }),
       };
       const free = () => {
         const n = (running.get(sessionId) ?? 1) - 1;

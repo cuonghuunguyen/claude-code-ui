@@ -1,21 +1,21 @@
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { createSecrets } from "../src/secrets.ts";
 import { checkPatch, createSettings, DEFAULTS, parseSettings, sideSettings } from "../src/settings.ts";
 
-const GIT = { autoRepositoryDetection: true, repositoryScanMaxDepth: 1, repositoryScanIgnoredFolders: ["node_modules"], scanRepositories: [], ignoredRepositories: [], detectSubmodules: true, detectSubmodulesLimit: 10, ignoreSubmodules: false, openRepositoryInParentFolders: "always", commitMessageInstruction: "", commitMessageInstructions: {}, commitMessageWarm: false, commitMessageEngine: "claude", commitMessageModel: "haiku", commitMessageOpenCodeModel: "" };
+const GIT = { autoRepositoryDetection: true, repositoryScanIgnoredFolders: ["node_modules"], scanRepositories: [], ignoredRepositories: [], detectSubmodules: true, ignoreSubmodules: false, commitMessageInstruction: "", commitMessageInstructions: {}, commitMessageWarm: false, commitMessageEngine: "claude", commitMessageModel: "haiku", commitMessageOpenCodeModel: "" };
 const file = () => join(mkdtempSync(join(tmpdir(), "settings-")), "settings.json");
 
 it("defaults with no file: orchestration off, cap 4, coordinator does not answer permissions (the user opts in)", () => {
-  expect(createSettings({ file: file() }).get()).toEqual({ orchestration: { enabled: false, workerCap: 4, workerCapTotal: 0, maxDepth: 2, maxChildren: 4, stallMinutes: 20, keepWarmMinutes: 55, workerMode: "coordinator", workerNotifications: true, closeFinished: true }, sessions: { defaultMode: "auto", engine: "claude" }, opencode: { path: "" }, usageLimit: { autoContinue: true }, focus: { nextForYou: false }, notifications: { desktop: true }, power: { keepAwake: false }, performance: { monitor: true }, chrome: { enabled: false }, chat: { visualize: true }, terminalAccess: { enabled: true }, inlineTask: { enabled: true, model: "haiku", openCodeModel: "", maxTurns: 10 }, fork: { enabled: true }, claude: { account: "" }, history: { enabled: true, exclude: ["**/node_modules/**", "**/.git/**"] }, jira: { url: "", email: "", template: "{type}/{key}-{summary}", jql: "" }, git: GIT, launcher: DEFAULTS.launcher, labels: { projects: {}, sides: {} }, projects: { overrides: {}, lastUsed: {} }, editor: { command: "", name: "" }, back: { marks: {} }, app: { icon: "", name: "" } });
+  expect(createSettings({ file: file() }).get()).toEqual({ orchestration: { enabled: false, workerCap: 4, workerMode: "coordinator", workerNotifications: true, closeFinished: true }, sessions: { defaultMode: "auto", engine: "claude" }, opencode: { path: "" }, usageLimit: { autoContinue: true }, focus: { nextForYou: false }, notifications: { desktop: true }, power: { keepAwake: false }, performance: { monitor: true }, chrome: { enabled: false }, chat: { visualize: true }, terminalAccess: { enabled: true }, inlineTask: { enabled: true, model: "haiku", openCodeModel: "" }, fork: { enabled: true }, claude: { account: "" }, history: { enabled: true, exclude: ["**/node_modules/**", "**/.git/**"] }, jira: { url: "", email: "", template: "{type}/{key}-{summary}", jql: "" }, git: GIT, labels: { projects: {}, sides: {} }, projects: { overrides: {}, lastUsed: {} }, editor: { command: "", name: "" }, back: { marks: {} }, app: { icon: "", name: "" } });
 });
 
 it("set persists; a new store (daemon process) reads the same values", () => {
   const f = file();
   createSettings({ file: f }).set({ orchestration: { enabled: true, workerCap: 7 } });
-  expect(createSettings({ file: f }).get().orchestration).toEqual({ enabled: true, workerCap: 7, workerCapTotal: 0, maxDepth: 2, maxChildren: 4, stallMinutes: 20, keepWarmMinutes: 55, workerMode: "coordinator", workerNotifications: true, closeFinished: true });
+  expect(createSettings({ file: f }).get().orchestration).toEqual({ enabled: true, workerCap: 7, workerMode: "coordinator", workerNotifications: true, closeFinished: true });
 });
 
 it("a patch keeps another daemon's change to a different field", () => {
@@ -42,7 +42,7 @@ it("an invalid hand-edited field falls back to its default, the valid ones stay;
   {
     const f = file();
     writeFileSync(f, JSON.stringify({ orchestration: { enabled: true, workerCap: 99 } }));
-    expect(createSettings({ file: f }).get().orchestration).toEqual({ enabled: true, workerCap: 4, workerCapTotal: 0, maxDepth: 2, maxChildren: 4, stallMinutes: 20, keepWarmMinutes: 55, workerMode: "coordinator", workerNotifications: true, closeFinished: true });
+    expect(createSettings({ file: f }).get().orchestration).toEqual({ enabled: true, workerCap: 4, workerMode: "coordinator", workerNotifications: true, closeFinished: true });
   }
   {
     const f = file();
@@ -56,19 +56,8 @@ it("an invalid hand-edited field falls back to its default, the valid ones stay;
   {
     const f = file();
     writeFileSync(f, JSON.stringify({ orchestration: { enabled: true, workerMode: "bypassPermissions" } }));
-    expect(createSettings({ file: f }).get().orchestration).toEqual({ enabled: true, workerCap: 4, workerCapTotal: 0, maxDepth: 2, maxChildren: 4, stallMinutes: 20, keepWarmMinutes: 55, workerMode: "coordinator", workerNotifications: true, closeFinished: true });
+    expect(createSettings({ file: f }).get().orchestration).toEqual({ enabled: true, workerCap: 4, workerMode: "coordinator", workerNotifications: true, closeFinished: true });
   }
-});
-
-it("workerCapTotal defaults to 0 and takes 0 to 100; a stored workerCap keeps its value", () => {
-  const f = file();
-  const s = createSettings({ file: f });
-  expect(s.get().orchestration.workerCapTotal).toBe(0);
-  expect(s.set({ orchestration: { workerCapTotal: 100 } }).orchestration.workerCapTotal).toBe(100);
-  for (const workerCapTotal of [-1, 101, 2.5, "3"]) expect(() => s.set({ orchestration: { workerCapTotal } as never })).toThrow("Maximum workers in total must be a whole number from 0 to 100");
-  const g = file();
-  writeFileSync(g, JSON.stringify({ orchestration: { workerCap: 7 } }));
-  expect(createSettings({ file: g }).get().orchestration).toMatchObject({ workerCap: 7, workerCapTotal: 0 });
 });
 
 it("refuses a cap outside 1-20, a non-integer, an unknown field; nothing is written", () => {
@@ -97,10 +86,29 @@ it("an old file with coordinatorAnswersPermissions: true (saved before the field
   const f = file();
   writeFileSync(f, JSON.stringify({ orchestration: { enabled: true, workerCap: 4, coordinatorAnswersPermissions: true } }));
   const s = createSettings({ file: f });
-  expect(s.get().orchestration).toEqual({ enabled: true, workerCap: 4, workerCapTotal: 0, maxDepth: 2, maxChildren: 4, stallMinutes: 20, keepWarmMinutes: 55, workerMode: "coordinator", workerNotifications: true, closeFinished: true });
+  expect(s.get().orchestration).toEqual({ enabled: true, workerCap: 4, workerMode: "coordinator", workerNotifications: true, closeFinished: true });
   // The stored default workerCap goes too: it follows a later default change.
   s.set({ orchestration: { enabled: true } });
   expect(JSON.parse(readFileSync(f, "utf8"))).toEqual({ orchestration: { enabled: true } });
+});
+
+it("an old file with removed tuning settings and the launcher section loads, drops them and never writes them back; a patch with them is accepted", () => {
+  const f = file();
+  writeFileSync(f, JSON.stringify({ orchestration: { enabled: true, maxDepth: 3, maxChildren: 9, stallMinutes: 5, keepWarmMinutes: 1, workerCapTotal: 7 }, inlineTask: { maxTurns: 5, model: "sonnet" }, git: { repositoryScanMaxDepth: 2, detectSubmodulesLimit: 3, openRepositoryInParentFolders: "never" }, launcher: { port: 4999 } }));
+  const s = createSettings({ file: f });
+  const got = s.get() as unknown as Record<string, Record<string, unknown>>;
+  expect(got.orchestration).toMatchObject({ enabled: true });
+  for (const k of ["maxDepth", "maxChildren", "stallMinutes", "keepWarmMinutes", "workerCapTotal"]) expect(got.orchestration).not.toHaveProperty(k);
+  expect(got.inlineTask).toMatchObject({ model: "sonnet" });
+  expect(got.inlineTask).not.toHaveProperty("maxTurns");
+  for (const k of ["repositoryScanMaxDepth", "detectSubmodulesLimit", "openRepositoryInParentFolders"]) expect(got.git).not.toHaveProperty(k);
+  expect(got).not.toHaveProperty("launcher");
+  s.set({ app: { name: "Home" } });
+  const disk = readFileSync(f, "utf8");
+  for (const k of ["maxDepth", "maxChildren", "stallMinutes", "keepWarmMinutes", "workerCapTotal", "maxTurns", "repositoryScanMaxDepth", "detectSubmodulesLimit", "openRepositoryInParentFolders", "launcher", "4999"]) expect(disk, k).not.toContain(k);
+  expect(JSON.parse(disk)).toMatchObject({ orchestration: { enabled: true }, inlineTask: { model: "sonnet" }, app: { name: "Home" } });
+  expect(checkPatch({ orchestration: { maxDepth: 3 } } as never)).toBeUndefined();
+  expect(checkPatch({ launcher: { port: 1 } } as never)).toBeUndefined();
 });
 
 it("workerMode defaults to coordinator, accepts the five values, refuses others with 'Worker mode must be one of ...'", () => {
@@ -119,10 +127,10 @@ it("the file keeps only fields that differ from their default", () => {
   const s = createSettings({ file: f });
   s.set({ orchestration: { enabled: true, workerCap: 4, closeFinished: true } });
   expect(JSON.parse(readFileSync(f, "utf8"))).toEqual({ orchestration: { enabled: true } });
-  s.set({ orchestration: { stallMinutes: 5 } });
-  expect(JSON.parse(readFileSync(f, "utf8"))).toEqual({ orchestration: { enabled: true, stallMinutes: 5 } });
+  s.set({ orchestration: { workerCap: 5 } });
+  expect(JSON.parse(readFileSync(f, "utf8"))).toEqual({ orchestration: { enabled: true, workerCap: 5 } });
   s.set({ orchestration: { enabled: false } });
-  expect(JSON.parse(readFileSync(f, "utf8"))).toEqual({ orchestration: { stallMinutes: 5 } });
+  expect(JSON.parse(readFileSync(f, "utf8"))).toEqual({ orchestration: { workerCap: 5 } });
 });
 
 it("focus.nextForYou defaults off, is saved when on, refuses a non-boolean; usageLimit.autoContinue defaults on, off is stored and read back, on is not stored, refuses a non-boolean", () => {
@@ -220,24 +228,16 @@ it("repositoryScanIgnoredFolders refuses a path, only a folder name", () => {
   expect(() => s.set({ git: { repositoryScanIgnoredFolders: ["a/b"] } })).toThrow("Repository scan ignored folders must be");
 });
 
-it("git scalars: depth -1..10 integers, limit 0..100, detection four values, parent folders three values, booleans", () => {
+it("git scalars: detection values and booleans", () => {
   const s = createSettings({ file: file() });
-  for (const git of [{ repositoryScanMaxDepth: -1 }, { repositoryScanMaxDepth: 10 }, { detectSubmodulesLimit: 0 }, { detectSubmodulesLimit: 100 }, { autoRepositoryDetection: "subFolders" }, { autoRepositoryDetection: false }, { openRepositoryInParentFolders: "prompt" }, { ignoreSubmodules: true }, { detectSubmodules: false }]) expect(() => s.set({ git } as never)).not.toThrow();
-  for (const git of [{ repositoryScanMaxDepth: -2 }, { repositoryScanMaxDepth: 11 }, { repositoryScanMaxDepth: 1.5 }, { detectSubmodulesLimit: 101 }, { detectSubmodulesLimit: -1 }, { autoRepositoryDetection: "yes" }, { openRepositoryInParentFolders: "ask" }, { ignoreSubmodules: 1 }, { detectSubmodules: "on" }]) expect(() => s.set({ git } as never)).toThrow(/must be/);
+  for (const git of [{ autoRepositoryDetection: "subFolders" }, { autoRepositoryDetection: false }, { ignoreSubmodules: true }, { detectSubmodules: false }]) expect(() => s.set({ git } as never)).not.toThrow();
+  for (const git of [{ autoRepositoryDetection: "yes" }, { ignoreSubmodules: 1 }, { detectSubmodules: "on" }]) expect(() => s.set({ git } as never)).toThrow(/must be/);
 });
 
 it("a stored invalid git field falls back to its default", () => {
   const f = file();
-  writeFileSync(f, JSON.stringify({ git: { repositoryScanMaxDepth: 99, scanRepositories: ["/abs"], detectSubmodulesLimit: 5 } }));
-  expect(createSettings({ file: f }).get().git).toEqual({ ...GIT, detectSubmodulesLimit: 5 });
-});
-
-it("maxDepth and maxChildren default to 2 and 4 and refuse values out of range", () => {
-  const s = createSettings({ file: file() });
-  expect(s.get().orchestration).toMatchObject({ maxDepth: 2, maxChildren: 4 });
-  for (const maxDepth of [0, 6, 1.5]) expect(() => s.set({ orchestration: { maxDepth } as never })).toThrow("Maximum tree depth must be a whole number from 1 to 5");
-  for (const maxChildren of [0, 21]) expect(() => s.set({ orchestration: { maxChildren } as never })).toThrow("Maximum workers per coordinator must be a whole number from 1 to 20");
-  expect(s.set({ orchestration: { maxDepth: 3, maxChildren: 9 } }).orchestration).toMatchObject({ maxDepth: 3, maxChildren: 9 });
+  writeFileSync(f, JSON.stringify({ git: { autoRepositoryDetection: "yes", scanRepositories: ["/abs"], detectSubmodules: false } }));
+  expect(createSettings({ file: f }).get().git).toEqual({ ...GIT, detectSubmodules: false });
 });
 
 it("Jira URL: a new value is https, or http only for localhost and 127.0.0.1; a stored non-local http stays (GH-451)", () => {
@@ -308,20 +308,6 @@ it("labels: a hand-edited invalid map falls back to {}", () => {
   expect(createSettings({ file: f }).get().labels).toEqual({ projects: {}, sides: { local: { name: "Mac" } } });
 });
 
-it.each([
-  ["stallMinutes", 20, 240, "Stall alert after (minutes) must be a whole number from 0 to 240"],
-  ["keepWarmMinutes", 55, 59, "Keep coordinator cache warm (minutes) must be a whole number from 0 to 59"],
-])("whole-number setting orchestration.%s: default %i, accepts 0 to %i only", (key, dflt, max, message) => {
-  const s = createSettings({ file: file() });
-  const get = () => s.get().orchestration[key as "stallMinutes"];
-  expect(get()).toBe(dflt);
-  for (const v of [-1, (max as number) + 1, 1.5]) expect(() => s.set({ orchestration: { [key]: v } } as never)).toThrow(message as string);
-  for (const v of [0, max as number]) {
-    s.set({ orchestration: { [key as string]: v } } as never);
-    expect(get()).toBe(v);
-  }
-});
-
 it("app icon: accepts the built-in icon, an emoji and a small raster data URL; stored and reset", () => {
   const f = file();
   const s = createSettings({ file: f });
@@ -349,13 +335,6 @@ it("app name: accepts the default and a label name; stored and reset", () => {
 it("app name: refuses only whitespace, a control character, a too long name and a non-string", () => {
   const s = createSettings({ file: file() });
   for (const name of [" ", "a\tb", "a\nb", "x".repeat(61), 5]) expect(() => s.set({ app: { name: name as never } })).toThrow(/App name must be/);
-});
-
-it("launcher defaults and validation", () => {
-  expect(parseSettings({}).launcher).toEqual(DEFAULTS.launcher);
-  for (const port of [0, 70000]) expect(checkPatch({ launcher: { port } })).toBe("Port must be a whole number from 1 to 65535");
-  expect(checkPatch({ launcher: { roots: ["rel/dir"] } })).toMatch(/^Roots must be/);
-  expect(checkPatch({ launcher: { roots: [resolve("x")] } })).toBeUndefined();
 });
 
 it("commit message instructions: saved, read back, the default is not stored; bad values are refused", () => {
@@ -388,10 +367,8 @@ it("editor: defaults empty; accepts a command and a name; refuses newline, NUL, 
 
 it("inlineTask defaults, saves and refuses bad values (GH-734)", () => {
   const s = createSettings({ file: file() });
-  expect(s.get().inlineTask).toEqual({ enabled: true, model: "haiku", openCodeModel: "", maxTurns: 10 });
-  expect(s.set({ inlineTask: { maxTurns: 20, model: "sonnet", openCodeModel: "deepseek/flash" } }).inlineTask).toEqual({ enabled: true, model: "sonnet", openCodeModel: "deepseek/flash", maxTurns: 20 });
-  expect(() => s.set({ inlineTask: { maxTurns: 0 } })).toThrow("Inline task maximum turns must be a whole number from 1 to 30");
-  expect(() => s.set({ inlineTask: { maxTurns: 31 } })).toThrow("from 1 to 30");
+  expect(s.get().inlineTask).toEqual({ enabled: true, model: "haiku", openCodeModel: "" });
+  expect(s.set({ inlineTask: { model: "sonnet", openCodeModel: "deepseek/flash" } }).inlineTask).toEqual({ enabled: true, model: "sonnet", openCodeModel: "deepseek/flash" });
   expect(() => s.set({ inlineTask: { model: "" } })).toThrow("Inline task model must be");
   expect(() => s.set({ inlineTask: { openCodeModel: "nomodel" } })).toThrow("Inline task OpenCode model must be");
   expect(() => s.set({ inlineTask: { enabled: 1 as never } })).toThrow("Inline tasks must be on or off");

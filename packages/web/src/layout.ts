@@ -66,11 +66,6 @@ export const DEFAULT_LAYOUT: Layout = { side: "right", areas: { side: ["changes"
 /** Panes that may have the main area as their home (Changes never). */
 export const MAIN_KINDS: BuiltinPaneId[] = ["plan", "artifacts", "files", "graph", "terminal"];
 export const canMain = (p: PaneId): boolean => isAddonPane(p) || MAIN_KINDS.includes(p as BuiltinPaneId);
-export const TERMINAL_DOCKS: { value: Area; label: string }[] = [
-  { value: "bottom", get label() { return t("app.layout.dockBottom"); } },
-  { value: "side", get label() { return t("app.layout.area.side"); } },
-  { value: "main", get label() { return t("app.layout.area.main"); } },
-];
 
 const LAYOUT_KEY = "claude-ui.layout";
 const DOCK_KEY = "claude-ui.terminalDock"; // GH-354, read once as a migration
@@ -231,9 +226,6 @@ function subscribe(l: () => void) {
 export const useLayout = (): Layout => useSyncExternalStore(subscribe, loadLayout, () => DEFAULT_LAYOUT);
 
 // Terminal position (Settings › Layout › Terminal) = the dock area of the terminal pane.
-export const loadTerminalDock = (): Area => areaOf(loadLayout(), "terminal");
-export const saveTerminalDock = (d: Area) => saveLayout(movePane(loadLayout(), "terminal", d));
-export const useTerminalDock = (): Area => areaOf(useLayout(), "terminal");
 
 /** True while the viewport is at least `px` wide; follows resizes. */
 export function useMinWidth(px: number): boolean {

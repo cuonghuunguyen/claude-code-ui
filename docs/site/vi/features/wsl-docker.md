@@ -73,7 +73,7 @@ Nhiều Claude UI có thể gắn vào cùng một host, giống nhiều trình 
 
 - Kết nối ssh bị đứt không làm dừng lượt chạy, terminal hay prompt trên host. Môi trường hiện **Đang kết nối lại…** và tự gắn lại.
 - Sau khi bạn khởi động lại Claude UI, nó gắn lại vào các host đã gắn trước đó. Lượt chạy và terminal vẫn như cũ.
-- Hub mà Claude UI của bạn đã khởi động trên host sẽ kết thúc khi không có Claude UI nào gắn vào, không có trình duyệt nào kết nối và không có lượt chạy nào trong thời gian chờ (**Grace period**). Đặt theo từng môi trường trong **Cài đặt › Môi trường** (**Giữ chạy khi không có Claude UI (phút)**, mặc định 30).
+- Hub mà Claude UI của bạn đã khởi động trên host sẽ kết thúc khi không có Claude UI nào gắn vào, không có trình duyệt nào kết nối và không có lượt chạy nào trong 30 phút (cố định; không có cài đặt).
 - Nếu việc gắn thất bại hẳn, dòng hiện lý do và **Thử lại**, kèm kết quả phía sau **Chi tiết** (xem [Khi cài đặt thất bại](#when-an-install-fails)).
 
 ### Phiên bản {#versions}

@@ -134,7 +134,7 @@ export class InlineCollector2 {
   text = () => [...this.texts.values()].at(-1) ?? "";
   modelName = (fallback: string) => this.model ?? fallback;
   /** A cap the run is over: the step that just ended did not stop the model, and turns or output tokens reached the limit. */
-  cap(maxTurns: number): InlineCap | undefined {
+  cap(maxTurns = Infinity): InlineCap | undefined {
     const last = this.steps.at(-1);
     if (!last || last.finish === "stop") return;
     if (this.turns >= maxTurns) return "turns";

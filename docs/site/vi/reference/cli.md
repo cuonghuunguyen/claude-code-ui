@@ -23,7 +23,7 @@ Các lệnh này giao tiếp với daemon đang chạy trên máy tính này. Ch
 | `sessions` (`ls`) | Liệt kê phiên. `--project <dir>`, `--state <idle\|running\|needs_input\|error\|closed>`, `--archived` (hiện cả phiên đã lưu trữ) |
 | `projects` | Liệt kê dự án |
 | `workers` | Liệt kê worker điều phối theo coordinator |
-| `addon dev <path>` | Cài thư mục cục bộ làm addon ở chế độ Dev (daemon theo dõi thư mục, tải lại CSS và frame sau mỗi lần sửa). Addon không có capability được bật ngay; addon có capability chờ bạn duyệt trong Settings › Addons. Chạy lại trên cùng thư mục sẽ dùng lại bản đã cài. Lệnh in URL trang xem trước (`preview: http://127.0.0.1:<port>/#/addon-preview`, không có token). `--json` in name, state, preview và lint |
+| `addon dev <path>` | Cài thư mục cục bộ làm addon ở chế độ Dev (daemon theo dõi thư mục, tải lại CSS và frame sau mỗi lần sửa). Addon không có capability được bật ngay; addon có capability chờ bạn duyệt trong Cài đặt › Chung › Addon. Chạy lại trên cùng thư mục sẽ dùng lại bản đã cài. Lệnh in URL trang xem trước (`preview: http://127.0.0.1:<port>/#/addon-preview`, không có token). `--json` in name, state, preview và lint |
 
 Tùy chọn của mọi lệnh: `--json` (cho máy đọc; có thể được thêm trường), `--port <n>` (mặc định: cổng của daemon đang chạy lấy từ `daemon.json`, nếu không thì `PORT`, nếu không thì `4280`), `--token-file <path>` (mặc định: `CLAUDE_UI_TOKEN_FILE`, nếu không thì `token` trong thư mục cấu hình).
 
@@ -49,7 +49,7 @@ Chưa có: `new`, `send`, `tail`, `interrupt`, `doctor`, `logs`, `stop` (tên đ
 | `-v`, `--version` | | | In phiên bản |
 | `-h`, `--help` | | | In trợ giúp |
 
-Cờ được ưu tiên hơn biến môi trường tương ứng. Cả hai đều được ưu tiên hơn các tùy chọn lưu trong Cài đặt › Trình khởi chạy (cổng, thư mục gốc, Tailscale, LAN, bypass, kiểm tra cập nhật, thông báo desktop, mở trình duyệt), áp dụng từ lần khởi động sau. Cài đặt › Trình khởi chạy cũng thêm lối tắt vào Applications (macOS), menu ứng dụng (Linux) hoặc menu Start (Windows): nhấp để mở claude-ui trong trình duyệt khi nó đang chạy, nếu không thì chạy nó trong terminal.
+Cờ được ưu tiên hơn biến môi trường tương ứng, biến môi trường được ưu tiên hơn mặc định. Các tùy chọn khởi động (cổng, thư mục gốc, Tailscale, LAN, bypass, kiểm tra cập nhật, thông báo desktop, mở trình duyệt) chỉ có dạng cờ và biến môi trường; giá trị đã lưu trước đó trong Cài đặt bị bỏ qua. Cài đặt › Trình khởi chạy chỉ thêm lối tắt vào Applications (macOS), menu ứng dụng (Linux) hoặc menu Start (Windows): nhấp để mở claude-ui trong trình duyệt khi nó đang chạy, nếu không thì chạy nó trong terminal.
 
 ## Biến môi trường {#environment-variables}
 

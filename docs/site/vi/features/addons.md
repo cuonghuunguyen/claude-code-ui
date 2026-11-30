@@ -118,7 +118,7 @@ Một giao diện có thể có tệp `css` riêng. Tệp chỉ áp dụng khi g
 
 Chuyển addon cũ: `css` cấp cao nhất áp dụng cho mọi giao diện và ghi đè cả giao diện khác. Chuyển các quy tắc vào `themes[].css` của giao diện cần có chúng (hộp thoại Addons cảnh báo `top-level-css`).
 
-Giao diện màu có thể khai báo tối đa 8 `options`: mỗi tùy chọn có một điều khiển trong **Settings › Appearance** khi giao diện đang được chọn. `id` là các từ chữ thường nối bằng `-` (tối đa 24 ký tự), `label` 1 đến 40 ký tự. `type` là một trong:
+Giao diện màu có thể khai báo tối đa 8 `options`: mỗi tùy chọn có một điều khiển trong **Cài đặt › Giao diện** khi giao diện đang được chọn. `id` là các từ chữ thường nối bằng `-` (tối đa 24 ký tự), `label` 1 đến 40 ký tự. `type` là một trong:
 
 | `type` | Trường | Điều khiển | `--opt-<id>` | `data-opt-<id>` |
 | --- | --- | --- | --- | --- |
@@ -219,7 +219,7 @@ Quyền `ui.effect`. Một hiệu ứng là một trang HTML của addon tự v�
 
 Chạy `claude-ui addon dev <thư mục>` một lần: lệnh cài thư mục ở chế độ Dev (daemon theo dõi thư mục) và bật addon nếu nó không khai báo quyền. Lệnh in số cảnh báo lint và một dòng `preview: http://127.0.0.1:<port>/#/addon-preview`. Mỗi lần sửa tệp trong thư mục, manifest, lint và CSS được nạp lại mà không cần tải lại trang.
 
-Mở **trang xem trước** (URL đó, hoặc **Mở xem trước** ở dòng addon trong Cài đặt › Addon). Trang hiện mọi [part](addon-parts) ở mọi trạng thái, bằng component thật của ứng dụng và dữ liệu mẫu: phiên đang chạy, chờ cấp quyền hoặc chờ câu trả lời, vừa xong, rảnh hoặc lỗi; thẻ công cụ ở cả sáu trạng thái; trạng thái tab, dòng thanh bên và nút gửi; ba mức dùng gói; trang Focus; toast và bảng lệnh. Chọn theme và **Sáng**, **Tối** hoặc **Theo hệ thống** ở đầu trang, sửa CSS và xem trang đổi. **Chạy lại hiệu ứng** chạy lại hai trạng thái 1,2 giây `data-just-finished` và `data-focus-opened`. Graph, thay đổi, nội dung commit và terminal cần daemon: trang hiện bản tĩnh thay thế, cùng tên part và thuộc tính. Cảnh báo lint của addon nằm ở mục **Kiểm tra** trong Cài đặt › Addon.
+Mở **trang xem trước** (URL đó, hoặc **Mở xem trước** ở dòng addon trong Cài đặt › Chung › Addon). Trang hiện mọi [part](addon-parts) ở mọi trạng thái, bằng component thật của ứng dụng và dữ liệu mẫu: phiên đang chạy, chờ cấp quyền hoặc chờ câu trả lời, vừa xong, rảnh hoặc lỗi; thẻ công cụ ở cả sáu trạng thái; trạng thái tab, dòng thanh bên và nút gửi; ba mức dùng gói; trang Focus; toast và bảng lệnh. Chọn theme và **Sáng**, **Tối** hoặc **Theo hệ thống** ở đầu trang, sửa CSS và xem trang đổi. **Chạy lại hiệu ứng** chạy lại hai trạng thái 1,2 giây `data-just-finished` và `data-focus-opened`. Graph, thay đổi, nội dung commit và terminal cần daemon: trang hiện bản tĩnh thay thế, cùng tên part và thuộc tính. Cảnh báo lint của addon nằm ở mục **Kiểm tra** trong Cài đặt › Chung › Addon.
 
 ## Addon ví dụ {#example}
 

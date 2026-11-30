@@ -181,7 +181,7 @@ export function createGitArea(ctx: GitAreaContext): Area<GitTypes> {
           }
         };
         if (eff.engine === "opencode") {
-          if (!eff.openCodeModel) throw new GitRequestError("commit_model_missing", "Pick an OpenCode model in Settings › Git › Commit message generator");
+          if (!eff.openCodeModel) throw new GitRequestError("commit_model_missing", "Pick an OpenCode model in Settings › Files & Git › Commit message");
           return { message: await viaOpenCode(eff.openCodeModel), engine: "opencode", ...cut };
         }
         // The warm process runs on the global account, engine and model only.

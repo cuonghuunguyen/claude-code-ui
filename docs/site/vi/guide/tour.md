@@ -32,5 +32,5 @@ Màn hình có bốn phần. Mỗi phần liên kết tới trang riêng.
 ## Cần biết {#good-to-know}
 
 - Nhấn <kbd>Ctrl</kbd>+<kbd>/</kbd> để xem mọi [phím tắt](../reference/shortcuts).
-- Chạy lại chuyến tham quan có hướng dẫn bất cứ lúc nào: **Cài đặt › Trợ giúp & giới thiệu**, hoặc “Xem hướng dẫn” trong bảng lệnh.
+- Chạy lại chuyến tham quan có hướng dẫn bất cứ lúc nào: **Cài đặt › Trợ giúp & chẩn đoán › Hướng dẫn**, hoặc “Xem hướng dẫn” trong bảng lệnh.
 - Trên điện thoại, bố cục thay đổi: thanh bên thành ngăn kéo và bạn thấy một khung mỗi lần.

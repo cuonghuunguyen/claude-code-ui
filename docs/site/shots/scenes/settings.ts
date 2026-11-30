@@ -1,4 +1,4 @@
-// The Settings dialog on its Layout group: the group list under its category headings, the Sidebar, Tabs, Changes and Terminal sections.
+// The Settings dialog on its Layout group: the group list under its category headings, the Sidebar, Tabs and Changes sections.
 import type { Scene } from "../scene.ts";
 import { scene as sessions } from "./sessions.ts";
 

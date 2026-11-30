@@ -45,7 +45,7 @@ After a daemon restart or a reload, the card is restored with its steps and resu
 
 ## Settings
 
-In **Settings › Sessions › Fork subagents**:
+In **Settings › Sessions › Features**:
 
 | Setting | Default | Meaning |
 | --- | --- | --- |

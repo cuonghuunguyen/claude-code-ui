@@ -23,8 +23,9 @@ const repo = (dir: string, commit = true) => {
   return dir;
 };
 const fakeRepo = (dir: string) => mkdirSync(join(dir, ".git"), { recursive: true });
-const cfg = (git: Partial<ListReposOptions["settings"]> = {}): ListReposOptions["settings"] => ({ ...DEFAULTS.git, ...git });
-const list = (cwd: string, git: Partial<ListReposOptions["settings"]> = {}, o: Partial<ListReposOptions> = {}) => listRepos(cwd, { settings: cfg(git), allowed: () => true, ...o });
+type Cfg = Partial<ListReposOptions["settings"]> & { depth?: number; submodules?: number };
+const cfg = ({ depth, submodules, ...git }: Cfg = {}): ListReposOptions["settings"] => ({ ...DEFAULTS.git, ...git });
+const list = (cwd: string, git: Cfg = {}, o: Partial<ListReposOptions> = {}) => listRepos(cwd, { settings: cfg(git), scan: { ...(git.depth !== undefined && { depth: git.depth }), ...(git.submodules !== undefined && { submodules: git.submodules }) }, allowed: () => true, ...o });
 const rels = async (...a: Parameters<typeof list>) => (await list(...a)).repos.map((r) => `${r.kind}:${r.rel}`);
 afterEach(() => setGitRunner(undefined));
 
@@ -51,23 +52,22 @@ describe("parseGitmodules", () => {
 });
 
 describe("listRepos", () => {
-  it("the cwd's own repository is first; a top above the cwd only with always or prompt", async () => {
+  it("the cwd's own repository is first; a top above the cwd is always opened", async () => {
     const mono = repo(tmp());
     const pa = join(mono, "pa");
     mkdirSync(pa);
-    for (const m of ["always", "prompt"] as const) expect((await list(pa, { openRepositoryInParentFolders: m })).repos).toEqual([{ path: mono, rel: "..", kind: "main", branch: "main" }]);
-    expect((await list(pa, { openRepositoryInParentFolders: "never" })).repos).toEqual([]);
+    expect((await list(pa)).repos).toEqual([{ path: mono, rel: "..", kind: "main", branch: "main" }]);
     expect(await rels(mono)).toEqual(["main:"]);
   });
 
   it("breadth-first scan to the max depth, continuing below a found repository", async () => {
     const d = tmp();
     for (const r of ["a", "a/b", "c/d"]) fakeRepo(join(d, r));
-    expect(await rels(d, { repositoryScanMaxDepth: 1 })).toEqual(["nested:a"]);
-    expect(await rels(d, { repositoryScanMaxDepth: 2 })).toEqual(["nested:a", "nested:a/b", "nested:c/d"]);
-    expect((await list(d, { repositoryScanMaxDepth: 2 })).repos[1]!.parent).toBe(join(d, "a"));
-    expect(await rels(d, { repositoryScanMaxDepth: -1 })).toEqual(["nested:a", "nested:a/b", "nested:c/d"]);
-    expect(await rels(d, { repositoryScanMaxDepth: 0 })).toEqual([]);
+    expect(await rels(d, { depth: 1 })).toEqual(["nested:a"]);
+    expect(await rels(d, { depth: 2 })).toEqual(["nested:a", "nested:a/b", "nested:c/d"]);
+    expect((await list(d, { depth: 2 })).repos[1]!.parent).toBe(join(d, "a"));
+    expect(await rels(d, { depth: -1 })).toEqual(["nested:a", "nested:a/b", "nested:c/d"]);
+    expect(await rels(d, { depth: 0 })).toEqual([]);
   });
 
   it("the scan enters hidden and git-ignored folders, never .git, an ignored name or a symlinked folder", async () => {
@@ -80,10 +80,10 @@ describe("listRepos", () => {
     fakeRepo(join(d, "ignored-by-git/r"));
     writeFileSync(join(d, ".gitignore"), "ignored-by-git\n");
     symlinkSync(outside, join(d, "link"), "junction");
-    const base = await rels(d, { repositoryScanMaxDepth: 2 });
+    const base = await rels(d, { depth: 2 });
     expect(base).toEqual(["nested:.hidden/r", "nested:ignored-by-git/r", "nested:vendor/r"]);
-    expect(await rels(d, { repositoryScanMaxDepth: 2, repositoryScanIgnoredFolders: ["vendor"] })).toEqual(["nested:.hidden/r", "nested:ignored-by-git/r", "nested:node_modules/r"]);
-    const upper = await rels(d, { repositoryScanMaxDepth: 2, repositoryScanIgnoredFolders: ["NODE_MODULES", "vendor"] });
+    expect(await rels(d, { depth: 2, repositoryScanIgnoredFolders: ["vendor"] })).toEqual(["nested:.hidden/r", "nested:ignored-by-git/r", "nested:node_modules/r"]);
+    const upper = await rels(d, { depth: 2, repositoryScanIgnoredFolders: ["NODE_MODULES", "vendor"] });
     expect(upper.includes("nested:node_modules/r")).toBe(process.platform === "linux");
   });
 
@@ -133,8 +133,8 @@ describe("listRepos", () => {
     const d = repo(tmp());
     const w = join(d, ".claude/worktrees/w1");
     git(d, "worktree", "add", "-q", w, "-b", "w1");
-    expect(await rels(d, { repositoryScanMaxDepth: -1 })).toEqual(["main:"]);
-    const r = (await list(realpathSync(w), { repositoryScanMaxDepth: -1 })).repos;
+    expect(await rels(d, { depth: -1 })).toEqual(["main:"]);
+    const r = (await list(realpathSync(w), { depth: -1 })).repos;
     expect(r[0]).toMatchObject({ kind: "main", path: realpathSync(w) });
     expect(r).toHaveLength(1);
   });
@@ -159,7 +159,7 @@ describe("listRepos", () => {
     git(sup, "commit", "-qm", "none");
     execFileSync("rm", ["-rf", join(sup, "libs/none"), join(sup, ".git/modules/libs/none")]);
     mkdirSync(join(sup, "libs/none"));
-    const r = (await list(sup, { repositoryScanMaxDepth: 0 })).repos;
+    const r = (await list(sup, { depth: 0 })).repos;
     expect(r.map((x) => `${x.kind}:${x.rel}:${x.parent ? relative(sup, x.parent).replace(/\\/g, "/") : ""}`)).toEqual(["main::", "submodule:libs/lib:", "submodule:libs/lib/sub/deep:libs/lib"]);
     expect(none).toBeTruthy();
   });
@@ -173,7 +173,7 @@ describe("listRepos", () => {
     fakeRepo(join(base, "x"));
     const e = (name: string, path: string) => `[submodule "${name}"]\n\tpath = ${path}\n\turl = u\n`;
     writeFileSync(join(d, ".gitmodules"), e("a", out + "/x") + e("b", "../x") + e("c", "ln/x"));
-    expect(await rels(d, { repositoryScanMaxDepth: 0 })).toEqual(["main:"]);
+    expect(await rels(d, { depth: 0 })).toEqual(["main:"]);
   });
 
   it("detectSubmodules off lists none; limit 1 lists the first and reports truncated.submodules; limit 0 lists none and reports", async () => {
@@ -182,12 +182,12 @@ describe("listRepos", () => {
     fakeRepo(join(d, "m/b"));
     const e = (name: string) => `[submodule "${name}"]\n\tpath = m/${name}\n\turl = u\n`;
     writeFileSync(join(d, ".gitmodules"), e("a") + e("b"));
-    const s = { repositoryScanMaxDepth: 0 };
+    const s = { depth: 0 };
     expect(await rels(d, { ...s, detectSubmodules: false })).toEqual(["main:"]);
-    const one = await list(d, { ...s, detectSubmodulesLimit: 1 });
+    const one = await list(d, { ...s, submodules: 1 });
     expect(one.repos.map((r) => r.rel)).toEqual(["", "m/a"]);
     expect(one.truncated).toEqual({ submodules: [{ repo: d, count: 2 }] });
-    const zero = await list(d, { ...s, detectSubmodulesLimit: 0 });
+    const zero = await list(d, { ...s, submodules: 0 });
     expect(zero.repos.map((r) => r.rel)).toEqual([""]);
     expect(zero.truncated).toEqual({ submodules: [{ repo: d, count: 2 }] });
     expect((await list(d, { ...s })).truncated).toBeUndefined();
@@ -204,7 +204,7 @@ describe("listRepos", () => {
     mkdirSync(join(y, ".git/objects/info"), { recursive: true });
     writeFileSync(join(y, ".git/objects/info/alternates"), join(outside, ".git/objects") + "\n");
     fakeRepo(join(d, "ok"));
-    const r = (await list(d, { repositoryScanMaxDepth: 1 }, { allowed: (p) => p === d || p.startsWith(d + sep) })).repos;
+    const r = (await list(d, { depth: 1 }, { allowed: (p) => p === d || p.startsWith(d + sep) })).repos;
     expect(r.map((x) => [x.rel, !!x.outsideRoots, x.branch])).toEqual([["ok", false, undefined], ["x", true, undefined], ["y", true, undefined]]);
   });
 
@@ -213,7 +213,7 @@ describe("listRepos", () => {
     const outside = tmp();
     const z = repo(join(d, "z"));
     writeFileSync(join(z, ".git/config"), `[include]\n\tpath = ${join(outside, "x.conf")}\n`);
-    const r = (await list(d, { repositoryScanMaxDepth: 1 }, { allowed: (p) => p === d || p.startsWith(d + sep) })).repos;
+    const r = (await list(d, { depth: 1 }, { allowed: (p) => p === d || p.startsWith(d + sep) })).repos;
     expect(r.map((x) => [x.rel, !!x.outsideRoots, x.branch])).toEqual([["z", true, undefined]]);
   });
 
@@ -293,7 +293,7 @@ describe("listRepos", () => {
     const e = (p: string) => `[submodule "${p}"]\n\tpath = ${p}\n\turl = u\n`;
     writeFileSync(join(d, ".gitmodules"), e("libs/z") + e("libs/a"));
     for (const p of ["libs/z", "libs/a", "b", "a", "libs/a/inner"]) fakeRepo(join(d, p));
-    const r = (await list(d, { repositoryScanMaxDepth: 3 })).repos;
+    const r = (await list(d, { depth: 3 })).repos;
     expect(r.map((x) => `${x.rel}<${x.parent ? relative(d, x.parent).replace(/\\/g, "/") : ""}`)).toEqual(["<", "libs/a<", "libs/a/inner<libs/a", "libs/z<", "a<", "b<"]);
   });
 
@@ -318,7 +318,7 @@ describe("listRepos", () => {
     fakeRepo(join(sup, "n"));
     const calls: string[][] = [];
     setGitRunner((o) => (calls.push(o.args), threadRunner(o)));
-    const r = await list(sup, { repositoryScanMaxDepth: 2 });
+    const r = await list(sup, { depth: 2 });
     expect(r.repos.map((x) => `${x.kind}:${x.rel}`)).toEqual(["main:", "submodule:libs/lib", "submodule:libs/lib/sub/deep", "nested:n"]);
     expect(calls).toEqual([]);
   });

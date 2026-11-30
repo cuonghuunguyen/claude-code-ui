@@ -5540,28 +5540,6 @@ describe("GH-397 Terminal in the main area", () => {
     }
   });
 
-  it("Settings Terminal position: Main area sets the home only; Bottom closes the tabs with Undo", async () => {
-    const restore = await mount({ tabs: [ID, TERM], layout: HOME_MAIN, hash: TERM });
-    try {
-      await settle();
-      await press({ key: "k", code: "KeyK", ctrlKey: true });
-      await act(async () => paletteRow("Open settings")!.click());
-      // Settings is a lazy chunk (GH-775).
-      await vi.waitFor(() => expect(document.querySelector('[data-testid="settings-group-layout"]')).not.toBeNull(), { timeout: 10_000 });
-      await act(async () => document.querySelector<HTMLElement>('[data-testid="settings-group-layout"]')!.click());
-      await act(async () => document.querySelector<HTMLElement>('[data-testid="settings-terminal-position"]')!.click());
-      await act(async () => document.querySelector<HTMLElement>('[data-testid="settings-terminal-position-bottom"]')!.click());
-      await settle();
-      expect(tabIds()).not.toContain(TERM);
-      expect(toastEl()!.textContent).toContain("Closed 1 Terminal tab");
-      await act(async () => [...toastEl()!.querySelectorAll("button")].find((b) => b.textContent === "Undo")!.click());
-      await settle();
-      expect(tabIds()).toContain(TERM);
-    } finally {
-      restore();
-    }
-  });
-
   describe("terminal tabs of two folders (GH-491)", () => {
     const shells: Record<string, { id: string; title: string }[]> = {
       "/p/demo": [{ id: "t1a", title: "Terminal 1" }, { id: "t1b", title: "Terminal 2" }],
@@ -5599,11 +5577,9 @@ describe("GH-397 Terminal in the main area", () => {
         await settle();
         await hashTo(TERM);
         await settle();
-        await press({ key: "k", code: "KeyK", ctrlKey: true });
-        await act(async () => paletteRow("Open settings")!.click());
-        await act(async () => document.querySelector<HTMLElement>('[data-testid="settings-group-layout"]')!.click());
-        await act(async () => document.querySelector<HTMLElement>('[data-testid="settings-terminal-position"]')!.click());
-        await act(async () => document.querySelector<HTMLElement>('[data-testid="settings-terminal-position-bottom"]')!.click());
+        // Moving the terminal home to the bottom panel closes both Terminal tabs.
+        await ctx(stripTab(TERM).querySelector('[role="tab"]')!);
+        await act(async () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((i) => i.textContent === "Move Terminal to bottom panel")!.click());
         await settle();
         expect(toastEl()!.textContent).toContain("Closed 2 Terminal tabs");
         sent.length = 0;

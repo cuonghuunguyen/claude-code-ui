@@ -219,7 +219,7 @@ export function CommitBox({ client, cwd, exact, repoName, project, rows, checked
       {noModel && (
         <p className="flex flex-wrap items-center gap-x-2 text-muted-foreground text-xs" data-testid="commit-generate-nomodel">
           <span className="text-warning">{t("files.changes.generateNoModel")}</span>
-          <button type="button" onClick={() => askSettings("git")} className="flex h-6 items-center rounded-md px-1 underline underline-offset-2 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring max-md:h-11" data-testid="commit-generate-settings">
+          <button type="button" onClick={() => askSettings("files")} className="flex h-6 items-center rounded-md px-1 underline underline-offset-2 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring max-md:h-11" data-testid="commit-generate-settings">
             {t("files.changes.generateOpenSettings")}
           </button>
         </p>

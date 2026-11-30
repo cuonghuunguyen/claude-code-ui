@@ -1,8 +1,8 @@
 // Settings dialog (docs/spec.md "Settings"): two panes on the ConfigDialog shell, a list of groups under category headings on the left
 // and the sections of the selected group on the right (below md: the list first, a group drills in with a Back button). App-wide,
-// daemon-side settings come from SECTIONS; per-browser choices (General, Layout, Keyboard, most of Notifications) never reach the daemon.
-// A later setting is one more row in SECTIONS or a section component; a later section joins a group in `groups`, a later group is one
-// more entry there.
+// daemon-side settings come from SECTIONS (a section may hold rows of several settings sections); per-browser choices (General, Layout)
+// never reach the daemon. Eleven groups under four headings (GH-1078); rarely changed rows sit in a collapsed Advanced block.
+// A later setting is one more row in SECTIONS or a section component; a later section joins a group in `groups`.
 import { useContext, useEffect, useMemo, useReducer, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { APP_ICON_MAX, APP_ICON_PX, APP_NAME_DEFAULT, DEFAULT_COMMIT_INSTRUCTION, LOCAL_SIDE, optionType, type ClaudeAccountInfo, type DockerState, type Engine, type ProjectOverrides, type Settings, type SettingsPatch, type SettingsResult, type SideInfo, type UpdateCheckResult } from "@claude-ui/protocol";
 import { sideStatus, sideTitle } from "./sides.tsx";
@@ -16,7 +16,6 @@ import { isImeKey } from "./ime.ts";
 import { Switch } from "./switch.tsx";
 import { saveKeepAwake, useKeepAwakeSetting, wakeLockReason, wakeLockSupported } from "./keep-awake.ts";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { TERMINAL_DOCKS, saveTerminalDock, useTerminalDock, type Area } from "./layout.ts";
 import { DIFF_MODES, saveDiffMode, useDefaultDiffMode, type DiffMode } from "./diff-mode.ts";
 import { loadSidebarView, saveSidebarView, VIEW_EVENT } from "./sessions.ts";
 import { AUTO_CLOSE, type AutoClose } from "./tab-cleanup.ts";
@@ -40,6 +39,7 @@ import { setRecommendationsOn, useRecommendationsOn } from "./recommendations.ts
 import { ChevronLeftIcon, FolderCogIcon, PencilIcon } from "lucide-react";
 import { InstructionSetting } from "./instruction-setting.tsx";
 import { ListSetting } from "./list-setting.tsx";
+import { AdvancedBlock } from "./settings-advanced.tsx";
 import { ClaudeAccountSection } from "./claude-account-settings.tsx";
 import { JiraSection } from "./jira-settings.tsx";
 import { overridesOf } from "./project-settings.ts";
@@ -70,7 +70,7 @@ function Section({ id, title, children }: { id: string; title: string; children:
 }
 
 
-/** The titlebar usage ring's window (per browser); a row of the Usage limits group. */
+/** The titlebar usage ring's window (per browser); a row of Sessions › Usage. */
 function UsageRingRow() {
   const t = useT();
   const ring = useUsageRing();
@@ -343,7 +343,7 @@ function SidesSection({ sides, request, onError }: { sides: SideInfo[]; request:
   const names = useLabels().sides;
   const [editing, setEditing] = useState<SideInfo>();
   const rows = sides.filter((x) => x.id !== LOCAL_SIDE);
-  const set = (side: string, patch: { start?: boolean; update?: boolean; graceMinutes?: number }) => void request({ type: "side.prefs", side, ...patch }).catch((e: Error) => onError(e.message));
+  const set = (side: string, patch: { start?: boolean; update?: boolean }) => void request({ type: "side.prefs", side, ...patch }).catch((e: Error) => onError(e.message));
   return (
     <section aria-labelledby="settings-sides" className="flex flex-col" data-testid="settings-sides">
       <h3 id="settings-sides" className="pb-1 font-medium text-[13px] text-muted-foreground">
@@ -379,30 +379,6 @@ function SidesSection({ sides, request, onError }: { sides: SideInfo[]; request:
                   <button type="button" onClick={() => void request({ type: "side.updateRemote", side: r.id }).catch((e: Error) => onError(e.message))} className="mt-1 h-6 rounded-md border px-2 text-foreground text-xs outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring max-md:h-11" data-testid={`settings-side-update-remote-${r.id}`}>
                     {t("side.update")}
                   </button>
-                )}
-                {!local && (
-                  <label className="mt-1 flex items-center gap-2 text-muted-foreground text-xs" title={t("settings.sides.graceHint")}>
-                    <span>{t("settings.sides.grace")}</span>
-                    <input
-                      type="number"
-                      min={1}
-                      max={10080}
-                      step={1}
-                      inputMode="numeric"
-                      key={r.graceMinutes ?? 30}
-                      defaultValue={r.graceMinutes ?? 30}
-                      aria-label={t("settings.sides.graceLabel", { name: title })}
-                      onBlur={(e) => {
-                        const n = Number(e.currentTarget.value);
-                        if (Number.isInteger(n) && n >= 1 && n <= 10080) {
-                          if (n !== (r.graceMinutes ?? 30)) set(r.id, { graceMinutes: n });
-                        } else e.currentTarget.value = String(r.graceMinutes ?? 30);
-                      }}
-                      onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-                      className="h-7 w-20 rounded-md border bg-background px-2 text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-11"
-                      data-testid={`settings-side-grace-${r.id}`}
-                    />
-                  </label>
                 )}
               </div>
               <button type="button" aria-label={t("settings.sides.edit", { name: title })} title={t("sidebar.menu.rename")} onClick={() => setEditing(r)} className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring max-md:size-11" data-testid={`settings-side-edit-${r.id}`}>
@@ -675,13 +651,15 @@ function TabsSection({ grouping, onGrouping, compact, onCompact, autoClose, onAu
         </div>
       )}
       {!phone && (
-        <div className="flex items-center gap-3 border-t py-2 max-md:min-h-11">
-          <div className="min-w-0 flex-1">
-            <span id="settings-tabs-shake-label" className="block text-sm">{t("settings.tabs.shake")}</span>
-            <span id="settings-tabs-shake-hint" className="block text-muted-foreground text-xs">{t("settings.tabs.shakeHint")}</span>
+        <AdvancedBlock id="tabs" count={1}>
+          <div className="flex items-center gap-3 border-t py-2 max-md:min-h-11">
+            <div className="min-w-0 flex-1">
+              <span id="settings-tabs-shake-label" className="block text-sm">{t("settings.tabs.shake")}</span>
+              <span id="settings-tabs-shake-hint" className="block text-muted-foreground text-xs">{t("settings.tabs.shakeHint")}</span>
+            </div>
+            <Switch on={shake} label={t("settings.tabs.shake")} held={false} onToggle={saveShakeLocate} title={t("settings.tabs.shake")} describedBy="settings-tabs-shake-hint" testId="settings-tabs-shake" />
           </div>
-          <Switch on={shake} label={t("settings.tabs.shake")} held={false} onToggle={saveShakeLocate} title={t("settings.tabs.shake")} describedBy="settings-tabs-shake-hint" testId="settings-tabs-shake" />
-        </div>
+        </AdvancedBlock>
       )}
     </Section>
   );
@@ -706,34 +684,6 @@ function ChangesSection() {
             {DIFF_MODES.map((m) => (
               <SelectItem key={m.value} value={m.value} data-testid={`settings-diff-mode-${m.value}`}>
                 {m.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </div>
-    </Section>
-  );
-}
-
-/** Where the terminal docks (per browser); App passes `onPosition` to move a live terminal with its shells. */
-function TerminalSection({ onPosition }: { onPosition?: (a: Area) => void }) {
-  const t = useT();
-  const terminalDock = useTerminalDock();
-  return (
-    <Section id="terminal" title={t("settings.terminal.title")}>
-      <div className="flex items-center gap-3 border-t py-2 max-md:min-h-11">
-        <div className="min-w-0 flex-1">
-          <span id="settings-terminal-position-label" className="block text-sm">{t("settings.terminal.position")}</span>
-          <span id="settings-terminal-position-hint" className="block text-muted-foreground text-xs">{t("settings.terminal.positionHint")}</span>
-        </div>
-        <Select value={terminalDock} onValueChange={(v) => v && (onPosition ?? saveTerminalDock)(v as Area)}>
-          <SelectTrigger aria-labelledby="settings-terminal-position-label" aria-describedby="settings-terminal-position-hint" data-testid="settings-terminal-position" className="w-40 max-md:data-[size=default]:h-11">
-            <SelectValue>{(v: Area) => TERMINAL_DOCKS.find((d) => d.value === v)?.label ?? v}</SelectValue>
-          </SelectTrigger>
-          <SelectContent>
-            {TERMINAL_DOCKS.map((d) => (
-              <SelectItem key={d.value} value={d.value} data-testid={`settings-terminal-position-${d.value}`}>
-                {d.label}
               </SelectItem>
             ))}
           </SelectContent>
@@ -801,143 +751,79 @@ function LauncherShortcutRow({ installed, request, onInstalled, onError }: { ins
   );
 }
 
-type Row = { key: string } & ({ kind: "switch" } | { kind: "number"; min: number; max: number } | { kind: "list" } | { kind: "text" } | { kind: "line"; placeholder?: string } | { kind: "select"; options: { value: string; label?: Key }[]; parse?: (v: string) => unknown });
-/** The select option's text: its catalog key, or the value itself for a setting value of VS Code's Git extension (true, subFolders, always). */
+type Row = { sec: keyof Settings; key: string } & ({ kind: "switch" } | { kind: "number"; min: number; max: number } | { kind: "list" } | { kind: "text" } | { kind: "line"; placeholder?: string } | { kind: "select"; options: { value: string; label?: Key }[]; parse?: (v: string) => unknown });
+/** One titled block of daemon rows; `advanced` rows go in the collapsed Advanced block at its end. */
+type DaemonSection = { id: string; title: Key; intro?: Key; rows: Row[]; advanced?: Row[] };
+/** The select option's text: its catalog key, or the value itself for a setting value of VS Code's Git extension (true, subFolders, openEditors). */
 const optionLabel = (o?: { value: string; label?: Key }) => o && (o.label ? t(o.label) : o.value);
-/** The group and section title of a daemon section. */
-const sectionTitle = (id: string) => t(`settings.section.${id}` as Key);
-const SECTIONS: { id: keyof Settings; rows: Row[] }[] = [
-  {
-    id: "launcher",
-    rows: [
-      { key: "port", kind: "number", min: 1, max: 65535 },
-      { key: "roots", kind: "list" },
-      { key: "open", kind: "switch" },
-      { key: "tailscale", kind: "switch" },
-      { key: "lan", kind: "switch" },
-      { key: "allowBypass", kind: "switch" },
-      { key: "updateCheck", kind: "switch" },
-      { key: "osNotify", kind: "switch" },
-    ],
-  },
-  {
-    id: "orchestration",
-    rows: [
-      { key: "enabled", kind: "switch" },
-      { key: "workerCap", kind: "number", min: 1, max: 20 },
-      { key: "workerCapTotal", kind: "number", min: 0, max: 100 },
-      { key: "maxDepth", kind: "number", min: 1, max: 5 },
-      { key: "maxChildren", kind: "number", min: 1, max: 20 },
-      { key: "stallMinutes", kind: "number", min: 0, max: 240 },
-      { key: "keepWarmMinutes", kind: "number", min: 0, max: 59 },
-      { key: "closeFinished", kind: "switch" },
-      {
-        key: "workerMode",
-        kind: "select",
-        options: [
-          { value: "coordinator", label: "settings.workerMode.coordinator" },
-          { value: "default", label: "settings.workerMode.default" },
-          { value: "acceptEdits", label: "settings.workerMode.acceptEdits" },
-          { value: "plan", label: "settings.workerMode.plan" },
-          { value: "auto", label: "settings.workerMode.auto" },
-        ],
-      },
-      { key: "workerNotifications", kind: "switch" },
-    ],
-  },
-  {
-    id: "sessions",
-    rows: [
-      {
-        key: "defaultMode",
-        kind: "select",
-        options: [
-          { value: "default", label: "settings.workerMode.default" },
-          { value: "acceptEdits", label: "settings.workerMode.acceptEdits" },
-          { value: "plan", label: "settings.workerMode.plan" },
-          { value: "auto", label: "settings.workerMode.auto" },
-        ],
-      },
-    ],
-  },
-  {
-    id: "focus",
-    rows: [
-      { key: "nextForYou", kind: "switch" },
-    ],
-  },
-  {
-    id: "chat",
-    rows: [
-      { key: "visualize", kind: "switch" },
-    ],
-  },
-  {
-    id: "terminalAccess",
-    rows: [
-      { key: "enabled", kind: "switch" },
-    ],
-  },
-  {
-    id: "inlineTask",
-    rows: [
-      { key: "enabled", kind: "switch" },
-      { key: "model", kind: "line" },
-      { key: "openCodeModel", kind: "line" },
-      { key: "maxTurns", kind: "number", min: 1, max: 30 },
-    ],
-  },
-  {
-    id: "fork",
-    rows: [
-      { key: "enabled", kind: "switch" },
-    ],
-  },
-  {
-    id: "usageLimit",
-    rows: [
-      { key: "autoContinue", kind: "switch" },
-    ],
-  },
-  {
-    id: "performance",
-    rows: [
-      { key: "monitor", kind: "switch" },
-    ],
-  },
-  {
-    id: "chrome",
-    rows: [
-      { key: "enabled", kind: "switch" },
-    ],
-  },
-  {
-    id: "history",
-    rows: [
-      { key: "enabled", kind: "switch" },
-      { key: "exclude", kind: "list" },
-    ],
-  },
-  {
-    id: "git",
-    rows: [
-      { key: "autoRepositoryDetection", kind: "select", options: ["true", "false", "subFolders", "openEditors"].map((value) => ({ value })), parse: (v) => (v === "true" ? true : v === "false" ? false : v) },
-      { key: "repositoryScanMaxDepth", kind: "number", min: -1, max: 10 },
-      { key: "repositoryScanIgnoredFolders", kind: "list" },
-      { key: "scanRepositories", kind: "list" },
-      { key: "ignoredRepositories", kind: "list" },
-      { key: "detectSubmodules", kind: "switch" },
-      { key: "detectSubmodulesLimit", kind: "number", min: 0, max: 100 },
-      { key: "ignoreSubmodules", kind: "switch" },
-      { key: "openRepositoryInParentFolders", kind: "select", options: ["always", "never", "prompt"].map((value) => ({ value })) },
-      { key: "commitMessageEngine", kind: "select", options: [{ value: "claude", label: "settings.git.engine.claude" }, { value: "opencode", label: "settings.git.engine.opencode" }] },
-      { key: "commitMessageModel", kind: "line", placeholder: "haiku" },
-      { key: "commitMessageOpenCodeModel", kind: "line", placeholder: "provider/model" },
-      { key: "commitMessageInstruction", kind: "text" },
-      { key: "commitMessageWarm", kind: "switch" },
-    ],
-  },
+const SESSION_MODE_OPTIONS: { value: string; label: Key }[] = [
+  { value: "default", label: "settings.workerMode.default" },
+  { value: "acceptEdits", label: "settings.workerMode.acceptEdits" },
+  { value: "plan", label: "settings.workerMode.plan" },
+  { value: "auto", label: "settings.workerMode.auto" },
 ];
+const SECTIONS = {
+  sessions: { id: "sessions", title: "settings.section.sessions", rows: [{ sec: "sessions", key: "defaultMode", kind: "select", options: SESSION_MODE_OPTIONS }] },
+  features: {
+    id: "features",
+    title: "settings.section.features",
+    rows: [
+      { sec: "chat", key: "visualize", kind: "switch" },
+      { sec: "focus", key: "nextForYou", kind: "switch" },
+      { sec: "fork", key: "enabled", kind: "switch" },
+      { sec: "terminalAccess", key: "enabled", kind: "switch" },
+      { sec: "inlineTask", key: "enabled", kind: "switch" },
+      { sec: "inlineTask", key: "model", kind: "line" },
+      { sec: "inlineTask", key: "openCodeModel", kind: "line" },
+    ],
+  },
+  usage: { id: "usageLimit", title: "settings.section.usageLimit", rows: [{ sec: "usageLimit", key: "autoContinue", kind: "switch" }] },
+  orchestration: {
+    id: "orchestration",
+    title: "settings.section.orchestration",
+    rows: [
+      { sec: "orchestration", key: "enabled", kind: "switch" },
+      { sec: "orchestration", key: "workerCap", kind: "number", min: 1, max: 20 },
+      { sec: "orchestration", key: "closeFinished", kind: "switch" },
+      { sec: "orchestration", key: "workerMode", kind: "select", options: [{ value: "coordinator", label: "settings.workerMode.coordinator" }, ...SESSION_MODE_OPTIONS] },
+      { sec: "orchestration", key: "workerNotifications", kind: "switch" },
+    ],
+  },
+  chrome: { id: "chrome", title: "settings.section.chrome", rows: [{ sec: "chrome", key: "enabled", kind: "switch" }] },
+  repositories: {
+    id: "git",
+    title: "settings.section.git",
+    intro: "settings.git.intro",
+    rows: [{ sec: "git", key: "autoRepositoryDetection", kind: "select", options: ["true", "false", "subFolders", "openEditors"].map((value) => ({ value })), parse: (v) => (v === "true" ? true : v === "false" ? false : v) }],
+    advanced: [
+      { sec: "git", key: "repositoryScanIgnoredFolders", kind: "list" },
+      { sec: "git", key: "scanRepositories", kind: "list" },
+      { sec: "git", key: "ignoredRepositories", kind: "list" },
+      { sec: "git", key: "detectSubmodules", kind: "switch" },
+      { sec: "git", key: "ignoreSubmodules", kind: "switch" },
+    ],
+  },
+  commitMessage: {
+    id: "commitMessage",
+    title: "settings.section.commitMessage",
+    rows: [
+      { sec: "git", key: "commitMessageEngine", kind: "select", options: [{ value: "claude", label: "settings.git.engine.claude" }, { value: "opencode", label: "settings.git.engine.opencode" }] },
+      { sec: "git", key: "commitMessageModel", kind: "line", placeholder: "haiku" },
+      { sec: "git", key: "commitMessageOpenCodeModel", kind: "line", placeholder: "provider/model" },
+      { sec: "git", key: "commitMessageInstruction", kind: "text" },
+      { sec: "git", key: "commitMessageWarm", kind: "switch" },
+    ],
+  },
+  history: {
+    id: "history",
+    title: "settings.section.history",
+    rows: [
+      { sec: "history", key: "enabled", kind: "switch" },
+      { sec: "history", key: "exclude", kind: "list" },
+    ],
+  },
+  performance: { id: "performance", title: "settings.section.performance", rows: [{ sec: "performance", key: "monitor", kind: "switch" }] },
+} satisfies Record<string, DaemonSection>;
 
 /** This browser's Web Push switch (App owns the subscription: it needs the daemon connection). */
 export type PushUi = { on: boolean; supported: boolean; busy: boolean; error?: string; toggle: () => void };
@@ -974,7 +860,7 @@ function overriddenRows(o: ProjectOverrides): Set<string> {
   return rows;
 }
 
-export function SettingsDialog({ open, changed = 0, request, onClose, tabGrouping, onTabGrouping, onTerminalPosition, tabCompact = false, onTabCompact, tabAutoClose = "off", onTabAutoClose, onShortcuts, onAddons, onProvidersChanged, onLogin, onRestartGuide, onProjectSettings, push, sides, docker, update, onCheckUpdate, project }: { /** Opens the Project settings dialog of `project` (the Settings dialog closes). */ onProjectSettings?: () => void; /** Opens the Claude login terminal (none: no project is open). */ onLogin?: () => void; /** The project shown: its own commit message instruction gets a row in Settings › Git. */ project?: { cwd: string; name: string; /** Side id of the Project; absent = `local`. */ side?: string }; update?: UpdateInfo; onCheckUpdate?: () => Promise<UpdateCheckResult>; sides?: SideInfo[]; docker?: DockerState; tabAutoClose?: AutoClose; onTabAutoClose?: (v: AutoClose) => void; push?: PushUi; open: boolean; changed?: number; request: <T>(msg: Request) => Promise<T>; onClose: () => void; tabGrouping?: TabGrouping; onTerminalPosition?: (a: Area) => void; onTabGrouping?: (g: TabGrouping) => void; tabCompact?: boolean; onTabCompact?: (on: boolean) => void; onShortcuts?: () => void; onAddons?: () => void; /** An Engine's login or logout happened: its model lists are stale. */ onProvidersChanged?: (engine: Engine) => void; onRestartGuide?: () => void }) {
+export function SettingsDialog({ open, changed = 0, request, onClose, tabGrouping, onTabGrouping, tabCompact = false, onTabCompact, tabAutoClose = "off", onTabAutoClose, onShortcuts, onAddons, onProvidersChanged, onLogin, onRestartGuide, onProjectSettings, push, sides, docker, update, onCheckUpdate, project }: { /** Opens the Project settings dialog of `project` (the Settings dialog closes). */ onProjectSettings?: () => void; /** Opens the Claude login terminal (none: no project is open). */ onLogin?: () => void; /** The project shown: its own commit message instruction gets a row in Settings › Files & Git. */ project?: { cwd: string; name: string; /** Side id of the Project; absent = `local`. */ side?: string }; update?: UpdateInfo; onCheckUpdate?: () => Promise<UpdateCheckResult>; sides?: SideInfo[]; docker?: DockerState; tabAutoClose?: AutoClose; onTabAutoClose?: (v: AutoClose) => void; push?: PushUi; open: boolean; changed?: number; request: <T>(msg: Request) => Promise<T>; onClose: () => void; tabGrouping?: TabGrouping; onTabGrouping?: (g: TabGrouping) => void; tabCompact?: boolean; onTabCompact?: (on: boolean) => void; onShortcuts?: () => void; onAddons?: () => void; /** An Engine's login or logout happened: its model lists are stale. */ onProvidersChanged?: (engine: Engine) => void; onRestartGuide?: () => void }) {
   const t = useT();
   const [settings, setSettings] = useState<Settings>();
   const [error, setError] = useState<string>();
@@ -1035,138 +921,122 @@ export function SettingsDialog({ open, changed = 0, request, onClose, tabGroupin
   const tabRefs = useRef(new Map<string, HTMLButtonElement>());
 
   const rk = (sec: string, key: string, part: "label" | "hint") => t(`settings.row.${sec}.${key}.${part}` as Key);
-  const daemonSection = (sec: (typeof SECTIONS)[number]) => (
-    <>
-      {!settings && !error && <p className="text-muted-foreground text-sm">{t("settings.loading")}</p>}
-      {settings && (
-    <section key={sec.id} aria-labelledby={`settings-${sec.id}`} className="flex flex-col" data-testid={`settings-${sec.id}`}>
-      <h3 id={`settings-${sec.id}`} className="pb-1 font-medium text-[13px] text-muted-foreground">
-        {sectionTitle(sec.id)}
-      </h3>
-      {sec.id === "git" && (
-        <p className="pb-1 text-muted-foreground text-xs" data-testid="settings-git-intro">
-          {t("settings.git.intro")}
-        </p>
-      )}
-      {sec.id === "launcher" && (
-        <p className="pb-1 text-muted-foreground text-xs" data-testid="settings-launcher-intro">
-          {t("settings.launcher.intro")}
-        </p>
-      )}
-      {sec.rows.map((row) => {
-        const id = `settings-${sec.id}-${row.key}`;
-        const label = rk(sec.id, row.key, "label");
-        // GH-984: the warm process is Claude only.
-        const warmOff = sec.id === "git" && row.key === "commitMessageWarm" && settings.git.commitMessageEngine === "opencode";
-        const hint = warmOff ? t("settings.git.warmOpenCode") : rk(sec.id, row.key, "hint");
-        const value = (settings[sec.id] as Record<string, unknown>)[row.key];
-        const patch = (v: unknown) => ({ [sec.id]: { [row.key]: v } }) as SettingsPatch;
-        const marked = overriddenIn.has(`${sec.id}.${row.key}`);
-        const described = `${id}-hint${marked ? ` ${id}-overridden-text` : ""}`;
-        if (row.kind === "text") return <InstructionSetting key={row.key} id={id} label={label} hint={hint} value={value as string} placeholder={DEFAULT_COMMIT_INSTRUCTION} onSave={(next) => void save(patch(next))} />;
-        if (row.kind === "list") return <ListSetting key={row.key} id={id} label={label} hint={hint} value={value as string[]} saving={saving} onSave={(next) => save(patch(next), undefined, true)} />;
-        return (
-          <div key={row.key} className="flex items-center gap-3 border-t py-2 max-md:min-h-11">
-            <div className="min-w-0 flex-1">
-              <label htmlFor={id} className="block text-sm">{label}</label>
-              <span id={`${id}-hint`} className="block text-muted-foreground text-xs">{hint}</span>
-              {sec.id === "git" && row.key === "commitMessageOpenCodeModel" && settings.git.commitMessageEngine === "opencode" && !settings.git.commitMessageOpenCodeModel && (
-                <span className="block text-warning text-xs" data-testid="settings-git-modelMissing">{t("settings.git.modelMissing")}</span>
-              )}
-              {marked && <OverriddenMarker id={`${id}-overridden`} onOpen={openProject} />}
-            </div>
-            {row.kind === "switch" ? (
-              <Switch on={value === true} label={label} held={saving || warmOff} onToggle={(on) => void save(patch(on))} title={label} describedBy={described} testId={id} />
-            ) : row.kind === "select" ? (
-              <Select value={String(value)} onValueChange={(v) => v && void save(patch(row.parse ? row.parse(v) : v))}>
-                <SelectTrigger id={id} aria-describedby={described} aria-label={label} data-testid={id} className="w-44 max-md:data-[size=default]:h-11">
-                  <SelectValue>{(v: string) => optionLabel(row.options.find((o) => o.value === v)) ?? v}</SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  {row.options.map((o) => (
-                    <SelectItem key={o.value} value={o.value} data-testid={`${id}-${o.value}`}>
-                      {optionLabel(o)}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            ) : row.kind === "line" ? (
-              <input
-                id={id}
-                aria-describedby={described}
-                type="text"
-                spellCheck={false}
-                autoCapitalize="off"
-                autoComplete="off"
-                placeholder={row.placeholder}
-                value={draft[id] ?? String(value)}
-                onChange={(e) => setDraft((d) => ({ ...d, [id]: e.target.value }))}
-                onBlur={() => id in draft && void save(patch(draft[id]!.trim() || (row.key === "commitMessageModel" ? row.placeholder : "")), id)}
-                onKeyDown={(e) => e.key === "Enter" && !isImeKey(e.nativeEvent) && (e.preventDefault(), e.currentTarget.blur())}
-                className="h-8 w-44 min-w-0 rounded-md border bg-background px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-11 max-md:w-36"
-                data-testid={id}
-              />
-            ) : (
-              <input
-                id={id}
-                aria-describedby={described}
-                type="number"
-                inputMode="numeric"
-                min={row.min}
-                max={row.max}
-                step={1}
-                value={draft[id] ?? String(value)}
-                onChange={(e) => setDraft((d) => ({ ...d, [id]: e.target.value }))}
-                onBlur={() => id in draft && void save(patch(draft[id] === "" ? NaN : Number(draft[id])), id)}
-                onKeyDown={(e) => e.key === "Enter" && !isImeKey(e.nativeEvent) && (e.preventDefault(), e.currentTarget.blur())} // preventDefault: on a phone the focus falls to Back and this Enter would click it
-                className="h-8 w-16 rounded-md border bg-background px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-11"
-                data-testid={id}
-              />
-            )}
-          </div>
-        );
-      })}
-      {sec.id === "launcher" && (
-        <p className="border-t pt-2 text-muted-foreground text-xs" data-testid="settings-launcher-url">
-          {t("settings.launcher.url", { port: String(settings.launcher.port) })}
-        </p>
-      )}
-      {sec.id === "git" && project && (
-        <InstructionSetting
-          id="settings-git-projectInstruction"
-          label={t("settings.git.projectInstruction.label", { project: project.name })}
-          hint={t("settings.git.projectInstruction.hint")}
-          value={settings.git.commitMessageInstructions[project.cwd] ?? ""}
-          placeholder={settings.git.commitMessageInstruction || DEFAULT_COMMIT_INSTRUCTION}
-          onSave={(next) => {
-            const { [project.cwd]: _, ...rest } = settings.git.commitMessageInstructions;
-            void save({ git: { commitMessageInstructions: next ? { ...rest, [project.cwd]: next } : rest } });
-          }}
-        />
-      )}
-    </section>
-      )}
-    </>
-  );
-  const daemonGroup = (id: keyof Settings) => {
-    const sec = SECTIONS.find((x) => x.id === id)!;
-    // A section the daemon does not know (an older daemon lacks `performance`) is left out.
-    return settings && !settings[id] ? undefined : sec;
+  const row = (r: Row) => {
+    if (!settings) return null;
+    const id = `settings-${r.sec}-${r.key}`;
+    const label = rk(r.sec, r.key, "label");
+    // GH-984: the warm process is Claude only.
+    const warmOff = r.sec === "git" && r.key === "commitMessageWarm" && settings.git.commitMessageEngine === "opencode";
+    const hint = warmOff ? t("settings.git.warmOpenCode") : rk(r.sec, r.key, "hint");
+    const value = (settings[r.sec] as Record<string, unknown>)[r.key];
+    const patch = (v: unknown) => ({ [r.sec]: { [r.key]: v } }) as SettingsPatch;
+    const marked = overriddenIn.has(`${r.sec}.${r.key}`);
+    const described = `${id}-hint${marked ? ` ${id}-overridden-text` : ""}`;
+    if (r.kind === "text") return <InstructionSetting key={id} id={id} label={label} hint={hint} value={value as string} placeholder={DEFAULT_COMMIT_INSTRUCTION} onSave={(next) => void save(patch(next))} />;
+    if (r.kind === "list") return <ListSetting key={id} id={id} label={label} hint={hint} value={value as string[]} saving={saving} onSave={(next) => save(patch(next), undefined, true)} />;
+    return (
+      <div key={id} className="flex items-center gap-3 border-t py-2 max-md:min-h-11">
+        <div className="min-w-0 flex-1">
+          <label htmlFor={id} className="block text-sm">{label}</label>
+          <span id={`${id}-hint`} className="block text-muted-foreground text-xs">{hint}</span>
+          {r.sec === "git" && r.key === "commitMessageOpenCodeModel" && settings.git.commitMessageEngine === "opencode" && !settings.git.commitMessageOpenCodeModel && (
+            <span className="block text-warning text-xs" data-testid="settings-git-modelMissing">{t("settings.git.modelMissing")}</span>
+          )}
+          {marked && <OverriddenMarker id={`${id}-overridden`} onOpen={openProject} />}
+        </div>
+        {r.kind === "switch" ? (
+          <Switch on={value === true} label={label} held={saving || warmOff} onToggle={(on) => void save(patch(on))} title={label} describedBy={described} testId={id} />
+        ) : r.kind === "select" ? (
+          <Select value={String(value)} onValueChange={(v) => v && void save(patch(r.parse ? r.parse(v) : v))}>
+            <SelectTrigger id={id} aria-describedby={described} aria-label={label} data-testid={id} className="w-44 max-md:data-[size=default]:h-11">
+              <SelectValue>{(v: string) => optionLabel(r.options.find((o) => o.value === v)) ?? v}</SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              {r.options.map((o) => (
+                <SelectItem key={o.value} value={o.value} data-testid={`${id}-${o.value}`}>
+                  {optionLabel(o)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        ) : r.kind === "line" ? (
+          <input
+            id={id}
+            aria-describedby={described}
+            type="text"
+            spellCheck={false}
+            autoCapitalize="off"
+            autoComplete="off"
+            placeholder={r.placeholder}
+            value={draft[id] ?? String(value)}
+            onChange={(e) => setDraft((d) => ({ ...d, [id]: e.target.value }))}
+            onBlur={() => id in draft && void save(patch(draft[id]!.trim() || (r.key === "commitMessageModel" ? r.placeholder : "")), id)}
+            onKeyDown={(e) => e.key === "Enter" && !isImeKey(e.nativeEvent) && (e.preventDefault(), e.currentTarget.blur())}
+            className="h-8 w-44 min-w-0 rounded-md border bg-background px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-11 max-md:w-36"
+            data-testid={id}
+          />
+        ) : (
+          <input
+            id={id}
+            aria-describedby={described}
+            type="number"
+            inputMode="numeric"
+            min={r.min}
+            max={r.max}
+            step={1}
+            value={draft[id] ?? String(value)}
+            onChange={(e) => setDraft((d) => ({ ...d, [id]: e.target.value }))}
+            onBlur={() => id in draft && void save(patch(draft[id] === "" ? NaN : Number(draft[id])), id)}
+            onKeyDown={(e) => e.key === "Enter" && !isImeKey(e.nativeEvent) && (e.preventDefault(), e.currentTarget.blur())} // preventDefault: on a phone the focus falls to Back and this Enter would click it
+            className="h-8 w-16 rounded-md border bg-background px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-11"
+            data-testid={id}
+          />
+        )}
+      </div>
+    );
   };
+  /** Shown at the top of a group of daemon sections until the settings arrive. */
+  const loading = !settings && !error && <p className="text-muted-foreground text-sm">{t("settings.loading")}</p>;
+  /** A row of a settings section the daemon does not know (an older daemon lacks `performance`) is left out; a section left with no row is left out. */
+  const daemonSection = (sec: DaemonSection, extra?: ReactNode) => {
+    if (!settings) return null;
+    const known = (r: Row) => !!settings[r.sec];
+    const rows = sec.rows.filter(known);
+    const advanced = (sec.advanced ?? []).filter(known);
+    if (!rows.length && !advanced.length) return null;
+    return (
+      <section key={sec.id} aria-labelledby={`settings-${sec.id}`} className="flex flex-col" data-testid={`settings-${sec.id}`}>
+        <h3 id={`settings-${sec.id}`} className="pb-1 font-medium text-[13px] text-muted-foreground">
+          {t(sec.title)}
+        </h3>
+        {sec.intro && (
+          <p className="pb-1 text-muted-foreground text-xs" data-testid={`settings-${sec.id}-intro`}>
+            {t(sec.intro)}
+          </p>
+        )}
+        {rows.map(row)}
+        {extra}
+        <AdvancedBlock id={sec.id} count={advanced.length}>
+          {advanced.map(row)}
+        </AdvancedBlock>
+      </section>
+    );
+  };
+  // Built only with a `git` section: a daemon without it shows no Commit message section.
+  const projectInstruction = settings?.git && project && (
+    <InstructionSetting
+      id="settings-git-projectInstruction"
+      label={t("settings.git.projectInstruction.label", { project: project.name })}
+      hint={t("settings.git.projectInstruction.hint")}
+      value={settings.git.commitMessageInstructions[project.cwd] ?? ""}
+      placeholder={settings.git.commitMessageInstruction || DEFAULT_COMMIT_INSTRUCTION}
+      onSave={(next) => {
+        const { [project.cwd]: _, ...rest } = settings.git.commitMessageInstructions;
+        void save({ git: { commitMessageInstructions: next ? { ...rest, [project.cwd]: next } : rest } });
+      }}
+    />
+  );
   const jiraOverridden = (["url", "email", "template", "jql"] as const).filter((k) => overrides.jira?.[k]).map((k) => t(`jira.${k}` as Key)).join(", ");
-  const orchestration = daemonGroup("orchestration");
-  const usageLimit = daemonGroup("usageLimit");
-  const performance = daemonGroup("performance");
-  const chrome = daemonGroup("chrome");
-  const focus = daemonGroup("focus");
-  const chat = daemonGroup("chat");
-  const terminalAccess = daemonGroup("terminalAccess");
-  const inlineTask = daemonGroup("inlineTask");
-  const fork = daemonGroup("fork");
-  const sessions = daemonGroup("sessions");
-  const git = daemonGroup("git");
-  const launcher = daemonGroup("launcher");
-  const localHistory = daemonGroup("history");
   // One entry per group, in list order; `category` puts it under a heading. A group holds one or more sections.
   const groups: Group[] = [
     { id: "appearance", title: t("settings.group.appearance"), category: "App", body: <AppearanceSection app={settings?.app} request={request} /> },
@@ -1176,9 +1046,12 @@ export function SettingsDialog({ open, changed = 0, request, onClose, tabGroupin
       category: "App",
       body: (
         <>
-          <TimelineSection />
           <SendingSection />
+          <TimelineSection />
           <ScreenSection settings={settings} daemon={daemon} saving={saving} save={save} />
+          <NotificationsSection push={push} settings={settings} daemon={daemon} saving={saving} save={save} />
+          {onShortcuts && <KeyboardSection onShortcuts={onShortcuts} />}
+          {onAddons && <AddonsSection onAddons={onAddons} />}
           <RecommendationsSection />
         </>
       ),
@@ -1192,88 +1065,81 @@ export function SettingsDialog({ open, changed = 0, request, onClose, tabGroupin
           <SidebarSection />
           {onTabGrouping && <TabsSection grouping={tabGrouping ?? "project"} onGrouping={onTabGrouping} compact={tabCompact} onCompact={onTabCompact} autoClose={tabAutoClose} onAutoClose={onTabAutoClose} />}
           <ChangesSection />
-          <TerminalSection onPosition={onTerminalPosition} />
         </>
       ),
     },
-    { id: "notifications", title: t("settings.group.notifications"), category: "App", body: <NotificationsSection push={push} settings={settings} daemon={daemon} saving={saving} save={save} /> },
-    ...(onShortcuts ? [{ id: "keyboard", title: t("settings.group.keyboard"), category: "App" as const, body: <KeyboardSection onShortcuts={onShortcuts} /> }] : []),
-    ...(onAddons ? [{ id: "addons", title: t("settings.group.addons"), category: "App" as const, body: <AddonsSection onAddons={onAddons} /> }] : []),
-    ...(orchestration ? [{ id: "orchestration", title: sectionTitle(orchestration.id), category: "Sessions" as const, body: daemonSection(orchestration) }] : []),
-    ...(sessions ? [{ id: "sessions", title: sectionTitle(sessions.id), category: "Sessions" as const, body: daemonSection(sessions) }] : []),
-    ...(focus ? [{ id: "focus", title: sectionTitle(focus.id), category: "Sessions" as const, body: daemonSection(focus) }] : []),
-    ...(chat ? [{ id: "chat", title: sectionTitle(chat.id), category: "Sessions" as const, body: daemonSection(chat) }] : []),
-    ...(terminalAccess ? [{ id: "terminalAccess", title: sectionTitle(terminalAccess.id), category: "Sessions" as const, body: daemonSection(terminalAccess) }] : []),
-    ...(inlineTask ? [{ id: "inlineTask", title: sectionTitle(inlineTask.id), category: "Sessions" as const, body: daemonSection(inlineTask) }] : []),
-    ...(fork ? [{ id: "fork", title: sectionTitle(fork.id), category: "Sessions" as const, body: daemonSection(fork) }] : []),
-    ...(usageLimit
-      ? [
-          {
-            id: "usageLimit",
-            title: sectionTitle(usageLimit.id),
-            category: "Sessions" as const,
-            body: (
-              <>
-                {daemonSection(usageLimit)}
-                <UsageRingRow />
-              </>
-            ),
-          },
-        ]
-      : []),
-    ...(localHistory ? [{ id: "history", title: sectionTitle(localHistory.id), category: "Sessions" as const, body: daemonSection(localHistory) }] : []),
-    ...(settings ? [{ id: "account", title: t("settings.group.account"), category: "Integrations" as const, body: <>{project && overrides.account !== undefined && side === LOCAL_SIDE && <OverriddenMarker id="settings-account-overridden" onOpen={openProject} />}<ClaudeAccountSection active={settings.claude?.account ?? ""} accounts={claudeAccounts} envToken={!!daemon?.claudeEnvToken} request={request} onResult={(r) => (setSettings(r.settings), setClaudeAccounts(r.claudeAccounts ?? []), setError(undefined))} onError={setError} onLogin={onLogin ?? (() => {})} /></> }] : []),
-    ...(git ? [{ id: "git", title: sectionTitle(git.id), category: "Integrations" as const, body: daemonSection(git) }] : []),
-    // GH-646: a daemon that lists editors (older ones and Sides have no `editor`). GH-1021: read-only for a browser not on the daemon machine.
-    ...(settings?.editor && daemon?.editors
-      ? [{ id: "open-in-app", title: t("settings.openApp.title"), category: "Integrations" as const, body: <OpenAppSection editor={settings.editor} readOnly={!onDaemonMachine()} saving={saving} request={request} onResult={(r) => (setSettings(r.settings), setDaemon(r.daemon), setError(undefined))} onError={setError} /> }]
-      : []),
+    {
+      id: "sessions",
+      title: t("settings.group.sessions"),
+      category: "Sessions",
+      body: (
+        <>
+          {loading}
+          {daemonSection(SECTIONS.sessions)}
+          {daemonSection(SECTIONS.features)}
+          {daemonSection(SECTIONS.usage, <UsageRingRow />)}
+        </>
+      ),
+    },
+    { id: "orchestration", title: t("settings.section.orchestration"), category: "Sessions", body: <>{loading}{daemonSection(SECTIONS.orchestration)}</> },
+    {
+      id: "engines",
+      title: t("settings.group.engines"),
+      category: "Integrations",
+      body: settings ? (
+        <>
+          {project && overrides.account !== undefined && side === LOCAL_SIDE && <OverriddenMarker id="settings-account-overridden" onOpen={openProject} />}
+          <ClaudeAccountSection active={settings.claude?.account ?? ""} accounts={claudeAccounts} envToken={!!daemon?.claudeEnvToken} request={request} onResult={(r) => (setSettings(r.settings), setClaudeAccounts(r.claudeAccounts ?? []), setError(undefined))} onError={setError} onLogin={onLogin ?? (() => {})} />
+          {daemonSection(SECTIONS.chrome)}
+          {/* An older daemon has no `opencode` settings: no section. */}
+          {settings.opencode && <OpenCodeSection opencode={settings.opencode} saving={saving} save={save} request={request} onProviders={() => onProvidersChanged?.("opencode")} />}
+        </>
+      ) : (
+        loading
+      ),
+    },
     // GH-447: an older daemon has no `jira` settings: no group.
     ...(settings?.jira
       ? [{ id: "jira", title: "Jira", category: "Integrations" as const, body: <>{jiraOverridden && <OverriddenMarker id="settings-jira-overridden" what={jiraOverridden} onOpen={openProject} />}<JiraSection jira={settings.jira} tokenSet={jiraToken} tokenReset={jiraTokenReset} saving={saving} save={save} request={request} onResult={(r) => (setSettings(r.settings), setJiraToken(!!r.jiraToken), setJiraTokenReset(!!r.jiraTokenReset), setError(undefined))} onError={setError} /></> }]
       : []),
-    // An older daemon has no `opencode` settings: no group.
-    ...(settings?.opencode ? [{ id: "opencode", title: "OpenCode", category: "Integrations" as const, body: <OpenCodeSection opencode={settings.opencode} saving={saving} save={save} request={request} onProviders={() => onProvidersChanged?.("opencode")} /> }] : []),
-    ...(chrome ? [{ id: "chrome", title: sectionTitle(chrome.id), category: "Integrations" as const, body: daemonSection(chrome) }] : []),
-    ...(launcher
-      ? [
-          {
-            id: "launcher",
-            title: sectionTitle(launcher.id),
-            category: "System" as const,
-            body: (
-              <>
-                {daemon?.shortcut && <LauncherShortcutRow installed={daemon.shortcut.installed} request={request} onInstalled={(installed) => setDaemon((d) => d && { ...d, shortcut: { installed } })} onError={(m) => setError(m || undefined)} />}
-                {daemonSection(launcher)}
-              </>
-            ),
-          },
-        ]
-      : []),
-    { id: "sides", title: t("settings.group.sides"), category: "System" as const, body: <SidesSection sides={sides?.length ? sides : [{ id: LOCAL_SIDE, label: t("settings.sides.local"), state: "ready" }]} request={request} onError={setError} /> },
-    ...(performance
-      ? [
-          {
-            id: "performance",
-            title: sectionTitle(performance.id),
-            category: "System" as const,
-            body: (
-              <>
-                {daemonSection(performance)}
-                <PerformanceSection request={request} />
-              </>
-            ),
-          },
-        ]
-      : []),
     {
-      id: "about",
-      title: onRestartGuide ? t("settings.group.helpAbout") : t("settings.group.about"),
+      id: "files",
+      title: t("settings.group.files"),
+      category: "Integrations",
+      body: (
+        <>
+          {loading}
+          {daemonSection(SECTIONS.repositories)}
+          {daemonSection(SECTIONS.commitMessage, projectInstruction)}
+          {daemonSection(SECTIONS.history)}
+          {/* GH-646: a daemon that lists editors (older ones and Sides have no `editor`). GH-1021: read-only for a browser not on the daemon machine. */}
+          {settings?.editor && daemon?.editors && <OpenAppSection editor={settings.editor} readOnly={!onDaemonMachine()} saving={saving} request={request} onResult={(r) => (setSettings(r.settings), setDaemon(r.daemon), setError(undefined))} onError={setError} />}
+        </>
+      ),
+    },
+    { id: "sides", title: t("settings.group.sides"), category: "System" as const, body: <SidesSection sides={sides?.length ? sides : [{ id: LOCAL_SIDE, label: t("settings.sides.local"), state: "ready" }]} request={request} onError={setError} /> },
+    {
+      id: "launcher",
+      title: t("settings.section.launcher"),
+      category: "System",
+      body: (
+        <Section id="launcher" title={t("settings.section.launcher")}>
+          {daemon?.shortcut && <LauncherShortcutRow installed={daemon.shortcut.installed} request={request} onInstalled={(installed) => setDaemon((d) => d && { ...d, shortcut: { installed } })} onError={(m) => setError(m || undefined)} />}
+          <p className="border-t pt-2 text-muted-foreground text-xs" data-testid="settings-launcher-intro">
+            {t("settings.launcher.intro")}
+          </p>
+        </Section>
+      ),
+    },
+    {
+      id: "help",
+      title: t("settings.group.help"),
       category: "System",
       body: (
         <>
           {onRestartGuide && <GuideSection onRestart={onRestartGuide} />}
           <AboutSection daemonVersion={daemon?.version} update={update} onCheckUpdate={onCheckUpdate} request={request} />
+          {settings?.performance && daemonSection(SECTIONS.performance, <PerformanceSection request={request} />)}
           <BrowserLogsSection />
         </>
       ),

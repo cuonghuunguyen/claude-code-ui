@@ -2558,7 +2558,7 @@ describe("OpenCode retry and model errors (GH-683)", { timeout: 30_000 }, () => 
     expect(errorNotices(s)).toHaveLength(1);
     const text = errorNotices(s)[0]!.text;
     expect(text).toContain("stub/nope");
-    expect(text).toContain("Settings › OpenCode");
+    expect(text).toContain("Settings › Engines › OpenCode");
     expect(text).not.toContain("    at ");
     expect(s.parts().filter((p) => p.type === "notice")).toHaveLength(1);
     expect(s.find("turn_result")).toMatchObject({ isError: true });

@@ -165,23 +165,9 @@ describe("Side registry: an SSH Side survives the pipe", () => {
     sides.close();
   });
 
-  it("the Grace period set in Settings is sent on attach and when it changes", async () => {
+  it("the Grace period is 30 minutes on attach", async () => {
     const { d } = daemon();
-    const saved: Record<string, number>[] = [];
-    const h = hub(d, { grace: { read: () => ({ "ssh:box": 45 }), write: (g) => void saved.push(g) } });
-    await h.sides.start("ssh:box");
-    await vi.advanceTimersByTimeAsync(5);
-    expect(h.pipes[0]!.sent.join("")).toContain(`"grace":${45 * MIN}`);
-    expect(h.sides.list().find((s) => s.id === "ssh:box")!.graceMinutes).toBe(45);
-    h.sides.prefs("ssh:box", { graceMinutes: 10 });
-    expect(saved.at(-1)).toEqual({ "ssh:box": 10 });
-    expect(h.pipes[0]!.sent.join("")).toContain(`"grace":${10 * MIN}`);
-    h.sides.close();
-  });
-
-  it("the Grace period of a host with no saved value is 30 minutes on attach", async () => {
-    const { d } = daemon();
-    const h = hub(d, { grace: { read: () => ({}), write: () => {} } });
+    const h = hub(d);
     await h.sides.start("ssh:box");
     await vi.advanceTimersByTimeAsync(5);
     expect(h.pipes[0]!.sent.join("")).toContain(`"grace":${30 * MIN}`);
@@ -210,7 +196,7 @@ describe("Side registry: an SSH Side survives the pipe", () => {
     sides.close();
   });
 
-  it("a host that stays unreachable stops being tried once the Grace period must have run out", async () => {
+  it("a host that stays unreachable stops being tried once the Grace period (30 min) must have run out", async () => {
     const { d } = daemon();
     const first = pipe(d);
     const unreachable = (): SideProcess => {
@@ -220,13 +206,13 @@ describe("Side registry: an SSH Side survives the pipe", () => {
       return { stdin: new PassThrough(), stdout: new PassThrough(), stderr, kill: () => {}, on: (e, l) => exit.on(e, l) };
     };
     let n = 0;
-    const sides = createSides({ targets: [sideTarget("ssh", "box")], spawn: () => (n++ === 0 ? first : unreachable()), grace: { read: () => ({ "ssh:box": 1 }), write: () => {} } });
+    const sides = createSides({ targets: [sideTarget("ssh", "box")], spawn: () => (n++ === 0 ? first : unreachable()) });
     await sides.start("ssh:box");
     await vi.advanceTimersByTimeAsync(5);
     first.drop();
     await vi.advanceTimersByTimeAsync(10 * 1000);
     expect(sides.list()[1]!.state).toBe("reconnecting");
-    await vi.advanceTimersByTimeAsync(3 * MIN); // Grace (1 min) + 1 min margin
+    await vi.advanceTimersByTimeAsync(32 * MIN); // Grace (30 min) + margin
     expect(sides.list()[1]!.state).toBe("error");
     const tries = n;
     await vi.advanceTimersByTimeAsync(10 * MIN);

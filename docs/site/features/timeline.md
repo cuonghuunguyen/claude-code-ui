@@ -56,7 +56,7 @@ Not to be confused with the session timeline above: the **Timeline** section und
 - Each entry has a reason: "File saved", "Agent edit", "Before rollback", "Before checkout", "Before reset", "Before stash drop", "Before abort", "Before restore", "Before paste" or "Named entry". Reset hard, Smart checkout, stash drop, Abort and [Rollback](git#roll-back-changes) save the replaced text first, so none of them loses work.
 - **Create named entry** keeps the file as it is on disk now, under a name you give.
 - A row menu offers **Compare with current**, **Compare with previous**, and for Local history rows **Restore**, **Rename** and **Delete**. **Restore** first asks you to save or discard your edits.
-- Up to 50 entries and 256 KB per file are kept, in the daemon's config folder. **Settings › Local history** turns it off and lists **Excluded paths** (glob patterns, for example `**/dist/**`). See [Settings](../reference/settings#local-history).
+- Up to 50 entries and 256 KB per file are kept, in the daemon's config folder. **Settings › Files & Git › Local history** turns it off and lists **Excluded paths** (glob patterns, for example `**/dist/**`). See [Settings](../reference/settings#local-history).
 
 ## Good to know
 

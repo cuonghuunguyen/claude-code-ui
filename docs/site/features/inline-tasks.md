@@ -71,7 +71,7 @@ In a Claude Code session the agent can start an inline task in the background (`
 
 | Limit | Value |
 | --- | --- |
-| Turns | 10 by default, at most 30 |
+| Turns | No limit, unless the call sets `maxTurns` (at most 30) |
 | Output tokens | 16,000 |
 | Time | 10 minutes (background: 30 minutes) |
 | Running at once | 3 per session, background runs included |
@@ -84,14 +84,13 @@ At a limit the task stops and returns the partial result with the reason (turns,
 
 ## Settings
 
-In **Settings › Sessions › Inline tasks**:
+In **Settings › Sessions › Features**:
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| Enabled | On | Off: turns that start later have no `inline_task` tool |
-| Model | `haiku` | Model for Claude Code sessions |
+| Let the agent run inline tasks | On | Off: turns that start later have no `inline_task` tool |
+| Claude model | `haiku` | Model for Claude Code sessions |
 | OpenCode model | empty | `provider/model` for OpenCode sessions. Empty: OpenCode's `small_model`, else the session's model |
-| Max turns | 10 | Default turn limit, 1 to 30 |
 
 ## Good to know
 

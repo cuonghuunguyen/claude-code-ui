@@ -56,7 +56,7 @@ Bạn cũng có thể chạy “Tua lại” từ [bảng lệnh](palette). Khô
 - Mỗi bản có một lý do: "Đã lưu tệp", "Claude sửa", "Trước khi hoàn tác", "Trước khi checkout", "Trước khi reset", "Trước khi xóa stash", "Trước khi hủy", "Trước khi khôi phục", "Trước khi dán" hoặc "Bản có tên". Reset hard, Smart checkout, drop stash, Hủy và [Rollback](git#roll-back-changes) lưu văn bản bị thay thế trước, nên không cái nào làm mất công việc.
 - **Tạo bản có tên** giữ tệp như hiện có trên đĩa, dưới một tên bạn đặt.
 - Menu của một hàng có **So sánh với hiện tại**, **So sánh với bản trước**, và với hàng Lịch sử cục bộ có **Khôi phục**, **Đổi tên** và **Xóa**. **Khôi phục** trước tiên yêu cầu bạn lưu hoặc bỏ các thay đổi.
-- Giữ tối đa 50 bản và 256 KB mỗi tệp, trong thư mục cấu hình của daemon. **Cài đặt › Lịch sử cục bộ** tắt nó và liệt kê **Đường dẫn bị loại trừ** (mẫu glob, ví dụ `**/dist/**`). Xem [Cài đặt](../reference/settings#local-history).
+- Giữ tối đa 50 bản và 256 KB mỗi tệp, trong thư mục cấu hình của daemon. **Cài đặt › Tệp & Git › Lịch sử cục bộ** tắt nó và liệt kê **Đường dẫn bị loại trừ** (mẫu glob, ví dụ `**/dist/**`). Xem [Cài đặt](../reference/settings#local-history).
 
 ## Cần biết {#good-to-know}
 

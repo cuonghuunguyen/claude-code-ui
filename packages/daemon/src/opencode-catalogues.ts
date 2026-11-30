@@ -62,7 +62,7 @@ export function createOpenCodeCatalogues(ctx: CatalogueContext, o: OpenCodeCatal
     if (srv.major() === undefined && !recentlyFailed()) await check();
     return pick();
   };
-  const mismatch = (needs: 1 | 2) => new EngineError("opencode_version_mismatch", `This session needs an OpenCode ${needs} binary. Set Settings › OpenCode › path to one.`);
+  const mismatch = (needs: 1 | 2) => new EngineError("opencode_version_mismatch", `This session needs an OpenCode ${needs} binary. Set Settings › Engines › OpenCode › path to one.`);
   /**
    * The adapter of a stored session (ADR 0015). A session recorded as version 2 never opens under an OpenCode 1 binary: its copy there (an import from before) misses the version 2 turns.
    * A session with no record belongs to version 1, unless the installed version 2 has it (the adapter looks, see `restore`). An unknown version (missing or old binary) is left to the adapter's own error.

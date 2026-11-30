@@ -40,7 +40,7 @@ Bấm chuột phải vào tab phiên và chọn **Chuyển sang bảng bên** ho
 
 [Terminal](/vi/features/terminal) mặc định nằm ở bảng dưới, bên dưới phiên và bảng bên. Bảng dưới đổi kích thước được (kéo tay nắm phía trên), phóng to được (**Phóng to bảng** / **Khôi phục bảng**) và ẩn được (**Ẩn bảng dưới**). Nhấn <kbd>Ctrl</kbd>+<kbd>`</kbd> hoặc dùng nút terminal trên thanh tiêu đề để hiện hoặc ẩn nó.
 
-Để giữ terminal ở bảng bên hoặc vùng chính, đặt **Vị trí terminal** trong [Cài đặt › Bố cục › Terminal](/vi/reference/settings#terminal), hoặc chuyển tab của nó.
+Để giữ terminal ở bảng bên hoặc vùng chính, chuyển tab của nó bằng menu của tab, như tab Tệp hay Đồ thị git.
 
 ## Cần biết {#good-to-know}
 

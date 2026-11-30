@@ -15,7 +15,7 @@ writeFileSync(join(cwd, "sub", "b.txt"), "bee");
 
 type Call = { sessionId: string; spec: InlineSpec; signal: AbortSignal; toolUseId?: string; input: Record<string, unknown> };
 type Mine = { output?: (sessionId: string, id: string) => InlineTaskOutput | undefined; stop?: (sessionId: string, id: string) => { status: string; ended?: true } | undefined };
-function make(over: Mine & { enabled?: () => boolean; maxTurns?: number; run?: (c: Call) => Promise<InlineResult>; start?: (c: Call) => Promise<InlineResult> } = {}) {
+function make(over: Mine & { enabled?: () => boolean; run?: (c: Call) => Promise<InlineResult>; start?: (c: Call) => Promise<InlineResult> } = {}) {
   const calls: Call[] = [];
   const started: Call[] = [];
   const group = createInlineTask({
@@ -27,7 +27,6 @@ function make(over: Mine & { enabled?: () => boolean; maxTurns?: number; run?: (
         return p;
       }
     },
-    settings: () => ({ maxTurns: over.maxTurns ?? 10 }),
     run: async (sessionId, spec, signal, toolUseId, input) => {
       const c = { sessionId, spec, signal, toolUseId, input };
       calls.push(c);
@@ -73,13 +72,13 @@ describe("inline_task group", () => {
     for (const e of ["Test, typecheck, lint, build", "Playwright UI steps", "Big log", "Edit whose exact content"]) expect(INLINE_INSTRUCTIONS).toContain(e);
   });
 
-  it("returns the runner's result as is, with the default tools, the setting's maxTurns and the call's id", async () => {
-    const { call, calls } = make({ maxTurns: 7 });
+  it("returns the runner's result as is, with the default tools, no turn limit and the call's id", async () => {
+    const { call, calls } = make();
     const ctrl = new AbortController();
     const r = await call({ prompt: "Find the usages of foo\nand list them" }, { toolUseId: "toolu_1", signal: ctrl.signal });
     expect(r).toEqual(RESULT);
     expect(calls).toHaveLength(1);
-    expect(calls[0]!.spec).toEqual({ text: "Find the usages of foo\nand list them", title: "Find the usages of foo", tools: ["Read", "Grep", "Glob"], mcp: [], model: undefined, maxTurns: 7 });
+    expect(calls[0]!.spec).toEqual({ text: "Find the usages of foo\nand list them", title: "Find the usages of foo", tools: ["Read", "Grep", "Glob"], mcp: [], model: undefined });
     expect(calls[0]!.toolUseId).toBe("toolu_1");
     expect(calls[0]!.signal.aborted).toBe(false);
     ctrl.abort();

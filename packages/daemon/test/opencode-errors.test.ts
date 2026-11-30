@@ -19,7 +19,7 @@ describe("OpenCode error text (GH-683)", () => {
     const b = errorText(missingWithStack, {});
     expect(a).toBe(b);
     expect(a).toContain("stub/nope");
-    expect(a).toContain("Settings › OpenCode");
+    expect(a).toContain("Settings › Engines › OpenCode");
     expect(a).not.toContain("\n");
     expect(a).not.toContain("ProviderModelNotFoundError");
     expect(errorKey(missing)).toBe(errorKey(missingWithStack));

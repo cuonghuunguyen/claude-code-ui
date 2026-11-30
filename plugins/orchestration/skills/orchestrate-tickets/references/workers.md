@@ -4,8 +4,8 @@ A worker is an ordinary claude-ui session that a coordinator started. The user s
 web app like any other session, gets its push notifications, and can answer its questions
 there. The coordinator drives it through the `mcp__orchestration__*` tools, which exist only
 in claude-ui sessions while orchestration is on (Settings → Orchestration). A worker has them
-too: it may start workers of its own, within Settings → Orchestration → Maximum tree depth and
-Maximum workers per coordinator (`references/tree-flow.md`). Workers may also use the `Agent`
+too: it may start workers of its own, two levels deep and 4 per coordinator at most
+(`references/tree-flow.md`). Workers may also use the `Agent`
 tool for subagents (a different thing: a subagent run lives inside one session).
 
 Behaviour below is the daemon's (`packages/daemon/src/orchestration.ts`, `docs/spec.md`
