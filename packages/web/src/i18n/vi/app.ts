@@ -417,7 +417,6 @@ export default {
   "app.layout.area.side": "Bảng bên",
   "app.layout.area.bottom": "Bảng dưới",
   "app.layout.area.main": "Vùng chính",
-  "app.layout.dockBottom": "Dưới",
   "app.dock.tab.changes": "thay đổi",
   "app.dock.tab.files": "tệp",
   "app.dock.tab.graph": "đồ thị",

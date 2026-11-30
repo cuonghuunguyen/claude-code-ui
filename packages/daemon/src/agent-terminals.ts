@@ -103,7 +103,7 @@ export function createAgentTerminals(deps: AgentTerminalsDeps): DaemonToolGroup 
     return { ...r, ...cap(r.text) };
   };
   const guard = () => {
-    if (!deps.enabled()) throw new ToolError('Terminal access is turned off (Settings > Terminal access, "Let sessions use open terminals").');
+    if (!deps.enabled()) throw new ToolError('Terminal access is turned off (Settings › Sessions › Features, "Let sessions use open terminals").');
   };
 
   const list: DaemonTool<{}> = {

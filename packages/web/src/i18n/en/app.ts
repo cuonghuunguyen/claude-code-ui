@@ -415,7 +415,6 @@ export default {
   "app.layout.area.side": "Side panel",
   "app.layout.area.bottom": "Bottom panel",
   "app.layout.area.main": "Main area",
-  "app.layout.dockBottom": "Bottom",
   "app.dock.tab.changes": "changes",
   "app.dock.tab.files": "files",
   "app.dock.tab.graph": "graph",
