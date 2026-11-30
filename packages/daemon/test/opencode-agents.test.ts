@@ -45,6 +45,32 @@ describe("OpenCode agents", () => {
     expect(denialsOf([r("edit", "*", "ask"), r("edit", "*", "deny"), r("edit", "plans/*.md", "allow"), r("webfetch", "*", "allow")])).toEqual([r("edit", "*", "deny"), r("edit", "plans/*.md", "allow")]);
   });
 
+  it("GH-713: Always allow holds under an agent's ask rule after its deny; a later deny still wins", () => {
+    const perm = [r("bash", "*", "deny"), r("bash", "git *", "ask"), r("bash", "git push --force*", "deny"), r("bash", "rm *", "deny")];
+    const always = [r("bash", "git status *", "allow"), r("bash", "git push *", "allow"), r("bash", "rm -rf *", "allow")];
+    const block = flat(modeBlock("default", always, denialsOf(perm), { agent: "ops" }));
+    const tail = block.slice(block.lastIndexOf("claude-ui:denials:allow") + 1);
+    // ask answers git status and git push: they come again, each followed by the denials after the ask (a force push stays denied). rm is denied outright.
+    expect(tail).toEqual([
+      "bash:*:deny", "bash:git *:ask", "bash:git push --force*:deny", "bash:rm *:deny",
+      "bash:git status *:allow", "bash:git push --force*:deny", "bash:rm *:deny",
+      "bash:git push *:allow", "bash:git push --force*:deny", "bash:rm *:deny",
+    ]);
+  });
+
+  it("GH-713: several always rules under different asks all hold, in either click order", () => {
+    const perm = [r("bash", "*", "deny"), r("bash", "git *", "ask"), r("bash", "npm *", "ask")];
+    const act = (block: string[], cmd: string) => {
+      const rules = block.map((x) => x.split(":")).filter((x) => x[0] === "bash");
+      const hit = rules.filter((x) => new RegExp(`^${x[1]!.replace(/\*/g, ".*")}$`).test(cmd)).pop();
+      return hit?.[2];
+    };
+    for (const always of [[r("bash", "npm test *", "allow"), r("bash", "git status *", "allow")], [r("bash", "git status *", "allow"), r("bash", "npm test *", "allow")]]) {
+      const block = flat(modeBlock("default", always, denialsOf(perm), { agent: "ops" }));
+      expect(["npm test x", "git status x", "git log x"].map((c) => act(block, c))).toEqual(["allow", "allow", "ask"]);
+    }
+  });
+
   it("modeBlock puts the agent marker after the mode marker and the agent's denials after the mode rules", () => {
     expect(flat(modeBlock("acceptEdits", [], denialsOf(review.permission), { agent: "review" }))).toEqual([
       "claude-ui:mode:acceptEdits:allow",
