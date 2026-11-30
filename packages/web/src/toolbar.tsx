@@ -1,5 +1,7 @@
 // Prompt box toolbar (OpenCode prompt input v2): attach, model, effort, permission mode; context meter, send / stop on the right.
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { use, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { ENGINE_NAME } from "./engine-tag.tsx";
+import { SessionEngineContext } from "./viewer.ts";
 import { ArrowUpIcon, BotIcon, BrainIcon, CheckIcon, ChevronDownIcon, FilePenIcon, ListPlusIcon, ListTodoIcon, LoaderCircleIcon, MessageCircleQuestionIcon, PlugIcon, PlusIcon, SearchIcon, ShieldAlertIcon, ShieldBanIcon, ShieldCheckIcon, ShieldIcon, SlidersHorizontalIcon, SquareIcon, WifiOffIcon } from "lucide-react";
 import { Popover } from "@base-ui/react/popover";
 import { Combobox } from "@base-ui/react/combobox";
@@ -486,6 +488,8 @@ function SendButton({ steering = true, state, hasInput, onSend, onQueue, sendMod
   }, [disabled]);
   const busy = state === "running" || state === "needs_input";
   const steer = busy && hasInput;
+  // The Stop label names the session's Engine (GH-1102).
+  const engine = ENGINE_NAME[use(SessionEngineContext)];
   // Steering and queueing are both the "send" while busy; queue only when the box can queue and the setting says so.
   const queue = steer && !!onQueue && sendMode === "queue";
   const verb = queue ? t("app.toolbar.queue") : t("app.toolbar.steer");
@@ -494,7 +498,7 @@ function SendButton({ steering = true, state, hasInput, onSend, onQueue, sendMod
       ? [t("app.toolbar.disconnected"), ""]
       : state === "idle"
         ? [t("app.toolbar.send"), " (Enter)"]
-        : [t(state === "running" ? "app.toolbar.working" : "app.toolbar.needsInput", { action: steer ? verb : t("app.toolbar.stop") }), steer ? " (Enter)" : " (Esc)"];
+        : [t(state === "running" ? "app.toolbar.working" : "app.toolbar.needsInput", { engine, action: steer ? verb : t("app.toolbar.stop") }), steer ? " (Enter)" : " (Esc)"];
   const sendImage = useSendIcon();
   const Icon = state === "disconnected" ? WifiOffIcon : busy && !steer ? SquareIcon : queue ? ListPlusIcon : ArrowUpIcon;
   // The hint above the button: Enter does the setting's mode, Alt+Enter the other (only when the box can queue).

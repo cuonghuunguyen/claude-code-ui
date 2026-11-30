@@ -6127,7 +6127,7 @@ export function SessionPane({
               agents={<AgentsButton view={view} onOpen={onOpenRun} />}
               label={tr("app.prompt.label")}
               inputRef={prompt}
-              placeholder={phone ? (turnRunning ? tr("app.prompt.working") : tr("app.prompt.ask", { engine: ENGINE_NAME[engineOf(session)] })) : turnRunning ? (onQueue ? tr(sendModeSetting === "queue" || capabilitiesOf(session).steering === false ? "app.prompt.workingQueue" : "app.prompt.workingSteerQueue") : tr("app.prompt.workingSteer")) : tr("app.prompt.askFull", { engine: ENGINE_NAME[engineOf(session)] })}
+              placeholder={phone ? (turnRunning ? tr("app.prompt.working", { engine: ENGINE_NAME[engineOf(session)] }) : tr("app.prompt.ask", { engine: ENGINE_NAME[engineOf(session)] })) : turnRunning ? (onQueue ? tr(sendModeSetting === "queue" || capabilitiesOf(session).steering === false ? "app.prompt.workingQueue" : "app.prompt.workingSteerQueue", { engine: ENGINE_NAME[engineOf(session)] }) : tr("app.prompt.workingSteer", { engine: ENGINE_NAME[engineOf(session)] })) : tr("app.prompt.askFull", { engine: ENGINE_NAME[engineOf(session)] })}
             />
           </>
         )}

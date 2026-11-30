@@ -1,6 +1,6 @@
 // Focus page (docs/spec.md "Focus", GH-159, GH-270): per session, what needs you, what works and what finished; requests are answered in place.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { SessionListItem, Worktree } from "@claude-ui/protocol";
+import { engineOf, type SessionListItem, type Worktree } from "@claude-ui/protocol";
 import { ArrowLeftIcon, ArrowRightIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, CircleAlertIcon, ClockIcon, CrosshairIcon, HourglassIcon, LoaderCircleIcon, TriangleAlertIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { BackMark } from "@claude-ui/protocol";
@@ -10,6 +10,7 @@ import { useT, type Key } from "./i18n.ts";
 import { loadDraft, saveDraft } from "./drafts.ts";
 import { announceDraft, flushDrafts } from "./use-draft.ts";
 import { PermissionPanel, type PermissionAnswer } from "./permission.tsx";
+import { SessionEngineContext } from "./viewer.ts";
 import { QuestionPanel } from "./question.tsx";
 import { foldLabel, signalItems } from "./signal.ts";
 import { keyLabels } from "./shortcuts.ts";
@@ -395,7 +396,10 @@ export function FocusPage({ list, views, worktrees, waiting, selected, onSelect,
                   </p>
                   <div ref={card}>
                     {req.part.type === "permission_request" ? (
-                      <PermissionPanel key={req.part.id} part={req.part} tier={req.part.tier ?? "high"} onRespond={(a) => (onRespond(req.part.requestId, a), moveOn(req))} />
+                      // The card names the session's Engine (GH-1102).
+                      <SessionEngineContext value={engineOf(session)}>
+                        <PermissionPanel key={req.part.id} part={req.part} tier={req.part.tier ?? "high"} onRespond={(a) => (onRespond(req.part.requestId, a), moveOn(req))} />
+                      </SessionEngineContext>
                     ) : (
                       <QuestionPanel key={req.part.id} part={req.part} onAnswer={(a) => (onAnswer(req.part.requestId, a), moveOn(req))} />
                     )}

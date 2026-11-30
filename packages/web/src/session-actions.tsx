@@ -6,6 +6,7 @@ import { Menu } from "@base-ui/react/menu";
 import { EllipsisIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { shownPrompt } from "./config-dialog.tsx";
 import { useKeyContextMenu } from "./context-menu-key.ts";
 import { trapTab } from "./focus-trap.ts";
 import { isImeKey } from "./ime.ts";
@@ -100,9 +101,25 @@ export function Items({ kind, target, onAction }: { kind: "menu" | "context"; ta
   );
 }
 
+/**
+ * The picked action and where the closing menu puts the focus: Quick compact to the shown prompt box (the next prompt is typed there; on the trigger, the
+ * typed text drove the menu and renamed the session, GH-1071); any other action to `otherwise` (default: the trigger, Base UI's default).
+ */
+export function usePicked(onAction: (a: SessionAction) => void, otherwise: () => HTMLElement | boolean | null = () => true) {
+  const picked = useRef<SessionAction | undefined>(undefined);
+  const pick = (a: SessionAction) => ((picked.current = a), onAction(a));
+  const finalFocus = () => {
+    const a = picked.current;
+    picked.current = undefined;
+    return (a === "quick-compact" && shownPrompt()) || otherwise();
+  };
+  return { pick, finalFocus };
+}
+
 /** `...` button that opens the session menu. Revealed on row hover or focus; always shown on touch screens. */
 export function SessionMenu({ target, onAction, className }: { target: ActionTarget; onAction: (a: SessionAction) => void; className?: string }) {
   const t = useT();
+  const { pick, finalFocus } = usePicked(onAction);
   return (
     <Menu.Root>
       <Menu.Trigger
@@ -118,8 +135,8 @@ export function SessionMenu({ target, onAction, className }: { target: ActionTar
       </Menu.Trigger>
       <Menu.Portal>
         <Menu.Positioner align="end" sideOffset={4} className="z-50">
-          <Menu.Popup className={cn(POPUP, "max-w-[calc(100vw-2rem)]")}>
-            <Items kind="menu" target={target} onAction={onAction} />
+          <Menu.Popup className={cn(POPUP, "max-w-[calc(100vw-2rem)]")} finalFocus={finalFocus}>
+            <Items kind="menu" target={target} onAction={pick} />
           </Menu.Popup>
         </Menu.Positioner>
       </Menu.Portal>
@@ -130,13 +147,14 @@ export function SessionMenu({ target, onAction, className }: { target: ActionTar
 /** Right click (or long press) on `children` opens the session menu. `children` becomes the trigger element. */
 export function SessionContextMenu({ target, onAction, children }: { target: ActionTarget; onAction: (a: SessionAction) => void; children: ReactElement }) {
   const key = useKeyContextMenu();
+  const { pick, finalFocus } = usePicked(onAction);
   return (
     <ContextMenu.Root>
       <ContextMenu.Trigger render={children} {...key} />
       <ContextMenu.Portal>
         <ContextMenu.Positioner className="z-50">
-          <ContextMenu.Popup className={cn(POPUP, "max-w-[calc(100vw-2rem)]")}>
-            <Items kind="context" target={target} onAction={onAction} />
+          <ContextMenu.Popup className={cn(POPUP, "max-w-[calc(100vw-2rem)]")} finalFocus={finalFocus}>
+            <Items kind="context" target={target} onAction={pick} />
           </ContextMenu.Popup>
         </ContextMenu.Positioner>
       </ContextMenu.Portal>
