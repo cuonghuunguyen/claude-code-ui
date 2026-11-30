@@ -119,3 +119,16 @@ it("ringLocate scrolls nearest, smooth unless reduced motion; the ring is static
   expect(el.scrollIntoView).toHaveBeenLastCalledWith({ block: "nearest", inline: "nearest", behavior: "auto" });
   expect(el.hasAttribute("data-locate")).toBe(true);
 });
+
+it("the shake reveals a row hidden by a collapsed group or the search, rings it and keeps the focus", async () => {
+  localStorage.setItem("claude-ui.collapsed", JSON.stringify(["/p/alpha"]));
+  await mount({ sessionId: "a" });
+  expect(document.querySelector('[data-session-id="a"]')).toBeNull();
+  const input = document.createElement("input");
+  document.body.append(input);
+  input.focus();
+  shake();
+  await act(async () => {});
+  expect(document.querySelector('[data-session-id="a"]')!.hasAttribute("data-locate")).toBe(true);
+  expect(document.activeElement).toBe(input);
+});
