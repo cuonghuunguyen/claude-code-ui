@@ -894,10 +894,18 @@ class OpenCode2Session implements EngineSession {
     const client = await this.server.client();
     // The compaction's events must find the stream open (as a prompt's).
     await this.server.streamReady();
-    await client.session.compact({ sessionID: this.id }).catch((err) => {
+    // Right before the post (as a prompt's): a resync whose reads began before it saw no compaction and must not end the turn.
+    this.posts++;
+    const post = client.session.compact({ sessionID: this.id });
+    this.posting.add(post);
+    try {
+      await post;
+    } catch (err) {
       this.toIdle();
-      return Promise.reject(err);
-    });
+      throw err;
+    } finally {
+      this.posting.delete(post);
+    }
   }
 
   /** The stored messages that show: those before a staged revert's cut. */
