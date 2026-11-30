@@ -233,6 +233,22 @@ describe("OpenCode prompting", { timeout: TEST_MS }, () => {
     expect(block.slice(block.findIndex((r) => r.pattern === "always") + 1)).toEqual([{ permission: "bash", pattern: "ls *", action: "allow" }]);
   });
 
+  it("a second Always allow sends only its own rule, not every earlier always rule again (GH-714)", async () => {
+    const d = await boot({ script: ["edit", "bash"] });
+    const s = await d.open();
+    const decide = async (prompt: string, tool: string) => {
+      await s.prompt(prompt);
+      await until(() => s.parts().some((p: any) => p.type === "permission_request" && p.tool === tool && !p.settled));
+      const req = lastOf(s.parts(), (p) => p.type === "permission_request" && p.tool === tool) as Extract<Part, { type: "permission_request" }>;
+      await d.ok({ type: "permission.respond", requestId: req.requestId, decision: "allow_always" });
+      await until(() => s.states().at(-1) === "idle" && !!s.find("turn_result"));
+    };
+    await decide("edit a.txt", "Edit");
+    await decide("run ls", "Bash");
+    const saves = d.requests("PATCH", `/session/${s.id}`).map((r) => r.body.permission as { permission: string; pattern: string; action: string }[]).filter((p) => p[0]!.pattern === "always");
+    expect(saves.at(-1)).toEqual([{ permission: "claude-ui", pattern: "always", action: "allow" }, { permission: "bash", pattern: "ls *", action: "allow" }]);
+  });
+
   it("Allow always on an edit in Use OpenCode config replies always, saves edit * allow and keeps the mode (GH-705)", async () => {
     const d = await boot({ script: ["edit"] });
     const s = await d.open();
