@@ -4611,6 +4611,9 @@ describe("GH-395 Plan pane", () => {
       expect(bodyOf(REF)!.textContent).toContain("Plan of Demo");
       expect(bodyOf(REF)!.textContent).not.toContain("Plan of Other");
       expect(sideTabs()).not.toContain("pane-plan");
+      await press({ key: "k", code: "KeyK", ctrlKey: true });
+      await act(async () => paletteRow("Reset layout")!.click());
+      expect(toastEl()!.textContent).toContain("Closed 1 Plan tab");
     } finally {
       restore();
     }
