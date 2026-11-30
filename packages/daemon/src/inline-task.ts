@@ -36,8 +36,11 @@ const TITLE_CHARS = 60;
 export type InlineTaskDeps = {
   /** Setting `inlineTask.enabled`. */
   enabled: () => boolean;
-  /** Runs the task in the session's engine; throws a ToolError when the engine cannot. */
-  run: (sessionId: string, spec: InlineSpec, signal: AbortSignal, toolUseId: string | undefined, input: Record<string, unknown>) => Promise<InlineResult>;
+  /**
+   * Runs the task in the session's engine; throws a ToolError when the engine cannot. `moved` (GH-1075, move to background): the engine calls it once
+   * when it moved the run to the background (button, or the foreground time limit): the call then returns its placeholder and the run goes on.
+   */
+  run: (sessionId: string, spec: InlineSpec, signal: AbortSignal, toolUseId: string | undefined, input: Record<string, unknown>, moved: () => void) => Promise<InlineResult>;
   /**
    * Starts a background run (GH-1075, `run_in_background`): throws a ToolError at once when the engine cannot; the promise settles at the run's
    * end, after the engine delivered its result (card update, notice). The run has its own abort: the call's signal ends with the call.
@@ -165,10 +168,25 @@ export function createInlineTask(deps: InlineTaskDeps): DaemonToolGroup {
         return inlinePlaceholder(toolUseId ?? `inl_${randomBytes(6).toString("hex")}`, spec.title);
       }
       running.set(sessionId, (running.get(sessionId) ?? 0) + 1);
+      // The run has its own abort: after a move the call's signal ends with the call, and the run must go on.
+      const own = new AbortController();
+      const onCall = () => own.abort();
+      if (signal?.aborted) own.abort();
+      else signal?.addEventListener("abort", onCall, { once: true });
+      let move!: () => void;
+      const moved = new Promise<"moved">((r) => (move = () => r("moved")));
+      const run = deps.run(sessionId, spec, own.signal, toolUseId, a as Record<string, unknown>, () => move());
+      let keep = false;
       try {
-        return await deps.run(sessionId, spec, signal ?? new AbortController().signal, toolUseId, a as Record<string, unknown>);
+        const first = await Promise.race([run, moved]);
+        if (first !== "moved") return first;
+        // Slot frees at the run's end, not at this call's return; the engine delivers the result (card update, notice).
+        keep = true;
+        signal?.removeEventListener("abort", onCall);
+        void run.then(free, free);
+        return inlinePlaceholder(toolUseId ?? `inl_${randomBytes(6).toString("hex")}`, spec.title);
       } finally {
-        free();
+        if (!keep) free();
       }
     },
   } satisfies DaemonTool<typeof shape>;

@@ -32,6 +32,7 @@ type Setup = {
   dirty?: (Map<string, string> | undefined)[];
   ask?: InlineClaudeDeps["canUseTool"];
   limits?: InlineClaudeDeps["limits"];
+  onTimeLimit?: InlineClaudeDeps["onTimeLimit"];
   mode?: "default" | "bypassPermissions" | "auto";
   supportsAuto?: (model: string) => boolean;
 };
@@ -74,6 +75,7 @@ function setup(s: Setup = {}) {
     env: () => ({ PATH: "/bin", ANTHROPIC_API_KEY: "sk-secret", ANTHROPIC_AUTH_TOKEN: "t", CLAUDE_CODE_OAUTH_TOKEN: "oauth" }),
     runs,
     limits: s.limits,
+    ...(s.onTimeLimit && { onTimeLimit: s.onTimeLimit }),
   };
   return { deps, emitted, optionsSeen, runs };
 }
@@ -311,6 +313,30 @@ describe("runInlineClaude limits and stops", () => {
   it("wall clock: limit time", async () => {
     const r = await run({ messages: [assistant("m1", [text("slow start")])], limits: { timeoutMs: 20 } }).done;
     expect(r).toMatchObject({ status: "limit", limit: "time", text: "slow start" });
+  });
+  it("wall clock with a move (GH-1075): the limit hook returns more time instead of the stop; the run then ends limit time after it", async () => {
+    vi.useFakeTimers();
+    try {
+      const onTimeLimit = vi.fn(() => 20 * 60_000);
+      const x = run({ messages: [assistant("m1", [text("slow start")])], limits: { timeoutMs: 10 * 60_000 }, onTimeLimit });
+      let r: unknown;
+      void x.done.then((v) => (r = v));
+      await vi.advanceTimersByTimeAsync(10 * 60_000 - 1);
+      expect(onTimeLimit).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(onTimeLimit).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(20 * 60_000 - 1);
+      expect(r).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(r).toMatchObject({ status: "limit", limit: "time", text: "slow start" });
+      expect(onTimeLimit).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it("wall clock: a limit hook with no more time stops as before", async () => {
+    const r = await run({ messages: [assistant("m1", [text("slow start")])], limits: { timeoutMs: 20 }, onTimeLimit: () => undefined }).done;
+    expect(r).toMatchObject({ status: "limit", limit: "time" });
   });
   it("abort signal: stopped, with the partial text", async () => {
     const ctrl = new AbortController();
@@ -580,7 +606,7 @@ describe("ClaudeSession background inline runs (GH-1075)", () => {
             await new Promise<void>((r) => (wake = r));
           }
         })(),
-        { supportedCommands: async () => [], mcpServerStatus: async () => [], getSettings: async () => ({}), getContextUsage: async () => ({}), interrupt: async () => {}, rewindFiles: async () => ({ canRewind: true, filesChanged: [] }), close: () => ((closed = true), wake()) },
+        { supportedCommands: async () => [], mcpServerStatus: async () => [], getSettings: async () => ({}), getContextUsage: async () => ({}), backgroundTasks: async () => false, interrupt: async () => {}, rewindFiles: async () => ({ canRewind: true, filesChanged: [] }), close: () => ((closed = true), wake()) },
       ) as never;
     };
     const s = restored ? Session.restore("restored-1", "/tmp", restored as never, { query: query as never, ...extra }) : new Session("/tmp", { query: query as never, ...extra });
@@ -690,6 +716,122 @@ describe("ClaudeSession background inline runs (GH-1075)", () => {
     await t.s.close();
     expect((await p).status).toBe("stopped");
     expect(t.notices()).toHaveLength(0);
+  });
+
+  describe("move to background (GH-1075 slice 5)", () => {
+    const fg = (toolUseId = "toolu_fg") => {
+      const ctrl = new AbortController();
+      const seen = { moved: 0 };
+      return { hooks: { signal: ctrl.signal, toolUseId, moved: () => void seen.moved++ }, seen };
+    };
+
+    it("backgroundShell(call id) moves a running foreground run: the call is told, the run goes on through the parent's Stop, its end updates the card and sends a notice", async () => {
+      const g = gated();
+      const t = await idleParent(g.inline);
+      const f = fg();
+      const p = t.s.run.inlineTask!(SPEC, f.hooks);
+      await vi.waitFor(() => expect(t.events.some((e) => e.part.parentId === "toolu_fg")).toBe(true));
+      expect(t.s.working()).toBe(false);
+      expect(await t.s.run.backgroundShell("toolu_fg")).toBe(true);
+      expect(f.seen.moved).toBe(1);
+      expect(await t.s.run.backgroundShell("toolu_fg")).toBe(false);
+      expect(t.s.working()).toBe(true);
+      t.s.prompt("work");
+      await t.s.interrupt();
+      await new Promise((r) => setTimeout(r, 20));
+      expect(t.s.working()).toBe(true);
+      g.go();
+      expect((await p).status).toBe("done");
+      expect(finalOf(t.events, "toolu_fg")).toMatchObject({ status: "done", background: true, text: "2 failing: a.test.ts:3" });
+      t.release();
+      await vi.waitFor(() => expect(t.notices()).toHaveLength(1));
+      expect(t.notices()[0]!.content).toContain("<tool-use-id>toolu_fg</tool-use-id>");
+      await vi.waitFor(() => expect(t.s.working()).toBe(false));
+      await t.s.close();
+    });
+
+    it("an unmoved foreground run ends with its result only: no card update, no notice; a move after the end is refused", async () => {
+      const g = gated();
+      const t = await idleParent(g.inline);
+      const f = fg();
+      const p = t.s.run.inlineTask!(SPEC, f.hooks);
+      await vi.waitFor(() => expect(t.events.some((e) => e.part.parentId === "toolu_fg")).toBe(true));
+      g.go();
+      expect((await p).status).toBe("done");
+      expect(await t.s.run.backgroundShell("toolu_fg")).toBe(false);
+      expect(f.seen.moved).toBe(0);
+      expect(finalOf(t.events, "toolu_fg")).toBeUndefined();
+      await new Promise((r) => setTimeout(r, 20));
+      expect(t.notices()).toHaveLength(0);
+      await t.s.close();
+    });
+
+    it("a moved run can be stopped from its card: stopped notice without a turn; close() stops it silently", async () => {
+      const g = gated();
+      const t = await idleParent(g.inline);
+      const p = t.s.run.inlineTask!(SPEC, fg().hooks);
+      await vi.waitFor(() => expect(t.events.some((e) => e.part.parentId === "toolu_fg")).toBe(true));
+      await t.s.run.backgroundShell("toolu_fg");
+      expect(await t.s.run.stopSubagent("toolu_fg")).toBe(true);
+      expect((await p).status).toBe("stopped");
+      await vi.waitFor(() => expect(t.notices()).toHaveLength(1));
+      expect(t.notices()[0]).toMatchObject({ shouldQuery: false });
+      const h = gated();
+      const u = await idleParent(h.inline);
+      const q = u.s.run.inlineTask!(SPEC, fg("toolu_x").hooks);
+      await vi.waitFor(() => expect(u.events.some((e) => e.part.parentId === "toolu_x")).toBe(true));
+      await u.s.run.backgroundShell("toolu_x");
+      await u.s.close();
+      expect((await q).status).toBe("stopped");
+      expect(u.notices()).toHaveLength(0);
+      await t.s.close();
+    });
+
+    it("at the 10 min foreground limit the run moves to the background instead of stopping, and runs on to 30 min in all", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        const g = gated();
+        const t = await idleParent(g.inline);
+        const f = fg();
+        let r: unknown;
+        void t.s.run.inlineTask!(SPEC, f.hooks).then((v) => (r = v));
+        await vi.waitFor(() => expect(t.events.some((e) => e.part.parentId === "toolu_fg")).toBe(true));
+        // (waitFor above moved the fake clock a little: margins of minutes, not ms.)
+        await vi.advanceTimersByTimeAsync(9 * 60_000);
+        expect(f.seen.moved).toBe(0);
+        await vi.advanceTimersByTimeAsync(2 * 60_000);
+        expect(f.seen.moved).toBe(1);
+        expect(r).toBeUndefined();
+        expect(t.s.working()).toBe(true);
+        await vi.advanceTimersByTimeAsync(18 * 60_000);
+        expect(r).toBeUndefined();
+        await vi.advanceTimersByTimeAsync(2 * 60_000);
+        await vi.waitFor(() => expect(r).toMatchObject({ status: "limit", limit: "time" }));
+        expect(finalOf(t.events, "toolu_fg")).toMatchObject({ status: "limit", limit: "time", background: true });
+        await t.s.close();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("a run moved earlier by the button also gets the 30 min total, not the 10 min stop", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        const g = gated();
+        const t = await idleParent(g.inline);
+        let r: unknown;
+        void t.s.run.inlineTask!(SPEC, fg().hooks).then((v) => (r = v));
+        await vi.waitFor(() => expect(t.events.some((e) => e.part.parentId === "toolu_fg")).toBe(true));
+        await t.s.run.backgroundShell("toolu_fg");
+        await vi.advanceTimersByTimeAsync(10 * 60_000 + 5_000);
+        expect(r).toBeUndefined();
+        await vi.advanceTimersByTimeAsync(20 * 60_000);
+        await vi.waitFor(() => expect(r).toMatchObject({ status: "limit", limit: "time" }));
+        await t.s.close();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 
   it("a step's permission ask while the parent is idle: needs input, titled as the background task's; the answer returns to idle", async () => {

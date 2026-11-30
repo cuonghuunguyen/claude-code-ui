@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import type { ToolCall } from "./store.ts";
 import { StopRunContext } from "./run-card.tsx";
 import { ToolCard } from "./tool-card.tsx";
+import { BackgroundShellContext } from "./viewer.ts";
 
 const el = document.createElement("div");
 document.body.append(el);
@@ -133,4 +134,45 @@ it("a restored Stopped background run keeps the Background badge (GH-1075)", asy
   await act(async () => root.render(<ToolCard call={call("done")} result={result(JSON.stringify({ status: "stopped", background: true, orphan: true, text: "", filesChanged: [] }))} />));
   expect(q("run-card")!.getAttribute("data-status")).toBe("stopped");
   expect(q("run-background")!.textContent).toBe("Background");
+});
+
+it("move to background (GH-1075): a running foreground run has the Run in background button; it moves the call; it is gone once the run is a background run or ended", async () => {
+  const moved: string[] = [];
+  const card = (c: ToolCall, r?: ReturnType<typeof result>) => (
+    <BackgroundShellContext value={async (id) => void moved.push(id)}>
+      <ToolCard call={c} result={r} />
+    </BackgroundShellContext>
+  );
+  await act(async () => root.render(card(call("running"))));
+  expect(q("run-in-background")!.getAttribute("aria-label")).toBe("Run in background");
+  await click(q("run-in-background"));
+  expect(moved).toEqual([`toolu_${n}`]);
+  // The placeholder came back: Background badge, no button.
+  await act(async () => root.render(card(call("done"), result(placeholder()))));
+  expect(q("run-background")).not.toBeNull();
+  expect(q("run-in-background")).toBeNull();
+  await act(async () => root.render(card(call("done"), result(json()))));
+  expect(q("run-in-background")).toBeNull();
+});
+
+it("move to background: no button without the move handler or on a pending call; a failed move shows its error", async () => {
+  await act(async () => root.render(<ToolCard call={call("running")} />));
+  expect(q("run-in-background")).toBeNull();
+  await act(async () =>
+    root.render(
+      <BackgroundShellContext value={async () => Promise.reject(new Error("no foreground run"))}>
+        <ToolCard call={call("pending")} />
+      </BackgroundShellContext>,
+    ),
+  );
+  expect(q("run-in-background")).toBeNull();
+  await act(async () =>
+    root.render(
+      <BackgroundShellContext value={async () => Promise.reject(new Error("no foreground run"))}>
+        <ToolCard call={call("running")} />
+      </BackgroundShellContext>,
+    ),
+  );
+  await click(q("run-in-background"));
+  expect(q("run-in-background-error")!.textContent).toContain("no foreground run");
 });

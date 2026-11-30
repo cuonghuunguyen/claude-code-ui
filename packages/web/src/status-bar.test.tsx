@@ -45,6 +45,12 @@ it("backgroundShells counts moved Bash calls; foregroundShells lists running for
   expect(foregroundShells(v).map((c) => c.id)).toEqual(["f"]);
 });
 
+it("foregroundShells also lists a running foreground inline task (GH-1075 move to background), not a background one", () => {
+  const inline = (id: string, status: "running" | "done", input: object = { prompt: "p" }): Part => ({ type: "tool_call", id, toolUseId: id, tool: "mcp__claude-ui__inline_task", input, status });
+  const v = view(inline("i1", "running"), inline("i2", "done"), inline("i3", "running", { prompt: "p", run_in_background: true }), bash("f", { command: "sleep 60" }, "running", "foreground"));
+  expect(foregroundShells(v).map((c) => c.id)).toEqual(["i1", "f"]);
+});
+
 let unmount = () => {};
 afterEach(() => unmount());
 
