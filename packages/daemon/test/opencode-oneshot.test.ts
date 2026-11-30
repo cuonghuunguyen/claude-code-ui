@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // The commit message generator's one-shot on OpenCode (GH-984): a temporary, tool-less, deny-all session that is deleted on every end.
 import { describe, expect, it } from "vitest";
 import { oneShot1 } from "../src/opencode-oneshot.ts";

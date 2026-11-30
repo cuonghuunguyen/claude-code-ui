@@ -108,7 +108,8 @@ METHOD
 - Follow the playbook's Implement section.
 - Tests while you work: the playbook's scoped command on the files you touched and the test
   files that import them. Typecheck before reporting.
-- Before reporting, run the full suite **once**. Judge each failure against BASELINE (below):
+- Before reporting, run the playbook's `branch` test command **once** (the full suite when the
+  playbook has none). Judge each failure against BASELINE (below):
   - listed in BASELINE: pre-existing, not yours. Name it under TESTS and move on.
   - not listed: run that one test file alone, twice. Red alone → yours, RESULT: failed.
     Green alone both times → a load flake; list it as `flaky: <test>` and do not count it.

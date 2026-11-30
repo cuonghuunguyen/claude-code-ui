@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { beforeEach, describe, expect, it } from "vitest";
 import { FOCUS_TAB, NEW_TAB, keysFinal, avatarColor, avatarColors, closeMany, closeTab, stepNoWrap, groupTabs, loadCollapsed, loadPinned, savePinned, loadTabs, moveGroup, moveGroupTo, moveTab, moveTabIn, openTab, saveCollapsed, staleTabs, replaceTab, insertPaneTab, saveTabs, tabFromHash, tabHash } from "./tabs.ts";
 

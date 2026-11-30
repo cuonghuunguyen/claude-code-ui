@@ -1,3 +1,5 @@
+// @module-tag user-visible
+// @module-tag slow
 // @vitest-environment jsdom
 import type { Part } from "@claude-ui/protocol";
 import { act, type ComponentProps } from "react";

@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import type { Event, Part, SessionState } from "@claude-ui/protocol";
 import { describe, expect, it } from "vitest";
 import { createEventEffects, type Effect, type EffectsHost } from "./event-effects.ts";

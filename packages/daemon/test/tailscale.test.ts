@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { spawn as nodeSpawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";

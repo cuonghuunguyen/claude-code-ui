@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
 import { FOCUS_TAB, NEW_TAB } from "./tabs.ts";

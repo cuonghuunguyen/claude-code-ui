@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // @vitest-environment jsdom
 // GH-684: an OpenCode session offers its agents (build, plan, custom) in a chooser of their own, next to the permission chooser.
 import { act, type ComponentProps } from "react";

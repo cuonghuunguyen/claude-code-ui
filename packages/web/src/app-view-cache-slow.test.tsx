@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // @vitest-environment jsdom
 // GH-771: a cache read slower than the 300 ms cap is "unknown", not "another daemon": the cache is kept, and the late result is applied while nothing newer is.
 import "fake-indexeddb/auto";

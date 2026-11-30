@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // A request to an OpenCode server that died before the daemon saw its exit: the server restarts once and the request is answered.
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // @vitest-environment jsdom
 import type { Part, SessionListItem } from "@claude-ui/protocol";
 import { act, useState } from "react";

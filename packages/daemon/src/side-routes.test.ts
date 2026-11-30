@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { ROUTES, routeOf } from "./side-routes.ts";

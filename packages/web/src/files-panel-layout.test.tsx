@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // @vitest-environment jsdom
 // GH-394 slice B: the Files tab's layout (tree beside the editor from 672px, a drawer below), path header, tab bar and editor chrome.
 import { act, useState, type ComponentProps } from "react";

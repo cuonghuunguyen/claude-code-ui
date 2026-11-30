@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // @vitest-environment jsdom
 // Tab switch cost (GH-51): a switch or another session's event re-renders no hidden session tab, and a tab that did not re-render
 // still acts on the latest App state.

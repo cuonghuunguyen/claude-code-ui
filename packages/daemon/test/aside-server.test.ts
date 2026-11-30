@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // Aside (docs/spec.md "Aside"): daemon side of /btw, Keep as session and the cleanup of leftovers.
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";

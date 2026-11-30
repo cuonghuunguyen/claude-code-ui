@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // GH-298: file search and the read-only git scan of a UNC WSL project go through the git runner, pinned (#317).
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";

@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createAutoContinue, MAX_TRIES } from "../src/auto-continue.ts";
 

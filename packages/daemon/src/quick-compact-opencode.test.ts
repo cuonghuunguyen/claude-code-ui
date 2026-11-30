@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { describe, expect, it } from "vitest";
 import type { OpenCodeMessage } from "./opencode-parts.ts";
 import type { OpenCode2Message } from "./opencode2-parts.ts";

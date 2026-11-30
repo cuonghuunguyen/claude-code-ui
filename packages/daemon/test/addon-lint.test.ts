@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // Addon lint (GH-871, docs/spec.md "Addon lint"): warnings only, never a block. Risk: a silent theme defect (a selector on a test hook or a
 // misspelled part, a global name that overrides the app's own) reaches users unnoticed; the scanner must stay linear and quiet on broken CSS.
 import { mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";

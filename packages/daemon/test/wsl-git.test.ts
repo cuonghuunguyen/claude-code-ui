@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
 import { describe, expect, it, vi } from "vitest";

@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // @vitest-environment jsdom
 // Agents button, agent map and subagent view (GH-36), with a fake daemon connection.
 import { act } from "react";

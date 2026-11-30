@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // Create worktree modal, daemon side (GH-447): a new branch with `/`, base, checkout of an existing local or remote branch, the branch list.
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";

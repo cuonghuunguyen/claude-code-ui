@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { Duplex } from "node:stream";

@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { describe, expect, it, vi } from "vitest";
 import { createStallLog, type StallSeams } from "./stall-log.ts";
 

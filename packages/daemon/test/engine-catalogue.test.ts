@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // The server ↔ Engine catalogue contract: server.ts lists, restores and deletes through whichever catalogue owns an id.
 // Fake catalogues (ServerOptions.catalogues): no OpenCode process, no transcript store.
 import { EventEmitter } from "node:events";

@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // OpenCode provider login over the daemon's WebSocket: a real daemon, the fake `opencode` binary with its credential store and OAuth routes.
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";

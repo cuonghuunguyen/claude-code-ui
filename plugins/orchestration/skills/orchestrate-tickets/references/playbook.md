@@ -47,6 +47,7 @@ caps:        workers <n>, acceptance <n>              (optional; default 3 and 2
 ## Commands
 install:     <first thing every worker runs in a fresh worktree>
 test:        <full suite>        scoped: <how to run only the tests for a diff>
+             branch: <tests affected by the whole branch>   (optional; replaces the implementer's full run)
 typecheck:   <command or —>
 app:         <start command with a port placeholder>   stop: <how>
 e2e:         <run one scripted feature on a given port>   (required for acceptance: playwright-bdd)

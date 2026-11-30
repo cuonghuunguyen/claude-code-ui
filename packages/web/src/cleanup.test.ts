@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import type { SessionListItem, SessionState, Worktree, WorktreeStatusResult } from "@claude-ui/protocol";
 import { describe, expect, it } from "vitest";
 import { cleanupCandidates, cleanupItems, confirmLabel, defaultSelection, filterRows, rowSafety, runCleanup, summaryText, type Row } from "./cleanup.ts";

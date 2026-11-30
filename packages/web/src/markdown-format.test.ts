@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { describe, expect, it } from "vitest";
 import { applyFormatEdit, formatEdit, type MarkdownFormat } from "./markdown-format.ts";
 

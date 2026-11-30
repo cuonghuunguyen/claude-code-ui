@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // GH-278: a side is another process; a bad stdout line must not crash the hub.
 import { EventEmitter } from "node:events";
 import { mkdtempSync } from "node:fs";

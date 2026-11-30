@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // @vitest-environment jsdom
 // GH-397: a terminal tab whose code-split panel is not loaded yet (own module graph). Copy of the GH-374 harness.
 // GH-374: the terminal panel is code split (React.lazy). Its first mount in a page load suspends and commits after the render that

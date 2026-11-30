@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // OpenCode background subagent (GH-1014, docs/spec.md "Background subagents"): the live card and `working()` against a scripted OpenCode server, no process.
 import { describe, expect, it, vi } from "vitest";
 import type { Part } from "@claude-ui/protocol";

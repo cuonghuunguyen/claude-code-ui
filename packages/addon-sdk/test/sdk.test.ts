@@ -1,3 +1,4 @@
+// @module-tag contract
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AddonError, call, defineEffect, insertPrompt, on, watchSession, type Part } from "../claude-ui-addon.js";

@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { describe, expect, it } from "vitest";
 import { ROW_SWIPE, enterFrom, mirror, swipe, type Sample, type SwipeConfig, type SwipeState } from "./swipe.ts";
 

@@ -1,3 +1,5 @@
+// @module-tag user-visible
+// @module-tag slow
 import { execFileSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { randomBytes, randomUUID } from "node:crypto";

@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // GH-454: worker trees. Unit level: createOrchestration with fake deps (a worker may start workers, depth and children limits).
 import { describe, expect, it, vi } from "vitest";
 import { createOrchestration } from "../src/orchestration.ts";

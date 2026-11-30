@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { describe, expect, it } from "vitest";
 import { WorktreeError } from "../src/git.ts";
 import { GitRequestError, gitRequest, read, write, type GitRequestContext } from "../src/git-request.ts";

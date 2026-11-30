@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { appendFileSync, mkdirSync, mkdtempSync, openSync, writeSync, closeSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

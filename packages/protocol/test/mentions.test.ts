@@ -1,3 +1,4 @@
+// @module-tag contract
 import { describe, expect, it } from "vitest";
 import { agentMentions } from "../src/index.ts";
 

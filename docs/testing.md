@@ -49,6 +49,39 @@ Order of pruning only, not keep or delete: high churn, past bug density and comp
 10. The PR description states, per new test, the risk it covers. Test names state the behaviour; no risk comments in code.
 11. A flaky test is fixed or deleted. No retry to hide it.
 12. A behaviour every Engine adapter has or lacks (ADR 0012) is proven in the engine conformance suite (`packages/daemon/test/conformance`): one scenario with one engine-neutral reference sequence, run against every adapter, plus a support-table entry per adapter and a proof entry in `test/conformance/proofs.ts` (a scenario, a check, or "flag only" with its reason). Do not write a separate per-adapter test of the same behaviour; adapter-only edge cases stay in the adapter's own test file.
+13. Journey or big-render test (several checks sharing one expensive setup, e.g. a daemon or a full app render): one setup, ordered steps in one test, each check `expect.soft(value, "<step name>")` so a failed step names itself and does not hide the next. Never merge a regression test into a journey; it keeps its own test, so its failure names the bug.
+
+## Tags
+
+Every test carries at least one keep-group tag. `vitest.config.ts` declares the tags (`vitest.tags.ts`); an undeclared tag fails the run, and a test file without a keep-group tag stops every run before a test starts, a single-file or IDE run of another file included.
+
+| Tag | Kind | Meaning |
+|---|---|---|
+| `user-visible` | Keep group | See Keep rule. |
+| `regression` | Keep group | See Keep rule. Counts as regression when the issue it fixes has the `bug` label, or a fix commit added the test. |
+| `contract` | Keep group | See Keep rule. |
+| `slow` | Speed | A file that takes long in a full run (measured from one JSON-reporter run). |
+| `smoke` | Speed | A fast check of the core of a critical journey. |
+
+- File level by default: `// @module-tag user-visible` at the top of the file. A file may carry several.
+- A `describe` or a single test that differs adds its own: `describe("…", { tags: ["regression"] }, …)`. Tags add up; a test cannot drop a file tag. A file whose tests belong to different groups tags each `describe` instead of the file.
+- A test with no keep-group tag is a prune candidate. `npm run test:untagged` lists them (expected: none).
+- Filter: `--tags-filter="!slow"`, `--tags-filter="regression || contract"`.
+
+## Dev commands
+
+| Command | Runs | When |
+|---|---|---|
+| `npm run test:changed` | Tests affected by uncommitted changes | While building |
+| `npm run test:branch` | Tests affected by every change since `origin/main` | Before commit and before push |
+| `npm run test:related -- <file>…` | Tests that import the given source files | Hooks, a single module |
+| `npm test` / `npm run test:full` | Everything | Release (the repo has no CI test job yet; a future one runs `test:branch` on a pull request and `npm test` on the release branch and tags) |
+
+- Pass extra Vitest flags after `--`, e.g. `npm run test:changed -- --tags-filter="!slow"`.
+- "Affected" (`test:changed`, `test:branch`) is the import graph plus the tests that read a changed file with fs or start it as a child process: component source text, `index.css`, `index.html` and `public/`, the daemon's `main.ts`, `wire.ts`, the example addon, the orchestration plugin (`vitest.changed.ts`). A test that starts reading a repo file adds its row there.
+- A change to a file every test depends on without importing it (`package.json`, the lockfile, `tsconfig*.json`, `vitest.*.ts`, `packages/*/test/fixtures/**`) reruns the full suite (`forceRerunTriggers` in `vitest.config.ts`).
+- `test:related` follows the import graph only (no `vitest.changed.ts` rows). The full run at release covers what the graph and the rows miss.
+- Full run at release: `npm test` before the release commit. A change with no affected test (docs only) runs none and says so.
 
 ## Critical user journeys (E2E scope)
 

@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // @vitest-environment jsdom
 import { renderToStaticMarkup } from "react-dom/server";
 import { MessageResponse } from "./components/ai-elements/message.tsx";

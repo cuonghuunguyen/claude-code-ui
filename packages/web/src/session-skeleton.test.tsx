@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // @vitest-environment jsdom
 // GH-774: a session tab with no view yet shows the session skeleton, replaced in place by the pane.
 import { act } from "react";

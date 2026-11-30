@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import type { Part, SessionListItem } from "@claude-ui/protocol";
 import { afterEach, expect, it, vi } from "vitest";
 import { answeredLabel, attentionRows, blockingCount, focusSubtitle, KIND_ORDER, loadFocusCollapsed, nestRows, nextWaiting, saveFocusCollapsed, nowLine, quietLabel, requestSummary, rowTodos, waitLabel, waitingCount, waitingRequests, waitingStatus, workingRows, type FocusInput } from "./focus.ts";

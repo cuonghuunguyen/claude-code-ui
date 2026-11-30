@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // @vitest-environment jsdom
 // App wiring of the guided tour (docs/spec.md "First-use guide"), with a fake daemon connection.
 import { act } from "react";

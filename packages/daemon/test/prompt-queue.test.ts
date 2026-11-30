@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPromptQueue, MAX_QUEUED } from "../src/prompt-queue.ts";
 

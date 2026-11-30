@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { expect, it, vi } from "vitest";
 import { createReposCache } from "../src/repos-cache.ts";
 

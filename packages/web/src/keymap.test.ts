@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // @vitest-environment jsdom
 import { beforeEach, expect, it, vi } from "vitest";
 import { bind, bindingError, conflictOf, isChanged, parseOverrides, resetAll, resetBinding, specFromEvent, specOf, leavesTerminal } from "./keymap.ts";

@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // Addon dev mode (docs/spec.md "Addon dev mode"): a watcher on the folder of a local addon bumps `rev` and broadcasts; capabilities never grow without approval; the watcher never leaks.
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

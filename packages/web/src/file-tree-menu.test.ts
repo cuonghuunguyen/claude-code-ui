@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { describe, expect, it } from "vitest";
 import { nameSelection, opErrorText, treeMenuSections } from "./file-tree-menu.ts";
 

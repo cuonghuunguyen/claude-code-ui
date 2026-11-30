@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // GH-755: a worker's scratch folder is a `worktree.symlinkDirectories` link to the main checkout. A Write there is low.
 import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

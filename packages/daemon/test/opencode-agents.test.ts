@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { describe, expect, it } from "vitest";
 import { agentOf, denialsOf, modeBlock, modeOf, primaryAgents, subagents, type OpenCodeAgent, type Rule } from "../src/opencode-engine.ts";
 

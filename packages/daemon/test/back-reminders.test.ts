@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { afterEach, expect, it, vi } from "vitest";
 import { createBackReminders, due } from "../src/back-reminders.ts";
 

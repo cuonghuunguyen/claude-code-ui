@@ -1,3 +1,4 @@
+// @module-tag contract
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { bashRecords, CLASSIFIER_DENIAL_PREFIX, createAdapter, imageBlock, inlineNotice, inlineNoticeText, inlineOrphan, inlinePlaceholder, type Part } from "../src/index.ts";

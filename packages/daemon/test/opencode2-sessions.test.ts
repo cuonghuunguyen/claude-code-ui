@@ -1,3 +1,5 @@
+// @module-tag user-visible
+// @module-tag slow
 // OpenCode 2 sessions over the daemon's WebSocket: a real daemon, the fake OpenCode 2 binary (fixtures/opencode2) and scripted turns cut from a recording of a real OpenCode 2.3.0.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";

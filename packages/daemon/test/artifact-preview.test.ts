@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { describe, expect, it } from "vitest";
 import { resolve } from "node:path";
 import type { Part } from "@claude-ui/protocol";

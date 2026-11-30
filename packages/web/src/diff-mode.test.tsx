@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // @vitest-environment jsdom
 import { afterEach, expect, it } from "vitest";
 import { loadDiffMode, repoRoot, saveDiffMode } from "./diff-mode.ts";

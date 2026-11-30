@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // GH-548 / ADR 0009: a Side survives its pipe. The Side registry talks to an in-process attach server through the attach seam;
 // a dropped pipe is a destroyed stream pair. Fake timers, no ssh.
 import { EventEmitter } from "node:events";

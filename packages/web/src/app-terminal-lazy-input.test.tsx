@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // @vitest-environment jsdom
 // GH-382: the terminal panel is code split (React.lazy) and its chunk is gated here, so it mounts only after the user pressed a key
 // following a move. This file is its own module graph, so the panel is not loaded when the test moves a pane.

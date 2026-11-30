@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { describe, expect, it } from "vitest";
 import { CHUNK_BYTES } from "@claude-ui/protocol";
 import { planPaste, runTransfer, type Item, type Send } from "./transfer.ts";

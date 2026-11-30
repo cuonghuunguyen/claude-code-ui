@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // @vitest-environment jsdom
 import { omittedImage } from "@claude-ui/protocol";
 import { act } from "react";

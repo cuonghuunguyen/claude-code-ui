@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // OpenCode in a Side folder (GH-658 step 7): the Side runs its own daemon, so its own fake `opencode` serves the folder; the Hub's never does.
 import { EventEmitter } from "node:events";
 import { mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";

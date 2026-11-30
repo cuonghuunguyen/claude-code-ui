@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // @vitest-environment jsdom
 // The model picker's footer (GH-679): after the items, not an option, closes the popup through close().
 import { act } from "react";

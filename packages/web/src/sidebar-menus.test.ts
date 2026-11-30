@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { describe, expect, it, vi } from "vitest";
 import type { SessionListItem, SessionState } from "@claude-ui/protocol";
 import type { SessionGroup, WorktreeRow } from "./sessions.ts";

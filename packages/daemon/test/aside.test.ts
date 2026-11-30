@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { createServer } from "node:net";
 import { describe, expect, it } from "vitest";
 import type { SessionMessage } from "@anthropic-ai/claude-agent-sdk";

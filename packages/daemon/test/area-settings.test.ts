@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { describe, expect, it, vi } from "vitest";
 import type { ServerMessage } from "@claude-ui/protocol";
 import { createSettingsArea, type SettingsAreaContext } from "../src/area-settings.ts";

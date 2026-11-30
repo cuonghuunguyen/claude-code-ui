@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { afterEach, expect, it, vi } from "vitest";
 import type { connect } from "./client.ts";
 import { dismissRemoteResult, forgetRemoteOps, remoteOpOf, runRemoteOp } from "./git-remote-ops.ts";

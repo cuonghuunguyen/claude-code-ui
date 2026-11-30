@@ -1,3 +1,4 @@
+// @module-tag contract
 import { describe, expect, it } from "vitest";
 import { checkAnswer, isActive, type Question } from "../src/index.ts";
 

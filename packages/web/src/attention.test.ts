@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // @vitest-environment jsdom
 import { expect, it } from "vitest";
 import { announcement, faviconHref, setAppleTouchIcon } from "./attention.ts";

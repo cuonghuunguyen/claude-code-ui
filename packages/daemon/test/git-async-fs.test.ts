@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // GH-298: refs stamp and repository top never read the file system synchronously (UNC over 9P on the main thread).
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";

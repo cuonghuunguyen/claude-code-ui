@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { describe, expect, it, vi } from "vitest";
 import { buildDigest, capOf, fitCap, stripText, tokensOf, type DigestEvent, type DigestSource } from "./quick-compact.ts";
 

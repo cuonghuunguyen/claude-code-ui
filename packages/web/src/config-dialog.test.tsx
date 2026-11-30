@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { shownPrompt } from "./config-dialog.tsx";

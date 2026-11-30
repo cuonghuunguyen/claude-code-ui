@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // @vitest-environment jsdom
 import { act } from "react";
 import { createRoot } from "react-dom/client";

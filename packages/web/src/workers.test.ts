@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { expect, it } from "vitest";
 import type { SessionListItem } from "@claude-ui/protocol";
 import { emptySession } from "./store.ts";

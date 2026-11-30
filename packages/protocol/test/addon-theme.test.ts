@@ -1,3 +1,4 @@
+// @module-tag contract
 import { describe, expect, it } from "vitest";
 import { extendsChain, optionCss, optionDefault, optionValue, phrasesFor, satisfiesClaudeUi, varNameError, varValueError, type AddonThemeOption } from "../src/index.ts";
 

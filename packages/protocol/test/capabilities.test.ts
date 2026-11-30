@@ -1,3 +1,4 @@
+// @module-tag contract
 import { describe, expect, it } from "vitest";
 import { PERMISSION_MODES, permissionModesFor } from "../src/index.ts";
 

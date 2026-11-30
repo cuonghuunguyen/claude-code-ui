@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // Contract of ChildRuns: a shell exit reaches only the child that owns the shell (others keep no copy of it).
 import { expect, it } from "vitest";
 import { ChildRuns } from "../src/opencode2-children.ts";

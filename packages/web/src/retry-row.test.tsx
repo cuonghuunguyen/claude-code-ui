@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // @vitest-environment jsdom
 // The retry line (GH-683): the reason, a countdown to the next try, a quiet announcement for screen readers.
 import { act } from "react";

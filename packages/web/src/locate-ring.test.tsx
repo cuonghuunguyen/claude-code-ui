@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // @vitest-environment jsdom
 // GH-517: shake to locate rings the active tab (or its group chip) and the active sidebar row.
 import { act } from "react";

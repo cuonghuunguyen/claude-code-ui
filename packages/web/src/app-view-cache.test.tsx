@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // @vitest-environment jsdom
 // GH-771: App wiring of the view cache (view-cache.ts): hydrate before the socket opens, resume from the cached view, daemon identity, save, unpair.
 import "fake-indexeddb/auto";

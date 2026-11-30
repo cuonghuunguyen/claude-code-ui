@@ -1,3 +1,4 @@
+// @module-tag contract
 import { describe, expect, it } from "vitest";
 import { isBackgroundShell, type Part } from "../src/index.ts";
 

@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
 import { markAppScroll, resetScrollRest, sinceUserScroll } from "./scroll-rest.ts";

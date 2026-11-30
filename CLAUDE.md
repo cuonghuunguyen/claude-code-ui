@@ -20,6 +20,8 @@ Risk-based; full policy and critical journey list in `docs/testing.md`.
 - Search for an existing test of the behaviour first; extend it.
 - E2E only for the critical journeys in `docs/testing.md`.
 - PR description states the risk each new test covers.
+- Tags (`docs/testing.md` › Tags): every test file carries a keep-group tag, `// @module-tag user-visible|regression|contract` (or `{ tags: [...] }` on a `describe`/test). Speed tags: `slow`, `smoke`. An unknown tag or an untagged file fails the run.
+- Dev runs only affected tests: `npm run test:changed` (uncommitted), `npm run test:branch` (since `origin/main`), `npm run test:related -- <file>`. Full run (`npm test`) at release.
 
 ## Talking to the user about tickets and PRs
 

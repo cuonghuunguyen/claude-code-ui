@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // @vitest-environment jsdom
 import { EditorState } from "@codemirror/state";
 import { expect, it, vi } from "vitest";

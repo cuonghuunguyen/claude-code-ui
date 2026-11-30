@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // @vitest-environment jsdom
 // Contract of the addon preview page (docs/spec.md "Addon preview"): it draws every listed part, and the parts with state attributes in each state the
 // part list documents. A part added to PART_NAMES without a sample here, or a state the UI stops drawing, fails here instead of going unseen by addon authors.

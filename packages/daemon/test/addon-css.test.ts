@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { describe, expect, it } from "vitest";
 import { CssScanError, MAX_THEME_CSS, scopeCss, themeNames, themeRoot } from "../src/addon-css.ts";
 

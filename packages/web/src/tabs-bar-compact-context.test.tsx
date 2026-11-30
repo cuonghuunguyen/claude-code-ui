@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // @vitest-environment jsdom
 // GH-431: compact chips on md and up: the hover/click menu lists the group's tabs only; the group actions are in the right-click context menu. Below md the tap menu keeps them.
 import { act } from "react";

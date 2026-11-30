@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { describe, expect, it } from "vitest";
 import { dragEntries, ENTRIES_DRAG_TYPE, isEntriesDrag, readEntriesDrag, readTreeDrag, TREE_DRAG_TYPE } from "./tree-drag.ts";
 

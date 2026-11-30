@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPerf, type PerfMonitor } from "../src/perf.ts";
 

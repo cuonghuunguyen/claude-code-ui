@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // @vitest-environment jsdom
 // GH-512: a tab row shows the tabs that fit; the rest are in a `…` menu; the selected tab stays a tab.
 import { act } from "react";

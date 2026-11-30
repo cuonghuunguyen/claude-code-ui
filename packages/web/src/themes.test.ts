@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { describe, expect, it } from "vitest";
 import type { AddonInfo } from "@claude-ui/protocol";
 import { PALETTE_TOKENS, varNameError } from "@claude-ui/protocol";

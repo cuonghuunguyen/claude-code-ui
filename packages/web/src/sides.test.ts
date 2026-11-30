@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { describe, expect, it } from "vitest";
 import type { SideInfo } from "@claude-ui/protocol";
 import { defaultTarget, fromMnt, fromWslUnc, kindsOf, localIsWindows, sideKind, sideLookup, sideName, sideNameOf, sideStatus, sideTitle } from "./sides.tsx";

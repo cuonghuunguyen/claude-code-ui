@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // @vitest-environment jsdom
 import type { KeyboardEvent } from "react";
 import { expect, it, vi } from "vitest";

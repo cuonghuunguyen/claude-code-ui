@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // Manage Plugins dialog requests (docs/spec.md "Config dialogs: plugins"): CLI argv, list parsing, reload fan-out, restart, config.changed.
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

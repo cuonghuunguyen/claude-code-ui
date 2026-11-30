@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { describe, expect, it } from "vitest";
 import { chromiumAppId, detectPwa, openApp, pwaLaunchArgs, type PwaFs } from "../src/pwa-launch.ts";
 

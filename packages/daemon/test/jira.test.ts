@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // Ticket tab, daemon side (GH-447): Jira auth by URL, my open tickets, key / text / URL search, errors.
 import { afterEach, describe, expect, it } from "vitest";
 import { createJira, JiraError } from "../src/jira.ts";

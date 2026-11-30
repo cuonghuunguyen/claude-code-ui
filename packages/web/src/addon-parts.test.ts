@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // Contract of the addon part list (packages/protocol/src/addon-parts.ts): external addon themes select `[data-part="..."]`;
 // a part renamed or removed in the UI, or a name missing from the list, breaks them silently.
 import { readdirSync, readFileSync } from "node:fs";

@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { expect, it } from "vitest";
 import { fileRef, linkRef, resolveIn } from "./file-links.tsx";
 

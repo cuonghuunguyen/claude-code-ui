@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // @vitest-environment jsdom
 // GH-512: a claude.ai artifact link opens a menu (card: Preview / Open in tab / Open on claude.ai; assistant text: Open in tab / Open on claude.ai).
 import { act } from "react";

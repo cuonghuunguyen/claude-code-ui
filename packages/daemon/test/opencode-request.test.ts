@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // OpenCode keeps a request cut off during a folder's MCP load as the folder's state (GH-682): a request's timeout stops the caller waiting, it never aborts the request.
 import { mkdtempSync, readFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
