@@ -879,7 +879,7 @@ async function undoReword(top: string, env: NodeJS.ProcessEnv, temporary: string
   const tip = headRef.startsWith("refs/") ? headRef : "HEAD";
   if ((await run(top, ["rev-parse", "--verify", "-q", tip], env).catch(() => ({ out: "" }))).out === temporary) {
     const open = await gitOperation(top).catch(() => undefined);
-    notes.push(`The temporary "amend!" commit ${temporary.slice(0, 12)} is still on the branch: ${open ? "git rebase --abort, then " : ""}git reset --soft ${headHash}`);
+    notes.push(`The temporary "amend!" commit ${temporary.slice(0, 12)} is still on the branch: ${open?.kind === "rebase" ? "git rebase --abort, then " : ""}git reset --soft ${headHash}`);
   }
   return notes.length ? notes.join("\n") : undefined;
 }
