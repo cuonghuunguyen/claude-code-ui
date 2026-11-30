@@ -7132,7 +7132,7 @@ function AssistantText({ text, streaming }: { text: string; streaming: boolean }
     // OpenCode text part margin-top 24px, on top of the 12px timeline gap.
     <Message from="assistant" className="relative mt-6" data-testid="assistant-text" data-part="assistant-text">
       <MessageContent>
-        <MessageResponse mode={streamed.current ? "streaming" : "static"} isAnimating={revealing} parseIncompleteMarkdown={revealing} {...FILE_LINK_PROPS}>
+        <MessageResponse mode={revealing || streamed.current ? "streaming" : "static"} isAnimating={revealing} parseIncompleteMarkdown={revealing} {...FILE_LINK_PROPS}>
           {shown}
         </MessageResponse>
       </MessageContent>
