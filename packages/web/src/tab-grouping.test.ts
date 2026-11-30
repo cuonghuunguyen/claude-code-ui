@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, expect, it, vi } from "vitest";
 import type { Worktree } from "@claude-ui/protocol";
+import type { MergeContext } from "./sessions.ts";
 import { loadTabCompact, loadTabGrouping, saveTabCompact, saveTabGrouping, tabGroup } from "./tab-grouping.ts";
 
 const wt: Record<string, Worktree[]> = {
@@ -67,4 +68,26 @@ it("compact tabs: off by default, kept per browser, and storage failures do not 
   expect(() => saveTabCompact(true)).not.toThrow();
   get.mockRestore();
   set.mockRestore();
+});
+
+// GH-1051: by project, one group per merged project (the sidebar's merge), across Sides and clones.
+const merge = (sides: Record<string, string>, origins: Record<string, string>): MergeContext => ({ origins, sideOf: (c) => sides[c] ?? "local", sideOrder: ["local", "ssh:box"], worktrees: wt });
+
+it("by project with merge: the same repository on two Sides is one group named by the local clone; a single-Side repository, and merge off, stay per folder", () => {
+  const origins = { "/r/acme": "github.com/o/acme", "/srv/acme-code": "github.com/o/acme", "/p/web": "github.com/o/web" };
+  const m = merge({ "/srv/acme-code": "ssh:box" }, origins);
+  const a = tabGroup("/r/acme", "project", wt, m);
+  const b = tabGroup("/srv/acme-code", "project", wt, m);
+  expect(a).toEqual({ key: "repo:github.com/o/acme", label: "acme", color: "/r/acme", multiSide: true });
+  expect(b).toEqual(a);
+  // A linked worktree joins its project's merged group.
+  expect(tabGroup(A, "project", wt, m)).toEqual(a);
+  expect(tabGroup("/p/web", "project", wt, m).key).toBe("/p/web");
+  expect(tabGroup("/srv/acme-code", "project", wt).key).toBe("/srv/acme-code");
+  // Two clones on one Side: merged, no Side badge.
+  const same = merge({}, { ...origins, "/srv/acme-code": "github.com/o/acme" });
+  expect(tabGroup("/srv/acme-code", "project", wt, same)).toEqual({ key: "repo:github.com/o/acme", label: "acme", color: "/r/acme" });
+  // Worktree grouping and none ignore the merge.
+  expect(tabGroup("/srv/acme-code", "worktree", wt, m).key).toBe("/srv/acme-code");
+  expect(tabGroup("/srv/acme-code", "none", wt, m).key).toBe("");
 });

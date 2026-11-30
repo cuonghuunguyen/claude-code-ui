@@ -108,6 +108,24 @@ export const projectIs = (cwd: string, name: string) => [projectName(cwd), baseN
  */
 export type MergeContext = { origins: Record<string, string>; sideOf: (cwd: string) => string; sideOrder: string[]; worktrees: Record<string, Worktree[]>; sideLabel?: (cwd: string) => string | undefined };
 
+/** Order of the Sides in a merged group: this machine first, then `sideOrder`, unknown Sides last. */
+const sideRank = (ctx: Pick<MergeContext, "sideOrder">) => (side: string) => (side === LOCAL_SIDE ? -1 : ctx.sideOrder.indexOf(side) < 0 ? Number.MAX_SAFE_INTEGER : ctx.sideOrder.indexOf(side));
+
+/**
+ * The merged project of an added project (the tab strip's group by project): `key` is the group key the sidebar uses (`groupKey`), `primary` the
+ * project that names and colors it (the same pick as `mergeRepositories`), `multiSide` whether its projects span several Sides. Undefined when
+ * the project has no origin or no other project shares it (the group stays that project's own).
+ */
+export function mergedProject(project: string, ctx: MergeContext): { key: string; primary: string; multiSide: boolean } | undefined {
+  const origin = ctx.origins[project];
+  if (!origin) return undefined;
+  const peers = Object.keys(ctx.origins).filter((c) => ctx.origins[c] === origin);
+  if (peers.length < 2) return undefined;
+  const rank = sideRank(ctx);
+  const [primary] = [...peers].sort((a, b) => rank(ctx.sideOf(a)) - rank(ctx.sideOf(b)) || a.length - b.length || a.localeCompare(b));
+  return { key: groupKey({ cwd: primary!, repo: origin }), primary: primary!, multiSide: new Set(peers.map(ctx.sideOf)).size > 1 };
+}
+
 /** The repository key of a group (any of its projects has one), undefined without. */
 const repoKeyOf = (g: SessionGroup, origins: Record<string, string>) => [g.cwd, ...g.members].map((c) => origins[c]).find(Boolean);
 
@@ -124,7 +142,7 @@ export function mergeRepositories(groups: SessionGroup[], ctx: MergeContext): Se
     const key = repoKeyOf(g, ctx.origins);
     if (key) byRepo.set(key, [...(byRepo.get(key) ?? []), g]);
   }
-  const rank = (side: string) => (side === LOCAL_SIDE ? -1 : ctx.sideOrder.indexOf(side) < 0 ? Number.MAX_SAFE_INTEGER : ctx.sideOrder.indexOf(side));
+  const rank = sideRank(ctx);
   const done = new Set<string>();
   return groups.flatMap((g) => {
     const key = repoKeyOf(g, ctx.origins);
