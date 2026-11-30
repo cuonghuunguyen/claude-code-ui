@@ -249,6 +249,29 @@ describe("OpenCode prompting", { timeout: TEST_MS }, () => {
     expect(saves.at(-1)).toEqual([{ permission: "claude-ui", pattern: "always", action: "allow" }, { permission: "bash", pattern: "ls *", action: "allow" }]);
   });
 
+  it("an Always allow whose save failed is forgotten: the next Always allow of the same call saves it again (GH-714)", async () => {
+    const d = await boot({ script: ["bash", "bash"] });
+    const s = await d.open();
+    const decide = async (prompt: string, failSave: boolean) => {
+      // The fixture's two turns ask with the same request id: wait for a new card update, not for any unsettled one.
+      const cards = () => s.parts().filter((p) => p.type === "permission_request").length;
+      const n = cards();
+      await s.prompt(prompt);
+      await until(() => cards() > n);
+      const req = lastOf(s.parts(), (p) => p.type === "permission_request" && p.tool === "Bash") as Extract<Part, { type: "permission_request" }>;
+      // Armed after the prompt's own block PATCH: the next PATCH is the save.
+      if (failSave) await d.fake("/__fail", { path: `PATCH /session/${s.id}` });
+      await d.ok({ type: "permission.respond", requestId: req.requestId, decision: "allow_always" });
+      await until(() => s.states().at(-1) === "idle" && !!s.find("turn_result"));
+    };
+    await decide("run ls", true);
+    await until(() => s.parts().some((p) => p.type === "notice" && p.id.includes("persist_failed")));
+    await decide("run ls again", false);
+    const saves = () => d.requests("PATCH", `/session/${s.id}`).map((r) => r.body.permission as { permission: string; pattern: string; action: string }[]).filter((p) => p[0]!.pattern === "always");
+    await until(() => saves().length === 2);
+    expect(saves().at(-1)).toEqual([{ permission: "claude-ui", pattern: "always", action: "allow" }, { permission: "bash", pattern: "ls *", action: "allow" }]);
+  });
+
   it("Allow always on an edit in Use OpenCode config replies always, saves edit * allow and keeps the mode (GH-705)", async () => {
     const d = await boot({ script: ["edit"] });
     const s = await d.open();
