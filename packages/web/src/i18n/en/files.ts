@@ -373,7 +373,6 @@ export default {
   "files.inline.stopped": "Stopped",
   "files.inline.limit": "Limit",
   "files.inline.denied": "Denied",
-  "files.inline.show": "Show {title} in the conversation",
   "files.inline.stop": "Stop",
   "files.inline.stopping": "Stopping…",
   "files.inline.stopTitle": "Stop background inline task?",

@@ -140,7 +140,7 @@ import { createSessionFollow, type Effect, type FollowHost } from "./session-fol
 import { FILE_LINK_PROPS, FileImageContext, FileLinkContext, resolveBareName } from "./file-links.tsx";
 import { AllowDeniedContext, AlwaysAllowDeniedContext, BackgroundShellContext, LocalSettingsFileContext, PlanTabContext, ViewerContext, isFileTarget, latestPlan, planOfPart, useOpenViewer, type OpenViewer, type ViewerState } from "./viewer.ts";
 import { BackgroundButton, ContextGroup, CwdContext, SubagentGroup, ToolBody, ToolCard, useExpanded } from "./tool-card.tsx";
-import { ForkCard, revealRun, StopRunContext } from "./run-card.tsx";
+import { ForkCard, openRun, StopRunContext } from "./run-card.tsx";
 import { VirtualTimeline } from "./virtual-timeline.tsx";
 import { useSendMode } from "./send-mode.ts";
 import { loadSignalOnly, saveSignalOnly, signalItems, useSignalOnly, type SignalItem } from "./signal.ts";
@@ -659,6 +659,8 @@ export function App() {
   const [revealHit, setRevealHit] = useState<{ sessionId: string; hit: SearchHit; query: string }>();
   /** GH-622: Open of a Back mark (Focus, a reminder card, a push click): the session shows scrolled to the marked reply, its panel focused. */
   const [revealBack, setRevealBack] = useState<{ sessionId: string; partId: string }>();
+  /** GH-1075: a row of the Background tasks list asks the session pane to show a run card. */
+  const [revealRun, setRevealRun] = useState<{ sessionId: string; callId: string }>();
   const backMarks = useBack();
   /** Open of a mark from Focus or a card: a history entry first, so browser Back returns to where it was (open() replaces the entry). */
   const openBackMark = (sessionId: string, partId: string) => {
@@ -2300,6 +2302,8 @@ export function App() {
                         onRevealShown={() => setRevealHit(undefined)}
                         revealBack={id === revealBack?.sessionId ? revealBack.partId : undefined}
                         onBackRevealed={() => setRevealBack(undefined)}
+                        revealRun={id === revealRun?.sessionId ? revealRun.callId : undefined}
+                        onRunRevealed={() => setRevealRun(undefined)}
                         onBack={(m) => client.current!.request(m as never)}
                         onNotice={setToast}
                         run={id === activeId ? run : splitShown ? split!.runs?.[id] : undefined}
@@ -4782,7 +4786,7 @@ export function App() {
           output={(toolUseId) => client.current!.request<ShellOutputResult>({ type: "session.shellOutput", sessionId: shellsDialog.sessionId!, toolUseId })}
           kill={(toolUseId) => client.current!.request({ type: "session.stopShell", sessionId: shellsDialog.sessionId!, toolUseId })}
           stopRun={(subagentId) => client.current!.request({ type: "session.stopSubagent", sessionId: shellsDialog.sessionId!, subagentId })}
-          showRun={(toolUseId) => (setShellsDialog({ ...shellsDialog, open: false }), revealRun(toolUseId))}
+          showRun={(toolUseId) => (setShellsDialog({ ...shellsDialog, open: false }), setRevealRun({ sessionId: shellsDialog.sessionId!, callId: toolUseId }))}
           onClose={() => setShellsDialog({ ...shellsDialog, open: false })}
         /></OnFirstOpen>
       )}
@@ -5497,6 +5501,8 @@ export function SessionPane({
   onRevealShown,
   revealBack,
   onBackRevealed,
+  revealRun,
+  onRunRevealed,
   onBack,
   onNotice,
   onLoadOlder,
@@ -5572,6 +5578,9 @@ export function SessionPane({
   /** GH-622: a Back mark's part id to scroll to and focus its panel (Open). */
   revealBack?: string;
   onBackRevealed?: () => void;
+  /** Background tasks list (GH-1075): the call id of a run whose card the timeline scrolls to (loading older pages if needed) and opens. */
+  revealRun?: string;
+  onRunRevealed?: () => void;
   /** back.set / back.done / back.brief of this session's marks. */
   onBack?: (m: { type: "back.set" | "back.done" | "back.brief"; sessionId: string; partId: string } & Record<string, unknown>) => Promise<unknown>;
   /** A short message in the toast corner. */
@@ -5735,6 +5744,16 @@ export function SessionPane({
     onBackRevealed?.();
     focusPanel(revealBack);
   }, [revealBack, view.parts, loadingOlder]);
+  // A run card the Background tasks list asked for: the virtualized timeline scrolls to its item (older pages load first), then the card opens.
+  const triedRun = useRef<string>(undefined);
+  useEffect(() => {
+    if (!revealRun) return;
+    if (!view.parts.has(revealRun)) {
+      if (loadingOlder) return;
+      if (view.older && triedRun.current !== revealRun) return (triedRun.current = revealRun), onLoadOlder?.({ until: revealRun.split(":")[0] });
+    } else (setReveal({ key: revealRun }), openRun(revealRun));
+    onRunRevealed?.();
+  }, [revealRun, view.parts, loadingOlder]);
   // Palette Messages: the session may still be loading; the hit is revealed once its message is in the timeline.
   const triedUntil = useRef<unknown>(undefined);
   useEffect(() => {

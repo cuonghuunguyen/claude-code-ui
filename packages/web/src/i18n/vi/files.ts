@@ -375,7 +375,6 @@ export default {
   "files.inline.stopped": "Đã dừng",
   "files.inline.limit": "Chạm giới hạn",
   "files.inline.denied": "Bị từ chối",
-  "files.inline.show": "Xem {title} trong hội thoại",
   "files.inline.stop": "Dừng",
   "files.inline.stopping": "Đang dừng…",
   "files.inline.stopTitle": "Dừng tác vụ inline nền?",

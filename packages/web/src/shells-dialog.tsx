@@ -81,7 +81,7 @@ function InlineRow({ task, stop, show }: { task: InlineTask; stop?: (toolUseId: 
   return (
     <li data-testid="inline-row" data-status={task.status} className="flex flex-col">
       <div className="flex items-center gap-1">
-        <button type="button" data-testid="inline-show" aria-label={tr("files.inline.show", { title })} className={ROW} onClick={() => show?.(task.call.toolUseId)}>
+        <button type="button" data-testid="inline-show" className={ROW} onClick={() => show?.(task.call.toolUseId)}>
           <span className="flex min-w-0 flex-1 flex-col text-sm">
             <span data-testid="inline-title" className="[overflow-wrap:anywhere] max-md:line-clamp-3 md:truncate">
               {title}
@@ -98,7 +98,7 @@ function InlineRow({ task, stop, show }: { task: InlineTask; stop?: (toolUseId: 
             aria-label={tr("files.inline.stop") + ": " + title}
             title={tr("files.inline.stop")}
             disabled={stopping}
-            className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:opacity-50 max-md:size-11"
+            className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:opacity-50 max-md:size-11 pointer-coarse:size-11"
             onClick={() => setConfirm(true)}
           >
             <SquareIcon aria-hidden className="size-3.5" />

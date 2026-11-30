@@ -189,16 +189,12 @@ export function RunCard({ id, label, summary, status, model, usage, elapsed, tur
   );
 }
 
-/** Brings the run card of tool call `id` into view and opens it (the background tasks list, GH-1075). The card may mount late (an older page), so it retries for a moment; false: not found. */
-export function revealRun(id: string, tries = 20): boolean {
+/** Opens the run card of tool call `id` and brings it to the middle of the view once it is mounted (the virtualized timeline mounts it after a scroll, so this retries for a moment). */
+export function openRun(id: string, tries = 40): void {
   const card = [...document.querySelectorAll<HTMLElement>("[data-run-id]")].find((e) => e.dataset.runId === id);
-  if (!card) {
-    if (tries > 0) setTimeout(() => revealRun(id, tries - 1), 50);
-    return false;
-  }
+  if (!card) return void (tries > 0 && setTimeout(() => openRun(id, tries - 1), 50));
   if (card.dataset.state === "closed") card.querySelector<HTMLElement>("button")?.click();
-  card.scrollIntoView({ block: "center", behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
-  return true;
+  card.scrollIntoView({ block: "center", behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "instant" : "auto" });
 }
 
 /** Stops the run of a tool call (`session.stopSubagent`, subagentId = the call id); provided by the session pane. */
