@@ -1,6 +1,6 @@
 // OpenCode messages and events as Parts (docs/spec.md "OpenCode engine"): one stateful mapper for stored history and live events, so both
 // give the same part ids. User message = one `user_text` (id = message id); text/reasoning/tool part ids = the OpenCode part id; a tool call's id = its callID.
-import { quickCompactOf, type Part, type ToolStatus, type TodoItem } from "@claude-ui/protocol";
+import { INLINE_TASK_TOOL, inlineNotice, inlinePlaceholderOf, quickCompactOf, type Part, type ToolStatus, type TodoItem } from "@claude-ui/protocol";
 import { errorText, type OpenCodeError } from "./opencode-errors.ts";
 import { FORK_TOOL } from "./opencode-fork.ts";
 
@@ -46,6 +46,9 @@ const RENAME: Record<string, [string, Record<string, string>]> = {
   todowrite: ["TodoWrite", {}],
   question: ["AskUserQuestion", {}],
 };
+
+/** The card status the notice's status stands for (the `status` of an InlineResult). */
+const NOTICE_STATUS = { completed: "done", failed: "error", stopped: "stopped", limit: "limit", denied: "denied" } as const;
 
 export function mapTool(name: string, input: Record<string, unknown> = {}): { tool: string; input: Record<string, unknown> } {
   // A session's orchestration MCP tool (`orchestration-<last 10 of its id>_<tool>`, opencode-engine.ts mcpName) shows as Claude's.
@@ -114,6 +117,12 @@ export class OpenCodeMapper {
   /** Input of each Fork run's call (a Fork run shows as a `subagent` part, which has none): `runningFork` matches a run to its call by it. */
   private readonly forkInputs = new Map<string, Record<string, unknown>>();
   private readonly finishes = new Map<string, OpenCodePart>();
+  /** Background inline task calls (GH-1075) whose placeholder was seen and whose end was not: call id -> task id and title. */
+  private readonly inlineBg = new Map<string, { taskId: string; title: string }>();
+  /** Task id of a background inline run -> its call (found by the id in the placeholder result). */
+  private readonly inlineTasks = new Map<string, string>();
+  /** The final output of a background inline call that ended in this daemon: a replay of its placeholder part shows it instead. */
+  private readonly inlineFinals = new Map<string, string>();
   /** Message ids of prompts this daemon sent: their echo adds nothing (user_text was emitted at once). */
   readonly own = new Set<string>();
   /** User message id -> its `compaction` part id; summary assistant message id (`summary: true`) -> the user message it answers. */
@@ -165,6 +174,19 @@ export class OpenCodeMapper {
   /** The newest running call of `tool` whose input equals `input` and is not in `skip` (the call an inline run belongs to). */
   runningCall(tool: string, input: Record<string, unknown> | undefined, skip: ReadonlySet<string>, lone = true): string | undefined {
     return pickCall([...this.calls.values()].flatMap((c) => (c.type === "tool_call" && c.tool === tool && (c.status === "running" || c.status === "pending") && !skip.has(c.id) ? [{ id: c.id, input: c.input as Record<string, unknown> }] : [])), input, lone);
+  }
+  /** The call a background inline run (task id `taskId`) belongs to: its placeholder result names the id. */
+  inlineTaskCall = (taskId: string) => this.inlineTasks.get(taskId);
+  /** A background inline call ended (the daemon showed its final output): a replay of the placeholder part keeps it, and it is no orphan. */
+  inlineFinal(callId: string, output: string) {
+    this.inlineFinals.set(callId, output);
+    this.inlineBg.delete(callId);
+  }
+  /** Background inline calls with a placeholder and no end that no run of this daemon owns (`live`): the daemon stopped while they ran. Each is listed once. */
+  inlineOrphans(live: (taskId: string) => boolean): { callId: string; taskId: string; title: string }[] {
+    const out = [...this.inlineBg].filter(([, b]) => !live(b.taskId)).map(([callId, b]) => ({ callId, ...b }));
+    for (const o of out) this.inlineBg.delete(o.callId);
+    return out;
   }
   /** The newest running Fork run call (`fork` tool) whose input equals `input` and is not in `skip`. */
   runningFork(input: Record<string, unknown> | undefined, skip: ReadonlySet<string>): string | undefined {
@@ -229,6 +251,11 @@ export class OpenCodeMapper {
   }
 
   private userText(p: OpenCodePart): Part[] {
+    // The end notice of a background inline task (GH-1075), sent as a hidden part: the call's result becomes the final one (the card), nothing shows as a prompt.
+    if (p.type === "text" && p.synthetic) {
+      const n = inlineNotice(p.text ?? "");
+      if (n) return this.inlineNoticeEnd(n);
+    }
     // The marker OpenCode stores when it compacts (`/compact`, or its own auto compaction): the summary follows as an assistant message.
     if (p.type === "compaction") return (this.compactions.set(p.messageID!, p.id), [{ type: "compaction", id: p.id, trigger: p.auto ? "auto" : "manual" }]);
     const id = p.messageID!;
@@ -240,6 +267,16 @@ export class OpenCodeMapper {
     const text = all.filter((x) => x.type === "text" && !x.synthetic && !x.ignored).map((x) => x.text ?? "").join("\n");
     const images = all.filter((x) => x.type === "file" && x.mime?.startsWith("image/") && x.url).map((x) => x.url!);
     return text || images.length ? [{ type: "user_text", id, text, images }] : [];
+  }
+
+  /** An inline task's notice as the call's final `tool_result` (same part id as the live card update). */
+  private inlineNoticeEnd(n: NonNullable<ReturnType<typeof inlineNotice>>): Part[] {
+    const callId = n.toolUseId;
+    this.inlineBg.delete(callId);
+    const r = n.result ?? { status: NOTICE_STATUS[n.status], text: "", filesChanged: [] };
+    const output = JSON.stringify({ ...r, background: true });
+    this.inlineFinals.set(callId, output);
+    return [{ type: "tool_result", id: `${callId}:result`, toolUseId: callId, output, isError: false }];
   }
 
   private tool(p: OpenCodePart, callId: string, s: ToolState): Part[] {
@@ -275,7 +312,18 @@ export class OpenCodeMapper {
     const call = { type: "tool_call" as const, id: callId, toolUseId: callId, tool, input, status, ...times, ...(typeof exit === "number" && { exitCode: exit }) };
     this.calls.set(callId, call);
     const out: Part[] = [call];
-    if (s.status === "completed" || s.status === "error") out.push({ type: "tool_result", id: `${callId}:result`, toolUseId: callId, output: (s.status === "error" ? s.error : s.output) ?? "", isError: s.status === "error" });
+    if (s.status === "completed" || s.status === "error") {
+      let output = (s.status === "error" ? s.error : s.output) ?? "";
+      // A background inline task (GH-1075): the result is a placeholder until its end. The task id finds the call; the end (kept here) replaces the placeholder on a replay.
+      const ph = tool === INLINE_TASK_TOOL && s.status === "completed" ? inlinePlaceholderOf(output) : undefined;
+      if (ph) {
+        this.inlineTasks.set(ph.id, callId);
+        const final = this.inlineFinals.get(callId);
+        if (final) output = final;
+        else this.inlineBg.set(callId, { taskId: ph.id, title: ph.title });
+      }
+      out.push({ type: "tool_result", id: `${callId}:result`, toolUseId: callId, output, isError: s.status === "error" });
+    }
     return out;
   }
 

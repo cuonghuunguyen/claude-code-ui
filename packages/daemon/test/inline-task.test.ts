@@ -13,7 +13,7 @@ writeFileSync(join(cwd, "a.ts"), "export const a = 1;\n");
 mkdirSync(join(cwd, "sub"));
 writeFileSync(join(cwd, "sub", "b.txt"), "bee");
 
-type Call = { sessionId: string; spec: InlineSpec; signal: AbortSignal; toolUseId?: string; input: Record<string, unknown>; moved?: () => void };
+type Call = { sessionId: string; spec: InlineSpec; signal: AbortSignal; toolUseId?: string; input: Record<string, unknown>; moved?: () => void; taskId?: string };
 type Mine = { output?: (sessionId: string, id: string) => InlineTaskOutput | undefined; stop?: (sessionId: string, id: string) => { status: string; ended?: true } | undefined };
 function make(over: Mine & { enabled?: () => boolean; run?: (c: Call) => Promise<InlineResult>; start?: (c: Call) => Promise<InlineResult> } = {}) {
   const calls: Call[] = [];
@@ -32,8 +32,8 @@ function make(over: Mine & { enabled?: () => boolean; run?: (c: Call) => Promise
       calls.push(c);
       return over.run ? over.run(c) : RESULT;
     },
-    start: (sessionId, spec, toolUseId, input) => {
-      const c = { sessionId, spec, signal: new AbortController().signal, toolUseId, input };
+    start: (sessionId, spec, toolUseId, input, taskId) => {
+      const c = { sessionId, spec, signal: new AbortController().signal, toolUseId, input, taskId };
       started.push(c);
       return over.start ? over.start(c) : Promise.resolve(RESULT);
     },
@@ -208,6 +208,16 @@ describe("inline_task group", () => {
       await vi.waitFor(async () => expect(await call({ prompt: "p", run_in_background: true }, { toolUseId: "toolu_2" })).toMatchObject({ status: "running" }));
       for (const g of gates.splice(0)) g();
       await Promise.all(fg);
+    });
+    it("background without a call id (OpenCode): the placeholder carries a daemon task id and the engine gets the same id", async () => {
+      const { call, started } = make();
+      const bg = (await call({ prompt: "Run the tests", run_in_background: true })) as { id: string };
+      expect(bg.id).toMatch(/^inl_[0-9a-f]{12}$/);
+      expect(started[0]!.taskId).toBe(bg.id);
+      expect(started[0]!.toolUseId).toBeUndefined();
+      // Claude: the task id is the call id.
+      const c = (await call({ prompt: "p", run_in_background: true }, { toolUseId: "toolu_x" })) as { id: string };
+      expect([c.id, started[1]!.taskId]).toEqual(["toolu_x", "toolu_x"]);
     });
     it("background: an engine refusal is the call's tool error and takes no slot", async () => {
       const { call } = make({

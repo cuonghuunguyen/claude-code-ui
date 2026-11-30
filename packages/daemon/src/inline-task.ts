@@ -45,7 +45,7 @@ export type InlineTaskDeps = {
    * Starts a background run (GH-1075, `run_in_background`): throws a ToolError at once when the engine cannot; the promise settles at the run's
    * end, after the engine delivered its result (card update, notice). The run has its own abort: the call's signal ends with the call.
    */
-  start: (sessionId: string, spec: InlineSpec, toolUseId: string | undefined, input: Record<string, unknown>) => Promise<InlineResult>;
+  start: (sessionId: string, spec: InlineSpec, toolUseId: string | undefined, input: Record<string, unknown>, taskId: string) => Promise<InlineResult>;
   /** `inline_task_output`: the progress or result of run `id` of this session; undefined when the session knows no such run (never another session's). */
   output: (sessionId: string, id: string) => InlineTaskOutput | undefined;
   /** `inline_task_stop`: stops run `id` of this session. `ended`: it had ended already (its status is returned). Undefined: unknown id. */
@@ -68,7 +68,7 @@ const shape = {
   mcp: z.array(z.string().min(1)).max(10).optional().describe("MCP servers of this session to grant: a server name (all its tools) or mcp__<server>__<tool> (one tool)."),
   model: z.string().min(1).max(100).optional().describe("Model of the run. Default: the Inline tasks setting."),
   maxTurns: z.number().int().min(1).max(30).optional().describe("Most model turns. Default: no limit."),
-  run_in_background: z.boolean().optional().describe("Run without blocking; the result arrives later as a notice. Use for runs over ~2 minutes. Claude sessions only."),
+  run_in_background: z.boolean().optional().describe("Run without blocking; the result arrives later as a notice. Use for runs over ~2 minutes."),
 };
 type Args = { prompt: string; files?: string[]; tools?: InlineBuiltin[]; mcp?: string[]; model?: string; maxTurns?: number; run_in_background?: boolean };
 
@@ -162,10 +162,12 @@ export function createInlineTask(deps: InlineTaskDeps): DaemonToolGroup {
       };
       if (a.run_in_background) {
         // Throws at once when the engine cannot: no slot taken. The slot frees at the run's end, not at this call's return.
-        const done = deps.start(sessionId, spec, toolUseId, a as Record<string, unknown>);
+        // Task id: Claude names the run by its call's tool_use id; OpenCode has none, the daemon makes one (the engine finds the call by it in the placeholder).
+        const taskId = toolUseId ?? `inl_${randomBytes(6).toString("hex")}`;
+        const done = deps.start(sessionId, spec, toolUseId, a as Record<string, unknown>, taskId);
         running.set(sessionId, (running.get(sessionId) ?? 0) + 1);
         void done.then(free, free);
-        return inlinePlaceholder(toolUseId ?? `inl_${randomBytes(6).toString("hex")}`, spec.title);
+        return inlinePlaceholder(taskId, spec.title);
       }
       running.set(sessionId, (running.get(sessionId) ?? 0) + 1);
       // The run has its own abort: after a move the call's signal ends with the call, and the run must go on.

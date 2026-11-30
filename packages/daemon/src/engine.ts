@@ -65,7 +65,7 @@ export interface EngineSession {
   interrupt(): Promise<void>;
   /** Runs an inline task (GH-734) as a child of the running `inline_task` call; an Engine without it throws a ToolError. */
   inlineTask: InlineRunner;
-  /** Runs an inline task in the background (GH-1075, `run_in_background`): the engine delivers its end as a notice. OpenCode: not yet. */
+  /** Runs an inline task in the background (GH-1075, `run_in_background`): the engine delivers its end as a notice. */
   readonly inlineBackground?: boolean;
   /** `inline_task_output` (GH-1075): progress or result of background run `id` of this session; undefined when it knows no such run. */
   inlineOutput?(id: string): InlineTaskOutput | undefined;

@@ -15,7 +15,7 @@ const BUILD = [{ action: "*", resource: "*", effect: "allow" }, { action: "read"
 const tokens = { input: 100, output: 10, reasoning: 0, cache: { read: 5, write: 1 } };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-function rig(o: { script?: (emit: (type: string, d?: Json) => void) => void; stored?: Json[]; model?: string; /** The build agent's rules (default BUILD). */ agentRules?: Json[]; /** The permission requests OpenCode lists. */ pending?: Json[]; /** The sessions OpenCode runs (a function: read at each call). */ active?: Json | (() => Json) } = {}) {
+function rig(o: { script?: (emit: (type: string, d?: Json) => void) => void; stored?: Json[]; model?: string; /** The build agent's rules (default BUILD). */ agentRules?: Json[]; /** The permission requests OpenCode lists. */ pending?: Json[]; /** The sessions OpenCode runs (a function: read at each call). */ active?: Json | (() => Json); /** The parent's state (default running). */ state?: string; /** The parent's stored messages (restore). */ history?: Json[] } = {}) {
   const calls: { name: string; input: Json }[] = [];
   const handlers = new Set<{ event: (dir: string | undefined, p: { type: string; properties: Json }) => void; resync: () => void }>();
   const emit = (type: string, d: Json) => handlers.forEach((h) => h.event("/p", { type, properties: d }));
@@ -29,6 +29,7 @@ function rig(o: { script?: (emit: (type: string, d?: Json) => void) => void; sto
     command: { list: rec("command.list", () => ({ data: [] })) },
     session: {
       create: rec("session.create", () => ({ id: "ses_child" })),
+      synthetic: rec("session.synthetic"),
       prompt: rec("session.prompt", () => void queueMicrotask(() => o.script?.(child))),
       interrupt: rec("session.interrupt", () => ({ interrupted: true })),
       remove: rec("session.remove"),
@@ -43,19 +44,21 @@ function rig(o: { script?: (emit: (type: string, d?: Json) => void) => void; sto
   };
   const server = { client: async () => client, events: (h: never) => (handlers.add(h), () => handlers.delete(h)), streamReady: async () => {}, running: () => true } as unknown as OpenCodeServer;
   const emitted: Part[] = [];
+  const states: string[] = [];
   const asks: { part: Json; reply: (r: Reply) => void }[] = [];
   const session = {
     id: "ses_parent",
     cwd: "/p",
     emit: (p: Part) => emitted.push(p),
-    currentState: () => "running",
-    setState: () => {},
+    currentState: () => o.state ?? "running",
+    setState: (st: string) => states.push(st),
+    isLive: () => true,
     request: (r: { part: Json; reply: (r: Reply) => void }) => asks.push(r),
     pendingRequest: (id: string) => asks.find((a) => a.part.id === id),
     cancel: () => {},
   } as unknown as Session;
   const links: [string, { sessionId: string; callId: string }][] = [];
-  const run = createOpenCode2Engine(server, { onInline: (id, l) => links.push([id, l]), inlinesOf: () => links.map(([inlineId, l]) => ({ inlineId, callId: l.callId })) }).open(session, { permissionMode: "default", model: o.model ?? "fake/m" } as SessionOpts);
+  const run = createOpenCode2Engine(server, { onInline: (id, l) => links.push([id, l]), inlinesOf: () => links.map(([inlineId, l]) => ({ inlineId, callId: l.callId })) }).open(session, { permissionMode: "default", model: o.model ?? "fake/m" } as SessionOpts, o.history ? ({ id: "ses_parent", history: { messages: o.history, busy: false, permissions: [], forms: [], rules: [] } } as never) : undefined);
   run.begin();
   /** The running inline_task call of the parent, as OpenCode reports it. */
   const callRunning = (id = "call_1", input: Json = INPUT) => {
@@ -65,7 +68,7 @@ function rig(o: { script?: (emit: (type: string, d?: Json) => void) => void; sto
   const called = (name: string) => calls.filter((c) => c.name === name).map((c) => c.input);
   /** The event stream reconnected (events may have been lost). */
   const reconnect = () => handlers.forEach((h) => h.resync());
-  return { run, emit, child, emitted, asks, callRunning, called, reconnect, links };
+  return { run, emit, child, emitted, asks, callRunning, called, reconnect, links, states };
 }
 const hooks = (signal = new AbortController().signal, settings?: { openCodeModel?: string }) => ({ signal, input: INPUT, ...(settings && { settings }) });
 
@@ -313,5 +316,101 @@ describe("OpenCode 2 inline task", () => {
     child("session.execution.interrupted", { reason: "shutdown" });
     expect(await done).toMatchObject({ status: "denied", turns: 1, denied: ["Bash: echo blocked"], error: "The user denied Bash: echo blocked." });
     expect(r.links.at(-1)).toEqual(["ses_child", { sessionId: "ses_parent", callId: "call_1", denied: ["c1"] }]);
+  });
+
+  describe("background (GH-1075)", () => {
+    const bgHooks = (taskId = "inl_1") => ({ signal: new AbortController().signal, input: INPUT, background: true, taskId });
+    const PLACEHOLDER = JSON.stringify({ status: "running", background: true, id: "inl_1", title: "find foo", note: "n" });
+    /** The parent's call returned its placeholder already: completed, with the task id in its output. */
+    const callReturned = (r: ReturnType<typeof rig>, id = "call_1") => {
+      r.callRunning(id);
+      r.emit("session.tool.success", { sessionID: "ses_parent", assistantMessageID: "msg_p", id, content: [{ type: "text", text: PLACEHOLDER }] });
+    };
+    const done = (c: (type: string, d?: Json) => void) => (c("session.execution.started"), c("session.text.ended", { assistantMessageID: "msg_a1", ordinal: 0, text: "foo is in a.txt" }), c("session.execution.succeeded"));
+    const waitPrompt = async (r: ReturnType<typeof rig>) => {
+      for (let i = 0; i < 80 && !r.called("session.prompt").length; i++) await sleep(25);
+    };
+
+    it("finds its call by the task id although the call has returned; the end updates the card with the final result and queues a notice that starts a turn", async () => {
+      const r = rig({ script: done, state: "idle" });
+      callReturned(r);
+      const res = await r.run.inlineTask(spec(), bgHooks());
+      expect(res).toMatchObject({ status: "done", text: "foo is in a.txt" });
+      expect(r.links).toEqual([["ses_child", { sessionId: "ses_parent", callId: "call_1" }]]);
+      const final = r.emitted.filter((p) => p.type === "tool_result" && p.id === "call_1:result").at(-1) as Extract<Part, { type: "tool_result" }>;
+      expect(JSON.parse(String(final.output))).toMatchObject({ status: "done", background: true, text: "foo is in a.txt" });
+      const [post] = r.called("session.synthetic");
+      expect(post).toMatchObject({ sessionID: "ses_parent", delivery: "queue", resume: true, metadata: { source: "inline-task", taskId: "inl_1" } });
+      expect(String(post!.text)).toMatch(/^<task-notification>\n<task-id>inl_1<\/task-id>\n<tool-use-id>call_1<\/tool-use-id>\n<task-type>inline_task<\/task-type>\n<status>completed<\/status>/);
+      // The session is idle with nothing working any more.
+      expect(r.run.working()).toBe(false);
+      expect(r.states.at(-1)).toBe("idle");
+    });
+
+    it("working while it runs; the parent's interrupt never stops it; inline_task_stop ends it stopped and its notice has resume false (no turn); inline_task_output reads its progress, then its result", async () => {
+      const r = rig({ script: (c) => c("session.execution.started"), state: "idle" });
+      callReturned(r);
+      const running = r.run.inlineTask(spec(), bgHooks());
+      await waitPrompt(r);
+      expect(r.run.working()).toBe(true);
+      r.child("session.step.started", { model: { providerID: "fake", id: "small" }, assistantMessageID: "msg_a1" });
+      r.child("session.tool.input.started", { assistantMessageID: "msg_a1", id: "c1", name: "grep" });
+      r.child("session.tool.called", { assistantMessageID: "msg_a1", id: "c1", input: { pattern: "foo" } });
+      r.child("session.step.ended", { assistantMessageID: "msg_a1", finish: "tool-calls", tokens });
+      expect(r.run.inlineOutput("inl_1")).toMatchObject({ status: "running", title: "find foo", model: "fake/small", turns: 1, steps: ["Grep: foo"] });
+      expect(r.run.inlineOutput("nope")).toBeUndefined();
+      await r.run.interrupt?.();
+      expect(r.called("session.interrupt")).not.toContainEqual({ sessionID: "ses_child" });
+      expect(r.run.inlineStop("inl_1")).toEqual({ status: "stopped" });
+      expect(await running).toMatchObject({ status: "stopped" });
+      expect(r.called("session.synthetic")[0]).toMatchObject({ delivery: "steer", resume: false });
+      expect(r.run.inlineOutput("inl_1")).toMatchObject({ status: "stopped", result: { status: "stopped" } });
+      expect(r.run.inlineStop("inl_1")).toEqual({ status: "stopped", ended: true });
+    });
+
+    it("close stops a running background run silently: no notice", async () => {
+      const r = rig({ script: (c) => c("session.execution.started"), state: "idle" });
+      callReturned(r);
+      const running = r.run.inlineTask(spec(), bgHooks());
+      await waitPrompt(r);
+      await r.run.close();
+      expect(await running).toMatchObject({ status: "stopped" });
+      expect(r.called("session.synthetic")).toEqual([]);
+    });
+
+    it("a rewind is refused while a background run runs", async () => {
+      const r = rig({ script: (c) => c("session.execution.started"), state: "idle" });
+      callReturned(r);
+      void r.run.inlineTask(spec(), bgHooks());
+      await waitPrompt(r);
+      await expect(r.run.rewind("msg_x", "conversation")).rejects.toThrow(/background inline task is running/);
+      r.run.inlineStop("inl_1");
+    });
+
+    it("its permission ask while the parent is idle names the background task", async () => {
+      const r = rig({ script: (c) => c("session.execution.started"), state: "idle" });
+      callReturned(r);
+      const running = r.run.inlineTask(spec(), bgHooks());
+      await waitPrompt(r);
+      r.child("permission.asked", { id: "per_1", action: "grep", resources: ["foo"], source: { type: "tool", id: "c1" } });
+      expect(r.asks[0]!.part).toMatchObject({ requestId: "per_1", tool: "Grep", title: 'Background inline task "find foo" asks to use Grep' });
+      r.run.inlineStop("inl_1");
+      await running;
+    });
+
+    it("restore: a placeholder with no end notice ends stopped and the model is told without a turn; one with its notice shows the final result and no bubble", async () => {
+      const placeholder = (id: string, task: string) => ({ id: `msg_${id}`, type: "assistant", content: [{ type: "tool", id, name: "claude-ui-parentxxxx_inline_task", state: { status: "completed", input: INPUT, content: [{ type: "text", text: JSON.stringify({ status: "running", background: true, id: task, title: "find foo" }) }] } }] });
+      const notice = '<task-notification>\n<task-id>inl_b</task-id>\n<tool-use-id>call_b</tool-use-id>\n<task-type>inline_task</task-type>\n<status>completed</status>\n<summary>s</summary>\n<result>{"status":"done","text":"fine","filesChanged":[]}</result>\n</task-notification>';
+      const r = rig({ history: [placeholder("call_a", "inl_a"), placeholder("call_b", "inl_b"), { id: "msg_n", type: "synthetic", text: notice, metadata: { source: "inline-task" } }] });
+      await sleep(20);
+      const out = (id: string) => JSON.parse((r.emitted.filter((p) => p.type === "tool_result" && p.id === `${id}:result`).at(-1) as Extract<Part, { type: "tool_result" }>).output as string);
+      expect(out("call_a")).toMatchObject({ status: "stopped", background: true, orphan: true });
+      expect(out("call_b")).toMatchObject({ status: "done", text: "fine", background: true });
+      expect(r.emitted.some((p) => p.type === "user_text")).toBe(false);
+      const posts = r.called("session.synthetic");
+      expect(posts).toHaveLength(1);
+      expect(posts[0]).toMatchObject({ resume: false, delivery: "steer" });
+      expect(String(posts[0]!.text)).toContain("<tool-use-id>call_a</tool-use-id>");
+    });
   });
 });

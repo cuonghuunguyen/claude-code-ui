@@ -89,6 +89,13 @@ export class InlineCollector {
     }
   }
 
+  /** The last `n` step lines (`Bash: npm test`): the calls the run made, newest last. */
+  stepLines(n = 5): string[] {
+    return [...this.calls.values()].slice(-n).map((c) => {
+      const { tool, input } = mapTool(c.tool, c.input);
+      return stepLine(tool, input);
+    });
+  }
   /** Call `callId` was denied: listed as its card line (`Bash: rm x`). */
   deny(callId: string) {
     const c = this.calls.get(callId);

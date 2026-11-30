@@ -17,7 +17,7 @@ const step = (id: string, extra: Record<string, unknown> = {}) => ({ id, type: "
 const text = (id: string, t: string, messageID = "msg_a1") => ({ id, type: "text", sessionID: "ses_child", messageID, text: t, time: { start: 1, end: 2 } });
 const toolPart = (id: string, tool: string, input: Record<string, unknown>) => ({ id, type: "tool", sessionID: "ses_child", messageID: "msg_a1", callID: `c_${id}`, tool, state: { status: "completed", input, output: "ok", time: { start: 1, end: 2 } } });
 
-function rig(o: { smallModel?: string; script?: (path: string, body: any, emit: (p: Payload) => void) => void } = {}) {
+function rig(o: { history?: unknown[]; state?: string; smallModel?: string; script?: (path: string, body: any, emit: (p: Payload) => void) => void; hooks?: Partial<SessionOpts> } = {}) {
   const calls: Call[] = [];
   let abortHook: (() => void) | undefined;
   const handlers = new Set<{ event: (d: string | undefined, p: Payload) => void; resync: () => void }>();
@@ -37,17 +37,26 @@ function rig(o: { smallModel?: string; script?: (path: string, body: any, emit: 
     }),
     events: (h: never) => (handlers.add(h), () => handlers.delete(h)),
     streamReady: async () => {},
+    running: () => true,
   } as unknown as OpenCodeServer;
   const emitted: Part[] = [];
   const asks: { part: Record<string, any>; reply: (r: Reply) => void }[] = [];
-  const session = { id: "ses_parent", cwd: "/p", emit: (p: Part) => emitted.push(p), currentState: () => "running", setState: () => {}, request: (a: (typeof asks)[number]) => asks.push(a), pendingRequest: (id: string) => asks.find((a) => a.part.id === id), cancel: () => {} } as unknown as Session;
+  const cancels: [string, string][] = [];
+  let state = o.state ?? "running";
+  let pending = 0;
+  const states: string[] = [];
+  const session = { id: "ses_parent", cwd: "/p", emit: (p: Part) => emitted.push(p), currentState: () => state, setState: (s: string) => (states.push((state = s)), s === "idle" && run.idle()), isLive: () => true, pendingCount: () => pending, request: (a: (typeof asks)[number]) => asks.push(a), pendingRequest: (id: string) => asks.find((a) => a.part.id === id), cancel: (id: string, why: string) => void cancels.push([id, why]) } as unknown as Session;
   const links: [string, { sessionId: string; callId: string }][] = [];
-  const run = createOpenCodeEngine(server, { onInline: (id, l) => links.push([id, l]) }).open(session, { permissionMode: "default" } as SessionOpts);
+  const restored = o.history && { id: "ses_parent", history: { messages: o.history, children: {}, forks: [], inlines: [], busy: false, permission: [], permissions: [], questions: [] } };
+  const run = createOpenCodeEngine(server, { onInline: (id, l) => links.push([id, l]) }).open(session, { permissionMode: "default", ...o.hooks } as SessionOpts, restored as never);
   run.begin();
   /** The running inline_task call of the parent, as OpenCode reports it. */
   const callRunning = (id = "call_1", input: Record<string, unknown> = INPUT) =>
     emit({ type: "message.part.updated", properties: { part: { id: `prt_${id}`, type: "tool", sessionID: "ses_parent", messageID: "msg_p", callID: id, tool: TOOL, state: { status: "running", input, time: { start: 1 } } } } });
-  return { run, calls, emit, emitted, asks, links, callRunning, onAbort: (f: () => void) => (abortHook = f), sent: (suffix: string) => calls.filter((c) => c.method === "POST" && c.path.endsWith(suffix)) };
+  /** The inline_task call of a background run: already completed with the placeholder result (the call returned at once). */
+  const callDone = (id = "call_1", taskId = "inl_a", input: Record<string, unknown> = INPUT) =>
+    emit({ type: "message.part.updated", properties: { part: { id: `prt_${id}`, type: "tool", sessionID: "ses_parent", messageID: "msg_p", callID: id, tool: TOOL, state: { status: "completed", input, output: JSON.stringify({ status: "running", background: true, id: taskId, title: "find foo", note: "n" }), time: { start: 1, end: 2 } } } } });
+  return { run, calls, emit, emitted, asks, cancels, links, states, setState: (v: string) => (state = v), setPending: (n: number) => (pending = n), callRunning, callDone, onAbort: (f: () => void) => (abortHook = f), sent: (suffix: string) => calls.filter((c) => c.method === "POST" && c.path.endsWith(suffix)) };
 }
 const asst = (emit: (p: Payload) => void, id = "msg_a1", extra: Record<string, unknown> = {}) => emit({ type: "message.updated", properties: { info: { id, sessionID: "ses_child", role: "assistant", providerID: "acme", modelID: "small", ...extra } } });
 const part = (emit: (p: Payload) => void, p: object) => emit({ type: "message.part.updated", properties: { part: p } });
@@ -309,5 +318,148 @@ describe("OpenCode inline task", () => {
     expect(res.text).toHaveLength(16_000);
     expect(res.text.endsWith("b".repeat(100))).toBe(true);
     expect(res.truncated).toBe(true);
+  });
+});
+
+describe("OpenCode background inline task (GH-1075)", () => {
+  const bg = (taskId = "inl_a", signal = new AbortController().signal) => ({ signal, input: INPUT, background: true, taskId });
+  const finishes = (_p: string, _b: unknown, emit: (p: Payload) => void) => queueMicrotask(() => (asst(emit), part(emit, toolPart("prt_g", "grep", { pattern: "foo" })), part(emit, text("prt_t", "found it")), part(emit, step("prt_s1", { reason: "stop" })), idle(emit)));
+  const parentPosts = (r: ReturnType<typeof rig>) => r.sent("/prompt_async").filter((c) => c.path === "/session/ses_parent/prompt_async");
+  const finals = (r: ReturnType<typeof rig>, id = "call_1") => r.emitted.filter((p) => p.type === "tool_result" && p.id === `${id}:result`).map((p) => JSON.parse((p as { output: string }).output));
+
+  it("finds its call by the task id in the placeholder (the call has completed), shows its steps under it, ends the card with the final result and posts the notice as a hidden turn", async () => {
+    const r = rig({ state: "idle", script: finishes });
+    r.callDone();
+    const res = await r.run.inlineTask(spec(), bg());
+    expect(res).toMatchObject({ status: "done", text: "found it" });
+    expect(r.emitted.filter((p) => p.parentId === "call_1").map((p) => p.type)).toEqual(["tool_call", "tool_result", "assistant_text"]);
+    expect(finals(r).at(-1)).toMatchObject({ status: "done", background: true, text: "found it", turns: 1 });
+    await vi.waitFor(() => expect(parentPosts(r)).toHaveLength(1));
+    const [post] = parentPosts(r);
+    expect(post!.body.parts).toEqual([{ id: expect.stringMatching(/^prt_/), type: "text", text: expect.stringContaining("<tool-use-id>call_1</tool-use-id>"), synthetic: true }]);
+    expect(post!.body.parts[0].text).toContain("<task-id>inl_a</task-id>");
+    expect(post!.body.parts[0].text).toContain("<status>completed</status>");
+    // The posted message starts a turn: the session shows running.
+    expect(r.states).toContain("running");
+  });
+
+  it("a notice that ends while a turn runs waits for the turn's end, then starts its own turn", async () => {
+    const r = rig({ state: "running", script: finishes });
+    r.callDone();
+    await r.run.inlineTask(spec(), bg());
+    expect(parentPosts(r)).toEqual([]);
+    r.emit({ type: "session.idle", properties: { sessionID: "ses_parent" } });
+    await vi.waitFor(() => expect(parentPosts(r)).toHaveLength(1));
+  });
+
+  it("stop (the model's, the card's) ends it stopped with no turn; the notice goes with the next prompt as a hidden part", async () => {
+    const r = rig({ state: "idle" });
+    r.callDone();
+    const done = r.run.inlineTask(spec(), bg());
+    await vi.waitFor(() => expect(r.sent("/prompt_async")).toHaveLength(1));
+    expect(r.run.inlineStop?.("inl_a")).toEqual({ status: "stopped" });
+    expect(await done).toMatchObject({ status: "stopped" });
+    expect(finals(r).at(-1)).toMatchObject({ status: "stopped", background: true });
+    expect(parentPosts(r)).toEqual([]);
+    r.run.prompt("next question");
+    await vi.waitFor(() => expect(parentPosts(r)).toHaveLength(1));
+    const parts = parentPosts(r)[0]!.body.parts as { text: string; synthetic?: boolean }[];
+    expect(parts.map((x) => [x.synthetic === true, x.text.startsWith("<task-notification>") ? "notice" : x.text])).toEqual([[true, "notice"], [false, "next question"]]);
+    expect(parts[0]!.text).toContain("<status>stopped</status>");
+  });
+
+  it("the parent's Stop leaves it running; the session counts as working until it ends", async () => {
+    const r = rig({ state: "idle" });
+    r.callDone();
+    const done = r.run.inlineTask(spec(), bg());
+    await vi.waitFor(() => expect(r.sent("/prompt_async")).toHaveLength(1));
+    expect(r.run.working()).toBe(true);
+    await r.run.interrupt();
+    expect(r.sent("/abort").filter((c) => c.path === "/session/ses_child/abort")).toEqual([]);
+    r.emit({ type: "message.updated", properties: { info: { id: "msg_a1", sessionID: "ses_child", role: "assistant" } } });
+    idle((p) => r.emit(p));
+    expect(await done).toMatchObject({ status: "done" });
+    expect(r.run.working()).toBe(false);
+  });
+
+  it("close stops the run silently: its child is aborted, no notice is posted", async () => {
+    const r = rig({ state: "idle" });
+    r.callDone();
+    const done = r.run.inlineTask(spec(), bg());
+    await vi.waitFor(() => expect(r.sent("/prompt_async")).toHaveLength(1));
+    await r.run.close();
+    expect(await done).toMatchObject({ status: "stopped" });
+    expect(r.sent("/abort").some((c) => c.path === "/session/ses_child/abort")).toBe(true);
+    expect(parentPosts(r)).toEqual([]);
+  });
+
+  it("inline_task_output reads progress while it runs and the result after it ended", async () => {
+    const r = rig({ state: "idle" });
+    r.callDone();
+    const done = r.run.inlineTask(spec({ title: "find foo" }), bg());
+    await vi.waitFor(() => expect(r.sent("/prompt_async")).toHaveLength(1));
+    asst((p) => r.emit(p));
+    part((p) => r.emit(p), toolPart("prt_g", "grep", { pattern: "foo" }));
+    expect(r.run.inlineOutput?.("inl_a")).toMatchObject({ status: "running", title: "find foo", steps: ["Grep: foo"] });
+    expect(r.run.inlineOutput?.("nope")).toBeUndefined();
+    part((p) => r.emit(p), text("prt_t", "found it"));
+    idle((p) => r.emit(p));
+    await done;
+    expect(r.run.inlineOutput?.("inl_a")).toMatchObject({ status: "done", result: { text: "found it" } });
+    expect(r.run.inlineStop?.("inl_a")).toMatchObject({ ended: true });
+  });
+
+  it("restore: a placeholder with no end ended with the daemon: the card ends stopped (orphan) and the next prompt carries the stopped notice", async () => {
+    const placeholder = JSON.stringify({ status: "running", background: true, id: "inl_old", title: "Run tests", note: "n" });
+    const history = [{ info: { id: "msg_a", role: "assistant" }, parts: [{ id: "prt_c", type: "tool", messageID: "msg_a", callID: "call_old", tool: TOOL, state: { status: "completed", input: INPUT, output: placeholder, time: { start: 1, end: 2 } } }] }];
+    const r = rig({ state: "idle", history });
+    expect(finals(r, "call_old").at(-1)).toMatchObject({ status: "stopped", background: true, orphan: true });
+    r.run.prompt("hello");
+    await vi.waitFor(() => expect(parentPosts(r)).toHaveLength(1));
+    const parts = parentPosts(r)[0]!.body.parts as { text: string; synthetic?: boolean }[];
+    expect(parts[0]).toMatchObject({ synthetic: true, text: expect.stringContaining("<tool-use-id>call_old</tool-use-id>") });
+    expect(parts[0]!.text).toContain("daemon restarted");
+    expect(parts.at(-1)).toMatchObject({ text: "hello" });
+  });
+
+  it("an ask of the run while the parent is idle names the background task; it is void when the run ends", async () => {
+    const r = rig({ state: "idle" });
+    r.callDone();
+    const done = r.run.inlineTask(spec(), bg());
+    await vi.waitFor(() => expect(r.sent("/prompt_async")).toHaveLength(1));
+    r.emit({ type: "permission.asked", properties: { id: "per_1", sessionID: "ses_child", permission: "bash", patterns: ["npm test"] } });
+    expect(r.asks[0]!.part).toMatchObject({ title: 'Background inline task "find foo" asks to use Bash' });
+    r.run.inlineStop?.("inl_a");
+    await done;
+    expect(r.cancels).toEqual([["per_1", "The inline task ended"]]);
+  });
+
+  it("a notice that waited behind a pending request goes when the request is answered", async () => {
+    const r = rig({ state: "idle", script: finishes });
+    r.callDone();
+    r.setPending(1);
+    await r.run.inlineTask(spec(), bg());
+    expect(parentPosts(r)).toEqual([]);
+    r.setPending(0);
+    r.run.idle();
+    await vi.waitFor(() => expect(parentPosts(r)).toHaveLength(1));
+  });
+
+  it("a turn that ends with a queued notice keeps its own end (limit stop, turn end) before the notice turn begins", async () => {
+    const hooks: [string, string][] = [];
+    let r!: ReturnType<typeof rig>;
+    const state = () => (r.states.at(-1) ?? "running");
+    r = rig({ state: "running", script: finishes, hooks: { onLimitStop: () => void hooks.push(["limit", state()]), onTurnEnded: () => void hooks.push(["ended", state()]) } });
+    r.callDone();
+    await r.run.inlineTask(spec(), bg());
+    expect(parentPosts(r)).toEqual([]);
+    // The parent turn hits a rate limit, then OpenCode goes idle: Session's setState("idle") calls run.idle() inside toIdle().
+    r.emit({ type: "session.error", properties: { sessionID: "ses_parent", error: { name: "APIError", data: { message: "Rate limit reached", statusCode: 429, responseHeaders: { "retry-after": "600" }, responseBody: '{"error":{"type":"rate_limit_error"}}' } } } });
+    r.emit({ type: "session.idle", properties: { sessionID: "ses_parent" } });
+    expect(hooks).toEqual([["limit", "idle"]]);
+    await vi.waitFor(() => expect(parentPosts(r)).toHaveLength(1));
+    // The notice turn has its own turn end: a prompt after a Stop waits for it.
+    expect(r.states.at(-1)).toBe("running");
+    expect((r.run as unknown as { turnEnd?: unknown }).turnEnd).toBeDefined();
   });
 });

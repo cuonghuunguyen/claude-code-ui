@@ -1,7 +1,7 @@
 // OpenCode 2 messages and events as Parts (docs/spec.md "OpenCode engine"): one stateful mapper for stored history and live events, so both give the same part
 // ids. User message = one `user_text` (id = message id); text and reasoning = `<assistant message id>:<text|reasoning>:<ordinal>` (the ordinal counts per kind inside
 // the message, as the `session.text.*` events do); a tool call's id = its call id. Shapes recorded in development-docs (planner-spike/v2-events.json).
-import type { Part, TodoItem, ToolStatus } from "@claude-ui/protocol";
+import { INLINE_TASK_TOOL, inlineNotice, inlinePlaceholderOf, type Part, type TodoItem, type ToolStatus } from "@claude-ui/protocol";
 import { canon, mapTool, pickCall } from "./opencode-parts.ts";
 import { FORK_TOOL } from "./opencode-fork.ts";
 
@@ -91,6 +91,8 @@ const outputOf = (content: unknown): string =>
 /** The first line of an error message: OpenCode may append stack lines. */
 export const failureText = (e: Failure | undefined) => (e?.message ?? "").split("\n")[0]!.trim() || e?.type || "OpenCode reported an error";
 
+const NOTICE_STATUS: Record<string, string> = { completed: "done", failed: "error", stopped: "stopped", limit: "limit", denied: "denied" };
+
 export class OpenCode2Mapper {
   /** `todos`: a completed `todowrite` call is also a `todo_update` (the session's own mapper only: inline and Fork runs must not replace the main agent's todo dock). */
   constructor(private readonly opts: { todos?: boolean } = {}) {}
@@ -108,6 +110,34 @@ export class OpenCode2Mapper {
   /** A revert cut at `id`: the prompts sent here from it on are hidden, a later read (redo) must show them again. Ids ascend with time (`opencode-id.ts`). */
   forgetFrom(id: string) {
     for (const o of this.own) if (o >= id) (this.own.delete(o), this.forgotten.add(o));
+  }
+
+  /** Background inline tasks (GH-1075): the call returned its placeholder; `inlineBg` = calls whose end was not seen (orphans after a restore), `inlineTaskCalls` task id -> call id, `inlineFinals` call id -> final output (a re-read placeholder shows it). */
+  private readonly inlineBg = new Map<string, { taskId: string; title: string }>();
+  private readonly inlineTaskCalls = new Map<string, string>();
+  private readonly inlineFinals = new Map<string, string>();
+  /** The call whose placeholder carries task id `taskId`. */
+  inlineTaskCall = (taskId: string) => this.inlineTaskCalls.get(taskId);
+  /** The daemon delivered the end of the run of `callId` itself: no orphan, and a re-read placeholder shows `output`. */
+  inlineFinal(callId: string, output: string) {
+    this.inlineFinals.set(callId, output);
+    this.inlineBg.delete(callId);
+  }
+  /** Restore: the background calls whose end is unknown and whose run is not live here (`live(taskId)`), once. */
+  orphans(live: (taskId: string) => boolean): { callId: string; taskId: string; title: string }[] {
+    const out = [...this.inlineBg].filter(([, v]) => !live(v.taskId)).map(([callId, v]) => ({ callId, ...v }));
+    for (const o of out) this.inlineBg.delete(o.callId);
+    return out;
+  }
+  /** An inline task's end notice (live inbox item or stored synthetic message): the call's tool_result with the final result; no user bubble. */
+  private inlineEnd(text: string): Part[] | undefined {
+    const n = inlineNotice(text);
+    if (!n?.toolUseId) return undefined;
+    this.inlineBg.delete(n.toolUseId);
+    const r = n.result ?? { status: NOTICE_STATUS[n.status], text: "", filesChanged: [] };
+    const output = JSON.stringify({ ...r, background: true });
+    this.inlineFinals.set(n.toolUseId, output);
+    return [{ type: "tool_result", id: `${n.toolUseId}:result`, toolUseId: n.toolUseId, output, isError: false }];
   }
 
   /** Background shells of the model (`shell` call with `background: true`): call id -> shell id, and how each shell ended. */
@@ -251,6 +281,7 @@ export class OpenCode2Mapper {
     for (const m of messages) if (m.type === "synthetic" && m.metadata?.source === "subagent") this.subagentNotice(m.metadata, m.text ?? "", m.time?.created);
     return messages.flatMap((m) => {
       if (m.type === "user") return this.user(m);
+      if (m.type === "synthetic" && (m.metadata?.source === "inline-task" || m.text?.startsWith("<task-notification>"))) return this.inlineEnd(m.text ?? "") ?? [];
       // A quick-compact digest (docs/spec.md "Quick compact"): the first message of the session, shown as the digest card.
       if (m.type === "synthetic" && m.metadata?.source === "quick-compact") return [{ type: "user_text", id: m.id, text: m.text ?? "", images: [] }];
       if (m.type === "shell" && m.shellID) return [bashPart({ id: m.shellID, command: m.command ?? "", status: m.status ?? "exited", exit: m.exit }, m.output?.output ?? "")];
@@ -283,6 +314,7 @@ export class OpenCode2Mapper {
     // A background shell's end notice starts OpenCode's next execution: no bubble, the call's card ends.
     if (item?.type === "synthetic" && item.payload?.metadata?.source === "shell") return this.shellNotice({ ...item.payload.metadata, output: noticeOutput(String(item.payload.text ?? "")) }, Date.now());
     if (item?.type === "synthetic" && item.payload?.metadata?.source === "subagent") return this.subagentNotice(item.payload.metadata, String(item.payload.text ?? ""), Date.now());
+    if (item?.type === "synthetic" && (item.payload?.metadata?.source === "inline-task" || String(item.payload?.text ?? "").startsWith("<task-notification>"))) return this.inlineEnd(String(item.payload?.text ?? "")) ?? [];
     if (item?.type !== "user" || this.own.has(data.inboxID)) return [];
     return [{ type: "user_text", id: data.inboxID, text: String(item.payload?.text ?? ""), images: [] }];
   }
@@ -340,7 +372,15 @@ export class OpenCode2Mapper {
     const out: Part[] = [call];
     if (status === "completed" || status === "error") {
       const error = status === "error";
-      const output = error ? [failureText(state.error), outputOf(state.content)].filter(Boolean).join("\n") : outputOf(state.content);
+      let output = error ? [failureText(state.error), outputOf(state.content)].filter(Boolean).join("\n") : outputOf(state.content);
+      // A background inline task's placeholder (GH-1075): the run is found by its task id; once the run ended the final output replaces a re-read placeholder.
+      const ph = tool === INLINE_TASK_TOOL && !error ? inlinePlaceholderOf(output) : undefined;
+      if (ph) {
+        this.inlineTaskCalls.set(ph.id, callId);
+        const final = this.inlineFinals.get(callId);
+        if (final) output = final;
+        else this.inlineBg.set(callId, { taskId: ph.id, title: ph.title });
+      }
       out.push({ type: "tool_result", id: `${callId}:result`, toolUseId: callId, output, isError: error });
       if (name === "todowrite" && status === "completed" && this.opts.todos) out.push({ type: "todo_update", id: `${callId}:todos`, items: todoItems2(parsed) });
     }
