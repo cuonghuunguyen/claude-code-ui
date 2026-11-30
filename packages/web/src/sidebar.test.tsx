@@ -922,6 +922,7 @@ describe("one repository on several Sides is one group (GH-591)", () => {
     expect(["m", "f", "w", "s"].map(badge)).toEqual([undefined, undefined, "WSL", "SSH"]);
     expect(el.querySelector('[data-session-id="w"] [data-testid="session-branch"]')).toBeNull();
     expect(el.querySelector('[data-session-id="w"]')!.getAttribute("aria-label")).toContain("WSL: Ubuntu");
+    expect(el.querySelector('[data-session-id="w"]')!.getAttribute("title")).toContain("WSL: Ubuntu");
     expect(suffix("m")).not.toContain("Mac");
   });
 

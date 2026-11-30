@@ -947,7 +947,7 @@ const SessionRow = memo(function SessionRow({
           data-worker={workerName}
           aria-label={(workerName ? [workerName, t("sidebar.worker"), stateName(st), place, unread && t("sidebar.unread")] : [displayTitle(s.title), stateText ?? label, branch && t("sidebar.branchNamed", { branch }), sideName, unread && t("sidebar.unread")]).filter(Boolean).join(", ")}
           onClick={() => onOpen(s.id)}
-          title={workerName ? `${displayTitle(s.title)}\n${s.cwd}` : stateText ? `${displayTitle(s.title)} (${stateText}${branch ? `, ${branch}` : ""})` : label ? `${displayTitle(s.title)} (${label})` : displayTitle(s.title)}
+          title={workerName ? `${displayTitle(s.title)}\n${s.cwd}` : stateText ? `${displayTitle(s.title)} (${[stateText, branch, sideName].filter(Boolean).join(", ")})` : label ? `${displayTitle(s.title)} (${label})` : displayTitle(s.title)}
         >
           <EngineTag engine={s.engine} />
           {workerName ? (
@@ -960,7 +960,7 @@ const SessionRow = memo(function SessionRow({
               <span className="flex min-w-0 items-baseline gap-1.5">
                 {loading ? <TitleSkeleton title={s.title} className="h-3.5 w-28" /> : <span className="min-w-0 truncate font-medium text-foreground">{displayTitle(s.title)}</span>}
                 {branch && <span className="min-w-0 shrink-[2] truncate text-muted-foreground text-xs" data-testid="session-branch">{branch}</span>}
-                {sideCwd && <span className="self-center"><SideBadge cwd={sideCwd} short /></span>}
+                {sideCwd && sideName && <span className="self-center"><SideBadge cwd={sideCwd} short /></span>}
               </span>
               <span className="truncate text-muted-foreground text-xs" data-testid="session-state">{stateText}</span>
             </span>
