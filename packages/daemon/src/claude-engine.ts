@@ -598,6 +598,8 @@ export class ClaudeSession implements EngineSession {
         // The SDK docs: updatedInput must carry the original questions next to the answers.
         return resolve({ behavior: "allow", updatedInput: { questions: (part as { questions: unknown }).questions, answers: r.answers } });
       case "cancel":
+      case "detach":
+        // A coordinator question: not a refusal, no interrupt; the model reads the message and ends its turn or goes on.
         return resolve({ behavior: "deny", message: r.message });
     }
   }

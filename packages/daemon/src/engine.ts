@@ -34,7 +34,8 @@ export type Reply =
   | { kind: "deny"; message?: string } // user "No"; no message stops the turn
   | { kind: "interrupt" } // Stop or Esc
   | { kind: "answer"; answers: Record<string, string>; choices?: Record<string, string[]> }
-  | { kind: "cancel"; message: string };
+  | { kind: "cancel"; message: string }
+  | { kind: "detach"; message: string }; // coordinator question: answer the tool call now; the user's answer comes later as a prompt
 
 /** The engine-specific half of a Session: the Session forwards its public calls here and calls the hooks. */
 export interface EngineSession {

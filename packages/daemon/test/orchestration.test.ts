@@ -9,7 +9,7 @@ import WebSocket from "ws";
 import type { Options, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type PermissionMode, type PushPayload, type ServerMessage } from "@claude-ui/protocol";
+import { ORCHESTRATION_NOTICE, QUESTION_ANSWER, TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type PermissionMode, type PushPayload, type ServerMessage } from "@claude-ui/protocol";
 import { INSTRUCTIONS, MAX_WAIT_MS, workerMode } from "../src/orchestration.ts";
 import { createDaemon } from "../src/server.ts";
 import { Session } from "../src/session.ts";
@@ -1270,6 +1270,64 @@ describe("orchestration", () => {
     expect(after).not.toHaveProperty("waitingForUser");
   });
 
+  it("a coordinator's own question does not block its turn: the turn ends, a worker's turn_end notice wakes it while the card is open, the answer arrives as a new turn; a plain session's question still blocks", async () => {
+    enable();
+    await closeAll();
+    const coord = await coordinator();
+    await call(coord, "worker_start", { name: "held", cwd: dirB, prompt: "hold" });
+    await c.request({ type: "session.subscribe", sessionId: coord, sinceSeq: 0 });
+    const evs = () => c.inbox.filter((m) => m.type === "event" && m.sessionId === coord) as Extract<ServerMessage, { type: "event" }>[];
+    const texts = (prefix: string) => evs().filter((m) => m.part.type === "user_text" && m.part.text.startsWith(prefix));
+    await c.request({ type: "session.prompt", sessionId: coord, text: "ask" });
+    const q = await pendingQ(coord);
+    expect(q).toMatchObject({ detached: true, settled: false });
+    await vi.waitFor(async () => expect(await state(coord)).toBe("idle"));
+    const notices = texts(ORCHESTRATION_NOTICE).length;
+    await call(coord, "worker_send", { name: "held", text: "end" });
+    await until(() => texts(ORCHESTRATION_NOTICE).length > notices);
+    expect(evs().some((m) => m.part.type === "question" && m.part.id === q.id && m.part.settled)).toBe(false);
+    expect((await ans(q.requestId)).result).toEqual({ settled: true });
+    expect((await settledQ(coord, q.id)).part).toMatchObject({ settled: true, detached: true });
+    await until(() => texts(QUESTION_ANSWER).length);
+    expect(texts(QUESTION_ANSWER)[0]!.part).toMatchObject({ text: expect.stringContaining('"Which package manager?"="npm"') });
+    // No workers: the question blocks as before.
+    const plain = await coordinator();
+    await c.request({ type: "session.prompt", sessionId: plain, text: "ask" });
+    const pq = await pendingQ(plain);
+    expect(pq.detached).toBeUndefined();
+    expect(await state(plain)).toBe("needs_input");
+    await ans(pq.requestId);
+  });
+
+  it("a daemon restart keeps a coordinator's open question answerable: the card shows again, the answer reaches the coordinator as a new turn, the stored question is dropped", async () => {
+    enable();
+    await closeAll();
+    const coord = await coordinator();
+    await call(coord, "worker_start", { name: "held2", cwd: dirB, prompt: "hold" });
+    await c.request({ type: "session.prompt", sessionId: coord, text: "ask" });
+    const q = await pendingQ(coord);
+    expect(q).toMatchObject({ detached: true, settled: false });
+    await vi.waitFor(async () => expect(await state(coord)).toBe("idle"));
+    const info = { sessionId: coord, cwd: dirA, summary: "c", lastModified: Date.now() };
+    const other = await start({ ...history, getSessionInfo: async (id: string) => (id === coord ? info : undefined) });
+    try {
+      const o = await client((other.address() as AddressInfo).port);
+      await o.request({ type: "session.subscribe", sessionId: coord, sinceSeq: 0 });
+      const ev = (f: (p: any) => boolean) => o.inbox.find((m) => m.type === "event" && m.sessionId === coord && f(m.part)) as any;
+      const card = await until(() => ev((p) => p.type === "question" && p.requestId === q.requestId && !p.settled));
+      expect(card.part).toMatchObject({ id: q.id, detached: true, questions: q.questions });
+      const before = runsOf(coord).length;
+      expect((await o.request({ type: "question.respond", requestId: q.requestId, answers: { "Which package manager?": "pnpm" } })).result).toEqual({ settled: true });
+      await until(() => ev((p) => p.type === "user_text" && p.text.startsWith(QUESTION_ANSWER)));
+      expect(ev((p) => p.type === "user_text" && p.text.startsWith(QUESTION_ANSWER)).part.text).toContain('"Which package manager?"="pnpm"');
+      await until(() => runsOf(coord).length > before);
+      await vi.waitFor(() => expect(JSON.parse(readFileSync(settingsFile, "utf8"))[coord].questions).toBeUndefined());
+      o.ws.close();
+    } finally {
+      other.close();
+    }
+  });
+
   it("a worker's permission request goes to the user the same way; worker_list shows tool and command; no worker_wait event, also for the old types", async () => {
     enable();
     await closeAll();
@@ -1353,6 +1411,7 @@ describe("orchestration", () => {
       Worker events arrive as a notice in this conversation. After worker_start or worker_send, end your turn; call worker_wait only after a notice (even a stale one), once per notice, never in a loop.
       A worker's permission request or question goes to the user, never to you: you get no event and no tool answers it. worker_list shows it as \`waitingForUser\` (kind, tool, summary). Check worker_list when a worker stays quiet for long. Do not ask the user in this chat to answer for the worker: the user sees the request in the worker's own session, in Focus and in a notification.
       A message starting with [claude-ui keep-warm] is not a worker event: reply "ok", call no tool, no worker_wait.
+      Your own AskUserQuestion does not block: the tool returns at once, the user's answer arrives later as a message starting with [claude-ui question answer]. Until then continue only work that does not depend on it.
       If you are a worker, the same rules hold for your workers; report to your coordinator with your RESULT block. A daemonNote in a result: the daemon runs older code; tell the user."
     `);
     const names = daemon.orchestration.tools("x").map((t) => t.name);
@@ -1924,6 +1983,33 @@ describe("orchestration /clear (GH-334)", () => {
     await until(() => runsOf(coord)[0]!.texts.some((t) => t.includes("Worker p: turn end")));
     expect(runs.filter((r) => r.options.resume === coord)).toEqual([]);
     expect((await call(heir, "worker_wait", { timeoutMs: 1000 })).events).toEqual([expect.objectContaining({ name: "p", type: "turn_end" })]);
+  });
+
+  it("/clear moves a coordinator's open question to the new session; after a daemon restart its answer reaches the new session, the old one does not resume", async () => {
+    enable();
+    const coord = await coordinator();
+    await call(coord, "worker_start", { name: "cq", cwd: dirB, prompt: "hold" });
+    await c.request({ type: "session.subscribe", sessionId: coord, sinceSeq: 0 });
+    await c.request({ type: "session.prompt", sessionId: coord, text: "ask" });
+    const q = await until(() => (c.inbox.find((m: any) => m.type === "event" && m.sessionId === coord && m.part.type === "question" && !m.part.settled) as any)?.part);
+    await settle(coord);
+    const heir = await clear(coord);
+    expect(link(heir).questions).toEqual([expect.objectContaining({ requestId: q.requestId, detached: true })]);
+    expect(link(coord).questions).toBeUndefined();
+    const t = (sessionId: string) => ({ sessionId, cwd: dirA, summary: sessionId, lastModified: 1 });
+    const other = await start({ ...history, listSessions: async () => [t(coord), t(heir)], getSessionInfo: async (id: string) => (id === coord || id === heir ? t(id) : undefined) });
+    try {
+      const o = await client((other.address() as AddressInfo).port);
+      await o.request({ type: "session.subscribe", sessionId: heir, sinceSeq: 0 });
+      await until(() => o.inbox.find((m: any) => m.type === "event" && m.sessionId === heir && m.part.type === "question" && m.part.requestId === q.requestId && !m.part.settled));
+      const before = runs.filter((r) => r.options.resume === coord).length;
+      expect((await o.request({ type: "question.respond", requestId: q.requestId, answers: { "Which package manager?": "pnpm" } })).result).toEqual({ settled: true });
+      await until(() => runs.some((r) => r.options.resume === heir));
+      expect(runs.filter((r) => r.options.resume === coord).length - before).toBe(0);
+      o.ws.close();
+    } finally {
+      other.close();
+    }
   });
 
   it("after /clear, worker_start through the query's own server links the new worker to the new session", async () => {

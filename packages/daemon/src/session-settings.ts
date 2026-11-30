@@ -1,5 +1,6 @@
 // sessions.json: each session's model, permission mode and effort for a restore after a restart (docs/spec.md "Sessions").
 import { createJsonFile } from "./json-file.ts";
+import type { Part } from "@claude-ui/protocol";
 import type { SessionSettings } from "./session.ts";
 
 /** sessions.json keeps the settings of this many sessions (most recently changed). */
@@ -26,6 +27,8 @@ export type Link = { coordinatorId?: string; name?: string; cwd?: string; port?:
   inlineOf?: { sessionId: string; callId: string; /** Call ids of the inline session the user denied (OpenCode stores them as aborted). */ denied?: string[] };
   /** GH-574: worker_start / worker_keep_open keepOpen: no auto-close after a turn. */
   keepOpen?: true;
+  /** GH-851: a coordinator's open detached questions (question parts): restored as open cards after a daemon restart, dropped once the answer is delivered. */
+  questions?: Extract<Part, { type: "question" }>[];
 };
 /** `saved`: when the entry last changed (ms); absent in files written before GH-91. */
 type Entry = Partial<SessionSettings> & Link & { saved?: number };

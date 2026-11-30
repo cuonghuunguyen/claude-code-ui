@@ -92,6 +92,8 @@ export const quickCompactOf = (text: string): { sourceId: string; summarised: bo
 };
 /** Prefix of the one-line message the daemon sends an idle coordinator to keep its prompt cache warm; shown like a notice. */
 export const ORCHESTRATION_KEEPWARM = "[claude-ui keep-warm]";
+/** Prefix of the message the daemon sends a coordinator with the user's answer to its detached question (`question.detached`); shown like a notice. */
+export const QUESTION_ANSWER = "[claude-ui question answer]";
 
 /**
  * `model` is a `ModelInfo.value` from models.list; "default" = the SDK default model. `effort`: "default" = the model's default.

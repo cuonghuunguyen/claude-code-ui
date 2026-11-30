@@ -160,6 +160,8 @@ export type Part = { parentId?: string } & (
       escalated?: boolean;
       /** Same as on `permission_request`. */
       at?: number;
+      /** Orchestration: a coordinator's question. The daemon already answered the tool call and the session is not `needs_input`; the user's answer goes to the session as a new prompt starting with `QUESTION_ANSWER`. */
+      detached?: true;
     }
   /** `working`: only with `idle`; a background task (subagent run, background shell) of the session's own query still runs (Session.working()). */
   | { type: "session_state"; id: string; state: SessionState; working?: true; /** The idle that ends a keep-warm tick turn (the daemon's own): it makes no session unread and no finished notification. */ keepWarm?: true }

@@ -85,6 +85,7 @@ export default {
   "session.question.otherLabel": "Other answer to: {question}",
   "session.question.otherPlaceholder": "Type your answer...",
   "session.question.dismissHint": "Dismiss (Esc): stops the turn",
+  "session.question.dismissDetachedHint": "Dismiss: tells the session you will not answer",
   "session.question.dismiss": "Dismiss",
   "session.question.back": "Back",
   "session.question.submit": "Submit",

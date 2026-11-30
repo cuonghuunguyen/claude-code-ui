@@ -54,7 +54,7 @@ import type {
   WorktreeStatusResult,
 } from "@claude-ui/protocol";
 import { rawItems } from "./transfer.ts";
-import { ALL_CAPABILITIES, capabilitiesOf, DEFAULT_ENGINE, engineCapabilities, engineOf, ENGINES, LOCAL_SIDE, isAttention, isPromptImage, MAX_UPLOAD_BYTES, ORCHESTRATION_KEEPWARM, ORCHESTRATION_NOTICE, PERMISSION_MODES, permissionModesFor, quickCompactOf, SESSION_MODES, type AsideOpenResult, type QuickCompactResult, type FsReadResult, type SearchHit, type SettingsResult, type ShellOutputResult, type UpdateCheckResult } from "@claude-ui/protocol";
+import { ALL_CAPABILITIES, capabilitiesOf, DEFAULT_ENGINE, engineCapabilities, engineOf, ENGINES, LOCAL_SIDE, isAttention, isPromptImage, MAX_UPLOAD_BYTES, ORCHESTRATION_KEEPWARM, ORCHESTRATION_NOTICE, PERMISSION_MODES, QUESTION_ANSWER, permissionModesFor, quickCompactOf, SESSION_MODES, type AsideOpenResult, type QuickCompactResult, type FsReadResult, type SearchHit, type SettingsResult, type ShellOutputResult, type UpdateCheckResult } from "@claude-ui/protocol";
 import { Conversation, ConversationContent, ConversationScrollButton } from "@/components/ai-elements/conversation";
 import { Shimmer } from "@/components/ai-elements/shimmer";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -135,7 +135,7 @@ import { disablePush, enablePush, pushSubscription, pushSupported, sendSubscript
 import { isUnread, loadSeen, loadShownActivity, pruneShownActivity, saveSeen, saveShownActivity, seenNow, tabTitle, tabUnread, type Seen } from "./unread.ts";
 import { PermissionPanel, type PermissionAnswer } from "./permission.tsx";
 import { QuestionMarker, QuestionPanel } from "./question.tsx";
-import { awaitingPermission, bashRunning, quickCompactGate, emptySession, pendingPermission, pendingQuestion, hitKey, partOf, shownState, timeline, turnText, withoutResultText, lastTextOf, stepCountOf, type SessionView, type TimelineItem, type ToolCall } from "./store.ts";
+import { awaitingPermission, bashRunning, quickCompactGate, emptySession, pendingPermission, pendingQuestion, hitKey, partOf, shownState, tabState, timeline, turnText, withoutResultText, lastTextOf, stepCountOf, type SessionView, type TimelineItem, type ToolCall } from "./store.ts";
 import { createSessionFollow, type Effect, type FollowHost } from "./session-follow.ts";
 import { FILE_LINK_PROPS, FileImageContext, FileLinkContext, resolveBareName } from "./file-links.tsx";
 import { AllowDeniedContext, AlwaysAllowDeniedContext, BackgroundShellContext, LocalSettingsFileContext, PlanTabContext, ViewerContext, isFileTarget, latestPlan, planOfPart, useOpenViewer, type OpenViewer, type ViewerState } from "./viewer.ts";
@@ -257,7 +257,7 @@ const TERMINAL_KEY = "claude-ui.terminalOpen";
 const PANEL_HIDDEN_KEY = "claude-ui.sidePanelHidden";
 const FILE_TREE_HIDDEN_KEY = "claude-ui.fileTreeHidden";
 /** The marker a coordinator's daemon-sent message starts with (a worker notice or a keep-warm message), else undefined. */
-const noticeMarker = (text: string) => [ORCHESTRATION_NOTICE, ORCHESTRATION_KEEPWARM].find((m) => text.startsWith(m));
+const noticeMarker = (text: string) => [ORCHESTRATION_NOTICE, ORCHESTRATION_KEEPWARM, QUESTION_ANSWER].find((m) => text.startsWith(m));
 const lastSegment = (p: string) => p.split(/[\\/]/).pop()!;
 type RemovingWt = { project: string; path: string; branch: string; status?: WorktreeStatusResult; cached?: WorktreeStatusResult; checking: boolean; error?: string };
 /** The remove dialog's text: Checking… (with the cached status and its age when there is one), the reason when blocked, the error, or the counts. */
@@ -1406,7 +1406,7 @@ export function App() {
       // Disconnected or resubscribing: the view may be of an earlier daemon run, the new one is on its way.
       const stale = !!v && (statusRef.current !== "connected" || follows.resyncing(id));
       const read = item && (v || closed) ? tabUnread(v, seenRef.current[id], item.lastActivity, shownAt(id)) : undefined;
-      return { id, state: busyList ? item.state : (shownState(v) ?? item?.state), loading: !follows.listFresh() || (!!item && !failed && (stale || (!v && !closed))), unknown: failed || (!!item && (!!v || closed) && read === undefined), unread: unreadRef.current.has(id) || read === true, draft: drafts.has(id), listed: !!item, archived: !!item?.archived, worker: !!item?.coordinatorId, transcript: !!item?.transcript, busy: !!v?.queue?.items.length || v?.continueAt !== undefined, lastUsed: usedAt(id) };
+      return { id, state: busyList ? item.state : (tabState(v) ?? item?.state), loading: !follows.listFresh() || (!!item && !failed && (stale || (!v && !closed))), unknown: failed || (!!item && (!!v || closed) && read === undefined), unread: unreadRef.current.has(id) || read === true, draft: drafts.has(id), listed: !!item, archived: !!item?.archived, worker: !!item?.coordinatorId, transcript: !!item?.transcript, busy: !!v?.queue?.items.length || v?.continueAt !== undefined, lastUsed: usedAt(id) };
     });
   }
   const cleanupCtx = (): CleanupContext => ({ activeId: ws.get().active, shown: splitOnRef.current && ws.get().split ? new Set(ws.get().split!.ids) : undefined, pinned: new Set(ws.get().pinned), listLoaded: listLoadedRef.current, now: Date.now() });
@@ -1931,7 +1931,7 @@ export function App() {
   const cleanupOpen = useRef(false);
   cleanupOpen.current = cleanup !== undefined;
   const compactGateOf = (s: SessionListItem) => compactGateFor(s.id, s.state);
-  const listState = (s: SessionListItem) => (s.coordinatorId ? workerState(s, views[s.id]) : (shownState(views[s.id]) ?? s.state));
+  const listState = (s: SessionListItem) => (s.coordinatorId ? workerState(s, views[s.id]) : (tabState(views[s.id]) ?? s.state));
   /** The last status of each worktree (warming, remove dialog), and the warm in flight: one at a time, once per 10 s per path. */
   const wtStatus = useRef(new Map<string, WorktreeStatusResult>());
   /** Stable identity: Clean up re-runs its scan (and the fetch) when `request` changes. */
@@ -2748,7 +2748,7 @@ export function App() {
   const dockedProps = (a: DockArea) => ({
     sessions: dockedHere(a).map((id): DockedSession => {
       const item = list.find((l) => l.id === id);
-      return { id, title: displayTitle(item?.title || titles[id] || "Untitled"), cwd: sessionOf(id)?.cwd, state: shownState(views[id]) ?? sessionOf(id)?.state, unread: unread.has(id) };
+      return { id, title: displayTitle(item?.title || titles[id] || "Untitled"), cwd: sessionOf(id)?.cwd, state: tabState(views[id]) ?? sessionOf(id)?.state, unread: unread.has(id) };
     }),
     activeSession: dockSelOf(a),
     onSelectSession: (id: string) => (ws.dispatch({ type: "pickDocked", area: a, id }), focusDockedPrompt(id)),
@@ -3956,7 +3956,7 @@ export function App() {
               if (pk) return { title: paneTitle(id), kind: pk, cwd: s?.cwd, ...groupInfo, worktree: s?.cwd ? worktreeName(s.cwd, worktrees) : undefined, unread: false, transcript: false };
               const item = list.find((l) => l.id === id);
               const raw = item?.title || titles[id] || "Untitled";
-              return { title: displayTitle(raw), titleLoading: titleLoading(raw, prompted.has(id)), cwd: s?.cwd, ...(keysFinal ? { group: g.key, groupLabel: g.label || undefined, groupSub: g.sub, groupColor: g.color || undefined, groupSides: g.multiSide } : { group: "" }), engine: engineOf(s ?? {}), worktree: s?.cwd ? worktreeName(s.cwd, worktrees) : undefined, state: shownState(views[id]) ?? s?.state, unread: unread.has(id), archived: item?.archived, transcript: item?.transcript, compactGate: compactGateFor(id, item?.state) };
+              return { title: displayTitle(raw), titleLoading: titleLoading(raw, prompted.has(id)), cwd: s?.cwd, ...(keysFinal ? { group: g.key, groupLabel: g.label || undefined, groupSub: g.sub, groupColor: g.color || undefined, groupSides: g.multiSide } : { group: "" }), engine: engineOf(s ?? {}), worktree: s?.cwd ? worktreeName(s.cwd, worktrees) : undefined, state: tabState(views[id]) ?? s?.state, unread: unread.has(id), archived: item?.archived, transcript: item?.transcript, compactGate: compactGateFor(id, item?.state) };
             }}
             renaming={renaming?.in === "tab" ? renaming.id : undefined}
             renamingFromMenu={renaming?.menu}
@@ -6036,7 +6036,7 @@ export function SessionPane({
         {permission ? (
           <PermissionPanel key={permission.id} part={permission} onRespond={(a) => onRespond(permission.requestId, a)} mode={modePicker} onStop={onInterrupt} />
         ) : question ? (
-          <QuestionPanel key={question.id} part={question} onAnswer={(a, c) => onAnswer(question.requestId, a, c)} onDismiss={onInterrupt} mode={modePicker} />
+          <QuestionPanel key={question.id} part={question} onAnswer={(a, c) => onAnswer(question.requestId, a, c)} onDismiss={question.detached ? () => onAnswer(question.requestId, {}, {}) : onInterrupt} mode={modePicker} />
         ) : current ? (
           <NotPromptable view={view} run={current} onOpen={onOpenRun} onStop={stopRun} stopping={!!stopOf && !stopOf.error} error={stopOf?.error} />
         ) : (

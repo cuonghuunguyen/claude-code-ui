@@ -60,7 +60,7 @@ import type { KeepAwake } from "./keep-awake.ts";
 import { EDITORS, type Launcher, type OpenCommand } from "./open-external.ts";
 import { createRouter, type Sides } from "./sides.ts";
 import { createListVersions } from "./list-versions.ts";
-import { createSessionSettings } from "./session-settings.ts";
+import { createSessionSettings, type Link } from "./session-settings.ts";
 import { createUploads } from "./uploads.ts";
 import { createFirstSend } from "./first-send.ts";
 import { createUpdater, type Updater } from "./update.ts";
@@ -389,6 +389,9 @@ export function createDaemon(opts: {
     allowBypass: opts.allowBypass,
     onFileEdit: (path: string, original: string) => localHistory.before(path, "agent", original),
     // `live` of the session list changed (CLI started or dropped).
+    detachQuestion: (id: string) => orchestration.detachesQuestion(id),
+    questionAnswered: (s: Session, text: string) => orchestration.questionAnswered(s.id, text),
+    detachedChanged: (id: string, open: NonNullable<Link["questions"]>) => saveSettings(() => settings.set(id, { questions: open.length ? open : undefined })),
     onLiveChange: (id: string) => {
       broadcast({ type: "sessions.changed" });
       orchestration.liveChanged(id);
@@ -410,6 +413,9 @@ export function createDaemon(opts: {
       track(heir);
       // Workers, queued events and the server's binding follow the live query (orchestration "/clear").
       orchestration.handOver(from.id, heir.id);
+      // GH-851: so are the coordinator's open questions (stored under the new id: a restart restores them there).
+      const moved = from.takeDetached();
+      if (moved.length) heir.restoreDetached(moved, true);
       broadcast({ type: "sessions.changed" });
     },
     worker: (id: string) => !!settings.get(id)?.coordinatorId,
@@ -1186,6 +1192,9 @@ export function createDaemon(opts: {
     s.subscribe(Infinity, (e) => observeBrief(s, e));
     s.subscribe(Infinity, (e) => orchestration.observe(s, e));
     s.subscribe(Infinity, () => touched.set(s.id, Date.now()));
+    // GH-851: a coordinator's question still open at the last daemon stop shows again.
+    const questions = settings.get(s.id)?.questions;
+    if (questions?.length) s.restoreDetached(questions);
     return s;
   }
 
@@ -2087,6 +2096,10 @@ export function createDaemon(opts: {
   // A side's start, failure or stop changes the side list every client shows.
   opts.sides?.onChange(() => (broadcast({ type: "sessions.changed" }), syncRunning()));
   http.once("listening", () => void cleanupAsides());
+  // GH-851: a coordinator with an open question from before the restart is loaded at once, so its card (Focus, tab state, push) shows before the user opens it.
+  http.once("listening", () => {
+    for (const [id, e] of settings.entries()) if (e.questions?.length) void findSession(id, true).catch((err) => console.warn(`session ${id}: restoring its open question failed:`, err));
+  });
   if (opts.warmUp) http.once("listening", () => void list().catch((e) => console.warn("warm-up list failed:", (e as Error).message)));
   /** This daemon has the session: live, or a transcript inside the roots. */
   // Local: live here, or stored here by the Engine the id's shape names (a Side holds the rest).

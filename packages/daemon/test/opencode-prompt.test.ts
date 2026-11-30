@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type Part, type ServerMessage } from "@claude-ui/protocol";
+import { QUESTION_ANSWER, TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type Part, type ServerMessage } from "@claude-ui/protocol";
 import { createProjects } from "../src/projects.ts";
 import { createSettings } from "../src/settings.ts";
 import { createDaemon } from "../src/server.ts";
@@ -18,6 +18,7 @@ import { markdownStylePluginDir, markdownStyleSystem } from "../src/markdown-sty
 import { visualizePluginDir, visualizeSystem } from "../src/visualize.ts";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { calls, fakeQuery } from "./fake-query.ts";
+import { DETACHED_RESULT } from "../src/coordinator-question.ts";
 
 const BIN = fileURLToPath(new URL("./fixtures/opencode/fake-opencode-bin.mjs", import.meta.url));
 const turn = (name: string) => fileURLToPath(new URL(`./fixtures/opencode/turn-${name}.json`, import.meta.url));
@@ -377,6 +378,25 @@ describe("OpenCode prompting", { timeout: TEST_MS }, () => {
     expect(nested.some((p) => p.type === "tool_call" && p.tool === "Read")).toBe(true);
     expect(nested.some((p) => p.type === "assistant_text")).toBe(true);
     expect(s.find("permission_request")).toMatchObject({ tool: "Bash", input: { command: "pwd" } });
+  });
+
+  it("a coordinator's question (GH-851) is answered to OpenCode at once with the detached text; the card stays open; the user's answer goes to the session as a prompt, not to OpenCode's question", async () => {
+    const d = await boot({ script: ["question"] });
+    vi.spyOn(d.http.orchestration, "detachesQuestion").mockReturnValue(true);
+    const s = await d.open();
+    await s.prompt("ask me");
+    await until(() => !!s.find("question"));
+    const q = s.find("question")!;
+    expect(q).toMatchObject({ detached: true, settled: false });
+    await until(() => d.requests("POST", `/question/${q.requestId}/reply`).length > 0);
+    expect(d.requests("POST", `/question/${q.requestId}/reply`)[0]!.body).toEqual({ answers: [[DETACHED_RESULT]] });
+    // OpenCode's question.replied does not settle the card: the user has not answered.
+    await until(() => !!s.find("permission_request"));
+    expect(s.last(q.id)).toMatchObject({ settled: false });
+    await d.ok({ type: "question.respond", requestId: q.requestId, answers: { [q.questions[0]!.question]: "Blue" } });
+    expect(s.last(q.id)).toMatchObject({ settled: true, detached: true });
+    await until(() => d.requests("POST", `/session/${s.id}/prompt_async`).some((r) => JSON.stringify(r.body).includes(QUESTION_ANSWER)));
+    expect(d.requests("POST", `/question/${q.requestId}/reply`)).toHaveLength(1);
   });
 
   it("Stop during a question rejects it and aborts; Stop mid-stream aborts, shows the interrupted marker and ends idle", async () => {
