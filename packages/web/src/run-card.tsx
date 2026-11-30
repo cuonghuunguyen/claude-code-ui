@@ -15,7 +15,8 @@ import type { Part } from "@claude-ui/protocol";
 import type { ToolCall } from "./store.ts";
 import { t as tr, useT } from "./i18n.ts";
 import { BackgroundButton, useExpanded } from "./tool-card.tsx";
-import { BackgroundShellContext, InlineMoveContext } from "./viewer.ts";
+import { BackgroundShellContext, InlineMoveContext, SessionEngineContext } from "./viewer.ts";
+import { ENGINE_NAME } from "./engine-tag.tsx";
 import { ConfirmDialog } from "./session-actions.tsx";
 import { duration } from "./agents.tsx";
 
@@ -77,6 +78,7 @@ export function runMeta({ model, turns, usage, elapsed }: Pick<RunCardProps, "mo
 
 export function RunCard({ id, label, summary, status, model, usage, elapsed, turns, filesChanged = [], result, steps, stepCount, stepsKept = true, onCancel, awaiting, onOpen, background, onBackground }: RunCardProps) {
   const t = useT();
+  const engine = ENGINE_NAME[use(SessionEngineContext)];
   const meta = runMeta({ model, turns, usage, elapsed });
   const active = status === "running" || status === "pending";
   const [stop, setStop] = useState<{ pending: boolean; error?: string }>();
@@ -154,7 +156,7 @@ export function RunCard({ id, label, summary, status, model, usage, elapsed, tur
         <ConfirmDialog
           open={confirm}
           title={t("session.run.stopTitle")}
-          description={t("session.run.stopBody", { summary })}
+          description={t("session.run.stopBody", { summary, engine })}
           confirm={t("session.run.stopConfirm")}
           destructive
           testId="run-stop"
@@ -236,6 +238,7 @@ export function InlineTaskCard({ call, result, awaiting, run }: { call: ToolCall
   // A background run (GH-1075): the call ended with its placeholder result; the run goes on until the final result replaces it.
   const active = call.status === "running" || call.status === "pending" || out?.status === "running";
   const [told, setTold] = useState(false);
+  const engine = ENGINE_NAME[use(SessionEngineContext)];
   const status: ToolStatus = out?.status === "running" ? "running" : active ? call.status : out?.status === "stopped" ? "stopped" : out?.status === "error" ? "error" : out?.status === "denied" ? "denied" : call.status;
   const note =
     out &&
@@ -263,7 +266,7 @@ export function InlineTaskCard({ call, result, awaiting, run }: { call: ToolCall
         <>
           {told && status === "stopped" && (
             <p data-testid="run-told" className="text-muted-foreground text-xs">
-              {t("files.shell.told")}
+              {t("files.inline.told", { engine })}
             </p>
           )}
           {note && (

@@ -217,7 +217,7 @@ export default {
   "session.run.truncated": "The result text was cut to its last part.",
   "session.run.background": "Background",
   "session.run.stopTitle": "Stop background inline task?",
-  "session.run.stopBody": "\"{summary}\" stops now. Claude is told on your next message.",
+  "session.run.stopBody": "\"{summary}\" stops now. {engine} is told on your next message.",
   "session.run.stopConfirm": "Stop",
   "session.run.daemonStopped": "The daemon stopped while this ran.",
   "session.run.closedStopped": "The session was closed while this ran.",

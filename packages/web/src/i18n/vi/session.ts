@@ -219,7 +219,7 @@ export default {
   "session.run.truncated": "Văn bản kết quả bị cắt, chỉ giữ phần cuối.",
   "session.run.background": "Nền",
   "session.run.stopTitle": "Dừng tác vụ inline chạy nền?",
-  "session.run.stopBody": "\"{summary}\" sẽ dừng ngay. Claude được báo ở tin nhắn tiếp theo của bạn.",
+  "session.run.stopBody": "\"{summary}\" sẽ dừng ngay. {engine} được báo ở tin nhắn tiếp theo của bạn.",
   "session.run.stopConfirm": "Dừng",
   "session.run.daemonStopped": "Daemon đã dừng khi tác vụ này đang chạy.",
   "session.run.closedStopped": "Phiên đã đóng khi tác vụ này đang chạy.",

@@ -1,5 +1,5 @@
 // Popup viewer targets (docs/spec.md "Session view UX"): what a card or a palette command opens.
-import { planOfCall, type Part } from "@claude-ui/protocol";
+import { planOfCall, type Engine, type Part } from "@claude-ui/protocol";
 import { createContext, useCallback, useRef } from "react";
 import type { SessionView, ToolCall } from "./store.ts";
 import { pendingPermission, wholeParts } from "./store.ts";
@@ -88,6 +88,8 @@ export type OpenViewer = (t: ViewerTarget, opener?: HTMLElement | null) => void;
 export const BackgroundShellContext = createContext<((toolUseId: string) => Promise<unknown>) | undefined>(undefined);
 /** Move to background of an inline task card (GH-1075): true for engines that can (Claude); the request is BackgroundShellContext's. */
 export const InlineMoveContext = createContext(false);
+/** The engine of the session the conversation shows (GH-1099): texts that name who is told of a stopped run. */
+export const SessionEngineContext = createContext<Engine>("claude");
 /** Allow and retry (GH-711) of a tool card the auto mode classifier denied: the session view's request for that call; absent = no button. */
 export const AllowDeniedContext = createContext<((toolUseId: string) => Promise<unknown>) | undefined>(undefined);
 /** Always allow (GH-756): saves the allow rule of that denied call for the scope, then retries it; absent = no button. */
