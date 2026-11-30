@@ -1261,11 +1261,11 @@ export function createDaemon(opts: {
       createInlineTask({
         enabled: () => appSettings.get().inlineTask.enabled,
         real: (p) => real(p) ?? p,
-        run: async (id, spec, signal, toolUseId, input) => {
+        run: async (id, spec, signal, toolUseId, input, moved) => {
           const s = sessions.get(id);
           if (!s) throw new ToolError("This engine cannot run inline tasks.");
           // Each Engine takes its own model from the setting when the spec names none.
-          return s.run.inlineTask(spec, { signal, toolUseId, input, settings: inlineTaskSettings(appSettings.get(), s.cwd) });
+          return s.run.inlineTask(spec, { signal, toolUseId, input, settings: inlineTaskSettings(appSettings.get(), s.cwd), moved });
         },
         start: (id, spec, toolUseId, input) => {
           const s = sessions.get(id);

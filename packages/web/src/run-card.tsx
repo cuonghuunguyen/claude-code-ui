@@ -14,7 +14,8 @@ import { MessageResponse } from "@/components/ai-elements/message";
 import type { Part } from "@claude-ui/protocol";
 import type { ToolCall } from "./store.ts";
 import { t as tr, useT } from "./i18n.ts";
-import { useExpanded } from "./tool-card.tsx";
+import { BackgroundButton, useExpanded } from "./tool-card.tsx";
+import { BackgroundShellContext, InlineMoveContext } from "./viewer.ts";
 import { ConfirmDialog } from "./session-actions.tsx";
 import { duration } from "./agents.tsx";
 
@@ -54,6 +55,8 @@ export type RunCardProps = {
   awaiting?: boolean;
   /** Started with run_in_background (GH-1075): a Background badge in the header while it runs, and Stop asks first. */
   background?: boolean;
+  /** Move to background (GH-1075): the Run in background button while the run is a foreground run; a rejection shows as an alert. */
+  onBackground?: () => Promise<unknown>;
   /** Opens the run's subagent view (Open button right of the header, as on a subagent group). */
   onOpen?: () => void;
 };
@@ -72,12 +75,13 @@ export function runMeta({ model, turns, usage, elapsed }: Pick<RunCardProps, "mo
     .join(" · ");
 }
 
-export function RunCard({ id, label, summary, status, model, usage, elapsed, turns, filesChanged = [], result, steps, stepCount, stepsKept = true, onCancel, awaiting, onOpen, background }: RunCardProps) {
+export function RunCard({ id, label, summary, status, model, usage, elapsed, turns, filesChanged = [], result, steps, stepCount, stepsKept = true, onCancel, awaiting, onOpen, background, onBackground }: RunCardProps) {
   const t = useT();
   const meta = runMeta({ model, turns, usage, elapsed });
   const active = status === "running" || status === "pending";
   const [stop, setStop] = useState<{ pending: boolean; error?: string }>();
   const [confirm, setConfirm] = useState(false);
+  const [moving, setMoving] = useState<{ error?: string }>();
   const stepsOpen = useExpanded(`${id}:steps`, awaiting);
   const lost = stepCount === 0 && !stepsKept;
   const doStop = () => {
@@ -104,6 +108,15 @@ export function RunCard({ id, label, summary, status, model, usage, elapsed, tur
             <LayersIcon aria-hidden className="size-3" />
             {t("session.run.background")}
           </span>
+        )}
+        {active && onBackground && (
+          <BackgroundButton
+            pending={!!moving && !moving.error}
+            onClick={() => {
+              setMoving({});
+              onBackground().catch((e: Error) => setMoving({ error: e.message }));
+            }}
+          />
         )}
         {active && onCancel && (
           <button
@@ -148,6 +161,11 @@ export function RunCard({ id, label, summary, status, model, usage, elapsed, tur
           onCancel={() => setConfirm(false)}
           onConfirm={() => (setConfirm(false), doStop())}
         />
+      )}
+      {onBackground && moving?.error && (
+        <p role="alert" data-testid="run-in-background-error" className="px-3 pb-1 text-destructive text-xs [overflow-wrap:anywhere]">
+          {t("session.toolCard.backgroundFailed", { error: moving.error })}
+        </p>
       )}
       {stop?.error && (
         <p role="alert" data-testid="run-stop-error" className="px-3 pb-1 text-destructive text-xs [overflow-wrap:anywhere]">
@@ -211,8 +229,10 @@ const LIMIT_NOTE = { turns: "session.run.limitTurns", tokens: "session.run.limit
 export function InlineTaskCard({ call, result, awaiting, run }: { call: ToolCall; result?: Extract<Part, { type: "tool_result" }>; awaiting?: boolean; run?: RunSteps }) {
   const t = useT();
   const stop = use(StopRunContext);
+  const toBackground = use(BackgroundShellContext);
+  const canMove = use(InlineMoveContext);
   const out = result && inlineTaskResult(result.output);
-  const input = (call.input ?? {}) as { model?: unknown; maxTurns?: unknown };
+  const input = (call.input ?? {}) as { model?: unknown; maxTurns?: unknown; run_in_background?: unknown };
   // A background run (GH-1075): the call ended with its placeholder result; the run goes on until the final result replaces it.
   const active = call.status === "running" || call.status === "pending" || out?.status === "running";
   const [told, setTold] = useState(false);
@@ -236,6 +256,8 @@ export function InlineTaskCard({ call, result, awaiting, run }: { call: ToolCall
       stepsKept={(run?.hasParts ?? true) || active}
       awaiting={awaiting}
       background={out?.background}
+      // A foreground run (no result yet): the card's Run in background button (GH-1075).
+      onBackground={toBackground && canMove && !out && !result && call.status === "running" && !input.run_in_background ? () => toBackground(call.toolUseId) : undefined}
       onCancel={stop && (() => Promise.resolve(stop(call.toolUseId)).then(() => out?.background && setTold(true)))}
       result={
         <>

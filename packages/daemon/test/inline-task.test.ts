@@ -13,7 +13,7 @@ writeFileSync(join(cwd, "a.ts"), "export const a = 1;\n");
 mkdirSync(join(cwd, "sub"));
 writeFileSync(join(cwd, "sub", "b.txt"), "bee");
 
-type Call = { sessionId: string; spec: InlineSpec; signal: AbortSignal; toolUseId?: string; input: Record<string, unknown> };
+type Call = { sessionId: string; spec: InlineSpec; signal: AbortSignal; toolUseId?: string; input: Record<string, unknown>; moved?: () => void };
 type Mine = { output?: (sessionId: string, id: string) => InlineTaskOutput | undefined; stop?: (sessionId: string, id: string) => { status: string; ended?: true } | undefined };
 function make(over: Mine & { enabled?: () => boolean; run?: (c: Call) => Promise<InlineResult>; start?: (c: Call) => Promise<InlineResult> } = {}) {
   const calls: Call[] = [];
@@ -27,8 +27,8 @@ function make(over: Mine & { enabled?: () => boolean; run?: (c: Call) => Promise
         return p;
       }
     },
-    run: async (sessionId, spec, signal, toolUseId, input) => {
-      const c = { sessionId, spec, signal, toolUseId, input };
+    run: async (sessionId, spec, signal, toolUseId, input, moved) => {
+      const c = { sessionId, spec, signal, toolUseId, input, moved };
       calls.push(c);
       return over.run ? over.run(c) : RESULT;
     },
@@ -216,6 +216,42 @@ describe("inline_task group", () => {
         },
       });
       for (let i = 0; i < 4; i++) await expect(call({ prompt: "p", run_in_background: true })).rejects.toThrow(/OpenCode/);
+    });
+    it("move to background (GH-1075): the engine's `moved` returns the placeholder while the run goes on; the slot frees at run end; the call's end no longer stops the run", async () => {
+      const ends: ((r: InlineResult) => void)[] = [];
+      const { call, calls } = make({ run: () => new Promise((r) => ends.push(r)) });
+      const ctrl = new AbortController();
+      const first = call({ prompt: "Run the tests\nall", mcp: [] }, { toolUseId: "toolu_fg", signal: ctrl.signal });
+      await vi.waitFor(() => expect(calls).toHaveLength(1));
+      let settled = false;
+      void first.then(() => (settled = true));
+      await Promise.resolve();
+      expect(settled).toBe(false);
+      calls[0]!.moved!();
+      expect(await first).toEqual({ status: "running", background: true, id: "toolu_fg", title: "Run the tests", note: expect.stringMatching(/notice/) });
+      ctrl.abort(); // the call returned: its signal ends
+      expect(calls[0]!.signal.aborted).toBe(false);
+      const more = [call({ prompt: "p" }), call({ prompt: "p" })];
+      await expect(call({ prompt: "p" })).rejects.toThrow(/3/); // the moved run still holds its slot
+      ends[0]!(RESULT); // the moved run ends
+      await new Promise((r) => setTimeout(r, 0));
+      const next = call({ prompt: "p" }); // the slot is free again
+      await vi.waitFor(() => expect(calls).toHaveLength(4));
+      for (const e of ends.slice(1)) e(RESULT);
+      await Promise.all([...more, next]);
+    });
+    it("a foreground call aborted before any move stops the run through its own signal; a late `moved` call is ignored", async () => {
+      const { call, calls } = make({ run: (c) => new Promise((_, rej) => c.signal.addEventListener("abort", () => rej(new Error("stopped")))) });
+      const ctrl = new AbortController();
+      const p = call({ prompt: "p" }, { signal: ctrl.signal });
+      await vi.waitFor(() => expect(calls).toHaveLength(1));
+      ctrl.abort();
+      await expect(p).rejects.toThrow("stopped");
+      expect(calls[0]!.signal.aborted).toBe(true);
+      const done = make();
+      expect(await done.call({ prompt: "p" })).toEqual(RESULT);
+      done.calls[0]!.moved!(); // late: nothing happens
+      expect(await done.call({ prompt: "p" })).toEqual(RESULT); // the slot is free and the group works on
     });
     it("a run that throws frees its slot", async () => {
       const { call } = make({ run: () => Promise.reject(new Error("boom")) });

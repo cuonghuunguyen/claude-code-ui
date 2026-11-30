@@ -40,6 +40,8 @@ export type InlineHooks = {
   background?: boolean;
   /** Background run: called after each message of the run with its progress (`inline_task_output`). */
   progress?: (p: InlineProgress) => void;
+  /** Foreground (GH-1075, move to background): the engine calls it once when it moved the run to the background; the tool call then returns its placeholder. */
+  moved?: () => void;
 };
 export type InlineStatus = "done" | "limit" | "stopped" | "error" | "denied";
 export type InlineResult = {

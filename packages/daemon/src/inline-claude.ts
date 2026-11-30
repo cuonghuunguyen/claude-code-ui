@@ -58,6 +58,11 @@ export type InlineClaudeDeps = {
   /** Abort per running call id (ClaudeSession.stopSubagent, close). */
   runs: Map<string, () => void>;
   limits?: { timeoutMs?: number; outputTokens?: number };
+  /**
+   * The time limit came (GH-1075, move to background): returns the ms the run may go on (the engine moved it to the background), or undefined
+   * to stop it as `limit: time`. Asked once.
+   */
+  onTimeLimit?: () => number | undefined;
 };
 
 /** `git status --porcelain=v1 -z` of the repository holding `cwd`, absolute paths; undefined outside a repository or when git fails. */
@@ -205,7 +210,11 @@ export async function runInlineClaude(deps: InlineClaudeDeps, spec: InlineSpec, 
   const onAbort = () => stop({ status: "stopped" });
   hooks.signal.addEventListener("abort", onAbort, { once: true });
   deps.runs.set(key, onAbort);
-  const timer = setTimeout(() => stop({ status: "limit", limit: "time" }), deps.limits?.timeoutMs ?? INLINE_TIMEOUT_MS);
+  let timer = setTimeout(() => {
+    const more = deps.onTimeLimit?.();
+    if (more) timer = setTimeout(() => stop({ status: "limit", limit: "time" }), more);
+    else stop({ status: "limit", limit: "time" });
+  }, deps.limits?.timeoutMs ?? INLINE_TIMEOUT_MS);
   const maxOutput = deps.limits?.outputTokens ?? INLINE_OUTPUT_TOKENS;
 
   const usages = new Map<string, { input: number; output: number; cacheRead: number; cacheWrite: number }>();

@@ -52,7 +52,7 @@ import { interleaveRuns, type TranscriptEnd } from "./transcript.ts";
 import { gap, type CompactPlan, type Engine, type EngineSession, type Reply, type Restored } from "./engine.ts";
 import { markInlineStopped, openInlineTranscript, readInlineStopped, type InlineStopReason } from "./inline-transcript.ts";
 import { gitDirty, runInlineClaude, type InlineBridge } from "./inline-claude.ts";
-import { INLINE_BACKGROUND_TIMEOUT_MS, INLINE_ENDED_KEEP, INLINE_ENDED_KEEP_MS, type InlineHooks, type InlineProgress, type InlineResult, type InlineSpec, type InlineTaskOutput } from "./inline-types.ts";
+import { INLINE_BACKGROUND_TIMEOUT_MS, INLINE_TIMEOUT_MS, INLINE_ENDED_KEEP, INLINE_ENDED_KEEP_MS, type InlineHooks, type InlineProgress, type InlineResult, type InlineSpec, type InlineTaskOutput } from "./inline-types.ts";
 import type { Session, SessionOpts, SessionSettings } from "./session.ts";
 import { isVisualizeWrite } from "./visualize-write.ts";
 
@@ -284,6 +284,8 @@ export class ClaudeSession implements EngineSession {
   private notices: { turn: boolean; content: string }[] = [];
   /** Background inline runs (GH-1075) by call id. `silent`: close or /clear stopped it; its end sends no notice. `progress`: the runner's latest (`inline_task_output`). */
   private readonly bgInline = new Map<string, BgInline>();
+  /** Foreground inline runs that can still move to the background (GH-1075 slice 5), by call id: the card's button and the time limit. */
+  private readonly fgInline = new Map<string, () => boolean>();
   /** Restore: background inline calls that ended with the daemon; the first prompt tells the model (GH-1075). */
   private orphans: { id: string; title: string; reason?: InlineStopReason }[] = [];
   /**
@@ -1053,11 +1055,39 @@ export class ClaudeSession implements EngineSession {
 
   /** Inline task (GH-734): a minimized query on a small model; its steps are child parts of the running `inline_task` call. */
   inlineTask = (spec: InlineSpec, hooks: InlineHooks): Promise<InlineResult> => {
-    if (!hooks.background) return this.runInline(spec, hooks);
-    // Background (GH-1075): the call already returned its placeholder; the end updates the card and sends the notice.
     const id = hooks.toolUseId;
-    if (!id) return Promise.reject(new ToolError("A background inline task needs its call id."));
+    const failed = (e: unknown, t0: number): InlineResult => ({ status: "error", error: (e as Error).message || String(e), text: "", model: spec.model ?? hooks.settings?.model ?? "haiku", turns: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, filesChanged: [], durationMs: Date.now() - t0 });
     const t0 = Date.now();
+    if (!hooks.background) {
+      if (!id || !hooks.moved) return this.runInline(spec, hooks);
+      // Foreground (GH-1075 slice 5): it can move to the background (the card's button, or the time limit): then it is a background run.
+      const entry: BgInline = { title: spec.title, startedAt: t0, model: spec.model ?? hooks.settings?.model ?? "haiku" };
+      let moved = false;
+      let over = false;
+      const move = () => {
+        // `inlineRuns` ends with the query, before the stored steps and the git state are read: past that the result is on its way.
+        if (moved || over || !this.inlineRuns.has(id)) return false;
+        moved = true;
+        this.fgInline.delete(id);
+        this.bgInline.set(id, entry);
+        hooks.moved!();
+        return true;
+      };
+      this.fgInline.set(id, move);
+      const end = () => ((over = true), this.fgInline.delete(id));
+      return this.runInline(spec, { ...hooks, progress: (p) => (entry.progress = p) }, () => (move() || moved ? INLINE_BACKGROUND_TIMEOUT_MS - INLINE_TIMEOUT_MS : undefined)).then(
+        (r) => (end(), moved && this.inlineEnded(id, entry, r), r),
+        (e: unknown) => {
+          end();
+          if (!moved) throw e;
+          const r = failed(e, t0);
+          this.inlineEnded(id, entry, r);
+          return r;
+        },
+      );
+    }
+    // Background (GH-1075): the call already returned its placeholder; the end updates the card and sends the notice.
+    if (!id) return Promise.reject(new ToolError("A background inline task needs its call id."));
     const entry: BgInline = { title: spec.title, startedAt: t0, model: spec.model ?? hooks.settings?.model ?? "haiku" };
     this.bgInline.set(id, entry);
     return this.runInline(spec, { ...hooks, progress: (p) => (entry.progress = p) })
@@ -1083,10 +1113,9 @@ export class ClaudeSession implements EngineSession {
     if (this.session.currentState() === "idle") this.session.setState("idle");
   }
 
-  private runInline(spec: InlineSpec, hooks: InlineHooks): Promise<InlineResult> {
+  private runInline(spec: InlineSpec, hooks: InlineHooks, onTimeLimit?: () => number | undefined): Promise<InlineResult> {
     // The Settings model applies when the spec names none.
     const model = spec.model ?? hooks.settings?.model;
-    const background = hooks.background ? spec.title : undefined;
     return runInlineClaude(
       {
         query: (p) => (this.opts.query ?? sdkQuery)(p as never),
@@ -1107,7 +1136,12 @@ export class ClaudeSession implements EngineSession {
         supportsAuto: (m) => !!this.opts.supportsAuto?.(m, this.cwd),
         defaultModel: () => "haiku", // server.ts fills spec.model from Settings.inlineTask.model
         emit: (p) => this.session.emit(p),
-        canUseTool: (tool, input, o, bridge) => this.askPermission(tool, input, o, background === undefined ? bridge : { ...bridge, background }),
+        // Read at each ask: a foreground run moved to the background asks as one.
+        // A getter: an ask open at the move answers as a background run's too (the parent's Stop must not stop the moved run).
+        canUseTool: (tool, input, o, bridge) => {
+          const id = hooks.toolUseId;
+          return this.askPermission(tool, input, o, Object.defineProperty({ ...bridge }, "background", { enumerable: true, get: () => (id && this.bgInline.has(id) ? spec.title : undefined) }));
+        },
         gitDirty,
         env: () => this.cliEnv(),
         runs: this.inlineRuns,
@@ -1116,6 +1150,7 @@ export class ClaudeSession implements EngineSession {
           return dir ? openInlineTranscript({ dir, sessionId: this.id, cwd: this.cwd, toolUseId, description: title }) : undefined;
         },
         ...(hooks.background && { limits: { timeoutMs: INLINE_BACKGROUND_TIMEOUT_MS } }),
+        ...(onTimeLimit && { onTimeLimit }),
       },
       model ? { ...spec, model } : spec,
       hooks,
@@ -1168,8 +1203,10 @@ export class ClaudeSession implements EngineSession {
     return true;
   }
 
-  /** Run in background (GH-440): `backgroundTasks()` of the Bash call `toolUseId`, or the running bash mode command with that part id (GH-485). False without a live query or when the CLI runs no foreground task of that call. */
+  /** Run in background (GH-440; GH-1075: also a foreground inline task): `backgroundTasks()` of the Bash call `toolUseId`, or the running bash mode command with that part id (GH-485). False without a live query or when the CLI runs no foreground task of that call. */
   async backgroundShell(toolUseId: string): Promise<boolean> {
+    const inline = this.fgInline.get(toolUseId);
+    if (inline) return inline();
     if (this.bashRun?.id === toolUseId) return this.bashRun.toBackground(), true;
     return this.query ? this.query.backgroundTasks(toolUseId) : false;
   }
