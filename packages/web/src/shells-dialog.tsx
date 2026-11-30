@@ -81,7 +81,7 @@ function InlineRow({ task, stop, show }: { task: InlineTask; stop?: (toolUseId: 
   return (
     <li data-testid="inline-row" data-status={task.status} className="flex flex-col">
       <div className="flex items-center gap-1">
-        <button type="button" data-testid="inline-show" className={ROW} onClick={() => show?.(task.call.toolUseId)}>
+        <button type="button" data-testid="inline-show" className={`${ROW} min-w-0 flex-1`} onClick={() => show?.(task.call.toolUseId)}>
           <span className="flex min-w-0 flex-1 flex-col text-sm">
             <span data-testid="inline-title" className="[overflow-wrap:anywhere] max-md:line-clamp-3 md:truncate">
               {title}

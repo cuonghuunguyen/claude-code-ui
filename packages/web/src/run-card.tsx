@@ -193,7 +193,9 @@ export function RunCard({ id, label, summary, status, model, usage, elapsed, tur
 export function openRun(id: string, tries = 40): void {
   const card = [...document.querySelectorAll<HTMLElement>("[data-run-id]")].find((e) => e.dataset.runId === id);
   if (!card) return void (tries > 0 && setTimeout(() => openRun(id, tries - 1), 50));
-  if (card.dataset.state === "closed") card.querySelector<HTMLElement>("button")?.click();
+  // The trigger says whether the card is open (the collapsible's state attribute differs by library version).
+  const trigger = card.querySelector<HTMLElement>("button[aria-expanded]");
+  if (trigger?.getAttribute("aria-expanded") === "false") trigger.click();
   card.scrollIntoView({ block: "center", behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "instant" : "auto" });
 }
 
