@@ -102,10 +102,23 @@ export function modeBlock(mode: PermissionMode, always: Rule[], agentRules: Rule
   // A read-only Aside: the last matching rule hides edit, write and apply_patch, whatever the mode allows.
   return [marker(`mode:${mode}`), ...(agent ? [marker(`agent:${agent}`)] : []), ...rules, ...agentRules, ...orchestration, ...(readOnly ? [star("edit", "deny")] : []), marker("always"), ...always, ...denialTail(always, agentRules, readOnly)];
 }
-/** The agent's and the Aside's denials again after the always rules (last match wins), so an always-allow rule never beats them (GH-705). */
+/** OpenCode's wildcard: `*` any text, `?` one character, the whole name must match. */
+const wild = (pattern: string, name: string) => new RegExp(`^${pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".")}$`, "s").test(name);
+/**
+ * The agent's and the Aside's denials again after the always rules (last match wins), so an always-allow rule never beats them (GH-705). The repeated
+ * denials include the agent's `ask` rules after its deny; an always rule that the denials answer with `ask` (not `deny`) is appended once more, so
+ * Always allow holds there (GH-713).
+ */
 export const denialTail = (always: readonly Rule[], agentRules: Rule[], readOnly: boolean): Rule[] => {
   const denials = [...agentRules, ...(readOnly ? [star("edit", "deny")] : [])];
-  return always.length && denials.length ? [marker("denials"), ...denials] : [];
+  if (!always.length || !denials.length) return [];
+  // An always rule answered with `ask` comes again, followed by the denials after that ask: they may overlap its wildcard (`git push *` vs `git push --force*`).
+  // Ordered by the position of the ask, so a later group's denials never re-ask an earlier always rule.
+  const again = always
+    .map((a) => ({ a, k: denials.map((d) => wild(d.permission, a.permission) && wild(d.pattern, a.pattern)).lastIndexOf(true) }))
+    .filter(({ k }) => k >= 0 && denials[k]!.action === "ask")
+    .sort((x, y) => x.k - y.k);
+  return [marker("denials"), ...denials, ...again.flatMap(({ a, k }) => [a, ...denials.slice(k + 1)])];
 };
 const lastMarker = (rules: readonly Rule[], test: (pattern: string) => boolean) => rules.map((r) => r.permission === MARK && test(r.pattern)).lastIndexOf(true);
 /** The "always allow" rules of a session: the ones after the last `always` marker, up to the next marker (`denials`). */
