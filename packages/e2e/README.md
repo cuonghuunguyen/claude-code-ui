@@ -43,7 +43,7 @@ Everything after `--` goes to `playwright test`. Environment:
 
 1. `npm run e2e:steps`: reuse a step when one fits.
 2. Otherwise add it to the matching `steps/*.steps.ts` (`app`, `composer`, `permission`, `daemon`, `layout`, `evidence`); shared locators and flows live in `support/ui.ts` and `support/flow.ts`. Keep the vocabulary small and the steps worded as what the user does or sees.
-3. Pure helpers (ports, kill command, paths) go in `support/` without a Playwright import. They have no unit test; the scenarios exercise them (`docs/testing.md`).
+3. Pure helpers (ports, kill command, paths) go in `support/` without a Playwright import and get a vitest test in `test/` (`npm test` runs those).
 4. Every scenario ends with `Then I capture "<name>"`.
 
 ## Debug loop
