@@ -4,6 +4,7 @@
 // Below md the strip collapses into a switcher (a Select showing the active tab).
 // Pinned tabs (GH-359): icon only, first in their group. Tab context menu: Close others / to the right / all, Reopen closed tab, Copy session ID / cwd path, Reveal in sidebar (GH-359), Clean up tabs submenu (GH-378); Shift+F10 or the ContextMenu key opens it.
 // Clean up tabs by rule (GH-378): tab menu submenu, group chip "Clean up group", long press (or right click) on the phone close button.
+import type { QuickCompactGate } from "./store.ts";
 import { Fragment, createContext, memo, use, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties, type DragEvent, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import { ContextMenu } from "@base-ui/react/context-menu";
 import { Menu } from "@base-ui/react/menu";
@@ -48,7 +49,7 @@ export type TabInfo = {
   /** The session's Engine: named in the tooltip and label of a tab that shows its Side badge. */
   engine?: Engine;
   /** "<project> · <branch>" of a session in a linked worktree: a tooltip line. */
-  worktree?: string; state?: SessionState; unread: boolean; archived?: boolean;
+  worktree?: string; state?: SessionState; compactGate?: QuickCompactGate; unread: boolean; archived?: boolean;
   transcript?: boolean;
   /** Prompted but the SDK title is not there yet (GH-133): the title shows a skeleton. */
   titleLoading?: boolean;
@@ -1386,7 +1387,7 @@ function Tab({
                 <ContextMenu.Separator className="-mx-1 my-1 h-px bg-border" />
                 <Items
                   kind="context"
-                  target={{ title: t.title, archived: !!t.archived, busy: t.state === "running" || t.state === "needs_input", transcript: t.transcript !== false }}
+                  target={{ title: t.title, archived: !!t.archived, busy: t.state === "running" || t.state === "needs_input", transcript: t.transcript !== false, compactGate: t.compactGate }}
                   onAction={onAction}
                 />
               </>

@@ -72,6 +72,17 @@ export const bashRunning = (s: SessionView) => [...s.parts.values()].some((p) =>
 /** The state tabs, sidebar and header show: an idle session in which a terminal CLI turn or background work runs shows running. */
 export const shownState = (s: SessionView | undefined) => ((s?.externalTurn || s?.working) && s.state === "idle" ? "running" : s?.state);
 
+/**
+ * Quick compact gate of a session: "turn" while a turn runs or waits for input (the digest would miss it); "background" when idle but a background task
+ * of the session still runs (a new session leaves that task reporting here); undefined otherwise. `listState` covers a session with no view yet.
+ */
+export type QuickCompactGate = "turn" | "background";
+export function quickCompactGate(s: SessionView | undefined, listState?: string): QuickCompactGate | undefined {
+  const state = s?.state ?? listState;
+  if (state === "running" || state === "needs_input" || s?.externalTurn) return "turn";
+  return s?.working ? "background" : undefined;
+}
+
 export function applyEvent(s: SessionView, e: Event): SessionView {
   if (e.seq <= s.lastSeq) return s;
   const { part } = e;

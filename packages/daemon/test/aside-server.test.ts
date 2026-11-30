@@ -171,6 +171,26 @@ describe("session.quickCompact", () => {
     expect(await t.ids()).toContain(OWNER);
   });
 
+  it("moves the workers of the source to the new session (orchestration hand-over)", async () => {
+    const WORKER = "00000000-0000-4000-8000-0000000000b1";
+    const t = await start({ seed: { [WORKER]: { coordinatorId: OWNER } }, extra: { uploadDir: mkdtempSync(join(tmpdir(), "qc-up-")) } });
+    const r = await t.request({ type: "session.quickCompact", sessionId: OWNER });
+    expect(r.type).toBe("reply");
+    expect(linkOf(t.settingsFile, WORKER)?.coordinatorId).toBe(r.result.session.id);
+  });
+
+  it("refuses while a turn runs: quick_compact_busy, no new session, workers stay", async () => {
+    const WORKER = "00000000-0000-4000-8000-0000000000b1";
+    const t = await start({ seed: { [WORKER]: { coordinatorId: OWNER } }, extra: { query: permissionQuery, uploadDir: mkdtempSync(join(tmpdir(), "qc-up-")) } });
+    await t.request({ type: "session.subscribe", sessionId: OWNER, sinceSeq: 0 });
+    await t.request({ type: "session.prompt", sessionId: OWNER, text: "run it" });
+    await until(() => t.inbox.some((m) => m.type === "event" && m.sessionId === OWNER && m.part.type === "permission_request"));
+    const before = await t.ids();
+    expect(await t.request({ type: "session.quickCompact", sessionId: OWNER })).toMatchObject({ type: "error", code: "quick_compact_busy" });
+    expect(await t.ids()).toEqual(before);
+    expect(linkOf(t.settingsFile, WORKER)?.coordinatorId).toBe(OWNER);
+  });
+
   it("replies quick_compact_unavailable for a session with no messages", async () => {
     const t = await start({ messages: [], extra: { uploadDir: mkdtempSync(join(tmpdir(), "qc-up-")) } });
     expect(await t.request({ type: "session.quickCompact", sessionId: OWNER })).toMatchObject({ type: "error", code: "quick_compact_unavailable" });

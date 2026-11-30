@@ -18,6 +18,7 @@ import { useNow } from "./plan-meter.tsx";
 import { useLabels } from "./labels.ts";
 import { projectName } from "./tabs.ts";
 import { ICON_BUTTON, IconButton, ProjectAvatar } from "./tabs-bar.tsx";
+import type { QuickCompactGate } from "./store.ts";
 import { ITEM, POPUP, RenameInput, SessionContextMenu, SessionMenu, type ActionTarget, type SessionAction } from "./session-actions.tsx";
 import { CHECK_ITEM, RowContextMenu, RowMenu, Tick } from "./sidebar-menus.tsx";
 import { groupEntries, groupSessions, idleTargets, workerCounts, workerEntries } from "./sidebar-menus.ts";
@@ -148,6 +149,7 @@ export function SessionList({
   origins,
   sideOrder,
   state,
+  compactGate,
   titleLoading,
   unread,
   activeId,
@@ -183,6 +185,8 @@ export function SessionList({
   sideOrder?: string[];
   /** Live state of a session, falling back to its list state. */
   state: (s: SessionListItem) => SessionState;
+  /** Quick compact gate of a session (store.ts quickCompactGate). */
+  compactGate?: (s: SessionListItem) => QuickCompactGate | undefined;
   /** Title still a placeholder after a prompt (GH-133): the row shows a skeleton. */
   titleLoading?: (s: SessionListItem) => boolean;
   unread: Set<string>;
@@ -515,6 +519,7 @@ export function SessionList({
                   s={x}
                   ago={timeAgo(x.lastActivity, now)}
                   st={state(x)}
+                  compactGate={compactGate?.(x)}
                   loading={!!titleLoading?.(x)}
                   unread={unread.has(x.id)}
                   active={x.id === activeId}
@@ -856,6 +861,7 @@ const SessionRow = memo(function SessionRow({
   s,
   ago,
   st,
+  compactGate,
   loading,
   unread,
   active,
@@ -882,6 +888,7 @@ const SessionRow = memo(function SessionRow({
   /** Relative time of the last activity ("5m"). */
   ago: string;
   st: SessionState;
+  compactGate?: QuickCompactGate;
   unread: boolean;
   active: boolean;
   renaming: boolean;
@@ -919,6 +926,7 @@ const SessionRow = memo(function SessionRow({
     archived: s.archived,
     busy: st === "running" || st === "needs_input",
     transcript: s.transcript,
+    compactGate,
     copyId: true,
     tab,
     worker: workerName ? { closed: st === "closed" } : undefined,

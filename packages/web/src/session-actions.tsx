@@ -1,5 +1,5 @@
 // Session actions like OpenCode's session menu: Rename, Archive, Delete (with confirmation). Share is skipped: no public server.
-import { useRef, useState, type ReactElement } from "react";
+import { useId, useRef, useState, type ReactElement } from "react";
 import { AlertDialog } from "@base-ui/react/alert-dialog";
 import { ContextMenu } from "@base-ui/react/context-menu";
 import { Menu } from "@base-ui/react/menu";
@@ -10,15 +10,16 @@ import { useKeyContextMenu } from "./context-menu-key.ts";
 import { trapTab } from "./focus-trap.ts";
 import { isImeKey } from "./ime.ts";
 import { useT } from "./i18n.ts";
+import type { QuickCompactGate } from "./store.ts";
 
 export type SessionAction = "rename" | "rename-inline" | "quick-compact" | "archive" | "unarchive" | "delete" | "copy-id" | "close-tab" | "close-worker" | "remove-worker" | "close-finished" | "remove-closed" | "cleanup-workers";
 
 /**
  * `busy`: running or needs input; it must be stopped before it can be deleted. `transcript`: false before the first prompt, nothing to rename or archive.
- * `copyId`: offers Copy session ID (the tab menu has its own). `tab`: the session has an open tab. `worker`: a worker row (Close worker / Remove worker… instead of Delete…); `closed`: it has no CLI process.
+ * `compactGate`: "turn" disables Quick compact with its reason on a second line; "background" only matters to the confirm the caller shows. `copyId`: offers Copy session ID (the tab menu has its own). `tab`: the session has an open tab. `worker`: a worker row (Close worker / Remove worker… instead of Delete…); `closed`: it has no CLI process.
  * `coordinator`: a session with listed workers; counts of the bulk actions.
  */
-export type ActionTarget = { title: string; archived: boolean; busy: boolean; transcript: boolean; copyId?: boolean; tab?: boolean; worker?: { closed: boolean }; coordinator?: { finished: number; closed: number; cleanUp?: boolean } };
+export type ActionTarget = { title: string; archived: boolean; busy: boolean; transcript: boolean; compactGate?: QuickCompactGate; copyId?: boolean; tab?: boolean; worker?: { closed: boolean }; coordinator?: { finished: number; closed: number; cleanUp?: boolean } };
 
 export const POPUP =
   "z-50 min-w-40 max-h-(--available-height) overflow-y-auto overscroll-contain rounded-2xl border bg-popover p-1 text-popover-foreground text-sm shadow-floating outline-none origin-(--transform-origin) transition-[scale,opacity] duration-100 data-ending-style:scale-95 data-ending-style:opacity-0 data-starting-style:scale-95 data-starting-style:opacity-0 motion-reduce:transition-none";
@@ -29,6 +30,7 @@ export function Items({ kind, target, onAction }: { kind: "menu" | "context"; ta
   const Item = kind === "menu" ? Menu.Item : ContextMenu.Item;
   const Separator = kind === "menu" ? Menu.Separator : ContextMenu.Separator;
   const t = useT();
+  const reasonId = useId();
   return (
     <>
       <Item className={ITEM} disabled={!target.transcript} onClick={() => onAction("rename")} data-testid="action-rename">
@@ -37,8 +39,19 @@ export function Items({ kind, target, onAction }: { kind: "menu" | "context"; ta
       <Item className={ITEM} disabled={!target.transcript} onClick={() => onAction(target.archived ? "unarchive" : "archive")} data-testid="action-archive">
         {t(target.archived ? "sidebar.action.unarchive" : "sidebar.action.archive")}
       </Item>
-      <Item className={ITEM} disabled={!target.transcript} onClick={() => onAction("quick-compact")} data-testid="action-quick-compact">
+      <Item
+        className={cn(ITEM, target.compactGate === "turn" && "h-auto min-h-8 flex-col items-start justify-center py-1 max-md:min-h-11")}
+        disabled={!target.transcript || target.compactGate === "turn"}
+        onClick={() => onAction("quick-compact")}
+        aria-describedby={target.compactGate === "turn" ? reasonId : undefined}
+        data-testid="action-quick-compact"
+      >
         {t("app.session.quickCompact")}
+        {target.compactGate === "turn" && (
+          <span id={reasonId} className="text-muted-foreground text-xs" data-testid="quick-compact-reason">
+            {t("app.quickCompact.turnRunning")}
+          </span>
+        )}
       </Item>
       {(target.copyId || target.tab) && <Separator className="-mx-1 my-1 h-px bg-border" />}
       {target.copyId && (
@@ -189,6 +202,12 @@ export function DeleteDialog({ title, onConfirm, onCancel }: { title?: string; o
       testId="delete"
     />
   );
+}
+
+/** Quick compact of a session with a background task: the new session does not receive the task's reports. */
+export function QuickCompactDialog({ open, onConfirm, onCancel }: { open: boolean; onConfirm: () => void; onCancel: () => void }) {
+  const t = useT();
+  return <ConfirmDialog open={open} title={t("app.quickCompact.confirm.title")} description={t("app.quickCompact.confirm.body")} confirm={t("app.session.quickCompact")} onConfirm={onConfirm} onCancel={onCancel} testId="quick-compact" />;
 }
 
 /** Asks before an action; `testId`: prefix of the `-dialog`, `-cancel` and `-confirm` test ids. */

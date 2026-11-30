@@ -135,7 +135,7 @@ import { disablePush, enablePush, pushSubscription, pushSupported, sendSubscript
 import { isUnread, loadSeen, loadShownActivity, pruneShownActivity, saveSeen, saveShownActivity, seenNow, tabTitle, tabUnread, type Seen } from "./unread.ts";
 import { PermissionPanel, type PermissionAnswer } from "./permission.tsx";
 import { QuestionMarker, QuestionPanel } from "./question.tsx";
-import { awaitingPermission, bashRunning, emptySession, pendingPermission, pendingQuestion, hitKey, partOf, shownState, timeline, turnText, withoutResultText, lastTextOf, stepCountOf, type SessionView, type TimelineItem, type ToolCall } from "./store.ts";
+import { awaitingPermission, bashRunning, quickCompactGate, emptySession, pendingPermission, pendingQuestion, hitKey, partOf, shownState, timeline, turnText, withoutResultText, lastTextOf, stepCountOf, type SessionView, type TimelineItem, type ToolCall } from "./store.ts";
 import { createSessionFollow, type Effect, type FollowHost } from "./session-follow.ts";
 import { FILE_LINK_PROPS, FileImageContext, FileLinkContext, resolveBareName } from "./file-links.tsx";
 import { AllowDeniedContext, AlwaysAllowDeniedContext, BackgroundShellContext, LocalSettingsFileContext, PlanTabContext, ViewerContext, isFileTarget, latestPlan, planOfPart, useOpenViewer, type OpenViewer, type ViewerState } from "./viewer.ts";
@@ -210,7 +210,7 @@ import { OpenExternalContext, canOpenSide, externalHow, isExternalId, onDaemonMa
 import { useSplitDrop } from "./split-drop.ts";
 import { SPLIT_MIN_H, SPLIT_MIN_W, type DropZone, type Split, type SplitDir, type SplitRefusal, dropRefusal, isSession, REFUSAL_TEXT, splitContent, nextSplit, ratioFor } from "./split.ts";
 import { AvatarColors, IconButton, ProjectAvatar, QUIET_PRESSED, TAB_DRAG_TYPE, TabsBar, draggedTab, useGroupedTabs } from "./tabs-bar.tsx";
-import { ConfirmDialog, DeleteDialog, type SessionAction } from "./session-actions.tsx";
+import { ConfirmDialog, DeleteDialog, QuickCompactDialog, type SessionAction } from "./session-actions.tsx";
 import { anySessionRunning, useKeepAwake } from "./keep-awake.ts";
 import { KeepAwakeButton } from "./keep-awake-button.tsx";
 import { askCommitBox } from "./commit-ask.ts";
@@ -1119,6 +1119,14 @@ export function App() {
     void follows.show(id, { startAt: r.from });
   }
   const quickCompacting = useRef(new Set<string>());
+  const [compactConfirm, setCompactConfirm] = useState<string>();
+  /** Quick compact entry (menu, slash command): refused while a turn runs; asks first when a background task would keep reporting to the source. */
+  async function requestQuickCompact(sourceId: string) {
+    const gate = quickCompactGate(follows.views()[sourceId], listRef.current.find((x) => x.id === sourceId)?.state);
+    if (gate === "turn") throw new Error(tr("app.quickCompact.turnRunning"));
+    if (gate === "background") return setCompactConfirm(sourceId);
+    return quickCompact(sourceId);
+  }
   /** Quick compact: the daemon digests `sourceId` into a new session on the same Engine; it opens like a created one. */
   async function quickCompact(sourceId: string) {
     if (statusRef.current !== "connected") throw new Error(`the daemon is ${statusRef.current}`);
@@ -1883,6 +1891,7 @@ export function App() {
   /** A run that outlives its closed dialog reports by toast. */
   const cleanupOpen = useRef(false);
   cleanupOpen.current = cleanup !== undefined;
+  const compactGateOf = (s: SessionListItem) => quickCompactGate(follows.views()[s.id], s.state);
   const listState = (s: SessionListItem) => (s.coordinatorId ? workerState(s, views[s.id]) : (shownState(views[s.id]) ?? s.state));
   /** The last status of each worktree (warming, remove dialog), and the warm in flight: one at a time, once per 10 s per path. */
   const wtStatus = useRef(new Map<string, WorktreeStatusResult>());
@@ -1997,7 +2006,7 @@ export function App() {
       setError(undefined);
       if (a === "rename" || a === "rename-inline") return setRenaming({ id: sessionId, in: where, menu: a === "rename" });
       if (a === "delete") return setDeleting(sessionId);
-      if (a === "quick-compact") return void quickCompact(sessionId).catch((e: Error) => setError(tr("app.prompt.quickCompactFailed", { message: e.message })));
+      if (a === "quick-compact") return void requestQuickCompact(sessionId).catch((e: Error) => setError(tr("app.prompt.quickCompactFailed", { message: e.message })));
       if (a === "copy-id") return copyText(sessionId, "session ID");
       if (a === "close-tab") return close(sessionId);
       if (a === "close-worker") return void runWorkers([sessionId], "close");
@@ -2317,7 +2326,7 @@ export function App() {
                         onDialog={openDialog}
                         onShells={() => openShells(s.id)}
                         onAside={capabilitiesOf(s).fork ? (q) => openAside(s.id, q) : undefined}
-                        onQuickCompact={() => quickCompact(s.id)}
+                        onQuickCompact={() => requestQuickCompact(s.id)}
                         signalOnly={signalOnly}
                         onAnswer={answer}
                         connected={status === "connected"}
@@ -2568,12 +2577,12 @@ export function App() {
       else void refreshList();
     }
   }
-  /** Quick compact rule (GH-1015): the Engine reports context usage (the Engine can Quick compact) and the session has a transcript (its menu item is enabled). */
+  /** Quick compact rule (GH-1015): `running` also covers a running turn (the menu item is disabled then). The Engine reports context usage (the Engine can Quick compact) and the session has a transcript (its menu item is enabled). */
   function quickCompactFacts(id: string) {
     const item = list.find((x) => x.id === id);
     const info = item ?? infos[id];
     const row = sessionRow(id);
-    return { supported: !!info && !!item?.transcript && capabilitiesOf(info).contextUsage, running: quickCompacting.current.has(id), row: !!row };
+    return { supported: !!info && !!item?.transcript && capabilitiesOf(info).contextUsage, running: quickCompacting.current.has(id) || quickCompactGate(follows.views()[id], item?.state) === "turn", row: !!row };
   }
   /** The quick-compact recommendation's button: the session's menu opens with Quick compact ringed. It does not run it. */
   function showQuickCompact(sessionId: string) {
@@ -3903,7 +3912,7 @@ export function App() {
               if (pk) return { title: paneTitle(id), kind: pk, cwd: s?.cwd, ...groupInfo, worktree: s?.cwd ? worktreeName(s.cwd, worktrees) : undefined, unread: false, transcript: false };
               const item = list.find((l) => l.id === id);
               const raw = item?.title || titles[id] || "Untitled";
-              return { title: displayTitle(raw), titleLoading: titleLoading(raw, prompted.has(id)), cwd: s?.cwd, ...(keysFinal ? { group: g.key, groupLabel: g.label || undefined, groupSub: g.sub, groupColor: g.color || undefined, groupSides: g.multiSide } : { group: "" }), engine: engineOf(s ?? {}), worktree: s?.cwd ? worktreeName(s.cwd, worktrees) : undefined, state: shownState(views[id]) ?? s?.state, unread: unread.has(id), archived: item?.archived, transcript: item?.transcript };
+              return { title: displayTitle(raw), titleLoading: titleLoading(raw, prompted.has(id)), cwd: s?.cwd, ...(keysFinal ? { group: g.key, groupLabel: g.label || undefined, groupSub: g.sub, groupColor: g.color || undefined, groupSides: g.multiSide } : { group: "" }), engine: engineOf(s ?? {}), worktree: s?.cwd ? worktreeName(s.cwd, worktrees) : undefined, state: shownState(views[id]) ?? s?.state, unread: unread.has(id), archived: item?.archived, transcript: item?.transcript, compactGate: quickCompactGate(follows.views()[id], item?.state) };
             }}
             renaming={renaming?.in === "tab" ? renaming.id : undefined}
             renamingFromMenu={renaming?.menu}
@@ -3956,6 +3965,7 @@ export function App() {
           )}
         </div>
       </header>
+      <QuickCompactDialog open={compactConfirm !== undefined} onCancel={() => setCompactConfirm(undefined)} onConfirm={() => (void quickCompact(compactConfirm!).catch((e: Error) => setError(tr("app.prompt.quickCompactFailed", { message: e.message }))), setCompactConfirm(undefined))} />
       <DeleteDialog title={deleting && (list.find((s) => s.id === deleting)?.title ?? tr("app.palette.untitled"))} onConfirm={() => deleteSession(deleting!)} onCancel={() => setDeleting(undefined)} />
       <OnFirstOpen open={!!cleanup} fallback={<DialogFallback size="cleanup" />}><CleanupDialog
         scope={cleanup}
@@ -4163,6 +4173,7 @@ export function App() {
               origins={origins}
               sideOrder={sides?.map((x) => x.id)}
               state={listState}
+              compactGate={compactGateOf}
               titleLoading={(s) => titleLoading(s.title, prompted.has(s.id))}
               unread={unread}
               activeId={currentId}

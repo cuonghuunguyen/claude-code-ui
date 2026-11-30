@@ -647,6 +647,9 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     if (!source) return;
     const catalogue = catalogues.ownerOf(source.id, source);
     if (!catalogue) return r.fail("quick_compact_failed", `no engine for session ${source.id}`);
+    // The digest is read while the turn writes: it would miss the turn, and the workers would move under a running coordinator.
+    const state = source.info().state;
+    if (state === "running" || state === "needs_input" || source.externalTurnRunning()) return r.fail("quick_compact_busy", "Turn running");
     let id: string | undefined;
     try {
       const res = await catalogue.quickCompact(source);
@@ -657,6 +660,11 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
       saveSettings(() => settings.set(id!, { port: port(), model: oi.model, permissionMode: oi.permissionMode, effort: oi.effort, ...(oi.agent && { agent: oi.agent }) }));
       const s = await findSession(id);
       if (!s) throw new Error("the new session could not be restored");
+      // Workers, queued events and the server's binding follow the user to the new session, as after /clear (orchestration "/clear").
+      // A prompt sent while the digest was built may have started a turn: the workers must not move under it.
+      const now = source.info().state;
+      if (now === "running" || now === "needs_input" || source.externalTurnRunning()) throw Object.assign(new Error("Turn running"), { code: "quick_compact_busy" });
+      orchestration.handOver(source.id, id, true);
       broadcast({ type: "sessions.changed" });
       return r.reply({ session: s.info(), tokens: res.tokens, summarised: res.summarised } satisfies QuickCompactResult);
     } catch (e) {
@@ -664,7 +672,7 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
         const err = await deleteSessionById(id, true).catch(() => undefined);
         if (err?.code === "unknown_session" || !(await locate(id))) saveSettings(() => settings.delete([id!]));
       }
-      return r.fail("quick_compact_failed", (e as Error).message);
+      return r.fail((e as { code?: string }).code === "quick_compact_busy" ? "quick_compact_busy" : "quick_compact_failed", (e as Error).message);
     }
   };
   const asideClose = async (msg: Msg<"aside.close">, r: Respond) => {
