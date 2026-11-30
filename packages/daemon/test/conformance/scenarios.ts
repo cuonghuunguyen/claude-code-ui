@@ -329,7 +329,7 @@ SCENARIOS.push(
 SCENARIOS.push({
   name: "background inline task ends with the call's final result and a notice",
   feature: "inlineTask",
-  fixtures: { claude: "hand-inline-bg-call", claudeInline: "rec-inline", opencode1: "hand-inline-bg-call,rec-inline,text", opencode2: "hand-inline-bg-call,rec-inline" },
+  fixtures: { claude: "hand-inline-bg-call", claudeInline: "rec-inline", opencode1: "hand-inline-bg-call,rec-inline,inline-notice", opencode2: "hand-inline-bg-call,rec-inline" },
   async play(run) {
     run.start("use an inline task to read notes.txt");
     // OpenCode: the call has completed with the placeholder naming the task id (the run finds its call by it).
