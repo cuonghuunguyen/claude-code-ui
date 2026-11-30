@@ -910,15 +910,18 @@ describe("one repository on several Sides is one group (GH-591)", () => {
     }
   });
 
-  it("Group by: Project with merging lists every session flat, with its branch and Side", async () => {
+  it("Group by: Project with merging lists every session flat, with its branch and Side badge", async () => {
     saveSidebarView({ ...loadSidebarView(), layout: "classic" });
     const { el, rows } = await render(props);
     expect(wtRows(el)).toEqual([]);
     expect(rows().map((r) => r.dataset.sessionId)).toEqual(["m", "f", "w", "s"]);
     const suffix = (id: string) => el.querySelector(`[data-session-id="${id}"]`)!.textContent!;
     expect(suffix("f")).toContain("feat/x");
-    expect(suffix("w")).toContain("WSL");
-    expect(suffix("s")).toContain("SSH");
+    // The Side is a badge (as on the project and worktree rows), not part of the branch text.
+    const badge = (id: string) => el.querySelector(`[data-session-id="${id}"] [data-testid="side-badge"]`)?.textContent;
+    expect(["m", "f", "w", "s"].map(badge)).toEqual([undefined, undefined, "WSL", "SSH"]);
+    expect(el.querySelector('[data-session-id="w"] [data-testid="session-branch"]')).toBeNull();
+    expect(el.querySelector('[data-session-id="w"]')!.getAttribute("aria-label")).toContain("WSL: Ubuntu");
     expect(suffix("m")).not.toContain("Mac");
   });
 

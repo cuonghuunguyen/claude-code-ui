@@ -317,10 +317,12 @@ export function SessionList({
   // Classic: the worktrees' sessions merge into the project's list (no worktree rows); `branches` labels those of a linked worktree.
   const classic = view.layout === "classic";
   const branches = new Map<string, string>();
+  const rowSides = new Map<string, string>();
   const groups = classic
     ? kept.map((g) => {
-        const c = classicGroup(g, (cwd) => sideOf(cwd)?.short);
+        const c = classicGroup(g);
         c.branch.forEach((b, id) => branches.set(id, b));
+        c.side.forEach((cwd, id) => rowSides.set(id, cwd));
         return c.group;
       })
     : kept;
@@ -521,6 +523,7 @@ export function SessionList({
                   depth={d}
                   classic={classic}
                   branch={branches.get(x.id)}
+                  sideCwd={rowSides.get(x.id)}
                   tab={!!openTabs?.has(x.id)}
                   coordinator={!worker && !!counts}
                   finished={!worker && counts ? counts.finished.length : 0}
@@ -861,6 +864,7 @@ const SessionRow = memo(function SessionRow({
   depth,
   classic,
   branch,
+  sideCwd,
   workerName,
   place,
   tab,
@@ -887,6 +891,8 @@ const SessionRow = memo(function SessionRow({
   /** Classic layout: the row says its state as text and, in a linked worktree, its branch. */
   classic?: boolean;
   branch?: string;
+  /** Classic, merged group: the project cwd of a session not on this machine; the row shows its Side badge. */
+  sideCwd?: string;
   /** A worker under its coordinator: the row shows its name, place and state as text. */
   workerName?: string;
   place?: string;
@@ -904,6 +910,8 @@ const SessionRow = memo(function SessionRow({
 }) {
   const t = useT();
   const label = stateLabel(st);
+  const sideBadge = use(SideLabel);
+  const sideName = sideCwd ? sideBadge(sideCwd)?.label : undefined;
   // Classic: every state reads as text (workers already do).
   const stateText = classic && !workerName ? stateName(st) : undefined;
   const target: ActionTarget = {
@@ -937,7 +945,7 @@ const SessionRow = memo(function SessionRow({
           )}
           aria-current={active ? "page" : undefined}
           data-worker={workerName}
-          aria-label={(workerName ? [workerName, t("sidebar.worker"), stateName(st), place, unread && t("sidebar.unread")] : [displayTitle(s.title), stateText ?? label, branch && t("sidebar.branchNamed", { branch }), unread && t("sidebar.unread")]).filter(Boolean).join(", ")}
+          aria-label={(workerName ? [workerName, t("sidebar.worker"), stateName(st), place, unread && t("sidebar.unread")] : [displayTitle(s.title), stateText ?? label, branch && t("sidebar.branchNamed", { branch }), sideName, unread && t("sidebar.unread")]).filter(Boolean).join(", ")}
           onClick={() => onOpen(s.id)}
           title={workerName ? `${displayTitle(s.title)}\n${s.cwd}` : stateText ? `${displayTitle(s.title)} (${stateText}${branch ? `, ${branch}` : ""})` : label ? `${displayTitle(s.title)} (${label})` : displayTitle(s.title)}
         >
@@ -952,6 +960,7 @@ const SessionRow = memo(function SessionRow({
               <span className="flex min-w-0 items-baseline gap-1.5">
                 {loading ? <TitleSkeleton title={s.title} className="h-3.5 w-28" /> : <span className="min-w-0 truncate font-medium text-foreground">{displayTitle(s.title)}</span>}
                 {branch && <span className="min-w-0 shrink-[2] truncate text-muted-foreground text-xs" data-testid="session-branch">{branch}</span>}
+                {sideCwd && <span className="self-center"><SideBadge cwd={sideCwd} short /></span>}
               </span>
               <span className="truncate text-muted-foreground text-xs" data-testid="session-state">{stateText}</span>
             </span>

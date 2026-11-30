@@ -473,10 +473,11 @@ describe("merging the projects of one repository (mergeRepositories)", () => {
     expect(idleTotal).toBe(5);
   });
 
-  it("classic: the flat list names the branch of a linked worktree, and the Side (short label) and clone folder of a session not on this machine's first clone", () => {
-    const c = classicGroup(group()[1]!, (cwd) => (cwd === "/srv/app" ? "SSH" : cwd === "/home/me/app" ? "WSL" : "Mac"));
+  it("classic: the flat list names the branch of a linked worktree and the clone folder, and gives the project of a session not on this machine (its Side badge)", () => {
+    const c = classicGroup(group()[1]!);
     expect(c.group.sessions.map((x) => x.id)).toEqual(["m", "f", "c2", "w", "s"]);
-    expect([...c.branch]).toEqual([["c2", "app-2"], ["w", "WSL"], ["s", "SSH"], ["f", "feat"]]);
+    expect([...c.branch]).toEqual([["c2", "app-2"], ["f", "feat"]]);
+    expect([...c.side]).toEqual([["w", "/home/me/app"], ["s", "/srv/app"]]);
     // Today's rule without merging: the branch of linked rows only.
     expect([...classicGroup(group("", false, null).find((g) => g.cwd === "/Users/me/app")!).branch]).toEqual([["f", "feat"]]);
   });
