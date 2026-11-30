@@ -30,7 +30,7 @@ import type { Session, SessionOpts, SessionSettings } from "./session.ts";
 /** What OpenCode 2 has: the features of OpenCode 1 (its own proofs run them against the 2.x server). `subagent` is background-only here. */
 export const OPENCODE2_SUPPORT: SupportTable = {
   shell: "supported", permissions: "supported", questions: "supported", interrupt: "supported", deniedRetry: { gap: NO_AUTO_MODE }, subagents: "supported", backgroundSubagents: "supported", inlineTask: "supported", forkRun: "supported", rewind: "supported", fileRewind: "supported", steering: "supported",
-  effort: "supported", aside: "supported", agents: "supported", contextUsage: "supported", planMeter: { gap: "OpenCode reports no plan usage." }, account: { gap: "OpenCode has no Claude account switch; providers sign in instead." }, providers: "supported", slashCommands: "supported", quickCompactInPlace: { gap: "OpenCode 2 has no API that cuts the history of a session." },
+  effort: "supported", aside: "supported", agents: "supported", contextUsage: "supported", planMeter: { gap: "OpenCode reports no plan usage." }, account: { gap: "OpenCode has no Claude account switch; providers sign in instead." }, providers: "supported", slashCommands: "supported", quickCompactInPlace: { gap: "OpenCode 2 has no API that cuts the history of a session." }, quickCompactKeepsTasks: { gap: "OpenCode 2 has no in-place quick compact." },
 };
 /**
  * The config dialogs (GH-864): OpenCode 2 signs an MCP server in through the OAuth attempt of its integration (`mcpAuth` is no gap here), reports a plugin's load result

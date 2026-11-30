@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { partHash, type Event, type Part } from "@claude-ui/protocol";
-import { applyEvent, emptySession, hitKey, partOf, shownState, wholeParts, withoutResultText, lastTextOf, stepCountOf, withArtifacts, withEdits, withPage, withSubscribe, knownOf, MISSING_REFS, type SessionView } from "./store.ts";
+import { applyEvent, emptySession, hitKey, quickCompactGate, partOf, shownState, wholeParts, withoutResultText, lastTextOf, stepCountOf, withArtifacts, withEdits, withPage, withSubscribe, knownOf, MISSING_REFS, type SessionView } from "./store.ts";
 import type { SessionInfo, Snapshot } from "@claude-ui/protocol";
 
 const ev = (seq: number, part: Part): Event => ({ type: "event", sessionId: "s", seq, part });
@@ -92,6 +92,21 @@ describe("applyEvent", () => {
     expect(shownState({ ...s, state: "error" })).toBe("error");
     expect(shownState(applyEvent(s, ev(2, { type: "external_turn", id: "external_turn", running: false })))).toBe("idle");
     expect(shownState(undefined)).toBeUndefined();
+  });
+
+  it("a quick_compact part (from any tab's compact) marks the session compacting: the prompt box queues until it ends", () => {
+    const s = applyEvent(emptySession(), ev(1, { type: "quick_compact", id: "quick_compact", running: true }));
+    expect(s.compacting).toBe(true);
+    expect(s.order).toEqual([]);
+    expect(applyEvent(s, ev(2, { type: "quick_compact", id: "quick_compact", running: false })).compacting).toBe(false);
+  });
+
+  it("quick compact gate with a background task: disabled where the in-place compact ends it, allowed where it keeps running, confirmed for a new session", () => {
+    const working = { ...emptySession(), state: "idle" as const, working: true };
+    expect(quickCompactGate(working, undefined, true, false)).toBe("task");
+    expect(quickCompactGate(working, undefined, true, true)).toBeUndefined();
+    expect(quickCompactGate(working, undefined, false, false)).toBe("background");
+    expect(quickCompactGate({ ...working, state: "running" }, undefined, true, true)).toBe("turn");
   });
 
   it("a session_cleared part adds no timeline item", () => {

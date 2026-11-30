@@ -800,6 +800,7 @@ export default {
   "app.quickCompact.taskRunning": "Background task running",
   "app.quickCompact.inPlace": "Compacted in place",
   "app.quickCompact.done": "Compacted in place (~{n} tokens)",
+  "app.quickCompact.fallback": "Compacted into a new session: in place was not possible ({reason}). Background tasks keep reporting to the old session.",
   "app.prompt.blockedCompacting": "Quick compact running… your message sends when it is done",
   "app.quickCompact.confirm.title": "Quick compact into a new session?",
   "app.quickCompact.confirm.body": "Workers move to the new session. Background tasks keep running in this session and report here, not in the new one.",

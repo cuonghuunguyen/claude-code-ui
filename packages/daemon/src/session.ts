@@ -89,8 +89,8 @@ export type SessionOpts = Partial<Omit<SessionSettings, "agent">> & {
   readTranscript?: (id: string, cwd: string) => Promise<Transcript>;
   /** Whether a terminal CLI process still runs a turn of this session (its own report): the quiet time then ends no external turn. */
   cliTurnRunning?: (id: string) => boolean;
-  /** Whether any live CLI process (terminal or other daemon) has the session open, idle too: a quick compact in place then refuses. */
-  heldElsewhere?: (id: string) => boolean;
+  /** The live Claude Code processes with the session open, idle too (transcript.ts cliHolders): `sdk` = an SDK started it (ours or another daemon's), else a terminal CLI. A quick compact in place refuses while another holds it. */
+  cliHolders?: (id: string) => { pid: number; sdk: boolean }[];
   /** The folders the CLI keeps plan files in for a session in `cwd` (plan-dirs.ts); absent: `.claude/plans`. */
   planDirs?: (cwd: string) => string[];
   /** The transcript's size and last main-chain record, read cheaply for the stale-turn check (GH-239). */

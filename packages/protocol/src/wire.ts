@@ -58,6 +58,8 @@ export type EngineCapabilities = {
   contextUsage: boolean;
   /** Quick compact keeps the session ID (docs/spec.md "Quick compact"): workers and background tasks keep reporting. Absent = false (a new session). */
   quickCompactInPlace?: boolean;
+  /** An in-place quick compact leaves background tasks running (they keep reporting to the session): a running one does not disable it. Absent = false. */
+  quickCompactKeepsTasks?: boolean;
   /** Bash mode (`!`): shell commands run in the session cwd. */
   shell: boolean;
   /** Primary agents to choose from (OpenCode): the agent chooser; Shift+Tab cycles agents. Absent = false. */
@@ -601,7 +603,7 @@ export type PosPart = { part: Part; pos: number };
 /** Whole turns, oldest part first (parts as `omitMedia` leaves them); `older` absent = the start of the session. */
 export type TimelinePage = { parts: Part[]; older?: Cursor };
 /**
- * Paged subscribe reply: `heads` = the latest session_state, commands, context_usage, external_turn, auto_continue, limit_stop, model_retry, prompt_queue, todo_update events; `aux` = parts of the
+ * Paged subscribe reply: `heads` = the latest session_state, commands, context_usage, external_turn, quick_compact, auto_continue, limit_stop, model_retry, prompt_queue, todo_update events; `aux` = parts of the
  * unloaded region that whole-session features need (subagent, turn_result, running background Bash calls).
  */
 export type Snapshot = { heads: Event[]; attentionSeq: number; page: TimelinePage; aux: PosPart[] };
@@ -682,7 +684,8 @@ export type CreateResult = { session: SessionInfo };
 export type PromptResult = { local?: true; draft?: { text: string; images: string[] } };
 export type AsideOpenResult = { session: SessionInfo; title: string; from: string };
 /** Reply of `session.quickCompact`: the new session, the digest's size (~chars/4) and whether a model condensed the oldest part. */
-export type QuickCompactResult = { session: SessionInfo; tokens: number; summarised: boolean };
+/** `fallback`: the Engine compacts in place, but could not here (e.g. an untested OpenCode version): why `session` is a new one. */
+export type QuickCompactResult = { session: SessionInfo; tokens: number; summarised: boolean; fallback?: string };
 /**
  * `logEpoch` differs from the one the client sent: its store belongs to an earlier daemon run and the events are a full replay.
  * `seq`: the last event seq when `session` was read; the replayed events up to it are older than `session`.

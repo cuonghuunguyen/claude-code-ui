@@ -469,6 +469,10 @@ export function createOpenCodeServer(o: OpenCodeServerOpts) {
     onUp: (cb: () => void) => (upListeners.add(cb), () => void upListeners.delete(cb)),
     /** Major version of the running server, else of the last successful `check()`; undefined until one of them happened. */
     major: (): 1 | 2 | undefined => (up && child ? up.major : lastMajor),
+    /** `OPENCODE_DB` of the server's environment: the database is not the data folder's `opencode.db` then. */
+    dbOverride: (): string | undefined => env().OPENCODE_DB || undefined,
+    /** Version of the running server (`--version` of the binary it started from); undefined while none runs. */
+    version: (): string | undefined => (up && child ? up.version : undefined),
     /** The `@opencode/client` of the running version 2 server (started when it is down), built once per server process. The package is bundled into the published daemon (about +92 KB); it is initialised on first use only, so a Claude-only or OpenCode 1 user pays no runtime cost. */
     async client() {
       const srv = await ensure(2);

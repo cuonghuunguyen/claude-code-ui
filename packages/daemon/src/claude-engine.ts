@@ -46,7 +46,7 @@ import { perf, type PerfSpanHandle } from "./perf.ts";
 import { DeniedRetryError, followUp, followUpAlways, OneShots, retryKey } from "./denied-retry.ts";
 import { addLocalAllowRule, localSettingsFile, SettingsFileError } from "./local-settings.ts";
 import { interleaveRuns, type TranscriptEnd } from "./transcript.ts";
-import { gap, type Engine, type EngineSession, type Reply, type Restored } from "./engine.ts";
+import { gap, type CompactPlan, type Engine, type EngineSession, type Reply, type Restored } from "./engine.ts";
 import { openInlineTranscript } from "./inline-transcript.ts";
 import { gitDirty, runInlineClaude, type InlineBridge } from "./inline-claude.ts";
 import type { InlineHooks, InlineResult, InlineSpec } from "./inline-types.ts";
@@ -65,6 +65,10 @@ const REJECTED = "The user doesn't want to proceed with this tool use. The tool 
 
 // Claude Code's sources: "local" (.claude/settings.local.json) holds the rules "don't ask again" saves.
 const SETTING_SOURCES: SettingSource[] = ["user", "project", "local"];
+/** Quick compact in place: how long the own CLI may take to exit, then how long its sessions file may outlive that. */
+const CLI_EXIT_WAIT_MS = 5000;
+const HOLDER_GONE_WAIT_MS = 2000;
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms).unref());
 
 export type Transcript = {
   main: SessionMessage[];
@@ -1253,11 +1257,12 @@ export class ClaudeSession implements EngineSession {
    * model) runs locked, so prompts and orchestration notices sent meanwhile wait in the queue. Then the CLI is stopped, `plan.append` writes the compact into the transcript
    * (it throws to abort, nothing is written then) and the next prompt resumes the same session ID in a new CLI. `prepare` returns undefined when there is nothing to compact (false).
    */
-  async compactInPlace(prepare: () => Promise<{ digest: string; append: () => Promise<{ summary: string; ack: string }> } | undefined>): Promise<boolean> {
+  async compactInPlace(prepare: () => Promise<CompactPlan | undefined>): Promise<boolean> {
     const busy = (reason: string) => Object.assign(new Error(reason), { code: "quick_compact_busy" });
-    const block = this.compactBlock();
+    // Another process with the session open refuses before the digest is built (up to minutes with a summary model), not after.
+    const block = this.compactBlock() ?? this.heldBy(!this.driving);
     if (block) throw busy(block);
-    this.compactingInPlace = true;
+    this.setCompacting(true);
     try {
       const plan = await prepare();
       if (!plan) return false;
@@ -1267,9 +1272,14 @@ export class ClaudeSession implements EngineSession {
       // The CLI writes its exit metadata first: rows appended before it exited would sit before them and the CLI could skip them.
       const exited = this.driving;
       this.dropQuery();
-      await Promise.race([exited, new Promise((r) => setTimeout(r, 5000).unref())]);
+      const stopped = !exited || (await Promise.race([exited.then(() => true, () => true), sleep(CLI_EXIT_WAIT_MS).then(() => false)]));
+      if (!stopped) throw busy("Claude Code did not stop in time; try again");
+      // The own CLI's sessions file may outlive its stream end for a moment: only a holder still there after that refuses.
+      const until = Date.now() + HOLDER_GONE_WAIT_MS;
+      while (this.opts.cliHolders?.(this.id).length && Date.now() < until) await sleep(100);
       // A terminal CLI with the session open keeps writing on the old chain: its next turn would skip the compact.
-      if (this.opts.cliTurnRunning?.(this.id) || this.opts.heldElsewhere?.(this.id)) throw busy("Open in a terminal CLI");
+      const held = this.heldBy(true);
+      if (held) throw busy(held);
       const rows = await plan.append();
       this.known.add(rows.summary);
       this.known.add(rows.ack);
@@ -1280,10 +1290,24 @@ export class ClaudeSession implements EngineSession {
       void this.refreshUsage();
       return true;
     } finally {
-      this.compactingInPlace = false;
+      this.setCompacting(false);
       // Queued prompts and worker notices start now: the state event kicks the queue.
       this.session.setState(this.session.currentState());
     }
+  }
+
+  /** The queue lock of a quick compact in place; the `quick_compact` part blocks the prompt box of every tab. */
+  private setCompacting(on: boolean) {
+    this.compactingInPlace = on;
+    this.session.emit({ type: "quick_compact", id: "quick_compact", running: on });
+  }
+
+  /** Another Claude Code process has the session open: a terminal CLI, or (`anySdk`: this session runs no CLI of its own now) an SDK one of another daemon. */
+  private heldBy(anySdk: boolean): string | undefined {
+    const holders = this.opts.cliHolders?.(this.id) ?? [];
+    if (holders.some((h) => !h.sdk)) return "Open in a terminal CLI";
+    if (anySdk && holders.length) return "Open in another Claude Code process";
+    return undefined;
   }
 
   private setExternalTurn(running: boolean) {
@@ -1642,7 +1666,7 @@ export const CLAUDE_FORKS_ITSELF = "Claude runs a fork run with its own Agent to
 /** What Claude has: every feature of the table except the ones it has no use for (primary agents, providers). */
 export const CLAUDE_SUPPORT: SupportTable = {
   shell: "supported", permissions: "supported", questions: "supported", interrupt: "supported", deniedRetry: "supported", subagents: "supported", backgroundSubagents: "supported", inlineTask: "supported", forkRun: "supported", rewind: "supported", fileRewind: "supported", steering: "supported",
-  effort: "supported", aside: "supported", agents: { gap: "Claude has no primary agents to choose." }, contextUsage: "supported", planMeter: "supported", account: "supported", providers: { gap: "Claude models come from the Claude login, not from providers." }, slashCommands: "supported", quickCompactInPlace: "supported",
+  effort: "supported", aside: "supported", agents: { gap: "Claude has no primary agents to choose." }, contextUsage: "supported", planMeter: "supported", account: "supported", providers: { gap: "Claude models come from the Claude login, not from providers." }, slashCommands: "supported", quickCompactInPlace: "supported", quickCompactKeepsTasks: { gap: "The compact stops the CLI, which ends its in-process background tasks." },
 };
 /** No `config`: Claude has the full set of the config dialogs. */
 export const CLAUDE_CAPABILITIES: EngineCapabilities = capabilitiesFromSupport(CLAUDE_SUPPORT, { permissionModes: PERMISSION_MODES });

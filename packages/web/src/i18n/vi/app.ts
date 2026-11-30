@@ -802,6 +802,7 @@ export default {
   "app.quickCompact.taskRunning": "Tác vụ nền đang chạy",
   "app.quickCompact.inPlace": "Đã nén tại chỗ",
   "app.quickCompact.done": "Đã nén tại chỗ (~{n} token)",
+  "app.quickCompact.fallback": "Đã nén sang phiên mới: không thể nén tại chỗ ({reason}). Tác vụ nền vẫn báo về phiên cũ.",
   "app.prompt.blockedCompacting": "Đang nén nhanh… tin nhắn sẽ gửi khi xong",
   "app.quickCompact.confirm.title": "Nén nhanh sang phiên mới?",
   "app.quickCompact.confirm.body": "Worker chuyển sang phiên mới. Tác vụ nền vẫn chạy ở phiên này và báo kết quả tại đây, không phải phiên mới.",

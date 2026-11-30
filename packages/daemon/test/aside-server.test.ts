@@ -1,6 +1,6 @@
 // Aside (docs/spec.md "Aside"): daemon side of /btw, Keep as session and the cleanup of leftovers.
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -222,6 +222,9 @@ describe("session.quickCompact", () => {
     await new Promise((r) => setTimeout(r, 50));
     const before = calls.length;
     expect(await t.request({ type: "session.prompt", sessionId: OWNER, text: "direct" })).toMatchObject({ type: "error", code: "session_busy" });
+    // Every tab learns of the lock (a second tab queues its message instead of failing the send).
+    const locks = () => t.inbox.filter((m) => m.type === "event" && m.sessionId === OWNER && m.part.type === "quick_compact").map((m) => (m as { part: { running: boolean } }).part.running);
+    expect(locks()).toEqual([true]);
     expect((await t.request({ type: "session.enqueue", sessionId: OWNER, text: "queued" })).type).toBe("reply");
     expect(calls.length).toBe(before);
     release();
@@ -230,17 +233,44 @@ describe("session.quickCompact", () => {
     expect(calls.at(-1)!.resume).toBe(OWNER);
     expect(rowsOf(file).some((x) => x.isCompactSummary)).toBe(true);
     await until(() => inputs.some((i) => i.message.content === "queued"));
+    expect(locks()).toEqual([true, false]);
   });
 
-  it("refuses while a terminal CLI has the session open: quick_compact_busy, the transcript is unchanged", async () => {
+  it("refuses while a terminal CLI has the session open, before it builds the digest: quick_compact_busy, the transcript is unchanged", async () => {
     const projectsDir = mkdtempSync(join(tmpdir(), "as-proj-"));
     const file = ownerTranscript(projectsDir);
     const claudeDir = mkdtempSync(join(tmpdir(), "qc-claude-"));
     mkdirSync(join(claudeDir, "sessions"));
-    writeFileSync(join(claudeDir, "sessions", `${process.pid}.json`), JSON.stringify({ pid: process.pid, sessionId: OWNER, status: "idle" }));
-    const t = await start({ projectsDir, extra: { claudeDir, uploadDir: mkdtempSync(join(tmpdir(), "qc-up-")) } });
+    writeFileSync(join(claudeDir, "sessions", `${process.pid}.json`), JSON.stringify({ pid: process.pid, sessionId: OWNER, status: "idle", entrypoint: "cli" }));
+    const uploadDir = mkdtempSync(join(tmpdir(), "qc-up-"));
+    const t = await start({ projectsDir, extra: { claudeDir, uploadDir } });
+    await t.request({ type: "session.subscribe", sessionId: OWNER, sinceSeq: 0 });
     const size = statSync(file).size;
+    // The transcript read of the digest never ends: only a refusal before it answers.
+    t.gate.p = new Promise<void>(() => {});
     expect(await t.request({ type: "session.quickCompact", sessionId: OWNER })).toMatchObject({ type: "error", code: "quick_compact_busy", message: "Open in a terminal CLI" });
+    expect(statSync(file).size).toBe(size);
+    expect(existsSync(join(uploadDir, OWNER, "quick-compact"))).toBe(false);
+  });
+
+  it("an own CLI that takes longer than 5 s to exit refuses with 'try again', not as a terminal CLI", { timeout: 20_000 }, async () => {
+    const projectsDir = mkdtempSync(join(tmpdir(), "as-proj-"));
+    const file = ownerTranscript(projectsDir);
+    // A CLI whose process does not end after close: the query's stream stays open.
+    const slowExit = (args: Parameters<typeof fakeQuery>[0]) => {
+      const inner = fakeQuery(args);
+      const q = (async function* () {
+        yield* inner;
+        await new Promise(() => {});
+      })();
+      return Object.assign(q, { ...inner, close: () => inner.close() });
+    };
+    const t = await start({ projectsDir, extra: { query: slowExit, uploadDir: mkdtempSync(join(tmpdir(), "qc-up-")) } });
+    await t.request({ type: "session.subscribe", sessionId: OWNER, sinceSeq: 0 });
+    await t.request({ type: "session.prompt", sessionId: OWNER, text: "hello" });
+    await until(() => t.inbox.some((m) => m.type === "event" && m.sessionId === OWNER && m.part.type === "session_state" && m.part.state === "idle"));
+    const size = statSync(file).size;
+    expect(await t.request({ type: "session.quickCompact", sessionId: OWNER })).toMatchObject({ type: "error", code: "quick_compact_busy", message: "Claude Code did not stop in time; try again" });
     expect(statSync(file).size).toBe(size);
   });
 

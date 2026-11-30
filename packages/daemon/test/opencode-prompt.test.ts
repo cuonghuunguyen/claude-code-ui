@@ -1,5 +1,6 @@
 // OpenCode prompting over the daemon's WebSocket: a real daemon, the fake `opencode` binary, scripted turns cut from a real recording (fixtures/opencode/turn-*.json).
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1219,11 +1220,11 @@ describe("OpenCode Aside and session management", { timeout: TEST_MS }, () => {
   const msg = (id: string, info: object) => ({ info: { id, sessionID: "ses_own", ...info }, parts: [] });
   const done = { role: "assistant", time: { created: 1, completed: 2 } };
   const link = (d: Boot, id: string) => JSON.parse(readFileSync(join(d.root, "sessions.json"), "utf8"))[id];
-  async function owned(messages: object[]) {
-    const root = realpathSync(mkdtempSync(join(tmpdir(), "ocp-")));
+  async function owned(messages: object[], o: { root?: string; env?: Record<string, string> } = {}) {
+    const root = o.root ?? realpathSync(mkdtempSync(join(tmpdir(), "ocp-")));
     const project = join(root, "project");
     mkdirSync(project, { recursive: true });
-    const d = await boot({ root, script: ["text"], data: { sessions: [row(project)], messages: { ses_own: messages } } });
+    const d = await boot({ root, script: ["text"], data: { sessions: [row(project)], messages: { ses_own: messages } }, env: o.env });
     await d.ok({ type: "settings.set", patch: { sessions: { engine: "opencode" } } });
     // The list answers with the Claude items while OpenCode is still starting (seconds under load): wait until the OpenCode session is in it.
     for (let i = 0; i < 2400; i++) {
@@ -1266,6 +1267,80 @@ describe("OpenCode Aside and session management", { timeout: TEST_MS }, () => {
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+
+  describe("quick compact in place on OpenCode 1.19 (opencode.db written while the server runs)", () => {
+    // OpenCode ids sort by time (opencode-id.ts): the history is older than the rows the compact writes.
+    const U = "msg_000000000001AAAAAAAAAAAAAA";
+    const A = "msg_000000000002AAAAAAAAAAAAAA";
+    // The layout of OpenCode 1.19.5's tables (development-docs GH-1019 oc1-probe); `extra` adds a column OpenCode does not have.
+    const database = (dir: string, project: string, extra = "") => {
+      mkdirSync(dir, { recursive: true });
+      const db = new DatabaseSync(join(dir, "opencode.db"));
+      db.exec(`CREATE TABLE session (id text PRIMARY KEY, project_id text NOT NULL, directory text NOT NULL, title text NOT NULL, revert text, time_created integer NOT NULL, time_updated integer NOT NULL, time_compacting integer);
+        CREATE TABLE message (id text PRIMARY KEY, session_id text NOT NULL, time_created integer NOT NULL, time_updated integer NOT NULL, data text NOT NULL${extra});
+        CREATE TABLE part (id text PRIMARY KEY, message_id text NOT NULL, session_id text NOT NULL, time_created integer NOT NULL, time_updated integer NOT NULL, data text NOT NULL);`);
+      db.prepare("INSERT INTO session VALUES ('ses_own', 'global', ?, 'Owner', NULL, 1, 2, NULL)").run(project);
+      const user = { role: "user", time: { created: 1 }, agent: "build", model: { providerID: "deepseek", modelID: "deepseek-flash" } };
+      const assistant = { role: "assistant", parentID: U, mode: "build", agent: "build", path: { cwd: project, root: project }, providerID: "deepseek", modelID: "deepseek-flash", time: { created: 1, completed: 2 }, finish: "stop" };
+      const ins = db.prepare(`INSERT INTO message (id, session_id, time_created, time_updated, data${extra ? ", extra" : ""}) VALUES (?, 'ses_own', ?, ?, ?${extra ? ", ''" : ""})`);
+      ins.run(U, 1, 1, JSON.stringify(user));
+      ins.run(A, 2, 2, JSON.stringify(assistant));
+      db.close();
+      return join(dir, "opencode.db");
+    };
+    const history = [{ ...msg(U, { role: "user" }), parts: [{ id: "p1", sessionID: "ses_own", messageID: U, type: "text", text: "remember ZEBRA-7781" }] }, msg(A, done)];
+    const setup = async (extra = "") => {
+      const root = realpathSync(mkdtempSync(join(tmpdir(), "ocp-")));
+      const file = database(join(root, "oc-data"), join(root, "project"), extra);
+      const d = await owned(history, { root, env: { FAKE_OPENCODE_VERSION: "1.19.5", FAKE_OPENCODE_DATA_DIR: join(root, "oc-data") } });
+      await d.ok({ type: "session.subscribe", sessionId: "ses_own", sinceSeq: 0 });
+      return { d, file };
+    };
+
+    it("keeps the session id, writes the user compaction marker and the summary message after the history, and shows the digest card", async () => {
+      vi.stubEnv("XDG_CONFIG_HOME", mkdtempSync(join(tmpdir(), "qc-cfg-")));
+      try {
+        const { d, file } = await setup();
+        const r = await d.ok({ type: "session.quickCompact", sessionId: "ses_own" });
+        expect(r.session.id).toBe("ses_own");
+        expect(r.fallback).toBeUndefined();
+        expect(d.requests("POST", "/session")).toEqual([]);
+        const db = new DatabaseSync(file, { readOnly: true });
+        const rows = db.prepare("SELECT id, data FROM message WHERE session_id = 'ses_own' ORDER BY time_created, id").all() as { id: string; data: string }[];
+        const parts = db.prepare("SELECT message_id, data FROM part WHERE session_id = 'ses_own' ORDER BY id").all() as { message_id: string; data: string }[];
+        db.close();
+        expect(rows.map((m) => m.id).slice(0, 2)).toEqual([U, A]);
+        const [user, summary] = rows.slice(2).map((m) => ({ id: m.id, ...JSON.parse(m.data) }));
+        expect(user).toMatchObject({ role: "user", agent: "build", model: { providerID: "deepseek", modelID: "deepseek-flash" } });
+        expect(summary).toMatchObject({ role: "assistant", parentID: user.id, summary: true, finish: "stop", mode: "build", providerID: "deepseek", modelID: "deepseek-flash" });
+        expect(summary.time.created).toBeGreaterThan(user.time.created);
+        expect(parts.map((p) => [p.message_id, JSON.parse(p.data).type])).toEqual([[user.id, "compaction"], [summary.id, "text"]]);
+        const digest = JSON.parse(parts[1]!.data).text as string;
+        expect(digest).toMatch(/^\[claude-ui quick compact\] source=ses_own/);
+        const card = d.inbox.filter((m: any) => m.type === "event" && m.sessionId === "ses_own" && m.part.type === "compaction").at(-1) as any;
+        expect(card.part).toMatchObject({ trigger: "manual", summary: digest });
+        // Every tab saw the queue lock open and close.
+        expect(d.inbox.filter((m: any) => m.type === "event" && m.sessionId === "ses_own" && m.part.type === "quick_compact").map((m: any) => m.part.running)).toEqual([true, false]);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
+    it("a table layout it was not checked on writes nothing and makes a new session, saying why", async () => {
+      vi.stubEnv("XDG_CONFIG_HOME", mkdtempSync(join(tmpdir(), "qc-cfg-")));
+      try {
+        const { d, file } = await setup(", extra text NOT NULL");
+        const r = await d.ok({ type: "session.quickCompact", sessionId: "ses_own" });
+        expect(r.session.id).not.toBe("ses_own");
+        expect(r.fallback).toContain("message table");
+        const db = new DatabaseSync(file, { readOnly: true });
+        expect((db.prepare("SELECT count(*) AS n FROM message").get() as { n: number }).n).toBe(2);
+        db.close();
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
   });
 
   it("a running owner turn is forked before its unfinished assistant message", async () => {

@@ -1,5 +1,7 @@
 // The OpenCode Engine catalogue (docs/spec.md "OpenCode engine"): OpenCode's server, its stored sessions and its provider state, moved out of server.ts.
+import { randomUUID } from "node:crypto";
 import { existsSync, rmSync } from "node:fs";
+import type { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { EFFORTS, type ClientMessage, type ModelInfo, type PermissionMode, type SessionListItem } from "@claude-ui/protocol";
 import { EngineError, isModel, type CatalogueContext, type CatalogueList, type EngineCatalogue, type EngineRequest, type ListCtx, type SavedSession, type Settings } from "./engine-catalogue.ts";
@@ -14,6 +16,9 @@ import { checkLogin, listProviders, loginError } from "./opencode-providers.ts";
 import { createOpenCodeServer, OpenCodeError, OpenCodeHttpError, type OpenCodeServer } from "./opencode-server.ts";
 import { capOf, fitCap, writeDigestFiles } from "./quick-compact.ts";
 import { oc1DigestEvents, openCode1Summarise, openCodeDigestDir } from "./quick-compact-opencode.ts";
+import type { OpenCodeMessage } from "./opencode-parts.ts";
+import { checkSchema, compactRows, Moved, OPENCODE_DB_VERSION, openOpenCodeDb, writeCompact } from "./quick-compact-opencode-db.ts";
+import { ascending } from "./opencode-id.ts";
 import { configDir } from "./token.ts";
 import { mapLimit } from "./session-scan.ts";
 import { Session, type SessionOpts, type SessionSettings } from "./session.ts";
@@ -68,6 +73,113 @@ export function createOpenCodeCatalogue(ctx: CatalogueContext, o: OpenCodeCatalo
   const reloads = createFolderReloads({ reload: async (cwd) => !openCode.running() || openCodeEngine.repairFolder(cwd), changed: (kind, cwd) => ctx.broadcast({ type: "config.changed", kind, cwd }) });
   const ownsId = (id: string) => OPENCODE_ID.test(id);
   const sessionOpts = (initial: Partial<SessionSettings>) => ({ ...ctx.sessionOpts(initial), engine: openCodeEngine });
+
+  const busy = (reason: string) => Object.assign(new Error(reason), { code: "quick_compact_busy" });
+  /** What quick compact digests of a session: its events, the model of its last reply and that model's window. Undefined: nothing to digest. */
+  async function digestInput(source: Session, messages: OpenCodeMessage[]) {
+    const { earlier, events } = oc1DigestEvents(messages);
+    if (!events.length) return undefined;
+    const last = messages.map((m) => m.info).filter((i) => i.role === "assistant" && i.providerID && i.modelID).at(-1);
+    const model = last ? { providerID: last.providerID!, modelID: last.modelID! } : undefined;
+    const window = (model && (await openCodeEngine.contextLimit(model.providerID, model.modelID, source.cwd))) || OPENCODE_WINDOW;
+    const title = openCodeMeta.get(source.id)?.title ?? "New session";
+    const digest = (outDir: string) => fitCap({ sessionId: source.id, title, transcript: `OpenCode session ${source.id} (open it in claude-ui; no file)`, outDir, ...(earlier && { earlier }), events }, capOf(window), openCode1Summarise(openCode, { cwd: source.cwd, fallback: model }));
+    return { model, title, digest };
+  }
+
+  /**
+   * The database an in-place quick compact writes (quick-compact-opencode-db.ts), opened, or why it cannot: the running server's version is not a checked one,
+   * `OPENCODE_DB` points elsewhere, `node:sqlite` is missing, or the tables or the session row do not match. Never throws.
+   */
+  async function inPlaceDb(source: Session): Promise<{ db: DatabaseSync } | { reason: string }> {
+    const version = openCode.version();
+    if (!version) return { reason: "OpenCode is not running" };
+    if (!OPENCODE_DB_VERSION.test(version)) return { reason: `in place is checked on OpenCode 1.19 only, this is ${version}` };
+    if (openCode.dbOverride()) return { reason: "OPENCODE_DB is set" };
+    const data = await openCode.dataDir();
+    if (!data) return { reason: "OpenCode's data folder is unknown" };
+    let db: DatabaseSync | undefined;
+    try {
+      db = await openOpenCodeDb(join(data, "opencode.db"));
+      checkSchema(db, source.id);
+      return { db };
+    } catch (e) {
+      db?.close();
+      return { reason: (e as Error).message };
+    }
+  }
+
+  /** Quick compact in place (`quickCompactInPlace`): the session keeps its id, so its workers and background subagents keep reporting to it. Closes `db`. */
+  async function compactInPlace(source: Session, db: DatabaseSync) {
+    // A folder per compact: an earlier digest, folded into this one, still names its own files.
+    const outDir = join(openCodeDigestDir(source.id), randomUUID());
+    let result: { tokens: number; summarised: boolean } | undefined;
+    try {
+      // The digest is built under the session's queue lock: a prompt sent meanwhile waits and is not in the digest.
+      const done = await source.compactInPlace(async () => {
+        const history = await loadOpenCodeHistory(openCode, source.id, source.cwd, []);
+        if (history.busy) throw busy("Turn running");
+        if (history.revert) throw busy("An undo is pending in this session: send a message or redo first");
+        const input = await digestInput(source, history.messages);
+        const after = history.messages.at(-1)?.info.id;
+        if (!input || !after) return undefined;
+        const digest = await input.digest(outDir);
+        writeDigestFiles(outDir, digest.files);
+        result = { tokens: digest.tokens, summarised: digest.summarised };
+        return {
+          digest: digest.text,
+          tokens: digest.tokens,
+          append: async () => {
+            // OpenCode may have started a turn (a background subagent's report) while the digest was built: the write re-checks the last message too.
+            const status = await openCode.request<Record<string, { type?: string }>>("/session/status", { directory: source.cwd });
+            const st = status[source.id]?.type;
+            if (st && st !== "idle") throw busy("Turn running");
+            const ids = () => ({ user: ascending("msg"), assistant: ascending("msg"), compaction: ascending("prt"), text: ascending("prt") });
+            const rows = writeCompact(db, source.id, after, (last) => compactRows({ lastUser: last.user, lastAssistant: last.assistant, digest: digest.text, tokens: digest.tokens, now: last.now, ids: ids() }));
+            return { summary: rows.compaction.id, ack: rows.assistant.id };
+          },
+        };
+      });
+      if (!done || !result) {
+        rmSync(outDir, { recursive: true, force: true });
+        return { unavailable: "Quick compact needs a message in this session first" };
+      }
+      return { id: source.id, ...result };
+    } catch (e) {
+      rmSync(outDir, { recursive: true, force: true });
+      throw e instanceof Moved ? busy(e.message) : e;
+    } finally {
+      db.close();
+    }
+  }
+
+  /** Quick compact into a new session: its first message is the digest; the area hands the workers over. */
+  async function compactIntoNew(source: Session): Promise<{ id: string; tokens: number; summarised: boolean } | { unavailable: string }> {
+    const history = await loadOpenCodeHistory(openCode, source.id, source.cwd, []);
+    const input = await digestInput(source, history.messages);
+    if (!input) return { unavailable: "Quick compact needs a message in this session first" };
+    const { model, title } = input;
+    const oi = source.info();
+    // The new session may read the digest's files without a prompt: an always-allow rule for the quick-compact folder (kept on restore).
+    const permission = await openCodeEngine.block(oi.permissionMode, source.cwd, oi.agent, [{ permission: "external_directory", pattern: join(configDir(), "quick-compact", "*"), action: "allow" }]);
+    const row = await openCode.request<OpenCodeSessionRow>("/session", { method: "POST", directory: source.cwd, timeoutMs: 0, body: { permission } });
+    const outDir = openCodeDigestDir(row.id);
+    try {
+      const digest = await input.digest(outDir);
+      writeDigestFiles(outDir, digest.files);
+      const name = `${title} (quick compact)`;
+      await openCode.request(`/session/${row.id}`, { method: "PATCH", directory: source.cwd, body: { title: name } });
+      openCodeEngine.noteCreated(row.id, permission);
+      const chosen = oi.model.includes("/") ? { providerID: oi.model.split("/")[0]!, modelID: oi.model.split("/").slice(1).join("/") } : model;
+      await openCode.request(`/session/${row.id}/message`, { method: "POST", directory: source.cwd, timeoutMs: 0, body: { noReply: true, ...(oi.agent && { agent: oi.agent }), ...(chosen && { model: chosen }), parts: [{ type: "text", text: digest.text }] } });
+      openCodeMeta.set(row.id, { cwd: source.cwd, title: name });
+      return { id: row.id, tokens: digest.tokens, summarised: digest.summarised };
+    } catch (e) {
+      await openCode.request(`/session/${row.id}`, { method: "DELETE", directory: source.cwd }).catch(() => undefined);
+      rmSync(outDir, { recursive: true, force: true });
+      throw e;
+    }
+  }
 
   /** One OAuth wait (`opencode.loginFinish`) per provider; a cancel or a new login aborts it. */
   const oauthWaits = new Map<string, AbortController>();
@@ -382,33 +494,13 @@ export function createOpenCodeCatalogue(ctx: CatalogueContext, o: OpenCodeCatalo
       if (forks.length) ctx.saveSettings(() => settings.delete(forks));
     },
     quickCompact: async (source) => {
-      const history = await loadOpenCodeHistory(openCode, source.id, source.cwd, []);
-      const { earlier, events } = oc1DigestEvents(history.messages);
-      if (!events.length) return { unavailable: "Quick compact needs a message in this session first" };
-      const oi = source.info();
-      const last = history.messages.map((m) => m.info).filter((i) => i.role === "assistant" && i.providerID && i.modelID).at(-1);
-      const model = last ? { providerID: last.providerID!, modelID: last.modelID! } : undefined;
-      const window = (model && (await openCodeEngine.contextLimit(model.providerID, model.modelID, source.cwd))) || OPENCODE_WINDOW;
-      const title = openCodeMeta.get(source.id)?.title ?? "New session";
-      // The new session may read the digest's files without a prompt: an always-allow rule for the quick-compact folder (kept on restore).
-      const permission = await openCodeEngine.block(oi.permissionMode, source.cwd, oi.agent, [{ permission: "external_directory", pattern: join(configDir(), "quick-compact", "*"), action: "allow" }]);
-      const row = await openCode.request<OpenCodeSessionRow>("/session", { method: "POST", directory: source.cwd, timeoutMs: 0, body: { permission } });
-      const outDir = openCodeDigestDir(row.id);
-      try {
-        const digest = await fitCap({ sessionId: source.id, title, transcript: `OpenCode session ${source.id} (open it in claude-ui; no file)`, outDir, ...(earlier && { earlier }), events }, capOf(window), openCode1Summarise(openCode, { cwd: source.cwd, fallback: model }));
-        writeDigestFiles(outDir, digest.files);
-        const name = `${title} (quick compact)`;
-        await openCode.request(`/session/${row.id}`, { method: "PATCH", directory: source.cwd, body: { title: name } });
-        openCodeEngine.noteCreated(row.id, permission);
-        const chosen = oi.model.includes("/") ? { providerID: oi.model.split("/")[0]!, modelID: oi.model.split("/").slice(1).join("/") } : model;
-        await openCode.request(`/session/${row.id}/message`, { method: "POST", directory: source.cwd, timeoutMs: 0, body: { noReply: true, ...(oi.agent && { agent: oi.agent }), ...(chosen && { model: chosen }), parts: [{ type: "text", text: digest.text }] } });
-        openCodeMeta.set(row.id, { cwd: source.cwd, title: name });
-        return { id: row.id, tokens: digest.tokens, summarised: digest.summarised };
-      } catch (e) {
-        await openCode.request(`/session/${row.id}`, { method: "DELETE", directory: source.cwd }).catch(() => undefined);
-        rmSync(outDir, { recursive: true, force: true });
-        throw e;
-      }
+      const block = source.compactBlock();
+      if (block) throw busy(block);
+      const target = await inPlaceDb(source);
+      if ("db" in target) return compactInPlace(source, target.db);
+      console.error(`quick compact ${source.id}: in place not possible (${target.reason}); a new session is made`);
+      const res = await compactIntoNew(source);
+      return "unavailable" in res ? res : { ...res, fallback: target.reason };
     },
     forkForAside: async (owner, title) => {
       const at = await forkAt(openCode, owner, "An aside");

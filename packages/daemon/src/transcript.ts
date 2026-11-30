@@ -185,19 +185,24 @@ export async function transcriptEnd(file: string, tailBytes = 256 * 1024): Promi
  * ponytail: a reused PID of a stale file reads as alive; compare `procStart` if that shows up.
  */
 export function cliTurnRunning(claudeDir: string, sessionId: string, anyStatus = false) {
+  return cliHolders(claudeDir, sessionId).some((h) => anyStatus || h.status === "busy" || h.status === "waiting");
+}
+
+/** The live Claude Code processes with session `sessionId` open (see `cliTurnRunning`): `sdk` when an SDK started it (entrypoint `sdk-ts`), else a terminal CLI. */
+export function cliHolders(claudeDir: string, sessionId: string): { pid: number; sdk: boolean; status?: string }[] {
   const dir = join(claudeDir, "sessions");
   let names: string[];
   try {
     names = readdirSync(dir).filter((n) => /^\d+\.json$/.test(n));
   } catch {
-    return false;
+    return [];
   }
-  return names.some((n) => {
+  return names.flatMap((n) => {
     try {
-      const { pid, sessionId: id, status } = JSON.parse(readFileSync(join(dir, n), "utf8"));
-      return id === sessionId && (anyStatus || status === "busy" || status === "waiting") && alive(pid);
+      const { pid, sessionId: id, status, entrypoint } = JSON.parse(readFileSync(join(dir, n), "utf8"));
+      return id === sessionId && alive(pid) ? [{ pid, sdk: typeof entrypoint === "string" && entrypoint.startsWith("sdk"), ...(typeof status === "string" && { status }) }] : [];
     } catch {
-      return false;
+      return [];
     }
   });
 }
