@@ -1283,6 +1283,11 @@ describe("Session steering and interrupt", () => {
     expect(lastPart(events, req.id)).toMatchObject({ settled: true, decision: "deny" });
     expect(lastPart(events, req.toolUseId)).toMatchObject({ status: "denied" });
     expect(permissionResults.at(-1)).toMatchObject({ behavior: "deny", interrupt: true });
+    const after = events.filter((e) => e.seq > seq).map((e) => e.part.type);
+    expect(after).toContain("turn_interrupted");
+    expect(after).not.toContain("turn_result");
+    expect(s.info().state).toBe("idle");
+    expect(s.isLive()).toBe(true);
   });
 
   it("interrupt() cancels a pending question: settled without answers", async () => {

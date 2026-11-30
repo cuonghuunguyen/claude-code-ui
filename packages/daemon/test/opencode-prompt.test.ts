@@ -1103,15 +1103,12 @@ describe("OpenCode rewind", { timeout: TEST_MS }, () => {
     return { d, sub, parts, seen, streamRead, preview: (id: string) => d.ok({ type: "session.rewindPreview", sessionId: "ses_rw", userMessageId: id }), rewind: (id: string, mode: string) => d.request({ type: "session.rewind", sessionId: "ses_rw", userMessageId: id, mode }) };
   }
 
-  it("the preview sums the files of the message's turn and every later one; modes are both with files, conversation without", async () => {
+  it("the preview sums the files of the message's turn and every later one, counting only messages still shown after an earlier rewind; modes are both with files, conversation without", async () => {
     const r = await restored();
     expect(await r.preview("msg_u2")).toEqual({ filesChanged: ["a.ts", "b.ts"], insertions: 6, deletions: 1, conversation: true, modes: ["both"] });
     expect(await r.preview("msg_u4")).toEqual({ filesChanged: [], insertions: 0, deletions: 0, conversation: true, modes: ["conversation"] });
-  });
-
-  it("after an earlier rewind the preview counts only the messages still shown", async () => {
-    const r = await restored({ revert: "msg_u3" });
-    expect(await r.preview("msg_u1")).toEqual({ filesChanged: ["a.ts"], insertions: 2, deletions: 1, conversation: true, modes: ["both"] });
+    const r2 = await restored({ revert: "msg_u3" });
+    expect(await r2.preview("msg_u1")).toEqual({ filesChanged: ["a.ts"], insertions: 2, deletions: 1, conversation: true, modes: ["both"] });
   });
 
   it("rewind posts the revert, emits the rewind part and refuses a mode the preview does not offer", async () => {
@@ -2487,7 +2484,7 @@ const status = (id: string, status: object) => ({ type: "session.status", proper
 const RETRY_3 = { type: "retry", attempt: 3, message: "Rate limit reached", next: 4102444800000 };
 
 describe("OpenCode retry and model errors (GH-683)", { timeout: 30_000 }, () => {
-  it("a retry shows model_retry with attempt, reason and next; the next busy clears it; the reply ends the turn without a warning", async () => {
+  it("a retry shows model_retry with attempt, reason and next, plus an OpenCode action's https link as retry.action; the next busy clears it; the reply ends the turn without a warning", async () => {
     const d = await boot({ script: ["retry"] });
     const s = await d.open();
     await s.prompt("hi");
@@ -2495,14 +2492,12 @@ describe("OpenCode retry and model errors (GH-683)", { timeout: 30_000 }, () => 
     expect(retries(s)).toEqual([{ attempt: 1, message: "Rate limit reached for m1", next: 4102444800000 }, null]);
     expect(s.parts().some((p) => p.type === "notice")).toBe(false);
     expect(s.find("turn_result")).toMatchObject({ isError: false });
-  });
 
-  it("a retry with an OpenCode action carries the https link as retry.action", async () => {
-    const d = await boot({ script: ["retry-action"] });
-    const s = await d.open();
-    await s.prompt("hi");
-    await until(() => !!s.find("turn_result") && s.states().at(-1) === "idle");
-    expect(retries(s)[0]).toEqual({ attempt: 1, message: "Free usage exceeded, subscribe to Go", next: 4102444800000, action: { label: "subscribe", link: "https://opencode.ai/go", title: "Free limit reached" } });
+    const d2 = await boot({ script: ["retry-action"] });
+    const s2 = await d2.open();
+    await s2.prompt("hi");
+    await until(() => !!s2.find("turn_result") && s2.states().at(-1) === "idle");
+    expect(retries(s2)[0]).toEqual({ attempt: 1, message: "Free usage exceeded, subscribe to Go", next: 4102444800000, action: { label: "subscribe", link: "https://opencode.ai/go", title: "Free limit reached" } });
   });
 
   it("the Go action drops the trailing link of the reason; an action without an https link is dropped", async () => {
@@ -2579,24 +2574,13 @@ describe("OpenCode retry and model errors (GH-683)", { timeout: 30_000 }, () => 
     expect(errorNotices(s).at(-1)!.text).toMatch(/stub\/m1.*not available.*HTTP 404/);
   });
 
-  it("Stop during a retry clears the retry state and ends interrupted", async () => {
-    const d = await boot();
-    const s = await d.open();
-    await d.fake("/__emit", { events: [status(s.id, { type: "busy" }), status(s.id, RETRY_3)] });
-    await until(() => !!retries(s).at(-1));
-    expect(s.states().at(-1)).toBe("running");
-    await d.ok({ type: "session.interrupt", sessionId: s.id });
-    await until(() => s.states().at(-1) === "idle");
-    expect(retries(s).at(-1)).toBeNull();
-    expect(s.parts().filter((p) => p.type === "turn_interrupted")).toHaveLength(1);
-  });
-
   it("Stop during the retry wait ends interrupted (one marker, no result) although OpenCode sends no abort error", async () => {
     const d = await boot();
     const s = await d.open();
     await d.fake("/__emit", { events: [status(s.id, { type: "busy" }), status(s.id, RETRY_3)] });
     await d.fake("/__status", { sessionId: s.id, status: RETRY_3 });
     await until(() => !!retries(s).at(-1));
+    expect(s.states().at(-1)).toBe("running");
     await d.ok({ type: "session.interrupt", sessionId: s.id });
     await until(() => s.states().at(-1) === "idle");
     await new Promise((r) => setTimeout(r, 300));
@@ -2622,34 +2606,26 @@ describe("OpenCode retry and model errors (GH-683)", { timeout: 30_000 }, () => 
     expect(retries(s).at(-1)).toMatchObject({ attempt: 3 });
   });
 
-  it("a session restored while OpenCode retries is running with its retry state", async () => {
+  it.each([
+    ["with its retry state", { type: "retry", attempt: 2, message: "Rate limit reached", next: 4102444800000 }, { attempt: 2, message: "Rate limit reached" }],
+    [
+      "with an action shows the action link",
+      { type: "retry", attempt: 1, message: "Free usage exceeded, subscribe to Go", next: 4102444800000, action: { reason: "free_tier_limit", title: "Free limit reached", label: "subscribe", link: "https://opencode.ai/go" } },
+      { action: { label: "subscribe", link: "https://opencode.ai/go", title: "Free limit reached" } },
+    ],
+  ])("a session restored while OpenCode retries is running %s", async (_name, retryStatus, expectedRetry) => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "ocp-")));
     const project = join(root, "project");
     mkdirSync(project, { recursive: true });
     const row = { id: "ses_retry", slug: "r", projectID: "global", directory: project, title: "Retrying", version: "1.19.5", time: { created: 1, updated: 2 } };
-    const d = await boot({ root, data: { sessions: [row], messages: { ses_retry: [] }, statuses: { ses_retry: { type: "retry", attempt: 2, message: "Rate limit reached", next: 4102444800000 } } } });
+    const d = await boot({ root, data: { sessions: [row], messages: { ses_retry: [] }, statuses: { ses_retry: retryStatus } } });
     await d.ok({ type: "settings.set", patch: { sessions: { engine: "opencode" } } });
     await d.ok({ type: "session.list" });
     const sub = await d.ok({ type: "session.subscribe", sessionId: "ses_retry", sinceSeq: 0 });
     expect(sub.session.state).toBe("running");
     await until(() => d.inbox.some((m) => m.type === "event" && m.part.type === "model_retry"));
     const last = d.inbox.filter((m): m is Extract<ServerMessage, { type: "event" }> => m.type === "event" && m.part.type === "model_retry").at(-1)!.part;
-    expect(last).toMatchObject({ retry: { attempt: 2, message: "Rate limit reached" } });
-  });
-
-  it("a session restored while OpenCode retries with an action shows the action link", async () => {
-    const root = realpathSync(mkdtempSync(join(tmpdir(), "ocp-")));
-    const project = join(root, "project");
-    mkdirSync(project, { recursive: true });
-    const row = { id: "ses_retry", slug: "r", projectID: "global", directory: project, title: "Retrying", version: "1.19.5", time: { created: 1, updated: 2 } };
-    const action = { reason: "free_tier_limit", title: "Free limit reached", label: "subscribe", link: "https://opencode.ai/go" };
-    const d = await boot({ root, data: { sessions: [row], messages: { ses_retry: [] }, statuses: { ses_retry: { type: "retry", attempt: 1, message: "Free usage exceeded, subscribe to Go", next: 4102444800000, action } } } });
-    await d.ok({ type: "settings.set", patch: { sessions: { engine: "opencode" } } });
-    await d.ok({ type: "session.list" });
-    await d.ok({ type: "session.subscribe", sessionId: "ses_retry", sinceSeq: 0 });
-    await until(() => d.inbox.some((m) => m.type === "event" && m.part.type === "model_retry"));
-    const last = d.inbox.filter((m): m is Extract<ServerMessage, { type: "event" }> => m.type === "event" && m.part.type === "model_retry").at(-1)!.part;
-    expect(last).toMatchObject({ retry: { action: { label: "subscribe", link: "https://opencode.ai/go", title: "Free limit reached" } } });
+    expect(last).toMatchObject({ retry: expectedRetry });
   });
 
   it("a failed prompt has a notice id per turn, so a second failure does not update the first", async () => {
