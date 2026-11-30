@@ -231,7 +231,7 @@ describe("gitReword rebase", () => {
     chmodSync(hook, 0o755);
     const e = await reword(r, head(r.dir, "HEAD~1"), "c2 renamed").catch((x: Error) => x);
     expect(e).toMatchObject({ code: "git_failed", message: expect.stringContaining("no rebase today") });
-    // git before 2.44 leaves the autostash in `rebase-merge/` and the product moves it to the stash list; newer git applies the autostash itself ("Applied autostash.").
+    // git 2.43 leaves the autostash in `rebase-merge/` and the product moves it to the stash list; git 2.50 applies the autostash itself ("Applied autostash."), so no stash entry exists.
     const where = /stash list \(autostash \w+\): git stash apply --index (\w+)/.exec((e as Error).message);
     if (where) {
       expect(run(r.dir, "stash", "list", "--format=%H")).toBe(where[1]);

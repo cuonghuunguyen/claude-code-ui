@@ -840,7 +840,7 @@ async function refusedAutostash(top: string, env: NodeJS.ProcessEnv): Promise<{ 
 /**
  * After a failed reword rebase: drops what it left (an operation without a conflict stop, then the temporary `amend!` commit) so the branch is as before. Best effort.
  * A rebase refused before it started (git 2.43 leaves `rebase-merge/` holding only the autostash, where `rebase --abort` fails): the autostash goes to the stash list
- * first, and only then is the folder removed, so the local changes always stay reachable. Returns where they are when they could not be put back.
+ * first, and only then is the folder removed, so the local changes always stay reachable. Newer git (2.50 tested) applies the autostash itself on a refusal: nothing to store, the changes are in the work tree. Returns where they are when they could not be put back.
  */
 async function undoReword(top: string, env: NodeJS.ProcessEnv, temporary: string, headHash: string): Promise<string | undefined> {
   let stashed: { dir: string; hash: string } | undefined;
