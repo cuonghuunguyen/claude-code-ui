@@ -123,7 +123,7 @@ async function render(props: { copy?: boolean; sideState?: ContextType<typeof Si
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
   };
-  return { el, rerender, groups, rows, toggle, search, onOpen, onNew, onRemove, onNewWorktree, onRemoveWorktree, onWarmWorktree, onOpenProject, onAction, onRenamed, onWorkers, onArchiveIdle, onCleanUp, onCopy, onProjectSettings };
+  return { el, rerender, groups, rows, toggle, search, onOpen, onNew, onRemove, onNewWorktree, onRemoveWorktree, onOpenProject, onAction, onRenamed, onWorkers, onArchiveIdle, onCleanUp, onCopy, onProjectSettings };
 }
 
 it("one group per working directory with the project name as header and the full path only as tooltip", async () => {
@@ -514,7 +514,7 @@ describe("worktrees", () => {
     expect(onRemoveWorktree).toHaveBeenCalledWith("/home/u/web", "/home/u/orca/web/fix");
   });
 
-  it("a removing worktree row is dimmed, shows a spinner and Removing…, and its buttons are disabled", async () => {
+  it("a removing worktree row shows a spinner and Removing…, and its buttons are disabled", async () => {
     const fix = "/home/u/orca/web/fix";
     const other = "/home/u/web/.claude/worktrees/b";
     const all = [...wts, { path: other, branch: "worktree-b", main: false }];

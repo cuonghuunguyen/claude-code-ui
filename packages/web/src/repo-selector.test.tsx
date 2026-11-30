@@ -134,6 +134,14 @@ it("the filter shows only above 10 entries and narrows the tree", async () => {
   await key("ArrowDown", input);
 });
 
+it("truncation notes show in the footer", async () => {
+  await show({ truncated: { scan: "count", submodules: [{ repo: "/p", count: 14 }] } });
+  await open();
+  const t = document.querySelector("[data-testid=repo-truncated]")!;
+  expect(t.textContent).toContain("Showing the first 4 repositories");
+  expect(t.textContent).toContain("14 submodules of p, only the first 10 shown");
+});
+
 it("narrow: the tree opens in a full-width sheet with 44px rows", async () => {
   narrow = true;
   await show();

@@ -155,6 +155,16 @@ describe("createSaveScheduler", () => {
     return { s, saveViews, saveList, fire, set: (n: number) => (clock = n), t };
   };
 
+  it("a view mark and a list mark are saved after the timer fires", () => {
+    const { s, saveViews, saveList, fire, set } = make();
+    s.markView("a");
+    s.markList();
+    set(0);
+    fire(60_000);
+    expect(saveViews).toHaveBeenCalledWith(["a"]);
+    expect(saveList).toHaveBeenCalledTimes(1);
+  });
+
   it("flushAll saves everything dirty at once; dispose stops timers", () => {
     const { s, saveViews, saveList, t } = make();
     s.markView("a");

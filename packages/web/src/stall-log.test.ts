@@ -7,15 +7,9 @@ function rig(over: Partial<StallSeams> = {}) {
   let tickFn: (() => void) | undefined;
   let visible = true;
   const warn = vi.fn();
-  const entries: { cb?: (list: { getEntries: () => { duration: number }[] }) => void; observed?: unknown } = {};
   class FakeObserver {
     static supportedEntryTypes = ["longtask"];
-    constructor(cb: (list: { getEntries: () => { duration: number }[] }) => void) {
-      entries.cb = cb;
-    }
-    observe(o: unknown) {
-      entries.observed = o;
-    }
+    observe() {}
     disconnect() {}
   }
   let visibleCb: (() => void) | undefined;
@@ -62,6 +56,14 @@ describe("stall log", () => {
     r.hide(false);
     r.tick(250);
     expect(r.log.lag30()).toEqual({ max: 0, total: 0 });
+  });
+
+  it("warns once after a 1.5 s lag", () => {
+    const r = rig();
+    r.log.start();
+    r.tick(1_750);
+    for (let i = 0; i < 40; i++) r.tick(250);
+    expect(r.warn).toHaveBeenCalledTimes(1);
   });
 
   it("lag30 covers the last three windows, then forgets", () => {

@@ -148,11 +148,11 @@ it("shows the Orchestration section with labelled controls, loaded from the daem
   expect(q("banner-error")?.textContent).toContain("Maximum workers per tree must be a whole number");
 });
 
-type SwitchRow = { group: string; id: string; scope?: string; label?: string; text?: string[]; desc?: string; before: boolean; patch: object };
+type SwitchRow = { group: string; id: string; scope?: string; label?: string; ariaLabel?: string; text?: string[]; desc?: string; before: boolean; patch: object };
 const SWITCHES: Record<string, SwitchRow> = {
   "orchestration enabled": { group: "orchestration", id: "orchestration-enabled", before: false, patch: { orchestration: { enabled: true } } },
   "Notifications from workers (GH-387)": { group: "orchestration", id: "orchestration-workerNotifications", before: true, patch: { orchestration: { workerNotifications: false } } },
-  "Close finished workers (GH-574)": { group: "orchestration", id: "orchestration-closeFinished", label: "Close finished workers", desc: "stops counting toward the worker limits", before: true, patch: { orchestration: { closeFinished: false } } },
+  "Close finished workers (GH-574)": { group: "orchestration", id: "orchestration-closeFinished", ariaLabel: "Close finished workers", desc: "stops counting toward the worker limits", before: true, patch: { orchestration: { closeFinished: false } } },
   "Focus: Next for you (GH-305)": { group: "sessions", id: "focus-nextForYou", scope: "settings-features", text: ["Next for you", "nearly free, not free"], before: false, patch: { focus: { nextForYou: true } } },
   "Chat: Inline visualizations (GH-690)": { group: "sessions", id: "chat-visualize", scope: "settings-features", text: ["Inline visualizations"], before: true, patch: { chat: { visualize: false } } },
   "Terminal access (GH-709)": { group: "sessions", id: "terminalAccess-enabled", scope: "settings-features", text: ["Let sessions use open terminals"], before: true, patch: { terminalAccess: { enabled: false } } },
@@ -165,7 +165,8 @@ it.each(Object.entries(SWITCHES))("%s: shows its default and its switch sends a 
   const { q, calls, pick } = await render();
   await pick(row.group);
   const sw = q(`settings-${row.id}`)!;
-  if (row.label) expect(document.querySelector(`label[for="settings-${row.id}"]`)?.textContent ?? sw.getAttribute("aria-label")).toBe(row.label);
+  if (row.ariaLabel) expect(sw.getAttribute("aria-label")).toBe(row.ariaLabel);
+  if (row.label) expect(document.querySelector(`label[for="settings-${row.id}"]`)?.textContent).toBe(row.label);
   for (const t of row.text ?? []) expect((row.scope ? q(row.scope) : document.body)?.textContent).toContain(t);
   if (row.desc) expect(document.getElementById(sw.getAttribute("aria-describedby") ?? `settings-${row.id}-hint`)?.textContent).toContain(row.desc);
   expect(sw.getAttribute("aria-checked")).toBe(String(row.before));

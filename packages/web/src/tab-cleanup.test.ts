@@ -116,7 +116,6 @@ describe("GH-378 tab cleanup rules", () => {
     expect(autoCloseTargets(facts, ctx(), "1h")).toEqual(["old", "older", "oldwork"]);
     expect(autoCloseTargets(facts, ctx(), "1d")).toEqual(["older"]);
   });
-
 });
 
 describe("GH-378 auto-close setting", () => {

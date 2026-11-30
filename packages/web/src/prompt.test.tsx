@@ -592,7 +592,7 @@ it('an insert starting with ">" is appended at the end of the draft, not at the 
 
 const bashPart = (over: object = {}) => ({ type: "event" as const, sessionId: "s1", seq: 1, part: { type: "bash" as const, id: "b1", command: "ls", stdout: "", stderr: "", status: "running" as const, ...over } });
 
-it('bash mode: "!" at caret 0 enters it (mono, "!" badge, placeholder), is not inserted', async () => {
+it('bash mode: "!" at caret 0 enters it ("!" badge, placeholder), is not inserted', async () => {
   const { box, $ } = await render({ onBash: async () => {} });
   await key(box, { key: "!" });
   expect($("bash-mode")!.textContent).toBe("!");

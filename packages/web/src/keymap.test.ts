@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 import { beforeEach, expect, it, vi } from "vitest";
-import { matchesKey } from "./shortcuts.ts";
 import { bind, bindingError, conflictOf, isChanged, parseOverrides, resetAll, resetBinding, specFromEvent, specOf, leavesTerminal } from "./keymap.ts";
 
 const ev = (key: string, init: KeyboardEventInit = {}) => new KeyboardEvent("keydown", { key, ...init });

@@ -165,7 +165,7 @@ it("Focus prompt (Ctrl+L) and Rewind from the palette on a wide screen keep the 
   expect(sideTab(), "after Rewind").toMatch(/changes/i);
 });
 
-it("a fork run shows as a Fork run card; a plain subagent stays a subagent group (GH-718)", async () => {
+it("a fork run shows as a Fork run card with its steps collapsed and its last text as the result once; a plain subagent stays a subagent group (GH-718)", async () => {
   const sub = (id: string, agentType?: string) => ({ type: "subagent" as const, id, toolUseId: id, description: `task ${id}`, status: "done" as const, startedAt: 1, endedAt: 2_000, ...(agentType && { agentType }) });
   const child = (id: string, parentId: string, part: object) => ({ id, parentId, ...part });
   await act(async () => emit({ type: "event", sessionId: ID, seq: 1, part: sub("f1", "fork") }));
@@ -175,6 +175,10 @@ it("a fork run shows as a Fork run card; a plain subagent stays a subagent group
   const card = el.querySelector<HTMLElement>('[data-testid="run-card"]')!;
   expect(card.textContent).toContain("Fork");
   expect(card.textContent).toContain("task f1");
+  await act(async () => card.querySelector("button")!.click());
+  expect(card.querySelector('[data-testid="run-steps-toggle"]')?.textContent).toContain("1 step");
+  expect(card.querySelector('[data-testid="run-result"]')?.textContent).toContain("Found 2 matches");
+  expect(card.textContent!.split("Found 2 matches")).toHaveLength(2);
   expect(el.querySelectorAll('[data-testid="subagent"]')).toHaveLength(1);
   expect(el.querySelector('[data-testid="subagent"]')!.textContent).toContain("task s1");
 });
@@ -2468,7 +2472,7 @@ describe("key promoter (GH-234)", () => {
   });
 
   it("Reset shortcut tips from the palette turns the tips on again and forgets what was learned", async () => {
-    localStorage.setItem("claude-ui.key-tips", JSON.stringify({ v: 1, off: true, counts: { "session.new": 3 }, learned: ["session.new"] }));
+    localStorage.setItem("claude-ui.key-tips", JSON.stringify({ v: 1, off: true, counts: { "session.new": 5 }, learned: ["session.new"] }));
     await press({ key: "k", code: "KeyK", ctrlKey: true });
     const input = document.querySelector<HTMLInputElement>('[data-testid="palette-input"]')!;
     await act(async () => {
