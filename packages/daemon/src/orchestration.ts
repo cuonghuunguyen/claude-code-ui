@@ -1048,8 +1048,9 @@ export function createOrchestration(deps: OrchestrationDeps) {
      * A /clear handed the live query of session `from` to the new session `to` (docs/spec.md Orchestration "/clear"). The
      * coordinator role moves: workers' links (persisted), the server's binding, queued events, waiters, notices and the user's
      * worker_start cards. A worker keeps its link and name under the new ID; `from` becomes a plain session.
+     * `keepSource`: a quick compact into a new session: `from` keeps its live query, so its server binding stays with it.
      */
-    handOver(from: string, to: string) {
+    handOver(from: string, to: string, keepSource = false) {
       // A failed save keeps the change in memory (session-settings.ts) and must not end the live query: log it, go on.
       const save = (change: () => void) => {
         try {
@@ -1058,17 +1059,18 @@ export function createOrchestration(deps: OrchestrationDeps) {
           console.error("orchestration: saving the /clear link move failed:", err);
         }
       };
-      aliases.set(from, to);
+      if (!keepSource) aliases.set(from, to);
       if (aliases.size > 1000) aliases.delete(aliases.keys().next().value!);
       epochs.set(from, (epochs.get(from) ?? 0) + 1);
       for (const [id, l] of deps.links.entries()) if (l.coordinatorId === from) save(() => deps.links.set(id, { coordinatorId: to }, ["coordinatorId"]));
-      const binding = bindings.get(from);
+      // keepSource (quick compact): the source keeps its live query, so its server stays bound to it; the new session binds on its first start.
+      const binding = keepSource ? undefined : bindings.get(from);
       if (binding) {
         binding.id = to;
         bindings.delete(from);
         bindings.set(to, binding);
       }
-      if (served.delete(from)) served.add(to);
+      if (!keepSource && served.delete(from)) served.add(to);
       const q = queues.get(from);
       if (q) {
         queues.delete(from);

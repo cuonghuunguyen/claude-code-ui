@@ -270,7 +270,7 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "worker.close"; sessionId: string }
   /** /btw (docs/spec.md "Aside"): forks the session into an Aside and sends `text` there. Reply AsideOpenResult; errors bad_prompt, unknown_session, aside_unavailable, aside_failed. */
   | { type: "aside.open"; sessionId: string; text: string }
-  /** Quick compact (docs/spec.md "Quick compact"): digests the session into a new one on the same Engine. Reply QuickCompactResult; errors unknown_session, quick_compact_unavailable, quick_compact_failed. */
+  /** Quick compact (docs/spec.md "Quick compact"): digests the session into a new one on the same Engine. Reply QuickCompactResult; errors unknown_session, quick_compact_busy (a turn runs; `message` is the reason), quick_compact_unavailable, quick_compact_failed. */
   | { type: "session.quickCompact"; sessionId: string }
   /** Closes the Aside popup: stops its CLI, deletes its transcript and link. Reply `{}`; errors not_an_aside. */
   | { type: "aside.close"; sessionId: string }

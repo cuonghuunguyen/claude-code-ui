@@ -57,7 +57,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-async function render(props: { copy?: boolean; sideState?: ContextType<typeof SideState>; reveal?: number; activeId?: string | null; list?: SessionListItem[]; renaming?: string; projects?: string[]; worktrees?: Record<string, Worktree[]>; side?: (cwd: string) => { label: string; short: string } | undefined; origins?: Record<string, string>; sideOrder?: string[]; settings?: boolean; openTabs?: Set<string>; state?: (s: SessionListItem) => SessionState; cleanUp?: boolean; removing?: (path: string) => boolean } = {}) {
+async function render(props: { copy?: boolean; sideState?: ContextType<typeof SideState>; reveal?: number; activeId?: string | null; list?: SessionListItem[]; renaming?: string; projects?: string[]; worktrees?: Record<string, Worktree[]>; side?: (cwd: string) => { label: string; short: string } | undefined; origins?: Record<string, string>; sideOrder?: string[]; settings?: boolean; openTabs?: Set<string>; state?: (s: SessionListItem) => SessionState; compactGate?: (s: SessionListItem) => "turn" | "background" | undefined; cleanUp?: boolean; removing?: (path: string) => boolean } = {}) {
   const el = document.createElement("div");
   document.body.append(el);
   root = createRoot(el);
@@ -86,6 +86,7 @@ async function render(props: { copy?: boolean; sideState?: ContextType<typeof Si
         sideOrder={props.sideOrder}
         onProjectSettings={props.settings ? onProjectSettings : undefined}
         state={props.state ?? ((s) => s.state)}
+        compactGate={props.compactGate}
         openTabs={props.openTabs}
         onWorkers={onWorkers}
         onArchiveIdle={onArchiveIdle}
@@ -254,6 +255,23 @@ it("each row has an actions menu: Rename, Archive, Delete; Delete is disabled wh
     expect(onAction).not.toHaveBeenCalledWith(expect.anything(), "delete", expect.anything());
     expect(onAction).toHaveBeenCalledTimes(2);
   }
+});
+
+it("Quick compact is disabled with its reason on a second line while a turn runs; a background task keeps it enabled", async () => {
+  const { el, onAction } = await render({ compactGate: (s) => (s.id === "a" ? "turn" : s.id === "d" ? "background" : undefined) });
+  const open = async (title: string) => {
+    await act(async () => el.querySelector<HTMLElement>(`[data-testid="session-menu"][aria-label="Actions for ${title}"]`)!.click());
+    return [...document.querySelectorAll<HTMLElement>('[data-testid="action-quick-compact"]')].at(-1)!;
+  };
+  const turn = await open("Fix login");
+  expect(turn.getAttribute("aria-disabled")).toBe("true");
+  expect(turn.querySelector('[data-testid="quick-compact-reason"]')!.textContent).toBe("Turn running");
+  expect(turn.getAttribute("aria-describedby")).toBe(turn.querySelector('[data-testid="quick-compact-reason"]')!.id);
+  await act(async () => turn.click());
+  expect(onAction).not.toHaveBeenCalled();
+  const bg = await open("Refactor");
+  expect(bg.getAttribute("aria-disabled")).toBeNull();
+  expect(bg.querySelector('[data-testid="quick-compact-reason"]')).toBeNull();
 });
 
 it("the renaming row edits the title in place: Enter saves the trimmed title, Escape cancels", async () => {

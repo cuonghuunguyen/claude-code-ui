@@ -44,6 +44,7 @@ Shrinks a long session into a new one without asking a model to rewrite it (the 
 - Its first message is a **digest**, shown as a folded card with the size (about tokens) and a link to the source. **Show digest** unfolds it.
 - The digest keeps the user and assistant text and one line per tool call with its input. Tool outputs and long inputs are saved as files that the new session can read; the line names the file. The most recent part stays word for word.
 - The digest is limited to 30 % of the model's context window. Over the limit, old tool lines collapse into counts; if still over, a small model condenses only the oldest part (the card says **oldest part summarised**). Under the limit no model runs.
+- Workers of the session move to the new session and report there. While a turn runs the item is disabled ("Turn running"). When a background task runs, a dialog asks first: the task keeps running in the old session and reports there, not in the new one.
 - A progress toast shows while the digest is built and ends with the run, also for a project in a deep folder path. A failure shows **Quick compact failed** with the reason, and no half-made session stays.
 
 ## Tabs
