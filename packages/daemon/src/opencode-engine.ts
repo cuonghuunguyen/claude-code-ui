@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { agentMentions, capabilitiesFromSupport, gapReason, permissionModesFor, type ConfigCapabilities, type Effort, type EffortLevel, type EngineCapabilities, type ModelInfo, type PermissionMode, type PermissionUpdate, type Question, type RewindMode, type RewindPreview, type SlashCommand, type SupportTable } from "@claude-ui/protocol";
 import { ASIDE_NO_EDIT } from "./aside.ts";
 import { DeniedRetryError, NO_AUTO_MODE } from "./denied-retry.ts";
-import type { Engine, EngineSession, Reply, Restored } from "./engine.ts";
+import { gap, type Engine, type EngineSession, type Reply, type Restored } from "./engine.ts";
 import { DAEMON_SERVER } from "./daemon-mcp.ts";
 import { findCall, MCP_KEYS, mcpKeys, mcpName, mcpTimeoutMs, showDaemonCard, WORKER_START, type McpServerKey } from "./opencode-shared.ts";
 import { errorKey, errorText, firstLine } from "./opencode-errors.ts";
@@ -29,7 +29,7 @@ export const OPENCODE_PERMISSION_MODES: PermissionMode[] = ["config", "default",
 /** What OpenCode 1 has: every feature of the table except the Claude account features. */
 export const OPENCODE_SUPPORT: SupportTable = {
   shell: "supported", permissions: "supported", questions: "supported", interrupt: "supported", deniedRetry: { gap: NO_AUTO_MODE }, subagents: "supported", backgroundSubagents: "supported", inlineTask: "supported", forkRun: "supported", rewind: "supported", fileRewind: "supported", steering: "supported",
-  effort: "supported", aside: "supported", agents: "supported", contextUsage: "supported", planMeter: { gap: "OpenCode reports no plan usage." }, account: { gap: "OpenCode has no Claude account switch; providers sign in instead." }, providers: "supported", slashCommands: "supported",
+  effort: "supported", aside: "supported", agents: "supported", contextUsage: "supported", planMeter: { gap: "OpenCode reports no plan usage." }, account: { gap: "OpenCode has no Claude account switch; providers sign in instead." }, providers: "supported", slashCommands: "supported", quickCompactInPlace: { gap: "OpenCode 1 has no API that cuts the history; an in-place compact is a follow-up (a direct database write)." },
 };
 /** What the config dialogs (MCP servers, skills, plugins) can do on OpenCode 1. */
 export const OPENCODE_CONFIG: ConfigCapabilities = { mcpScopes: ["project", "user"], pluginRemoveScopes: ["project", "user"], mcpTransports: ["stdio", "http"], skillStates: ["on", "ask", "off"], gaps: { mcpTools: "OpenCode does not list the tools of a server.", skillTokens: "OpenCode does not report a token count.", pluginSwitch: "OpenCode has no switch for a plugin. Uninstall removes it from opencode.json.", pluginUpdate: "OpenCode has no update for a plugin.", pluginCatalog: "OpenCode has no plugin catalog. Type an npm package or a path.", pluginRemoveScope: "A plugin found in a plugins folder (.opencode/plugins or ~/.config/opencode/plugins) is removed by deleting its file.", pluginStatus: "OpenCode reports no load result or error for a plugin.", marketplaces: "OpenCode has no marketplaces." } };
@@ -1556,6 +1556,9 @@ class OpenCodeSession implements EngineSession {
   /** A background subagent (task with `background`) still runs: the session shows as working while it is idle. */
   working = () => this.mapper.backgroundRunning();
   takesQueued = () => this.session.currentState() === "idle" && this.session.pendingCount() === 0;
+  compactBlock = () => gapReason(OPENCODE_SUPPORT.quickCompactInPlace);
+  quickCompacting = () => false;
+  compactInPlace = async () => gap(OPENCODE_SUPPORT, "quickCompactInPlace");
 }
 
 class OpenCodeEngineImpl implements Engine {

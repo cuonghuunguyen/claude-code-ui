@@ -1,14 +1,15 @@
 // Aside (docs/spec.md "Aside"): daemon side of /btw, Keep as session and the cleanup of leftovers.
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import WebSocket from "ws";
 import { TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type ServerMessage } from "@claude-ui/protocol";
+import { transcriptFile } from "../src/claude-catalogue.ts";
 import { createDaemon } from "../src/server.ts";
-import { calls, fakeQuery, history as chain, inputs, permissionQuery } from "./fake-query.ts";
+import { calls, closedQueries, fakeQuery, history as chain, inputs, permissionQuery } from "./fake-query.ts";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { vi } from "vitest";
@@ -39,9 +40,11 @@ let open: { close(): void }[] = [];
 afterEach(() => (open.forEach((o) => o.close()), (open = [])));
 
 /** A daemon over a fake SDK history: `owner` has a transcript (`messages`); forkSession adds a transcript copy. */
-async function start({ messages = chain, settingsFile = join(mkdtempSync(join(tmpdir(), "as-cfg-")), "sessions.json"), idleCloseMs = 0, asideSweepMs = undefined as number | undefined, listen = true, seed = {} as Record<string, object>, extra = {} as Record<string, unknown> } = {}) {
+async function start({ messages = chain, projectsDir = mkdtempSync(join(tmpdir(), "as-proj-")), settingsFile = join(mkdtempSync(join(tmpdir(), "as-cfg-")), "sessions.json"), idleCloseMs = 0, asideSweepMs = undefined as number | undefined, listen = true, seed = {} as Record<string, object>, extra = {} as Record<string, unknown> } = {}) {
   const forks: Fork[] = [];
   const deleted: string[] = [];
+  /** Holds the owner's transcript read: a test keeps a quick compact in its digest phase. */
+  const gate: { p?: Promise<void> } = {};
   const transcripts = new Map<string, { messages: unknown[]; summary: string }>([[OWNER, { messages: messages as never[], summary: "owner" }]]);
   if (Object.keys(seed).length) writeFileSync(settingsFile, JSON.stringify(seed));
   for (const id of Object.keys(seed)) transcripts.set(id, { messages: messages as never[], summary: "leftover" });
@@ -51,7 +54,7 @@ async function start({ messages = chain, settingsFile = join(mkdtempSync(join(tm
     roots: [webRoot],
     query: closableQuery as never,
     settingsFile,
-    projectsDir: mkdtempSync(join(tmpdir(), "as-proj-")),
+    projectsDir,
     idleCloseMs,
     asideSweepMs,
     listCache: false,
@@ -59,7 +62,7 @@ async function start({ messages = chain, settingsFile = join(mkdtempSync(join(tm
     history: {
       listSessions: (async () => [...transcripts].map(([sessionId, t]) => ({ sessionId, cwd: webRoot, summary: t.summary, lastModified: 1 }))) as never,
       getSessionInfo: (async (sid: string) => (transcripts.has(sid) ? { sessionId: sid, cwd: webRoot, summary: transcripts.get(sid)!.summary } : undefined)) as never,
-      getSessionMessages: (async (sid: string) => transcripts.get(sid)?.messages ?? []) as never,
+      getSessionMessages: (async (sid: string) => (sid === OWNER && gate.p && (await gate.p), transcripts.get(sid)?.messages ?? [])) as never,
       forkSession: (async (id: string, o: { upToMessageId?: string; title?: string; dir?: string }) => {
         const sessionId = randomUUID();
         forks.push({ id, upTo: o.upToMessageId, title: o.title, dir: o.dir });
@@ -92,7 +95,7 @@ async function start({ messages = chain, settingsFile = join(mkdtempSync(join(tm
     }
   };
   const ids = async () => ((await request({ type: "session.list" })).result.sessions as { id: string }[]).map((s) => s.id);
-  return { d, port, settingsFile, forks, deleted, transcripts, inbox, request, ids };
+  return { d, port, settingsFile, forks, deleted, transcripts, inbox, request, ids, gate };
 }
 const until = async (ok: () => boolean) => {
   for (let i = 0; i < 300 && !ok(); i++) await new Promise((r) => setTimeout(r, 10));
@@ -154,29 +157,91 @@ describe("aside.open", () => {
   });
 });
 
+/** The owner's transcript file under `projectsDir`, with two old rows, as the CLI left it. */
+function ownerTranscript(projectsDir: string) {
+  const file = transcriptFile(projectsDir, webRoot, OWNER);
+  mkdirSync(dirname(file), { recursive: true });
+  const base = { isSidechain: false, userType: "external", cwd: webRoot, sessionId: OWNER };
+  writeFileSync(file, [{ parentUuid: null, ...base, type: "user", uuid: "old-u", message: { role: "user", content: "OLD PROMPT" } }, { parentUuid: "old-u", ...base, type: "assistant", uuid: "old-a", message: { role: "assistant", content: [{ type: "text", text: "OLD" }] } }].map((r) => `${JSON.stringify(r)}\n`).join(""));
+  return file;
+}
+const rowsOf = (file: string) => readFileSync(file, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+
 describe("session.quickCompact", () => {
-  it("opens a new session with the source settings and a digest transcript", async () => {
-    const uploadDir = mkdtempSync(join(tmpdir(), "qc-up-"));
-    const t = await start({ extra: { uploadDir } });
+  it("compacts in place: same session id, three rows after the old ones, a compaction part, the next prompt resumes the same id", async () => {
+    const projectsDir = mkdtempSync(join(tmpdir(), "as-proj-"));
+    const file = ownerTranscript(projectsDir);
+    const WORKER = "00000000-0000-4000-8000-0000000000b1";
+    const t = await start({ projectsDir, seed: { [WORKER]: { coordinatorId: OWNER } }, extra: { uploadDir: mkdtempSync(join(tmpdir(), "qc-up-")) } });
+    await t.request({ type: "session.subscribe", sessionId: OWNER, sinceSeq: 0 });
     await t.request({ type: "session.setModel", sessionId: OWNER, model: "haiku" });
+    const before = await t.ids();
     const r = await t.request({ type: "session.quickCompact", sessionId: OWNER });
     expect(r.type).toBe("reply");
-    const { session, tokens, summarised } = r.result;
-    expect(session.id).not.toBe(OWNER);
-    expect(tokens).toBeGreaterThan(0);
-    expect(summarised).toBe(false);
-    expect(session.model).toBe("haiku");
-    expect(linkOf(t.settingsFile, session.id)).toMatchObject({ port: t.port, model: "haiku" });
-    expect(linkOf(t.settingsFile, session.id)?.ownerId).toBeUndefined();
-    expect(await t.ids()).toContain(OWNER);
+    expect(r.result.session.id).toBe(OWNER);
+    expect(r.result.tokens).toBeGreaterThan(0);
+    expect(await t.ids()).toEqual(before);
+    expect(linkOf(t.settingsFile, WORKER)?.coordinatorId).toBe(OWNER);
+    const rows = rowsOf(file);
+    expect(rows.slice(0, 2).map((x) => x.uuid)).toEqual(["old-u", "old-a"]);
+    expect(rows.slice(2).map((x) => x.subtype ?? x.type)).toEqual(["compact_boundary", "user", "assistant"]);
+    expect(rows[2]).toMatchObject({ parentUuid: null, logicalParentUuid: "old-a", sessionId: OWNER });
+    expect(rows[3]).toMatchObject({ isCompactSummary: true, parentUuid: rows[2].uuid });
+    expect(rows[3].message.content).toMatch(/^\[claude-ui quick compact\] source=00000000-0000-4000-8000-0000000000a1/);
+    const part = t.inbox.find((m) => m.type === "event" && m.sessionId === OWNER && m.part.type === "compaction") as { part: { id: string; summary: string } };
+    expect(part.part).toMatchObject({ id: rows[3].uuid, summary: rows[3].message.content });
+    // The next prompt starts a CLI on the same id.
+    const calls0 = calls.length;
+    await t.request({ type: "session.prompt", sessionId: OWNER, text: "go on" });
+    await until(() => calls.length > calls0);
+    expect(calls.at(-1)!.resume).toBe(OWNER);
   });
 
-  it("moves the workers of the source to the new session (orchestration hand-over)", async () => {
-    const WORKER = "00000000-0000-4000-8000-0000000000b1";
-    const t = await start({ seed: { [WORKER]: { coordinatorId: OWNER } }, extra: { uploadDir: mkdtempSync(join(tmpdir(), "qc-up-")) } });
-    const r = await t.request({ type: "session.quickCompact", sessionId: OWNER });
-    expect(r.type).toBe("reply");
-    expect(linkOf(t.settingsFile, WORKER)?.coordinatorId).toBe(r.result.session.id);
+  it("stops the live CLI before it writes, so the CLI's exit metadata does not land after the rows", async () => {
+    const projectsDir = mkdtempSync(join(tmpdir(), "as-proj-"));
+    const file = ownerTranscript(projectsDir);
+    const t = await start({ projectsDir, extra: { uploadDir: mkdtempSync(join(tmpdir(), "qc-up-")) } });
+    await t.request({ type: "session.subscribe", sessionId: OWNER, sinceSeq: 0 });
+    await t.request({ type: "session.prompt", sessionId: OWNER, text: "hello" });
+    await until(() => t.inbox.some((m) => m.type === "event" && m.sessionId === OWNER && m.part.type === "session_state" && m.part.state === "idle"));
+    const closedBefore = closedQueries.length;
+    const size = statSync(file).size;
+    expect((await t.request({ type: "session.quickCompact", sessionId: OWNER })).type).toBe("reply");
+    expect(closedQueries.length).toBeGreaterThan(closedBefore);
+    expect(statSync(file).size).toBeGreaterThan(size);
+  });
+
+  it("a prompt sent while the digest is built waits in the queue and runs on the same id after the compact", async () => {
+    const projectsDir = mkdtempSync(join(tmpdir(), "as-proj-"));
+    const file = ownerTranscript(projectsDir);
+    const t = await start({ projectsDir, extra: { uploadDir: mkdtempSync(join(tmpdir(), "qc-up-")) } });
+    await t.request({ type: "session.subscribe", sessionId: OWNER, sinceSeq: 0 });
+    let release!: () => void;
+    t.gate.p = new Promise<void>((r) => (release = r));
+    const compact = t.request({ type: "session.quickCompact", sessionId: OWNER });
+    await new Promise((r) => setTimeout(r, 50));
+    const before = calls.length;
+    expect(await t.request({ type: "session.prompt", sessionId: OWNER, text: "direct" })).toMatchObject({ type: "error", code: "session_busy" });
+    expect((await t.request({ type: "session.enqueue", sessionId: OWNER, text: "queued" })).type).toBe("reply");
+    expect(calls.length).toBe(before);
+    release();
+    expect((await compact).type).toBe("reply");
+    await until(() => calls.length > before);
+    expect(calls.at(-1)!.resume).toBe(OWNER);
+    expect(rowsOf(file).some((x) => x.isCompactSummary)).toBe(true);
+    await until(() => inputs.some((i) => i.message.content === "queued"));
+  });
+
+  it("refuses while a terminal CLI has the session open: quick_compact_busy, the transcript is unchanged", async () => {
+    const projectsDir = mkdtempSync(join(tmpdir(), "as-proj-"));
+    const file = ownerTranscript(projectsDir);
+    const claudeDir = mkdtempSync(join(tmpdir(), "qc-claude-"));
+    mkdirSync(join(claudeDir, "sessions"));
+    writeFileSync(join(claudeDir, "sessions", `${process.pid}.json`), JSON.stringify({ pid: process.pid, sessionId: OWNER, status: "idle" }));
+    const t = await start({ projectsDir, extra: { claudeDir, uploadDir: mkdtempSync(join(tmpdir(), "qc-up-")) } });
+    const size = statSync(file).size;
+    expect(await t.request({ type: "session.quickCompact", sessionId: OWNER })).toMatchObject({ type: "error", code: "quick_compact_busy", message: "Open in a terminal CLI" });
+    expect(statSync(file).size).toBe(size);
   });
 
   it("refuses while a turn runs: quick_compact_busy, no new session, workers stay", async () => {

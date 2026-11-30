@@ -1149,7 +1149,7 @@ export class ClaudeSession implements EngineSession {
 
   /** A turn, a decision or a rewind is under way, or a subagent run of the own query still runs: a sync now would cut into it. */
   private busy() {
-    return this.session.currentState() !== "idle" || this.session.pendingCount() > 0 || this.rewinding || this.tasks.size > 0 || this.cliTurn;
+    return this.compactingInPlace || this.session.currentState() !== "idle" || this.session.pendingCount() > 0 || this.rewinding || this.tasks.size > 0 || this.cliTurn;
   }
 
   /**
@@ -1224,9 +1224,66 @@ export class ClaudeSession implements EngineSession {
     void this.refreshUsage();
   }
 
-  /** The session takes a queued message as a new turn now: idle and nothing else going on. A background task alone does not count as busy. */
+  /** The session takes a queued message as a new turn now: idle and nothing else going on. A background task alone does not count as busy. A quick compact in place holds the queue. */
   takesQueued() {
-    return this.session.isLive() && this.session.currentState() === "idle" && !this.session.pendingCount() && !this.rewinding && !this.bashRun && !this.externalTurn && !this.cliTurn;
+    return this.session.isLive() && this.session.currentState() === "idle" && !this.session.pendingCount() && !this.rewinding && !this.bashRun && !this.externalTurn && !this.cliTurn && !this.compactingInPlace;
+  }
+
+  /** A quick compact in place runs (`compactInPlace`): prompts wait in the queue. */
+  private compactingInPlace = false;
+
+  quickCompacting() {
+    return this.compactingInPlace;
+  }
+
+  /** Quick compact in place needs a stopped CLI: a turn, a background task (it ends with the CLI) or a second compact refuses it. */
+  compactBlock(): string | undefined {
+    if (this.compactingInPlace) return "Quick compact running";
+    return this.idleBlock();
+  }
+
+  private idleBlock(): string | undefined {
+    if (this.session.currentState() !== "idle" || this.session.pendingCount() || this.rewinding || this.externalTurn || this.bashRun) return "Turn running";
+    if (this.working()) return "Background task running";
+    return undefined;
+  }
+
+  /**
+   * Quick compact in place (docs/spec.md "Quick compact"). The queue lock holds from the start: `prepare` (the catalogue builds the digest, up to minutes with a summary
+   * model) runs locked, so prompts and orchestration notices sent meanwhile wait in the queue. Then the CLI is stopped, `plan.append` writes the compact into the transcript
+   * (it throws to abort, nothing is written then) and the next prompt resumes the same session ID in a new CLI. `prepare` returns undefined when there is nothing to compact (false).
+   */
+  async compactInPlace(prepare: () => Promise<{ digest: string; append: () => Promise<{ summary: string; ack: string }> } | undefined>): Promise<boolean> {
+    const busy = (reason: string) => Object.assign(new Error(reason), { code: "quick_compact_busy" });
+    const block = this.compactBlock();
+    if (block) throw busy(block);
+    this.compactingInPlace = true;
+    try {
+      const plan = await prepare();
+      if (!plan) return false;
+      // Locked since the start, so only a turn that was already on its way (a sync, a bash command) can show up.
+      const late = this.idleBlock();
+      if (late) throw busy(late);
+      // The CLI writes its exit metadata first: rows appended before it exited would sit before them and the CLI could skip them.
+      const exited = this.driving;
+      this.dropQuery();
+      await Promise.race([exited, new Promise((r) => setTimeout(r, 5000).unref())]);
+      // A terminal CLI with the session open keeps writing on the old chain: its next turn would skip the compact.
+      if (this.opts.cliTurnRunning?.(this.id) || this.opts.heldElsewhere?.(this.id)) throw busy("Open in a terminal CLI");
+      const rows = await plan.append();
+      this.known.add(rows.summary);
+      this.known.add(rows.ack);
+      this.timeline.push(rows.summary, rows.ack);
+      this.lastAssistant = rows.ack;
+      this.resumeAt = undefined;
+      this.session.emit({ type: "compaction", id: rows.summary, trigger: "manual", summary: plan.digest });
+      void this.refreshUsage();
+      return true;
+    } finally {
+      this.compactingInPlace = false;
+      // Queued prompts and worker notices start now: the state event kicks the queue.
+      this.session.setState(this.session.currentState());
+    }
   }
 
   private setExternalTurn(running: boolean) {
@@ -1585,7 +1642,7 @@ export const CLAUDE_FORKS_ITSELF = "Claude runs a fork run with its own Agent to
 /** What Claude has: every feature of the table except the ones it has no use for (primary agents, providers). */
 export const CLAUDE_SUPPORT: SupportTable = {
   shell: "supported", permissions: "supported", questions: "supported", interrupt: "supported", deniedRetry: "supported", subagents: "supported", backgroundSubagents: "supported", inlineTask: "supported", forkRun: "supported", rewind: "supported", fileRewind: "supported", steering: "supported",
-  effort: "supported", aside: "supported", agents: { gap: "Claude has no primary agents to choose." }, contextUsage: "supported", planMeter: "supported", account: "supported", providers: { gap: "Claude models come from the Claude login, not from providers." }, slashCommands: "supported",
+  effort: "supported", aside: "supported", agents: { gap: "Claude has no primary agents to choose." }, contextUsage: "supported", planMeter: "supported", account: "supported", providers: { gap: "Claude models come from the Claude login, not from providers." }, slashCommands: "supported", quickCompactInPlace: "supported",
 };
 /** No `config`: Claude has the full set of the config dialogs. */
 export const CLAUDE_CAPABILITIES: EngineCapabilities = capabilitiesFromSupport(CLAUDE_SUPPORT, { permissionModes: PERMISSION_MODES });

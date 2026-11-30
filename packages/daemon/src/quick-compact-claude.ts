@@ -1,4 +1,4 @@
-// Quick compact, Claude Code side (docs/spec.md "Quick compact"): the SDK main chain as digest events, the synthetic transcript the CLI resumes, the Haiku summariser.
+// Quick compact, Claude Code side (docs/spec.md "Quick compact"): the SDK main chain as digest events, the three rows of an in-place compact, the Haiku summariser.
 import { randomUUID } from "node:crypto";
 import { query as sdkQuery, type SessionMessage } from "@anthropic-ai/claude-agent-sdk";
 import { claudeEnv } from "./claude-env.ts";
@@ -45,30 +45,45 @@ export function claudeDigestEvents(main: SessionMessage[]): { earlier?: string; 
   return foldDigest({ ...(earlier && { earlier }), events });
 }
 
-/** The two rows of the new session's transcript: the digest as the user's message and an assistant ack in the CLI's own `<synthetic>` shape (a file ending on a user row gets such a reply appended by the CLI). Two JSONL lines. */
-export function syntheticTranscript(o: { id: string; cwd: string; digest: string; now: Date; uuid?: () => string }): string {
-  const uuid = o.uuid ?? randomUUID;
-  const userUuid = uuid();
-  const base = { isSidechain: false, userType: "external", cwd: o.cwd, sessionId: o.id };
-  const user = { parentUuid: null, ...base, type: "user", uuid: userUuid, timestamp: o.now.toISOString(), message: { role: "user", content: o.digest } };
-  const assistant = {
-    parentUuid: userUuid,
-    ...base,
+const ACK_TEXT = "Quick compact loaded. Continue the conversation here.";
+/** The assistant ack in the CLI's own `<synthetic>` shape: a file ending on a user row gets such a reply appended by the CLI ("No response requested."). */
+function ackRow(o: { parentUuid: string; uuid: string; messageId: string; timestamp: string; base: Record<string, unknown> }) {
+  return {
+    parentUuid: o.parentUuid,
+    ...o.base,
     type: "assistant",
-    uuid: uuid(),
-    timestamp: new Date(o.now.getTime() + 1).toISOString(),
+    uuid: o.uuid,
+    timestamp: o.timestamp,
     message: {
-      id: uuid(),
+      id: o.messageId,
       model: "<synthetic>",
       role: "assistant",
       type: "message",
       stop_reason: "stop_sequence",
       stop_sequence: "",
       usage: { input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 },
-      content: [{ type: "text", text: "Quick compact loaded. Continue the conversation here." }],
+      content: [{ type: "text", text: ACK_TEXT }],
     },
   };
-  return `${JSON.stringify(user)}\n${JSON.stringify(assistant)}\n`;
+}
+
+/**
+ * The three rows a quick compact in place appends to the session's transcript, in the shape the CLI 2.1.323 writes for `/compact`: the `compact_boundary`
+ * (chain cut: `parentUuid` null, `logicalParentUuid` the last row), the `isCompactSummary` user row with the digest, and the ack. The CLI resumes at the
+ * last row: it loads from the summary on. `lastUuid`: the last chain row of the file (undefined for an empty one). Three JSONL lines; `uuids` in row order.
+ */
+export function inPlaceRows(o: { id: string; cwd: string; lastUuid?: string; digest: string; preTokens: number; now: Date; boundary?: string; uuid?: () => string }): { text: string; boundary: string; summary: string; ack: string } {
+  const uuid = o.uuid ?? randomUUID;
+  const boundary = o.boundary ?? uuid();
+  const [summary, ack] = [uuid(), uuid()] as const;
+  const base = { isSidechain: false, userType: "external", cwd: o.cwd, sessionId: o.id };
+  const at = (ms: number) => new Date(o.now.getTime() + ms).toISOString();
+  const rows = [
+    { parentUuid: null, ...(o.lastUuid && { logicalParentUuid: o.lastUuid }), ...base, type: "system", subtype: "compact_boundary", content: "Conversation compacted", isMeta: false, timestamp: at(0), uuid: boundary, level: "info", compactMetadata: { trigger: "manual", preTokens: o.preTokens } },
+    { parentUuid: boundary, ...base, type: "user", message: { role: "user", content: o.digest }, isVisibleInTranscriptOnly: true, isCompactSummary: true, uuid: summary, timestamp: at(1) },
+    ackRow({ parentUuid: summary, uuid: ack, messageId: uuid(), timestamp: at(2), base }),
+  ];
+  return { text: rows.map((r) => `${JSON.stringify(r)}\n`).join(""), boundary, summary, ack };
 }
 
 export const SUMMARY_TIMEOUT_MS = 120_000;

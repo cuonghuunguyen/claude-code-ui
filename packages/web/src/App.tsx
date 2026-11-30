@@ -1121,11 +1121,16 @@ export function App() {
     void follows.show(id, { startAt: r.from });
   }
   const quickCompacting = useRef(new Set<string>());
+  /** Sessions whose quick compact runs in place: the prompt box queues messages until it ends. */
+  const [compactingIds, setCompactingIds] = useState<ReadonlySet<string>>(new Set());
+  /** Quick compact gate of a session: from its live view, else its list state; the Engine decides whether a background task disables it or only asks. */
+  const compactGateFor = (id: string, listState?: string) => quickCompactGate(follows.views()[id], listState, !!capabilitiesOf(listRef.current.find((x) => x.id === id) ?? infos[id] ?? {}).quickCompactInPlace);
   const [compactConfirm, setCompactConfirm] = useState<string>();
   /** Quick compact entry (menu, slash command): refused while a turn runs; asks first when a background task would keep reporting to the source. */
   async function requestQuickCompact(sourceId: string) {
-    const gate = quickCompactGate(follows.views()[sourceId], listRef.current.find((x) => x.id === sourceId)?.state);
+    const gate = compactGateFor(sourceId, listRef.current.find((x) => x.id === sourceId)?.state);
     if (gate === "turn") throw new Error(tr("app.quickCompact.turnRunning"));
+    if (gate === "task") throw new Error(tr("app.quickCompact.taskRunning"));
     if (gate === "background") return setCompactConfirm(sourceId);
     return quickCompact(sourceId);
   }
@@ -1135,16 +1140,28 @@ export function App() {
     // One at a time per source: a second click would make a second session (an over-cap run can take minutes).
     if (quickCompacting.current.has(sourceId)) return;
     quickCompacting.current.add(sourceId);
+    const inPlace = !!capabilitiesOf(listRef.current.find((x) => x.id === sourceId) ?? infos[sourceId] ?? {}).quickCompactInPlace;
+    if (inPlace) setCompactingIds((s) => new Set(s).add(sourceId));
     setToast(tr("app.quickCompact.opening"));
     try {
       const r = await client.current!.request<QuickCompactResult>({ type: "session.quickCompact", sessionId: sourceId }, { timeoutMs: 0 });
+      // In place: the same session, its card is already in the timeline; nothing to open.
+      if (r.session.id === sourceId) return setToast(tr("app.quickCompact.done", { n: r.tokens }));
       setInfos((i) => ({ ...i, [r.session.id]: r.session }));
       await refreshList();
       open(r.session.id);
+      closeToast();
+    } catch (e) {
+      closeToast();
+      throw e;
     } finally {
       quickCompacting.current.delete(sourceId);
-      // The progress toast ends with the run: the new session is open, or the error shows in its place.
-      closeToast();
+      if (inPlace)
+        setCompactingIds((s) => {
+          const n = new Set(s);
+          n.delete(sourceId);
+          return n;
+        });
     }
   }
   function closeAside(id: string) {
@@ -1908,7 +1925,7 @@ export function App() {
   /** A run that outlives its closed dialog reports by toast. */
   const cleanupOpen = useRef(false);
   cleanupOpen.current = cleanup !== undefined;
-  const compactGateOf = (s: SessionListItem) => quickCompactGate(follows.views()[s.id], s.state);
+  const compactGateOf = (s: SessionListItem) => compactGateFor(s.id, s.state);
   const listState = (s: SessionListItem) => (s.coordinatorId ? workerState(s, views[s.id]) : (shownState(views[s.id]) ?? s.state));
   /** The last status of each worktree (warming, remove dialog), and the warm in flight: one at a time, once per 10 s per path. */
   const wtStatus = useRef(new Map<string, WorktreeStatusResult>());
@@ -2306,6 +2323,8 @@ export function App() {
                         onEffort={(effort) => configure({ type: "session.setEffort", sessionId: s.id, effort })}
                         onUpload={upload(() => ({ sessionId: s.id }), s.cwd)}
                         onPrompt={(text, images) => {
+                          // A quick compact in place runs: the message waits in the daemon's queue and is sent when it ends.
+                          if (compactingIds.has(s.id)) return queueRequest({ type: "session.enqueue", sessionId: s.id, text, images });
                           // While the /clear runs the message waits: its bubble shows now, it is sent once the tab follows (or the /clear ends without).
                           if (!v.externalTurn && clearing(v, pend)) {
                             if (status !== "connected") return Promise.reject(new Error(`the daemon is ${status}`));
@@ -2344,6 +2363,7 @@ export function App() {
                         onShells={() => openShells(s.id)}
                         onAside={capabilitiesOf(s).fork ? (q) => openAside(s.id, q) : undefined}
                         onQuickCompact={() => requestQuickCompact(s.id)}
+                        quickCompacting={compactingIds.has(s.id)}
                         signalOnly={signalOnly}
                         onAnswer={answer}
                         connected={status === "connected"}
@@ -2599,7 +2619,7 @@ export function App() {
     const item = list.find((x) => x.id === id);
     const info = item ?? infos[id];
     const row = sessionRow(id);
-    return { supported: !!info && !!item?.transcript && capabilitiesOf(info).contextUsage, running: quickCompacting.current.has(id) || quickCompactGate(follows.views()[id], item?.state) === "turn", row: !!row };
+    return { supported: !!info && !!item?.transcript && capabilitiesOf(info).contextUsage, running: quickCompacting.current.has(id) || ["turn", "task"].includes(compactGateFor(id, item?.state) ?? ""), row: !!row };
   }
   /** The quick-compact recommendation's button: the session's menu opens with Quick compact ringed. It does not run it. */
   function showQuickCompact(sessionId: string) {
@@ -3931,7 +3951,7 @@ export function App() {
               if (pk) return { title: paneTitle(id), kind: pk, cwd: s?.cwd, ...groupInfo, worktree: s?.cwd ? worktreeName(s.cwd, worktrees) : undefined, unread: false, transcript: false };
               const item = list.find((l) => l.id === id);
               const raw = item?.title || titles[id] || "Untitled";
-              return { title: displayTitle(raw), titleLoading: titleLoading(raw, prompted.has(id)), cwd: s?.cwd, ...(keysFinal ? { group: g.key, groupLabel: g.label || undefined, groupSub: g.sub, groupColor: g.color || undefined, groupSides: g.multiSide } : { group: "" }), engine: engineOf(s ?? {}), worktree: s?.cwd ? worktreeName(s.cwd, worktrees) : undefined, state: shownState(views[id]) ?? s?.state, unread: unread.has(id), archived: item?.archived, transcript: item?.transcript, compactGate: quickCompactGate(follows.views()[id], item?.state) };
+              return { title: displayTitle(raw), titleLoading: titleLoading(raw, prompted.has(id)), cwd: s?.cwd, ...(keysFinal ? { group: g.key, groupLabel: g.label || undefined, groupSub: g.sub, groupColor: g.color || undefined, groupSides: g.multiSide } : { group: "" }), engine: engineOf(s ?? {}), worktree: s?.cwd ? worktreeName(s.cwd, worktrees) : undefined, state: shownState(views[id]) ?? s?.state, unread: unread.has(id), archived: item?.archived, transcript: item?.transcript, compactGate: compactGateFor(id, item?.state) };
             }}
             renaming={renaming?.in === "tab" ? renaming.id : undefined}
             renamingFromMenu={renaming?.menu}
@@ -5509,6 +5529,7 @@ export function SessionPane({
   onShells,
   onAside,
   onQuickCompact,
+  quickCompacting = false,
   aside = false,
   docked = false,
   signalOnly = false,
@@ -5607,6 +5628,8 @@ export function SessionPane({
   onAside?: (question: string) => Promise<unknown>;
   /** /quick-compact typed in the prompt box (docs/spec.md "Quick compact"): opens the new session; rejects with the reason it did not. */
   onQuickCompact?: () => Promise<unknown>;
+  /** A quick compact of this session runs in place: the prompt box waits and queues what is sent. */
+  quickCompacting?: boolean;
   /** This pane is an Aside popup's: Esc stops its turn only from inside the popup; an owner pane's only from outside. */
   aside?: boolean;
   /** GH-401: shown in a dock (side or bottom panel): Esc answers only from inside that dock. */
@@ -5626,7 +5649,7 @@ export function SessionPane({
   // Idle while a background subagent of an OpenCode session runs (GH-1014; Claude's idle Stop does not end background work): Stop, Esc and the Stop button end it; the box still takes prompts.
   const backgroundOnly = view.state === "idle" && !!view.working && !view.externalTurn && engineOf(session) === "opencode";
   const sendModeSetting = useSendMode();
-  const isClearing = clearing(view, pending);
+  const isClearing = clearing(view, pending) || quickCompacting;
   // A bash mode command runs: Stop and Esc kill it.
   const shellRunning = bashRunning(view);
   // Stop agent of the shown run: pending until the run ends, or the request's error next to the button.
@@ -6062,7 +6085,7 @@ export function SessionPane({
               usage={view.contextUsage}
               stats={totals(view)}
               todos={showTodoDock(view.state, view.todos, false) ? view.todos : undefined}
-              blocked={view.externalTurn ? tr("app.prompt.blockedCli") : isClearing ? tr("app.prompt.blockedClearing") : undefined}
+              blocked={view.externalTurn ? tr("app.prompt.blockedCli") : quickCompacting ? tr("app.prompt.blockedCompacting") : isClearing ? tr("app.prompt.blockedClearing") : undefined}
               queueing={!view.externalTurn && isClearing}
               blockedIcon={!view.externalTurn && isClearing ? <LoaderCircleIcon aria-hidden className="size-4 shrink-0 animate-spin text-muted-foreground motion-reduce:animate-none" /> : undefined}
               agents={<AgentsButton view={view} onOpen={onOpenRun} />}
@@ -7043,6 +7066,8 @@ function PartView({ part, view }: { part: Part; view: SessionView }) {
     case "turn_result":
       return <TurnFooter part={part} />;
     case "compaction":
+      // A quick compact in place: the digest is the compaction's summary.
+      if (part.summary && quickCompactOf(part.summary)) return <QuickCompactCard text={part.summary} inPlace />;
       return <CompactionDivider id={part.id} summary={part.summary} />;
     case "turn_interrupted":
       return (

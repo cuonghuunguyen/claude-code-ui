@@ -401,6 +401,7 @@ export function createDaemon(opts: {
     // The stale-turn check reads only the transcript's tail, not the chain and its subagent runs (GH-239).
     transcriptEnd: (id: string, cwd: string) => transcriptEnd(transcriptFile(projectsDir, transcriptCwd(id, cwd), id)),
     cliTurnRunning: (id: string) => cliTurnRunning(claudeDir, id),
+    heldElsewhere: (id: string) => cliTurnRunning(claudeDir, id, true),
     planDirs: (cwd: string) => planDirs(claudeDir, cwd, cachedLocalFiles(cwd)),
     // Only the fields this change set: a daemon on another port may have changed the others of the same session (GH-91).
     onSettings: (s: SessionSettings, id: string, fields: (keyof SessionSettings)[]) => saveSettings(() => settings.set(id, s, fields)),
@@ -1192,9 +1193,13 @@ export function createDaemon(opts: {
   async function sendPrompt(s: Session, text: string, images: string[] = [], stillWanted?: () => boolean, out?: PromptResult): Promise<{ code: string; message: string } | undefined> {
     const notLive = () => ({ code: "session_not_live", message: `session ${s.id} is ${s.info().state}` });
     if (!s.isLive()) return notLive();
+    // A quick compact in place stops the CLI and rewrites the transcript: a prompt now would run on the old chain.
+    if (s.quickCompacting()) return { code: "session_busy", message: "Quick compact running" };
     // Sync before prompt: the prompt continues after the terminal CLI's turns (a running turn is steered as is).
     if (s.info().state === "idle") await s.sync();
     if (!s.isLive()) return notLive();
+    // The compact may have started while the sync ran.
+    if (s.quickCompacting()) return { code: "session_busy", message: "Quick compact running" };
     // A message the user sent while the sync ran cancelled an automatic continue: send nothing (GH-164).
     if (stillWanted && !stillWanted()) return { code: "cancelled", message: "cancelled" };
     // The web app holds the prompt while it shows the external turn; this covers a client that has not seen it yet.
@@ -1284,7 +1289,15 @@ export function createDaemon(opts: {
       queueMicrotask(() => broadcast({ type: "sessions.changed" }));
       return s;
     },
-    prompt: async (s, text, stillWanted) => (autoContinue.cancel(s.id), (await sendPrompt(s, text, [], stillWanted))?.message),
+    // A notice during a quick compact in place waits in the session queue (sent when the compact ends): a refused one would be sent again only with the next worker event.
+    prompt: async (s, text, stillWanted) => {
+      autoContinue.cancel(s.id);
+      if (s.quickCompacting()) {
+        const q = queue.enqueue(s.id, { text, images: [] });
+        return typeof q === "string" ? undefined : q.message;
+      }
+      return (await sendPrompt(s, text, [], stillWanted))?.message;
+    },
     allowed: (path) => allowed(path),
     sideOf: (path) => {
       const id = opts.sides?.pathSide(path);

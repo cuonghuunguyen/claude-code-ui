@@ -23,3 +23,13 @@ it("shows the digest folded with a link to the source session", async () => {
   await act(async () => el.querySelector<HTMLButtonElement>('[data-testid="quick-compact-source"]')!.click());
   expect(open).toHaveBeenCalledWith("abc");
 });
+
+it("in place: labelled as compacted in place, no link to a source session", async () => {
+  const text = "[claude-ui quick compact] source=abc\nDIGEST BODY";
+  await act(async () => root.render(<QuickCompactCard text={text} inPlace />));
+  const card = el.querySelector('[data-testid="quick-compact-card"]')!;
+  expect(card.textContent).toContain("Compacted in place");
+  expect(el.querySelector('[data-testid="quick-compact-source"]')).toBeNull();
+  await act(async () => el.querySelector<HTMLButtonElement>('[data-testid="quick-compact-toggle"]')!.click());
+  expect(el.querySelector('[data-testid="quick-compact-text"]')!.textContent).toContain("DIGEST BODY");
+});

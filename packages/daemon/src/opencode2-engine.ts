@@ -9,7 +9,7 @@ import { agentMentions, capabilitiesFromSupport, gapReason, checkAnswer, permiss
 import { ASIDE_NO_EDIT } from "./aside.ts";
 import { DAEMON_SERVER } from "./daemon-mcp.ts";
 import { DeniedRetryError, NO_AUTO_MODE } from "./denied-retry.ts";
-import type { Engine, EngineSession, Reply, Restored } from "./engine.ts";
+import { gap, type Engine, type EngineSession, type Reply, type Restored } from "./engine.ts";
 import { INLINE_TIMEOUT_MS, withDenials, type ForkResult, type ForkSpec, type InlineHooks, type InlineResult, type InlineSpec } from "./inline-types.ts";
 import { ascending } from "./opencode-id.ts";
 import { INLINE_SYSTEM, clip } from "./opencode-inline.ts";
@@ -30,7 +30,7 @@ import type { Session, SessionOpts, SessionSettings } from "./session.ts";
 /** What OpenCode 2 has: the features of OpenCode 1 (its own proofs run them against the 2.x server). `subagent` is background-only here. */
 export const OPENCODE2_SUPPORT: SupportTable = {
   shell: "supported", permissions: "supported", questions: "supported", interrupt: "supported", deniedRetry: { gap: NO_AUTO_MODE }, subagents: "supported", backgroundSubagents: "supported", inlineTask: "supported", forkRun: "supported", rewind: "supported", fileRewind: "supported", steering: "supported",
-  effort: "supported", aside: "supported", agents: "supported", contextUsage: "supported", planMeter: { gap: "OpenCode reports no plan usage." }, account: { gap: "OpenCode has no Claude account switch; providers sign in instead." }, providers: "supported", slashCommands: "supported",
+  effort: "supported", aside: "supported", agents: "supported", contextUsage: "supported", planMeter: { gap: "OpenCode reports no plan usage." }, account: { gap: "OpenCode has no Claude account switch; providers sign in instead." }, providers: "supported", slashCommands: "supported", quickCompactInPlace: { gap: "OpenCode 2 has no API that cuts the history of a session." },
 };
 /**
  * The config dialogs (GH-864): OpenCode 2 signs an MCP server in through the OAuth attempt of its integration (`mcpAuth` is no gap here), reports a plugin's load result
@@ -1852,6 +1852,9 @@ class OpenCode2Session implements EngineSession {
   /** A background subagent still runs: the session shows as working while it is idle. */
   working = () => this.mapper.backgroundRunning();
   takesQueued = () => this.session.currentState() === "idle" && this.session.pendingCount() === 0;
+  compactBlock = () => gapReason(OPENCODE2_SUPPORT.quickCompactInPlace);
+  quickCompacting = () => false;
+  compactInPlace = async () => gap(OPENCODE2_SUPPORT, "quickCompactInPlace");
 }
 
 class OpenCode2EngineImpl implements Engine {

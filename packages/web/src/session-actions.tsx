@@ -16,7 +16,7 @@ export type SessionAction = "rename" | "rename-inline" | "quick-compact" | "arch
 
 /**
  * `busy`: running or needs input; it must be stopped before it can be deleted. `transcript`: false before the first prompt, nothing to rename or archive.
- * `compactGate`: "turn" disables Quick compact with its reason on a second line; "background" only matters to the confirm the caller shows. `copyId`: offers Copy session ID (the tab menu has its own). `tab`: the session has an open tab. `worker`: a worker row (Close worker / Remove worker… instead of Delete…); `closed`: it has no CLI process.
+ * `compactGate`: "turn" and "task" disable Quick compact with their reason on a second line; "background" only matters to the confirm the caller shows. `copyId`: offers Copy session ID (the tab menu has its own). `tab`: the session has an open tab. `worker`: a worker row (Close worker / Remove worker… instead of Delete…); `closed`: it has no CLI process.
  * `coordinator`: a session with listed workers; counts of the bulk actions.
  */
 export type ActionTarget = { title: string; archived: boolean; busy: boolean; transcript: boolean; compactGate?: QuickCompactGate; copyId?: boolean; tab?: boolean; worker?: { closed: boolean }; coordinator?: { finished: number; closed: number; cleanUp?: boolean } };
@@ -31,6 +31,7 @@ export function Items({ kind, target, onAction }: { kind: "menu" | "context"; ta
   const Separator = kind === "menu" ? Menu.Separator : ContextMenu.Separator;
   const t = useT();
   const reasonId = useId();
+  const compactOff = target.compactGate === "turn" || target.compactGate === "task";
   return (
     <>
       <Item className={ITEM} disabled={!target.transcript} onClick={() => onAction("rename")} data-testid="action-rename">
@@ -40,16 +41,16 @@ export function Items({ kind, target, onAction }: { kind: "menu" | "context"; ta
         {t(target.archived ? "sidebar.action.unarchive" : "sidebar.action.archive")}
       </Item>
       <Item
-        className={cn(ITEM, target.compactGate === "turn" && "h-auto min-h-8 flex-col items-start justify-center py-1 max-md:min-h-11")}
-        disabled={!target.transcript || target.compactGate === "turn"}
+        className={cn(ITEM, compactOff && "h-auto min-h-8 flex-col items-start justify-center py-1 max-md:min-h-11")}
+        disabled={!target.transcript || compactOff}
         onClick={() => onAction("quick-compact")}
-        aria-describedby={target.compactGate === "turn" ? reasonId : undefined}
+        aria-describedby={compactOff ? reasonId : undefined}
         data-testid="action-quick-compact"
       >
         {t("app.session.quickCompact")}
-        {target.compactGate === "turn" && (
+        {compactOff && (
           <span id={reasonId} className="text-muted-foreground text-xs" data-testid="quick-compact-reason">
-            {t("app.quickCompact.turnRunning")}
+            {t(target.compactGate === "task" ? "app.quickCompact.taskRunning" : "app.quickCompact.turnRunning")}
           </span>
         )}
       </Item>
