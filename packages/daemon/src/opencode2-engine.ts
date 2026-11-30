@@ -284,6 +284,8 @@ class OpenCode2Session implements EngineSession {
   private readonly unshown = new Set<string>();
   /** The message OpenCode's staged revert cuts the conversation at, undefined when none (a prompt commits it: OpenCode removes the cut messages then). */
   private revertAt: string | undefined;
+  /** Message ids of the reverts this session staged itself whose `session.revert.staged` event has not arrived: late events are not reverts made elsewhere. */
+  private ownStaged: string[] = [];
   /**
    * A revert clear was asked or seen and no step ran since. OpenCode 2.3.0 follows a clear with an empty execution (`execution.started`/`succeeded`, no step),
    * which is no turn: `run` = its start was skipped (its end is skipped too); `prompted` = a prompt or command of ours was posted since (its turn's start is
@@ -901,7 +903,8 @@ class OpenCode2Session implements EngineSession {
       // The newest undone prompt is redone: OpenCode clears the revert (files back as before it); else the revert point moves to the next undone prompt.
       this.revertAt = next?.id;
       if (!next) this.markClear();
-      await (next ? client.session.revert.stage({ sessionID: this.id, messageID: next.id, files: true }) : client.session.revert.clear({ sessionID: this.id })).catch((err) => ((this.revertAt = before), Promise.reject(err)));
+      if (next) this.ownStaged.push(next.id);
+      await (next ? client.session.revert.stage({ sessionID: this.id, messageID: next.id, files: true }) : client.session.revert.clear({ sessionID: this.id })).catch((err) => ((this.revertAt = before), next && this.unOwn(next.id), Promise.reject(err)));
       await this.resync(); // the messages between the old and the new revert point come back
     } catch (err) {
       say(`/${cmd} failed: ${(err as Error).message}`);
@@ -928,6 +931,12 @@ class OpenCode2Session implements EngineSession {
     } finally {
       this.posting.delete(post);
     }
+  }
+
+  private unOwn(id: string) {
+    const i = this.ownStaged.indexOf(id);
+    if (i >= 0) this.ownStaged.splice(i, 1);
+    return i >= 0;
   }
 
   /** The stored messages that show: those before a staged revert's cut. */
@@ -959,7 +968,8 @@ class OpenCode2Session implements EngineSession {
     const client = await this.server.client();
     const before = this.revertAt;
     this.revertAt = id; // the `session.revert.staged` of this revert is not an external one
-    await client.session.revert.stage({ sessionID: this.id, messageID: id, files: mode === "both" }).catch((err) => ((this.revertAt = before), Promise.reject(err)));
+    this.ownStaged.push(id);
+    await client.session.revert.stage({ sessionID: this.id, messageID: id, files: mode === "both" }).catch((err) => ((this.revertAt = before), this.unOwn(id), Promise.reject(err)));
     this.mapper.forgetFrom(id);
     this.session.emit({ type: "rewind", id: randomUUID(), userMessageId: id });
     // The context in use is the last step's before the cut.
@@ -1219,6 +1229,8 @@ class OpenCode2Session implements EngineSession {
       case "session.revert.staged": {
         // Reverted elsewhere (OpenCode's own app): cut like our own rewind.
         const at: string | undefined = d.revert?.messageID;
+        // The event of a stage of ours may arrive after we staged another one: it says nothing new.
+        if (at && this.unOwn(at)) return;
         if (!at || at === this.revertAt) return;
         this.revertAt = at;
         this.mapper.forgetFrom(at);
