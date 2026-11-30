@@ -313,7 +313,8 @@ describe("leftovers", () => {
       await until(() => sub.result.session.state === "idle" || t.inbox.some((m) => m.type === "event" && m.sessionId === session.id && m.part.type === "turn_result"));
       await new Promise((r) => setTimeout(r, 100));
       vi.advanceTimersByTime(50);
-      await new Promise((r) => setTimeout(r, 100));
+      // The delete is async: a late one under load must still fail the test, so it waits up to 1 s for it.
+      for (let i = 0; i < 50 && !t.deleted.includes(session.id); i++) await new Promise((r) => setTimeout(r, 20));
       expect(t.deleted).not.toContain(session.id);
     } finally {
       vi.useRealTimers();

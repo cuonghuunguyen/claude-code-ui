@@ -12,9 +12,11 @@ import { openInlineTranscript } from "../src/inline-transcript.ts";
 const SESSION = "11111111-2222-4333-8444-555555555555";
 const CALL = "toolu_01INLINECALL";
 const dirs: string[] = [];
+const configBefore = process.env.CLAUDE_CONFIG_DIR;
 afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
-  delete process.env.CLAUDE_CONFIG_DIR;
+  if (configBefore === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+  else process.env.CLAUDE_CONFIG_DIR = configBefore;
 });
 
 const line = (o: unknown) => `${JSON.stringify(o)}\n`;
