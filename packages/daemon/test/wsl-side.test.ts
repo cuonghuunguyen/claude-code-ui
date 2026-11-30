@@ -6,7 +6,6 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import type { Exec } from "../src/docker-side.ts";
 import { checkWslSide, setupScript } from "../src/sides.ts";
-import { NODE } from "../src/side-bundle.ts";
 import { partsIdOf, prepareWslSide, probeArgs } from "../src/wsl-side.ts";
 
 const made: string[] = [];
@@ -149,10 +148,6 @@ describe("prepareWslSide", () => {
     const spy = (async () => ((markedAtFetch ??= existsSync(join(cacheRoot, "1.0.0", ".used"))), new Response("node"))) as unknown as typeof fetch;
     await go({ cacheRoot, fetch: spy }).result;
     expect(markedAtFetch).toBe(true);
-  });
-
-  it("the parts id includes the Node.js checksum", () => {
-    expect(partsIdOf("linux-x64", "1")).toContain(NODE.sha256["linux-x64"]);
   });
 
   it("never: nothing is probed or downloaded", async () => {

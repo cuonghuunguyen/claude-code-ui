@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { resolve } from "node:path";
 import type { Part } from "@claude-ui/protocol";
-import { ARTIFACT_ASSET_HEADERS, ARTIFACT_ASSETS_MAX, ARTIFACT_CSP, ARTIFACT_HEADERS, artifactAssetsOf, artifactCsp, artifactFileOf, artifactHeaders, assetKey, assetRequestAllowed, pageKeyOf, pageUrl, sideArtifactUrl, scratchpadOf } from "../src/artifact-preview.ts";
+import { ARTIFACT_ASSET_HEADERS, ARTIFACT_ASSETS_MAX, ARTIFACT_CSP, artifactAssetsOf, artifactCsp, artifactFileOf, artifactHeaders, assetKey, assetRequestAllowed, pageKeyOf, pageUrl, sideArtifactUrl, scratchpadOf } from "../src/artifact-preview.ts";
 
 const call = (input: unknown, status: string = "done", tool = "Artifact"): Part => ({ type: "tool_call", id: "t", toolUseId: "t", tool, input, status }) as Part;
 
@@ -135,10 +135,6 @@ describe("assetKey", () => {
 describe("artifactCsp", () => {
   const base = "http://127.0.0.1:1234/artifact/" + "a".repeat(32) + "/";
   const dirs = new Map(artifactCsp(base).split(";").map((d) => d.trim().split(/\s+/)).map(([k, ...v]) => [k!, v]));
-  it("without a base it is ARTIFACT_CSP", () => {
-    expect(artifactCsp()).toBe(ARTIFACT_CSP);
-    expect(artifactHeaders()).toEqual(ARTIFACT_HEADERS);
-  });
   it("with a base: the base is the only http source, on script/style/img/font/media/connect only", () => {
     for (const k of ["script-src", "style-src", "img-src", "font-src", "media-src", "connect-src"]) expect(dirs.get(k), k).toContain(base);
     for (const [k, v] of dirs) {

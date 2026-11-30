@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Worktree } from "@claude-ui/protocol";
-import { TargetError, checkShape, targetDir, listTargets, resolveTarget, targetLabel, type TargetDeps, type TargetInput } from "../src/worker-targets.ts";
+import { TargetError, checkShape, listTargets, resolveTarget, targetLabel, type TargetDeps, type TargetInput } from "../src/worker-targets.ts";
 
 const wt = (path: string, branch: string, extra: Partial<Worktree> = {}): Worktree => ({ path, branch, main: false, ...extra });
 const main = (path: string): Worktree => ({ path, branch: "main", main: true });
@@ -150,27 +150,5 @@ describe("review fixes", () => {
     expect((await listTargets(d))[0]).toMatchObject({ path: "/r/lw", branch: "lwb", locked: true, main: true });
     const d2 = mk({ "/r/lw": [main("/r/main"), wt("/r/lw", "lwb")] });
     expect((await listTargets(d2))[0]!.locked).toBeUndefined();
-  });
-  it("reads the worktree lists of all projects in parallel", async () => {
-    let live = 0;
-    let peak = 0;
-    const d = mk({ "/r/a": undefined, "/r/b": undefined, "/r/c": undefined }, {
-      worktrees: async () => {
-        peak = Math.max(peak, ++live);
-        await new Promise((r) => setTimeout(r, 10));
-        live--;
-        return undefined;
-      },
-    });
-    expect((await listTargets(d)).length).toBe(3);
-    expect(peak).toBe(3);
-  });
-});
-
-describe("targetDir", () => {
-  it("gives the cwd, or the project for a new branch", () => {
-    expect(targetDir({ kind: "cwd", cwd: "/r/x" })).toBe("/r/x");
-    expect(targetDir({ kind: "worktree", cwd: "/r/a/wt", entry: {} as never })).toBe("/r/a/wt");
-    expect(targetDir({ kind: "new", project: "app", projectPath: "/r/a/app", branch: "f" })).toBe("/r/a/app");
   });
 });

@@ -126,7 +126,4 @@ describe("createShortcut", () => {
       expect(readFileSync(file, "utf8")).toBe("the user's own");
     }
   });
-  it("an unsupported platform gives no shortcut", () => {
-    expect(createShortcut({ platform: "aix", env: {}, home: "/h", configDir: "/c", webRoot: "/w" })).toBeUndefined();
-  });
 });

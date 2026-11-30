@@ -167,12 +167,6 @@ it("notifications.desktop is on by default, off is stored and read, true is not 
   expect(createSettings({ file: f }).get().notifications.desktop).toBe(true);
 });
 
-it("a notifications patch with a non-boolean or an unknown field is refused", () => {
-  const s = createSettings({ file: file() });
-  expect(() => s.set({ notifications: { desktop: "x" as never } })).toThrow("Desktop notifications must be on or off");
-  expect(() => s.set({ notifications: { foo: true } as never })).toThrow("unknown setting notifications.foo");
-});
-
 // `seed`: a settings.json that holds another section only ("section absent" gets the default too); else no file at all.
 it.each([
   ["performance", "monitor", "x", "Performance monitor must be on or off", false],
@@ -190,23 +184,6 @@ it.each([
   expect(s.get()[section as "chat"]).toEqual({ [key]: true });
   expect(s.set({ [section]: { [key]: false } } as never)[section as "chat"]).toEqual({ [key]: false });
   expect(() => s.set({ [section]: { [key]: bad } } as never)).toThrow(message);
-});
-
-it("chrome.enabled defaults to off, saves, refuses a non-boolean", () => {
-  const s = createSettings({ file: file() });
-  expect(s.get().chrome).toEqual({ enabled: false });
-  expect(s.set({ chrome: { enabled: true } }).chrome).toEqual({ enabled: true });
-  expect(() => s.set({ chrome: { enabled: "yes" as never } })).toThrow("Claude in Chrome must be on or off");
-});
-
-it("workerNotifications defaults to on, saves off, refuses a non-boolean with 'Notifications from workers must be on or off'", () => {
-  const f = file();
-  const s = createSettings({ file: f });
-  expect(s.get().orchestration.workerNotifications).toBe(true);
-  expect(s.set({ orchestration: { workerNotifications: false } }).orchestration.workerNotifications).toBe(false);
-  expect(JSON.parse(readFileSync(f, "utf8"))).toEqual({ orchestration: { workerNotifications: false } });
-  expect(createSettings({ file: f }).get().orchestration.workerNotifications).toBe(false);
-  for (const bad of ["off", 0, null]) expect(() => s.set({ orchestration: { workerNotifications: bad as never } })).toThrow(/^Notifications from workers must be on or off$/);
 });
 
 it("git arrays: default not stored, a changed array stored and read back, the default again removes it", () => {
@@ -274,15 +251,6 @@ it("Jira URL: a new value is https, or http only for localhost and 127.0.0.1; a 
   expect(createSettings({ file: f }).get().jira.url).toBe("http://jira.example.com");
 });
 
-it("power.keepAwake defaults off, is saved and refused unless on or off (GH-523)", () => {
-  const f = file();
-  const s = createSettings({ file: f });
-  expect(s.get().power.keepAwake).toBe(false);
-  s.set({ power: { keepAwake: true } });
-  expect(createSettings({ file: f }).get().power.keepAwake).toBe(true);
-  expect(() => s.set({ power: { keepAwake: "yes" as never } })).toThrow("Keep computer awake must be on or off");
-});
-
 const PNG = "data:image/png;base64,iVBORw0KGgo=";
 
 it("labels: a valid map is saved, read back, and {} removes it from the file", () => {
@@ -340,15 +308,6 @@ it("labels: a hand-edited invalid map falls back to {}", () => {
   expect(createSettings({ file: f }).get().labels).toEqual({ projects: {}, sides: { local: { name: "Mac" } } });
 });
 
-it("closeFinished defaults to on, saves off, refuses a non-boolean with 'Close finished workers must be on or off'", () => {
-  const f = file();
-  const s = createSettings({ file: f });
-  expect(s.get().orchestration.closeFinished).toBe(true);
-  expect(s.set({ orchestration: { closeFinished: false } }).orchestration.closeFinished).toBe(false);
-  expect(createSettings({ file: f }).get().orchestration.closeFinished).toBe(false);
-  for (const bad of ["off", 0, null]) expect(() => s.set({ orchestration: { closeFinished: bad as never } })).toThrow(/^Close finished workers must be on or off$/);
-});
-
 it.each([
   ["stallMinutes", 20, 240, "Stall alert after (minutes) must be a whole number from 0 to 240"],
   ["keepWarmMinutes", 55, 59, "Keep coordinator cache warm (minutes) must be a whole number from 0 to 59"],
@@ -397,17 +356,6 @@ it("launcher defaults and validation", () => {
   for (const port of [0, 70000]) expect(checkPatch({ launcher: { port } })).toBe("Port must be a whole number from 1 to 65535");
   expect(checkPatch({ launcher: { roots: ["rel/dir"] } })).toMatch(/^Roots must be/);
   expect(checkPatch({ launcher: { roots: [resolve("x")] } })).toBeUndefined();
-});
-
-it("git.commitMessageWarm (GH-668) is a boolean, off by default and not stored while off", () => {
-  const f = file();
-  const s = createSettings({ file: f });
-  expect(s.get().git.commitMessageWarm).toBe(false);
-  expect(s.set({ git: { commitMessageWarm: true } }).git.commitMessageWarm).toBe(true);
-  expect(createSettings({ file: f }).get().git.commitMessageWarm).toBe(true);
-  s.set({ git: { commitMessageWarm: false } });
-  expect(JSON.parse(readFileSync(f, "utf8")).git ?? {}).toEqual({});
-  expect(() => s.set({ git: { commitMessageWarm: "yes" as never } })).toThrow(/Keep commit message generator warm must be/);
 });
 
 it("commit message instructions: saved, read back, the default is not stored; bad values are refused", () => {

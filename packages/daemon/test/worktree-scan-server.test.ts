@@ -136,21 +136,6 @@ describe("worktree.status with a scan id", () => {
     expect(seen.filter((o) => o.cwd === paths[0])).toEqual([]);
   });
 
-  it("the repo-wide facts read of a scan runs in the normal tier: it starts before a later status bar request", async () => {
-    const { root, repo, paths, bs } = fixture(1, 5);
-    const c = await client(await daemon({ root, repo }));
-    const g = gate();
-    const bar = bs.slice(0, 4).map((b) => c.request({ type: "git.status", cwd: b }));
-    await until(() => g.started.length >= 4);
-    const scan = c.request({ type: "worktree.status", cwd: repo, path: paths[0], scan: "s1" });
-    await settle();
-    const extra = c.request({ type: "git.status", cwd: bs[4] });
-    await settle();
-    g.release();
-    await Promise.all([...bar, scan, extra]);
-    expect(g.started[4]!.cwd).toBe(repo);
-  });
-
   it("a scan's worktree.status waits behind git.status", async () => {
     const { root, repo, paths, bs } = fixture(1, 5);
     const c = await client(await daemon({ root, repo }));

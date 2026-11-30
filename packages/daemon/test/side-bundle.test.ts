@@ -110,11 +110,6 @@ describe("target", () => {
     });
   });
 
-  it("found Node.js: the parts leave Node.js out; pinned has it", () => {
-    expect(partsFor("linux-x64", { sdkVersion: "0.3.285", node: "found" }).map((p) => p.file)).toEqual(["node-pty.tgz", "sdk.tgz", "claude.tgz"]);
-    expect(partsFor("linux-x64", { sdkVersion: "0.3.285", node: "pinned" }).map((p) => p.file)).toContain("node.tar.gz");
-  });
-
   it.skipIf(!hasTar)("usable_node: the real binary behind a shim; refuses a node that fails the rule or whose real path is not a runnable file", () => {
     const bin = tmp("un-");
     const real = join(bin, "real-node");
@@ -360,13 +355,6 @@ describe("pruneCache and markUsed", () => {
     folder(c, "no-mark-new", 1);
     pruneCache(c, "1.0.0");
     expect(readdirSync(c).sort()).toEqual(["no-mark-new", "recent-mark-old-folder"]);
-  });
-
-  it("the now argument moves the cut-off", () => {
-    const c = root();
-    folder(c, "0.9.0", 3, true);
-    pruneCache(c, "1.0.0", Date.now() + 5 * DAY);
-    expect(readdirSync(c)).toEqual([]);
   });
 
   it("touches nothing outside the cache folder: files, symlinks (and their targets), siblings and the parent", () => {

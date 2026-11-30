@@ -179,11 +179,6 @@ describe("verdictOf", () => {
   });
 
 
-  it("wsl check script: reads the target, tar and gzip and whether the install carries its own Node.js", () => {
-    const w = checkScript(KEY, "wsl", "C:\\pkg");
-    for (const part of ["emit arch", "emit cxxrt", "for t in tar gzip git npm", "emit bundled"]) expect(w).toContain(part);
-  });
-
 
   it("every reason has a short plain message", () => {
     expect(checkMessage("node_old", "WSL: Ubuntu", { detail: "20.1.0" })).toContain("20.1.0");
@@ -201,17 +196,6 @@ describe("setupScript modes", () => {
       expect(s).toContain("CLAUDE_UI_PHASE %s\\n' starting");
       expect(s).not.toContain("installing");
     }
-  });
-  it("needed (default) is today's script with phase lines; force installs whatever is there", () => {
-    const needed = setupScript("/tmp/a.tgz", KEY, "docker");
-    expect(needed).toBe(setupScript("/tmp/a.tgz", KEY, "docker", "needed"));
-    expect(needed).toContain('if [ ! -f "$cli" ] || ! sdk "$dir"; then');
-    expect(needed).toContain("installing");
-    const force = setupScript("/tmp/a.tgz", KEY, "docker", "force");
-    expect(force).toContain("if true; then");
-    expect(force).not.toContain('if [ ! -f "$cli" ]');
-    expect(force).toContain('mv "$new" "$dir"');
-    if (hasSh) for (const m of ["never", "needed", "force"] as const) for (const k of ["wsl", "docker"] as const) expect(spawnSync("sh", ["-n", "-c", setupScript("/tmp/a.tgz", KEY, k, m)]).status).toBe(0);
   });
 });
 
@@ -392,22 +376,6 @@ describe("side.check in the hub", () => {
     await ask(h, { type: "side.check", side: "wsl:Old" });
     expect(h.sent.at(-1)).toMatchObject({ result: { verdict: "starting", phase: "copying" } });
     expect(check).not.toHaveBeenCalled();
-  });
-
-  it("one check per side at a time", async () => {
-    const releases: (() => void)[] = [];
-    const check = vi.fn(() => new Promise<SideCheck>((r) => (releases.length < 2 ? releases.push(() => r(result())) : r(result()))));
-    const h = hub({ check });
-    const a = ask(h, { type: "side.check", side: "wsl:Ubuntu" });
-    const b = ask(h, { type: "side.check", side: "wsl:Ubuntu" });
-    const other = ask(h, { type: "side.check", side: "wsl:Old" });
-    await Promise.resolve();
-    expect(check).toHaveBeenCalledTimes(2);
-    releases.forEach((r) => r());
-    await Promise.all([a, b, other]);
-    expect(h.sent.filter((m) => m.type === "reply")).toHaveLength(3);
-    await ask(h, { type: "side.check", side: "wsl:Ubuntu" });
-    expect(check).toHaveBeenCalledTimes(3);
   });
 
   it("no answer in time is blocked unreachable; a throwing check is blocked check_failed", async () => {

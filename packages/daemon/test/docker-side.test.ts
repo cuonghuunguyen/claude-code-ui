@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, utimesSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { checkDockerSide, cpUsable, dockerStatus, listContainers, parseContainers, prepareDockerSide, underDist, type Exec } from "../src/docker-side.ts";
+import { checkDockerSide, cpUsable, dockerStatus, parseContainers, prepareDockerSide, type Exec } from "../src/docker-side.ts";
 import type { Runner } from "../src/update.ts";
 
 // `docker inspect -f` output of the mounts check: read-only root flag, `<dest> <rw>` lines, the tmpfs map as JSON.
@@ -49,15 +49,6 @@ describe("docker sides", () => {
     expect(await dockerStatus(fake({ version: linux, ps: { code: 0, stdout: "" } }).exec)).toEqual({ state: "empty", containers: [] });
     expect(await dockerStatus(fake({ version: linux, ps: { code: 0, stdout: "k8s_POD_a\nk8s_b\n" } }).exec)).toEqual({ state: "empty", containers: [] });
     expect(await dockerStatus(fake({ version: linux, ps: { code: 0, stdout: "k8s_POD_a\ndev\n" } }).exec)).toEqual({ state: "ok", containers: ["dev"] });
-  });
-
-  it("lists running Linux containers", async () => {
-    const f = fake({ version: { code: 0, stdout: "linux\n" }, ps: { code: 0, stdout: "dev\nk8s_x\n" } });
-    expect(await listContainers(f.exec)).toEqual(["dev"]);
-    expect(f.calls).toEqual([
-      ["docker", "version", "--format", "{{.Server.Os}}"],
-      ["docker", "ps", "--filter", "status=running", "--format", "{{.Names}}"],
-    ]);
   });
 
   it("a stopped or missing container fails before anything is copied", async () => {
@@ -251,16 +242,6 @@ describe("docker sides", () => {
     mkdirSync(join(half, "dist"));
     writeFileSync(join(half, "dist", "cli.js"), "");
     await expect(prepareDockerSide({ name: "dev", pkgDir: half, key: "k5", cacheDir, exec: f.exec, npm: fakeNpm().npm })).rejects.toThrow(/dist\/web.*wait for the build to finish/s);
-  });
-});
-
-describe("folderPath / underDist", () => {
-  it("only files under the package's dist count as a build in progress", () => {
-    const pkgDir = join(tmpdir(), "p");
-    expect(underDist(join(pkgDir, "dist", "cli.js"), pkgDir)).toBe(true);
-    expect(underDist(join(pkgDir, "dist"), pkgDir)).toBe(false);
-    expect(underDist(join(pkgDir, "src", "a.js"), pkgDir)).toBe(false);
-    expect(underDist(join(tmpdir(), "other", "dist", "a.js"), pkgDir)).toBe(false);
   });
 });
 

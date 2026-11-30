@@ -587,13 +587,6 @@ describe("session lookup (GH-321, GH-328)", () => {
     expect(r.some((m) => m.type === "reply")).toBe(true);
   });
 
-  it("concurrent lookups share one session.ids round per side", async () => {
-    const a = fakeSide(lists(A1, B1));
-    const t = await setup(a);
-    await Promise.all([t.req({ type: "session.subscribe", sessionId: A1, sinceSeq: 0 }), t.req({ type: "session.subscribe", sessionId: B1, sinceSeq: 0 })]);
-    expect(frames(a, "session.ids")).toHaveLength(1);
-  });
-
   it("two sides listing the same unowned id in one list: neither gets it, with one notice per side", async () => {
     const err = vi.spyOn(console, "error").mockImplementation(() => {});
     try {

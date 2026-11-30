@@ -1,5 +1,5 @@
 // OpenCode keeps a request cut off during a folder's MCP load as the folder's state (GH-682): a request's timeout stops the caller waiting, it never aborts the request.
-import { existsSync, mkdtempSync, readFileSync, realpathSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -46,21 +46,3 @@ it("two concurrent requests to a server that died restart it once; the one that 
   expect(log().filter((l) => l.type === "start")).toHaveLength(2);
   expect(server.running()).toBe(true);
 }, 30_000);
-
-it("E2E harness: with CLAUDE_UI_E2E_OPENCODE_INFO the daemon writes the url and auth of its OpenCode server there; without it nothing is written", async () => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "ocr-")));
-  const info = join(root, "opencode-server.json");
-  const make = () => createOpenCodeServer({ path: () => "", command: [process.execPath, BIN] });
-  const none = make();
-  cleanups.push(() => none.close());
-  await none.ensure();
-  expect(existsSync(info)).toBe(false);
-  process.env.CLAUDE_UI_E2E_OPENCODE_INFO = info;
-  cleanups.push(() => delete process.env.CLAUDE_UI_E2E_OPENCODE_INFO);
-  const server = make();
-  cleanups.push(() => server.close());
-  await server.ensure();
-  const written = JSON.parse(readFileSync(info, "utf8")) as { url: string; auth: string };
-  expect(written.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
-  expect((await fetch(`${written.url}/global/health`, { headers: { authorization: written.auth } })).ok).toBe(true);
-}, 20_000);

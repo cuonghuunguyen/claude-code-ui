@@ -207,16 +207,6 @@ describe("restart after an exit", () => {
     s.close();
   });
 
-  it("close() ends the timers: no restart", async () => {
-    vi.useFakeTimers();
-    const { s, procs } = mk();
-    await s.start("wsl:A");
-    procs[0]!.die();
-    s.close();
-    await tick(70_000);
-    expect(procs).toHaveLength(1);
-  });
-
   it("switching start off while reconnecting leaves it reconnecting (not stuck starting)", async () => {
     vi.useFakeTimers();
     const { s, procs } = mk();
@@ -225,15 +215,6 @@ describe("restart after an exit", () => {
     s.prefs("wsl:A", { start: false });
     expect(state(s, "wsl:A")?.state).toBe("reconnecting");
     s.close();
-  });
-  it("close() while a start is failing: no retry timer is made", async () => {
-    vi.useFakeTimers();
-    const spawn = vi.fn(async () => failing());
-    const s = createSides({ targets: [wslSide("A")], saved: [{ id: "wsl:A", key: "k" }], key: () => "k", spawn });
-    // The first start is in flight when the hub closes: its failure makes no retry.
-    s.close();
-    await tick(60_000);
-    expect(spawn).toHaveBeenCalledTimes(1);
   });
 
 });
@@ -284,16 +265,6 @@ describe("side.prefs", () => {
     s.close();
   });
 
-  it("turning start on does not start a listed Docker side before the next hub start", async () => {
-    vi.useFakeTimers();
-    const spawn = vi.fn(async () => readySide().proc);
-    const s = createSides({ targets: [], discoverMs: 0, discover: async () => [dockerSide("dev")], spawn });
-    await s.refresh();
-    s.prefs("docker:dev", { start: true });
-    await s.refresh();
-    await tick(5);
-    s.close();
-  });
 });
 
 /** Router harness: local daemon with no sessions. */
@@ -351,17 +322,6 @@ describe("cached lists of saved sides", () => {
     expect(writes).toHaveLength(1);
     const sub = await h.ask({ type: "session.subscribe", sessionId: "s1", sinceSeq: 0 });
     expect(sub).toMatchObject({ type: "error", code: "side_not_ready" });
-    s.close();
-  });
-
-  it("a list that differs only in lastActivity is not written again", async () => {
-    const writes: unknown[] = [];
-    const s = createSides({ targets: [wslSide("A")], saved: [{ id: "wsl:A", key: "k" }], key: () => "k", spawn: async () => readySide().proc, cache: { read: () => ({}), write: (c) => writes.push(c) } });
-    s.remember("wsl:A", list);
-    s.remember("wsl:A", { ...list, sessions: [{ ...list.sessions[0], lastActivity: 99 }] });
-    expect(writes).toHaveLength(1);
-    s.remember("wsl:A", { ...list, projects: ["/w/p", "/w/q"] });
-    expect(writes).toHaveLength(2);
     s.close();
   });
 

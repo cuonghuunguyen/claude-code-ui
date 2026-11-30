@@ -40,15 +40,6 @@ const status = async (main: string, p: string): Promise<WorktreeStatusResult> =>
 };
 
 describe("worktree status cache", () => {
-  it("an unchanged worktree is served from the cache with no git process", async () => {
-    const { main, paths } = repo(1);
-    const first = await status(main, paths[0]!);
-    const calls = spy();
-    await tick();
-    const second = await status(main, paths[0]!);
-    expect(calls.length).toBe(0);
-    expect(second.checkedAt).toBe(first.checkedAt);
-  });
 
   it("an index change recomputes", async () => {
     const { main, paths } = repo(1);

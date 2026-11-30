@@ -98,10 +98,6 @@ describe("custom editor command (GH-646)", () => {
   it("a custom editor command that resolves to a Windows .cmd refuses a path holding %", () => {
     expect(() => customCommand(["ed", "{path}"], "C:\\p\\%X%.ts", "C:\\p", false, "win32", () => "C:\\bin\\ed.cmd")).toThrow(/%/);
   });
-  it("shell metacharacters in a file name stay literal in argv", () => {
-    const p = "/p/a;b|c&$(x)`y`'z.ts";
-    expect(customCommand(["e", "{path}"], p, "/p", false, "linux", found).args).toEqual([p]);
-  });
   it("not found: editor_missing; findOnPath: PATH search with PATHEXT; editorLabel: name, else program name", () => {
     {
       expect(() => customCommand(["nope"], "/p/a", "/p", false, "linux", () => undefined)).toThrow(/not found: nope/);

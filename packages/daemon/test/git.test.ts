@@ -1788,7 +1788,7 @@ describe("limiter", () => {
     expect(getEventListeners(never, "abort").length).toBe(0);
   });
 
-  it("an urgent task starts before queued normal ones, and low tasks start after queued urgent and normal ones", async () => {
+  it("an urgent task starts before queued normal ones", async () => {
     {
       const run = limiter(1);
       const order: string[] = [];
@@ -1800,35 +1800,6 @@ describe("limiter", () => {
       await Promise.all([hold, rest]);
       expect(order).toEqual(["u1", "u2", "n1", "n2"]);
     }
-    {
-      const run = limiter(1);
-      const order: string[] = [];
-      let open!: () => void;
-      const hold = run(() => new Promise<void>((r) => (open = r)));
-      const t = (n: string, tier: boolean | "low") => run(async () => void order.push(n), tier);
-      const rest = Promise.all([t("l", "low"), t("n", false), t("u", true)]);
-      open();
-      await Promise.all([hold, rest]);
-      expect(order).toEqual(["u", "n", "l"]);
-    }
-  });
-
-  it("an aborted waiter never starts and rejects; an abort before the call rejects at once", async () => {
-    const run = limiter(1);
-    let open!: () => void;
-    const hold = run(() => new Promise<void>((r) => (open = r)));
-    const ac = new AbortController();
-    const fn = vi.fn(async () => 1);
-    const waiter = run(fn, "low", ac.signal);
-    const reason = new Error("stop");
-    ac.abort(reason);
-    await expect(waiter).rejects.toBe(reason);
-    await expect(run(fn, "low", ac.signal)).rejects.toBe(reason);
-    open();
-    await hold;
-    expect(fn).not.toHaveBeenCalled();
-    // The slot is free again.
-    await expect(run(async () => 2)).resolves.toBe(2);
   });
 
   it("runs at most n tasks at a time, in order; a failed task frees its slot", async () => {

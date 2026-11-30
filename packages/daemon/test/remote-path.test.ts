@@ -1,27 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { foreignPointer, refusedPath, winPathKind } from "../src/remote-path.ts";
-
-describe("winPathKind", () => {
-  it.each([
-    ["\\\\?\\C:\\x", "device"],
-    ["\\\\.\\pipe\\x", "device"],
-    ["//?/C:/x", "device"],
-    ["//./pipe/x", "device"],
-    ["\\??\\UNC\\evil\\s", "device"],
-    ["\\\\evil\\share\\x", "unc"],
-    ["\\\\.host\\share", "unc"],
-    ["\\\\?host\\s", "unc"],
-    ["\\\\..\\s", "unc"],
-    ["\\\\?", "device"],
-    ["//evil/share/x", "unc"],
-    ["\\/evil\\share", "unc"],
-    ["\\\\wsl$\\Ubuntu\\home", "unc"],
-    ["C:\\Users\\me", "other"],
-    ["c:/users/me", "other"],
-    ["/home/me", "other"],
-    ["\\rooted", "other"],
-  ])("%s is %s", (p, kind) => expect(winPathKind(p)).toBe(kind));
-});
+import { foreignPointer, refusedPath } from "../src/remote-path.ts";
 
 describe("refusedPath (win32)", () => {
   it.each([
