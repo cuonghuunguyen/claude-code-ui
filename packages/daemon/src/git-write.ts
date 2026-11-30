@@ -840,11 +840,13 @@ async function refusedAutostash(top: string, env: NodeJS.ProcessEnv): Promise<{ 
 /**
  * After a failed reword rebase: drops what it left (an operation without a conflict stop, then the temporary `amend!` commit) so the branch is as before. Best effort.
  * A rebase refused before it started (git 2.43 leaves `rebase-merge/` holding only the autostash, where `rebase --abort` fails): the autostash goes to the stash list
- * first, and only then is the folder removed, so the local changes always stay reachable. Newer git (2.50 tested) applies the autostash itself on a refusal: nothing to store, the changes are in the work tree. Returns where they are when they could not be put back.
+ * first, and only then is the folder removed, so the local changes always stay reachable. Newer git (2.50 tested) applies the autostash itself on a refusal: nothing to store, the changes are in the work tree.
+ * Returns what the user must know: where the local changes are when they could not be put back, and the temporary commit when it is still on the branch (with the command that drops it).
  */
 async function undoReword(top: string, env: NodeJS.ProcessEnv, temporary: string, headHash: string): Promise<string | undefined> {
   let stashed: { dir: string; hash: string } | undefined;
   let stored = false;
+  const notes: string[] = [];
   try {
     stashed = await refusedAutostash(top, env);
     if (stashed) {
@@ -853,21 +855,30 @@ async function undoReword(top: string, env: NodeJS.ProcessEnv, temporary: string
       await rm(stashed.dir, { recursive: true, force: true });
     } else if (await gitOperation(top)) await run(top, ["rebase", "--abort"], env);
     const now = (await run(top, ["rev-parse", "HEAD"], env)).out;
-    if (now === temporary) await run(top, ["reset", "--soft", headHash], env);
-    if (!stashed) return undefined;
-    // As they were: staged stays staged. Then the stash entry goes (found by its commit: another stash may have come in between).
-    await run(top, ["stash", "apply", "--index", stashed.hash], env);
-    stored = false;
-    const n = (await run(top, ["stash", "list", "--format=%H"], env, { raw: true })).out.split("\n").indexOf(stashed.hash);
-    if (n >= 0) await run(top, ["stash", "drop", `stash@{${n}}`], env).catch(() => undefined);
-    return undefined;
+    // A failed reset (the branch is locked by another process) must not keep the local changes from coming back: the check below names the commit.
+    if (now === temporary) await run(top, ["reset", "--soft", headHash], env).catch(() => undefined);
+    if (stashed) {
+      // As they were: staged stays staged. Then the stash entry goes (found by its commit: another stash may have come in between).
+      await run(top, ["stash", "apply", "--index", stashed.hash], env);
+      stored = false;
+      const n = (await run(top, ["stash", "list", "--format=%H"], env, { raw: true })).out.split("\n").indexOf(stashed.hash);
+      if (n >= 0) await run(top, ["stash", "drop", `stash@{${n}}`], env).catch(() => undefined);
+    }
   } catch {
     // The original failure is the answer; the local changes are named when they are not back.
-    if (!stashed) return undefined;
-    return stored
-      ? `Your local changes are in the stash list (autostash ${stashed.hash.slice(0, 12)}): git stash apply --index ${stashed.hash}`
-      : `Your local changes are in the autostash commit ${stashed.hash} (${join(stashed.dir, "autostash")}): git stash apply --index ${stashed.hash}`;
+    if (stashed) {
+      notes.push(
+        stored
+          ? `Your local changes are in the stash list (autostash ${stashed.hash.slice(0, 12)}): git stash apply --index ${stashed.hash}`
+          : `Your local changes are in the autostash commit ${stashed.hash} (${join(stashed.dir, "autostash")}): git stash apply --index ${stashed.hash}`,
+      );
+    }
   }
+  // The temporary commit still on top of the branch (reset refused, or the clean-up stopped before it) would be published by a push and makes the next edit refused.
+  if ((await run(top, ["rev-parse", "HEAD"], env).catch(() => ({ out: "" }))).out === temporary) {
+    notes.push(`The temporary "amend!" commit ${temporary.slice(0, 12)} is still on the branch: git reset --soft ${headHash}`);
+  }
+  return notes.length ? notes.join("\n") : undefined;
 }
 
 /** The local tag and the configured remotes (no network), for the Remove Tag dialog. Null outside a work tree. */

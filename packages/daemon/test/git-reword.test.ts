@@ -221,6 +221,7 @@ describe("gitReword rebase", () => {
   });
   it("a refused rebase whose clean-up fails never loses the local changes: in place, or in the stash list named by the error", async () => {
     const r = repo();
+    const original = head(r.dir);
     put(r.dir, "staged.txt", "precious\n");
     run(r.dir, "add", "staged.txt");
     const before = run(r.dir, "status", "--porcelain");
@@ -231,6 +232,11 @@ describe("gitReword rebase", () => {
     chmodSync(hook, 0o755);
     const e = await reword(r, head(r.dir, "HEAD~1"), "c2 renamed").catch((x: Error) => x);
     expect(e).toMatchObject({ code: "git_failed", message: expect.stringContaining("no rebase today") });
+    // The temporary commit could not be dropped: it is still on the branch, and the error names it and the command that removes it.
+    expect(run(r.dir, "log", "-1", "--format=%s")).toMatch(/^amend! /);
+    const temporary = head(r.dir);
+    expect((e as Error).message).toContain(`git reset --soft ${original}`);
+    expect((e as Error).message).toContain(temporary.slice(0, 12));
     // git 2.43 leaves the autostash in `rebase-merge/` and the product moves it to the stash list; git 2.50 applies the autostash itself ("Applied autostash."), so no stash entry exists.
     const where = /stash list \(autostash \w+\): git stash apply --index (\w+)/.exec((e as Error).message);
     if (where) {
@@ -240,7 +246,10 @@ describe("gitReword rebase", () => {
       run(r.dir, "stash", "apply", "--index", where[1]);
     } else {
       expect(run(r.dir, "stash", "list")).toBe("");
+      rmSync(lock);
     }
+    run(r.dir, "reset", "--soft", original);
+    expect(run(r.dir, "log", "--format=%s")).not.toContain("amend!");
     expect(run(r.dir, "status", "--porcelain")).toBe(before);
     expect(readFileSync(join(r.dir, "staged.txt"), "utf8")).toBe("precious\n");
   });
