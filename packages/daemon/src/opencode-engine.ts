@@ -8,7 +8,7 @@ import { ASIDE_NO_EDIT } from "./aside.ts";
 import { DeniedRetryError, NO_AUTO_MODE } from "./denied-retry.ts";
 import { type CompactPlan, type Engine, type EngineSession, type Reply, type Restored } from "./engine.ts";
 import { DAEMON_SERVER } from "./daemon-mcp.ts";
-import { findCall, MCP_KEYS, mcpKeys, mcpName, mcpTimeoutMs, showDaemonCard, WORKER_START, type McpServerKey } from "./opencode-shared.ts";
+import { findCall, MCP_KEYS, mcpKeys, mcpName, mcpTimeoutMs, showDaemonCard, WORKER_START, wild, type McpServerKey } from "./opencode-shared.ts";
 import { errorKey, errorText, firstLine } from "./opencode-errors.ts";
 import { ascending } from "./opencode-id.ts";
 import { INLINE_SYSTEM, InlineCollector, clip, inlineTools, lastAssistantText } from "./opencode-inline.ts";
@@ -108,8 +108,6 @@ export function modeBlock(mode: PermissionMode, always: Rule[], agentRules: Rule
   // A read-only Aside: the last matching rule hides edit, write and apply_patch, whatever the mode allows.
   return [marker(`mode:${mode}`), ...(agent ? [marker(`agent:${agent}`)] : []), ...rules, ...agentRules, ...orchestration, ...(readOnly ? [star("edit", "deny")] : []), marker("always"), ...always, ...denialTail(always, agentRules, readOnly)];
 }
-/** OpenCode's wildcard: `*` any text, `?` one character, the whole name must match. */
-const wild = (pattern: string, name: string) => new RegExp(`^${pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".")}$`, "s").test(name);
 /**
  * The agent's and the Aside's denials again after the always rules (last match wins), so an always-allow rule never beats them (GH-705). The repeated
  * denials include the agent's `ask` rules after its deny; an always rule that the denials answer with `ask` (not `deny`) is appended once more, so

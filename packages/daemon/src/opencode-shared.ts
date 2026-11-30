@@ -45,3 +45,5 @@ export async function findCall(find: () => string | undefined) {
     await new Promise((r) => setTimeout(r, 50));
   }
 }
+/** OpenCode's wildcard: `*` any text, `?` one character, the whole name must match. */
+export const wild = (pattern: string, name: string) => new RegExp(`^${pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".")}$`, "s").test(name);
