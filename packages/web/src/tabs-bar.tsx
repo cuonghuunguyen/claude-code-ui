@@ -999,6 +999,7 @@ function GroupTabRows({ ids, info, rows }: { ids: string[]; info: (id: string) =
           className={cn(ITEM, "min-w-0 flex-1 gap-2")}
           aria-current={id === rows.activeId ? "true" : undefined}
           data-menu-tab={id}
+          aria-label={t.groupSides ? [t.title, ...sideNote(t, sideLabel(t.cwd))].join(", ") : undefined}
           title={t.groupSides ? [t.title, ...sideNote(t, sideLabel(t.cwd)), t.cwd].filter(Boolean).join("\n") : undefined}
           onClick={() => rows.onSelect(id)}
           // Middle click closes the tab, like on the tab itself; the menu stays open.

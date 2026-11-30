@@ -349,7 +349,6 @@ export function App() {
     window.addEventListener(VIEW_EVENT, sync);
     return () => window.removeEventListener(VIEW_EVENT, sync);
   }, []);
-  const tabMerge = useMemo<MergeContext | undefined>(() => (mergeOn ? { origins, sideOf: sideOf.sideOf, sideOrder: sides?.map((x) => x.id) ?? [], worktrees } : undefined), [mergeOn, origins, sideOf, sides, worktrees]);
   const cwdSidesRef = useRef(cwdSides);
   cwdSidesRef.current = cwdSides;
   /** `{side}` of a session cwd for a path-routed request; nothing when the cwd's side is unknown (the path picks it). Stable, so loaders keep their identity. */
@@ -359,6 +358,7 @@ export function App() {
     () => ({ of: (cwd: string) => sides?.find((x) => x.id === sideOf.sideOf(cwd)), act: (side: string, setup?: "needed" | "updateRemote") => void client.current?.request(setup === "updateRemote" ? { type: "side.updateRemote", side } : { type: "side.start", side, ...(setup && { setup }) }).catch(() => {}) }),
     [sides, sideOf],
   );
+  const tabMerge = useMemo<MergeContext | undefined>(() => (mergeOn ? { origins, sideOf: (cwd) => sideState.of(cwd)?.id ?? LOCAL_SIDE, sideOrder: sides?.map((x) => x.id) ?? [], worktrees } : undefined), [mergeOn, origins, sideState, sides, worktrees]);
   // Project the new-session tab starts in.
   const [draftCwd, setDraftCwd] = useState<string>();
   // The new-session tab's model, mode and effort: here, not in the tab, so the palette can change them too.
