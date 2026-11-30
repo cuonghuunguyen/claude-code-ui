@@ -167,6 +167,9 @@ describe("permission blocks", () => {
     const rules = [...block, rule("claude-ui", "always"), rule("edit", "*"), rule("bash", "ls *"), rule("claude-ui", "denials"), deny];
     expect(alwaysOf(block)).toEqual([rule("edit", "*")]);
     expect(alwaysOf(rules)).toEqual([rule("edit", "*"), rule("bash", "ls *")]);
+    // Each save carries only its new rules (GH-714): restore reads the always sections after the last mode block together, without duplicates.
+    const saves = [...block, rule("claude-ui", "always"), rule("bash", "ls *"), rule("claude-ui", "denials"), deny, rule("claude-ui", "always"), rule("bash", "cat *"), rule("claude-ui", "denials"), deny];
+    expect(alwaysOf(saves)).toEqual([rule("edit", "*"), rule("bash", "ls *"), rule("bash", "cat *")]);
     expect(rules.filter((r: { permission: string }) => r.permission === "edit").at(-1)).toEqual(deny);
   });
 

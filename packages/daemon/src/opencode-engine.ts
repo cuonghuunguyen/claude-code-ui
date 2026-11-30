@@ -125,13 +125,15 @@ export const denialTail = (always: readonly Rule[], agentRules: Rule[], readOnly
   return [marker("denials"), ...denials, ...again.flatMap(({ a, k }) => [a, ...denials.slice(k + 1)])];
 };
 const lastMarker = (rules: readonly Rule[], test: (pattern: string) => boolean) => rules.map((r) => r.permission === MARK && test(r.pattern)).lastIndexOf(true);
-/** The "always allow" rules of a session: the ones after the last `always` marker, up to the next marker (`denials`). */
+/** The "always allow" rules of a session: every `always` section after the last mode marker (a block's and each later save's), up to the next marker, without duplicates. */
 export const alwaysOf = (rules: readonly Rule[]): Rule[] => {
-  const i = lastMarker(rules, (p) => p === "always");
-  if (i < 0) return [];
-  const rest = rules.slice(i + 1);
-  const end = rest.findIndex((r) => r.permission === MARK);
-  return end < 0 ? rest : rest.slice(0, end);
+  const out: Rule[] = [];
+  let inAlways = false;
+  for (const r of rules.slice(lastMarker(rules, (p) => p.startsWith("mode:")) + 1)) {
+    if (r.permission === MARK) inAlways = r.pattern === "always";
+    else if (inAlways && !out.some((o) => o.permission === r.permission && o.pattern === r.pattern && o.action === r.action)) out.push(r);
+  }
+  return out;
 };
 /** The rules of the last block (all rules when there is none). */
 const lastBlock = (rules: readonly Rule[]) => rules.slice(Math.max(lastMarker(rules, (p) => p.startsWith("mode:")), 0));
@@ -1453,17 +1455,23 @@ class OpenCodeSession implements EngineSession {
     if (r.kind !== "cancel" || r.message !== ANSWERED) this.post(`/question/${id}/reject`, {});
   }
 
+  private saving: Promise<void> = Promise.resolve();
   /** "Always allow" of a permission other than edit: the patterns join the session ruleset (and survive restarts). */
   private persist(permission: string, patterns: string[]) {
-    const rules = patterns.map((pattern): Rule => ({ permission, pattern, action: "allow" }));
+    const rules = patterns.map((pattern): Rule => ({ permission, pattern, action: "allow" })).filter((r, i, all) => all.findIndex((o) => o.pattern === r.pattern) === i && !this.always.some((a) => a.permission === r.permission && a.pattern === r.pattern && a.action === r.action));
+    if (!rules.length) return;
     this.always.push(...rules);
-    // A fresh always section with every rule, then the denials again: the new rule must not beat them (GH-705).
+    const always = [...this.always];
+    // OpenCode appends: only the new rules go in a fresh always section (the earlier ones stay in the session), then the denials again over every always rule: the new rule must not beat them (GH-705). Saves are sent one after another.
     const write = async () => {
-      const always = [...this.always];
-      const permission = [marker("always"), ...always, ...denialTail(always, denialsOf(await this.agentPermission(await this.agentName())), this.readOnly())];
+      const permission = [marker("always"), ...rules, ...denialTail(always, denialsOf(await this.agentPermission(await this.agentName())), this.readOnly())];
       await this.server.request(`/session/${this.id}`, { method: "PATCH", directory: this.cwd, body: { permission } });
     };
-    void write().catch((err) => this.occurrence("persist_failed", `Could not save the rule: ${(err as Error).message}`));
+    this.saving = this.saving.then(write).catch((err) => {
+      // Not saved: forget the rules, so the next Always allow of the same call saves it again.
+      this.always = this.always.filter((a) => !rules.includes(a));
+      this.occurrence("persist_failed", `Could not save the rule: ${(err as Error).message}`);
+    });
   }
 
   /**
