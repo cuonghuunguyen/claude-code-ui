@@ -7,7 +7,8 @@ import { Button } from "@/components/ui/button";
 import { t as tr, useT } from "./i18n.ts";
 import type { PermissionRequest } from "./store.ts";
 import { InputDiff } from "./tool-card.tsx";
-import { PlanTabContext, ViewerContext } from "./viewer.ts";
+import { ENGINE_NAME } from "./engine-tag.tsx";
+import { PlanTabContext, SessionEngineContext, ViewerContext } from "./viewer.ts";
 
 export type PermissionAnswer = {
   decision: "allow" | "allow_always" | "deny";
@@ -80,7 +81,9 @@ export function PermissionPanel({ part, onRespond, mode, onStop, tier }: { part:
     onRespond({ decision: "deny", message: feedback.trim() || undefined });
   };
   const always = part.suggestions.length > 0 && tier !== "high";
-  const noLabel = plan !== undefined ? t("session.permission.noKeepPlanningHint") : t("session.permission.noHint");
+  // The session's Engine does the work: an OpenCode session's card names OpenCode (GH-1102).
+  const engine = ENGINE_NAME[use(SessionEngineContext)];
+  const noLabel = plan !== undefined ? t("session.permission.noKeepPlanningHint", { engine }) : t("session.permission.noHint", { engine });
   return (
     <form onSubmit={deny} className={`${DOCK} max-h-[60dvh]`} data-testid="permission-panel" data-part="permission-panel" aria-label={t("session.permission.label")}>
       {/* The body scrolls inside the bounded panel; the tray below stays in view (same as the question panel). */}
@@ -88,7 +91,7 @@ export function PermissionPanel({ part, onRespond, mode, onStop, tier }: { part:
         <div className="flex items-center gap-2">
           <p className="flex min-w-0 flex-1 items-center gap-2 font-medium">
             {plan !== undefined ? <ListTodoIcon className="size-4 shrink-0 text-muted-foreground" /> : <TriangleAlertIcon className="size-4 shrink-0 text-warning" />}
-            {plan !== undefined ? t("session.permission.planTitle") : t("session.permission.title")}
+            {plan !== undefined ? t("session.permission.planTitle", { engine }) : t("session.permission.title")}
           </p>
           {plan && showPlan && (
             <Button type="button" variant="ghost" size="icon-sm" className="shrink-0 pointer-coarse:size-11" aria-label={t("session.permission.openPlanTab")} title={t("session.permission.openTab")} data-testid="plan-open-tab" onClick={() => showPlan()}>
@@ -106,7 +109,7 @@ export function PermissionPanel({ part, onRespond, mode, onStop, tier }: { part:
             </Button>
           )}
         </div>
-        {plan === undefined && <p className="text-muted-foreground">{part.title ?? t("session.permission.wantsTool", { tool: part.tool })}</p>}
+        {plan === undefined && <p className="text-muted-foreground">{part.title ?? t("session.permission.wantsTool", { engine, tool: part.tool })}</p>}
         {tier === "high" && (
           <p className="flex w-fit items-center gap-1.5 rounded-md bg-muted px-2 py-0.5 text-xs" data-testid="permission-high-tier">
             <ShieldAlertIcon className="size-3.5 shrink-0 text-warning" aria-hidden />

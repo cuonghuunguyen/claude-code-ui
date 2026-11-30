@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { Event, Part, PermissionUpdate } from "@claude-ui/protocol";
 import { editedInput, PermissionPanel, ruleLabel, type PermissionAnswer } from "./permission.tsx";
-import { PlanTabContext, ViewerContext, type ViewerTarget } from "./viewer.ts";
+import { PlanTabContext, SessionEngineContext, ViewerContext, type ViewerTarget } from "./viewer.ts";
 import { applyEvent, emptySession, pendingPermission, type PermissionRequest } from "./store.ts";
 
 const bash: PermissionUpdate = { type: "addRules", rules: [{ toolName: "Bash", ruleContent: "npm test:*" }], behavior: "allow", destination: "localSettings" };
@@ -108,6 +108,18 @@ describe("PermissionPanel", () => {
     expect(html).toContain("Bash(npm test:*), /work");
     expect(html.match(/<button[^>]*>([^<]*)<\/button>/g)!.map((b) => b.replace(/<[^>]+>/g, ""))).toEqual(["Deny", "Allow always", "Allow once"]);
     expect(html).toContain("No, and tell Claude what to do differently");
+    expect(renderToStaticMarkup(<PermissionPanel part={request()} onRespond={() => {}} />)).toContain("Claude wants to use Bash");
+  });
+
+  it("GH-1102: in an OpenCode session the card names OpenCode, not Claude", () => {
+    const html = renderToStaticMarkup(
+      <SessionEngineContext value="opencode">
+        <PermissionPanel part={request()} onRespond={() => {}} />
+      </SessionEngineContext>,
+    );
+    expect(html).toContain("OpenCode wants to use Bash");
+    expect(html).toContain("No, and tell OpenCode what to do differently");
+    expect(html).not.toContain("Claude");
   });
 
   it("on the Focus page a high tier request says so and offers no Always allow; a low tier one words the rule as what Always allow saves", () => {

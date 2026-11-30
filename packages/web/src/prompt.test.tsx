@@ -350,6 +350,15 @@ it("send button follows the session state: label, tooltip, spinner, needs input,
   await act(async () => button().click());
   expect(onInterrupt).toHaveBeenCalledTimes(1);
 
+  // GH-1102: an OpenCode session's Stop names OpenCode, also in the prompt box placeholder.
+  const oc: ComponentProps<typeof SessionPane>["session"] = { id: "s1", cwd: "/tmp", state: "running", model: "default", permissionMode: "default", effort: "default", permissionModes: ["default"], engine: "opencode" };
+  await rerender({ session: oc, view: { ...emptySession(), state: "running" } });
+  expect(button().getAttribute("aria-label")).toBe("OpenCode is working. Stop");
+  expect(box.placeholder).toMatch(/^OpenCode is working… \(/);
+  await rerender({ session: oc, view: { ...emptySession(), state: "needs_input" } });
+  expect(button().getAttribute("aria-label")).toBe("OpenCode needs your input. Stop");
+  await rerender({ session: { ...oc, engine: undefined }, view: emptySession() });
+
   await rerender({ connected: false, view: { ...emptySession(), state: "running" } });
   await type(box, "hi");
   expect(button().dataset.state).toBe("disconnected");
