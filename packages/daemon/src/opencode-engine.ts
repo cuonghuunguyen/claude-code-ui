@@ -1458,7 +1458,7 @@ class OpenCodeSession implements EngineSession {
   private saving: Promise<void> = Promise.resolve();
   /** "Always allow" of a permission other than edit: the patterns join the session ruleset (and survive restarts). */
   private persist(permission: string, patterns: string[]) {
-    const rules = patterns.map((pattern): Rule => ({ permission, pattern, action: "allow" })).filter((r) => !this.always.some((a) => a.permission === r.permission && a.pattern === r.pattern && a.action === r.action));
+    const rules = patterns.map((pattern): Rule => ({ permission, pattern, action: "allow" })).filter((r, i, all) => all.findIndex((o) => o.pattern === r.pattern) === i && !this.always.some((a) => a.permission === r.permission && a.pattern === r.pattern && a.action === r.action));
     if (!rules.length) return;
     this.always.push(...rules);
     const always = [...this.always];
@@ -1467,7 +1467,11 @@ class OpenCodeSession implements EngineSession {
       const permission = [marker("always"), ...rules, ...denialTail(always, denialsOf(await this.agentPermission(await this.agentName())), this.readOnly())];
       await this.server.request(`/session/${this.id}`, { method: "PATCH", directory: this.cwd, body: { permission } });
     };
-    this.saving = this.saving.then(write).catch((err) => this.occurrence("persist_failed", `Could not save the rule: ${(err as Error).message}`));
+    this.saving = this.saving.then(write).catch((err) => {
+      // Not saved: forget the rules, so the next Always allow of the same call saves it again.
+      this.always = this.always.filter((a) => !rules.includes(a));
+      this.occurrence("persist_failed", `Could not save the rule: ${(err as Error).message}`);
+    });
   }
 
   /**
