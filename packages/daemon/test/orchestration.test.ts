@@ -152,7 +152,8 @@ function orchQuery({ prompt, options = {} }: { prompt: AsyncIterable<SDKUserMess
       h?.("interrupt");
       return { still_queued: [] };
     },
-    close: () => void ((run.closed = true), q.return(undefined as never)),
+    // Like the CLI, close ends the message loop at once: q.return() alone is queued behind the generator's pending wait, and the daemon's close() would run into its 5 s cap.
+    close: () => void ((run.closed = true), (exited = true), wake(), q.return(undefined as never)),
   });
 }
 
