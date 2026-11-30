@@ -3487,13 +3487,12 @@ export function App() {
     } : undefined,
     runInBackground: shown && ownerOnScreen && !draftShown && view && foregroundShells(view, engineOf(shown) === "claude").length
       ? () => {
-          // A second press while a move is pending would only get unknown_shell.
+          // A second press while a move is pending, or before the card shows the move (an inline task's call stays running until its placeholder), would only get unknown_shell: the id stays until a failure.
           for (const c of foregroundShells(view, engineOf(shown) === "claude")) {
             if (movingShells.current.has(c.toolUseId)) continue;
             movingShells.current.add(c.toolUseId);
             client.current!.request({ type: "session.backgroundShell", sessionId: shown.id, toolUseId: c.toolUseId })
-              .catch((e) => setError((e as Error).message))
-              .finally(() => movingShells.current.delete(c.toolUseId));
+              .catch((e) => (movingShells.current.delete(c.toolUseId), setError((e as Error).message)));
           }
         }
       : undefined,
