@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import type { GitStatus, Part } from "@claude-ui/protocol";
 import { applyEvent, emptySession, type SessionView } from "./store.ts";
-import { backgroundShells, foregroundShells, StatusBar, tokens, totals } from "./status-bar.tsx";
+import { backgroundShells, backgroundTasks, foregroundShells, StatusBar, tokens, totals } from "./status-bar.tsx";
 
 function view(...parts: Part[]): SessionView {
   return parts.reduce((v, part, i) => applyEvent(v, { type: "event", sessionId: "s", seq: i + 1, part }), emptySession());
@@ -157,4 +157,23 @@ it("shows an addon status field with the text, and nothing else is needed for th
   expect(el.querySelector('[data-testid="addon-status-example"]')!.getAttribute("title")).toBe("example: ready");
   act(() => root.unmount());
   el.remove();
+});
+
+it("N tasks counts running shells and running background inline runs; a status phrase announces the count (GH-1075)", async () => {
+  const inline = (id: string, status: "running" | "done", out?: object): Part[] => [
+    { type: "tool_call", id, toolUseId: id, tool: "mcp__claude-ui__inline_task", input: { prompt: "x", run_in_background: true }, status } as Part,
+    ...(out ? [{ type: "tool_result", id: `${id}:result`, toolUseId: id, output: JSON.stringify({ background: true, text: "", filesChanged: [], ...out }), isError: false } as Part] : []),
+  ];
+  const v = view(bash("m", { command: "sleep 60" }, "running", "background"), ...inline("a", "done", { status: "running" }), ...inline("b", "done", { status: "done" }), ...inline("c", "running"));
+  expect(backgroundTasks(v)).toBe(3);
+  const { el, text, rerender } = await render({ view: v, git: async () => null, onShells: () => {} });
+  expect(text()).toContain("shells=3 tasks");
+  const status = el.querySelector('[role="status"]')!;
+  expect(status.getAttribute("aria-atomic")).toBe("true");
+  expect(status.textContent).toBe("3 background tasks running");
+  expect(document.getElementById(el.querySelector('[data-field="shells"]')!.getAttribute("aria-describedby")!)?.textContent).toBe("Background tasks, show list");
+  // Only shells run: the field keeps its shell wording.
+  await rerender({ view: view(bash("m", { command: "sleep 60" }, "running", "background")) });
+  expect(text()).toContain("shells=1 shell");
+  expect(el.querySelector('[role="status"]')).toBeNull();
 });

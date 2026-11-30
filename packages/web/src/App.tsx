@@ -140,7 +140,7 @@ import { createSessionFollow, type Effect, type FollowHost } from "./session-fol
 import { FILE_LINK_PROPS, FileImageContext, FileLinkContext, resolveBareName } from "./file-links.tsx";
 import { AllowDeniedContext, AlwaysAllowDeniedContext, BackgroundShellContext, LocalSettingsFileContext, PlanTabContext, ViewerContext, isFileTarget, latestPlan, planOfPart, useOpenViewer, type OpenViewer, type ViewerState } from "./viewer.ts";
 import { BackgroundButton, ContextGroup, CwdContext, SubagentGroup, ToolBody, ToolCard, useExpanded } from "./tool-card.tsx";
-import { ForkCard, StopRunContext } from "./run-card.tsx";
+import { ForkCard, revealRun, StopRunContext } from "./run-card.tsx";
 import { VirtualTimeline } from "./virtual-timeline.tsx";
 import { useSendMode } from "./send-mode.ts";
 import { loadSignalOnly, saveSignalOnly, signalItems, useSignalOnly, type SignalItem } from "./signal.ts";
@@ -4781,6 +4781,8 @@ export function App() {
           view={shellsDialog.sessionId ? views[shellsDialog.sessionId] : undefined}
           output={(toolUseId) => client.current!.request<ShellOutputResult>({ type: "session.shellOutput", sessionId: shellsDialog.sessionId!, toolUseId })}
           kill={(toolUseId) => client.current!.request({ type: "session.stopShell", sessionId: shellsDialog.sessionId!, toolUseId })}
+          stopRun={(subagentId) => client.current!.request({ type: "session.stopSubagent", sessionId: shellsDialog.sessionId!, subagentId })}
+          showRun={(toolUseId) => (setShellsDialog({ ...shellsDialog, open: false }), revealRun(toolUseId))}
           onClose={() => setShellsDialog({ ...shellsDialog, open: false })}
         /></OnFirstOpen>
       )}

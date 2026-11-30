@@ -80,7 +80,7 @@ These commands are in the [command palette](../features/palette) and show as **N
 - Show guide
 - MCP servers
 - Slash commands
-- Background shells
+- Background tasks
 - Manage plugins
 - Manage addons
 - Close other tabs
