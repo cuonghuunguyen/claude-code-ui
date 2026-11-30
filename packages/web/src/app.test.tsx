@@ -193,7 +193,8 @@ it.each([
   }, '[data-testid="open-project-dialog"]'],
 ])("an open dialog owns the keyboard: Ctrl+K does nothing while %s shows", async (_name, open, shown) => {
   await open();
-  expect(document.querySelector(shown)).not.toBeNull();
+  // Lazy dialogs (Open project, GH-1018) load their chunk first.
+  await vi.waitFor(() => expect(document.querySelector(shown)).not.toBeNull(), { timeout: 10_000 });
   await press({ key: "k", code: "KeyK", ctrlKey: true });
   expect(document.querySelector('[data-testid="palette"]')).toBeNull();
 });

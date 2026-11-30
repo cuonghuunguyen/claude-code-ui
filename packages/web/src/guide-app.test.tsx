@@ -163,7 +163,8 @@ describe("first use", () => {
     await act(async () => [...tour()!.querySelectorAll("button")].find((b) => b.textContent === "Add project")!.click());
     await act(async () => {});
     expect(tour()).toBeNull();
-    expect(document.querySelector('[data-testid="open-project-dialog"]')).not.toBeNull();
+    // Open project is a lazy chunk (GH-1018).
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="open-project-dialog"]')).not.toBeNull(), { timeout: 10_000 });
     expect(saved()).toMatchObject({ basics: "done" });
   });
 });
