@@ -1638,7 +1638,10 @@ class OpenCodeSession implements EngineSession {
   }
   subscribed() {}
   beforeStateEvent() {}
-  idle() {}
+  /** The session went idle with nothing pending (a request was answered): end notices that waited for it go now. */
+  idle() {
+    this.flushNotices();
+  }
   bashCwdPinned = () => false;
   /** Stop agent: aborts the child session of the task call. */
   stopSubagent = async (callId: string) => {

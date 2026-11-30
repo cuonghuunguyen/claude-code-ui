@@ -43,8 +43,9 @@ function rig(o: { history?: unknown[]; state?: string; smallModel?: string; scri
   const asks: { part: Record<string, any>; reply: (r: Reply) => void }[] = [];
   const cancels: [string, string][] = [];
   let state = o.state ?? "running";
+  let pending = 0;
   const states: string[] = [];
-  const session = { id: "ses_parent", cwd: "/p", emit: (p: Part) => emitted.push(p), currentState: () => state, setState: (s: string) => (states.push((state = s))), isLive: () => true, pendingCount: () => 0, request: (a: (typeof asks)[number]) => asks.push(a), pendingRequest: (id: string) => asks.find((a) => a.part.id === id), cancel: (id: string, why: string) => void cancels.push([id, why]) } as unknown as Session;
+  const session = { id: "ses_parent", cwd: "/p", emit: (p: Part) => emitted.push(p), currentState: () => state, setState: (s: string) => (states.push((state = s))), isLive: () => true, pendingCount: () => pending, request: (a: (typeof asks)[number]) => asks.push(a), pendingRequest: (id: string) => asks.find((a) => a.part.id === id), cancel: (id: string, why: string) => void cancels.push([id, why]) } as unknown as Session;
   const links: [string, { sessionId: string; callId: string }][] = [];
   const restored = o.history && { id: "ses_parent", history: { messages: o.history, children: {}, forks: [], inlines: [], busy: false, permission: [], permissions: [], questions: [] } };
   const run = createOpenCodeEngine(server, { onInline: (id, l) => links.push([id, l]) }).open(session, { permissionMode: "default" } as SessionOpts, restored as never);
@@ -55,7 +56,7 @@ function rig(o: { history?: unknown[]; state?: string; smallModel?: string; scri
   /** The inline_task call of a background run: already completed with the placeholder result (the call returned at once). */
   const callDone = (id = "call_1", taskId = "inl_a", input: Record<string, unknown> = INPUT) =>
     emit({ type: "message.part.updated", properties: { part: { id: `prt_${id}`, type: "tool", sessionID: "ses_parent", messageID: "msg_p", callID: id, tool: TOOL, state: { status: "completed", input, output: JSON.stringify({ status: "running", background: true, id: taskId, title: "find foo", note: "n" }), time: { start: 1, end: 2 } } } } });
-  return { run, calls, emit, emitted, asks, cancels, links, states, setState: (v: string) => (state = v), callRunning, callDone, onAbort: (f: () => void) => (abortHook = f), sent: (suffix: string) => calls.filter((c) => c.method === "POST" && c.path.endsWith(suffix)) };
+  return { run, calls, emit, emitted, asks, cancels, links, states, setState: (v: string) => (state = v), setPending: (n: number) => (pending = n), callRunning, callDone, onAbort: (f: () => void) => (abortHook = f), sent: (suffix: string) => calls.filter((c) => c.method === "POST" && c.path.endsWith(suffix)) };
 }
 const asst = (emit: (p: Payload) => void, id = "msg_a1", extra: Record<string, unknown> = {}) => emit({ type: "message.updated", properties: { info: { id, sessionID: "ses_child", role: "assistant", providerID: "acme", modelID: "small", ...extra } } });
 const part = (emit: (p: Payload) => void, p: object) => emit({ type: "message.part.updated", properties: { part: p } });
@@ -431,5 +432,16 @@ describe("OpenCode background inline task (GH-1075)", () => {
     r.run.inlineStop?.("inl_a");
     await done;
     expect(r.cancels).toEqual([["per_1", "The inline task ended"]]);
+  });
+
+  it("a notice that waited behind a pending request goes when the request is answered", async () => {
+    const r = rig({ state: "idle", script: finishes });
+    r.callDone();
+    r.setPending(1);
+    await r.run.inlineTask(spec(), bg());
+    expect(parentPosts(r)).toEqual([]);
+    r.setPending(0);
+    r.run.idle();
+    await vi.waitFor(() => expect(parentPosts(r)).toHaveLength(1));
   });
 });

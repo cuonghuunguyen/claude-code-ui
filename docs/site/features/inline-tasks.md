@@ -52,7 +52,7 @@ The card sits under the tool call. It shows the status, the task, and `model · 
 The agent can start an inline task in the background (`run_in_background`), for example a full test suite or a build. The call returns at once and the agent ends its turn or goes on with other work.
 
 - The card shows **Background** and **Running** while the task runs. Its steps and permission requests show as for any inline task; a request while the session is idle sets the session to needs input.
-- When the task ends, the card shows the result and Claude gets it as a notice, which starts a new turn.
+- When the task ends, the card shows the result and the agent gets it as a notice, which starts a new turn.
 - **Stop** on the card asks first. A stopped task starts no turn: Claude is told with your next message.
 - Stopping the session's turn (Esc or Stop) does not stop a background task. Closing or deleting the session, `/clear` and a daemon restart do. After a restart the card shows Stopped with the note "The daemon stopped while this ran." (after a close or `/clear`: "The session was closed while this ran." or "The conversation was cleared while this ran."), and Claude is told with your next message.
 - Claude can read a running task's progress (`inline_task_output`) and stop it (`inline_task_stop`); it does not need to poll, the result arrives as a notice.

@@ -135,7 +135,9 @@ export class OpenCode2Mapper {
     if (!n?.toolUseId) return undefined;
     this.inlineBg.delete(n.toolUseId);
     const r = n.result ?? { status: NOTICE_STATUS[n.status], text: "", filesChanged: [] };
-    return [{ type: "tool_result", id: `${n.toolUseId}:result`, toolUseId: n.toolUseId, output: JSON.stringify({ ...r, background: true }), isError: false }];
+    const output = JSON.stringify({ ...r, background: true });
+    this.inlineFinals.set(n.toolUseId, output);
+    return [{ type: "tool_result", id: `${n.toolUseId}:result`, toolUseId: n.toolUseId, output, isError: false }];
   }
 
   /** Background shells of the model (`shell` call with `background: true`): call id -> shell id, and how each shell ended. */
