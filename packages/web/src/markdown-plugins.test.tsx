@@ -9,6 +9,19 @@ const sheet = vi.hoisted(() => ({ loaded: 0 }));
 beforeAll(() => void ((globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true));
 afterEach(resetMarkdownPlugins);
 
+// Time per call of fn in ms: the CPU time of this thread when the runtime has it (other test files run in parallel worker threads and a
+// descheduled thread is not counted), else wall clock. Calls repeat until 50 ms have passed, so a coarse clock tick (about 15.6 ms on
+// Windows) or a read of 0 cannot decide the result.
+const threadCpu = (process as { threadCpuUsage?: () => { user: number; system: number } }).threadCpuUsage;
+const clock = threadCpu ? () => ((u) => (u.user + u.system) / 1000)(threadCpu.call(process)) : () => performance.now();
+function msPerCall(fn: () => void): number {
+  const start = clock();
+  let calls = 0;
+  do (fn(), calls++);
+  while (clock() - start < 50);
+  return (clock() - start) / calls;
+}
+
 describe("markdownNeeds", () => {
   it("plain text and inline code need nothing", () => {
     expect(markdownNeeds("Just `code` and a price of 5 dollars.")).toEqual({ code: false, mermaid: false, math: false });
@@ -89,9 +102,17 @@ describe("backslash math delimiters (GH-798)", () => {
     expect(backslashMathToDollars("\\[\nx\n\\].\n")).toBe("\n\n$$\nx\n$$\n\n.\n");
   });
   it("many indented code blocks stay fast", () => {
-    const t = Date.now();
-    backslashMathToDollars("a\n\n    c\n\n".repeat(20000) + "\\(x\\)".repeat(20000));
-    expect(Date.now() - t).toBeLessThan(500);
+    // Fast = linear: 16x the input costs about 16x the time (measured 18-22), a quadratic scan about 256x (measured 245). A ratio, so no
+    // wall-clock bound depends on the machine; the best of interleaved runs.
+    const time = (n: number) => {
+      const input = "a\n\n    c\n\n".repeat(n) + "\\(x\\)".repeat(n);
+      return msPerCall(() => void backslashMathToDollars(input));
+    };
+    time(2500);
+    let small = Infinity;
+    let large = Infinity;
+    for (let i = 0; i < 5; i++) (small = Math.min(small, time(2500))), (large = Math.min(large, time(40000)));
+    expect(large / small).toBeLessThan(60);
   });
   it("indented code stays literal; a list item's indented continuation is not code", () => {
     for (const t of ["    \\(a\\)", "text\n\n    \\[a\\]\n\n\tx \\(b\\)"]) expect(backslashMathToDollars(t)).toBe(t);
@@ -110,19 +131,18 @@ describe("backslash math delimiters (GH-798)", () => {
   it("a stray opener does not pair across a blank line, and an unclosed one is fast", () => {
     expect(backslashMathToDollars("group with \\( only\n\nlater \\(x\\)")).toBe("group with \\( only\n\nlater $$x$$");
     expect(backslashMathToDollars("a ` b\n\n\\(x\\)")).toBe("a ` b\n\n$$x$$");
-    // Fast = linear: 8x the openers cost about 10x the time (the 2000-character body cap); a scan without the cap grows 64x,
-    // a pathological pattern more. A ratio, so no wall-clock bound depends on the machine; the best of interleaved runs, so
-    // CPU load slows both sizes alike.
+    // Fast = linear: 16x the openers cost about 20x the time (the 2000-character body cap; measured 21); a scan without the cap
+    // grows 256x (measured 257), a pathological pattern more. A ratio, so no wall-clock bound depends on the machine; the best
+    // of interleaved runs.
     const time = (n: number) => {
-      const t = performance.now();
-      backslashMathToDollars("\\(".repeat(n));
-      return performance.now() - t;
+      const input = "\\(".repeat(n);
+      return msPerCall(() => void backslashMathToDollars(input));
     };
     time(2000);
     let small = Infinity;
     let large = Infinity;
-    for (let i = 0; i < 3; i++) (small = Math.min(small, time(2000))), (large = Math.min(large, time(16000)));
-    expect(large / small).toBeLessThan(30);
+    for (let i = 0; i < 5; i++) (small = Math.min(small, time(2000))), (large = Math.min(large, time(32000)));
+    expect(large / small).toBeLessThan(80);
   });
   it("leaves code spans, fences and escaped backslashes literal", () => {
     for (const t of ["`\\(a\\)`", "``x \\[a\\] ``", "```\n\\(a\\)\n```", "~~~tex\n\\[a\\]\n~~~", "\\\\(a\\\\)", "plain"]) expect(backslashMathToDollars(t)).toBe(t);
