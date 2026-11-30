@@ -14,7 +14,7 @@ import { TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type Part, type ServerMessage } fro
 import { createProjects } from "../src/projects.ts";
 import { createSettings } from "../src/settings.ts";
 import { createDaemon } from "../src/server.ts";
-import { createOpenCode2Engine, mcpRules, modeOfRules, modeRules, rulesOf, OPENCODE2_CAPABILITIES } from "../src/opencode2-engine.ts";
+import { createOpenCode2Engine, denialsOf2, mcpRules, modeOfRules, modeRules, rulesOf, OPENCODE2_CAPABILITIES } from "../src/opencode2-engine.ts";
 import { mcpName } from "../src/opencode-shared.ts";
 import { markdownStylePluginDir, markdownStyleSystem } from "../src/markdown-style.ts";
 import { visualizePluginDir, visualizeSystem } from "../src/visualize.ts";
@@ -1347,6 +1347,16 @@ describe("OpenCode 2 sessions: agents and slash commands", { timeout: TEST_MS },
   const plan2 = { id: "plan", mode: "primary", hidden: false, permissions: [...base, ...plan] };
   const build2 = { id: "build", mode: "primary", hidden: false, permissions: [...base, ...BUILD] };
   const names = (list: { name: string }[] | undefined) => (list ?? []).map((a) => a.name);
+
+  it("GH-1063: a deny on action * keeps the agent's later exceptions for other actions, in the agent's order", () => {
+    // Checked on 2.3.0 (a real run): `* deny` then `read allow` lets the session read; the action `*` matches every action, the last matching rule wins.
+    const rule = (action: string, resource: string, effect: "allow" | "deny" | "ask") => ({ action, resource, effect });
+    const locked = [rule("*", "*", "deny"), rule("shell", "git *", "ask"), rule("read", "*", "allow")];
+    expect(denialsOf2(locked)).toEqual(locked);
+    expect(rulesOf("default", false, denialsOf2(locked)).slice(modeRules("default").length, modeRules("default").length + 3)).toEqual(locked);
+    // A rule before the deny, or outside its wildcard, stays out.
+    expect(denialsOf2([rule("read", "*", "allow"), rule("shell", "*", "deny"), rule("edit", "*", "ask")])).toEqual([rule("shell", "*", "deny")]);
+  });
 
   it("the chooser lists OpenCode's primary agents once the folder loaded, the config's default first; a chosen agent is switched in OpenCode with its denials in the rules; plan mode is the plan agent", async () => {
     // 2.3.0 lists no agent before the folder loaded; the config's `default_agent` comes from its documents.

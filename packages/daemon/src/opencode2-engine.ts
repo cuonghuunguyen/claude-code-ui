@@ -92,11 +92,16 @@ export type Agent2 = { id: string; name?: string; description?: string; mode?: s
 export const primaryAgents2 = (list: readonly Agent2[]) => list.filter((a) => !a.hidden && a.mode !== "subagent");
 /** The agents a prompt can `@`-mention: not hidden, mode subagent or all. */
 export const subagents2 = (list: readonly Agent2[]) => list.filter((a) => !a.hidden && (a.mode === "subagent" || a.mode === "all"));
-/** An agent's denials: from its first deny of an action on, every rule of that action (so the exceptions after it hold: plan's plan-file `edit` allow). */
+/** OpenCode's wildcard: `*` any text, `?` one character, the whole name must match. */
+const wild2 = (pattern: string, name: string) => new RegExp(`^${pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".")}$`, "s").test(name);
+/** An agent's denials: each deny rule and the rules that follow a deny covering their action (the exceptions to it: plan's plan-file `edit` allow). */
 export const denialsOf2 = (rules: readonly Rule2[]): Rule2[] => {
-  const first = new Map<string, number>();
-  rules.forEach((r, i) => r.effect === "deny" && !first.has(r.action) && first.set(r.action, i));
-  return rules.filter((r, i) => i >= (first.get(r.action) ?? Infinity));
+  const denies: string[] = [];
+  return rules.filter((r) => {
+    if (r.effect === "deny") denies.push(r.action);
+    // OpenCode 2 matches an action as a wildcard (checked on 2.3.0: `* deny`, then `read allow` lets the session read): a deny on `*` covers every action, so the later rules are its exceptions.
+    return denies.some((d) => wild2(d, r.action));
+  });
 };
 const LOCAL_NAMES = [...LOCAL_COMMANDS.map((c) => c.name), ...CLEAR_ALIASES];
 /** How often, and how many times, an agent list is read again while OpenCode has not loaded the folder (2.3.0 lists no agent then). */
