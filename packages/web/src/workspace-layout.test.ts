@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { expect, it, vi } from "vitest";
 import { NEW_TAB } from "./tabs.ts";
 import { type WorkspaceEffect, type WorkspaceHost, type WorkspaceIntent, type WorkspaceState, step } from "./workspace-layout.ts";

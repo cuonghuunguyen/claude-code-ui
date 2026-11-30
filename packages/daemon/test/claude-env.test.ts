@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { afterEach, expect, it } from "vitest";
 import { claudeEnv, setClaudeToken } from "../src/claude-env.ts";
 

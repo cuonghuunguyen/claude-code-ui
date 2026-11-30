@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // @vitest-environment jsdom
 import { expect, it, vi } from "vitest";
 import { ALL_CAPABILITIES, type SessionListItem } from "@claude-ui/protocol";

@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { describe, expect, it } from "vitest";
 import { foreignPointer, refusedPath } from "../src/remote-path.ts";
 

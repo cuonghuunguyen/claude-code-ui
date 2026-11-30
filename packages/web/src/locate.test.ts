@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
 import { createShakeDetector, type Move } from "./locate.ts";

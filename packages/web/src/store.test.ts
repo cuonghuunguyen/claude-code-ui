@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { describe, expect, it } from "vitest";
 import { partHash, type Event, type Part } from "@claude-ui/protocol";
 import { applyEvent, emptySession, hitKey, quickCompactGate, partOf, shownState, tabState, wholeParts, withoutResultText, lastTextOf, stepCountOf, withArtifacts, withEdits, withPage, withSubscribe, knownOf, MISSING_REFS, type SessionView } from "./store.ts";

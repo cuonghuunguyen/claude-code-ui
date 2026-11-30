@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // @vitest-environment jsdom
 // GH-154: compact tabs (every group drawn as its chip; the chip opens a menu of its tabs) and the unread state on a chip.
 import { act, useState } from "react";

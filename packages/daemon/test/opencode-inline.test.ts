@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // OpenCode inline task (GH-734, docs/spec.md "Inline tasks"): OpenCodeSession.inlineTask against a scripted OpenCode server (request + event stream), no process.
 import { wild } from "../src/opencode-shared.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";

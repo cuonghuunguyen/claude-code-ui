@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // Create worktree modal over the wire (GH-447): worktree.create per Branch source, worktree.branches, Jira settings, token and search.
 import { execFileSync } from "node:child_process";
 import { EventEmitter } from "node:events";

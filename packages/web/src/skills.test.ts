@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { describe, expect, it } from "vitest";
 import type { SkillRow } from "@claude-ui/protocol";
 import { buildRows, lockText, skillMeta, tokenText } from "./skills.ts";

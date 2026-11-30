@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // @vitest-environment jsdom
 // Optimistic prompts (GH-133): the bubble, Thinking and skeletons show on Enter, before the daemon replies; the echo replaces them.
 import { act } from "react";

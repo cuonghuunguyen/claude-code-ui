@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // @vitest-environment jsdom
 // Theme slots (GH-870): the loader, done icon and send icon of an addon theme replace the built-in marks while the asset file exists; Thinking phrases replace the label.
 import { act, type ComponentProps } from "react";

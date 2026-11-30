@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // Contract: the steps the daemon writes for an inline run are read back by the SDK as a subagent run of the `inline_task` call, so a restore
 // shows them under the call (docs/spec.md "Inline tasks" › Restart). Depends on the SDK's subagent file format (meta.json `toolUseId`).
 import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";

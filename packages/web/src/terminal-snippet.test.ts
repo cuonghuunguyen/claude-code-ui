@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { expect, it } from "vitest";
 import { TERMINAL_SNIPPET_MAX, cellRect, selectionAnchorCell, stripAnsi, terminalSnippet } from "./terminal-snippet.ts";
 

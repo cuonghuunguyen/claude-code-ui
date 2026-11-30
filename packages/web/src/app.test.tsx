@@ -1,3 +1,5 @@
+// @module-tag user-visible
+// @module-tag slow
 // @vitest-environment jsdom
 // App wiring of the shortcut listener and the palette, with a fake daemon connection.
 import { EditorView } from "@codemirror/view";

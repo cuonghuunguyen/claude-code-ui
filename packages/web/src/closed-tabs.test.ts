@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { expect, it } from "vitest";
 import { MAX_CLOSED, popClosed, pushClosed, restoreClosed } from "./closed-tabs.ts";
 

@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import type { Part, SessionInfo } from "@claude-ui/protocol";
 import { IDBFactory, IDBObjectStore as FDBObjectStore, IDBTransaction as FDBTransaction } from "fake-indexeddb";
 import { afterEach, describe, expect, it, vi } from "vitest";

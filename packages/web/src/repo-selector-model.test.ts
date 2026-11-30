@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import type { GitRepo } from "@claude-ui/protocol";
 import { repoTree } from "@claude-ui/protocol";
 import { expect, it } from "vitest";

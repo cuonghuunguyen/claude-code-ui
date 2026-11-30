@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs";
 import { act, useState } from "react";

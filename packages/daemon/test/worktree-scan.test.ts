@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // Clean up scan (GH-461): the preview status in a few git processes, repo-wide facts once, squash/rebase merged worktrees as Safe, full check at removal.
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, statSync, writeFileSync } from "node:fs";

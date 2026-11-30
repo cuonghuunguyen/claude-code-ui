@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // Every user-visible string of a component comes from the catalog (i18n.ts). Fails on English written straight into JSX:
 // text children, string literals rendered as children (also inside `a ? "x" : "y"` and `a && "x"`), and literal
 // values of any attribute that is not on the DENY list of identifiers, styling and protocol attributes (a custom prop such

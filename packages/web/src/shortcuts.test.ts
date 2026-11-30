@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";

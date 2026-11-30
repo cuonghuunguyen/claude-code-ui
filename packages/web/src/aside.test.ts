@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { describe, expect, it } from "vitest";
 import type { SessionInfo } from "@claude-ui/protocol";
 import { asideItem, cascade, DEFAULT_SIZE, clampRect, defaultRect, raise, resizeRect, type AsideState } from "./aside.ts";

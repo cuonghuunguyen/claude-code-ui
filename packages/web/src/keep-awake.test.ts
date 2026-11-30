@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { anySessionRunning, createKeepAwake, loadKeepAwake, wakeLockReason, saveKeepAwake, subscribeKeepAwake, wakeLockSupported, type KeepAwakeStatus } from "./keep-awake.ts";

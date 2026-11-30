@@ -1,3 +1,5 @@
+// @module-tag user-visible
+// @module-tag slow
 // OpenCode prompting over the daemon's WebSocket: a real daemon, the fake `opencode` binary, scripted turns cut from a real recording (fixtures/opencode/turn-*.json).
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";

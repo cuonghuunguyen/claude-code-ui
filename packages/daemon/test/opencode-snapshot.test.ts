@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // Local history of OpenCode's edits (docs/spec.md "Local history", ADR 0010): a `patch` part of a step -> the content before the step, from a real
 // snapshot git dir laid out as OpenCode 1.19.5 does (<data>/snapshot/<projectID>/<sha1 of the worktree>). Risk: the history misses or corrupts agent edits.
 import { execFileSync } from "node:child_process";

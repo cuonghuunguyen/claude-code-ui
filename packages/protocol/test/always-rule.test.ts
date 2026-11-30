@@ -1,3 +1,4 @@
+// @module-tag contract
 import { describe, expect, it } from "vitest";
 import { alwaysRule, ruleString } from "../src/always-rule.ts";
 

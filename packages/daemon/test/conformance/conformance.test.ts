@@ -1,3 +1,4 @@
+// @module-tag contract
 // Engine conformance suite (ADR 0012): every adapter replays recorded fixtures through a whole Session, and the Parts it emits must have the structure of one
 // engine-neutral reference sequence per scenario. A feature the adapter's support table marks as a gap is skipped, the reason in the test name.
 import { describe, expect, it } from "vitest";

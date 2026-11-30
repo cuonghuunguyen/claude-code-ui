@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // Clean up scan over the wire (GH-461): worktree.status with a scan id queues behind the status bar, worktree.cancel drops it, git.fetch defaultRemote.
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";

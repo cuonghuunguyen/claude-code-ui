@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import type { Event, Part, SessionListItem } from "@claude-ui/protocol";
 import { expect, it } from "vitest";
 import { applyEvent, emptySession, type PermissionRequest, type QuestionRequest, type SessionView } from "./store.ts";

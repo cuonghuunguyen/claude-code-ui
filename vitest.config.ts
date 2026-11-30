@@ -1,8 +1,21 @@
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
+import { changedFiles, missingCompanions } from "./vitest.changed.ts";
+import { KEEP_TAGS, TAGS, untaggedFiles } from "./vitest.tags.ts";
 const win = process.platform === "win32";
 // Windows starts a process several times slower: tests that spawn many git processes need more under a full suite (files that need more than this say so themselves).
 const testTimeout = win ? 60_000 : 15_000;
+const ROOT = fileURLToPath(new URL(".", import.meta.url));
+// The root as a glob prefix: forward slashes, glob characters escaped.
+const ROOT_GLOB = ROOT.replaceAll("\\", "/").replace(/[()[\]{}*?!+@]/g, "\\$&");
+const NODE_TESTS = ["packages/*/test/**/*.test.ts"];
+const WEB_TESTS = ["packages/*/src/**/*.test.{ts,tsx}"];
+// docs/testing.md: every test belongs to a keep group. A file without one stops every run, `--changed` ones included, before any test starts.
+const untagged = untaggedFiles([...NODE_TESTS, ...WEB_TESTS], ROOT);
+if (untagged.length > 0)
+  throw new Error(`Test files without a keep-group tag (${KEEP_TAGS.join(", ")}); add \`// @module-tag <tag>\` at the top (docs/testing.md › Tags):\n${untagged.join("\n")}`);
+const missing = missingCompanions(ROOT);
+if (missing.length > 0) throw new Error(`vitest.changed.ts names test files that do not exist:\n${missing.join("\n")}`);
 const shared = {
   setupFiles: ["vitest.env.ts", "packages/web/src/vitest.setup.ts"],
   testTimeout,
@@ -15,16 +28,26 @@ export default defineConfig({
     maxWorkers: process.env.VITEST_MAX_WORKERS ?? "50%",
     // One run-scoped temp root for everything the tests create, removed at the end.
     globalSetup: ["vitest.global.ts"],
+    // `--changed`: the import graph, plus the tests that read a changed file with fs or start it as a child process (vitest.changed.ts).
+    experimental: { vcsProvider: changedFiles },
+    // A change to a file every test depends on without importing it (setup, lockfile, tsconfig, fixtures) reruns the whole suite. Anchored at the repo root:
+    // a bare `**/x` never matches below a dot folder (picomatch), and the worktrees of agents live in `.claude/worktrees/`, where even Vitest's default
+    // `**/package.json` would not fire.
+    forceRerunTriggers: ["**/package.json", "**/package-lock.json", "**/{vitest,vite}.config.*", "**/tsconfig*.json", "**/vitest.*.ts", "packages/*/test/fixtures/**"].map(
+      (p) => ROOT_GLOB + p,
+    ),
+    // An undeclared tag fails the run (strictTags, the default). A test file without a keep-group tag fails it too (check below).
+    tags: TAGS,
     projects: [
       {
         extends: true,
-        test: { ...shared, name: "node", include: ["packages/*/test/**/*.test.ts"] },
+        test: { ...shared, name: "node", include: NODE_TESTS },
       },
       {
         extends: true,
         // The 223 web files (jsdom) run in worker threads, not one forked process each: on Windows a forked worker has to start within vitest's fixed 60 s, which a busy machine
         // missed for one web file in most full runs ("Failed to start forks worker ... Timeout waiting for worker to respond"; never a daemon file). Nothing in them needs a process of its own.
-        test: { ...shared, name: "web", include: ["packages/*/src/**/*.test.{ts,tsx}"], pool: "threads" },
+        test: { ...shared, name: "web", include: WEB_TESTS, pool: "threads" },
       },
     ],
   },

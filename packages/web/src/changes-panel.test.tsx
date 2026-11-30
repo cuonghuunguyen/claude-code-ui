@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // @vitest-environment jsdom
 import type { GitDiff, GitOperation, GitStatus, Part } from "@claude-ui/protocol";
 import { act, createElement } from "react";

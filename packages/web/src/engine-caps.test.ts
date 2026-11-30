@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { describe, expect, it } from "vitest";
 import { ALL_CAPABILITIES, PERMISSION_MODES, type ModelInfo } from "@claude-ui/protocol";
 import { effortOptions, modesOf } from "./toolbar.tsx";

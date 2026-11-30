@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // @vitest-environment jsdom
 import { EditorView } from "codemirror";
 import { expect, it } from "vitest";

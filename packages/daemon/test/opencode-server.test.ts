@@ -1,3 +1,5 @@
+// @module-tag user-visible
+// @module-tag slow
 // The OpenCode engine over the daemon's WebSocket: a real daemon, the fake `opencode` binary and its fake server (fixtures/opencode).
 import { spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";

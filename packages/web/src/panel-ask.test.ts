@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { afterEach, expect, it, vi } from "vitest";
 import { askPanel, onPanelAsk, takePanelAsk } from "./panel-ask.ts";
 

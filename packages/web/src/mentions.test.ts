@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { describe, expect, it } from "vitest";
 import { activeMention, insertAtCaret, insertCommand, insertMention, matchAgents, splitUploads } from "./mentions.ts";
 

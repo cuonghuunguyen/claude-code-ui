@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { beforeEach, describe, expect, it } from "vitest";
 import type { Part } from "@claude-ui/protocol";
 import { aboutOf, briefTag, fallbackBrief, foldBriefTurns, formatInterval, onFired, parseBrief, parseInterval, resetBack, setBack, staleTurns } from "./back-marks.ts";

@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // @vitest-environment jsdom
 // GH-135: the tab grouping setting in the tab strip (project / worktree / none).
 import { act, useState } from "react";

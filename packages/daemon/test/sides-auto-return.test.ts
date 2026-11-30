@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // GH-458: saved sides come back with the hub: auto update (bundle only), restart after an exit, retry, poll, prefs, cached lists.
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";

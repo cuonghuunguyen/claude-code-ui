@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { describe, expect, it } from "vitest";
 import type { Event, Part } from "@claude-ui/protocol";
 import { clearing, heirView, isClearCommand } from "./clear.ts";

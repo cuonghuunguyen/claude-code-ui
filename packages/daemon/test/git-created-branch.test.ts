@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // Created branch (GH-447, ADR 0005): every branch claude-ui creates is marked `branch.<name>.claudeUiCreated = true`; removal deletes a marked branch.
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";

@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { parseDiffFromFile } from "@pierre/diffs";
 import { expect, it } from "vitest";
 import { lineStats } from "./diff-stats.ts";

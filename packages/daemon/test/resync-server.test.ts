@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // GH-767: incremental resync on a real daemon: session.list versions, the send feed with backpressure, the background gap snapshot.
 import { EventEmitter } from "node:events";
 import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";

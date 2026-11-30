@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // @vitest-environment jsdom
 import { beforeEach, expect, it } from "vitest";
 import { sessionRow } from "./rec-highlight.ts";

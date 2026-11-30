@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // GH-549 / ADR 0009: the Side wire protocol. The frame lines below are pinned: a Hub reads every frame an attach server writes, and an attach server understands every line a Hub writes.
 import { PassThrough } from "node:stream";
 import { describe, expect, it, vi } from "vitest";

@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import type { Event } from "@claude-ui/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createFeeds, FEED_HIGH, FEED_LOW, type FeedSource } from "../src/feed.ts";

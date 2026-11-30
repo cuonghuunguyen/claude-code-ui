@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { describe, expect, it } from "vitest";
 import type { Worktree } from "@claude-ui/protocol";
 import { TargetError, checkShape, listTargets, resolveTarget, targetLabel, type TargetDeps, type TargetInput } from "../src/worker-targets.ts";

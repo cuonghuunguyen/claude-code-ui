@@ -1,3 +1,4 @@
+// @module-tag contract
 import { describe, expect, it } from "vitest";
 import { wslHostPath, wslPathOf } from "../src/wsl-path.ts";
 

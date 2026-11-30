@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { delimiter } from "node:path";
 import { describe, expect, it } from "vitest";
 import { HELP, PHONE_HINT, isDaemonRun, parseCli, autoOpen, RESTARTED_ENV } from "../src/cli.ts";

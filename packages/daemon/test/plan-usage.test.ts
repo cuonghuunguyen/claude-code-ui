@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { describe, expect, it, vi } from "vitest";
 import type { PlanUsage } from "@claude-ui/protocol";
 import { createPlanTracker, eventWindows, planUsage, usesOauthToken } from "../src/plan-usage.ts";

@@ -1,3 +1,4 @@
+// @module-tag contract
 import { delimiter, join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { daemonEnv, forgetEngine, freePort, killCommand, ownerPorts, realConfigDirs, TOKEN_RE } from "../support/daemon.ts";

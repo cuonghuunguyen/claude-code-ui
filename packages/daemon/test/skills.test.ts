@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // "Slash commands" dialog requests (docs/spec.md "Config dialogs"): live or config query, the skill state write and its confirmation.
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, statSync, symlinkSync, readdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";

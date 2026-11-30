@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { existsSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { claudeBin } from "../src/claude-bin.ts";

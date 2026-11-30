@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { expect, it } from "vitest";
 import { clampPan, rezoom, scaleOf, sourceRect } from "./icon-crop.ts";
 

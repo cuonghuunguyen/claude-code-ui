@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import type { SessionListItem, SubscribeResult } from "@claude-ui/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSessionFollow, type FollowHost } from "./session-follow.ts";

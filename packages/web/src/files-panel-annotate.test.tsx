@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // @vitest-environment jsdom
 // GH-564: Annotate (git blame gutter) in the Files-tab editor.
 import { EditorView } from "@codemirror/view";

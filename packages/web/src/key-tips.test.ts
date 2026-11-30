@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { describe, expect, it } from "vitest";
 import { EMPTY, countClick, loadKeyTips, markUsed, parseKeyTips, saveKeyTips, withOff, type KeyTipsState } from "./key-tips.ts";
 

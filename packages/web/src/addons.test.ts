@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { describe, expect, it } from "vitest";
 import { addLog, logAllowed, LOG_RATE, pruneLog, loadAddonLog, readAddonLog, saveAddonLog, LOG_MAX, rendererFor, addonCommandOf, bandsOf, commandRows, clampHeight, gate, paneIdsOf, type AddonInfo } from "./addons.ts";
 

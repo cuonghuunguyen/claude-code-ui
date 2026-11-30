@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { describe, expect, it } from "vitest";
 import type { ProjectOverrides } from "@claude-ui/protocol";
 import { accountKeyOf, accountScopeOf, draftStart, jiraOf, lastUsedOf, jiraOriginOf, jiraTokenFor, overridesOf, setOverride } from "./project-settings.ts";

@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { describe, expect, it, vi } from "vitest";
 import { INLINE_TIMEOUT_MS, type ForkResult } from "../src/inline-types.ts";
 import { createForkGroup, createForkGroups, FORK_GUIDANCE, FORK_GUIDANCE_OPENCODE } from "../src/fork-guidance.ts";

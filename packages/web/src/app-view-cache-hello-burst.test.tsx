@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // @vitest-environment jsdom
 // GH-771: the per-connection resets run before the cache check, so update/stale messages of the daemon hello burst are kept.
 import "fake-indexeddb/auto";

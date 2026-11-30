@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // OpenCode 2 Fork run (GH-885, docs/spec.md "Fork runs"): OpenCode2Session.forkRun against a scripted `@opencode/client` and event stream, no process.
 import { describe, expect, it } from "vitest";
 import type { Part } from "@claude-ui/protocol";

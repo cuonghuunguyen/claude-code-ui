@@ -1,3 +1,4 @@
+// @module-tag contract
 import { expect, it } from "vitest";
 import { repoTree, type GitRepo } from "../src/index.ts";
 

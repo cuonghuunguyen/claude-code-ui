@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // @vitest-environment jsdom
 // GH-771: a reconnect during the stored-meta read must not skip the daemon check on the next hello.
 import "fake-indexeddb/auto";

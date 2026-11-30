@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it } from "vitest";
 import { CLEANUP_RULES, autoCloseTargets, cleanupMenu, cleanupTargets, keepReason, loadAutoClose, matchesRule, saveAutoClose, type CleanupContext, type TabFacts } from "./tab-cleanup.ts";

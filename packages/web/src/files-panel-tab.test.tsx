@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // @vitest-environment jsdom
 // GH-399: a file as a main-area tab, its entry points in the Files panel, and the FileTab body.
 import { EditorView } from "@codemirror/view";

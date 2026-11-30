@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { describe, expect, it } from "vitest";
 import { briefPrompt, checkSet, marksOk, total, upsert } from "../src/back-marks.ts";
 import { checkPatch, createSettings } from "../src/settings.ts";

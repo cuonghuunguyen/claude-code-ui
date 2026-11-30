@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
 import { resolveLocale, browserLocale, getLocale, LOCALES, setLocalePref, translate, type Key } from "./i18n.ts";

@@ -1,3 +1,4 @@
+// @module-tag contract
 import { expect, it } from "vitest";
 import { HARDEN, rewordRebaseArgv, tagCreateArgv, tagDeleteRemoteArgv } from "../src/git-argv.ts";
 

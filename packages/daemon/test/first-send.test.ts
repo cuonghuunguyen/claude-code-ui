@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { expect, it, vi } from "vitest";
 import { createFirstSend, sendOnce } from "../src/first-send.ts";
 

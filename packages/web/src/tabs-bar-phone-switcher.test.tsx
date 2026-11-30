@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // @vitest-environment jsdom
 // GH-417: the phone tab switcher switches tabs only on a pick of a row, never because the tab list changed.
 import { act } from "react";

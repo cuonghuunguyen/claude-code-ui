@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { delimiter, join } from "node:path";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";

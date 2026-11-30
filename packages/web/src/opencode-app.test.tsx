@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // @vitest-environment jsdom
 // OpenCode in App: model lists per folder side, refetch after a provider change, no Claude-only plan meter (GH-665).
 import { act } from "react";

@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { describe, expect, it } from "vitest";
 import { mediaType, parseRange } from "../src/media.ts";
 

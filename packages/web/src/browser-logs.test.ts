@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { IDBFactory } from "fake-indexeddb";
 import { describe, expect, it, vi } from "vitest";
 import {

@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // GH-279: a side owns a session only when the hub put it there; its own claims never move local or foreign sessions.
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

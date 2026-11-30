@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // Worktree status cache (GH-463): an unchanged worktree is served without git; changes (fingerprint) and marks (turn end, daemon git writes) recompute.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";

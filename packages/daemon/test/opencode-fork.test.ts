@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // OpenCode Fork run (docs/spec.md "Fork runs"): OpenCodeSession.forkRun against a scripted OpenCode server (request + event stream), no process.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Part } from "@claude-ui/protocol";

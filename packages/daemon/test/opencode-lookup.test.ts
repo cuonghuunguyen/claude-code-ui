@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // GH-716: a WSL side uses the distro's OpenCode, never the Windows one found on the appended Windows PATH.
 import { describe, expect, it } from "vitest";
 import { createOpenCodeServer, lookup } from "../src/opencode-server.ts";

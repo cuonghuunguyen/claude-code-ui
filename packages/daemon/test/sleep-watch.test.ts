@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { expect, it, vi } from "vitest";
 import { createSleepWatch, SLEEP_GAP_MS } from "../src/sleep-watch.ts";
 

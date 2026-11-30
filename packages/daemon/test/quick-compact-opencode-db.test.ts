@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // Contract: the in-place quick compact writes OpenCode 1's internal database (no API, no contract of OpenCode's): every guard writes nothing.
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";

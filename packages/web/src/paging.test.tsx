@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // @vitest-environment jsdom
 // Paged session timeline (GH-137): paged subscribe, older pages on reaching the top (the fresh snapshot after a stale cursor: session-follow.test.ts).
 import { act } from "react";

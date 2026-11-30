@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // @vitest-environment jsdom
 // In-app notifications in App (GH-158): live events of sessions this page does not show make cards; the gate, the settle, the hand-offs.
 import { act } from "react";
