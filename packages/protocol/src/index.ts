@@ -21,3 +21,4 @@ export * from "./editor-command.ts";
 export * from "./git-argv.ts";
 export * from "./question-input.ts";
 export * from "./mentions.ts";
+export * from "./inline-notice.ts";

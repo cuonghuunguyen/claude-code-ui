@@ -356,8 +356,8 @@ The turn claude-ui sends to a marked session when the mark is made (or refreshed
 _Avoid_: summary turn, recap
 
 **Inline task**:
-A mid-size task run as one `inline_task` call by a small model with minimized context (no CLAUDE.md, memory or skills; only the prompt, files and granted tools). Only its result enters the parent context. Not a session: no entry in the session list, no transcript of its own.
-_Avoid_: mini agent, sub-session. Not a Fork run.
+A mid-size task run as one `inline_task` call by a small model with minimized context (no CLAUDE.md, memory or skills; only the prompt, files and granted tools). Only its result enters the parent context. Not a session: no entry in the session list, no transcript of its own. Started with `run_in_background`, it is a background inline task: the call returns at once, the run goes on, owned by the daemon session of the parent, and its result returns later as a notice.
+_Avoid_: mini agent, sub-session, background agent (for a background inline task). Not a Fork run.
 
 **Fork run**:
 A Subagent run started with `subagent_type: "fork"` (Claude Code, background) or the daemon `fork` tool (OpenCode 1 and 2, foreground): it inherits the parent conversation, runs on the parent's model in its own context and only its result returns to the parent. Shown as a run card labelled Fork. OpenCode's own `task` subagents always start fresh.

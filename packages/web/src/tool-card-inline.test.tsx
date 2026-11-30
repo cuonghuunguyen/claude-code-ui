@@ -81,3 +81,43 @@ it("no Stop button without a stop handler or after the run ended", async () => {
   await act(async () => root.render(<StopRunContext value={async () => {}}><ToolCard call={call("done")} result={result(json())} /></StopRunContext>));
   expect(q("run-stop")).toBeNull();
 });
+
+const placeholder = (over: object = {}) => JSON.stringify({ status: "running", background: true, id: `toolu_${n}`, title: "Find callers of foo", note: "Runs in the background.", ...over });
+
+it("background (GH-1075): the placeholder result keeps the card running with a Background badge; the final result replaces it", async () => {
+  await act(async () => root.render(<ToolCard call={call("done")} result={result(placeholder())} />));
+  expect(q("run-card")!.getAttribute("data-status")).toBe("running");
+  expect(q("run-background")!.textContent).toBe("Background");
+  expect(q("run-error")).toBeNull();
+  expect(q("run-meta")?.textContent ?? "").not.toContain("NaN");
+  await act(async () => root.render(<ToolCard call={call("done")} result={result(json({ background: true }))} />));
+  expect(q("run-card")!.getAttribute("data-status")).toBe("done");
+  expect(q("run-background")).toBeNull();
+  expect(q("run-meta")!.textContent).toBe("claude-haiku-4-5 · 3/10 turns · 2.0k tokens");
+});
+
+it("background: Stop asks first; confirmed, it stops the run and says Claude is told on the next message", async () => {
+  const stopped: string[] = [];
+  await act(async () => root.render(<StopRunContext value={async (id) => void stopped.push(id)}><ToolCard call={call("done")} result={result(placeholder())} /></StopRunContext>));
+  await click(q("run-stop"));
+  expect(stopped).toEqual([]);
+  expect(document.querySelector('[data-testid="run-stop-dialog"]')).not.toBeNull();
+  await click(document.querySelector('[data-testid="run-stop-confirm"]'));
+  expect(stopped).toEqual([`toolu_${n}`]);
+  await act(async () => root.render(<StopRunContext value={async (id) => void stopped.push(id)}><ToolCard call={call("done")} result={result(json({ status: "stopped", background: true }))} awaiting /></StopRunContext>));
+  expect(q("run-card")!.getAttribute("data-status")).toBe("stopped");
+  expect(q("run-told")!.textContent).toBe("Claude will be told on your next message.");
+});
+
+it("a foreground Stop does not ask", async () => {
+  const stopped: string[] = [];
+  await act(async () => root.render(<StopRunContext value={async (id) => void stopped.push(id)}><ToolCard call={call("running")} /></StopRunContext>));
+  await click(q("run-stop"));
+  expect(stopped).toEqual([`toolu_${n}`]);
+});
+
+it("background run that ended with the daemon: Stopped with a note", async () => {
+  await act(async () => root.render(<ToolCard call={call("done")} result={result(JSON.stringify({ status: "stopped", background: true, orphan: true, text: "", filesChanged: [] }))} awaiting />));
+  expect(q("run-card")!.getAttribute("data-status")).toBe("stopped");
+  expect(q("run-note")!.textContent).toBe("The daemon stopped while this ran.");
+});

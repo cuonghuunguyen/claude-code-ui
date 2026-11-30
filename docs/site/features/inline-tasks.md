@@ -17,6 +17,8 @@ In a Claude Code session the tool is always loaded (OpenCode sessions do not do 
 > Do it directly when 1-2 tool calls suffice, or when the next step needs the raw output.
 >
 > Grant the least: tools default to Read, Grep, Glob; add Bash, Write, Edit or an MCP server only when needed.
+>
+> Set run_in_background when the run takes minutes (full test suite, build, e2e) and you have other work; its result arrives as a notice; end your turn or go on, do not poll.
 
 ## Scenarios
 
@@ -45,6 +47,17 @@ The card sits under the tool call. It shows the status, the task, and `model · 
 - The **result** is shown as text, with the list of changed files.
 - A permission request of the task shows in the session like any other, and the card opens on it. See [Permissions & modes](permissions).
 
+## Background runs
+
+In a Claude Code session the agent can start an inline task in the background (`run_in_background`), for example a full test suite or a build. The call returns at once and the agent ends its turn or goes on with other work.
+
+- The card shows **Background** and **Running** while the task runs. Its steps and permission requests show as for any inline task; a request while the session is idle sets the session to needs input.
+- When the task ends, the card shows the result and Claude gets it as a notice, which starts a new turn.
+- **Stop** on the card asks first. A stopped task starts no turn: Claude is told with your next message.
+- Stopping the session's turn (Esc or Stop) does not stop a background task. Closing or deleting the session, `/clear` and a daemon restart do. After a restart the card shows Stopped with the note "The daemon stopped while this ran.", and Claude is told with your next message.
+- Time limit: 30 minutes. The session counts as working while the task runs, so it is not closed when idle and an update waits for it.
+- OpenCode sessions do not support background runs yet.
+
 ## What the task can use
 
 - Tools: `Read`, `Grep` and `Glob` by default. `Bash`, `Write`, `Edit` and MCP servers of the session (for example Playwright) only when the agent grants them.
@@ -58,8 +71,8 @@ The card sits under the tool call. It shows the status, the task, and `model · 
 | --- | --- |
 | Turns | 10 by default, at most 30 |
 | Output tokens | 16,000 |
-| Time | 10 minutes |
-| Running at once | 3 per session |
+| Time | 10 minutes (background: 30 minutes) |
+| Running at once | 3 per session, background runs included |
 | Prompt | 20,000 characters |
 | Files given to the task | 20 files, about 250,000 bytes in total in the prompt |
 

@@ -2,7 +2,7 @@
 // Header: status, label, summary, `model · turns · tokens`, Stop while running. Body: a collapsed "N steps" disclosure (the run's child parts), the result, the changed files.
 import type { ToolStatus } from "@claude-ui/protocol";
 import type { ToolUIPart } from "ai";
-import { SquareArrowOutUpRightIcon, SquareIcon } from "lucide-react";
+import { LayersIcon, SquareArrowOutUpRightIcon, SquareIcon } from "lucide-react";
 import { createContext, use, useState, type ReactNode } from "react";
 import { ToolChevron, ToolContent, ToolHeader, Tool } from "@/components/ai-elements/tool";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -15,6 +15,7 @@ import type { Part } from "@claude-ui/protocol";
 import type { ToolCall } from "./store.ts";
 import { t as tr, useT } from "./i18n.ts";
 import { useExpanded } from "./tool-card.tsx";
+import { ConfirmDialog } from "./session-actions.tsx";
 import { duration } from "./agents.tsx";
 
 const STATE: Record<ToolStatus, ToolUIPart["state"]> = {
@@ -51,6 +52,8 @@ export type RunCardProps = {
   onCancel?: () => void | Promise<unknown>;
   /** A step waits for a permission answer: card and steps are held open. */
   awaiting?: boolean;
+  /** Started with run_in_background (GH-1075): a Background badge in the header while it runs, and Stop asks first. */
+  background?: boolean;
   /** Opens the run's subagent view (Open button right of the header, as on a subagent group). */
   onOpen?: () => void;
 };
@@ -69,11 +72,12 @@ export function runMeta({ model, turns, usage, elapsed }: Pick<RunCardProps, "mo
     .join(" · ");
 }
 
-export function RunCard({ id, label, summary, status, model, usage, elapsed, turns, filesChanged = [], result, steps, stepCount, stepsKept = true, onCancel, awaiting, onOpen }: RunCardProps) {
+export function RunCard({ id, label, summary, status, model, usage, elapsed, turns, filesChanged = [], result, steps, stepCount, stepsKept = true, onCancel, awaiting, onOpen, background }: RunCardProps) {
   const t = useT();
   const meta = runMeta({ model, turns, usage, elapsed });
   const active = status === "running" || status === "pending";
   const [stop, setStop] = useState<{ pending: boolean; error?: string }>();
+  const [confirm, setConfirm] = useState(false);
   const stepsOpen = useExpanded(`${id}:steps`, awaiting);
   const lost = stepCount === 0 && !stepsKept;
   const doStop = () => {
@@ -95,6 +99,12 @@ export function RunCard({ id, label, summary, status, model, usage, elapsed, tur
           meta={meta && <span data-testid="run-meta" className="text-muted-foreground text-xs tabular-nums max-md:hidden">{meta}</span>}
           className="min-w-0 flex-1"
         />
+        {active && background && (
+          <span data-testid="run-background" className="flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-muted-foreground text-xs">
+            <LayersIcon aria-hidden className="size-3" />
+            {t("session.run.background")}
+          </span>
+        )}
         {active && onCancel && (
           <button
             type="button"
@@ -103,7 +113,7 @@ export function RunCard({ id, label, summary, status, model, usage, elapsed, tur
             title={t("session.run.stop", { label, summary })}
             disabled={stop?.pending}
             className={cn("flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:cursor-default disabled:opacity-50 pointer-coarse:size-11", FOCUS)}
-            onClick={doStop}
+            onClick={background ? () => setConfirm(true) : doStop}
           >
             <SquareIcon aria-hidden className="size-3.5" />
           </button>
@@ -126,6 +136,18 @@ export function RunCard({ id, label, summary, status, model, usage, elapsed, tur
         <p data-testid="run-meta-compact" className="flex flex-wrap gap-x-2 px-3 pb-1 text-muted-foreground text-xs tabular-nums [overflow-wrap:anywhere] md:hidden">
           {meta}
         </p>
+      )}
+      {background && onCancel && (
+        <ConfirmDialog
+          open={confirm}
+          title={t("session.run.stopTitle")}
+          description={t("session.run.stopBody", { summary })}
+          confirm={t("session.run.stopConfirm")}
+          destructive
+          testId="run-stop"
+          onCancel={() => setConfirm(false)}
+          onConfirm={() => (setConfirm(false), doStop())}
+        />
       )}
       {stop?.error && (
         <p role="alert" data-testid="run-stop-error" className="px-3 pb-1 text-destructive text-xs [overflow-wrap:anywhere]">
@@ -181,9 +203,13 @@ export function InlineTaskCard({ call, result, awaiting, run }: { call: ToolCall
   const stop = use(StopRunContext);
   const out = result && inlineTaskResult(result.output);
   const input = (call.input ?? {}) as { model?: unknown; maxTurns?: unknown };
-  const active = call.status === "running" || call.status === "pending";
-  const status: ToolStatus = active ? call.status : out?.status === "stopped" ? "stopped" : out?.status === "error" ? "error" : out?.status === "denied" ? "denied" : call.status;
-  const note = out && (out.status === "limit" ? t(LIMIT_NOTE[out.limit ?? "turns"]) : out.status === "stopped" ? t("session.run.stoppedPartial") : out.status === "error" ? t("session.run.error", { error: out.error ?? "" }) : undefined);
+  // A background run (GH-1075): the call ended with its placeholder result; the run goes on until the final result replaces it.
+  const active = call.status === "running" || call.status === "pending" || out?.status === "running";
+  const [told, setTold] = useState(false);
+  const status: ToolStatus = out?.status === "running" ? "running" : active ? call.status : out?.status === "stopped" ? "stopped" : out?.status === "error" ? "error" : out?.status === "denied" ? "denied" : call.status;
+  const note =
+    out &&
+    (out.status === "limit" ? t(LIMIT_NOTE[out.limit ?? "turns"]) : out.status === "stopped" ? t(out.orphan ? "session.run.daemonStopped" : "session.run.stoppedPartial") : out.status === "error" ? t("session.run.error", { error: out.error ?? "" }) : undefined);
   const denied = out?.denied?.length ? t("session.run.denied", { steps: out.denied.join("; ") }) : undefined;
   return (
     <RunCard
@@ -199,9 +225,15 @@ export function InlineTaskCard({ call, result, awaiting, run }: { call: ToolCall
       steps={run && <InlineStepContext value>{run.steps}</InlineStepContext>}
       stepsKept={(run?.hasParts ?? true) || active}
       awaiting={awaiting}
-      onCancel={stop && (() => stop(call.toolUseId))}
+      background={out?.background}
+      onCancel={stop && (() => Promise.resolve(stop(call.toolUseId)).then(() => out?.background && setTold(true)))}
       result={
         <>
+          {told && status === "stopped" && (
+            <p data-testid="run-told" className="text-muted-foreground text-xs">
+              {t("files.shell.told")}
+            </p>
+          )}
           {note && (
             <p data-testid="run-note" className="text-muted-foreground text-xs [overflow-wrap:anywhere]">
               {note}

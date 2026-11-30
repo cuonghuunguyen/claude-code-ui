@@ -27,7 +27,14 @@ type ParentState = {
   disallowedTools?: string[];
 };
 /** What ClaudeSession's own permission flow needs to run for a child step: the adapter that knows the step's call, and an emit that tags parts. */
-export type InlineBridge = { adapter: ReturnType<typeof createAdapter>; emit: (part: Part) => void; /** Ends the run as stopped (the main session's Stop reached a pending step). */ stop: () => void };
+export type InlineBridge = {
+  adapter: ReturnType<typeof createAdapter>;
+  emit: (part: Part) => void;
+  /** Ends the run as stopped (the main session's Stop reached a pending step). */
+  stop: () => void;
+  /** A background run's title (GH-1075): its asks name it, and the parent's Stop denies the step instead of stopping the run. */
+  background?: string;
+};
 export type InlineClaudeDeps = {
   /** The SDK `query` (test seam). */
   query: (p: { prompt: string; options: Options }) => Query;
