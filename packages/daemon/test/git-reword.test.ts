@@ -219,7 +219,7 @@ describe("gitReword rebase", () => {
     expect(run(r.dir, "stash", "list")).toBe("");
     noOperation(r.dir);
   });
-  it("a refused rebase whose clean-up fails never loses the local changes: in place, or in the stash list named by the error", async () => {
+  it("a refused rebase whose clean-up fails never loses the local changes", async () => {
     const r = repo();
     const original = head(r.dir);
     put(r.dir, "staged.txt", "precious\n");
@@ -237,21 +237,39 @@ describe("gitReword rebase", () => {
     const temporary = head(r.dir);
     expect((e as Error).message).toContain(`git reset --soft ${original}`);
     expect((e as Error).message).toContain(temporary.slice(0, 12));
-    // git 2.43 leaves the autostash in `rebase-merge/` and the product moves it to the stash list; git 2.50 applies the autostash itself ("Applied autostash."), so no stash entry exists.
-    const where = /stash list \(autostash \w+\): git stash apply --index (\w+)/.exec((e as Error).message);
-    if (where) {
-      expect(run(r.dir, "stash", "list", "--format=%H")).toBe(where[1]);
-      // The user's way back, once the other process let go.
-      rmSync(lock);
-      run(r.dir, "stash", "apply", "--index", where[1]);
-    } else {
-      expect(run(r.dir, "stash", "list")).toBe("");
-      rmSync(lock);
-    }
+    // The autostash is applied back by git itself ("Applied autostash."): no stash entry, the changes are in the work tree.
+    expect(run(r.dir, "stash", "list")).toBe("");
+    rmSync(lock);
     run(r.dir, "reset", "--soft", original);
     expect(run(r.dir, "log", "--format=%s")).not.toContain("amend!");
     expect(run(r.dir, "status", "--porcelain")).toBe(before);
     expect(readFileSync(join(r.dir, "staged.txt"), "utf8")).toBe("precious\n");
+  });
+  it("a rebase that stays open when it cannot be aborted: the error names the temporary commit on the branch, rebase --abort first", async () => {
+    const r = repo();
+    const original = head(r.dir);
+    // The rebase fails midway (an untracked c.txt blocks the pick of c3) and stays open, and another git process holds the branch, so the abort and the reset fail.
+    const lock = join(r.dir, ".git", "refs", "heads", "main.lock");
+    const hook = join(r.dir, ".git", "hooks", "post-checkout");
+    writeFileSync(hook, `#!/bin/sh\n[ -e c.txt ] || { echo blocker > c.txt; touch "${lock}"; }\n`);
+    chmodSync(hook, 0o755);
+    const e = await reword(r, head(r.dir, "HEAD~1"), "c2 renamed").catch((x: Error) => x);
+    expect(e).toMatchObject({ code: "git_failed", message: expect.stringContaining("c.txt") });
+    // HEAD is detached inside the open rebase; the branch ref still holds the temporary commit.
+    expect(existsSync(join(r.dir, ".git", "rebase-merge"))).toBe(true);
+    const temporary = run(r.dir, "rev-parse", "refs/heads/main");
+    expect(run(r.dir, "log", "-1", "--format=%s", temporary)).toMatch(/^amend! /);
+    const m = (e as Error).message;
+    expect(m).toContain(temporary.slice(0, 12));
+    expect(m).toContain("git rebase --abort");
+    expect(m).toContain(`git reset --soft ${original}`);
+    expect(m.indexOf("git rebase --abort")).toBeLessThan(m.indexOf("git reset --soft"));
+    // The user's way back.
+    rmSync(lock);
+    rmSync(join(r.dir, "c.txt"));
+    run(r.dir, "rebase", "--abort");
+    run(r.dir, "reset", "--soft", original);
+    expect(run(r.dir, "log", "--format=%s")).not.toContain("amend!");
   });
 });
 
