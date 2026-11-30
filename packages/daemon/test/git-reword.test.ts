@@ -219,7 +219,7 @@ describe("gitReword rebase", () => {
     expect(run(r.dir, "stash", "list")).toBe("");
     noOperation(r.dir);
   });
-  it("a refused rebase whose clean-up fails keeps the local changes in the stash list and the error says so", async () => {
+  it("a refused rebase whose clean-up fails never loses the local changes: in place, or in the stash list named by the error", async () => {
     const r = repo();
     put(r.dir, "staged.txt", "precious\n");
     run(r.dir, "add", "staged.txt");
@@ -231,12 +231,16 @@ describe("gitReword rebase", () => {
     chmodSync(hook, 0o755);
     const e = await reword(r, head(r.dir, "HEAD~1"), "c2 renamed").catch((x: Error) => x);
     expect(e).toMatchObject({ code: "git_failed", message: expect.stringContaining("no rebase today") });
+    // git before 2.44 leaves the autostash in `rebase-merge/` and the product moves it to the stash list; newer git applies the autostash itself ("Applied autostash.").
     const where = /stash list \(autostash \w+\): git stash apply --index (\w+)/.exec((e as Error).message);
-    expect(where).not.toBeNull();
-    expect(run(r.dir, "stash", "list", "--format=%H")).toBe(where![1]);
-    // The user's way back, once the other process let go.
-    rmSync(lock);
-    run(r.dir, "stash", "apply", "--index", where![1]);
+    if (where) {
+      expect(run(r.dir, "stash", "list", "--format=%H")).toBe(where[1]);
+      // The user's way back, once the other process let go.
+      rmSync(lock);
+      run(r.dir, "stash", "apply", "--index", where[1]);
+    } else {
+      expect(run(r.dir, "stash", "list")).toBe("");
+    }
     expect(run(r.dir, "status", "--porcelain")).toBe(before);
     expect(readFileSync(join(r.dir, "staged.txt"), "utf8")).toBe("precious\n");
   });
