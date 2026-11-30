@@ -87,17 +87,18 @@ describe("collapsible <details> sections (GH-1052)", () => {
     b.unmount();
   });
 
-  it("a section opened while streaming stays open when the reply ends (mode switches to static)", async () => {
-    const text = "Short.\n\n<details>\n<summary>Why</summary>\n\nBody text.\n\n</details>\n\nTail";
+  it("a section opened while its text streams stays open while the text grows and when the animation ends", async () => {
+    const head = "Short.\n\n<details>\n<summary>Why</summary>\n\nBody";
     const el = document.createElement("div");
     document.body.append(el);
     const root = createRoot(el);
-    await act(async () => root.render(<MessageResponse mode="streaming" isAnimating>{text}</MessageResponse>));
+    await act(async () => root.render(<MessageResponse mode="streaming" isAnimating>{head}</MessageResponse>));
     await act(async () => trigger(el).click());
+    await act(async () => root.render(<MessageResponse mode="streaming" isAnimating>{`${head} text more`}</MessageResponse>));
     expect(trigger(el).getAttribute("aria-expanded")).toBe("true");
-    await act(async () => root.render(<MessageResponse mode="static">{text}</MessageResponse>));
+    await act(async () => root.render(<MessageResponse mode="streaming" isAnimating={false}>{`${head} text more\n\n</details>\n\nTail`}</MessageResponse>));
     expect(trigger(el).getAttribute("aria-expanded")).toBe("true");
-    expect(el.textContent).toContain("Body text.");
+    expect(el.textContent).toContain("Body text more");
     root.unmount();
     el.remove();
   });
