@@ -209,7 +209,7 @@ export function inlineTaskResult(output: unknown): InlineTaskResult | undefined 
     ...(raw.truncated === true ? { truncated: true } : {}),
     ...(typeof raw.model === "string" ? { model: raw.model } : {}),
     ...(num(raw.turns) !== undefined ? { turns: num(raw.turns) } : {}),
-    ...(parts.every((n) => n !== undefined) ? { tokens: { input: parts[0]!, output: parts[1]!, cacheRead: parts[2]!, cacheWrite: parts[3]! } } : {}),
+    ...(parts.length === 4 && parts.every((n) => n !== undefined) ? { tokens: { input: parts[0]!, output: parts[1]!, cacheRead: parts[2]!, cacheWrite: parts[3]! } } : {}),
     ...(num(raw.costUsd) !== undefined ? { costUsd: num(raw.costUsd) } : {}),
     filesChanged: Array.isArray(raw.filesChanged) ? raw.filesChanged.filter((f): f is string => typeof f === "string") : [],
     ...(num(raw.durationMs) !== undefined ? { durationMs: num(raw.durationMs) } : {}),

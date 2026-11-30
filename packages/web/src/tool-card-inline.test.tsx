@@ -89,6 +89,7 @@ it("background (GH-1075): the placeholder result keeps the card running with a B
   expect(q("run-card")!.getAttribute("data-status")).toBe("running");
   expect(q("run-background")!.textContent).toBe("Background");
   expect(q("run-error")).toBeNull();
+  expect(q("run-meta")?.textContent ?? "").not.toContain("NaN");
   await act(async () => root.render(<ToolCard call={call("done")} result={result(json({ background: true }))} />));
   expect(q("run-card")!.getAttribute("data-status")).toBe("done");
   expect(q("run-background")).toBeNull();
