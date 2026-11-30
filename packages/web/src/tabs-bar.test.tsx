@@ -464,12 +464,12 @@ it("a tab that becomes active inside a collapsed group expands the group", async
   expect(localStorage.getItem("claude-ui.tab-groups-collapsed")).toBe("[]");
 });
 
-it("useGroupedTabs regroups an interleaved stored list (App uses it for its tab state)", async () => {
+it("useGroupedTabs regroups an interleaved stored list (App uses it for its tab state); it leaves the list alone while not ready, and regroups once ready (GH-196)", async () => {
   const cwds: Record<string, string> = { a1: "/a", b1: "/b", a2: "/a" };
   let seen: string[] = [];
-  function H() {
+  function H({ ready }: { ready?: boolean }) {
     const [t, set] = useState(["a1", "b1", "a2"]);
-    useGroupedTabs(t, set, (id) => cwds[id]);
+    useGroupedTabs(t, set, (id) => cwds[id], ready);
     seen = t;
     return null;
   }
@@ -477,18 +477,7 @@ it("useGroupedTabs regroups an interleaved stored list (App uses it for its tab 
   root = createRoot(el);
   await act(async () => root!.render(<H />));
   expect(seen).toEqual(["a1", "a2", "b1"]);
-});
-
-it("useGroupedTabs leaves the list alone while not ready, and regroups once ready (GH-196)", async () => {
-  const cwds: Record<string, string> = { a1: "/a", b1: "/b", a2: "/a" };
-  let seen: string[] = [];
-  function H({ ready }: { ready: boolean }) {
-    const [t, set] = useState(["a1", "b1", "a2"]);
-    useGroupedTabs(t, set, (id) => cwds[id], ready);
-    seen = t;
-    return null;
-  }
-  const el = document.createElement("div");
+  await act(async () => root!.unmount());
   root = createRoot(el);
   await act(async () => root!.render(<H ready={false} />));
   expect(seen).toEqual(["a1", "b1", "a2"]);
@@ -554,13 +543,18 @@ async function openList(props: Partial<Parameters<typeof TabsBar>[0]> = {}) {
 }
 const wait = (ms: number) => act(async () => void (await new Promise((r) => setTimeout(r, ms))));
 
-it("phone: a left swipe past the threshold closes the row's tab; the list stays open and nothing is selected", async () => {
+it("phone: a left swipe past the threshold, or a fast left flick, closes the row's tab; the list stays open and nothing is selected", async () => {
   const { onSwipeClose, onSelect } = await openList({ onSwipeClose: vi.fn() });
   await swipeBy(swipeRows()[1]!, -200);
   await wait(500);
   expect(onSwipeClose).toHaveBeenCalledExactlyOnceWith("b");
   expect(onSelect).not.toHaveBeenCalled();
   expect(swipeRows().length).toBe(5);
+  // A fast short flick closes too.
+  await swipeBy(swipeRows()[2]!, -45, 50);
+  await wait(500);
+  expect(onSwipeClose).toHaveBeenLastCalledWith("c");
+  expect(onSelect).not.toHaveBeenCalled();
 });
 
 it("phone: a swipe shows the row following the finger, 'Close' behind it, and fades it", async () => {
@@ -594,13 +588,6 @@ it("phone: a right swipe moves the row 16px at most, closes nothing, selects not
   expect(onSelect).not.toHaveBeenCalled();
 });
 
-it("phone: a fast left flick closes", async () => {
-  const { onSwipeClose } = await openList({ onSwipeClose: vi.fn() });
-  await swipeBy(swipeRows()[2]!, -45, 50);
-  await wait(500);
-  expect(onSwipeClose).toHaveBeenCalledWith("c");
-});
-
 it("phone: a click right after a swipe does not select the row", async () => {
   const { onSelect } = await openList({ onSwipeClose: vi.fn() });
   const row = swipeRows()[1]!;
@@ -609,16 +596,13 @@ it("phone: a click right after a swipe does not select the row", async () => {
   expect(onSelect).not.toHaveBeenCalled();
 });
 
-it("phone: a vertical drag on a row is left to the browser: nothing closes", async () => {
+it("phone: a vertical touch drag or a mouse drag on a row is left to the browser: nothing closes", async () => {
   const { onSwipeClose, onSelect } = await openList({ onSwipeClose: vi.fn() });
   await swipeBy(swipeRows()[1]!, -30, 400, 120);
   expect(shift(swipeRows()[1]!)).toBe(0);
   expect(onSwipeClose).not.toHaveBeenCalled();
   expect(onSelect).not.toHaveBeenCalled();
-});
-
-it("phone: a mouse drag on a row does nothing", async () => {
-  const { onSwipeClose } = await openList({ onSwipeClose: vi.fn() });
+  // A mouse drag does nothing either.
   await swipeBy(swipeRows()[1]!, -250, 600, 0, "mouse");
   await wait(300);
   expect(onSwipeClose).not.toHaveBeenCalled();

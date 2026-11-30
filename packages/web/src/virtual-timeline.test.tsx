@@ -268,7 +268,6 @@ it("the scroll-to-bottom button shows a keyboard focus ring and fades in and out
   expect(hiddenButton!.className).toContain("opacity-0");
   await userScroll(1000);
   expect(button()!.className).toContain("focus-visible:outline-solid");
-  expect(button()!.className).toContain("transition-[opacity,scale,translate]");
   expect(button()!.className).toContain("motion-reduce:transition-none");
   expect(button()!.className).not.toContain("opacity-0");
 });

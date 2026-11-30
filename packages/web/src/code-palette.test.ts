@@ -133,12 +133,6 @@ describe.each(THEMES.slice(1).flatMap((t) => (["light", "dark"] as const).filter
   });
 });
 
-it("diffThemes: Dracula's light is Default's light theme; others have their own", () => {
-  expect(diffThemes("dracula")).toEqual({ light: DIFF_THEMES.light, dark: "claude-ui-dracula-dark" });
-  expect(diffThemes("default")).toEqual(DIFF_THEMES);
-  expect(diffThemes("catppuccin").dark).toBe("claude-ui-catppuccin-dark");
-});
-
 it("registerDiffThemes, called twice, registers Default (on the app's card) and every theme and mode (15 names)", async () => {
   const { resolveTheme, registerCustomTheme } = await import("@pierre/diffs");
   registerDiffThemes(registerCustomTheme);

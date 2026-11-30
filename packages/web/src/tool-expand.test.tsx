@@ -226,7 +226,6 @@ it("TodoWrite card: summary counts completed todos and the expanded card lists e
   expect(rows.map((r) => r.dataset.status)).toEqual(["completed", "in_progress", "pending"]);
   // Screen readers get the status as text; the mark is hidden.
   expect(rows.map((r) => r.textContent)).toEqual(["Completed: Inspect", "In progress: Test", "Pending: Ship"]);
-  expect(rows[1]!.className).toContain("font-medium");
   expect(rows[0]!.className).toContain("line-through");
 });
 

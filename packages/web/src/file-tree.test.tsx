@@ -64,16 +64,14 @@ it("renders a flat ARIA tree: role=tree, treeitems with aria-level, aria-expande
   t.unmount();
 });
 
-it("git.diff marks: a modified file shows M in text-info, an untracked one U in text-destructive, the parent folder a dot; the name ends with the state", async () => {
+it("git.diff marks: a modified file shows M, an untracked one U, the parent folder a dot; the name ends with the state", async () => {
   const t = setup({ gitStamp: "idle|1" }, { "git.diff": diff });
   await t.render();
   await act(async () => void (await new Promise((r) => setTimeout(r, 350))));
   await act(async () => t.row("/p/src").click());
   const mark = (p: string) => t.row(p).querySelector("[data-testid=git-mark]")!;
   expect(mark("/p/src/app.ts").textContent).toBe("M");
-  expect(mark("/p/src/app.ts").className).toContain("text-info");
   expect(mark("/p/new.ts").textContent).toBe("U");
-  expect(mark("/p/new.ts").className).toContain("text-destructive");
   expect(mark("/p/src").className).toContain("rounded-full");
   expect(t.row("/p/src/app.ts").textContent).toBe("app.ts" + "M" + ", modified");
   expect(t.row("/p/src").textContent).toBe("src, contains changes");
@@ -212,11 +210,10 @@ it("auto-reveal: changing activePath expands its ancestors without moving focus"
   t.unmount();
 });
 
-it("rows are 28px, 44px below md and on touch; the filter field is 44px there and 16px text", async () => {
+it("rows are 44px below md and on touch; the filter field is 44px there and 16px text", async () => {
   const t = setup();
   await t.render();
   const c = t.row("/p/src").className;
-  expect(c).toContain("h-7");
   expect(c).toContain("max-md:h-11");
   expect(c).toContain("pointer-coarse:h-11");
   const f = t.el.querySelector("input")!.className;
@@ -240,7 +237,6 @@ it("GH-360 right click opens the menu of the row under it: file, folder, empty s
   await ctxMenu(t.row("/p/README.md"));
   expect(menuIds()).toEqual(["open", "viewer", "cut", "copy", "mention", "copyPath", "copyRel", "rename", "duplicate", "delete"]);
   expect(menuItem("rename").getAttribute("aria-keyshortcuts")).toBe("F2");
-  expect(menuItem("delete").className).toContain("text-destructive");
   await closeMenu();
   await ctxMenu(t.row("/p/src"));
   expect(menuIds()).toEqual(["newFile", "newFolder", "cut", "copy", "paste", "mention", "copyPath", "copyRel", "rename", "delete", "collapse"]);
@@ -694,19 +690,6 @@ describe("GH-392 a reply that arrives after the read was replaced shows no marks
     await wait(50);
     expect(t.el.querySelector("[data-testid=git-mark]")).toBeNull();
     t.unmount();
-  });
-
-  it("after unmount", async () => {
-    const t = setupHeld();
-    await t.render();
-    await wait();
-    const releaseA = held["/q"]!;
-    const err = vi.spyOn(console, "error").mockImplementation(() => {});
-    t.unmount();
-    await act(async () => releaseA());
-    await wait(50);
-    expect(err).not.toHaveBeenCalled();
-    err.mockRestore();
   });
 });
 

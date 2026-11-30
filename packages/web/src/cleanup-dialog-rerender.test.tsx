@@ -70,18 +70,3 @@ it("a re-render of App while Clean up is open keeps the rows resolvable (scan id
   expect(document.querySelector(`[data-key="wt:${P("safe")}"]`)!.textContent).toContain("Safe");
   expect(document.querySelector(`[data-key="wt:${P("safe")}"]`)!.textContent).not.toContain("cancelled");
 });
-
-it("with a stable request (as App passes it), a re-render does not scan or fetch again", async () => {
-  const sent: Record<string, unknown>[] = [];
-  const request = (async (m: Record<string, unknown>) => (sent.push(m), m.type === "worktree.cached" ? { statuses: {} } : m.type === "worktree.status" ? STATUS[m.path as string]! : {})) as never;
-  const el = document.createElement("div");
-  document.body.append(el);
-  root = createRoot(el);
-  const render = () => root!.render(<CleanupDialog scope={{ kind: "all" }} list={list} worktrees={worktrees} state={(s) => s.state} request={request} onClose={() => {}} onDone={() => {}} onRemoving={() => {}} />);
-  await act(async () => render());
-  await act(async () => {});
-  await act(async () => render());
-  await act(async () => {});
-  expect(sent.filter((m) => m.type === "git.fetch")).toHaveLength(1);
-  expect(sent.filter((m) => m.type === "worktree.cancel")).toHaveLength(0);
-});

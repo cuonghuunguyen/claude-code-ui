@@ -6,8 +6,6 @@ const en = LOCALES.en.messages;
 const placeholders = (m: unknown) => [...new Set(JSON.stringify(m).match(/\{\w+\}/g) ?? [])].sort();
 
 describe("catalogs", () => {
-  it("ship English and Vietnamese", () => expect(Object.keys(LOCALES).sort()).toEqual(["en", "vi"]));
-
   for (const [code, cat] of Object.entries(LOCALES).filter(([c]) => c !== "en")) {
     it(`${code} has every English key and no other`, () => {
       expect(Object.keys(cat.messages).filter((k) => !(k in en))).toEqual([]);

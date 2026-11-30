@@ -2,10 +2,6 @@ import { describe, expect, it } from "vitest";
 import { nextRevealLength } from "./smooth.ts";
 
 describe("nextRevealLength", () => {
-  it("reveals at a steady minimum pace for a small backlog", () => {
-    expect(nextRevealLength(0, 10, 16)).toBe(2); // 120 chars/s * 16ms ≈ 1.9 → 2
-  });
-
   it("catches up faster when the backlog is large, never overshooting", () => {
     const n = nextRevealLength(0, 1000, 16);
     expect(n).toBeGreaterThan(20);

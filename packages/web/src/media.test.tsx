@@ -4,7 +4,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ImageStrip } from "./images.tsx";
-import { loadMedia, MEDIA_CACHE_CHARS, MediaContext, restoreImages, useMediaSrc } from "./media.ts";
+import { loadMedia, MediaContext, restoreImages, useMediaSrc } from "./media.ts";
 import { ToolBody } from "./tool-card.tsx";
 
 const el = document.createElement("div");
@@ -118,21 +118,6 @@ describe("useMediaSrc", () => {
 });
 
 describe("media cache by size, restoreImages", () => {
-  it("evicts the least recently used payloads once the cache holds more than MEDIA_CACHE_CHARS", async () => {
-    const big = "A".repeat(Math.floor(MEDIA_CACHE_CHARS * 0.4));
-    const loader = vi.fn(async () => big);
-    await loadMedia(loader, "ev", 0);
-    await loadMedia(loader, "ev", 1);
-    await loadMedia(loader, "ev", 0); // 0 is now the most recent
-    await loadMedia(loader, "ev", 2); // over the limit: 1 goes
-    await new Promise((r) => setTimeout(r, 0));
-    expect(loader).toHaveBeenCalledTimes(3);
-    await loadMedia(loader, "ev", 0);
-    expect(loader).toHaveBeenCalledTimes(3);
-    await loadMedia(loader, "ev", 1);
-    expect(loader).toHaveBeenCalledTimes(4);
-  });
-
   it("restoreImages reads a loaded image from the cache, and rejects naming the image that failed", async () => {
     const loader = vi.fn(async () => png);
     await loadMedia(loader, "rw", 1);

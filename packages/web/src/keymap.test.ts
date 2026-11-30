@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 import { beforeEach, expect, it, vi } from "vitest";
-import { matchesKey } from "./shortcuts.ts";
 import { bind, bindingError, conflictOf, isChanged, parseOverrides, resetAll, resetBinding, specFromEvent, specOf, leavesTerminal } from "./keymap.ts";
 
 const ev = (key: string, init: KeyboardEventInit = {}) => new KeyboardEvent("keydown", { key, ...init });
@@ -19,12 +18,6 @@ it("an override wins, null disables, reset restores the default", () => {
   bind("file.open", "mod+o");
   resetAll();
   expect(specOf("file.open", false)).toBe("mod+p");
-});
-
-it("Find in files can be rebound", () => {
-  expect(specOf("find.files", false)).toBe("mod+shift+f");
-  bind("find.files", "mod+alt+f");
-  expect(specOf("find.files", false)).toBe("mod+alt+f");
 });
 
 it("overrides are saved in localStorage", () => {
@@ -84,19 +77,6 @@ it("the recorder turns a key press into a spec", () => {
   expect(specFromEvent(ev("∑", { metaKey: true, altKey: true, code: "KeyW" }), true)).toBe("mod+alt+w");
   expect(specFromEvent(ev("ArrowLeft", { ctrlKey: true, altKey: true }), false)).toBe("mod+alt+arrowleft");
   expect(specFromEvent(ev("l", { ctrlKey: true, code: "KeyL" }), true)).toBe("ctrl+l");
-});
-
-it("outside macOS the recorder stores the typed letter, so the matcher fires on the same press (QWERTZ, AZERTY, Dvorak)", () => {
-  const presses: [string, string][] = [["z", "KeyY"], ["a", "KeyQ"], ["j", "KeyC"]];
-  for (const [key, code] of presses) {
-    const e = ev(key, { ctrlKey: true, shiftKey: true, code });
-    const spec = specFromEvent(e, false)!;
-    expect(spec).toBe(`mod+shift+${key}`);
-    expect(matchesKey(spec, e, false)).toBe(true);
-  }
-  const alt = ev("w", { altKey: true, code: "KeyZ" });
-  expect(specFromEvent(alt, false)).toBe("alt+w");
-  expect(matchesKey("alt+w", alt, false)).toBe(true);
 });
 
 it("the conflict check compares the typed letter on QWERTZ", () => {

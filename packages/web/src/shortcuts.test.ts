@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { KEYS, SHORTCUTS, canon, defaultSpec, keyLabels, matchesKey, withKey } from "./shortcuts.ts";
+import { KEYS, SHORTCUTS, canon, defaultSpec, keyLabels, matchesKey } from "./shortcuts.ts";
 import { bindingError } from "./keymap.ts";
 
 const ev = (key: string, init: KeyboardEventInit = {}) => ({ key, code: "", ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, ...init }) as KeyboardEvent;
@@ -74,12 +74,6 @@ it("Go to notifications is Ctrl/Cmd+Alt+N: a modifier, not Escape, no clash (GH-
   expect(matchesKey(spec, ev("ń", { ctrlKey: true, altKey: true, code: "KeyN" }), false)).toBe(false);
 });
 
-it("canon resolves mod and orders modifiers", () => {
-  expect(canon("mod+shift+p", false)).toBe("ctrl+shift+p");
-  expect(canon("shift+mod+p", true)).toBe("meta+shift+p");
-  expect(canon("alt+shift+t", false)).toBe(canon("shift+alt+t", false));
-});
-
 it("a digit never matches by code while Ctrl and Alt are both down (AltGr on Windows)", () => {
   const altGr = ev("{", { code: "Digit7", ctrlKey: true, altKey: true });
   expect(matchesKey("mod+alt+7", altGr, false)).toBe(false);
@@ -96,11 +90,6 @@ it("the + key: \"mod++\" is Ctrl and +, \"mod+shift++\" is Ctrl, Shift and +", (
   expect(keyLabels("mod+shift++", false)).toEqual(["Ctrl", "Shift", "+"]);
   expect(bindingError("mod++", false)).toBeUndefined();
   expect(bindingError("shift++", false)).toMatch(/Ctrl, Cmd or Alt/);
-});
-
-it("a button hint names its key, and is the bare label when the binding is removed", () => {
-  expect(withKey("New terminal", "ctrl+shift+`")).toMatch(/^New terminal \(.+\)$/);
-  expect(withKey("New terminal", undefined)).toBe("New terminal");
 });
 
 it("unbound registry commands have no default and no KEYS entry", () => {

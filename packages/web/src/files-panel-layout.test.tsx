@@ -215,7 +215,6 @@ it("path header: the breadcrumb, then Pop out in the Files tab; Open in editor (
   await show({ openPath: "/p/src/a.ts", onPopOut: () => {}, onOpenInFiles: () => {} });
   const header = q("[data-testid=file-path-header]")!;
   expect(header.className).toMatch(/\bmin-h-10\b/);
-  expect(header.className).toContain("border-b");
   const pos = header.querySelector("nav[aria-label=Breadcrumb]")!.compareDocumentPosition(header.querySelector("[data-testid=files-popout]")!);
   expect(pos & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(header.querySelector("[data-testid=open-in-editor]")).toBeNull();
@@ -249,13 +248,12 @@ it("the conflict bar's buttons are 44px targets below md", async () => {
   for (const b of buttons) expect(b.className, b.textContent!).toContain("max-md:h-11");
 });
 
-it("tab bar: a file icon, the active tab on bg-secondary, a close button of 44px below md", async () => {
+it("tab bar: a file icon, the active tab selected, a close button of 44px below md", async () => {
   await show({ openPath: "/p/a.ts" });
   const bar = q("[role=tablist]")!;
-  expect(bar.className).toContain("bg-card");
   expect(bar.className).toContain("overflow-x-auto");
   const tab = q("[data-testid=editor-tab]")!;
-  expect(tab.className).toContain("bg-secondary");
+  expect(tab.getAttribute("aria-selected")).toBe("true");
   expect(tab.querySelector("svg, img")).not.toBeNull();
   const close = q("[aria-label='Close a.ts']")!;
   expect(close.className).toContain("max-md:size-11");

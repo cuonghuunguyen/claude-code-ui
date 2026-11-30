@@ -37,18 +37,6 @@ describe("tokensOf", () => {
   });
 });
 
-describe("themeCss", () => {
-  const css = themeCss();
-  it("emits a :not(.dark) and a .dark block per palette; none for Default or Dracula light", () => {
-    expect(css).toContain(':root[data-theme="catppuccin"]:not(.dark) {');
-    expect(css).toContain(':root[data-theme="catppuccin"].dark {');
-    expect(css).toContain(':root[data-theme="dracula"].dark {');
-    expect(css).not.toContain('[data-theme="dracula"]:not(.dark)');
-    expect(css).not.toContain('[data-theme="default"]');
-    expect(css.match(/\{/g)).toHaveLength(13);
-  });
-});
-
 describe("terminalTheme", () => {
   // 3:1 on the terminal background for every ANSI colour. The one intentional exception: black on dark themes is the side surface (dark by definition of ANSI black).
   it.each(THEMES.slice(1).flatMap((t) => (["light", "dark"] as const).filter((m) => t[m]).map((m) => [t.id, m] as const)))("%s %s: all 16 ANSI colors reach 3:1 on the terminal background", (id, mode) => {

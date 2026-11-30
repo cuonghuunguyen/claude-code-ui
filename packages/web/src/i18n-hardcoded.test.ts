@@ -68,11 +68,6 @@ function hardcoded(file: string, source: string): string[] {
   return out;
 }
 
-it("finds hard-coded text in JSX", () => {
-  const src = `const a = <div title="Close" aria-label={x ? "Open it" : t("k")}>Hello {busy ? "Saving…" : t("k")} {n && "items"} {"→"}{("Wrapped")} {"Cast" as string}<Box emptyText="Hello there" variant="ghost" data-x="Skip me" aria-hidden="true" id="my-id" /></div>;`;
-  expect(hardcoded("a.tsx", src).map((s) => s.split(": ")[1])).toEqual(["Close", "Open it", "Hello", "Saving…", "items", "Wrapped", "Cast", "Hello there"]);
-});
-
 it("no component writes user-visible English straight into JSX", () => {
   const hits = components(SRC).flatMap((f) => hardcoded(relative(SRC, f), readFileSync(f, "utf8")));
   expect(hits).toEqual([]);

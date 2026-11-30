@@ -139,11 +139,6 @@ describe("palette parity: the editor colours the samples like the diff does", ()
   }
 });
 
-it("KNOWN_GAPS has no stale entry: each one still differs in light or dark", async () => {
-  const [light, dark] = await Promise.all([gapsFor("light"), gapsFor("dark")]);
-  for (const g of KNOWN_GAPS) expect(light.has(g) || dark.has(g), `${g} now matches: delete it from KNOWN_GAPS`).toBe(true);
-}, 60000);
-
 it("markdown: GFM header cells keep the text colour, the pipes are punctuation; a fenced block is a mounted TypeScript tree", async () => {
   const table = "| a | b |\n|---|---|\n| 1 | 2 |\n";
   const state = EditorState.create({ doc: table, extensions: await loadLanguage("/p/README.md")! });

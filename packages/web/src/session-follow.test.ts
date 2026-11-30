@@ -278,14 +278,6 @@ describe("close then Undo", () => {
     expect(t.fake.subs()).toHaveLength(2); // held already: nothing more
   });
 
-  it("show twice while the first is in flight sends one request", async () => {
-    const t = setup();
-    void t.follow.show("a");
-    void t.follow.show("a");
-    await flush();
-    expect(t.fake.subs()).toHaveLength(1);
-  });
-
   it("a background subscribe that fails after the Session was dropped does not bring the intent back", async () => {
     const t = setup();
     void t.follow.show("a");

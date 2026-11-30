@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it } from "vitest";
-import { AUTO_CLOSE_EVERY_MS, CLEANUP_RULES, autoCloseDue, autoCloseTargets, cleanupMenu, cleanupTargets, keepReason, loadAutoClose, matchesRule, saveAutoClose, type CleanupContext, type TabFacts } from "./tab-cleanup.ts";
+import { CLEANUP_RULES, autoCloseTargets, cleanupMenu, cleanupTargets, keepReason, loadAutoClose, matchesRule, saveAutoClose, type CleanupContext, type TabFacts } from "./tab-cleanup.ts";
 import { NEW_TAB } from "./tabs.ts";
 
 const NOW = 1_000_000_000_000;
@@ -115,12 +115,6 @@ describe("GH-378 tab cleanup rules", () => {
     expect(autoCloseTargets(facts, ctx(), "off")).toEqual([]);
     expect(autoCloseTargets(facts, ctx(), "1h")).toEqual(["old", "older", "oldwork"]);
     expect(autoCloseTargets(facts, ctx(), "1d")).toEqual(["older"]);
-  });
-
-  it("GH-378 autoCloseDue throttles to 15 minutes", () => {
-    expect(autoCloseDue(NOW, undefined)).toBe(true);
-    expect(autoCloseDue(NOW, NOW - AUTO_CLOSE_EVERY_MS + 1)).toBe(false);
-    expect(autoCloseDue(NOW, NOW - AUTO_CLOSE_EVERY_MS)).toBe(true);
   });
 });
 

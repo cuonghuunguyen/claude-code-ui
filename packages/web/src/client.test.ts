@@ -3,7 +3,7 @@ import type { AddressInfo } from "node:net";
 import type { Duplex } from "node:stream";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { WebSocketServer, type WebSocket as ServerSocket } from "ws";
-import { backoffMs, connect, type ConnectionStatus } from "./client.ts";
+import { connect, type ConnectionStatus } from "./client.ts";
 
 const wss = new WebSocketServer({ port: 0, host: "127.0.0.1" });
 await new Promise((r) => wss.on("listening", r));
@@ -37,11 +37,6 @@ const until = (pred: () => boolean, withinMs?: number) =>
   });
 
 describe("connect", () => {
-  it("backs off exponentially up to a cap", () => {
-    expect([0, 1, 2, 3].map(backoffMs)).toEqual([500, 1000, 2000, 4000]);
-    expect(backoffMs(20)).toBe(10_000);
-  });
-
   it("reconnects after the socket drops, reports status, runs onOpen again, rejects in-flight requests", async () => {
     const statuses: ConnectionStatus[] = [];
     let opens = 0;

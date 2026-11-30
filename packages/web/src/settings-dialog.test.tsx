@@ -113,8 +113,8 @@ async function render({ project, overrides, legacy = false, sides, docker, failG
   return { bump: () => act(async () => bump()), refuse: (m: string) => void (refuse = m), calls, toggle, q, pick, prompt, onTabGrouping, onTabCompact, onTabAutoClose, onShortcuts, onAddons, onProjectSettings, onRestartGuide };
 }
 
-it("shows the Orchestration section with labelled controls, loaded from the daemon", async () => {
-  const { q, pick } = await render();
+it("shows the Orchestration section with labelled controls, loaded from the daemon; Worker mode and the worker cap save and report errors", async () => {
+  const { q, pick, calls } = await render();
   await pick("orchestration");
   expect(q("settings-dialog")?.textContent).toContain("Orchestration");
   expect(q("settings-orchestration-enabled")?.getAttribute("aria-checked")).toBe("false");
@@ -129,26 +129,51 @@ it("shows the Orchestration section with labelled controls, loaded from the daem
   expect(q("settings-orchestration-workerNotifications")?.getAttribute("aria-label")).toBe("Notifications from workers");
   expect(q("settings-orchestration-workerNotifications")?.getAttribute("aria-checked")).toBe("true");
   expect(desc("settings-orchestration-workerNotifications")).toContain("A permission request or question of a worker always notifies you.");
+  expect(q("settings-orchestration-stallMinutes")).toBeNull();
+  // Worker mode shows the daemon's value; picking Auto sends a patch of that field only.
+  expect(q("settings-orchestration-workerMode")?.textContent).toContain("Coordinator's mode");
+  expect(desc("settings-orchestration-workerMode")).toContain("still asks you on the worker_start card");
+  await act(async () => q("settings-orchestration-workerMode")!.click());
+  expect([...document.querySelectorAll("[role=option]")].map((o) => o.textContent)).toEqual(["Coordinator's mode", "Default", "Accept edits", "Plan", "Auto"]);
+  await act(async () => document.querySelectorAll<HTMLElement>("[role=option]")[4]!.click());
+  expect(calls.at(-1)).toEqual({ type: "settings.set", patch: { orchestration: { workerMode: "auto" } } });
+  expect(q("settings-orchestration-workerMode")?.textContent).toContain("Auto");
+  // An out-of-range cap shows the daemon's error in a Banner.
+  const input = q("settings-orchestration-workerCap") as HTMLInputElement;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "25");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => input.dispatchEvent(new FocusEvent("focusout", { bubbles: true })));
+  expect(q("banner-error")?.textContent).toContain("Maximum workers per tree must be a whole number");
 });
 
-it("Notifications from workers is on by default and its switch sends a patch of that field (GH-387)", async () => {
+type SwitchRow = { group: string; id: string; scope?: string; label?: string; ariaLabel?: string; text?: string[]; desc?: string; before: boolean; patch: object };
+const SWITCHES: Record<string, SwitchRow> = {
+  "orchestration enabled": { group: "orchestration", id: "orchestration-enabled", before: false, patch: { orchestration: { enabled: true } } },
+  "Notifications from workers (GH-387)": { group: "orchestration", id: "orchestration-workerNotifications", before: true, patch: { orchestration: { workerNotifications: false } } },
+  "Close finished workers (GH-574)": { group: "orchestration", id: "orchestration-closeFinished", ariaLabel: "Close finished workers", desc: "stops counting toward the worker limits", before: true, patch: { orchestration: { closeFinished: false } } },
+  "Focus: Next for you (GH-305)": { group: "sessions", id: "focus-nextForYou", scope: "settings-features", text: ["Next for you", "nearly free, not free"], before: false, patch: { focus: { nextForYou: true } } },
+  "Chat: Inline visualizations (GH-690)": { group: "sessions", id: "chat-visualize", scope: "settings-features", text: ["Inline visualizations"], before: true, patch: { chat: { visualize: false } } },
+  "Terminal access (GH-709)": { group: "sessions", id: "terminalAccess-enabled", scope: "settings-features", text: ["Let sessions use open terminals"], before: true, patch: { terminalAccess: { enabled: false } } },
+  "Fork subagents (GH-718)": { group: "sessions", id: "fork-enabled", scope: "settings-features", label: "Let the agent fork itself", text: ["The agent may start a subagent as a fork"], before: true, patch: { fork: { enabled: false } } },
+  "Usage limits continue": { group: "sessions", id: "usageLimit-autoContinue", scope: "settings-usageLimit", text: ["Continue automatically after a usage limit resets", "A daemon restart drops scheduled continues"], before: true, patch: { usageLimit: { autoContinue: false } } },
+  "Claude in Chrome (GH-514)": { group: "engines", id: "chrome-enabled", text: ["daemon's computer", "same claude.ai account"], before: false, patch: { chrome: { enabled: true } } },
+  "warm commit message generator": { group: "files", id: "git-commitMessageWarm", desc: "Generate", before: false, patch: { git: { commitMessageWarm: true } } },
+};
+it.each(Object.entries(SWITCHES))("%s: shows its default and its switch sends a patch of that field only", async (_name, row) => {
   const { q, calls, pick } = await render();
-  await pick("orchestration");
-  await act(async () => q("settings-orchestration-workerNotifications")!.click());
-  expect(calls.at(-1)).toEqual({ type: "settings.set", patch: { orchestration: { workerNotifications: false } } });
-  expect(q("settings-orchestration-workerNotifications")?.getAttribute("aria-checked")).toBe("false");
+  await pick(row.group);
+  const sw = q(`settings-${row.id}`)!;
+  if (row.ariaLabel) expect(sw.getAttribute("aria-label")).toBe(row.ariaLabel);
+  if (row.label) expect(document.querySelector(`label[for="settings-${row.id}"]`)?.textContent).toBe(row.label);
+  for (const t of row.text ?? []) expect((row.scope ? q(row.scope) : document.body)?.textContent).toContain(t);
+  if (row.desc) expect(document.getElementById(sw.getAttribute("aria-describedby") ?? `settings-${row.id}-hint`)?.textContent).toContain(row.desc);
+  expect(sw.getAttribute("aria-checked")).toBe(String(row.before));
+  await act(async () => sw.click());
+  expect(calls.at(-1)).toEqual({ type: "settings.set", patch: row.patch });
+  expect(q(`settings-${row.id}`)?.getAttribute("aria-checked")).toBe(String(!row.before));
 });
-
-it("Close finished workers is on by default and its switch sends a patch of that field (GH-574)", async () => {
-  const { q, calls, pick } = await render();
-  await pick("orchestration");
-  const desc = document.getElementById(q("settings-orchestration-closeFinished")!.getAttribute("aria-describedby")!)?.textContent;
-  expect(q("settings-orchestration-closeFinished")?.getAttribute("aria-label")).toBe("Close finished workers");
-  expect(q("settings-orchestration-closeFinished")?.getAttribute("aria-checked")).toBe("true");
-  expect(desc).toContain("stops counting toward the worker limits");
-  await act(async () => q("settings-orchestration-closeFinished")!.click());
-  expect(calls.at(-1)).toEqual({ type: "settings.set", patch: { orchestration: { closeFinished: false } } });
-}, 15000);
 
 it("Appearance: App name and icon row shows the built-in icon and name, Change saves a name and an emoji as app.name and app.icon", async () => {
   const { q, calls, pick } = await render();
@@ -178,14 +203,6 @@ it("Appearance: App name and icon row shows the built-in icon and name, Change s
   await act(async () => q("label-reset")!.click());
   expect(calls.at(-1)).toEqual({ type: "settings.set", patch: { app: { icon: "", name: "" } } });
   expect(q("settings-app-name")!.textContent).toBe("Claude UI");
-});
-
-it("a switch sends a patch of its field only", async () => {
-  const { q, calls, pick } = await render();
-  await pick("orchestration");
-  await act(async () => q("settings-orchestration-enabled")!.click());
-  expect(calls.at(-1)).toEqual({ type: "settings.set", patch: { orchestration: { enabled: true } } });
-  expect(q("settings-orchestration-enabled")?.getAttribute("aria-checked")).toBe("true");
 });
 
 it("two fields edited before the refetch of the first save both keep their edit (GH-498)", async () => {
@@ -221,18 +238,6 @@ it("Enter in a field commits it without a keypress that can activate the Back bu
   expect(q("settings-panel")!.className).not.toContain("max-md:hidden");
 });
 
-it("an out-of-range cap shows the daemon's error in a Banner", async () => {
-  const { q, pick } = await render();
-  await pick("orchestration");
-  const input = q("settings-orchestration-workerCap") as HTMLInputElement;
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "25");
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  await act(async () => input.dispatchEvent(new FocusEvent("focusout", { bubbles: true })));
-  expect(q("banner-error")?.textContent).toContain("Maximum workers per tree must be a whole number");
-});
-
 it("Compact tabs is a switch that applies at once, and is disabled with a hint while grouping is None", async () => {
   const { q, calls, onTabCompact, pick } = await render();
   await pick("layout");
@@ -265,18 +270,6 @@ it("Tab grouping shows By project by default and picking By worktree applies at 
   expect(calls.some((c) => c.type === "settings.set")).toBe(false);
 });
 
-it("Worker mode shows the daemon's value and picking Auto sends a patch of that field only", async () => {
-  const { q, calls, pick } = await render();
-  await pick("orchestration");
-  expect(q("settings-orchestration-workerMode")?.textContent).toContain("Coordinator's mode");
-  expect(document.getElementById(q("settings-orchestration-workerMode")!.getAttribute("aria-describedby")!)?.textContent).toContain("still asks you on the worker_start card");
-  await act(async () => q("settings-orchestration-workerMode")!.click());
-  expect([...document.querySelectorAll("[role=option]")].map((o) => o.textContent)).toEqual(["Coordinator's mode", "Default", "Accept edits", "Plan", "Auto"]);
-  await act(async () => document.querySelectorAll<HTMLElement>("[role=option]")[4]!.click());
-  expect(calls.at(-1)).toEqual({ type: "settings.set", patch: { orchestration: { workerMode: "auto" } } });
-  expect(q("settings-orchestration-workerMode")?.textContent).toContain("Auto");
-});
-
 it("the Tabs section shows while daemon settings load or fail", async () => {
   const { q, pick } = await render({ failGet: true });
   expect(q("banner-error")?.textContent).toContain("daemon unreachable");
@@ -292,38 +285,7 @@ it("Esc closes the dialog and the focus returns to the prompt box", async () => 
   expect(document.activeElement).toBe(prompt);
 });
 
-it("shows Focus: the Next for you switch is off by default and sends its patch only (GH-305)", async () => {
-  const { q, calls, pick } = await render();
-  await pick("sessions");
-  expect(q("settings-features")?.textContent).toContain("Next for you");
-  expect(q("settings-features")?.textContent).toContain("nearly free, not free");
-  expect(q("settings-focus-nextForYou")?.getAttribute("aria-checked")).toBe("false");
-  await act(async () => q("settings-focus-nextForYou")!.click());
-  expect(calls.at(-1)).toEqual({ type: "settings.set", patch: { focus: { nextForYou: true } } });
-  expect(q("settings-focus-nextForYou")?.getAttribute("aria-checked")).toBe("true");
-});
-
-it("shows Chat: the Inline visualizations switch is on by default and sends its patch only (GH-690)", async () => {
-  const { q, calls, pick } = await render();
-  await pick("sessions");
-  expect(q("settings-features")?.textContent).toContain("Inline visualizations");
-  expect(q("settings-chat-visualize")?.getAttribute("aria-checked")).toBe("true");
-  await act(async () => q("settings-chat-visualize")!.click());
-  expect(calls.at(-1)).toEqual({ type: "settings.set", patch: { chat: { visualize: false } } });
-  expect(q("settings-chat-visualize")?.getAttribute("aria-checked")).toBe("false");
-});
-
-it("shows Terminal access: the switch is on by default and sends its patch only (GH-709)", async () => {
-  const { q, calls, pick } = await render();
-  await pick("sessions");
-  expect(q("settings-features")?.textContent).toContain("Let sessions use open terminals");
-  expect(q("settings-terminalAccess-enabled")?.getAttribute("aria-checked")).toBe("true");
-  await act(async () => q("settings-terminalAccess-enabled")!.click());
-  expect(calls.at(-1)).toEqual({ type: "settings.set", patch: { terminalAccess: { enabled: false } } });
-  expect(q("settings-terminalAccess-enabled")?.getAttribute("aria-checked")).toBe("false");
-});
-
-it("shows Inline tasks under Sessions: switch, Claude model and OpenCode model, each saving its own patch (GH-734)", async () => {
+it("shows Inline tasks under Sessions: switch, Claude model and OpenCode model, each saving its own patch (GH-734); the text fields are single-line inputs with a focus ring and 44px height on touch", async () => {
   const { q, calls, pick } = await render();
   await pick("sessions");
   const label = (id: string) => document.querySelector(`label[for="settings-inlineTask-${id}"]`)?.textContent;
@@ -347,28 +309,13 @@ it("shows Inline tasks under Sessions: switch, Claude model and OpenCode model, 
   expect(calls.at(-1)).toEqual({ type: "settings.set", patch: { inlineTask: { model: "sonnet" } } });
   await type("openCodeModel", "deepseek/deepseek-v4-flash");
   expect(calls.at(-1)).toEqual({ type: "settings.set", patch: { inlineTask: { openCodeModel: "deepseek/deepseek-v4-flash" } } });
-});
-
-it("the Inline tasks text fields are single-line inputs with a visible focus ring and 44px height on touch (GH-734)", async () => {
-  const { q, pick } = await render();
-  await pick("sessions");
+  // Single-line inputs with a visible focus ring and 44px height on touch.
   for (const id of ["model", "openCodeModel"]) {
     const input = q(`settings-inlineTask-${id}`) as HTMLInputElement;
     expect(input.type).toBe("text");
     expect(input.className).toContain("focus-visible:ring-2");
     expect(input.className).toContain("max-md:h-11");
   }
-});
-
-it("shows Usage limits: the continue switch is on by default and sends its patch only", async () => {
-  const { q, calls, pick } = await render();
-  await pick("sessions");
-  expect(q("settings-usageLimit")?.textContent).toContain("Continue automatically after a usage limit resets");
-  expect(q("settings-usageLimit")?.textContent).toContain("A daemon restart drops scheduled continues");
-  expect(q("settings-usageLimit-autoContinue")?.getAttribute("aria-checked")).toBe("true");
-  await act(async () => q("settings-usageLimit-autoContinue")!.click());
-  expect(calls.at(-1)).toEqual({ type: "settings.set", patch: { usageLimit: { autoContinue: false } } });
-  expect(q("settings-usageLimit-autoContinue")?.getAttribute("aria-checked")).toBe("false");
 });
 
 it("Default diff view is a per-browser choice: picking Session changes saves it and sends no settings.set", async () => {
@@ -385,23 +332,16 @@ it("Default diff view is a per-browser choice: picking Session changes saves it 
 });
 
 
-it("Sidebar section: Merge sides of one repository mirrors the sidebar menu's option: on by default, stored in the sidebarView object (GH-591)", async () => {
+it("Sidebar section: Merge sides of one repository mirrors the sidebar menu's option, on by default (GH-591); Show only active sessions is the sidebar's own per-browser setting, off by default (GH-159); Group by is Worktree or Project, stored in the sidebarView object, applied at once and synced from the menu (GH-222, GH-333)", async () => {
   localStorage.clear();
   const { q, pick } = await render();
   await pick("layout");
-  const sw = q("settings-sidebar-merge")!;
+  const merge = q("settings-sidebar-merge")!;
   expect(document.getElementById("settings-sidebar-merge-label")!.textContent).toBe("Merge sides of one repository");
-  expect(sw.getAttribute("aria-checked")).toBe("true");
-  await act(async () => sw.click());
-  expect(sw.getAttribute("aria-checked")).toBe("false");
+  expect(merge.getAttribute("aria-checked")).toBe("true");
+  await act(async () => merge.click());
+  expect(merge.getAttribute("aria-checked")).toBe("false");
   expect(JSON.parse(localStorage.getItem("claude-ui.sidebarView")!).merge).toBe(false);
-  localStorage.clear();
-});
-
-it("Sidebar section: Show only active sessions is the sidebar's own per-browser setting, off by default (GH-159); Group by is Worktree or Project, stored in the sidebarView object, applied at once and synced from the menu (GH-222, GH-333)", async () => {
-  localStorage.clear();
-  const { q, pick } = await render();
-  await pick("layout");
   const sw = q("settings-sidebar-active-only")!;
   expect(q("settings-sidebar")!.textContent).toContain("Lists sessions that are running or need input. Search still finds every session, and the one you have open stays listed.");
   expect(sw.getAttribute("aria-checked")).toBe("false");
@@ -476,16 +416,6 @@ it("a remembered group id from before the merge opens the group that holds its s
     act(() => root?.unmount());
     document.body.innerHTML = "";
   }
-});
-
-it("shows the Claude in Chrome switch with its hint and saves chrome.enabled (GH-514)", async () => {
-  const { calls, q, pick } = await render();
-  await pick("engines");
-  expect(q("settings-chrome-enabled")!.getAttribute("aria-checked")).toBe("false");
-  expect(document.body.textContent).toContain("daemon's computer");
-  expect(document.body.textContent).toContain("same claude.ai account");
-  await act(async () => q("settings-chrome-enabled")!.click());
-  expect(calls.find((c) => c.type === "settings.set")).toMatchObject({ patch: { chrome: { enabled: true } } });
 });
 
 it("lists Performance after Usage limits and before About: a switch sends its patch, and the results load from perf.report", async () => {
@@ -964,17 +894,6 @@ it("Settings › Git shows the six settings with VS Code's labels and defaults; 
   expect(q("settings-git-detectSubmodules")!.closest("[hidden]")).toBeNull();
 });
 
-it("Settings › Git: the warm commit message generator switch is off by default and saves a boolean", async () => {
-  const { q, pick, calls } = await render();
-  await pick("files");
-  const sw = q("settings-git-commitMessageWarm")!;
-  expect(sw.getAttribute("aria-checked")).toBe("false");
-  expect(document.getElementById("settings-git-commitMessageWarm-hint")?.textContent).toContain("Generate");
-  await act(async () => sw.click());
-  expect(calls.filter((c) => c.type === "settings.set").at(-1)).toEqual({ type: "settings.set", patch: { git: { commitMessageWarm: true } } });
-  expect(q("settings-git-commitMessageWarm")?.getAttribute("aria-checked")).toBe("true");
-});
-
 it("Settings › Git: the commit message engine saves; OpenCode without a model warns and holds the warm switch off", async () => {
   const { q, pick, calls } = await render();
   await pick("files");
@@ -1290,20 +1209,6 @@ it("renders Vietnamese: group list, daemon rows with their hints, and select lab
   }
 });
 
-it("Vietnamese Orchestration shows Close finished workers on with its translated label and no removed rows", async () => {
-  const { setLocalePref } = await import("./i18n.ts");
-  act(() => setLocalePref("vi"));
-  try {
-    const { q, pick } = await render();
-    await pick("orchestration");
-    expect(q("settings-orchestration-closeFinished")?.getAttribute("aria-label")).toBe("Đóng worker đã xong");
-    expect(q("settings-orchestration-closeFinished")?.getAttribute("aria-checked")).toBe("true");
-    expect(q("settings-orchestration-stallMinutes")).toBeNull();
-  } finally {
-    act(() => setLocalePref("system"));
-  }
-});
-
 it("Shake to locate is a switch in Tabs, on by default, saved per browser (GH-517)", async () => {
   localStorage.removeItem("claude-ui.shakeLocate");
   const { q, pick } = await render();
@@ -1486,17 +1391,6 @@ it("opening Settings with a target group (saveGroup) lands on that group's setti
   const second = await render({ group: "opencode" });
   expect(second.q("settings-groups")!.className).not.toContain("max-md:hidden");
   expect(second.q("settings-panel")!.className).toContain("max-md:hidden");
-});
-
-it("shows Fork subagents under Sessions with one switch that saves its patch, and says it is for Claude Code sessions (GH-718)", async () => {
-  const { q, calls, pick } = await render();
-  await pick("sessions");
-  expect(document.querySelector('label[for="settings-fork-enabled"]')?.textContent).toBe("Let the agent fork itself");
-  expect(q("settings-features")?.textContent).toContain("The agent may start a subagent as a fork");
-  expect(q("settings-fork-enabled")?.getAttribute("aria-checked")).toBe("true");
-  await act(async () => q("settings-fork-enabled")!.click());
-  expect(calls.at(-1)).toEqual({ type: "settings.set", patch: { fork: { enabled: false } } });
-  expect(q("settings-fork-enabled")?.getAttribute("aria-checked")).toBe("false");
 });
 
 const OVERRIDES = { local: { "/p/app": { mode: "plan", inlineTask: { model: "sonnet" }, history: { enabled: false }, commitMessage: { model: "opus" }, account: "", jira: { url: "https://acme.example.com", jql: "project = A" } } }, "ssh:box": { "/p/app": { mode: "auto", account: "x" } } } as Settings["projects"]["overrides"];

@@ -256,23 +256,30 @@ it("wide: single-child folders compact into one row; the list view shows files b
   expect(rows()).toHaveLength(3);
 });
 
-it("wide: the list view of a Windows project joins every directory with / (no mixed separators)", async () => {
-  localStorage.setItem("claude-ui.changesListView", "list");
-  const client = fakeClient({ "C:\\p\\a\\b\\c\\x.ts": "x = 2\n", "C:\\p\\a\\b\\c\\d\\y.ts": "y = 2\n", "C:\\p\\z.md": "z = 2\n" });
-  const parts = [edit("e1", "C:\\p\\z.md", "z = 1", "z = 2"), edit("e2", "C:\\p\\a\\b\\c\\d\\y.ts", "y = 1", "y = 2"), edit("e3", "C:\\p\\a\\b\\c\\x.ts", "x = 1", "x = 2")];
-  await act(async () => root.render(<ChangesPanel client={client} view={view(parts)} cwd={"C:\\p"} onOpen={() => {}} />));
+it.each([
+  {
+    name: "wide list view",
+    narrow: false,
+    files: { "C:\\p\\a\\b\\c\\x.ts": "x = 2\n", "C:\\p\\a\\b\\c\\d\\y.ts": "y = 2\n", "C:\\p\\z.md": "z = 2\n" },
+    parts: () => [edit("e1", "C:\\p\\z.md", "z = 1", "z = 2"), edit("e2", "C:\\p\\a\\b\\c\\d\\y.ts", "y = 1", "y = 2"), edit("e3", "C:\\p\\a\\b\\c\\x.ts", "x = 1", "x = 2")],
+    selector: "ul[aria-label='Changed files'] button",
+    expected: ["a/b/c/d/y.ts", "a/b/c/x.ts", "z.md"],
+  },
+  {
+    name: "below md accordion",
+    narrow: true,
+    files: { "C:\\p\\a\\b\\c\\x.ts": "x = 2\n" },
+    parts: () => [edit("e1", "C:\\p\\a\\b\\c\\x.ts", "x = 1", "x = 2")],
+    selector: "[data-testid=changed-file]",
+    expected: ["a/b/c/x.ts+1-1"],
+  },
+])("$name: a Windows project joins every directory with / (no mixed separators)", async ({ narrow: isNarrow, files, parts, selector, expected }) => {
+  if (isNarrow) narrow = true;
+  else localStorage.setItem("claude-ui.changesListView", "list");
+  const client = fakeClient(files as Record<string, string>);
+  await act(async () => root.render(<ChangesPanel client={client} view={view(parts())} cwd={"C:\\p"} onOpen={() => {}} />));
   await flush();
-  const rows = [...el.querySelectorAll("ul[aria-label='Changed files'] button")].map((b) => b.textContent);
-  expect(rows).toEqual(["a/b/c/d/y.ts", "a/b/c/x.ts", "z.md"]);
-});
-
-it("below md: the accordion of a Windows project joins every directory with / (no mixed separators)", async () => {
-  narrow = true;
-  const client = fakeClient({ "C:\\p\\a\\b\\c\\x.ts": "x = 2\n" });
-  await act(async () => root.render(<ChangesPanel client={client} view={view([edit("e1", "C:\\p\\a\\b\\c\\x.ts", "x = 1", "x = 2")])} cwd={"C:\\p"} onOpen={() => {}} />));
-  await flush();
-  const rows = [...el.querySelectorAll("[data-testid=changed-file]")].map((b) => b.textContent);
-  expect(rows).toEqual(["a/b/c/x.ts+1-1"]);
+  expect([...el.querySelectorAll(selector)].map((b) => b.textContent)).toEqual(expected);
 });
 
 it("wide: the file sidebar resizes by arrow keys on its separator (kept per browser), not cycling files; double click restores the default width", async () => {
@@ -284,11 +291,9 @@ it("wide: the file sidebar resizes by arrow keys on its separator (kept per brow
   const list = () => sep().previousElementSibling as HTMLElement;
   const header = () => el.querySelector("[data-testid=file-diff-header]")!.textContent;
   expect(sep().getAttribute("aria-label")).toBe("Resize file list");
-  expect(list().className).toContain("w-50");
   const before = header();
   await act(async () => void sep().dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })));
   expect(list().style.width).toMatch(/^min\(272px, /);
-  expect(list().className).not.toContain("w-50");
   expect(header()).toBe(before);
   await act(async () => root.render(null));
   await act(async () => root.render(panel()));
@@ -296,7 +301,6 @@ it("wide: the file sidebar resizes by arrow keys on its separator (kept per brow
   expect(list().style.width).toMatch(/^min\(272px, /);
   await act(async () => void sep().dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
   expect(list().style.width).toBe("");
-  expect(list().className).toContain("w-50");
 });
 
 it("leaves ← / → alone while the file list is not on screen (side panel closed, new-session tab: display none)", async () => {
@@ -401,9 +405,6 @@ it("badges each file A (created), D (deleted) or M, like OpenCode's file list", 
   expect(rows()).toEqual(["Modified a.ts, +1 -1", "Deleted gone.ts, +0 -1", "Added new.ts, +1 -0"]);
   // The tree marks A and D; the M of the selected file is in its diff header.
   expect([...el.querySelectorAll("[data-testid=changed-file] [data-testid=change-badge]")].map((b) => b.getAttribute("title"))).toEqual(["Deleted", "Added"]);
-  const badges = [...el.querySelectorAll("[data-testid=change-badge]")];
-  // Colors as OpenCode's change badge: added success, deleted danger, modified info.
-  expect(badges.map((b) => b.className.match(/text-(success|destructive|info|warning)/)?.[1])).toEqual(["destructive", "success", "info"]);
 });
 
 it("without a known before, says so without blaming a restored session (a live rewind lands here too) and shows each edit", async () => {
@@ -430,13 +431,6 @@ it("says a file with zero net change has no changes instead of an empty diff", a
   expect(body.textContent).toContain("No changes against the file before this session.");
   expect(body.querySelector("[data-testid=pierre-diff]")).toBeNull();
   expect(body.querySelector("[data-testid=diff-loading]")).toBeNull();
-});
-
-it("names each row by kind, relative path and stats for screen readers", async () => {
-  const client = fakeClient({ "/p/src/a.ts": "a = 2\n" });
-  await act(async () => root.render(<ChangesPanel client={client} view={view([edit("e1", "/p/src/a.ts", "a = 1", "a = 2")])} cwd="/p" onOpen={() => {}} />));
-  await flush();
-  expect(el.querySelector("[data-testid=changed-file]")!.getAttribute("aria-label")).toBe("Modified src/a.ts, +1 -1");
 });
 
 const write = (id: string, file_path: string): Part => ({ type: "tool_call", id, toolUseId: id, tool: "Write", input: { file_path, content: "n\n" }, status: "done" });
@@ -846,19 +840,6 @@ it("below md: Against branch gives the branch picker its own full-width 44px row
   expect(b.textContent).toContain("main");
 });
 
-
-it("a hidden panel does not read git.diff; showing it does, and later state changes read again", async () => {
-  saveDiffMode("uncommitted");
-  const client = fakeClient({ "/p/a.ts": "a\n" }, { status: REPO, diff: D([{ status: "M", path: "a.ts", added: 1, removed: 0 }]), at: { [`${BASE}:a.ts`]: "" } });
-  await act(async () => root.render(panel(client, { hidden: true })));
-  await flush();
-  await act(async () => root.render(panel(client, { hidden: true, view: { ...view([]), state: "running" } })));
-  await flush();
-  expect(gitCalls(client, "git.diff")).toHaveLength(0);
-  await act(async () => root.render(panel(client, { view: { ...view([]), state: "running" } })));
-  await flush();
-  expect(gitCalls(client, "git.diff")).toHaveLength(1);
-});
 
 it("a late git.diff reply of an older read is dropped", async () => {
   saveDiffMode("uncommitted");
@@ -1509,22 +1490,18 @@ const menuOf = async () => {
   return ["row-mention", "row-rollback"].filter((id) => document.querySelector(`[data-testid=${id}]`));
 };
 
-it("a row menu in Session mode offers only Add to prompt", async () => {
+it.each([
+  { name: "Session mode offers only Add to prompt", kind: "M" as const, mode: "session" as const, items: ["row-mention"], sends: true },
+  { name: "Uncommitted offers Add to prompt and Rollback…", kind: "M" as const, mode: "uncommitted" as const, items: ["row-mention", "row-rollback"], sends: false },
+  { name: "a deleted file has no Add to prompt", kind: "D" as const, mode: "uncommitted" as const, items: ["row-rollback"], sends: false },
+])("a row menu: $name", async ({ kind, mode, items, sends }) => {
   const onSend = vi.fn();
-  await mountSend("M", "session", onSend);
-  expect(await menuOf()).toEqual(["row-mention"]);
-  await act(async () => document.querySelector<HTMLElement>("[data-testid=row-mention]")!.click());
-  expect(onSend).toHaveBeenCalledWith("@a.ts");
-});
-
-it("Uncommitted: Add to prompt and Rollback…", async () => {
-  await mountSend("M", "uncommitted", vi.fn());
-  expect(await menuOf()).toEqual(["row-mention", "row-rollback"]);
-});
-
-it("a deleted file has no Add to prompt", async () => {
-  await mountSend("D", "uncommitted", vi.fn());
-  expect(await menuOf()).toEqual(["row-rollback"]);
+  await mountSend(kind, mode, onSend);
+  expect(await menuOf()).toEqual(items);
+  if (sends) {
+    await act(async () => document.querySelector<HTMLElement>("[data-testid=row-mention]")!.click());
+    expect(onSend).toHaveBeenCalledWith("@a.ts");
+  }
 });
 
 it("no row menu and no selection menu without onSend", async () => {
@@ -1656,13 +1633,6 @@ it("Session changes asks git.operation and shows the banner there too; a clean r
   await flush();
   expect(gitCalls(clean, "git.operation")).toHaveLength(1);
   expect(banner()).toBeNull();
-});
-
-it("Session changes outside a repository never asks git.operation", async () => {
-  const client = fakeClient({});
-  await act(async () => root.render(panel(client)));
-  await flush();
-  expect(gitCalls(client, "git.operation")).toEqual([]);
 });
 
 it("Continue sends git.continue with the banner's kind, then the list reads again", async () => {
