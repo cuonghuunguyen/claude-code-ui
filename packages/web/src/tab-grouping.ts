@@ -1,6 +1,6 @@
 // Tab grouping setting (docs/spec.md "Layout"): how the titlebar strip groups open tabs; kept per browser.
 import type { Worktree } from "@claude-ui/protocol";
-import { projectCwd, projectOf } from "./sessions.ts";
+import { mergedProject, projectCwd, projectOf, type MergeContext } from "./sessions.ts";
 import { projectName } from "./tabs.ts";
 import { t } from "./i18n.ts";
 
@@ -12,13 +12,17 @@ export const TAB_GROUPINGS: { value: TabGrouping; label: string }[] = [
 ];
 
 /** Group of a tab: `key` (the strip's group and collapse key, "" = no chip), chip `label`, `sub` (tooltip headline "<project> · <branch>" in worktree grouping), `color` (cwd whose avatar color the chip takes). */
-export type TabGroup = { key: string; label: string; sub?: string; color: string };
+export type TabGroup = { key: string; label: string; sub?: string; color: string; /** A merged project that spans several Sides (GH-1051): its tabs show their Side badge. */ multiSide?: boolean };
 
-export function tabGroup(cwd: string | undefined, mode: TabGrouping, worktrees: Record<string, Worktree[]> = {}): TabGroup {
+/** `merge` (the sidebar's merge setting on): by project, the projects of one repository on several Sides or clones are one group, as in the sidebar. */
+export function tabGroup(cwd: string | undefined, mode: TabGrouping, worktrees: Record<string, Worktree[]> = {}, merge?: MergeContext): TabGroup {
   if (!cwd || mode === "none") return { key: "", label: "", color: "" };
   const c = projectCwd(cwd);
   const project = projectOf(c, worktrees);
-  if (mode === "project") return { key: project, label: projectName(project), color: project };
+  if (mode === "project") {
+    const m = merge && mergedProject(project, merge);
+    return m ? { key: m.key, label: projectName(m.primary), color: m.primary, ...(m.multiSide && { multiSide: true }) } : { key: project, label: projectName(project), color: project };
+  }
   const w = Object.values(worktrees)
     .flat()
     .find((x) => x.path === c);

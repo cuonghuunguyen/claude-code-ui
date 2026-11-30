@@ -113,7 +113,7 @@ import { t as tt, useT } from "./i18n.ts";
 import { noteRefs } from "./git-refs.ts";
 import { agentLinks, NO_LINKS, sameLinks, workerState, type AgentLinks } from "./workers.ts";
 import { confirmNames, daysLabel } from "./sidebar-menus.ts";
-import { displayTitle, resumeSearchText, byRow, inProject, keepsBranch, patchSession, projectCwd, projectOf, removableWorktree, removeWorktreeText, repoOf, timeAgo, worktreeName } from "./sessions.ts";
+import { displayTitle, loadSidebarView, VIEW_EVENT, resumeSearchText, byRow, inProject, keepsBranch, patchSession, projectCwd, projectOf, removableWorktree, removeWorktreeText, repoOf, timeAgo, worktreeName, type MergeContext } from "./sessions.ts";
 import { BLOCK_TEXT, ignoredText, summaryText, type CleanupScope } from "./cleanup.ts";
 import { appendQuote, isBlockInsert } from "./quote.ts";
 import { MarkdownToolbar, formatShortcut } from "./markdown-toolbar.tsx";
@@ -342,6 +342,14 @@ export function App() {
   const sideOf = useMemo(() => sideLookup(sides, cwdSides, labels.sides), [sides, cwdSides, labels.sides]);
   const sideOfRef = useRef(sideOf);
   sideOfRef.current = sideOf;
+  // The sidebar's merge setting (GH-1051): the tab strip groups by merged project (same repository across Sides) while it is on.
+  const [mergeOn, setMergeOn] = useState(() => loadSidebarView().merge);
+  useEffect(() => {
+    const sync = () => setMergeOn(loadSidebarView().merge);
+    window.addEventListener(VIEW_EVENT, sync);
+    return () => window.removeEventListener(VIEW_EVENT, sync);
+  }, []);
+  const tabMerge = useMemo<MergeContext | undefined>(() => (mergeOn ? { origins, sideOf: sideOf.sideOf, sideOrder: sides?.map((x) => x.id) ?? [], worktrees } : undefined), [mergeOn, origins, sideOf, sides, worktrees]);
   const cwdSidesRef = useRef(cwdSides);
   cwdSidesRef.current = cwdSides;
   /** `{side}` of a session cwd for a path-routed request; nothing when the cwd's side is unknown (the path picks it). Stable, so loaders keep their identity. */
@@ -1298,7 +1306,7 @@ export function App() {
   function requestCloseGroup(key: string, ids: string[]) {
     const own = ids.filter((id) => id !== NEW_TAB && strip.includes(id) && !pinnedSet.has(id));
     if (own.length < 2) return closeGroup(own);
-    const g = tabGroup(sessionOf(own[0]!)?.cwd, grouping, worktrees);
+    const g = tabGroup(sessionOf(own[0]!)?.cwd, grouping, worktrees, tabMerge);
     setClosingGroup({ ids: own, name: `${g.label || projectName(key)}${g.sub ? ` (${g.sub})` : ""}` });
   }
 
@@ -2082,7 +2090,7 @@ export function App() {
   const openTabIds = useMemo(() => new Set(tabs), [tabs]);
   const isCoordinator = (id: string) => !!list.find((s) => s.id === id)?.coordinator;
   const sessionOf = (id: string): SessionInfo | undefined => infos[id] ?? list.find((s) => s.id === id);
-  const groupOfTab = (id: string) => (id === NEW_TAB ? "" : tabGroup(sessionOf(ownerOf(id))?.cwd, grouping, worktrees).key);
+  const groupOfTab = (id: string) => (id === NEW_TAB ? "" : tabGroup(sessionOf(ownerOf(id))?.cwd, grouping, worktrees, tabMerge).key);
   // The stored list stays grouped by the Tab grouping setting (also once the session cwds arrive), so close, next/previous tab and moves all use the order the strip draws.
   // Regrouped only once every tab's key is final: on partial keys the unknown tabs gather in one group and the damaged order is stored (GH-196).
   const keysFinal = tabKeysFinal(tabs, listShown, (id) => !!sessionOf(id), failedTabs);
@@ -2546,8 +2554,8 @@ export function App() {
   // Recommendations (GH-518): their own toast slot; `recNow` holds what the triggers read (each render), so a trigger is one call.
   const [rec, setRec] = useState<{ key: number; message: string; action?: { label: string; onClick: () => void } }>();
   const recKey = useRef(0);
-  const recNow = useRef({} as { compact: boolean; grouping: TabGrouping; autoClose: AutoClose; worktrees: Record<string, Worktree[]>; guideRun: boolean; drag: boolean; visibleIds: string[]; pushOn: boolean; togglePush: () => void; desktopOn: boolean; keepAwake: () => void; push: () => boolean; accounts: number; quickCompact: (id: string) => { supported: boolean; running: boolean; row: boolean } });
-  recNow.current = { ...recNow.current, desktopOn: onDaemonMachine() && !!settingsView?.desktop && !settingsView.desktopForcedOff, accounts: (claudeEnvToken ? 1 : 0) + 1 + claudeAccounts.length, compact, grouping, autoClose, worktrees, guideRun: !!guideRun, drag: !!drag, visibleIds: splitOn ? split.ids : [activeId ?? ""], pushOn, togglePush: () => void togglePush(), keepAwake: offerKeepAwake, push: offerPush, quickCompact: quickCompactFacts };
+  const recNow = useRef({} as { compact: boolean; grouping: TabGrouping; autoClose: AutoClose; worktrees: Record<string, Worktree[]>; merge?: MergeContext; guideRun: boolean; drag: boolean; visibleIds: string[]; pushOn: boolean; togglePush: () => void; desktopOn: boolean; keepAwake: () => void; push: () => boolean; accounts: number; quickCompact: (id: string) => { supported: boolean; running: boolean; row: boolean } });
+  recNow.current = { ...recNow.current, desktopOn: onDaemonMachine() && !!settingsView?.desktop && !settingsView.desktopForcedOff, accounts: (claudeEnvToken ? 1 : 0) + 1 + claudeAccounts.length, compact, grouping, autoClose, worktrees, merge: tabMerge, guideRun: !!guideRun, drag: !!drag, visibleIds: splitOn ? split.ids : [activeId ?? ""], pushOn, togglePush: () => void togglePush(), keepAwake: offerKeepAwake, push: offerPush, quickCompact: quickCompactFacts };
   const pushTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(pushTimer.current), []);
   /** Performs what the follow module's event rules decided for a batch. */
@@ -2596,7 +2604,7 @@ export function App() {
     const n = recNow.current;
     const tabs = ws.get().tabs.filter((t) => t !== NEW_TAB);
     const el = document.querySelector<HTMLElement>('[data-testid="tab-strip"]');
-    const projects = new Set(tabs.flatMap((t) => { const c = sessionOf(ownerOf(t))?.cwd; return c ? [tabGroup(c, "project", n.worktrees).key] : []; })).size;
+    const projects = new Set(tabs.flatMap((t) => { const c = sessionOf(ownerOf(t))?.cwd; return c ? [tabGroup(c, "project", n.worktrees, n.merge).key] : []; })).size;
     offer("compactTabs", { compact: n.compact, overflow: !!el && el.scrollWidth > el.clientWidth, projects }, () => (changeCompact(true), n.grouping === "none" && changeGrouping("project")))
       || offer("cleanupTabs", { count: tabs.length }, () => ((paletteOpener.current = document.activeElement), setPalette({ start: "tab.cleanup" })));
   };
@@ -3884,8 +3892,8 @@ export function App() {
             info={(id) => {
               const s = sessionOf(ownerOf(id));
               if (id === NEW_TAB) return { title: tr("app.main.newSession"), unread: false, titleLoading: !!optimistic[NEW_TAB]?.length };
-              const g = tabGroup(s?.cwd, grouping, worktrees);
-              const groupInfo = keysFinal ? { group: g.key, groupLabel: g.label || undefined, groupSub: g.sub, groupColor: g.color || undefined } : { group: "" };
+              const g = tabGroup(s?.cwd, grouping, worktrees, tabMerge);
+              const groupInfo = keysFinal ? { group: g.key, groupLabel: g.label || undefined, groupSub: g.sub, groupColor: g.color || undefined, groupSides: g.multiSide } : { group: "" };
               const pk = kindOf(id);
               // A pane tab: the owner's project and group, no session state of its own.
               if (pk === "file") {
@@ -3895,7 +3903,7 @@ export function App() {
               if (pk) return { title: paneTitle(id), kind: pk, cwd: s?.cwd, ...groupInfo, worktree: s?.cwd ? worktreeName(s.cwd, worktrees) : undefined, unread: false, transcript: false };
               const item = list.find((l) => l.id === id);
               const raw = item?.title || titles[id] || "Untitled";
-              return { title: displayTitle(raw), titleLoading: titleLoading(raw, prompted.has(id)), cwd: s?.cwd, ...(keysFinal ? { group: g.key, groupLabel: g.label || undefined, groupSub: g.sub, groupColor: g.color || undefined } : { group: "" }), worktree: s?.cwd ? worktreeName(s.cwd, worktrees) : undefined, state: shownState(views[id]) ?? s?.state, unread: unread.has(id), archived: item?.archived, transcript: item?.transcript };
+              return { title: displayTitle(raw), titleLoading: titleLoading(raw, prompted.has(id)), cwd: s?.cwd, ...(keysFinal ? { group: g.key, groupLabel: g.label || undefined, groupSub: g.sub, groupColor: g.color || undefined, groupSides: g.multiSide } : { group: "" }), engine: engineOf(s ?? {}), worktree: s?.cwd ? worktreeName(s.cwd, worktrees) : undefined, state: shownState(views[id]) ?? s?.state, unread: unread.has(id), archived: item?.archived, transcript: item?.transcript };
             }}
             renaming={renaming?.in === "tab" ? renaming.id : undefined}
             renamingFromMenu={renaming?.menu}

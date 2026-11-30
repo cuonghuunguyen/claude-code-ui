@@ -8,7 +8,7 @@ import { Fragment, createContext, memo, use, useCallback, useEffect, useId, useM
 import { ContextMenu } from "@base-ui/react/context-menu";
 import { Menu } from "@base-ui/react/menu";
 import { AppWindowIcon, ChevronDownIcon, ChevronRightIcon, CircleAlertIcon, Columns2Icon, CrosshairIcon, FolderIcon, GitGraphIcon, LayoutGridIcon, ListTodoIcon, LoaderCircleIcon, PanelLeftIcon, PlusIcon, PuzzleIcon, Rows2Icon, SquarePenIcon, SquareTerminalIcon, XIcon } from "lucide-react";
-import type { SessionState } from "@claude-ui/protocol";
+import type { Engine, SessionState } from "@claude-ui/protocol";
 import { cn, useStableProps } from "@/lib/utils";
 import { TitleSkeleton } from "@/components/ui/skeleton";
 import { LabelIcon } from "./label-icon.tsx";
@@ -17,7 +17,8 @@ import { FOCUS_TAB, NEW_TAB, avatarColor, closeMany, closeTab, closeTargets, gro
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select";
 import { GHOST, ROW } from "./toolbar.tsx";
-import { SideLabel } from "./sides.tsx";
+import { SideBadge, SideLabel } from "./sides.tsx";
+import { ENGINE_NAME } from "./engine-tag.tsx";
 import { ROW_SWIPE, enterFrom, mirror, opacityFor, swipe, type SwipeConfig, type SwipeState } from "./swipe.ts";
 import type { CleanupMenu, CleanupRule } from "./tab-cleanup.ts";
 import { openContextMenuFromKey, tabMenuSections, type TabCommand } from "./tab-menu.ts";
@@ -42,6 +43,10 @@ export type TabInfo = {
   group?: string;
   /** Chip text of the tab's group, its branch in worktree grouping, and the cwd whose avatar color the chip takes. */
   groupLabel?: string; groupSub?: string; groupColor?: string;
+  /** The group is a merged project that spans several Sides (GH-1051): its tabs show their Side badge in place of the icon. */
+  groupSides?: boolean;
+  /** The session's Engine: named in the tooltip and label of a tab that shows its Side badge. */
+  engine?: Engine;
   /** "<project> · <branch>" of a session in a linked worktree: a tooltip line. */
   worktree?: string; state?: SessionState; unread: boolean; archived?: boolean;
   transcript?: boolean;
@@ -114,6 +119,27 @@ export function TabIcon({ s, cwd, kind, path }: { s: TabStatus; cwd?: string; ki
   if (!cwd) return <span className="size-4 shrink-0 rounded-[3px] border border-border" aria-hidden />;
   return <ProjectAvatar cwd={cwd} unread={s === "unread"} />;
 }
+
+/**
+ * The icon slot of a session tab (strip and chip popover). In a merged project that spans several Sides (`groupSides`, GH-1051) the Side badge
+ * replaces the project avatar; a running or needs-input tab keeps its status icon before the badge, an unread one its dot on the badge.
+ */
+export function TabLead({ s, t }: { s: TabStatus; t: TabInfo }) {
+  const badge = use(SideLabel);
+  if (!t.groupSides || t.kind || !t.cwd || s === "new" || !badge(t.cwd)) return <TabIcon s={s} cwd={t.cwd} kind={t.kind} path={t.path} />;
+  return (
+    <>
+      {(s === "running" || s === "needs_input") && <TabIcon s={s} cwd={t.cwd} />}
+      <span className="relative inline-flex shrink-0">
+        <SideBadge cwd={t.cwd} short />
+        {s === "unread" && <span data-dot="unread" className="-top-0.5 -right-0.5 absolute size-1.5 rounded-full bg-info ring-2 ring-background" />}
+      </span>
+    </>
+  );
+}
+
+/** The accessible name parts a Side badge replaces the icon for: the Side and the Engine (the badge itself is no text for a tab's name). */
+const sideNote = (t: TabInfo, side?: string) => (t.groupSides && !t.kind ? [side, t.engine && ENGINE_NAME[t.engine]].filter(Boolean) : []);
 
 export const TAB_DRAG_TYPE = "application/x-claude-ui-tab";
 let dragged: string | undefined;
@@ -951,6 +977,8 @@ type TabRowsProps = { activeId?: string; onSelect: (id: string) => void; onClose
 /** The tab rows of a group chip menu (compact dropdown and chip context menu): a select item and a close item per tab (GH-277). */
 function GroupTabRows({ ids, info, rows }: { ids: string[]; info: (id: string) => TabInfo; rows: TabRowsProps }) {
   const tr = useT();
+  const badge = use(SideLabel);
+  const sideLabel = (cwd?: string) => (cwd ? badge(cwd)?.label : undefined);
   // The focused close item is about to unmount: focus goes to the next row's close item, else the previous one's, else Close group (non-compact context menu only).
   // After the row left the list (setTimeout), as in SwitcherRow: earlier leaves the list's highlight index off by one.
   const close = (id: string, e: { currentTarget: HTMLElement }) => {
@@ -971,6 +999,7 @@ function GroupTabRows({ ids, info, rows }: { ids: string[]; info: (id: string) =
           className={cn(ITEM, "min-w-0 flex-1 gap-2")}
           aria-current={id === rows.activeId ? "true" : undefined}
           data-menu-tab={id}
+          title={t.groupSides ? [t.title, ...sideNote(t, sideLabel(t.cwd)), t.cwd].filter(Boolean).join("\n") : undefined}
           onClick={() => rows.onSelect(id)}
           // Middle click closes the tab, like on the tab itself; the menu stays open.
           onMouseDown={(e) => e.button === 1 && e.preventDefault()}
@@ -980,7 +1009,7 @@ function GroupTabRows({ ids, info, rows }: { ids: string[]; info: (id: string) =
             rows.onClose(id);
           }}
         >
-          <TabIcon s={s} cwd={t.cwd} kind={t.kind} path={t.path} />
+          <TabLead s={s} t={t} />
           {t.titleLoading ? <TitleSkeleton title={t.title} /> : <span className={cn("min-w-0 flex-1 truncate", id === rows.activeId && "font-medium")}>{t.title}</span>}
           {label && <span className="text-muted-foreground text-xs leading-none">{label}</span>}
         </Menu.Item>
@@ -1009,6 +1038,8 @@ function GroupChip({ cwd, ids, hiddenIds, info, collapsed, onToggle, onMoveTo, o
   const urgent = states.includes("needs_input") ? "needs_input" : states.includes("running") ? "running" : states.includes("unread") ? "unread" : undefined;
   const name = first.groupLabel ?? projectName(cwd);
   const sub = first.groupSub;
+  // A merged project's key is no path (`repo:…`): its primary project's folder stands in; across Sides the per-tab badges replace the path line (the path is in each item's tooltip).
+  const path = first.groupSides ? undefined : cwd.startsWith("repo:") ? (first.groupColor ?? cwd) : cwd;
   const pathId = useId();
   const shown = collapsed || compact;
   const [open, setOpen] = useState(false);
@@ -1067,13 +1098,13 @@ function GroupChip({ cwd, ids, hiddenIds, info, collapsed, onToggle, onMoveTo, o
         <Menu.Trigger {...props} openOnHover delay={CHIP_HOVER_DELAY_MS} onKeyDown={(e) => openContextMenuFromKey(e, e.currentTarget) && (keyOpenedAt.current = performance.now())}>
           {body}
         </Menu.Trigger>
-        <span id={pathId} hidden>{cwd}</span>
+        <span id={pathId} hidden>{path ?? name}</span>
         <Menu.Portal>
           <Menu.Positioner align="start" sideOffset={4} className="z-50">
             <Menu.Popup className={CHIP_POPUP} data-testid="tab-group-menu">
               <div className="flex flex-col px-2 py-1 text-xs" aria-hidden>
                 <span className="font-medium">{sub ?? name}</span>
-                <span className="truncate text-muted-foreground">{cwd}</span>
+                {path && <span className="truncate text-muted-foreground">{path}</span>}
               </div>
               <GroupTabRows ids={ids} info={info} rows={rows} />
             </Menu.Popup>
@@ -1106,10 +1137,10 @@ function GroupChip({ cwd, ids, hiddenIds, info, collapsed, onToggle, onMoveTo, o
           <TooltipTrigger aria-expanded={!collapsed} {...props} onClick={onToggle} onKeyDown={(e) => openContextMenuFromKey(e, e.currentTarget) && (keyOpenedAt.current = performance.now())}>
             {body}
           </TooltipTrigger>
-          <span id={pathId} hidden>{cwd}</span>
+          <span id={pathId} hidden>{path ?? name}</span>
           <TooltipContent className="flex-col items-start gap-0.5">
             <span className="font-medium">{sub ?? name}</span>
-            <span className="break-all opacity-80">{cwd}</span>
+            {path && <span className="break-all opacity-80">{path}</span>}
           </TooltipContent>
         </Tooltip>
       </ContextMenu.Trigger>
@@ -1222,6 +1253,7 @@ function Tab({
   const coarse = useTouchPrimary();
   // A pinned tab is its icon; the title editor needs the room.
   const narrow = pinned && !renaming;
+  const sideLabel = use(SideLabel)(t.cwd ?? "")?.label;
   const popup = useRef<HTMLDivElement>(null);
   // Dismissed (Escape, outside click): back to this tab; the trigger div is not focusable. Move and Close tab already focused a tab (refocus),
   // Rename and Delete… focused the title editor or the dialog: leave those. A closed tab has no button: nothing to do.
@@ -1234,7 +1266,7 @@ function Tab({
       <ContextMenu.Trigger
         className={cn(
           "group relative flex h-7 items-center rounded-md transition-colors",
-          narrow ? "w-9 min-w-9 max-w-9 shrink-0" : "w-56 min-w-24 max-w-56 shrink",
+          narrow ? (t.groupSides ? "min-w-9 max-w-28 shrink-0" : "w-9 min-w-9 max-w-9 shrink-0") : "w-56 min-w-24 max-w-56 shrink",
           // OpenCode separator: 1.5×12px bar 3.75px left of each tab, hidden at the first tab and beside the active or hovered one.
           "before:-left-[3.75px] before:absolute before:top-2 before:h-3 before:w-[1.5px] before:rounded-full before:bg-tab-separator data-first:before:hidden hover:before:hidden data-active:before:hidden [:hover+&]:before:hidden [[data-active]+&]:before:hidden",
           active ? "bg-secondary" : "hover:bg-secondary/70",
@@ -1264,11 +1296,11 @@ function Tab({
         data-testid="tab" data-part="tab"
         data-tab-id={id}
         data-state={s}
-        title={[STATUS_LABEL[s] ? tr("app.tabs.withStatus", { title: t.title, status: STATUS_LABEL[s] }) : t.title, t.worktree, t.path ?? t.cwd].filter(Boolean).join("\n")}
+        title={[STATUS_LABEL[s] ? tr("app.tabs.withStatus", { title: t.title, status: STATUS_LABEL[s] }) : t.title, ...sideNote(t, sideLabel), t.worktree, t.path ?? t.cwd].filter(Boolean).join("\n")}
       >
         {renaming ? (
           <div className="flex h-full min-w-0 flex-1 items-center gap-1.5 pr-1 pl-1.5">
-            <TabIcon s={s} cwd={t.cwd} kind={t.kind} path={t.path} />
+            <TabLead s={s} t={t} />
             <RenameInput title={t.title} onDone={onRenamed} fromMenu={menuRename} />
           </div>
         ) : (
@@ -1277,7 +1309,7 @@ function Tab({
             role="tab"
             aria-selected={active}
             tabIndex={focusable ? 0 : -1}
-            aria-label={pinned || splitDir || STATUS_LABEL[s] ? [t.title, pinned && tr("app.tabs.pinned"), splitDir && !splitHidden && tr("app.tabs.splitShown", { n: splitN ?? 2 }), STATUS_LABEL[s]].filter(Boolean).join(", ") + (splitHidden ? tr("app.tabs.hiddenNoRoom") : "") : undefined}
+            aria-label={pinned || splitDir || STATUS_LABEL[s] || sideNote(t, sideLabel).length ? [t.title, ...sideNote(t, sideLabel), pinned && tr("app.tabs.pinned"), splitDir && !splitHidden && tr("app.tabs.splitShown", { n: splitN ?? 2 }), STATUS_LABEL[s]].filter(Boolean).join(", ") + (splitHidden ? tr("app.tabs.hiddenNoRoom") : "") : undefined}
             className={cn(
               "flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md text-left font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
               pinned ? "justify-center px-0" : "pr-7 pl-1.5",
@@ -1288,7 +1320,7 @@ function Tab({
             // OpenCode: double click on the title renames.
             onDoubleClick={() => session && t.transcript !== false && onAction("rename-inline")}
           >
-            <TabIcon s={s} cwd={t.cwd} kind={t.kind} path={t.path} />
+            <TabLead s={s} t={t} />
             {splitDir && !pinned && (splitDir === "row" ? <Columns2Icon aria-hidden className="size-3 shrink-0 text-muted-foreground" data-testid="tab-split-mark" /> : <Rows2Icon aria-hidden className="size-3 shrink-0 text-muted-foreground" data-testid="tab-split-mark" />)}
             {!pinned && (t.titleLoading ? <TitleSkeleton title={t.title} /> : <span className="truncate leading-4">{t.title}</span>)}
           </button>
