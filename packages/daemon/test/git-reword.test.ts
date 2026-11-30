@@ -221,7 +221,7 @@ describe("gitReword rebase", () => {
     expect(run(r.dir, "stash", "list")).toBe("");
     noOperation(r.dir);
   });
-  it("a refused rebase whose clean-up fails never loses the local changes", async () => {
+  it("a refused rebase whose clean-up fails never loses the local changes", { tags: ["regression"] }, async () => {
     const r = repo();
     const original = head(r.dir);
     put(r.dir, "staged.txt", "precious\n");
@@ -247,7 +247,7 @@ describe("gitReword rebase", () => {
     expect(run(r.dir, "status", "--porcelain")).toBe(before);
     expect(readFileSync(join(r.dir, "staged.txt"), "utf8")).toBe("precious\n");
   });
-  it("a rebase that stays open when it cannot be aborted: the error names the temporary commit on the branch, rebase --abort first", async () => {
+  it("a rebase that stays open when it cannot be aborted: the error names the temporary commit on the branch, rebase --abort first", { tags: ["regression"] }, async () => {
     const r = repo();
     const original = head(r.dir);
     // The rebase fails midway (an untracked c.txt blocks the pick of c3) and stays open, and another git process holds the branch, so the abort and the reset fail.

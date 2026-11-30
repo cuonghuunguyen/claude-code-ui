@@ -843,7 +843,7 @@ it.each([
       expect(q("terminal-toggle")!.getAttribute("aria-pressed")).toBe("false");
     },
   ],
-])("GH-499: %s", async (_name, prepare, opener, check) => {
+])("GH-499: %s", { tags: ["regression"] }, async (_name, prepare, opener, check) => {
   await clickId("terminal-toggle");
   await prepare();
   await opener();
@@ -1177,7 +1177,7 @@ it.each([
       return () => clickId("pane-terminal");
     },
   ],
-])("%s screens: a click on the selected terminal pane tab focuses the shell (GH-374)", async (_name, setup) => {
+])("%s screens: a click on the selected terminal pane tab focuses the shell (GH-374)", { tags: ["regression"] }, async (_name, setup) => {
   const g = globalThis as { __termFocused?: number };
   const click = await setup();
   const before = g.__termFocused ?? 0;
@@ -1185,7 +1185,7 @@ it.each([
   await vi.waitFor(() => expect(g.__termFocused ?? 0).toBeGreaterThan(before));
 });
 
-it("a kept-mounted terminal revealed by Ctrl+`, New terminal or its pane tab takes the shell focus; a move before does not keep it quiet", async () => {
+it("a kept-mounted terminal revealed by Ctrl+`, New terminal or its pane tab takes the shell focus; a move before does not keep it quiet", { tags: ["regression"] }, async () => {
   localStorage.setItem("claude-ui.layout", JSON.stringify({ side: "right", areas: { side: ["changes", "files", "graph", "terminal"], bottom: [] } }));
   await rerender();
   await press({ key: "`", ctrlKey: true });
@@ -1979,7 +1979,7 @@ it("a session opened in Don't ask that goes to Auto mode with Shift+Tab and then
   }
 });
 
-it("a pending permission request keeps the Permission mode picker; changing the mode sends setPermissionMode and leaves the request pending (GH-145)", async () => {
+it("a pending permission request keeps the Permission mode picker; changing the mode sends setPermissionMode and leaves the request pending (GH-145)", { tags: ["regression"] }, async () => {
   const s = { ...session, model: "sonnet", permissionMode: "default", permissionModes: [...MODES] };
   const restore = await remount({
     "session.list": { sessions: [s], projects: ["/p/demo"] },
@@ -2106,7 +2106,7 @@ it.each([
   }
 });
 
-it("leaving and coming back to the graph tab keeps the panel mounted", async () => {
+it("leaving and coming back to the graph tab keeps the panel mounted", { tags: ["regression"] }, async () => {
   const restore = await remount({ "session.list": gitList, "git.status": { status: { branch: "main", added: 0, removed: 0, refs: "s1" } }, "git.refs": { refs: "s1" }, "git.log": { log: { commits: [], more: false, branches: ["refs/heads/main"], refs: "s1", head: "refs/heads/main" } } });
   try {
     const gitLogs = () => sent.filter((m) => m.type === "git.log").length;
@@ -2246,7 +2246,7 @@ describe("idle close: holds and background follows", () => {
     }
   });
 
-  it("a closed tab of an error session drops its view; the next list refresh follows it in the background again (GH-305)", async () => {
+  it("a closed tab of an error session drops its view; the next list refresh follows it in the background again (GH-305)", { tags: ["regression"] }, async () => {
     const restore = await remount({ "session.list": { sessions: [{ ...session, state: "error", live: false, lastActivity: Date.now() }], projects: ["/p/demo"] } });
     try {
       await closeActive();
@@ -2333,7 +2333,7 @@ describe("idle close: holds and background follows", () => {
     }
   });
 
-  it("reconnect (GH-760): background resubscribes and repos wait until the list replied and the shown session resubscribed", async () => {
+  it("reconnect (GH-760): background resubscribes and repos wait until the list replied and the shown session resubscribed", { tags: ["regression"] }, async () => {
     const many = Array.from({ length: 6 }, (_, i) => ({ ...other, id: `${String(i).padStart(8, "0")}-2222-3333-4444-555555555555`, cwd: "/p/other", state: "running" as const }));
     sent.length = 0;
     const restore = await remount({ "session.list": { sessions: [session, ...many], projects: ["/p/demo", "/p/other"] } });
@@ -5398,7 +5398,7 @@ describe("GH-397 Terminal in the main area", () => {
     }
   });
 
-  describe("terminal tabs of two folders (GH-491)", () => {
+  describe("terminal tabs of two folders (GH-491)", { tags: ["regression"] }, () => {
     const shells: Record<string, { id: string; title: string }[]> = {
       "/p/demo": [{ id: "t1a", title: "Terminal 1" }, { id: "t1b", title: "Terminal 2" }],
       "/p/other": [{ id: "t2a", title: "Terminal 1" }, { id: "t2b", title: "Terminal 2" }],
@@ -6731,7 +6731,7 @@ it("a session whose engine has no plan usage shows no plan account and no shell 
   }
 });
 
-describe("events applied as one batch (GH-760)", () => {
+describe("events applied as one batch (GH-760)", { tags: ["regression"] }, () => {
   const events = [
     { type: "event", sessionId: ID, seq: 1, part: { type: "user_text", id: "u1", text: "hello", images: [] } },
     { type: "event", sessionId: ID, seq: 2, part: { type: "session_state", id: "session_state", state: "running" } },

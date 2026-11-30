@@ -125,13 +125,13 @@ describe("prepareWslSide", () => {
     }
   });
 
-  it("a checksum mismatch falls back with the full sentence", async () => {
+  it("a checksum mismatch falls back with the full sentence", { tags: ["regression"] }, async () => {
     const g = go({ fetch: (async () => new Response("evil")) as unknown as typeof fetch });
     await g.result;
     expect(g.installs).toEqual([{ fallback: "the Node.js the host downloaded does not match its checksum (it was not used) and the host has no verified copy of it" }]);
   });
 
-  it("marks this version used, then prunes by the 7-day rule: a version used 2 days ago stays, one unused for 8 days goes", async () => {
+  it("marks this version used, then prunes by the 7-day rule: a version used 2 days ago stays, one unused for 8 days goes", { tags: ["regression"] }, async () => {
     const cacheRoot = sideRoot();
     for (const [v, days] of [["0.9.0", 2], ["0.8.0", 8]] as const) {
       mkdirSync(join(cacheRoot, v), { recursive: true });
@@ -144,7 +144,7 @@ describe("prepareWslSide", () => {
     expect(existsSync(join(cacheRoot, "1.0.0", ".used"))).toBe(true);
   });
 
-  it("this version is marked used before the parts are fetched", async () => {
+  it("this version is marked used before the parts are fetched", { tags: ["regression"] }, async () => {
     const cacheRoot = sideRoot();
     let markedAtFetch: boolean | undefined;
     const spy = (async () => ((markedAtFetch ??= existsSync(join(cacheRoot, "1.0.0", ".used"))), new Response("node"))) as unknown as typeof fetch;
@@ -227,7 +227,7 @@ describe("checkWslSide: the install method follows the distro's target and this 
     expect(r.facts).toMatchObject({ install: { method: "bundle" }, bundled: false, target: { arch: "x86_64", libc: "glibc" } });
   });
 
-  it("the parts fact: cold cache says download, every part file cached says cached; without a bundle source there is none", async () => {
+  it("the parts fact: cold cache says download, every part file cached says cached; without a bundle source there is none", { tags: ["regression"] }, async () => {
     const cacheRoot = join(dir("wsl-home-"), "claude-ui", "side");
     const d = pkgWith(true);
     const exec = async () => ({ code: 0, stdout: lines(["make=0", "python3=0", "cxx=0", "credentials=1", "package=1", ...glibc, "tar=1", "gzip=1", "git=1", "npm=1", "bundled=0", "installed=none"]), stderr: "" });

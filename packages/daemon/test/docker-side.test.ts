@@ -455,7 +455,7 @@ describe("prepareDockerSide: the host-assembled bundle", () => {
     utimesSync(join(d, ".used"), t, t);
   };
 
-  it("another version's parts used within 7 days survive a start; one unused for 8 days is removed; this version is marked used", async () => {
+  it("another version's parts used within 7 days survive a start; one unused for 8 days is removed; this version is marked used", { tags: ["regression"] }, async () => {
     const cacheRoot = sideRoot();
     oldVersion(cacheRoot, "0.9.0", 2);
     oldVersion(cacheRoot, "0.8.0", 8);
@@ -464,7 +464,7 @@ describe("prepareDockerSide: the host-assembled bundle", () => {
     expect(existsSync(join(cacheRoot, "1.0.0", ".used"))).toBe(true);
   });
 
-  it("two concurrent cold-cache starts of the same target both install from the bundle: one download per part, two tars copied, no .partial", async () => {
+  it("two concurrent cold-cache starts of the same target both install from the bundle: one download per part, two tars copied, no .partial", { tags: ["regression"] }, async () => {
     const cacheRoot = sideRoot();
     const urls: string[] = [];
     const counted = (async (u: string) => (urls.push(String(u)), new Response("node"))) as unknown as typeof fetch;
@@ -480,7 +480,7 @@ describe("prepareDockerSide: the host-assembled bundle", () => {
     expect(readdirSync(join(cacheRoot, "1.0.0", ".tmp"))).toEqual([]);
   });
 
-  it("the target probe docker exec fails: the fallback says the container did not answer the probe, with the cause", async () => {
+  it("the target probe docker exec fails: the fallback says the container did not answer the probe, with the cause", { tags: ["regression"] }, async () => {
     for (const [probe, why] of [
       [{ code: 1, stderr: "OCI runtime exec failed: exec failed" }, "the container did not answer the target probe (OCI runtime exec failed: exec failed)"],
       [{ code: null }, "the container did not answer the target probe (no answer in time)"],
@@ -493,13 +493,13 @@ describe("prepareDockerSide: the host-assembled bundle", () => {
     }
   });
 
-  it("a checksum mismatch falls back with the full sentence", async () => {
+  it("a checksum mismatch falls back with the full sentence", { tags: ["regression"] }, async () => {
     const g = go({ fetch: (async () => new Response("evil")) as unknown as typeof fetch });
     await g.result;
     expect(g.installs).toEqual([{ fallback: "the Node.js the host downloaded does not match its checksum (it was not used) and the host has no verified copy of it" }]);
   });
 
-  it("a cache the host cannot write falls back with could not keep, naming the folder", async () => {
+  it("a cache the host cannot write falls back with could not keep, naming the folder", { tags: ["regression"] }, async () => {
     const home = dir("home-");
     mkdirSync(join(home, "claude-ui"), { recursive: true });
     writeFileSync(join(home, "claude-ui", "side"), "a file where the cache folder should be");
@@ -509,7 +509,7 @@ describe("prepareDockerSide: the host-assembled bundle", () => {
     expect(g.installs).toEqual([{ fallback: expect.stringMatching(/^the host could not keep .* in its cache /) }]);
   });
 
-  it("this version is marked used before the parts are fetched (a slow cold download must not let another hub prune it)", async () => {
+  it("this version is marked used before the parts are fetched (a slow cold download must not let another hub prune it)", { tags: ["regression"] }, async () => {
     const cacheRoot = sideRoot();
     let markedAtFetch: boolean | undefined;
     const spy = (async () => ((markedAtFetch ??= existsSync(join(cacheRoot, "1.0.0", ".used"))), new Response("node"))) as unknown as typeof fetch;
@@ -517,7 +517,7 @@ describe("prepareDockerSide: the host-assembled bundle", () => {
     expect(markedAtFetch).toBe(true);
   });
 
-  it("a tar that cannot be assembled falls back to npm with a full-sentence reason", async () => {
+  it("a tar that cannot be assembled falls back to npm with a full-sentence reason", { tags: ["regression"] }, async () => {
     const cacheRoot = sideRoot();
     mkdirSync(join(cacheRoot, "1.0.0"), { recursive: true });
     writeFileSync(join(cacheRoot, "1.0.0", ".tmp"), "a file where the tar folder should be");
@@ -528,7 +528,7 @@ describe("prepareDockerSide: the host-assembled bundle", () => {
     expect(g.installs.at(-1)).toEqual({ fallback: expect.stringMatching(/^the host could not assemble the bundle tar \(.+\)$/) });
   });
 
-  it("a .tmp tar older than an hour is removed before assembling; a fresh one stays", async () => {
+  it("a .tmp tar older than an hour is removed before assembling; a fresh one stays", { tags: ["regression"] }, async () => {
     const cacheRoot = sideRoot();
     const tmpDir = join(cacheRoot, "1.0.0", ".tmp");
     mkdirSync(tmpDir, { recursive: true });
@@ -558,7 +558,7 @@ describe("checkDockerSide: the bundle's parts fact", () => {
     return checkDockerSide({ name: "dev", pkgDir: pkgSide(o.side), key: "1.0.0-1", exec: f.exec, bundle: o.cacheRoot ? { cacheRoot: o.cacheRoot, version: "1.0.0", parts: () => [{ file: "node.tar.gz", label: "Node.js", url: "https://n/node", sha256: "x" }] } : undefined });
   };
 
-  it("every part file in the cache: cached; a cold cache: download; nothing is downloaded or written", async () => {
+  it("every part file in the cache: cached; a cold cache: download; nothing is downloaded or written", { tags: ["regression"] }, async () => {
     const cacheRoot = join(dir("home-"), "claude-ui", "side");
     const cold = await check({ cacheRoot });
     expect(cold.facts.install).toEqual({ method: "bundle", parts: "download" });
@@ -568,7 +568,7 @@ describe("checkDockerSide: the bundle's parts fact", () => {
     expect((await check({ cacheRoot })).facts.install).toEqual({ method: "bundle", parts: "cached" });
   });
 
-  it("no bundle source or the npm method: no parts field", async () => {
+  it("no bundle source or the npm method: no parts field", { tags: ["regression"] }, async () => {
     expect((await check({})).facts.install).toEqual({ method: "bundle" });
     const npm = await check({ cacheRoot: dir("home-"), side: false });
     expect(npm.facts.install).toMatchObject({ method: "npm" });

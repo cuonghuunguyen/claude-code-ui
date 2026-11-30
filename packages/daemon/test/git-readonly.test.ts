@@ -252,10 +252,10 @@ describe("tracked deny-listed files (GH-282)", () => {
 });
 
 describe("gitReadOnly", () => {
-  it.each(low)("low: %s", (command) => expect(gitReadOnly({ command }, cwd)).toBe(true));
-  it.each(high)("high: %j", (command) => expect(gitReadOnly({ command }, cwd)).toBe(false));
+  it.each(low)("low: %s", { tags: ["regression"] }, (command) => expect(gitReadOnly({ command }, cwd)).toBe(true));
+  it.each(high)("high: %j", { tags: ["regression"] }, (command) => expect(gitReadOnly({ command }, cwd)).toBe(false));
 
-  it("an input that is not a plain command is refused", () => {
+  it("an input that is not a plain command is refused", { tags: ["regression"] }, () => {
     expect(gitReadOnly({ command: 1 }, cwd)).toBe(false);
     expect(gitReadOnly({ command: "git status", run_in_background: true }, cwd)).toBe(false);
     expect(gitReadOnly({ command: "git status", dangerouslyDisableSandbox: true }, cwd)).toBe(false);
@@ -268,12 +268,12 @@ describe("gitReadOnly", () => {
     expect(gitReadOnly({ command: "git status", description: "d", timeout: 5000 }, cwd)).toBe(true);
   });
 
-  it("a cwd without its own .git is refused: git would find a parent repository", () => {
+  it("a cwd without its own .git is refused: git would find a parent repository", { tags: ["regression"] }, () => {
     expect(gitReadOnly({ command: "git status" }, bare)).toBe(false);
     expect(gitReadOnly({ command: "git status" }, join(root, "gone"))).toBe(false);
   });
 
-  describe("repository config that names a program or hook folder inside the worktree (GH-163 review)", () => {
+  describe("repository config that names a program or hook folder inside the worktree (GH-163 review)", { tags: ["regression"] }, () => {
     const withConfig = (name: string, ...kv: string[]) => {
       const d = repo(join(root, name));
       for (let i = 0; i < kv.length; i += 2) git(d, "config", kv[i]!, kv[i + 1]!);
@@ -374,14 +374,14 @@ describe("gitReadOnly", () => {
     });
   });
 
-  it("through tier(): low only with the shell cwd pinned", () => {
+  it("through tier(): low only with the shell cwd pinned", { tags: ["regression"] }, () => {
     expect(tier("Bash", { command: "git status" }, { cwd, bashCwdPinned: true })).toBe("low");
     expect(tier("Bash", { command: "git status" }, { cwd })).toBe("high");
     expect(tier("Bash", { command: "git status" }, { cwd, bashCwdPinned: true, blockedPath: "x" })).toBe("high");
   });
 });
 
-describe("the git thread fails closed and recovers (GH-163 round 5 review m1-m3)", () => {
+describe("the git thread fails closed and recovers (GH-163 round 5 review m1-m3)", { tags: ["regression"] }, () => {
   const defaults = { script: gitThreadConfig.script, queueTimeoutMs: gitThreadConfig.queueTimeoutMs, walkDeadlineMs: gitThreadConfig.walkDeadlineMs };
   afterEach(() => {
     Object.assign(gitThreadConfig, defaults);

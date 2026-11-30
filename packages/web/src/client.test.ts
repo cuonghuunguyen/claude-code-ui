@@ -221,7 +221,7 @@ describe("redial on wake", () => {
     d.stop();
   });
 
-  it("a wake while a dial is still in flight and then fails redials at once instead of sitting out the backoff", async () => {
+  it("a wake while a dial is still in flight and then fails redials at once instead of sitting out the backoff", { tags: ["regression"] }, async () => {
     const d = await daemon();
     d.state.refuse = true;
     d.state.hold = true;
@@ -339,7 +339,7 @@ describe("redial on wake", () => {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-describe("batched apply of received messages (GH-760)", () => {
+describe("batched apply of received messages (GH-760)", { tags: ["regression"] }, () => {
   const ev = (seq: number) => ({ type: "event", sessionId: "s", seq, part: { type: "text", id: `p${seq}`, text: "x" } });
   /** A daemon whose first socket runs `onSocket`; every message the client sends is kept. */
   async function daemon(onSocket: (s: ServerSocket) => void) {

@@ -38,7 +38,7 @@ const click = (init: MouseEventInit = {}) => {
 };
 const items = () => [...document.querySelectorAll<HTMLElement>("[role=menuitem]")];
 
-it("a previewable artifact link opens Preview / Open in tab / Open on claude.ai", async () => {
+it("a previewable artifact link opens Preview / Open in tab / Open on claude.ai", { tags: ["regression"] }, async () => {
   await card(() => {});
   const e = click();
   expect(e.defaultPrevented).toBe(true);
@@ -50,7 +50,7 @@ it("a previewable artifact link opens Preview / Open in tab / Open on claude.ai"
   expect(a.rel).toContain("noopener");
 });
 
-it("Preview expands the inline preview", async () => {
+it("Preview expands the inline preview", { tags: ["regression"] }, async () => {
   await card(() => {});
   expect(el.querySelector("[data-testid=artifact-preview-toggle]")).not.toBeNull();
   click();
@@ -60,7 +60,7 @@ it("Preview expands the inline preview", async () => {
   expect(el.textContent).toContain("Hide preview");
 });
 
-it("Open in tab calls the ArtifactTabContext with the part id", async () => {
+it("Open in tab calls the ArtifactTabContext with the part id", { tags: ["regression"] }, async () => {
   const tab = vi.fn();
   await card(tab);
   click();
@@ -69,7 +69,7 @@ it("Open in tab calls the ArtifactTabContext with the part id", async () => {
   expect(tab).toHaveBeenCalledWith("p1");
 });
 
-it("Escape returns the focus to the link", async () => {
+it("Escape returns the focus to the link", { tags: ["regression"] }, async () => {
   await card(() => {});
   link().focus();
   click({ detail: 0 });
@@ -80,13 +80,13 @@ it("Escape returns the focus to the link", async () => {
   expect(document.activeElement).toBe(link());
 });
 
-it("Ctrl / Cmd / Shift / Alt click is not intercepted", async () => {
+it("Ctrl / Cmd / Shift / Alt click is not intercepted", { tags: ["regression"] }, async () => {
   await card(() => {});
   for (const m of ["ctrlKey", "metaKey", "shiftKey", "altKey"]) expect(click({ [m]: true }).defaultPrevented).toBe(false);
   expect(items()).toEqual([]);
 });
 
-it("without ArtifactTabContext the link is a plain new-tab link; a non-html publish keeps the plain link", async () => {
+it("without ArtifactTabContext the link is a plain new-tab link; a non-html publish keeps the plain link", { tags: ["regression"] }, async () => {
   await card(undefined);
   expect(click().defaultPrevented).toBe(false);
   expect(link().getAttribute("aria-haspopup")).toBeNull();
@@ -94,7 +94,7 @@ it("without ArtifactTabContext the link is a plain new-tab link; a non-html publ
   expect(click().defaultPrevented).toBe(false);
 });
 
-it("ArtifactPreview: a controlled open follows the prop", async () => {
+it("ArtifactPreview: a controlled open follows the prop", { tags: ["regression"] }, async () => {
   await render(
     <ArtifactPreviewContext value={load}>
       <ArtifactPreview partId="p1" title="T" open />

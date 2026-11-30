@@ -178,8 +178,8 @@ const usable = (rows: Case[]) => rows.filter((c) => canSymlink || !needsSymlink(
 
 describe("tier", () => {
   if (!canSymlink) it.skip(`${low.concat(high, highPinned).filter(needsSymlink).length} rows that follow a symlink: ${NO_SYMLINK}`, () => {});
-  it.each(usable(low))("low: %s", (_, tool, input, ctx) => expect(tier(tool, input, { cwd, ...ctx })).toBe("low"));
-  it.each(usable(high))("high: %s", (_, tool, input, ctx) => expect(tier(tool, input, { cwd, ...ctx })).toBe("high"));
+  it.each(usable(low))("low: %s", { tags: ["regression"] }, (_, tool, input, ctx) => expect(tier(tool, input, { cwd, ...ctx })).toBe("low"));
+  it.each(usable(high))("high: %s", { tags: ["regression"] }, (_, tool, input, ctx) => expect(tier(tool, input, { cwd, ...ctx })).toBe("high"));
   it.each(usable(highPinned))("high pinned: %s", (_, tool, input, ctx) => expect(tier(tool, input, { cwd, bashCwdPinned: true, ...ctx })).toBe("high"));
 
   it("a UNC or device path is high without a file call on Windows (GH-282)", () => {

@@ -1,4 +1,4 @@
-// @module-tag user-visible
+// @module-tag contract
 // The OpenCode 2 part mapper: a turn read live and the same turn read from storage give the same part ids (a restore replaces the live parts instead of adding to them).
 import { expect, it } from "vitest";
 import type { Part } from "@claude-ui/protocol";

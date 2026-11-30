@@ -46,7 +46,7 @@ describe("OpenCode agents", () => {
     expect(denialsOf([r("edit", "*", "ask"), r("edit", "*", "deny"), r("edit", "plans/*.md", "allow"), r("webfetch", "*", "allow")])).toEqual([r("edit", "*", "deny"), r("edit", "plans/*.md", "allow")]);
   });
 
-  it("GH-1057: a deny on permission * keeps the agent's later exceptions for other permissions, in the agent's order", () => {
+  it("GH-1057: a deny on permission * keeps the agent's later exceptions for other permissions, in the agent's order", { tags: ["regression"] }, () => {
     const perm = [r("*", "*", "deny"), r("bash", "git *", "ask"), r("read", "*", "allow")];
     expect(denialsOf(perm)).toEqual(perm);
     // The tail after the always rules repeats them in order: git asks and read is allowed, not denied.
@@ -56,7 +56,7 @@ describe("OpenCode agents", () => {
     expect(denialsOf([r("read", "*", "allow"), r("bash", "*", "deny"), r("edit", "*", "ask")])).toEqual([r("bash", "*", "deny")]);
   });
 
-  it("GH-713: Always allow holds under an agent's ask rule after its deny; a later deny still wins", () => {
+  it("GH-713: Always allow holds under an agent's ask rule after its deny; a later deny still wins", { tags: ["regression"] }, () => {
     const perm = [r("bash", "*", "deny"), r("bash", "git *", "ask"), r("bash", "git push --force*", "deny"), r("bash", "rm *", "deny")];
     const always = [r("bash", "git status *", "allow"), r("bash", "git push *", "allow"), r("bash", "rm -rf *", "allow")];
     const block = flat(modeBlock("default", always, denialsOf(perm), { agent: "ops" }));
@@ -69,7 +69,7 @@ describe("OpenCode agents", () => {
     ]);
   });
 
-  it("GH-713: several always rules under different asks all hold, in either click order", () => {
+  it("GH-713: several always rules under different asks all hold, in either click order", { tags: ["regression"] }, () => {
     const perm = [r("bash", "*", "deny"), r("bash", "git *", "ask"), r("bash", "npm *", "ask")];
     const act = (block: string[], cmd: string) => {
       const rules = block.map((x) => x.split(":")).filter((x) => x[0] === "bash");

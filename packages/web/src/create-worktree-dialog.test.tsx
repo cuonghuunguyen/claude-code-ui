@@ -132,7 +132,7 @@ it("Branch: rows with Local / Remote, a branch in another worktree is disabled, 
   expect(localStorage.getItem("claude-ui.worktreeSource")).toBe("branch");
 });
 
-it("Branch: a branch whose folder cannot be cut below 64 characters without cutting its ticket key shows the problem and cannot be submitted", async () => {
+it("Branch: a branch whose folder cannot be cut below 64 characters without cutting its ticket key shows the problem and cannot be submitted", { tags: ["regression"] }, async () => {
   const { calls } = mount({ long: true });
   await flush();
   await click(q("create-worktree-tab-branch"));
@@ -276,7 +276,7 @@ it("Ticket: a pull request whose branch names no key says so", async () => {
   expect(document.body.textContent).toContain("The branch of pull request #7 (feat/remote) names no ticket key");
 });
 
-it("a plain branch list that arrives after the fetched one does not replace it", async () => {
+it("a plain branch list that arrives after the fetched one does not replace it", { tags: ["regression"] }, async () => {
   const gates: Record<string, (v: unknown) => void> = {};
   const request = vi.fn((m: Request) => {
     if (m.type === "worktree.branches") return new Promise((r) => (gates[m.fetch ? "fetched" : "plain"] = r));
@@ -322,7 +322,7 @@ it("Ticket: a Project's Jira overrides give the search its project, the branch t
   expect(q<HTMLInputElement>("create-worktree-ticket-branch")!.value).toBe("PRJ-1/login-fails-on-safari");
 });
 
-it("Ticket: with a Hub of the previous version (no per-origin tokens, project ignored) the tab uses the global template and filter, like its search (GH-915)", async () => {
+it("Ticket: with a Hub of the previous version (no per-origin tokens, project ignored) the tab uses the global template and filter, like its search (GH-915)", { tags: ["regression"] }, async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   const overrides = { local: { [R]: { jira: { url: "https://jira.example.com", template: "{key}/{summary}", jql: "project = PRJ" } } } };
   mount({ jira: true, overrides, noTickets: true });

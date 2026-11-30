@@ -228,7 +228,7 @@ it("usage-limit row: selecting shows Cancel continue, which calls onCancelContin
   expect(cancelContinue).toHaveBeenCalledWith("l");
 });
 
-it("usage-limit row without a scheduled continue (auto-continue off): Open session, no Cancel continue", async () => {
+it("usage-limit row without a scheduled continue (auto-continue off): Open session, no Cancel continue", { tags: ["regression"] }, async () => {
   const s: State = { list: [item("l", { state: "idle" })], views: { l: view([{ type: "limit_stop", id: "limit_stop", stopped: true, resetsAt: Date.now() + 60_000 }]) } };
   await render(s);
   expect(rows()[0]!.dataset.kind).toBe("limit");
@@ -355,7 +355,7 @@ const nested = (): State => ({
 const group = () => el.querySelector<HTMLElement>('[data-testid="focus-group"]');
 const toggle = () => el.querySelector<HTMLButtonElement>('[data-testid="focus-group-toggle"]')!;
 
-it("a worker's row nests under its coordinator's parent row; a closed worker's row is hidden", async () => {
+it("a worker's row nests under its coordinator's parent row; a closed worker's row is hidden", { tags: ["regression"] }, async () => {
   localStorage.clear();
   await render(nested());
   expect(group()!.querySelectorAll('[data-testid="focus-row"]')).toHaveLength(1);
@@ -366,7 +366,7 @@ it("a worker's row nests under its coordinator's parent row; a closed worker's r
   expect(toggle().className).toContain("max-md:min-h-11");
 });
 
-it("collapsing the group hides the worker rows, is kept in this browser and restored on remount", async () => {
+it("collapsing the group hides the worker rows, is kept in this browser and restored on remount", { tags: ["regression"] }, async () => {
   localStorage.clear();
   await render(nested());
   await act(async () => toggle().click());
@@ -381,7 +381,7 @@ it("collapsing the group hides the worker rows, is kept in this browser and rest
   expect(JSON.parse(localStorage.getItem("claude-ui.focusCollapsed")!)).toEqual([]);
 });
 
-it("a coordinator with its own row shows it with the chevron beside it, outside the row button", async () => {
+it("a coordinator with its own row shows it with the chevron beside it, outside the row button", { tags: ["regression"] }, async () => {
   localStorage.clear();
   const s = nested();
   s.list[0]!.state = "needs_input";
@@ -403,7 +403,7 @@ const withChip = (): State => ({
 const chip = () => el.querySelector<HTMLButtonElement>('[data-testid="focus-suggestion"]');
 const draftKey = "claude-ui.draft.f";
 
-it("a finished row shows the Next for you chip; a click saves the suggestion as the draft and opens the session", async () => {
+it("a finished row shows the Next for you chip; a click saves the suggestion as the draft and opens the session", { tags: ["regression"] }, async () => {
   localStorage.clear();
   open.mockClear();
   await render(withChip());
@@ -416,7 +416,7 @@ it("a finished row shows the Next for you chip; a click saves the suggestion as 
   expect(open).toHaveBeenCalledWith("f");
 });
 
-it("with a draft the suggestion is appended after a blank line", async () => {
+it("with a draft the suggestion is appended after a blank line", { tags: ["regression"] }, async () => {
   localStorage.clear();
   await render(withChip());
   saveDraft("f", "fix the typo");
@@ -424,7 +424,7 @@ it("with a draft the suggestion is appended after a blank line", async () => {
   expect(loadDraft("f")).toBe("fix the typo\n\nrun the tests");
 });
 
-it("no chip without a suggestion", async () => {
+it("no chip without a suggestion", { tags: ["regression"] }, async () => {
   const s = withChip();
   s.views.f = view([{ type: "session_state", id: "st", state: "running" }, { type: "session_state", id: "st", state: "idle" }]);
   await render(s);
@@ -432,7 +432,7 @@ it("no chip without a suggestion", async () => {
 });
 
 // ---- GH-305: finished row of a closed session without a view (after a daemon restart) ----
-it("a closed unread session without a view shows a Finished row; its detail has the title, project and Open session", async () => {
+it("a closed unread session without a view shows a Finished row; its detail has the title, project and Open session", { tags: ["regression"] }, async () => {
   open.mockClear();
   await render({ list: [item("z", { state: "closed", lastActivity: NOW })], views: {}, unread: ["z"] });
   expect(rows().map((r) => r.dataset.kind)).toEqual(["finished"]);
@@ -443,7 +443,7 @@ it("a closed unread session without a view shows a Finished row; its detail has 
   expect(open).toHaveBeenCalledWith("z");
 });
 
-it("rows of closed workers are neither shown nor counted: section count, subtitle and the +N more count match the shown rows", async () => {
+it("rows of closed workers are neither shown nor counted: section count, subtitle and the +N more count match the shown rows", { tags: ["regression"] }, async () => {
   const list = [item("c", { state: "idle", coordinator: true, lastActivity: NOW }), item("w1", { coordinatorId: "c", lastActivity: NOW }), ...[1, 2, 3, 4, 5, 6].map((n) => item(`x${n}`, { coordinatorId: "c", state: "closed", lastActivity: NOW })), item("f", { state: "closed", lastActivity: NOW })];
   await render({ list, views: { w1: view([bash("r1", "ls", NOW - 5000)]) }, unread: ["f", ...[1, 2, 3, 4, 5, 6].map((n) => `x${n}`)] });
   expect(el.textContent).toContain("Needs you · 1");

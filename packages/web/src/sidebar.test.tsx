@@ -322,7 +322,7 @@ it("each project splits its sessions under OpenCode's day headers", async () => 
   expect(groups().map(days)).toEqual([["Today", "Older"], ["Recent sessions"]]);
 });
 
-it("a tab switch re-renders only the rows that lose or get the active mark, not every row (GH-51)", async () => {
+it("a tab switch re-renders only the rows that lose or get the active mark, not every row (GH-51)", { tags: ["regression"] }, async () => {
   const el = document.createElement("div");
   document.body.append(el);
   root = createRoot(el);
@@ -1601,7 +1601,7 @@ describe("status of a project's side (GH-458)", () => {
     expect(act).toHaveBeenLastCalledWith("wsl:U", "needed");
   });
 
-  it("projects of one failing side share one status line, under the first listed one; Details shows the tool output (GH-617)", async () => {
+  it("projects of one failing side share one status line, under the first listed one; Details shows the tool output (GH-617)", { tags: ["regression"] }, async () => {
     const act = vi.fn();
     const message = "Installing claude-ui in SSH: box failed. Check its network and npm, then retry.\nnpm ERR! 403 Forbidden";
     const ssh = { id: "ssh:box", label: "SSH: box", state: "error", message } as never;
@@ -1622,7 +1622,7 @@ describe("status of a project's side (GH-458)", () => {
     expect(el.querySelector('[data-testid="sidebar-side-details"]')?.textContent).toBe("npm ERR! 403 Forbidden");
   });
 
-  it("an opened Details stays open when a Retry shows Starting… and the error returns (GH-640)", async () => {
+  it("an opened Details stays open when a Retry shows Starting… and the error returns (GH-640)", { tags: ["regression"] }, async () => {
     const err = { id: "ssh:box", label: "SSH: box", state: "error", message: "Installing claude-ui in SSH: box failed. Check its network and npm, then retry.\nnpm ERR! 403 Forbidden" };
     const el = document.createElement("div");
     document.body.append(el);

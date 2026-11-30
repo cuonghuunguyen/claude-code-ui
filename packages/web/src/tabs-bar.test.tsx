@@ -335,7 +335,7 @@ it("a tab with no transcript yet does not rename on double click", async () => {
   expect(onAction).not.toHaveBeenCalled();
 });
 
-it("a tab switch re-renders only the tabs that lose or get the selection (GH-51)", async () => {
+it("a tab switch re-renders only the tabs that lose or get the selection (GH-51)", { tags: ["regression"] }, async () => {
   const el = document.createElement("div");
   document.body.append(el);
   root = createRoot(el);

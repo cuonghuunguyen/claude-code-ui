@@ -42,7 +42,7 @@ function mount() {
   return { onSelect, bar, openList, closeList };
 }
 
-it("phone: the New session tab turning into the session its first prompt created keeps that session shown", async () => {
+it("phone: the New session tab turning into the session its first prompt created keeps that session shown", { tags: ["regression"] }, async () => {
   const { onSelect, bar, openList, closeList } = mount();
   await bar(["a", "b"], "a");
   let tabs = ["a", "b", NEW_TAB];
@@ -58,7 +58,7 @@ it("phone: the New session tab turning into the session its first prompt created
   expect(onSelect).not.toHaveBeenCalled();
 });
 
-it("phone: a /clear that puts the active tab on a new session keeps that session shown", async () => {
+it("phone: a /clear that puts the active tab on a new session keeps that session shown", { tags: ["regression"] }, async () => {
   const { onSelect, bar, openList, closeList } = mount();
   // The switcher mounts on Beta, then the user goes to Alpha.
   await bar(["a", "b", "c"], "b");
@@ -73,7 +73,7 @@ it("phone: a /clear that puts the active tab on a new session keeps that session
   expect(onSelect).not.toHaveBeenCalled();
 });
 
-it("phone: a tap on a row of the switcher still switches to its tab", async () => {
+it("phone: a tap on a row of the switcher still switches to its tab", { tags: ["regression"] }, async () => {
   const { onSelect, bar, openList } = mount();
   await bar(["a", "b", "c"], "a");
   await openList();
@@ -85,7 +85,7 @@ it("phone: a tap on a row of the switcher still switches to its tab", async () =
   expect(onSelect).toHaveBeenCalledExactlyOnceWith("c");
 });
 
-it("phone: Enter on a highlighted row of the switcher switches to its tab", async () => {
+it("phone: Enter on a highlighted row of the switcher switches to its tab", { tags: ["regression"] }, async () => {
   const { onSelect, bar, openList } = mount();
   await bar(["a", "b", "c"], "a");
   await openList();

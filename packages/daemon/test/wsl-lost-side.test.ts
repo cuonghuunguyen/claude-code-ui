@@ -1,4 +1,5 @@
 // @module-tag user-visible
+// @module-tag regression
 // GH-298: a side lost after a git call was sent never re-runs a non-idempotent command via wsl.exe.
 import { describe, expect, it, vi } from "vitest";
 import type { GitRunOptions } from "../src/git-runner.ts";

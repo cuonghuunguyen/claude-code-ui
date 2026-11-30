@@ -157,7 +157,7 @@ describe("inline_task group", () => {
       await call({ prompt: "p", files: ["a.ts"], tools: ["Bash"] });
       expect(calls[3]!.spec.tools).toEqual(["Bash"]);
     });
-    it("appends files in order while they fit, leaves out the first that does not and every later one that does not", async () => {
+    it("appends files in order while they fit, leaves out the first that does not and every later one that does not", { tags: ["regression"] }, async () => {
       const { call, calls } = make();
       writeFileSync(join(cwd, "half.txt"), "h".repeat(INLINE_FILES_BUDGET_BYTES / 2 + 1));
       await call({ prompt: "p", files: ["half.txt", "half.txt", "a.ts"] });

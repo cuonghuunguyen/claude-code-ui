@@ -34,7 +34,7 @@ describe("planDirs (the CLI's plan folders)", () => {
     expect(planDirs(claude, cwd, own(cwd))).toEqual([join(claude, "plans")]);
   });
 
-  it.skipIf(process.platform === "win32")("a session in a linked worktree reads the main checkout's local file, which wins over the worktree's own", async () => {
+  it.skipIf(process.platform === "win32")("a session in a linked worktree reads the main checkout's local file, which wins over the worktree's own", { tags: ["regression"] }, async () => {
     const claude = tmp();
     const main = realpathSync(tmp());
     git(main, "init", "-q");

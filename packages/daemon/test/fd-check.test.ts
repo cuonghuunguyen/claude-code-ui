@@ -65,11 +65,11 @@ describe("sameFile", () => {
 });
 
 describe("readdirChecked", () => {
-  it("returns the entries of a canonical in-root folder", () => {
+  it("returns the entries of a canonical in-root folder", { tags: ["regression"] }, () => {
     expect(readdirChecked(join(root, "d")).map((e) => e.name)).toEqual(["a.txt"]);
   });
 
-  it.skipIf(process.platform === "win32")("throws ECHANGED when the folder is a link", () => {
+  it.skipIf(process.platform === "win32")("throws ECHANGED when the folder is a link", { tags: ["regression"] }, () => {
     const canonical = join(root, "d");
     renameSync(canonical, join(root, "d0"));
     symlinkSync(join(outside, "d"), canonical);

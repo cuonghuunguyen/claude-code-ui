@@ -50,12 +50,12 @@ describe("asideDisallowed", () => {
 describe("portListening", () => {
   const listen = () => new Promise<ReturnType<typeof createServer>>((r) => { const s = createServer(); s.listen(0, "127.0.0.1", () => r(s)); });
   const portOf = (s: ReturnType<typeof createServer>) => (s.address() as { port: number }).port;
-  it("true for a port with a listening server", async () => {
+  it("true for a port with a listening server", { tags: ["regression"] }, async () => {
     const s = await listen();
     expect(await portListening(portOf(s))).toBe(true);
     s.close();
   });
-  it("false for a closed port", async () => {
+  it("false for a closed port", { tags: ["regression"] }, async () => {
     const s = await listen();
     const port = portOf(s);
     await new Promise((r) => s.close(r));

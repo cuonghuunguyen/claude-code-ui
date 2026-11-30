@@ -123,7 +123,7 @@ describe("runInlineClaude options", () => {
     await none.done;
     expect(none.optionsSeen[0]!.permissionMode).toBe("default");
   });
-  it("stores every streamed step for a restore and waits for the write before it returns", async () => {
+  it("stores every streamed step for a restore and waits for the write before it returns", { tags: ["regression"] }, async () => {
     const kept: string[] = [];
     let flushed = false;
     const msgs = [assistant("m1", [toolUse("t1", "Grep", { pattern: "foo" })]), toolResult("t1"), assistant("m2", [text("done")]), result()];
@@ -138,12 +138,12 @@ describe("runInlineClaude options", () => {
     await a.done;
     expect(a.optionsSeen[0]!.model).toBe("sonnet");
   });
-  it("copies only allow, deny and ask of the parent's effective permissions and its PreToolUse hooks; other hook events dropped", async () => {
+  it("copies only allow, deny and ask of the parent's effective permissions and its PreToolUse hooks; other hook events dropped", { tags: ["regression"] }, async () => {
     const { done, optionsSeen } = run({ messages: [result()] });
     await done;
     expect(optionsSeen[0]!.settings).toEqual({ permissions: { allow: ["Read(*)"], deny: ["Bash(rm:*)"], ask: ["Edit"] }, hooks: { PreToolUse: HOOKS }, disableAllHooks: false });
   });
-  it("without usable parent permissions or PreToolUse hooks all hooks are off (grants and mode still pass)", async () => {
+  it("without usable parent permissions or PreToolUse hooks all hooks are off (grants and mode still pass)", { tags: ["regression"] }, async () => {
     for (const s of [{ settingsError: true }, { settings: {} }, { settings: { effective: { permissions: "x" } } }, { settings: { effective: { hooks: { SessionStart: HOOKS, PreToolUse: [] } } } }, { settings: { effective: { disableAllHooks: true, hooks: { PreToolUse: HOOKS } } } }, { noParent: true }]) {
       const { done, optionsSeen } = run({ messages: [result()], ...s });
       await done;
@@ -353,7 +353,7 @@ describe("runInlineClaude limits and stops", () => {
     const b = await run({ messages: [assistant("m1", [text("q")])], throwAfter: new Error("CLI died") }).done;
     expect(b).toMatchObject({ status: "error", error: "CLI died", text: "q" });
   });
-  it("a run that ends in error after a denied Bash step: status denied naming the step, with the last 5 steps; one that finishes despite the denial stays done", async () => {
+  it("a run that ends in error after a denied Bash step: status denied naming the step, with the last 5 steps; one that finishes despite the denial stays done", { tags: ["regression"] }, async () => {
     const denials = [{ tool_name: "Bash", tool_use_id: "t6", tool_input: { command: "rm -rf build" } }];
     const calls = [1, 2, 3, 4, 5, 6].map((n) => assistant(`m${n}`, [toolUse(`t${n}`, "Bash", { command: `step ${n}` })]));
     const a = await run({ messages: [...calls, toolResult("t6", "No", true), result({ subtype: "error_during_execution", is_error: true, errors: ["[ede_diagnostic] stop_reason=tool_use"], permission_denials: denials })] }).done;
@@ -440,7 +440,7 @@ describe("ClaudeSession inline runs", () => {
     expect(seen!.disallowedTools).toEqual(expect.arrayContaining(["Edit", "Write", "NotebookEdit"]));
     await s.close();
   });
-  it.skipIf(!canSymlink)("a worker's inline run gets the worker's shared scratch folder as a working directory (GH-792)", async () => {
+  it.skipIf(!canSymlink)("a worker's inline run gets the worker's shared scratch folder as a working directory (GH-792)", { tags: ["regression"] }, async () => {
     const { Session } = await import("../src/session.ts");
     const { wt, shared } = sharedFixture();
     let n = 0;

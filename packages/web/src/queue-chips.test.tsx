@@ -93,7 +93,7 @@ it("a bash item shows !; labels start with ! ", async () => {
   expect(promptRow!.textContent).not.toContain("!");
 });
 
-it("bashWait disables Send now of bash rows only, with the reason as title; click does nothing", async () => {
+it("bashWait disables Send now of bash rows only, with the reason as title; click does nothing", { tags: ["regression"] }, async () => {
   const onSendNow = vi.fn();
   const el = await render(<QueueChips items={[{ ...item("a", "ls"), bash: true }, item("b", "prose")]} bashWait="Runs when the turn ends" onSendNow={onSendNow} onEdit={() => {}} onDelete={() => {}} />);
   const bash = el.querySelector('[aria-label="Send now: ! ls"]')!;
@@ -107,7 +107,7 @@ it("bashWait disables Send now of bash rows only, with the reason as title; clic
   expect(onSendNow).toHaveBeenCalledWith("b");
 });
 
-it("GH-443: a failed bash item shows why it did not run", async () => {
+it("GH-443: a failed bash item shows why it did not run", { tags: ["regression"] }, async () => {
   const el = await render(<QueueChips items={[{ ...item("a", "ls"), bash: true, error: "outside the allowlisted roots: /x" }, item("b", "ok")]} onSendNow={() => {}} onEdit={() => {}} onDelete={() => {}} />);
   const rows = el.querySelectorAll("li");
   expect(rows[0]!.textContent).toContain("Not run: outside the allowlisted roots: /x");

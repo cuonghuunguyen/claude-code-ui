@@ -209,7 +209,7 @@ describe("listRepos", () => {
     expect(r.map((x) => [x.rel, !!x.outsideRoots, x.branch])).toEqual([["ok", false, undefined], ["x", true, undefined], ["y", true, undefined]]);
   });
 
-  it("a repository whose config includes a file outside the roots is listed outsideRoots (GH-319)", async () => {
+  it("a repository whose config includes a file outside the roots is listed outsideRoots (GH-319)", { tags: ["regression"] }, async () => {
     const d = tmp();
     const outside = tmp();
     const z = repo(join(d, "z"));

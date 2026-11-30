@@ -235,7 +235,7 @@ describe("sides", () => {
       expect(r.entries).toEqual([key]);
     });
 
-    it("starts a complete install without npm", () => {
+    it("starts a complete install without npm", { tags: ["regression"] }, () => {
       const r = setup({ installed: "complete", native: true });
       expect(r.npmCalls).toBe(0);
       expect(r.out).toContain("side started");
@@ -420,7 +420,7 @@ describe("sides", () => {
 
   // Routes by the path's form: a real WSL path is POSIX, while this test stands in for it with a native temp dir, which on a Windows host is a Windows path and so (correctly) local.
   // The in-process side needs that same path on the real filesystem, so these cannot run on Windows; they run on Linux and macOS.
-  it.skipIf(process.platform === "win32")("routes a side project's sessions to the side: create, subscribe, prompt, events", async () => {
+  it.skipIf(process.platform === "win32")("routes a side project's sessions to the side: create, subscribe, prompt, events", { tags: ["regression"] }, async () => {
     const c = await client();
     await c.request({ type: "side.start", side: "wsl:Ubuntu" });
     await c.request({ type: "session.list" });
@@ -535,7 +535,7 @@ describe("sides", () => {
     c.ws.close();
   });
 
-  it("session.list keeps the local project order: a just added project without sessions stays above older projects", async () => {
+  it("session.list keeps the local project order: a just added project without sessions stays above older projects", { tags: ["regression"] }, async () => {
     const s = createSides({ targets: [], discoverMs: 0, discover: async () => [], spawn: () => scriptedSide(() => ({})) });
     await s.refresh();
     const sent: ServerMessage[] = [];
@@ -990,7 +990,7 @@ describe.skipIf(process.platform === "win32")("docker sides", () => {
     c.ws.close();
   });
 
-  it("a draft upload and its session.create route by cwd to the same side; a session upload routes by session", async () => {
+  it("a draft upload and its session.create route by cwd to the same side; a session upload routes by session", { tags: ["regression"] }, async () => {
     const c = await client(await dport());
     await c.request({ type: "side.start", side: "docker:dev" });
     await c.request({ type: "project.open", cwd: dockRoot, side: "docker:dev" });
@@ -1006,7 +1006,7 @@ describe.skipIf(process.platform === "win32")("docker sides", () => {
     c.ws.close();
   });
 
-  it("a host project and a container project each route to their own side on a POSIX hub", async () => {
+  it("a host project and a container project each route to their own side on a POSIX hub", { tags: ["regression"] }, async () => {
     const c = await client(await dport());
     await c.request({ type: "project.open", cwd: localRoot, side: "local" });
     await c.request({ type: "session.list" });
@@ -1099,7 +1099,7 @@ describe("a side's running frames (GH-523)", () => {
   });
 });
 
-describe("a side that crashes while starting (GH-263; a ready side that drops is reconnecting)", () => {
+describe("a side that crashes while starting (GH-263; a ready side that drops is reconnecting)", { tags: ["regression"] }, () => {
   /** A side that writes `stderrText` and exits with `code` once `die()` is called. */
   function dyingSide(stderrText: string | string[], code: number) {
     const stdout = new PassThrough();
@@ -1306,7 +1306,7 @@ describe("git frames", () => {
     }
   });
 
-  it("a ready side runs git for the hub: stdout bytes, stdin input, git errors", async () => {
+  it("a ready side runs git for the hub: stdout bytes, stdin input, git errors", { tags: ["regression"] }, async () => {
     const repo = dir("gitframe-");
     execFileSync("git", ["init", "-q", "-b", "main"], { cwd: repo });
     execFileSync("git", ["-c", "user.name=a", "-c", "user.email=a@x.test", "commit", "-q", "--allow-empty", "-m", "init"], { cwd: repo });
@@ -1360,7 +1360,7 @@ describe("git frames", () => {
     s.close();
   });
 
-  it("git to a side that is not ready rejects SideGone; a side that exits fails its pending git with SideGone", async () => {
+  it("git to a side that is not ready rejects SideGone; a side that exits fails its pending git with SideGone", { tags: ["regression"] }, async () => {
     const side = gitSide(() => new Promise(() => {}));
     const s = createSides({ targets: [wslSide("Ubuntu")], restartMs: [], spawn: async () => side.proc });
     expect(s.wslReady("Ubuntu")).toBeUndefined();
@@ -1375,7 +1375,7 @@ describe("git frames", () => {
     expect(s.wslReady("Ubuntu")).toBeUndefined();
   });
 
-  it("a side without a git runner answers an error instead of hanging", async () => {
+  it("a side without a git runner answers an error instead of hanging", { tags: ["regression"] }, async () => {
     const side = gitSide();
     const s = createSides({ targets: [wslSide("Ubuntu")], restartMs: [], spawn: async () => side.proc });
     await s.start("wsl:Ubuntu");

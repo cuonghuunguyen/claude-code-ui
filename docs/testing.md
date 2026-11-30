@@ -64,7 +64,9 @@ Every test carries at least one keep-group tag. `vitest.config.ts` declares the 
 | `smoke` | Speed | A fast check of the core of a critical journey. |
 
 - File level by default: `// @module-tag user-visible` at the top of the file. A file may carry several.
+- `regression` is added next to the file's `user-visible` or `contract`, never instead of it: at file level only when every test of the file is one; otherwise on the regression test itself (`it("…", { tags: ["regression"] }, …)`) or on its `describe`. A regression test is found by the issue it names (test name, the comment above it, its `describe`) having the `bug` label, or by the commit that last wrote its call line being a fix (subject `fix…`, or `GH-<n>` with the `bug` label).
 - A `describe` or a single test that differs adds its own: `describe("…", { tags: ["regression"] }, …)`. Tags add up; a test cannot drop a file tag. A file whose tests belong to different groups tags each `describe` instead of the file.
+- `smoke` is on a few fast files (1 s or less each in a full run), one per covered critical journey: send (`first-send`), permission (`permission.test.tsx`), commit (`commit-box`), stash (`git-stash.test.tsx`), worktree (`create-worktree`), find in files (`find-in-files.test.ts`), terminal (`terminals`), SSH reattach (`ssh-reattach`), OpenCode providers and login (`opencode-providers.test.ts`). `--tags-filter=smoke` runs them in seconds.
 - A test with no keep-group tag is a prune candidate. `npm run test:untagged` lists them (expected: none).
 - Filter: `--tags-filter="!slow"`, `--tags-filter="regression || contract"`.
 
@@ -75,13 +77,24 @@ Every test carries at least one keep-group tag. `vitest.config.ts` declares the 
 | `npm run test:changed` | Tests affected by uncommitted changes | While building |
 | `npm run test:branch` | Tests affected by every change since `origin/main` | Before commit and before push |
 | `npm run test:related -- <file>…` | Tests that import the given source files | Hooks, a single module |
-| `npm test` / `npm run test:full` | Everything | Release (the repo has no CI test job yet; a future one runs `test:branch` on a pull request and `npm test` on the release branch and tags) |
+| `npm test` / `npm run test:full` | Everything | Release (CI runs it, see below) |
 
 - Pass extra Vitest flags after `--`, e.g. `npm run test:changed -- --tags-filter="!slow"`.
 - "Affected" (`test:changed`, `test:branch`) is the import graph plus the tests that read a changed file with fs or start it as a child process: component source text, `index.css`, `index.html` and `public/`, the daemon's `main.ts`, `wire.ts`, the example addon, the orchestration plugin (`vitest.changed.ts`). A test that starts reading a repo file adds its row there.
 - A change to a file every test depends on without importing it (`package.json`, the lockfile, `tsconfig*.json`, `vitest.*.ts`, `packages/*/test/fixtures/**`) reruns the full suite (`forceRerunTriggers` in `vitest.config.ts`).
 - `test:related` follows the import graph only (no `vitest.changed.ts` rows). The full run at release covers what the graph and the rows miss.
 - Full run at release: `npm test` before the release commit. A change with no affected test (docs only) runs none and says so.
+
+## CI
+
+`.github/workflows/tests.yml`, on GitHub Actions (Node 22, npm cache, no secrets):
+
+| Trigger | Runs |
+|---|---|
+| Pull request | `npm run typecheck`, then `vitest run --changed origin/<base>` (same selection as `test:branch`; a `forceRerunTriggers` file in the diff, the workflow file included, runs the full suite) |
+| Push to a `release-*` branch, a `v*` tag, manual run | `npm run typecheck`, then `npm test` (full suite) |
+
+No nightly full run. E2E (`npm run e2e`) does not run in CI.
 
 ## Critical user journeys (E2E scope)
 

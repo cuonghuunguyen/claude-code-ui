@@ -206,7 +206,7 @@ it("Appearance: App name and icon row shows the built-in icon and name, Change s
   expect(q("settings-app-name")!.textContent).toBe("Claude UI");
 });
 
-it("two fields edited before the refetch of the first save both keep their edit (GH-498)", async () => {
+it("two fields edited before the refetch of the first save both keep their edit (GH-498)", { tags: ["regression"] }, async () => {
   const { q, calls, pick, bump } = await render();
   await pick("sessions");
   const type = async (id: string, v: string) => {
@@ -226,7 +226,7 @@ it("two fields edited before the refetch of the first save both keep their edit 
   expect(calls.filter((c) => c.type === "settings.set").map((c) => (c as { patch: unknown }).patch)).toEqual([{ inlineTask: { model: "sonnet" } }, { inlineTask: { openCodeModel: "p/m" } }]);
 });
 
-it("Enter in a field commits it without a keypress that can activate the Back button the focus falls to on a phone (GH-500)", async () => {
+it("Enter in a field commits it without a keypress that can activate the Back button the focus falls to on a phone (GH-500)", { tags: ["regression"] }, async () => {
   const { q, pick } = await render();
   await pick("jira");
   const enter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
@@ -430,7 +430,7 @@ it("lists Performance after Usage limits and before About: a switch sends its pa
   expect(calls.find((c) => c.type === "settings.set")).toMatchObject({ patch: { performance: { monitor: false } } });
 });
 
-it("Jira (GH-447): URL, email for Cloud only, template; the token is write-only with Token set, Replace and Clear; Test connection names the user; no token-cleared notice (GH-487)", async () => {
+it("Jira (GH-447): URL, email for Cloud only, template; the token is write-only with Token set, Replace and Clear; Test connection names the user; no token-cleared notice (GH-487)", { tags: ["regression"] }, async () => {
   const { q, pick, calls } = await render();
   await pick("jira");
   expect(q("settings-jira-token-reset")).toBeNull();
@@ -489,7 +489,7 @@ it("Jira (GH-447): URL, email for Cloud only, template; the token is write-only 
   expect(q("settings-jira-token-set")).toBeNull();
 });
 
-it("Jira: a token cleared by the security update says so under the token field until a token is saved (GH-487)", async () => {
+it("Jira: a token cleared by the security update says so under the token field until a token is saved (GH-487)", { tags: ["regression"] }, async () => {
   const { q, pick } = await render({ tokenReset: true });
   await pick("jira");
   expect(q("settings-jira-token-reset")!.textContent).toBe("Your saved token was cleared by a security update. Enter it again.");

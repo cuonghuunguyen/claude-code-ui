@@ -20,7 +20,7 @@ const env = () => ({ ...process.env, GIT_TERMINAL_PROMPT: "0" });
 describe("git-runner", () => {
   afterEach(() => gitRunnerConfig.reset());
 
-  it("runs another program when file is set, in the thread and in the child-process fallback", async () => {
+  it("runs another program when file is set, in the thread and in the child-process fallback", { tags: ["regression"] }, async () => {
     const dir = repo();
     const o = { cwd: dir, file: process.execPath, args: ["-e", "process.stdout.write('ok')"], env: env() };
     expect((await runGit(o)).stdout.toString()).toBe("ok");
@@ -38,7 +38,7 @@ describe("git-runner", () => {
     }
   });
 
-  it("runs git in a worker thread: stdout bytes, stdin input, exit code and stderr on failure", async () => {
+  it("runs git in a worker thread: stdout bytes, stdin input, exit code and stderr on failure", { tags: ["regression"] }, async () => {
     const dir = repo();
     gitRunnerConfig.reset();
     const v = await runGit({ cwd: dir, args: ["--version"], env: env() });
@@ -50,7 +50,7 @@ describe("git-runner", () => {
     await expect(runGit({ cwd: dir, args: ["no-such-cmd"], env: env() })).rejects.toMatchObject({ code: 1, stderr: expect.stringMatching(/\S/) });
   });
 
-  it("rejects with the partial stdout when maxBuffer is exceeded", async () => {
+  it("rejects with the partial stdout when maxBuffer is exceeded", { tags: ["regression"] }, async () => {
     const dir = repo();
     const e = await runGit({ cwd: dir, args: ["cat-file", "--batch"], env: env(), input: "HEAD\n", maxBuffer: 50 }).then(
       () => undefined,
@@ -61,7 +61,7 @@ describe("git-runner", () => {
     expect(e?.stdout.toString().split("\n")[0]).toMatch(/^[0-9a-f]{40} commit \d+$/);
   });
 
-  it("git exiting before reading stdin does not break the thread", async () => {
+  it("git exiting before reading stdin does not break the thread", { tags: ["regression"] }, async () => {
     const dir = repo();
     await runGit({ cwd: dir, args: ["--version"], env: env(), input: "x".repeat(1 << 20) }).catch(() => {});
     const v = await runGit({ cwd: dir, args: ["--version"], env: env() });
@@ -69,7 +69,7 @@ describe("git-runner", () => {
     expect(gitRunnerConfig.broken).toBe(false);
   });
 
-  it("a thread that cannot start falls back to child processes", async () => {
+  it("a thread that cannot start falls back to child processes", { tags: ["regression"] }, async () => {
     const dir = repo();
     const script = gitRunnerConfig.script;
     gitRunnerConfig.script = "throw new Error('x')";
@@ -88,7 +88,7 @@ describe("git-runner", () => {
     }
   });
 
-  it.skipIf(process.platform === "win32")("uses PATH of each call's env", async () => {
+  it.skipIf(process.platform === "win32")("uses PATH of each call's env", { tags: ["regression"] }, async () => {
     const dir = repo();
     const bin = mkdtempSync(join(tmpdir(), "grbin-"));
     writeFileSync(join(bin, "git"), "#!/bin/sh\necho wrapped\n");
@@ -97,7 +97,7 @@ describe("git-runner", () => {
     expect(r.stdout.toString().trim()).toBe("wrapped");
   });
 
-  it("40 parallel git calls keep the main event loop delay under 50 ms", async () => {
+  it("40 parallel git calls keep the main event loop delay under 50 ms", { tags: ["regression"] }, async () => {
     const dir = repo();
     await runGit({ cwd: dir, args: ["--version"], env: env() });
     const h = monitorEventLoopDelay({ resolution: 5 });

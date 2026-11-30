@@ -206,7 +206,7 @@ describe("skills.setState", () => {
   });
 
   // The file mode (0o600) is a POSIX notion; the symlink needs Windows Developer Mode.
-  it.skipIf(!canSymlink)(needsLinks("keeps the mode of an existing settings file and never writes through a symlink at a temp path"), async () => {
+  it.skipIf(!canSymlink)(needsLinks("keeps the mode of an existing settings file and never writes through a symlink at a temp path"), { tags: ["regression"] }, async () => {
     reset();
     mkdirSync(join(quiet, ".claude"), { recursive: true });
     writeFileSync(settingsFile, "{}", { mode: 0o600 });
@@ -223,7 +223,7 @@ describe("skills.setState", () => {
     c.ws.close();
   });
 
-  it.skipIf(!canSymlink)(needsLinks("refuses a .claude symlinked out of the project"), async () => {
+  it.skipIf(!canSymlink)(needsLinks("refuses a .claude symlinked out of the project"), { tags: ["regression"] }, async () => {
     reset();
     const outside = realpathSync(mkdtempSync(join(tmpdir(), "skills-out-")));
     symlinkSync(outside, join(quiet, ".claude"));
@@ -244,7 +244,7 @@ describe("skills.setState", () => {
   const local = (dir: string) => join(dir, ".claude", "settings.local.json");
   const overrides = (dir: string) => JSON.parse(readFileSync(local(dir), "utf8")).skillOverrides;
 
-  it.skipIf(process.platform === "win32")("a project nested in a git repo writes the repository root's file, the one the CLI reads", async () => {
+  it.skipIf(process.platform === "win32")("a project nested in a git repo writes the repository root's file, the one the CLI reads", { tags: ["regression"] }, async () => {
     reset();
     const root = repoIn("nested-repo");
     const sub = join(root, "sub");
@@ -257,7 +257,7 @@ describe("skills.setState", () => {
     c.ws.close();
   });
 
-  it.skipIf(process.platform === "win32")("a session in a linked worktree writes the main checkout's file, not the worktree's", async () => {
+  it.skipIf(process.platform === "win32")("a session in a linked worktree writes the main checkout's file, not the worktree's", { tags: ["regression"] }, async () => {
     reset();
     const main = repoIn("wt-main");
     const wt = join(project, "wt-linked");
@@ -270,7 +270,7 @@ describe("skills.setState", () => {
     c.ws.close();
   });
 
-  it.skipIf(process.platform === "win32")("state On removes the entry from the main checkout's file and from the worktree's own legacy file", async () => {
+  it.skipIf(process.platform === "win32")("state On removes the entry from the main checkout's file and from the worktree's own legacy file", { tags: ["regression"] }, async () => {
     reset();
     const main = repoIn("on-main");
     const wt = join(project, "on-linked");
@@ -287,7 +287,7 @@ describe("skills.setState", () => {
     c.ws.close();
   });
 
-  it.skipIf(process.platform === "win32")("a state other than On leaves the worktree's own file alone, and On creates no file there", async () => {
+  it.skipIf(process.platform === "win32")("a state other than On leaves the worktree's own file alone, and On creates no file there", { tags: ["regression"] }, async () => {
     reset();
     const main = repoIn("keep-main");
     const wt = join(project, "keep-linked");

@@ -376,7 +376,7 @@ describe("leftovers", () => {
     return f.port;
   };
 
-  it("startup removes leftover Asides of this port, of no port and of a port where nothing listens, not of a live port", async () => {
+  it("startup removes leftover Asides of this port, of no port and of a port where nothing listens, not of a live port", { tags: ["regression"] }, async () => {
     const b = "00000000-0000-4000-8000-0000000000b2";
     const c = "00000000-0000-4000-8000-0000000000b3";
     const e = "00000000-0000-4000-8000-0000000000b5";
@@ -386,14 +386,14 @@ describe("leftovers", () => {
     expect(t.deleted).not.toContain(e);
   });
 
-  it("a kept Session (no owner) of a dead port is not deleted", async () => {
+  it("a kept Session (no owner) of a dead port is not deleted", { tags: ["regression"] }, async () => {
     const k = "00000000-0000-4000-8000-0000000000b4";
     const t = await start({ seed: { [k]: { port: await deadPort() } } });
     await new Promise((r) => setTimeout(r, 300));
     expect(t.deleted).not.toContain(k);
   });
 
-  it("the periodic pass deletes the Aside of a daemon that stopped while this one runs, also with idle close off", async () => {
+  it("the periodic pass deletes the Aside of a daemon that stopped while this one runs, also with idle close off", { tags: ["regression"] }, async () => {
     const e = "00000000-0000-4000-8000-0000000000b6";
     const live = await foreign();
     const t = await start({ asideSweepMs: 50, seed: { [e]: { ownerId: OWNER, readOnly: true, port: live.port } } });
@@ -404,7 +404,7 @@ describe("leftovers", () => {
     await until(() => linkOf(t.settingsFile, e) === undefined);
   });
 
-  it("the periodic pass leaves a link of its own port", async () => {
+  it("the periodic pass leaves a link of its own port", { tags: ["regression"] }, async () => {
     const own = "00000000-0000-4000-8000-0000000000b7";
     const t = await start({ asideSweepMs: 50 });
     writeFileSync(t.settingsFile, JSON.stringify({ [own]: { ownerId: OWNER, readOnly: true, port: t.port } }));
@@ -413,7 +413,7 @@ describe("leftovers", () => {
     expect(t.deleted).not.toContain(own);
   });
 
-  it("a daemon without a port of its own (--side) deletes no link of another port", async () => {
+  it("a daemon without a port of its own (--side) deletes no link of another port", { tags: ["regression"] }, async () => {
     const e = "00000000-0000-4000-8000-0000000000b8";
     const t = await start({ listen: false, asideSweepMs: 50, seed: { [e]: { ownerId: OWNER, readOnly: true, port: await deadPort() } } });
     await new Promise((r) => setTimeout(r, 300));

@@ -122,7 +122,7 @@ describe("auto start of a saved side", () => {
     s.close();
   });
 
-  it("a setup error (install_failed) waits for Retry: no auto retry (GH-640)", async () => {
+  it("a setup error (install_failed) waits for Retry: no auto retry (GH-640)", { tags: ["regression"] }, async () => {
     vi.useFakeTimers();
     const spawn = vi.fn(async () => failing("CLAUDE_UI_SETUP install_failed npm ERR! 403"));
     const s = createSides({ targets: [wslSide("A")], saved: [{ id: "wsl:A", key: "k" }], key: () => "k", spawn });
@@ -134,7 +134,7 @@ describe("auto start of a saved side", () => {
     s.close();
   });
 
-  it("node_changed (transient) still retries once after 30 s (GH-640)", async () => {
+  it("node_changed (transient) still retries once after 30 s (GH-640)", { tags: ["regression"] }, async () => {
     vi.useFakeTimers();
     const spawn = vi.fn(async () => failing("CLAUDE_UI_SETUP node_changed"));
     const s = createSides({ targets: [wslSide("A")], saved: [{ id: "wsl:A", key: "k" }], key: () => "k", spawn });

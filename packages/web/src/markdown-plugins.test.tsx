@@ -75,7 +75,7 @@ describe("useMarkdownPlugins", () => {
   });
 });
 
-describe("math plugin stylesheet (GH-790)", () => {
+describe("math plugin stylesheet (GH-790)", { tags: ["regression"] }, () => {
   it("loading the math plugin loads the KaTeX stylesheet, the other plugins do not", async () => {
     vi.resetModules();
     sheet.loaded = 0;
@@ -89,7 +89,7 @@ describe("math plugin stylesheet (GH-790)", () => {
   });
 });
 
-describe("backslash math delimiters (GH-798)", () => {
+describe("backslash math delimiters (GH-798)", { tags: ["regression"] }, () => {
   it("rewrites \\( \\) inline and \\[ \\] block to $$", () => {
     expect(backslashMathToDollars("so \\(a+b\\) holds")).toBe("so $$a+b$$ holds");
     expect(backslashMathToDollars("x \\[\n a^2 \n\\] y")).toBe("x \n\n$$\na^2\n$$\n\n y");

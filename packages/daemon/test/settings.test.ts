@@ -112,7 +112,7 @@ it("an old file with removed tuning settings and the launcher section loads, dro
   expect(checkPatch({ launcher: { port: 1 } } as never)).toBeUndefined();
 });
 
-it("workerMode defaults to coordinator, accepts the five values, refuses others with 'Worker mode must be one of ...'", () => {
+it("workerMode defaults to coordinator, accepts the five values, refuses others with 'Worker mode must be one of ...'", { tags: ["regression"] }, () => {
   const f = file();
   const s = createSettings({ file: f });
   expect(s.get().orchestration.workerMode).toBe("coordinator");
@@ -241,7 +241,7 @@ it("a stored invalid git field falls back to its default", () => {
   expect(createSettings({ file: f }).get().git).toEqual({ ...GIT, detectSubmodules: false });
 });
 
-it("Jira URL: a new value is https, or http only for localhost and 127.0.0.1; a stored non-local http stays (GH-451)", () => {
+it("Jira URL: a new value is https, or http only for localhost and 127.0.0.1; a stored non-local http stays (GH-451)", { tags: ["regression"] }, () => {
   const s = createSettings({ file: file() });
   const rule = "Jira URL must be empty or an https address without user name or password (http only for localhost or 127.0.0.1)";
   expect(checkPatch({ jira: { url: "http://jira.example.com" } })).toBe(rule);

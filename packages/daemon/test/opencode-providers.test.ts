@@ -1,4 +1,5 @@
 // @module-tag user-visible
+// @module-tag smoke
 import { describe, expect, it } from "vitest";
 import type { OpenCodeProvider } from "@claude-ui/protocol";
 import { checkLogin, loginError, mergeProviders } from "../src/opencode-providers.ts";

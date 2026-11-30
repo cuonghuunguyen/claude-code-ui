@@ -253,7 +253,7 @@ describe("inline task helpers (GH-734)", () => {
     expect(inlineTaskResult([{ type: "text", text: JSON.stringify(ok) }])).toEqual(ok);
   });
 
-  it("inlineTaskResult keeps the denied status with its denied steps and last steps", async () => {
+  it("inlineTaskResult keeps the denied status with its denied steps and last steps", { tags: ["regression"] }, async () => {
     const { inlineTaskResult } = await import("./tools.ts");
     const r = inlineTaskResult(JSON.stringify({ status: "denied", error: "The user denied Bash: rm.", denied: ["Bash: rm", 3], steps: ["Bash: ls (failed)"], text: "", filesChanged: [] }))!;
     expect(r).toMatchObject({ status: "denied", denied: ["Bash: rm"], steps: ["Bash: ls (failed)"] });

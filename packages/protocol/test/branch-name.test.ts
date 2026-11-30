@@ -103,7 +103,7 @@ describe("jiraIsCloud", () => {
   });
 });
 
-describe("GH-452 long names", () => {
+describe("GH-452 long names", { tags: ["regression"] }, () => {
   const ok = (r: string) => {
     expect(branchNameError(r)).toBeUndefined();
     expect(r.endsWith("-")).toBe(false);

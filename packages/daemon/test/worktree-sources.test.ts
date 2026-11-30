@@ -92,7 +92,7 @@ describe("createWorktree: checkout of an existing branch", () => {
     expect(marked(main, "local-one")).toBe(false);
   });
 
-  it("a local branch whose folder name exceeds 64 characters is checked out in a cut folder, the branch name unchanged", async () => {
+  it("a local branch whose folder name exceeds 64 characters is checked out in a cut folder, the branch name unchanged", { tags: ["regression"] }, async () => {
     const { main, opts } = origin();
     const branch = "feature/PROJ-351-support-repo-with-client/server-folder-structure-like-the-old-monorepo-layout";
     run(main, "branch", branch);
@@ -183,7 +183,7 @@ describe("pullRequestBranches: a pasted pull request link", () => {
 });
 
 describe("createWorktree: branch name edge cases", () => {
-  it("createWorktree returns exists for a D/F conflict both ways", async () => {
+  it("createWorktree returns exists for a D/F conflict both ways", { tags: ["regression"] }, async () => {
     const { main, opts } = origin();
     run(main, "branch", "feat");
     const e = await createWorktree(main, { ...opts, branch: "feat/x" }).catch((x) => x as { code: string; message: string });
@@ -197,7 +197,7 @@ describe("createWorktree: branch name edge cases", () => {
     expect(await code(createWorktree(main, { ...opts, branch: "feat3" }))).toBe("ok");
   });
 
-  it("listBranches does not mark a branch named like a detached worktree's short sha as in worktree", async () => {
+  it("listBranches does not mark a branch named like a detached worktree's short sha as in worktree", { tags: ["regression"] }, async () => {
     const { main, opts } = origin();
     const sha = out(main, "rev-parse", "HEAD");
     run(main, "worktree", "add", "-q", "--detach", join(main, ".claude", "worktrees", "d"), sha);

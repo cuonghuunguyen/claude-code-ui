@@ -1,4 +1,5 @@
 // @module-tag user-visible
+// @module-tag smoke
 // @vitest-environment jsdom
 import { act } from "react";
 import { createRoot } from "react-dom/client";

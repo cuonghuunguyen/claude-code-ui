@@ -413,7 +413,7 @@ describe("orchestration", () => {
   const sdk = { name: "orchestration", source: "sdk" };
   const startCard = (coord: string, input: object) => daemon.orchestration.permissionCard(coord, "mcp__orchestration__worker_start", input as never, sdk);
 
-  it("worker_start without mode uses Settings workerMode auto: a coordinator in default gets a card titled 'Start worker x in auto mode' and the worker runs in auto", async () => {
+  it("worker_start without mode uses Settings workerMode auto: a coordinator in default gets a card titled 'Start worker x in auto mode' and the worker runs in auto", { tags: ["regression"] }, async () => {
     enable({ workerMode: "auto" });
     try {
       const coord = await coordinator(dirA, "sonnet");
@@ -433,7 +433,7 @@ describe("orchestration", () => {
     }
   });
 
-  it("a mode from the tool wins over the setting; workerMode coordinator keeps today's inheritance", async () => {
+  it("a mode from the tool wins over the setting; workerMode coordinator keeps today's inheritance", { tags: ["regression"] }, async () => {
     enable({ workerMode: "auto" });
     try {
       const coord = await coordinator(dirA, "sonnet");
@@ -452,7 +452,7 @@ describe("orchestration", () => {
     }
   });
 
-  it("workerMode plan or acceptEdits applies the same way; a coordinator in auto needs no card", async () => {
+  it("workerMode plan or acceptEdits applies the same way; a coordinator in auto needs no card", { tags: ["regression"] }, async () => {
     enable({ workerMode: "acceptEdits" });
     try {
       const coord = await coordinator(dirA, "sonnet");
@@ -465,7 +465,7 @@ describe("orchestration", () => {
     }
   });
 
-  it("workerMode auto on a model without auto mode: default with a modeNote naming the setting", async () => {
+  it("workerMode auto on a model without auto mode: default with a modeNote naming the setting", { tags: ["regression"] }, async () => {
     enable({ workerMode: "auto" });
     try {
       const coord = await coordinator(dirA, "sonnet");
@@ -479,7 +479,7 @@ describe("orchestration", () => {
     }
   });
 
-  it("worker_start and worker_list carry daemonNote when the build is stale, none otherwise", async () => {
+  it("worker_start and worker_list carry daemonNote when the build is stale, none otherwise", { tags: ["regression"] }, async () => {
     let note: string | undefined;
     const stale = await start(history, undefined, undefined, { buildInfo: { stale: () => note }, settingsFile: ownLinks() });
     const sp = (stale.address() as AddressInfo).port;
@@ -1003,7 +1003,7 @@ describe("orchestration", () => {
     expect(sends.filter((r) => /Worker cap reached: 1/.test(r.error))).toHaveLength(1);
   });
 
-  it("worker_close stops a running worker first, then closes it", async () => {
+  it("worker_close stops a running worker first, then closes it", { tags: ["regression"] }, async () => {
     enable();
     const coord = await coordinator();
     const w = await call(coord, "worker_start", { name: "h", cwd: dirB, prompt: "hold" });
@@ -1178,7 +1178,7 @@ describe("orchestration", () => {
     });
   });
 
-  it("worker_close is a tool error when the worker does not stop in time", async () => {
+  it("worker_close is a tool error when the worker does not stop in time", { tags: ["regression"] }, async () => {
     const slow = await start(history, undefined, 50, { settingsFile: ownLinks() });
     const sp = (slow.address() as AddressInfo).port;
     const sc = await client(sp);
@@ -1432,7 +1432,7 @@ describe("orchestration", () => {
   };
   const lastEvent = (sid: string, id: string) => [...c.inbox].reverse().find((m) => m.type === "event" && m.sessionId === sid && m.part.id === id) as any;
 
-  it("a worker's query starts with CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR=1; a coordinator's does not", async () => {
+  it("a worker's query starts with CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR=1; a coordinator's does not", { tags: ["regression"] }, async () => {
     enable();
     const coord = await coordinator();
     const w = await call(coord, "worker_start", { name: "pin", cwd: dirB, prompt: "p" });
@@ -1929,7 +1929,7 @@ describe("Close finished workers (GH-574)", () => {
   });
 });
 
-describe("orchestration /clear (GH-334)", () => {
+describe("orchestration /clear (GH-334)", { tags: ["regression"] }, () => {
   const sdk = { mcpServer: { name: "orchestration", source: "sdk" } };
   const perm = (tool: string, input: object, extra: object = {}) => `perm ${JSON.stringify({ tool, input, ...extra })}`;
   const link = (id: string) => JSON.parse(readFileSync(settingsFile, "utf8"))[id] ?? {};

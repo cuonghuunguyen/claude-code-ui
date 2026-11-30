@@ -81,7 +81,7 @@ async function setup(sideA: ReturnType<typeof fakeSide>, sideB?: ReturnType<type
 const event = (sessionId: string, part: object = { type: "assistant_text", id: "p", text: "x" }) => ({ type: "event", sessionId, seq: 1, part });
 const frames = (s: ReturnType<typeof fakeSide>, type: string) => s.got.filter((m) => m.type === type);
 
-describe("side session ownership (GH-279)", () => {
+describe("side session ownership (GH-279)", { tags: ["regression"] }, () => {
   it("an unsolicited event for a local session does not take over its routing and is not shown", async () => {
     const a = fakeSide();
     const t = await setup(a);
@@ -386,7 +386,7 @@ describe("side session ownership (GH-279)", () => {
   });
 });
 
-describe("cwd claims (GH-320)", () => {
+describe("cwd claims (GH-320)", { tags: ["regression"] }, () => {
   const own = { sides: { localDirs: ["/home/hub"] } };
   const list = (r: object) => (m: any) => (m.type === "session.list" ? { sessions: [], projects: [], recentProjects: [], ...r } : null);
   const listOf = (sent: any[]) => sent.find((m) => m.result?.cwdSides)?.result;
@@ -515,7 +515,7 @@ function hostile() {
 const seenId = (s: ReturnType<typeof fakeSide>, id: string) => s.got.some((m) => JSON.stringify(m).includes(id));
 const lists = (...ids: string[]) => (m: any) => (m.type === "session.ids" ? { ids } : m.type === "session.list" ? { sessions: ids.map((id) => ({ id, cwd: "/ct", lastActivity: 1 })), projects: [], recentProjects: [] } : null);
 
-describe("session lookup (GH-321, GH-328)", () => {
+describe("session lookup (GH-321, GH-328)", { tags: ["regression"] }, () => {
   const contested = async () => {
     const a = fakeSide(lists(B1));
     const b = fakeSide(lists(B1));

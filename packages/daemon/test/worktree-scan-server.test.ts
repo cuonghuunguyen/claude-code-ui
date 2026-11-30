@@ -127,7 +127,7 @@ describe("worktree.status with a scan id", () => {
     expect(await c.request({ type: "worktree.cancel", scan: 5 })).toMatchObject({ code: "bad_request" });
   });
 
-  it("a scan request that arrives after its worktree.cancel is cancelled too: the id is not re-created", async () => {
+  it("a scan request that arrives after its worktree.cancel is cancelled too: the id is not re-created", { tags: ["regression"] }, async () => {
     const { root, repo, paths } = fixture(1, 0);
     const c = await client(await daemon({ root, repo }));
     const seen: GitRunOptions[] = [];
@@ -137,7 +137,7 @@ describe("worktree.status with a scan id", () => {
     expect(seen.filter((o) => o.cwd === paths[0])).toEqual([]);
   });
 
-  it("the repo-wide facts read of a scan runs in the normal tier: it starts before a later status bar request", async () => {
+  it("the repo-wide facts read of a scan runs in the normal tier: it starts before a later status bar request", { tags: ["regression"] }, async () => {
     const { root, repo, paths, bs } = fixture(1, 5);
     const c = await client(await daemon({ root, repo }));
     const g = gate();

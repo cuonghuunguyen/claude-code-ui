@@ -1,4 +1,5 @@
 // @module-tag user-visible
+// @module-tag regression
 import { expect, it } from "vitest";
 import { sendHint } from "./toolbar.tsx";
 

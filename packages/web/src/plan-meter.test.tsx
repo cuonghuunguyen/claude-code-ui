@@ -140,7 +140,7 @@ it("env token without windows: muted ring and '–' with a 44px touch width belo
   expect(document.querySelector('[data-testid="plan-usage"]')!.textContent).not.toMatch(/[A-Z][a-z]+ plan(?! usage)/);
 });
 
-it("env token with event windows: ring shows the percent, the popover notes the limited windows", async () => {
+it("env token with event windows: ring shows the percent, the popover notes the limited windows", { tags: ["regression"] }, async () => {
   const el = await render({ ...usage, plan: null, windows: usage.windows.slice(0, 2), auth: "oauth_token" });
   expect(meter(el).textContent).toBe("55%");
   expect(meter(el).dataset.unavailable).toBeUndefined();
@@ -149,7 +149,7 @@ it("env token with event windows: ring shows the percent, the popover notes the 
   expect(document.querySelectorAll('[data-testid="plan-window"]')).toHaveLength(2);
 });
 
-it("env token, no windows, limit reached: the name says the limit, not unavailable", async () => {
+it("env token, no windows, limit reached: the name says the limit, not unavailable", { tags: ["regression"] }, async () => {
   const el = await render({ plan: null, status: "rejected", windows: [], auth: "oauth_token", statusLimit: "Current session" });
   expect(meter(el).title).toMatch(/^Plan usage: limit reached: Current session/);
   expect(meter(el).title).not.toBe(OAUTH_UNAVAILABLE);

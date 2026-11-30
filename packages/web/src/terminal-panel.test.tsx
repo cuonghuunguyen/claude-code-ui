@@ -384,7 +384,7 @@ const renderBoth = (client: ReturnType<typeof fakeClient>) =>
     ),
   );
 
-it("after a reload, each project folder selects its own terminal again", async () => {
+it("after a reload, each project folder selects its own terminal again", { tags: ["regression"] }, async () => {
   localStorage.clear();
   await renderBoth(fakeClient(twoFolders));
   await flush();
@@ -396,7 +396,7 @@ it("after a reload, each project folder selects its own terminal again", async (
   expect(selected(el.querySelector("#b")!)).toEqual(["B2"]);
 });
 
-it("a project switch does not store the previous folder's terminal for the new folder", async () => {
+it("a project switch does not store the previous folder's terminal for the new folder", { tags: ["regression"] }, async () => {
   localStorage.clear();
   const client = fakeClient(twoFolders);
   const at = (cwd: string) => act(async () => root.render(<TerminalPanel client={client} status="connected" cwd={cwd} onEmpty={() => {}} />));
@@ -412,21 +412,21 @@ it("a project switch does not store the previous folder's terminal for the new f
   expect(JSON.parse(localStorage.getItem(KEY)!)).toEqual({ "/p/a": "a2", "/p/b": "b1" });
 });
 
-it("a legacy plain-id value selects the first terminal", async () => {
+it("a legacy plain-id value selects the first terminal", { tags: ["regression"] }, async () => {
   localStorage.setItem(KEY, "t2");
   await render(fakeClient([{ id: "t1", title: "Terminal 1" }, { id: "t2", title: "Terminal 2" }]));
   await flush();
   expect(selected(el)).toEqual(["Terminal 1"]);
 });
 
-it("creates the terminal with the Nerd Font stack", async () => {
+it("creates the terminal with the Nerd Font stack", { tags: ["regression"] }, async () => {
   const client = fakeClient([{ id: "t1", title: "Terminal 1" }]);
   await render(client);
   await flush();
   expect(xterm.all[0]!.options!.fontFamily).toBe(TERMINAL_FONT);
 });
 
-it("opens the terminal only once the icon font is loaded, with the scrollback written meanwhile kept", async () => {
+it("opens the terminal only once the icon font is loaded, with the scrollback written meanwhile kept", { tags: ["regression"] }, async () => {
   let loaded!: () => void;
   Object.defineProperty(document, "fonts", { value: { load: () => new Promise<void>((r) => (loaded = r)) }, configurable: true });
   const client = fakeClient([{ id: "t1", title: "Terminal 1" }]);
@@ -443,7 +443,7 @@ it("opens the terminal only once the icon font is loaded, with the scrollback wr
   expect(xterm.all[0]!.written).toEqual([" master"]);
 });
 
-it("re-measures and refits when the font arrives after the wait timed out", async () => {
+it("re-measures and refits when the font arrives after the wait timed out", { tags: ["regression"] }, async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
     let loaded!: () => void;
@@ -469,7 +469,7 @@ it("re-measures and refits when the font arrives after the wait timed out", asyn
   }
 });
 
-it("gives the shell the keyboard focus when the terminal opens after the icon font loaded", async () => {
+it("gives the shell the keyboard focus when the terminal opens after the icon font loaded", { tags: ["regression"] }, async () => {
   let loaded!: () => void;
   Object.defineProperty(document, "fonts", { value: { load: () => new Promise<void>((r) => (loaded = r)) }, configurable: true });
   const client = fakeClient([{ id: "t1", title: "Terminal 1" }]);
@@ -617,7 +617,7 @@ it("GH-710 no selection shows no floating menu; a cleared selection hides it", a
 
 const top = () => byId("terminal-selection")!.style.top;
 
-it("GH-762 a selection end row above the screen anchors the menu at the top row", async () => {
+it("GH-762 a selection end row above the screen anchors the menu at the top row", { tags: ["regression"] }, async () => {
   const t = await sending(vi.fn());
   t.viewportY = 100;
   await select(t, "x", { x: 5, y: 3 });
@@ -626,7 +626,7 @@ it("GH-762 a selection end row above the screen anchors the menu at the top row"
   expect(top()).toBe("48px");
 });
 
-it("GH-762 a selection end row below the screen anchors the menu at the bottom row", async () => {
+it("GH-762 a selection end row below the screen anchors the menu at the bottom row", { tags: ["regression"] }, async () => {
   const t = await sending(vi.fn());
   t.viewportY = 0;
   await select(t, "x", { x: 5, y: 50 });
@@ -635,7 +635,7 @@ it("GH-762 a selection end row below the screen anchors the menu at the bottom r
   expect(top()).toBe("472px");
 });
 
-it("GH-762 scrolling keeps the menu and moves it with the selection end", async () => {
+it("GH-762 scrolling keeps the menu and moves it with the selection end", { tags: ["regression"] }, async () => {
   const t = await sending(vi.fn());
   await select(t, "x", { x: 5, y: 3 });
   await later(200);
@@ -652,7 +652,7 @@ it("GH-762 scrolling keeps the menu and moves it with the selection end", async 
   expect(byId("terminal-selection")).not.toBeNull();
 });
 
-it("GH-762 pointerdown on the terminal scrollbar keeps the menu; on the screen it dismisses", async () => {
+it("GH-762 pointerdown on the terminal scrollbar keeps the menu; on the screen it dismisses", { tags: ["regression"] }, async () => {
   const t = await sending(vi.fn());
   await select(t, "x");
   await later(200);

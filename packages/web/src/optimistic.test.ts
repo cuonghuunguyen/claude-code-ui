@@ -136,7 +136,7 @@ describe("optimistic prompts", () => {
     expect(promptedIds({ [NEW_TAB]: mine }, {}).size).toBe(0);
   });
 
-  it("promptedIds: a restored idle view (user_text and tool parts, no turn end) is not prompted", () => {
+  it("promptedIds: a restored idle view (user_text and tool parts, no turn end) is not prompted", { tags: ["regression"] }, () => {
     const tool = { type: "tool_call", id: "t1", name: "Read", input: {}, status: "completed" } as unknown as Part;
     const restored = applyEvent(said(emptySession(), "u", "x"), ev(2, tool));
     expect(restored.state).toBe("idle");
