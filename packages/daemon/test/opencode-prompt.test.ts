@@ -956,7 +956,8 @@ describe("OpenCode prompting", { timeout: TEST_MS }, () => {
     await s.prompt("ask me");
     await until(() => !!s.find("question"));
     await d.ok({ type: "question.respond", requestId: s.find("question")!.requestId, answers: { [s.find("question")!.questions[0]!.question]: "Blue" } });
-    await until(() => !!s.find("subagent"));
+    // The call card first shows as pending, before OpenCode names the child session; the daemon knows the child (what Stop aborts) from the running update on.
+    await until(() => !!s.find("subagent", (p) => p.status === "running"));
     await d.ok({ type: "session.stopSubagent", sessionId: s.id, subagentId: s.find("subagent")!.id });
     // The abort POST is not awaited by session.stopSubagent: wait for it to arrive.
     await until(() => d.requests("POST", `/session/${s.id}_child/abort`).length > 0);
