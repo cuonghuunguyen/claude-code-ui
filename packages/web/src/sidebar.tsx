@@ -468,7 +468,10 @@ export function SessionList({
   }, [reveal]);
   // GH-517: shake to locate: reveal the active row like Select active session (no focus move), then ring it.
   useShakeToLocate(() => {
-    if (known && listRef.current?.checkVisibility?.() !== false) revealActive(false, true); // a hidden sidebar stays as it is
+    const el = listRef.current;
+    const r = el?.getBoundingClientRect();
+    // A hidden sidebar (display none, or a closed drawer moved off screen to the left) stays as it is.
+    if (known && el?.checkVisibility?.() !== false && !(r && r.width > 0 && r.right <= 0)) revealActive(false, true);
   });
   const setAll = (update: (c: Set<string>) => Iterable<string>) =>
     setCollapsed((c) => {
