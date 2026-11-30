@@ -45,6 +45,16 @@ describe("OpenCode agents", () => {
     expect(denialsOf([r("edit", "*", "ask"), r("edit", "*", "deny"), r("edit", "plans/*.md", "allow"), r("webfetch", "*", "allow")])).toEqual([r("edit", "*", "deny"), r("edit", "plans/*.md", "allow")]);
   });
 
+  it("GH-1057: a deny on permission * keeps the agent's later exceptions for other permissions, in the agent's order", () => {
+    const perm = [r("*", "*", "deny"), r("bash", "git *", "ask"), r("read", "*", "allow")];
+    expect(denialsOf(perm)).toEqual(perm);
+    // The tail after the always rules repeats them in order: git asks and read is allowed, not denied.
+    const block = modeBlock("default", [r("bash", "git status *", "allow")], denialsOf(perm), { agent: "locked" });
+    expect(flat(block.slice(block.findIndex((x) => x.pattern === "denials")))).toEqual(expect.arrayContaining(["*:*:deny", "bash:git *:ask", "read:*:allow"]));
+    // A rule before the deny, or outside its wildcard, stays out.
+    expect(denialsOf([r("read", "*", "allow"), r("bash", "*", "deny"), r("edit", "*", "ask")])).toEqual([r("bash", "*", "deny")]);
+  });
+
   it("GH-713: Always allow holds under an agent's ask rule after its deny; a later deny still wins", () => {
     const perm = [r("bash", "*", "deny"), r("bash", "git *", "ask"), r("bash", "git push --force*", "deny"), r("bash", "rm *", "deny")];
     const always = [r("bash", "git status *", "allow"), r("bash", "git push *", "allow"), r("bash", "rm -rf *", "allow")];
