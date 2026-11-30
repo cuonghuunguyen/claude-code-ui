@@ -654,6 +654,8 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     try {
       const res = await catalogue.quickCompact(source);
       if ("unavailable" in res) return r.fail("quick_compact_unavailable", res.unavailable);
+      // In place: the session keeps its ID and its workers; nothing to create or hand over.
+      if (res.id === source.id) return r.reply({ session: source.info(), tokens: res.tokens, summarised: res.summarised } satisfies QuickCompactResult);
       id = res.id;
       const oi = source.info();
       // Right after the creation, no await between: a list scan reads the link after its transcript scan.

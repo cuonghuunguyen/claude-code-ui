@@ -144,8 +144,8 @@ describe("daemon", () => {
   });
 
   it("session.create and session.list carry the Engine's capability flags", async () => {
-    // Claude's flags derive from its support table: the two features it lacks (agents, providers) are sent as false.
-    const CLAUDE = { ...ALL_CAPABILITIES, agents: false, providers: false };
+    // Claude's flags derive from its support table: the two features it lacks (agents, providers) are sent as false; it compacts in place.
+    const CLAUDE = { ...ALL_CAPABILITIES, agents: false, providers: false, quickCompactInPlace: true };
     const c = await client();
     const created = (await c.request({ type: "session.create", cwd: webRoot })) as { result: { session: { id: string; capabilities?: unknown } } };
     expect(created.result.session.capabilities).toEqual(CLAUDE);

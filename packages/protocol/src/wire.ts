@@ -56,6 +56,8 @@ export type EngineCapabilities = {
   planMeter: boolean;
   account: boolean;
   contextUsage: boolean;
+  /** Quick compact keeps the session ID (docs/spec.md "Quick compact"): workers and background tasks keep reporting. Absent = false (a new session). */
+  quickCompactInPlace?: boolean;
   /** Bash mode (`!`): shell commands run in the session cwd. */
   shell: boolean;
   /** Primary agents to choose from (OpenCode): the agent chooser; Shift+Tab cycles agents. Absent = false. */
@@ -276,7 +278,7 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "worker.close"; sessionId: string }
   /** /btw (docs/spec.md "Aside"): forks the session into an Aside and sends `text` there. Reply AsideOpenResult; errors bad_prompt, unknown_session, aside_unavailable, aside_failed. */
   | { type: "aside.open"; sessionId: string; text: string }
-  /** Quick compact (docs/spec.md "Quick compact"): digests the session into a new one on the same Engine. Reply QuickCompactResult; errors unknown_session, quick_compact_busy (a turn runs; `message` is the reason), quick_compact_unavailable, quick_compact_failed. */
+  /** Quick compact (docs/spec.md "Quick compact"): digests the session into a new one on the same Engine, or in place (the reply's `session.id` is the source's) when its `quickCompactInPlace` flag is set. Reply QuickCompactResult; errors unknown_session, quick_compact_busy (a turn or background task runs, a terminal CLI has the session open; `message` is the reason), quick_compact_unavailable, quick_compact_failed. */
   | { type: "session.quickCompact"; sessionId: string }
   /** Closes the Aside popup: stops its CLI, deletes its transcript and link. Reply `{}`; errors not_an_aside. */
   | { type: "aside.close"; sessionId: string }

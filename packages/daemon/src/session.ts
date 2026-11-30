@@ -89,6 +89,8 @@ export type SessionOpts = Partial<Omit<SessionSettings, "agent">> & {
   readTranscript?: (id: string, cwd: string) => Promise<Transcript>;
   /** Whether a terminal CLI process still runs a turn of this session (its own report): the quiet time then ends no external turn. */
   cliTurnRunning?: (id: string) => boolean;
+  /** Whether any live CLI process (terminal or other daemon) has the session open, idle too: a quick compact in place then refuses. */
+  heldElsewhere?: (id: string) => boolean;
   /** The folders the CLI keeps plan files in for a session in `cwd` (plan-dirs.ts); absent: `.claude/plans`. */
   planDirs?: (cwd: string) => string[];
   /** The transcript's size and last main-chain record, read cheaply for the stale-turn check (GH-239). */
@@ -404,6 +406,15 @@ export class Session {
   }
   takesQueued() {
     return this.run.takesQueued();
+  }
+  compactBlock() {
+    return this.run.compactBlock();
+  }
+  quickCompacting() {
+    return this.run.quickCompacting();
+  }
+  compactInPlace(o: Parameters<EngineSession["compactInPlace"]>[0]) {
+    return this.run.compactInPlace(o);
   }
   /** The Claude login or account changed: the live CLI is replaced at the end of the running turn. */
   get staleLogin() {

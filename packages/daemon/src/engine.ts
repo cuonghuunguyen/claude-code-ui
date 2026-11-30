@@ -90,4 +90,13 @@ export interface EngineSession {
   bashRunning(): boolean;
   working(): boolean;
   takesQueued(): boolean;
+  /** Quick compact in place (`quickCompactInPlace`): why the session cannot be compacted now (a turn or background task runs); undefined when it can. An Engine whose flag is a gap returns its reason. */
+  compactBlock(): string | undefined;
+  /** A quick compact in place runs: prompts wait in the queue. */
+  quickCompacting(): boolean;
+  /**
+   * Quick compact in place: stops the runtime, calls `append` (the catalogue writes the digest into the transcript; it throws to abort) and resumes the same session ID.
+   * Throws `quick_compact_busy` (code) with the reason when `compactBlock()` says so. An Engine whose flag is a gap throws its reason.
+   */
+  compactInPlace(o: { digest: string; append: () => Promise<{ summary: string; ack: string }> }): Promise<void>;
 }

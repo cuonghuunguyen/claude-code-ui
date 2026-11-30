@@ -73,14 +73,15 @@ export const bashRunning = (s: SessionView) => [...s.parts.values()].some((p) =>
 export const shownState = (s: SessionView | undefined) => ((s?.externalTurn || s?.working) && s.state === "idle" ? "running" : s?.state);
 
 /**
- * Quick compact gate of a session: "turn" while a turn runs or waits for input (the digest would miss it); "background" when idle but a background task
- * of the session still runs (a new session leaves that task reporting here); undefined otherwise. `listState` covers a session with no view yet.
+ * Quick compact gate of a session: "turn" while a turn runs or waits for input (the digest would miss it); when idle but a background task of the session still runs:
+ * "task" for an Engine that compacts in place (`inPlace`; the CLI stops, and its tasks end), "background" for one that makes a new session (that task keeps reporting here: the caller confirms);
+ * undefined otherwise. "turn" and "task" disable Quick compact. `listState` covers a session with no view yet.
  */
-export type QuickCompactGate = "turn" | "background";
-export function quickCompactGate(s: SessionView | undefined, listState?: string): QuickCompactGate | undefined {
+export type QuickCompactGate = "turn" | "task" | "background";
+export function quickCompactGate(s: SessionView | undefined, listState?: string, inPlace?: boolean): QuickCompactGate | undefined {
   const state = s?.state ?? listState;
   if (state === "running" || state === "needs_input" || s?.externalTurn) return "turn";
-  return s?.working ? "background" : undefined;
+  return s?.working ? (inPlace ? "task" : "background") : undefined;
 }
 
 export function applyEvent(s: SessionView, e: Event): SessionView {

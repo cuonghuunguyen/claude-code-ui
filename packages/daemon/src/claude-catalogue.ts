@@ -1,7 +1,8 @@
 // The Claude Engine catalogue (ADR 0001: the SDK transcript is the store): listing, restoring, locating, renaming, archiving, deleting and forking Claude sessions, moved out of server.ts.
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, rmSync } from "node:fs";
+import { appendFile, open } from "node:fs/promises";
+import { join } from "node:path";
 import { createAdapter, EFFORTS, permissionModesFor, type ModelInfo, type PermissionMode, type SessionListItem, type SlashCommand } from "@claude-ui/protocol";
 import { deleteSession, forkSession, getSessionInfo, listSessions, renameSession, tagSession, type SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { asideForkPoint } from "./aside.ts";
@@ -13,7 +14,7 @@ import { lastEntryTime, mapLimit } from "./session-scan.ts";
 import { Session, transcriptModel, type SessionSettings, type Transcript } from "./session.ts";
 import { interleaveRuns } from "./transcript.ts";
 import { capOf, fitCap, writeDigestFiles } from "./quick-compact.ts";
-import { claudeDigestEvents, claudeSummarise, syntheticTranscript } from "./quick-compact-claude.ts";
+import { claudeDigestEvents, claudeSummarise, inPlaceRows } from "./quick-compact-claude.ts";
 
 /** A Claude session id is a UUID: it becomes a transcript file name, so only this shape does. */
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -41,6 +42,34 @@ export function projectFolder(cwd: string): string {
   return `${name.slice(0, 200)}-${Math.abs(h).toString(36)}`;
 }
 export const transcriptFile = (projectsDir: string, cwd: string, sessionId: string) => join(projectsDir, projectFolder(cwd), `${sessionId}.jsonl`);
+
+/** The uuid of the last chain row (user, assistant, attachment or system with a `uuid`) in a transcript's tail; undefined for none. */
+export async function lastChainUuid(file: string): Promise<string | undefined> {
+  let fh;
+  try {
+    fh = await open(file, "r");
+  } catch {
+    return undefined;
+  }
+  try {
+    const size = (await fh.stat()).size;
+    const len = Math.min(size, TAIL_BYTES);
+    const buf = Buffer.alloc(len);
+    await fh.read(buf, 0, len, size - len);
+    const lines = buf.toString("utf8").split("\n");
+    for (let i = lines.length - 1; i >= 0; i--) {
+      try {
+        const r = JSON.parse(lines[i]!) as { type?: string; uuid?: string; isSidechain?: boolean };
+        if (r.uuid && !r.isSidechain && ["user", "assistant", "attachment", "system"].includes(r.type ?? "")) return r.uuid;
+      } catch {
+        // A partial first line of the tail, or a line that is no JSON.
+      }
+    }
+    return undefined;
+  } finally {
+    await fh.close();
+  }
+}
 
 /**
  * Permission mode of the last prompt and effort of the last reply in a session's raw transcript (getSessionMessages() drops
@@ -275,6 +304,10 @@ export function createClaudeCatalogue(ctx: CatalogueContext, d: ClaudeDeps): Eng
       return { id: (await history.forkSession(owner.id, { dir, upToMessageId: at, title: name })).sessionId };
     },
     quickCompact: async (source) => {
+      // In place (`quickCompactInPlace`): the session keeps its ID, so its workers and background tasks keep reporting to it.
+      const busy = (reason: string) => Object.assign(new Error(reason), { code: "quick_compact_busy" });
+      const block = source.compactBlock();
+      if (block) throw busy(block);
       let main: Awaited<ReturnType<typeof d.readTranscript>>["main"] = [];
       try {
         if (!source.untitled()) main = (await d.readTranscript(source.id, source.cwd)).main;
@@ -283,24 +316,31 @@ export function createClaudeCatalogue(ctx: CatalogueContext, d: ClaudeDeps): Eng
       }
       const { earlier, events } = claudeDigestEvents(main);
       if (!events.length) return { unavailable: "Quick compact needs a reply in this session first" };
-      const id = randomUUID();
-      const upload = d.uploadDir?.(id);
-      if (!upload) throw new Error("no uploads folder for the new session");
-      const outDir = join(upload, "quick-compact");
+      const upload = d.uploadDir?.(source.id);
+      if (!upload) throw new Error("no uploads folder for the session");
+      // A folder per compact: an earlier digest, folded into this one, still names its own files.
+      const boundary = randomUUID();
+      const outDir = join(upload, "quick-compact", boundary);
       const dir = d.transcriptCwd(source.id, source.cwd);
-      const file = transcriptFile(d.projectsDir, dir, id);
+      const file = transcriptFile(d.projectsDir, dir, source.id);
       const model = source.info().model;
-      const window = source.contextUsage()?.maxTokens ?? (/\[1m\]/i.test(model) ? 1_000_000 : 200_000);
+      const usage = source.contextUsage();
+      const window = usage?.maxTokens ?? (/\[1m\]/i.test(model) ? 1_000_000 : 200_000);
       try {
         const sourceTitle = await title(source);
-        const digest = await fitCap({ sessionId: source.id, title: sourceTitle, transcript: transcriptFile(d.projectsDir, dir, source.id), outDir, ...(earlier && { earlier }), events }, capOf(window), claudeSummarise({ cwd: source.cwd, env: d.claudeEnvFor?.(source.cwd) }));
+        const digest = await fitCap({ sessionId: source.id, title: sourceTitle, transcript: file, outDir, ...(earlier && { earlier }), events }, capOf(window), claudeSummarise({ cwd: source.cwd, env: d.claudeEnvFor?.(source.cwd) }));
         writeDigestFiles(outDir, digest.files);
-        mkdirSync(dirname(file), { recursive: true });
-        writeFileSync(file, syntheticTranscript({ id, cwd: dir, digest: digest.text, now: new Date() }), { mode: 0o600 });
-        await history.renameSession(id, `${sourceTitle} (quick compact)`, { dir });
-        return { id, tokens: digest.tokens, summarised: digest.summarised };
+        // A turn or background task that started while the digest was built is not in it: the stop of the CLI checks again.
+        await source.compactInPlace({
+          digest: digest.text,
+          append: async () => {
+            const rows = inPlaceRows({ id: source.id, cwd: dir, lastUuid: await lastChainUuid(file), digest: digest.text, preTokens: usage?.totalTokens ?? Math.round(digest.tokens), now: new Date(), boundary });
+            await appendFile(file, rows.text);
+            return rows;
+          },
+        });
+        return { id: source.id, tokens: digest.tokens, summarised: digest.summarised };
       } catch (e) {
-        rmSync(file, { force: true });
         rmSync(outDir, { recursive: true, force: true });
         throw e;
       }

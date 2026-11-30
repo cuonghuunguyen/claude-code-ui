@@ -8,21 +8,24 @@ import { useT } from "./i18n.ts";
 export type QuickCompactSource = { open: (id: string) => void; title: (id: string) => string | undefined };
 export const QuickCompactSourceContext = createContext<QuickCompactSource | undefined>(undefined);
 
-export function QuickCompactCard({ text }: { text: string }) {
+/** `inPlace`: the digest is in this session (a compaction part): no source to open. */
+export function QuickCompactCard({ text, inPlace = false }: { text: string; inPlace?: boolean }) {
   const t = useT();
   const source = useContext(QuickCompactSourceContext);
   const [shown, setShown] = useState(false);
   const info = quickCompactOf(text);
   if (!info) return null;
-  const title = source?.title(info.sourceId) ?? info.sourceId;
+  const title = inPlace ? "" : (source?.title(info.sourceId) ?? info.sourceId);
   return (
     <div className="my-3 rounded-lg border bg-card text-card-foreground text-sm" data-testid="quick-compact-card">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2">
         <ScrollTextIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-        <span className="font-medium">{t("app.quickCompact.label")}</span>
-        <button type="button" className="min-w-0 cursor-pointer truncate text-primary underline-offset-2 hover:underline max-md:min-h-11" onClick={() => source?.open(info.sourceId)} data-testid="quick-compact-source">
-          {t("app.quickCompact.from", { title })}
-        </button>
+        <span className="font-medium">{t(inPlace ? "app.quickCompact.inPlace" : "app.quickCompact.label")}</span>
+        {!inPlace && (
+          <button type="button" className="min-w-0 cursor-pointer truncate text-primary underline-offset-2 hover:underline max-md:min-h-11" onClick={() => source?.open(info.sourceId)} data-testid="quick-compact-source">
+            {t("app.quickCompact.from", { title })}
+          </button>
+        )}
         <span className="text-muted-foreground text-xs">{t("app.quickCompact.tokens", { n: Math.round(text.length / 4) })}</span>
         {info.summarised && <span className="text-muted-foreground text-xs">{t("app.quickCompact.summarised")}</span>}
         <button
