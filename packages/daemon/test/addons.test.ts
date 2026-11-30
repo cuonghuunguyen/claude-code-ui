@@ -124,25 +124,19 @@ describe("addons.install", () => {
     expect((await list()).addons).toEqual([]);
   });
 
-  it("refuses an entry no capability covers", async () => {
+  it("refuses an entry no capability covers, an unknown capability, a path outside the addon, a malformed net origin and a theme colour that is not a colour", async () => {
     commitAddon({ capabilities: [] });
     expect((await installGit()).message).toContain("views[stats] needs capability ui.pane");
     commitAddon({ commands: [{ name: "cmd", description: "d" }] });
     expect((await installGit()).message).toContain("commands[cmd] needs capability ui.command");
     commitAddon({ renderers: [{ fence: "x", entry: "pane.html" }] });
     expect((await installGit()).message).toContain("renderers[fence x] needs capability render.fence:x");
-  });
-
-  it("refuses an unknown capability, a path outside the addon and a malformed net origin", async () => {
     commitAddon({ capabilities: ["ui.pane", "shell.run"] });
     expect((await installGit()).message).toContain('invalid capability "shell.run"');
     commitAddon({ views: [{ id: "stats", title: "S", entry: "../x.html", kind: "pane" }] });
     expect(await installGit()).toMatchObject({ code: "bad_manifest" });
     commitAddon({ capabilities: ["ui.pane", "net:https://api.github.com/path"] });
     expect(await installGit()).toMatchObject({ code: "bad_manifest" });
-  });
-
-  it("refuses a theme colour that is not a colour", async () => {
     commitAddon({ themes: [{ id: "dusk", name: "Dusk", dark: { bg: "red;}body{x" } }] });
     expect(await installGit()).toMatchObject({ type: "error", code: "bad_manifest" });
   });
@@ -660,19 +654,16 @@ describe("assets, theme background and typed options (GH-868)", () => {
   });
 
   it.each([
-    ["an unknown asset id", { dark: { image: "nope" } }],
-    ["a mobile image that is not declared", { dark: { image: "bg-dark", mobile: "nope" } }],
-    ["a veil over 1", { veil: 1.5 }],
-    ["a panelAlpha below 0", { panelAlpha: -0.1 }],
-    ["an unknown mode key", { sepia: { image: "bg-dark" } }],
-    ["an unknown image field", { dark: { image: "bg-dark", url: "x" } }],
-  ])("refuses a background with %s", (_n, bg) => {
-    const d = make({ assets, ...theme(bg) });
-    expect(() => parse(d)).toThrow(/background/);
-  });
-
-  it("a background without assets is refused", () => {
-    expect(() => parse(make(theme({ dark: { image: "bg-dark" } })))).toThrow(/asset id/);
+    ["an unknown asset id", { dark: { image: "nope" } }, true, /background/],
+    ["a mobile image that is not declared", { dark: { image: "bg-dark", mobile: "nope" } }, true, /background/],
+    ["a veil over 1", { veil: 1.5 }, true, /background/],
+    ["a panelAlpha below 0", { panelAlpha: -0.1 }, true, /background/],
+    ["an unknown mode key", { sepia: { image: "bg-dark" } }, true, /background/],
+    ["an unknown image field", { dark: { image: "bg-dark", url: "x" } }, true, /background/],
+    ["an image while the addon declares no assets", { dark: { image: "bg-dark" } }, false, /asset id/],
+  ])("refuses a background with %s", (_n, bg, withAssets, message) => {
+    const d = make({ ...(withAssets ? { assets } : {}), ...theme(bg) });
+    expect(() => parse(d)).toThrow(message);
   });
 
   it("typed options: boolean without type stays; select, range and color are kept with their fields only", () => {

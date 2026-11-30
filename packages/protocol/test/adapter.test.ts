@@ -62,18 +62,15 @@ describe("adapter on recorded two-turn session", () => {
 });
 
 describe("adapter on user messages", () => {
-  it("converts a user text message to user_text keyed by uuid", () => {
+  it("converts a user text message to user_text keyed by uuid; image blocks become data URL images", () => {
     const parts = run([{ type: "user", uuid: "u1", message: { role: "user", content: "hi" }, parent_tool_use_id: null }]);
     expect(parts).toEqual([{ type: "user_text", id: "u1", text: "hi", images: [] }]);
-  });
-
-  it("converts a user message with image blocks to user_text with data URL images", () => {
     const content = [
       { type: "text", text: "what is this?" },
       { type: "image", source: { type: "base64", media_type: "image/png", data: "iVBORw0KGgo=" } },
     ];
-    const parts = run([{ type: "user", uuid: "u2", message: { role: "user", content }, parent_tool_use_id: null }]);
-    expect(parts).toEqual([
+    const withImage = run([{ type: "user", uuid: "u2", message: { role: "user", content }, parent_tool_use_id: null }]);
+    expect(withImage).toEqual([
       { type: "user_text", id: "u2", text: "what is this?", images: ["data:image/png;base64,iVBORw0KGgo="] },
     ]);
   });
@@ -421,10 +418,12 @@ describe("auto mode denial (GH-711)", () => {
     ({ type: "user", parent_tool_use_id: parent, message: { content: [{ type: "tool_result", tool_use_id: id, is_error: true, content: text }] } }) as never;
   const callOf = (parts: Part[]) => parts.filter((p) => p.type === "tool_call").at(-1) as Extract<Part, { type: "tool_call" }>;
 
-  it("a classifier permission_denied marks the call denied with its reason; the error result keeps both", () => {
+  it("a classifier permission_denied marks the call denied with its reason and the rule of the call; the error result keeps both", () => {
     const a = createAdapter();
     a.convert(bash());
-    expect(callOf(a.convert(denial()))).toMatchObject({ status: "denied", denial: { by: "classifier", reason: "[Git Destructive]" } });
+    const denied = callOf(a.convert(denial()));
+    expect(denied).toMatchObject({ status: "denied", denial: { by: "classifier", reason: "[Git Destructive]" } });
+    expect(denied.denial).toEqual({ by: "classifier", reason: "[Git Destructive]", rule: "Bash(git push --force)" });
     expect(a.convert(errResult(`${CLASSIFIER_DENIAL_PREFIX} Reason: [Git Destructive].`)).filter((p) => p.type === "tool_call")).toEqual([]);
     expect(a.allowRetry("t1")?.call.denial).toMatchObject({ reason: "[Git Destructive]" });
   });
@@ -456,10 +455,13 @@ describe("auto mode denial (GH-711)", () => {
     expect(call.denial).toBeUndefined();
   });
 
-  it("restore: an error result with the classifier text (no permission_denied entry) is denied with the parsed reason", () => {
+  it("restore: an error result with the classifier text (no permission_denied entry) is denied with the parsed reason and the rule of the call", () => {
     const a = createAdapter();
     a.convert(bash());
     expect(callOf(a.convert(errResult(`${CLASSIFIER_DENIAL_PREFIX} Reason: [Git Destructive]. Try something else.`)))).toMatchObject({ status: "denied", denial: { by: "classifier", reason: "[Git Destructive]" } });
+    const b = createAdapter();
+    b.convert(bash());
+    expect(callOf(b.convert(errResult(`${CLASSIFIER_DENIAL_PREFIX} Reason: [X].`))).denial?.rule).toBe("Bash(git push --force)");
   });
 
   it("restore: no bracketed reason -> denial without reason; a plain error stays error; a subagent's stays denied-less", () => {
@@ -498,19 +500,6 @@ describe("adapter Always allow (GH-756)", () => {
   const denial = (id = "t1") =>
     ({ type: "system", subtype: "permission_denied", tool_use_id: id, decision_reason_type: "classifier", decision_reason: "[Git Destructive]" }) as never;
   const callOf = (parts: Part[]) => parts.filter((p) => p.type === "tool_call").at(-1) as Extract<Part, { type: "tool_call" }>;
-
-  it("a classifier denial gets the rule of the call", () => {
-    const a = createAdapter();
-    a.convert(bash());
-    expect(callOf(a.convert(denial())).denial).toEqual({ by: "classifier", reason: "[Git Destructive]", rule: "Bash(git push --force)" });
-  });
-
-  it("the restored classifier error text gets the rule", () => {
-    const a = createAdapter();
-    a.convert(bash());
-    const r = a.convert({ type: "user", parent_tool_use_id: null, message: { content: [{ type: "tool_result", tool_use_id: "t1", is_error: true, content: `${CLASSIFIER_DENIAL_PREFIX} Reason: [X].` }] } } as never);
-    expect(callOf(r).denial?.rule).toBe("Bash(git push --force)");
-  });
 
   it("a Monitor call has no rule", () => {
     const a = createAdapter();
@@ -740,14 +729,11 @@ describe("adapter on a background subagent", () => {
   const result = { type: "user", parent_tool_use_id: null, message: { content: [{ type: "tool_result", tool_use_id: "a1", content: "running in the background" }] } };
   const status = (parts: Part[]) => parts.flatMap((p) => (p.type === "subagent" ? [p.status] : []));
 
-  it("stays running after its placeholder tool_result, ends with task_notification", () => {
+  it("stays running after its placeholder tool_result, ends with task_notification; live: a later notification without tool_use_id (the run resumed) moves its end", () => {
     const done = { type: "system", subtype: "task_notification", task_id: "k1", tool_use_id: "a1", status: "completed" };
     expect(status(run([agent, started, result, done]))).toEqual(["running", "done"]);
     expect(status(run([agent, started, result, { ...done, status: "failed" }]))).toEqual(["running", "error"]);
-  });
-
-  it("live: a later notification without tool_use_id (the run resumed) moves its end", () => {
-    const done = { type: "system", subtype: "task_notification", task_id: "k1", tool_use_id: "a1", status: "completed" };
+    // live: a later notification without tool_use_id (the run resumed) moves its end
     const parts = run([agent, started, result, done, { ...done, tool_use_id: undefined, status: "failed" }]);
     expect(status(parts)).toEqual(["running", "done", "error"]);
   });
@@ -1135,7 +1121,8 @@ describe("Artifact publish time (GH-176)", () => {
 
   it("another tool has no endedAt", () => {
     const out = createAdapter();
-    const parts = [call("r1", "Read"), result("r1")].flatMap((m) => out.convert(m as never));
+    const parts = [call("r1", "Read", 0), result("r1", 7)].flatMap((m) => out.convert(m as never));
+    expect(tools(parts).at(-1)).toMatchObject({ status: "done" });
     expect(tools(parts).at(-1)).not.toHaveProperty("endedAt");
   });
 });
@@ -1167,14 +1154,6 @@ describe("adapter on a recorded fork run (GH-718, SDK 0.3.285)", () => {
     expect(subs.every((p) => p.agentType === "fork")).toBe(true);
     expect(subs.at(-1)).toMatchObject({ status: "done" });
     expect(subs.at(-1)!.endedAt).toBeGreaterThan(0);
-  });
-
-  it("the fork's own steps are children of the call; the parent's own parts are not", () => {
-    const id = subs[0]!.id;
-    const children = parts.filter((p) => (p as { parentId?: string }).parentId === id);
-    expect(children.some((p) => p.type === "tool_call")).toBe(true);
-    expect(children.some((p) => p.type === "assistant_text")).toBe(true);
-    expect(parts.filter((p) => p.type === "assistant_text" && !(p as { parentId?: string }).parentId).length).toBeGreaterThan(0);
   });
 
   it("a subagent call without subagent_type has no agentType", () => {

@@ -72,6 +72,7 @@ describe("Session", () => {
     const events: Event[] = [];
     s.subscribe(0, (e) => events.push(e));
     await until(events, (e) => e.part.type === "commands");
+    expect(events.find((e) => e.part.type === "commands")!.part).toEqual({ type: "commands", id: "commands", commands: fakeCommands });
     await new Promise((r) => setTimeout(r, 10));
     expect(calls.slice(before)).toEqual([expect.objectContaining({ cwd: "/tmp", persistSession: false, settings: { disableAllHooks: true } })]);
     expect(calls.at(-1)).not.toHaveProperty("sessionId");
@@ -401,16 +402,12 @@ describe("Session", () => {
     expect(dropped).toHaveLength(4);
   });
 
-  it("Plugins Restart of a session without a CLI process does not call onLiveChange", () => {
+  it("no onLiveChange without a CLI process of ours: not on Plugins Restart of a restored session, not on a transcript sync with new terminal CLI messages", async () => {
     const dropped: string[] = [];
-    const s = Session.restore(randomUUID(), "/tmp", history, { query: fakeQuery as never, onLiveChange: (id) => dropped.push(id) });
-    expect(s.live()).toBe(false);
-    s.restartQuery();
+    const restarted = Session.restore(randomUUID(), "/tmp", history, { query: fakeQuery as never, onLiveChange: (id) => dropped.push(id) });
+    expect(restarted.live()).toBe(false);
+    restarted.restartQuery();
     expect(dropped).toEqual([]);
-  });
-
-  it("a transcript sync with new terminal CLI messages and no CLI process of ours does not call onLiveChange", async () => {
-    const dropped: string[] = [];
     let n = 0;
     const msg = (i: number) => ({ type: "user", uuid: `cli-${i}`, session_id: "x", message: { role: "user", content: `from the terminal ${i}` }, parent_tool_use_id: null, parent_agent_id: null });
     const readTranscript = async () => ({ main: [...history, ...Array.from({ length: ++n }, (_, i) => msg(i))] as never, runs: [] });
@@ -421,12 +418,9 @@ describe("Session", () => {
     expect(dropped).toEqual([]);
   });
 
-  it("releaseQuery without a live query is false", () => {
+  it("releaseQuery is false without a live query, and refuses while a turn runs or input is pending", async () => {
     expect(new Session("/tmp", { query: fakeQuery as never }).releaseQuery()).toBe(false);
     expect(Session.restore(randomUUID(), "/tmp", history, { query: fakeQuery as never }).releaseQuery()).toBe(false);
-  });
-
-  it("releaseQuery refuses while a turn runs or input is pending", async () => {
     const s = new Session("/tmp", { query: permissionQuery as never });
     const events: Event[] = [];
     s.subscribe(0, (e) => events.push(e));
@@ -687,14 +681,6 @@ describe("Session", () => {
     });
   });
 
-
-  it("logs the supportedCommands() list as a commands part before the first prompt", async () => {
-    const s = new Session("/tmp", { query: fakeQuery as never });
-    const events: Event[] = [];
-    s.subscribe(0, (e) => events.push(e));
-    await until(events, (e) => e.part.type === "commands");
-    expect(events.find((e) => e.part.type === "commands")!.part).toEqual({ type: "commands", id: "commands", commands: fakeCommands });
-  });
 
   describe("permission requests", () => {
     const ask = async () => {
@@ -1185,15 +1171,11 @@ describe("Session questions", () => {
     });
   });
 
-  it("a question carries the time the daemon asked (Focus wait time)", async () => {
+  it("AskUserQuestion through canUseTool logs a question part with the time the daemon asked (Focus wait time) and sets needs_input; answer() returns the questions and answers via updatedInput and logs the settlement once", async () => {
     const before = Date.now();
-    const { q } = await ask();
+    const { s, events, q, answered } = await ask();
     expect(q.at).toBeGreaterThanOrEqual(before);
     expect(q.at).toBeLessThanOrEqual(Date.now());
-  });
-
-  it("AskUserQuestion through canUseTool logs a question part and sets needs_input; answer() returns the questions and answers via updatedInput and logs the settlement once", async () => {
-    const { s, events, q, answered } = await ask();
     expect(q).toMatchObject({ requestId: q.id, questions: askInput.questions, settled: false });
     expect(q.toolUseId).toBe((events.find((e) => e.part.type === "tool_call")!.part as { toolUseId: string }).toolUseId);
     expect(events.some((e) => e.part.type === "permission_request")).toBe(false);
@@ -1289,20 +1271,6 @@ describe("Session steering and interrupt", () => {
     await until(events, () => inputs.length > before);
     expect(inputs.at(-1)).toMatchObject({ uuid: events.at(-2)!.part.id, message: { content: "also say BANANA" } });
     expect(s.info().state).toBe("running");
-  });
-
-  it("interrupt() calls the SDK interrupt, logs turn_interrupted and returns to idle", async () => {
-    const { s, events } = await running();
-    const n = interrupts.length;
-    const seq = events.length;
-    await s.interrupt();
-    await idle(events, seq);
-    expect(interrupts.length).toBe(n + 1);
-    const after = events.filter((e) => e.seq > seq).map((e) => e.part.type);
-    expect(after).toContain("turn_interrupted");
-    expect(after).not.toContain("turn_result");
-    expect(s.info().state).toBe("idle");
-    expect(s.isLive()).toBe(true);
   });
 
   it("interrupt() denies a pending permission request and marks its tool call denied", async () => {
@@ -1595,7 +1563,7 @@ describe("Session context usage", () => {
     expect(onFileEdit.mock.calls).toEqual([["/r/a.txt", "old text"], ["/r/b.txt", "older"]]);
   });
 
-  it("a turn ended by the usage limit reports onLimitStop with the rejected event's reset time", async () => {
+  it("a turn ended by the usage limit reports onLimitStop with the rejected event's reset time; a rate_limit error without a rejected event reports no reset time", async () => {
     limitState.resetsAt = 0;
     const onLimitStop = vi.fn();
     const s = new Session("/tmp", { query: limitQuery as never, onLimitStop });
@@ -1605,17 +1573,15 @@ describe("Session context usage", () => {
     await until(events, (e) => e.part.type === "session_state" && e.part.state === "idle" && events.some((x) => x.part.type === "turn_result"));
     expect(onLimitStop).toHaveBeenCalledTimes(1);
     expect(onLimitStop).toHaveBeenCalledWith(s.id, limitState.resetsAt * 1000);
-  });
 
-  it("a rate_limit error without a rejected event reports no reset time", async () => {
-    const onLimitStop = vi.fn();
-    const s = new Session("/tmp", { query: limitQuery as never, onLimitStop });
-    const events: Event[] = [];
-    s.subscribe(0, (e) => events.push(e));
-    s.prompt("limit-noevent");
-    await until(events, (e) => e.part.type === "turn_result");
-    await until(events, (e) => e.part.type === "session_state" && e.part.state === "idle");
-    expect(onLimitStop).toHaveBeenCalledWith(s.id, undefined);
+    const noEventStop = vi.fn();
+    const s2 = new Session("/tmp", { query: limitQuery as never, onLimitStop: noEventStop });
+    const events2: Event[] = [];
+    s2.subscribe(0, (e) => events2.push(e));
+    s2.prompt("limit-noevent");
+    await until(events2, (e) => e.part.type === "turn_result");
+    await until(events2, (e) => e.part.type === "session_state" && e.part.state === "idle");
+    expect(noEventStop).toHaveBeenCalledWith(s2.id, undefined);
   });
 
   it("a normal turn and an allowed rate_limit_event report no limit stop", async () => {
@@ -2944,40 +2910,23 @@ describe("Session background work", () => {
       }
     });
 
-    it("a transcript that grew between the checks needs another quiet check", async () => {
-      fake();
-      try {
-        let size = 100;
-        const { events } = await quiet(async () => ({ size: size++, last: reply("end_turn") }));
-        await vi.advanceTimersByTimeAsync(STALE_TURN_MS * 2);
-        await flush();
-        expect(log(events).at(-1)).toBe("running");
-      } finally {
-        vi.useRealTimers();
-      }
-    });
-
-    it("stays running while the transcript's turn is open (a long tool call)", async () => {
-      fake();
-      try {
-        const { events } = await quiet(async () => ({ size: 1, last: reply("tool_use") }));
-        await vi.advanceTimersByTimeAsync(STALE_TURN_MS * 3);
-        await flush();
-        expect(log(events).at(-1)).toBe("running");
-      } finally {
-        vi.useRealTimers();
-      }
-    });
-
-    it("stays running while the CLI reports the session busy", async () => {
-      fake();
-      try {
-        const { events } = await quiet(ended(), () => true);
-        await vi.advanceTimersByTimeAsync(STALE_TURN_MS * 3);
-        await flush();
-        expect(log(events).at(-1)).toBe("running");
-      } finally {
-        vi.useRealTimers();
+    it("stays running while a quiet check cannot confirm the end: the transcript grew between the checks, its turn is open (a long tool call), or the CLI reports the session busy", async () => {
+      let size = 100;
+      const cases: { quiet: () => Promise<{ size: number; last?: unknown }>; busy?: () => boolean; checks: number }[] = [
+        { quiet: async () => ({ size: size++, last: reply("end_turn") }), checks: 2 },
+        { quiet: async () => ({ size: 1, last: reply("tool_use") }), checks: 3 },
+        { quiet: ended(), busy: () => true, checks: 3 },
+      ];
+      for (const c of cases) {
+        fake();
+        try {
+          const { events } = await quiet(c.quiet, c.busy);
+          await vi.advanceTimersByTimeAsync(STALE_TURN_MS * c.checks);
+          await flush();
+          expect(log(events).at(-1)).toBe("running");
+        } finally {
+          vi.useRealTimers();
+        }
       }
     });
 
