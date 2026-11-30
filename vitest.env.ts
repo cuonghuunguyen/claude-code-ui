@@ -24,6 +24,14 @@ hermeticGit();
 // compares a coordinator's env with a worker's must not inherit it from the shell that runs the suite.
 delete process.env.CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR;
 
+// A daemon of a test without its own projectsDir or claudeDir reads $CLAUDE_CONFIG_DIR, else the user's real ~/.claude: an empty folder of this file instead.
+// With the real one (thousands of transcripts) one session.list took 5 s alone and over the 15 s test timeout under a full suite (GH-1034), and its settings decided test results.
+// A test that sets the variable itself still wins (setup files run first).
+const claudeConfig = mkdtempSync(join(tmpdir(), "vitest-claude-config-"));
+process.env.CLAUDE_CONFIG_DIR = claudeConfig;
+// A file run without vitest.global.ts (an IDE runner) has no run root that goes at the end.
+if (process.env.VITEST_REAL_TMPDIR === undefined) process.on("exit", () => rmSync(claudeConfig, { recursive: true, force: true }));
+
 // The read-only git checks behind the permission tiers fail closed after 5 s per git process (a failed check is "unsafe"/"high"). On Windows in a full suite one git call
 // stalled past that twice (tests that took 6.3 and 6.7 s and got the closed answer), so the tests give it 30 s there; the product default is untouched.
 if (process.platform === "win32") process.env.CLAUDE_UI_GIT_READONLY_TIMEOUT_MS ??= "30000";

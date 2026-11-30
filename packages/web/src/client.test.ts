@@ -396,10 +396,10 @@ describe("batched apply of received messages (GH-760)", () => {
     // One burst: the reply is in the middle of the events.
     [ev(1), ev(2), { type: "reply", reqId, result: {} }, ev(3), ev(4)].forEach((m) => first.send(JSON.stringify(m)));
     await reply;
-    await until(() => log.join().includes("events 3,4") || log.filter((l) => l.startsWith("events")).join().includes("4"));
-    expect(log[0]).toBe("events 1,2");
-    expect(log[1]).toBe("reply continuation");
-    expect(log.slice(2).join(" ").replace(/events /g, "")).toBe("3,4");
+    // Order only: how the events group into batches depends on the socket reads and the drain budget, both timing (GH-1034).
+    const order = () => log.flatMap((l) => (l.startsWith("events ") ? l.slice(7).split(",") : [l]));
+    await until(() => order().includes("4"));
+    expect(order()).toEqual(["1", "2", "reply continuation", "3", "4"]);
     c.close();
     d.stop();
   });
@@ -414,8 +414,10 @@ describe("batched apply of received messages (GH-760)", () => {
       onEvents: (es) => log.push(`events ${es.map((e) => e.seq).join(",")}`),
       onSessionsChanged: () => log.push("changed"),
     });
-    await until(() => log.length === 3);
-    expect(log).toEqual(["events 1,2", "changed", "events 3"]);
+    // Order only: events 1 and 2 may come in two socket reads and so two batches (GH-1034).
+    const order = () => log.flatMap((l) => (l.startsWith("events ") ? l.slice(7).split(",") : [l]));
+    await until(() => order().includes("3"));
+    expect(order()).toEqual(["1", "2", "changed", "3"]);
     c.close();
     d.stop();
   });
