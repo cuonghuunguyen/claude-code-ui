@@ -784,6 +784,33 @@ describe("ClaudeSession background inline runs (GH-1075)", () => {
       await t.s.close();
     });
 
+    it("a step's ask made after the move is titled as the background task's (the web shows part.title in the permission panel)", async () => {
+      let ask!: () => void;
+      const asked = new Promise<void>((r) => (ask = r));
+      const t = await idleParent((o) =>
+        Object.assign(
+          (async function* () {
+            yield assistant("m1", [toolUse("t1", "Bash", { command: "npm test" })]);
+            await asked;
+            const r = (await o.canUseTool!("Bash", { command: "npm test" }, { signal: new AbortController().signal, toolUseID: "t1", suggestions: [] } as never))!;
+            yield toolResult("t1", r.behavior === "allow" ? "ok" : "denied");
+            yield result();
+          })(),
+          { close: () => {} },
+        ),
+      );
+      const p = t.s.run.inlineTask!({ ...SPEC, title: "Run the tests", tools: ["Bash"] }, fg().hooks);
+      await vi.waitFor(() => expect(t.events.some((e) => e.part.parentId === "toolu_fg")).toBe(true));
+      expect(await t.s.run.backgroundShell("toolu_fg")).toBe(true);
+      ask();
+      await vi.waitFor(() => expect(t.events.some((e) => e.part.type === "permission_request")).toBe(true));
+      const req = t.events.find((e) => e.part.type === "permission_request")!.part as { requestId: string; title?: string };
+      expect(req.title).toBe('Background inline task "Run the tests" asks to use Bash');
+      t.s.respond(req.requestId, { decision: "allow" } as never);
+      expect((await p).status).toBe("done");
+      await t.s.close();
+    });
+
     it("a move is refused once the query of the run ended (its result is on the way)", async () => {
       const t = await idleParent(() =>
         Object.assign(
