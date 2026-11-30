@@ -564,7 +564,7 @@ describe("daemon", () => {
     });
   });
 
-  it("session.list names the modes a new session may start in: bypassPermissions only when the daemon enables it", async () => {
+  it("session.list names the modes a new session may start in: bypassPermissions only when the daemon enables it, auto only when the default model supports it", async () => {
     for (const allowBypass of [false, true]) {
       const d = createDaemon({ webRoot, token, roots: [webRoot], query: fakeQuery as never, allowBypass, history: { listSessions: (async () => []) as never } as never });
       await new Promise<void>((r) => d.listen(0, "127.0.0.1", r));
@@ -572,6 +572,18 @@ describe("daemon", () => {
       const modes = allowBypass ? ["default", "acceptEdits", "plan", "dontAsk", "bypassPermissions"] : ["default", "acceptEdits", "plan", "dontAsk"];
       expect(await c.request({ type: "session.list" })).toMatchObject({ result: { permissionModes: modes } });
       d.close();
+    }
+    const c = await client();
+    expect(await c.request({ type: "session.list" })).toMatchObject({ result: { permissionModes: ["default", "acceptEdits", "plan", "dontAsk"] } });
+    models[0]!.supportsAutoMode = true;
+    try {
+      const d = createDaemon({ webRoot, token, roots: [webRoot], query: fakeQuery as never, history: { listSessions: (async () => []) as never } as never });
+      await new Promise<void>((r) => d.listen(0, "127.0.0.1", r));
+      const c2 = await client((d.address() as AddressInfo).port);
+      expect(await c2.request({ type: "session.list" })).toMatchObject({ result: { permissionModes: ["default", "acceptEdits", "plan", "auto", "dontAsk"] } });
+      d.close();
+    } finally {
+      delete models[0]!.supportsAutoMode;
     }
   });
 
@@ -806,21 +818,6 @@ describe("daemon", () => {
     await c.request({ type: "session.setModel", sessionId: id, model: "sonnet" });
     await c.request({ type: "session.setPermissionMode", sessionId: id, mode: "dontAsk" });
     expect(await c.request({ type: "session.setModel", sessionId: id, model: "haiku" })).toMatchObject({ result: { session: { permissionMode: "dontAsk" } } });
-  });
-
-  it("session.list offers auto to a new session only when the default model supports it", async () => {
-    const c = await client();
-    expect(await c.request({ type: "session.list" })).toMatchObject({ result: { permissionModes: ["default", "acceptEdits", "plan", "dontAsk"] } });
-    models[0]!.supportsAutoMode = true;
-    try {
-      const d = createDaemon({ webRoot, token, roots: [webRoot], query: fakeQuery as never, history: { listSessions: (async () => []) as never } as never });
-      await new Promise<void>((r) => d.listen(0, "127.0.0.1", r));
-      const c2 = await client((d.address() as AddressInfo).port);
-      expect(await c2.request({ type: "session.list" })).toMatchObject({ result: { permissionModes: ["default", "acceptEdits", "plan", "auto", "dontAsk"] } });
-      d.close();
-    } finally {
-      delete models[0]!.supportsAutoMode;
-    }
   });
 
   it("session.list does not wait long for a model list that is not available yet; new sessions then offer no auto", async () => {
@@ -1715,8 +1712,9 @@ describe("daemon", () => {
       });
     }
 
-    it("git.status is null for a project without .git below a repository outside the roots (GH-282)", async () => {
+    it("git.status and git.refs are null for a project without .git below a repository outside the roots (GH-282)", async () => {
       const { out } = outer();
+      // The root itself lies inside the outer repository; the project has no .git of its own.
       const root = join(out, "sub");
       mkdirSync(join(root, "proj"), { recursive: true });
       const d = createDaemon({ webRoot, token, roots: [root], query: fakeQuery as never });
@@ -1724,6 +1722,7 @@ describe("daemon", () => {
       try {
         const c = await client((d.address() as AddressInfo).port);
         expect(await c.request({ type: "git.status", cwd: join(root, "proj") })).toMatchObject({ result: { status: null } });
+        expect(await c.request({ type: "git.refs", cwd: join(root, "proj") })).toMatchObject({ result: { refs: null } });
       } finally {
         d.close();
       }
@@ -1736,21 +1735,6 @@ describe("daemon", () => {
       const c = await client();
       expect(await c.request({ type: "git.status", cwd: proj })).toMatchObject({ result: { status: null } });
       expect(await c.request({ type: "git.log", cwd: proj })).toMatchObject({ code: "cwd_not_allowed" });
-    });
-
-    it("git.refs is null for a project without .git below a repository outside the roots", async () => {
-      const { out } = outer();
-      // The root itself lies inside the outer repository; the project has no .git of its own.
-      const root = join(out, "sub");
-      mkdirSync(join(root, "proj"), { recursive: true });
-      const d = createDaemon({ webRoot, token, roots: [root], query: fakeQuery as never });
-      await new Promise<void>((r) => d.listen(0, "127.0.0.1", r));
-      try {
-        const c = await client((d.address() as AddressInfo).port);
-        expect(await c.request({ type: "git.refs", cwd: join(root, "proj") })).toMatchObject({ result: { refs: null } });
-      } finally {
-        d.close();
-      }
     });
 
     it("session.list lists no worktrees for a project whose main repository is outside the roots", async () => {
@@ -2163,7 +2147,6 @@ describe("daemon", () => {
     writeFileSync(file, "v1");
     const c = await client();
     expect(await c.request({ type: "fs.watch", paths: [file, join(webRoot, "..", "nope")] })).toMatchObject({ type: "reply" });
-    console.log("A");
     await new Promise((r) => setTimeout(r, 50));
     writeFileSync(file, "v2 longer");
     const changed = await c.waitFor((m) => m.type === "fs.changed");
@@ -2804,7 +2787,7 @@ describe("daemon", () => {
     }
   });
 
-  it("reuses the last transcript scan; an added, changed or removed transcript is read alone, without a full scan", async () => {
+  it("reuses the last transcript scan; an added, changed (new title read from getSessionInfo) or removed transcript is read alone, without a full scan", async () => {
     const projectsDir = mkdtempSync(join(tmpdir(), "projects-"));
     const dir = join(projectsDir, "-p");
     mkdirSync(dir);
@@ -2812,7 +2795,8 @@ describe("daemon", () => {
     const B = "5b2c3d4e-5f60-4718-8a9b-0c1d2e3f4a5b";
     const F = "6b2c3d4e-5f60-4718-8a9b-0c1d2e3f4a5b";
     writeFileSync(join(dir, `${A}.jsonl`), "{}\n");
-    const entry = (sid: string) => ({ sessionId: sid, summary: `title ${sid.slice(0, 1)}`, lastModified: sid === A ? 1 : 2, cwd: webRoot, fileSize: 3 });
+    const entry = (sid: string, summary = `title ${sid.slice(0, 1)}`) => ({ sessionId: sid, summary, lastModified: sid === A ? 1 : 2, cwd: webRoot, fileSize: 3 });
+    let infoTitle: string | undefined;
     let scans = 0;
     const infos: string[] = [];
     const d = createDaemon({
@@ -2825,7 +2809,7 @@ describe("daemon", () => {
       modelListWaitMs: 0,
       history: {
         listSessions: (async () => (scans++, [entry(A)])) as never,
-        getSessionInfo: (async (sid: string) => (infos.push(sid), sid === F ? undefined : entry(sid))) as never,
+        getSessionInfo: (async (sid: string) => (infos.push(sid), sid === F ? undefined : entry(sid, infoTitle))) as never,
         getSessionMessages: (async () => []) as never,
       },
     });
@@ -2846,49 +2830,18 @@ describe("daemon", () => {
       rmSync(join(dir, `${B}.jsonl`));
       expect(await ids()).toEqual([A]);
       expect(scans).toBe(1);
+      // A listed transcript that changed is read again alone, not every transcript.
+      infos.length = 0;
+      infoTitle = "New title";
+      writeFileSync(join(dir, `${A}.jsonl`), "{}\n{}\n");
+      const r = (await c.request({ type: "session.list" })) as { result: { sessions: { id: string; title: string }[] } };
+      expect(scans).toBe(1);
+      expect(infos).toEqual([A]);
+      expect(r.result.sessions.find((x) => x.id === A)?.title).toBe("New title");
       mkdirSync(join(projectsDir, "-q"));
       writeFileSync(join(projectsDir, "-q", `${A}.jsonl`), "{}\n");
       await ids();
       expect(scans).toBe(2);
-    } finally {
-      d.close();
-    }
-  });
-
-  it("a listed transcript that changed is read again alone (getSessionInfo), not every transcript", async () => {
-    const projectsDir = mkdtempSync(join(tmpdir(), "projects-"));
-    const dir = join(projectsDir, "-p");
-    mkdirSync(dir);
-    const id = "4b2c3d4e-5f60-4718-8a9b-0c1d2e3f4a5b";
-    const file = join(dir, `${id}.jsonl`);
-    writeFileSync(file, "{}\n");
-    const entry = (summary: string, lastModified: number) => ({ sessionId: id, summary, lastModified, cwd: webRoot, fileSize: 3 });
-    let scans = 0;
-    const infos: string[] = [];
-    const d = createDaemon({
-      webRoot,
-      token,
-      roots: [webRoot],
-      query: fakeQuery as never,
-      projectsDir,
-      listCache: true,
-      modelListWaitMs: 0,
-      history: {
-        listSessions: (async () => (scans++, [entry("Old title", 1)])) as never,
-        getSessionInfo: (async (sid: string) => (infos.push(sid), entry("New title", 2))) as never,
-        getSessionMessages: (async () => []) as never,
-      },
-    });
-    await new Promise<void>((r) => d.listen(0, "127.0.0.1", r));
-    try {
-      const c = await client((d.address() as AddressInfo).port);
-      await c.request({ type: "project.open", cwd: webRoot });
-      await c.request({ type: "session.list" });
-      writeFileSync(file, "{}\n{}\n");
-      const r = (await c.request({ type: "session.list" })) as { result: { sessions: { id: string; title: string }[] } };
-      expect(scans).toBe(1);
-      expect(infos).toEqual([id]);
-      expect(r.result.sessions.find((s) => s.id === id)?.title).toBe("New title");
     } finally {
       d.close();
     }
@@ -3403,8 +3356,8 @@ describe("daemon", () => {
     }
   });
 
-  it("session.ids leaves out a session whose delete is in progress", async () => {
-    const id = "5c2c3d4e-5f60-4718-8a9b-0c1d2e3f4a5c";
+  it("while a delete is in progress session.ids leaves the session out, a subscribe and an upload are refused, and the not yet removed transcript does not restore it", async () => {
+    const id = "5c2c3d4e-5f60-4718-8a9b-0c1d2e3f4a5b";
     const cwd = join(webRoot, "proj");
     mkdirSync(cwd, { recursive: true });
     let transcripts = [{ sessionId: id, summary: "fix the bug", lastModified: 1000, cwd }];
@@ -3434,41 +3387,6 @@ describe("daemon", () => {
       const deleted = a.request({ type: "session.delete", sessionId: id });
       await new Promise((r) => setTimeout(r, 20));
       expect(await ids()).toEqual([]);
-      release();
-      await deleted;
-    } finally {
-      d.close();
-    }
-  });
-
-  it("a subscribe while a delete is in progress does not restore the session from its not yet removed transcript", async () => {
-    const id = "5c2c3d4e-5f60-4718-8a9b-0c1d2e3f4a5b";
-    const cwd = join(webRoot, "proj");
-    mkdirSync(cwd, { recursive: true });
-    let transcripts = [{ sessionId: id, summary: "fix the bug", lastModified: 1000, cwd }];
-    let release!: () => void;
-    const gate = new Promise<void>((r) => (release = r));
-    const d = createDaemon({
-      webRoot,
-      token,
-      roots: [webRoot],
-      query: permissionQuery as never,
-      history: {
-        listSessions: (async () => transcripts) as never,
-        getSessionInfo: (async (sid: string) => transcripts.find((t) => t.sessionId === sid)) as never,
-        getSessionMessages: (async () => history) as never,
-        deleteSession: (async () => {
-          await gate;
-          transcripts = [];
-        }) as never,
-      },
-    });
-    await new Promise<void>((r) => d.listen(0, "127.0.0.1", r));
-    const p = (d.address() as AddressInfo).port;
-    try {
-      const [a, b] = await Promise.all([client(p), client(p)]);
-      const deleted = a.request({ type: "session.delete", sessionId: id });
-      await new Promise((r) => setTimeout(r, 20));
       expect(await b.request({ type: "session.subscribe", sessionId: id, sinceSeq: 0 })).toMatchObject({ code: "unknown_session" });
       // The transcript still exists while the delete runs: only the deleting guard refuses an upload now.
       expect(await b.request({ type: "fs.upload", name: "late.txt", data: "aGk=", sessionId: id })).toMatchObject({ code: "unknown_session" });
@@ -4102,12 +4020,13 @@ describe("daemon", () => {
 });
 
 describe("/clear", () => {
-  it("subscribing to the session a /clear went on in replies 'New session' without reading its transcript", async () => {
+  it("the session a /clear went on in is titled 'New session' without reading its transcript, on subscribe and in session.list", async () => {
     const leak = (id: string) => [{ type: "user", uuid: randomUUID(), session_id: id, message: { role: "user", content: "leaked prompt" }, parent_tool_use_id: null, parent_agent_id: null }];
     const born = new Set<string>();
     const getSessionInfo = vi.fn(async (id: string) => (born.has(id) ? { sessionId: id, summary: "/clear", cwd: webRoot } : undefined));
     const getSessionMessages = vi.fn(async (id: string) => (born.has(id) ? leak(id) : []));
-    const d = createDaemon({ webRoot, roots: [webRoot], query: clearQuery as never, token, settingsFile: join(mkdtempSync(join(tmpdir(), "cfg-")), "sessions.json"), history: { listSessions: (async () => []) as never, getSessionInfo: getSessionInfo as never, getSessionMessages: getSessionMessages as never } });
+    let listed = "";
+    const d = createDaemon({ webRoot, roots: [webRoot], projects: added(webRoot), query: clearQuery as never, token, settingsFile: join(mkdtempSync(join(tmpdir(), "cfg-")), "sessions.json"), history: { listSessions: (async () => (listed ? [{ sessionId: listed, summary: "/clear", lastModified: 1, cwd: webRoot }] : [])) as never, getSessionInfo: getSessionInfo as never, getSessionMessages: getSessionMessages as never, listSubagents: (async () => []) as never } });
     await new Promise<void>((r) => d.listen(0, "127.0.0.1", r));
     try {
       const c = await client((d.address() as AddressInfo).port);
@@ -4124,30 +4043,7 @@ describe("/clear", () => {
       getSessionMessages.mockClear();
       expect(await c.request({ type: "session.subscribe", sessionId: next, sinceSeq: 0 })).toMatchObject({ result: { session: { id: next }, title: "New session" } });
       expect(getSessionInfo.mock.calls.some((a) => (a as unknown[])[0] === next)).toBe(false);
-    } finally {
-      d.close();
-    }
-  });
-
-  it("session.list titles a live /clear heir 'New session' without reading its transcript", async () => {
-    const leak = (id: string) => [{ type: "user", uuid: randomUUID(), session_id: id, message: { role: "user", content: "leaked prompt" }, parent_tool_use_id: null, parent_agent_id: null }];
-    const getSessionMessages = vi.fn(async (id: string) => (born.has(id) ? leak(id) : []));
-    const born = new Set<string>();
-    let listed = "";
-    const d = createDaemon({ webRoot, roots: [webRoot], projects: added(webRoot), query: clearQuery as never, token, settingsFile: join(mkdtempSync(join(tmpdir(), "cfg-")), "sessions.json"), history: { listSessions: (async () => (listed ? [{ sessionId: listed, summary: "/clear", lastModified: 1, cwd: webRoot }] : [])) as never, getSessionInfo: (async () => undefined) as never, getSessionMessages: getSessionMessages as never, listSubagents: (async () => []) as never } });
-    await new Promise<void>((r) => d.listen(0, "127.0.0.1", r));
-    try {
-      const c = await client((d.address() as AddressInfo).port);
-      const { result } = (await c.request({ type: "session.create", cwd: webRoot, model: "haiku" })) as { result: { session: { id: string } } };
-      const old = result.session.id;
-      await c.request({ type: "session.subscribe", sessionId: old, sinceSeq: 0 });
-      await c.request({ type: "session.prompt", sessionId: old, text: "hi" });
-      await c.waitFor((m) => m.type === "event" && m.part.type === "turn_result");
-      await c.request({ type: "session.prompt", sessionId: old, text: "/clear" });
-      const cleared = (await c.waitFor((m) => m.type === "event" && m.part.type === "session_cleared")) as Extract<ServerMessage, { type: "event" }>;
-      const next = (cleared.part as { sessionId: string }).sessionId;
       listed = next;
-      born.add(next);
       getSessionMessages.mockClear();
       const titled = async () => ((await c.request({ type: "session.list" })) as { result: { sessions: { id: string; title: string }[] } }).result.sessions.find((s) => s.id === next)?.title;
       expect(await titled()).toBe("New session");
@@ -4214,19 +4110,6 @@ describe("/clear", () => {
       // The old session goes on in its own transcript.
       await c.request({ type: "session.prompt", sessionId: old, text: "old again" });
       expect(calls.at(-1)).toMatchObject({ resume: old });
-    } finally {
-      d.close();
-    }
-  });
-
-  it("lists a session whose transcript holds only the /clear as 'New session' until it has a title of its own", async () => {
-    const id = randomUUID();
-    const d = createDaemon({ webRoot, token, roots: [webRoot], projects: added(webRoot), query: fakeQuery as never, history: { listSessions: (async () => [{ sessionId: id, summary: "/clear", lastModified: 1, cwd: webRoot }]) as never, getSessionInfo: (async () => undefined) as never, getSessionMessages: (async () => []) as never } });
-    await new Promise<void>((r) => d.listen(0, "127.0.0.1", r));
-    try {
-      const c = await client((d.address() as AddressInfo).port);
-      const list = (await c.request({ type: "session.list" })) as { result: { sessions: { id: string; title: string }[] } };
-      expect(list.result.sessions.find((s) => s.id === id)?.title).toBe("New session");
     } finally {
       d.close();
     }
@@ -5030,29 +4913,56 @@ describe("default permission mode from Claude settings (permissions.defaultMode)
     return { claudeDir, project, d, c, mode, appSettings, user: join(claudeDir, "settings.json"), shared: join(project, ".claude", "settings.json"), local: join(project, ".claude", "settings.local.json") };
   }
 
-  it("user settings give the mode; unset, invalid or unreadable settings give default", async () => {
-    const t = await setup();
-    expect(await t.mode()).toBe("default");
-    write(t.user, "acceptEdits");
-    expect(await t.mode()).toBe("acceptEdits");
-    write(t.user, "yolo");
-    expect(await t.mode()).toBe("default");
-    writeFileSync(t.user, "{ not json");
-    expect(await t.mode()).toBe("default");
-    expect(await t.c.request({ type: "session.defaultMode", cwd: tmpdir() })).toMatchObject({ code: "cwd_not_allowed" });
-    t.d.close();
-  });
-
-  it("local overrides project overrides user, per cwd", async () => {
-    const t = await setup();
-    write(t.user, "acceptEdits");
-    write(t.shared, "plan");
-    expect(await t.mode()).toBe("plan");
-    write(t.local, "dontAsk");
-    expect(await t.mode()).toBe("dontAsk");
-    mkdirSync(join(t.project, "other"));
-    expect(await t.mode(join(t.project, "other"))).toBe("acceptEdits");
-    t.d.close();
+  it("session.defaultMode resolves from Claude settings: user, project and local precedence per cwd, invalid values skipped, bypassPermissions and auto only when supported", async () => {
+    // Unset, invalid or unreadable settings give default.
+    {
+      const t = await setup();
+      expect(await t.mode()).toBe("default");
+      write(t.user, "acceptEdits");
+      expect(await t.mode()).toBe("acceptEdits");
+      write(t.user, "yolo");
+      expect(await t.mode()).toBe("default");
+      writeFileSync(t.user, "{ not json");
+      expect(await t.mode()).toBe("default");
+      expect(await t.c.request({ type: "session.defaultMode", cwd: tmpdir() })).toMatchObject({ code: "cwd_not_allowed" });
+      t.d.close();
+    }
+    // Local overrides project overrides user, per cwd.
+    {
+      const t = await setup();
+      write(t.user, "acceptEdits");
+      write(t.shared, "plan");
+      expect(await t.mode()).toBe("plan");
+      write(t.local, "dontAsk");
+      expect(await t.mode()).toBe("dontAsk");
+      mkdirSync(join(t.project, "other"));
+      expect(await t.mode(join(t.project, "other"))).toBe("acceptEdits");
+      t.d.close();
+    }
+    // An invalid higher-precedence value is skipped for the next valid one, like Claude Code.
+    {
+      const t = await setup();
+      write(t.user, "plan");
+      write(t.shared, "nonsense");
+      expect(await t.mode()).toBe("plan");
+      write(t.local, 5);
+      expect(await t.mode()).toBe("plan");
+      t.d.close();
+    }
+    // bypassPermissions needs the daemon's allow-bypass; auto needs a model with auto support.
+    {
+      const t = await setup();
+      write(t.user, "bypassPermissions");
+      expect(await t.mode()).toBe("default");
+      write(t.user, "auto");
+      // The default model has no supportsAutoMode in the fake list.
+      expect(await t.mode()).toBe("default");
+      t.d.close();
+      const b = await setup(true);
+      write(b.user, "bypassPermissions");
+      expect(await b.mode()).toBe("bypassPermissions");
+      b.d.close();
+    }
   });
 
   it.skipIf(process.platform === "win32")("a session in a linked worktree reads the main checkout's local file", async () => {
@@ -5082,16 +4992,6 @@ describe("default permission mode from Claude settings (permissions.defaultMode)
     t.d.close();
   });
 
-  it("an invalid higher-precedence value is skipped for the next valid one, like Claude Code", async () => {
-    const t = await setup();
-    write(t.user, "plan");
-    write(t.shared, "nonsense");
-    expect(await t.mode()).toBe("plan");
-    write(t.local, 5);
-    expect(await t.mode()).toBe("plan");
-    t.d.close();
-  });
-
   it.each(["shared", "local"] as const)("auto and bypassPermissions in the %s project settings are ignored (user settings decide), like Claude Code", async (file) => {
     const t = await setup(true);
     write(t.user, "plan");
@@ -5103,20 +5003,6 @@ describe("default permission mode from Claude settings (permissions.defaultMode)
     write(t[file], "acceptEdits");
     expect(await t.mode()).toBe("acceptEdits");
     t.d.close();
-  });
-
-  it("bypassPermissions needs the daemon's allow-bypass; auto needs a model with auto support", async () => {
-    const t = await setup();
-    write(t.user, "bypassPermissions");
-    expect(await t.mode()).toBe("default");
-    write(t.user, "auto");
-    // The default model has no supportsAutoMode in the fake list.
-    expect(await t.mode()).toBe("default");
-    t.d.close();
-    const b = await setup(true);
-    write(b.user, "bypassPermissions");
-    expect(await b.mode()).toBe("bypassPermissions");
-    b.d.close();
   });
 
   it("session.commands lists the commands of a project without a session, caches them per cwd, and refuses a cwd outside the roots", async () => {
@@ -5798,20 +5684,6 @@ describe("fs.media and /media", () => {
     other.ws.close();
   });
 
-  it.runIf(posix)("a file swapped for a symlink out of the roots after issue -> 404", async () => {
-    const c = await client();
-    const outside = join(mkdtempSync(join(tmpdir(), "outside-")), "secret.png");
-    writeFileSync(outside, "secret");
-    const f = join(dir, "swap.png");
-    writeFileSync(f, png);
-    const { url } = (await media(c, f)).result;
-    expect((await get(url)).status).toBe(200);
-    rmSync(f);
-    symlinkSync(outside, f);
-    expect((await get(url)).status).toBe(404);
-    c.ws.close();
-  });
-
   /** Issues a nonce for a PNG, lets `swap` replace the file, and GETs the URL. */
   const afterSwap = async (name: string, swap: (f: string) => void) => {
     const c = await client();
@@ -5825,16 +5697,30 @@ describe("fs.media and /media", () => {
     c.ws.close();
     return r.status;
   };
-  it.runIf(posix)("a file swapped for a symlink to a regular file inside the roots -> 404 (O_NOFOLLOW / realpath re-check)", async () => {
-    const target = join(dir, "swap-target.png");
-    writeFileSync(target, png);
-    expect(await afterSwap("swap-in.png", (f) => symlinkSync(target, f))).toBe(404);
-  });
-  it("a file swapped for a directory -> 404 (isFile check)", async () => {
-    expect(await afterSwap("swap-dir.png", (f) => mkdirSync(f))).toBe(404);
-  });
-  it.runIf(posix)("a file swapped for a FIFO -> 404 without blocking the daemon", async () => {
-    const status = await Promise.race([afterSwap("swap-fifo.png", (f) => execFileSync("mkfifo", [f])), new Promise<string>((r) => setTimeout(() => r("blocked"), 3_000))]);
+  const swaps: { name: string; posixOnly: boolean; swap: (f: string) => void }[] = [
+    {
+      name: "a symlink out of the roots",
+      posixOnly: true,
+      swap: (f) => {
+        const outside = join(mkdtempSync(join(tmpdir(), "outside-")), "secret.png");
+        writeFileSync(outside, "secret");
+        symlinkSync(outside, f);
+      },
+    },
+    {
+      name: "a symlink to a regular file inside the roots (O_NOFOLLOW / realpath re-check)",
+      posixOnly: true,
+      swap: (f) => {
+        const target = join(dir, "swap-target.png");
+        writeFileSync(target, png);
+        symlinkSync(target, f);
+      },
+    },
+    { name: "a directory (isFile check)", posixOnly: false, swap: (f) => mkdirSync(f) },
+    { name: "a FIFO, without blocking the daemon", posixOnly: true, swap: (f) => execFileSync("mkfifo", [f]) },
+  ];
+  it.each(swaps.filter((x) => posix || !x.posixOnly))("a file swapped for $name after issue -> 404", async ({ name, swap }) => {
+    const status = await Promise.race([afterSwap(`swap-${name.slice(0, 12).replace(/\W+/g, "-")}.png`, swap), new Promise<string>((r) => setTimeout(() => r("blocked"), 3_000))]);
     expect(status).toBe(404);
   });
   it("filename* encodes ' ( ) * (RFC 5987)", async () => {
@@ -5942,15 +5828,6 @@ describe("idle close", () => {
     await sleep(IDLE * 3);
     expect(closes(id)).toBe(0);
     other.ws.close();
-    await vi.waitFor(() => expect(closes(id)).toBe(1), { timeout: 3000 });
-  });
-
-  it("closing a WebSocket releases its holds", async () => {
-    const { c, id } = await open();
-    await c.request({ type: "session.subscribe", sessionId: id, sinceSeq: 0 });
-    await c.request({ type: "session.prompt", sessionId: id, text: "hi" });
-    await c.waitFor((m) => m.type === "event" && m.part.type === "turn_result");
-    c.ws.close();
     await vi.waitFor(() => expect(closes(id)).toBe(1), { timeout: 3000 });
   });
 
@@ -6941,18 +6818,6 @@ describe("artifact supporting files (GH-335)", () => {
     expect(r.result.unavailable).toEqual(expect.arrayContaining(["settings.json"]));
     expect((await aget(nonce, "settings.json")).status).toBe(404);
     expect((await preview(c, "toolu_cfg")).code).toBe("path_not_allowed");
-    c.ws.close();
-  });
-
-  it("a failed publish has no preview", async () => {
-    const c = await open();
-    expect(await preview(c, "toolu_e")).toMatchObject({ type: "error", code: "unknown_part" });
-    c.ws.close();
-  });
-
-  it("a page inside the daemon config dir is refused (path_not_allowed)", async () => {
-    const c = await open();
-    expect(await preview(c, "toolu_cfg")).toMatchObject({ type: "error", code: "path_not_allowed" });
     c.ws.close();
   });
 });

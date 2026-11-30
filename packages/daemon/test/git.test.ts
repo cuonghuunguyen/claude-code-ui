@@ -17,8 +17,13 @@ const run = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd,
 if (process.platform === "win32") vi.setConfig({ testTimeout: 120_000 });
 
 describe("gitStatus", () => {
-  it("is null outside a git repository", async () => {
+  it("gitStatus, listWorktrees, gitLog, gitShow and gitDiff return null outside a git repository", async () => {
     expect(await gitStatus(mkdtempSync(join(tmpdir(), "nogit-")), { allowed: () => true })).toBeNull();
+    expect(await listWorktrees(mkdtempSync(join(tmpdir(), "nogit-")), () => true)).toBeNull();
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "gg-")));
+    expect(await gitLog(dir, { allowed: () => true })).toBeNull();
+    expect(await gitShow(dir, "a".repeat(40), () => true)).toBeNull();
+    expect(await gitDiff(mkdtempSync(join(tmpdir(), "nogit-")), { base: "head", allowed: () => true })).toBeNull();
   });
 
   it("returns the branch and the lines added and removed against HEAD, staged and unstaged", async () => {
@@ -107,9 +112,6 @@ describe("listWorktrees", () => {
     }
   });
 
-  it("is null outside a git repository", async () => {
-    expect(await listWorktrees(mkdtempSync(join(tmpdir(), "nogit-")), () => true)).toBeNull();
-  });
 });
 
 describe("createWorktree / removeWorktree / worktreeStatus", () => {
@@ -178,7 +180,10 @@ describe("createWorktree / removeWorktree / worktreeStatus", () => {
     expect(out(r.path, "rev-parse", "HEAD")).toBe(before);
   });
 
-  it("refuses bad names with the CLI rule and an existing name or branch with exists", async () => {
+  it("worktreeNameError follows Claude Code's rule; createWorktree refuses bad names with bad_name and an existing name or branch with exists", async () => {
+    expect(worktreeNameError("my-feature")).toBeUndefined();
+    expect(worktreeNameError("v1.2_x")).toBeUndefined();
+    for (const n of ["", "x".repeat(65), "a/b", "..", "a..b", ".git", ".GIT"]) expect(worktreeNameError(n), n).toBeTruthy();
     const { main, opts } = plain();
     for (const name of ["a b", "../x", ".", ".git", "x".repeat(65), "x.lock", ""]) expect(await code(createWorktree(main, { ...opts, name })), name).toBe("bad_name");
     await createWorktree(main, { ...opts, name: "feat" });
@@ -952,11 +957,6 @@ describe("createWorktree / removeWorktree / worktreeStatus", () => {
     expect(existsSync(via)).toBe(false);
   });
 
-  it("worktreeNameError follows Claude Code's rule", () => {
-    expect(worktreeNameError("my-feature")).toBeUndefined();
-    expect(worktreeNameError("v1.2_x")).toBeUndefined();
-    for (const n of ["", "x".repeat(65), "a/b", "..", "a..b", ".git", ".GIT"]) expect(worktreeNameError(n), n).toBeTruthy();
-  });
 });
 
 describe("gitLog / gitShow / gitFileAt", () => {
@@ -1237,12 +1237,6 @@ describe("gitLog / gitShow / gitFileAt", () => {
   it("gitRefs returns null when the repository is not allowed", async () => {
     const r = graphRepo();
     expect(await gitRefs(r.dir, () => false)).toBeNull();
-  });
-
-  it("returns null outside a git repository", async () => {
-    const dir = realpathSync(mkdtempSync(join(tmpdir(), "gg-")));
-    expect(await gitLog(dir, { allowed: all })).toBeNull();
-    expect(await gitShow(dir, "a".repeat(40), all)).toBeNull();
   });
 
   it("refuses a repository whose top is outside the roots", async () => {
@@ -1665,11 +1659,7 @@ describe("gitDiff", { timeout: 90_000 }, () => {
     return { dir, main, head: sh(dir, "rev-parse", "HEAD") };
   }
 
-  it("is null outside a git repository", async () => {
-    expect(await gitDiff(mkdtempSync(join(tmpdir(), "nogit-")), { base: "head", allowed: all })).toBeNull();
-  });
-
-  it("gitDiff head: staged, unstaged and untracked against HEAD, paths relative to the top, prefix of a subdirectory cwd; branch: an explicit ref, unknown refs and option-like refs are refused; refuses an unknown base and a repository outside the allowed roots; branch: against the merge base with the default branch, with the branch list", async () => {
+  it("gitDiff head: staged, unstaged and untracked against HEAD, paths relative to the top, prefix of a subdirectory cwd; branch: an explicit ref, unknown refs and option-like refs are refused; refuses an unknown base; branch: against the merge base with the default branch, with the branch list", async () => {
     const r = diffRepo();
     {
       const d = (await gitDiff(join(r.dir, "s"), { base: "head", allowed: all }))!;
@@ -1798,28 +1788,29 @@ describe("limiter", () => {
     expect(getEventListeners(never, "abort").length).toBe(0);
   });
 
-  it("an urgent task starts before queued normal ones", async () => {
-    const run = limiter(1);
-    const order: string[] = [];
-    let open!: () => void;
-    const hold = run(() => new Promise<void>((r) => (open = r)));
-    const t = (n: string, urgent = false) => run(async () => void order.push(n), urgent);
-    const rest = Promise.all([t("n1"), t("n2"), t("u1", true), t("u2", true)]);
-    open();
-    await Promise.all([hold, rest]);
-    expect(order).toEqual(["u1", "u2", "n1", "n2"]);
-  });
-
-  it("low tasks start after queued urgent and normal ones", async () => {
-    const run = limiter(1);
-    const order: string[] = [];
-    let open!: () => void;
-    const hold = run(() => new Promise<void>((r) => (open = r)));
-    const t = (n: string, tier: boolean | "low") => run(async () => void order.push(n), tier);
-    const rest = Promise.all([t("l", "low"), t("n", false), t("u", true)]);
-    open();
-    await Promise.all([hold, rest]);
-    expect(order).toEqual(["u", "n", "l"]);
+  it("an urgent task starts before queued normal ones, and low tasks start after queued urgent and normal ones", async () => {
+    {
+      const run = limiter(1);
+      const order: string[] = [];
+      let open!: () => void;
+      const hold = run(() => new Promise<void>((r) => (open = r)));
+      const t = (n: string, urgent = false) => run(async () => void order.push(n), urgent);
+      const rest = Promise.all([t("n1"), t("n2"), t("u1", true), t("u2", true)]);
+      open();
+      await Promise.all([hold, rest]);
+      expect(order).toEqual(["u1", "u2", "n1", "n2"]);
+    }
+    {
+      const run = limiter(1);
+      const order: string[] = [];
+      let open!: () => void;
+      const hold = run(() => new Promise<void>((r) => (open = r)));
+      const t = (n: string, tier: boolean | "low") => run(async () => void order.push(n), tier);
+      const rest = Promise.all([t("l", "low"), t("n", false), t("u", true)]);
+      open();
+      await Promise.all([hold, rest]);
+      expect(order).toEqual(["u", "n", "l"]);
+    }
   });
 
   it("an aborted waiter never starts and rejects; an abort before the call rejects at once", async () => {
@@ -2188,16 +2179,17 @@ describe("repository config redirection (GH-319)", () => {
     await expect(createWorktree(main, { name: "w", allowed: inRoots, claudeDir: roots })).rejects.toMatchObject({ code: "cwd_not_allowed" });
   });
 
-  it("an include.path to a file that does not exist outside the roots still escapes", async () => {
-    const { outer, main, inRoots } = mk();
-    setCfg(main, "include.path", join(outer, "missing.conf"));
-    expect(await gitEscapes(main, inRoots)).toBe(true);
-  });
-
-  it("includeIf.<cond>.path outside the roots escapes whatever the condition", async () => {
-    const { outer, main, inRoots } = mk();
-    setCfg(main, "includeIf.gitdir:/never/.path", join(outer, "x.conf"));
-    expect(await gitEscapes(main, inRoots)).toBe(true);
+  it("an include.path to a file that does not exist outside the roots, and an includeIf.<cond>.path outside the roots whatever the condition, escape", async () => {
+    {
+      const { outer, main, inRoots } = mk();
+      setCfg(main, "include.path", join(outer, "missing.conf"));
+      expect(await gitEscapes(main, inRoots)).toBe(true);
+    }
+    {
+      const { outer, main, inRoots } = mk();
+      setCfg(main, "includeIf.gitdir:/never/.path", join(outer, "x.conf"));
+      expect(await gitEscapes(main, inRoots)).toBe(true);
+    }
   });
 
   it("an include inside the roots does not escape; one that includes a file outside (nested) does", async () => {

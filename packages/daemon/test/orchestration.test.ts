@@ -383,7 +383,7 @@ describe("orchestration", () => {
   };
   const workerRun = async (w: { sessionId: string }) => (await until(() => runsOf(w.sessionId)[0]), runsOf(w.sessionId)[0]!.options);
 
-  it("worker_start without mode: coordinator in auto or bypassPermissions gives an auto worker; default stays default", async () => {
+  it("worker_start without mode: coordinator in auto or bypassPermissions gives an auto worker; acceptEdits (set by the user) gives an acceptEdits worker; default stays default", async () => {
     enable();
     const coord = await coordinator(dirA, "sonnet");
     const d = await call(coord, "worker_start", { name: "m0", cwd: dirB, prompt: "p", model: "sonnet" });
@@ -397,6 +397,10 @@ describe("orchestration", () => {
     const b = await call(coord, "worker_start", { name: "m2", cwd: dirB, prompt: "p", model: "sonnet" });
     expect(b.mode).toBe("auto");
     expect((await workerRun(b)).permissionMode).toBe("auto");
+    await c.request({ type: "session.setPermissionMode", sessionId: coord, mode: "acceptEdits" });
+    const ae = await call(coord, "worker_start", { name: "ae", cwd: dirB, prompt: "p" });
+    expect(ae.mode).toBe("acceptEdits");
+    expect((await workerRun(ae)).permissionMode).toBe("acceptEdits");
   });
 
   const sdk = { name: "orchestration", source: "sdk" };
@@ -494,15 +498,6 @@ describe("orchestration", () => {
       sc.ws.close();
       stale.close();
     }
-  });
-
-  it("coordinator in acceptEdits (set by the user) gives an acceptEdits worker", async () => {
-    enable();
-    const coord = await coordinator(dirA, "sonnet");
-    await c.request({ type: "session.setPermissionMode", sessionId: coord, mode: "acceptEdits" });
-    const w = await call(coord, "worker_start", { name: "ae", cwd: dirB, prompt: "p" });
-    expect(w.mode).toBe("acceptEdits");
-    expect((await workerRun(w)).permissionMode).toBe("acceptEdits");
   });
 
   it("auto falls back to default on a model without auto, and the reply says so", async () => {
@@ -1043,13 +1038,17 @@ describe("orchestration", () => {
     }
   });
 
-  it("worker_remove refuses a running worker and tells the coordinator to close it first", async () => {
+  it("worker_remove refuses a running worker and a worker waiting for input, and tells the coordinator to close it first", async () => {
     enable();
     const coord = await coordinator();
     const w = await call(coord, "worker_start", { name: "rm2", cwd: dirB, prompt: "hold" });
     await until(() => runsOf(w.sessionId)[0]?.texts.length);
     expect((await call(coord, "worker_remove", { name: "rm2" })).error).toMatch(/still running.*worker_close/s);
     expect((await call(coord, "worker_list")).workers.find((x: { name: string }) => x.name === "rm2")).toBeDefined();
+    const q = await call(coord, "worker_start", { name: "rm5", cwd: dirC, prompt: "ask" });
+    await pendingQ(q.sessionId);
+    expect((await call(coord, "worker_remove", { name: "rm5" })).error).toMatch(/still running or waiting.*worker_close/s);
+    expect((await call(coord, "worker_list")).workers.map((x: { name: string }) => x.name)).toContain("rm5");
   });
 
   it("worker_remove is a tool error for an unknown name or a worker of another coordinator", async () => {
@@ -1073,15 +1072,6 @@ describe("orchestration", () => {
     await until(() => c.inbox.slice(seen).some((m: any) => m.type === "sessions.changed" && m.deleted === w.sessionId));
     expect(JSON.parse(readFileSync(settingsFile, "utf8"))[w.sessionId]).toBeUndefined();
     expect((await call(coord, "worker_start", { name: "rm4", cwd: dirB, prompt: "again" })).name).toBe("rm4");
-  });
-
-  it("worker_remove refuses a worker waiting for input", async () => {
-    enable();
-    const coord = await coordinator();
-    const w = await call(coord, "worker_start", { name: "rm5", cwd: dirB, prompt: "ask" });
-    await pendingQ(w.sessionId);
-    expect((await call(coord, "worker_remove", { name: "rm5" })).error).toMatch(/still running or waiting.*worker_close/s);
-    expect((await call(coord, "worker_list")).workers.map((x: { name: string }) => x.name)).toContain("rm5");
   });
 
   it("worker_remove deletes the transcript, and a worktree worker keeps its worktree and branch", async () => {
@@ -1855,7 +1845,7 @@ describe("Close finished workers (GH-574)", () => {
   const live = async (coord: string, n: string) => (await call(coord, "worker_list")).workers.find((w: { name: string }) => w.name === n)?.live;
   const turnEnd = async (coord: string, name: string) => (await call(coord, "worker_wait", { names: [name], types: ["turn_end"], timeoutMs: POLL_MS })).events[0];
 
-  it("cap 1: a worker that ends its turn closes its CLI; the next worker_start passes without worker_close; turn_end says closed", async () => {
+  it("cap 1: a worker that ends its turn closes its CLI; the next worker_start passes without worker_close; turn_end says closed; worker_send to an auto-closed worker resumes it in a new CLI and starts a new turn", async () => {
     enable({ workerCap: 1, closeFinished: true });
     const coord = await coordinator();
     const a = await call(coord, "worker_start", { name: "a", cwd: dirB, prompt: "x" });
@@ -1863,13 +1853,7 @@ describe("Close finished workers (GH-574)", () => {
     expect(await live(coord, "a")).toBe(false);
     expect(runsOf(a.sessionId)[0]!.closed).toBe(true);
     expect((await call(coord, "worker_start", { name: "b", cwd: dirC, prompt: "x" })).name).toBe("b");
-  });
-
-  it("worker_send to an auto-closed worker resumes it in a new CLI and starts a new turn", async () => {
-    enable({ closeFinished: true });
-    const coord = await coordinator();
-    const a = await call(coord, "worker_start", { name: "a", cwd: dirB, prompt: "x" });
-    expect(await turnEnd(coord, "a")).toMatchObject({ closed: true });
+    expect(await turnEnd(coord, "b")).toMatchObject({ closed: true });
     expect(await call(coord, "worker_send", { name: "a", text: "more" })).toMatchObject({ delivered: "new turn" });
     await until(() => runsOf(a.sessionId).length === 2);
     expect(runsOf(a.sessionId)[1]!.options.resume).toBe(a.sessionId);
