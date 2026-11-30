@@ -2,7 +2,7 @@ import { linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, wr
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { isVisualizeWrite, visualizeReadable } from "../src/visualize-write.ts";
+import { isVisualizeWrite, stripDriveSeparator, visualizeReadable } from "../src/visualize-write.ts";
 import { canSymlink } from "./symlink-support.ts";
 
 describe("isVisualizeWrite", () => {
@@ -83,6 +83,21 @@ describe("isVisualizeWrite", () => {
   });
 });
 
+describe("stripDriveSeparator", () => {
+  it("removes a leading separator before a Windows drive letter", () => {
+    expect(stripDriveSeparator("/C:/Users/u/x.html")).toBe("C:/Users/u/x.html");
+    expect(stripDriveSeparator("\\C:\\Users\\u\\x.html")).toBe("C:\\Users\\u\\x.html");
+    expect(stripDriveSeparator("/c:/u/x.html")).toBe("c:/u/x.html");
+  });
+  it("leaves other paths alone", () => {
+    expect(stripDriveSeparator("C:/Users/u/x.html")).toBe("C:/Users/u/x.html");
+    expect(stripDriveSeparator("C:\\Users\\u\\x.html")).toBe("C:\\Users\\u\\x.html");
+    expect(stripDriveSeparator("/abs/path/x.html")).toBe("/abs/path/x.html");
+    expect(stripDriveSeparator("/tmp/x.html")).toBe("/tmp/x.html");
+    expect(stripDriveSeparator("x.html")).toBe("x.html");
+  });
+});
+
 describe("visualizeReadable", () => {
   let parent: string;
   beforeEach(() => {
@@ -101,6 +116,12 @@ describe("visualizeReadable", () => {
     expect(visualizeReadable(join(dirname(parent), "s1", "visualize", "a.html"), parent)).toBeUndefined();
     expect(visualizeReadable("visualize/a.html", parent)).toBeUndefined();
     expect(visualizeReadable(42, parent)).toBeUndefined();
+  });
+
+  it.runIf(process.platform === "win32")("reads a path the model wrote with a leading separator before the drive", () => {
+    const p = join(parent, "s1", "visualize", "a.html");
+    expect(visualizeReadable("/" + p, parent)).toBe(p);
+    expect(visualizeReadable("\\" + p, parent)).toBe(p);
   });
 
   it.runIf(canSymlink)("refuses a symlinked file", () => {

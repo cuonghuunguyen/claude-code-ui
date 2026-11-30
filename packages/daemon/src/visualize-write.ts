@@ -20,6 +20,9 @@ const real = (p: string): string | undefined => {
   }
 };
 
+/** A Windows drive path the model wrote with a leading separator before the drive (`/C:/…`, `\C:\…`): the separator comes off, so `resolve` does not turn it into `C:\C:\…`. */
+export const stripDriveSeparator = (p: string): string => (/^[\\/][A-Za-z]:[\\/]/.test(p) ? p.slice(1) : p);
+
 /**
  * Whether a tool call is the visualize skill writing its HTML (GH-807): `Write` of `<uploads>/visualize/<name>.html`, `uploads` being
  * the session's upload folder the CLI was granted. Such a call runs without a permission card in every mode.
@@ -29,8 +32,10 @@ const real = (p: string): string | undefined => {
  */
 export function isVisualizeWrite(tool: string, input: Record<string, unknown>, uploads: string | undefined): boolean {
   if (tool !== "Write" || !uploads) return false;
-  const path = input.file_path;
-  if (typeof path !== "string" || !isAbsolute(path) || path.includes("\0")) return false;
+  const raw = input.file_path;
+  if (typeof raw !== "string") return false;
+  const path = stripDriveSeparator(raw);
+  if (!isAbsolute(path) || path.includes("\0")) return false;
   if (path.split(/[\\/]/).some((s) => s === "." || s === "..")) return false;
   const file = resolve(path);
   if (!NAME.test(basename(file))) return false;
@@ -48,12 +53,14 @@ export function isVisualizeWrite(tool: string, input: Record<string, unknown>, u
  * `<uploadsParent>/<session id>/visualize/<name>.html` that passes `isVisualizeWrite`. Read only; fs.write keeps the roots.
  */
 export function visualizeReadable(path: unknown, uploadsParent: string): string | undefined {
-  if (typeof path !== "string" || !isAbsolute(path)) return undefined;
-  const session = dirname(dirname(resolve(path)));
+  if (typeof path !== "string") return undefined;
+  const p = stripDriveSeparator(path);
+  if (!isAbsolute(p)) return undefined;
+  const session = dirname(dirname(resolve(p)));
   const parent = real(uploadsParent);
   if (!parent || ![uploadsParent, parent].includes(dirname(session)) || basename(session).startsWith(".")) return undefined;
   const s = lstat(session);
   if (!s?.isDirectory() || real(session) !== join(parent, basename(session))) return undefined;
-  if (!lstat(path)?.isFile() || !isVisualizeWrite("Write", { file_path: path }, session)) return undefined;
-  return real(path);
+  if (!lstat(p)?.isFile() || !isVisualizeWrite("Write", { file_path: p }, session)) return undefined;
+  return real(p);
 }
