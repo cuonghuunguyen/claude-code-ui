@@ -2740,6 +2740,99 @@ describe("daemon", () => {
     }
   });
 
+  it("reuses the last transcript scan; an added, changed (new title read from getSessionInfo) or removed transcript is read alone, without a full scan", async () => {
+    const projectsDir = mkdtempSync(join(tmpdir(), "projects-"));
+    const dir = join(projectsDir, "-p");
+    mkdirSync(dir);
+    const A = "4b2c3d4e-5f60-4718-8a9b-0c1d2e3f4a5b";
+    const B = "5b2c3d4e-5f60-4718-8a9b-0c1d2e3f4a5b";
+    const F = "6b2c3d4e-5f60-4718-8a9b-0c1d2e3f4a5b";
+    writeFileSync(join(dir, `${A}.jsonl`), "{}\n");
+    const entry = (sid: string, summary = `title ${sid.slice(0, 1)}`) => ({ sessionId: sid, summary, lastModified: sid === A ? 1 : 2, cwd: webRoot, fileSize: 3 });
+    let infoTitle: string | undefined;
+    let scans = 0;
+    const infos: string[] = [];
+    const d = createDaemon({
+      webRoot,
+      token,
+      roots: [webRoot],
+      query: fakeQuery as never,
+      projectsDir,
+      listCache: true,
+      modelListWaitMs: 0,
+      history: {
+        listSessions: (async () => (scans++, [entry(A)])) as never,
+        getSessionInfo: (async (sid: string) => (infos.push(sid), sid === F ? undefined : entry(sid, infoTitle))) as never,
+        getSessionMessages: (async () => []) as never,
+      },
+    });
+    await new Promise<void>((r) => d.listen(0, "127.0.0.1", r));
+    try {
+      const c = await client((d.address() as AddressInfo).port);
+      await c.request({ type: "project.open", cwd: webRoot });
+      const ids = async () => ((await c.request({ type: "session.list" })) as { result: { sessions: { id: string }[] } }).result.sessions.map((s) => s.id);
+      await ids();
+      expect(await ids()).toEqual([A]);
+      expect(scans).toBe(1);
+      writeFileSync(join(dir, `${B}.jsonl`), "{}\n");
+      expect((await ids()).sort()).toEqual([A, B].sort());
+      expect({ scans, infos }).toEqual({ scans: 1, infos: [B] });
+      writeFileSync(join(dir, `${F}.jsonl`), "{}\n");
+      expect((await ids()).sort()).toEqual([A, B].sort());
+      expect(scans).toBe(1);
+      rmSync(join(dir, `${B}.jsonl`));
+      expect(await ids()).toEqual([A]);
+      expect(scans).toBe(1);
+      // A listed transcript that changed is read again alone, not every transcript.
+      infos.length = 0;
+      infoTitle = "New title";
+      writeFileSync(join(dir, `${A}.jsonl`), "{}\n{}\n");
+      const r = (await c.request({ type: "session.list" })) as { result: { sessions: { id: string; title: string }[] } };
+      expect(scans).toBe(1);
+      expect(infos).toEqual([A]);
+      expect(r.result.sessions.find((x) => x.id === A)?.title).toBe("New title");
+      mkdirSync(join(projectsDir, "-q"));
+      writeFileSync(join(projectsDir, "-q", `${A}.jsonl`), "{}\n");
+      await ids();
+      expect(scans).toBe(2);
+    } finally {
+      d.close();
+    }
+  });
+
+  it("warmUp lists once when the server starts: the first session.list reuses that scan", async () => {
+    const projectsDir = mkdtempSync(join(tmpdir(), "projects-"));
+    mkdirSync(join(projectsDir, "-p"));
+    writeFileSync(join(projectsDir, "-p", "4b2c3d4e-5f60-4718-8a9b-0c1d2e3f4a5b.jsonl"), "{}\n");
+    let scans = 0;
+    const make = (warmUp?: boolean) =>
+      createDaemon({
+        webRoot,
+        token,
+        roots: [webRoot],
+        query: fakeQuery as never,
+        projectsDir,
+        listCache: true,
+        warmUp,
+        history: { listSessions: (async () => (scans++, [])) as never, getSessionInfo: (async () => undefined) as never, getSessionMessages: (async () => []) as never },
+      });
+    const cold = make();
+    await new Promise<void>((r) => cold.listen(0, "127.0.0.1", r));
+    await new Promise((r) => setTimeout(r, 100));
+    cold.close();
+    expect(scans).toBe(0);
+    const d = make(true);
+    await new Promise<void>((r) => d.listen(0, "127.0.0.1", r));
+    try {
+      await vi.waitFor(() => expect(scans).toBe(1));
+      const c = await client((d.address() as AddressInfo).port);
+      await c.request({ type: "session.list" });
+      expect(scans).toBe(1);
+    } finally {
+      d.close();
+    }
+  });
+
   it("lists by the last message time in the transcript, not the file mtime that metadata appended on CLI exit bumps", async () => {
     const [older, newer, noFile] = ["4b2c3d4e-5f60-4718-8a9b-0c1d2e3f4a5b", "5b2c3d4e-5f60-4718-8a9b-0c1d2e3f4a5b", "6b2c3d4e-5f60-4718-8a9b-0c1d2e3f4a5b"];
     const cwd = join(webRoot, "my proj");
@@ -2775,6 +2868,69 @@ describe("daemon", () => {
         [older, Date.parse("2026-10-01T10:00:05.000Z")],
         [noFile, 7_000],
       ]);
+    } finally {
+      d.close();
+    }
+  });
+
+  it("session.list requests that arrive while a list runs share one next list, not one list each", async () => {
+    const p = added(webRoot);
+    const listProjects = vi.fn(p.list);
+    let scans = 0;
+    const d = createDaemon({
+      webRoot,
+      token,
+      roots: [webRoot],
+      query: fakeQuery as never,
+      projects: { ...p, list: listProjects } as never,
+      history: { listSessions: (async () => (scans++, await new Promise((r) => setTimeout(r, 100)), [])) as never, getSessionInfo: (async () => undefined) as never, getSessionMessages: (async () => []) as never },
+    });
+    await new Promise<void>((r) => d.listen(0, "127.0.0.1", r));
+    try {
+      const c = await client((d.address() as AddressInfo).port);
+      await c.request({ type: "session.list" });
+      listProjects.mockClear();
+      const replies = await Promise.all(Array.from({ length: 6 }, () => c.request({ type: "session.list" })));
+      expect(replies.every((r) => r.type === "reply")).toBe(true);
+      // The first runs; the five that arrived meanwhile get one list that starts after it (it sees what changed before them).
+      expect(listProjects).toHaveBeenCalledTimes(2);
+    } finally {
+      d.close();
+    }
+  });
+
+  it("does not open a transcript again for its last message time while the scan reports the same mtime and size", async () => {
+    const id = "7b2c3d4e-5f60-4718-8a9b-0c1d2e3f4a5b";
+    const cwd = join(webRoot, "stamp proj");
+    mkdirSync(cwd, { recursive: true });
+    const projectsDir = mkdtempSync(join(tmpdir(), "projects-"));
+    const dir = join(projectsDir, cwd.replace(/[^a-zA-Z0-9]/g, "-"));
+    mkdirSync(dir);
+    const file = join(dir, `${id}.jsonl`);
+    const write = (at: string) => writeFileSync(file, JSON.stringify({ type: "user", timestamp: at }) + "\n");
+    write("2026-10-01T10:00:05.000Z");
+    const size = statSync(file).size;
+    const t = { sessionId: id, summary: "s", lastModified: 9_000, fileSize: size, cwd };
+    const d = createDaemon({
+      webRoot,
+      token,
+      roots: [webRoot],
+      query: fakeQuery as never,
+      projectsDir,
+      projects: added(cwd),
+      history: { listSessions: (async () => [t]) as never, getSessionInfo: (async () => undefined) as never, getSessionMessages: (async () => []) as never },
+    });
+    await new Promise<void>((r) => d.listen(0, "127.0.0.1", r));
+    try {
+      const c = await client((d.address() as AddressInfo).port);
+      const at = async () => ((await c.request({ type: "session.list" })) as { result: { sessions: { lastActivity: number }[] } }).result.sessions[0]!.lastActivity;
+      expect(await at()).toBe(Date.parse("2026-10-01T10:00:05.000Z"));
+      // Same length, other time: the file is not read while the scan reports the same mtime and size.
+      write("2026-10-01T10:00:09.000Z");
+      expect(statSync(file).size).toBe(size);
+      expect(await at()).toBe(Date.parse("2026-10-01T10:00:05.000Z"));
+      t.lastModified = 9_500;
+      expect(await at()).toBe(Date.parse("2026-10-01T10:00:09.000Z"));
     } finally {
       d.close();
     }
@@ -3775,6 +3931,29 @@ describe("/clear", () => {
       const titled = async () => ((await c.request({ type: "session.list" })) as { result: { sessions: { id: string; title: string }[] } }).result.sessions.find((s) => s.id === next)?.title;
       expect(await titled()).toBe("New session");
       expect(getSessionMessages.mock.calls.some((a) => (a as unknown[])[0] === next)).toBe(false);
+    } finally {
+      d.close();
+    }
+  });
+
+  it("session.list reads a cleared session without a prompt once, not on every list, until its transcript changes", async () => {
+    const id = "8b2c3d4e-5f60-4718-8a9b-0c1d2e3f4a5b";
+    const t = { sessionId: id, summary: "/clear", lastModified: 1, fileSize: 10, cwd: webRoot };
+    let prompt = false;
+    const getSessionMessages = vi.fn(async () => (prompt ? [{ type: "user", uuid: randomUUID(), session_id: id, message: { role: "user", content: "later prompt" }, parent_tool_use_id: null, parent_agent_id: null }] : []));
+    const d = createDaemon({ webRoot, roots: [webRoot], projects: added(webRoot), query: fakeQuery as never, token, history: { listSessions: (async () => [t]) as never, getSessionInfo: (async () => undefined) as never, getSessionMessages: getSessionMessages as never, listSubagents: (async () => []) as never } });
+    await new Promise<void>((r) => d.listen(0, "127.0.0.1", r));
+    try {
+      const c = await client((d.address() as AddressInfo).port);
+      const titled = async () => ((await c.request({ type: "session.list" })) as { result: { sessions: { id: string; title: string }[] } }).result.sessions.find((s) => s.id === id)?.title;
+      expect(await titled()).toBe("New session");
+      expect(await titled()).toBe("New session");
+      expect(getSessionMessages).toHaveBeenCalledTimes(1);
+      // A prompt was written: the scan reports another size, the transcript is read again.
+      prompt = true;
+      t.fileSize = 99;
+      expect(await titled()).toBe("later prompt");
+      expect(getSessionMessages).toHaveBeenCalledTimes(2);
     } finally {
       d.close();
     }

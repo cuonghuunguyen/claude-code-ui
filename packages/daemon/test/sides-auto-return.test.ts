@@ -216,6 +216,15 @@ describe("restart after an exit", () => {
     expect(state(s, "wsl:A")?.state).toBe("reconnecting");
     s.close();
   });
+  it("close() while a start is failing: no retry timer is made", async () => {
+    vi.useFakeTimers();
+    const spawn = vi.fn(async () => failing());
+    const s = createSides({ targets: [wslSide("A")], saved: [{ id: "wsl:A", key: "k" }], key: () => "k", spawn });
+    // The first start is in flight when the hub closes: its failure makes no retry.
+    s.close();
+    await tick(60_000);
+    expect(spawn).toHaveBeenCalledTimes(1);
+  });
 
 });
 
@@ -322,6 +331,17 @@ describe("cached lists of saved sides", () => {
     expect(writes).toHaveLength(1);
     const sub = await h.ask({ type: "session.subscribe", sessionId: "s1", sinceSeq: 0 });
     expect(sub).toMatchObject({ type: "error", code: "side_not_ready" });
+    s.close();
+  });
+
+  it("a list that differs only in lastActivity is not written again", async () => {
+    const writes: unknown[] = [];
+    const s = createSides({ targets: [wslSide("A")], saved: [{ id: "wsl:A", key: "k" }], key: () => "k", spawn: async () => readySide().proc, cache: { read: () => ({}), write: (c) => writes.push(c) } });
+    s.remember("wsl:A", list);
+    s.remember("wsl:A", { ...list, sessions: [{ ...list.sessions[0], lastActivity: 99 }] });
+    expect(writes).toHaveLength(1);
+    s.remember("wsl:A", { ...list, projects: ["/w/p", "/w/q"] });
+    expect(writes).toHaveLength(2);
     s.close();
   });
 

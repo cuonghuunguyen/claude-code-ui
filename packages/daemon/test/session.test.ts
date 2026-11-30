@@ -385,6 +385,39 @@ describe("Session", () => {
     expect(s.live()).toBe(true);
   });
 
+  it("a CLI start, restartQuery and releaseQuery call onLiveChange with the session id; a drop with no CLI does not", async () => {
+    const dropped: string[] = [];
+    const s = new Session("/tmp", { query: fakeQuery as never, onLiveChange: (id) => dropped.push(id) });
+    const events: Event[] = [];
+    s.subscribe(0, (e) => events.push(e));
+    s.prompt("hi");
+    await until(events, (e) => e.part.type === "turn_result");
+    expect(dropped).toEqual([s.id]);
+    expect(s.releaseQuery()).toBe(true);
+    expect(dropped).toEqual([s.id, s.id]);
+    s.prompt("again");
+    await until(events, (e) => e.part.type === "turn_result" && events.filter((x) => x.part.type === "turn_result").length === 2);
+    expect(dropped).toHaveLength(3);
+    s.restartQuery();
+    expect(dropped).toHaveLength(4);
+  });
+
+  it("no onLiveChange without a CLI process of ours: not on Plugins Restart of a restored session, not on a transcript sync with new terminal CLI messages", async () => {
+    const dropped: string[] = [];
+    const restarted = Session.restore(randomUUID(), "/tmp", history, { query: fakeQuery as never, onLiveChange: (id) => dropped.push(id) });
+    expect(restarted.live()).toBe(false);
+    restarted.restartQuery();
+    expect(dropped).toEqual([]);
+    let n = 0;
+    const msg = (i: number) => ({ type: "user", uuid: `cli-${i}`, session_id: "x", message: { role: "user", content: `from the terminal ${i}` }, parent_tool_use_id: null, parent_agent_id: null });
+    const readTranscript = async () => ({ main: [...history, ...Array.from({ length: ++n }, (_, i) => msg(i))] as never, runs: [] });
+    const s = Session.restore(randomUUID(), "/tmp", history, { query: fakeQuery as never, readTranscript, onLiveChange: (sid) => dropped.push(sid) });
+    await s.sync();
+    await s.sync();
+    expect(s.live()).toBe(false);
+    expect(dropped).toEqual([]);
+  });
+
   it("an async permission card: the request waits for it and shows its title", async () => {
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
@@ -2865,6 +2898,19 @@ describe("Session background work", () => {
       }
     });
 
+    it("close() clears the quiet check", async () => {
+      fake();
+      try {
+        let reads = 0;
+        const { s } = await quiet(async () => (reads++, { size: 1, last: reply("end_turn") }));
+        const closing = s.close();
+        await vi.advanceTimersByTimeAsync(STALE_TURN_MS * 3);
+        await closing;
+        expect(reads).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 });
 
