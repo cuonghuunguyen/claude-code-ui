@@ -1320,6 +1320,10 @@ describe("OpenCode Aside and session management", { timeout: TEST_MS }, () => {
         expect(digest).toMatch(/^\[claude-ui quick compact\] source=ses_own/);
         const card = d.inbox.filter((m: any) => m.type === "event" && m.sessionId === "ses_own" && m.part.type === "compaction").at(-1) as any;
         expect(card.part).toMatchObject({ trigger: "manual", summary: digest });
+        // The session may read the digest's files: the allow rule for the quick-compact folder is saved on it.
+        await until(() => d.requests("PATCH", "/session/ses_own").some((r) => JSON.stringify(r.body.permission ?? []).includes("quick-compact")));
+        const saved = d.requests("PATCH", "/session/ses_own").flatMap((r) => r.body.permission ?? []);
+        expect(saved).toContainEqual(expect.objectContaining({ permission: "external_directory", pattern: expect.stringMatching(/quick-compact[\\/]\*$/), action: "allow" }));
         // Every tab saw the queue lock open and close.
         expect(d.inbox.filter((m: any) => m.type === "event" && m.sessionId === "ses_own" && m.part.type === "quick_compact").map((m: any) => m.part.running)).toEqual([true, false]);
       } finally {
