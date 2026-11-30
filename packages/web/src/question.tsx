@@ -208,7 +208,7 @@ export function QuestionPanel({ part, onAnswer, onDismiss, mode }: { part: Quest
       <div className={TRAY}>
         {mode && <span className="min-w-0">{mode}</span>}
         {onDismiss && (
-          <Button type="button" variant="ghost" className="mr-auto" title={t("session.question.dismissHint")} onClick={onDismiss}>
+          <Button type="button" variant="ghost" className="mr-auto" title={t(part.detached ? "session.question.dismissDetachedHint" : "session.question.dismissHint")} onClick={onDismiss}>
             {t("session.question.dismiss")}
           </Button>
         )}

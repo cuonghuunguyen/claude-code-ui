@@ -1474,7 +1474,7 @@ class OpenCode2Session implements EngineSession {
    * `question` tool, another kind has no call (the part's `toolUseId` is the form's id). A form with no shown field: a notice.
    */
   private askForm(form: Json) {
-    if (this.session.pendingRequest(form.id) || this.reqs.has(form.id)) return;
+    if (this.session.pendingRequest(form.id) || this.session.detachedQuestion(form.id) || this.reqs.has(form.id)) return;
     const all: Json[] = form.fields ?? [];
     const labelOf = (f: Json | undefined, v: unknown): string =>
       typeof v === "boolean" ? (v ? "Yes" : "No") : String((f?.options as Json[] | undefined)?.find((o) => o.value === v)?.label ?? v);
@@ -1589,6 +1589,7 @@ class OpenCode2Session implements EngineSession {
       }
       return call((c) => c.session.form.reply({ sessionID: req.sessionID, formID: id, answer: a.answer }, where));
     }
+    // A detached coordinator question (`detach`): typed fields cannot carry the text, so the form is cancelled; OpenCode's turn ends and the user's answer arrives as a new prompt.
     if (r.kind !== "cancel" || r.message !== ANSWERED) call((c) => c.session.form.cancel({ sessionID: req.sessionID, formID: id }, where));
   }
 

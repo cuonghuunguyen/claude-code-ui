@@ -67,6 +67,29 @@ describe("notifier (same rules as Orca)", () => {
     expect(pushed).toHaveLength(1);
   });
 
+  it("a coordinator's detached question (GH-851) pushes Needs input at once, no finished push follows while it is open, its settle replaces it", () => {
+    n.observe(state("running"));
+    n.observe(question({ detached: true }));
+    n.observe(text("Waiting for your answer."));
+    n.observe(state("idle"));
+    vi.advanceTimersByTime(FINISH_DELAY_MS + 10);
+    expect(pushed.map((p) => p.body)).toEqual(["Needs input · Delete?"]);
+    // A notice turn with an answered permission request: still no finished push while the question is open.
+    vi.advanceTimersByTime(6000);
+    n.observe(state("running"));
+    n.observe(permission({ command: "ls" }));
+    n.observe(state("needs_input"));
+    n.observe(ev({ type: "permission_request", id: "r1", requestId: "r1", toolUseId: "t1", tool: "Bash", input: { command: "ls" }, suggestions: [], settled: true }));
+    n.observe(state("running"));
+    vi.advanceTimersByTime(6000);
+    n.observe(text("Worker done."));
+    n.observe(state("idle"));
+    vi.advanceTimersByTime(FINISH_DELAY_MS + 10);
+    expect(pushed.map((p) => p.body)).toEqual(["Needs input · Delete?", "Needs input · Bash: ls"]);
+    n.observe(question({ detached: true, settled: true, answers: { "Delete?": "yes" } }));
+    expect(replaced.map((p) => p.body)).toEqual(["No longer needs input · answered · Delete?"]);
+  });
+
   it("a settled escalated request replaces its notification at once, silently, also while its tab is focused", () => {
     n.observe(state("running"));
     n.observe(question({ escalated: true }));

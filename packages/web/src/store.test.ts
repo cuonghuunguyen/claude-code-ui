@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { partHash, type Event, type Part } from "@claude-ui/protocol";
-import { applyEvent, emptySession, hitKey, quickCompactGate, partOf, shownState, wholeParts, withoutResultText, lastTextOf, stepCountOf, withArtifacts, withEdits, withPage, withSubscribe, knownOf, MISSING_REFS, type SessionView } from "./store.ts";
+import { applyEvent, emptySession, hitKey, quickCompactGate, partOf, shownState, tabState, wholeParts, withoutResultText, lastTextOf, stepCountOf, withArtifacts, withEdits, withPage, withSubscribe, knownOf, MISSING_REFS, type SessionView } from "./store.ts";
 import type { SessionInfo, Snapshot } from "@claude-ui/protocol";
 
 const ev = (seq: number, part: Part): Event => ({ type: "event", sessionId: "s", seq, part });
@@ -50,6 +50,15 @@ describe("applyEvent", () => {
     expect(s.order).toEqual([]);
     expect(applyEvent(s, ev(2, { type: "limit_stop", id: "limit_stop", stopped: true })).limitStop).toEqual({});
     expect(applyEvent(s, ev(2, { type: "limit_stop", id: "limit_stop", stopped: false })).limitStop).toBeUndefined();
+  });
+
+  it("tabState shows needs_input for an idle session with an open detached question; shownState stays idle", () => {
+    const q: Part = { type: "question", id: "q", requestId: "q", toolUseId: "t", questions: [], settled: false, detached: true };
+    let s = applyEvent(emptySession(), ev(1, { type: "session_state", id: "st", state: "idle" }));
+    s = applyEvent(s, ev(2, q));
+    expect(shownState(s)).toBe("idle");
+    expect(tabState(s)).toBe("needs_input");
+    expect(tabState(applyEvent(s, ev(3, { ...q, settled: true } as Part)))).toBe("idle");
   });
 
   it("model_retry sets and clears the view's retry and adds nothing to the order (GH-683)", () => {

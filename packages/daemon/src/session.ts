@@ -29,6 +29,7 @@ import { tierAsync, type Tier, type TierContext } from "./risk-tier.ts";
 import { claudeEngine, ClaudeSession, type Options, type Query, type QueryFn, type SessionMessage, type Transcript } from "./claude-engine.ts";
 import type { Engine, EngineSession, Reply, Restored } from "./engine.ts";
 import { DeniedRetryError } from "./denied-retry.ts";
+import { answerPrompt, DETACHED_RESULT } from "./coordinator-question.ts";
 
 // The SDK-facing code lives in claude-engine.ts; these names stay importable from here.
 export { withQuery, openQuery, queuedQuery, listModels, transcriptModel, THROWAWAY_TIMEOUT_MS, CLI_TURN_WAIT_MS, EXTERNAL_TURN_QUIET_MS, STALE_TURN_MS, INTERRUPT_GRACE_MS, BASH_BACKGROUND_WAIT_MS, type Transcript } from "./claude-engine.ts";
@@ -118,6 +119,12 @@ export type SessionOpts = Partial<Omit<SessionSettings, "agent">> & {
   worker?: (id: string) => boolean;
   /** The message when a tool call is refused before any card (orchestration.ts preflight); the call then runs and the tool returns its own error. */
   preflight?: (id: string, tool: string, input: Record<string, unknown>, mcpServer?: { name: string; source: string }) => string | undefined;
+  /** Whether a question of session `id` is detached: answered to the engine at once, the user's answer comes later as a prompt (orchestration.ts: a coordinator). */
+  detachQuestion?: (id: string) => boolean;
+  /** Sends the answer prompt of a detached question to the session; resolves to an error text when it cannot. */
+  questionAnswered?: (s: Session, text: string) => Promise<string | undefined>;
+  /** The open detached questions of session `id` changed (asked, or the answer delivered): the daemon stores them, so a restart restores the cards (`restoreDetached`). */
+  detachedChanged?: (id: string, open: QuestionPart[]) => void;
   permissionCard?: (id: string, tool: string, input: Record<string, unknown>, mcpServer?: { name: string; source: string }) => PermissionCard | Promise<PermissionCard | undefined> | undefined;
 };
 
@@ -149,6 +156,10 @@ export class Session {
     string,
     { part: PermissionPart | QuestionPart; reply: (r: Reply) => void; ctx?: Omit<TierContext, "cwd">; onAllow?: () => void; tier?: { epoch: number; value: Promise<Tier> } }
   >();
+  /** Detached questions by requestId: open for the user, not part of a turn. Stop, abort and a CLI end (`interruptPending`, `cancel`, `cancelAll`) read `pending` only and leave them. */
+  private readonly detached = new Map<string, QuestionPart>();
+  /** Detached questions the user answered whose answer prompt is not delivered yet: still stored (`storeDetached`), so a restart before delivery shows them again. */
+  private readonly delivering = new Map<string, QuestionPart>();
   /**
    * Bumped by whatever may change files in the cwd: an allowed request, a tool call or bash command that ended. A request's tier
    * read before the last bump is stale and read again (permissionTier).
@@ -484,6 +495,14 @@ export class Session {
    */
   request(e: { part: PermissionPart | QuestionPart; ctx?: Omit<TierContext, "cwd">; onAllow?: () => void; reply: (r: Reply) => void }) {
     const part = this.opts.worker?.(this.id) ? { ...e.part, escalated: true as const } : e.part;
+    if (part.type === "question" && this.opts.detachQuestion?.(this.id)) {
+      const shown = { ...part, detached: true as const };
+      this.detached.set(shown.requestId, shown);
+      this.emit(shown);
+      this.storeDetached();
+      e.reply({ kind: "detach", message: DETACHED_RESULT });
+      return;
+    }
     this.pending.set(part.requestId, { part, reply: e.reply, ctx: e.ctx, onAllow: e.onAllow });
     this.emit(part);
     // An ask while no turn runs (a background subagent, GH-1014): the answer leads back to idle, not to a turn that does not exist.
@@ -578,10 +597,60 @@ export class Session {
 
   /** Answers a pending question (answers: question text -> answer). False when already settled or unknown: the first answer wins. */
   answer(requestId: string, answers: Record<string, string>, choices?: Record<string, string[]>): boolean {
+    const d = this.detached.get(requestId);
+    if (d) return this.answerDetached(d, answers);
     const req = this.pending.get(requestId);
     if (req?.part.type !== "question") return false;
     req.reply({ kind: "answer", answers, ...(choices && { choices }) });
     return this.settle(requestId, { answers }, true);
+  }
+
+  /** The user answered a detached question (an empty `answers` = dismissed): settle the card, send the answer as a prompt; a failed delivery opens the card again. */
+  private answerDetached(d: QuestionPart, answers: Record<string, string>) {
+    this.detached.delete(d.requestId);
+    this.delivering.set(d.requestId, d);
+    const given = Object.keys(answers).length ? answers : undefined;
+    this.emit({ ...d, settled: true, ...(given && { answers: given }) });
+    void Promise.resolve(this.opts.questionAnswered?.(this, answerPrompt(d.questions, given))).then((err) => {
+      this.delivering.delete(d.requestId);
+      if (err) {
+        console.warn(`session ${this.id}: question answer not delivered: ${err}`);
+        this.detached.set(d.requestId, d);
+        this.emit(d);
+      }
+      this.storeDetached();
+    });
+    return true;
+  }
+
+  private storeDetached() {
+    this.opts.detachedChanged?.(this.id, [...this.detached.values(), ...this.delivering.values()].map((p) => ({ ...p, settled: false })));
+  }
+
+  /** /clear: the open detached questions leave this session (their cards settle here) for the new session (`restoreDetached(parts, true)`). */
+  takeDetached(): QuestionPart[] {
+    const parts = [...this.detached.values()];
+    if (!parts.length) return parts;
+    this.detached.clear();
+    for (const p of parts) this.emit({ ...p, settled: true });
+    this.storeDetached();
+    return parts;
+  }
+
+  /** After a daemon restart (or a /clear hand-over, `store`): the open detached questions show here as open cards; answering them sends the answer prompt as before. */
+  restoreDetached(parts: QuestionPart[], store = false) {
+    for (const p of parts) {
+      if (p.type !== "question" || !p.requestId || this.detached.has(p.requestId) || this.delivering.has(p.requestId) || this.pending.has(p.requestId)) continue;
+      const shown: QuestionPart = { ...p, detached: true, settled: false };
+      this.detached.set(shown.requestId, shown);
+      this.emit(shown);
+    }
+    if (store) this.storeDetached();
+  }
+
+  /** The open detached question with this ID; undefined once answered or unknown. */
+  detachedQuestion(requestId: string): QuestionPart | undefined {
+    return this.detached.get(requestId);
   }
 
   /** `allowed`: the answer lets the tool run (a file may change: the tier epoch moves). The Engine's reply was sent before. */

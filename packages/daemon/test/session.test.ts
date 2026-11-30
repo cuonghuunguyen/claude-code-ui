@@ -12,6 +12,7 @@ import { canSymlink } from "./symlink-support.ts";
 import { sharedFixture } from "./shared-dirs-fixture.ts";
 import { createPerf, setPerf } from "../src/perf.ts";
 import { createUpdater, RESTART_CODE } from "../src/update.ts";
+import { DETACHED_RESULT } from "../src/coordinator-question.ts";
 import { aborts, askInput, bashSuggestion, calls, checkpointFiles, clearQuery, clearState, closed, controlCalls, fakeCommands, fakeQuery, fakeUsage, limitQuery, limitState, usageCalls, firstTurnLastAssistant, history, inputs, interruptQuery, interrupts, parallelPermissionQuery, permissionQuery, permissionResults, questionQuery, rewinds, setModelCalls, stopped, foregroundBashQuery, backgrounded, deniedQuery, hookResults, ruleCheck } from "./fake-query.ts";
 
 const until = (events: Event[], pred: (e: Event) => boolean) =>
@@ -1043,8 +1044,8 @@ describe("Session /clear", () => {
 });
 
 describe("Session questions", () => {
-  const ask = async () => {
-    const s = new Session("/tmp", { query: questionQuery as never });
+  const ask = async (extra: object = {}) => {
+    const s = new Session("/tmp", { query: questionQuery as never, ...extra });
     const events: Event[] = [];
     s.subscribe(0, (e) => events.push(e));
     s.prompt("set up the project");
@@ -1204,6 +1205,47 @@ describe("Session questions", () => {
     expect(lastPart(events, q.id)).toMatchObject({ settled: true, answers });
     expect(events.filter((e) => e.part.id === q.id)).toHaveLength(2);
     expect(s.info().state).not.toBe("needs_input");
+  });
+
+  it("a coordinator's question is detached: the tool call is answered at once, the card stays open and the state is not needs_input; answer() settles it and sends the answer prompt; Stop leaves it open", async () => {
+    const sent: string[] = [];
+    const { s, events, q } = await ask({ detachQuestion: () => true, questionAnswered: async (_: Session, text: string) => void sent.push(text) });
+    // The reply is sent inside request(), before the test sees the part.
+    await vi.waitFor(() => expect(permissionResults.at(-1)).toBeDefined());
+    expect(permissionResults.at(-1)).toEqual({ behavior: "deny", message: DETACHED_RESULT });
+    expect(q).toMatchObject({ detached: true, settled: false });
+    expect(s.info().state).not.toBe("needs_input");
+    s.interrupt();
+    expect(lastPart(events, q.id)).toMatchObject({ detached: true, settled: false });
+    const answers = { "Which package manager?": "pnpm" };
+    expect(s.answer(q.requestId, answers)).toBe(true);
+    expect(s.answer(q.requestId, answers)).toBe(false);
+    expect(sent).toEqual(['[claude-ui question answer] The user answered your question: "Which package manager?"="pnpm".']);
+    expect(lastPart(events, q.id)).toMatchObject({ detached: true, settled: true, answers });
+  });
+
+  it("a detached question stays stored until its answer is delivered; a failed delivery stores it again", async () => {
+    const stored: string[][] = [];
+    let deliver!: (err?: string) => void;
+    const { s, q } = await ask({ detachQuestion: () => true, questionAnswered: () => new Promise<string | undefined>((r) => (deliver = r)), detachedChanged: (_: string, open: { requestId: string }[]) => void stored.push(open.map((p) => p.requestId)) });
+    expect(stored.at(-1)).toEqual([q.requestId]);
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    s.answer(q.requestId, { "Which package manager?": "npm" });
+    expect(stored.at(-1)).toEqual([q.requestId]);
+    deliver("no CLI");
+    await vi.waitFor(() => expect(stored.length).toBe(2));
+    expect(stored.at(-1)).toEqual([q.requestId]);
+    s.answer(q.requestId, { "Which package manager?": "npm" });
+    deliver();
+    await vi.waitFor(() => expect(stored.at(-1)).toEqual([]));
+  });
+
+  it("a failed answer delivery opens the detached question again, so the answer is not lost silently", async () => {
+    const { s, events, q } = await ask({ detachQuestion: () => true, questionAnswered: async () => "no CLI" });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect(s.answer(q.requestId, { "Which package manager?": "npm" })).toBe(true);
+    await vi.waitFor(() => expect(lastPart(events, q.id)).toMatchObject({ settled: false }));
+    expect(s.answer(q.requestId, { "Which package manager?": "npm" })).toBe(true);
   });
 
   it("a question is not answered by respond() and a permission request not by answer()", async () => {

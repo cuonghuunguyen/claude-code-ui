@@ -15,7 +15,7 @@ export const MAX_PAYLOAD_BYTES = 3800;
 const SUBJECT = process.env.CLAUDE_UI_VAPID_SUBJECT ?? "https://github.com/cuonghuunguyen/claude-code-ui";
 
 type PendingPart = Extract<Part, { type: "permission_request" | "question" }>;
-type Tracked = { state: SessionState; text?: string; error?: string; request?: PendingPart; timer?: ReturnType<typeof setTimeout>; lastSent: number; escalated: Set<string>; /** The group this session's last push counted it in (groups below). */ group?: string };
+type Tracked = { state: SessionState; text?: string; error?: string; request?: PendingPart; timer?: ReturnType<typeof setTimeout>; lastSent: number; escalated: Set<string>; /** Open detached questions of a coordinator (GH-851): no finished push while one is open. */ detached: Set<string>; /** The group this session's last push counted it in (groups below). */ group?: string };
 /** Workers of one coordinator blocked on the same request share one notification (tag) that counts them. */
 type Group = { tag: string; what: string; members: Set<string>; shown: boolean; title: string };
 /** What a push adds to the plain `(sessionId, body)`: the notification's tag, silence and replace-only flags, and whose title it carries. */
@@ -89,17 +89,22 @@ export function createNotifier(opts: {
   return {
     observe({ sessionId: id, part }: Event) {
       let t = sessions.get(id);
-      if (!t) sessions.set(id, (t = { state: "idle", lastSent: -Infinity, escalated: new Set() }));
+      if (!t) sessions.set(id, (t = { state: "idle", lastSent: -Infinity, escalated: new Set(), detached: new Set() }));
       if (part.type === "user_text") t.text = t.error = undefined;
       else if (part.type === "assistant_text") t.text = part.text;
       else if (part.type === "raw" && (part.message as { error?: unknown })?.error) t.error = String((part.message as { error: unknown }).error);
       else if (part.type === "permission_request" || part.type === "question") {
         t.request = part.settled ? undefined : part;
         // A grouped worker's notification is replaced through its group (leave), not through the session tag.
+        if (part.settled) t.detached.delete(part.requestId);
         if (part.settled && leave(id, t)) t.escalated.delete(part.requestId);
         // One push per request (a worker's request arrives escalated); only a focused tab of this (worker) session suppresses it.
         // Only a push that went out is replaced later: a replacement for a notification never shown would show itself.
-        if (!part.settled && part.escalated && !t.escalated.has(part.requestId)) {
+        // A coordinator's detached question (GH-851): the session goes idle, not needs_input; it pushes at once like an escalated one, outside any worker group.
+        if (!part.settled && part.type === "question" && part.detached) {
+          t.detached.add(part.requestId);
+          if (!t.escalated.has(part.requestId) && fire(id, t, `Needs input · ${describe(part)}`, true)) t.escalated.add(part.requestId);
+        } else if (!part.settled && part.escalated && !t.escalated.has(part.requestId)) {
           if (fireGrouped(id, t, `Needs input · ${describe(part)}`, true)) t.escalated.add(part.requestId);
         } else if (part.settled && t.escalated.delete(part.requestId))
           opts.replace?.(id, `No longer needs input · ${part.type === "question" ? (part.answers ? "answered" : "cancelled") : (part.decision ?? "settled")} · ${clip(describe(part), 200)}`);
@@ -110,7 +115,8 @@ export function createNotifier(opts: {
       clearTimeout(t.timer);
       if (part.state !== "needs_input") leave(id, t);
       if (part.state === "needs_input") fireGrouped(id, t, `Needs input · ${t.request ? describe(t.request) : "waiting for an answer"}`, false);
-      else if ((part.state === "error" || (part.state === "idle" && !part.working)) && busy && !part.keepWarm) {
+      // An open detached question already pushed "Needs input": no "finished" push replaces it.
+      else if ((part.state === "error" || (part.state === "idle" && !part.working)) && busy && !part.keepWarm && t.detached.size === 0) {
         const body = t.error ? `Error · ${t.error}` : (lastLine(t.text) ?? "Finished");
         t.timer = setTimeout(() => fire(id, t, body), FINISH_DELAY_MS);
       }

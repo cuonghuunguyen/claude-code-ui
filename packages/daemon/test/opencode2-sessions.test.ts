@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type Part, type ServerMessage } from "@claude-ui/protocol";
+import { QUESTION_ANSWER, TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type Part, type ServerMessage } from "@claude-ui/protocol";
 import { createProjects } from "../src/projects.ts";
 import { createSettings } from "../src/settings.ts";
 import { createDaemon } from "../src/server.ts";
@@ -1208,6 +1208,28 @@ describe("OpenCode 2 sessions: rewind, /undo, /redo, /compact, bash mode and que
     await until(() => s.find("bash", (p) => p.command === "sleep 30")?.status === "stopped");
     expect(d.requests("DELETE", /^\/api\/shell\/sh_/)).toHaveLength(1);
     await until(() => s.states().at(-1) === "idle");
+  });
+
+  it("a coordinator's question (GH-851) cancels OpenCode's form at once, the turn ends idle with the card open, a reconnect does not ask again; the user's answer goes to the session as a prompt", async () => {
+    const d = await boot({ script: ["question", "question"] });
+    vi.spyOn(d.http.orchestration, "detachesQuestion").mockReturnValue(true);
+    const s = await d.open();
+    await s.prompt("ask");
+    await until(() => !!s.find("question"));
+    const q = s.find("question")!;
+    expect(q).toMatchObject({ detached: true, settled: false });
+    await until(() => d.requests("DELETE", new RegExp(`/form/${q.requestId}$`)).length === 1);
+    await until(() => s.states().at(-1) === "idle");
+    expect(s.states()).not.toContain("needs_input");
+    await d.fake("/__drop");
+    await until(() => d.requests("GET", "/api/form").length > 0);
+    await sleep(300);
+    expect(s.parts().filter((p) => p.type === "question" && p.requestId === q.requestId && !p.detached)).toEqual([]);
+    expect(s.last(q.id)).toMatchObject({ settled: false });
+    await d.ok({ type: "question.respond", requestId: q.requestId, answers: { "Pick a color?": "Blue" } });
+    expect(s.last(q.id)).toMatchObject({ settled: true, detached: true });
+    await until(() => d.requests("POST", `/api/session/${s.id}/prompt`).some((r) => String(r.body.text).startsWith(QUESTION_ANSWER)));
+    expect(d.requests("POST", new RegExp(`/form/${q.requestId}/reply$`))).toEqual([]);
   });
 
   it("a question shows as a question part under its call; the answer goes back by field, a multi-select as a list; it survives a stream reconnect; Stop cancels it", async () => {

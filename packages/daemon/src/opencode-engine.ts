@@ -1398,7 +1398,7 @@ class OpenCodeSession implements EngineSession {
   }
 
   private askQuestion(e: QuestionAsked) {
-    if (this.session.pendingRequest(e.id)) return;
+    if (this.session.pendingRequest(e.id) || this.session.detachedQuestion(e.id)) return;
     const questions: Question[] = e.questions.map((q) => ({ question: q.question, header: q.header, options: q.options.map((o) => ({ label: o.label, description: o.description })), multiSelect: q.multiple ?? false }));
     this.reqs.set(e.id, { kind: "question", questions });
     if (this.afterStop()) return this.answerQuestion(e.id, { kind: "interrupt" });
@@ -1452,6 +1452,8 @@ class OpenCodeSession implements EngineSession {
       const answers = req.questions!.map((q) => (r.answers[q.question] === undefined ? [] : (r.choices?.[q.question] ?? (q.multiSelect ? splitLabels(r.answers[q.question]!, q.options.map((o) => o.label)) : [r.answers[q.question]!]))));
       return this.post(`/question/${id}/reply`, { answers });
     }
+    // A coordinator question: OpenCode gets the detached text as the answer (a reject would stop its loop); the user answers the card later.
+    if (r.kind === "detach") return this.post(`/question/${id}/reply`, { answers: req.questions!.map(() => [r.message]) });
     if (r.kind !== "cancel" || r.message !== ANSWERED) this.post(`/question/${id}/reject`, {});
   }
 

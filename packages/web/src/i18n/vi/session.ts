@@ -87,6 +87,7 @@ export default {
   "session.question.otherLabel": "Câu trả lời khác cho: {question}",
   "session.question.otherPlaceholder": "Nhập câu trả lời...",
   "session.question.dismissHint": "Bỏ qua (Esc): dừng lượt",
+  "session.question.dismissDetachedHint": "Bỏ qua: báo phiên rằng bạn không trả lời",
   "session.question.dismiss": "Bỏ qua",
   "session.question.back": "Quay lại",
   "session.question.submit": "Gửi",

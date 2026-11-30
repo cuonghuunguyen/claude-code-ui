@@ -71,6 +71,14 @@ export const emptySession = (): SessionView => ({ lastSeq: 0, settingsSeq: 0, st
 /** A bash mode command of this session still runs: the prompt box shows Stop, Esc kills it. */
 export const bashRunning = (s: SessionView) => [...s.parts.values()].some((p) => p.type === "bash" && p.status === "running" && !p.shell);
 
+const detachedAsk = new WeakMap<object, boolean>();
+/** An open question of a coordinator the daemon already answered (`detached`): the session is idle, the user's answer is still wanted. Cached per `parts` map. */
+export function askingDetached(s: SessionView): boolean {
+  let r = detachedAsk.get(s.parts);
+  if (r === undefined) detachedAsk.set(s.parts, (r = pendingQuestion(s)?.detached === true));
+  return r;
+}
+
 /** The state tabs, sidebar and header show: an idle session in which a terminal CLI turn or background work runs shows running. */
 export const shownState = (s: SessionView | undefined) => ((s?.externalTurn || s?.working) && s.state === "idle" ? "running" : s?.state);
 
@@ -87,6 +95,8 @@ export function quickCompactGate(s: SessionView | undefined, listState?: string,
   if (!s?.working) return undefined;
   return inPlace ? (keepsTasks ? undefined : "task") : "background";
 }
+/** What tabs, sidebar and header show: `shownState`, but needs_input while a detached question waits (the state itself stays idle: the coordinator can take notices). Display only. */
+export const tabState = (s: SessionView | undefined) => (s && shownState(s) === "idle" && askingDetached(s) ? ("needs_input" as const) : shownState(s));
 
 export function applyEvent(s: SessionView, e: Event): SessionView {
   if (e.seq <= s.lastSeq) return s;
