@@ -821,7 +821,7 @@ export async function gitReword(cwd: string, o: { hash: unknown; message: unknow
         // A killed signing commit (timeout, cancel) leaves its index lock behind: the exclusive lock means no write of this daemon holds it.
         // Accepted risk: another git process (terminal, IDE) that took the lock in the instant after the kill loses it.
         if (signs && (o.signal?.aborted || (e instanceof WorktreeError && e.message === head))) await rm(hostOf(top, (await run(top, ["rev-parse", "--git-path", "index.lock"], env).catch(() => ({ out: "" }))).out || join(top, ".git", "index.lock")), { force: true }).catch(() => undefined);
-        const kept = temporary ? await undoReword(top, env, temporary, headHash) : undefined;
+        const kept = temporary ? await undoReword(top, env, temporary, headHash, headRef) : undefined;
         const failed = signs && e instanceof WorktreeError && e.code === "git_failed" && e.message !== head && /gpg|sign|pinentry|passphrase|ssh-keygen/i.test(e.message) ? new WorktreeError("git_failed", `${head}\n${e.message}`) : e;
         throw kept && failed instanceof WorktreeError ? new WorktreeError(failed.code, `${failed.message}\n${kept}`) : failed;
       }
@@ -843,7 +843,7 @@ async function refusedAutostash(top: string, env: NodeJS.ProcessEnv): Promise<{ 
  * first, and only then is the folder removed, so the local changes always stay reachable. Newer git (2.50 tested) applies the autostash itself on a refusal: nothing to store, the changes are in the work tree.
  * Returns what the user must know: where the local changes are when they could not be put back, and the temporary commit when it is still on the branch (with the command that drops it).
  */
-async function undoReword(top: string, env: NodeJS.ProcessEnv, temporary: string, headHash: string): Promise<string | undefined> {
+async function undoReword(top: string, env: NodeJS.ProcessEnv, temporary: string, headHash: string, headRef: string): Promise<string | undefined> {
   let stashed: { dir: string; hash: string } | undefined;
   let stored = false;
   const notes: string[] = [];
@@ -875,8 +875,11 @@ async function undoReword(top: string, env: NodeJS.ProcessEnv, temporary: string
     }
   }
   // The temporary commit still on top of the branch (reset refused, or the clean-up stopped before it) would be published by a push and makes the next edit refused.
-  if ((await run(top, ["rev-parse", "HEAD"], env).catch(() => ({ out: "" }))).out === temporary) {
-    notes.push(`The temporary "amend!" commit ${temporary.slice(0, 12)} is still on the branch: git reset --soft ${headHash}`);
+  // The branch ref is read, not HEAD: in a rebase that stays open (the abort failed) HEAD is detached and the branch still holds the commit.
+  const tip = headRef.startsWith("refs/") ? headRef : "HEAD";
+  if ((await run(top, ["rev-parse", "--verify", "-q", tip], env).catch(() => ({ out: "" }))).out === temporary) {
+    const open = await gitOperation(top).catch(() => undefined);
+    notes.push(`The temporary "amend!" commit ${temporary.slice(0, 12)} is still on the branch: ${open ? "git rebase --abort, then " : ""}git reset --soft ${headHash}`);
   }
   return notes.length ? notes.join("\n") : undefined;
 }
