@@ -92,7 +92,8 @@ export function createOpenCodeCatalogue(ctx: CatalogueContext, o: OpenCodeCatalo
    * `OPENCODE_DB` points elsewhere, `node:sqlite` is missing, or the tables or the session row do not match. Never throws.
    */
   async function inPlaceDb(source: Session): Promise<{ db: DatabaseSync } | { reason: string }> {
-    const version = openCode.version();
+    // A stopped server starts here (the version is the running server's); a start that fails is a reason like any other.
+    const version = openCode.version() ?? (await openCode.ensure().then(() => openCode.version(), () => undefined));
     if (!version) return { reason: "OpenCode is not running" };
     if (!OPENCODE_DB_VERSION.test(version)) return { reason: `in place is checked on OpenCode 1.19 only, this is ${version}` };
     if (openCode.dbOverride()) return { reason: "OPENCODE_DB is set" };
@@ -498,6 +499,8 @@ export function createOpenCodeCatalogue(ctx: CatalogueContext, o: OpenCodeCatalo
       if (block) throw busy(block);
       const target = await inPlaceDb(source);
       if ("db" in target) return compactInPlace(source, target.db);
+      // The menu offered no confirm (in place keeps background tasks): a new session would leave the task reporting to this one unasked.
+      if (source.working()) throw busy(`Background task running (in place is not possible here: ${target.reason})`);
       console.error(`quick compact ${source.id}: in place not possible (${target.reason}); a new session is made`);
       const res = await compactIntoNew(source);
       return "unavailable" in res ? res : { ...res, fallback: target.reason };

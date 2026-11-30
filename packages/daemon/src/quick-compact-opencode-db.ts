@@ -4,7 +4,7 @@
 // session. OpenCode reads the history from the database on every prompt-loop step, so the next prompt sees only the digest and what follows it. The write
 // sends no event: the session emits the part itself.
 // Conservative by design: one tested version line, the exact columns, one short IMMEDIATE transaction that re-checks the session's last message, nothing
-// written on any mismatch. The caller falls back to the new-session quick compact on a `Mismatch`.
+// written on any mismatch. A `Mismatch` before the digest makes the caller fall back to the new-session quick compact; one in the write itself fails the compact.
 import { existsSync } from "node:fs";
 import type { DatabaseSync } from "node:sqlite";
 
@@ -37,8 +37,8 @@ export async function openOpenCodeDb(file: string): Promise<DatabaseSync> {
   }
   if (!existsSync(file)) throw new Mismatch(`no OpenCode database at ${file}`);
   const db = new sqlite.DatabaseSync(file);
-  // OpenCode waits 5 s for a lock too: a write of ours holds it for milliseconds.
-  db.exec("PRAGMA busy_timeout = 5000");
+  // The calls are synchronous: a lock OpenCode holds blocks the daemon for at most this long (OpenCode's own writes hold it for milliseconds).
+  db.exec("PRAGMA busy_timeout = 1000");
   return db;
 }
 

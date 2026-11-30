@@ -1290,10 +1290,10 @@ describe("OpenCode Aside and session management", { timeout: TEST_MS }, () => {
       return join(dir, "opencode.db");
     };
     const history = [{ ...msg(U, { role: "user" }), parts: [{ id: "p1", sessionID: "ses_own", messageID: U, type: "text", text: "remember ZEBRA-7781" }] }, msg(A, done)];
-    const setup = async (extra = "") => {
+    const setup = async (extra = "", messages: object[] = history) => {
       const root = realpathSync(mkdtempSync(join(tmpdir(), "ocp-")));
       const file = database(join(root, "oc-data"), join(root, "project"), extra);
-      const d = await owned(history, { root, env: { FAKE_OPENCODE_VERSION: "1.19.5", FAKE_OPENCODE_DATA_DIR: join(root, "oc-data") } });
+      const d = await owned(messages, { root, env: { FAKE_OPENCODE_VERSION: "1.19.5", FAKE_OPENCODE_DATA_DIR: join(root, "oc-data") } });
       await d.ok({ type: "session.subscribe", sessionId: "ses_own", sinceSeq: 0 });
       return { d, file };
     };
@@ -1337,6 +1337,19 @@ describe("OpenCode Aside and session management", { timeout: TEST_MS }, () => {
         const db = new DatabaseSync(file, { readOnly: true });
         expect((db.prepare("SELECT count(*) AS n FROM message").get() as { n: number }).n).toBe(2);
         db.close();
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
+    it("a layout it was not checked on while a background subagent runs refuses: no confirm was asked, a new session would leave the task reporting here", async () => {
+      vi.stubEnv("XDG_CONFIG_HOME", mkdtempSync(join(tmpdir(), "qc-cfg-")));
+      try {
+        const bg = { type: "tool", callID: "call_bg", tool: "task", state: { status: "completed", input: { description: "dig", prompt: "p", subagent_type: "general" }, metadata: { sessionId: "ses_kid", background: true }, time: { start: 1, end: 1 } } };
+        const working = [history[0], { ...history[1], parts: [{ id: "p2", sessionID: "ses_own", messageID: A, ...bg }] }];
+        const { d } = await setup(", extra text NOT NULL", working as object[]);
+        expect(await d.request({ type: "session.quickCompact", sessionId: "ses_own" })).toMatchObject({ type: "error", code: "quick_compact_busy", message: expect.stringContaining("Background task running") });
+        expect(d.requests("POST", "/session")).toEqual([]);
       } finally {
         vi.unstubAllEnvs();
       }
