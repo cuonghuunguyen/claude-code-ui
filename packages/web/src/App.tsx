@@ -6059,11 +6059,15 @@ export function SessionPane({
             onEmpty={() => prompt.current?.focus()}
           />
         )}
-        {(permission || question) && onAside && !aside && <AsideAsk onAside={onAside} insert={insert} onInserted={onInserted} />}
+        {(permission || (question && !question.detached)) && onAside && !aside && <AsideAsk onAside={onAside} insert={insert} onInserted={onInserted} />}
+        {/* A coordinator's detached question (GH-851) holds no turn: the prompt box stays under its card, so /clear and other prompts still go (GH-1077). */}
+        {!permission && question?.detached && (
+          <QuestionPanel key={question.id} part={question} onAnswer={(a, c) => onAnswer(question.requestId, a, c)} onDismiss={() => onAnswer(question.requestId, {}, {})} mode={modePicker} />
+        )}
         {permission ? (
           <PermissionPanel key={permission.id} part={permission} onRespond={(a) => onRespond(permission.requestId, a)} mode={modePicker} onStop={onInterrupt} />
-        ) : question ? (
-          <QuestionPanel key={question.id} part={question} onAnswer={(a, c) => onAnswer(question.requestId, a, c)} onDismiss={question.detached ? () => onAnswer(question.requestId, {}, {}) : onInterrupt} mode={modePicker} />
+        ) : question && !question.detached ? (
+          <QuestionPanel key={question.id} part={question} onAnswer={(a, c) => onAnswer(question.requestId, a, c)} onDismiss={onInterrupt} mode={modePicker} />
         ) : current ? (
           <NotPromptable view={view} run={current} onOpen={onOpenRun} onStop={stopRun} stopping={!!stopOf && !stopOf.error} error={stopOf?.error} />
         ) : (

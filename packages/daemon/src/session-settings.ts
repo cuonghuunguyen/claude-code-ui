@@ -28,8 +28,10 @@ export type Link = { coordinatorId?: string; name?: string; cwd?: string; port?:
   /** GH-574: worker_start / worker_keep_open keepOpen: no auto-close after a turn. */
   keepOpen?: true;
   /** GH-851: a coordinator's open detached questions (question parts): restored as open cards after a daemon restart, dropped once the answer is delivered. */
-  questions?: Extract<Part, { type: "question" }>[];
+  questions?: StoredQuestion[];
 };
+/** `claimedBy` (GH-1077): the pid of the daemon delivering the answer; another daemon neither answers nor restores the question while that process runs. */
+export type StoredQuestion = Extract<Part, { type: "question" }> & { claimedBy?: number };
 /** `saved`: when the entry last changed (ms); absent in files written before GH-91. */
 type Entry = Partial<SessionSettings> & Link & { saved?: number };
 const SETTINGS: (keyof SessionSettings)[] = ["model", "permissionMode", "effort"];
@@ -40,6 +42,13 @@ export function createSessionSettings({ file, max = MAX_SETTINGS, now = Date.now
   // Insertion order = last change order: the oldest entries go first past `max`.
   const store = createJsonFile<Stored>(file, (raw) => (raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Stored) : {}), "session settings");
   const remove = (ids: string[]) => store.change((d) => ids.forEach((id) => delete d[id]));
+  /** Puts `entry` last (most recently changed) and drops the oldest entries past `max`. */
+  const touch = (d: Stored, id: string, entry: Entry) => {
+    delete d[id];
+    d[id] = entry;
+    const ids = Object.keys(d);
+    for (const old of ids.slice(0, Math.max(0, ids.length - max))) delete d[old];
+  };
   return {
     get: (id: string): Entry | undefined => store.get()[id],
     ids: () => Object.keys(store.get()),
@@ -52,11 +61,16 @@ export function createSessionSettings({ file, max = MAX_SETTINGS, now = Date.now
       store.change((d) => {
         const old = d[id];
         const some = old && SETTINGS.some((k) => old[k] !== undefined);
-        const entry = { ...old, ...(some ? Object.fromEntries(fields.map((k) => [k, s[k]])) : s), saved: now() };
-        delete d[id];
-        d[id] = entry;
-        const ids = Object.keys(d);
-        for (const old of ids.slice(0, Math.max(0, ids.length - max))) delete d[old];
+        touch(d, id, { ...old, ...(some ? Object.fromEntries(fields.map((k) => [k, s[k]])) : s), saved: now() });
+      });
+    },
+    /** Changes the stored detached questions of `id` on the latest file (`fn` gets them, returns the new list): another daemon's change in between is kept. */
+    questions(id: string, fn: (stored: StoredQuestion[]) => StoredQuestion[]) {
+      store.change((d) => {
+        const old = d[id];
+        const next = fn(old?.questions ?? []);
+        if (!old?.questions?.length && !next.length) return;
+        touch(d, id, { ...old, questions: next.length ? next : undefined, saved: now() });
       });
     },
     delete: remove,

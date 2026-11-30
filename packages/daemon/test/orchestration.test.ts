@@ -1972,7 +1972,7 @@ describe("orchestration /clear (GH-334)", () => {
     expect((await call(heir, "worker_wait", { timeoutMs: 1000 })).events).toEqual([expect.objectContaining({ name: "p", type: "turn_end" })]);
   });
 
-  it("/clear moves a coordinator's open question to the new session; after a daemon restart its answer reaches the new session, the old one does not resume", async () => {
+  it("/clear moves a coordinator's open question to the new session; after a daemon restart its answer reaches the new session, the old one does not resume; a second daemon sharing sessions.json does not deliver it twice", async () => {
     enable();
     const coord = await coordinator();
     await call(coord, "worker_start", { name: "cq", cwd: dirB, prompt: "hold" });
@@ -1993,6 +1993,14 @@ describe("orchestration /clear (GH-334)", () => {
       expect((await o.request({ type: "question.respond", requestId: q.requestId, answers: { "Which package manager?": "pnpm" } })).result).toEqual({ settled: true });
       await until(() => runs.some((r) => r.options.resume === heir));
       expect(runs.filter((r) => r.options.resume === coord).length - before).toBe(0);
+      // GH-1077: the first daemon still shows the card (it moved there with /clear); its answer is not delivered a second time.
+      await until(() => link(heir).questions === undefined);
+      const heirRuns = runs.filter((r) => r.options.resume === heir || r.options.sessionId === heir).length;
+      const turns = runs.reduce((n, r) => n + r.texts.length, 0);
+      expect((await c.request({ type: "question.respond", requestId: q.requestId, answers: { "Which package manager?": "npm" } })).result).toEqual({ settled: false });
+      await new Promise((r) => setTimeout(r, 100));
+      expect(runs.filter((r) => r.options.resume === heir || r.options.sessionId === heir).length).toBe(heirRuns);
+      expect(runs.reduce((n, r) => n + r.texts.length, 0)).toBe(turns);
       o.ws.close();
     } finally {
       other.close();

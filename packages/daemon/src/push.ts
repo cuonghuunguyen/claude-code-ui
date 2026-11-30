@@ -107,7 +107,7 @@ export function createNotifier(opts: {
         } else if (!part.settled && part.escalated && !t.escalated.has(part.requestId)) {
           if (fireGrouped(id, t, `Needs input · ${describe(part)}`, true)) t.escalated.add(part.requestId);
         } else if (part.settled && t.escalated.delete(part.requestId))
-          opts.replace?.(id, `No longer needs input · ${part.type === "question" ? (part.answers ? "answered" : "cancelled") : (part.decision ?? "settled")} · ${clip(describe(part), 200)}`);
+          opts.replace?.(id, `No longer needs input · ${part.type === "question" ? questionEnd(part) : (part.decision ?? "settled")} · ${clip(describe(part), 200)}`);
       }
       if (part.type !== "session_state") return;
       const busy = t.state === "running" || t.state === "needs_input";
@@ -123,6 +123,9 @@ export function createNotifier(opts: {
     },
   };
 }
+
+/** How a settled question ended, for its replacing notification: a /clear moved it (the new session pushes its own "Needs input"), another daemon delivered it, answered, cancelled. */
+const questionEnd = (p: Extract<PendingPart, { type: "question" }>) => (p.closed === "moved" ? "moved to the new session" : p.closed === "elsewhere" ? "answered elsewhere" : p.answers ? "answered" : "cancelled");
 
 /** A path in `what` cut to its last two segments: "Read: …/implement-issue/SKILL.md". */
 const short = (what: string) => what.replace(/(\S*[\\/])([^\\/\s]+[\\/][^\\/\s]+)$/, "…/$2");

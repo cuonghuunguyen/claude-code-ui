@@ -407,6 +407,22 @@ it("Shift+Tab goes Plan, Auto mode, Bypass and never stops at Don't ask", async 
   expect(onMode).toHaveBeenLastCalledWith("default");
 });
 
+it("GH-1077: a coordinator's detached question keeps the prompt box under its card: /clear goes as a prompt; a blocking question still replaces the box", async () => {
+  const q = { header: "H", question: "Which?", options: [{ label: "npm", description: "" }], multiSelect: false };
+  const ask = (detached: boolean) =>
+    applyEvent(emptySession(), { type: "event", sessionId: "s1", seq: 1, part: { type: "question", id: "q1", requestId: "q1", toolUseId: "t1", settled: false, questions: [q], ...(detached && { detached: true as const }) } });
+  const onPrompt = vi.fn(async () => {});
+  const { el, box, rerender } = await render({ onPrompt }, ask(true));
+  expect(el.textContent).toContain("Which?");
+  expect(box).not.toBeNull();
+  await type(box, "/clear");
+  await key(box, { key: "Enter" });
+  expect(onPrompt).toHaveBeenCalledWith("/clear", []);
+  await rerender({ view: ask(false) });
+  expect(el.textContent).toContain("Which?");
+  expect(el.querySelector("textarea")).toBeNull();
+});
+
 it("question dock pages through the questions: Next, Back, Submit sends every answer", async () => {
   const onAnswer = vi.fn();
   const q = { header: "H", options: [{ label: "npm", description: "" }, { label: "pnpm", description: "" }], multiSelect: false };
