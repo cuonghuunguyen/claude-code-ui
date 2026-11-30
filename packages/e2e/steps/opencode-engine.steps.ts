@@ -69,7 +69,7 @@ async function setUp(page: Page, project: { path: string; name: string }, worker
 
 async function setOpenCodePath(page: Page, path: string): Promise<void> {
   await openSettings(page);
-  await page.getByTestId("settings-group-opencode").click();
+  await page.getByTestId("settings-group-engines").click();
   await expect(page.getByTestId("settings-opencode")).toBeVisible();
   const input = page.getByTestId("settings-opencode-path");
   await input.fill(path);

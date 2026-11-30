@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterAll, describe, expect, it, vi } from "vitest";
+import { afterAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import WebSocket from "ws";
 import type { Options, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -184,9 +184,13 @@ const history = { listSessions: async () => [], getSessionInfo: async () => unde
 const ownLinks = () => join(mkdtempSync(join(tmpdir(), "orch-own-")), "sessions.json");
 const pushes: PushPayload[] = [];
 function start(h: object = history, idleCloseMs?: number, stopWaitMs?: number, extra: object = {}) {
-  const http = createDaemon({ idleCloseMs, stopWaitMs, push: { send: async (p: PushPayload) => void pushes.push(p) } as never, webRoot, roots: [root], query: orchQuery as never, token, settingsFile, claudeDir, appSettings, history: h as never, listCache: false, modelListWaitMs: 0, allowBypass: true, ...extra });
+  const http = createDaemon({ idleCloseMs, stopWaitMs, push: { send: async (p: PushPayload) => void pushes.push(p) } as never, webRoot, roots: [root], query: orchQuery as never, token, settingsFile, claudeDir, appSettings, history: h as never, listCache: false, modelListWaitMs: 0, allowBypass: true, orchestrationLimits: limits, ...extra });
   return new Promise<typeof http>((r) => http.listen(0, "127.0.0.1", () => r(http)));
 }
+// The stall interval is raised so the simulated sweeps of the keep-warm tests (<= 90 min) raise no stall; the stall tests sweep past it.
+const STALL_MIN = 600;
+/** The daemon's orchestration limits (read at each use); a test that changes one restores it. */
+const limits: { stallMinutes?: number } = { stallMinutes: STALL_MIN };
 const daemon = await start();
 const port = (daemon.address() as AddressInfo).port;
 afterAll(() => void daemon.close());
@@ -225,7 +229,7 @@ const waitingOf = async (coord: string, name: string) => {
   }
   throw new Error("timed out");
 };
-const enable = (patch: object = {}) => appSettings.set({ orchestration: { enabled: true, workerCap: 20, closeFinished: false, keepWarmMinutes: 0, ...patch } });
+const enable = (patch: object = {}) => appSettings.set({ orchestration: { enabled: true, workerCap: 20, closeFinished: false, ...patch } });
 
 async function coordinator(cwd = dirA, model?: string) {
   const r = await c.request({ type: "session.create", cwd, model });
@@ -573,21 +577,20 @@ describe("orchestration", () => {
       await c.request({ type: "permission.respond", requestId: e.requestId, decision: "deny" });
     });
     it("a worker_start over a limit shows no card: the call runs and the tool refuses it", async () => {
-      enable({ maxChildren: 1 });
+      enable();
       try {
         const coord = await coordinator();
-        await call(coord, "worker_start", { name: "lim1", cwd: dirB, prompt: "x" });
+        for (const n of ["lim1", "lim3", "lim4", "lim5"]) await call(coord, "worker_start", { name: n, cwd: dirB, prompt: "x" });
         await c.request({ type: "session.subscribe", sessionId: coord, sinceSeq: 1e9 });
         await c.request({ type: "session.prompt", sessionId: coord, text: start({ name: "lim2", cwd: dirC, prompt: "p" }) });
         await new Promise((r) => setTimeout(r, 300));
         const reply = await until(() => c.inbox.map((m) => (m.type === "event" && m.sessionId === coord && m.part.type === "assistant_text" ? m.part.text : "")).find((t) => t.startsWith("perm: {") && t.includes("updatedInput")));
         expect(JSON.parse(reply.slice(6)).behavior).toBe("allow");
         expect(c.inbox.some((m) => m.type === "event" && m.sessionId === coord && m.part.type === "permission_request" && (m.part.input as { name?: string }).name === "lim2")).toBe(false);
-        expect((await call(coord, "worker_start", { name: "lim2", cwd: dirC, prompt: "p" })).error).toMatch(/Maximum workers per coordinator/);
+        expect((await call(coord, "worker_start", { name: "lim2", cwd: dirC, prompt: "p" })).error).toMatch(/Children limit reached/);
       } finally {
-        enable({ maxChildren: 4 });
         const links = JSON.parse(readFileSync(settingsFile, "utf8")) as Record<string, { coordinatorId?: string; name?: string }>;
-        for (const l of Object.values(links)) if (l.name === "lim1") await call(l.coordinatorId!, "worker_close", { name: "lim1" }).catch(() => 0);
+        for (const l of Object.values(links)) if (l.name?.startsWith("lim")) await call(l.coordinatorId!, "worker_close", { name: l.name }).catch(() => 0);
       }
     });
     it("shows the resulting mode, and the user's approval fixes it", async () => {
@@ -2089,7 +2092,7 @@ describe("orchestration /clear (GH-334)", () => {
 });
 
 describe("stall watchdog", () => {
-  const SILENT = 21 * 60_000;
+  const SILENT = (STALL_MIN + 1) * 60_000;
   const settle = async (id: string) => {
     for (let i = 0; i < 400 && (await state(id)) !== "idle"; i++) await new Promise((r) => setTimeout(r, 10));
     expect(await state(id)).toBe("idle");
@@ -2099,7 +2102,7 @@ describe("stall watchdog", () => {
   const later = (ms: number) => daemon.orchestration.sweep(Date.now() + ms);
   const turnEnd = async (coord: string, name: string) => (await call(coord, "worker_wait", { names: [name], types: ["turn_end"], timeoutMs: POLL_MS })).events[0];
 
-  it("an idle worker whose background task ends with no CLI turn raises one stalled idle_waiting (GH-852); not while it runs, not before stallMinutes", async () => {
+  it("an idle worker whose background task ends with no CLI turn raises one stalled idle_waiting (GH-852); not while it runs, not before the stall interval", async () => {
     enable();
     const coord = await coordinator();
     const w = await call(coord, "worker_start", { name: "iw1", cwd: dirB, prompt: "bg" });
@@ -2230,13 +2233,13 @@ describe("stall watchdog", () => {
     await call(coord, "worker_close", { name: "ns2" });
   });
 
-  it("a running worker that sends nothing for stallMinutes raises one silent; the next CLI message clears it and re-arms", async () => {
+  it("a running worker that sends nothing for the stall interval raises one silent; the next CLI message clears it and re-arms", async () => {
     enable();
     const coord = await coordinator();
     const w = await call(coord, "worker_start", { name: "sl1", cwd: dirB, prompt: "hold" });
     await until(() => runsOf(w.sessionId)[0]?.texts.length);
     await new Promise((r) => setTimeout(r, 50));
-    later(19 * 60_000);
+    later((STALL_MIN - 1) * 60_000);
     expect(await stalls(coord)).toEqual([]);
     later(SILENT);
     expect(await stalls(coord)).toEqual([expect.objectContaining({ name: "sl1", reason: "silent" })]);
@@ -2254,16 +2257,9 @@ describe("stall watchdog", () => {
     await call(coord, "worker_close", { name: "sl1" });
   });
 
-  it("stallMinutes 0 turns silent off; a worker that needs input is not silent", async () => {
-    enable({ stallMinutes: 0 });
+  it("a worker that needs input is not silent", async () => {
+    enable();
     const coord = await coordinator();
-    await call(coord, "worker_start", { name: "off1", cwd: dirB, prompt: "hold" });
-    await until(() => runsIn(dirB).length);
-    await new Promise((r) => setTimeout(r, 50));
-    later(240 * 60_000);
-    expect(await stalls(coord)).toEqual([]);
-    await call(coord, "worker_close", { name: "off1" });
-    enable({ stallMinutes: 20 });
     const w = await call(coord, "worker_start", { name: "ni1", cwd: dirB, prompt: "ask" });
     for (let i = 0; i < 400 && (await state(w.sessionId)) !== "needs_input"; i++) await new Promise((r) => setTimeout(r, 10));
     expect(await state(w.sessionId)).toBe("needs_input");
@@ -2291,7 +2287,7 @@ describe("keep the coordinator's cache warm", () => {
     return ticksOf(id).length;
   };
   const withWorker = async (prompt = "hold", name = "w") => {
-    enable({ keepWarmMinutes: 55, stallMinutes: 0 });
+    enable();
     const coord = await coordinator();
     await settle(coord);
     const w = await call(coord, "worker_start", { name, cwd: dirB, prompt });
@@ -2302,7 +2298,9 @@ describe("keep the coordinator's cache warm", () => {
   };
 
   it("a keep-warm tick keeps a worker-coordinator's waiting mark: idle_waiting after its work ends (GH-852)", async () => {
-    enable({ keepWarmMinutes: 55, stallMinutes: 20 });
+    enable();
+    limits.stallMinutes = 20;
+    onTestFinished(() => void (limits.stallMinutes = STALL_MIN));
     const root = await coordinator();
     const mid = await call(root, "worker_start", { name: "mid", cwd: dirB, prompt: "bg" });
     await until(() => runsOf(mid.sessionId)[0]?.texts.length);
@@ -2325,7 +2323,7 @@ describe("keep the coordinator's cache warm", () => {
     expect(ev).toEqual([expect.objectContaining({ name: "mid", reason: "idle_waiting" })]);
   });
 
-  it("an idle coordinator with a running worker gets one keep-warm prompt after keepWarmMinutes, not before", async () => {
+  it("an idle coordinator with a running worker gets one keep-warm prompt after the keep-warm interval, not before", async () => {
     const { coord } = await withWorker();
     expect(await sweepAt(coord, 54 * MIN)).toBe(0);
     expect(await sweepAt(coord, 56 * MIN, true)).toBe(1);
@@ -2334,8 +2332,8 @@ describe("keep the coordinator's cache warm", () => {
     expect(await sweepAt(coord, 20 * MIN)).toBe(1);
   });
 
-  it("no tick without a running worker, with keepWarmMinutes 0, or while a notice is outstanding or the coordinator runs", async () => {
-    enable({ keepWarmMinutes: 55, stallMinutes: 0 });
+  it("no tick without a running worker, or while a notice is outstanding or the coordinator runs", async () => {
+    enable();
     const none = await coordinator();
     await settle(none);
     expect(await sweepAt(none, 70 * MIN)).toBe(0);
@@ -2345,9 +2343,6 @@ describe("keep the coordinator's cache warm", () => {
     // The worker finished: nothing runs (the notice of its turn end is outstanding too).
     expect(await sweepAt(coord, 70 * MIN)).toBe(0);
     const off = await withWorker("hold", "off");
-    enable({ keepWarmMinutes: 0 });
-    expect(await sweepAt(off.coord, 70 * MIN)).toBe(0);
-    enable({ keepWarmMinutes: 55, stallMinutes: 0 });
     // A worker event queued a notice (the coordinator took it as a turn); a held turn of the coordinator itself is running.
     await call(off.coord, "worker_wait", { timeoutMs: 0 });
     await c.request({ type: "session.prompt", sessionId: off.coord, text: "hold" });
@@ -2384,7 +2379,7 @@ describe("keep the coordinator's cache warm", () => {
   });
 
   it("a worker coordinator's keep-warm turn end is not a turn_end event of its parent", async () => {
-    enable({ keepWarmMinutes: 55, stallMinutes: 0 });
+    enable();
     const root = await coordinator();
     const mid = await call(root, "worker_start", { name: "mid", cwd: dirB, prompt: "ok" });
     await call(mid.sessionId, "worker_start", { name: "kid", cwd: dirC, prompt: "hold" });
@@ -2408,7 +2403,7 @@ describe("keep the coordinator's cache warm", () => {
   });
 
   it("a background command of the coordinator itself counts as waiting, with only an idle worker link", async () => {
-    enable({ keepWarmMinutes: 55, stallMinutes: 0 });
+    enable();
     const coord = await coordinator();
     const w = await call(coord, "worker_start", { name: "idle", cwd: dirB, prompt: "ok" });
     await until(async () => (await state(w.sessionId)) === "idle" && (await call(coord, "worker_wait", { timeoutMs: 0 })).events.length > 0);
@@ -2420,7 +2415,7 @@ describe("keep the coordinator's cache warm", () => {
   });
 
   it("a plain session with no worker link gets no tick, whatever runs in its background", async () => {
-    enable({ keepWarmMinutes: 55, stallMinutes: 0 });
+    enable();
     const plain = await coordinator();
     await c.request({ type: "session.prompt", sessionId: plain, text: "bg" });
     await until(() => runsOf(plain).at(-1)?.texts.includes("bg"));

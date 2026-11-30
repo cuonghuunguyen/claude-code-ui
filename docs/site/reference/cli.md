@@ -23,7 +23,7 @@ They talk to the daemon running on this computer. They never start it and never 
 | `sessions` (`ls`) | List sessions. `--project <dir>`, `--state <idle\|running\|needs_input\|error\|closed>`, `--archived` (also show archived ones) |
 | `projects` | List projects |
 | `workers` | List orchestration workers by coordinator |
-| `addon dev <path>` | Install a local folder as an addon in Dev mode (the daemon watches it and reloads CSS and frames on every edit). An addon without capabilities is enabled at once; one with capabilities waits for your approval in Settings › Addons. Run again on the same folder to reuse the install. It prints the preview page URL (`preview: http://127.0.0.1:<port>/#/addon-preview`, no token). `--json` prints name, state, preview and lint |
+| `addon dev <path>` | Install a local folder as an addon in Dev mode (the daemon watches it and reloads CSS and frames on every edit). An addon without capabilities is enabled at once; one with capabilities waits for your approval in Settings › General › Addons. Run again on the same folder to reuse the install. It prints the preview page URL (`preview: http://127.0.0.1:<port>/#/addon-preview`, no token). `--json` prints name, state, preview and lint |
 
 Options of every command: `--json` (machine-readable; fields may be added), `--port <n>` (default: the port of the running daemon from `daemon.json`, else `PORT`, else `4280`), `--token-file <path>` (default: `CLAUDE_UI_TOKEN_FILE`, else `token` in the config folder).
 
@@ -49,7 +49,7 @@ Not yet: `new`, `send`, `tail`, `interrupt`, `doctor`, `logs`, `stop` (names res
 | `-v`, `--version` | | | Print the version |
 | `-h`, `--help` | | | Print the help |
 
-A flag wins over its environment variable. Both win over the options saved in Settings › Launcher (port, roots, Tailscale, LAN, bypass, update check, desktop notification, open browser), which apply from the next start. Settings › Launcher also adds a launcher shortcut to Applications (macOS), the app menu (Linux) or the Start menu (Windows): a click opens claude-ui in the browser when it runs, else starts it in a terminal.
+A flag wins over its environment variable, which wins over the default. The start options (port, roots, Tailscale, LAN, bypass, update check, desktop notification, open browser) are flags and environment variables only; values saved earlier in Settings are ignored. Settings › Launcher only adds a launcher shortcut to Applications (macOS), the app menu (Linux) or the Start menu (Windows): a click opens claude-ui in the browser when it runs, else starts it in a terminal.
 
 ## Environment variables
 

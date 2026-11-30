@@ -67,7 +67,7 @@ describe("an attach server serves the lines a Hub writes", () => {
     const proc: SideProcess = { stdin, stdout, stderr: new PassThrough(), kill: () => {}, on: () => {} };
     vi.useFakeTimers();
     try {
-      const sides = createSides({ targets: [sideTarget("ssh", "box")], spawn: () => proc, key: () => "new", heartbeatMs: 1_000, grace: { read: () => ({}), write: () => {} } });
+      const sides = createSides({ targets: [sideTarget("ssh", "box")], spawn: () => proc, key: () => "new", heartbeatMs: 1_000 });
       await sides.start("ssh:box");
       const c = sides.open("ssh:box", () => {})!;
       c.send({ type: "session.list" } as never);

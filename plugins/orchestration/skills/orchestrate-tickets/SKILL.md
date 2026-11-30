@@ -63,7 +63,7 @@ Jenkins job here, it belongs in an adapter or a playbook.
    `orchestration:ui-tester` and `orchestration:reviewer`. `worker_start` with an `agent` that is
    not installed is refused with the list of agent types: if it is, tell the user to install the
    plugin (`claude plugin install orchestration@claude-ui`) or use the hub flow (below). The tree
-   flow needs Settings → Orchestration → Maximum tree depth ≥ 2 (default 2).
+   flow uses two levels of workers (claude-ui's fixed depth limit).
 5. **Every tool the playbook needs is present.** The playbook's Profile names one adapter per
    role; each adapter file has a "Gate" line with a cheap read-only check. Run every check.
    Plus the skills the stages name: `pr-review` (review), `playwright-cli` or the playwright
@@ -356,7 +356,7 @@ Grilling skills are human-in-the-loop by design. They belong to planning with th
 
 ## Hub flow (without agent types)
 
-For a session that does not have the plugin's agent types (or Maximum tree depth 1): the root
+For a session that does not have the plugin's agent types: the root
 coordinator starts every stage itself, with no `agent`, using the full templates in
 `references/worker-specs.md`. Stages, models, the loop in §5 and the review rules above hold
 unchanged; the table's "Started by" column reads "root" for every row, the ui-tester and

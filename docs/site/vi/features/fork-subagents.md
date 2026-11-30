@@ -47,7 +47,7 @@ Sau khi khởi động lại daemon hoặc tải lại, thẻ được khôi ph�
 
 ## Cài đặt {#settings}
 
-Trong **Settings › Sessions › Fork subagents**:
+Trong **Cài đặt › Phiên › Tính năng**:
 
 | Cài đặt | Mặc định | Ý nghĩa |
 | --- | --- | --- |

@@ -26,6 +26,8 @@ import { logPrefix, MAX_SIDE_LINE_CHARS, parseSideFrame, schemaOverlap, SIDE_SCH
 import { routeOf, type Route } from "./side-routes.ts";
 import { sideSettings } from "./settings.ts";
 /** Server messages that stream before the reply of their request (`reqId`): a Side's are relayed until the reply or error. */
+/** Minutes the Hub that an attach started on a Side keeps running with no Hub attached, no browser and no turn (the Grace period). */
+export const SIDE_GRACE_MINUTES = 30;
 const STREAMED: ReadonlySet<string> = new Set(["sessions.search.result", "project.clone.progress"]);
 const isStreamed = (m: ServerMessage): m is Extract<ServerMessage, { type: "sessions.search.result" | "project.clone.progress" }> => STREAMED.has(m.type);
 
@@ -646,8 +648,6 @@ export function createSides(opts: {
   attached?: { read(): string[] | undefined; write(ids: string[]): void };
   /** This claude-ui's version: the local half of a version mismatch with the Hub of a Side. */
   version?: string;
-  /** Grace period of each Side's attach-started Hub in minutes, kept across hub runs (`side-grace.json`). */
-  grace?: { read(): Record<string, number>; write(g: Record<string, number>): void };
   /** Wait before the one retry of a failed auto start (default 30 s). */
   retryMs?: number;
   /** Period of the discover while a saved Docker side is not running (default 30 s). */
@@ -697,9 +697,6 @@ export function createSides(opts: {
   };
   const restartMs = opts.restartMs ?? [2_000, 10_000, 60_000];
   const reconnectMs = opts.reconnectMs ?? [2_000, 5_000, 15_000, 30_000];
-  /** Grace period of each Side's attach-started Hub in minutes (default 30). */
-  const graces = new Map(Object.entries(opts.grace?.read() ?? {}));
-  const graceMin = (id: string) => graces.get(id) ?? 30;
   /** Times of each side's exits within the last 10 minutes. */
   const exits = new Map<string, number[]>();
   /**
@@ -879,7 +876,7 @@ export function createSides(opts: {
       for (let i = 0; !closing; ) {
         if (s.state === "ready" && s.gen !== from) break;
         if (s.state === "ready") downAt = Date.now();
-        else if (Date.now() - downAt > graceMin(id) * 60_000 + 60_000) return void fail("did not come back after the update");
+        else if (Date.now() - downAt > SIDE_GRACE_MINUTES * 60_000 + 60_000) return void fail("did not come back after the update");
         await new Promise((r) => setTimeout(r, s.state === "ready" ? 1000 : reconnectMs[Math.min(i++, reconnectMs.length - 1)]!).unref());
         if (s.state !== "ready" && !s.starting && !closing) await start(id, "never").catch(() => {});
       }
@@ -1004,7 +1001,7 @@ export function createSides(opts: {
             // A heartbeat: a frame both ways every period; 3 missed ends the pipe (the exit handler reconnects).
             const ms = opts.heartbeatMs ?? 15_000;
             // The Grace period of a Hub the attach started; a Hub the user started ignores it.
-            write(s, { grace: graceMin(s.id) * 60_000 });
+            write(s, { grace: SIDE_GRACE_MINUTES * 60_000 });
             s.beat = setInterval(() => (Date.now() - seen >= 3 * ms ? proc.kill() : write(s, { hb: 1 })), ms);
             s.beat.unref();
           }
@@ -1064,7 +1061,7 @@ export function createSides(opts: {
         // The Hub there outlives the pipe. Attach again with backoff (`reconnecting`) until the Grace period must have run out.
         const updating = !!s.updatingRemote;
         const lost = !closing && !noDaemon && !notInstalled && !mismatched && !updating ? (s.lost ?? (wasReady ? { at: Date.now(), tries: 0 } : undefined)) : undefined;
-        if (lost && Date.now() - lost.at < graceMin(s.id) * 60_000 + 60_000) {
+        if (lost && Date.now() - lost.at < SIDE_GRACE_MINUTES * 60_000 + 60_000) {
           s.lost = { ...lost, tries: lost.tries + 1 };
           Object.assign(s, { state: "reconnecting", message: undefined, proc: undefined, starting: undefined });
           later(s.id, reconnectMs[Math.min(s.lost.tries, reconnectMs.length) - 1]!, () => start(s.id, "never", undefined, undefined, true).catch(() => {}));
@@ -1241,18 +1238,12 @@ export function createSides(opts: {
     /** Every side, local first. */
     list: (): SideInfo[] => [
       { id: LOCAL_SIDE, label: opts.localLabel ?? "Windows", state: "ready" },
-      ...[...sides.values()].map(({ id, label, state, message, phase, bundle, fallback, nodeNote, update, updatePending, mismatch }) => ({ id, label, state, ...(message && { message }), ...(mismatch && { mismatch }), ...(phase && state === "starting" && { phase }), ...(bundle && state === "starting" && { bundle }), ...(fallback && (state === "starting" || state === "error" || (state === "off" && update)) && { fallback }), ...(nodeNote && state === "starting" && { nodeNote }), ...(graces.has(id) && { graceMinutes: graces.get(id)! }), ...(saved.has(id) && { autoStart: true as const }), ...(updatePending && state === "ready" && { updatePending: true as const }), ...(saved.get(id)?.update === false && { autoUpdate: false as const }), ...(update && state === "off" && { update: true as const }) })),
+      ...[...sides.values()].map(({ id, label, state, message, phase, bundle, fallback, nodeNote, update, updatePending, mismatch }) => ({ id, label, state, ...(message && { message }), ...(mismatch && { mismatch }), ...(phase && state === "starting" && { phase }), ...(bundle && state === "starting" && { bundle }), ...(fallback && (state === "starting" || state === "error" || (state === "off" && update)) && { fallback }), ...(nodeNote && state === "starting" && { nodeNote }), ...(saved.has(id) && { autoStart: true as const }), ...(updatePending && state === "ready" && { updatePending: true as const }), ...(saved.get(id)?.update === false && { autoUpdate: false as const }), ...(update && state === "off" && { update: true as const }) })),
       ...[...saved.keys()].filter((id) => !sides.has(id)).map(missingRow),
     ],
     /** "Start with Claude UI" / "Update automatically" (side.prefs). False: no such side. Turning start on starts nothing now. */
-    prefs(id: string, p: { start?: boolean; update?: boolean; graceMinutes?: number }): boolean {
+    prefs(id: string, p: { start?: boolean; update?: boolean }): boolean {
       if (!sides.has(id) && !saved.has(id)) return false;
-      if (p.graceMinutes !== undefined) {
-        graces.set(id, p.graceMinutes);
-        opts.grace?.write(Object.fromEntries(graces));
-        const s = sides.get(id);
-        if (s?.state === "ready") write(s, { grace: p.graceMinutes * 60_000 });
-      }
       if (p.start === false) {
         saved.delete(id);
         // A restart waiting for its timer shows `starting`: with the timer gone the side is off.
@@ -1713,10 +1704,11 @@ export function createRouter(opts: {
     "side.prefs": async (msg) => {
       if (typeof msg.side !== "string" || msg.side === LOCAL_SIDE || !sides.list().some((s) => s.id === msg.side)) return send({ type: "error", reqId: msg.reqId, code: "unknown_side", message: `unknown side ${String(msg.side)}` });
       const ok = (v: unknown) => v === undefined || typeof v === "boolean";
-      const grace = msg.graceMinutes;
-      if (grace !== undefined && (typeof grace !== "number" || !Number.isInteger(grace) || grace < 1 || grace > 10_080)) return send({ type: "error", reqId: msg.reqId, code: "bad_request", message: "graceMinutes must be a whole number of minutes from 1 to 10080" });
-      if (!ok(msg.start) || !ok(msg.update) || (msg.start === undefined && msg.update === undefined && grace === undefined)) return send({ type: "error", reqId: msg.reqId, code: "bad_request", message: "start and update must be booleans, at least one" });
-      sides.prefs(msg.side, { start: msg.start as boolean | undefined, update: msg.update as boolean | undefined, graceMinutes: grace as number | undefined });
+      // GH-1078: `graceMinutes` of an older browser is accepted and ignored (the Grace period is SIDE_GRACE_MINUTES).
+      const graceOnly = msg.start === undefined && msg.update === undefined && (msg as { graceMinutes?: unknown }).graceMinutes !== undefined;
+      if (graceOnly) return send({ type: "reply", reqId: msg.reqId, result: {} });
+      if (!ok(msg.start) || !ok(msg.update) || (msg.start === undefined && msg.update === undefined)) return send({ type: "error", reqId: msg.reqId, code: "bad_request", message: "start and update must be booleans, at least one" });
+      sides.prefs(msg.side, { start: msg.start as boolean | undefined, update: msg.update as boolean | undefined });
       return send({ type: "reply", reqId: msg.reqId, result: {} });
     },
     "ssh.add": async (msg) => {

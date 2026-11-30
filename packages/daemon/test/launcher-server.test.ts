@@ -64,10 +64,4 @@ describe("launcher over the wire", () => {
     expect(r).toMatchObject({ code: "shortcut_failed", message: "disk full" });
     c.ws.close();
   });
-  it("saved launcher settings round-trip", async () => {
-    const c = await client(ports[0]!);
-    const r = await c.request({ type: "settings.set", patch: { launcher: { port: 4999, allowBypass: true } } });
-    expect(r.result.settings.launcher).toMatchObject({ port: 4999, allowBypass: true, lan: false });
-    c.ws.close();
-  });
 });

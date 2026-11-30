@@ -1,11 +1,40 @@
 // The remembered Settings group, outside the dialog so App can set it (saveGroup) without importing the dialog (a lazy chunk).
 const GROUP_KEY = "claude-ui.settingsGroup";
-/** Groups merged into larger ones: a remembered old id opens the group that holds its section now. */
-const MOVED: Record<string, string> = { timeline: "general", sending: "general", screen: "general", changes: "layout", sidebar: "layout", tabs: "layout", terminal: "layout", guide: "about" };
+/** Groups merged into larger ones (GH-1078: 11 groups): a remembered old id, or an old id a caller asks for, opens the group that holds its section now. */
+const MOVED: Record<string, string> = {
+  timeline: "general",
+  sending: "general",
+  screen: "general",
+  notifications: "general",
+  keyboard: "general",
+  addons: "general",
+  changes: "layout",
+  sidebar: "layout",
+  tabs: "layout",
+  terminal: "layout",
+  focus: "sessions",
+  chat: "sessions",
+  terminalAccess: "sessions",
+  inlineTask: "sessions",
+  fork: "sessions",
+  usageLimit: "sessions",
+  account: "engines",
+  claude: "engines",
+  opencode: "engines",
+  chrome: "engines",
+  git: "files",
+  history: "files",
+  "open-in-app": "files",
+  performance: "help",
+  about: "help",
+  guide: "help",
+};
+/** The group that holds `id`'s section now (an id of today's groups is itself). */
+export const groupOf = (id: string) => (Object.hasOwn(MOVED, id) ? MOVED[id]! : id);
 export const loadGroup = () => {
   try {
     const id = localStorage.getItem(GROUP_KEY) ?? undefined;
-    return id && (MOVED[id] ?? id);
+    return id && groupOf(id);
   } catch {
     return undefined;
   }

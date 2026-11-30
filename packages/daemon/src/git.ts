@@ -1916,7 +1916,9 @@ export function configRedirects(text: string): ConfigRedirect[] {
 }
 
 export const REPO_CAPS = { entries: 20_000, ms: 2_000, count: 50 };
-export type ListReposOptions = { settings: Settings["git"]; openFiles?: string[]; allowed: (p: string) => boolean; refused?: (p: string) => boolean; caps?: { entries: number; ms: number; count: number }; now?: () => number };
+/** VS Code's defaults of `git.repositoryScanMaxDepth` (-1 = no limit) and `git.detectSubmodulesLimit`; constants since GH-1078. A repository in a parent folder always opens. */
+export const REPO_SCAN = { depth: 1, submodules: 10 };
+export type ListReposOptions = { settings: Settings["git"]; /** Tests: other scan limits than REPO_SCAN. */ scan?: Partial<typeof REPO_SCAN>; openFiles?: string[]; allowed: (p: string) => boolean; refused?: (p: string) => boolean; caps?: { entries: number; ms: number; count: number }; now?: () => number };
 const sameName: (a: string, b: string) => boolean = process.platform === "win32" || process.platform === "darwin" ? (a, b) => a.toLowerCase() === b.toLowerCase() : (a, b) => a === b;
 const byBytes = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const submodulePath = (p: string) => !p.includes("\0") && !isAbsolute(p) && !/^([\\/]|[A-Za-z]:)/.test(p) && p.split(/[\\/]/).every((seg) => seg !== ".." && seg.toLowerCase() !== ".git");
@@ -1930,6 +1932,7 @@ export async function listRepos(cwd: string, o: ListReposOptions): Promise<GitRe
   const caps = o.caps ?? REPO_CAPS;
   const now = o.now ?? Date.now;
   const cfg = o.settings;
+  const scan = { ...REPO_SCAN, ...o.scan };
   const found = new Map<string, RepoEntry>();
   const truncated: NonNullable<GitReposResult["truncated"]> = {};
   const ignored = await Promise.all(cfg.ignoredRepositories.map((e) => resolve(cwd, e)).filter((p) => !o.refused?.(p)).map(realAsync));
@@ -1960,14 +1963,14 @@ export async function listRepos(cwd: string, o: ListReposOptions): Promise<GitRe
   };
 
   const own = await gitTopOf(cwd);
-  if (own && (own === cwd || cfg.openRepositoryInParentFolders !== "never")) await add(own, "main");
+  if (own) await add(own, "main");
 
   const auto = cfg.autoRepositoryDetection;
   if (auto === true || auto === "subFolders") {
     const start = now();
     let timedOut = false;
     let seen = 0;
-    const max = cfg.repositoryScanMaxDepth;
+    const max = scan.depth;
     const queue = [{ dir: cwd, depth: 0 }];
     for (let i = 0; i < queue.length; i++) {
       const { dir, depth } = queue[i]!;
@@ -2019,8 +2022,8 @@ export async function listRepos(cwd: string, o: ListReposOptions): Promise<GitRe
       const st = await stat(file).catch(() => undefined);
       if (!st?.isFile() || st.size > GITMODULES_MAX || !inside(next.path, await realAsync(file))) continue;
       const subs = parseGitmodules(await readFile(file, "utf8").catch(() => ""));
-      if (subs.length > cfg.detectSubmodulesLimit) (truncated.submodules ??= []).push({ repo: next.path, count: subs.length });
-      for (const sub of subs.slice(0, cfg.detectSubmodulesLimit)) {
+      if (subs.length > scan.submodules) (truncated.submodules ??= []).push({ repo: next.path, count: subs.length });
+      for (const sub of subs.slice(0, scan.submodules)) {
         if (!submodulePath(sub.path)) continue;
         const abs = resolve(next.path, sub.path);
         if (!inside(next.path, abs) || !inside(next.path, await realAsync(abs))) continue;

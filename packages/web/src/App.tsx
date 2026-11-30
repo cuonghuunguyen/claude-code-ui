@@ -199,7 +199,7 @@ import { FOCUS_TAB, NEW_TAB, avatarColors, keysFinal as tabKeysFinal, closeTarge
 import { type WorkspaceEffect, type WorkspaceHost, createWorkspaceLayout, canSplit, dockedHere as dockedOf, loadWorkspace, placeRefused, reopenable, stripOf } from "./workspace-layout.ts";
 import { AgentLinksContext, AgentsButton, inRun, isRunning, NotPromptable, OpenRunContext, runOf, SubagentBar } from "./agents.tsx";
 import { loadTabCompact, loadTabGrouping, saveTabCompact, saveTabGrouping, tabGroup, type TabGrouping } from "./tab-grouping.ts";
-import { type Area, type DockArea, type DockSide, PANE_IDS, canMain, type PaneId, activePane, areaOf, flipSide, isAddonPane, loadLayout, loadPaneTabs, movePane, paneLabel, paneTabText, rememberPane, resetLayout, saveLayout, saveTerminalDock, setAddonPaneTitles, useLayout, useMinWidth, withPane, withPanes } from "./layout.ts";
+import { type Area, type DockArea, type DockSide, PANE_IDS, canMain, type PaneId, activePane, areaOf, flipSide, isAddonPane, loadLayout, loadPaneTabs, movePane, paneLabel, paneTabText, rememberPane, resetLayout, saveLayout, setAddonPaneTitles, useLayout, useMinWidth, withPane, withPanes } from "./layout.ts";
 import { DialogFallback, OnFirstOpen, PaneFallback } from "./lazy-dialog.tsx";
 import { PlanPane } from "./plan-pane.tsx";
 import { PER_CWD, artifactRef, identityOf, isItem, isPaneRef, kindOf, ownerOf, paneTabFor, paneTabTitle, parseRef, partIdOf, pathOf, refOf } from "./pane-ref.ts";
@@ -567,7 +567,7 @@ export function App() {
   const modelFooterOf = (engine: Engine, cwd?: string): ModelFooterProps | undefined => {
     const src = sourceOf(engine, cwd);
     if (!src.capabilities.providers) return undefined;
-    return { error: catalogue.error(src), onRetry: () => catalogue.retry(src), onConnect: () => openSettingsGroup(engine) };
+    return { error: catalogue.error(src), onRetry: () => catalogue.retry(src), onConnect: () => openSettingsGroup("engines") };
   };
   /** The engines a new session in `cwd` offers: its side's, else the hub's. */
   const enginesOf = (cwd?: string) => (cwd && sideEngines[cwdSides[cwd] ?? ""]) || engines;
@@ -1541,7 +1541,7 @@ export function App() {
       // The plan meter's popover holds the switcher; without a meter, Settings opens on the Claude account group.
       const meter = document.querySelector<HTMLElement>('[data-testid="plan-meter"]');
       if (meter) meter.click();
-      else (setSettingsOpen(true), saveSettingsGroup("account"));
+      else (setSettingsOpen(true), saveSettingsGroup("engines"));
     });
     planStatus.current[key] = u?.status;
   }
@@ -3990,7 +3990,7 @@ export function App() {
           />
         )}
         <div className="ml-auto flex shrink-0 items-center gap-1.5 max-md:gap-2">
-          {meterUsage && status !== "unauthorized" && shownCaps.planMeter && <PlanMeter usage={meterUsage} project={planProject} switcher={!shownCaps.account ? undefined : { accounts: claudeAccounts, active: planProject ? switcherActive! : claudeAccount, envToken: claudeEnvToken, onSwitch: (id) => (planProject ? setProjectAccount(acct.project!, id) : void client.current!.request({ type: "settings.set", patch: { claude: { account: id } } }).catch((e) => setError((e as Error).message))), onManage: () => (setSettingsOpen(true), saveSettingsGroup("account")) }} />}
+          {meterUsage && status !== "unauthorized" && shownCaps.planMeter && <PlanMeter usage={meterUsage} project={planProject} switcher={!shownCaps.account ? undefined : { accounts: claudeAccounts, active: planProject ? switcherActive! : claudeAccount, envToken: claudeEnvToken, onSwitch: (id) => (planProject ? setProjectAccount(acct.project!, id) : void client.current!.request({ type: "settings.set", patch: { claude: { account: id } } }).catch((e) => setError((e as Error).message))), onManage: () => (setSettingsOpen(true), saveSettingsGroup("engines")) }} />}
           {/* Below sm the tab switcher needs the width for the session name: search and theme live in the drawer. */}
           {canQuickOpen && (
             <IconButton className="max-sm:hidden" label={quickOpenLabel()} onClick={showQuickOpen} testId="quick-open-button" command="file.open">
@@ -4813,7 +4813,7 @@ export function App() {
           onClose={() => setPlugins({ ...plugins, open: false })}
         /></OnFirstOpen>
       )}
-      <OnFirstOpen open={settingsOpen} fallback={<DialogFallback size="settings" />}><SettingsDialog onLogin={() => (setSettingsOpen(false), openLogin())} onProjectSettings={project ? () => (setSettingsOpen(false), setProjectSettings({ open: true, cwd: projectOf(project, worktrees) })) : undefined} project={project ? { cwd: projectOf(project, worktrees), name: projectName(projectOf(project, worktrees)), side: sideOfCwd(cwdSides, projectOf(project, worktrees)) } : undefined} update={update} onCheckUpdate={checkUpdate} sides={sides} docker={docker} push={{ on: pushOn, supported: pushSupported(), busy: pushBusy, error: pushError, toggle: () => void togglePush() }} open={settingsOpen} changed={settingsChanged} request={(m) => client.current!.request(m)} onClose={() => setSettingsOpen(false)} tabGrouping={grouping} onTabGrouping={changeGrouping} onRestartGuide={() => startGuide("settings")} onTerminalPosition={(a) => (a !== "main" && leaveMain("terminal"), saveTerminalDock(a))} tabCompact={compact} onTabCompact={changeCompact} tabAutoClose={autoClose} onTabAutoClose={changeAutoClose} onShortcuts={() => (setSettingsOpen(false), setShortcutsOpen(true))} onAddons={() => (setSettingsOpen(false), setAddonsOpen(true))} onProvidersChanged={catalogue.providersChanged} /></OnFirstOpen>
+      <OnFirstOpen open={settingsOpen} fallback={<DialogFallback size="settings" />}><SettingsDialog onLogin={() => (setSettingsOpen(false), openLogin())} onProjectSettings={project ? () => (setSettingsOpen(false), setProjectSettings({ open: true, cwd: projectOf(project, worktrees) })) : undefined} project={project ? { cwd: projectOf(project, worktrees), name: projectName(projectOf(project, worktrees)), side: sideOfCwd(cwdSides, projectOf(project, worktrees)) } : undefined} update={update} onCheckUpdate={checkUpdate} sides={sides} docker={docker} push={{ on: pushOn, supported: pushSupported(), busy: pushBusy, error: pushError, toggle: () => void togglePush() }} open={settingsOpen} changed={settingsChanged} request={(m) => client.current!.request(m)} onClose={() => setSettingsOpen(false)} tabGrouping={grouping} onTabGrouping={changeGrouping} onRestartGuide={() => startGuide("settings")} tabCompact={compact} onTabCompact={changeCompact} tabAutoClose={autoClose} onTabAutoClose={changeAutoClose} onShortcuts={() => (setSettingsOpen(false), setShortcutsOpen(true))} onAddons={() => (setSettingsOpen(false), setAddonsOpen(true))} onProvidersChanged={catalogue.providersChanged} /></OnFirstOpen>
       {(viewer || shown) && client.current && (
         <OnFirstOpen open={!!viewer} fallback={<DialogFallback size="large" />}><ViewerDialog
           target={viewer && !isFileTarget(viewer.target) ? viewer.target : undefined}

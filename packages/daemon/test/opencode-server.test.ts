@@ -182,7 +182,7 @@ describe("OpenCode engine: lifecycle, create and list", () => {
     const d = await boot({ path: join(tmpdir(), "no-such-opencode-binary") });
     const missing = await d.request({ type: "session.create", cwd: d.project, engine: "opencode" });
     expect(missing).toMatchObject({ type: "error", code: "opencode_missing" });
-    expect((missing as any).message).toContain("Settings › OpenCode");
+    expect((missing as any).message).toContain("Settings › Engines › OpenCode");
     const o = await boot({ env: { FAKE_OPENCODE_VERSION: "1.10.0" } });
     const old = await o.request({ type: "session.create", cwd: o.project, engine: "opencode" });
     expect(old).toMatchObject({ type: "error", code: "opencode_old" });

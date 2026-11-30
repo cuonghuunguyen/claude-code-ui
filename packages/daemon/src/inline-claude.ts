@@ -158,7 +158,7 @@ export function inlineClaudeOptions(
     mcpServers: x.mcpServers,
     strictMcpConfig: true,
     ...(disallowed.length && { disallowedTools: disallowed }),
-    maxTurns: spec.maxTurns,
+    ...(spec.maxTurns !== undefined && { maxTurns: spec.maxTurns }),
     persistSession: false,
     cwd: parent.cwd,
     ...(parent.additionalDirectories?.length && { additionalDirectories: parent.additionalDirectories }),
@@ -271,7 +271,7 @@ export async function runInlineClaude(deps: InlineClaudeDeps, spec: InlineSpec, 
       const out = [...usages.values()].reduce((n, u) => n + u.output, 0);
       hooks.progress?.({
         model: usedModel ?? model,
-        turns: Math.min(usages.size, spec.maxTurns),
+        turns: Math.min(usages.size, spec.maxTurns ?? Infinity),
         tokens: [...usages.values()].reduce((a, u) => ({ input: a.input + u.input, output: a.output + u.output, cacheRead: a.cacheRead + u.cacheRead, cacheWrite: a.cacheWrite + u.cacheWrite }), { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }),
         steps: [...steps.values()].slice(-LAST_STEPS).map((st) => (st.failed ? `${st.line} (failed)` : st.line)),
       });
@@ -304,7 +304,7 @@ export async function runInlineClaude(deps: InlineClaudeDeps, spec: InlineSpec, 
     ...(body.length > INLINE_TEXT_CHARS && { truncated: true }),
     model: usedModel ?? model,
     // The SDK counts the turn that hit the limit (num_turns 2 at maxTurns 1): shown as used of max, never above it.
-    turns: Math.min(typeof final?.num_turns === "number" ? final.num_turns : usages.size, spec.maxTurns),
+    turns: Math.min(typeof final?.num_turns === "number" ? final.num_turns : usages.size, spec.maxTurns ?? Infinity),
     tokens,
     ...(typeof final?.total_cost_usd === "number" && { costUsd: final.total_cost_usd }),
     filesChanged: [...changed].map((f) => rel(parent.cwd, f)),

@@ -13,7 +13,7 @@ claude-code-ui checks npm for a new version when it starts and once a day, and c
 
 ## Check for updates yourself
 
-Open **Settings › About** (Help & about). The **Updates** row shows the version you can install, even after **Not yet**. Click **Check for updates** to ask npm now, then **Update and restart**.
+Open **Settings › Help & diagnostics › About**. The **Updates** row shows the version you can install, even after **Not yet**. Click **Check for updates** to ask npm now, then **Update and restart**.
 
 From the command palette, run **Check for updates**. A new version brings the notice back. Otherwise a message says you have the latest version.
 

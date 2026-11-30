@@ -305,7 +305,7 @@ export type ClientMessage = { reqId: string; side?: string } & (
   /** Add SSH host: writes a `Host` block for `ssh user@host -p N [-i key] [-J jump]` to the ssh config (alias defaults to the host name). Reply `SshAddResult`; error `bad_request` with the reason (bad command, alias exists, no ssh). Broadcasts nothing: the list is read again. */
   | { type: "ssh.add"; command: string; alias?: string }
   /** "Start with Claude UI" (`start`: the hub starts the side with itself) and "Update automatically" (`update`) of a side; reply `{}`; error `unknown_side`, `bad_request`. */
-  | { type: "side.prefs"; side: string; start?: boolean; update?: boolean; /** The Grace period of the Hub an attach started there, in minutes. */ graceMinutes?: number }
+  | { type: "side.prefs"; side: string; start?: boolean; update?: boolean }
   | { type: "session.rewindPreview"; sessionId: string; userMessageId: string }
   | { type: "session.rewind"; sessionId: string; userMessageId: string; mode: RewindMode }
   /** @-mention autocomplete: fuzzy matches under `cwd` (a session's cwd, inside the roots). */
@@ -831,8 +831,6 @@ export type SideInfo = {
   autoStart?: true;
   /** Only `false`: the hub does not update this side's claude-ui by itself. */
   autoUpdate?: false;
-  /** Minutes the Hub that an attach started there keeps running with no hub attached, no browser and no turn (Grace period; default 30). */
-  graceMinutes?: number;
   /** Ready: the Hub there was started by an attach and runs another build; it is replaced by this build once nothing runs there. */
   updatePending?: true;
   /** `error`: the Hub there speaks no frame schema of ours (ADR 0009). `remoteOlder`: Update (side.updateRemote) can fix it; else this claude-ui must be updated. `remoteSchema` absent: a Hub without an attach socket. */
@@ -1100,8 +1098,6 @@ export type WorkerModeSetting = (typeof WORKER_MODES)[number];
 export const SESSION_MODES = ["default", "acceptEdits", "plan", "auto"] as const;
 /** `git.autoRepositoryDetection` values (VS Code's git extension). */
 export const AUTO_REPOSITORY_DETECTION = [true, false, "subFolders", "openEditors"] as const;
-/** `git.openRepositoryInParentFolders` values (VS Code's git extension). */
-export const PARENT_FOLDER_MODES = ["always", "never", "prompt"] as const;
 /** Custom name and icon of a project or a side (GH-515). `icon`: emoji text, or a png/webp/jpeg data URL (no svg). */
 export type Label = { name?: string; icon?: string };
 export const LABEL_NAME_MAX = 60;
@@ -1175,7 +1171,7 @@ export type ProjectRef = { side: string; cwd: string };
 export type LastUsed = { engine: Engine; model?: string; effort?: Effort };
 /** Most Side ids in `projects.overrides` (and in `projects.lastUsed`). */
 export const PROJECT_OVERRIDES_SIDES_MAX = 20;
-export type Settings = { orchestration: { enabled: boolean; /** Live workers of one root coordinator's tree, every depth, plus its worker_start calls in flight. */ workerCap: number; /** Live workers of this daemon, all trees; 0 = no limit. */ workerCapTotal: number; /** Depth = coordinatorId hops from the root coordinator; a worker at this depth may not start workers. */ maxDepth: number; /** Live direct workers one coordinator may run. */ maxChildren: number; /** A running worker whose CLI sends no message for this long raises a `stalled` event to its coordinator; 0 = off. */ stallMinutes: number; /** An idle coordinator that waits on running workers, subagents or background commands gets a one-line keep-warm message this long after its last turn, so its prompt cache stays warm (set under the cache lifetime: 55 for 1 hour, 4 for 5 minutes); 0 = off. */ keepWarmMinutes: number; workerMode: WorkerModeSetting; /** Off: a worker's finished and error notify nobody but its coordinator; a worker's permission request or question still notifies the user. */ workerNotifications: boolean; /** GH-574: a worker whose turn ends settled loses its CLI (worker_send resumes it). */ closeFinished: boolean }; /** New session mode when Claude settings set none; `auto` on a model without auto support runs in `default`. */ sessions: { defaultMode: (typeof SESSION_MODES)[number]; /** The Engine of the last session created: the new-session tab starts with it. */ engine: Engine }; /** OpenCode engine (docs/spec.md "OpenCode engine"): `path` of its binary, "" = look it up on PATH. */ opencode: { path: string }; usageLimit: { autoContinue: boolean }; focus: { /** Claude predicts the next prompt after a turn (SDK promptSuggestions); applies to sessions started or resumed after the change. */ nextForYou: boolean }; notifications: { desktop: boolean };
+export type Settings = { orchestration: { enabled: boolean; /** Live workers of one root coordinator's tree, every depth, plus its worker_start calls in flight. */ workerCap: number; workerMode: WorkerModeSetting; /** Off: a worker's finished and error notify nobody but its coordinator; a worker's permission request or question still notifies the user. */ workerNotifications: boolean; /** GH-574: a worker whose turn ends settled loses its CLI (worker_send resumes it). */ closeFinished: boolean }; /** New session mode when Claude settings set none; `auto` on a model without auto support runs in `default`. */ sessions: { defaultMode: (typeof SESSION_MODES)[number]; /** The Engine of the last session created: the new-session tab starts with it. */ engine: Engine }; /** OpenCode engine (docs/spec.md "OpenCode engine"): `path` of its binary, "" = look it up on PATH. */ opencode: { path: string }; usageLimit: { autoContinue: boolean }; focus: { /** Claude predicts the next prompt after a turn (SDK promptSuggestions); applies to sessions started or resumed after the change. */ nextForYou: boolean }; notifications: { desktop: boolean };
   /** Keep computer awake (GH-523): the Hub holds an OS sleep inhibitor while a session runs. */
   power: { keepAwake: boolean };
   /** Performance monitor (GH-272): measures the daemon; off stops every observer and the sampling. */
@@ -1186,8 +1182,8 @@ export type Settings = { orchestration: { enabled: boolean; /** Live workers of 
   chat: { visualize: boolean };
   /** Agent terminal access (GH-709): the session's agent may list, read and run commands in the open terminals of its project (the claude-ui MCP server's terminal tools). Read at each query start. */
   terminalAccess: { enabled: boolean };
-  /** Inline tasks (GH-734): the claude-ui MCP server's `inline_task` tool runs a mid-size task on a small model with minimized context. `model`: Claude model (alias or id); `openCodeModel`: `provider/model`, "" = OpenCode's small model, else the session's model; `maxTurns` is the default of one run. Enabled is read at each query start. */
-  inlineTask: { enabled: boolean; model: string; openCodeModel: string; maxTurns: number };
+  /** Inline tasks (GH-734): the claude-ui MCP server's `inline_task` tool runs a mid-size task on a small model with minimized context. `model`: Claude model (alias or id); `openCodeModel`: `provider/model`, "" = OpenCode's small model, else the session's model. A run has no turn limit unless the call sets `maxTurns`. Enabled is read at each query start. */
+  inlineTask: { enabled: boolean; model: string; openCodeModel: string };
   /** Fork subagents (GH-718), Claude sessions only: the agent may start a subagent as a fork (it inherits the conversation, only its result returns). On sets the CLI's fork gate and the fork guidance (the claude-ui MCP server's `fork` group); off turns both off. Read at each query start. */
   fork: { enabled: boolean };
   /** Claude account (GH-615): `""` = Default (the Daemon's environment), `"cli"` = the CLI login (no CLAUDE_CODE_OAUTH_TOKEN), else the id of a token account. Hub-local. */
@@ -1196,21 +1192,16 @@ export type Settings = { orchestration: { enabled: boolean; /** Live workers of 
   history: { enabled: boolean; exclude: string[] };
   /** Ticket tab of the Create worktree modal (GH-447): one Jira connection; `email` for Cloud only; the token is in secrets.json, never here. */
   jira: { url: string; email: string; template: string; /** Ticket filter: the JQL of the Ticket tab's list and text search; "" = my open tickets. */ jql: string };
-  /** Settings › Git (VS Code's git extension settings, same names and values; openRepositoryInParentFolders defaults to always and prompt behaves as always). */
+  /** Settings › Files & Git (VS Code's git extension settings, same names and values). The scan depth (1), the submodule limit (10) and opening a repository in parent folders (always) are constants (GH-1078). */
   git: {
     autoRepositoryDetection: boolean | "subFolders" | "openEditors";
-    /** -1..10, -1 = no limit. */
-    repositoryScanMaxDepth: number;
     repositoryScanIgnoredFolders: string[];
     /** Relative to the project cwd. */
     scanRepositories: string[];
     /** Absolute, or relative to the project cwd. */
     ignoredRepositories: string[];
     detectSubmodules: boolean;
-    /** 0..100. */
-    detectSubmodulesLimit: number;
     ignoreSubmodules: boolean;
-    openRepositoryInParentFolders: (typeof PARENT_FOLDER_MODES)[number];
     /** GH-559: what Claude is asked for when it writes a commit message; "" = the built-in instruction. At most COMMIT_INSTRUCTION_MAX chars. */
     commitMessageInstruction: string;
     /** Per project (key: project cwd) instruction; wins over `commitMessageInstruction`. Value 1..COMMIT_INSTRUCTION_MAX chars. A patch replaces the whole map. */
@@ -1226,20 +1217,6 @@ export type Settings = { orchestration: { enabled: boolean; /** Live workers of 
   };
   /** Custom names and icons (GH-515), shared by every browser. Key: project cwd, or side id (`local`, `wsl:<distro>`, `docker:<name>`). A patch replaces the whole map. */
   labels: { projects: Record<string, Label>; sides: Record<string, Label> };
-  /** Settings › Launcher (GH-553): start options of claude-ui on the Hub's machine; apply on the next start, a flag or env var wins. */
-  launcher: {
-    /** Web UI port. */
-    port: number;
-    /** [] = home directory. */
-    roots: string[];
-    tailscale: boolean;
-    lan: boolean;
-    allowBypass: boolean;
-    updateCheck: boolean;
-    osNotify: boolean;
-    /** Open the browser at start. */
-    open: boolean;
-  };
   /** The app icon and name shared by every browser (tab and installed app); served at /app-icon and in /manifest.webmanifest. */
   /** GH-622 "I'll be back": Back marks per session ID. Written only by back.set, back.done and back.brief (settings.set refuses it). */
   back: { marks: Record<string, BackMark[]> };

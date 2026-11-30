@@ -33,7 +33,7 @@ const reset = () => {
     "fs.search": { paths: [] },
     "git.status": { status: null },
     "terminal.list": { terminals: [] },
-    "settings.get": { settings: { orchestration: { enabled: false, workerCap: 4, workerCapTotal: 0, maxDepth: 2, maxChildren: 4, stallMinutes: 20, keepWarmMinutes: 55, workerMode: "coordinator", workerNotifications: true, closeFinished: true }, usageLimit: { autoContinue: false } } },
+    "settings.get": { settings: { orchestration: { enabled: false, workerCap: 4, workerMode: "coordinator", workerNotifications: true, closeFinished: true }, usageLimit: { autoContinue: false } } },
   });
 };
 vi.mock("@xterm/xterm", () => ({
@@ -136,7 +136,7 @@ describe("first use", () => {
     await mount();
     await press({ key: "Escape" });
     expect(tour()).toBeNull();
-    expect(document.querySelector('[data-testid="toast"]')!.textContent).toBe("Tour closed. Restart it from Settings › Help & about.");
+    expect(document.querySelector('[data-testid="toast"]')!.textContent).toBe("Tour closed. Restart it from Settings › Help & diagnostics.");
     expect(saved()).toMatchObject({ basics: "skipped", session: "skipped" });
     unmount();
     await mount();
@@ -179,7 +179,7 @@ describe("restart", () => {
     // Settings is a lazy chunk (GH-775).
     await vi.waitFor(() => expect(document.querySelector('[data-testid="settings-dialog"]')).not.toBeNull(), { timeout: 10_000 });
     expect(document.querySelector('[data-testid="settings-dialog"]')).not.toBeNull();
-    await act(async () => document.querySelector<HTMLElement>('[data-testid="settings-group-about"]')!.click());
+    await act(async () => document.querySelector<HTMLElement>('[data-testid="settings-group-help"]')!.click());
     await act(async () => document.querySelector<HTMLElement>('[data-testid="settings-guide-restart"]')!.click());
     await act(async () => {});
     expect(document.querySelector('[data-testid="settings-dialog"]')).toBeNull();
@@ -194,8 +194,8 @@ describe("restart", () => {
     Object.defineProperty(btn, "getClientRects", { value: () => [{}] });
     btn.getBoundingClientRect = () => ({ left: 0, top: 0, width: 50, height: 20, right: 50, bottom: 20, x: 0, y: 0, toJSON() {} });
     await act(async () => btn.click());
-    await vi.waitFor(() => expect(document.querySelector('[data-testid="settings-group-about"]')).not.toBeNull(), { timeout: 10_000 });
-    await act(async () => document.querySelector<HTMLElement>('[data-testid="settings-group-about"]')!.click());
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="settings-group-help"]')).not.toBeNull(), { timeout: 10_000 });
+    await act(async () => document.querySelector<HTMLElement>('[data-testid="settings-group-help"]')!.click());
     await act(async () => document.querySelector<HTMLElement>('[data-testid="settings-guide-restart"]')!.click());
     await act(async () => {});
     await press({ key: "Escape" });
@@ -388,7 +388,7 @@ describe("the side panel hidden (crash regression, whole App)", () => {
     toggle.getBoundingClientRect = () => ({ left: 900, top: 4, width: 32, height: 32, right: 932, bottom: 36, x: 900, y: 4, toJSON() {} });
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
     await act(async () => document.querySelector<HTMLElement>('[data-testid="open-settings"]')!.click());
-    await act(async () => document.querySelector<HTMLElement>('[data-testid="settings-group-about"]')!.click());
+    await act(async () => document.querySelector<HTMLElement>('[data-testid="settings-group-help"]')!.click());
     await act(async () => document.querySelector<HTMLElement>('[data-testid="settings-guide-restart"]')!.click());
     await act(async () => {});
     expect(tour()!.textContent).toContain("Step 1 of 12");

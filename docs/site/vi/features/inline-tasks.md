@@ -58,7 +58,7 @@ Thẻ nằm dưới lần gọi tool. Thẻ hiển thị trạng thái, nội du
 
 | Giới hạn | Giá trị |
 | --- | --- |
-| Lượt | Mặc định 10, tối đa 30 |
+| Lượt | Không giới hạn, trừ khi lệnh gọi đặt `maxTurns` (tối đa 30) |
 | Token đầu ra | 16.000 |
 | Thời gian | 10 phút |
 | Chạy cùng lúc | 3 mỗi phiên |
@@ -71,14 +71,13 @@ Khi chạm giới hạn, tác vụ dừng và trả về kết quả một phầ
 
 ## Cài đặt {#settings}
 
-Trong **Cài đặt › Phiên › Tác vụ nội tuyến**:
+Trong **Cài đặt › Phiên › Tính năng**:
 
 | Cài đặt | Mặc định | Ý nghĩa |
 | --- | --- | --- |
-| Bật | Bật | Tắt: các lượt bắt đầu sau đó không có tool `inline_task` |
-| Model | `haiku` | Model cho phiên Claude Code |
+| Cho agent chạy tác vụ nội tuyến | Bật | Tắt: các lượt bắt đầu sau đó không có tool `inline_task` |
+| Model Claude | `haiku` | Model cho phiên Claude Code |
 | Model OpenCode | trống | `provider/model` cho phiên OpenCode. Trống: `small_model` của OpenCode, nếu không có thì model của phiên |
-| Số lượt tối đa | 10 | Giới hạn lượt mặc định, từ 1 đến 30 |
 
 ## Cần biết {#good-to-know}
 

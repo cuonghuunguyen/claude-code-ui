@@ -93,7 +93,7 @@ describe("searchFiles in nested repositories and submodules", () => {
     sh(dir, "commit", "-q", "-m", "c");
   };
   beforeEach(() => clearSearchCache());
-  const reposOf = async (dir: string, git: Partial<typeof DEFAULTS.git> = {}) => (await listRepos(realpathSync(dir), { settings: { ...DEFAULTS.git, ...git }, allowed: () => true })).repos;
+  const reposOf = async (dir: string, scan: { depth?: number } = {}) => (await listRepos(realpathSync(dir), { settings: DEFAULTS.git, scan, allowed: () => true })).repos;
   const api = (dir: string) => {
     repoWith(join(dir, "api"), { "src/handler.ts": "", ".gitignore": "dist/\n" });
     mkdirSync(join(dir, "api/dist"));
@@ -141,7 +141,7 @@ describe("searchFiles in nested repositories and submodules", () => {
     repoWith(dir, { "a.txt": "" });
     repoWith(join(dir, "api"), { "x.ts": "" });
     repoWith(join(dir, "api/inner"), { "b.ts": "" });
-    const repos = await reposOf(dir, { repositoryScanMaxDepth: 2 });
+    const repos = await reposOf(dir, { depth: 2 });
     expect(repos.map((r) => r.rel).sort()).toEqual(["", "api", "api/inner"]);
     const all = await searchFiles(dir, "", 1000, repos);
     expect(all.filter((p) => p === "api/inner/b.ts")).toHaveLength(1);

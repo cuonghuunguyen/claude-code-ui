@@ -24,6 +24,6 @@ describe("OpenCode lookup (GH-716)", () => {
     const s = await server.status();
     expect(s.state).toBe("missing");
     expect(s.message).toContain(WIN_SHIM);
-    expect(s.message).toMatch(/Install OpenCode inside the distro.*Settings › OpenCode/);
+    expect(s.message).toMatch(/Install OpenCode inside the distro.*Settings › Engines › OpenCode/);
   });
 });

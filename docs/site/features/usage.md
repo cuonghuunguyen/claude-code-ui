@@ -15,13 +15,13 @@ Two small meters show how much you have left.
 
 With `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) the ring shows the session and weekly windows after a turn, or a grey ring with **–** before one: that token cannot read plan usage. Run `claude login` to see every window.
 
-Choose which window the ring shows in [Settings › Usage limits](../reference/settings#usage-limits): Highest usage, Session (5 h) or Weekly.
+Choose which window the ring shows in [Settings › Sessions › Usage](../reference/settings#usage): Highest usage, Session (5 h) or Weekly.
 
 ## Continue after a limit
 
 When a session stops because of the plan limit, claude-code-ui can send it "continue" once the limit resets.
 
-1. Turn on **Continue automatically after a usage limit resets** in **Settings › Usage limits**.
+1. Turn on **Continue automatically after a usage limit resets** in **Settings › Sessions › Usage**.
 2. A note above the prompt box shows when it will continue. **Cancel automatic continue** stops it.
 
 Sending a message yourself also cancels it. Several stopped sessions continue one after another.

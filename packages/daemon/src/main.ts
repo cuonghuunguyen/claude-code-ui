@@ -6,7 +6,7 @@ import { basename, delimiter, dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import QRCode from "qrcode";
-import { HELP, PHONE_HINT, USAGE_HINT, autoOpen, isDaemonRun, parseCli } from "./cli.ts";
+import { HELP, PHONE_HINT, USAGE_HINT, autoOpen, parseCli } from "./cli.ts";
 import { createSettings } from "./settings.ts";
 import { createShortcut } from "./shortcut.ts";
 import { createSecrets } from "./secrets.ts";
@@ -46,8 +46,7 @@ const startedBy = process.env.CLAUDE_UI_STARTED_BY === "attach" ? ("attach" as c
 delete process.env.CLAUDE_UI_STARTED_BY;
 const appSettings = createSettings({ file: join(configDir(), "settings.json") });
 const argv = process.argv.slice(2);
-// Saved Settings › Launcher options: a daemon start of the user only (not a client command, not a Hub another computer's attach started).
-const cli = parseCli(argv, process.env, homedir(), isDaemonRun(argv) && !startedBy ? appSettings.get().launcher : undefined);
+const cli = parseCli(argv, process.env, homedir());
 // The exit line is for a daemon's log; a client command, update, help or a usage error prints only its own output.
 logExit(process, (line) => cli.kind === "run" && console.error(line));
 let cleanup = () => {};
@@ -122,7 +121,6 @@ const token = loadToken();
 const daemonId = loadDaemonId();
 const sidesFile = join(configDir(), "sides.json");
 const listsFile = join(configDir(), "side-lists.json");
-const graceFile = join(configDir(), "side-grace.json");
 const attachedFile = join(configDir(), "side-attached.json");
 // A Hub started by an attach is headless: it shows no desktop notification; its pushes go to the attached Hubs (and its own subscribers).
 const hubPush = createPush({ desktop: () => state.appSettings.get().notifications.desktop, ...((osNotify === false || startedBy) && { notify: false as const }) });
@@ -192,7 +190,6 @@ const sides =
         }),
         // This claude-ui's own package runs in the side: the installed package, or packages/claude-ui of a source checkout (npm start builds it).
         spawn: (id, o) => kinds[kindOf(id)!].spawn(nameOf(id), o),
-        grace: { read: () => ((g) => (g && typeof g === "object" && !Array.isArray(g) ? Object.fromEntries(Object.entries(g).filter(([, v]) => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 10_080) as [string, number][]) : {}))(readJson(graceFile)), write: (g) => writeFileSync(graceFile, JSON.stringify(g)) },
         attached: { read: () => ((a) => (Array.isArray(a) ? a.filter((x): x is string => typeof x === "string") : undefined))(readJson(attachedFile)), write: (ids) => writeFileSync(attachedFile, JSON.stringify(ids)) },
         key: sideKey,
         version,

@@ -58,7 +58,7 @@ const ocFetch = (url: string | URL, init: { method?: string; headers: Record<str
     req.on("error", (err) => reject(err.name === "AbortError" ? err : new TypeError("fetch failed", { cause: err })));
     req.end(init.body);
   });
-const missing = () => new OpenCodeError("opencode_missing", "OpenCode is not installed or not found on PATH. Install it (https://opencode.ai/docs) or set its path in Settings › OpenCode.");
+const missing = () => new OpenCodeError("opencode_missing", "OpenCode is not installed or not found on PATH. Install it (https://opencode.ai/docs) or set its path in Settings › Engines › OpenCode.");
 
 /** `x.y.z` as numbers; undefined when the text has none. */
 export const parseVersion = (text: string) => /(\d+)\.(\d+)\.(\d+)/.exec(text)?.slice(1, 4).map(Number);
@@ -101,7 +101,7 @@ export function lookup(env: NodeJS.ProcessEnv, o: LookupOpts = {}): { cmd?: stri
 const windowsOnly = (file: string) =>
   new OpenCodeError(
     "opencode_missing",
-    `Only the Windows OpenCode was found (${file}); it cannot serve this WSL distro. Install OpenCode inside the distro (https://opencode.ai/docs) or set its Linux path in Settings › OpenCode.`,
+    `Only the Windows OpenCode was found (${file}); it cannot serve this WSL distro. Install OpenCode inside the distro (https://opencode.ai/docs) or set its Linux path in Settings › Engines › OpenCode.`,
   );
 
 /** How to run `binary ...args`: a Windows .cmd/.bat goes through cmd.exe as one quoted line (`/s` strips the outer quotes), passed verbatim, so a path with spaces survives. */
@@ -230,7 +230,7 @@ export function createOpenCodeServer(o: OpenCodeServerOpts) {
     const err =
       major === 2
         ? new OpenCodeError("opencode_v2_unsupported", "OpenCode is version 2 now, but this session opened with OpenCode 1 (the path changed while it was open, or a version check failed). Restart claude-ui to open it with OpenCode 2.", 2)
-        : new OpenCodeError("opencode_failed", "OpenCode is version 1 now, but this session needs an OpenCode 2 binary. Set Settings › OpenCode › path to one, then restart claude-ui.", 1);;
+        : new OpenCodeError("opencode_failed", "OpenCode is version 1 now, but this session needs an OpenCode 2 binary. Set Settings › Engines › OpenCode › path to one, then restart claude-ui.", 1);;
     refusals.add(err);
     return err;
   };
@@ -238,7 +238,7 @@ export function createOpenCodeServer(o: OpenCodeServerOpts) {
   /** OpenCode 1 refuses an `opencode.db` that OpenCode 2 created first (ADR 0015): name the cause and the way out instead of the raw exit. */
   const dbOfVersion2 = async () => {
     const dir = await (dataDir ??= dataOf(argv, env).then((d) => d, () => ((dataDir = undefined), undefined)));
-    return new OpenCodeError("opencode_failed", `OpenCode 1 cannot open OpenCode's database: OpenCode 2 created it first (${dir ? `${dir}/opencode.db` : "in OpenCode's data folder"}). Set Settings › OpenCode › path back to the OpenCode 2 binary, or move that file away to start OpenCode 1 with an empty history.`, 1);
+    return new OpenCodeError("opencode_failed", `OpenCode 1 cannot open OpenCode's database: OpenCode 2 created it first (${dir ? `${dir}/opencode.db` : "in OpenCode's data folder"}). Set Settings › Engines › OpenCode › path back to the OpenCode 2 binary, or move that file away to start OpenCode 1 with an empty history.`, 1);
   };
 
   async function start(want: 1 | 2): Promise<Up> {

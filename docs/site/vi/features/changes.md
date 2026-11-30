@@ -25,7 +25,7 @@ Một thư mục dự án có thể chứa nhiều kho mã: kho lồng nhau, ho�
 
 - Thư mục dự án tự nó không phải kho mã nhưng chứa một số kho mã vẫn có các chế độ git.
 - Submodule có commit khác với commit đã ghi nhận hiển thị nhãn **submodule** thay cho diff văn bản. Submodule có thay đổi chưa commit hiển thị "nội dung đã sửa (N tệp)". Thư mục kho mã nhúng hiển thị một hàng **kho mã**. **Xem thay đổi trong** *đường dẫn* trên các hàng này đổi bộ chọn.
-- Những kho mã nào được tìm thấy phụ thuộc vào các thiết lập trong [Cài đặt › Git](../reference/settings#git).
+- Những kho mã nào được tìm thấy phụ thuộc vào các thiết lập trong [Cài đặt › Tệp & Git](../reference/settings#git-repositories).
 
 ## Báo cho Claude về một thay đổi {#tell-claude-about-a-change}
 

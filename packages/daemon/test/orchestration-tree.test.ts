@@ -22,19 +22,20 @@ function fakeSession(id: string, live = true): any {
   });
 }
 
-type Cfg = { enabled: boolean; workerCap: number; workerCapTotal: number; maxDepth: number; maxChildren: number; workerMode: string; workerNotifications: boolean; closeFinished: boolean };
+type Cfg = { enabled: boolean; workerCap: number; workerMode: string; workerNotifications: boolean; closeFinished: boolean };
 
-function setup(links = createSessionSettings(), cfg: Partial<Cfg> = {}) {
+function setup(links = createSessionSettings(), cfg: Partial<Cfg> = {}, limits: NonNullable<Parameters<typeof createOrchestration>[0]["limits"]> = {}) {
   const sessions = new Map<string, any>();
   const prompts: [string, string][] = [];
   const created: { cwd: string; s: any; init: any }[] = [];
   const agentCalls: string[] = [];
   const agentBox: { list: string[]; fail?: string } = { list: ["claude", "Explore", "orchestration:implementer", "orchestration:reviewer", "a:dup", "b:dup", "local-x"] };
-  const settings: Cfg = { enabled: true, workerCap: 10, workerCapTotal: 0, maxDepth: 2, maxChildren: 4, workerMode: "coordinator", workerNotifications: true, closeFinished: false, ...cfg };
+  const settings: Cfg = { enabled: true, workerCap: 10, workerMode: "coordinator", workerNotifications: true, closeFinished: false, ...cfg };
   const removed: string[] = [];
   const o = createOrchestration({
     links,
     settings: () => settings as any,
+    limits,
     sessions,
     find: async (id) => sessions.get(id),
     create: (cwd, init) => {
@@ -114,7 +115,7 @@ describe("worker tree: orchestration for workers", () => {
     expect(await call(t.o, "W1", "worker_start", start("a"))).toMatchObject({ name: "a" });
     const before = t.created.length;
     const r = await call(t.o, "W2", "worker_start", start("b"));
-    expect(r.error).toMatch(/Maximum tree depth/);
+    expect(r.error).toMatch(/tree depth limit reached/);
     expect(r.error).toMatch(/depth 2/);
     expect(t.created.length).toBe(before);
   });
@@ -124,22 +125,22 @@ describe("worker tree: orchestration for workers", () => {
     tree(t);
     const again = setup(t.links);
     for (const [id, s] of t.sessions) again.sessions.set(id, s);
-    expect((await call(again.o, "W2", "worker_start", start("b"))).error).toMatch(/Maximum tree depth/);
+    expect((await call(again.o, "W2", "worker_start", start("b"))).error).toMatch(/tree depth limit reached/);
   });
 
   it("worker_start beyond maxChildren is a tool error; closed workers do not count", async () => {
-    const t = setup(undefined, { maxChildren: 2 });
+    const t = setup(undefined, {}, { maxChildren: 2 });
     const [C] = tree(t, 1);
     expect(await call(t.o, "C", "worker_start", start("a"))).toMatchObject({ name: "a" });
     // W1 (impl) is live as well: two live workers of C.
-    expect((await call(t.o, "C", "worker_start", start("b"))).error).toMatch(/Maximum workers per coordinator/);
+    expect((await call(t.o, "C", "worker_start", start("b"))).error).toMatch(/Children limit reached/);
     t.sessions.get("new-0").cli = false;
     expect(await call(t.o, "C", "worker_start", start("b"))).toMatchObject({ name: "b" });
     expect(C).toBeDefined();
   });
 
   it("parallel worker_start at the children limit: exactly one passes", async () => {
-    const t = setup(undefined, { maxChildren: 1 });
+    const t = setup(undefined, {}, { maxChildren: 1 });
     t.sessions.set("C", fakeSession("C"));
     const rs = await Promise.all([call(t.o, "C", "worker_start", start("a")), call(t.o, "C", "worker_start", start("b"))]);
     expect(rs.filter((r) => r.error).length).toBe(1);
@@ -167,14 +168,12 @@ describe("worker tree: orchestration for workers", () => {
     expect(await call(t.o, "D", "worker_start", start("a"))).toMatchObject({ name: "a" });
   });
 
-  it("the total maximum counts every tree; 0 is no limit", async () => {
-    const t = setup(undefined, { workerCap: 10, workerCapTotal: 3 });
+  it("the total maximum counts every tree", async () => {
+    const t = setup(undefined, { workerCap: 10 }, { workerCapTotal: 3 });
     tree(t);
     t.sessions.set("D", fakeSession("D"));
     expect(await call(t.o, "D", "worker_start", start("a"))).toMatchObject({ name: "a" });
-    expect((await call(t.o, "D", "worker_start", start("b"))).error).toMatch(/Maximum workers in total/);
-    t.settings.workerCapTotal = 0;
-    expect(await call(t.o, "D", "worker_start", start("b"))).toMatchObject({ name: "b" });
+    expect((await call(t.o, "D", "worker_start", start("b"))).error).toMatch(/Total worker limit reached/);
   });
 
   it("parallel worker_start of two coordinators: one passes per tree", async () => {
@@ -195,12 +194,12 @@ describe("worker tree: orchestration for workers", () => {
   });
 
   it("parallel worker_start at the total maximum: exactly one passes", async () => {
-    const t = setup(undefined, { workerCap: 10, workerCapTotal: 1 });
+    const t = setup(undefined, { workerCap: 10 }, { workerCapTotal: 1 });
     t.sessions.set("C", fakeSession("C"));
     t.sessions.set("D", fakeSession("D"));
     const rs = await Promise.all([call(t.o, "C", "worker_start", wt("a")), call(t.o, "D", "worker_start", wt("a"))]);
     expect(rs.filter((r) => r.name).length).toBe(1);
-    expect(rs.filter((r) => r.error)[0].error).toMatch(/Maximum workers in total/);
+    expect(rs.filter((r) => r.error)[0].error).toMatch(/Total worker limit reached/);
   });
 
   it("worker_send to a closed worker counts its root's tree only", async () => {
@@ -214,13 +213,13 @@ describe("worker tree: orchestration for workers", () => {
   });
 
   it("worker_send to a closed worker checks the children limit", async () => {
-    const t = setup(undefined, { maxChildren: 1 });
+    const t = setup(undefined, {}, { maxChildren: 1 });
     t.sessions.set("C", fakeSession("C"));
     t.sessions.set("A", fakeSession("A"));
     t.sessions.set("B", fakeSession("B", false));
     t.links.set("A", { coordinatorId: "C", name: "a", cwd: "/tmp", port: 1 });
     t.links.set("B", { coordinatorId: "C", name: "b", cwd: "/tmp", port: 1 });
-    expect((await call(t.o, "C", "worker_send", { name: "b", text: "hi" })).error).toMatch(/Maximum workers per coordinator/);
+    expect((await call(t.o, "C", "worker_send", { name: "b", text: "hi" })).error).toMatch(/Children limit reached/);
     expect(await call(t.o, "C", "worker_send", { name: "a", text: "hi" })).toMatchObject({ name: "a" });
   });
 
@@ -237,7 +236,7 @@ describe("worker tree: orchestration for workers", () => {
   });
 
   it("the worker_start card of a worker coordinator names its chain", async () => {
-    const t = setup(undefined, { maxDepth: 3 });
+    const t = setup(undefined, {}, { maxDepth: 3 });
     tree(t, 2);
     const sdk = { name: "orchestration", source: "sdk" };
     const at = (id: string) => t.o.permissionCard(id, "mcp__orchestration__worker_start", start("x"), sdk);
@@ -265,7 +264,7 @@ describe("worker tree: orchestration for workers", () => {
   });
 
   it("worker_remove of a worker with a descendant at depth 2 is a tool error naming its path", async () => {
-    const t = setup(undefined, { maxDepth: 3 });
+    const t = setup(undefined, {}, { maxDepth: 3 });
     const [, , , W3] = tree(t, 3);
     W3.cli = false;
     t.sessions.get("W2").cli = false;
@@ -311,7 +310,7 @@ describe("worker tree: orchestration for workers", () => {
   });
 
   it("a notice to a worker coordinator without a CLI is held at the total maximum", async () => {
-    const t = setup(undefined, { workerCap: 10, workerCapTotal: 2 });
+    const t = setup(undefined, { workerCap: 10 }, { workerCapTotal: 2 });
     const [, W1, W2] = tree(t);
     W1.cli = false;
     for (const id of ["D", "Y"]) t.sessions.set(id, fakeSession(id));
@@ -319,7 +318,7 @@ describe("worker tree: orchestration for workers", () => {
     t.o.observe(W2, turnEnd);
     await tick();
     expect(t.prompts).toEqual([]);
-    t.settings.workerCapTotal = 0;
+    t.sessions.delete("Y"); // 1 of 2: room again
     t.o.observe(W2, turnEnd);
     await tick();
     expect(t.prompts.map((p) => p[0])).toEqual(["W1"]);
@@ -434,10 +433,10 @@ describe("worker tree: agent types", () => {
   });
 
   it("an agent check failure does not count a worker; limits are checked after it", async () => {
-    const t = setup(undefined, { maxChildren: 1 });
+    const t = setup(undefined, {}, { maxChildren: 1 });
     t.sessions.set("C", fakeSession("C"));
     expect(await call(t.o, "C", "worker_start", start("a", { agent: "implementer" }))).toMatchObject({ name: "a" });
-    expect((await call(t.o, "C", "worker_start", start("b", { agent: "implementer" }))).error).toMatch(/Maximum workers per coordinator/);
+    expect((await call(t.o, "C", "worker_start", start("b", { agent: "implementer" }))).error).toMatch(/Children limit reached/);
   });
 
   it("the card names the agent type; /clear keeps the agent in the moved link", async () => {
@@ -508,12 +507,12 @@ describe("worker tree: limits are refused before the card", () => {
   const pre = (t: ReturnType<typeof setup>, id: string, input: object = start("x"), tool = "mcp__orchestration__worker_start") => t.o.preflight(id, tool, input as never, sdk);
 
   it("preflight names the depth limit, the children limit and the worker cap; none when under them", () => {
-    const t = setup(undefined, { maxChildren: 1, workerCap: 10 });
-    tree(t); // C <- W1 <- W2, maxDepth 2
-    expect(pre(t, "W2")).toMatch(/Maximum tree depth/);
-    expect(pre(t, "C")).toMatch(/Maximum workers per coordinator/); // W1 is C's live child
-    t.settings.workerCap = 2;
-    t.settings.maxChildren = 4;
+    const one = setup(undefined, { workerCap: 10 }, { maxChildren: 1 });
+    tree(one); // C <- W1 <- W2, maxDepth 2
+    expect(pre(one, "W2")).toMatch(/tree depth limit reached/);
+    expect(pre(one, "C")).toMatch(/Children limit reached/); // W1 is C's live child
+    const t = setup(undefined, { workerCap: 2 });
+    tree(t);
     expect(pre(t, "C")).toMatch(/Maximum workers per tree/); // W1 and W2 run
     t.sessions.set("D", fakeSession("D"));
     expect(pre(t, "D")).toBeUndefined(); // another tree
@@ -523,38 +522,38 @@ describe("worker tree: limits are refused before the card", () => {
   });
 
   it("preflight ignores other tools and other servers", () => {
-    const t = setup(undefined, { maxDepth: 1 });
+    const t = setup(undefined, {}, { maxDepth: 1 });
     tree(t, 1);
     expect(pre(t, "W1", start("x"), "mcp__orchestration__worker_list")).toBeUndefined();
     expect(t.o.preflight("W1", "mcp__orchestration__worker_start", start("x") as never, { name: "other", source: "stdio" })).toBeUndefined();
   });
 
   it("the handler repeats the refusal for a call that preflight refused, even if the limit lifted meanwhile", async () => {
-    const t = setup(undefined, { maxDepth: 1 });
+    const t = setup(undefined, {}, { maxDepth: 1 });
     tree(t, 1);
     const msg = pre(t, "W1", start("x"));
-    expect(msg).toMatch(/Maximum tree depth/);
-    t.settings.maxDepth = 3; // lifted between the refusal and the call
+    expect(msg).toMatch(/tree depth limit reached/);
+    t.links.delete(["W1"]); // lifted between the refusal and the call: W1 is a root now
     expect((await call(t.o, "W1", "worker_start", start("x"))).error).toBe(msg);
     expect(await call(t.o, "W1", "worker_start", start("x"))).toMatchObject({ name: "x" }); // one-shot
   });
 
   it("the cheap limits are checked before the agent lookup starts a CLI", async () => {
-    const t = setup(undefined, { maxDepth: 1 });
+    const t = setup(undefined, {}, { maxDepth: 1 });
     tree(t, 1);
-    expect((await call(t.o, "W1", "worker_start", start("x", { agent: "implementer" }))).error).toMatch(/Maximum tree depth/);
+    expect((await call(t.o, "W1", "worker_start", start("x", { agent: "implementer" }))).error).toMatch(/tree depth limit reached/);
     expect(t.agentCalls).toEqual([]);
-    const full = setup(undefined, { maxChildren: 1 });
+    const full = setup(undefined, {}, { maxChildren: 1 });
     full.sessions.set("C", fakeSession("C"));
     await call(full.o, "C", "worker_start", start("a"));
-    expect((await call(full.o, "C", "worker_start", start("b", { agent: "implementer" }))).error).toMatch(/Maximum workers per coordinator/);
+    expect((await call(full.o, "C", "worker_start", start("b", { agent: "implementer" }))).error).toMatch(/Children limit reached/);
     expect(full.agentCalls).toEqual([]);
   });
 });
 
 describe("worker tree: remove of a parent", () => {
   it("worker_remove of a worker with any worker below it, live or not, is refused until they are removed", async () => {
-    const t = setup(undefined, { maxDepth: 3 });
+    const t = setup(undefined, {}, { maxDepth: 3 });
     const [, , W2] = tree(t, 2);
     W2.cli = false;
     const r = await call(t.o, "C", "worker_remove", { name: "impl" });
@@ -569,7 +568,7 @@ describe("worker tree: a busy tree holds its workers and worktrees (GH-663)", ()
   const inDir = (cwd: string, p: string) => cwd === p || cwd.startsWith(`${p}/`);
 
   it("web remove of a closed worker is refused while its coordinator tree is busy; the tool keeps working", async () => {
-    const t = setup(undefined, { maxDepth: 3 });
+    const t = setup(undefined, {}, { maxDepth: 3 });
     const [C, W1] = tree(t, 1);
     W1.cli = false;
     C.works = true;
@@ -577,14 +576,14 @@ describe("worker tree: a busy tree holds its workers and worktrees (GH-663)", ()
     expect(t.removed).toEqual([]);
     expect(await call(t.o, "C", "worker_remove", { name: "impl" })).toEqual({ name: "impl", removed: true });
     // the same web remove once the coordinator is idle
-    const u = setup(undefined, { maxDepth: 3 });
+    const u = setup(undefined, {}, { maxDepth: 3 });
     const [, V1] = tree(u, 1);
     V1.cli = false;
     expect(await u.o.userOp("remove", "W1")).toBeUndefined();
   });
 
   it("holdIn reports a worktree whose worker is idle while its coordinator or a sibling works", () => {
-    const t = setup(undefined, { maxDepth: 3 });
+    const t = setup(undefined, {}, { maxDepth: 3 });
     const [C, W1, W2] = tree(t, 2);
     t.links.set("W1", { coordinatorId: "C", name: "impl", cwd: "/wt/a", port: 1 });
     W1.cli = false;
@@ -598,7 +597,7 @@ describe("worker tree: a busy tree holds its workers and worktrees (GH-663)", ()
   });
 
   it("a coordinator session located in the worktree is held while its worker runs elsewhere", () => {
-    const t = setup(undefined, { maxDepth: 3 });
+    const t = setup(undefined, {}, { maxDepth: 3 });
     const [C, W1] = tree(t, 1);
     C.cwd = "/wt/support";
     W1.state = "running";
@@ -611,10 +610,10 @@ describe("worker tree: a refusal nobody consumed", () => {
   const pre = (t: ReturnType<typeof setup>, id: string, name = "x") => t.o.preflight(id, "mcp__orchestration__worker_start", start(name) as never, sdk);
 
   it("a later preflight that passes clears the stored refusal, so the approved call starts", async () => {
-    const t = setup(undefined, { maxDepth: 1 });
+    const t = setup(undefined, {}, { maxDepth: 1 });
     tree(t, 1);
-    expect(pre(t, "W1")).toMatch(/Maximum tree depth/); // the turn stops before the tool runs
-    t.settings.maxDepth = 2; // limit lifted; the user approves a card for the same call
+    expect(pre(t, "W1")).toMatch(/tree depth limit reached/); // the turn stops before the tool runs
+    t.links.delete(["W1"]); // limit lifted (W1 is a root now); the user approves a card for the same call
     expect(pre(t, "W1")).toBeUndefined();
     expect(await call(t.o, "W1", "worker_start", start("x"))).toMatchObject({ name: "x" });
   });
@@ -622,10 +621,10 @@ describe("worker tree: a refusal nobody consumed", () => {
   it("an unconsumed refusal expires", async () => {
     vi.useFakeTimers();
     try {
-      const t = setup(undefined, { maxDepth: 1 });
+      const t = setup(undefined, {}, { maxDepth: 1 });
       tree(t, 1);
-      expect(pre(t, "W1")).toMatch(/Maximum tree depth/);
-      t.settings.maxDepth = 2;
+      expect(pre(t, "W1")).toMatch(/tree depth limit reached/);
+      t.links.delete(["W1"]);
       vi.setSystemTime(Date.now() + 60_000);
       expect(await call(t.o, "W1", "worker_start", start("x"))).toMatchObject({ name: "x" });
     } finally {
@@ -634,7 +633,7 @@ describe("worker tree: a refusal nobody consumed", () => {
   });
 
   it("the web app's close and remove messages fit the action", async () => {
-    const t = setup(undefined, { maxDepth: 3 });
+    const t = setup(undefined, {}, { maxDepth: 3 });
     const [, , W2] = tree(t, 2);
     W2.state = "running";
     expect((await t.o.userOp("close", "W1"))!.message).toMatch(/running or waiting workers.*close it/);

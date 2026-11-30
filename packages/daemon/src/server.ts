@@ -64,7 +64,7 @@ import { createSessionSettings, type Link } from "./session-settings.ts";
 import { createUploads } from "./uploads.ts";
 import { createFirstSend } from "./first-send.ts";
 import { createUpdater, type Updater } from "./update.ts";
-import { createOrchestration, SERVER as ORCHESTRATION_SERVER } from "./orchestration.ts";
+import { createOrchestration, SERVER as ORCHESTRATION_SERVER, type OrchestrationDeps } from "./orchestration.ts";
 import { createDaemonMcp, DAEMON_SERVER, ToolError } from "./daemon-mcp.ts";
 import { createAgentTerminals, terminalPort } from "./agent-terminals.ts";
 import { createForkGroups } from "./fork-guidance.ts";
@@ -292,6 +292,8 @@ export function createDaemon(opts: {
   configHoldMs?: number;
   configPollMs?: number;
   modelListWaitMs?: number;
+  /** Tests: orchestration limits other than ORCHESTRATION_LIMITS (read at each use). */
+  orchestrationLimits?: OrchestrationDeps["limits"];
   /** Idle close of unheld sessions (docs/spec.md "Idle close"); 0: off. Default IDLE_CLOSE_MS. */
   idleCloseMs?: number;
   /** Longest wait for one media piece from a side before its GET is cut (default 30 s; tests shorten it). */
@@ -1258,7 +1260,6 @@ export function createDaemon(opts: {
       }),
       createInlineTask({
         enabled: () => appSettings.get().inlineTask.enabled,
-        settings: () => appSettings.get().inlineTask,
         real: (p) => real(p) ?? p,
         run: async (id, spec, signal, toolUseId, input) => {
           const s = sessions.get(id);
@@ -1297,6 +1298,7 @@ export function createDaemon(opts: {
     links: settings,
     held: (id) => !!holds.get(id),
     settings: () => appSettings.get().orchestration,
+    ...(opts.orchestrationLimits && { limits: opts.orchestrationLimits }),
     sessions,
     find: findSession,
     create: async (cwd, initial, engine) => {

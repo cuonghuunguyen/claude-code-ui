@@ -22,7 +22,8 @@ export type InlineSpec = {
   mcp: string[];
   /** Explicit `model` input; undefined = the setting's default for the engine. */
   model?: string;
-  maxTurns: number;
+  /** Explicit `maxTurns` input; undefined = no limit. */
+  maxTurns?: number;
 };
 export type InlineHooks = {
   signal: AbortSignal;

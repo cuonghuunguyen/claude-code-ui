@@ -239,7 +239,7 @@ it("the app's Commit key focuses the message; Push opens the push dialog of HEAD
 
 const settingsOf = (git: Partial<Settings["git"]>, overrides: Settings["projects"]["overrides"] = {}) => ({ git: { commitMessageEngine: "claude", commitMessageModel: "haiku", commitMessageOpenCodeModel: "", ...git }, projects: { overrides } }) as unknown as Settings;
 
-it("engine OpenCode without a model: Generate is off, the hint links to Settings › Git; a Project's own model or engine lifts it", async () => {
+it("engine OpenCode without a model: Generate is off, the hint links to Settings › Files & Git; a Project's own model or engine lifts it", async () => {
   const opened = vi.fn();
   addEventListener("claude-ui:open-settings", (e) => opened((e as CustomEvent<string>).detail), { once: true });
   setCommitGenerator(settingsOf({ commitMessageEngine: "opencode" }));
@@ -248,7 +248,7 @@ it("engine OpenCode without a model: Generate is off, the hint links to Settings
   expect(generate().getAttribute("aria-label")).toBe("Generate commit message with OpenCode");
   expect(byId("commit-generate-nomodel").textContent).toContain("Pick an OpenCode model");
   await act(async () => byId("commit-generate-settings").click());
-  expect(opened).toHaveBeenCalledWith("git");
+  expect(opened).toHaveBeenCalledWith("files");
   await act(async () => setCommitGenerator(settingsOf({ commitMessageEngine: "opencode" }, { local: { "/proj": { commitMessage: { openCodeModel: "deepseek/flash-1" } } } })));
   expect(generate().disabled).toBe(false);
   expect(document.querySelector("[data-testid=commit-generate-nomodel]")).toBeNull();

@@ -31,5 +31,5 @@ Một trang cho thấy, theo từng phiên, phiên nào cần phản hồi, phi�
 - **Quay lại** liệt kê các câu trả lời bạn đã đánh dấu bằng [Tôi sẽ quay lại](timeline#ill-be-back), kèm ghi chú và giờ nhắc. Lời nhắc đến hạn cũng hiện ở đây.
 - Bạn cũng có thể mở trang bằng liên kết `#focus`.
 - Focus cũng mở được khi bảng dưới đang phóng to. Bảng bên và bảng dưới vẫn giữ nguyên khi Focus hiện, nên hộp prompt không nhảy khi bạn chuyển giữa Focus và một phiên.
-- Khi bật **Tiếp theo cho bạn** (xem [Cài đặt › Focus](/vi/reference/settings#focus)), dòng đã xong có một chip với prompt tiếp theo được dự đoán. Bấm vào chip để đưa văn bản vào hộp prompt của phiên đó.
+- Khi bật **Tiếp theo cho bạn** (xem [Cài đặt › Phiên › Tính năng](/vi/reference/settings#features)), dòng đã xong có một chip với prompt tiếp theo được dự đoán. Bấm vào chip để đưa văn bản vào hộp prompt của phiên đó.
 - Khi Focus đang mở, [thông báo trong ứng dụng](/vi/features/notifications) cho các yêu cầu bị ẩn: bạn đã thấy chúng ở đây.

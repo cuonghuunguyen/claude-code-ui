@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import type { Request } from "./client.ts";
 import { isImeKey } from "./ime.ts";
 import { useT } from "./i18n.ts";
+import { AdvancedBlock } from "./settings-advanced.tsx";
 
 type Props = {
   jira: Settings["jira"];
@@ -148,8 +149,6 @@ export function JiraSection({ jira, tokenSet, tokenReset, saving, save, request,
           {t("jira.tokenHint", { create: cloud ? t("jira.createCloud") : t("jira.createServer") })}
         </span>
       </div>
-      {field("template", t("jira.template"), t("jira.templateHint"))}
-      {field("jql", t("jira.jql"), t("jira.jqlHint"), { placeholder: MY_OPEN_JQL })}
       <div className="flex flex-wrap items-center gap-2 border-t py-2">
         <Button variant="outline" size="sm" className="cursor-pointer max-md:h-11" disabled={busy || !jira.url || !tokenSet} onClick={() => void testConnection()} data-testid="settings-jira-test">
           {busy && <LoaderCircleIcon className="animate-spin motion-reduce:animate-none" aria-hidden />}
@@ -161,6 +160,10 @@ export function JiraSection({ jira, tokenSet, tokenReset, saving, save, request,
           </span>
         )}
       </div>
+      <AdvancedBlock id="jira" count={2}>
+        {field("template", t("jira.template"), t("jira.templateHint"))}
+        {field("jql", t("jira.jql"), t("jira.jqlHint"), { placeholder: MY_OPEN_JQL })}
+      </AdvancedBlock>
     </section>
   );
 }

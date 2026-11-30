@@ -19,11 +19,11 @@ Trong [Thay đổi](changes), chế độ **Chưa commit**, hộp commit nằm p
 
 ### Chỉ dẫn viết nội dung commit {#commit-message-instruction}
 
-**Tạo nội dung commit** hỏi Claude bằng một chỉ dẫn có sẵn. Đổi nó tại **Cài đặt › Git › Chỉ dẫn viết nội dung commit**. Cùng nhóm đó có **Chỉ dẫn viết nội dung commit cho** *dự án*, ưu tiên hơn cho dự án đó. Để trống: dùng chỉ dẫn có sẵn. Xem [Cài đặt › Git](../reference/settings#git).
+**Tạo nội dung commit** hỏi Claude bằng một chỉ dẫn có sẵn. Đổi nó tại **Cài đặt › Tệp & Git › Commit message › Chỉ dẫn viết nội dung commit**. Cùng nhóm đó có **Chỉ dẫn viết nội dung commit cho** *dự án*, ưu tiên hơn cho dự án đó. Để trống: dùng chỉ dẫn có sẵn. Xem [Cài đặt › Tệp & Git](../reference/settings#commit-message).
 
 ### Engine viết nội dung commit {#commit-message-engine}
 
-**Cài đặt › Git** chọn engine viết nội dung commit: Claude (mặc định, model `haiku`) hoặc OpenCode (cần một model OpenCode). Một dự án có thể ghi đè engine và cả hai model trong Cài đặt dự án; cũng áp dụng cho Side và worktree. OpenCode viết trong một phiên tạm không có công cụ; phiên bị xóa sau đó. Nếu Claude chưa đăng nhập và đã đặt model OpenCode, OpenCode viết nội dung một lần và hộp hiện "Generated with OpenCode". Khi engine là OpenCode mà chưa có model, hộp commit hiện gợi ý kèm liên kết tới cài đặt.
+**Cài đặt › Tệp & Git › Commit message** chọn engine viết nội dung commit: Claude (mặc định, model `haiku`) hoặc OpenCode (cần một model OpenCode). Một dự án có thể ghi đè engine và cả hai model trong Cài đặt dự án; cũng áp dụng cho Side và worktree. OpenCode viết trong một phiên tạm không có công cụ; phiên bị xóa sau đó. Nếu Claude chưa đăng nhập và đã đặt model OpenCode, OpenCode viết nội dung một lần và hộp hiện "Generated with OpenCode". Khi engine là OpenCode mà chưa có model, hộp commit hiện gợi ý kèm liên kết tới cài đặt.
 
 ## Rollback thay đổi {#roll-back-changes}
 
@@ -81,5 +81,5 @@ Trong trình soạn thảo của Tệp, với tệp nằm trong một kho mã, n
 ## Cần biết {#good-to-know}
 
 - Thao tác ghi git chạy `git` trên máy của daemon (hoặc trên [môi trường](wsl-docker)) cùng các hook của bạn, như trong terminal.
-- Reset hard, Smart checkout, drop stash, Hủy và Rollback giữ nội dung bị thay thế của mỗi tệp trong Dòng thời gian của tệp, với lý do "Trước khi reset", "Trước khi checkout", "Trước khi xóa stash", "Trước khi hủy" hoặc "Trước khi hoàn tác". Tắt tại **Cài đặt › Lịch sử cục bộ**.
+- Reset hard, Smart checkout, drop stash, Hủy và Rollback giữ nội dung bị thay thế của mỗi tệp trong Dòng thời gian của tệp, với lý do "Trước khi reset", "Trước khi checkout", "Trước khi xóa stash", "Trước khi hủy" hoặc "Trước khi hoàn tác". Tắt tại **Cài đặt › Tệp & Git › Lịch sử cục bộ**.
 - Push, Pull, Fetch và các thao tác commit Hoàn tác, Revert, Cherry-pick và Reset nằm ở trang [Đồ thị Git](git-graph).

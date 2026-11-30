@@ -73,8 +73,8 @@ describe("projectOverrides", () => {
 describe("readers", () => {
   it("inline task: the Project's models replace the global ones, unset ones stay, other Projects are unchanged", () => {
     const s = settings({ "/a": { inlineTask: { model: "sonnet" } }, "/b": { inlineTask: { openCodeModel: "deepseek/flash" } } });
-    expect(inlineTaskSettings(s, "/a")).toEqual({ enabled: true, model: "sonnet", openCodeModel: "", maxTurns: 10 });
-    expect(inlineTaskSettings(s, "/b")).toEqual({ enabled: true, model: "haiku", openCodeModel: "deepseek/flash", maxTurns: 10 });
+    expect(inlineTaskSettings(s, "/a")).toEqual({ enabled: true, model: "sonnet", openCodeModel: "" });
+    expect(inlineTaskSettings(s, "/b")).toEqual({ enabled: true, model: "haiku", openCodeModel: "deepseek/flash" });
     expect(inlineTaskSettings(s, "/c")).toEqual(s.inlineTask);
   });
 

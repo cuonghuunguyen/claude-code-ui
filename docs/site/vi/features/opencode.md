@@ -6,9 +6,9 @@ Một phiên có thể chạy trên [OpenCode](https://opencode.ai) thay cho Cla
 
 ## Cách dùng {#how-to-use}
 
-1. Cài OpenCode (phiên bản 1.18.0 trở lên; OpenCode 1 và OpenCode 2 đều chạy được, claude-ui chọn adapter theo phiên bản binary) sao cho `opencode` nằm trong PATH của máy chạy daemon. Nếu không, đặt đường dẫn trong [Cài đặt › OpenCode](../reference/settings#opencode).
+1. Cài OpenCode (phiên bản 1.18.0 trở lên; OpenCode 1 và OpenCode 2 đều chạy được, claude-ui chọn adapter theo phiên bản binary) sao cho `opencode` nằm trong PATH của máy chạy daemon. Nếu không, đặt đường dẫn trong [Cài đặt › Engine › OpenCode](../reference/settings#opencode).
 2. Ở tab phiên mới, chọn **OpenCode** trong chip **Engine**, chip đầu tiên của hàng. Engine không đổi được sau đó. Dòng trong thanh bên và đầu phiên hiện thẻ OpenCode.
-3. Kết nối nhà cung cấp: Cài đặt › OpenCode › **Nhà cung cấp** › **Kết nối**, rồi nhập API key, hoặc đăng nhập trên trang của nhà cung cấp trong trình duyệt. Các model miễn phí của OpenCode chạy được khi chưa kết nối nhà cung cấp.
+3. Kết nối nhà cung cấp: Cài đặt › Engine › OpenCode › **Nhà cung cấp** › **Kết nối**, rồi nhập API key, hoặc đăng nhập trên trang của nhà cung cấp trong trình duyệt. Các model miễn phí của OpenCode chạy được khi chưa kết nối nhà cung cấp.
 4. Chọn model trong bộ chọn model. Bộ chọn liệt kê mọi model OpenCode chạy được, nhóm theo nhà cung cấp. Từ 8 model trở lên có ô tìm kiếm (tên, id, nhà cung cấp). Nếu lấy danh sách lỗi, chân bộ chọn báo và có nút **Thử lại**. **Kết nối nhà cung cấp…** ở chân mở Cài đặt.
 5. Chọn **agent** (Build, Plan hoặc agent tùy chỉnh trong cấu hình OpenCode của bạn) trong bộ chọn cạnh bộ chọn quyền. <kbd>Shift</kbd>+<kbd>Tab</kbd> chuyển lần lượt các agent.
 6. Chọn chế độ quyền. **Theo cấu hình OpenCode** là mặc định: mặc định của OpenCode, mục `permission` của `opencode.json` và agent quyết định, claude-ui không thêm quy tắc. **Hỏi trước khi sửa**, **Tự động sửa** và, khi được bật, **Bỏ qua quyền** thêm quy tắc của claude-ui lên trên. Các từ chối của agent tùy chỉnh luôn thắng.
@@ -27,5 +27,5 @@ Một phiên có thể chạy trên [OpenCode](https://opencode.ai) thay cho Cla
 - Sau khi dừng vì giới hạn mức dùng hoặc tốc độ của nhà cung cấp, phiên tự tiếp tục khi giới hạn đặt lại, tối đa 3 lần thử. Tin nhắn của bạn đặt lại bộ đếm.
 - Lượt mà OpenCode tự kết thúc hiện cảnh báo kèm lý do.
 - OpenCode giữ lịch sử và thông tin đăng nhập nhà cung cấp của các phiên; claude-ui không giữ cái nào. Daemon khởi động một `opencode serve` khi có phiên OpenCode đầu tiên. Nó chỉ lắng nghe trên `127.0.0.1`, sau một mật khẩu ngẫu nhiên.
-- [Môi trường](wsl-docker) (side) chạy OpenCode riêng (PATH của nó, hoặc cài đặt đường dẫn riêng). Cài đặt › OpenCode chỉ sửa daemon cục bộ.
-- Cài đặt › OpenCode › **Khởi động lại OpenCode** bị từ chối khi có phiên OpenCode đang chạy.
+- [Môi trường](wsl-docker) (side) chạy OpenCode riêng (PATH của nó, hoặc cài đặt đường dẫn riêng). Cài đặt › Engine › OpenCode chỉ sửa daemon cục bộ.
+- Cài đặt › Engine › OpenCode › **Khởi động lại OpenCode** bị từ chối khi có phiên OpenCode đang chạy.
