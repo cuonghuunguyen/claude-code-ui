@@ -211,6 +211,8 @@ export type Part = { parentId?: string } & (
    * the web app sends no prompt until `running` is false.
    */
   | { type: "external_turn"; id: "external_turn"; running: boolean }
+  /** A quick compact in place runs in this session (docs/spec.md "Quick compact"): every tab blocks the prompt box and queues messages until `running` is false. A head. */
+  | { type: "quick_compact"; id: "quick_compact"; running: boolean }
   /** A continue prompt is scheduled at `at` (ms) after a usage limit (docs/spec.md "Continue after a usage limit"); null = none. */
   | { type: "auto_continue"; id: "auto_continue"; at: number | null }
   /** The last turn ended at the plan usage limit (docs/spec.md "Focus"), whether or not a continue is scheduled; the next turn clears it. `resetsAt` ms when known. */
@@ -228,7 +230,7 @@ export type QueuedPrompt = { id: string; text: string; imageCount: number; /** B
 
 /** Part types that are not timeline entries: they set session state or edit the order (never in `order`). The daemon's PartIndex skips them; the web store handles each one explicitly in applyEvent. */
 export const TIMELINE_EXCLUDED: ReadonlySet<Part["type"]> = new Set<Part["type"]>([
-  "session_state", "session_model", "session_permission_mode", "session_effort", "session_agent", "agents", "commands", "context_usage", "todo_update", "external_turn", "auto_continue", "limit_stop", "model_retry", "prompt_suggestion", "prompt_queue", "session_cleared", "rewind", "retract",
+  "session_state", "session_model", "session_permission_mode", "session_effort", "session_agent", "agents", "commands", "context_usage", "todo_update", "external_turn", "quick_compact", "auto_continue", "limit_stop", "model_retry", "prompt_suggestion", "prompt_queue", "session_cleared", "rewind", "retract",
 ]);
 
 /** A session_state that makes the session unread: needs input, or finished (idle without background work, or error) after being busy. */

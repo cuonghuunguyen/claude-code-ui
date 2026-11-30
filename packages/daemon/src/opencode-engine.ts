@@ -2,10 +2,11 @@
 // stream of the server feeds every open session; prompts, permissions and questions go back as HTTP calls.
 import { limitOfApiError, type LimitStop } from "./opencode-limit.ts";
 import { randomUUID } from "node:crypto";
+import { join } from "node:path";
 import { agentMentions, capabilitiesFromSupport, gapReason, permissionModesFor, type ConfigCapabilities, type Effort, type EffortLevel, type EngineCapabilities, type ModelInfo, type PermissionMode, type PermissionUpdate, type Question, type RewindMode, type RewindPreview, type SlashCommand, type SupportTable } from "@claude-ui/protocol";
 import { ASIDE_NO_EDIT } from "./aside.ts";
 import { DeniedRetryError, NO_AUTO_MODE } from "./denied-retry.ts";
-import { gap, type Engine, type EngineSession, type Reply, type Restored } from "./engine.ts";
+import { type CompactPlan, type Engine, type EngineSession, type Reply, type Restored } from "./engine.ts";
 import { DAEMON_SERVER } from "./daemon-mcp.ts";
 import { findCall, MCP_KEYS, mcpKeys, mcpName, mcpTimeoutMs, showDaemonCard, WORKER_START, type McpServerKey } from "./opencode-shared.ts";
 import { errorKey, errorText, firstLine } from "./opencode-errors.ts";
@@ -18,6 +19,7 @@ import { OpenCodeHttpError, type OpenCodeServer } from "./opencode-server.ts";
 import { contentBefore, type PatchPart, type SnapshotSource } from "./opencode-snapshot.ts";
 import { StopControl } from "./opencode-stop.ts";
 import { mapLimit } from "./session-scan.ts";
+import { configDir } from "./token.ts";
 import { markdownStyleSystem } from "./markdown-style.ts";
 import { visualizeSystem } from "./visualize.ts";
 import type { Session, SessionOpts, SessionSettings } from "./session.ts";
@@ -29,7 +31,7 @@ export const OPENCODE_PERMISSION_MODES: PermissionMode[] = ["config", "default",
 /** What OpenCode 1 has: every feature of the table except the Claude account features. */
 export const OPENCODE_SUPPORT: SupportTable = {
   shell: "supported", permissions: "supported", questions: "supported", interrupt: "supported", deniedRetry: { gap: NO_AUTO_MODE }, subagents: "supported", backgroundSubagents: "supported", inlineTask: "supported", forkRun: "supported", rewind: "supported", fileRewind: "supported", steering: "supported",
-  effort: "supported", aside: "supported", agents: "supported", contextUsage: "supported", planMeter: { gap: "OpenCode reports no plan usage." }, account: { gap: "OpenCode has no Claude account switch; providers sign in instead." }, providers: "supported", slashCommands: "supported", quickCompactInPlace: { gap: "OpenCode 1 has no API that cuts the history; an in-place compact is a follow-up (a direct database write)." },
+  effort: "supported", aside: "supported", agents: "supported", contextUsage: "supported", planMeter: { gap: "OpenCode reports no plan usage." }, account: { gap: "OpenCode has no Claude account switch; providers sign in instead." }, providers: "supported", slashCommands: "supported", quickCompactInPlace: "supported", quickCompactKeepsTasks: "supported",
 };
 /** What the config dialogs (MCP servers, skills, plugins) can do on OpenCode 1. */
 export const OPENCODE_CONFIG: ConfigCapabilities = { mcpScopes: ["project", "user"], pluginRemoveScopes: ["project", "user"], mcpTransports: ["stdio", "http"], skillStates: ["on", "ask", "off"], gaps: { mcpTools: "OpenCode does not list the tools of a server.", skillTokens: "OpenCode does not report a token count.", pluginSwitch: "OpenCode has no switch for a plugin. Uninstall removes it from opencode.json.", pluginUpdate: "OpenCode has no update for a plugin.", pluginCatalog: "OpenCode has no plugin catalog. Type an npm package or a path.", pluginRemoveScope: "A plugin found in a plugins folder (.opencode/plugins or ~/.config/opencode/plugins) is removed by deleting its file.", pluginStatus: "OpenCode reports no load result or error for a plugin.", marketplaces: "OpenCode has no marketplaces." } };
@@ -1529,7 +1531,7 @@ class OpenCodeSession implements EngineSession {
     const all = cut < 0 ? stored : stored.slice(0, cut);
     const at = all.findIndex((m) => m.info.id === id && m.info.role === "user");
     if (at < 0) throw new Error("unknown message");
-    const diffs = all.slice(at).flatMap((m) => (m.info.role === "user" ? (m.info.summary?.diffs ?? []) : []));
+    const diffs = all.slice(at).flatMap((m) => (m.info.role === "user" && typeof m.info.summary === "object" ? (m.info.summary.diffs ?? []) : []));
     const filesChanged = [...new Set(diffs.map((d) => d.file))];
     // The revert restores files and conversation together (no variant of either), so only `both`, or `conversation` when no file changed.
     const preview: RewindPreview = { filesChanged, insertions: diffs.reduce((n, d) => n + d.additions, 0), deletions: diffs.reduce((n, d) => n + d.deletions, 0), conversation: true, modes: filesChanged.length ? ["both"] : ["conversation"] };
@@ -1566,10 +1568,50 @@ class OpenCodeSession implements EngineSession {
   bashRunning = () => this.shellRun;
   /** A background subagent (task with `background`) still runs: the session shows as working while it is idle. */
   working = () => this.mapper.backgroundRunning();
-  takesQueued = () => this.session.currentState() === "idle" && this.session.pendingCount() === 0;
-  compactBlock = () => gapReason(OPENCODE_SUPPORT.quickCompactInPlace);
-  quickCompacting = () => false;
-  compactInPlace = async () => gap(OPENCODE_SUPPORT, "quickCompactInPlace");
+  takesQueued = () => this.session.currentState() === "idle" && this.session.pendingCount() === 0 && !this.compactingInPlace;
+
+  /** A quick compact in place runs (`compactInPlace`): prompts wait in the queue. */
+  private compactingInPlace = false;
+  quickCompacting = () => this.compactingInPlace;
+  /** A background subagent does not block it: the server runs on and the subagent reports to the same session (`quickCompactKeepsTasks`). */
+  compactBlock = () => (this.compactingInPlace ? "Quick compact running" : this.idleBlock());
+  private idleBlock = () => (this.session.currentState() !== "idle" || this.session.pendingCount() || this.shellRun ? "Turn running" : undefined);
+  /**
+   * Quick compact in place (docs/spec.md "Quick compact"): the queue is locked while `prepare` builds the digest; `append` writes it into OpenCode's database
+   * (quick-compact-opencode-db.ts; the server keeps running and sends no event for it), then the `compaction` part is emitted here. The digest's files get an
+   * always-allow rule, as a new-session quick compact's do.
+   */
+  async compactInPlace(prepare: () => Promise<CompactPlan | undefined>): Promise<boolean> {
+    const busy = (reason: string) => Object.assign(new Error(reason), { code: "quick_compact_busy" });
+    const block = this.compactBlock();
+    if (block) throw busy(block);
+    this.setCompacting(true);
+    try {
+      const plan = await prepare();
+      if (!plan) return false;
+      const late = this.idleBlock();
+      if (late) throw busy(late);
+      const rows = await plan.append();
+      this.revertAt = undefined;
+      this.session.emit({ type: "compaction", id: rows.summary, trigger: "manual", summary: plan.digest });
+      if (this.usage && plan.tokens !== undefined) {
+        const input = Math.round(plan.tokens);
+        this.usage = { ...this.usage, tokens: { input, output: 0, reasoning: 0, cache: { read: 0, write: 0 } } };
+        void this.emitUsage();
+      }
+      const digestFiles = join(configDir(), "quick-compact", "*");
+      if (!this.always.some((r) => r.permission === "external_directory" && r.pattern === digestFiles)) this.persist("external_directory", [digestFiles]);
+      return true;
+    } finally {
+      this.setCompacting(false);
+      // Queued prompts and worker notices start now: the state event kicks the queue.
+      this.session.setState(this.session.currentState());
+    }
+  }
+  private setCompacting(on: boolean) {
+    this.compactingInPlace = on;
+    this.session.emit({ type: "quick_compact", id: "quick_compact", running: on });
+  }
 }
 
 class OpenCodeEngineImpl implements Engine {

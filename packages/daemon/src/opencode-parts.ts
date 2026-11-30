@@ -1,6 +1,6 @@
 // OpenCode messages and events as Parts (docs/spec.md "OpenCode engine"): one stateful mapper for stored history and live events, so both
 // give the same part ids. User message = one `user_text` (id = message id); text/reasoning/tool part ids = the OpenCode part id; a tool call's id = its callID.
-import type { Part, ToolStatus, TodoItem } from "@claude-ui/protocol";
+import { quickCompactOf, type Part, type ToolStatus, type TodoItem } from "@claude-ui/protocol";
 import { errorText, type OpenCodeError } from "./opencode-errors.ts";
 import { FORK_TOOL } from "./opencode-fork.ts";
 
@@ -24,7 +24,7 @@ export type OpenCodePart = {
   tokens?: { input?: number; output?: number; reasoning?: number; cache?: { read?: number; write?: number } };
   cost?: number;
 };
-export type OpenCodeMessage = { info: { id: string; role: "user" | "assistant"; /** An assistant message: the user message it answers. */ parentID?: string; agent?: string; providerID?: string; modelID?: string; time?: { created?: number; completed?: number }; /** Why the step ended (`tool-calls`: the loop goes on). */ finish?: string; /** OpenCode's error of the message (a turn it aborted: `MessageAbortedError`). */ error?: OpenCodeError & { name: string }; summary?: { diffs?: { file: string; additions: number; deletions: number }[] }; tokens?: { input: number; output: number; reasoning: number; cache: { read: number; write: number } } }; parts: OpenCodePart[] };
+export type OpenCodeMessage = { info: { id: string; role: "user" | "assistant"; /** An assistant message: the user message it answers. */ parentID?: string; agent?: string; providerID?: string; modelID?: string; time?: { created?: number; completed?: number }; /** Why the step ended (`tool-calls`: the loop goes on). */ finish?: string; /** OpenCode's error of the message (a turn it aborted: `MessageAbortedError`). */ error?: OpenCodeError & { name: string }; /** A user message: its diff summary. An assistant message: `true` for a compaction summary. */ summary?: { diffs?: { file: string; additions: number; deletions: number }[] } | boolean; tokens?: { input: number; output: number; reasoning: number; cache: { read: number; write: number } } }; parts: OpenCodePart[] };
 export type OpenCodeTodo = { content: string; status: string };
 
 /** The error text of a tool OpenCode 1 refused: the user's rejection, or a permission rule that denies it. */
@@ -116,6 +116,9 @@ export class OpenCodeMapper {
   private readonly finishes = new Map<string, OpenCodePart>();
   /** Message ids of prompts this daemon sent: their echo adds nothing (user_text was emitted at once). */
   readonly own = new Set<string>();
+  /** User message id -> its `compaction` part id; summary assistant message id (`summary: true`) -> the user message it answers. */
+  private readonly compactions = new Map<string, string>();
+  private readonly summaries = new Map<string, string>();
 
   /** The call id of a child session, undefined for the root session. */
   parentOf = (sessionId: string | undefined) => (sessionId ? this.children.get(sessionId) : undefined);
@@ -186,6 +189,7 @@ export class OpenCodeMapper {
 
   message(info: OpenCodeMessage["info"], live = true): Part[] {
     this.roles.set(info.id, info.role);
+    if (info.role === "assistant" && info.parentID && info.summary === true) this.summaries.set(info.id, info.parentID);
     const early = this.early.get(info.id);
     this.early.delete(info.id);
     return early ? early.flatMap((p) => this.part(p, live)) : [];
@@ -206,6 +210,9 @@ export class OpenCodeMapper {
     if (role === "user") return this.userText(p);
     if (p.type === "text" || p.type === "reasoning") {
       if (p.type === "text" && (p.ignored || p.synthetic)) return [];
+      // A quick compact in place (quick-compact-opencode-db.ts): its summary is the digest, shown as the card on the compaction part, not as a reply.
+      const compaction = this.compactions.get(this.summaries.get(p.messageID ?? "") ?? "");
+      if (p.type === "text" && compaction && quickCompactOf(p.text ?? "")) return [{ type: "compaction", id: compaction, trigger: "manual", summary: p.text! }];
       const streaming = live && !!p.time?.start && !p.time.end;
       if (!p.text && !streaming) return [];
       const part = { type: p.type === "text" ? ("assistant_text" as const) : ("thinking" as const), id: p.id, text: p.text ?? "", streaming };
@@ -223,7 +230,7 @@ export class OpenCodeMapper {
 
   private userText(p: OpenCodePart): Part[] {
     // The marker OpenCode stores when it compacts (`/compact`, or its own auto compaction): the summary follows as an assistant message.
-    if (p.type === "compaction") return [{ type: "compaction", id: p.id, trigger: p.auto ? "auto" : "manual" }];
+    if (p.type === "compaction") return (this.compactions.set(p.messageID!, p.id), [{ type: "compaction", id: p.id, trigger: p.auto ? "auto" : "manual" }]);
     const id = p.messageID!;
     if (this.own.has(id) || (p.type !== "text" && p.type !== "file")) return [];
     const parts = this.userParts.get(id) ?? new Map<string, OpenCodePart>();

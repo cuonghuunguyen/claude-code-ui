@@ -1124,7 +1124,10 @@ export function App() {
   /** Sessions whose quick compact runs in place: the prompt box queues messages until it ends. */
   const [compactingIds, setCompactingIds] = useState<ReadonlySet<string>>(new Set());
   /** Quick compact gate of a session: from its live view, else its list state; the Engine decides whether a background task disables it or only asks. */
-  const compactGateFor = (id: string, listState?: string) => quickCompactGate(follows.views()[id], listState, !!capabilitiesOf(listRef.current.find((x) => x.id === id) ?? infos[id] ?? {}).quickCompactInPlace);
+  const compactGateFor = (id: string, listState?: string) => {
+    const caps = capabilitiesOf(listRef.current.find((x) => x.id === id) ?? infos[id] ?? {});
+    return quickCompactGate(follows.views()[id], listState, !!caps.quickCompactInPlace, !!caps.quickCompactKeepsTasks);
+  };
   const [compactConfirm, setCompactConfirm] = useState<string>();
   /** Quick compact entry (menu, slash command): refused while a turn runs; asks first when a background task would keep reporting to the source. */
   async function requestQuickCompact(sourceId: string) {
@@ -1150,7 +1153,9 @@ export function App() {
       setInfos((i) => ({ ...i, [r.session.id]: r.session }));
       await refreshList();
       open(r.session.id);
-      closeToast();
+      // The Engine compacts in place but could not here: say why the session is a new one.
+      if (r.fallback) setToast(tr("app.quickCompact.fallback", { reason: r.fallback }));
+      else closeToast();
     } catch (e) {
       closeToast();
       throw e;
@@ -2324,7 +2329,7 @@ export function App() {
                         onUpload={upload(() => ({ sessionId: s.id }), s.cwd)}
                         onPrompt={(text, images) => {
                           // A quick compact in place runs: the message waits in the daemon's queue and is sent when it ends.
-                          if (compactingIds.has(s.id)) return queueRequest({ type: "session.enqueue", sessionId: s.id, text, images });
+                          if (compactingIds.has(s.id) || v.compacting) return queueRequest({ type: "session.enqueue", sessionId: s.id, text, images });
                           // While the /clear runs the message waits: its bubble shows now, it is sent once the tab follows (or the /clear ends without).
                           if (!v.externalTurn && clearing(v, pend)) {
                             if (status !== "connected") return Promise.reject(new Error(`the daemon is ${status}`));
@@ -2363,7 +2368,7 @@ export function App() {
                         onShells={() => openShells(s.id)}
                         onAside={capabilitiesOf(s).fork ? (q) => openAside(s.id, q) : undefined}
                         onQuickCompact={() => requestQuickCompact(s.id)}
-                        quickCompacting={compactingIds.has(s.id)}
+                        quickCompacting={compactingIds.has(s.id) || !!v.compacting}
                         signalOnly={signalOnly}
                         onAnswer={answer}
                         connected={status === "connected"}

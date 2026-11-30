@@ -38,6 +38,7 @@ export type Part = { parentId?: string } & (
   | { type: "retract"; id: string; partIds: string[] }
   | { type: "session_cleared"; id: string; sessionId: string }
   | { type: "external_turn"; id: "external_turn"; running: boolean }
+  | { type: "quick_compact"; id: "quick_compact"; running: boolean }
   | { type: "auto_continue"; id: "auto_continue"; at: number | null }
   | { type: "limit_stop"; id: "limit_stop"; stopped: boolean; resetsAt?: number }
   | { type: "model_retry"; id: "model_retry"; retry: { attempt: number; message: string; next?: number } | null }

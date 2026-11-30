@@ -32,6 +32,7 @@ export const PROOFS: Record<Feature, Proof> = {
   planMeter: { flagOnly: "Plan usage is read per Claude account by the daemon (plan-usage.ts), not by a Session." },
   account: { flagOnly: "The account is a daemon setting chosen when a query starts, not a Session behaviour." },
   providers: { flagOnly: "Provider sign-in and the model list are catalogue calls per Side, not a Session behaviour." },
-  quickCompactInPlace: { flagOnly: "Quick compact is a catalogue call (quickCompact) that stops the CLI and appends to its transcript, not a call of the running EngineSession; no recording shows it." },
+  quickCompactInPlace: { flagOnly: "Quick compact is a catalogue call (quickCompact) that writes the session's store (Claude: appends to the transcript of the stopped CLI; OpenCode 1: inserts rows into opencode.db), not a call of the running EngineSession; no recording shows it." },
+  quickCompactKeepsTasks: { flagOnly: "Whether background tasks survive the compact follows from how it is written (Claude stops the CLI; OpenCode 1 writes the database while its server runs on); no recording shows it." },
   slashCommands: { flagOnly: "Nothing reads the flag: the web app offers the `/` menu from the session's `commands` part, whatever the flag says. Removing it changes the wire type (its own issue)." },
 };

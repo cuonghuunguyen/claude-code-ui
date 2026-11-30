@@ -32,6 +32,8 @@ export type SessionView = {
   contextUsage?: ContextUsage;
   /** A terminal CLI turn runs in this session (external_turn): the prompt box sends nothing until it ends. */
   externalTurn?: boolean;
+  /** A quick compact in place runs in this session (quick_compact), started from any tab: the prompt box queues messages until it ends. */
+  compacting?: boolean;
   /** A continue is scheduled at this time (ms) after a usage limit (auto_continue); undefined = none. */
   continueAt?: number;
   /** The last turn ended at the usage limit (limit_stop), with or without a scheduled continue; undefined = none. */
@@ -74,14 +76,16 @@ export const shownState = (s: SessionView | undefined) => ((s?.externalTurn || s
 
 /**
  * Quick compact gate of a session: "turn" while a turn runs or waits for input (the digest would miss it); when idle but a background task of the session still runs:
- * "task" for an Engine that compacts in place (`inPlace`; the CLI stops, and its tasks end), "background" for one that makes a new session (that task keeps reporting here: the caller confirms);
+ * "task" for an Engine that compacts in place but ends the tasks (`inPlace` without `keepsTasks`: the Claude CLI stops), nothing for one whose tasks survive the compact
+ * in place (`keepsTasks`: they keep reporting to the same session), "background" for one that makes a new session (that task keeps reporting here: the caller confirms);
  * undefined otherwise. "turn" and "task" disable Quick compact. `listState` covers a session with no view yet.
  */
 export type QuickCompactGate = "turn" | "task" | "background";
-export function quickCompactGate(s: SessionView | undefined, listState?: string, inPlace?: boolean): QuickCompactGate | undefined {
+export function quickCompactGate(s: SessionView | undefined, listState?: string, inPlace?: boolean, keepsTasks?: boolean): QuickCompactGate | undefined {
   const state = s?.state ?? listState;
   if (state === "running" || state === "needs_input" || s?.externalTurn) return "turn";
-  return s?.working ? (inPlace ? "task" : "background") : undefined;
+  if (!s?.working) return undefined;
+  return inPlace ? (keepsTasks ? undefined : "task") : "background";
 }
 
 export function applyEvent(s: SessionView, e: Event): SessionView {
@@ -117,6 +121,7 @@ export function applyEvent(s: SessionView, e: Event): SessionView {
     return { ...s, lastSeq: e.seq, order: s.order.filter((id) => !gone.has(id)), parts, aux: s.aux.filter((a) => !gone.has(a.part.id)) };
   }
   if (part.type === "external_turn") return { ...s, lastSeq: e.seq, externalTurn: part.running };
+  if (part.type === "quick_compact") return { ...s, lastSeq: e.seq, compacting: part.running };
   if (part.type === "prompt_queue") return { ...s, lastSeq: e.seq, queue: part.items.length ? { items: part.items, ...(part.held && { held: part.held }) } : undefined };
   if (part.type === "auto_continue") return { ...s, lastSeq: e.seq, continueAt: part.at ?? undefined };
   if (part.type === "limit_stop") return { ...s, lastSeq: e.seq, limitStop: part.stopped ? { ...(part.resetsAt && { resetsAt: part.resetsAt }) } : undefined };

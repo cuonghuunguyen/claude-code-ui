@@ -668,7 +668,7 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
       if (now === "running" || now === "needs_input" || source.externalTurnRunning()) throw Object.assign(new Error("Turn running"), { code: "quick_compact_busy" });
       orchestration.handOver(source.id, id, true);
       broadcast({ type: "sessions.changed" });
-      return r.reply({ session: s.info(), tokens: res.tokens, summarised: res.summarised } satisfies QuickCompactResult);
+      return r.reply({ session: s.info(), tokens: res.tokens, summarised: res.summarised, ...(res.fallback && { fallback: res.fallback }) } satisfies QuickCompactResult);
     } catch (e) {
       if (id) {
         const err = await deleteSessionById(id, true).catch(() => undefined);

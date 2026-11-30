@@ -78,8 +78,8 @@ export interface EngineCatalogue {
   delete(id: string, at: { cwd: string; transcript: boolean }): Promise<void>;
   /** A fork of the session for an Aside, or the reason there is none. Throws when the fork failed. */
   forkForAside(owner: Session, title: string): Promise<{ id: string } | { unavailable: string }>;
-  /** Quick compact (docs/spec.md "Quick compact"): a new session whose first message is the digest of `source`, or, when the Engine has `quickCompactInPlace`, the digest written into `source` itself (the returned `id` is `source.id`); the reason there is none otherwise. Throws when it failed; `code: "quick_compact_busy"` for a refusal with a reason. */
-  quickCompact(source: Session): Promise<{ id: string; tokens: number; summarised: boolean } | { unavailable: string }>;
+  /** Quick compact (docs/spec.md "Quick compact"): a new session whose first message is the digest of `source`, or, when the Engine has `quickCompactInPlace`, the digest written into `source` itself (the returned `id` is `source.id`; OpenCode 1 makes a new session with `fallback` when its database does not match); the reason there is none otherwise. Throws when it failed; `code: "quick_compact_busy"` for a refusal with a reason. */
+  quickCompact(source: Session): Promise<{ id: string; tokens: number; summarised: boolean; /** In place was not possible on this install: why (a new session was made). */ fallback?: string } | { unavailable: string }>;
   commands(cwd: string): Promise<SlashCommand[]>;
   agents(cwd: string): Promise<{ agents: { name: string; description?: string }[]; subagents?: { name: string; description?: string }[] }>;
   models(cwd?: string): Promise<ModelInfo[]>;

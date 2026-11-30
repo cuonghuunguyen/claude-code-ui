@@ -141,6 +141,20 @@ describe("OpenCodeMapper (live)", () => {
     expect(m.message({ id: "msg_c2", role: "user" })).toEqual([{ type: "compaction", id: "prt_c2", trigger: "auto" }]);
   });
 
+  it("a quick compact in place restores as one compaction part with the digest (the card), not as a reply; OpenCode's own summary stays a reply", () => {
+    const digest = "[claude-ui quick compact] source=ses_x\nDigest: codeword BETA-9.";
+    const msgs = (text: string) => [
+      { info: { id: "msg_c", role: "user" as const }, parts: [{ id: "prt_c", type: "compaction", auto: false }] },
+      { info: { id: "msg_s", role: "assistant" as const, parentID: "msg_c", summary: true, finish: "stop" }, parts: [{ id: "prt_s", type: "text", text, time: { start: 1, end: 1 } }] },
+    ];
+    const parts = openCodeParts(msgs(digest));
+    expect(parts).toEqual([
+      { type: "compaction", id: "prt_c", trigger: "manual" },
+      { type: "compaction", id: "prt_c", trigger: "manual", summary: digest },
+    ]);
+    expect(openCodeParts(msgs("Summary of the conversation"))).toEqual([{ type: "compaction", id: "prt_c", trigger: "manual" }, { type: "assistant_text", id: "prt_s", text: "Summary of the conversation", streaming: false }]);
+  });
+
   it("step-finish tokens and cost are summed per turn", () => {
     const m = ready();
     m.part({ id: "prt_s1", messageID: "msg_a", type: "step-finish", tokens: { input: 10, output: 2, reasoning: 1, cache: { read: 5, write: 3 } }, cost: 0.5 });

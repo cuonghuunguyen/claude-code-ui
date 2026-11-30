@@ -95,8 +95,12 @@ export interface EngineSession {
   /** A quick compact in place runs: prompts wait in the queue. */
   quickCompacting(): boolean;
   /**
-   * Quick compact in place: locks the queue, runs `prepare` (the digest), stops the runtime, calls the plan's `append` (the catalogue writes the digest into the transcript; it throws to abort) and resumes the same session ID; false when `prepare` returns nothing.
+   * Quick compact in place: locks the queue (a `quick_compact` part tells every tab), runs `prepare` (the digest), stops the runtime where it must (Claude), calls the plan's
+   * `append` (the catalogue writes the digest into the session's store; it throws to abort), emits the `compaction` part and opens the queue; false when `prepare` returns nothing.
    * Throws `quick_compact_busy` (code) with the reason when `compactBlock()` says so. An Engine whose flag is a gap throws its reason.
    */
-  compactInPlace(prepare: () => Promise<{ digest: string; append: () => Promise<{ summary: string; ack: string }> } | undefined>): Promise<boolean>;
+  compactInPlace(prepare: () => Promise<CompactPlan | undefined>): Promise<boolean>;
 }
+
+/** What a quick compact in place writes (`EngineSession.compactInPlace`). `append` returns the id of the `compaction` part (`summary`) and of the last row written (`ack`). */
+export type CompactPlan = { digest: string; /** The digest's size: the context usage after the compact. */ tokens?: number; append: () => Promise<{ summary: string; ack: string }> };
