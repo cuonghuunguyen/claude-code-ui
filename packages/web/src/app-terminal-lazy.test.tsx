@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // @module-tag regression
 // @vitest-environment jsdom
 // GH-374: the terminal panel is code split (React.lazy). Its first mount in a page load suspends and commits after the render that

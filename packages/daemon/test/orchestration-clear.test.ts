@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // @module-tag regression
 // GH-334 regression tests (from the PR #348 review). Unit level: createOrchestration with fake deps.
 import { describe, expect, it } from "vitest";

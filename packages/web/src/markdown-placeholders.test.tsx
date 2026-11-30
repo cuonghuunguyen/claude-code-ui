@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // @module-tag regression
 // @vitest-environment jsdom
 import { act, createElement } from "react";

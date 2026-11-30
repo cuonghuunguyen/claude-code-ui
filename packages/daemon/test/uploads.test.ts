@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // @module-tag regression
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

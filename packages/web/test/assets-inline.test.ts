@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // @module-tag regression
 import { describe, expect, it } from "vitest";
 import { assetsInlineLimit } from "../assets-inline.ts";

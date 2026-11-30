@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // @module-tag regression
 // GH-298: file search and the read-only git scan of a UNC WSL project go through the git runner, pinned (#317).
 import { execFileSync } from "node:child_process";

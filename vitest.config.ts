@@ -33,7 +33,7 @@ export default defineConfig({
     // A change to a file every test depends on without importing it (setup, lockfile, tsconfig, fixtures) reruns the whole suite. Anchored at the repo root:
     // a bare `**/x` never matches below a dot folder (picomatch), and the worktrees of agents live in `.claude/worktrees/`, where even Vitest's default
     // `**/package.json` would not fire.
-    forceRerunTriggers: ["**/package.json", "**/package-lock.json", "**/{vitest,vite}.config.*", "**/tsconfig*.json", "**/vitest.*.ts", "packages/*/test/fixtures/**"].map(
+    forceRerunTriggers: ["**/package.json", "**/package-lock.json", "**/{vitest,vite}.config.*", "**/tsconfig*.json", "**/vitest.*.ts", "packages/*/test/fixtures/**", ".github/workflows/tests.yml"].map(
       (p) => ROOT_GLOB + p,
     ),
     // An undeclared tag fails the run (strictTags, the default). A test file without a keep-group tag fails it too (check below).

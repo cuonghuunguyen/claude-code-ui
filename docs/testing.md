@@ -64,7 +64,7 @@ Every test carries at least one keep-group tag. `vitest.config.ts` declares the 
 | `smoke` | Speed | A fast check of the core of a critical journey. |
 
 - File level by default: `// @module-tag user-visible` at the top of the file. A file may carry several.
-- `regression` at file level only when every test of the file is one; otherwise on the regression test itself (`it("…", { tags: ["regression"] }, …)`) or on its `describe`, next to the file's `user-visible` or `contract`. A regression test is found by the issue it names (test name, the comment above it, its `describe`) having the `bug` label, or by the commit that last wrote its call line being a fix (subject `fix…`, or `GH-<n>` with the `bug` label).
+- `regression` is added next to the file's `user-visible` or `contract`, never instead of it: at file level only when every test of the file is one; otherwise on the regression test itself (`it("…", { tags: ["regression"] }, …)`) or on its `describe`. A regression test is found by the issue it names (test name, the comment above it, its `describe`) having the `bug` label, or by the commit that last wrote its call line being a fix (subject `fix…`, or `GH-<n>` with the `bug` label).
 - A `describe` or a single test that differs adds its own: `describe("…", { tags: ["regression"] }, …)`. Tags add up; a test cannot drop a file tag. A file whose tests belong to different groups tags each `describe` instead of the file.
 - `smoke` is on a few fast files (1 s or less each in a full run), one per covered critical journey: send (`first-send`), permission (`permission.test.tsx`), commit (`commit-box`), stash (`git-stash.test.tsx`), worktree (`create-worktree`), find in files (`find-in-files.test.ts`), terminal (`terminals`), SSH reattach (`ssh-reattach`), OpenCode providers and login (`opencode-providers.test.ts`). `--tags-filter=smoke` runs them in seconds.
 - A test with no keep-group tag is a prune candidate. `npm run test:untagged` lists them (expected: none).
@@ -91,7 +91,7 @@ Every test carries at least one keep-group tag. `vitest.config.ts` declares the 
 
 | Trigger | Runs |
 |---|---|
-| Pull request | `npm run typecheck`, then `vitest run --changed origin/<base>` (same selection as `test:branch`; a `forceRerunTriggers` file in the diff runs the full suite) |
+| Pull request | `npm run typecheck`, then `vitest run --changed origin/<base>` (same selection as `test:branch`; a `forceRerunTriggers` file in the diff, the workflow file included, runs the full suite) |
 | Push to a `release-*` branch, a `v*` tag, manual run | `npm run typecheck`, then `npm test` (full suite) |
 
 No nightly full run. E2E (`npm run e2e`) does not run in CI.

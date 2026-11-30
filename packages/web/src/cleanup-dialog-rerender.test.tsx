@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // @module-tag regression
 // @vitest-environment jsdom
 import type { SessionListItem, Worktree, WorktreeStatusResult } from "@claude-ui/protocol";

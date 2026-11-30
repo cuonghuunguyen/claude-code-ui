@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // @module-tag regression
 import { expect, it } from "vitest";
 import { DRAFT_TOKEN } from "@claude-ui/protocol";
