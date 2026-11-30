@@ -2323,6 +2323,8 @@ export function App() {
                         onEffort={(effort) => configure({ type: "session.setEffort", sessionId: s.id, effort })}
                         onUpload={upload(() => ({ sessionId: s.id }), s.cwd)}
                         onPrompt={(text, images) => {
+                          // A quick compact in place runs: the message waits in the daemon's queue and is sent when it ends.
+                          if (compactingIds.has(s.id)) return queueRequest({ type: "session.enqueue", sessionId: s.id, text, images });
                           // While the /clear runs the message waits: its bubble shows now, it is sent once the tab follows (or the /clear ends without).
                           if (!v.externalTurn && clearing(v, pend)) {
                             if (status !== "connected") return Promise.reject(new Error(`the daemon is ${status}`));

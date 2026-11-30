@@ -1239,35 +1239,46 @@ export class ClaudeSession implements EngineSession {
   /** Quick compact in place needs a stopped CLI: a turn, a background task (it ends with the CLI) or a second compact refuses it. */
   compactBlock(): string | undefined {
     if (this.compactingInPlace) return "Quick compact running";
+    return this.idleBlock();
+  }
+
+  private idleBlock(): string | undefined {
     if (this.session.currentState() !== "idle" || this.session.pendingCount() || this.rewinding || this.externalTurn || this.bashRun) return "Turn running";
     if (this.working()) return "Background task running";
     return undefined;
   }
 
   /**
-   * Quick compact in place (docs/spec.md "Quick compact"): the CLI is stopped, `append` writes the compact into the transcript (it throws to abort,
-   * nothing is written then) and the next prompt resumes the same session ID in a new CLI. Prompts sent meanwhile wait in the queue.
+   * Quick compact in place (docs/spec.md "Quick compact"). The queue lock holds from the start: `prepare` (the catalogue builds the digest, up to minutes with a summary
+   * model) runs locked, so prompts and orchestration notices sent meanwhile wait in the queue. Then the CLI is stopped, `plan.append` writes the compact into the transcript
+   * (it throws to abort, nothing is written then) and the next prompt resumes the same session ID in a new CLI. `prepare` returns undefined when there is nothing to compact (false).
    */
-  async compactInPlace(o: { digest: string; append: () => Promise<{ summary: string; ack: string }> }): Promise<void> {
+  async compactInPlace(prepare: () => Promise<{ digest: string; append: () => Promise<{ summary: string; ack: string }> } | undefined>): Promise<boolean> {
     const busy = (reason: string) => Object.assign(new Error(reason), { code: "quick_compact_busy" });
     const block = this.compactBlock();
     if (block) throw busy(block);
     this.compactingInPlace = true;
     try {
+      const plan = await prepare();
+      if (!plan) return false;
+      // Locked since the start, so only a turn that was already on its way (a sync, a bash command) can show up.
+      const late = this.idleBlock();
+      if (late) throw busy(late);
       // The CLI writes its exit metadata first: rows appended before it exited would sit before them and the CLI could skip them.
       const exited = this.driving;
       this.dropQuery();
       await Promise.race([exited, new Promise((r) => setTimeout(r, 5000).unref())]);
       // A terminal CLI with the session open keeps writing on the old chain: its next turn would skip the compact.
       if (this.opts.cliTurnRunning?.(this.id) || this.opts.heldElsewhere?.(this.id)) throw busy("Open in a terminal CLI");
-      const rows = await o.append();
+      const rows = await plan.append();
       this.known.add(rows.summary);
       this.known.add(rows.ack);
       this.timeline.push(rows.summary, rows.ack);
       this.lastAssistant = rows.ack;
       this.resumeAt = undefined;
-      this.session.emit({ type: "compaction", id: rows.summary, trigger: "manual", summary: o.digest });
+      this.session.emit({ type: "compaction", id: rows.summary, trigger: "manual", summary: plan.digest });
       void this.refreshUsage();
+      return true;
     } finally {
       this.compactingInPlace = false;
       // Queued prompts and worker notices start now: the state event kicks the queue.

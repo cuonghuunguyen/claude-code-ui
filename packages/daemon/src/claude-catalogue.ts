@@ -308,14 +308,7 @@ export function createClaudeCatalogue(ctx: CatalogueContext, d: ClaudeDeps): Eng
       const busy = (reason: string) => Object.assign(new Error(reason), { code: "quick_compact_busy" });
       const block = source.compactBlock();
       if (block) throw busy(block);
-      let main: Awaited<ReturnType<typeof d.readTranscript>>["main"] = [];
-      try {
-        if (!source.untitled()) main = (await d.readTranscript(source.id, source.cwd)).main;
-      } catch (e) {
-        throw new Error(`Could not read the session: ${(e as Error).message}`);
-      }
-      const { earlier, events } = claudeDigestEvents(main);
-      if (!events.length) return { unavailable: "Quick compact needs a reply in this session first" };
+      let result: { tokens: number; summarised: boolean } | undefined;
       const upload = d.uploadDir?.(source.id);
       if (!upload) throw new Error("no uploads folder for the session");
       // A folder per compact: an earlier digest, folded into this one, still names its own files.
@@ -323,23 +316,35 @@ export function createClaudeCatalogue(ctx: CatalogueContext, d: ClaudeDeps): Eng
       const outDir = join(upload, "quick-compact", boundary);
       const dir = d.transcriptCwd(source.id, source.cwd);
       const file = transcriptFile(d.projectsDir, dir, source.id);
-      const model = source.info().model;
-      const usage = source.contextUsage();
-      const window = usage?.maxTokens ?? (/\[1m\]/i.test(model) ? 1_000_000 : 200_000);
       try {
-        const sourceTitle = await title(source);
-        const digest = await fitCap({ sessionId: source.id, title: sourceTitle, transcript: file, outDir, ...(earlier && { earlier }), events }, capOf(window), claudeSummarise({ cwd: source.cwd, env: d.claudeEnvFor?.(source.cwd) }));
-        writeDigestFiles(outDir, digest.files);
-        // A turn or background task that started while the digest was built is not in it: the stop of the CLI checks again.
-        await source.compactInPlace({
-          digest: digest.text,
-          append: async () => {
-            const rows = inPlaceRows({ id: source.id, cwd: dir, lastUuid: await lastChainUuid(file), digest: digest.text, preTokens: usage?.totalTokens ?? Math.round(digest.tokens), now: new Date(), boundary });
-            await appendFile(file, rows.text);
-            return rows;
-          },
+        // The digest is built under the session's queue lock: a prompt sent meanwhile waits and is not in the digest.
+        const done = await source.compactInPlace(async () => {
+          let main: Awaited<ReturnType<typeof d.readTranscript>>["main"] = [];
+          try {
+            if (!source.untitled()) main = (await d.readTranscript(source.id, source.cwd)).main;
+          } catch (e) {
+            throw new Error(`Could not read the session: ${(e as Error).message}`);
+          }
+          const { earlier, events } = claudeDigestEvents(main);
+          if (!events.length) return undefined;
+          const model = source.info().model;
+          const usage = source.contextUsage();
+          const window = usage?.maxTokens ?? (/\[1m\]/i.test(model) ? 1_000_000 : 200_000);
+          const sourceTitle = await title(source);
+          const digest = await fitCap({ sessionId: source.id, title: sourceTitle, transcript: file, outDir, ...(earlier && { earlier }), events }, capOf(window), claudeSummarise({ cwd: source.cwd, env: d.claudeEnvFor?.(source.cwd) }));
+          writeDigestFiles(outDir, digest.files);
+          result = { tokens: digest.tokens, summarised: digest.summarised };
+          return {
+            digest: digest.text,
+            append: async () => {
+              const rows = inPlaceRows({ id: source.id, cwd: dir, lastUuid: await lastChainUuid(file), digest: digest.text, preTokens: usage?.totalTokens ?? Math.round(digest.tokens), now: new Date(), boundary });
+              await appendFile(file, rows.text);
+              return rows;
+            },
+          };
         });
-        return { id: source.id, tokens: digest.tokens, summarised: digest.summarised };
+        if (!done || !result) return { unavailable: "Quick compact needs a reply in this session first" };
+        return { id: source.id, ...result };
       } catch (e) {
         rmSync(outDir, { recursive: true, force: true });
         throw e;

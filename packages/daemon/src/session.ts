@@ -413,8 +413,8 @@ export class Session {
   quickCompacting() {
     return this.run.quickCompacting();
   }
-  compactInPlace(o: Parameters<EngineSession["compactInPlace"]>[0]) {
-    return this.run.compactInPlace(o);
+  compactInPlace(prepare: Parameters<EngineSession["compactInPlace"]>[0]) {
+    return this.run.compactInPlace(prepare);
   }
   /** The Claude login or account changed: the live CLI is replaced at the end of the running turn. */
   get staleLogin() {
