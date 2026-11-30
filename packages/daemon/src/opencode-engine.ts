@@ -11,7 +11,7 @@ import { DAEMON_SERVER, ToolError } from "./daemon-mcp.ts";
 import { findCall, MCP_KEYS, mcpKeys, mcpName, mcpTimeoutMs, showDaemonCard, WORKER_START, wild, type McpServerKey } from "./opencode-shared.ts";
 import { errorKey, errorText, firstLine } from "./opencode-errors.ts";
 import { ascending } from "./opencode-id.ts";
-import { INLINE_SYSTEM, InlineCollector, clip, inlineTools, lastAssistantText } from "./opencode-inline.ts";
+import { INLINE_SYSTEM, InlineCollector, clip, inlinePermission, lastAssistantText } from "./opencode-inline.ts";
 import { INLINE_BACKGROUND_TIMEOUT_MS, INLINE_ENDED_KEEP, INLINE_ENDED_KEEP_MS, INLINE_TIMEOUT_MS, withDenials, type ForkResult, type ForkSpec, type InlineHooks, type InlineResult, type InlineSpec, type InlineTaskOutput } from "./inline-types.ts";
 import { FORK_PREAMBLE, forkAt } from "./opencode-fork.ts";
 import { mapTool, openCodeParts, OpenCodeMapper, type OpenCodeMessage, type OpenCodeTodo } from "./opencode-parts.ts";
@@ -1059,8 +1059,10 @@ class OpenCodeSession implements EngineSession {
       const model = await this.inlineModel(spec, hooks);
       const agent = await this.agentName();
       const own = await this.agentPermission(agent).catch(() => [] as Rule[]);
-      // The parent's mode, agent denials and "always" rules; no claude-ui or orchestration tools (modeBlock hides both without own rules): no recursion.
-      const permission = modeBlock(this.permissionMode, this.always, denialsOf(own), { agent, readOnly: this.readOnly(), ...(this.permissionMode === "config" && { config: own }), ...(this.permissionMode === "dontAsk" && { agentAsks: own.filter((a) => a.action === "ask") }) });
+      // The agent's rules, then the parent's mode, agent denials and "always" rules, applied to the granted tools only: no other tool, so no claude-ui or
+      // orchestration tool (no recursion).
+      const block = modeBlock(this.permissionMode, this.always, denialsOf(own), { agent, readOnly: this.readOnly(), ...(this.permissionMode === "config" && { config: own }), ...(this.permissionMode === "dontAsk" && { agentAsks: own.filter((a) => a.action === "ask") }) });
+      const permission = inlinePermission(spec, [...own, ...block]);
       const row = await this.server.request<{ id: string }>("/session", { method: "POST", directory: this.cwd, timeoutMs: 0, body: { parentID: this.id, title: `Inline: ${spec.title}`.slice(0, 80), permission } });
       childId = row.id;
       const collector = (col = new InlineCollector(childId));
@@ -1108,7 +1110,7 @@ class OpenCodeSession implements EngineSession {
         method: "POST",
         directory: this.cwd,
         timeoutMs: 0,
-        body: { messageID, ...(model && { model }), system: INLINE_SYSTEM, tools: inlineTools(spec), parts: [{ id: ascending("prt"), type: "text", text: spec.text }] },
+        body: { messageID, ...(model && { model }), system: INLINE_SYSTEM, parts: [{ id: ascending("prt"), type: "text", text: spec.text }] },
       });
       const end = await outcome;
       if (end.status !== "done" && end.status !== "error") await this.server.request(`/session/${childId}/abort`, { method: "POST", directory: this.cwd }).catch(() => undefined);

@@ -1,4 +1,5 @@
 // OpenCode inline task (GH-734, docs/spec.md "Inline tasks"): OpenCodeSession.inlineTask against a scripted OpenCode server (request + event stream), no process.
+import { wild } from "../src/opencode-shared.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Part } from "@claude-ui/protocol";
 import { createOpenCodeEngine } from "../src/opencode-engine.ts";
@@ -17,7 +18,7 @@ const step = (id: string, extra: Record<string, unknown> = {}) => ({ id, type: "
 const text = (id: string, t: string, messageID = "msg_a1") => ({ id, type: "text", sessionID: "ses_child", messageID, text: t, time: { start: 1, end: 2 } });
 const toolPart = (id: string, tool: string, input: Record<string, unknown>) => ({ id, type: "tool", sessionID: "ses_child", messageID: "msg_a1", callID: `c_${id}`, tool, state: { status: "completed", input, output: "ok", time: { start: 1, end: 2 } } });
 
-function rig(o: { history?: unknown[]; state?: string; smallModel?: string; script?: (path: string, body: any, emit: (p: Payload) => void) => void; hooks?: Partial<SessionOpts> } = {}) {
+function rig(o: { agent?: unknown[]; history?: unknown[]; state?: string; smallModel?: string; script?: (path: string, body: any, emit: (p: Payload) => void) => void; hooks?: Partial<SessionOpts> } = {}) {
   const calls: Call[] = [];
   let abortHook: (() => void) | undefined;
   const handlers = new Set<{ event: (d: string | undefined, p: Payload) => void; resync: () => void }>();
@@ -30,7 +31,7 @@ function rig(o: { history?: unknown[]; state?: string; smallModel?: string; scri
       if (method === "POST" && path.endsWith("/abort")) return abortHook?.(), true;
       if (method === "POST" && path.endsWith("/prompt_async")) return o.script?.(path, r.body, emit), undefined;
       if (path === "/config") return o.smallModel ? { small_model: o.smallModel } : {};
-      if (path === "/agent") return [{ name: "build", permission: [] }];
+      if (path === "/agent") return [{ name: "build", permission: o.agent ?? [] }];
       if (path === "/command") return [];
       if (path.endsWith("/message")) return [];
       return undefined;
@@ -66,7 +67,7 @@ const hooks = (signal = new AbortController().signal) => ({ signal, input: INPUT
 afterEach(() => vi.useRealTimers());
 
 describe("OpenCode inline task", () => {
-  it("creates a child session of the parent and prompts it with model, system, tools map and the text", async () => {
+  it("creates a child session of the parent with only the granted tools and prompts it with model, system and the text", async () => {
     const r = rig({
       smallModel: "acme/small",
       script: (_p, _b, emit) => queueMicrotask(() => (asst(emit), part(emit, text("prt_t", "found it")), part(emit, step("prt_s1", { reason: "stop" })), idle(emit))),
@@ -75,15 +76,47 @@ describe("OpenCode inline task", () => {
     const res = await r.run.inlineTask(spec({ tools: ["Grep", "Read"], mcp: ["playwright", "mcp__docs__search"] }), hooks());
     const create = r.sent("/session").find((c) => c.path === "/session")!;
     expect(create.body).toMatchObject({ parentID: "ses_parent", title: "Inline: find foo" });
-    expect(create.body.permission.length).toBeGreaterThan(0);
+    expect(create.body.permission).toEqual([{ permission: "*", pattern: "*", action: "deny" }, { permission: "playwright_*", pattern: "*", action: "allow" }, { permission: "docs_search", pattern: "*", action: "allow" }]);
     const prompt = r.sent("/prompt_async")[0]!;
     expect(prompt.path).toBe("/session/ses_child/prompt_async");
     expect(prompt.body.model).toEqual({ providerID: "acme", modelID: "small" });
     expect(prompt.body.parts).toEqual([{ id: expect.stringMatching(/^prt_/), type: "text", text: "find foo" }]);
     expect(prompt.body.system).toEqual(expect.any(String));
-    expect(prompt.body.tools).toEqual({ "*": false, grep: true, read: true, "playwright_*": true, docs_search: true });
+    expect(prompt.body).not.toHaveProperty("tools");
     expect(res).toMatchObject({ status: "done", text: "found it", model: "acme/small", turns: 1, tokens: { input: 100, output: 10, cacheRead: 5, cacheWrite: 1 }, filesChanged: [] });
     expect(res.costUsd).toBeCloseTo(0.001);
+  });
+
+  it("a granted tool keeps the parent's ask: rules at create, no tools map (GH-1098)", async () => {
+    // OpenCode 1 turns a prompt's tools map into allow rules that replace the session's rules: Bash then ran without asking in Ask before edits.
+    const agent = [
+      { permission: "*", pattern: "*", action: "allow" },
+      { permission: "b*", pattern: "rm *", action: "deny" },
+      { permission: "ba?h", pattern: "git push *", action: "deny" },
+      { permission: "*_delete", pattern: "*", action: "deny" },
+      { permission: "*delete*", pattern: "*", action: "ask" },
+      { permission: "jira_create_issue", pattern: "*", action: "deny" },
+      { permission: "*_get*", pattern: "*", action: "ask" },
+      { permission: "*_get*", pattern: "*", action: "deny" },
+    ];
+    const r = rig({ agent, script: (_p, _b, emit) => queueMicrotask(() => idle(emit)) });
+    r.callRunning();
+    await r.run.inlineTask(spec({ tools: ["Bash", "Write"], mcp: ["jira", "mcp__gh__get_issue"] }), hooks());
+    expect(r.sent("/prompt_async")[0]!.body).not.toHaveProperty("tools");
+    const rules: { permission: string; pattern: string; action: string }[] = r.sent("/session").find((c) => c.path === "/session")!.body.permission;
+    const last = (tool: string) => [...rules].reverse().find((x) => x.pattern === "*" && (x.permission === "*" || x.permission === tool))?.action;
+    expect([last("bash"), last("edit"), last("webfetch"), last("read")]).toEqual(["ask", "ask", "deny", "deny"]);
+    // A wildcard rule of the agent holds for the grant it matches (`?` is one character, as in OpenCode).
+    expect(rules).toContainEqual({ permission: "bash", pattern: "rm *", action: "deny" });
+    expect(rules).toContainEqual({ permission: "bash", pattern: "git push *", action: "deny" });
+    // One partly overlapping a granted server: its deny holds as it is, its ask asks for the whole server.
+    expect(rules).toContainEqual({ permission: "*_delete", pattern: "*", action: "deny" });
+    expect(rules.findIndex((x) => x.permission === "jira_*" && x.action === "ask")).toBeGreaterThan(rules.findIndex((x) => x.permission === "jira_*" && x.action === "allow"));
+    // A rule matching one granted tool fully (`*_get*`, `gh_get_issue`) still holds for the server it partly overlaps.
+    const decide = (tool: string) => [...rules].reverse().find((x) => x.pattern === "*" && wild(x.permission, tool))?.action;
+    expect([decide("jira_get_issue"), decide("gh_get_issue")]).toEqual(["deny", "deny"]);
+    // That ask does not undo an earlier deny inside the server.
+    expect([...rules].reverse().find((x) => x.pattern === "*" && (x.permission === "jira_create_issue" || x.permission === "jira_*"))?.action).toBe("deny");
   });
 
   it("model: explicit input wins, then the openCodeModel hook, then small_model, then the parent's model (none when default)", async () => {
