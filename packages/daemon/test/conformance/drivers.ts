@@ -30,10 +30,16 @@ export type Run = {
   settle(): Promise<void>;
   /** Settles when a part event satisfies `match`; fails after the timeout. */
   waitFor(what: string, match: (part: Event["part"]) => boolean): Promise<void>;
+  /** Settles when `done()` is true; fails after the timeout. */
+  waitUntil(what: string, done: () => boolean): Promise<void>;
   /** Bash mode: runs `command` in the session cwd and settles when it ended. */
   bash(command: string): Promise<void>;
   /** Runs an inline task for the running `inline_task` call of the turn (the daemon tool calls the engine this way) and returns its result. */
   inline(text: string): Promise<InlineResult>;
+  /** The same as a background run (`run_in_background`, GH-1075): settles when the run ended, the engine having shown the card's final result and sent the end notice. */
+  inlineBackground(text: string): Promise<InlineResult>;
+  /** The end notices (`<task-notification>` texts) the engine sent into the conversation, in order. */
+  notices(): string[];
   /** The bodies of the requests the adapter sent to the OpenCode server (its fake logs them) whose path matches; none for Claude. */
   requests(path: RegExp): unknown[];
   /** The ids of the prompts whose files the engine asked its runtime to restore (a rewind that is not dry): Claude's `rewindFiles` calls, OpenCode's reverts that restore files. */
@@ -55,6 +61,8 @@ export type Driver = { adapter: AdapterName; label: string; /** The adapter's su
 const TIMEOUT_MS = 15_000;
 /** The `inline_task` call of the parent turn fixtures (hand-inline-call): its tool_use id and its input. */
 export const INLINE_CALL = "toolu_inline";
+/** The task id of a background inline run (OpenCode: the daemon's `inl_<random>`). */
+export const INLINE_TASK_ID = "inl_conformance";
 export const INLINE_PROMPT = "Read notes.txt and reply with its first line.";
 /** The input of the `fork` call of the parent turn fixtures (hand-fork-call): the engine finds the call by its input. */
 export const FORK_SPEC: ForkSpec = { description: "read the notes", prompt: "Read notes.txt and reply with its first line." };
@@ -87,7 +95,7 @@ const turnEnded = (events: Event[], from: number) => events.slice(from).some((e)
 const commandEnded = (events: Event[], from: number) =>
   events.slice(from).some((e) => (e.part.type === "bash" && e.part.status !== "running") || (e.part.type === "tool_call" && e.part.tool === "Bash" && (e.part.status === "done" || e.part.status === "error"))) && idle(events);
 
-function runOf(adapter: AdapterName, engine: Engine, session: Session, cleanup: () => Promise<void>, manual = false, logFile?: string, claudeRestored: string[] = []): Run {
+function runOf(adapter: AdapterName, engine: Engine, session: Session, cleanup: () => Promise<void>, manual = false, logFile?: string, claudeRestored: string[] = [], sent: string[] = []): Run {
   const events: Event[] = [];
   const asked = new Set<string>();
   let started = 0;
@@ -111,6 +119,7 @@ function runOf(adapter: AdapterName, engine: Engine, session: Session, cleanup: 
     },
     settle: () => until("the turn to end", () => turnEnded(events, started)),
     waitFor: (what, match) => until(what, () => events.some((e) => match(e.part))),
+    waitUntil: (what, done) => until(what, done),
     async prompt(text) {
       const from = events.length;
       session.prompt(text);
@@ -119,6 +128,15 @@ function runOf(adapter: AdapterName, engine: Engine, session: Session, cleanup: 
     async inline(text) {
       // The call the daemon tool would be serving: Claude names it by its tool_use id, OpenCode finds it by its input.
       return session.run.inlineTask({ text, title: text.slice(0, 60), tools: ["Read"], mcp: [], maxTurns: 5 }, { signal: new AbortController().signal, toolUseId: INLINE_CALL, input: { prompt: INLINE_PROMPT } });
+    },
+    async inlineBackground(text) {
+      return session.run.inlineTask({ text, title: text.slice(0, 60), tools: ["Read"], mcp: [], maxTurns: 5 }, { signal: new AbortController().signal, toolUseId: adapter === "claude" ? INLINE_CALL : undefined, input: { prompt: INLINE_PROMPT }, background: true, taskId: INLINE_TASK_ID });
+    },
+    notices() {
+      if (adapter === "claude") return sent;
+      // OpenCode 1 posts a prompt of one hidden part to the parent; OpenCode 2 a synthetic message.
+      const bodies = run.requests(adapter === "opencode1" ? /\/prompt_async$/ : /\/synthetic$/) as { text?: string; parts?: { text?: string; synthetic?: boolean }[] }[];
+      return bodies.flatMap((b) => (adapter === "opencode1" ? (b.parts ?? []).filter((x) => x.synthetic).map((x) => x.text ?? "") : [b.text ?? ""])).filter((t) => t.startsWith("<task-notification>"));
     },
     requests: (path) => (logFile && existsSync(logFile) ? readFileSync(logFile, "utf8").trim().split("\n").map((l) => JSON.parse(l) as { type: string; method?: string; path?: string; body?: unknown }).filter((r) => r.type === "request" && r.method === "POST" && path.test(r.path ?? "")).map((r) => r.body) : []),
     filesRestored() {
@@ -158,9 +176,18 @@ const claude: Driver = {
     const turns = fixtureQuery(claudeFixture(f.claude ?? "two-turn-text"), { changed: o?.changed, rewound: (id, dryRun) => dryRun || restored.push(id) });
     const inline = f.claudeInline ? fixtureQuery(claudeFixture(f.claudeInline)) : undefined;
     // An inline task runs its own query with the prompt text; the session's query takes the messages of the user.
-    const query: typeof turns = (p) => (typeof p.prompt === "string" && inline ? inline(p) : turns(p)) as ReturnType<typeof turns>;
+    // The end notices the engine pushes into the CLI's input are read here as they pass.
+    const sent: string[] = [];
+    const tap = async function* (input: AsyncIterable<{ message?: { content?: unknown } }>) {
+      for await (const m of input) {
+        const c = m.message?.content;
+        if (typeof c === "string" && c.startsWith("<task-notification>")) sent.push(c);
+        yield m;
+      }
+    };
+    const query: typeof turns = (p) => (typeof p.prompt === "string" && inline ? inline(p) : turns(typeof p.prompt === "string" ? p : { ...p, prompt: tap(p.prompt as never) as never })) as ReturnType<typeof turns>;
     const session = new Session(cwd, { engine: claudeEngine, query: query as never });
-    return runOf("claude", claudeEngine, session, async () => rmSync(cwd, { recursive: true, force: true }), o?.manual, undefined, restored);
+    return runOf("claude", claudeEngine, session, async () => rmSync(cwd, { recursive: true, force: true }), o?.manual, undefined, restored, sent);
   },
 };
 

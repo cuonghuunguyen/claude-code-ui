@@ -299,3 +299,45 @@ describe("runningCall: the fallback to the only running call", () => {
     expect(m.runningCall(tool, { prompt: "other" }, new Set(), false)).toBe("call_i");
   });
 });
+
+describe("openCodeParts: a background inline task (GH-1075)", () => {
+  const PLACEHOLDER = JSON.stringify({ status: "running", background: true, id: "inl_a", title: "Run tests", note: "n" });
+  const call: OpenCodeMessage = {
+    info: { id: "msg_a", role: "assistant", parentID: "msg_u" },
+    parts: [{ id: "prt_c", type: "tool", messageID: "msg_a", callID: "call_bg", tool: "claude-ui-abcdefghij_inline_task", state: { status: "completed", input: { prompt: "Run tests" }, output: PLACEHOLDER, time: { start: 1, end: 2 } } }],
+  };
+  const notice = (status: string, result: object): OpenCodeMessage => ({
+    info: { id: "msg_n", role: "user" },
+    parts: [{ id: "prt_n", type: "text", messageID: "msg_n", synthetic: true, text: `<task-notification>\n<task-id>inl_a</task-id>\n<tool-use-id>call_bg</tool-use-id>\n<task-type>inline_task</task-type>\n<status>${status}</status>\n<summary>s</summary>\n<result>${JSON.stringify(result)}</result>\n</task-notification>` }],
+  });
+  const results = (parts: ReturnType<typeof openCodeParts>) => parts.filter((p) => p.type === "tool_result" && p.id === "call_bg:result").map((p) => JSON.parse((p as { output: string }).output));
+
+  it("the stored end notice becomes the call's final result (same part id) and shows no prompt", () => {
+    const parts = openCodeParts([call, notice("completed", { status: "done", text: "42 passed", filesChanged: [] })]);
+    expect(results(parts)).toEqual([{ status: "running", background: true, id: "inl_a", title: "Run tests", note: "n" }, { status: "done", text: "42 passed", filesChanged: [], background: true }]);
+    expect(parts.some((p) => p.type === "user_text")).toBe(false);
+  });
+
+  it("a failed and a stopped notice map to their statuses; a notice without a result keeps the status only", () => {
+    expect(results(openCodeParts([call, notice("failed", { status: "error", error: "boom", text: "", filesChanged: [] })])).at(-1)).toMatchObject({ status: "error", error: "boom" });
+    const bare: OpenCodeMessage = { info: { id: "msg_n", role: "user" }, parts: [{ id: "prt_n", type: "text", messageID: "msg_n", synthetic: true, text: "<task-notification>\n<task-id>inl_a</task-id>\n<tool-use-id>call_bg</tool-use-id>\n<task-type>inline_task</task-type>\n<status>stopped</status>\n</task-notification>" }] };
+    expect(results(openCodeParts([call, bare])).at(-1)).toMatchObject({ status: "stopped", background: true });
+  });
+
+  it("a placeholder without a notice is an orphan once; a replay after the daemon showed the end keeps the end", () => {
+    const m = new OpenCodeMapper();
+    openCodeParts([call], {}, m);
+    expect(m.inlineTaskCall("inl_a")).toBe("call_bg");
+    expect(m.inlineOrphans((id) => id === "inl_live")).toEqual([{ callId: "call_bg", taskId: "inl_a", title: "Run tests" }]);
+    expect(m.inlineOrphans(() => false)).toEqual([]);
+    const m2 = new OpenCodeMapper();
+    openCodeParts([call], {}, m2);
+    m2.inlineFinal("call_bg", JSON.stringify({ status: "stopped", background: true }));
+    expect(results(openCodeParts([call], {}, m2))).toEqual([{ status: "stopped", background: true }]);
+    expect(m2.inlineOrphans(() => false)).toEqual([]);
+    // A run this daemon still owns is no orphan.
+    const m3 = new OpenCodeMapper();
+    openCodeParts([call], {}, m3);
+    expect(m3.inlineOrphans((id) => id === "inl_a")).toEqual([]);
+  });
+});

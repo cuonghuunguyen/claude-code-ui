@@ -107,3 +107,10 @@ export function isInlinePlaceholder(output: unknown): boolean {
     return false;
   }
 }
+
+/** The task id and title of a background placeholder output (OpenCode matches the call to its run by the id); undefined for any other output. */
+export function inlinePlaceholderOf(output: unknown): { id: string; title: string } | undefined {
+  if (!isInlinePlaceholder(output)) return undefined;
+  const v = JSON.parse(output as string) as { id?: unknown; title?: unknown };
+  return typeof v.id === "string" && v.id ? { id: v.id, title: typeof v.title === "string" ? v.title : "" } : undefined;
+}

@@ -5,12 +5,12 @@
 import { limitOfFailure, type LimitStop } from "./opencode-limit.ts";
 import { randomUUID } from "node:crypto";
 import type { OpenCodeClient } from "@opencode/client";
-import { agentMentions, capabilitiesFromSupport, gapReason, checkAnswer, permissionModesFor, type ConfigCapabilities, type Effort, type EffortLevel, type EngineCapabilities, type ModelInfo, type Part, type PermissionMode, type PermissionUpdate, type Question, type QuestionInput, type RewindMode, type RewindPreview, type SlashCommand, type SupportTable } from "@claude-ui/protocol";
+import { agentMentions, capabilitiesFromSupport, inlineNoticeText, inlineOrphan, gapReason, checkAnswer, permissionModesFor, type ConfigCapabilities, type Effort, type EffortLevel, type EngineCapabilities, type ModelInfo, type Part, type PermissionMode, type PermissionUpdate, type Question, type QuestionInput, type RewindMode, type RewindPreview, type SlashCommand, type SupportTable } from "@claude-ui/protocol";
 import { ASIDE_NO_EDIT } from "./aside.ts";
 import { DAEMON_SERVER } from "./daemon-mcp.ts";
 import { DeniedRetryError, NO_AUTO_MODE } from "./denied-retry.ts";
 import { gap, type Engine, type EngineSession, type Reply, type Restored } from "./engine.ts";
-import { INLINE_TIMEOUT_MS, withDenials, type ForkResult, type ForkSpec, type InlineHooks, type InlineResult, type InlineSpec } from "./inline-types.ts";
+import { INLINE_BACKGROUND_TIMEOUT_MS, INLINE_ENDED_KEEP, INLINE_ENDED_KEEP_MS, INLINE_TIMEOUT_MS, withDenials, type ForkResult, type ForkSpec, type InlineHooks, type InlineResult, type InlineSpec, type InlineTaskOutput } from "./inline-types.ts";
 import { ascending } from "./opencode-id.ts";
 import { INLINE_SYSTEM, clip } from "./opencode-inline.ts";
 import { CLEAR_ALIASES, clearSession, DONT_ASK, LOCAL_COMMANDS, OPENCODE_CONFIG, OPENCODE_PERMISSION_MODES, splitLabels, withVisualize, type CreateHeir, type ForkLink, type InlineLink, type OpenCodeMcpRoute } from "./opencode-engine.ts";
@@ -254,7 +254,9 @@ const SHELL_POLL_MS = 500;
 const shownUser = (m: OpenCode2Message) => m.type === "user" && (!!m.text || !!m.files?.some((f) => f.mime?.startsWith("image/") && f.data));
 type Req = { kind: "permission"; callId?: string; sessionID: string; /** The mapper of the call: an inline run's own. */ mapper: OpenCode2Mapper; /** An inline run's call: its denied card shows under it. */ parentId?: string } | { kind: "question"; sessionID: string; form: Json; questions: Question[]; /** The shown fields, one per question. */ fields: Json[] };
 /** A running inline task: its child session's events feed `notify`; `callId` = the call its steps show under. */
-type InlineRun = { callId?: string; mapper: OpenCode2Mapper; notify: (type: string, d: Json) => void; /** Its prompt reached OpenCode: a check that finds it not running ends it. */ posted?: boolean; /** The id of its prompt: stored rows with a smaller id are copied from a parent (a fork's), not its own. */ after?: string; /** Ends the run as OpenCode stored its end (an end event lost with a stream drop). */ settle: (end: StoredEnd) => void; /** The user or Don't ask denied call `callId` of the run. */ deny: (callId: string) => void; /** An inline task's input: a call that comes later is matched by it. */ input?: Json; /** Steps seen while the run has no call (newest kept), shown under the call once it is matched. */ early?: Map<string, Part>; /** Takes the call `callId` as the run's own (late match). */ attach?: (callId: string) => void };
+type InlineRun = { callId?: string; mapper: OpenCode2Mapper; notify: (type: string, d: Json) => void; /** Its prompt reached OpenCode: a check that finds it not running ends it. */ posted?: boolean; /** The id of its prompt: stored rows with a smaller id are copied from a parent (a fork's), not its own. */ after?: string; /** Ends the run as OpenCode stored its end (an end event lost with a stream drop). */ settle: (end: StoredEnd) => void; /** The user or Don't ask denied call `callId` of the run. */ deny: (callId: string) => void; /** An inline task's input: a call that comes later is matched by it. */ input?: Json; /** Steps seen while the run has no call (newest kept), shown under the call once it is matched. */ early?: Map<string, Part>; /** Takes the call `callId` as the run's own (late match). */ attach?: (callId: string) => void; /** A background run (GH-1075): its task id (the call is found by it in the placeholder) and title (its asks name it). */ taskId?: string; background?: string };
+/** A running background inline run (GH-1075). */
+type BgInline2 = { title: string; startedAt: number; model: string; ac: AbortController; callId?: string; col?: InlineCollector2; silent?: true; /** A stop (card, model) came: a run that is already finishing and ends `done` still ends stopped. */ stopRequested?: true };
 /** The text of the last assistant message of a stored child session (the fallback when its events were missed). */
 const lastAssistantText2 = (messages: readonly OpenCode2Message[]) => {
   for (const m of [...messages].reverse()) {
@@ -342,6 +344,9 @@ class OpenCode2Session implements EngineSession {
   private readonly inlineWaiting = new Set<symbol>();
   /** Stop per running inline call id (the card's Stop agent): ends the run as stopped. */
   private readonly inlineStops = new Map<string, () => void>();
+  /** Running background inline runs (GH-1075) by task id, and the ended ones (kept for `inline_task_output`). */
+  private readonly bgInline = new Map<string, BgInline2>();
+  private readonly endedInline = new Map<string, { title: string; result: InlineResult; steps: string[]; at: number }>();
   private retrying: { attempt: number; message: string; next?: number } | undefined;
   /** The model of the running step (`session.step.started`). */
   private stepModel: { id: string; providerID: string } | undefined;
@@ -400,11 +405,22 @@ class OpenCode2Session implements EngineSession {
     void this.refreshAgents();
     if (!this.history) return;
     this.apply(this.history);
+    this.endOrphans();
     this.session.setState(this.history.busy ? "running" : "idle");
     if (this.history.busy) (this.beginTurn(), this.openTurnEnd());
     this.requests(this.history);
     // Events between the history read and the stream connecting are lost: read again once it is open.
     void this.server.streamReady().then(() => this.resync());
+  }
+
+  /** Restore: background inline calls with no end in the history ended with the daemon: their cards stop, and the model is told without a turn (GH-1075). */
+  private endOrphans() {
+    for (const o of this.mapper.orphans((taskId) => this.bgInline.has(taskId))) {
+      const out = JSON.stringify(inlineOrphan());
+      this.mapper.inlineFinal(o.callId, out);
+      this.session.emit({ type: "tool_result", id: `${o.callId}:result`, toolUseId: o.callId, output: out, isError: false });
+      void this.postNotice(inlineNoticeText({ id: o.taskId, toolUseId: o.callId, title: o.title, result: inlineOrphan() }), o.taskId, false);
+    }
   }
 
   /** Emits stored history (also after a stream reconnect: part ids are stable, a re-emit replaces). */
@@ -846,7 +862,7 @@ class OpenCode2Session implements EngineSession {
 
   private localRun?: Promise<{ text: string; images: string[] } | undefined>;
   private clearing?: Promise<undefined>;
-  private startOver = (): Promise<undefined> => clearSession(this.session, this.opts, this.settings(), this.engine.createHeir, (text) => this.notice(`local:${ascending("msg")}`, text), () => this.releaseTools()).then(() => undefined);
+  private startOver = (): Promise<undefined> => (this.stopInlineSilently(), clearSession(this.session, this.opts, this.settings(), this.engine.createHeir, (text) => this.notice(`local:${ascending("msg")}`, text), () => this.releaseTools())).then(() => undefined);
   private released: Promise<unknown> | undefined;
   /** After a /clear the orchestration binding of this session's live tools server went to the heir: the servers leave OpenCode and their routes are dropped; the next attach adds them again with a token and binding of this session's own. */
   private releaseTools() {
@@ -937,6 +953,7 @@ class OpenCode2Session implements EngineSession {
   /** OpenCode's revert to before the user message `id` (`…/revert/stage`): the messages stay stored, hidden until the next prompt commits the revert. */
   rewind = async (id: string, mode: RewindMode) => {
     if (this.session.currentState() !== "idle") throw new Error("Stop the turn first");
+    if (this.bgInline.size) throw new Error("A background inline task is running: stop it first (Stop on its card), then rewind.");
     const preview = await this.previewRewind(id);
     if (!preview.modes!.includes(mode)) throw new Error(preview.modes!.length > 1 ? "OpenCode rewinds the conversation, with or without the code" : "OpenCode rewinds the conversation only: no file changed");
     const client = await this.server.client();
@@ -1260,7 +1277,7 @@ class OpenCode2Session implements EngineSession {
     if (parts.some((p) => p.type === "tool_call" && p.tool === INLINE_TOOL)) this.lateClaims();
   }
 
-  private askPermission(e: Json, mapper = this.mapper, parentId?: string) {
+  private askPermission(e: Json, mapper = this.mapper, parentId?: string, background?: string) {
     if (this.session.pendingRequest(e.id) || this.reqs.has(e.id)) return;
     const callId: string | undefined = e.source?.type === "tool" ? e.source.id : undefined;
     // Don't ask: whatever asks is refused at once, no card and no needs-input (the session's and its subagents' asks).
@@ -1284,7 +1301,7 @@ class OpenCode2Session implements EngineSession {
     // OpenCode saves the "always" patterns itself (per project). worker_start: none, the card is the user's only gate on new workers (as for Claude).
     const suggestions: PermissionUpdate[] = e.save?.length && tool !== WORKER_START ? [{ type: "addRules", rules: (e.save as string[]).map((ruleContent) => ({ toolName: tool, ruleContent })), behavior: "allow", destination: "session" }] : [];
     this.reqs.set(e.id, { kind: "permission", callId, sessionID: e.sessionID, mapper, ...(parentId && { parentId }) });
-    const part = { type: "permission_request" as const, id: e.id, requestId: e.id, toolUseId: callId ?? e.id, tool, input, ...(!mapped && { title: `OpenCode asks to use ${e.action}: ${resources.join(", ")}` }), noEdit: true as const, suggestions, settled: false, at: Date.now() };
+    const part = { type: "permission_request" as const, id: e.id, requestId: e.id, toolUseId: callId ?? e.id, tool, input, ...(background !== undefined ? { title: `Background inline task "${background}" asks to use ${tool}` } : !mapped && { title: `OpenCode asks to use ${e.action}: ${resources.join(", ")}` }), noEdit: true as const, suggestions, settled: false, at: Date.now() };
     const reply = (r: Reply) => this.answer(e.id, r);
     // The claude-ui tools that ask (terminal_run) and worker_start get their own cards.
     const daemonCard = showDaemonCard({
@@ -1329,7 +1346,84 @@ class OpenCode2Session implements EngineSession {
    * turn there. The session list hides it (`INLINE_META`); it is deleted at the end. Its steps show under the running `inline_task` call; its permission asks in this
    * session. Ends at its execution's end, an error, a cap (turns, output tokens, time) or `hooks.signal`.
    */
-  inlineTask = async (spec: InlineSpec, hooks: InlineHooks): Promise<InlineResult> => {
+  readonly inlineBackground = true;
+  inlineTask = (spec: InlineSpec, hooks: InlineHooks): Promise<InlineResult> => {
+    if (!hooks.background) return this.runInline(spec, hooks);
+    // Background (GH-1075): the call already returned its placeholder; the run has its own abort, its end updates the card and sends the notice.
+    const taskId = hooks.taskId;
+    if (!taskId) return Promise.reject(new Error("A background inline task needs its task id."));
+    const t0 = Date.now();
+    const model = spec.model || hooks.settings?.openCodeModel || this.model;
+    const entry: BgInline2 = { title: spec.title, startedAt: t0, model, ac: new AbortController() };
+    this.bgInline.set(taskId, entry);
+    return this.runInline(spec, { ...hooks, signal: entry.ac.signal }, entry)
+      .catch((e: unknown): InlineResult => ({ status: "error", error: (e as Error).message || String(e), text: "", model, turns: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, filesChanged: [], durationMs: Date.now() - t0 }))
+      .then((r) => (this.inlineEnded(taskId, entry, r), r));
+  };
+
+  /** A background inline run ended: the card gets the final result at once; the notice goes to OpenCode (queued behind a running turn) unless close or /clear stopped it. */
+  private inlineEnded(taskId: string, entry: BgInline2, r: InlineResult) {
+    if (entry.stopRequested && r.status !== "stopped" && r.status !== "limit") r = { ...r, status: "stopped" };
+    this.bgInline.delete(taskId);
+    const callId = entry.callId;
+    const output = JSON.stringify({ ...r, background: true });
+    this.endedInline.set(taskId, { title: entry.title, result: r, steps: entry.col?.stepLines() ?? r.steps ?? [], at: Date.now() });
+    while (this.endedInline.size > INLINE_ENDED_KEEP) this.endedInline.delete(this.endedInline.keys().next().value!);
+    if (callId) {
+      this.mapper.inlineFinal(callId, output);
+      this.session.emit({ type: "tool_result", id: `${callId}:result`, toolUseId: callId, output, isError: false });
+    }
+    if (entry.silent || !this.session.isLive()) return;
+    const text = inlineNoticeText({ id: taskId, toolUseId: callId ?? taskId, title: entry.title, result: r });
+    // stopped: appended without a turn (the model sees it with the next message).
+    void this.postNotice(text, taskId, r.status !== "stopped").then(() => {
+      if (this.session.currentState() === "idle") this.session.setState("idle");
+    });
+    if (this.session.currentState() === "idle") this.session.setState("idle");
+  }
+
+  /** The notice as a hidden OpenCode message: `resume` starts a turn on an idle session and waits for the end of a running one (queue); no resume: steered in, no turn. */
+  private async postNotice(text: string, taskId: string, resume: boolean) {
+    try {
+      const client = await this.server.client();
+      await client.session.synthetic({ sessionID: this.id, text, description: "Inline task", metadata: { source: "inline-task", taskId }, delivery: resume ? "queue" : "steer", resume });
+    } catch (err) {
+      this.notice(`inline_notice:${taskId}`, `Could not tell the model that inline task ${taskId} ended: ${(err as Error).message}`);
+    }
+  }
+
+  /** `inline_task_output` (GH-1075): the progress of a running background run, or the result of one that ended less than an hour ago (the last 20). */
+  inlineOutput(id: string): InlineTaskOutput | undefined {
+    const b = this.bgInline.get(id);
+    if (b) {
+      const c = b.col;
+      return { status: "running", title: b.title, model: c?.modelName(b.model) ?? b.model, turns: c?.turns ?? 0, tokens: c?.tokens() ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, durationMs: Date.now() - b.startedAt, steps: c?.stepLines() ?? [] };
+    }
+    const e = this.endedInline.get(id);
+    if (!e) return undefined;
+    if (Date.now() - e.at > INLINE_ENDED_KEEP_MS) return this.endedInline.delete(id), undefined;
+    const r = e.result;
+    return { status: r.status, title: e.title, model: r.model, turns: r.turns, tokens: r.tokens, durationMs: r.durationMs, steps: e.steps, result: r };
+  }
+
+  /** `inline_task_stop` (GH-1075): stops a running background run (its stopped notice is appended without a turn); an ended one reports its status. */
+  inlineStop(id: string): { status: string; ended?: true } | undefined {
+    const b = this.bgInline.get(id);
+    if (b) {
+      b.stopRequested = true;
+      b.ac.abort();
+      return { status: "stopped" };
+    }
+    const e = this.inlineOutput(id);
+    return e && { status: e.status, ended: true };
+  }
+
+  /** Close and /clear (GH-1075): every background run stops and its end sends no notice. */
+  private stopInlineSilently() {
+    for (const b of this.bgInline.values()) ((b.silent = true), b.ac.abort());
+  }
+
+  private runInline = async (spec: InlineSpec, hooks: InlineHooks, bg?: BgInline2): Promise<InlineResult> => {
     const t0 = Date.now();
     const fallback = this.model;
     const result = (r: Partial<InlineResult> & Pick<InlineResult, "status">, col?: InlineCollector2): InlineResult => ({
@@ -1351,8 +1445,11 @@ class OpenCode2Session implements EngineSession {
     let client: OpenCodeClient | undefined;
     try {
       this.inlineWaiting.add(waiting);
-      callId = await findCall(() => this.mapper.runningCall(INLINE_TOOL, hooks.input, this.inlineClaimed, this.inlineWaiting.size === 1));
+      // A background call has returned its placeholder already: it is found by the task id in it.
+      const taskId = bg ? hooks.taskId : undefined;
+      callId = await findCall(() => (taskId ? this.mapper.inlineTaskCall(taskId) : undefined) ?? this.mapper.runningCall(INLINE_TOOL, hooks.input, this.inlineClaimed, this.inlineWaiting.size === 1));
       if (callId) (this.inlineClaimed.add(callId), this.inlineWaiting.delete(waiting));
+      if (bg && callId) bg.callId = callId;
       client = await this.server.client();
       const agent = await this.agentName();
       const own = (await this.engine.agents(this.cwd)).find((a) => a.id === agent)?.permissions ?? [];
@@ -1362,6 +1459,7 @@ class OpenCode2Session implements EngineSession {
       const row = await client.session.create({ location: { directory: this.cwd }, title: `Inline: ${spec.title}`.slice(0, 80), agent, ...(model && { model }), permissions, metadata: { [INLINE_META]: this.id } });
       const id = (childId = row.id);
       const collector = (col = new InlineCollector2());
+      if (bg) bg.col = collector;
       const mapper = new OpenCode2Mapper();
       const outcome = new Promise<{ status: InlineResult["status"]; limit?: InlineResult["limit"]; error?: string }>((resolve) => {
         /** The link (and the denied call ids, which the stored states do not carry) is saved with the matched call. */
@@ -1384,9 +1482,11 @@ class OpenCode2Session implements EngineSession {
           settle: resolve,
           deny: (cid) => (collector.deny(cid), save()),
           ...(hooks.input && { input: hooks.input }),
+          ...(bg && { taskId: hooks.taskId, background: spec.title }),
           early: new Map(),
           attach: (cid) => {
             run.callId = callId = cid;
+            if (bg) bg.callId = cid;
             this.inlineWaiting.delete(waiting);
             this.inlineClaimed.add(cid);
             if (onAbort) this.inlineStops.set(cid, onAbort);
@@ -1397,7 +1497,7 @@ class OpenCode2Session implements EngineSession {
         };
         this.inlineRuns.set(id, run);
         this.engine.adoptInline(id, this);
-        timer = setTimeout(() => resolve({ status: "limit", limit: "time" }), INLINE_TIMEOUT_MS);
+        timer = setTimeout(() => resolve({ status: "limit", limit: "time" }), bg ? INLINE_BACKGROUND_TIMEOUT_MS : INLINE_TIMEOUT_MS);
         onAbort = () => resolve({ status: "stopped" });
         if (callId) this.inlineStops.set(callId, onAbort);
         if (hooks.signal.aborted) onAbort();
@@ -1444,7 +1544,7 @@ class OpenCode2Session implements EngineSession {
   private lateClaims() {
     for (const run of this.inlineRuns.values()) {
       if (run.callId || !run.attach) continue;
-      const id = this.mapper.runningCall(INLINE_TOOL, run.input, this.inlineClaimed, this.inlineWaiting.size === 1);
+      const id = (run.taskId ? this.mapper.inlineTaskCall(run.taskId) : undefined) ?? this.mapper.runningCall(INLINE_TOOL, run.input, this.inlineClaimed, this.inlineWaiting.size === 1);
       if (id) run.attach(id);
     }
   }
@@ -1456,7 +1556,7 @@ class OpenCode2Session implements EngineSession {
     run.notify(type, d);
     if (type === "session.step.started") this.stepStart(childId, d);
     else if (type === "session.step.ended") this.stepPatch(childId, d);
-    if (type === "permission.asked") return this.askPermission(d, run.mapper, run.callId);
+    if (type === "permission.asked") return this.askPermission(d, run.mapper, run.callId, run.background);
     if (type === "permission.replied") return this.session.pendingRequest(d.requestID) ? this.session.cancel(d.requestID, ANSWERED) : undefined;
     for (const part of run.mapper.event(type, d)) {
       if (run.callId) this.session.emit({ ...part, parentId: run.callId });
@@ -1760,6 +1860,7 @@ class OpenCode2Session implements EngineSession {
   stopSubagent = async (callId: string) => {
     const stop = this.inlineStops.get(callId);
     if (stop) {
+      for (const b of this.bgInline.values()) if (b.callId === callId) b.stopRequested = true;
       this.inlineStops.delete(callId);
       stop();
       return true;
@@ -1834,6 +1935,7 @@ class OpenCode2Session implements EngineSession {
   };
   sync = async () => {};
   close = async () => {
+    this.stopInlineSilently();
     clearInterval(this.shellRun?.timer);
     this.engine.remove(this);
     // The session's MCP servers leave its folder in OpenCode (until a later open attaches them again); their bearer tokens are dropped.
@@ -1854,7 +1956,7 @@ class OpenCode2Session implements EngineSession {
   untitled = () => false;
   bashRunning = () => !!this.shellRun;
   /** A background subagent still runs: the session shows as working while it is idle. */
-  working = () => this.mapper.backgroundRunning();
+  working = () => this.mapper.backgroundRunning() || this.bgInline.size > 0;
   takesQueued = () => this.session.currentState() === "idle" && this.session.pendingCount() === 0;
   compactBlock = () => gapReason(OPENCODE2_SUPPORT.quickCompactInPlace);
   quickCompacting = () => false;

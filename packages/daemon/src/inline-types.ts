@@ -38,6 +38,8 @@ export type InlineHooks = {
   settings?: { model?: string; openCodeModel?: string };
   /** Started with run_in_background (GH-1075): the engine delivers the result itself (card update, notice); `signal` never aborts. */
   background?: boolean;
+  /** Background run: the task id the placeholder carries (Claude: the call's tool_use id; OpenCode: a daemon id, `inl_<random>`). */
+  taskId?: string;
   /** Background run: called after each message of the run with its progress (`inline_task_output`). */
   progress?: (p: InlineProgress) => void;
   /** Foreground (GH-1075, move to background): the engine calls it once when it moved the run to the background; the tool call then returns its placeholder. */

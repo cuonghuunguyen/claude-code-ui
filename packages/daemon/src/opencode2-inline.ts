@@ -61,6 +61,7 @@ export class InlineCollector2 {
   private readonly steps: { finish?: string; tokens?: Json; cost?: number }[] = [];
   private readonly files = new Set<string>();
   private readonly tools = new Map<string, string>();
+  private readonly lines: string[] = [];
   private readonly inputs = new Map<string, Json>();
   /** The steps the user or a rule denied. */
   readonly denials = new Denials();
@@ -87,6 +88,10 @@ export class InlineCollector2 {
       case "session.tool.called": {
         const name = this.tools.get(d.id);
         if (d.input && typeof d.input === "object") this.inputs.set(d.id, d.input);
+        if (name) {
+          const m = mapTool2(name, d.input);
+          this.lines.push(stepLine(m.tool, m.input));
+        }
         if ((name === "edit" || name === "write") && typeof d.input?.path === "string") this.files.add(d.input.path);
         return;
       }
@@ -115,6 +120,8 @@ export class InlineCollector2 {
     const { tool, input } = mapTool2(name, this.inputs.get(callId));
     this.denials.add(callId, stepLine(tool, input));
   }
+  /** The last 5 step lines (`inline_task_output`). */
+  stepLines = () => this.lines.slice(-5);
   get turns() {
     return this.steps.length;
   }
