@@ -17,7 +17,7 @@ const step = (id: string, extra: Record<string, unknown> = {}) => ({ id, type: "
 const text = (id: string, t: string, messageID = "msg_a1") => ({ id, type: "text", sessionID: "ses_child", messageID, text: t, time: { start: 1, end: 2 } });
 const toolPart = (id: string, tool: string, input: Record<string, unknown>) => ({ id, type: "tool", sessionID: "ses_child", messageID: "msg_a1", callID: `c_${id}`, tool, state: { status: "completed", input, output: "ok", time: { start: 1, end: 2 } } });
 
-function rig(o: { history?: unknown[]; state?: string; smallModel?: string; script?: (path: string, body: any, emit: (p: Payload) => void) => void } = {}) {
+function rig(o: { history?: unknown[]; state?: string; smallModel?: string; script?: (path: string, body: any, emit: (p: Payload) => void) => void; hooks?: Partial<SessionOpts> } = {}) {
   const calls: Call[] = [];
   let abortHook: (() => void) | undefined;
   const handlers = new Set<{ event: (d: string | undefined, p: Payload) => void; resync: () => void }>();
@@ -45,10 +45,10 @@ function rig(o: { history?: unknown[]; state?: string; smallModel?: string; scri
   let state = o.state ?? "running";
   let pending = 0;
   const states: string[] = [];
-  const session = { id: "ses_parent", cwd: "/p", emit: (p: Part) => emitted.push(p), currentState: () => state, setState: (s: string) => (states.push((state = s))), isLive: () => true, pendingCount: () => pending, request: (a: (typeof asks)[number]) => asks.push(a), pendingRequest: (id: string) => asks.find((a) => a.part.id === id), cancel: (id: string, why: string) => void cancels.push([id, why]) } as unknown as Session;
+  const session = { id: "ses_parent", cwd: "/p", emit: (p: Part) => emitted.push(p), currentState: () => state, setState: (s: string) => (states.push((state = s)), s === "idle" && run.idle()), isLive: () => true, pendingCount: () => pending, request: (a: (typeof asks)[number]) => asks.push(a), pendingRequest: (id: string) => asks.find((a) => a.part.id === id), cancel: (id: string, why: string) => void cancels.push([id, why]) } as unknown as Session;
   const links: [string, { sessionId: string; callId: string }][] = [];
   const restored = o.history && { id: "ses_parent", history: { messages: o.history, children: {}, forks: [], inlines: [], busy: false, permission: [], permissions: [], questions: [] } };
-  const run = createOpenCodeEngine(server, { onInline: (id, l) => links.push([id, l]) }).open(session, { permissionMode: "default" } as SessionOpts, restored as never);
+  const run = createOpenCodeEngine(server, { onInline: (id, l) => links.push([id, l]) }).open(session, { permissionMode: "default", ...o.hooks } as SessionOpts, restored as never);
   run.begin();
   /** The running inline_task call of the parent, as OpenCode reports it. */
   const callRunning = (id = "call_1", input: Record<string, unknown> = INPUT) =>
@@ -443,5 +443,23 @@ describe("OpenCode background inline task (GH-1075)", () => {
     r.setPending(0);
     r.run.idle();
     await vi.waitFor(() => expect(parentPosts(r)).toHaveLength(1));
+  });
+
+  it("a turn that ends with a queued notice keeps its own end (limit stop, turn end) before the notice turn begins", async () => {
+    const hooks: [string, string][] = [];
+    let r!: ReturnType<typeof rig>;
+    const state = () => (r.states.at(-1) ?? "running");
+    r = rig({ state: "running", script: finishes, hooks: { onLimitStop: () => void hooks.push(["limit", state()]), onTurnEnded: () => void hooks.push(["ended", state()]) } });
+    r.callDone();
+    await r.run.inlineTask(spec(), bg());
+    expect(parentPosts(r)).toEqual([]);
+    // The parent turn hits a rate limit, then OpenCode goes idle: Session's setState("idle") calls run.idle() inside toIdle().
+    r.emit({ type: "session.error", properties: { sessionID: "ses_parent", error: { name: "APIError", data: { message: "Rate limit reached", statusCode: 429, responseHeaders: { "retry-after": "600" }, responseBody: '{"error":{"type":"rate_limit_error"}}' } } } });
+    r.emit({ type: "session.idle", properties: { sessionID: "ses_parent" } });
+    expect(hooks).toEqual([["limit", "idle"]]);
+    await vi.waitFor(() => expect(parentPosts(r)).toHaveLength(1));
+    // The notice turn has its own turn end: a prompt after a Stop waits for it.
+    expect(r.states.at(-1)).toBe("running");
+    expect((r.run as unknown as { turnEnd?: unknown }).turnEnd).toBeDefined();
   });
 });

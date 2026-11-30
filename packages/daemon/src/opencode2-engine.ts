@@ -1365,7 +1365,8 @@ class OpenCode2Session implements EngineSession {
   private inlineEnded(taskId: string, entry: BgInline2, r: InlineResult) {
     if (entry.stopRequested && r.status !== "stopped" && r.status !== "limit") r = { ...r, status: "stopped" };
     this.bgInline.delete(taskId);
-    const callId = entry.callId;
+    // A placeholder seen only after the run ended still names its call.
+    const callId = entry.callId ?? this.mapper.inlineTaskCall(taskId);
     const output = JSON.stringify({ ...r, background: true });
     this.endedInline.set(taskId, { title: entry.title, result: r, steps: entry.col?.stepLines() ?? r.steps ?? [], at: Date.now() });
     while (this.endedInline.size > INLINE_ENDED_KEEP) this.endedInline.delete(this.endedInline.keys().next().value!);
@@ -1445,9 +1446,9 @@ class OpenCode2Session implements EngineSession {
     let client: OpenCodeClient | undefined;
     try {
       this.inlineWaiting.add(waiting);
-      // A background call has returned its placeholder already: it is found by the task id in it.
+      // A background call has returned its placeholder already: it is found by the task id in it only (two calls with equal input never swap).
       const taskId = bg ? hooks.taskId : undefined;
-      callId = await findCall(() => (taskId ? this.mapper.inlineTaskCall(taskId) : undefined) ?? this.mapper.runningCall(INLINE_TOOL, hooks.input, this.inlineClaimed, this.inlineWaiting.size === 1));
+      callId = await findCall(() => (taskId ? this.mapper.inlineTaskCall(taskId) : this.mapper.runningCall(INLINE_TOOL, hooks.input, this.inlineClaimed, this.inlineWaiting.size === 1)));
       if (callId) (this.inlineClaimed.add(callId), this.inlineWaiting.delete(waiting));
       if (bg && callId) bg.callId = callId;
       client = await this.server.client();
@@ -1544,7 +1545,7 @@ class OpenCode2Session implements EngineSession {
   private lateClaims() {
     for (const run of this.inlineRuns.values()) {
       if (run.callId || !run.attach) continue;
-      const id = (run.taskId ? this.mapper.inlineTaskCall(run.taskId) : undefined) ?? this.mapper.runningCall(INLINE_TOOL, run.input, this.inlineClaimed, this.inlineWaiting.size === 1);
+      const id = run.taskId ? this.mapper.inlineTaskCall(run.taskId) : this.mapper.runningCall(INLINE_TOOL, run.input, this.inlineClaimed, this.inlineWaiting.size === 1);
       if (id) run.attach(id);
     }
   }

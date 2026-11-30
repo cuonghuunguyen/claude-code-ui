@@ -53,9 +53,9 @@ The agent can start an inline task in the background (`run_in_background`), for 
 
 - The card shows **Background** and **Running** while the task runs. Its steps and permission requests show as for any inline task; a request while the session is idle sets the session to needs input.
 - When the task ends, the card shows the result and the agent gets it as a notice, which starts a new turn.
-- **Stop** on the card asks first. A stopped task starts no turn: Claude is told with your next message.
-- Stopping the session's turn (Esc or Stop) does not stop a background task. Closing or deleting the session, `/clear` and a daemon restart do. After a restart the card shows Stopped with the note "The daemon stopped while this ran." (after a close or `/clear`: "The session was closed while this ran." or "The conversation was cleared while this ran."), and Claude is told with your next message.
-- Claude can read a running task's progress (`inline_task_output`) and stop it (`inline_task_stop`); it does not need to poll, the result arrives as a notice.
+- **Stop** on the card asks first. A stopped task starts no turn: the agent is told with your next message.
+- Stopping the session's turn (Esc or Stop) does not stop a background task. Closing or deleting the session, `/clear` and a daemon restart do. After a restart the card shows Stopped with the note "The daemon stopped while this ran." (after a close or `/clear`: "The session was closed while this ran." or "The conversation was cleared while this ran."), and the agent is told with your next message.
+- The agent can read a running task's progress (`inline_task_output`) and stop it (`inline_task_stop`); it does not need to poll, the result arrives as a notice.
 - Rewinding the session is refused while a background task runs: stop the task first.
 - A running foreground task can be moved to the background: the **Run in background** button on its card, or Ctrl+Shift+B. The call returns at once and the task goes on as a background task. A foreground task that reaches 10 minutes moves the same way instead of stopping; its total limit is then 30 minutes.
 - Time limit: 30 minutes. The session counts as working while the task runs, so it is not closed when idle and an update waits for it.

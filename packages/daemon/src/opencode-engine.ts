@@ -945,7 +945,8 @@ class OpenCodeSession implements EngineSession {
     const output = JSON.stringify({ ...r, background: true });
     this.endedInline.set(taskId, { title: entry.title, result: r, steps: entry.col?.stepLines() ?? r.steps ?? [], at: Date.now() });
     while (this.endedInline.size > INLINE_ENDED_KEEP) this.endedInline.delete(this.endedInline.keys().next().value!);
-    const callId = entry.callId;
+    // A placeholder seen only after the run ended still names its call.
+    const callId = entry.callId ?? this.mapper.inlineTaskCall(taskId);
     if (callId) {
       this.mapper.inlineFinal(callId, output);
       this.session.emit({ type: "tool_result", id: `${callId}:result`, toolUseId: callId, output, isError: false });
@@ -1051,8 +1052,8 @@ class OpenCodeSession implements EngineSession {
     let messageID: string | undefined;
     try {
       this.inlineWaiting.add(waiting);
-      // A background run's call has completed with the placeholder that names the task id.
-      callId = await findCall(() => (taskId && this.mapper.inlineTaskCall(taskId)) || this.mapper.runningCall(INLINE_TOOL, hooks.input, this.inlineClaimed, this.inlineWaiting.size === 1));
+      // A background run's call has completed with the placeholder that names the task id: matched by it only (two calls with equal input never swap).
+      callId = await findCall(() => (taskId ? this.mapper.inlineTaskCall(taskId) : this.mapper.runningCall(INLINE_TOOL, hooks.input, this.inlineClaimed, this.inlineWaiting.size === 1)));
       if (callId) (this.inlineClaimed.add(callId), this.inlineWaiting.delete(waiting));
       if (bg) bg.callId = callId;
       const model = await this.inlineModel(spec, hooks);
@@ -1453,7 +1454,7 @@ class OpenCodeSession implements EngineSession {
   private lateClaims() {
     for (const run of this.inlines.values()) {
       if (run.ui || !run.attach) continue;
-      const id = (run.taskId && this.mapper.inlineTaskCall(run.taskId)) || this.mapper.runningCall(INLINE_TOOL, run.input, this.inlineClaimed, this.inlineWaiting.size === 1);
+      const id = run.taskId ? this.mapper.inlineTaskCall(run.taskId) : this.mapper.runningCall(INLINE_TOOL, run.input, this.inlineClaimed, this.inlineWaiting.size === 1);
       if (id) run.attach(id);
     }
   }
@@ -1638,9 +1639,12 @@ class OpenCodeSession implements EngineSession {
   }
   subscribed() {}
   beforeStateEvent() {}
-  /** The session went idle with nothing pending (a request was answered): end notices that waited for it go now. */
+  /**
+   * The session went idle (a request was answered, a turn ended): end notices that waited for it go now. Deferred: Session calls this inside
+   * setState("idle"), i.e. inside toIdle(), and a notice turn begun there would reset the ending turn's limit, abort and turnEnd before finish() reads them.
+   */
   idle() {
-    this.flushNotices();
+    queueMicrotask(() => this.flushNotices());
   }
   bashCwdPinned = () => false;
   /** Stop agent: aborts the child session of the task call. */
