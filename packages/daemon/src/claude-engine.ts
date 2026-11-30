@@ -58,7 +58,7 @@ import { isVisualizeWrite } from "./visualize-write.ts";
 
 /** The SDK types the rest of the daemon's session code names; session.ts imports them from here, never from the SDK. */
 /** A running background inline run (GH-1075). */
-type BgInline = { title: string; startedAt: number; model: string; progress?: InlineProgress; silent?: true };
+type BgInline = { title: string; startedAt: number; model: string; progress?: InlineProgress; silent?: true; /** A stop (card, model, list) came: if the run is already finishing and ends `done`, it still ends stopped. */ stopRequested?: true };
 export type QueryFn = typeof sdkQuery;
 export type { ModelInfo, Options, Query, SessionMessage };
 
@@ -1067,6 +1067,8 @@ export class ClaudeSession implements EngineSession {
 
   /** A background inline run ended (GH-1075): the card gets the final result at once; the notice waits for the turn (gate) unless close or /clear stopped it. */
   private inlineEnded(id: string, entry: BgInline, r: InlineResult) {
+    // A stop that came while the run was finishing: the run ended `done` (or failed) after it, but the user or model asked for a stop.
+    if (entry.stopRequested && r.status !== "stopped" && r.status !== "limit") r = { ...r, status: "stopped" };
     this.bgInline.delete(id);
     // The live notice echo is skipped, so the adapter never sees the end: it forgets the call here.
     this.adapter.forgetInline(id);
@@ -1136,7 +1138,9 @@ export class ClaudeSession implements EngineSession {
 
   /** `inline_task_stop` (GH-1075): stops a running background run; its stopped notice is appended without a turn. An ended one reports its status. */
   inlineStop(id: string): { status: string; ended?: true } | undefined {
-    if (this.bgInline.has(id)) {
+    const b = this.bgInline.get(id);
+    if (b) {
+      b.stopRequested = true;
       this.inlineRuns.get(id)?.();
       return { status: "stopped" };
     }
@@ -1150,7 +1154,14 @@ export class ClaudeSession implements EngineSession {
    */
   async stopSubagent(callId: string): Promise<boolean> {
     const inline = this.inlineRuns.get(callId);
-    if (inline) return inline(), true;
+    if (inline) {
+      const b = this.bgInline.get(callId);
+      if (b) b.stopRequested = true;
+      return inline(), true;
+    }
+    // A background run that is finishing (its abort is gone, the result is being collected): the stop still counts.
+    const finishing = this.bgInline.get(callId);
+    if (finishing) return (finishing.stopRequested = true), true;
     const task = this.tasks.get(callId);
     if (!task || !this.query) return false;
     await this.query.stopTask(task);
@@ -1641,6 +1652,8 @@ export class ClaudeSession implements EngineSession {
     for (const b of this.bashShells.values()) b.cleared = true;
     // A notice queued before `cleared` was set (the command ended during the /clear turn) would start a CLI turn here at the setState below.
     // A background inline run asks and reports through this conversation: /clear stops it (its card shows Stopped, no notice; GH-1075).
+    // The heir takes this adapter: its end-of-run forgetInline would never reach it, so each run's entry goes now.
+    for (const id of this.bgInline.keys()) this.adapter.forgetInline(id);
     this.stopInlineSilently("cleared");
     for (const id of [...this.bgInline.keys()]) this.inlineRuns.get(id)?.();
     heir.tasks = this.tasks;

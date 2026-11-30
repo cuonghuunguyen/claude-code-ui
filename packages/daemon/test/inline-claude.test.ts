@@ -782,6 +782,31 @@ describe("ClaudeSession background inline runs (GH-1075)", () => {
       await t.s.close();
     });
 
+    it("a stop that comes while the run is finishing still ends it stopped (no completed notice with a turn)", async () => {
+      let finish = () => {};
+      const t = await idleParent(() =>
+        Object.assign(
+          (async function* () {
+            yield assistant("m1", [text("all passed")]);
+            yield result();
+            // The run's abort is gone once the loop ends; the result is still being collected.
+            await new Promise<void>((r) => (finish = r));
+          })(),
+          { close: () => {} },
+        ),
+      );
+      const p = t.s.run.inlineTask!(SPEC, { ...bg(), });
+      await vi.waitFor(() => expect(t.s.run.inlineOutput!("toolu_bg")?.turns).toBe(1));
+      // The finishing window: the run's abort is already unregistered (the real window is the git status read after the loop).
+      (t.s.run as unknown as { inlineRuns: Map<string, () => void> }).inlineRuns.delete("toolu_bg");
+      expect(t.s.run.inlineStop!("toolu_bg")).toEqual({ status: "stopped" });
+      finish();
+      await p;
+      await vi.waitFor(() => expect(t.notices()).toHaveLength(1));
+      expect(t.notices()[0]).toMatchObject({ shouldQuery: false, content: expect.stringContaining("<status>stopped</status>") });
+      await t.s.close();
+    });
+
     it("ended runs stay readable for 20 runs and 1 hour", async () => {
       vi.useFakeTimers({ toFake: ["Date"] });
       try {
@@ -825,6 +850,27 @@ describe("ClaudeSession background inline runs (GH-1075)", () => {
       expect((await p).status).toBe("stopped");
       await vi.waitFor(() => expect(readdirSync(dir).some((f) => f.endsWith(".stopped.json"))).toBe(true));
       expect(JSON.parse(readFileSync(join(dir, "inline-toolu_bg.stopped.json"), "utf8"))).toEqual({ reason: "cleared" });
+      await t.s.close();
+    });
+
+    it("/clear while a background run's ask is pending cancels the ask", async () => {
+      const t = await idleParent((o) =>
+        Object.assign(
+          (async function* () {
+            yield assistant("m1", [toolUse("t1", "Bash", { command: "npm test" })]);
+            await o.canUseTool!("Bash", { command: "npm test" }, { signal: o.abortController!.signal, toolUseID: "t1", suggestions: [] } as never);
+            yield result();
+          })(),
+          { close: () => {} },
+        ),
+      );
+      const p = t.s.run.inlineTask!({ ...SPEC, tools: ["Bash"] }, bg());
+      await vi.waitFor(() => expect(t.s.info().state).toBe("needs_input"));
+      t.send({ type: "conversation_reset", new_conversation_id: "c2", trigger: "clear", user_message_uuid: "u-clear", uuid: "cr1", session_id: "x" });
+      t.send({ type: "system", subtype: "init", uuid: "init2", session_id: "x2" });
+      await p;
+      expect(t.s.pendingCount()).toBe(0);
+      expect(t.s.info().state).not.toBe("needs_input");
     });
 
     it("a notice that ended while another run's ask was pending (parent idle) is sent when the last answer lands", async () => {
