@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import type { ToolCall } from "./store.ts";
 import { StopRunContext } from "./run-card.tsx";
 import { ToolCard } from "./tool-card.tsx";
-import { BackgroundShellContext } from "./viewer.ts";
+import { BackgroundShellContext, InlineMoveContext } from "./viewer.ts";
 
 const el = document.createElement("div");
 document.body.append(el);
@@ -140,7 +140,9 @@ it("move to background (GH-1075): a running foreground run has the Run in backgr
   const moved: string[] = [];
   const card = (c: ToolCall, r?: ReturnType<typeof result>) => (
     <BackgroundShellContext value={async (id) => void moved.push(id)}>
-      <ToolCard call={c} result={r} />
+      <InlineMoveContext value>
+        <ToolCard call={c} result={r} />
+      </InlineMoveContext>
     </BackgroundShellContext>
   );
   await act(async () => root.render(card(call("running"))));
@@ -155,7 +157,7 @@ it("move to background (GH-1075): a running foreground run has the Run in backgr
   expect(q("run-in-background")).toBeNull();
 });
 
-it("move to background: no button without the move handler or on a pending call; a failed move shows its error", async () => {
+it("move to background: no button without the move handler, on a pending call, on an engine that cannot move, or for a call started in the background; a failed move shows its error", async () => {
   await act(async () => root.render(<ToolCard call={call("running")} />));
   expect(q("run-in-background")).toBeNull();
   await act(async () =>
@@ -166,10 +168,31 @@ it("move to background: no button without the move handler or on a pending call;
     ),
   );
   expect(q("run-in-background")).toBeNull();
+  // An engine that cannot move (OpenCode), and the call that started in the background (its placeholder is on the way): no button.
+  await act(async () =>
+    root.render(
+      <BackgroundShellContext value={async () => {}}>
+        <ToolCard call={call("running")} />
+      </BackgroundShellContext>,
+    ),
+  );
+  expect(q("run-in-background")).toBeNull();
+  await act(async () =>
+    root.render(
+      <BackgroundShellContext value={async () => {}}>
+        <InlineMoveContext value>
+          <ToolCard call={call("running", { prompt: "p", run_in_background: true })} />
+        </InlineMoveContext>
+      </BackgroundShellContext>,
+    ),
+  );
+  expect(q("run-in-background")).toBeNull();
   await act(async () =>
     root.render(
       <BackgroundShellContext value={async () => Promise.reject(new Error("no foreground run"))}>
-        <ToolCard call={call("running")} />
+        <InlineMoveContext value>
+          <ToolCard call={call("running")} />
+        </InlineMoveContext>
       </BackgroundShellContext>,
     ),
   );

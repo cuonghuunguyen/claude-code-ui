@@ -240,7 +240,7 @@ describe("inline_task group", () => {
       for (const e of ends.slice(1)) e(RESULT);
       await Promise.all([...more, next]);
     });
-    it("a foreground call aborted before any move stops the run through its own signal; a move after the result is ignored", async () => {
+    it("a foreground call aborted before any move stops the run through its own signal; a late `moved` call is ignored", async () => {
       const { call, calls } = make({ run: (c) => new Promise((_, rej) => c.signal.addEventListener("abort", () => rej(new Error("stopped")))) });
       const ctrl = new AbortController();
       const p = call({ prompt: "p" }, { signal: ctrl.signal });
@@ -251,6 +251,7 @@ describe("inline_task group", () => {
       const done = make();
       expect(await done.call({ prompt: "p" })).toEqual(RESULT);
       done.calls[0]!.moved!(); // late: nothing happens
+      expect(await done.call({ prompt: "p" })).toEqual(RESULT); // the slot is free and the group works on
     });
     it("a run that throws frees its slot", async () => {
       const { call } = make({ run: () => Promise.reject(new Error("boom")) });

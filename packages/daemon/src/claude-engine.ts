@@ -1065,7 +1065,8 @@ export class ClaudeSession implements EngineSession {
       let moved = false;
       let over = false;
       const move = () => {
-        if (moved || over) return false;
+        // `inlineRuns` ends with the query, before the stored steps and the git state are read: past that the result is on its way.
+        if (moved || over || !this.inlineRuns.has(id)) return false;
         moved = true;
         this.fgInline.delete(id);
         this.bgInline.set(id, entry);
@@ -1136,7 +1137,11 @@ export class ClaudeSession implements EngineSession {
         defaultModel: () => "haiku", // server.ts fills spec.model from Settings.inlineTask.model
         emit: (p) => this.session.emit(p),
         // Read at each ask: a foreground run moved to the background asks as one.
-        canUseTool: (tool, input, o, bridge) => this.askPermission(tool, input, o, hooks.toolUseId && this.bgInline.has(hooks.toolUseId) ? { ...bridge, background: spec.title } : bridge),
+        // A getter: an ask open at the move answers as a background run's too (the parent's Stop must not stop the moved run).
+        canUseTool: (tool, input, o, bridge) => {
+          const id = hooks.toolUseId;
+          return this.askPermission(tool, input, o, Object.defineProperty({ ...bridge }, "background", { enumerable: true, get: () => (id && this.bgInline.has(id) ? spec.title : undefined) }));
+        },
         gitDirty,
         env: () => this.cliEnv(),
         runs: this.inlineRuns,

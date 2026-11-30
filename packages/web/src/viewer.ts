@@ -86,6 +86,8 @@ export const callPath = (call: ToolCall) => ((call.input as { file_path?: unknow
 export type OpenViewer = (t: ViewerTarget, opener?: HTMLElement | null) => void;
 /** Run in background of a Bash card (GH-440): the session view's request for that call. */
 export const BackgroundShellContext = createContext<((toolUseId: string) => Promise<unknown>) | undefined>(undefined);
+/** Move to background of an inline task card (GH-1075): true for engines that can (Claude); the request is BackgroundShellContext's. */
+export const InlineMoveContext = createContext(false);
 /** Allow and retry (GH-711) of a tool card the auto mode classifier denied: the session view's request for that call; absent = no button. */
 export const AllowDeniedContext = createContext<((toolUseId: string) => Promise<unknown>) | undefined>(undefined);
 /** Always allow (GH-756): saves the allow rule of that denied call for the scope, then retries it; absent = no button. */

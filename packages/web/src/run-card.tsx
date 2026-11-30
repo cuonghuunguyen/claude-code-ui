@@ -15,7 +15,7 @@ import type { Part } from "@claude-ui/protocol";
 import type { ToolCall } from "./store.ts";
 import { t as tr, useT } from "./i18n.ts";
 import { BackgroundButton, useExpanded } from "./tool-card.tsx";
-import { BackgroundShellContext } from "./viewer.ts";
+import { BackgroundShellContext, InlineMoveContext } from "./viewer.ts";
 import { ConfirmDialog } from "./session-actions.tsx";
 import { duration } from "./agents.tsx";
 
@@ -230,8 +230,9 @@ export function InlineTaskCard({ call, result, awaiting, run }: { call: ToolCall
   const t = useT();
   const stop = use(StopRunContext);
   const toBackground = use(BackgroundShellContext);
+  const canMove = use(InlineMoveContext);
   const out = result && inlineTaskResult(result.output);
-  const input = (call.input ?? {}) as { model?: unknown; maxTurns?: unknown };
+  const input = (call.input ?? {}) as { model?: unknown; maxTurns?: unknown; run_in_background?: unknown };
   // A background run (GH-1075): the call ended with its placeholder result; the run goes on until the final result replaces it.
   const active = call.status === "running" || call.status === "pending" || out?.status === "running";
   const [told, setTold] = useState(false);
@@ -256,7 +257,7 @@ export function InlineTaskCard({ call, result, awaiting, run }: { call: ToolCall
       awaiting={awaiting}
       background={out?.background}
       // A foreground run (no result yet): the card's Run in background button (GH-1075).
-      onBackground={toBackground && !out && !result && call.status === "running" ? () => toBackground(call.toolUseId) : undefined}
+      onBackground={toBackground && canMove && !out && !result && call.status === "running" && !input.run_in_background ? () => toBackground(call.toolUseId) : undefined}
       onCancel={stop && (() => Promise.resolve(stop(call.toolUseId)).then(() => out?.background && setTold(true)))}
       result={
         <>

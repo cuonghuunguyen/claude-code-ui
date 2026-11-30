@@ -138,7 +138,7 @@ import { QuestionMarker, QuestionPanel } from "./question.tsx";
 import { awaitingPermission, bashRunning, quickCompactGate, emptySession, pendingPermission, pendingQuestion, hitKey, partOf, shownState, tabState, timeline, turnText, withoutResultText, lastTextOf, stepCountOf, type SessionView, type TimelineItem, type ToolCall } from "./store.ts";
 import { createSessionFollow, type Effect, type FollowHost } from "./session-follow.ts";
 import { FILE_LINK_PROPS, FileImageContext, FileLinkContext, resolveBareName } from "./file-links.tsx";
-import { AllowDeniedContext, AlwaysAllowDeniedContext, BackgroundShellContext, LocalSettingsFileContext, PlanTabContext, ViewerContext, isFileTarget, latestPlan, planOfPart, useOpenViewer, type OpenViewer, type ViewerState } from "./viewer.ts";
+import { AllowDeniedContext, AlwaysAllowDeniedContext, BackgroundShellContext, InlineMoveContext, LocalSettingsFileContext, PlanTabContext, ViewerContext, isFileTarget, latestPlan, planOfPart, useOpenViewer, type OpenViewer, type ViewerState } from "./viewer.ts";
 import { BackgroundButton, ContextGroup, CwdContext, SubagentGroup, ToolBody, ToolCard, useExpanded } from "./tool-card.tsx";
 import { ForkCard, openRun, StopRunContext } from "./run-card.tsx";
 import { VirtualTimeline } from "./virtual-timeline.tsx";
@@ -2314,6 +2314,7 @@ export function App() {
                         loadingOlder={!!olderLoading[s.id]}
                         onStopRun={(subagentId) => client.current!.request({ type: "session.stopSubagent", sessionId: s.id, subagentId })}
                         onBackgroundShell={(toolUseId) => client.current!.request({ type: "session.backgroundShell", sessionId: s.id, toolUseId })}
+                        canMoveInline={engineOf(s) === "claude"}
                         onAllowDenied={(toolUseId) => client.current!.request({ type: "session.allowDenied", sessionId: s.id, toolUseId })}
                         onLocalSettingsFile={() => client.current!.request({ type: "session.localSettingsFile", sessionId: s.id }).then((r) => (r as { file: string }).file)}
                         onAlwaysAllowDenied={(toolUseId, scope) => client.current!.request({ type: "session.alwaysAllowDenied", sessionId: s.id, toolUseId, scope })}
@@ -3484,10 +3485,10 @@ export function App() {
       running: view?.state === "running" || view?.state === "needs_input" || (view?.state === "idle" && !!view.working && !view.externalTurn && engineOf(shown) === "opencode"),
       prompts: timeline(view!).flatMap((i) => (i.kind === "part" && i.part.type === "user_text" && !(isCoordinator(shown.id) && noticeMarker(i.part.text)) && !quickCompactOf(i.part.text) ? [{ id: i.part.id, text: summarizePasted(i.part.text) }] : [])),
     } : undefined,
-    runInBackground: shown && ownerOnScreen && !draftShown && view && foregroundShells(view).length
+    runInBackground: shown && ownerOnScreen && !draftShown && view && foregroundShells(view, engineOf(shown) === "claude").length
       ? () => {
           // A second press while a move is pending would only get unknown_shell.
-          for (const c of foregroundShells(view)) {
+          for (const c of foregroundShells(view, engineOf(shown) === "claude")) {
             if (movingShells.current.has(c.toolUseId)) continue;
             movingShells.current.add(c.toolUseId);
             client.current!.request({ type: "session.backgroundShell", sessionId: shown.id, toolUseId: c.toolUseId })
@@ -5490,6 +5491,7 @@ export function SessionPane({
   onOpenSession = () => {},
   onStopRun = async () => {},
   onBackgroundShell,
+  canMoveInline,
   onAllowDenied,
   onAlwaysAllowDenied,
   onLocalSettingsFile,
@@ -5563,6 +5565,8 @@ export function SessionPane({
   onStopRun?: (id: string) => Promise<unknown>;
   /** Run in background of a Bash card (GH-440); rejects with the daemon's error. Undefined: no button. */
   onBackgroundShell?: (toolUseId: string) => Promise<unknown>;
+  /** The engine can move a running inline task to the background (Claude): its card shows Run in background (GH-1075). */
+  canMoveInline?: boolean;
   /** Allow and retry (GH-711) of an auto-mode-denied tool card; absent = no button. */
   onAllowDenied?: (toolUseId: string) => Promise<unknown>;
   onAlwaysAllowDenied?: (toolUseId: string, scope: "session" | "local") => Promise<unknown>;
@@ -5832,6 +5836,7 @@ export function SessionPane({
     <OpenRunContext value={onOpenRun}>
     <StopRunContext value={onStopRun}>
     <BackgroundShellContext value={onBackgroundShell && backgroundShellStable}>
+    <InlineMoveContext value={!!canMoveInline}>
     <AllowDeniedContext value={onAllowDenied && allowDeniedStable}>
     <AlwaysAllowDeniedContext value={onAlwaysAllowDenied && alwaysAllowStable}>
     <LocalSettingsFileContext value={onLocalSettingsFile && localFileStable}>
@@ -6128,6 +6133,7 @@ export function SessionPane({
     </LocalSettingsFileContext>
     </AlwaysAllowDeniedContext>
     </AllowDeniedContext>
+    </InlineMoveContext>
     </BackgroundShellContext>
     </StopRunContext>
     </OpenRunContext>

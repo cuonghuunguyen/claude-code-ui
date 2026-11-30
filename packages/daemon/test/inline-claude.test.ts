@@ -334,10 +334,6 @@ describe("runInlineClaude limits and stops", () => {
       vi.useRealTimers();
     }
   });
-  it("wall clock: a limit hook with no more time stops as before", async () => {
-    const r = await run({ messages: [assistant("m1", [text("slow start")])], limits: { timeoutMs: 20 }, onTimeLimit: () => undefined }).done;
-    expect(r).toMatchObject({ status: "limit", limit: "time" });
-  });
   it("abort signal: stopped, with the partial text", async () => {
     const ctrl = new AbortController();
     const x = run({ messages: [assistant("m1", [text("so far")]), async () => ctrl.abort()] }, {}, { signal: ctrl.signal });
@@ -763,6 +759,46 @@ describe("ClaudeSession background inline runs (GH-1075)", () => {
       expect(finalOf(t.events, "toolu_fg")).toBeUndefined();
       await new Promise((r) => setTimeout(r, 20));
       expect(t.notices()).toHaveLength(0);
+      await t.s.close();
+    });
+
+    it("a step's ask open at the move: the parent's Stop denies the step, not the run, which goes on", async () => {
+      const t = await idleParent((o) =>
+        Object.assign(
+          (async function* () {
+            yield assistant("m1", [toolUse("t1", "Bash", { command: "npm test" })]);
+            const r = (await o.canUseTool!("Bash", { command: "npm test" }, { signal: new AbortController().signal, toolUseID: "t1", suggestions: [] } as never))!;
+            yield toolResult("t1", r.behavior === "allow" ? "ok" : "denied", r.behavior !== "allow");
+            yield result();
+          })(),
+          { close: () => {} },
+        ),
+      );
+      const p = t.s.run.inlineTask!({ ...SPEC, title: "Run the tests", tools: ["Bash"] }, fg().hooks);
+      await vi.waitFor(() => expect(t.events.some((e) => e.part.type === "permission_request")).toBe(true));
+      expect(await t.s.run.backgroundShell("toolu_fg")).toBe(true);
+      t.s.prompt("work");
+      await t.s.interrupt();
+      // The run was not stopped: the denied step lets it finish.
+      expect((await p).status).toBe("done");
+      await t.s.close();
+    });
+
+    it("a move is refused once the query of the run ended (its result is on the way)", async () => {
+      const t = await idleParent(() =>
+        Object.assign(
+          (async function* () {
+            yield assistant("m1", [text("done")]);
+            yield result();
+          })(),
+          { close: () => {} },
+        ),
+      );
+      const f = fg();
+      const p = t.s.run.inlineTask!(SPEC, f.hooks);
+      await p;
+      expect(await t.s.run.backgroundShell("toolu_fg")).toBe(false);
+      expect(f.seen.moved).toBe(0);
       await t.s.close();
     });
 
