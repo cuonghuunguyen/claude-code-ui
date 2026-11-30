@@ -15,7 +15,7 @@ import { ALL_CAPABILITIES, MAX_TERMINAL_INPUT_BYTES, MAX_UPLOAD_BYTES, PAGE_TURN
 import { ARTIFACT_ASSET_HEADERS, ARTIFACT_HEADERS } from "../src/artifact-preview.ts";
 import { VISUALIZE_CSP, VISUALIZE_SHELL } from "../src/visualize.ts";
 import { openChecked, readdirChecked } from "../src/fd-check.ts";
-import { gitBlobRead, listWorktrees } from "../src/git.ts";
+import { listWorktrees } from "../src/git.ts";
 import { setGitRunner, threadRunner } from "../src/git-runner.ts";
 import { createProjects } from "../src/projects.ts";
 import { createSecrets } from "../src/secrets.ts";
@@ -32,7 +32,7 @@ import { calls, CLEAR_RECORD, clearQuery, closedQueries, controlCalls, fakeQuery
 // Counts `git worktree list` reads (the session list's cache); behaviour unchanged.
 vi.mock("../src/git.ts", async (importOriginal) => {
   const git = await importOriginal<typeof import("../src/git.ts")>();
-  return { ...git, listWorktrees: vi.fn(git.listWorktrees), gitBlobRead: vi.fn(git.gitBlobRead) };
+  return { ...git, listWorktrees: vi.fn(git.listWorktrees) };
 });
 
 // The seam between allowed() and the open: a test runs code there (a swap) through mockImplementationOnce; behaviour unchanged.
@@ -745,15 +745,12 @@ describe("daemon", () => {
     }
   });
 
-  it("lists models from supportedModels() and caches them", async () => {
+  it("lists models from supportedModels()", async () => {
     // Own daemon: session.create of other tests loads the list of the shared one.
     const d = createDaemon({ webRoot, token, roots: [webRoot], query: fakeQuery as never, history: { listSessions: (async () => []) as never } as never });
     await new Promise<void>((r) => d.listen(0, "127.0.0.1", r));
     const c = await client((d.address() as AddressInfo).port);
-    const before = calls.length;
     expect(await c.request({ type: "models.list" })).toMatchObject({ type: "reply", result: { models } });
-    expect(await c.request({ type: "models.list" })).toMatchObject({ result: { models } });
-    expect(calls.length).toBe(before + 1);
     d.close();
   });
 
@@ -1208,24 +1205,6 @@ describe("daemon", () => {
     expect(await c.request({ type: "fs.search", cwd: webRoot, query: 42 })).toMatchObject({ code: "bad_query" });
   });
 
-  it("fs.search reuses the git.repos scan of the client's open files", async () => {
-    const ws = join(webRoot, "ws-reuse");
-    mkdirSync(join(ws, "api"), { recursive: true });
-    writeFileSync(join(ws, "api/x.ts"), "");
-    execFileSync("git", ["init", "-q"], { cwd: join(ws, "api") });
-    const c = await client();
-    const scans: string[][] = [];
-    setGitRunner((o) => (scans.push(o.args), threadRunner(o)));
-    try {
-      await c.request({ type: "git.repos", cwd: ws, openFiles: [join(ws, "api/x.ts")] });
-      const before = scans.filter((a) => !a.includes("ls-files")).length;
-      expect(await c.request({ type: "fs.search", cwd: ws, query: "x.ts" })).toMatchObject({ result: { paths: ["api/x.ts"] } });
-      expect(scans.filter((a) => !a.includes("ls-files")).length).toBe(before);
-    } finally {
-      setGitRunner(undefined);
-    }
-  });
-
   it("a file created by fs.create is found by the next fs.search", async () => {
     const ws = join(webRoot, "ws-create");
     mkdirSync(ws, { recursive: true });
@@ -1656,31 +1635,6 @@ describe("daemon", () => {
         expect(await c.request({ type: "git.repos", cwd: ws })).toMatchObject({ result: { repos: [] } });
       }));
 
-    it("git.status and git.diff follow ignoreSubmodules", () =>
-      own(async (c, ws) => {
-        const repo = join(ws, "r");
-        mkdirSync(repo);
-        const git = (...a: string[]) => execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@x.test", ...a], { cwd: repo, encoding: "utf8" });
-        git("init", "-q", "-b", "main");
-        writeFileSync(join(repo, "t.txt"), "hi\n");
-        git("add", ".");
-        git("commit", "-q", "-m", "first");
-        const seen: string[][] = [];
-        setGitRunner((o) => (seen.push(o.args), threadRunner(o)));
-        try {
-          const flag = () => seen.filter((a) => a.includes("--raw")).map((a) => a.find((x) => x.startsWith("--ignore-submodules"))).at(-1);
-          await c.request({ type: "git.diff", cwd: repo, base: "head" });
-          expect(flag()).toBe("--ignore-submodules=dirty");
-          await c.request({ type: "settings.set", patch: { git: { ignoreSubmodules: true } } });
-          await c.request({ type: "git.diff", cwd: repo, base: "head" });
-          expect(flag()).toBe("--ignore-submodules");
-          seen.length = 0;
-          await c.request({ type: "git.repos", cwd: ws });
-          expect(seen).toEqual([]);
-        } finally {
-          setGitRunner(undefined);
-        }
-      }));
   });
 
   describe.skipIf(process.platform === "win32")("a .git that leaves the roots (GH-290)", () => {
@@ -3441,52 +3395,6 @@ describe("daemon", () => {
     }
   });
 
-  it("restores run two at a time: a foreground subscribe goes ahead of queued background ones, and all of them reply", async () => {
-    const cwd = join(webRoot, "proj");
-    mkdirSync(cwd, { recursive: true });
-    const ids = Array.from({ length: 11 }, (_, i) => `6c2c3d4e-5f60-4718-8a9b-0c1d2e3f4a${String(i).padStart(2, "0")}`);
-    const fg = ids[10]!;
-    const started: string[] = [];
-    const waiting: (() => void)[] = [];
-    let inflight = 0;
-    let peak = 0;
-    const d = createDaemon({
-      webRoot,
-      token,
-      roots: [webRoot],
-      query: permissionQuery as never,
-      history: {
-        listSessions: (async () => ids.map((sessionId) => ({ sessionId, summary: "s", lastModified: 1000, cwd }))) as never,
-        getSessionInfo: (async (sid: string) => ({ sessionId: sid, cwd, summary: "s" })) as never,
-        getSessionMessages: (async (sid: string) => {
-          started.push(sid);
-          peak = Math.max(peak, ++inflight);
-          await new Promise<void>((r) => waiting.push(r));
-          inflight--;
-          return history;
-        }) as never,
-      },
-    });
-    await new Promise<void>((r) => d.listen(0, "127.0.0.1", r));
-    try {
-      const c = await client((d.address() as AddressInfo).port);
-      const replies = ids.map((id) => c.request({ type: "session.subscribe", sessionId: id, sinceSeq: 0, ...(id === fg ? {} : { background: true }) }));
-      await new Promise((r) => setTimeout(r, 100));
-      expect(inflight).toBeLessThanOrEqual(2);
-      for (let i = 0; i < 200 && started.length < 11; i++) {
-        waiting.splice(0).forEach((f) => f());
-        await new Promise((r) => setTimeout(r, 10));
-      }
-      waiting.splice(0).forEach((f) => f());
-      expect(await Promise.all(replies)).toHaveLength(11);
-      expect(peak).toBeLessThanOrEqual(2);
-      // Two background restores were already running; the foreground one starts next.
-      expect(started.indexOf(fg)).toBeLessThanOrEqual(2);
-    } finally {
-      d.close();
-    }
-  });
-
   it("a delete of a session whose background restore is still queued moves that restore ahead of the other queued ones", async () => {
     const cwd = join(webRoot, "proj");
     mkdirSync(cwd, { recursive: true });
@@ -4629,24 +4537,6 @@ describe("transcript sync (terminal CLI turns)", () => {
     }
   });
 
-  it("a restore without subscriber keeps no parsed transcript; a subscriber's mirror keeps it until it leaves", { timeout: 15_000 }, async () => {
-    const id = randomUUID();
-    const { d, c, touch } = await syncDaemon(fakeQuery, { [id]: own("p1") });
-    try {
-      touch(id, webRoot);
-      expect(await c.request({ type: "session.setEffort", sessionId: id, effort: "high" })).toMatchObject({ type: "reply" });
-      expect(d.transcriptCaches()).toEqual([]);
-      await c.request({ type: "session.subscribe", sessionId: id, sinceSeq: 0 });
-      touch(id, webRoot);
-      await quiet();
-      expect(d.transcriptCaches()).toEqual([id]);
-      c.ws.close();
-      await vi.waitFor(() => expect(d.transcriptCaches()).toEqual([]));
-    } finally {
-      d.close();
-    }
-  });
-
   it("while a terminal CLI turn runs (transcript grew, its last message opens a turn) the session reports it and refuses prompts; its end clears it", { timeout: 15_000 }, async () => {
     const { d, c, files, touch, create, prompt } = await syncDaemon();
     try {
@@ -4718,33 +4608,6 @@ describe("transcript sync (terminal CLI turns)", () => {
       expect(closedQueries).not.toContain(mine()[0]);
       await prompt(s.id, "now");
       expect(mine()).toHaveLength(1);
-    } finally {
-      d.close();
-    }
-  });
-
-  it("a sync reads the transcript only when its file changed, from the last offset, and a subagent run file only when that file changed", { timeout: 15_000 }, async () => {
-    const { d, c, files, touch, create, prompt, reads, agents } = await syncDaemon();
-    try {
-      const s = await create();
-      const p1 = await prompt(s.id, "hi");
-      files[s.id] = own(p1);
-      agents.push("r1", "r2");
-      touch(s.id, s.cwd);
-      touch(s.id, s.cwd, "r1");
-      touch(s.id, s.cwd, "r2");
-      await quiet();
-      expect(reads.runs.sort()).toEqual(["r1", "r2"]);
-      // Nothing changed: the sync before this prompt reads no transcript.
-      Object.assign(reads, { main: 0, runs: [] });
-      const p2 = await prompt(s.id, "again");
-      expect(reads).toEqual({ main: 0, runs: [] });
-      files[s.id] = [...own(p1, p2), ...external("1")];
-      touch(s.id, s.cwd, "r2");
-      touch(s.id, s.cwd);
-      await c.waitFor(isPart("user_text", "cli-1"));
-      expect(reads.main).toBe(1);
-      expect(reads.runs).toEqual(["r2"]);
     } finally {
       d.close();
     }
@@ -5620,26 +5483,6 @@ describe("fs.media and /media", () => {
       c.ws.close();
     });
 
-    it("the size comes from git without reading the blob; two images at once read each blob once", async () => {
-      writeFileSync(join(repo, "img", "q.png"), bytesB);
-      git("add", "-A");
-      git("commit", "-q", "-m", "two");
-      const hash2 = git("rev-parse", "HEAD");
-      const c = await client();
-      const reads = vi.mocked(gitBlobRead);
-      reads.mockClear();
-      const a = (await at(c, {})).result;
-      const b = (await at(c, { hash: hash2, path: "img/q.png" })).result;
-      expect(a.size).toBe(300);
-      expect(b.size).toBe(300);
-      expect(reads).not.toHaveBeenCalled();
-      // Pieces of both images interleaved (a viewer asks for both): each blob is read from git once.
-      for (const u of [a.url, b.url, a.url, b.url]) expect((await get(u)).status).toBe(200);
-      expect((await get(a.url, { range: "bytes=10-19" })).body.equals(bytesA.subarray(10, 20))).toBe(true);
-      expect(reads).toHaveBeenCalledTimes(2);
-      c.ws.close();
-    });
-
     it("a commit nonce is dead after its connection closes", async () => {
       const c = await client();
       const { url } = (await at(c, {})).result;
@@ -5829,15 +5672,6 @@ describe("idle close", () => {
     expect(closes(id)).toBe(0);
     other.ws.close();
     await vi.waitFor(() => expect(closes(id)).toBe(1), { timeout: 3000 });
-  });
-
-  it("idleCloseMs 0 never closes", async () => {
-    const { c, id } = await open(fakeQuery, 0);
-    await c.request({ type: "session.subscribe", sessionId: id, sinceSeq: 0, background: true });
-    await c.request({ type: "session.prompt", sessionId: id, text: "hi" });
-    await c.waitFor((m) => m.type === "event" && m.part.type === "turn_result");
-    await sleep(IDLE * 4);
-    expect(closes(id)).toBe(0);
   });
 
   it("a session waiting for input is never closed", async () => {

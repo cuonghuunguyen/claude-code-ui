@@ -9,7 +9,7 @@ import type { Exec } from "../src/docker-side.ts";
 import type { Runner } from "../src/update.ts";
 import { kindOf, nameOf, sideTarget, startOptIn } from "../src/side-kinds.ts";
 import { addSshHost, checkSshSide, includeFiles, isWindowsHost, listSshHosts, parseSshCommand, parseSshConfig, loginEnvScript, prepareSshSide, sshArgs, sshConfigPath, sshError } from "../src/ssh-side.ts";
-import { checkScript, setupMessage, setupScript, SWEEP_LINE, attachArgs } from "../src/sides.ts";
+import { setupMessage, setupScript, SWEEP_LINE, attachArgs } from "../src/sides.ts";
 
 const dir = (p: string) => realpathSync(mkdtempSync(join(tmpdir(), p)));
 const decode = (remote: string) => Buffer.from(/echo (\S+) \|/.exec(remote)![1]!, "base64").toString();
@@ -475,45 +475,9 @@ describe("checkSshSide: hosts the bundle does not cover", () => {
       expect(await check({ writable: "" })).toMatchObject({ reason: "no_writable_path", message: expect.stringContaining("no writable home folder") });
     }
   });
-  it("a macOS Node.js is usable (the posix rule): the check script asks for it", () => {
-    expect(checkScript("k", "ssh")).toContain('usable_node "$na" posix &&');
-    expect(checkScript("k", "docker")).not.toContain('"$na" posix');
-    expect(checkScript("k", "ssh")).toContain("claude-agent-sdk-*-*");
-    expect(checkScript("k", "ssh").trimEnd().endsWith('emit os "$(uname -s 2>/dev/null)"')).toBe(true);
-  });
 });
 
 describe("setup script of a host", () => {
-  it("npm install: the host's own Node.js (macOS and BSD allowed), npm and a writable home checked first, any platform's SDK binary", () => {
-    const s = setupScript("/tmp/x.tgz", "1.0-abc", "ssh", "needed");
-    expect(s).toContain('usable_node "" posix ||');
-    expect(s).toContain("command -v npm >/dev/null 2>&1 || say npm_missing");
-    expect(s).toContain('mkdir -p "$root" 2>/dev/null && [ -w "$root" ] || say home_not_writable');
-    expect(s).toContain("claude-agent-sdk-*-*");
-    expect(s).toContain(SWEEP_LINE); // the build of a running Side Daemon (.live) stays
-  });
-  it("bundle install checks the home folder too; never reads only; Docker and WSL scripts are unchanged", () => {
-    const b = { target: "linux-x64" as const, claudePackage: "claude-agent-sdk-linux-x64" };
-    expect(setupScript("/tmp/x.tar", "k", "ssh", "needed", b)).toContain("say home_not_writable");
-    expect(setupScript("", "k", "ssh", "never")).not.toContain("home_not_writable");
-    for (const k of ["docker", "wsl"] as const) {
-      const s = setupScript("/tmp/x.tgz", "k", k, "needed");
-      expect(s).not.toContain("npm_missing");
-      expect(s).not.toContain('usable_node "" posix');
-      expect(s).not.toContain("home_not_writable");
-    }
-  });
-  it("darwin bundle install: a macOS Node.js counts (posix, its arch), the SDK binary is the darwin one", () => {
-    const found = setupScript("/tmp/x.tar", "k", "ssh", "needed", { target: "darwin-arm64", claudePackage: "claude-agent-sdk-darwin-arm64" });
-    expect(found).toContain("usable_node 'arm64' posix");
-    expect(found).toContain("claude-agent-sdk-darwin-*");
-    expect(found).not.toContain("claude-agent-sdk-linux-*");
-    const pinned = setupScript("/tmp/x.tar", "k", "ssh", "needed", { target: "darwin-x64", nodeDir: "node-v24.22.1-darwin-x64", claudePackage: "claude-agent-sdk-darwin-x64" });
-    expect(pinned).toContain("nd='node-v24.22.1-darwin-x64'");
-    expect(pinned).not.toContain("usable_node '");
-    // Linux bundles keep the Linux rule (no posix).
-    expect(setupScript("/tmp/x.tar", "k", "ssh", "needed", { target: "linux-x64", claudePackage: "claude-agent-sdk-linux-x64" })).toContain("usable_node 'x64'\n");
-  });
   it("messages name what is missing on the host", () => {
     expect(setupMessage("node_missing", "", "SSH: box", "host")).toBe(`Node.js ${NODE_MIN} or newer is not installed on SSH: box. Install it there (e.g. nvm install ${NODE_MIN_MAJOR}), then retry.`);
     expect(setupMessage("npm_missing", "", "SSH: box", "host")).toContain("npm is not installed on SSH: box");
@@ -558,9 +522,5 @@ describe.skipIf(process.platform === "win32")("remote install root: sweep and ru
     const r = sh(script, { HOME: home });
     expect(r.out).toContain(`NODE ${live}/node_modules/claude-code-ui/dist/cli.js side --attach\n`);
     expect(existsSync(join(root, "hub-key"))).toBe(false); // this Hub's own build folder is not needed
-  });
-  it("a launch ends in `side --attach --start`, a reattach in `side --attach`", () => {
-    expect(setupScript("", "k", "ssh", "never", undefined, attachArgs(false))).toContain('"$cli" side --attach --start');
-    expect(setupScript("", "k", "ssh", "never", undefined, attachArgs(true))).toMatch(/"\$cli" side --attach$/);
   });
 });

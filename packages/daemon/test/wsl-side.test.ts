@@ -154,7 +154,6 @@ describe("prepareWslSide", () => {
   it("the parts id includes the Node.js checksum", () => {
     expect(partsIdOf("linux-x64", "1")).toContain(NODE.sha256["linux-x64"]);
   });
-
   it("never: nothing is probed or downloaded", async () => {
     const g = go({ setup: "never" });
     expect(await g.result).toBeUndefined();

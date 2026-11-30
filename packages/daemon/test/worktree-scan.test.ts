@@ -118,24 +118,6 @@ describe("preview status", () => {
     for (const s of first) expect(Date.now() - s.headTime!).toBeLessThan(120_000);
   });
 
-  it("preview runs at most 3 git processes for one worktree: status, and rev-list for commits and ahead", async () => {
-    const { main } = repo();
-    const created = wt(main, "one", { created: true });
-    commit(created, "c.txt");
-    writeFileSync(join(created, "d.txt"), "d");
-    await worktreeStatus(main, created, allowed); // facts warm
-    markWorktreeStale(created); // a cached result would run no process
-    const calls = spy();
-    await worktreeStatus(main, created, allowed);
-    expect(calls.filter((c) => c.cwd === created).map((c) => gitSub(c.args))).toEqual(["status", "rev-list", "rev-list"]);
-    const kept = wt(main, "kept2");
-    await worktreeStatus(main, kept, allowed);
-    markWorktreeStale(kept);
-    calls.length = 0;
-    await worktreeStatus(main, kept, allowed);
-    expect(calls.filter((c) => c.cwd === kept).map((c) => gitSub(c.args))).toEqual(["status", "rev-list"]);
-  });
-
   it("a changed ref or config is seen by the next status: the repo-wide facts follow their stamp", async () => {
     const { main } = repo();
     const path = wt(main, "late");

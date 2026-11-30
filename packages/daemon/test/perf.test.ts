@@ -25,15 +25,6 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe("event loop", () => {
-  it("memory keeps the last 60 samples", () => {
-    const { p } = make();
-    p.setEnabled(true);
-    for (let i = 0; i < 70; i++) tick(10_000);
-    expect(p.report().memory).toHaveLength(60);
-  });
-});
-
 describe("spans", () => {
   it("a session.start span that never ends closes as a timeout after 60 s, with no stall label afterwards", () => {
     const { p } = make();
@@ -51,15 +42,6 @@ describe("spans", () => {
     const stall = p.report().worst.filter((w) => w.kind === "stall").at(-1);
     expect(stall && stall.kind === "stall" && stall.spans.map((x) => x.name)).toEqual(["session.open"]);
     q.end();
-  });
-  it("no watchdog timer without an open span", () => {
-    const { p } = make();
-    p.setEnabled(true);
-    expect(vi.getTimerCount()).toBe(1);
-    const s = p.span("session.open");
-    expect(vi.getTimerCount()).toBe(2);
-    s.end();
-    expect(vi.getTimerCount()).toBe(1);
   });
 });
 

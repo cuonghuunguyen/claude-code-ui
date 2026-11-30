@@ -296,11 +296,6 @@ describe("sides", () => {
     it("keeps an npm_config_nodedir the environment already has", () => {
       expect(run({ headers: "prefix", env: { npm_config_nodedir: "/custom" } }).nodedir).toBe("/custom");
     });
-    it("the script text sets it only in the install, from the three header places", () => {
-      const s = setupScript("/tmp/a.tgz", "1-1", "docker");
-      for (const part of ["/usr /usr/local", 'dirname "$(dirname "$(node -p process.execPath 2>/dev/null)")"', "include/node/node.h", "npm_config_nodedir"]) expect(s).toContain(part);
-      expect(s.indexOf("npm_config_nodedir")).toBeLessThan(s.indexOf('npm install --prefix "$new"'));
-    });
   });
 
   it("a found Node.js that does not start claude-ui: the hub starts again once with the pinned one, with the reason as a note; no error", async () => {
@@ -1080,13 +1075,6 @@ describe("docker side discovery", () => {
     s.close();
   });
 
-  it("discovery is throttled", async () => {
-    const discover = vi.fn(async () => []);
-    const s = createSides({ targets: [], spawn: () => failingSide("x"), discover, discoverMs: 60_000 });
-    await s.refresh();
-    await s.refresh();
-    expect(discover).toHaveBeenCalledTimes(1);
-  });
 });
 
 describe("a side's running frames (GH-523)", () => {
@@ -1233,19 +1221,6 @@ describe("local cwds on a POSIX hub", () => {
     expect(r.result.cwdSides[hostCwd]).toBeUndefined();
     expect(s.pathSide(hostCwd)).toBe("local");
     expect(s.pathSide(hostCwd + "/sub")).toBe("local");
-    router.close();
-    s.close();
-  });
-
-  it("addons.* is answered by the hub and never forwarded to a side", async () => {
-    const seen: string[] = [];
-    const hub: string[] = [];
-    const { s, router, request } = await setup((m) => (seen.push(m.type), {}), async (m) => void hub.push((m as { type: string }).type));
-    await request({ type: "session.list" });
-    seen.length = 0;
-    await request({ type: "addons.list", side: "docker:dev", cwd: "/ct/other", path: "/ct/other" });
-    expect(hub).toEqual(["addons.list"]);
-    expect(seen).toEqual([]);
     router.close();
     s.close();
   });

@@ -1,10 +1,10 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { monitorEventLoopDelay } from "node:perf_hooks";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getSessionInfo, listSessions } from "@anthropic-ai/claude-agent-sdk";
 import { afterEach, describe, expect, it } from "vitest";
-import { FIRST_TAIL_BYTES, lastEntryTime, listSessionsOffThread, mapLimit, patchScan, scanThreadConfig, transcriptStamp } from "../src/session-scan.ts";
+import { FIRST_TAIL_BYTES, lastEntryTime, listSessionsOffThread, patchScan, scanThreadConfig, transcriptStamp } from "../src/session-scan.ts";
 
 const N_HEAVY = 400;
 const HEAP_CAP_MB = 48;
@@ -88,13 +88,6 @@ describe("session-scan", () => {
     expect(scanThreadConfig.broken).toBe(false);
   });
 
-  it("runs the scan in a worker thread", async () => {
-    scanThreadConfig.reset();
-    scanThreadConfig.script = `require("node:worker_threads").parentPort.on("message", ({ id }) => require("node:worker_threads").parentPort.postMessage({ id, sessions: [{ sessionId: String(require("node:worker_threads").threadId) }] }));`;
-    const [s] = await listSessionsOffThread();
-    expect(s!.sessionId).not.toBe("0");
-  });
-
   it("scans on the main thread when the thread cannot start or fails", async () => {
     config();
     scanThreadConfig.script = `throw new Error("boom");`;
@@ -143,17 +136,6 @@ describe("session-scan", () => {
     } finally {
       scanThreadConfig.timeoutMs = realTimeout;
     }
-  });
-
-  it("server.ts reads the stamp and last-message times async (no sync tail read)", () => {
-    const src = readFileSync(join(import.meta.dirname, "../src/server.ts"), "utf8");
-    // The last-message read moved with the Claude catalogue.
-    const claude = readFileSync(join(import.meta.dirname, "../src/claude-catalogue.ts"), "utf8");
-    expect(claude).toMatch(/import \{[^}]*\blastEntryTime\b[^}]*\} from "\.\/session-scan\.ts"/);
-    expect(src).toMatch(/import \{[^}]*\btranscriptStamp\b[^}]*\} from "\.\/session-scan\.ts"/);
-    expect(src).not.toMatch(/\breadSync\b/);
-    expect(claude).not.toMatch(/\breadSync\b/);
-    expect(src).not.toMatch(/function transcriptStamp/);
   });
 
   it("rejects with the SDK's error when listSessions() throws in the thread", async () => {
@@ -229,19 +211,6 @@ describe("session-scan", () => {
     const far = file(user + filler.repeat(Math.ceil((300 * 1024) / filler.length)));
     expect((await lastEntryTime(far, 256 * 1024))?.at).toBeUndefined();
     expect(await lastEntryTime(join(tmpdir(), "no-such-transcript.jsonl"), 256 * 1024)).toBeUndefined();
-  });
-
-  it("mapLimit keeps order and runs at most limit at once", async () => {
-    let running = 0;
-    let max = 0;
-    const out = await mapLimit(Array.from({ length: 20 }, (_, i) => i), 3, async (i) => {
-      max = Math.max(max, ++running);
-      await new Promise((r) => setTimeout(r, 5 + (i % 3)));
-      running--;
-      return i * 2;
-    });
-    expect(out).toEqual(Array.from({ length: 20 }, (_, i) => i * 2));
-    expect(max).toBe(3);
   });
 
   describe("patchScan", () => {

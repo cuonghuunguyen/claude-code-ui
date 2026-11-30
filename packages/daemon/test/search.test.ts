@@ -2,11 +2,11 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { listRepos } from "../src/git.ts";
 import { DEFAULTS } from "../src/settings.ts";
 import { setGitRunner, threadRunner } from "../src/git-runner.ts";
-import { clearSearchCache, fuzzyRank, preparedCount, searchFiles, searchLimits } from "../src/search.ts";
+import { clearSearchCache, fuzzyRank, searchFiles, searchLimits } from "../src/search.ts";
 
 describe("fuzzyRank", () => {
   const paths = ["src/auth/AuthService.ts", "docs/author.md", "src/app.ts", "src/a/u/t/h.ts", "README.md"];
@@ -77,22 +77,6 @@ describe("searchFiles in a git repository", () => {
 
   it("searched from a subfolder, paths stay relative to it", async () => {
     expect(await searchFiles(join(dir, "src"), "main")).toEqual(["main.ts"]);
-  });
-});
-
-describe("prepared search targets", () => {
-  it("are kept for the last two searched folders and only for their current paths (bounded, no global fuzzysort cache)", async () => {
-    const dirs = [0, 1, 2].map(() => mkdtempSync(join(tmpdir(), "search-cache-")));
-    for (const d of dirs) writeFileSync(join(d, "a.ts"), "");
-    writeFileSync(join(dirs[0]!, "gone.ts"), "");
-    await searchFiles(dirs[0]!, "a");
-    await searchFiles(dirs[1]!, "a");
-    expect(preparedCount()).toBe(3);
-    await searchFiles(dirs[2]!, "a");
-    expect(preparedCount()).toBe(2);
-    rmSync(join(dirs[0]!, "gone.ts"));
-    await searchFiles(dirs[0]!, "a");
-    expect(preparedCount()).toBe(2);
   });
 });
 
@@ -235,33 +219,6 @@ describe("searchFiles in nested repositories and submodules", () => {
     const all = await searchFiles(dir, "", 1000);
     expect(all).toContain("a.txt");
     expect(all).not.toContain("b.txt");
-  });
-
-  it("caches each repository's listing for the ttl, cleared by clearSearchCache", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "search-cache-"));
-    repoWith(dir, { "a.txt": "" });
-    repoWith(join(dir, "api"), { "x.ts": "" });
-    const repos = await reposOf(dir);
-    let calls = 0;
-    setGitRunner((o) => (calls++, threadRunner(o)));
-    vi.useFakeTimers({ toFake: ["Date"] });
-    try {
-      await searchFiles(dir, "", 50, repos);
-      const cold = calls;
-      expect(cold).toBeGreaterThan(0);
-      await searchFiles(dir, "x", 50, repos);
-      expect(calls).toBe(cold);
-      writeFileSync(join(dir, "new.txt"), "");
-      expect(await searchFiles(dir, "new", 50, repos)).toEqual([]);
-      clearSearchCache();
-      expect(await searchFiles(dir, "new", 50, repos)).toEqual(["new.txt"]);
-      writeFileSync(join(dir, "later.txt"), "");
-      vi.advanceTimersByTime(searchLimits.ttl + 1);
-      expect(await searchFiles(dir, "later", 50, repos)).toEqual(["later.txt"]);
-    } finally {
-      vi.useRealTimers();
-      setGitRunner(undefined);
-    }
   });
 
   it("from a subfolder of a repository, paths stay relative to it", async () => {

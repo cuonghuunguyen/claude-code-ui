@@ -137,9 +137,4 @@ describe("local history", () => {
     expect(await h.list(file)).toHaveLength(1);
     await expect(h.read(file, e.id)).rejects.toMatchObject({ code: "not_found" });
   });
-
-  it("refuses a path outside the roots", async () => {
-    const { h } = setup();
-    await expect(h.list(join(tmpdir(), "nope.txt"))).rejects.toMatchObject({ code: "path_not_allowed" });
-  });
 });

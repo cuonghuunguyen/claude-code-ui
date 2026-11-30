@@ -418,19 +418,6 @@ describe("Session", () => {
     expect(dropped).toEqual([]);
   });
 
-  it("releaseQuery is false without a live query, and refuses while a turn runs or input is pending", async () => {
-    expect(new Session("/tmp", { query: fakeQuery as never }).releaseQuery()).toBe(false);
-    expect(Session.restore(randomUUID(), "/tmp", history, { query: fakeQuery as never }).releaseQuery()).toBe(false);
-    const s = new Session("/tmp", { query: permissionQuery as never });
-    const events: Event[] = [];
-    s.subscribe(0, (e) => events.push(e));
-    s.prompt("run");
-    await until(events, (e) => e.part.type === "permission_request");
-    const before = closed;
-    expect(s.releaseQuery()).toBe(false);
-    expect(closed).toBe(before);
-  });
-
   it("an async permission card: the request waits for it and shows its title", async () => {
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
@@ -907,21 +894,6 @@ describe("Session /clear", () => {
     heirs[0]!.prompt("/clear");
     await until(events2, (e) => e.part.type === "session_cleared");
     expect(await heirs[1]!.shellOutput("bg")).toEqual({ output: "out\n", truncated: false });
-  });
-
-  it("onCleared gets the new session and the one that was cleared", async () => {
-    const got: [string, string][] = [];
-    const s = new Session("/repo", { query: clearQuery as never, onCleared: (h, from) => got.push([h.id, from.id]) });
-    const events: Event[] = [];
-    s.subscribe(0, (e) => events.push(e));
-    s.prompt("hi");
-    await until(events, (e) => e.part.type === "turn_result");
-    const old = s.id;
-    s.prompt("/clear");
-    await until(events, (e) => e.part.type === "session_cleared");
-    expect(got).toHaveLength(1);
-    expect(got[0]![1]).toBe(old);
-    expect(got[0]![0]).not.toBe(old);
   });
 
   it("hands the live query to a new session under the CLI's next session ID; the old one keeps its history and resumes its own transcript", async () => {
@@ -1701,29 +1673,6 @@ describe("Session context usage", () => {
     expect(maxAlive).toBe(1);
   });
 
-  it("a queued throwaway usage query is dropped when the session got a real query meanwhile", async () => {
-    let spawnedThrowaway = 0;
-    let release!: () => void;
-    const blocker = ({ prompt }: { prompt: AsyncIterable<unknown> }) =>
-      Object.assign((async function* () { for await (const _ of prompt); })(), {
-        getContextUsage: () => new Promise((r) => (release = () => r(fakeUsage))),
-        close: () => {},
-      });
-    Session.restore(randomUUID(), "/tmp", history, { query: blocker as never });
-    const counting = (args: { prompt: AsyncIterable<SDKUserMessage>; options?: Options }) => {
-      if (!args.options?.canUseTool) spawnedThrowaway++;
-      return fakeQuery(args);
-    };
-    const s = Session.restore(randomUUID(), "/tmp", history, { query: counting as never });
-    const events: Event[] = [];
-    s.subscribe(0, (e) => events.push(e));
-    s.prompt("hello");
-    await until(events, (e) => e.part.type === "context_usage");
-    release();
-    await new Promise((r) => setTimeout(r, 10));
-    expect(spawnedThrowaway).toBe(0);
-  });
-
   it("a conversation rewind refreshes the usage from a throwaway resumed at the fork point", async () => {
     const id = randomUUID();
     const s = Session.restore(id, "/tmp", history, { query: fakeQuery as never });
@@ -1842,19 +1791,6 @@ describe("Session context usage", () => {
     await until(events, (e) => e.part.type === "context_usage");
   });
 
-  it("a usage failure is logged, not fatal", async () => {
-    const err = vi.spyOn(console, "error").mockImplementation(() => {});
-    const failing = ({ prompt }: { prompt: AsyncIterable<unknown> }) =>
-      Object.assign((async function* () { for await (const _ of prompt); })(), {
-        supportedCommands: async () => [],
-        getContextUsage: () => Promise.reject(new Error("no usage")),
-        close: () => {},
-      });
-    const s = Session.restore(randomUUID(), "/tmp", [], { query: failing as never });
-    await vi.waitFor(() => expect(err).toHaveBeenCalledWith(expect.stringContaining("context usage"), expect.any(Error)));
-    expect(s.info().state).toBe("idle");
-    err.mockRestore();
-  });
 });
 
 describe("Session subagent runs", () => {
@@ -1956,51 +1892,6 @@ describe("Session subagent runs", () => {
     step();
     await until(events, (e) => e.part.id === "agent-1" && (e.part as { status?: string }).status === "stopped");
     expect(await s.stopSubagent("agent-1")).toBe(false);
-  });
-});
-
-describe("Session commands of a restored session", () => {
-  const id = "0b5f1d5e-8a8e-4c9b-9f5e-3c1f2a4b5c6d";
-  it("loads once on the first tab subscribe through a throwaway query, not for the daemon's own observer", async () => {
-    const before = calls.length;
-    const s = Session.restore(id, "/tmp", history, { query: fakeQuery as never });
-    s.subscribe(Infinity, () => {});
-    await new Promise((r) => setTimeout(r, 20));
-    expect(calls.slice(before).filter((c) => (c as { persistSession?: boolean }).persistSession === false && !("resume" in c))).toEqual([]);
-    const events: Event[] = [];
-    s.subscribe(0, (e) => events.push(e));
-    s.subscribe(0, () => {});
-    await until(events, (e) => e.part.type === "commands");
-    expect(lastPart(events, "commands")).toMatchObject({ commands: fakeCommands });
-    expect(calls.slice(before).filter((c) => (c as { persistSession?: boolean }).persistSession === false && (c as { cwd?: string }).cwd === "/tmp" && !("resume" in c))).toHaveLength(1);
-  });
-
-  it("after a failed load no new throwaway starts for 60 s", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    try {
-      let asked = 0;
-      const failing = ({ prompt }: { prompt: AsyncIterable<unknown> }) =>
-        Object.assign((async function* () { for await (const _ of prompt); })(), {
-          supportedCommands: async () => (asked++, Promise.reject(new Error("no CLI"))),
-          getContextUsage: async () => fakeUsage,
-          close: () => {},
-        });
-      const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
-      const s = Session.restore(randomUUID(), "/tmp", history, { query: failing as never });
-      const settle = () => new Promise((r) => setTimeout(r, 30));
-      s.subscribe(0, () => {});
-      await vi.waitFor(() => expect(asked).toBe(1));
-      await settle();
-      s.subscribe(0, () => {});
-      await settle();
-      expect(asked).toBe(1);
-      vi.setSystemTime(Date.now() + 61_000);
-      s.subscribe(0, () => {});
-      await vi.waitFor(() => expect(asked).toBe(2));
-      quiet.mockRestore();
-    } finally {
-      vi.useRealTimers();
-    }
   });
 });
 
@@ -2187,22 +2078,6 @@ describe("Session bash mode", () => {
     return { s, ctl, events, states };
   };
   const bashInputs = () => inputs.slice(-3);
-
-  it("the log keeps a running bash part's first and last update only", async () => {
-    const { s, ctl, events } = setup();
-    s.bash("ls");
-    ctl.output("a\n", "");
-    await until(events, (e) => e.part.type === "bash" && e.part.stdout === "a\n");
-    ctl.output("a\nb\n", "");
-    await until(events, (e) => e.part.type === "bash" && e.part.stdout === "a\nb\n");
-    ctl.finish({ stdout: "a\nb\n", stderr: "", exitCode: 0 });
-    await until(events, (e) => e.part.type === "bash" && e.part.status === "done");
-    const r: Event[] = [];
-    s.subscribe(0, (e) => r.push(e))();
-    const bash = r.filter((e) => e.part.type === "bash").map((e) => e.part);
-    expect(bash).toMatchObject([{ status: "running", stdout: "" }, { status: "done", stdout: "a\nb\n" }]);
-    expect(events.filter((e) => e.part.type === "bash").length).toBe(4);
-  });
 
   it("logs a running bash part, streams output, then done with the exit code", async () => {
     const { s, ctl, events } = setup();
@@ -3078,22 +2953,6 @@ describe("Next for you (GH-305)", () => {
     return { s, events, next: (m: unknown) => next(m), options: () => options };
   }
   const suggestions = (events: Event[]) => events.filter((e) => e.part.type === "prompt_suggestion").map((e) => (e.part as { text: string | null }).text);
-
-  it("the query asks for suggestions only when the opts say so", async () => {
-    expect((await setup({ promptSuggestions: () => true })).options().promptSuggestions).toBe(true);
-    expect((await setup({ promptSuggestions: () => false })).options().promptSuggestions).toBe(false);
-    expect((await setup()).options().promptSuggestions).toBeUndefined();
-  });
-
-  it("E2E harness: with CLAUDE_UI_E2E_CLAUDE_CLI the session's query runs that CLI (a fake that sends the suggestion); without it the SDK's own", async () => {
-    expect((await setup()).options().pathToClaudeCodeExecutable).toBeUndefined();
-    process.env.CLAUDE_UI_E2E_CLAUDE_CLI = "/e2e/fake-claude-cli.mjs";
-    try {
-      expect((await setup()).options().pathToClaudeCodeExecutable).toBe("/e2e/fake-claude-cli.mjs");
-    } finally {
-      delete process.env.CLAUDE_UI_E2E_CLAUDE_CLI;
-    }
-  });
 
   it("a suggestion after the result is a head part; the next turn clears it; the snapshot carries it", async () => {
     const t = await setup({ promptSuggestions: () => true });

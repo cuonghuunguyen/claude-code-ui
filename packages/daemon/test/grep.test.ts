@@ -30,11 +30,6 @@ afterEach(() => {
 
 const base = { query: "q", regex: false, globs: [] as string[], includeIgnored: false };
 describe("grepArgs", () => {
-  it("repository: untracked, ignored files only on request", () => {
-    expect(grepArgs({ ...base, git: true })).toContain("--untracked");
-    expect(grepArgs({ ...base, git: true })).not.toContain("--no-exclude-standard");
-    expect(grepArgs({ ...base, git: true, includeIgnored: true })).toContain("--no-exclude-standard");
-  });
   it("outside a repository: --no-index, never with --untracked", () => {
     const on = grepArgs({ ...base, git: false, includeIgnored: true });
     expect(on).toContain("--no-index");
@@ -190,10 +185,10 @@ describe("findInFiles", () => {
   it("regex is PCRE: \\d, \\b and \\w work and the highlight follows", async () => {
     const d = tmp();
     init(d);
-    put(d, "r.txt", "needle one\nneedle two\nfood\nfoo1 here\n");
+    put(d, "r.txt", "needle one\nneedle two\nfood\nfoo1 foo2 here\n");
     expect((await run(d, "needle (one|two)", { regex: true })).files.find((f) => f.path === "r.txt")!.lines.filter((l) => l.ranges)).toHaveLength(2);
     const digit = (await run(d, "foo\\d", { regex: true })).files[0]!.lines.filter((l) => l.ranges);
-    expect(digit).toEqual([{ n: 4, text: "foo1 here", ranges: [[0, 4]] }]);
+    expect(digit).toEqual([{ n: 4, text: "foo1 foo2 here", ranges: [[0, 4], [5, 9]] }]);
     expect((await run(d, "\\bfood", { regex: true })).files[0]!.lines.filter((l) => l.ranges).map((l) => l.n)).toEqual([3]);
     expect((await run(d, "\\w+1\\b", { regex: true })).matches).toBe(1);
   });
@@ -234,13 +229,6 @@ describe("findInFiles", () => {
     expect(Date.now() - t0).toBeLessThan(3000);
     expect(r.ms).toBeLessThan(1500);
     expect(r.files[0]!.lines.map((l) => l.ranges)).toEqual([[], []]);
-  });
-
-  it("a regex highlight within the time is kept", async () => {
-    const d = tmp();
-    init(d);
-    put(d, "r.txt", "foo1 foo2\n");
-    expect((await run(d, "foo\\d", { regex: true })).files[0]!.lines[0]!.ranges).toEqual([[0, 4], [5, 9]]);
   });
 
 

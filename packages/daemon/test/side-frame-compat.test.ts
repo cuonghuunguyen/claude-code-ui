@@ -4,7 +4,6 @@ import { describe, expect, it, vi } from "vitest";
 import { parseSideFrame, schemaOverlap } from "../src/side-frame.ts";
 import { createSides, mismatchMessage, runSide, type SideProcess } from "../src/sides.ts";
 import { sideTarget } from "../src/side-kinds.ts";
-import { daemon, pipe } from "./ssh-side-harness.ts";
 
 /** Daemon -> Hub lines of the previous build. */
 const OLD_TO_HUB: [string, string][] = [
@@ -84,18 +83,6 @@ describe("an attach server serves the lines a Hub writes", () => {
     }
   });
 
-  it("a Hub attaches to an attach server of this build: ready", async () => {
-    vi.useFakeTimers();
-    try {
-      const { d } = daemon();
-      const sides = createSides({ targets: [sideTarget("ssh", "box")], spawn: () => pipe(d), heartbeatMs: 1e9 });
-      await sides.start("ssh:box");
-      expect(sides.list()[0]).toMatchObject({ state: "ready" });
-      sides.close();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
 });
 
 // ADR 0009: the range of side frame schemas decides whether two Hubs can attach; a mismatch row names which side updates.

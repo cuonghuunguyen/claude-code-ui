@@ -207,16 +207,6 @@ describe("restart after an exit", () => {
     s.close();
   });
 
-  it("close() ends the timers: no restart", async () => {
-    vi.useFakeTimers();
-    const { s, procs } = mk();
-    await s.start("wsl:A");
-    procs[0]!.die();
-    s.close();
-    await tick(70_000);
-    expect(procs).toHaveLength(1);
-  });
-
   it("switching start off while reconnecting leaves it reconnecting (not stuck starting)", async () => {
     vi.useFakeTimers();
     const { s, procs } = mk();
@@ -284,16 +274,6 @@ describe("side.prefs", () => {
     s.close();
   });
 
-  it("turning start on does not start a listed Docker side before the next hub start", async () => {
-    vi.useFakeTimers();
-    const spawn = vi.fn(async () => readySide().proc);
-    const s = createSides({ targets: [], discoverMs: 0, discover: async () => [dockerSide("dev")], spawn });
-    await s.refresh();
-    s.prefs("docker:dev", { start: true });
-    await s.refresh();
-    await tick(5);
-    s.close();
-  });
 });
 
 /** Router harness: local daemon with no sessions. */

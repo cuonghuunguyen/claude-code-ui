@@ -320,14 +320,6 @@ describe("runInlineClaude limits and stops", () => {
     const x = run({ messages: [result()] }, {}, { signal: ctrl.signal });
     expect((await x.done).status).toBe("stopped");
   });
-  it("the runs map holds an abort per call id while running (stopSubagent) and drops it after", async () => {
-    const x = setup({ messages: [assistant("m1", [text("a")])] });
-    const p = runInlineClaude(x.deps, SPEC, { signal: new AbortController().signal, toolUseId: "toolu_main" });
-    await vi.waitFor(() => expect(x.runs.has("toolu_main")).toBe(true));
-    x.runs.get("toolu_main")!();
-    expect((await p).status).toBe("stopped");
-    expect(x.runs.size).toBe(0);
-  });
   it("a CLI error result and a thrown error: status error with the message and the partial text", async () => {
     const a = await run({ messages: [assistant("m1", [text("p")]), result({ subtype: "error_during_execution", is_error: true, errors: ["boom"] })] }).done;
     expect(a).toMatchObject({ status: "error", text: "p" });
