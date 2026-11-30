@@ -1149,7 +1149,7 @@ export class ClaudeSession implements EngineSession {
 
   /** A turn, a decision or a rewind is under way, or a subagent run of the own query still runs: a sync now would cut into it. */
   private busy() {
-    return this.session.currentState() !== "idle" || this.session.pendingCount() > 0 || this.rewinding || this.tasks.size > 0 || this.cliTurn;
+    return this.compactingInPlace || this.session.currentState() !== "idle" || this.session.pendingCount() > 0 || this.rewinding || this.tasks.size > 0 || this.cliTurn;
   }
 
   /**

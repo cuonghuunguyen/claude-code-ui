@@ -43,6 +43,8 @@ afterEach(() => (open.forEach((o) => o.close()), (open = [])));
 async function start({ messages = chain, projectsDir = mkdtempSync(join(tmpdir(), "as-proj-")), settingsFile = join(mkdtempSync(join(tmpdir(), "as-cfg-")), "sessions.json"), idleCloseMs = 0, asideSweepMs = undefined as number | undefined, listen = true, seed = {} as Record<string, object>, extra = {} as Record<string, unknown> } = {}) {
   const forks: Fork[] = [];
   const deleted: string[] = [];
+  /** Holds the owner's transcript read: a test keeps a quick compact in its digest phase. */
+  const gate: { p?: Promise<void> } = {};
   const transcripts = new Map<string, { messages: unknown[]; summary: string }>([[OWNER, { messages: messages as never[], summary: "owner" }]]);
   if (Object.keys(seed).length) writeFileSync(settingsFile, JSON.stringify(seed));
   for (const id of Object.keys(seed)) transcripts.set(id, { messages: messages as never[], summary: "leftover" });
@@ -60,7 +62,7 @@ async function start({ messages = chain, projectsDir = mkdtempSync(join(tmpdir()
     history: {
       listSessions: (async () => [...transcripts].map(([sessionId, t]) => ({ sessionId, cwd: webRoot, summary: t.summary, lastModified: 1 }))) as never,
       getSessionInfo: (async (sid: string) => (transcripts.has(sid) ? { sessionId: sid, cwd: webRoot, summary: transcripts.get(sid)!.summary } : undefined)) as never,
-      getSessionMessages: (async (sid: string) => transcripts.get(sid)?.messages ?? []) as never,
+      getSessionMessages: (async (sid: string) => (sid === OWNER && gate.p && (await gate.p), transcripts.get(sid)?.messages ?? [])) as never,
       forkSession: (async (id: string, o: { upToMessageId?: string; title?: string; dir?: string }) => {
         const sessionId = randomUUID();
         forks.push({ id, upTo: o.upToMessageId, title: o.title, dir: o.dir });
@@ -93,7 +95,7 @@ async function start({ messages = chain, projectsDir = mkdtempSync(join(tmpdir()
     }
   };
   const ids = async () => ((await request({ type: "session.list" })).result.sessions as { id: string }[]).map((s) => s.id);
-  return { d, port, settingsFile, forks, deleted, transcripts, inbox, request, ids };
+  return { d, port, settingsFile, forks, deleted, transcripts, inbox, request, ids, gate };
 }
 const until = async (ok: () => boolean) => {
   for (let i = 0; i < 300 && !ok(); i++) await new Promise((r) => setTimeout(r, 10));
@@ -207,6 +209,27 @@ describe("session.quickCompact", () => {
     expect((await t.request({ type: "session.quickCompact", sessionId: OWNER })).type).toBe("reply");
     expect(closedQueries.length).toBeGreaterThan(closedBefore);
     expect(statSync(file).size).toBeGreaterThan(size);
+  });
+
+  it("a prompt sent while the digest is built waits in the queue and runs on the same id after the compact", async () => {
+    const projectsDir = mkdtempSync(join(tmpdir(), "as-proj-"));
+    const file = ownerTranscript(projectsDir);
+    const t = await start({ projectsDir, extra: { uploadDir: mkdtempSync(join(tmpdir(), "qc-up-")) } });
+    await t.request({ type: "session.subscribe", sessionId: OWNER, sinceSeq: 0 });
+    let release!: () => void;
+    t.gate.p = new Promise<void>((r) => (release = r));
+    const compact = t.request({ type: "session.quickCompact", sessionId: OWNER });
+    await new Promise((r) => setTimeout(r, 50));
+    const before = calls.length;
+    expect(await t.request({ type: "session.prompt", sessionId: OWNER, text: "direct" })).toMatchObject({ type: "error", code: "session_busy" });
+    expect((await t.request({ type: "session.enqueue", sessionId: OWNER, text: "queued" })).type).toBe("reply");
+    expect(calls.length).toBe(before);
+    release();
+    expect((await compact).type).toBe("reply");
+    await until(() => calls.length > before);
+    expect(calls.at(-1)!.resume).toBe(OWNER);
+    expect(rowsOf(file).some((x) => x.isCompactSummary)).toBe(true);
+    await until(() => inputs.some((i) => i.message.content === "queued"));
   });
 
   it("refuses while a terminal CLI has the session open: quick_compact_busy, the transcript is unchanged", async () => {

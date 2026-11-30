@@ -1198,6 +1198,8 @@ export function createDaemon(opts: {
     // Sync before prompt: the prompt continues after the terminal CLI's turns (a running turn is steered as is).
     if (s.info().state === "idle") await s.sync();
     if (!s.isLive()) return notLive();
+    // The compact may have started while the sync ran.
+    if (s.quickCompacting()) return { code: "session_busy", message: "Quick compact running" };
     // A message the user sent while the sync ran cancelled an automatic continue: send nothing (GH-164).
     if (stillWanted && !stillWanted()) return { code: "cancelled", message: "cancelled" };
     // The web app holds the prompt while it shows the external turn; this covers a client that has not seen it yet.
