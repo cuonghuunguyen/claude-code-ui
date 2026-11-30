@@ -283,6 +283,8 @@ export class ClaudeSession implements EngineSession {
   private readonly bgInline = new Map<string, { title: string; silent?: true }>();
   /** Restore: background inline calls that ended with the daemon; the first prompt tells the model (GH-1075). */
   private orphans: { id: string; title: string }[] = [];
+  /** Final result JSON of background inline runs that ended, by call id: a placeholder streamed after the end must not replace it. */
+  private readonly endedBg = new Map<string, string>();
   /** Session-scoped grants the user gave (destination "session"): re-applied at each query start, the CLI forgets them on exit. */
   private grants: PermissionUpdate[] = [];
   /** SDK task ID of each running subagent run by its Agent call's toolUseId (task_started, a resume's too; dropped at task_notification). */
@@ -1022,8 +1024,10 @@ export class ClaudeSession implements EngineSession {
     return [...new Set([...(up ? [up] : []), ...sessionDirs(this.grants), ...shared])];
   }
 
-  /** Inline task (GH-734): a minimized query on a small model; its steps are child parts of the running `inline_task` call. */
+  /** Background inline runs (GH-1075): the run's end is delivered as a notice. */
   readonly inlineBackground = true;
+
+  /** Inline task (GH-734): a minimized query on a small model; its steps are child parts of the running `inline_task` call. */
   inlineTask = (spec: InlineSpec, hooks: InlineHooks): Promise<InlineResult> => {
     if (!hooks.background) return this.runInline(spec, hooks);
     // Background (GH-1075): the call already returned its placeholder; the end updates the card and sends the notice.
@@ -1040,7 +1044,9 @@ export class ClaudeSession implements EngineSession {
   /** A background inline run ended (GH-1075): the card gets the final result at once; the notice waits for the turn (gate) unless close or /clear stopped it. */
   private inlineEnded(id: string, entry: { title: string; silent?: true }, r: InlineResult) {
     this.bgInline.delete(id);
-    this.session.emit({ type: "tool_result", id: `${id}:result`, toolUseId: id, output: JSON.stringify({ ...r, background: true }), isError: false });
+    const output = JSON.stringify({ ...r, background: true });
+    this.endedBg.set(id, output);
+    this.session.emit({ type: "tool_result", id: `${id}:result`, toolUseId: id, output, isError: false });
     if (entry.silent || !this.session.isLive()) return;
     this.notices.push({ turn: r.status !== "stopped", content: inlineNoticeText({ id, toolUseId: id, title: entry.title, result: r }) });
     this.flushNotices();
@@ -1529,7 +1535,8 @@ export class ClaudeSession implements EngineSession {
     if (m.type === "system" && (m.subtype === "init" || m.subtype === "status") && m.permissionMode) this.setMode(m.permissionMode);
     // A CLI started while the setting was on goes on suggesting after it is turned off: no new chip then.
     const late = m.type === "prompt_suggestion" && !this.opts.promptSuggestions?.();
-    if (!late) for (const part of this.adapter.convert(m)) this.session.emit(part);
+    // A background inline run that ended before the CLI streamed its placeholder result (GH-1075): the final result stays on the card.
+    if (!late) for (const part of this.adapter.convert(m)) this.session.emit(part.type === "tool_result" && this.endedBg.has(part.toolUseId) ? { ...part, output: this.endedBg.get(part.toolUseId)! } : part);
     if (m.type === "prompt_suggestion" && !late) this.session.suggested = true;
     if (m.type === "rate_limit_event") void this.trackers.get(q)?.rateLimit(m.rate_limit_info, q);
     if (m.type === "rate_limit_event" && m.rate_limit_info.status === "rejected" && m.rate_limit_info.resetsAt) this.limitResetsAt = m.rate_limit_info.resetsAt * 1000;

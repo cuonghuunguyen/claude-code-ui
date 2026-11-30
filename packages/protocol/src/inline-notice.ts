@@ -55,6 +55,12 @@ export function inlineNoticeText(o: { id: string; toolUseId: string; title: stri
   let text = make(r);
   const files = Array.isArray(r.filesChanged) ? (r.filesChanged as string[]) : [];
   if (text.length > INLINE_NOTICE_MAX && files.length > FILES_KEPT) text = make((r = { ...r, filesChanged: [...files.slice(0, FILES_KEPT), `… ${files.length - FILES_KEPT} more`] }));
+  // A long error or denied list: cut to their first part.
+  if (text.length > INLINE_NOTICE_MAX) {
+    const short = (v: unknown) => (typeof v === "string" && v.length > 2_000 ? `${v.slice(0, 1_999)}…` : v);
+    r = { ...r, ...(typeof r.error === "string" && { error: short(r.error) }), ...(Array.isArray(r.denied) && { denied: (r.denied as unknown[]).slice(0, 20).map(short) }) };
+    text = make(r);
+  }
   if (text.length > INLINE_NOTICE_MAX && typeof r.text === "string") {
     const over = text.length - INLINE_NOTICE_MAX;
     // JSON escaping can make a char longer: cut a little more than the excess, in steps, until it fits.

@@ -1199,6 +1199,12 @@ describe("background inline task (GH-1075)", () => {
     expect(r.filesChanged.at(-1)).toBe("… 550 more");
   });
 
+  it("size cap: a long error is cut too", () => {
+    const text = inlineNoticeText({ id: "i", toolUseId: "i", title: "T", result: { ...final, status: "error", error: "e".repeat(30_000) } });
+    expect(text.length).toBeLessThanOrEqual(20_000);
+    expect((inlineNotice(text)!.result as { error: string }).error).toHaveLength(2_000);
+  });
+
   it("restore: the placeholder keeps the card running; the notice maps to the call's tool_result (same id) with the final result", () => {
     const adapter = createAdapter();
     adapter.convert(callMsg as never);

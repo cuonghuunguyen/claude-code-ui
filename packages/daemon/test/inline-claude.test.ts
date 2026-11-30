@@ -560,6 +560,7 @@ describe("ClaudeSession background inline runs (GH-1075)", () => {
   async function idleParent(inline: (o: Options) => unknown, restored?: unknown[]) {
     const { Session } = await import("../src/session.ts");
     const seen: Seen[] = [];
+    let send: (m: unknown) => void = () => {};
     let release = () => {};
     const hold = new Promise<void>((r) => (release = r));
     const query = ({ prompt, options }: { prompt: unknown; options: Options }) => {
@@ -568,6 +569,7 @@ describe("ClaudeSession background inline runs (GH-1075)", () => {
       let wake = () => {};
       let closed = false;
       const emit = (m: unknown) => (out.push(m), wake());
+      send = emit;
       void (async () => {
         for await (const m of prompt as AsyncIterable<{ uuid: string; message: { content: unknown }; shouldQuery?: boolean }>) {
           seen.push({ content: String(m.message.content), shouldQuery: m.shouldQuery });
@@ -594,7 +596,7 @@ describe("ClaudeSession background inline runs (GH-1075)", () => {
       await vi.waitFor(() => expect(seen).toHaveLength(1));
       await vi.waitFor(() => expect(s.info().state).toBe("idle"));
     }
-    return { s, seen, events, release, notices: () => seen.filter((m) => m.content.startsWith("<task-notification>")) };
+    return { s, seen, events, release, send: (m: unknown) => send(m), notices: () => seen.filter((m) => m.content.startsWith("<task-notification>")) };
   }
   /** An inline run that waits for `go()`, then answers; aborted it ends. */
   const gated = () => {
@@ -635,6 +637,18 @@ describe("ClaudeSession background inline runs (GH-1075)", () => {
     expect(n.content).toContain("<task-type>inline_task</task-type>\n<status>completed</status>");
     expect(n.content).toContain("<tool-use-id>toolu_bg</tool-use-id>");
     await vi.waitFor(() => expect(t.s.working()).toBe(false));
+    await t.s.close();
+  });
+
+  it("a placeholder the CLI streams after the run ended does not replace the final result on the card", async () => {
+    const g = gated();
+    const t = await idleParent(g.inline);
+    g.go();
+    await t.s.run.inlineTask!(SPEC, bg());
+    t.send(assistant("pm", [toolUse("toolu_bg", "mcp__claude-ui__inline_task", { prompt: "Find foo", run_in_background: true })]));
+    t.send(toolResult("toolu_bg", JSON.stringify({ status: "running", background: true, id: "toolu_bg", title: "Find foo", note: "x" })));
+    await vi.waitFor(() => expect(t.events.filter((e) => e.part.type === "tool_result" && e.part.id === "toolu_bg:result").length).toBeGreaterThanOrEqual(2));
+    expect(finalOf(t.events)).toMatchObject({ status: "done", text: "2 failing: a.test.ts:3" });
     await t.s.close();
   });
 
