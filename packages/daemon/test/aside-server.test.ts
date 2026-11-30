@@ -302,11 +302,22 @@ describe("leftovers", () => {
   });
 
   it("an Aside followed only by a background subscription (popup open after a reconnect) is not deleted by idle close", async () => {
-    const t = await start({ idleCloseMs: 50 });
-    const { session } = (await t.request({ type: "aside.open", sessionId: OWNER, text: "q" })).result;
-    await t.request({ type: "session.subscribe", sessionId: session.id, sinceSeq: 0, paged: true, background: true });
-    await new Promise((r) => setTimeout(r, 400));
-    expect(t.deleted).not.toContain(session.id);
+    // The idle close scan runs only when the test advances it: under load the Aside's turn ended more than idleCloseMs before the subscribe held it,
+    // and a real scan in that gap deleted it (GH-1034).
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const t = await start({ idleCloseMs: 50 });
+      const { session } = (await t.request({ type: "aside.open", sessionId: OWNER, text: "q" })).result;
+      const sub = await t.request({ type: "session.subscribe", sessionId: session.id, sinceSeq: 0, paged: true, background: true });
+      // The turn is over (a running Aside is never deleted) and its last event is older than idleCloseMs.
+      await until(() => sub.result.session.state === "idle" || t.inbox.some((m) => m.type === "event" && m.sessionId === session.id && m.part.type === "turn_result"));
+      await new Promise((r) => setTimeout(r, 100));
+      vi.advanceTimersByTime(50);
+      await new Promise((r) => setTimeout(r, 100));
+      expect(t.deleted).not.toContain(session.id);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("a kept Session restores after a daemon restart and keeps readOnly", async () => {
