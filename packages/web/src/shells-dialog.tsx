@@ -1,13 +1,14 @@
 // Shells list (GH-442, Claude Code /tasks): the session's background shells; one shell's output (live while it runs) and Kill.
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeftIcon, SquareIcon } from "lucide-react";
-import type { ShellOutputResult } from "@claude-ui/protocol";
+import type { Engine, ShellOutputResult } from "@claude-ui/protocol";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { duration, useNow } from "./agents.tsx";
 import { Banner, ConfigDialog } from "./config-dialog.tsx";
 import { useT } from "./i18n.ts";
 import { ConfirmDialog } from "./session-actions.tsx";
+import { ENGINE_NAME } from "./engine-tag.tsx";
 import { inlineStatus, inlineTasksOf, isRunningInline, isRunningShell, shellStatus, shellInput, shellsOf, type InlineTask, type Shell } from "./shells.ts";
 import { runMeta } from "./run-card.tsx";
 import type { SessionView } from "./store.ts";
@@ -62,12 +63,12 @@ function Output({ call, output }: { call: Shell; output: (toolUseId: string) => 
 }
 
 /** One background inline run: the row shows it in the conversation, Stop (running only) asks first. */
-function InlineRow({ task, stop, show }: { task: InlineTask; stop?: (toolUseId: string) => Promise<unknown>; show?: (toolUseId: string) => void }) {
+function InlineRow({ task, engine, stop, show }: { task: InlineTask; /** Who is told of a stopped run (GH-1099). */ engine: Engine; stop?: (toolUseId: string) => Promise<unknown>; show?: (toolUseId: string) => void }) {
   const tr = useT();
   const [confirm, setConfirm] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [error, setError] = useState<string>();
-  // The run this dialog stopped: Claude gets no turn for it, it is told with the next message.
+  // The run this dialog stopped: the model gets no turn for it, it is told with the next message.
   const [told, setTold] = useState(false);
   const running = isRunningInline(task);
   // Stopping ends when the run leaves running (the daemon's final result) or the request fails.
@@ -107,7 +108,7 @@ function InlineRow({ task, stop, show }: { task: InlineTask; stop?: (toolUseId: 
       </div>
       {!running && told && (
         <span data-testid="inline-told" className="px-2 pb-1 text-muted-foreground text-xs">
-          {tr("files.shell.told")}
+          {tr("files.inline.told", { engine: ENGINE_NAME[engine] })}
         </span>
       )}
       {error && <Banner kind="error">{tr("files.inline.stopFailed", { error })}</Banner>}
@@ -115,7 +116,7 @@ function InlineRow({ task, stop, show }: { task: InlineTask; stop?: (toolUseId: 
         <ConfirmDialog
           open={confirm}
           title={tr("files.inline.stopTitle")}
-          description={tr("files.inline.stopBody", { title })}
+          description={tr("files.inline.stopBody", { title, engine: ENGINE_NAME[engine] })}
           confirm={tr("files.inline.stop")}
           destructive
           testId="inline-stop"
@@ -140,9 +141,12 @@ export function ShellsDialog({
   stopRun,
   showRun,
   onClose,
+  engine = "claude",
 }: {
   open: boolean;
   view?: SessionView;
+  /** The session's engine: who is told of a stopped inline run (GH-1099). */
+  engine?: Engine;
   onClose: () => void;
   output: (toolUseId: string) => Promise<ShellOutputResult>;
   kill: (toolUseId: string) => Promise<unknown>;
@@ -209,7 +213,7 @@ export function ShellsDialog({
           <h3 className="px-2 pt-1 font-medium text-muted-foreground text-xs">{tr("files.inline.section")}</h3>
           <ul className="flex flex-col gap-0.5">
             {inline.map((task) => (
-              <InlineRow key={task.call.id} task={task} stop={stopRun} show={showRun} />
+              <InlineRow key={task.call.id} task={task} engine={engine} stop={stopRun} show={showRun} />
             ))}
           </ul>
         </section>

@@ -1,4 +1,5 @@
 // OpenCode 2 inline task (GH-734, docs/spec.md "Inline tasks"): OpenCode2Session.inlineTask against a scripted `@opencode/client` and event stream, no process.
+import { wild } from "../src/opencode-shared.ts";
 import { describe, expect, it } from "vitest";
 import type { Part } from "@claude-ui/protocol";
 import type { InlineSpec } from "../src/inline-types.ts";
@@ -160,6 +161,11 @@ describe("OpenCode 2 inline task", () => {
       { action: "gh_*", resource: "*", effect: "deny" },
       { action: "other_*", resource: "*", effect: "deny" },
       { action: "lin*", resource: "*", effect: "allow" },
+      { action: "*_delete", resource: "*", effect: "deny" },
+      { action: "*delete*", resource: "*", effect: "ask" },
+      { action: "jira_create_issue", resource: "*", effect: "deny" },
+      { action: "*_get*", resource: "*", effect: "ask" },
+      { action: "*_get*", resource: "*", effect: "deny" },
     ];
     const r = rig({ script: (c) => c("session.execution.succeeded"), agentRules: [...BUILD, ...parentRules] });
     await r.run.inlineTask(spec({ tools: [], mcp: ["jira", "mcp__gh__get_issue", "mcp__linear__get_issue"] }), hooks());
@@ -172,6 +178,13 @@ describe("OpenCode 2 inline task", () => {
     expect(at("linear_get_issue", "allow")).toBeGreaterThan(-1);
     expect(rules.some((x) => x.action === "lin*")).toBe(false);
     expect(at("other_*", "deny")).toBe(-1);
+    // A wildcard rule partly overlapping a granted server (GH-1098 review): its deny holds as it is, its ask asks for the whole server.
+    expect(at("*_delete", "deny")).toBeGreaterThan(-1);
+    expect(at("jira_*", "ask")).toBeGreaterThan(rules.map((x) => x.action === "jira_*" && x.effect === "allow").lastIndexOf(true));
+    // A rule matching one granted tool fully (`*_get*`, `gh_get_issue`) still holds for the server it partly overlaps.
+    expect([...rules].reverse().find((x) => wild(x.action, "jira_get_issue"))?.effect).toBe("deny");
+    // That ask does not undo an earlier deny inside the server.
+    expect([...rules].reverse().find((x) => x.action === "jira_create_issue" || x.action === "jira_*")?.effect).toBe("deny");
   });
 
   it("model: the input's, else the setting openCodeModel, else the parent's; none when the parent runs OpenCode's default", async () => {

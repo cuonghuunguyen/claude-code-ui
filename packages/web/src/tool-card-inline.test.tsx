@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import type { ToolCall } from "./store.ts";
 import { StopRunContext } from "./run-card.tsx";
 import { ToolCard } from "./tool-card.tsx";
-import { BackgroundShellContext, InlineMoveContext } from "./viewer.ts";
+import { BackgroundShellContext, InlineMoveContext, SessionEngineContext } from "./viewer.ts";
 
 const el = document.createElement("div");
 document.body.append(el);
@@ -97,17 +97,22 @@ it("background (GH-1075): the placeholder result keeps the card running with a B
   expect(q("run-meta")!.textContent).toBe("claude-haiku-4-5 · 3/10 turns · 2.0k tokens");
 });
 
-it("background: Stop asks first; confirmed, it stops the run and says Claude is told on the next message", async () => {
+it.each([
+  ["claude", "Claude"],
+  ["opencode", "OpenCode"],
+] as const)("background: Stop asks first; confirmed, it stops the run and says the session's engine (%s) is told on the next message (GH-1099)", async (engine, name) => {
   const stopped: string[] = [];
-  await act(async () => root.render(<StopRunContext value={async (id) => void stopped.push(id)}><ToolCard call={call("done")} result={result(placeholder())} /></StopRunContext>));
+  const draw = (res: ReturnType<typeof result>) =>
+    act(async () => root.render(<SessionEngineContext value={engine}><StopRunContext value={async (id) => void stopped.push(id)}><ToolCard call={call("done")} result={res} awaiting /></StopRunContext></SessionEngineContext>));
+  await draw(result(placeholder()));
   await click(q("run-stop"));
   expect(stopped).toEqual([]);
-  expect(document.querySelector('[data-testid="run-stop-dialog"]')).not.toBeNull();
+  expect(document.querySelector('[data-testid="run-stop-dialog"]')?.textContent).toContain(`${name} is told on your next message.`);
   await click(document.querySelector('[data-testid="run-stop-confirm"]'));
   expect(stopped).toEqual([`toolu_${n}`]);
-  await act(async () => root.render(<StopRunContext value={async (id) => void stopped.push(id)}><ToolCard call={call("done")} result={result(json({ status: "stopped", background: true }))} awaiting /></StopRunContext>));
+  await draw(result(json({ status: "stopped", background: true })));
   expect(q("run-card")!.getAttribute("data-status")).toBe("stopped");
-  expect(q("run-told")!.textContent).toBe("Claude will be told on your next message.");
+  expect(q("run-told")!.textContent).toBe(`${name} will be told on your next message.`);
 });
 
 it("a foreground Stop does not ask", async () => {

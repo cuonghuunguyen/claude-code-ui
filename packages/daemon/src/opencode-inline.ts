@@ -3,6 +3,8 @@
 import { Denials, INLINE_OUTPUT_TOKENS, INLINE_TEXT_CHARS, stepLine, type InlineBuiltin, type InlineResult, type InlineSpec } from "./inline-types.ts";
 import { errorText, type OpenCodeError } from "./opencode-errors.ts";
 import { mapTool, REJECTED, type OpenCodeMessage, type OpenCodePart } from "./opencode-parts.ts";
+import type { Rule } from "./opencode-engine.ts";
+import { wild } from "./opencode-shared.ts";
 
 type Payload = { type: string; properties: Record<string, any> };
 
@@ -10,7 +12,8 @@ type Payload = { type: string; properties: Record<string, any> };
 export const INLINE_SYSTEM =
   "You run one delegated task. Use only the tools you have. Do not ask the user questions. Reply with only the result of the task, short and exact.";
 
-const BUILTIN: Record<InlineBuiltin, string> = { Bash: "bash", Read: "read", Write: "write", Edit: "edit", Grep: "grep", Glob: "glob" };
+/** The permission of each built-in on OpenCode 1 (1.19.5 checks and hides the `write` tool as `edit`, so Write and Edit grant both). */
+const BUILTIN: Record<InlineBuiltin, string> = { Bash: "bash", Read: "read", Write: "edit", Edit: "edit", Grep: "grep", Glob: "glob" };
 /** OpenCode names an MCP tool `<server>_<tool>` with every other character of both replaced by `_`. */
 export const clean = (s: string) => s.replace(/[^a-zA-Z0-9_-]/g, "_");
 
@@ -20,14 +23,57 @@ export const mcpToolKey = (grant: string) => {
   return one ? `${clean(one[1]!)}_${clean(one[2]!)}` : `${clean(grant)}_*`;
 };
 
-/** The `tools` map of the child prompt: nothing but the granted built-ins and MCP servers or tools. */
-export function inlineTools(spec: Pick<InlineSpec, "tools" | "mcp">): Record<string, boolean> {
-  const tools: Record<string, boolean> = { "*": false };
-  for (const t of spec.tools) tools[BUILTIN[t]] = true;
-  for (const m of spec.mcp) {
-    tools[mcpToolKey(m)] = true;
+/** The literal start of a permission pattern (up to its first `*` or `?`). */
+const head = (pattern: string) => pattern.split(/[*?]/, 1)[0]!;
+/** A wildcard rule and a server grant (`jira_*`) can match one tool (`*_delete`, `jira_*_delete`): their literal starts agree. Errs towards overlap. */
+const overlaps = (rule: string, grant: string) => /[*?]/.test(rule) && (head(rule).startsWith(head(grant)) || head(grant).startsWith(head(rule)));
+
+/**
+ * The parent's rules (`base`, in order) applied to the granted permissions only (both versions; `key` reads a rule's permission, `act` its action, `as` sets
+ * its permission). Patterns match as OpenCode's (`wild`). A rule for a grant, or for part of a granted server (`jira_create_issue ask` under a `jira_*`
+ * grant), applies as it is; a wildcard rule wider than a grant (`*`, `ba*`, `jira_* deny` under `jira_get_issue`) applies to each grant it matches. A
+ * wildcard rule that partly overlaps a server grant (`*_delete deny` under `jira_*`): a deny applies as it is (it opens nothing), an ask applies to the
+ * whole grant, followed again by the denials before it inside that grant (it asks more, opens nothing, loses no deny), an allow is dropped. Every other rule is dropped, so no rule opens a tool that was not granted.
+ */
+export function grantedRules<R>(granted: readonly string[], mcp: readonly string[], base: readonly R[], { key, act, as }: { key: (r: R) => string; act: (r: R) => string; as: (r: R, k: string) => R }): R[] {
+  const out: R[] = [];
+  for (const r of base) {
+    const k = key(r);
+    if (granted.includes(k) || mcp.some((g) => wild(g, k))) {
+      out.push(r);
+      continue;
+    }
+    // One rule can match a grant fully (`*_get*` and `gh_get_issue`) and partly overlap a server grant (`jira_*`): both apply.
+    const wider = granted.filter((g) => wild(k, g));
+    out.push(...wider.map((g) => as(r, g)));
+    const partly = mcp.filter((g) => !wider.includes(g) && overlaps(k, g));
+    if (partly.length) {
+      if (act(r) === "deny") out.push(r);
+      else if (act(r) === "ask")
+        for (const g of partly) {
+          // The ask covers the whole server: the denials inside it that came before hold again after it (last match wins).
+          const inside = out.filter((d) => act(d) === "deny" && (wild(g, key(d)) || wild(key(d), g) || overlaps(key(d), g)));
+          out.push(as(r, g), ...inside);
+        }
+    }
   }
-  return tools;
+  return out;
+}
+
+/**
+ * The child's session rules on OpenCode 1: everything denied (OpenCode then hides the tool), each granted MCP server or tool allowed (OpenCode asks an
+ * unmatched permission), then the parent's rules for the grants (`base`: the agent's rules, then the parent's mode block). Last match wins, so the parent's
+ * asks and denials hold. Sent at the child's create; never as the prompt's `tools` map: OpenCode 1 turns that map into allow rules that replace the
+ * session's rules, so a granted tool would run without the ask of the parent's mode (GH-1098).
+ */
+export function inlinePermission(spec: Pick<InlineSpec, "tools" | "mcp">, base: readonly Rule[]): Rule[] {
+  const mcp = [...new Set(spec.mcp.map(mcpToolKey))];
+  const granted = [...new Set([...spec.tools.map((t) => BUILTIN[t]), ...mcp])];
+  return [
+    { permission: "*", pattern: "*", action: "deny" },
+    ...mcp.map((permission): Rule => ({ permission, pattern: "*", action: "allow" })),
+    ...grantedRules(granted, mcp, base, { key: (r) => r.permission, act: (r) => r.action, as: (r, permission) => ({ ...r, permission }) }),
+  ];
 }
 
 export type InlineCap = "turns" | "tokens";

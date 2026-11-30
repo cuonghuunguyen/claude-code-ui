@@ -138,7 +138,7 @@ import { QuestionMarker, QuestionPanel } from "./question.tsx";
 import { awaitingPermission, bashRunning, quickCompactGate, emptySession, pendingPermission, pendingQuestion, hitKey, partOf, shownState, tabState, timeline, turnText, withoutResultText, lastTextOf, stepCountOf, type SessionView, type TimelineItem, type ToolCall } from "./store.ts";
 import { createSessionFollow, type Effect, type FollowHost } from "./session-follow.ts";
 import { FILE_LINK_PROPS, FileImageContext, FileLinkContext, resolveBareName } from "./file-links.tsx";
-import { AllowDeniedContext, AlwaysAllowDeniedContext, BackgroundShellContext, InlineMoveContext, LocalSettingsFileContext, PlanTabContext, ViewerContext, isFileTarget, latestPlan, planOfPart, useOpenViewer, type OpenViewer, type ViewerState } from "./viewer.ts";
+import { AllowDeniedContext, AlwaysAllowDeniedContext, BackgroundShellContext, InlineMoveContext, LocalSettingsFileContext, PlanTabContext, SessionEngineContext, ViewerContext, isFileTarget, latestPlan, planOfPart, useOpenViewer, type OpenViewer, type ViewerState } from "./viewer.ts";
 import { BackgroundButton, ContextGroup, CwdContext, SubagentGroup, ToolBody, ToolCard, useExpanded } from "./tool-card.tsx";
 import { ForkCard, openRun, StopRunContext } from "./run-card.tsx";
 import { VirtualTimeline } from "./virtual-timeline.tsx";
@@ -4783,6 +4783,7 @@ export function App() {
         <OnFirstOpen open={shellsDialog.open}><ShellsDialog
           open={shellsDialog.open}
           view={shellsDialog.sessionId ? views[shellsDialog.sessionId] : undefined}
+          engine={list.find((s) => s.id === shellsDialog.sessionId)?.engine}
           output={(toolUseId) => client.current!.request<ShellOutputResult>({ type: "session.shellOutput", sessionId: shellsDialog.sessionId!, toolUseId })}
           kill={(toolUseId) => client.current!.request({ type: "session.stopShell", sessionId: shellsDialog.sessionId!, toolUseId })}
           stopRun={(subagentId) => client.current!.request({ type: "session.stopSubagent", sessionId: shellsDialog.sessionId!, subagentId })}
@@ -5836,6 +5837,7 @@ export function SessionPane({
     <StopRunContext value={onStopRun}>
     <BackgroundShellContext value={onBackgroundShell && backgroundShellStable}>
     <InlineMoveContext value={!!canMoveInline}>
+    <SessionEngineContext value={engineOf(session)}>
     <AllowDeniedContext value={onAllowDenied && allowDeniedStable}>
     <AlwaysAllowDeniedContext value={onAlwaysAllowDenied && alwaysAllowStable}>
     <LocalSettingsFileContext value={onLocalSettingsFile && localFileStable}>
@@ -6132,6 +6134,7 @@ export function SessionPane({
     </LocalSettingsFileContext>
     </AlwaysAllowDeniedContext>
     </AllowDeniedContext>
+    </SessionEngineContext>
     </InlineMoveContext>
     </BackgroundShellContext>
     </StopRunContext>

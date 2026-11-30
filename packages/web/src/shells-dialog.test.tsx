@@ -19,13 +19,13 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-async function render(v: SessionView | undefined, p: { output?: (id: string) => Promise<ShellOutputResult>; kill?: (id: string) => Promise<unknown>; stopRun?: (id: string) => Promise<unknown>; showRun?: (id: string) => void } = {}) {
+async function render(v: SessionView | undefined, p: { output?: (id: string) => Promise<ShellOutputResult>; kill?: (id: string) => Promise<unknown>; stopRun?: (id: string) => Promise<unknown>; showRun?: (id: string) => void; engine?: "claude" | "opencode" } = {}) {
   const el = document.createElement("div");
   document.body.append(el);
   const root = createRoot(el);
   const output = p.output ?? (async () => ({ output: "", truncated: false }));
   const kill = p.kill ?? (async () => ({}));
-  const draw = (view: SessionView | undefined) => act(async () => root.render(<ShellsDialog open view={view} output={output} kill={kill} stopRun={p.stopRun} showRun={p.showRun} onClose={() => {}} />));
+  const draw = (view: SessionView | undefined) => act(async () => root.render(<ShellsDialog open view={view} output={output} kill={kill} stopRun={p.stopRun} showRun={p.showRun} engine={p.engine} onClose={() => {}} />));
   await draw(v);
   unmount = () => (root.unmount(), el.remove());
   return { draw };
@@ -179,14 +179,17 @@ it("shows the Inline tasks section alone, and the empty state only when no shell
   expect(q("shells-empty")).toBeNull();
 });
 
-it("a row click shows the run's card; Stop on a running run asks first, then stops by call id and says Claude will be told", async () => {
+it.each([
+  [undefined, "Claude"],
+  ["opencode", "OpenCode"],
+] as const)("a row click shows the run's card; Stop on a running run asks first, then stops by call id and says the engine (%s) will be told (GH-1099)", async (engine, name) => {
   const stopRun = vi.fn(async () => ({}));
   const showRun = vi.fn();
-  const { draw } = await render(view(...inline("a", "Build the app", "done", { status: "running" })), { stopRun, showRun });
+  const { draw } = await render(view(...inline("a", "Build the app", "done", { status: "running" })), { stopRun, showRun, engine });
   await click(q("inline-show"));
   expect(showRun).toHaveBeenCalledWith("a");
   await click(q("inline-stop"));
-  expect(q("inline-stop-dialog")).not.toBeNull();
+  expect(q("inline-stop-dialog")?.textContent).toContain(`${name} is told on your next message.`);
   await click(q("inline-stop-cancel"));
   expect(stopRun).not.toHaveBeenCalled();
   await click(q("inline-stop"));
@@ -194,7 +197,7 @@ it("a row click shows the run's card; Stop on a running run asks first, then sto
   expect(stopRun).toHaveBeenCalledWith("a");
   await draw(view(...inline("a", "Build the app", "done", { status: "stopped" })));
   expect(q("inline-stop")).toBeNull();
-  expect(q("inline-told")?.textContent).toBe("Claude will be told on your next message.");
+  expect(q("inline-told")?.textContent).toBe(`${name} will be told on your next message.`);
 });
 
 it("a failed stop shows its error", async () => {
