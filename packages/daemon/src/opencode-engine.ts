@@ -18,6 +18,7 @@ import { OpenCodeHttpError, type OpenCodeServer } from "./opencode-server.ts";
 import { contentBefore, type PatchPart, type SnapshotSource } from "./opencode-snapshot.ts";
 import { StopControl } from "./opencode-stop.ts";
 import { mapLimit } from "./session-scan.ts";
+import { markdownStyleSystem } from "./markdown-style.ts";
 import { visualizeSystem } from "./visualize.ts";
 import type { Session, SessionOpts, SessionSettings } from "./session.ts";
 
@@ -778,9 +779,10 @@ class OpenCodeSession implements EngineSession {
       ];
       // No caller timeout: a slow answer (a cold folder) is not a failed prompt; the turn runs whatever the answer's delay.
       // A Stop meanwhile leaves this wait as it is: OpenCode may run the turn already (interrupt() tells by its status).
-      const system = visualizeSystem(this.opts.visualizePlugin?.(), "opencode"); // per prompt: the setting applies from the next one
+      const viz0 = visualizeSystem(this.opts.visualizePlugin?.(), "opencode"); // per prompt: the setting applies from the next one
+      const system = [markdownStyleSystem(this.opts.markdownStylePlugin?.()), viz0].filter(Boolean).join("\n\n") || undefined;
       // `/visualize [what]` while on (and no server command of that name): the typed text plus a hidden directive part (synthetic: the history shows the typed text only).
-      const viz = system && !this.commandNames.has("visualize") ? /^\/visualize(?:\s+([\s\S]*))?$/.exec(text.trim()) : null;
+      const viz = viz0 && !this.commandNames.has("visualize") ? /^\/visualize(?:\s+([\s\S]*))?$/.exec(text.trim()) : null;
       if (viz) parts.push({ id: ascending("prt"), type: "text", text: viz[1]?.trim() ? `Answer this with a visualize fence: ${viz[1].trim()}` : "Draw your last answer, or the current topic, as a visualize fence.", synthetic: true } as (typeof parts)[number]);
       await run
         .post(

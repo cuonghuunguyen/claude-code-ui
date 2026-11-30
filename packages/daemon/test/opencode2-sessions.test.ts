@@ -16,6 +16,7 @@ import { createSettings } from "../src/settings.ts";
 import { createDaemon } from "../src/server.ts";
 import { createOpenCode2Engine, mcpRules, modeOfRules, modeRules, rulesOf, OPENCODE2_CAPABILITIES } from "../src/opencode2-engine.ts";
 import { mcpName } from "../src/opencode-shared.ts";
+import { markdownStylePluginDir, markdownStyleSystem } from "../src/markdown-style.ts";
 import { visualizePluginDir, visualizeSystem } from "../src/visualize.ts";
 import { fakeQuery } from "./fake-query.ts";
 
@@ -1517,6 +1518,10 @@ describe("OpenCode 2 sessions: agents and slash commands", { timeout: TEST_MS },
     await until(() => results() === 2);
     expect(entry().map((r) => r.method)).toEqual(["PUT"]);
     expect(entry()[0]!.body.value).toBe(visualizeSystem(visualizePluginDir(), "opencode"));
+    // The response format rule is always put (once), also after visualize went off.
+    const rule = () => d.log().filter((l) => l.type === "request" && l.path === `/api/experimental/session/${s.id}/instructions/entries/claude-ui-markdown-style`);
+    expect(rule().map((r) => r.method)).toEqual(["PUT"]);
+    expect(rule()[0]!.body.value).toBe(markdownStyleSystem(markdownStylePluginDir()));
     // The typed text is the prompt (never a server command); the directive is a hidden message right before it.
     expect(d.requests("POST", `/api/session/${s.id}/command`)).toHaveLength(0);
     expect(d.requests("POST", `/api/session/${s.id}/prompt`).map((r) => r.body.text)).toEqual(["one", "/visualize draw x"]);
@@ -1528,6 +1533,7 @@ describe("OpenCode 2 sessions: agents and slash commands", { timeout: TEST_MS },
     await s.prompt("/visualize off");
     await until(() => results() === 3);
     expect(entry().map((r) => r.method)).toEqual(["PUT", "DELETE"]);
+    expect(rule().map((r) => r.method)).toEqual(["PUT"]);
     expect(d.requests("POST", `/api/session/${s.id}/synthetic`)).toHaveLength(1);
   });
 });

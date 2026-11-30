@@ -20,6 +20,7 @@ import { FORK_META, forkCut } from "./opencode2-fork.ts";
 import { mapLimit } from "./session-scan.ts";
 import { INLINE_META, InlineCollector2, inlineRules, storedEnd, type StoredEnd } from "./opencode2-inline.ts";
 import { contentBefore, type PatchPart, type SnapshotSource } from "./opencode-snapshot.ts";
+import { markdownStyleSystem } from "./markdown-style.ts";
 import { visualizeSystem } from "./visualize.ts";
 import { ChildRuns, EarlyEvents, type ChildKind } from "./opencode2-children.ts";
 import { OpenCode2Mapper, bashPart, failureText, mapTool2, type Failure, type OpenCode2Message, type Shell2 } from "./opencode2-parts.ts";
@@ -116,6 +117,8 @@ const EARLY_STEPS = 500;
 const INLINE_TOOL = `mcp__${DAEMON_SERVER}__inline_task`;
 /** The instruction entry that carries the visualize skill's text while the setting is on (docs/spec.md "Inline visualizations"). */
 const VISUALIZE_ENTRY = "claude-ui-visualize";
+/** The instruction entry that carries the answer-first response format rule (always on, GH-1052). */
+const MARKDOWN_STYLE_ENTRY = "claude-ui-markdown-style";
 
 type Json = Record<string, any>;
 
@@ -1011,7 +1014,17 @@ class OpenCode2Session implements EngineSession {
 
   /** The visualize text as an instruction entry of the session: put when it changed since the last put, removed once when the setting went off (a run that did not put it lists the entries to know an earlier run's). */
   private visualized: string | null | undefined;
+  private markdownPut: string | undefined;
   private async syncVisualize(client: OpenCodeClient) {
+    const style = markdownStyleSystem(this.opts.markdownStylePlugin?.());
+    if (style && style !== this.markdownPut) {
+      try {
+        await client.experimental.session.instructions.entry.put({ sessionID: this.id, key: MARKDOWN_STYLE_ENTRY, value: style });
+        this.markdownPut = style;
+      } catch (err) {
+        console.error("OpenCode 2 markdown-style instruction failed:", (err as Error).message);
+      }
+    }
     const system = visualizeSystem(this.opts.visualizePlugin?.(), "opencode") ?? null;
     if (system === this.visualized) return;
     try {

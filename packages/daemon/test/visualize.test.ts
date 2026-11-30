@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { expect, it } from "vitest";
+import { markdownStylePluginDir, markdownStyleSystem } from "../src/markdown-style.ts";
 import { VISUALIZE_CSP, VISUALIZE_FIT, VISUALIZE_SHELL, visualizePluginDir, visualizeSystem } from "../src/visualize.ts";
 
 it("the CSP is exactly the documented policy", () => {
@@ -126,4 +127,15 @@ it("the plugin's SessionStart hook hands the model the same text as OpenCode's s
   for (const source of ["startup", "clear", "compact"])
     expect(JSON.parse(hook(source))).toEqual({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: visualizeSystem(visualizePluginDir()) } });
   for (const source of ["resume", "fork"]) expect(hook(source)).toBe("");
+});
+
+it("the markdown-style hook hands the model the rule OpenCode gets as system (answer first, <details> form), except on resume and fork", () => {
+  const dir = markdownStylePluginDir()!;
+  const hook = (source: string) => execFileSync(process.execPath, [join(dir, "hooks/session-start.mjs")], { input: JSON.stringify({ source }), encoding: "utf8" });
+  expect(markdownStyleSystem(dir)).toContain("Rule: answer first, depth folded.");
+  expect(markdownStyleSystem(dir)).toContain("<summary>Why this works</summary>");
+  for (const source of ["startup", "clear", "compact"])
+    expect(JSON.parse(hook(source))).toEqual({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: markdownStyleSystem(dir) } });
+  for (const source of ["resume", "fork"]) expect(hook(source)).toBe("");
+  expect(markdownStyleSystem(undefined)).toBeUndefined();
 });

@@ -141,6 +141,8 @@ export default {
   "session.shell.copy": "Sao chép",
   "session.shell.run": "Chạy trong terminal",
   "session.ai.branchPage": "{current} trên {total}",
+  "session.details.label": "Chi tiết",
+  "session.details.streaming": "Đang viết",
   "session.ai.thinking": "Đang suy nghĩ...",
   "session.ai.thoughtFewSeconds": "Đã suy nghĩ vài giây",
   "session.ai.thoughtSeconds": "Đã suy nghĩ {count} giây",

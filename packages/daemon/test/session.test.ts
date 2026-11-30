@@ -630,6 +630,8 @@ describe("Session", () => {
     it.each<[string, object, unknown]>([
       ["loads the plugin folder when the setting gives one", { visualizePlugin: () => "/x/plugins/visualize" }, [{ type: "local", path: "/x/plugins/visualize" }]],
       ["sets no plugins when the setting is off", { visualizePlugin: () => undefined }, undefined],
+      ["always loads the markdown-style plugin, before visualize", { markdownStylePlugin: () => "/x/plugins/markdown-style", visualizePlugin: () => "/x/plugins/visualize" }, [{ type: "local", path: "/x/plugins/markdown-style" }, { type: "local", path: "/x/plugins/visualize" }]],
+      ["loads markdown-style alone while visualize is off", { markdownStylePlugin: () => "/x/plugins/markdown-style", visualizePlugin: () => undefined }, [{ type: "local", path: "/x/plugins/markdown-style" }]],
       ["sets no plugins when the option is absent", {}, undefined],
     ])("%s", (_name, opts, plugins) => {
       started({ query: fakeQuery as never, ...opts });
