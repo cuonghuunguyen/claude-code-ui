@@ -512,7 +512,7 @@ export default {
   "shortcut.guide.start": "Show guide",
   "shortcut.mcp.open": "MCP servers",
   "shortcut.skills.open": "Slash commands",
-  "shortcut.shells.open": "Background shells",
+  "shortcut.shells.open": "Background tasks",
   "shortcut.plugins.open": "Manage plugins",
   "shortcut.session.new": "New session",
   "shortcut.tab.prev": "Previous tab",

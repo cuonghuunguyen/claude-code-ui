@@ -80,7 +80,7 @@ Các lệnh này nằm trong [bảng lệnh](../features/palette) và hiện **C
 - Hiện hướng dẫn
 - Máy chủ MCP
 - Lệnh slash
-- Shell nền
+- Tác vụ nền
 - Quản lý plugin
 - Manage addons
 - Đóng các tab khác

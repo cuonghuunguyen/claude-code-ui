@@ -19,13 +19,13 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-async function render(v: SessionView | undefined, p: { output?: (id: string) => Promise<ShellOutputResult>; kill?: (id: string) => Promise<unknown> } = {}) {
+async function render(v: SessionView | undefined, p: { output?: (id: string) => Promise<ShellOutputResult>; kill?: (id: string) => Promise<unknown>; stopRun?: (id: string) => Promise<unknown>; showRun?: (id: string) => void } = {}) {
   const el = document.createElement("div");
   document.body.append(el);
   const root = createRoot(el);
   const output = p.output ?? (async () => ({ output: "", truncated: false }));
   const kill = p.kill ?? (async () => ({}));
-  const draw = (view: SessionView | undefined) => act(async () => root.render(<ShellsDialog open view={view} output={output} kill={kill} onClose={() => {}} />));
+  const draw = (view: SessionView | undefined) => act(async () => root.render(<ShellsDialog open view={view} output={output} kill={kill} stopRun={p.stopRun} showRun={p.showRun} onClose={() => {}} />));
   await draw(v);
   unmount = () => (root.unmount(), el.remove());
   return { draw };
@@ -52,7 +52,7 @@ it("lists each shell with command, description, status, exit code and run time; 
   expect(q("shells-empty")).toBeNull();
   unmount();
   await render(view());
-  expect(q("shells-empty")?.textContent).toBe("No background shells in this session.");
+  expect(q("shells-empty")?.textContent).toBe("No background tasks in this session.");
 });
 
 it("opening a shell shows its output with the Bash card rendering and polls while it runs; one final read when it ends", async () => {
@@ -136,4 +136,73 @@ it("a shell whose output was cut shows the truncation note above the kept last l
   await click(q("shell-row"));
   expect(q("shell-output")?.textContent).toContain("Showing the last 30,000 characters.");
   expect(q("shell-output")?.textContent).toContain("40000");
+});
+
+// GH-1075: background inline runs in the same list.
+const TOOL = "mcp__claude-ui__inline_task";
+const inline = (id: string, prompt: string, status: "running" | "done" | "error", out?: object): Part[] => [
+  { type: "tool_call", id, toolUseId: id, tool: TOOL, input: { prompt, ...(out ? {} : { run_in_background: true }) }, status } as Part,
+  ...(out ? [{ type: "tool_result", id: `${id}:result`, toolUseId: id, output: JSON.stringify({ background: true, text: "", filesChanged: [], ...out }), isError: false } as Part] : []),
+];
+
+it("lists background inline runs in an Inline tasks section after the shells: running first, status, meta and run time; a foreground run is not listed", async () => {
+  const tokens = { input: 1000, output: 200, cacheRead: 800, cacheWrite: 0 };
+  const v = view(
+    bash("sh", { command: "npm run dev" }, "running"),
+    ...inline("a", "Run the full suite\nsecond line", "done", { status: "done", model: "haiku", turns: 3, tokens, durationMs: 65_000 }),
+    ...inline("b", "Build the app", "done", { status: "running" }),
+    ...inline("c", "Start of a run", "running"),
+    ...inline("d", "Limit run", "done", { status: "limit", limit: "turns" }),
+    ...inline("e", "Stopped run", "done", { status: "stopped" }),
+    { type: "tool_call", id: "f", toolUseId: "f", tool: TOOL, input: { prompt: "Foreground" }, status: "done" } as Part,
+    { type: "tool_result", id: "f:result", toolUseId: "f", output: JSON.stringify({ status: "done", text: "x", filesChanged: [] }), isError: false } as Part,
+  );
+  await render(v);
+  expect(document.querySelectorAll('[data-testid="shell-row"]')).toHaveLength(1);
+  const rows = [...document.querySelectorAll('[data-testid="inline-row"]')];
+  expect(rows.map((r) => r.getAttribute("data-status"))).toEqual(["running", "running", "stopped", "limit", "done"]);
+  expect(rows.map((r) => r.querySelector("[data-testid='inline-title']")!.textContent)).toEqual(["Start of a run", "Build the app", "Stopped run", "Limit run", "Run the full suite"]);
+  const done = rows[4]!.textContent!;
+  expect(done).toContain("Completed");
+  expect(done).toContain("haiku · 3 turns · 2.0k tokens");
+  expect(done).toContain("1m 05s");
+  expect(done).not.toContain("second line");
+  expect(rows[3]!.textContent).toContain("Limit");
+  expect(rows[2]!.textContent).toContain("Stopped");
+  expect(q("shells-empty")).toBeNull();
+});
+
+it("shows the Inline tasks section alone, and the empty state only when no shell and no inline run", async () => {
+  await render(view(...inline("a", "Only inline", "running")));
+  expect(document.querySelectorAll('[data-testid="shell-row"]')).toHaveLength(0);
+  expect(document.querySelectorAll('[data-testid="inline-row"]')).toHaveLength(1);
+  expect(q("shells-empty")).toBeNull();
+});
+
+it("a row click shows the run's card; Stop on a running run asks first, then stops by call id and says Claude will be told", async () => {
+  const stopRun = vi.fn(async () => ({}));
+  const showRun = vi.fn();
+  const { draw } = await render(view(...inline("a", "Build the app", "done", { status: "running" })), { stopRun, showRun });
+  await click(q("inline-show"));
+  expect(showRun).toHaveBeenCalledWith("a");
+  await click(q("inline-stop"));
+  expect(q("inline-stop-dialog")).not.toBeNull();
+  await click(q("inline-stop-cancel"));
+  expect(stopRun).not.toHaveBeenCalled();
+  await click(q("inline-stop"));
+  await click(q("inline-stop-confirm"));
+  expect(stopRun).toHaveBeenCalledWith("a");
+  await draw(view(...inline("a", "Build the app", "done", { status: "stopped" })));
+  expect(q("inline-stop")).toBeNull();
+  expect(q("inline-told")?.textContent).toBe("Claude will be told on your next message.");
+});
+
+it("a failed stop shows its error", async () => {
+  const stopRun = vi.fn(async () => {
+    throw new Error("gone");
+  });
+  await render(view(...inline("a", "Build the app", "done", { status: "running" })), { stopRun });
+  await click(q("inline-stop"));
+  await click(q("inline-stop-confirm"));
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain("Could not stop: gone");
 });

@@ -5,7 +5,7 @@ import type { GitStatus } from "@claude-ui/protocol";
 import { AddonStatusContext } from "./addons.ts";
 import { useT } from "./i18n.ts";
 import { usePhone } from "./lib/use-narrow.ts";
-import { bashShell, type Shell } from "./shells.ts";
+import { bashShell, inlineTasksOf, isRunningInline, type Shell } from "./shells.ts";
 import { wholeParts, type SessionView } from "./store.ts";
 
 /** 453, 241.1k, 54.4M. */
@@ -39,6 +39,11 @@ export const backgroundShells = (v: SessionView): Shell[] =>
 /** Running Bash calls the CLI runs as a foreground task, and running bash mode commands: Run in background applies (GH-440, GH-485). */
 export const foregroundShells = (v: SessionView): Shell[] =>
   wholeParts(v).flatMap((p) => (p.type === "bash" && p.status === "running" && !p.shell ? [bashShell(p)] : p.type === "tool_call" && p.tool === "Bash" && p.status === "running" && p.shell === "foreground" ? [p] : []));
+
+/** Running background shells plus running background inline runs (GH-1075): the status bar's count; `inline`: how many of them are inline runs. */
+export function backgroundTasks(v: SessionView, inline = inlineTasksOf(v).filter(isRunningInline).length) {
+  return backgroundShells(v).length + inline;
+}
 
 // ponytail: polls git every 5s while shown; a daemon-side watcher if many tabs or big repos make it slow.
 const GIT_POLL_MS = 5_000;
@@ -90,7 +95,8 @@ export function StatusBar(props: { view: SessionView; git?: () => Promise<GitSta
   const t = useT();
   const { view } = props;
   const sum = totals(view);
-  const shells = backgroundShells(view);
+  const inline = inlineTasksOf(view).filter(isRunningInline).length;
+  const tasks = backgroundTasks(view, inline);
   const git = useGit(props.git, view.state);
   // Phone (below sm): one short row. The token totals are in the context ring's breakdown (GH-166).
   const phone = usePhone();
@@ -98,7 +104,7 @@ export function StatusBar(props: { view: SessionView; git?: () => Promise<GitSta
   // No field has data (outside a git repo before the first turn): no row.
   const fromApp = useContext(AddonStatusContext);
   const entries = Object.entries(props.addonStatus ?? (props.sessionId ? fromApp[props.sessionId] : undefined) ?? {});
-  if (!git && !tokensShown && !shells.length && !entries.length) return null;
+  if (!git && !tokensShown && !tasks && !entries.length) return null;
   return (
     <div data-testid="status-bar" data-part="status-bar" className="flex flex-wrap items-center gap-x-3 gap-y-0.5 px-1 text-muted-foreground text-xs tabular-nums max-sm:flex-nowrap max-sm:overflow-hidden max-sm:whitespace-nowrap">
       {git && <Field field="branch">{git.branch}</Field>}
@@ -117,10 +123,16 @@ export function StatusBar(props: { view: SessionView; git?: () => Promise<GitSta
           </span>
         </Field>
       ))}
-      {shells.length > 0 && (
-        <Field field="shells" label={t("app.status.shellsLabel")} onOpen={props.onShells}>
-          {t("app.status.shells", { count: shells.length })}
+      {tasks > 0 && (
+        <Field field="shells" label={t(inline ? "app.status.tasksLabel" : "app.status.shellsLabel")} onOpen={props.onShells}>
+          {t(inline ? "app.status.tasks" : "app.status.shells", { count: tasks })}
         </Field>
+      )}
+      {/* The count as one phrase; a status region outside the button keeps the button's accessible name its visible text (WCAG 2.5.3). */}
+      {inline > 0 && (
+        <span role="status" aria-atomic="true" className="sr-only">
+          {t("app.status.tasksRunning", { count: tasks })}
+        </span>
       )}
     </div>
   );

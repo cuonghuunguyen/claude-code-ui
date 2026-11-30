@@ -84,7 +84,7 @@ it("no Stop button without a stop handler or after the run ended", async () => {
 
 const placeholder = (over: object = {}) => JSON.stringify({ status: "running", background: true, id: `toolu_${n}`, title: "Find callers of foo", note: "Runs in the background.", ...over });
 
-it("background (GH-1075): the placeholder result keeps the card running with a Background badge; the final result replaces it", async () => {
+it("background (GH-1075): the placeholder result keeps the card running with a Background badge; the final result replaces it and the badge stays", async () => {
   await act(async () => root.render(<ToolCard call={call("done")} result={result(placeholder())} />));
   expect(q("run-card")!.getAttribute("data-status")).toBe("running");
   expect(q("run-background")!.textContent).toBe("Background");
@@ -92,7 +92,7 @@ it("background (GH-1075): the placeholder result keeps the card running with a B
   expect(q("run-meta")?.textContent ?? "").not.toContain("NaN");
   await act(async () => root.render(<ToolCard call={call("done")} result={result(json({ background: true }))} />));
   expect(q("run-card")!.getAttribute("data-status")).toBe("done");
-  expect(q("run-background")).toBeNull();
+  expect(q("run-background")!.textContent).toBe("Background");
   expect(q("run-meta")!.textContent).toBe("claude-haiku-4-5 · 3/10 turns · 2.0k tokens");
 });
 
@@ -127,4 +127,10 @@ it("background run that a session close or a /clear stopped: the note names the 
     await act(async () => root.render(<ToolCard call={call("done")} result={result(JSON.stringify({ status: "stopped", background: true, orphan: true, reason, text: "", filesChanged: [] }))} awaiting />));
     expect(q("run-note")!.textContent).toBe(note);
   }
+});
+
+it("a restored Stopped background run keeps the Background badge (GH-1075)", async () => {
+  await act(async () => root.render(<ToolCard call={call("done")} result={result(JSON.stringify({ status: "stopped", background: true, orphan: true, text: "", filesChanged: [] }))} />));
+  expect(q("run-card")!.getAttribute("data-status")).toBe("stopped");
+  expect(q("run-background")!.textContent).toBe("Background");
 });

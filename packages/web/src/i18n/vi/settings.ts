@@ -514,7 +514,7 @@ export default {
   "shortcut.guide.start": "Hiện hướng dẫn",
   "shortcut.mcp.open": "Máy chủ MCP",
   "shortcut.skills.open": "Lệnh slash",
-  "shortcut.shells.open": "Shell nền",
+  "shortcut.shells.open": "Tác vụ nền",
   "shortcut.plugins.open": "Quản lý plugin",
   "shortcut.session.new": "Phiên mới",
   "shortcut.tab.prev": "Tab trước",

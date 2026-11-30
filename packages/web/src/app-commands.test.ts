@@ -214,11 +214,11 @@ it.each([
   expect(open).toHaveBeenCalled();
 });
 
-it("lists Background shells while a session shows", () => {
+it("lists Background tasks while a session shows", () => {
   expect(appCommands(ctx()).find((i) => i.id === "shells.open")).toBeUndefined();
   const openShells = vi.fn();
   const item = run(ctx({ openShells }), "shells.open");
-  expect(item).toMatchObject({ title: "Background shells" });
+  expect(item).toMatchObject({ title: "Background tasks" });
   expect(openShells).toHaveBeenCalled();
 });
 
@@ -577,7 +577,7 @@ it("GH-503 a docked session's palette row is marked open: it is no strip tab but
   expect(rows.map((r) => [r.id, !!r.open])).toEqual([["session:a", true], ["session:d", true]]);
 });
 
-it("in Vietnamese the Background shells command and the session rows are different groups", async () => {
+it("in Vietnamese the Background tasks command and the session rows are different groups", async () => {
   const { setLocalePref } = await import("./i18n.ts");
   setLocalePref("vi");
   try {

@@ -88,7 +88,7 @@ export function RunCard({ id, label, summary, status, model, usage, elapsed, tur
     );
   };
   return (
-    <Tool data-testid="run-card" data-status={status} className="min-w-0" {...useExpanded(id, awaiting)}>
+    <Tool data-testid="run-card" data-run-id={id} data-status={status} className="min-w-0" {...useExpanded(id, awaiting)}>
       <div className="flex items-center gap-1">
         <ToolHeader
           type="dynamic-tool"
@@ -99,7 +99,7 @@ export function RunCard({ id, label, summary, status, model, usage, elapsed, tur
           meta={meta && <span data-testid="run-meta" className="text-muted-foreground text-xs tabular-nums max-md:hidden">{meta}</span>}
           className="min-w-0 flex-1"
         />
-        {active && background && (
+        {background && (
           <span data-testid="run-background" className="flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-muted-foreground text-xs">
             <LayersIcon aria-hidden className="size-3" />
             {t("session.run.background")}
@@ -112,7 +112,7 @@ export function RunCard({ id, label, summary, status, model, usage, elapsed, tur
             aria-label={t("session.run.stop", { label, summary })}
             title={t("session.run.stop", { label, summary })}
             disabled={stop?.pending}
-            className={cn("flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:cursor-default disabled:opacity-50 pointer-coarse:size-11", FOCUS)}
+            className={cn("flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:cursor-default disabled:opacity-50 max-md:size-11 pointer-coarse:size-11", FOCUS)}
             onClick={background ? () => setConfirm(true) : doStop}
           >
             <SquareIcon aria-hidden className="size-3.5" />
@@ -124,7 +124,7 @@ export function RunCard({ id, label, summary, status, model, usage, elapsed, tur
             data-testid="run-open"
             aria-label={t("session.toolCard.openSubagentLabel", { description: summary })}
             title={t("session.toolCard.openSubagent")}
-            className={cn("flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground pointer-coarse:size-11", FOCUS)}
+            className={cn("flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground max-md:size-11 pointer-coarse:size-11", FOCUS)}
             onClick={onOpen}
           >
             <SquareArrowOutUpRightIcon aria-hidden className="size-4" />
@@ -187,6 +187,16 @@ export function RunCard({ id, label, summary, status, model, usage, elapsed, tur
       </ToolContent>
     </Tool>
   );
+}
+
+/** Opens the run card of tool call `id` and brings it to the middle of the view once it is mounted (the virtualized timeline mounts it after a scroll, so this retries for a moment). */
+export function openRun(id: string, tries = 40): void {
+  const card = [...document.querySelectorAll<HTMLElement>("[data-run-id]")].find((e) => e.dataset.runId === id);
+  if (!card) return void (tries > 0 && setTimeout(() => openRun(id, tries - 1), 50));
+  // The trigger says whether the card is open (the collapsible's state attribute differs by library version).
+  const trigger = card.querySelector<HTMLElement>("button[aria-expanded]");
+  if (trigger?.getAttribute("aria-expanded") === "false") trigger.click();
+  card.scrollIntoView({ block: "center", behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "instant" : "auto" });
 }
 
 /** Stops the run of a tool call (`session.stopSubagent`, subagentId = the call id); provided by the session pane. */
