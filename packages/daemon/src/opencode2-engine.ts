@@ -14,7 +14,7 @@ import { INLINE_TIMEOUT_MS, withDenials, type ForkResult, type ForkSpec, type In
 import { ascending } from "./opencode-id.ts";
 import { INLINE_SYSTEM, clip } from "./opencode-inline.ts";
 import { CLEAR_ALIASES, clearSession, DONT_ASK, LOCAL_COMMANDS, OPENCODE_CONFIG, OPENCODE_PERMISSION_MODES, splitLabels, withVisualize, type CreateHeir, type ForkLink, type InlineLink, type OpenCodeMcpRoute } from "./opencode-engine.ts";
-import { findCall, mcpKeys, mcpName, mcpTimeoutMs, showDaemonCard, WORKER_START, type McpServerKey } from "./opencode-shared.ts";
+import { findCall, mcpKeys, mcpName, mcpTimeoutMs, showDaemonCard, WORKER_START, wild, type McpServerKey } from "./opencode-shared.ts";
 import { FORK_PREAMBLE } from "./opencode-fork.ts";
 import { FORK_META, forkCut } from "./opencode2-fork.ts";
 import { mapLimit } from "./session-scan.ts";
@@ -92,15 +92,13 @@ export type Agent2 = { id: string; name?: string; description?: string; mode?: s
 export const primaryAgents2 = (list: readonly Agent2[]) => list.filter((a) => !a.hidden && a.mode !== "subagent");
 /** The agents a prompt can `@`-mention: not hidden, mode subagent or all. */
 export const subagents2 = (list: readonly Agent2[]) => list.filter((a) => !a.hidden && (a.mode === "subagent" || a.mode === "all"));
-/** OpenCode's wildcard: `*` any text, `?` one character, the whole name must match. */
-const wild2 = (pattern: string, name: string) => new RegExp(`^${pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".")}$`, "s").test(name);
 /** An agent's denials: each deny rule and the rules that follow a deny covering their action (the exceptions to it: plan's plan-file `edit` allow). */
 export const denialsOf2 = (rules: readonly Rule2[]): Rule2[] => {
   const denies: string[] = [];
   return rules.filter((r) => {
     if (r.effect === "deny") denies.push(r.action);
     // OpenCode 2 matches an action as a wildcard (checked on 2.3.0: `* deny`, then `read allow` lets the session read): a deny on `*` covers every action, so the later rules are its exceptions.
-    return denies.some((d) => wild2(d, r.action));
+    return denies.some((d) => wild(d, r.action));
   });
 };
 const LOCAL_NAMES = [...LOCAL_COMMANDS.map((c) => c.name), ...CLEAR_ALIASES];
