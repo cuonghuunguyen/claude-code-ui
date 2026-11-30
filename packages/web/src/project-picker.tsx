@@ -1,14 +1,16 @@
 import { use, useState, type ReactNode } from "react";
 import { Combobox } from "@base-ui/react/combobox";
-import { CheckIcon, FolderPlusIcon, SearchIcon } from "lucide-react";
+import { CheckIcon, DownloadIcon, FolderOpenIcon, FolderPlusIcon, SearchIcon } from "lucide-react";
 import { useT } from "./i18n.ts";
 import { SideBadge, SideLabel } from "./sides.tsx";
 import { ProjectAvatar } from "./tabs-bar.tsx";
 import { GHOST } from "./toolbar.tsx";
 import { projectName } from "./tabs.ts";
 
-/** New-session project chip (GH-1017): the chip, and a popup with a search field (focused on open) over project name, path and Side label, the rows, and "Open project…" pinned below the list so it stays when nothing matches. */
-export function ProjectPicker({ projects, value, onChange, onOpenProject, trigger }: { projects: string[]; value: string; onChange: (cwd: string) => void; onOpenProject: () => void; /** The chip's content. */ trigger: ReactNode }) {
+const FOOTER_ROW = "flex h-7 w-full cursor-pointer items-center gap-2 rounded-sm px-3 text-sm outline-hidden hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent pointer-coarse:h-11";
+
+/** New-session project chip (GH-1017): the chip, and a popup with a search field (focused on open) over project name, path and Side label, the rows, and "Open project…", "New project…" and "Clone repository…" pinned below the list so they stay when nothing matches. */
+export function ProjectPicker({ projects, value, onChange, onOpenProject, onNewProject, onCloneRepo, trigger }: { projects: string[]; value: string; onChange: (cwd: string) => void; onOpenProject: () => void; onNewProject: () => void; onCloneRepo: () => void; /** The chip's content. */ trigger: ReactNode }) {
   const t = useT();
   const side = use(SideLabel);
   const [open, setOpen] = useState(false);
@@ -46,9 +48,17 @@ export function ProjectPicker({ projects, value, onChange, onOpenProject, trigge
               )}
             </Combobox.List>
             <div data-slot="select-footer" className="shrink-0 border-t bg-popover pt-0.5">
-              <button type="button" data-testid="project-popup-open" onClick={() => (setOpen(false), onOpenProject())} className="flex h-7 w-full cursor-pointer items-center gap-2 rounded-sm px-3 text-sm outline-hidden hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent pointer-coarse:h-11">
-                <FolderPlusIcon aria-hidden className="size-4" />
+              <button type="button" data-testid="project-popup-open" onClick={() => (setOpen(false), onOpenProject())} className={FOOTER_ROW}>
+                <FolderOpenIcon aria-hidden className="size-4" />
                 {t("app.main.openProjectEllipsis")}
+              </button>
+              <button type="button" data-testid="project-popup-new" onClick={() => (setOpen(false), onNewProject())} className={FOOTER_ROW}>
+                <FolderPlusIcon aria-hidden className="size-4" />
+                {t("app.main.newProjectEllipsis")}
+              </button>
+              <button type="button" data-testid="project-popup-clone" onClick={() => (setOpen(false), onCloneRepo())} className={FOOTER_ROW}>
+                <DownloadIcon aria-hidden className="size-4" />
+                {t("app.main.cloneRepoEllipsis")}
               </button>
             </div>
           </Combobox.Popup>

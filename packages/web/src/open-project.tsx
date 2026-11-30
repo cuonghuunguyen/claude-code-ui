@@ -6,6 +6,7 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEv
 import { Dialog } from "@base-ui/react/dialog";
 import { AddSshHost } from "./add-ssh-host.tsx";
 import { BoxIcon, FolderIcon, SearchIcon, XIcon } from "lucide-react";
+import { repoFolderName } from "./repo-name.ts";
 import { LOCAL_SIDE, type FsEntry, type RecentProject, type DockerState, type SideCheck, type SideInfo, type SideSetup } from "@claude-ui/protocol";
 import { SidePanel, type PanelState, type RunMode } from "./side-panel.tsx";
 import { Button } from "@/components/ui/button";
@@ -43,7 +44,18 @@ export function OpenProjectDialog({
   onCheckSide,
   onUpdateRemote,
   sideOf = () => LOCAL_SIDE,
+  mode = "open",
+  onCreate,
+  onClone,
+  onCancelClone,
 }: {
+  /** `new` and `clone` (GH-1018): the browser picks the parent folder and a form below it (the repository URL above it) replaces "Open". */
+  mode?: ProjectMode;
+  /** New project: rejects with the daemon's refusal. */
+  onCreate?: (a: { parent: string; name: string; gitInit: boolean; side?: string }) => Promise<unknown>;
+  /** Clone: `id` names it for `onCancelClone`; `onProgress` gets the progress lines. Rejects with the daemon's refusal (`cancelled` after a cancel). */
+  onClone?: (a: { parent: string; url: string; name: string; id: string; side?: string }, onProgress: (p: CloneProgress) => void) => Promise<unknown>;
+  onCancelClone?: (a: { parent: string; id: string; side?: string }) => Promise<unknown>;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   list: (path?: string, side?: string) => Promise<FsEntry[]>;
@@ -72,6 +84,8 @@ export function OpenProjectDialog({
   // Set when a pick starts: the parent closes the dialog before onPick resolves.
   const picked = useRef(false);
   useEffect(() => void (open && (picked.current = false)), [open]);
+  const form = useProjectForm(mode, open, { onCreate, onClone, onCancelClone });
+  const title = mode === "new" ? "sidebar.op.newTitle" : mode === "clone" ? "sidebar.op.cloneTitle" : "sidebar.op.title";
   const pick = async (cwd: string, side?: string) => {
     picked.current = true;
     try {
@@ -82,31 +96,34 @@ export function OpenProjectDialog({
     }
   };
   return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+    // A running clone ends by its own result or Cancel: Esc and a click outside do not close the dialog.
+    <Dialog.Root open={open} onOpenChange={(o) => (o || !form.running) && onOpenChange(o)}>
       <Dialog.Portal>
         <Dialog.Backdrop className="fixed inset-0 z-50 bg-overlay" />
         <Dialog.Popup
-          initialFocus={input}
+          initialFocus={mode === "clone" ? form.urlRef : mode === "new" ? () => form.nameRef.current ?? input.current ?? true : input}
           finalFocus={() => (picked.current && finalFocus?.current) || true}
           onKeyDown={trapTab}
-          className="-translate-x-1/2 fixed top-[max(48px,calc((100dvh-480px)/2))] left-1/2 z-50 flex max-h-[min(100dvh-96px,480px)] w-[min(100vw-24px,640px)] flex-col rounded-2xl border bg-card text-foreground shadow-floating outline-none"
+          className="-translate-x-1/2 fixed top-[max(48px,calc((100dvh-480px)/2))] left-1/2 z-50 flex max-h-[min(100dvh-96px,var(--op-h,480px))] w-[min(100vw-24px,640px)] flex-col overflow-hidden rounded-2xl border bg-card text-foreground shadow-floating outline-none"
+          style={mode === "open" ? undefined : ({ "--op-h": "640px" } as React.CSSProperties)}
           data-testid="open-project-dialog"
           // App shortcuts and Esc (stop turn) skip while an aria-modal dialog shows; Base UI does not set it.
           aria-modal="true"
         >
           <div className="flex items-center gap-2 py-2 pr-2 pl-4">
-            <Dialog.Title className="flex-1 font-medium text-[15px] tracking-[-0.13px]">{t("sidebar.op.title")}</Dialog.Title>
-            <Dialog.Close
+            <Dialog.Title className="flex-1 font-medium text-[15px] tracking-[-0.13px]">{t(title)}</Dialog.Title>
+            {!form.running && <Dialog.Close
               aria-label={t("sidebar.close")}
               className="grid size-7 place-items-center rounded-md text-faint outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring max-md:size-11"
             >
               <XIcon className="size-4" />
-            </Dialog.Close>
+            </Dialog.Close>}
           </div>
+          {mode === "clone" && <UrlField form={form} />}
           {sides && (sides.length > 1 || docker || ssh) ? (
-            <SidePicker input={input} list={list} onPick={pick} recent={recent} sides={sides} docker={docker} ssh={ssh} onAddSshHost={onAddSshHost} onStartSide={onStartSide} onCheckSide={onCheckSide} onUpdateRemote={onUpdateRemote} sideOf={sideOf} />
+            <SidePicker input={input} list={list} onPick={pick} recent={recent} mode={mode} form={form} sides={sides} docker={docker} ssh={ssh} onAddSshHost={onAddSshHost} onStartSide={onStartSide} onCheckSide={onCheckSide} onUpdateRemote={onUpdateRemote} sideOf={sideOf} />
           ) : (
-            <Browser input={input} list={list} onPick={pick} recent={recent} />
+            <Browser input={input} list={list} onPick={pick} recent={mode === "open" ? recent : []} footer={mode === "open" ? undefined : (dir) => <ProjectForm mode={mode} form={form} parent={dir} />} locked={form.running} />
           )}
         </Dialog.Popup>
       </Dialog.Portal>
@@ -133,7 +150,11 @@ function SidePicker({
   onCheckSide,
   onUpdateRemote,
   sideOf,
+  mode,
+  form,
 }: {
+  mode: ProjectMode;
+  form: ProjectFormState;
   input: React.RefObject<HTMLInputElement | null>;
   list: (path?: string, side?: string) => Promise<FsEntry[]>;
   onPick: (cwd: string, side?: string) => Promise<unknown>;
@@ -286,11 +307,11 @@ function SidePicker({
   const kindLabel = (k: SideKind) => (k === "local" ? ((localSide && sideTitle(localSide, names)) ?? t("sidebar.op.thisMachine")) : k === "wsl" ? "WSL" : k === "ssh" ? "SSH" : "Docker");
   return (
     <>
-      <div className="flex items-center gap-1 px-3 pb-2 max-md:flex-wrap">
+      <div className="flex items-center gap-1 px-3 pb-2 max-md:flex-wrap" inert={form.running || undefined}>
         <KindRow kinds={kinds} kind={kind} label={kindLabel} localIcon={names[LOCAL_SIDE]?.icon} onChoose={chooseKind} />
       </div>
       {kind !== "local" && current && (
-        <div className="flex items-center gap-1 px-3 pb-2 max-md:flex-wrap">
+        <div className="flex items-center gap-1 px-3 pb-2 max-md:flex-wrap" inert={form.running || undefined}>
           <Select value={side ?? null} onValueChange={(id) => id && choose(id)} open={targetOpen} onOpenChange={setTargetOpen}>
             <SelectTrigger ref={targetTrigger} aria-label={t(kind === "wsl" ? "sidebar.op.wslDistro" : kind === "ssh" ? "sidebar.op.sshHost" : "sidebar.op.dockerContainer")} size="sm" className="min-w-0 max-w-full max-md:h-11! max-md:flex-1" data-testid="side-target">
               <span className="flex min-w-0 items-center gap-1.5 truncate">{names[current.id]?.icon && <LabelIcon icon={names[current.id]!.icon!} className="size-4 text-[13px]" />}{sideNameOf(current, names)}</span>
@@ -327,7 +348,9 @@ function SidePicker({
             list={(path) => list(path, side)}
             onPick={(cwd) => onPick(cwd, side)}
             onPickRecent={(cwd) => onPick(cwd, sideOf(cwd))}
-            recent={recent}
+            recent={mode === "open" ? recent : []}
+            footer={mode === "open" ? undefined : (dir) => <ProjectForm mode={mode} form={form} parent={dir} side={side} sideLabel={kindLabel(kind)} />}
+            locked={form.running}
             initial={start.value}
             onTyped={onTyped}
             hint={hint}
@@ -490,7 +513,13 @@ function Browser({
   initial,
   onTyped,
   hint,
+  footer,
+  locked,
 }: {
+  /** New project / Clone: the form that replaces the "Open" footer. Enter and a double click go into the folder, nothing opens. */
+  footer?: (dir: string | undefined) => ReactNode;
+  /** A clone runs: the browser keeps its folder and takes no input. */
+  locked?: boolean;
   input: React.RefObject<HTMLInputElement | null>;
   list: (path?: string) => Promise<FsEntry[]>;
   onPick: (cwd: string) => Promise<unknown>;
@@ -584,7 +613,7 @@ function Browser({
       ArrowDown: rows.length ? () => setPicked((selected + 1) % rows.length) : undefined,
       ArrowUp: rows.length ? () => setPicked(selected <= 0 ? rows.length - 1 : selected - 1) : undefined,
       Tab: tabTo && !e.shiftKey ? () => descend(tabTo) : undefined,
-      Enter: row ? () => pick(row.path, !!row.recent) : dir ? () => pick(dir) : undefined,
+      Enter: footer ? (row?.entry ? () => descend(row.entry!) : undefined) : row ? () => pick(row.path, !!row.recent) : dir ? () => pick(dir) : undefined,
     };
     const run = keys[e.key];
     if (!run) return;
@@ -607,6 +636,7 @@ function Browser({
             autoComplete="off"
             spellCheck={false}
             value={value}
+            readOnly={locked}
             onChange={(e) => edit(e.target.value)}
             onKeyDown={onKeyDown}
             placeholder={t("sidebar.op.folderPlaceholder")}
@@ -615,7 +645,7 @@ function Browser({
           />
         </label>
       </div>
-      <div className="flex min-h-30 flex-1 flex-col overflow-y-auto px-1.5 pt-1.5 pb-2">
+      <div className={cn("flex flex-1 flex-col overflow-y-auto px-1.5 pt-1.5 pb-2", footer ? "min-h-16" : "min-h-30")} inert={locked || undefined}>
         <ul id="folder-list" role="listbox" aria-label={t("sidebar.op.recentAndFolders")} className="flex flex-col gap-px" data-testid="folder-list">
           {rows.map((row, i) => {
             const common = {
@@ -657,7 +687,7 @@ function Browser({
                     className={cn("flex h-9 cursor-pointer items-center gap-2 rounded-md px-3 text-sm max-md:h-11", i === selected && "bg-secondary")}
                     title={t("sidebar.op.clickToList", { path: row.path })}
                     onClick={() => descend(row.entry!)}
-                    onDoubleClick={() => pick(row.path)}
+                    onDoubleClick={footer ? undefined : () => pick(row.path)}
                     data-testid="folder-row"
                   >
                     <FolderIcon className="size-4 shrink-0 text-faint" aria-hidden />
@@ -674,17 +704,201 @@ function Browser({
         {roots && !rows.length && <p className="m-auto py-6 text-muted-foreground text-sm">{t("sidebar.op.noFolder", { prefix })}</p>}
       </div>
       {hint?.(value)}
-      <div className="flex items-center gap-2 border-t px-4 py-2">
-        <p
-          className={cn("min-w-0 flex-1 text-sm", error ? "max-h-[min(6rem,20dvh)] select-text overflow-y-auto [overflow-wrap:anywhere]" : "truncate")}
-          role={error ? "alert" : undefined}
-        >
-          {error ? <span className="text-destructive">{error}</span> : <span className="text-muted-foreground">{dir}</span>}
-        </p>
-        <Button size="sm" disabled={!dir || busy} onClick={() => dir && pick(dir)} data-testid="open-folder" className="max-md:h-11">
-          {dir ? t("sidebar.op.openNamed", { name: baseName(dir) }) : t("sidebar.op.open")}
-        </Button>
-      </div>
+      {footer ? footer(dir) : (
+        <div className="flex items-center gap-2 border-t px-4 py-2">
+          <p
+            className={cn("min-w-0 flex-1 text-sm", error ? "max-h-[min(6rem,20dvh)] select-text overflow-y-auto [overflow-wrap:anywhere]" : "truncate")}
+            role={error ? "alert" : undefined}
+          >
+            {error ? <span className="text-destructive">{error}</span> : <span className="text-muted-foreground">{dir}</span>}
+          </p>
+          <Button size="sm" disabled={!dir || busy} onClick={() => dir && pick(dir)} data-testid="open-folder" className="max-md:h-11">
+            {dir ? t("sidebar.op.openNamed", { name: baseName(dir) }) : t("sidebar.op.open")}
+          </Button>
+        </div>
+      )}
     </>
+  );
+}
+
+export type ProjectMode = "open" | "new" | "clone";
+export type CloneProgress = { line: string; phase?: string; percent?: number };
+type FormHandlers = {
+  onCreate?: (a: { parent: string; name: string; gitInit: boolean; side?: string }) => Promise<unknown>;
+  onClone?: (a: { parent: string; url: string; name: string; id: string; side?: string }, onProgress: (p: CloneProgress) => void) => Promise<unknown>;
+  onCancelClone?: (a: { parent: string; id: string; side?: string }) => Promise<unknown>;
+};
+
+/** State of the New project and Clone forms. It lives in the dialog (the URL field is above the Side chooser, the rest below the browser) and starts empty at every open. */
+function useProjectForm(mode: ProjectMode, open: boolean, h: FormHandlers) {
+  const t = useT();
+  const urlRef = useRef<HTMLInputElement>(null);
+  const nameRef = useRef<HTMLInputElement>(null);
+  const [url, setUrl] = useState("");
+  // The name follows the URL until the user types in it.
+  const [typedName, setTypedName] = useState<string>();
+  const [gitInit, setGitInit] = useState(true);
+  const [touched, setTouched] = useState({ url: false, name: false });
+  const [run, setRun] = useState<{ id: string; parent: string; side?: string; progress?: CloneProgress; cancelling?: boolean }>();
+  const [error, setError] = useState<string>();
+  useEffect(() => {
+    if (!open) return;
+    setUrl("");
+    setTypedName(undefined);
+    setGitInit(true);
+    setTouched({ url: false, name: false });
+    setError(undefined);
+  }, [open, mode]);
+  const name = typedName ?? (mode === "clone" ? repoFolderName(url) : "");
+  const submit = async (parent: string, side: string | undefined, sideLabel: string) => {
+    setError(undefined);
+    setTouched({ url: true, name: true });
+    if (!name.trim() || (mode === "clone" && !url.trim())) return;
+    const at = side ? { side } : {};
+    try {
+      if (mode === "new") await h.onCreate?.({ parent, name: name.trim(), gitInit, ...at });
+      else {
+        const id = Math.random().toString(36).slice(2) + Date.now().toString(36);
+        setRun({ id, parent, ...at });
+        await h.onClone?.({ parent, url: url.trim(), name: name.trim(), id, ...at }, (progress) => setRun((r) => r && { ...r, progress }));
+      }
+    } catch (e) {
+      const err = e as Error & { code?: string };
+      // The daemon of that Side is older than this one: nothing to fall back to.
+      if (err.code === "cancelled") setError(undefined);
+      else setError(err.code === "unknown_type" ? t("sidebar.op.updateSide", { side: sideLabel }) : err.message);
+    }
+    setRun(undefined);
+  };
+  const cancel = () => {
+    if (!run || run.cancelling) return;
+    setRun({ ...run, cancelling: true });
+    void h.onCancelClone?.({ parent: run.parent, id: run.id, ...(run.side && { side: run.side }) })?.catch(() => {});
+  };
+  return { urlRef, nameRef, url, setUrl: (v: string) => (setUrl(v), setError(undefined)), name, setName: (v: string) => (setTypedName(v), setError(undefined)), gitInit, setGitInit, touched, touch: (k: "url" | "name") => setTouched((x) => ({ ...x, [k]: true })), run, running: !!run, error, submit, cancel };
+}
+type ProjectFormState = ReturnType<typeof useProjectForm>;
+
+const FIELD = "h-9 w-full min-w-0 rounded-md bg-secondary/60 px-3 text-sm outline-none placeholder:text-muted-foreground hover:bg-secondary focus-visible:bg-secondary focus-visible:ring-2 focus-visible:ring-ring read-only:opacity-60 max-md:h-11 max-md:text-base";
+
+/** Clone: the repository URL, above the Side chooser. */
+function UrlField({ form }: { form: ProjectFormState }) {
+  const t = useT();
+  const bad = form.touched.url && !form.url.trim();
+  return (
+    <div className="px-3 pb-2">
+      <label className="flex flex-col gap-1 text-muted-foreground text-xs">
+        {t("sidebar.op.urlLabel")}
+        <input
+          ref={form.urlRef}
+          type="text"
+          inputMode="url"
+          autoComplete="off"
+          autoCapitalize="none"
+          spellCheck={false}
+          value={form.url}
+          readOnly={form.running}
+          onChange={(e) => form.setUrl(e.target.value)}
+          onBlur={() => form.touch("url")}
+          placeholder={t("sidebar.op.urlPlaceholder")}
+          aria-invalid={bad || undefined}
+          aria-describedby={bad ? "clone-url-error" : undefined}
+          className={FIELD}
+          data-testid="clone-url"
+        />
+      </label>
+      {bad && (
+        <p id="clone-url-error" className="mt-1 text-destructive text-xs">
+          {t("sidebar.op.urlRequired")}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** The footer of the New project and Clone dialogs: name, git init (new), the target path, progress and Cancel (clone), the daemon's refusal, and the button. */
+function ProjectForm({ mode, form, parent, side, sideLabel = "" }: { mode: ProjectMode; form: ProjectFormState; parent: string | undefined; side?: string; sideLabel?: string }) {
+  const t = useT();
+  const { run, running } = form;
+  const target = parent && form.name.trim() ? `${withSep(parent)}${form.name.trim()}` : undefined;
+  const bad = form.touched.name && !form.name.trim();
+  const empty = !form.name.trim() || (mode === "clone" && !form.url.trim());
+  const percent = run?.progress?.percent;
+  return (
+    <form
+      className="flex shrink-0 flex-col gap-2 border-t px-4 py-3"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (parent && !running) void form.submit(parent, side, sideLabel);
+      }}
+      data-testid="project-form"
+    >
+      <label className="flex flex-col gap-1 text-muted-foreground text-xs">
+        {t("sidebar.op.nameLabel")}
+        <input
+          ref={form.nameRef}
+          type="text"
+          autoComplete="off"
+          autoCapitalize="none"
+          spellCheck={false}
+          value={form.name}
+          readOnly={running}
+          onChange={(e) => form.setName(e.target.value)}
+          onBlur={() => form.touch("name")}
+          aria-invalid={bad || undefined}
+          aria-describedby={bad ? "project-name-error" : undefined}
+          className={FIELD}
+          data-testid="project-name"
+        />
+      </label>
+      {bad && (
+        <p id="project-name-error" className="text-destructive text-xs">
+          {t("sidebar.op.nameRequired")}
+        </p>
+      )}
+      {mode === "new" && (
+        <label className="flex min-h-6 items-center gap-2 text-sm max-md:min-h-11">
+          <input type="checkbox" checked={form.gitInit} onChange={(e) => form.setGitInit(e.target.checked)} className="size-4 accent-primary" data-testid="project-git-init" />
+          {t("sidebar.op.gitInit")}
+        </label>
+      )}
+      <p className="min-w-0 truncate text-muted-foreground text-xs" title={target} data-testid="project-target">
+        {target ? t("sidebar.op.willCreate", { path: target }) : t("sidebar.op.pickParent")}
+      </p>
+      {running && (
+        <div className="flex flex-col gap-1" data-testid="clone-progress" role="status">
+          <div
+            role="progressbar"
+            aria-label={t("sidebar.op.cloning", { name: form.name })}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={percent}
+            className="h-1.5 overflow-hidden rounded-full bg-secondary"
+          >
+            <div className={cn("h-full rounded-full bg-primary", percent === undefined && "w-1/3 animate-pulse")} style={percent === undefined ? undefined : { width: `${percent}%` }} />
+          </div>
+          <p className="truncate text-muted-foreground text-xs" title={run?.progress?.line}>
+            {run?.progress?.line ?? t("sidebar.op.cloning", { name: form.name })}
+          </p>
+        </div>
+      )}
+      {form.error && (
+        <p role="alert" className="max-h-[min(6rem,20dvh)] select-text overflow-y-auto text-destructive text-sm [overflow-wrap:anywhere]" data-testid="project-error">
+          {form.error}
+        </p>
+      )}
+      <div className="flex justify-end gap-2">
+        {running && (
+          <Button type="button" size="sm" variant="outline" disabled={run?.cancelling} onClick={form.cancel} data-testid="clone-cancel" className="max-md:h-11">
+            {t("sidebar.op.cancelClone")}
+          </Button>
+        )}
+        {!running && (
+          <Button type="submit" size="sm" disabled={!parent || empty} data-testid="project-submit" className="max-md:h-11">
+            {mode === "new" ? t("sidebar.op.create") : t("sidebar.op.cloneAction")}
+          </Button>
+        )}
+      </div>
+    </form>
   );
 }

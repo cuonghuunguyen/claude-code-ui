@@ -25,6 +25,10 @@ import type { Push } from "./push.ts";
 import { logPrefix, MAX_SIDE_LINE_CHARS, parseSideFrame, schemaOverlap, SIDE_SCHEMA, type Schema } from "./side-frame.ts";
 import { routeOf, type Route } from "./side-routes.ts";
 import { sideSettings } from "./settings.ts";
+/** Server messages that stream before the reply of their request (`reqId`): a Side's are relayed until the reply or error. */
+const STREAMED: ReadonlySet<string> = new Set(["sessions.search.result", "project.clone.progress"]);
+const isStreamed = (m: ServerMessage): m is Extract<ServerMessage, { type: "sessions.search.result" | "project.clone.progress" }> => STREAMED.has(m.type);
+
 export { MAX_SIDE_LINE_CHARS };
 
 /** A started side process: `wsl.exe -d <distro> ...` or `docker exec -i <name> ...` (tests: an in-process side). */
@@ -1134,7 +1138,7 @@ export function createSides(opts: {
     if (m.type !== "reply" || !m.result || typeof m.result !== "object") return;
     const r = m.result as { cwd?: unknown; session?: { id?: unknown; cwd?: unknown }; terminal?: { id?: unknown }; terminals?: { id?: unknown }[] };
     if (typeof r.session?.id === "string" && sessionSide.get(r.session.id) === id) claimCwd(id, r.session.cwd);
-    if (kind === "project.open") claimCwd(id, r.cwd);
+    if (kind === "project.open" || kind === "project.create" || kind === "project.clone") claimCwd(id, r.cwd);
     if (typeof r.terminal?.id === "string") terminalSide.set(r.terminal.id, id);
     if (Array.isArray(r.terminals)) r.terminals.forEach((t) => typeof t?.id === "string" && terminalSide.set(t.id, id));
   }
@@ -1431,7 +1435,7 @@ export function createRouter(opts: {
   const conflict = (m: ServerMessage & { reqId?: string }): ServerMessage => ({ type: "error", reqId: m.reqId, code: "side_conflict", message: "the side named a session it does not own" });
   /** One message of side `id`, after the ones before it (a claim may wait for the local check). */
   const onSide = async (id: string, m: ServerMessage) => {
-    if (m.type === "reply" || m.type === "error" || m.type === "sessions.search.result") {
+    if (m.type === "reply" || m.type === "error" || isStreamed(m)) {
       const reqId = m.reqId;
       let kind = "";
       if (reqId && own.has(reqId)) {
@@ -1448,7 +1452,7 @@ export function createRouter(opts: {
         if (!reqId || !f?.has(reqId)) return;
         kind = f.get(reqId)!;
         // A search streams results before its reply.
-        if (m.type !== "sessions.search.result") f.delete(reqId);
+        if (!isStreamed(m)) f.delete(reqId);
       }
       const create = kind === "session.create" && reqId ? creates.get(`${id}\0${reqId}`) : undefined;
       if (create) creates.delete(`${id}\0${reqId}`);
@@ -1778,7 +1782,7 @@ export function createRouter(opts: {
         if (id === null) return send(sideConflict(msg.reqId));
         if (id === LOCAL_SIDE) {
           // The folder the local daemon opened is local at once, before the next list (GH-320).
-          if (msg.type === "project.open" && sides.posixLocal) {
+          if ((msg.type === "project.open" || msg.type === "project.create" || msg.type === "project.clone") && sides.posixLocal) {
             const r = await opts.localCall(msg);
             if (r.type === "reply") sides.markLocal((r.result as { cwd?: unknown } | null)?.cwd);
             return send(r);

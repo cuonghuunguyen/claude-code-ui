@@ -72,7 +72,7 @@ import { QueueChips } from "./queue-chips.tsx";
 import { followed } from "./follow.ts";
 import { storedToken } from "./pairing.ts";
 import { createSaveScheduler, createViewCache, idbFactory, tokenHash, type CacheMeta, type CachedView, type Hydrated } from "./view-cache.ts";
-import { connect, type ConnectionStatus, type DaemonHello, type Request, type RequestError } from "./client.ts";
+import { connect, type CloneProgressMessage, type ConnectionStatus, type DaemonHello, type Request, type RequestError } from "./client.ts";
 import { ImageStrip, readDataUrl, readImages } from "./images.tsx";
 import { PastedBlock, pastedBlockId, PasteChips } from "./pasted-text.tsx";
 import { backspaceToken, cleanTitle, collapsePasted, dedupePasteTokens, deleteToken, expandPastes, healDeletion, isLargePaste, nextPasteId, normalizePaste, type Pastes, pasteRefs, pasteTagId, pasteToken, prunePastes, splitPasted, stripPasted, summarizePasted } from "./pasted-text.ts";
@@ -183,7 +183,7 @@ import { KeyTips } from "./key-tip.tsx";
 import { markKeyUsed, resetAllKeyTips } from "./key-tips.ts";
 import { ShortcutsDialog } from "./shortcuts-dialog.tsx";
 import { isImeKey } from "./ime.ts";
-import { OpenProjectDialog } from "./open-project.tsx";
+import type { CloneProgress, ProjectMode } from "./open-project.tsx";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger } from "@/components/ui/select";
 import { LabelDialog } from "./label-dialog.tsx";
 import { accountScopeOf, draftStart, lastUsedOf, overridesOf, overridesRequest, sideOfCwd } from "./project-settings.ts";
@@ -231,6 +231,7 @@ const hashTab = () => tabFromHash(location.hash);
 const card = "flex min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl border bg-card shadow-raised";
 // xterm (~300 KB) loads with the first opened terminal panel, not with the app.
 // Dialogs and panels load on first use: the entry chunk stays small (GH-775).
+const OpenProjectDialog = lazy(() => import("./open-project.tsx").then((x) => ({ default: x.OpenProjectDialog })));
 const McpDialog = lazy(() => import("./mcp-dialog.tsx").then((x) => ({ default: x.McpDialog })));
 const SkillsDialog = lazy(() => import("./skills-dialog.tsx").then((x) => ({ default: x.SkillsDialog })));
 const ShellsDialog = lazy(() => import("./shells-dialog.tsx").then((x) => ({ default: x.ShellsDialog })));
@@ -375,7 +376,8 @@ export function App() {
   const [settingsView, setSettingsView] = useState<SettingsView>();
   const lastEngine = settingsView?.lastEngine ?? DEFAULT_ENGINE;
   const sessionsMode = settingsView?.sessionsMode;
-  const [openingProject, setOpeningProject] = useState(false);
+  /** The Open project / New project / Clone repository dialog: which one shows. */
+  const [openingProject, setOpeningProject] = useState<false | ProjectMode>(false);
   // MCP servers dialog, on the project (and session) shown when it opened; `server`: opened on that server's detail (palette row).
   // Kept after closing, so the dialog stays mounted for its close and focus return.
   const [mcp, setMcp] = useState<{ open: boolean; cwd: string; sessionId?: string; server?: string }>();
@@ -1845,6 +1847,21 @@ export function App() {
     setOpeningProject(false);
     await refreshList();
     newSession(cwd);
+  }
+
+  /** New project / Clone repository: the folder is a project now; the dialog closes and a new session starts in it, as after Open project. */
+  async function projectAdded(cwd: string) {
+    setOpeningProject(false);
+    await refreshList();
+    newSession(cwd);
+  }
+  async function createProject({ parent, name, gitInit, side }: { parent: string; name: string; gitInit: boolean; side?: string }) {
+    const { cwd } = await client.current!.request<ProjectOpenResult>({ type: "project.create", path: parent, name, gitInit, ...(side && { side }) });
+    await projectAdded(cwd);
+  }
+  async function cloneRepo({ parent, url, name, id, side }: { parent: string; url: string; name: string; id: string; side?: string }, onProgress: (p: CloneProgress) => void) {
+    const { cwd } = await client.current!.stream<ProjectOpenResult, CloneProgressMessage>({ type: "project.clone", path: parent, url, name, id, ...(side && { side }) }, ({ line, phase, percent }) => onProgress({ line, phase, percent }));
+    await projectAdded(cwd);
   }
 
   function closeTabs(gone: Set<string>) {
@@ -3542,13 +3559,15 @@ export function App() {
     openShells: shown && !draftShown ? () => openShells(shown.id) : undefined,
     openPlugins: project ? openPlugins : undefined,
     openAddons,
+    newProject: () => (setDrawer(false), setOpeningProject("new")),
+    cloneRepo: () => (setDrawer(false), setOpeningProject("clone")),
   });
   // Guided tour. The tour gets its key text only from here (the user's keymap, not the palette rows).
   const sessionIdle = !!shown && shownState(view) === "idle";
   const guideHost: GuideHost = {
     // The user's own bindings (a rebound or removed key shows as such); App re-renders on a keymap change.
     keyOf: (id) => specOf(id),
-    openProject: () => (setDrawer(false), setOpeningProject(true)),
+    openProject: () => (setDrawer(false), setOpeningProject("open")),
     openSettings: () => setSettingsOpen(true),
     openShortcuts: () => setShortcutsOpen(true),
     closeDrawer: () => setDrawer(false),
@@ -4187,7 +4206,7 @@ export function App() {
               onCleanUp={(scope) => (setDrawer(false), setCleanup(scope))}
               onEditProject={(cwd) => (setDrawer(false), setLabeling(cwd))}
               onProjectSettings={(cwd, side) => (setDrawer(false), setProjectSettings({ open: true, cwd, side }))}
-              onOpenProject={() => (setDrawer(false), setOpeningProject(true))}
+              onOpenProject={() => (setDrawer(false), setOpeningProject("open"))}
               renaming={renaming?.in === "list" ? renaming.id : undefined}
               renamingFromMenu={renaming?.menu}
               onAction={sessionAction("list")}
@@ -4354,7 +4373,9 @@ export function App() {
                   modes={draftModes}
                   caps={engineEntry?.capabilities}
                   onOpenOpenCodeSettings={openSettingsGroup}
-                  onOpenProject={() => setOpeningProject(true)}
+                  onOpenProject={() => setOpeningProject("open")}
+                  onNewProject={() => setOpeningProject("new")}
+                  onCloneRepo={() => setOpeningProject("clone")}
                   onUpload={upload(() => uploadOwnerFor(unprompted.current.current, draftProject, draftUpload.current), draftProject, () => void (draftUpload.current = rotateDraftToken()))}
                   onSearch={search}
                   commandsRev={Object.values(configChanged).reduce((a, b) => a + b, 0)}
@@ -4677,9 +4698,13 @@ export function App() {
           }}
         />
       )}
-      <OpenProjectDialog
-        open={openingProject}
-        onOpenChange={setOpeningProject}
+      <OnFirstOpen open={!!openingProject}><OpenProjectDialog
+        open={!!openingProject}
+        mode={openingProject || "open"}
+        onOpenChange={(o) => o || setOpeningProject(false)}
+        onCreate={createProject}
+        onClone={cloneRepo}
+        onCancelClone={({ parent, id, side }) => client.current!.request({ type: "project.cloneCancel", path: parent, id, ...(side && { side }) })}
         list={async (path, side) => (await client.current!.request<FsListResult>({ type: "fs.list", ...(path && { path }), ...(side && { side }) })).entries}
         onPick={openProject}
         recent={recentProjects}
@@ -4697,7 +4722,7 @@ export function App() {
         sideOf={sideOf.sideOf}
         // Focus goes to the new-session prompt, not back to the button that opened the dialog.
         finalFocus={newPrompt}
-      />
+      /></OnFirstOpen>
       {mcp && (
         <OnFirstOpen open={mcp.open}><McpDialog
           open={mcp.open}
@@ -4829,7 +4854,7 @@ export function App() {
         {toast && <Toast key={toast.key} message={toast.message} action={toast.action} onClose={closeToast} />}
         {rec && <Toast key={`rec-${rec.key}`} message={rec.message} action={rec.action} onClose={() => setRec(undefined)} />}
         <KeyTips
-          hidden={drawer || settingsOpen || shortcutsOpen || !!palette || quickOpen || findOpen || openingProject || !!guideRun}
+          hidden={drawer || settingsOpen || shortcutsOpen || !!palette || quickOpen || findOpen || !!openingProject || !!guideRun}
           onAssign={(id) => (setShortcutsEdit(id), setShortcutsOpen(true))}
           onTurnedOff={() => setToast(tr("app.main.tipsOff"))}
         />
@@ -4845,7 +4870,7 @@ export function App() {
           items={cardItems}
           now={cardsNow}
           focusTick={cardFocus}
-          hidden={drawer || settingsOpen || shortcutsOpen || !!palette || quickOpen || findOpen || openingProject}
+          hidden={drawer || settingsOpen || shortcutsOpen || !!palette || quickOpen || findOpen || !!openingProject}
           onRespond={(card, decision) => client.current!.request({ type: "permission.respond", requestId: card.requestId!, decision })}
           onOpenFocus={(card) => (open(FOCUS_TAB), setFocusSel(card.requestId))}
           onOpenSession={(card) => (open(card.sessionId), setScrollKeys((k) => ({ ...k, [card.sessionId]: (k[card.sessionId] ?? 0) + 1 })))}
@@ -5156,6 +5181,8 @@ export function NewSession({
   onOpenOpenCodeSettings,
   modelFooter,
   onOpenProject,
+  onNewProject,
+  onCloneRepo,
   onUpload,
   onSearch,
   onCommands,
@@ -5188,6 +5215,8 @@ export function NewSession({
   /** The model picker's footer (OpenCode): link to its providers, and a failed list with Retry. */
   modelFooter?: ModelFooterProps;
   onOpenProject: () => void;
+  onNewProject: () => void;
+  onCloneRepo: () => void;
   onUpload: (file: File) => Promise<string>;
   onSearch: (cwd: string) => (query: string) => Promise<string[]>;
   /** Commands and skills of a project for the `/` menu (no session exists yet). */
@@ -5312,6 +5341,8 @@ export function NewSession({
           value={project}
           onChange={onCwd}
           onOpenProject={onOpenProject}
+          onNewProject={onNewProject}
+          onCloneRepo={onCloneRepo}
           trigger={
             <>
               <ProjectAvatar cwd={project} />

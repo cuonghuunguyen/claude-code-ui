@@ -363,6 +363,30 @@ describe("sides", () => {
     c.ws.close();
   });
 
+  it.skipIf(process.platform === "win32")("a clone on a side streams its progress before the reply and the new folder belongs to that side", async () => {
+    const c = await client();
+    await c.request({ type: "side.start", side: "wsl:Ubuntu" });
+    const seed = join(wslRoot, "clone-seed");
+    mkdirSync(seed);
+    const git = (cwd: string, ...a: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...a], { cwd, stdio: "ignore" });
+    git(seed, "init", "-q", "-b", "main");
+    writeFileSync(join(seed, "a.txt"), "a");
+    git(seed, "add", ".");
+    git(seed, "commit", "-q", "-m", "one");
+    const reqId = "clone-1";
+    c.ws.send(JSON.stringify({ type: "project.clone", reqId, side: "wsl:Ubuntu", path: wslRoot, url: seed, name: "cloned", id: "k1" }));
+    const reply = await c.waitFor((m) => (m.type === "reply" || m.type === "error") && m.reqId === reqId);
+    expect(reply).toMatchObject({ type: "reply", result: { cwd: join(wslRoot, "cloned") } });
+    const at = (m: ServerMessage) => c.inbox.indexOf(m);
+    const progress = c.inbox.filter((m) => m.type === "project.clone.progress" && m.reqId === reqId);
+    expect(progress.length).toBeGreaterThan(0);
+    expect(at(progress[0]!)).toBeLessThan(at(reply));
+    expect((await c.request({ type: "session.list" })).result.cwdSides[join(wslRoot, "cloned")]).toBe("wsl:Ubuntu");
+    // The side daemon is shared with the next tests: the project goes again.
+    await c.request({ type: "project.remove", side: "wsl:Ubuntu", cwd: join(wslRoot, "cloned") });
+    c.ws.close();
+  });
+
   it.skipIf(process.platform === "win32")("a transfer primitive with side goes to that side (GH-555)", async () => {
     const c = await client();
     await c.request({ type: "side.start", side: "wsl:Ubuntu" });

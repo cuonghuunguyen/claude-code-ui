@@ -174,6 +174,9 @@ export function endProcessTrees(): void {
   for (const p of trees) killProcessTree(p, true);
   trees.clear();
 }
+/** A process group started elsewhere (a streamed clone): killed with the daemon like a `killTree` call. */
+export const trackTree = (pid: number | undefined): void => noteTree(pid);
+export const untrackTree = (pid: number | undefined): void => void (pid !== undefined && trees.delete(pid));
 function noteTree(pid: number | undefined): void {
   if (pid === undefined) return;
   trees.add(pid);

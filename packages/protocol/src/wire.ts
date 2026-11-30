@@ -231,6 +231,12 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "project.open"; cwd: string }
   /** Removes a project from the list; files and transcripts stay. */
   | { type: "project.remove"; cwd: string }
+  /** New project: a new folder `name` in `path` (the parent, inside the roots), `git init` unless `gitInit` is false; added to the projects. Reply ProjectOpenResult. Errors: bad_name, exists, path_not_allowed, not_found, git_failed (the folder stays, not added). */
+  | { type: "project.create"; path: string; name: string; gitInit?: boolean; side?: string }
+  /** Clone `url` into `name` in `path` (the parent) on the Side that owns `path`, then add it to the projects. `id` (client-made) names the clone for `project.cloneCancel` and tags the `project.clone.progress` stream. The clone runs on the Daemon until it ends, also when the browser closes. Reply ProjectOpenResult. Errors: bad_url, bad_name, exists, path_not_allowed, not_a_dir, auth_failed, git_failed, cancelled. */
+  | { type: "project.clone"; path: string; url: string; name: string; id: string; side?: string }
+  /** Stops the running clone `id` (kills git); the partial folder stays. The clone answers `cancelled`. Reply `{}`. */
+  | { type: "project.cloneCancel"; path: string; id: string; side?: string }
   /** Reply `{settings}` (docs/spec.md "Settings"). */
   | { type: "settings.get" }
   /** Sets only the fields in `patch`; reply `{settings}`, error `bad_settings` for an invalid value. Broadcasts `settings_changed`. */
@@ -621,6 +627,8 @@ export type ServerMessage =
   | { type: "sessions.changed"; deleted?: string }
   /** One session's hits of a running `sessions.search`; `reqId` is the search request's. */
   | ({ type: "sessions.search.result"; reqId: string } & SessionSearchHits)
+  /** Progress of a running `project.clone` (`reqId` is the clone request's): `line` is git's last progress line, `phase` and `percent` when it names them. At most 5 per second. */
+  | { type: "project.clone.progress"; reqId: string; line: string; phase?: string; percent?: number }
   /** Plan usage, not a session event: on connect and on each change. `usage` null: no plan limits (API key, Bedrock, Vertex). */
   | { type: "plan_usage"; usage: PlanUsage | null }
   /** Plan usage of one Claude account (GH-900): `key` = `""` Default, `"cli"` (CLI login) or a token account id. One per account in use, on connect and on each change; `plan_usage` stays the global account's. */
