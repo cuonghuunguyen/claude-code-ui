@@ -32,7 +32,7 @@ import { count, offer } from "./recommendations.ts";
 import { usePhone } from "./lib/use-narrow.ts";
 import { ringLocate, useShakeToLocate } from "./locate.ts";
 import { swallowKeyFollowup } from "./context-menu-key.ts";
-import { ITEM, Items, POPUP, RenameInput, type SessionAction } from "./session-actions.tsx";
+import { ITEM, Items, POPUP, RenameInput, usePicked, type SessionAction } from "./session-actions.tsx";
 
 /** No tab is pinned. */
 const NO_PINS: ReadonlySet<string> = new Set();
@@ -1259,10 +1259,11 @@ function Tab({
   const popup = useRef<HTMLDivElement>(null);
   // Dismissed (Escape, outside click): back to this tab; the trigger div is not focusable. Move and Close tab already focused a tab (refocus),
   // Rename and Delete… focused the title editor or the dialog: leave those. A closed tab has no button: nothing to do.
-  const finalFocus = () => {
+  // Quick compact: the shown prompt box (GH-1071).
+  const { pick, finalFocus } = usePicked(onAction, () => {
     const a = document.activeElement;
     return (!a || a === document.body || !!popup.current?.contains(a)) && (button.current ?? false);
-  };
+  });
   return (
     <ContextMenu.Root>
       <ContextMenu.Trigger
@@ -1388,7 +1389,7 @@ function Tab({
                 <Items
                   kind="context"
                   target={{ title: t.title, archived: !!t.archived, busy: t.state === "running" || t.state === "needs_input", transcript: t.transcript !== false, compactGate: t.compactGate }}
-                  onAction={onAction}
+                  onAction={pick}
                 />
               </>
             )}

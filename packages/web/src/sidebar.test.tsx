@@ -258,6 +258,24 @@ it("each row has an actions menu: Rename, Archive, Delete; Delete is disabled wh
   }
 });
 
+// GH-1071: focus back on the trigger made the next typed prompt drive the menu (Space opens it, type-ahead and Space pick Rename, the rest became the title).
+it("Quick compact from the actions menu returns the focus to the shown prompt box, not to the menu button", async () => {
+  const prompt = document.body.appendChild(document.createElement("textarea"));
+  prompt.dataset.prompt = "";
+  // jsdom lays nothing out: the shown tab's prompt box has a layout box.
+  Object.defineProperty(prompt, "offsetParent", { get: () => document.body });
+  try {
+    const { el } = await render();
+    const trigger = el.querySelector<HTMLElement>('[data-testid="session-menu"][aria-label="Actions for Old idea"]')!;
+    await act(async () => (trigger.focus(), trigger.click()));
+    await act(async () => [...document.querySelectorAll<HTMLElement>('[data-testid="action-quick-compact"]')].at(-1)!.click());
+    await vi.waitFor(() => expect(document.querySelector('[role="menu"]')).toBeNull());
+    await vi.waitFor(() => expect(document.activeElement).toBe(prompt));
+  } finally {
+    prompt.remove();
+  }
+});
+
 it("Quick compact is disabled with its reason on a second line while a turn runs or, on an in-place Engine, a background task runs; a new-session Engine keeps it enabled (it confirms)", async () => {
   const { el, onAction } = await render({ compactGate: (s) => (s.id === "a" ? "turn" : s.id === "c" ? "task" : s.id === "d" ? "background" : undefined) });
   const open = async (title: string) => {

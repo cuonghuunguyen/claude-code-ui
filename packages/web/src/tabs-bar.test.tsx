@@ -300,6 +300,18 @@ it("right click on a session tab opens the session menu; Delete is disabled whil
   await act(async () => void document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
   expect((await menu(NEW_TAB))!.textContent).toBe("Move leftMove rightClose tab");
   await act(async () => void document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+  // GH-1071: Quick compact leaves the focus in the shown prompt box, where the next prompt is typed (not on the tab).
+  const prompt = document.body.appendChild(document.createElement("textarea"));
+  prompt.dataset.prompt = "";
+  Object.defineProperty(prompt, "offsetParent", { get: () => document.body });
+  try {
+    await menu("c");
+    await act(async () => document.querySelector<HTMLElement>('[data-testid="action-quick-compact"]')!.click());
+    expect(onAction).toHaveBeenLastCalledWith("c", "quick-compact");
+    await vi.waitFor(() => expect(document.activeElement).toBe(prompt));
+  } finally {
+    prompt.remove();
+  }
 });
 
 it("double click on a tab title asks to rename; the renaming tab edits its title in place", async () => {
