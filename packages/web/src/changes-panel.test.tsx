@@ -732,6 +732,17 @@ it("a git.diff error is shown (role=alert) with the header kept, and Reload retr
   expect(gitCalls(client, "git.diff").map((c) => (c as { fresh?: boolean }).fresh)).toEqual([undefined, true]);
 });
 
+it("a new tool result (agent edit) re-reads git.diff fresh; the first read and a mode switch are not fresh", async () => {
+  saveDiffMode("uncommitted");
+  const client = fakeClient({}, { status: REPO, diff: D([]) });
+  await act(async () => root.render(<ChangesPanel client={client} view={view([edit("e1", "/p/a.ts", "a = 1", "a = 2")])} cwd="/p" onOpen={() => {}} />));
+  await flush();
+  expect(gitCalls(client, "git.diff").map((c) => (c as { fresh?: boolean }).fresh)).toEqual([undefined]);
+  await act(async () => root.render(<ChangesPanel client={client} view={view([edit("e1", "/p/a.ts", "a = 1", "a = 2"), edit("e2", "/p/b.ts", "b = 1", "b = 2")])} cwd="/p" onOpen={() => {}} />));
+  await flush();
+  expect(gitCalls(client, "git.diff").map((c) => (c as { fresh?: boolean }).fresh)).toEqual([undefined, true]);
+});
+
 it("git empty states keep the header", async () => {
   saveDiffMode("uncommitted");
   await act(async () => root.render(panel(fakeClient({}, { status: REPO, diff: D([]) }))));
@@ -1081,6 +1092,11 @@ const nested = (top: string, rel: string, parent: string, extra: Partial<GitRepo
 const submodule = (top: string, rel: string, extra: Partial<GitRepo> = {}): GitRepo => ({ ...nested(top, rel, top), kind: "submodule", ...extra });
 const R = (list: GitRepo[] | null, projectKey = "/p"): React.ComponentProps<typeof ChangesPanel>["repos"] => ({ list, projectKey });
 const selector = () => el.querySelector<HTMLElement>("[data-testid=repo-selector]");
+// Switching to a repository whose remote-operation counter differs (module state of an earlier test) bumps the reload counter once: that read is legitimately fresh.
+const withoutFresh = (m: unknown) => {
+  const { fresh: _fresh, ...rest } = m as { fresh?: boolean };
+  return rest;
+};
 const pickRepo = async (rel: string) => {
   await act(async () => selector()!.click());
   await flush();
@@ -1165,7 +1181,7 @@ describe("repository selector", () => {
     expect(rows()).toEqual(["Modified x.ts, +1 -1"]);
     await pickRepo("libs/lib");
     expect(getRepoChoice("/p")).toBe("libs/lib");
-    expect(gitCalls(client, "git.diff").at(-1)).toMatchObject({ type: "git.diff", cwd: "/p/libs/lib", exact: true, base: "head" });
+    expect(withoutFresh(gitCalls(client, "git.diff").at(-1))).toEqual({ type: "git.diff", cwd: "/p/libs/lib", exact: true, base: "head" });
     expect(rows()).toEqual(["Modified libs/lib/a.txt, +1 -1", "Modified libs/lib/pic.png"]);
     expect(gitCalls(client, "git.fileAt")).toContainEqual({ type: "git.fileAt", cwd: "/p/libs/lib", exact: true, hash: BASE, path: "a.txt" });
     await act(async () => el.querySelectorAll<HTMLElement>("[data-testid=changed-file]")[1]!.click());
@@ -1345,7 +1361,7 @@ describe("submodule and nested repository rows", () => {
     await act(async () => btn.click());
     await flush();
     expect(getRepoChoice("/p")).toBe("libs/lib");
-    expect(gitCalls(client, "git.diff").at(-1)).toMatchObject({ type: "git.diff", cwd: "/p/libs/lib", exact: true, base: "head" });
+    expect(withoutFresh(gitCalls(client, "git.diff").at(-1))).toEqual({ type: "git.diff", cwd: "/p/libs/lib", exact: true, base: "head" });
     expect(rows()).toEqual(["Modified libs/lib/a.txt, +1 -1"]);
     expect(selector()!.getAttribute("aria-label")).toBe("Repository: lib, branch dev");
   });
@@ -1360,7 +1376,7 @@ describe("submodule and nested repository rows", () => {
     await act(async () => el.querySelector<HTMLElement>("[data-testid=show-repo-changes]")!.click());
     await flush();
     const last = gitCalls(client, "git.diff").at(-1)!;
-    expect(last).toMatchObject({ type: "git.diff", cwd: "/p/libs/lib", exact: true, base: "branch" });
+    expect(withoutFresh(last)).toEqual({ type: "git.diff", cwd: "/p/libs/lib", exact: true, base: "branch" });
   });
 
   it("no Show changes button for an outsideRoots or unlisted submodule", async () => {

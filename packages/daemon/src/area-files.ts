@@ -409,7 +409,7 @@ export function createFilesArea(ctx: FilesAreaContext, conn: Connection): Area<F
     if (!Number.isSafeInteger(msg.offset) || msg.offset < 0 || typeof msg.data !== "string" || msg.data.length > Math.ceil(CHUNK_BYTES / 3) * 4 + 4) return res.fail("bad_request", "offset must be an integer, data a base64 string of at most CHUNK_BYTES");
     if (msg.mode !== undefined && !Number.isSafeInteger(msg.mode)) return res.fail("bad_request", "mode must be an integer");
     const r = await writeFileChunk(fsOps, msg.path, msg.offset, Buffer.from(msg.data, "base64"), msg.mode);
-    if (!("code" in r) && msg.offset === 0) clearSearchCache();
+    if (!("code" in r)) clearSearchCache();
     return "code" in r ? res.fail(r.code, r.message) : res.reply(r);
   };
 
