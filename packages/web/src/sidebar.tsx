@@ -12,7 +12,7 @@ import { LOCAL_SIDE, type SessionListItem, type SessionState, type Worktree } fr
 import { cn, useStableProps } from "@/lib/utils";
 import { TitleSkeleton } from "@/components/ui/skeleton";
 import type { CleanupScope } from "./cleanup.ts";
-import { displayTitle, activeOnly, activeWorkers, byDay, collapseKeys, groupByCwd, groupKey, limitSessions, isWorkerKey, loadCollapsed, loadExpandedWorkers, loadSidebarView, VIEW_EVENT, MORE, removableWorktree, revealKeys, rowKey, SHOWN, saveCollapsed, saveExpandedWorkers, saveSidebarView, nestWorkers, classicGroup, projectIs, parseSessionQuery, sortGroups, stateName, timeAgo, workerKey, worktreeName, type MergeContext, type SessionGroup, type SidebarView, type WorktreeRow } from "./sessions.ts";
+import { displayTitle, attentionOnly, attentionWorkers, needsAttention, byDay, collapseKeys, groupByCwd, groupKey, limitSessions, isWorkerKey, loadCollapsed, loadExpandedWorkers, loadSidebarView, VIEW_EVENT, MORE, removableWorktree, revealKeys, rowKey, SHOWN, saveCollapsed, saveExpandedWorkers, saveSidebarView, nestWorkers, classicGroup, projectIs, parseSessionQuery, sortGroups, stateName, timeAgo, workerKey, worktreeName, type MergeContext, type SessionGroup, type SidebarView, type WorktreeRow } from "./sessions.ts";
 import { ringLocate, useShakeToLocate } from "./locate.ts";
 import { useNow } from "./plan-meter.tsx";
 import { useLabels } from "./labels.ts";
@@ -108,7 +108,7 @@ function SidebarOptions({ view, onView, canMerge, archived, onArchived, onExpand
               <Menu.GroupLabel className="px-2 py-1 text-muted-foreground text-xs">{t("sidebar.show")}</Menu.GroupLabel>
               {check(t("sidebar.archivedSessions"), archived, onArchived, "sidebar-opt-archived")}
               {check(t("sidebar.dayHeaders"), view.dayHeaders, (dayHeaders) => onView({ dayHeaders }), "sidebar-opt-day-headers")}
-              {check(t("sidebar.onlyActive"), view.onlyActive, (onlyActive) => onView({ onlyActive }), "sidebar-opt-only-active")}
+              {check(t("sidebar.needsAttention"), view.needsAttention, (on) => onView({ needsAttention: on }), "sidebar-opt-needs-attention")}
             </Menu.Group>
             <Menu.Separator className="my-1 h-px bg-border" />
             <Menu.Group>
@@ -306,17 +306,17 @@ export function SessionList({
   const rowProps = useStableProps({ onOpen, onAction: workersAction, onRenamed });
   const cleanable = !!onCleanUp;
   const top = nested.top;
-  const keepActive = (s: SessionListItem) => s.id === activeId || state(s) === "running" || state(s) === "needs_input";
+  const keepAttention = (s: SessionListItem) => needsAttention(s, { activeId, state, unread });
   const merge: MergeContext | undefined = view.merge && origins ? { origins, sideOf: (cwd) => sideInfo(cwd)?.id ?? LOCAL_SIDE, sideOrder: sideOrder ?? [], worktrees: worktrees ?? {}, sideLabel: (cwd) => sideOf(cwd)?.label } : undefined;
   // The menu item shows when merging can matter: several Sides, or two projects of one repository.
   const canMerge = (sideOrder?.length ?? 0) > 1 || (origins ? new Set(Object.values(origins)).size < Object.keys(origins).length : false);
   const shown = sortGroups(groupByCwd(top, query, projects, archived, worktrees, nested.workers, merge), view.sort);
-  // Only active sessions: a coordinator lists just its workers that qualify too.
+  // Needs attention: a coordinator lists just its workers that qualify too.
   const searching = !!query.trim();
   // Search still finds every session, and the archived view lists archived ones only.
-  const filtering = view.onlyActive && !searching && !archived;
-  const workers = filtering ? activeWorkers(nested.workers, keepActive) : nested.workers;
-  const filtered = filtering ? activeOnly(shown, nested.workers, keepActive) : undefined;
+  const filtering = view.needsAttention && !searching && !archived;
+  const workers = filtering ? attentionWorkers(nested.workers, keepAttention) : nested.workers;
+  const filtered = filtering ? attentionOnly(shown, nested.workers, keepAttention) : undefined;
   const kept = filtered ? filtered.groups : shown;
   // Classic: the worktrees' sessions merge into the project's list (no worktree rows); `branches` labels those of a linked worktree.
   const classic = view.layout === "classic";
@@ -344,15 +344,15 @@ export function SessionList({
       else statusAt.set(groupKey(g), [...(statusAt.get(groupKey(g)) ?? []), cwd]);
     }
   }
-  // Menu targets come from the unfiltered, unsearched groups: search and Only active never shrink what an action covers.
+  // Menu targets come from the unfiltered, unsearched groups: search and Needs attention never shrink what an action covers.
   let unfiltered: SessionGroup[] | undefined;
   const baseGroup = (cwd: string) => (unfiltered ??= groupByCwd(nested.top, "", projects, archived, worktrees, nested.workers, merge)).find((g) => g.cwd === cwd);
   const idle = (sessions: SessionListItem[], days: number) => idleTargets(sessions, nested.workers, { days, now: Date.now(), activeId, state });
   const menuBase = (sessions: () => SessionListItem[], where: string, prefix: string) => ({
     prefix,
     archivedView: archived,
-    onlyActive: view.onlyActive,
-    setOnlyActive: (onlyActive: boolean) => setView({ onlyActive }),
+    needsAttention: view.needsAttention,
+    setNeedsAttention: (needsAttention: boolean) => setView({ needsAttention }),
     archiveCount: (days: number) => idle(sessions(), days).length,
     onArchive: (days: number) => onArchiveIdle?.(idle(sessions(), days), where, days),
   });
@@ -600,7 +600,7 @@ export function SessionList({
       ),
     ];
   };
-  const emptyText = t(filtering ? "sidebar.noActiveSessions" : "sidebar.noSessionsYet");
+  const emptyText = t(filtering ? "sidebar.noAttentionSessions" : "sidebar.noSessionsYet");
   const treeHint = searching ? t("sidebar.clearSearchFirst") : "";
   const header = (
     <div className="flex h-7 items-center pl-1.5 max-md:h-11">
@@ -669,9 +669,9 @@ export function SessionList({
         </IconButton>
       </div>
       {filtering && (
-        <p className="flex items-center gap-2 px-1.5 text-muted-foreground text-xs max-md:min-h-11" data-testid="active-only-chip">
-          <span>{t("sidebar.activeOnlyChip", { count: filtered!.idleTotal })}</span>
-          <button type="button" className="cursor-pointer rounded text-foreground underline outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-11 max-md:px-2" onClick={() => setView({ onlyActive: false })} data-testid="active-only-show-all">
+        <p className="flex items-center gap-2 px-1.5 text-muted-foreground text-xs max-md:min-h-11" data-testid="needs-attention-chip">
+          <span>{t("sidebar.needsAttentionChip", { count: filtered!.hiddenTotal })}</span>
+          <button type="button" className="cursor-pointer rounded text-foreground underline outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-11 max-md:px-2" onClick={() => setView({ needsAttention: false })} data-testid="needs-attention-show-all">
             {t("sidebar.showAll")}
           </button>
         </p>
@@ -692,7 +692,7 @@ export function SessionList({
               : archived
                 ? t("sidebar.noArchived")
                 : filtering
-                  ? t("sidebar.noActiveShowAll")
+                  ? t("sidebar.noAttentionShowAll")
                 : t("sidebar.allArchived")}
           </p>
         )}
@@ -717,7 +717,7 @@ export function SessionList({
               ) : (
                 <SideBadge cwd={g.cwd} short />
               )}
-              {filtering && !!g.idle && <span className="shrink-0 font-normal text-faint text-xs" data-testid="idle-count">{t("sidebar.idleCount", { count: g.idle })}</span>}
+              {filtering && !!g.hidden && <span className="shrink-0 font-normal text-faint text-xs" data-testid="hidden-count">{t("sidebar.hiddenCount", { count: g.hidden })}</span>}
               <ChevronRightIcon className={cn("ml-auto size-4 shrink-0 text-faint transition-transform motion-reduce:transition-none", open && "rotate-90")} aria-hidden />
             </button>
           );

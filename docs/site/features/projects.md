@@ -68,7 +68,7 @@ The menu of a project row and of a worktree row has **Copy path**.
 | Open project | Adds a project. |
 | Select active session | Scrolls the sidebar to the session you are looking at. |
 | Expand all / Collapse all | Opens or closes every project (desktop). |
-| Sidebar options (`⋯`) | Layout, show only active sessions, and more. |
+| Sidebar options (`⋯`) | Layout, show only sessions that need attention, and more. |
 
 ## Last choice of a project {#last-choice-of-a-project}
 
