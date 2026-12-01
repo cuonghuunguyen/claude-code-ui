@@ -50,6 +50,8 @@ export type WorkspaceIntent =
   | { type: "moveGroupTo"; from: string; to: string }
   | { type: "reorder"; tabs: string[] }
   | { type: "split"; id: string; dir: SplitDir; before?: boolean }
+  /** Opens `id` with `source` in a split beside it, `id` active (Quick compact while the source still runs a background task). */
+  | { type: "openBeside"; id: string; source: string }
   | { type: "placeInSplit"; id: string; at: number }
   | { type: "focusSplit"; id: string; fromUrl?: boolean }
   | { type: "joinSplits" }
@@ -101,7 +103,7 @@ export type WorkspaceHost = {
 
 /** Per-intent answers; only the fields of the intent that was dispatched are set. */
 export type StepResult = {
-  /** `split`, `placeInSplit`: the split changed and its tab is the active one. */
+  /** `split`, `placeInSplit`, `openBeside`: the split changed and its tab is the active one. */
   applied?: boolean;
   /** `closeMany`: the tabs that closed, with their old index, in the order of `ids`. */
   closed?: ClosedTab[];
@@ -341,6 +343,16 @@ function apply(d: Draft, i: WorkspaceIntent) {
       enter(d, r.split, i.id, false);
       d.result.applied = true;
       return;
+    }
+    case "openBeside": {
+      open(d, i.id);
+      // A docked source already shows in its dock beside the new session: no split with an unrelated tab.
+      if (s.wide && s.docked[i.source]) return selectDocked(d, i.source);
+      open(d, i.source);
+      // The split pairs the source with the active tab: that must be the new session.
+      open(d, i.id);
+      apply(d, { type: "split", id: i.source, dir: "row" });
+      return focusSplit(d, i.id, false);
     }
     case "placeInSplit": {
       if (!s.split) return open(d, i.id);

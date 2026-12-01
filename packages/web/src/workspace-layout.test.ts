@@ -1,5 +1,5 @@
 // @module-tag user-visible
-import { expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { NEW_TAB } from "./tabs.ts";
 import { type WorkspaceEffect, type WorkspaceHost, type WorkspaceIntent, type WorkspaceState, step } from "./workspace-layout.ts";
 
@@ -99,4 +99,33 @@ it("docking the active split tab next to the other split tab keeps that tab's su
   const r = run(ws({ tabs: [A, B], active: B, split }), { type: "dock", id: B, area: "side" });
   expect(r.state).toMatchObject({ split: undefined, active: A, run: "r1", docked: { [B]: "side" } });
   has(r.effects, { type: "url", hash: `#${A}/agent/r1` });
+});
+
+describe("Quick compact beside a source with a background task", { tags: ["regression"] }, () => {
+  // N: the new session; S: the source.
+  const N = D;
+  const S = B;
+  const beside = (s: WorkspaceState) => run(s, { type: "openBeside", id: N, source: S });
+  const row = (ids: string[], at = 0) => ({ dir: "row" as const, ids, at, ratio: 0.5 });
+  it.each([
+    ["the only tab", ws({ tabs: [S], active: S })],
+    ["tabs around the source", ws({ tabs: [A, S, C], active: S })],
+    ["a split [A, source]", ws({ tabs: [A, S, C], active: S, split: row([A, S], 1) })],
+    ["the source in the other slot of a split", ws({ tabs: [S, A, C], active: A, split: row([S, A], 1) })],
+    ["a split without the source", ws({ tabs: [A, C, S], active: A, split: row([A, C]) })],
+  ])("from %s: the split shows the new session and the source, the new session active", (_, s) => {
+    const r = beside(s);
+    expect(r.result.applied).toBe(true);
+    expect(r.state.split?.ids).toEqual([N, S]);
+    expect(r.state.active).toBe(N);
+    has(r.effects, { type: "url", hash: `#${N}` });
+  });
+  it("a docked source: no split, the dock shows the source beside the new session", () => {
+    const r = beside(ws({ tabs: [A, S], active: A, docked: { [S]: "side" } }));
+    expect(r.result.applied).toBeUndefined();
+    expect(r.state.split).toBeUndefined();
+    expect(r.state.active).toBe(N);
+    expect(r.state.dockSel).toEqual({ side: S });
+    has(r.effects, { type: "revealDock", area: "side" });
+  });
 });

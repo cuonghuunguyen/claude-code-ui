@@ -1158,17 +1158,11 @@ export function App() {
       setInfos((i) => ({ ...i, [r.session.id]: r.session }));
       await refreshList();
       if (outcome.layout === "replace" && ws.get().tabs.includes(sourceId)) follow(sourceId, r.session.id);
-      else {
-        open(r.session.id);
+      else if (outcome.layout === "beside") {
         // The source still gets a background task's report: its tab goes into a split beside the new session (not shown below the split width: the tab stays in the strip).
-        if (outcome.layout === "beside") {
-          open(sourceId);
-          // Opened again: the split pairs the source with the active tab, which must be the new session.
-          open(r.session.id);
-          splitTab(sourceId, "row");
-          focusSplit(r.session.id);
-        }
-      }
+        openUi(r.session.id);
+        if (ws.dispatch({ type: "openBeside", id: r.session.id, source: sourceId }).applied) focusSplitContent(r.session.id);
+      } else open(r.session.id);
       setToast(text());
     } catch (e) {
       closeToast();
