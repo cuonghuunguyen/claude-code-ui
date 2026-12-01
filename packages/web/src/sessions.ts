@@ -9,11 +9,11 @@ const STATE_KEY = { running: "sidebar.state.running", idle: "sidebar.state.idle"
 export const stateName = (st: SessionState) => t(STATE_KEY[st]);
 
 /**
- * `idle`: sessions the "Show only active sessions" setting hides from the row (activeOnly).
+ * `hidden`: sessions the "Needs attention" filter hides from the row (attentionOnly).
  * Rows of a merged group (`SessionGroup.repo`): `side` the Side id of the row's project, `project` that added project (its Project settings and
  * Remove act on it), `clone` the folder name of a second main checkout on the same Side (the label tells two clones of one branch apart).
  */
-export type WorktreeRow = Worktree & { sessions: SessionListItem[]; idle?: number; side?: string; project?: string; clone?: string };
+export type WorktreeRow = Worktree & { sessions: SessionListItem[]; hidden?: number; side?: string; project?: string; clone?: string };
 /**
  * `cwd`: the project the group shows (the main checkout when it is added). `members`: the added projects of its repository.
  * `worktrees`: one row per worktree when the repository has linked ones (main first, then by branch); `sessions` then holds only
@@ -21,7 +21,7 @@ export type WorktreeRow = Worktree & { sessions: SessionListItem[]; idle?: numbe
  * A merged group (`repo` set: the repository key, `mergeRepositories`) holds the projects of one repository on several Sides or clones: `cwd`
  * is its primary project, `sides` the Side ids of its rows, `sessions` is empty and every project has a main row in `worktrees`.
  */
-export type SessionGroup = { cwd: string; members: string[]; sessions: SessionListItem[]; worktrees: WorktreeRow[]; idle?: number; repo?: string; sides?: string[] };
+export type SessionGroup = { cwd: string; members: string[]; sessions: SessionListItem[]; worktrees: WorktreeRow[]; hidden?: number; repo?: string; sides?: string[] };
 
 /** The collapse key of a group: the repository key for a merged group (`repo:<host>/<path>`), else the project's cwd. */
 export const groupKey = (g: Pick<SessionGroup, "cwd" | "repo">) => (g.repo ? `repo:${g.repo}` : g.cwd);
@@ -403,30 +403,36 @@ export const sortGroups = (groups: SessionGroup[], sort: SidebarSort) =>
   sort === "name" ? [...groups].sort((a, b) => projectName(a.cwd).localeCompare(projectName(b.cwd), undefined, { sensitivity: "base" })) : groups;
 
 /** Workers that `keep` holds for; a coordinator with none drops out. */
-export function activeWorkers(workers: Map<string, SessionListItem[]>, keep: (s: SessionListItem) => boolean) {
+export function attentionWorkers(workers: Map<string, SessionListItem[]>, keep: (s: SessionListItem) => boolean) {
   const out = new Map<string, SessionListItem[]>();
   for (const [id, ws] of workers) if (ws.some(keep)) out.set(id, ws.filter(keep));
   return out;
 }
 
+/** "Needs attention": the session is open, running, waiting for input, or finished (idle or error) since it was last seen (`unread`). */
+export function needsAttention(s: SessionListItem, o: { activeId: string | undefined; state: (s: SessionListItem) => SessionState; unread: ReadonlySet<string> }): boolean {
+  const st = o.state(s);
+  return s.id === o.activeId || st === "running" || st === "needs_input" || o.unread.has(s.id);
+}
+
 /**
- * "Show only active sessions": groups with only the sessions `keep` holds for (running, needs input, the open one), or whose workers it
- * holds for. A project or worktree row with none is dropped; `idle` counts what each keeps out (workers included), `idleTotal` is the sum.
+ * "Needs attention": groups with only the sessions `keep` holds for (see needsAttention), or whose workers it holds for. A project or
+ * worktree row with none is dropped; `hidden` counts what each keeps out (workers included), `hiddenTotal` is the sum.
  */
-export function activeOnly(groups: SessionGroup[], workers: Map<string, SessionListItem[]>, keep: (s: SessionListItem) => boolean): { groups: SessionGroup[]; idleTotal: number } {
+export function attentionOnly(groups: SessionGroup[], workers: Map<string, SessionListItem[]>, keep: (s: SessionListItem) => boolean): { groups: SessionGroup[]; hiddenTotal: number } {
   const kept = (s: SessionListItem) => keep(s) || !!workers.get(s.id)?.some(keep);
-  // Hidden sessions of a list: those not kept, with all their workers, and the idle workers of a kept coordinator.
-  const idleOf = (l: SessionListItem[]) => l.reduce((n, s) => n + (kept(s) ? (workers.get(s.id) ?? []).filter((w) => !keep(w)).length : 1 + (workers.get(s.id)?.length ?? 0)), 0);
-  let idleTotal = 0;
+  // Hidden sessions of a list: those not kept, with all their workers, and the hidden workers of a kept coordinator.
+  const hiddenOf = (l: SessionListItem[]) => l.reduce((n, s) => n + (kept(s) ? (workers.get(s.id) ?? []).filter((w) => !keep(w)).length : 1 + (workers.get(s.id)?.length ?? 0)), 0);
+  let hiddenTotal = 0;
   const out: SessionGroup[] = [];
   for (const g of groups) {
-    const rows = g.worktrees.map((r) => ({ ...r, sessions: r.sessions.filter(kept), idle: idleOf(r.sessions) })).filter((r) => r.sessions.length);
+    const rows = g.worktrees.map((r) => ({ ...r, sessions: r.sessions.filter(kept), hidden: hiddenOf(r.sessions) })).filter((r) => r.sessions.length);
     const sessions = g.sessions.filter(kept);
-    const idle = idleOf(g.sessions) + g.worktrees.reduce((n, r) => n + idleOf(r.sessions), 0);
-    idleTotal += idle;
-    if (sessions.length || rows.length) out.push({ ...g, sessions, worktrees: rows, idle });
+    const hidden = hiddenOf(g.sessions) + g.worktrees.reduce((n, r) => n + hiddenOf(r.sessions), 0);
+    hiddenTotal += hidden;
+    if (sessions.length || rows.length) out.push({ ...g, sessions, worktrees: rows, hidden });
   }
-  return { groups: out, idleTotal };
+  return { groups: out, hiddenTotal };
 }
 
 /**
@@ -451,17 +457,19 @@ export function classicGroup(g: SessionGroup): { group: SessionGroup; branch: Ma
 /** Sidebar view settings, per browser (docs/spec.md "Layout"). */
 export type SidebarLayout = "default" | "classic";
 /** `merge`: the projects of one repository on several Sides or clones are one group (mergeRepositories). */
-export type SidebarView = { alwaysSelect: boolean; dayHeaders: boolean; layout: SidebarLayout; merge: boolean; onlyActive: boolean; sort: SidebarSort };
+export type SidebarView = { alwaysSelect: boolean; dayHeaders: boolean; layout: SidebarLayout; merge: boolean; needsAttention: boolean; sort: SidebarSort };
 const VIEW_KEY = "claude-ui.sidebarView";
 /** Fired on `window` by saveSidebarView. */
 export const VIEW_EVENT = "claude-ui:sidebar-view";
-const VIEW_DEFAULT: SidebarView = { alwaysSelect: false, dayHeaders: true, layout: "default", merge: true, onlyActive: false, sort: "recent" };
+const VIEW_DEFAULT: SidebarView = { alwaysSelect: false, dayHeaders: true, layout: "default", merge: true, needsAttention: false, sort: "recent" };
 
 export function loadSidebarView(): SidebarView {
   try {
     const v = JSON.parse(localStorage.getItem(VIEW_KEY) ?? "{}") as Record<string, unknown>;
-    const bool = (k: "alwaysSelect" | "dayHeaders" | "merge" | "onlyActive") => (typeof v[k] === "boolean" ? (v[k] as boolean) : VIEW_DEFAULT[k]);
-    return { alwaysSelect: bool("alwaysSelect"), dayHeaders: bool("dayHeaders"), layout: v.layout === "classic" ? "classic" : "default", merge: bool("merge"), onlyActive: bool("onlyActive"), sort: v.sort === "name" ? "name" : "recent" };
+    const bool = (k: "alwaysSelect" | "dayHeaders" | "merge" | "needsAttention") => (typeof v[k] === "boolean" ? (v[k] as boolean) : VIEW_DEFAULT[k]);
+    // `onlyActive` is the former name of needsAttention: a stored one still counts.
+    const needsAttention = typeof v.needsAttention === "boolean" ? v.needsAttention : typeof v.onlyActive === "boolean" ? v.onlyActive : false;
+    return { alwaysSelect: bool("alwaysSelect"), dayHeaders: bool("dayHeaders"), layout: v.layout === "classic" ? "classic" : "default", merge: bool("merge"), needsAttention, sort: v.sort === "name" ? "name" : "recent" };
   } catch {
     return VIEW_DEFAULT;
   }

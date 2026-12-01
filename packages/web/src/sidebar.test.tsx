@@ -58,7 +58,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-async function render(props: { copy?: boolean; sideState?: ContextType<typeof SideState>; reveal?: number; activeId?: string | null; list?: SessionListItem[]; renaming?: string; projects?: string[]; worktrees?: Record<string, Worktree[]>; side?: (cwd: string) => { label: string; short: string } | undefined; origins?: Record<string, string>; sideOrder?: string[]; settings?: boolean; openTabs?: Set<string>; state?: (s: SessionListItem) => SessionState; compactGate?: (s: SessionListItem) => "turn" | "task" | "background" | undefined; cleanUp?: boolean; removing?: (path: string) => boolean } = {}) {
+async function render(props: { unread?: string[]; copy?: boolean; sideState?: ContextType<typeof SideState>; reveal?: number; activeId?: string | null; list?: SessionListItem[]; renaming?: string; projects?: string[]; worktrees?: Record<string, Worktree[]>; side?: (cwd: string) => { label: string; short: string } | undefined; origins?: Record<string, string>; sideOrder?: string[]; settings?: boolean; openTabs?: Set<string>; state?: (s: SessionListItem) => SessionState; compactGate?: (s: SessionListItem) => "turn" | "task" | "background" | undefined; cleanUp?: boolean; removing?: (path: string) => boolean } = {}) {
   const el = document.createElement("div");
   document.body.append(el);
   root = createRoot(el);
@@ -91,7 +91,7 @@ async function render(props: { copy?: boolean; sideState?: ContextType<typeof Si
         openTabs={props.openTabs}
         onWorkers={onWorkers}
         onArchiveIdle={onArchiveIdle}
-        unread={new Set(["c"])}
+        unread={new Set(props.unread ?? ["c"])}
         activeId={props.activeId === null ? undefined : (props.activeId ?? "a")}
         onOpen={onOpen}
         onNew={onNew}
@@ -406,13 +406,13 @@ describe("worktrees", () => {
     expect(el.querySelectorAll('[data-testid="day-header"]').length).toBe(1);
   });
 
-  it("Classic layout keeps only-active and search; Default shows no state text; a stored view without layout is Default", async () => {
-    localStorage.setItem("claude-ui.sidebarView", JSON.stringify({ onlyActive: true, layout: "classic" }));
+  it("Classic layout keeps Needs attention and search; Default shows no state text; a stored view without layout is Default", async () => {
+    localStorage.setItem("claude-ui.sidebarView", JSON.stringify({ needsAttention: true, layout: "classic" }));
     const l = [item("a", "/home/u/web", "Fix login", 10, "idle"), item("w", "/home/u/orca/web/fix", "Worktree job", 2, "running")];
     const c = await render({ ...props, list: l, activeId: null });
     expect(c.rows().map((r) => r.dataset.sessionId)).toEqual(["w"]);
     root!.unmount();
-    localStorage.setItem("claude-ui.sidebarView", JSON.stringify({ onlyActive: false }));
+    localStorage.setItem("claude-ui.sidebarView", JSON.stringify({ needsAttention: false }));
     const d = await render({ ...props, list: l });
     expect(d.el.querySelector('[data-testid="session-state"]')).toBeNull();
     expect(worktreeRows(d.el).length).toBe(3);
@@ -1242,10 +1242,10 @@ describe("sidebar header actions (GH-152)", () => {
     expect(r.groups().map((g) => g.dataset.cwd)).toEqual(["/home/u/api", "/home/u/web"]);
   });
 
-  it("Only active sessions hides idle rows but keeps the active one", async () => {
+  it("Needs attention hides seen idle rows but keeps the open one", async () => {
     const r = await render({ ...base, list: [item("a", "/home/u/web", "Fix login", 1, "idle"), item("x", "/home/u/web", "Idle one", 2, "idle"), item("b", "/home/u/api", "Busy", 3, "running")] });
     const m = await open();
-    await act(async () => m("sidebar-opt-only-active").click());
+    await act(async () => m("sidebar-opt-needs-attention").click());
     expect(r.rows().map((x) => x.dataset.sessionId)).toEqual(["a", "b"]);
   });
 
@@ -1291,7 +1291,7 @@ describe("sidebar header actions (GH-152)", () => {
     expect(document.querySelector('[data-testid="sidebar-options-menu"]')).toBeNull();
   });
 
-  it("Only active sessions lists just the qualifying workers, hides a project with nothing active and counts the idle ones", async () => {
+  it("Needs attention lists just the qualifying workers, hides a project with nothing to look at and counts the hidden ones", async () => {
     const l = [
       item("co", "/home/u/api", "Coord", 3),
       { ...item("w1", "/home/u/api", "W1", 4, "running"), coordinatorId: "co", workerName: "run" },
@@ -1301,27 +1301,39 @@ describe("sidebar header actions (GH-152)", () => {
     openWorkers("coordinator:co");
     const r = await render({ ...base, list: l, activeId: "none" });
     const m = await open();
-    await act(async () => m("sidebar-opt-only-active").click());
+    await act(async () => m("sidebar-opt-needs-attention").click());
     expect(r.rows().map((x) => x.dataset.sessionId)).toEqual(["co", "w1"]);
     expect(r.groups().map((g) => g.dataset.cwd)).toEqual(["/home/u/api"]);
-    expect(q("active-only-chip")!.textContent).toBe("Active only · 2 idle hiddenShow all");
-    expect(q("idle-count")!.textContent).toBe("+1 idle");
+    expect(q("needs-attention-chip")!.textContent).toBe("Needs attention · 2 hiddenShow all");
+    expect(q("hidden-count")!.textContent).toBe("+1 hidden");
   });
 
-  it("Active only: search still finds an idle session, Show all turns the setting off, the archived view is not filtered", async () => {
+  it("Needs attention lists an unread finished or failed session and hides it again once it is seen", async () => {
+    const l = [item("run", "/home/u/web", "Busy", 1, "running"), item("ask", "/home/u/web", "Asking", 2, "needs_input"), item("fin", "/home/u/web", "Finished", 3, "idle"), item("err", "/home/u/api", "Failed", 4, "error"), item("old", "/home/u/api", "Seen", 5, "idle")];
+    localStorage.setItem("claude-ui.sidebarView", JSON.stringify({ needsAttention: true }));
+    const a = await render({ ...base, list: l, activeId: "none", unread: ["fin", "err"] });
+    expect(a.rows().map((x) => x.dataset.sessionId)).toEqual(["run", "ask", "fin", "err"]);
+    expect(q("needs-attention-chip")!.textContent).toContain("Needs attention · 1 hidden");
+    root!.unmount();
+    const b = await render({ ...base, list: l, activeId: "none", unread: [] });
+    expect(b.rows().map((x) => x.dataset.sessionId)).toEqual(["run", "ask"]);
+    expect(q("needs-attention-chip")!.textContent).toContain("Needs attention · 3 hidden");
+  });
+
+  it("Needs attention: search still finds a hidden session, Show all turns the setting off, the archived view is not filtered", async () => {
     const l = [item("a", "/home/u/web", "Fix login", 1, "running"), item("x", "/home/u/web", "Idle one", 2, "idle"), item("z", "/home/u/api", "Idle two", 1, "idle")];
-    localStorage.setItem("claude-ui.sidebarView", JSON.stringify({ onlyActive: true }));
+    localStorage.setItem("claude-ui.sidebarView", JSON.stringify({ needsAttention: true }));
     const r = await render({ ...base, list: l, activeId: "none" });
     expect(r.rows().map((x) => x.dataset.sessionId)).toEqual(["a"]);
-    expect(q("active-only-chip")!.textContent).toContain("2 idle hidden");
+    expect(q("needs-attention-chip")!.textContent).toContain("2 hidden");
     await r.search("idle one");
     expect(r.rows().map((x) => x.dataset.sessionId)).toEqual(["x"]);
-    expect(q("active-only-chip")).toBeNull();
+    expect(q("needs-attention-chip")).toBeNull();
     await r.search("");
-    await act(async () => q("active-only-show-all")!.click());
+    await act(async () => q("needs-attention-show-all")!.click());
     expect(r.rows().map((x) => x.dataset.sessionId).sort()).toEqual(["a", "x", "z"]);
-    expect(q("active-only-chip")).toBeNull();
-    expect(JSON.parse(localStorage.getItem("claude-ui.sidebarView")!).onlyActive).toBe(false);
+    expect(q("needs-attention-chip")).toBeNull();
+    expect(JSON.parse(localStorage.getItem("claude-ui.sidebarView")!).needsAttention).toBe(false);
   });
 
   it("Expand all keeps the other view's expanded worker group keys", async () => {
@@ -1341,7 +1353,7 @@ describe("sidebar header actions (GH-152)", () => {
     expect(m("sidebar-menu-expand-all").textContent).toBe("Expand all (clear the search first)");
   });
 
-  it("Collapse all under Only active sessions also collapses a coordinator whose workers are all idle", async () => {
+  it("Collapse all under Needs attention also collapses a coordinator whose workers are all idle", async () => {
     const l = [
       item("co", "/home/u/api", "Coord", 3, "running"),
       { ...item("w2", "/home/u/api", "W2", 5), coordinatorId: "co", workerName: "idle" },
@@ -1349,7 +1361,7 @@ describe("sidebar header actions (GH-152)", () => {
     openWorkers("coordinator:co");
     await render({ ...base, list: l, activeId: "none" });
     const m = await open();
-    await act(async () => m("sidebar-opt-only-active").click());
+    await act(async () => m("sidebar-opt-needs-attention").click());
     await act(async () => q("sidebar-collapse-all").click());
     expect(JSON.parse(localStorage.getItem(EXPANDED)!)).toEqual([]);
   });
@@ -1468,7 +1480,7 @@ it("GH-358 right click on a project row opens its menu: hide inactive, archive i
   const list = [old("o1", "/home/u/web", "Old one", 40), old("o2", "/home/u/web", "Old two", 10), item("n", "/home/u/web", "New", 1, "idle"), old("api", "/home/u/api", "Api old", 40)];
   const { el, onArchiveIdle, onRemove } = await render({ list, activeId: null });
   await ctx(el.querySelector('[data-cwd="/home/u/web"] [data-testid="group-toggle"]')!);
-  expect(texts()).toEqual(["New session", "Hide inactive sessions", "1 day (2)…", "7 days (2)…", "30 days (1)…", "Remove from list (files stay)"]);
+  expect(texts()).toEqual(["New session", "Needs attention only", "1 day (2)…", "7 days (2)…", "30 days (1)…", "Remove from list (files stay)"]);
   await act(async () => tid("group-menu-archive-7").click());
   expect(onArchiveIdle).toHaveBeenLastCalledWith(expect.arrayContaining(["o1", "o2"]), "web", 7);
   await ctx(el.querySelector('[data-cwd="/home/u/web"] [data-testid="group-toggle"]')!);
@@ -1476,17 +1488,17 @@ it("GH-358 right click on a project row opens its menu: hide inactive, archive i
   expect(onRemove).toHaveBeenCalledWith("/home/u/web");
 });
 
-it("GH-358 the archive count ignores the search text; Hide inactive sessions flips and saves Only active sessions", async () => {
+it("GH-358 the archive count ignores the search text; Needs attention only flips and saves the setting", async () => {
   const list = [old("o1", "/home/u/web", "Old one", 40), old("o2", "/home/u/web", "Other", 40), { ...item("r", "/home/u/web", "Run", 1, "running") }];
   const { el, search } = await render({ list, activeId: null });
   await search("Old");
   await ctx(el.querySelector('[data-testid="group-toggle"]')!);
   expect(tid("group-menu-archive-30").textContent).toBe("30 days (2)…");
-  expect(tid("group-menu-hide-inactive").getAttribute("aria-checked")).toBe("false");
-  await act(async () => tid("group-menu-hide-inactive").click());
-  expect(loadSidebarView().onlyActive).toBe(true);
+  expect(tid("group-menu-needs-attention").getAttribute("aria-checked")).toBe("false");
+  await act(async () => tid("group-menu-needs-attention").click());
+  expect(loadSidebarView().needsAttention).toBe(true);
   await search("");
-  expect(el.querySelector('[data-testid="active-only-chip"]')).not.toBeNull();
+  expect(el.querySelector('[data-testid="needs-attention-chip"]')).not.toBeNull();
 });
 
 it("GH-358 a worktree row's menu counts only its own sessions and offers Delete worktree… when removable", async () => {
@@ -1555,7 +1567,7 @@ it("GH-358 below md the kebab of a project row lists the same entries; the old i
   const { el, onRemove } = await render({ activeId: null });
   window.matchMedia = mm;
   await act(async () => el.querySelector<HTMLElement>('[data-testid="project-menu"]')!.click());
-  expect(texts()).toEqual(["New session", "Hide inactive sessions", "1 day (0)…", "7 days (0)…", "30 days (0)…", "Remove from list (files stay)"]);
+  expect(texts()).toEqual(["New session", "Needs attention only", "1 day (0)…", "7 days (0)…", "30 days (0)…", "Remove from list (files stay)"]);
   expect(tid("project-menu-archive-1").getAttribute("aria-disabled")).toBe("true");
   await act(async () => tid("project-menu-remove").click());
   expect(onRemove).toHaveBeenCalled();

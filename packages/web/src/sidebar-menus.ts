@@ -76,8 +76,8 @@ export function groupEntries(o: {
   /** `quick`: "New worktree", at once with a generated name; else "Create worktree…", the modal. */
   newWorktree?: ((quick: boolean) => void) | { label: string; icon?: ReactNode; onSelect: () => void }[];
   archivedView: boolean;
-  onlyActive: boolean;
-  setOnlyActive: (on: boolean) => void;
+  needsAttention: boolean;
+  setNeedsAttention: (on: boolean) => void;
   archiveCount: (days: number) => number;
   onArchive: (days: number) => void;
   /** Copy path (GH-456): the folder path as its side sees it, the row tooltip. */
@@ -110,7 +110,7 @@ export function groupEntries(o: {
     own.forEach((x, i) => e.push(...(i === 0 && !o.copyPath && !o.rename ? [{ kind: "sep" as const }] : []), { kind: "item", id: `${p}project-settings${own.length > 1 ? `-${i}` : ""}`, label: x.label, icon: x.icon, onSelect: x.onSelect }));
   }
   if (!o.archivedView) {
-    e.push({ kind: "sep" }, { kind: "check", id: `${p}hide-inactive`, label: t("sidebar.menu.hideInactive"), checked: o.onlyActive, onChange: o.setOnlyActive }, { kind: "label", label: t("sidebar.menu.archiveIdleOlder") });
+    e.push({ kind: "sep" }, { kind: "check", id: `${p}needs-attention`, label: t("sidebar.menu.needsAttention"), checked: o.needsAttention, onChange: o.setNeedsAttention }, { kind: "label", label: t("sidebar.menu.archiveIdleOlder") });
     for (const d of ARCHIVE_DAYS) {
       const n = o.archiveCount(d);
       e.push({ kind: "item", id: `${p}archive-${d}`, label: `${daysLabel(d)} (${n})…`, disabled: n === 0, onSelect: () => o.onArchive(d) });

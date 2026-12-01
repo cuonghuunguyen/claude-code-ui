@@ -333,7 +333,7 @@ it("Default diff view is a per-browser choice: picking Session changes saves it 
 });
 
 
-it("Sidebar section: Merge sides of one repository mirrors the sidebar menu's option, on by default (GH-591); Show only active sessions is the sidebar's own per-browser setting, off by default (GH-159); Group by is Worktree or Project, stored in the sidebarView object, applied at once and synced from the menu (GH-222, GH-333)", async () => {
+it("Sidebar section: Merge sides of one repository mirrors the sidebar menu's option, on by default (GH-591); Show only sessions that need attention is the sidebar's own per-browser setting, off by default (GH-159); Group by is Worktree or Project, stored in the sidebarView object, applied at once and synced from the menu (GH-222, GH-333)", async () => {
   localStorage.clear();
   const { q, pick } = await render();
   await pick("layout");
@@ -343,14 +343,14 @@ it("Sidebar section: Merge sides of one repository mirrors the sidebar menu's op
   await act(async () => merge.click());
   expect(merge.getAttribute("aria-checked")).toBe("false");
   expect(JSON.parse(localStorage.getItem("claude-ui.sidebarView")!).merge).toBe(false);
-  const sw = q("settings-sidebar-active-only")!;
-  expect(q("settings-sidebar")!.textContent).toContain("Lists sessions that are running or need input. Search still finds every session, and the one you have open stays listed.");
+  const sw = q("settings-sidebar-needs-attention")!;
+  expect(q("settings-sidebar")!.textContent).toContain("Lists sessions that are running, need input, or finished or failed since you last saw them. Search still finds every session, and the one you have open stays listed.");
   expect(sw.getAttribute("aria-checked")).toBe("false");
   await act(async () => sw.click());
   expect(sw.getAttribute("aria-checked")).toBe("true");
-  expect(JSON.parse(localStorage.getItem("claude-ui.sidebarView")!).onlyActive).toBe(true);
+  expect(JSON.parse(localStorage.getItem("claude-ui.sidebarView")!).needsAttention).toBe(true);
   await act(async () => sw.click());
-  expect(JSON.parse(localStorage.getItem("claude-ui.sidebarView")!).onlyActive).toBe(false);
+  expect(JSON.parse(localStorage.getItem("claude-ui.sidebarView")!).needsAttention).toBe(false);
   expect(document.getElementById("settings-sidebar-layout-label")!.textContent).toBe("Group by");
   expect(q("settings-sidebar-layout")!.textContent).toContain("Worktree");
   await act(async () => q("settings-sidebar-layout")!.click());
