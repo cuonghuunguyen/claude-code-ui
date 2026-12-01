@@ -1217,6 +1217,20 @@ export type Settings = { orchestration: { enabled: boolean; /** Live workers of 
   };
   /** Custom names and icons (GH-515), shared by every browser. Key: project cwd, or side id (`local`, `wsl:<distro>`, `docker:<name>`). A patch replaces the whole map. */
   labels: { projects: Record<string, Label>; sides: Record<string, Label> };
+  /** Settings › Launcher (GH-553): start options of claude-ui on the Hub's machine; apply on the next start, a flag or env var wins. */
+  launcher: {
+    /** Web UI port. */
+    port: number;
+    /** [] = home directory. */
+    roots: string[];
+    tailscale: boolean;
+    lan: boolean;
+    allowBypass: boolean;
+    updateCheck: boolean;
+    osNotify: boolean;
+    /** Open the browser at start. */
+    open: boolean;
+  };
   /** The app icon and name shared by every browser (tab and installed app); served at /app-icon and in /manifest.webmanifest. */
   /** GH-622 "I'll be back": Back marks per session ID. Written only by back.set, back.done and back.brief (settings.set refuses it). */
   back: { marks: Record<string, BackMark[]> };

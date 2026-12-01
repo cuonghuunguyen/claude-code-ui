@@ -36,8 +36,8 @@ async function render({ project, overrides, legacy = false, sides, docker, failG
   const onShortcuts = vi.fn();
   const onAddons = vi.fn();
   const onProjectSettings = vi.fn();
-  let settings: Settings = { orchestration: { enabled: false, workerCap: 4, workerMode: "coordinator", workerNotifications: true, closeFinished: true }, sessions: { defaultMode: "auto", engine: "claude" }, opencode: { path: "" }, usageLimit: { autoContinue: true }, focus: { nextForYou: false }, notifications: { desktop: true }, power: { keepAwake: false }, performance: { monitor: true }, chrome: { enabled: false }, chat: { visualize: true }, terminalAccess: { enabled: true }, inlineTask: { enabled: true, model: "haiku", openCodeModel: "" }, fork: { enabled: true }, claude: { account: "" }, history: { enabled: true, exclude: ["**/node_modules/**", "**/.git/**"] }, jira: { url: "", email: "", template: "{type}/{key}-{summary}", jql: "" }, git: { autoRepositoryDetection: true, repositoryScanIgnoredFolders: ["node_modules"], scanRepositories: [], ignoredRepositories: [], detectSubmodules: true, ignoreSubmodules: false, commitMessageInstruction: "", commitMessageInstructions: {}, commitMessageWarm: false, commitMessageEngine: "claude", commitMessageModel: "haiku", commitMessageOpenCodeModel: "" }, labels: { projects: {}, sides: {} }, projects: { overrides: overrides ?? {} }, editor: { command: "", name: "" }, back: { marks: {} }, app: { icon: "", name: "" } };
-  if (legacy) (delete (settings as Partial<Settings>).power, delete (settings as Partial<Settings>).app);
+  let settings: Settings = { orchestration: { enabled: false, workerCap: 4, workerMode: "coordinator", workerNotifications: true, closeFinished: true }, sessions: { defaultMode: "auto", engine: "claude" }, opencode: { path: "" }, usageLimit: { autoContinue: true }, focus: { nextForYou: false }, notifications: { desktop: true }, power: { keepAwake: false }, performance: { monitor: true }, chrome: { enabled: false }, chat: { visualize: true }, terminalAccess: { enabled: true }, inlineTask: { enabled: true, model: "haiku", openCodeModel: "" }, fork: { enabled: true }, claude: { account: "" }, history: { enabled: true, exclude: ["**/node_modules/**", "**/.git/**"] }, jira: { url: "", email: "", template: "{type}/{key}-{summary}", jql: "" }, git: { autoRepositoryDetection: true, repositoryScanIgnoredFolders: ["node_modules"], scanRepositories: [], ignoredRepositories: [], detectSubmodules: true, ignoreSubmodules: false, commitMessageInstruction: "", commitMessageInstructions: {}, commitMessageWarm: false, commitMessageEngine: "claude", commitMessageModel: "haiku", commitMessageOpenCodeModel: "" }, launcher: { port: 4280, roots: [], tailscale: false, lan: false, allowBypass: false, updateCheck: true, osNotify: true, open: true }, labels: { projects: {}, sides: {} }, projects: { overrides: overrides ?? {} }, editor: { command: "", name: "" }, back: { marks: {} }, app: { icon: "", name: "" } };
+  if (legacy) (delete (settings as Partial<Settings>).power, delete (settings as Partial<Settings>).app, delete (settings as Partial<Settings>).launcher);
   let refuse: string | undefined;
   const calls: Request[] = [];
   let jiraToken = false;
@@ -50,7 +50,7 @@ async function render({ project, overrides, legacy = false, sides, docker, failG
       if (refuse) throw new Error(refuse);
       const v = (msg.patch.orchestration ?? {}) as Record<string, unknown>;
       if (typeof v.workerCap === "number" && (v.workerCap < 1 || v.workerCap > 20 || !Number.isInteger(v.workerCap))) throw new Error("Maximum workers per tree must be a whole number from 1 to 20");
-      settings = { orchestration: { ...settings.orchestration, ...v }, sessions: { ...settings.sessions, ...((msg.patch.sessions ?? {}) as object) }, usageLimit: { ...settings.usageLimit, ...((msg.patch.usageLimit ?? {}) as object) }, chat: { ...settings.chat, ...((msg.patch.chat ?? {}) as object) }, terminalAccess: { ...settings.terminalAccess, ...((msg.patch.terminalAccess ?? {}) as object) }, inlineTask: { ...settings.inlineTask, ...((msg.patch.inlineTask ?? {}) as object) }, fork: { ...settings.fork, ...((msg.patch.fork ?? {}) as object) }, focus: { ...settings.focus, ...((msg.patch.focus ?? {}) as object) }, notifications: { ...settings.notifications, ...((msg.patch.notifications ?? {}) as object) }, power: { ...settings.power, ...((msg.patch.power ?? {}) as object) }, performance: { ...settings.performance, ...((msg.patch.performance ?? {}) as object) }, chrome: { ...settings.chrome, ...((msg.patch.chrome ?? {}) as object) }, jira: { ...settings.jira, ...((msg.patch.jira ?? {}) as object) }, opencode: { ...settings.opencode, ...((msg.patch.opencode ?? {}) as object) }, git: { ...settings.git, ...((msg.patch.git ?? {}) as object) }, labels: { ...settings.labels, ...((msg.patch.labels ?? {}) as object) }, ...(settings.app && { app: { ...settings.app, ...((msg.patch.app ?? {}) as object) } }) } as Settings;
+      settings = { orchestration: { ...settings.orchestration, ...v }, sessions: { ...settings.sessions, ...((msg.patch.sessions ?? {}) as object) }, usageLimit: { ...settings.usageLimit, ...((msg.patch.usageLimit ?? {}) as object) }, chat: { ...settings.chat, ...((msg.patch.chat ?? {}) as object) }, terminalAccess: { ...settings.terminalAccess, ...((msg.patch.terminalAccess ?? {}) as object) }, inlineTask: { ...settings.inlineTask, ...((msg.patch.inlineTask ?? {}) as object) }, fork: { ...settings.fork, ...((msg.patch.fork ?? {}) as object) }, focus: { ...settings.focus, ...((msg.patch.focus ?? {}) as object) }, notifications: { ...settings.notifications, ...((msg.patch.notifications ?? {}) as object) }, power: { ...settings.power, ...((msg.patch.power ?? {}) as object) }, performance: { ...settings.performance, ...((msg.patch.performance ?? {}) as object) }, chrome: { ...settings.chrome, ...((msg.patch.chrome ?? {}) as object) }, jira: { ...settings.jira, ...((msg.patch.jira ?? {}) as object) }, opencode: { ...settings.opencode, ...((msg.patch.opencode ?? {}) as object) }, git: { ...settings.git, ...((msg.patch.git ?? {}) as object) }, ...(settings.launcher && { launcher: { ...settings.launcher, ...((msg.patch.launcher ?? {}) as object) } }), labels: { ...settings.labels, ...((msg.patch.labels ?? {}) as object) }, ...(settings.app && { app: { ...settings.app, ...((msg.patch.app ?? {}) as object) } }) } as Settings;
     }
     if (msg.type === "opencode.status") return { state: "running", version: "1.18.34" };
     if (msg.type === "launcher.shortcut") return { installed: msg.on };
@@ -864,8 +864,9 @@ it("Keep screen awake sends no power patch when the daemon cannot keep its compu
   }
 });
 
-it("an older daemon shows no Keep computer awake row (GH-523), and no App icon row", async () => {
+it("an older daemon shows no Keep computer awake row (GH-523), no Launcher group (GH-553) and no App icon row", async () => {
   const { q, pick } = await render({ legacy: true });
+  expect(q("settings-group-launcher")).toBeNull();
   await pick("general");
   expect(q("settings-computer-awake")).toBeNull();
   await pick("appearance");
@@ -1242,11 +1243,12 @@ it("Sides group: an SSH host row has the pencil and shows its custom name (GH-51
   expect(q("settings-side-start-ssh:box")?.getAttribute("aria-checked")).toBe("false");
 });
 
-it("Launcher group shows the intro and the shortcut row, and none of the removed start options (GH-553)", async () => {
+it("Launcher group lists the start options, the intro and the URL of the saved port (GH-553)", async () => {
   const { q, pick } = await render({ daemon: { host: "box", shortcut: { installed: false } } });
   await pick("launcher");
-  for (const k of ["port", "roots", "lan", "allowBypass", "tailscale", "open", "updateCheck", "osNotify"]) expect(q(`settings-launcher-${k}`), k).toBeNull();
-  expect(q("settings-launcher-intro")?.textContent).toContain("start options");
+  for (const k of ["port", "roots", "lan", "allowBypass", "tailscale", "open", "updateCheck", "osNotify"]) expect(q(`settings-launcher-${k}`), k).not.toBeNull();
+  expect(q("settings-launcher-intro")?.textContent).toContain("next start");
+  expect(q("settings-launcher-url")?.textContent).toBe("From the next start: http://127.0.0.1:4280/");
   expect(q("settings-launcher-shortcut")?.getAttribute("aria-checked")).toBe("false");
 });
 
@@ -1258,11 +1260,23 @@ it("the Launcher shortcut switch sends launcher.shortcut and shows the reply (GH
   expect(q("settings-launcher-shortcut")?.getAttribute("aria-checked")).toBe("true");
 });
 
-it("no shortcut row without daemon.shortcut; the intro still shows (GH-553)", async () => {
+it("no shortcut row without daemon.shortcut; the options still show (GH-553)", async () => {
   const { q, pick } = await render();
   await pick("launcher");
   expect(q("settings-launcher-shortcut")).toBeNull();
-  expect(q("settings-launcher-intro")).not.toBeNull();
+  expect(q("settings-launcher-port")).not.toBeNull();
+});
+
+it("a port change shows the new URL (GH-553)", async () => {
+  const { q, pick } = await render();
+  await pick("launcher");
+  const input = q("settings-launcher-port") as HTMLInputElement;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "4999");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => input.dispatchEvent(new FocusEvent("focusout", { bubbles: true })));
+  expect(q("settings-launcher-url")?.textContent).toBe("From the next start: http://127.0.0.1:4999/");
 });
 
 const typeText = async (el: HTMLTextAreaElement, v: string) => {

@@ -789,6 +789,21 @@ const SECTIONS = {
       { sec: "orchestration", key: "workerNotifications", kind: "switch" },
     ],
   },
+  launcher: {
+    id: "launcher",
+    title: "settings.section.launcher",
+    intro: "settings.launcher.intro",
+    rows: [
+      { sec: "launcher", key: "port", kind: "number", min: 1, max: 65535 },
+      { sec: "launcher", key: "roots", kind: "list" },
+      { sec: "launcher", key: "open", kind: "switch" },
+      { sec: "launcher", key: "tailscale", kind: "switch" },
+      { sec: "launcher", key: "lan", kind: "switch" },
+      { sec: "launcher", key: "allowBypass", kind: "switch" },
+      { sec: "launcher", key: "updateCheck", kind: "switch" },
+      { sec: "launcher", key: "osNotify", kind: "switch" },
+    ],
+  },
   chrome: { id: "chrome", title: "settings.section.chrome", rows: [{ sec: "chrome", key: "enabled", kind: "switch" }] },
   repositories: {
     id: "git",
@@ -1118,19 +1133,25 @@ export function SettingsDialog({ open, changed = 0, request, onClose, tabGroupin
       ),
     },
     { id: "sides", title: t("settings.group.sides"), category: "System" as const, body: <SidesSection sides={sides?.length ? sides : [{ id: LOCAL_SIDE, label: t("settings.sides.local"), state: "ready" }]} request={request} onError={setError} /> },
-    {
+    // An older daemon has no `launcher` settings (GH-553): no group.
+    ...(!settings || settings.launcher
+      ? [{
       id: "launcher",
       title: t("settings.section.launcher"),
-      category: "System",
+      category: "System" as const,
       body: (
-        <Section id="launcher" title={t("settings.section.launcher")}>
+        <>
+          {loading}
           {daemon?.shortcut && <LauncherShortcutRow installed={daemon.shortcut.installed} request={request} onInstalled={(installed) => setDaemon((d) => d && { ...d, shortcut: { installed } })} onError={(m) => setError(m || undefined)} />}
-          <p className="border-t pt-2 text-muted-foreground text-xs" data-testid="settings-launcher-intro">
-            {t("settings.launcher.intro")}
-          </p>
-        </Section>
+          {daemonSection(SECTIONS.launcher, settings?.launcher && (
+            <p className="border-t pt-2 text-muted-foreground text-xs" data-testid="settings-launcher-url">
+              {t("settings.launcher.url", { port: String(settings.launcher.port) })}
+            </p>
+          ))}
+        </>
       ),
-    },
+    }]
+      : []),
     {
       id: "help",
       title: t("settings.group.help"),

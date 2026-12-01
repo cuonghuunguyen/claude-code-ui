@@ -1,7 +1,7 @@
 // @module-tag user-visible
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { expect, it, vi } from "vitest";
 import { createSecrets } from "../src/secrets.ts";
 import { checkPatch, createSettings, DEFAULTS, parseSettings, sideSettings } from "../src/settings.ts";
@@ -10,7 +10,7 @@ const GIT = { autoRepositoryDetection: true, repositoryScanIgnoredFolders: ["nod
 const file = () => join(mkdtempSync(join(tmpdir(), "settings-")), "settings.json");
 
 it("defaults with no file: orchestration off, cap 4, coordinator does not answer permissions (the user opts in)", () => {
-  expect(createSettings({ file: file() }).get()).toEqual({ orchestration: { enabled: false, workerCap: 4, workerMode: "coordinator", workerNotifications: true, closeFinished: true }, sessions: { defaultMode: "auto", engine: "claude" }, opencode: { path: "" }, usageLimit: { autoContinue: true }, focus: { nextForYou: false }, notifications: { desktop: true }, power: { keepAwake: false }, performance: { monitor: true }, chrome: { enabled: false }, chat: { visualize: true }, terminalAccess: { enabled: true }, inlineTask: { enabled: true, model: "haiku", openCodeModel: "" }, fork: { enabled: true }, claude: { account: "" }, history: { enabled: true, exclude: ["**/node_modules/**", "**/.git/**"] }, jira: { url: "", email: "", template: "{type}/{key}-{summary}", jql: "" }, git: GIT, labels: { projects: {}, sides: {} }, projects: { overrides: {}, lastUsed: {} }, editor: { command: "", name: "" }, back: { marks: {} }, app: { icon: "", name: "" } });
+  expect(createSettings({ file: file() }).get()).toEqual({ orchestration: { enabled: false, workerCap: 4, workerMode: "coordinator", workerNotifications: true, closeFinished: true }, sessions: { defaultMode: "auto", engine: "claude" }, opencode: { path: "" }, usageLimit: { autoContinue: true }, focus: { nextForYou: false }, notifications: { desktop: true }, power: { keepAwake: false }, performance: { monitor: true }, chrome: { enabled: false }, chat: { visualize: true }, terminalAccess: { enabled: true }, inlineTask: { enabled: true, model: "haiku", openCodeModel: "" }, fork: { enabled: true }, claude: { account: "" }, history: { enabled: true, exclude: ["**/node_modules/**", "**/.git/**"] }, jira: { url: "", email: "", template: "{type}/{key}-{summary}", jql: "" }, git: GIT, launcher: DEFAULTS.launcher, labels: { projects: {}, sides: {} }, projects: { overrides: {}, lastUsed: {} }, editor: { command: "", name: "" }, back: { marks: {} }, app: { icon: "", name: "" } });
 });
 
 it("set persists; a new store (daemon process) reads the same values", () => {
@@ -93,9 +93,9 @@ it("an old file with coordinatorAnswersPermissions: true (saved before the field
   expect(JSON.parse(readFileSync(f, "utf8"))).toEqual({ orchestration: { enabled: true } });
 });
 
-it("an old file with removed tuning settings and the launcher section loads, drops them and never writes them back; a patch with them is accepted", () => {
+it("an old file with removed tuning settings loads, drops them and never writes them back; a patch with them is accepted", () => {
   const f = file();
-  writeFileSync(f, JSON.stringify({ orchestration: { enabled: true, maxDepth: 3, maxChildren: 9, stallMinutes: 5, keepWarmMinutes: 1, workerCapTotal: 7 }, inlineTask: { maxTurns: 5, model: "sonnet" }, git: { repositoryScanMaxDepth: 2, detectSubmodulesLimit: 3, openRepositoryInParentFolders: "never" }, launcher: { port: 4999 } }));
+  writeFileSync(f, JSON.stringify({ orchestration: { enabled: true, maxDepth: 3, maxChildren: 9, stallMinutes: 5, keepWarmMinutes: 1, workerCapTotal: 7 }, inlineTask: { maxTurns: 5, model: "sonnet" }, git: { repositoryScanMaxDepth: 2, detectSubmodulesLimit: 3, openRepositoryInParentFolders: "never" }}));
   const s = createSettings({ file: f });
   const got = s.get() as unknown as Record<string, Record<string, unknown>>;
   expect(got.orchestration).toMatchObject({ enabled: true });
@@ -103,13 +103,11 @@ it("an old file with removed tuning settings and the launcher section loads, dro
   expect(got.inlineTask).toMatchObject({ model: "sonnet" });
   expect(got.inlineTask).not.toHaveProperty("maxTurns");
   for (const k of ["repositoryScanMaxDepth", "detectSubmodulesLimit", "openRepositoryInParentFolders"]) expect(got.git).not.toHaveProperty(k);
-  expect(got).not.toHaveProperty("launcher");
   s.set({ app: { name: "Home" } });
   const disk = readFileSync(f, "utf8");
-  for (const k of ["maxDepth", "maxChildren", "stallMinutes", "keepWarmMinutes", "workerCapTotal", "maxTurns", "repositoryScanMaxDepth", "detectSubmodulesLimit", "openRepositoryInParentFolders", "launcher", "4999"]) expect(disk, k).not.toContain(k);
+  for (const k of ["maxDepth", "maxChildren", "stallMinutes", "keepWarmMinutes", "workerCapTotal", "maxTurns", "repositoryScanMaxDepth", "detectSubmodulesLimit", "openRepositoryInParentFolders"]) expect(disk, k).not.toContain(k);
   expect(JSON.parse(disk)).toMatchObject({ orchestration: { enabled: true }, inlineTask: { model: "sonnet" }, app: { name: "Home" } });
   expect(checkPatch({ orchestration: { maxDepth: 3 } } as never)).toBeUndefined();
-  expect(checkPatch({ launcher: { port: 1 } } as never)).toBeUndefined();
 });
 
 it("workerMode defaults to coordinator, accepts the five values, refuses others with 'Worker mode must be one of ...'", { tags: ["regression"] }, () => {
@@ -336,6 +334,19 @@ it("app name: accepts the default and a label name; stored and reset", () => {
 it("app name: refuses only whitespace, a control character, a too long name and a non-string", () => {
   const s = createSettings({ file: file() });
   for (const name of [" ", "a\tb", "a\nb", "x".repeat(61), 5]) expect(() => s.set({ app: { name: name as never } })).toThrow(/App name must be/);
+});
+
+it("launcher defaults and validation; a file without launcher loads with defaults; a saved option is kept", () => {
+  expect(parseSettings({}).launcher).toEqual(DEFAULTS.launcher);
+  for (const port of [0, 70000]) expect(checkPatch({ launcher: { port } })).toBe("Port must be a whole number from 1 to 65535");
+  expect(checkPatch({ launcher: { roots: ["rel/dir"] } })).toMatch(/^Roots must be/);
+  expect(checkPatch({ launcher: { roots: [resolve("x")] } })).toBeUndefined();
+  const f = file();
+  writeFileSync(f, JSON.stringify({ orchestration: { enabled: true } }));
+  const s = createSettings({ file: f });
+  expect(s.get().launcher).toEqual(DEFAULTS.launcher);
+  expect(s.set({ launcher: { port: 4999, lan: true } }).launcher).toEqual({ ...DEFAULTS.launcher, port: 4999, lan: true });
+  expect(createSettings({ file: f }).get().launcher).toMatchObject({ port: 4999, lan: true });
 });
 
 it("commit message instructions: saved, read back, the default is not stored; bad values are refused", () => {

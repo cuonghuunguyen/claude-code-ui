@@ -49,7 +49,7 @@ Chưa có: `new`, `send`, `tail`, `interrupt`, `doctor`, `logs`, `stop` (tên đ
 | `-v`, `--version` | | | In phiên bản |
 | `-h`, `--help` | | | In trợ giúp |
 
-Cờ được ưu tiên hơn biến môi trường tương ứng, biến môi trường được ưu tiên hơn mặc định. Các tùy chọn khởi động (cổng, thư mục gốc, Tailscale, LAN, bypass, kiểm tra cập nhật, thông báo desktop, mở trình duyệt) chỉ có dạng cờ và biến môi trường; giá trị đã lưu trước đó trong Cài đặt bị bỏ qua. Cài đặt › Trình khởi chạy chỉ thêm lối tắt vào Applications (macOS), menu ứng dụng (Linux) hoặc menu Start (Windows): nhấp để mở claude-ui trong trình duyệt khi nó đang chạy, nếu không thì chạy nó trong terminal.
+Cờ được ưu tiên hơn biến môi trường tương ứng. Cả hai đều được ưu tiên hơn các tùy chọn lưu trong Cài đặt › Trình khởi chạy (cổng, thư mục gốc, Tailscale, LAN, bypass, kiểm tra cập nhật, thông báo desktop, mở trình duyệt), áp dụng từ lần khởi động sau. Cài đặt › Trình khởi chạy cũng thêm lối tắt vào Applications (macOS), menu ứng dụng (Linux) hoặc menu Start (Windows): nhấp để mở claude-ui trong trình duyệt khi nó đang chạy, nếu không thì chạy nó trong terminal.
 
 ## Biến môi trường {#environment-variables}
 

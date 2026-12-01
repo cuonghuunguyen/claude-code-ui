@@ -13,7 +13,7 @@ Mở **Cài đặt** bằng <kbd>Ctrl</kbd>+<kbd>,</kbd> (<kbd>⌘</kbd> <kbd>,<
 | Tích hợp | Engine, Jira, Tệp & Git |
 | Hệ thống | Môi trường, Trình khởi chạy, Trợ giúp & chẩn đoán |
 
-Phần lớn cài đặt của Ứng dụng chỉ **được lưu trong trình duyệt này**. Phiên, Điều phối, Engine, Jira, Tệp & Git, Môi trường, lối tắt khởi chạy, giám sát hiệu năng và thông báo máy tính được lưu trong daemon và áp dụng cho mọi trình duyệt. Các dòng hiếm khi đổi nằm trong khối **Nâng cao (n)** đang thu gọn ở cuối mục của chúng.
+Phần lớn cài đặt của Ứng dụng chỉ **được lưu trong trình duyệt này**. Phiên, Điều phối, Engine, Jira, Tệp & Git, Môi trường, Trình khởi chạy, giám sát hiệu năng và thông báo máy tính được lưu trong daemon và áp dụng cho mọi trình duyệt. Các dòng hiếm khi đổi nằm trong khối **Nâng cao (n)** đang thu gọn ở cuối mục của chúng.
 
 ## Giao diện {#appearance}
 
@@ -235,11 +235,19 @@ Hub do Claude UI khởi động trên một môi trường giữ chạy 30 phút
 
 ## Trình khởi chạy {#launcher}
 
+Tùy chọn khởi động của claude-ui trên máy của daemon. Áp dụng từ lần khởi động sau; cờ dòng lệnh hoặc biến môi trường của lần đó được ưu tiên (xem [Tham số CLI](cli)).
+
 | Cài đặt | Chức năng |
 | --- | --- |
 | Lối tắt khởi chạy | Thêm Claude UI vào Applications (macOS), menu ứng dụng (Linux) hoặc menu Start (Windows). Nhấp mở claude-ui trong trình duyệt khi nó đang chạy, nếu không thì chạy nó trong cửa sổ terminal. |
-
-Cổng, thư mục gốc, Tailscale, LAN, bỏ qua quyền, kiểm tra cập nhật, thông báo desktop và mở trình duyệt là tùy chọn khởi động: đặt chúng bằng [cờ CLI](cli) hoặc biến môi trường.
+| Cổng | Cổng của giao diện web. Mặc định 4280. |
+| Thư mục gốc | Các thư mục claude-ui được mở. Để trống: thư mục home. |
+| Mở trình duyệt khi khởi động | Mở giao diện web trong trình duyệt của máy này khi khởi động. |
+| Tailscale | Phục vụ trên tailnet và in liên kết https. |
+| LAN | Nghe thêm trên mạng cục bộ, HTTP thường. Đọc cảnh báo trong hộp thoại. |
+| Cho phép bỏ qua quyền | Cung cấp chế độ Bypass permissions. |
+| Kiểm tra cập nhật | Kiểm tra npm có phiên bản mới khi khởi động. |
+| Thông báo desktop trên máy này | Thông báo desktop khi không có trình duyệt nào bật push. |
 
 ## Trợ giúp & chẩn đoán {#help-diagnostics}
 
