@@ -512,8 +512,8 @@ it("Discussions: open and edited-sent ones are listed with counts and actions; a
   const onOpenDiscussion = vi.fn();
   const pt = (id: string, status: "open" | "summarizing" | "done", extra: object = {}) => ({ id, at: 1, sessionId: `x${id}`, title: "q", status, ...extra });
   const discussions = {
-    a: [{ id: "d1", partId: "p1", at: 300, title: "Reply one", state: "active" as const, points: [pt("1", "done", { outcome: "o" }), pt("2", "summarizing")] }, { id: "d0", partId: "p0", at: 10, title: "Old sent", state: "sent" as const, points: [pt("3", "done", { outcome: "same", sentOutcome: "same" })] }],
-    b: [{ id: "d2", partId: "p2", at: 200, title: "Reply two", state: "active" as const, points: [pt("4", "done", { outcome: "o" })] }, { id: "d3", partId: "p3", at: 100, title: "Edited sent", state: "sent" as const, points: [pt("5", "done", { outcome: "new", sentOutcome: "old" })] }],
+    a: [{ id: "d1", partId: "p1", at: 300, title: "Reply one", state: "active" as const, points: [pt("1", "done", { outcome: "o" }), pt("2", "summarizing")] }, { id: "d0", partId: "p0", at: 10, title: "Old sent", state: "sent" as const, sentAt: 5, points: [pt("3", "done", { outcome: "same", sentOutcome: "same" })] }],
+    b: [{ id: "d2", partId: "p2", at: 200, title: "Reply two", state: "active" as const, points: [pt("4", "done", { outcome: "o" })] }, { id: "d3", partId: "p3", at: 100, title: "Edited sent", state: "sent" as const, sentAt: 5, points: [pt("5", "done", { outcome: "new", sentOutcome: "old" })] }],
     gone: [{ id: "d9", partId: "p9", at: 1, title: "Not listed", state: "active" as const, points: [pt("9", "done", { outcome: "o" })] }],
   };
   await act(async () => root.render(<FocusPage list={base().list} views={base().views} worktrees={{}} waiting={waitingRequests(base().list, base().views, new Map(), Date.now())} onSelect={() => {}} onRespond={respond} onAnswer={answer} onOpenSession={open} unread={new Set()} activity={() => 0} onCancelContinue={cancelContinue} discussions={discussions} onOpenDiscussion={onOpenDiscussion} onDiscussion={onDiscussion} />));

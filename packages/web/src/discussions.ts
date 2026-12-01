@@ -20,11 +20,17 @@ export const useDiscussions = () => useSyncExternalStore((f) => (subs.add(f), ()
 export const resetDiscussions = () => (cur = EMPTY);
 
 /** The Discussion of a session that is not sent yet (active or ending). */
-export const openDiscussion = (all: ByOwner, sessionId: string): Discussion | undefined => all[sessionId]?.find((d) => d.state !== "sent");
+/** The Discussion the banner shows: the active one, else one that waits for its send. */
+export const openDiscussion = (all: ByOwner, sessionId: string): Discussion | undefined => all[sessionId]?.find((d) => d.state === "active") ?? all[sessionId]?.find((d) => d.state === "ending");
 /** The Discussion of `partId` (the open one, else the last sent one). */
 export const discussionOf = (all: ByOwner, sessionId: string, partId: string): Discussion | undefined => {
   const l = all[sessionId]?.filter((d) => d.partId === partId) ?? [];
   return l.find((d) => d.state !== "sent") ?? l.at(-1);
+};
+/** Every Discussion on `partId`, the sent ones first (a reply can have a sent Discussion and a newer one). */
+export const discussionsOfPart = (all: ByOwner, sessionId: string, partId: string): Discussion[] => {
+  const l = all[sessionId]?.filter((d) => d.partId === partId) ?? [];
+  return [...l.filter((d) => d.state === "sent"), ...l.filter((d) => d.state !== "sent")];
 };
 /** The Point whose Aside session is `sessionId`, with its Discussion and owner. */
 export function pointBySession(all: ByOwner, sessionId: string): { ownerId: string; discussion: Discussion; point: DiscussionPoint } | undefined {
@@ -42,7 +48,7 @@ export const counts = (d: Discussion): Counts => {
   return c;
 };
 /** The Point's outcome was edited after the Discussion was sent. */
-export const editedSinceSent = (d: Discussion, p: DiscussionPoint) => d.state === "sent" && p.status === "done" && !!p.outcome && p.outcome !== p.sentOutcome;
+export const editedSinceSent = (d: Discussion, p: DiscussionPoint) => d.state === "sent" && d.sentAt !== undefined && p.status === "done" && !!p.outcome && p.outcome !== p.sentOutcome;
 /** The first 60 characters of the Point's excerpt, or undefined for the whole reply. */
 export const excerptOf = (p: DiscussionPoint, max = 60) => (p.anchor ? (p.anchor.quote.length > max ? `${p.anchor.quote.slice(0, max - 1)}…` : p.anchor.quote) : undefined);
 
@@ -58,6 +64,12 @@ export const foldedTag = (text: string): "brief" | "outcome" | "discussion" | un
   const line = text.split("\n")[0] ?? "";
   return BACK_TAG.test(line) ? "brief" : OUTCOME_TAG.test(line) ? "outcome" : DISCUSSION_TAG.test(line) ? "discussion" : undefined;
 };
+
+/** The message the user typed with an announce turn (the `User message:` block), or undefined. */
+export function carriedOf(text: string): string | undefined {
+  const at = text.indexOf("\nUser message:\n");
+  return at < 0 ? undefined : text.slice(at + "\nUser message:\n".length);
+}
 
 /** The question of a Point's first prompt (the text after the frame), else the text unchanged. */
 export function questionOf(text: string): string {

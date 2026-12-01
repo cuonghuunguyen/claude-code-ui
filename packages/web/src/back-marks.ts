@@ -102,7 +102,8 @@ export function foldBriefTurns<T extends { kind: string; part?: Part }>(items: r
   let into: string | undefined;
   for (const item of items) {
     const p = item.kind === "part" ? item.part : undefined;
-    if (p?.type === "user_text") into = foldedTag(p.text) ? p.id : undefined;
+    // Only the brief and outcome turns fold away with their answer; the announce turn is one row and the agent's reply to it stays.
+    if (p?.type === "user_text") into = foldedTag(p.text) === "brief" || foldedTag(p.text) === "outcome" ? p.id : undefined;
     else if (p?.type === "bash") into = undefined;
     else if (into && (item.kind !== "part" || (p && p.type !== "turn_result"))) {
       if (p?.type === "assistant_text") answers.set(into, [answers.get(into), p.text].filter(Boolean).join("\n\n"));
@@ -114,6 +115,8 @@ export function foldBriefTurns<T extends { kind: string; part?: Part }>(items: r
 }
 
 type Item = { kind: string; part?: Part };
+/** What a turn-end action row marks: see `markFields`. */
+export type ReplyFields = NonNullable<ReturnType<typeof markFields>>;
 const lineOf = (text: string, last = false) => {
   const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
   return (last ? lines.at(-1) : lines[0])?.slice(0, 200);
@@ -135,4 +138,20 @@ export function markFields(items: readonly Item[], index: number): { partId: str
   if (!reply) return undefined;
   const title = lineOf(reply.text) ?? "";
   return { partId: reply.id, title, ...(lineOf(reply.text, true) && { lastLine: lineOf(reply.text, true) }), ...(prompt && { prompt }) };
+}
+
+/**
+ * The turn-end replies of a timeline by part id: for each finished turn (the next item is a prompt or a shell command, or it is the last and nothing runs) the reply `markFields` finds.
+ * The reply is the assistant text; the turn's result footer comes after it, so the row that carries the Discuss selection and highlights is found by this id, not by the last item of the turn.
+ */
+export function turnReplies(items: readonly Item[], running: boolean): Map<string, ReplyFields> {
+  const out = new Map<string, ReplyFields>();
+  items.forEach((_, i) => {
+    const next = items[i + 1];
+    const end = next ? next.kind === "part" && (next.part?.type === "user_text" || next.part?.type === "bash") : !running;
+    if (!end) return;
+    const f = markFields(items, i);
+    if (f) out.set(f.partId, f);
+  });
+  return out;
 }

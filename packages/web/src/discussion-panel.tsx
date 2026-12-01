@@ -6,36 +6,16 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { MessageAction, MessageResponse } from "@/components/ai-elements/message";
-import { RING } from "./back-panel.tsx";
+import { RING } from "./ring.ts";
 import { counts, discussionTag, editedSinceSent, excerptOf } from "./discussions.ts";
 import { useT } from "./i18n.ts";
+import { OutcomePopover, Spin, StatusIcon } from "./outcome-popover.tsx";
 import { useMissing } from "./point-highlights.ts";
 
 const BTN = `max-md:h-11 max-md:px-3 ${RING}`;
 const clock = (at: number) => new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }).format(at);
-const Spin = () => <LoaderCircleIcon aria-hidden className="size-4 shrink-0 animate-spin motion-reduce:animate-none" />;
-
 /** `request` of the discussion.* messages (the panel adds `sessionId`). */
 export type DiscussionRequest = (m: { type: string } & Record<string, unknown>) => Promise<unknown>;
-
-/** The Discuss button of a reply's action row. With a Discussion on this reply it only goes to the panel (End and Cancel are in the banner and the panel). */
-export function DiscussButton({ partId, points, onStart, onGo }: { partId: string; points: number; onStart: () => void; onGo: () => void }) {
-  const tr = useT();
-  const text = points ? tr("app.discussion.discussing", { count: points }) : tr("app.discussion.discuss");
-  return (
-    <MessageAction data-discuss-button={partId} className={`max-md:size-11 max-md:ml-1 ${RING}`} title={text} label={text} onClick={points ? onGo : onStart}>
-      {points ? <MessageSquareDotIcon className="text-foreground" /> : <MessagesSquareIcon />}
-    </MessageAction>
-  );
-}
-
-/** Status icon of a Point: spinner, check, alert or the open ring; the text is beside it (never colour only). */
-export function StatusIcon({ status }: { status: DiscussionPoint["status"] }) {
-  if (status === "summarizing") return <Spin />;
-  if (status === "done") return <CheckIcon aria-hidden className="size-4 shrink-0 text-success" />;
-  if (status === "failed") return <TriangleAlertIcon aria-hidden className="size-4 shrink-0 text-destructive" />;
-  return <CircleDashedIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />;
-}
 
 /** Edit field of an outcome: Save and Cancel; Esc cancels. */
 function OutcomeEditor({ label, initial, onSave, onCancel }: { label: string; initial: string; onSave: (text: string) => void; onCancel: () => void }) {
@@ -138,7 +118,7 @@ function PointRow({ n, d, p, request, onOpen, onNotice }: { n: number; d: Discus
               {tr("app.discussion.confirmYes")}
             </Button>
             <Button variant="ghost" size="sm" className={BTN} onClick={() => setConfirm(false)}>
-              {tr("app.discussion.confirmNo")}
+              {tr("app.discussion.cancelEdit")}
             </Button>
           </span>
         ) : (
@@ -156,6 +136,10 @@ export function DiscussionPanel({ discussion: d, request, onOpenPoint, onNotice 
   const tr = useT();
   const head = useId();
   const c = counts(d);
+  // Whole-reply Points have no highlight: a chip each opens the same outcome card.
+  const whole = d.points.filter((p) => !p.anchor);
+  const [pop, setPop] = useState<{ pointId: string; rect: DOMRect }>();
+  const pointOpen = pop && d.points.find((p) => p.id === pop.pointId);
   // One polite phrase per change: an outcome that became ready or failed.
   const seen = useRef(new Map(d.points.map((p) => [p.id, p.status])));
   const [live, setLive] = useState("");
@@ -174,7 +158,7 @@ export function DiscussionPanel({ discussion: d, request, onOpenPoint, onNotice 
         <span id={head} className="font-[530] text-[13px]">
           {tr("app.discussion.heading", { count: d.points.length })}
         </span>
-        <span className="text-[11px] text-muted-foreground">{d.state === "sent" ? tr("app.discussion.state.sent", { time: clock(d.sentAt ?? d.at) }) : tr(`app.discussion.state.${d.state}`)}</span>
+        <span className="text-[11px] text-muted-foreground">{d.state === "sent" ? (d.sentAt === undefined ? tr("app.discussion.state.endedEmpty") : tr("app.discussion.state.sent", { time: clock(d.sentAt) })) : d.state === "ending" ? tr("app.discussion.state.ending") : ""}</span>
         {d.state === "sent" && d.points.some((p) => editedSinceSent(d, p)) && (
           <Button size="sm" className={`ml-auto ${BTN}`} onClick={() => void request({ type: "discussion.update", id: d.id }).catch((e: Error) => void onNotice?.(e.message))}>
             {tr("app.discussion.sendUpdate")}
@@ -185,6 +169,27 @@ export function DiscussionPanel({ discussion: d, request, onOpenPoint, onNotice 
       <div role="status" aria-atomic="true" className="sr-only">
         {live}
       </div>
+      {whole.length > 0 && (
+        <div className="flex flex-wrap gap-1.5" data-testid="whole-reply-chips">
+          {whole.map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              data-whole-chip={p.id}
+              aria-haspopup="dialog"
+              className={`flex min-h-7 items-center gap-1.5 rounded-full border-[0.5px] border-border bg-background px-2.5 text-[12px] max-md:min-h-11 ${RING}`}
+              onClick={(e) => setPop({ pointId: p.id, rect: e.currentTarget.getBoundingClientRect() })}
+            >
+              <StatusIcon status={p.status} />
+              {tr("app.discussion.wholeReply")}
+              <span className="sr-only">{tr(`app.discussion.status.${p.status}`)}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      {pop && pointOpen && (
+        <OutcomePopover point={pointOpen} rect={pop.rect} discussion={d} request={request} onOpen={() => (setPop(undefined), onOpenPoint(pointOpen))} onClose={() => setPop(undefined)} onNotice={onNotice} keep={() => {}} />
+      )}
       <ul className="flex flex-col gap-2">
         {d.points.map((p, i) => (
           <PointRow key={p.id} n={i + 1} d={d} p={p} request={request} onOpen={() => onOpenPoint(p)} onNotice={onNotice} />
@@ -245,7 +250,7 @@ export function PointFooter({ discussion: d, point: p, request }: { discussion: 
       {busy ? (
         <p role="status" className="flex items-center gap-2 text-[13px] text-muted-foreground">
           <Spin />
-          {tr("session.point.writing")}
+          {tr("app.discussion.status.summarizing")}
         </p>
       ) : editing ? (
         <OutcomeEditor label={tr("session.point.outcome")} initial={p.outcome ?? ""} onCancel={() => setEditing(false)} onSave={(outcome) => void run("discussion.outcome", { outcome }).then(() => setEditing(false))} />
@@ -265,16 +270,16 @@ export function PointFooter({ discussion: d, point: p, request }: { discussion: 
         {p.status === "done" && !editing && (
           <Button variant="ghost" size="sm" className={BTN} onClick={() => setEditing(true)}>
             <PencilIcon aria-hidden />
-            {tr("session.point.edit")}
+            {tr("app.discussion.edit")}
           </Button>
         )}
         <Button variant="secondary" size="sm" className={BTN} onClick={() => void run("discussion.skip", { skipped: p.status !== "skipped" })}>
-          {tr(p.status === "skipped" ? "session.point.include" : "session.point.skip")}
+          {tr(p.status === "skipped" ? "app.discussion.include" : "app.discussion.skip")}
         </Button>
         {p.status !== "skipped" && (
           <Button size="sm" className={BTN} disabled={busy} onClick={() => void run("discussion.done")}>
             <CheckIcon aria-hidden />
-            {tr(p.status === "failed" ? "session.point.retry" : p.status === "done" ? "session.point.regenerate" : "session.point.done")}
+            {tr(p.status === "failed" ? "app.discussion.retry" : p.status === "done" ? "app.discussion.regenerate" : "app.discussion.done")}
           </Button>
         )}
       </div>
@@ -302,7 +307,7 @@ export function OutcomeRow({ answer }: { answer?: string }) {
 }
 
 /** Banner above the prompt box while a Discussion is active or waiting to be sent (in the page flow, never over the composer). */
-export function DiscussionBanner({ discussion: d, queued, request, onGo, onCancelSend, onNotice }: { discussion: Discussion; queued: boolean; request: (m: Record<string, unknown>) => Promise<unknown>; onGo: () => void; onCancelSend: () => void; onNotice?: (m: string) => void }) {
+export function DiscussionBanner({ discussion: d, queued, request, onGo, onCancelSend, onRestoreCarry, onNotice }: { discussion: Discussion; queued: boolean; request: (m: Record<string, unknown>) => Promise<unknown>; onGo: () => void; onCancelSend: () => void; /** The message of a send a restart interrupted goes back into the prompt box. */ onRestoreCarry?: () => void; onNotice?: (m: string) => void }) {
   const tr = useT();
   const [confirm, setConfirm] = useState(false);
   const c = counts(d);
@@ -322,13 +327,13 @@ export function DiscussionBanner({ discussion: d, queued, request, onGo, onCance
         </span>
         {d.state === "active" ? (
           confirm ? (
-            <span role="group" aria-label={tr("app.discussion.confirmCancel", { count: d.points.length })} className="flex flex-wrap items-center gap-1.5">
+            <span role="group" aria-label={tr("app.discussion.confirmCancel", { count: d.points.length })} className="flex basis-full flex-wrap items-center gap-1.5">
               <span className="text-[12px]">{tr("app.discussion.confirmCancel", { count: d.points.length })}</span>
               <Button variant="destructive" size="sm" className={BTN} onClick={() => void run("discussion.cancel")}>
                 {tr("app.discussion.cancel")}
               </Button>
               <Button variant="ghost" size="sm" className={BTN} onClick={() => setConfirm(false)}>
-                {tr("app.discussion.confirmNo")}
+                {tr("app.discussion.cancelEdit")}
               </Button>
             </span>
           ) : (
@@ -351,7 +356,16 @@ export function DiscussionBanner({ discussion: d, queued, request, onGo, onCance
         )}
       </div>
       {d.state === "active" && <p className="text-[12px] text-muted-foreground">{tr("app.discussion.helper")}</p>}
-      {d.notice && <p className="text-[12px] text-warning [overflow-wrap:anywhere]">{d.notice}</p>}
+      {d.notice && (
+        <p className="flex flex-wrap items-center gap-2 text-[12px] text-warning [overflow-wrap:anywhere]">
+          {d.notice}
+          {d.state === "active" && d.carry && onRestoreCarry && (
+            <Button variant="secondary" size="sm" className={BTN} onClick={onRestoreCarry}>
+              {tr("app.discussion.putBack")}
+            </Button>
+          )}
+        </p>
+      )}
     </section>
   );
 }
@@ -374,7 +388,7 @@ export function DiscussionRow({ text }: { text: string }) {
   const body = useId();
   const tag = discussionTag(text);
   const rows = parseAnnounce(text);
-  const label = tag?.update !== undefined ? tr("app.discussion.rowUpdate", { count: tag.points }) : tr("app.discussion.row", { count: tag?.points ?? rows.length });
+  const label = tag?.update !== undefined ? tr("app.discussion.rowUpdate") : tr("app.discussion.banner", { count: tag?.points ?? rows.length });
   return (
     <div className="mt-3" data-testid="discussion-row">
       <button type="button" aria-expanded={open} aria-controls={body} onClick={() => setOpen(!open)} className={`flex min-h-8 w-full min-w-0 items-center gap-2 rounded-md px-1 text-left hover:bg-muted ${RING}`}>
@@ -393,6 +407,40 @@ export function DiscussionRow({ text }: { text: string }) {
             ))}
           </dl>
         )}
+      </div>
+    </div>
+  );
+}
+
+/** Starting a Discussion on another reply while one is active (docs/spec.md "Discussion mode"): End it first, or give up. */
+export function SwitchDiscussionDialog({ onConfirm, onCancel }: { onConfirm: () => void; onCancel: () => void }) {
+  const tr = useT();
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => ref.current?.focus(), []);
+  const title = useId();
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/60 p-4" onPointerDown={(e) => e.target === e.currentTarget && onCancel()}>
+      <div
+        ref={ref}
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby={title}
+        tabIndex={-1}
+        data-testid="switch-discussion"
+        className="flex w-[min(420px,100%)] flex-col gap-3 rounded-lg border bg-popover p-4 text-popover-foreground shadow-lg outline-none"
+        onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), onCancel())}
+      >
+        <p id={title} className="font-medium text-sm">
+          {tr("app.discussion.switchTitle")}
+        </p>
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button variant="ghost" className={BTN} onClick={onCancel}>
+            {tr("app.discussion.cancelEdit")}
+          </Button>
+          <Button className={BTN} onClick={onConfirm}>
+            {tr("app.discussion.switchConfirm")}
+          </Button>
+        </div>
       </div>
     </div>
   );

@@ -85,7 +85,7 @@ export function AsidePopup({ title, readOnly, minimized, rect, index, id, onRect
         onPointerUp={() => (drag.current = undefined)}
         onPointerCancel={() => (drag.current = undefined)}
       >
-        <span className="min-w-0 flex-1 truncate font-medium text-sm max-md:basis-full">{heading}</span>
+        <span className={`min-w-0 flex-1 truncate font-medium text-sm ${point ? "" : "max-md:basis-full"}`}>{heading}</span>
         {readOnly && !point && <Badge variant="secondary">{t("session.asidePopup.readOnly")}</Badge>}
         {!point && (
           <Button type="button" variant="secondary" size="sm" className="max-md:ml-auto max-md:h-11" onClick={onKeep}>

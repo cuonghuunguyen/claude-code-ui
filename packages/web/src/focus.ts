@@ -340,7 +340,7 @@ export function discussionRows(list: SessionListItem[], byOwner: Record<string, 
     if (s.archived) continue;
     for (const discussion of byOwner[s.id] ?? []) {
       const pending = discussion.points.filter((p) => p.status === "open" || p.status === "summarizing").length;
-      const edited = discussion.state === "sent" ? discussion.points.filter((p) => p.status === "done" && !!p.outcome && p.outcome !== p.sentOutcome).length : 0;
+      const edited = discussion.state === "sent" && discussion.sentAt !== undefined ? discussion.points.filter((p) => p.status === "done" && !!p.outcome && p.outcome !== p.sentOutcome).length : 0;
       if (discussion.state === "sent" && !edited) continue;
       rows.push({ sessionId: s.id, discussion, points: discussion.points.length, pending, edited });
     }

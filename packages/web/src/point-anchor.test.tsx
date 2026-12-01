@@ -38,7 +38,7 @@ it("paints a Point's excerpt with the open highlight, and the panel says when an
   const d = disc(["option A", "not in the reply"]);
   const el = await render(
     <>
-      <PointAnchor ownerId="s" partId="m:0" title="T" discussion={d} request={request} onOpenPoint={vi.fn()}>
+      <PointAnchor ownerId="s" partId="m:0" title="T" discussions={[d]} request={request} onOpenPoint={vi.fn()}>
         <div data-testid="assistant-text"><p>Use option A for the cache.</p></div>
       </PointAnchor>
       <DiscussionPanel discussion={d} request={request} onOpenPoint={vi.fn()} />

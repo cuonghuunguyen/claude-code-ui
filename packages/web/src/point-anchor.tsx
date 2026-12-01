@@ -1,12 +1,9 @@
 // A reply with excerpt Points (docs/spec.md "Discussion mode"): paints them, opens the outcome popover on hover (fine pointer) or tap, and offers Discuss on a selection.
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { createPortal } from "react-dom";
-import { MessagesSquareIcon, SquareArrowOutUpRightIcon } from "lucide-react";
+import { MessagesSquareIcon } from "lucide-react";
 import type { Discussion, DiscussionPoint } from "@claude-ui/protocol";
 import { Button } from "@/components/ui/button";
-import { MessageResponse } from "@/components/ai-elements/message";
-import { RING } from "./back-panel.tsx";
-import { StatusIcon } from "./discussion-panel.tsx";
+import { OutcomePopover } from "./outcome-popover.tsx";
 import { useT } from "./i18n.ts";
 import { clear, highlightsSupported, paint, pointAt, setMissing, type Painted } from "./point-highlights.ts";
 import { anchorOf, resolve } from "./text-anchor.ts";
@@ -19,12 +16,12 @@ const HOVER_CLOSE_MS = 150;
 const finePointer = () => !!window.matchMedia?.("(hover: hover) and (pointer: fine)").matches;
 
 /** Wraps one turn-end reply: `data-discuss-part` lets the selection button find it. */
-export function PointAnchor({ ownerId, partId, title, discussion, request, onOpenPoint, onNotice, children }: { ownerId: string; partId: string; title: string; discussion?: Discussion; request: (m: Record<string, unknown>) => Promise<unknown>; onOpenPoint: (p: DiscussionPoint) => void; onNotice?: (m: string) => void; children: ReactNode }) {
+export function PointAnchor({ ownerId, partId, title, discussions, request, onOpenPoint, onNotice, children }: { ownerId: string; partId: string; title: string; discussions?: Discussion[]; request: (m: Record<string, unknown>) => Promise<unknown>; onOpenPoint: (p: DiscussionPoint) => void; onNotice?: (m: string) => void; children: ReactNode }) {
   const root = useRef<HTMLDivElement>(null);
   const painted = useRef<Painted[]>([]);
   const [open, setOpen] = useState<{ pointId: string; rect: DOMRect }>();
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const points = discussion?.points;
+  const points = discussions?.flatMap((d) => d.points);
   const sig = JSON.stringify(points?.map((p) => [p.id, p.status, p.anchor]));
   // Resolve and paint on a change of the Points and after every DOM change of the reply (a markdown re-render).
   useEffect(() => {
@@ -56,7 +53,8 @@ export function PointAnchor({ ownerId, partId, title, discussion, request, onOpe
     const p = pointAt(painted.current, x, y);
     return p && { pointId: p.pointId, rect: p.range.getBoundingClientRect() };
   };
-  const point = open && points?.find((p) => p.id === open.pointId);
+  const owner = open && discussions?.find((d) => d.points.some((p) => p.id === open.pointId));
+  const point = owner?.points.find((p) => p.id === open?.pointId);
   return (
     <div
       ref={root}
@@ -76,11 +74,11 @@ export function PointAnchor({ ownerId, partId, title, discussion, request, onOpe
       }}
     >
       {children}
-      {open && point && (
+      {open && point && owner && (
         <OutcomePopover
           point={point}
           rect={open.rect}
-          discussion={discussion!}
+          discussion={owner}
           request={request}
           onOpen={() => (setOpen(undefined), onOpenPoint(point))}
           onClose={() => setOpen(undefined)}
@@ -89,53 +87,6 @@ export function PointAnchor({ ownerId, partId, title, discussion, request, onOpe
         />
       )}
     </div>
-  );
-}
-
-/** The outcome of a Point over its highlight: status, outcome, Open discussion, Skip or Include. Esc closes. */
-function OutcomePopover({ point: p, rect, discussion: d, request, onOpen, onClose, onNotice, keep }: { point: DiscussionPoint; rect: DOMRect; discussion: Discussion; request: (m: Record<string, unknown>) => Promise<unknown>; onOpen: () => void; onClose: () => void; onNotice?: (m: string) => void; keep: () => void }) {
-  const tr = useT();
-  const ref = useRef<HTMLDivElement>(null);
-  const coarse = !!window.matchMedia?.("(pointer: coarse)").matches;
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => e.key === "Escape" && (e.stopPropagation(), onClose());
-    const down = (e: Event) => !ref.current?.contains(e.target as Node) && onClose();
-    window.addEventListener("keydown", key, true);
-    window.addEventListener("pointerdown", down, true);
-    ref.current?.focus();
-    return () => (window.removeEventListener("keydown", key, true), window.removeEventListener("pointerdown", down, true));
-  }, [onClose]);
-  const place = menuPosition(rect, { width: window.innerWidth, height: window.innerHeight }, true, 360);
-  const run = (type: string, extra: Record<string, unknown> = {}) => request({ type, id: d.id, pointId: p.id, ...extra }).then(onClose, (e: Error) => void onNotice?.(e.message));
-  return createPortal(
-    <div
-      ref={ref}
-      role="dialog"
-      aria-label={tr(`app.discussion.status.${p.status}`)}
-      tabIndex={-1}
-      data-testid="outcome-popover"
-      onPointerEnter={keep}
-      className={`fixed z-50 flex w-[min(360px,calc(100vw-32px))] flex-col gap-2 rounded-lg bg-popover p-3 text-popover-foreground shadow-md ring-1 ring-border outline-none ${coarse ? "max-sm:inset-x-4 max-sm:bottom-4 max-sm:top-auto max-sm:w-auto max-sm:translate-x-0" : ""}`}
-      style={coarse && window.innerWidth < 640 ? { left: 16, right: 16, bottom: 16 } : place}
-    >
-      <p className="flex items-center gap-2 text-[13px] font-[530]">
-        <StatusIcon status={p.status} />
-        {tr(`app.discussion.status.${p.status}`)}
-      </p>
-      {p.status === "done" && p.outcome ? <MessageResponse className="text-sm leading-[1.6] [overflow-wrap:anywhere]">{p.outcome}</MessageResponse> : p.status === "failed" ? <p className="text-[13px] text-destructive">{tr("app.discussion.failed", { reason: p.error ?? "" })}</p> : p.status === "open" ? <p className="text-[13px] text-muted-foreground">{tr("app.discussion.noOutcome")}</p> : null}
-      <div className="flex flex-wrap gap-2">
-        <Button size="sm" variant="secondary" className={`max-md:h-11 ${RING}`} onClick={onOpen}>
-          <SquareArrowOutUpRightIcon aria-hidden />
-          {tr("app.discussion.openPoint")}
-        </Button>
-        {p.status !== "summarizing" && (
-          <Button size="sm" variant="ghost" className={`max-md:h-11 ${RING}`} onClick={() => void run("discussion.skip", { skipped: p.status !== "skipped" })}>
-            {tr(p.status === "skipped" ? "app.discussion.include" : "app.discussion.skip")}
-          </Button>
-        )}
-      </div>
-    </div>,
-    document.body,
   );
 }
 

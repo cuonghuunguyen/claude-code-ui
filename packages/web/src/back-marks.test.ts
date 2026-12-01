@@ -82,3 +82,14 @@ describe("store", () => {
     off();
   });
 });
+
+it("the agent's reply and tool calls after an announce or update turn stay in the timeline; a brief and an outcome turn still fold", { tags: ["regression"] }, () => {
+  const announce = { kind: "part", part: { type: "user_text", id: "u1", text: '<claude-ui-discussion id="d1" points="1"/>\nx\n1. On your whole reply\n   Outcome: Use A.\nUser message:\nNow implement it', images: [] } };
+  const turn = (id: string) => [{ kind: "part", part: { type: "assistant_text", id: `a${id}`, text: "OK" } }, { kind: "part", part: { type: "tool_call", id: `t${id}` } }, { kind: "part", part: { type: "turn_result", id: `r${id}` } }];
+  const shown = (items: unknown[]) => foldBriefTurns(items as never[]).items.map((i: any) => i.part.id);
+  expect(shown([announce, ...turn("1")])).toEqual(["u1", "a1", "t1", "r1"]);
+  const brief = { kind: "part", part: { type: "user_text", id: "b1", text: '<claude-ui-brief part="m:0"/>', images: [] } };
+  const outcome = { kind: "part", part: { type: "user_text", id: "o1", text: '<claude-ui-outcome point="p1"/>', images: [] } };
+  expect(shown([brief, ...turn("2")])).toEqual(["b1", "r2"]);
+  expect(shown([outcome, ...turn("3")])).toEqual(["o1", "r3"]);
+});

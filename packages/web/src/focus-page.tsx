@@ -376,7 +376,7 @@ export function FocusPage({ list, views, worktrees, waiting, selected, onSelect,
               <h2 id="focus-discussions" className="mb-1.5 px-1 font-medium text-muted-foreground text-xs">{t("app.discussion.focusHeading", { count: talks.length })}</h2>
               <ul className="flex flex-col gap-1.5">
                 {talks.map((r) => (
-                  <DiscussionRowView key={`${r.sessionId}:${r.discussion.id}`} row={r} title={titleOf(r.sessionId)} now={now} onOpen={() => onOpenDiscussion?.(r.sessionId, r.discussion.partId)} onAct={(type) => void onDiscussion?.({ type, sessionId: r.sessionId, id: r.discussion.id })} />
+                  <DiscussionRowView key={`${r.sessionId}:${r.discussion.id}`} row={r} title={titleOf(r.sessionId)} now={now} onOpen={() => onOpenDiscussion?.(r.sessionId, r.discussion.partId)} onAct={(type) => void onDiscussion?.({ type, sessionId: r.sessionId, id: r.discussion.id })?.catch?.(() => {})} />
                 ))}
               </ul>
             </section>

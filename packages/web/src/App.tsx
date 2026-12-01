@@ -152,9 +152,10 @@ import { AsideAsk } from "./aside-ask.tsx";
 import { AsidePopup } from "./aside-popup.tsx";
 import { isClearCommand } from "./clear.ts";
 import { asideItem, clampRect, defaultRect, raise, setMinimized, type AsideState, type PointDraft } from "./aside.ts";
-import { DiscussSelection, PointAnchor } from "./point-anchor.tsx";
-import { DiscussButton, DiscussionBanner, DiscussionPanel, DiscussionRow, DraftPointBody, OutcomeRow, PointFooter } from "./discussion-panel.tsx";
-import { discussionOf, excerptOf, foldedTag, openDiscussion, pointBySession, pointTag, questionOf, useDiscussions } from "./discussions.ts";
+import { DiscussSelection, PointAnchor, DiscussionBanner, SwitchDiscussionDialog, DiscussionPanel, DiscussionRow, DraftPointBody, OutcomeRow, PointFooter } from "./discussion-lazy.tsx";
+import { DiscussButton } from "./discuss-button.tsx";
+import { getDiscussions } from "./discussions.ts";
+import { carriedOf, discussionOf, discussionsOfPart, excerptOf, foldedTag, openDiscussion, pointBySession, pointTag, questionOf, useDiscussions } from "./discussions.ts";
 import { phaseOf, useJustFinished, useRootLifecycle } from "./lifecycle.ts";
 import { nextWaiting, waitingCount, waitingRequests, waitingStatus } from "./focus.ts";
 import { useAppIcon, useAppName } from "./app-icon.ts";
@@ -195,7 +196,7 @@ import { applySettingsChanged, fromSettingsGet, publishSettings, type SettingsVi
 import { projectLabel, saveLabel, useLabels } from "./labels.ts";
 import { ENGINE_ICON, ENGINE_NAME, EngineTag } from "./engine-tag.tsx";
 import { BackButton, BackPanel, BackReminderCards, BriefRow } from "./back-panel.tsx";
-import { briefTag, foldBriefTurns, markFields, markOf, staleTurns, useBack } from "./back-marks.ts";
+import { briefTag, foldBriefTurns, markFields, markOf, staleTurns, turnReplies, useBack } from "./back-marks.ts";
 import { ProjectPicker } from "./project-picker.tsx";
 import { SideBadge, SideLabel, SideState, sideLookup } from "./sides.tsx";
 import { applyListReply } from "./list-delta.ts";
@@ -1141,6 +1142,13 @@ export function App() {
   }
   /** Discussion mode: Discuss on a reply (or a selection of it) opens a draft Point popup; its first question creates the Point (docs/spec.md "Discussion mode"). */
   function startPointDraft(ownerId: string, draft: PointDraft) {
+    // One active Discussion per session: another reply asks to end the active one first.
+    const active = getDiscussions()[ownerId]?.find((d) => d.state === "active");
+    if (active && active.partId !== draft.partId) return setSwitching({ ownerId, draft, id: active.id });
+    openPointDraft(ownerId, draft);
+  }
+  const [switching, setSwitching] = useState<{ ownerId: string; draft: PointDraft; id: string }>();
+  function openPointDraft(ownerId: string, draft: PointDraft) {
     const id = `draft:${ownerId}:${Date.now()}`;
     setAsides((a) => [...a, { id, ownerId, title: draft.title, from: "", minimized: false, readOnly: true, draft }]);
     setAsideFocused(id);
@@ -1150,7 +1158,9 @@ export function App() {
     const a = asidesRef.current.find((x) => x.id === draftId);
     if (!a?.draft) return;
     if (statusRef.current !== "connected") throw new Error(`the daemon is ${statusRef.current}`);
-    const r = await client.current!.request<DiscussionPointResult>({ type: "discussion.point", sessionId: a.ownerId, partId: a.draft.partId, title: a.draft.title, text, ...(a.draft.anchor && { anchor: a.draft.anchor }), ...(a.draft.reply && { reply: a.draft.reply }) });
+    const r = await client.current!.request<DiscussionPointResult>({ type: "discussion.point", sessionId: a.ownerId, partId: a.draft.partId, title: a.draft.title, text, ...(a.draft.anchor && { anchor: a.draft.anchor }), ...(a.draft.reply && { reply: a.draft.reply }) }).catch((e: RequestError) => {
+      throw e.code === "discussion_active" ? new Error(tr("app.discussion.switchTitle")) : e;
+    });
     const id = r.session.id;
     setInfos((i) => ({ ...i, [id]: r.session }));
     setTitles((t) => ({ ...t, [id]: cleanTitle(r.point.title) }));
@@ -4513,7 +4523,7 @@ export function App() {
                   onBack={(m) => client.current!.request(m as never)}
                   discussions={discussions}
                   onOpenDiscussion={(sessionId, partId) => openDiscussionPanel(sessionId, partId)}
-                  onDiscussion={(m) => client.current!.request(m as never)}
+                  onDiscussion={(m) => client.current!.request(m as never).catch((e: Error) => setToast(e.message))}
                 />
               )}
               {!(layout.side === "left" && lg) && (
@@ -4725,6 +4735,16 @@ export function App() {
           else (setInsert(q), setPane("session"));
         }}
       />
+      {switching && (
+        <SwitchDiscussionDialog
+          onCancel={() => setSwitching(undefined)}
+          onConfirm={() => {
+            const s = switching;
+            setSwitching(undefined);
+            void client.current!.request({ type: "discussion.end", sessionId: s.ownerId, id: s.id }).then(() => openPointDraft(s.ownerId, s.draft), (e: Error) => setToast(e.message));
+          }}
+        />
+      )}
       <DiscussSelection
         onDiscuss={(ownerId, draft) => startPointDraft(ownerId, draft)}
       />
@@ -5806,6 +5826,8 @@ export function SessionPane({
   // GH-622: a brief turn (tagged prompt) shows as one collapsed row; its own text and tools are folded into it.
   const folded = useMemo(() => foldBriefTurns(baseItems), [baseItems]);
   const shownItems = folded.items;
+  // Turn-end replies (Discussion mode): the reply row is wrapped for highlights and the selection button, whatever follows it (the turn's result footer).
+  const replies = useMemo(() => turnReplies(shownItems, view.state === "running" || view.state === "needs_input" || !!view.externalTurn), [shownItems, view.state, view.externalTurn]);
   const backMarks = useBack();
   const discussionsAll = useDiscussions();
   const discussion = onDiscussion && onDiscussStart && onOpenPoint ? { request: onDiscussion, onStart: onDiscussStart, onOpenPoint } : undefined;
@@ -6020,7 +6042,11 @@ export function SessionPane({
               foldedTag(item.part.text) === "outcome" ? (
                 <OutcomeRow answer={folded.answers.get(item.part.id)} />
               ) : foldedTag(item.part.text) === "discussion" ? (
-                <DiscussionRow text={item.part.text} />
+                <>
+                  <DiscussionRow text={item.part.text} />
+                  {/* The message the user typed with it is a normal bubble; the agent's reply below stays in the timeline. */}
+                  {carriedOf(item.part.text) && <UserMessage part={{ ...item.part, id: `${item.part.id}:carry`, text: carriedOf(item.part.text)!, images: [] }} view={view} index={index + 1} actions={null} />}
+                </>
               ) : (
                 <BriefRow answer={folded.answers.get(item.part.id)} />
               )
@@ -6082,12 +6108,12 @@ export function SessionPane({
             );
             const part = item.kind === "part" ? item.part : undefined;
             const mark = part?.type === "assistant_text" ? markOf(backMarks, session.id, part.id) : undefined;
-            const discussed = part?.type === "assistant_text" && discussion ? discussionOf(discussionsAll, session.id, part.id) : undefined;
+            const discussed = part?.type === "assistant_text" && discussion ? discussionsOfPart(discussionsAll, session.id, part.id) : [];
             // A turn-end reply of a session that can fork carries its Points' highlights and takes a selection as a Point (`data-discuss-part`).
-            const replyD = part?.type === "assistant_text" && copyText && discussion ? markFields(shownItems, index) : undefined;
+            const replyD = part?.type === "assistant_text" && discussion ? replies.get(part.id) : undefined;
             const anchored =
-              replyD && discussion && replyD.partId === part!.id ? (
-                <PointAnchor ownerId={session.id} partId={replyD.partId} title={replyD.title} discussion={discussed} request={(m) => discussion.request({ ...m, sessionId: session.id })} onOpenPoint={(p) => discussion.onOpenPoint(p)} onNotice={onNotice}>
+              replyD && discussion ? (
+                <PointAnchor ownerId={session.id} partId={replyD.partId} title={replyD.title} discussions={discussed} request={(m) => discussion.request({ ...m, sessionId: session.id })} onOpenPoint={(p) => discussion.onOpenPoint(p)} onNotice={onNotice}>
                   {row}
                 </PointAnchor>
               ) : (
@@ -6109,15 +6135,18 @@ export function SessionPane({
             ) : (
               anchored
             );
-            const shownRow = discussed ? (
+            const shownRow = discussed.length ? (
               <>
                 {withBack}
-                <DiscussionPanel
-                  discussion={discussed}
-                  request={(m) => discussion!.request({ ...m, sessionId: session.id })}
-                  onOpenPoint={(p) => discussion!.onOpenPoint(p)}
-                  onNotice={onNotice}
-                />
+                {discussed.map((d) => (
+                  <DiscussionPanel
+                    key={d.id}
+                    discussion={d}
+                    request={(m) => discussion!.request({ ...m, sessionId: session.id })}
+                    onOpenPoint={(p) => discussion!.onOpenPoint(p)}
+                    onNotice={onNotice}
+                  />
+                ))}
               </>
             ) : (
               withBack
@@ -6143,7 +6172,7 @@ export function SessionPane({
                   {reply && discussion && (
                     <DiscussButton
                       partId={reply.partId}
-                      points={discussionOf(discussionsAll, session.id, reply.partId)?.points.length ?? 0}
+                      points={openDiscussion(discussionsAll, session.id)?.partId === reply.partId ? openDiscussion(discussionsAll, session.id)!.points.length : 0}
                       onStart={() => discussion.onStart({ partId: reply.partId, title: reply.title, reply: copyText.slice(0, 4000) })}
                       onGo={() => {
                         const el = [...document.querySelectorAll<HTMLElement>("[data-discussion-panel]")].find((e) => e.dataset.discussionPanel === reply.partId);
@@ -6213,6 +6242,9 @@ export function SessionPane({
                   el?.scrollIntoView({ block: "nearest", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
                   el?.focus({ preventScroll: true });
                 }}
+                onRestoreCarry={() =>
+                  void discussion.request({ type: "discussion.cancelSend", sessionId: session.id, id: openD.id }).then((r) => setTakeBack({ key: pendingKey(), text: (r as { carry?: string }).carry ?? "", images: [] }), () => {})
+                }
                 onCancelSend={() => {
                   const it = view.queue?.items.find((i) => i.discussion);
                   if (it) chipAction(it.id, "edit");

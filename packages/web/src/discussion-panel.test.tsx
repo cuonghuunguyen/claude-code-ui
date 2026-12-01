@@ -4,8 +4,10 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Discussion, DiscussionPoint } from "@claude-ui/protocol";
-import { DiscussButton, DiscussionBanner, DiscussionPanel, DiscussionRow, DraftPointBody, PointFooter } from "./discussion-panel.tsx";
-import { foldedTag, questionOf } from "./discussions.ts";
+import { DiscussButton } from "./discuss-button.tsx";
+import { DiscussionBanner, DiscussionPanel, DiscussionRow, DraftPointBody, PointFooter, SwitchDiscussionDialog } from "./discussion-panel.tsx";
+import { carriedOf, discussionsOfPart, editedSinceSent, foldedTag, openDiscussion, questionOf } from "./discussions.ts";
+import { QueueChips } from "./queue-chips.tsx";
 
 let unmount = () => {};
 afterEach(() => unmount());
@@ -36,7 +38,7 @@ it("the Discuss button starts a Discussion; with Points it only goes to the pane
   expect(onStart).toHaveBeenCalledTimes(1);
   unmount();
   const el2 = await render(<DiscussButton partId="m1:0" points={2} onStart={onStart} onGo={onGo} />);
-  expect(el2.querySelector("button")!.textContent).toContain("Discussion: 2 points, go to the panel");
+  expect(el2.querySelector("button")!.textContent).toContain("Go to the discussion panel");
   await click(el2.querySelector("button"));
   expect(onGo).toHaveBeenCalledTimes(1);
   expect(onStart).toHaveBeenCalledTimes(1);
@@ -110,7 +112,7 @@ it("a draft Point sends its first question on Enter and shows the failure", asyn
   const onSend = vi.fn().mockRejectedValueOnce(new Error("aside_unavailable")).mockResolvedValue(undefined);
   const el = await render(<DraftPointBody onSend={onSend} />);
   const area = el.querySelector("textarea")!;
-  expect(el.textContent).toContain("The outcome goes to the main chat when you end the discussion.");
+  expect(el.textContent).toContain("Its outcome goes to the main chat when the discussion ends.");
   expect(buttonNamed(el, /^Ask$/)!.hasAttribute("disabled")).toBe(true);
   await typeInto(area, "why A?");
   await click(buttonNamed(el, /^Ask$/));
@@ -137,6 +139,8 @@ it("tags fold and the Point's first prompt shows only the question", () => {
   expect(foldedTag("hello")).toBeUndefined();
   expect(questionOf('<claude-ui-point id="p1"/>\nSide discussion about this part of your reply:\n"""\nq\n"""\nThe user\'s question:\nwhy A?')).toBe("why A?");
   expect(questionOf("plain")).toBe("plain");
+  expect(carriedOf('<claude-ui-discussion id="d" points="1"/>\nx\nUser message:\nNow implement it')).toBe("Now implement it");
+  expect(carriedOf('<claude-ui-discussion id="d" points="1"/>\nx')).toBeUndefined();
 });
 
 const banner = (d: Discussion, o: Partial<Parameters<typeof DiscussionBanner>[0]> = {}) => <DiscussionBanner discussion={d} queued={false} request={vi.fn(async () => ({}))} onGo={vi.fn()} onCancelSend={vi.fn()} {...o} />;
@@ -150,7 +154,7 @@ it("banner of an active Discussion: counters, End sends discussion.end, Cancel a
   await click(buttonNamed(el, /^End discussion$/));
   expect(request).toHaveBeenLastCalledWith({ type: "discussion.end", id: "d1" });
   await click(buttonNamed(el, /^Cancel discussion$/));
-  expect(el.textContent).toContain("Cancel the discussion? All 2 points and their outcomes are removed; nothing is sent.");
+  expect(el.textContent).toContain("Cancel the discussion? Its points and outcomes are removed; nothing is sent.");
   expect(request).toHaveBeenCalledTimes(1);
   await click([...el.querySelectorAll("button")].filter((b) => /^Cancel discussion$/.test(b.textContent ?? "")).at(-1));
   expect(request).toHaveBeenLastCalledWith({ type: "discussion.cancel", id: "d1" });
@@ -159,7 +163,7 @@ it("banner of an active Discussion: counters, End sends discussion.end, Cancel a
 it("banner while ending: writing outcomes, then queued; Cancel send", async () => {
   const onCancelSend = vi.fn();
   const el = await render(banner(disc([point({ status: "summarizing" })], { state: "ending" }), { onCancelSend }));
-  expect(el.textContent).toContain("Writing 1 outcome… sends when ready");
+  expect(el.textContent).toContain("Writing outcomes (1)… sends when ready");
   await click(buttonNamed(el, /^Cancel send$/));
   expect(onCancelSend).toHaveBeenCalled();
   unmount();
@@ -178,5 +182,50 @@ it("the announce turn is one collapsed row that expands to excerpt and outcome p
   expect([...el.querySelectorAll("dd")].map((d) => d.textContent)).toEqual(["Use A. / Keep B.", "No decision."]);
   unmount();
   const el2 = await render(<DiscussionRow text={'<claude-ui-discussion id="d1" points="1" update="1"/>\nx'} />);
-  expect(el2.textContent).toContain("Discussion update: 1 point");
+  expect(el2.textContent).toContain("Discussion update");
+});
+
+it("a Discussion that ended with nothing to send says so: no 'Sent' time, no Send update, no 'edited since sent'", { tags: ["regression"] }, async () => {
+  const d = disc([point({ status: "done", outcome: "late" })], { state: "sent" });
+  const el = await render(panel(d));
+  expect(el.textContent).toContain("Ended, nothing to send");
+  expect(el.textContent).not.toContain("Sent ");
+  expect(buttonNamed(el, /^Send update$/)).toBeUndefined();
+  expect(editedSinceSent(d, d.points[0]!)).toBe(false);
+});
+
+it("Cancel discussion's confirm sits on its own line (the title keeps its width)", { tags: ["regression"] }, async () => {
+  const el = await render(banner(disc([point()])));
+  await click(buttonNamed(el, /^Cancel discussion$/));
+  expect(el.querySelector('[role="group"]')!.className).toContain("basis-full");
+});
+
+it("after a restart the interrupted message is offered back; the two Cancel send controls have different names", { tags: ["regression"] }, async () => {
+  const onRestoreCarry = vi.fn();
+  const el = await render(banner(disc([point({ status: "done", outcome: "x" })], { carry: "my long message", notice: "Sending was interrupted by a restart. Press End again; your message was not sent." }), { onRestoreCarry }));
+  await click(buttonNamed(el, /Put my message back/));
+  expect(onRestoreCarry).toHaveBeenCalled();
+  unmount();
+  const chips = await render(<QueueChips items={[{ id: "i1", text: "", imageCount: 0, discussion: { points: 1, waiting: false } }]} onSendNow={vi.fn()} onEdit={vi.fn()} onDelete={vi.fn()} onEmpty={vi.fn()} />);
+  const ending = await render(banner(disc([point({ status: "done", outcome: "x" })], { state: "ending" }), { queued: true }));
+  const names = [...chips.querySelectorAll("button"), ...ending.querySelectorAll("button")].map((b) => b.getAttribute("aria-label") ?? b.textContent).filter((n) => /Cancel (the queued discussion )?send/i.test(n ?? ""));
+  expect(names).toHaveLength(2);
+  expect(new Set(names).size).toBe(2);
+});
+
+it("starting a Discussion on another reply asks to end the active one first; the pure rules: the active one wins, a reply can have a sent and a new Discussion", async () => {
+  const onConfirm = vi.fn();
+  const onCancel = vi.fn();
+  const el = await render(<SwitchDiscussionDialog onConfirm={onConfirm} onCancel={onCancel} />);
+  expect(el.querySelector('[role="alertdialog"]')!.textContent).toContain("End the discussion on the other reply first?");
+  await click(buttonNamed(el, /^End and start$/));
+  expect(onConfirm).toHaveBeenCalled();
+  await click(buttonNamed(el, /^Cancel$/));
+  expect(onCancel).toHaveBeenCalled();
+  const sent = disc([point()], { id: "dS", state: "sent", sentAt: 1 });
+  const active = disc([point({ id: "p9" })], { id: "dA" });
+  const waiting = disc([point({ id: "p8" })], { id: "dE", state: "ending", partId: "m2:0" });
+  expect(openDiscussion({ s: [waiting, active] }, "s")?.id).toBe("dA");
+  expect(openDiscussion({ s: [waiting] }, "s")?.id).toBe("dE");
+  expect(discussionsOfPart({ s: [active, sent] }, "s", "m1:0").map((d) => d.id)).toEqual(["dS", "dA"]);
 });
