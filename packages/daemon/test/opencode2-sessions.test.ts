@@ -794,6 +794,9 @@ describe("OpenCode 2 sessions: rename, archive, delete and Aside", { timeout: TE
     const d = await owned([msg("msg_u1", "user", { text: "remember ZEBRA-7781" }), msg("msg_a1", "assistant", { ...done, content: [{ type: "text", text: "ok" }] })]);
     const r = await d.ok({ type: "session.quickCompact", sessionId: "ses_own" });
     expect(r.session.id).not.toBe("ses_own");
+    // The source is archived (no background task): nothing is deleted, only `archived` is set.
+    expect(r.source).toBe("archived");
+    expect(d.requests("PATCH", "/api/session/ses_own").map((x) => x.body).filter((b) => "archived" in b)).toEqual([{ archived: true }]);
     const sent = d.requests("POST", new RegExp(`/api/session/${r.session.id}/synthetic$`));
     expect(sent).toHaveLength(1);
     expect(sent[0]!.body).toMatchObject({ resume: false, metadata: { source: "quick-compact" } });

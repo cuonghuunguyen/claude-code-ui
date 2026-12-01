@@ -26,6 +26,8 @@ export type Link = { coordinatorId?: string; name?: string; cwd?: string; port?:
   forkOf?: { sessionId: string; callId: string; prefix: number };
   /** OpenCode inline task (docs/spec.md "Inline tasks"): the OpenCode session that is the inline run of `callId` of session `sessionId`. The list hides it; it is deleted with its parent; its steps show under the call after a reload. */
   inlineOf?: { sessionId: string; callId: string; /** Call ids of the inline session the user denied (OpenCode stores them as aborted). */ denied?: string[] };
+  /** Quick compact into a new session while a background task runs: archive this source session when its last background task ends (compact-archive.ts). Cleared by an archive op or a user prompt. */
+  archiveWhenIdle?: true;
   /** GH-574: worker_start / worker_keep_open keepOpen: no auto-close after a turn. */
   keepOpen?: true;
   /** GH-851: a coordinator's open detached questions (question parts): restored as open cards after a daemon restart, dropped once the answer is delivered. */

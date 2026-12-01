@@ -48,10 +48,10 @@ function parseKnown(v: unknown): Map<string, string> | undefined | null {
   return out;
 }
 
-export type SessionsAreaContext = Pick<DaemonContext, "sessions" | "findSession" | "restoreRefusal" | "locate" | "titleOf" | "list" | "listVersions" | "sessionIds" | "catalogues" | "rememberEngine" | "rememberLastUsed" | "addProject" | "projects" | "allowed" | "inside" | "refused" | "isRemoving" | "deleting" | "uploads" | "firstSend" | "localFiles" | "localFilesCache" | "mirror" | "holds" | "unhold" | "queue" | "sendPrompt" | "runBash" | "autoContinue" | "briefDropped" | "briefFailed" | "startBrief" | "dropQueuedBrief" | "asideOf" | "settings" | "saveSettings" | "orchestration" | "deleteSessionById" | "appSettings" | "broadcast" | "broadcastSettings" | "clock" | "perfMon" | "logEpoch" | "media" | "checkArtifact" | "readArtifactPiece" | "scratchpadRoot" | "within" | "transcripts" | "transcriptCwd" | "sessionCwd" | "projectsDir" | "port"> & { opts: Pick<DaemonContext["opts"], "attached" | "replayMaxEvents"> };
+export type SessionsAreaContext = Pick<DaemonContext, "sessions" | "findSession" | "restoreRefusal" | "locate" | "titleOf" | "list" | "listVersions" | "sessionIds" | "catalogues" | "rememberEngine" | "rememberLastUsed" | "addProject" | "projects" | "allowed" | "inside" | "refused" | "isRemoving" | "deleting" | "uploads" | "firstSend" | "localFiles" | "localFilesCache" | "mirror" | "holds" | "unhold" | "queue" | "sendPrompt" | "runBash" | "autoContinue" | "compactArchive" | "briefDropped" | "briefFailed" | "startBrief" | "dropQueuedBrief" | "asideOf" | "settings" | "saveSettings" | "orchestration" | "deleteSessionById" | "appSettings" | "broadcast" | "broadcastSettings" | "clock" | "perfMon" | "logEpoch" | "media" | "checkArtifact" | "readArtifactPiece" | "scratchpadRoot" | "within" | "transcripts" | "transcriptCwd" | "sessionCwd" | "projectsDir" | "port"> & { opts: Pick<DaemonContext["opts"], "attached" | "replayMaxEvents"> };
 
 export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): Area<SessionsTypes> {
-  const { sessions, findSession, restoreRefusal, locate, titleOf, list, listVersions, sessionIds, catalogues, rememberEngine, rememberLastUsed, addProject, projects, allowed, inside, refused, isRemoving, deleting, uploads, firstSend, localFiles, localFilesCache, mirror, holds, unhold, queue, sendPrompt, runBash, autoContinue, briefDropped, briefFailed, startBrief, dropQueuedBrief, asideOf, settings, saveSettings, orchestration, deleteSessionById, appSettings, broadcast, broadcastSettings, clock, perfMon, logEpoch, media, checkArtifact, readArtifactPiece, scratchpadRoot, within, transcripts, transcriptCwd, sessionCwd, projectsDir, port, opts } = ctx;
+  const { sessions, findSession, restoreRefusal, locate, titleOf, list, listVersions, sessionIds, catalogues, rememberEngine, rememberLastUsed, addProject, projects, allowed, inside, refused, isRemoving, deleting, uploads, firstSend, localFiles, localFilesCache, mirror, holds, unhold, queue, sendPrompt, runBash, autoContinue, compactArchive, briefDropped, briefFailed, startBrief, dropQueuedBrief, asideOf, settings, saveSettings, orchestration, deleteSessionById, appSettings, broadcast, broadcastSettings, clock, perfMon, logEpoch, media, checkArtifact, readArtifactPiece, scratchpadRoot, within, transcripts, transcriptCwd, sessionCwd, projectsDir, port, opts } = ctx;
   const unsubscribes = new Map<string, () => void>();
   /** This connection's session feeds: events go to the socket while its buffer allows, else from the log later (feed.ts). */
   const feeds = createFeeds(conn.ws, (e) => conn.send(e));
@@ -260,6 +260,8 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     if (!Array.isArray(images) || !images.every((i) => imageBlock(i)))
       return r.fail("bad_images", "images must be base64 data URLs of type png, jpeg, gif or webp");
     if (typeof msg.text !== "string" || (!msg.text.trim() && !images.length)) return r.fail("bad_prompt", "empty prompt");
+    // The user went on working in a compacted source: archiving it later would surprise.
+    compactArchive.cancel(s.id);
     const { err, reply } = await sendOnce(firstSend, s.id, msg.once, async () => {
       const out: PromptResult = {};
       const e = await sendPrompt(s, msg.text, images, undefined, out);
@@ -599,6 +601,7 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     if (msg.type === "session.archive" && typeof msg.archived !== "boolean") return r.fail("bad_request", "archived must be a boolean");
     const at = await locate(msg.sessionId);
     if (!at) return r.fail("unknown_session", `no session ${msg.sessionId}`);
+    if (msg.type === "session.archive") compactArchive.cancel(msg.sessionId);
     try {
       const owner = catalogues.ownerOf(msg.sessionId, at.live);
       if (msg.type === "session.rename") await owner?.rename(msg.sessionId, at.cwd, title);
@@ -667,8 +670,10 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
       const now = source.info().state;
       if (now === "running" || now === "needs_input" || source.externalTurnRunning()) throw Object.assign(new Error("Turn running"), { code: "quick_compact_busy" });
       orchestration.handOver(source.id, id, true);
+      // Never throws: an archive failure must not delete the new session.
+      const archived = await compactArchive.settle(source);
       broadcast({ type: "sessions.changed" });
-      return r.reply({ session: s.info(), tokens: res.tokens, summarised: res.summarised, ...(res.fallback && { fallback: res.fallback }) } satisfies QuickCompactResult);
+      return r.reply({ session: s.info(), tokens: res.tokens, summarised: res.summarised, ...(res.fallback && { fallback: res.fallback }), ...(archived && { source: archived }) } satisfies QuickCompactResult);
     } catch (e) {
       if (id) {
         const err = await deleteSessionById(id, true).catch(() => undefined);
