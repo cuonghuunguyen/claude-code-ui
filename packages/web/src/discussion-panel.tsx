@@ -158,7 +158,7 @@ export function DiscussionPanel({ discussion: d, request, onOpenPoint, onNotice 
         <span id={head} className="font-[530] text-[13px]">
           {tr("app.discussion.heading", { count: d.points.length })}
         </span>
-        <span className="text-[11px] text-muted-foreground">{d.state === "sent" ? (d.sentAt === undefined ? tr("app.discussion.state.endedEmpty") : tr("app.discussion.state.sent", { time: clock(d.sentAt) })) : d.state === "ending" ? tr("app.discussion.state.ending") : ""}</span>
+        <span className="text-[11px] text-muted-foreground">{d.state === "sent" ? (d.sentAt === undefined ? (d.notice ?? tr("app.discussion.state.endedEmpty")) : tr("app.discussion.state.sent", { time: clock(d.sentAt) })) : d.state === "ending" ? tr("app.discussion.state.ending") : ""}</span>
         {d.state === "sent" && (d.points.some((p) => editedSinceSent(d, p)) || canSendOutcomes(d)) && (
           <Button size="sm" className={`ml-auto ${BTN}`} onClick={() => void request({ type: "discussion.update", id: d.id }).catch((e: Error) => void onNotice?.(e.message))}>
             {tr("app.discussion.sendUpdate")}
@@ -317,12 +317,12 @@ export function DiscussionBanner({ discussion: d, queued, request, onGo, onCance
     <section role="region" aria-label={tr("app.discussion.title")} data-discussion-banner className="flex flex-col gap-1.5 rounded-[10px] border-[0.5px] border-border bg-muted p-2.5">
       <div className="flex flex-wrap items-center gap-2">
         {d.state === "ending" ? <Spin /> : <MessagesSquareIcon aria-hidden className="size-4 shrink-0" />}
-        <span className="min-w-0 flex-1 text-[13px] [overflow-wrap:anywhere] max-md:basis-full">
+        <span className="min-w-fit max-w-full flex-1 text-[13px] [overflow-wrap:anywhere] max-md:basis-full">
           {d.state === "ending"
             ? queued && !waiting
               ? tr("app.discussion.bannerQueued")
               : tr("app.discussion.bannerEnding", { count: c.summarizing + c.open })
-            : d.state === "sent"
+            : d.state === "sent" && !d.notice && !canSendOutcomes(d)
               ? tr("app.discussion.state.endedEmpty")
               : tr("app.discussion.banner", { count: d.points.length })}
         </span>

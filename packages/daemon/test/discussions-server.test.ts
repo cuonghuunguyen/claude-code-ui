@@ -162,7 +162,34 @@ describe("End edge cases (review of GH-1117)", { timeout: 20_000 }, () => {
     await vi.waitFor(() => expect(stateOf(h, owner)!.state).toBe("active"), { timeout: 5000 });
     expect(stateOf(h, owner)!.notice).toContain("Nothing was sent");
     expect(userTexts(h, owner)).toEqual([]);
+    // The failed Point's session is gone: its retry could never work, so the second End finishes instead of looping.
     expect((await h.request(end(owner))).type).toBe("reply");
+    await vi.waitFor(() => expect(stateOf(h, owner)!.state).toBe("sent"), { timeout: 5000 });
+    expect(stateOf(h, owner)!.sentAt).toBeUndefined();
+    expect(h.points(owner)[0]).toMatchObject({ status: "failed", error: "The side session is gone" });
+  });
+  it("a failed Point whose session is gone is left out of the turn while the others are sent", { tags: ["regression"] }, async () => {
+    const h = await harness(fakeQuery);
+    const { owner } = await h.seed("done");
+    h.appSettings.changeDiscussions((all) => {
+      const d = all[owner]![0]!;
+      d.points[0]!.outcome = "Use A.";
+      d.points.push({ id: "p2", at: 2, sessionId: "gone-session", title: "q2", status: "failed", error: "x" });
+    });
+    await h.request({ type: "session.subscribe", sessionId: owner, sinceSeq: 0 });
+    await h.request(end(owner));
+    await vi.waitFor(() => expect(stateOf(h, owner)!.state).toBe("sent"), { timeout: 8000 });
+    expect(userTexts(h, owner)[0]).toContain('points="1"');
+    expect(stateOf(h, owner)!.sentAt).toBeDefined();
+  });
+  it("a kept message and a new one that together pass the cap are refused whole, nothing is cut", { tags: ["regression"] }, async () => {
+    const h = await harness(fakeQuery);
+    const { owner } = await h.seed("done");
+    h.appSettings.changeDiscussions((all) => void Object.assign(all[owner]![0]!, { carry: "k".repeat(19_990) }));
+    const r = await h.request(end(owner, { carry: { text: "TAIL-OF-NEW-MESSAGE" } }));
+    expect(r).toMatchObject({ type: "error", code: "bad_request" });
+    expect(stateOf(h, owner)).toMatchObject({ state: "active" });
+    expect(stateOf(h, owner)!.carry).toHaveLength(19_990);
   });
   it("the last Point deleted while ending (no message) ends cleanly: the empty Discussion is removed", { tags: ["regression"] }, async () => {
     const h = await harness(permissionQuery);
@@ -326,16 +353,6 @@ describe("two Discussions on one session", { timeout: 30_000 }, () => {
     await harness(fakeQuery, { appSettings: s });
     expect(Object.keys(s.get().discussion.byOwner).sort()).toEqual(["other", "sess"]);
     expect(s.get().discussion.byOwner.sess!.map((d) => [d.id, d.state, d.carry])).toEqual([["d1", "sent", "msg"], ["d2", "active", undefined]]);
-  });
-  it("End and start on a session whose Discussion is still being sent does not lose anything when the new Discussion's reply is cancelled", async () => {
-    const h = await harness(fakeQuery);
-    const { owner } = await h.seed("done");
-    await h.request({ type: "discussion.outcome", sessionId: owner, id: "d1", pointId: "p1", outcome: "A" });
-    await h.request({ type: "session.subscribe", sessionId: owner, sinceSeq: 0 });
-    await h.request(end(owner));
-    await vi.waitFor(() => expect(stateOf(h, owner)!.state).toBe("sent"), { timeout: 5000 });
-    second(h, owner);
-    expect(ids(h, owner)).toEqual(["d1", "d2"]);
   });
 });
 

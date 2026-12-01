@@ -1,7 +1,7 @@
 // @module-tag contract
 import { describe, expect, it } from "vitest";
 import { DISCUSSION_TAG, OUTCOME_TAG, POINT_TAG, type Discussion } from "@claude-ui/protocol";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createSettings } from "../src/settings.ts";
@@ -97,8 +97,12 @@ describe("stored map", () => {
     expect(createSettings({ file }).get().discussion.byOwner.s!.map((d) => d.id)).toEqual(["ok"]);
   });
   it("changeDiscussions never writes two active Discussions of one owner", { tags: ["regression"] }, () => {
-    const s = createSettings({ file: join(mkdtempSync(join(tmpdir(), "disc-")), "settings.json") });
+    const file = join(mkdtempSync(join(tmpdir(), "disc-")), "settings.json");
+    const s = createSettings({ file });
     s.changeDiscussions((all) => void (all.s = [disc({ id: "a" }), disc({ id: "b" })]));
     expect(s.get().discussion.byOwner.s!.filter((d) => d.state === "active")).toHaveLength(1);
+    // The file itself holds one active (the reader would hide a bad write).
+    const raw = JSON.parse(readFileSync(file, "utf8")) as { discussion: { byOwner: { s: { state: string }[] } } };
+    expect(raw.discussion.byOwner.s.filter((d) => d.state === "active")).toHaveLength(1);
   });
 });

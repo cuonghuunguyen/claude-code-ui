@@ -1341,19 +1341,29 @@ export function createDaemon(opts: {
   }
   /** End on a Discussion (or a normal message while one is active): open Points get outcome turns, one announce item waits in the owner's queue. */
   async function endDiscussion(owner: Session, id: string, carry?: { text: string; images?: string[] }): Promise<{ code: string; message: string } | undefined> {
-    const d = appSettings.get().discussion.byOwner[owner.id]?.find((x) => x.id === id);
-    if (!d) return { code: "unknown_discussion", message: "no such discussion" };
-    if (d.state !== "active") return { code: "discussion_busy", message: "the discussion is already ending or sent" };
-    // A message kept from a restart is sent with the new one; a failed outcome is tried again (a restart fails the Points that were writing).
+    const find = () => appSettings.get().discussion.byOwner[owner.id]?.find((x) => x.id === id);
+    const first = find();
+    if (!first) return { code: "unknown_discussion", message: "no such discussion" };
+    if (first.state !== "active") return { code: "discussion_busy", message: "the discussion is already ending or sent" };
+    // A failed outcome is tried again (a restart fails the Points that were writing), unless its side session is gone: that retry could never work, so the Point counts as settled and stays out of the turn.
+    const gone = new Set<string>();
+    for (const p of first.points) if (p.status === "failed" && !(await findSession(p.sessionId).catch(() => undefined))) gone.add(p.id);
+    // Checked again after the awaits: two tabs pressing End must not both go on.
+    const d = find();
+    if (!d || d.state !== "active") return { code: "discussion_busy", message: "the discussion is already ending or sent" };
+    // A message kept from a restart is sent with the new one (never cut: refused when too long).
     const text = [d.carry, carry?.text].filter((t) => t?.trim()).join("\n\n");
-    const open = d.points.filter((p) => p.status === "open" || p.status === "failed");
+    if (text.length > DISCUSSION_CARRY_MAX) return { code: "bad_request", message: `the message is too long together with the one kept from the restart (at most ${DISCUSSION_CARRY_MAX} characters): put the kept one back first` };
+    const retry = (p: { id: string; status: string }) => p.status === "open" || (p.status === "failed" && !gone.has(p.id));
+    const open = d.points.filter(retry);
     // A Point whose outcome is being written counts: the turn waits for it.
-    const nothing = !d.points.some((p) => p.status === "open" || p.status === "summarizing" || p.status === "failed") && !includable(d).length && !text.trim();
+    const nothing = !d.points.some((p) => retry(p) || p.status === "summarizing") && !includable(d).length && !text.trim();
+    for (const pid of gone) editPoint(pid, (p) => void (p.error = "The side session is gone"));
     editDiscussion(owner.id, id, (x) => {
       // Nothing to send: ended without a send (`sentAt` stays unset: the panel says so and no update can follow).
       x.state = nothing ? "sent" : "ending";
       if (nothing) delete x.sentAt;
-      else if (text.trim()) x.carry = text.slice(0, DISCUSSION_CARRY_MAX);
+      else if (text.trim()) x.carry = text;
       delete x.notice;
     });
     if (nothing) return undefined;

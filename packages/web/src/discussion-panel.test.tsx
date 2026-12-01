@@ -266,3 +266,15 @@ it("a Discussion that ended without a send offers Send update once a retried Poi
   const draft = await render(<DraftPointBody initial="typed before" onText={onText} onSend={vi.fn()} />);
   expect(draft.querySelector("textarea")!.value).toBe("typed before");
 });
+
+it("a Discussion not sent because another is active says so instead of 'nothing to send', next to its Send update", { tags: ["regression"] }, async () => {
+  const d = disc([point({ status: "done", outcome: "Use A." })], { state: "sent", notice: "Not sent: a discussion on another reply is active" });
+  const el = await render(panel(d));
+  expect(el.querySelector("section")!.textContent).toContain("Not sent: a discussion on another reply is active");
+  expect(el.textContent).not.toContain("nothing to send");
+  expect(buttonNamed(el, /^Send update$/)).toBeDefined();
+  unmount();
+  const b = await render(banner(d));
+  expect(b.textContent).not.toContain("nothing to send");
+  expect(b.textContent).toContain("Not sent: a discussion on another reply is active");
+});

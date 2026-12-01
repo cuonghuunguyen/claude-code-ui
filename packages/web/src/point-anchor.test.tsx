@@ -94,6 +94,8 @@ it("a hover card closes on Escape and stays closed while the pointer rests on th
   const card = () => document.querySelector('[data-testid="outcome-popover"]');
   await move();
   expect(card()).not.toBeNull();
+  // A hover must not take the keyboard focus from where the user is typing.
+  expect(card()!.contains(document.activeElement)).toBe(false);
   act(() => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
   expect(card()).toBeNull();
   await move();

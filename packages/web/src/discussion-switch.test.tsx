@@ -84,6 +84,22 @@ it("Discuss on a reply while another reply has the active Discussion asks first;
   expect(document.querySelector('[data-testid="switch-discussion"]')).toBeNull();
 });
 
+it("the question typed in a draft popup is kept in the new draft after End and start", { tags: ["regression"] }, async () => {
+  await vi.waitFor(() => expect(discuss()).not.toBeNull(), { timeout: 5000 });
+  await act(async () => discuss()!.click());
+  await vi.waitFor(() => expect(document.querySelector("[data-point-popup] textarea")).not.toBeNull(), { timeout: 5000 });
+  const area = document.querySelector<HTMLTextAreaElement>("[data-point-popup] textarea")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(area, "my question");
+    area.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  setDiscussions({ byOwner: { [A]: [{ id: "d1", partId: "m1:0", at: 1, title: "Earlier reply", state: "active", points: [{ id: "p1", at: 1, sessionId: "x1", title: "q", status: "done", outcome: "o" }] }] } });
+  await act(async () => discuss()!.click());
+  const dialog = await vi.waitFor(() => document.querySelector('[data-testid="switch-discussion"]') ?? Promise.reject(new Error("no dialog")), { timeout: 5000 });
+  await act(async () => [...dialog.querySelectorAll("button")].find((b) => b.textContent === "End and start")!.click());
+  await vi.waitFor(() => expect([...document.querySelectorAll<HTMLTextAreaElement>("[data-point-popup] textarea")].filter((t) => t.value === "my question")).toHaveLength(2), { timeout: 5000 });
+});
+
 it("Cancel on the question leaves everything as it was; with no active Discussion Discuss opens the draft at once", async () => {
   setDiscussions({ byOwner: { [A]: [{ id: "d1", partId: "m1:0", at: 1, title: "Earlier reply", state: "active", points: [{ id: "p1", at: 1, sessionId: "x1", title: "q", status: "done", outcome: "o" }] }] } });
   await vi.waitFor(() => expect(discuss()).not.toBeNull(), { timeout: 5000 });
