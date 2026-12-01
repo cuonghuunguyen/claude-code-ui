@@ -15,6 +15,7 @@ const base = {
   editor: { command: "", name: "" },
   labels: {},
   back: { marks: {} },
+  discussion: { byOwner: {} },
   app: {},
 } as unknown as Settings;
 const daemon = { host: "h", keepAwake: { supported: true }, editors: [{ id: "code", label: "VS Code" }] } as NonNullable<SettingsResult["daemon"]>;

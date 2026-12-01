@@ -195,3 +195,23 @@ describe("prompt queue", () => {
     expect(sent).toEqual(["a", "b"]);
   });
 });
+
+describe("held item (Discussion announce)", () => {
+  it("a head item that is not ready holds the queue until refresh; order is kept", { tags: ["contract"] }, async () => {
+    const gate = { open: false };
+    const sent: string[] = [];
+    const q = createPromptQueue({ ready: () => true, itemReady: (_id, i) => !i.discussion || gate.open, send: async (_id, i) => (sent.push(i.text || `discussion:${i.discussion}`), undefined), show: () => {} });
+    q.enqueue("s", { text: "", images: [], discussion: "d1" });
+    q.enqueue("s", { text: "after", images: [] });
+    await flush();
+    expect(sent).toEqual([]);
+    gate.open = true;
+    q.refresh("s");
+    await flush();
+    // One item per turn: the next goes when the session is idle again.
+    expect(sent).toEqual(["discussion:d1"]);
+    q.kick("s");
+    await flush();
+    expect(sent).toEqual(["discussion:d1", "after"]);
+  });
+});

@@ -466,4 +466,17 @@ export default {
   "session.mcpDialog.commandPlaceholder": "npx",
   "session.mcpDialog.urlPlaceholder": "https://example.com/mcp",
   "session.mcp.loadFailed": "Failed to load MCP servers",
+  // aside-popup.tsx, point mode (GH-1117)
+  "session.point.title": "Point: {excerpt}",
+  "session.point.wholeTitle": "Point: whole reply",
+  "session.point.closeLabel": "Close point (the discussion stays)",
+  "session.point.close": "Close",
+  "session.point.quoteMore": "Show more",
+  "session.point.quoteLess": "Show less",
+  "session.point.outcome": "Outcome",
+  "session.point.failed": "Outcome not written: {reason}",
+  "session.point.skipped": "Skipped: left out of the message to the main chat",
+  "session.point.queueChip": "Writing outcome",
+  "session.point.outcomeRow": "Outcome written",
+  "session.point.footerLabel": "Point outcome",
 } as const;

@@ -148,6 +148,15 @@ export type DaemonContext = {
   runBash(s: Session, command: string): Promise<{ code: string; message: string } | undefined>;
   briefDropped(sessionId: string, item: { brief?: string } | undefined): unknown;
   briefFailed(sessionId: string, partId: string, why: string, at?: number): unknown;
+  outcomeDropped(item: { outcome?: string } | undefined): unknown;
+  /** Done on a Point: its outcome turn in the Point session `s`. */
+  startOutcome(s: Session, pointId: string): Promise<unknown>;
+  /** discussion.end: the failure, or undefined. */
+  endDiscussion(owner: Session, id: string, carry?: { text: string; images?: string[] }): Promise<{ code: string; message: string } | undefined>;
+  updateDiscussion(owner: Session, id: string): { code: string; message: string } | undefined;
+  cancelDiscussionSend(ownerId: string, id: string): { ok: true; carry?: string } | { code: string; message: string };
+  discussionSendTaken(ownerId: string, id: string): string | undefined;
+  dropDiscussionItem(ownerId: string, id: string): void;
   startBrief(s: Session, partId: string, refresh: boolean): Promise<unknown>;
   dropQueuedBrief(sessionId: string, partId: string): void;
   /** The owner of an Aside, undefined for any other session. */

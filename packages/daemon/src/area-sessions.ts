@@ -1,13 +1,15 @@
 // Area: sessions and what hangs on them (`session.*`, `sessions.search`, `fs.upload`, `permission.respond`, `question.respond`, `models.list`,
 // `project.*`, `back.*`, `aside.*`, `worker.*`, `artifact.preview`): the remainder of the dispatched types.
 // Per-connection state: the session subscriptions and feeds and the running transcript search; `close` releases them.
+import { randomUUID } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join } from "node:path";
-import { DEFAULT_ENGINE, ENGINES, EFFORTS, imageBlock, KNOWN_HASH_MAX, LOCAL_SIDE, KNOWN_ID_MAX, KNOWN_MAX, MAX_SEARCH_CHARS, MIN_SEARCH_CHARS, isSupported, MAX_UPLOAD_BYTES, PERMISSION_MODES, BACK_MARKS_MAX, type AsideOpenResult, type PromptResult, type QuickCompactResult, type RewindMode, type SessionIdsResult } from "@claude-ui/protocol";
+import { DEFAULT_ENGINE, ENGINES, EFFORTS, imageBlock, KNOWN_HASH_MAX, LOCAL_SIDE, KNOWN_ID_MAX, KNOWN_MAX, MAX_SEARCH_CHARS, MIN_SEARCH_CHARS, isSupported, MAX_UPLOAD_BYTES, PERMISSION_MODES, BACK_MARKS_MAX, DISCUSSION_MAX, DISCUSSION_OUTCOME_MAX, DISCUSSION_POINTS_MAX, type AsideOpenResult, type Discussion, type DiscussionPoint, type DiscussionPointResult, type PromptResult, type QuickCompactResult, type RewindMode, type SessionIdsResult } from "@claude-ui/protocol";
 import type { SessionsTypes } from "./areas.ts";
 import type { DaemonContext } from "./daemon-context.ts";
 import type { Area, Connection, Handlers, Msg, Respond } from "./dispatch.ts";
 import type { ArtifactAsset } from "./artifact-preview.ts";
+import { checkCarry, checkPoint, newPoint, openOf, pointFrame, total as discussionsTotal } from "./discussions.ts";
 import { checkSet, find as findMark, total as marksTotal, upsert as upsertMark } from "./back-marks.ts";
 import { transcriptFile } from "./claude-catalogue.ts";
 import { searchTranscripts } from "./content-search.ts";
@@ -25,6 +27,7 @@ import { SESSION_DIR } from "./uploads.ts";
 import { remember, sendOnce } from "./first-send.ts";
 import { MEDIA_CHUNK, MEDIA_TTL_MS } from "./media.ts";
 
+type DiscussionType = `discussion.${"point" | "done" | "outcome" | "skip" | "deletePoint" | "end" | "cancelSend" | "cancel" | "update"}`;
 const REWIND_MODES: RewindMode[] = ["code", "conversation", "both"];
 
 /** A background resubscribe that is behind by more events than this gets the snapshot (last page) instead of the replay (GH-767). */
@@ -48,10 +51,10 @@ function parseKnown(v: unknown): Map<string, string> | undefined | null {
   return out;
 }
 
-export type SessionsAreaContext = Pick<DaemonContext, "sessions" | "findSession" | "restoreRefusal" | "locate" | "titleOf" | "list" | "listVersions" | "sessionIds" | "catalogues" | "rememberEngine" | "rememberLastUsed" | "addProject" | "projects" | "allowed" | "inside" | "refused" | "isRemoving" | "deleting" | "uploads" | "firstSend" | "localFiles" | "localFilesCache" | "mirror" | "holds" | "unhold" | "queue" | "sendPrompt" | "runBash" | "autoContinue" | "compactArchive" | "briefDropped" | "briefFailed" | "startBrief" | "dropQueuedBrief" | "asideOf" | "settings" | "saveSettings" | "orchestration" | "deleteSessionById" | "appSettings" | "broadcast" | "broadcastSettings" | "clock" | "perfMon" | "logEpoch" | "media" | "checkArtifact" | "readArtifactPiece" | "scratchpadRoot" | "within" | "transcripts" | "transcriptCwd" | "sessionCwd" | "projectsDir" | "port"> & { opts: Pick<DaemonContext["opts"], "attached" | "replayMaxEvents"> };
+export type SessionsAreaContext = Pick<DaemonContext, "sessions" | "findSession" | "restoreRefusal" | "locate" | "titleOf" | "list" | "listVersions" | "sessionIds" | "catalogues" | "rememberEngine" | "rememberLastUsed" | "addProject" | "projects" | "allowed" | "inside" | "refused" | "isRemoving" | "deleting" | "uploads" | "firstSend" | "localFiles" | "localFilesCache" | "mirror" | "holds" | "unhold" | "queue" | "sendPrompt" | "runBash" | "autoContinue" | "compactArchive" | "briefDropped" | "briefFailed" | "updateDiscussion" | "endDiscussion" | "cancelDiscussionSend" | "discussionSendTaken" | "dropDiscussionItem" | "outcomeDropped" | "startOutcome" | "startBrief" | "dropQueuedBrief" | "asideOf" | "settings" | "saveSettings" | "orchestration" | "deleteSessionById" | "appSettings" | "broadcast" | "broadcastSettings" | "clock" | "perfMon" | "logEpoch" | "media" | "checkArtifact" | "readArtifactPiece" | "scratchpadRoot" | "within" | "transcripts" | "transcriptCwd" | "sessionCwd" | "projectsDir" | "port"> & { opts: Pick<DaemonContext["opts"], "attached" | "replayMaxEvents"> };
 
 export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): Area<SessionsTypes> {
-  const { sessions, findSession, restoreRefusal, locate, titleOf, list, listVersions, sessionIds, catalogues, rememberEngine, rememberLastUsed, addProject, projects, allowed, inside, refused, isRemoving, deleting, uploads, firstSend, localFiles, localFilesCache, mirror, holds, unhold, queue, sendPrompt, runBash, autoContinue, compactArchive, briefDropped, briefFailed, startBrief, dropQueuedBrief, asideOf, settings, saveSettings, orchestration, deleteSessionById, appSettings, broadcast, broadcastSettings, clock, perfMon, logEpoch, media, checkArtifact, readArtifactPiece, scratchpadRoot, within, transcripts, transcriptCwd, sessionCwd, projectsDir, port, opts } = ctx;
+  const { sessions, findSession, restoreRefusal, locate, titleOf, list, listVersions, sessionIds, catalogues, rememberEngine, rememberLastUsed, addProject, projects, allowed, inside, refused, isRemoving, deleting, uploads, firstSend, localFiles, localFilesCache, mirror, holds, unhold, queue, sendPrompt, runBash, autoContinue, compactArchive, briefDropped, briefFailed, updateDiscussion, endDiscussion, cancelDiscussionSend, discussionSendTaken, dropDiscussionItem, outcomeDropped, startOutcome, startBrief, dropQueuedBrief, asideOf, settings, saveSettings, orchestration, deleteSessionById, appSettings, broadcast, broadcastSettings, clock, perfMon, logEpoch, media, checkArtifact, readArtifactPiece, scratchpadRoot, within, transcripts, transcriptCwd, sessionCwd, projectsDir, port, opts } = ctx;
   const unsubscribes = new Map<string, () => void>();
   /** This connection's session feeds: events go to the socket while its buffer allows, else from the log later (feed.ts). */
   const feeds = createFeeds(conn.ws, (e) => conn.send(e));
@@ -288,7 +291,10 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     if (!s) return r.fail("unknown_item", "queued message not found (already sent?)");
     const item = queue.take(s.id, msg.itemId);
     briefDropped(s.id, item);
-    return item ? r.reply({ text: item.text, images: item.images, ...(item.bash && { bash: true }) }) : r.fail("unknown_item", "queued message not found (already sent?)");
+    outcomeDropped(item);
+    // Delete on the announce chip = Cancel send: the Discussion is active again and the carried message comes back.
+    const back = item?.discussion && !item.update ? discussionSendTaken(s.id, item.discussion) : undefined;
+    return item ? r.reply({ text: back ?? item.text, images: item.images, ...(item.bash && { bash: true }) }) : r.fail("unknown_item", "queued message not found (already sent?)");
   };
   const sendQueued = async (msg: Msg<"session.sendQueued">, r: Respond) => {
     const s = sessions.get(msg.sessionId);
@@ -296,7 +302,7 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     const queued = queue.items(s.id).find((i) => i.id === msg.itemId);
     const bash = queued?.bash;
     // A brief turn never steers into a running turn: Send now only while the session takes a prompt.
-    if (queued?.brief && !s.takesQueued()) return r.fail("session_busy", "The brief waits for the current turn to end");
+    if ((queued?.brief || queued?.outcome || queued?.discussion) && !s.takesQueued()) return r.fail("session_busy", queued.discussion ? "The discussion waits for the current turn to end" : queued.outcome ? "The outcome waits for the current turn to end" : "The brief waits for the current turn to end");
     const err = await queue.sendNow(s.id, msg.itemId);
     // A refused Send now (any reason) leaves a scheduled auto-continue alone.
     if (err) return r.fail(err.code, err.message);
@@ -594,6 +600,130 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     if (isNew) void startBrief(s, msg.partId, false).catch((e) => briefFailed(s.id, msg.partId, (e as Error).message));
     return res.reply({});
   };
+  // ---- Discussion mode (docs/spec.md "Discussion mode") ----
+  const changeDiscussions = (fn: (all: Record<string, Discussion[]>) => void) => appSettings.changeDiscussions(fn);
+  const discussionsOf = () => appSettings.get().discussion.byOwner;
+  /** Deletes a Point's Aside session (its link too when the session is already gone). */
+  const dropPointSession = async (sessionId: string) => {
+    const err = await deleteSessionById(sessionId, true).catch((e: Error) => ({ code: "delete_failed", message: e.message }));
+    if (err?.code === "unknown_session") saveSettings(() => settings.delete([sessionId]));
+    else if (err) console.error(`point session ${sessionId}: delete failed: ${err.message}`);
+  };
+  const discussion = async (msg: Msg<DiscussionType>, res: Respond) => {
+    if (opts.attached) return res.fail("discussion_unsupported", "Discussions are kept by the Hub; discuss this reply on the Hub");
+    if (typeof msg.sessionId !== "string") return res.fail("bad_request", "sessionId must be a string");
+    const owner = await find(res, msg.sessionId);
+    if (!owner) return;
+    const ownerId = owner.id;
+    const fail = (e: unknown) => res.fail("save_failed", (e as Error).message);
+    if (msg.type === "discussion.point") {
+      const bad = checkPoint(msg);
+      if (bad) return res.fail("bad_request", bad);
+      const open = openOf(discussionsOf(), ownerId);
+      if (open && open.partId !== msg.partId) return res.fail("discussion_active", "this session has a discussion on another reply");
+      if (open && open.points.length >= DISCUSSION_POINTS_MAX) return res.fail("too_many_points", `at most ${DISCUSSION_POINTS_MAX} points`);
+      if (!open && discussionsTotal(discussionsOf()) >= DISCUSSION_MAX) return res.fail("too_many_points", `at most ${DISCUSSION_MAX} discussions`);
+      const pointId = randomUUID().slice(0, 8);
+      const text = msg.text.trim();
+      const out = await spawnAside(owner, text.split("\n")[0]!.trim().slice(0, 80), pointFrame(pointId, msg.anchor, msg.reply, text), { pointOf: pointId });
+      if ("code" in out) return res.fail(out.code, out.message);
+      const point = newPoint(pointId, out.session.id, msg.anchor, text, clock(), out.from);
+      let found: Discussion | undefined;
+      let conflict: string | undefined;
+      try {
+        changeDiscussions((all) => {
+          const list = (all[ownerId] ??= []);
+          let d = list.find((x) => x.state === "active");
+          if (d && (d.partId !== msg.partId || d.points.length >= DISCUSSION_POINTS_MAX)) return void (conflict = "discussion_active");
+          if (!d) list.push((d = { id: randomUUID().slice(0, 8), partId: msg.partId, at: clock(), title: msg.title, state: "active", points: [] }));
+          d.points.push(point);
+          found = d;
+        });
+      } catch (e) {
+        conflict = (e as Error).message;
+      }
+      if (!found) {
+        await dropPointSession(out.session.id);
+        return conflict === "discussion_active" ? res.fail("discussion_active", "this session has a discussion on another reply") : fail(new Error(conflict ?? "save failed"));
+      }
+      broadcastSettings();
+      return res.reply({ discussion: found, point, session: out.session, from: out.from } satisfies DiscussionPointResult);
+    }
+    if (typeof msg.id !== "string") return res.fail("bad_request", "id must be a string");
+    const dOf = () => discussionsOf()[ownerId]?.find((x) => x.id === msg.id);
+    const d0 = dOf();
+    if (!d0) return res.fail("unknown_discussion", "no such discussion");
+    if (msg.type === "discussion.end") {
+      const bad = checkCarry(msg.carry);
+      if (bad) return res.fail("bad_request", bad);
+      const err = await endDiscussion(owner, msg.id, msg.carry);
+      return err ? res.fail(err.code, err.message) : res.reply({});
+    }
+    if (msg.type === "discussion.update") {
+      const err = updateDiscussion(owner, msg.id);
+      return err ? res.fail(err.code, err.message) : res.reply({});
+    }
+    if (msg.type === "discussion.cancelSend") {
+      const out = cancelDiscussionSend(ownerId, msg.id);
+      return "ok" in out ? res.reply({ ...(out.carry && { carry: out.carry }) }) : res.fail(out.code, out.message);
+    }
+    if (msg.type === "discussion.cancel") {
+      dropDiscussionItem(ownerId, msg.id);
+      const sessionIds = d0.points.map((p) => p.sessionId);
+      try {
+        changeDiscussions((all) => void (all[ownerId] = (all[ownerId] ?? []).filter((x) => x.id !== msg.id)));
+      } catch (e) {
+        return fail(e);
+      }
+      broadcastSettings();
+      await Promise.all(sessionIds.map(dropPointSession));
+      return res.reply({});
+    }
+    const pointId = (msg as { pointId?: unknown }).pointId;
+    if (typeof pointId !== "string" || !d0.points.some((p) => p.id === pointId)) return res.fail("unknown_point", "no such point");
+    const edit = (fn: (p: DiscussionPoint, d: Discussion) => void) => {
+      changeDiscussions((all) => {
+        const d = all[ownerId]?.find((x) => x.id === msg.id);
+        const p = d?.points.find((x) => x.id === pointId);
+        if (d && p) fn(p, d);
+      });
+      broadcastSettings();
+      // A waiting send (state `ending`) re-checks: this edit may have settled the last Point.
+      queue.refresh(ownerId);
+    };
+    try {
+      if (msg.type === "discussion.skip") {
+        if (typeof msg.skipped !== "boolean") return res.fail("bad_request", "skipped must be a boolean");
+        edit((p) => {
+          if (msg.skipped) p.status = "skipped";
+          else if (p.status === "skipped") p.status = p.outcome ? "done" : "open";
+        });
+      } else if (msg.type === "discussion.outcome") {
+        if (typeof msg.outcome !== "string" || !msg.outcome.trim() || msg.outcome.length > DISCUSSION_OUTCOME_MAX) return res.fail("bad_request", `outcome must be 1 to ${DISCUSSION_OUTCOME_MAX} characters`);
+        edit((p) => ((p.outcome = msg.outcome.trim()), (p.outcomeAt = clock()), (p.status = "done"), delete p.error));
+      } else if (msg.type === "discussion.deletePoint") {
+        const sessionId = d0.points.find((p) => p.id === pointId)!.sessionId;
+        changeDiscussions((all) => {
+          const d = all[ownerId]?.find((x) => x.id === msg.id);
+          if (!d) return;
+          d.points = d.points.filter((p) => p.id !== pointId);
+          if (!d.points.length && d.state === "active") all[ownerId] = all[ownerId]!.filter((x) => x !== d);
+        });
+        broadcastSettings();
+        queue.refresh(ownerId);
+        await dropPointSession(sessionId);
+      } else if (msg.type === "discussion.done") {
+        const p = d0.points.find((x) => x.id === pointId)!;
+        if (p.status === "summarizing") return res.fail("discussion_busy", "the outcome is already being written");
+        const ps = await find(res, p.sessionId);
+        if (!ps) return;
+        await startOutcome(ps, pointId);
+      } else return res.fail("discussion_unsupported", "not available yet");
+    } catch (e) {
+      return fail(e);
+    }
+    return res.reply({});
+  };
   const renameOrArchive = async (msg: Msg<"session.rename" | "session.archive">, r: Respond) => {
     const title = msg.type === "session.rename" && typeof msg.title === "string" ? msg.title.trim() : "";
     // 200: the web title input's maxLength.
@@ -617,33 +747,38 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     const err = await deleteSessionById(msg.sessionId);
     return err ? r.fail(err.code, err.message) : r.reply({});
   };
+  /** Forks `owner` into an Aside, saves its link (`extra`: more link fields) and sends `prompt`: the session and the id of the prompt's user_text, or the failure. */
+  async function spawnAside(owner: Session, title: string, prompt: string, extra: { pointOf?: string } = {}): Promise<{ session: ReturnType<Session["info"]>; from: string } | { code: string; message: string }> {
+    const catalogue = catalogues.ownerOf(owner.id, owner);
+    if (!catalogue) return { code: "aside_failed", message: `no engine for session ${owner.id}` };
+    let id: string | undefined;
+    try {
+      const fork = await catalogue.forkForAside(owner, title);
+      if ("unavailable" in fork) return { code: "aside_unavailable", message: fork.unavailable };
+      id = fork.id;
+      const oi = owner.info();
+      // Right after the fork, no await between: a list scan reads the link after its transcript scan.
+      saveSettings(() => settings.set(id!, { ownerId: owner.id, readOnly: true, port: port(), model: oi.model, permissionMode: "default", effort: oi.effort, ...extra }));
+      const s = await findSession(id);
+      if (!s) throw new Error("the fork could not be restored");
+      const from = s.prompt(prompt) ?? "";
+      return { session: s.info(), from };
+    } catch (e) {
+      if (id) {
+        const err = await deleteSessionById(id, true).catch(() => undefined);
+        if (err?.code === "unknown_session" || !(await locate(id))) saveSettings(() => settings.delete([id!]));
+      }
+      return { code: "aside_failed", message: (e as Error).message };
+    }
+  }
   const asideOpen = async (msg: Msg<"aside.open">, r: Respond) => {
     if (typeof msg.text !== "string" || !msg.text.trim()) return r.fail("bad_prompt", "text must be a non-empty string");
     const owner = await find(r, msg.sessionId);
     if (!owner) return;
     const text = msg.text.trim();
     const title = text.split("\n")[0]!.trim().slice(0, 80);
-    const catalogue = catalogues.ownerOf(owner.id, owner);
-    if (!catalogue) return r.fail("aside_failed", `no engine for session ${owner.id}`);
-    let id: string | undefined;
-    try {
-      const fork = await catalogue.forkForAside(owner, title);
-      if ("unavailable" in fork) return r.fail("aside_unavailable", fork.unavailable);
-      id = fork.id;
-      const oi = owner.info();
-      // Right after the fork, no await between: a list scan reads the link after its transcript scan.
-      saveSettings(() => settings.set(id!, { ownerId: owner.id, readOnly: true, port: port(), model: oi.model, permissionMode: "default", effort: oi.effort }));
-      const s = await findSession(id);
-      if (!s) throw new Error("the fork could not be restored");
-      const from = s.prompt(text) ?? "";
-      return r.reply({ session: s.info(), title, from } satisfies AsideOpenResult);
-    } catch (e) {
-      if (id) {
-        const err = await deleteSessionById(id, true).catch(() => undefined);
-        if (err?.code === "unknown_session" || !(await locate(id))) saveSettings(() => settings.delete([id!]));
-      }
-      return r.fail("aside_failed", (e as Error).message);
-    }
+    const out = await spawnAside(owner, title, text);
+    return "code" in out ? r.fail(out.code, out.message) : r.reply({ session: out.session, title, from: out.from } satisfies AsideOpenResult);
   };
   const quickCompact = async (msg: Msg<"session.quickCompact">, r: Respond) => {
     const source = await find(r, msg.sessionId);
@@ -781,6 +916,15 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     "back.set": back,
     "back.done": back,
     "back.brief": back,
+    "discussion.point": discussion,
+    "discussion.done": discussion,
+    "discussion.outcome": discussion,
+    "discussion.skip": discussion,
+    "discussion.deletePoint": discussion,
+    "discussion.end": discussion,
+    "discussion.cancelSend": discussion,
+    "discussion.cancel": discussion,
+    "discussion.update": discussion,
     "session.rename": renameOrArchive,
     "session.archive": renameOrArchive,
     "session.delete": del,

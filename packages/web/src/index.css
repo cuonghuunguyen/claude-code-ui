@@ -1126,3 +1126,22 @@ html:root[data-theme="neon"]:not(.dark) {
 }
 /* neon-scene:end */
 }
+
+@layer host {
+  /* Discussion mode (docs/spec.md "Discussion mode"): excerpt Points painted with the CSS Custom Highlight API. The underline says the state too (not colour only); theme variables only. */
+  ::highlight(cu-point) {
+    background-color: color-mix(in oklab, var(--primary) 18%, transparent);
+    text-decoration: underline 2px color-mix(in oklab, var(--primary) 70%, transparent);
+  }
+  ::highlight(cu-point-busy) {
+    background-color: color-mix(in oklab, var(--primary) 10%, transparent);
+    text-decoration: underline 2px color-mix(in oklab, var(--primary) 70%, transparent);
+  }
+  ::highlight(cu-point-done) {
+    background-color: color-mix(in oklab, var(--primary) 18%, transparent);
+    text-decoration: underline 2px var(--success);
+  }
+  ::highlight(cu-point-skipped) {
+    text-decoration: underline dotted 2px var(--muted-foreground);
+  }
+}

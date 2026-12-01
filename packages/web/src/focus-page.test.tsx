@@ -507,6 +507,33 @@ it("Come back to: fired reminders first, reason line, third line, actions beside
   expect(el.querySelector('[data-testid="focus-subtitle"]')!.textContent).toBe("2 need you · 1 working");
 });
 
+it("Discussions: open and edited-sent ones are listed with counts and actions; an unedited sent one and an unlisted session are not; they never count as waiting", async () => {
+  const onDiscussion = vi.fn(async () => ({}));
+  const onOpenDiscussion = vi.fn();
+  const pt = (id: string, status: "open" | "summarizing" | "done", extra: object = {}) => ({ id, at: 1, sessionId: `x${id}`, title: "q", status, ...extra });
+  const discussions = {
+    a: [{ id: "d1", partId: "p1", at: 300, title: "Reply one", state: "active" as const, points: [pt("1", "done", { outcome: "o" }), pt("2", "summarizing")] }, { id: "d0", partId: "p0", at: 10, title: "Old sent", state: "sent" as const, sentAt: 5, points: [pt("3", "done", { outcome: "same", sentOutcome: "same" })] }],
+    b: [{ id: "d2", partId: "p2", at: 200, title: "Reply two", state: "active" as const, points: [pt("4", "done", { outcome: "o" })] }, { id: "d3", partId: "p3", at: 100, title: "Edited sent", state: "sent" as const, sentAt: 5, points: [pt("5", "done", { outcome: "new", sentOutcome: "old" })] }],
+    gone: [{ id: "d9", partId: "p9", at: 1, title: "Not listed", state: "active" as const, points: [pt("9", "done", { outcome: "o" })] }],
+  };
+  await act(async () => root.render(<FocusPage list={base().list} views={base().views} worktrees={{}} waiting={waitingRequests(base().list, base().views, new Map(), Date.now())} onSelect={() => {}} onRespond={respond} onAnswer={answer} onOpenSession={open} unread={new Set()} activity={() => 0} onCancelContinue={cancelContinue} discussions={discussions} onOpenDiscussion={onOpenDiscussion} onDiscussion={onDiscussion} />));
+  const section = el.querySelector('[data-testid="focus-discussion-list"]')!;
+  expect(section.querySelector("h2")!.textContent).toBe("Discussions · 3");
+  const rows = [...section.querySelectorAll<HTMLElement>('[data-testid="focus-discussion-row"]')];
+  expect(rows.map((r) => r.textContent)).toEqual([expect.stringContaining("Reply one"), expect.stringContaining("Reply two"), expect.stringContaining("Edited sent")]);
+  expect(rows[0]!.textContent).toContain("2 points · 1 writing");
+  expect(rows[2]!.textContent).toContain("Edited since sent");
+  // End only when nothing is open or being written; Send update for the edited sent one.
+  expect([...rows[0]!.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Open"]);
+  expect([...rows[1]!.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Open", "End discussion"]);
+  expect([...rows[2]!.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Open", "Send update"]);
+  await act(async () => void rows[1]!.querySelectorAll("button")[1]!.click());
+  expect(onDiscussion).toHaveBeenCalledWith({ type: "discussion.end", sessionId: "b", id: "d2" });
+  await act(async () => void rows[0]!.querySelector("button")!.click());
+  expect(onOpenDiscussion).toHaveBeenCalledWith("a", "p1");
+  expect(el.querySelector('[data-testid="focus-subtitle"]')!.textContent).toBe("2 need you · 1 working");
+});
+
 it("data-focus-opened is set when the page opens and cleared after 1200 ms", async () => {
   vi.useFakeTimers();
   try {

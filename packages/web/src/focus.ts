@@ -1,5 +1,5 @@
 // Focus page model (docs/spec.md "Focus"): every unanswered permission request and question across the listed sessions.
-import type { BackMark, Part, SessionListItem, TodoItem } from "@claude-ui/protocol";
+import type { BackMark, Discussion, Part, SessionListItem, TodoItem } from "@claude-ui/protocol";
 import { followed } from "./follow.ts";
 import { aboutOf } from "./back-marks.ts";
 import { t } from "./i18n.ts";
@@ -328,6 +328,24 @@ export function saveFocusCollapsed(ids: ReadonlySet<string>, list: SessionListIt
   } catch {
     // Storage blocked: folding still works for this page.
   }
+}
+
+/** A Discussion as a Focus row (GH-1117): an active or ending one, or a sent one with edited outcomes. */
+export type DiscussionRow = { sessionId: string; discussion: Discussion; points: number; /** Outcomes still to come (open or being written). */ pending: number; /** Outcomes edited since the send. */ edited: number };
+
+/** The "Discussions" list: of listed, not archived sessions; open ones (newest first) before sent ones with edits. Like marks, never counted as waiting. */
+export function discussionRows(list: SessionListItem[], byOwner: Record<string, Discussion[]>): DiscussionRow[] {
+  const rows: DiscussionRow[] = [];
+  for (const s of list) {
+    if (s.archived) continue;
+    for (const discussion of byOwner[s.id] ?? []) {
+      const pending = discussion.points.filter((p) => p.status === "open" || p.status === "summarizing").length;
+      const edited = discussion.state === "sent" && discussion.sentAt !== undefined ? discussion.points.filter((p) => p.status === "done" && !!p.outcome && p.outcome !== p.sentOutcome).length : 0;
+      if (discussion.state === "sent" && !edited) continue;
+      rows.push({ sessionId: s.id, discussion, points: discussion.points.length, pending, edited });
+    }
+  }
+  return rows.sort((a, b) => (a.discussion.state === "sent" ? 1 : 0) - (b.discussion.state === "sent" ? 1 : 0) || b.discussion.at - a.discussion.at);
 }
 
 /** A Back mark as a Focus row (GH-622): `fired` = its reminder fired and waits for Snooze or Dismiss. */

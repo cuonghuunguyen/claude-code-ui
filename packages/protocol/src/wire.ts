@@ -255,6 +255,24 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "back.done"; sessionId: string; partId: string }
   /** Refresh or Retry: sends a new brief turn for the mark. Error `brief_busy` while one is queued or running, `unknown_mark`. */
   | { type: "back.brief"; sessionId: string; partId: string }
+  /** GH-1117 Discussion mode (docs/spec.md "Discussion mode"): one Point of a Discussion on an assistant reply. The first Point of a session creates the Discussion; the Point is an Aside forked at the session's latest fork-safe message, the first prompt carries the anchor. `anchor` absent: the whole reply. Reply `{discussion, point, session, from}`. Errors bad_request, unknown_session, discussion_active (another reply has one), too_many_points, discussion_unsupported (a Side, or an Engine that cannot fork). */
+  | { type: "discussion.point"; sessionId: string; partId: string; title: string; anchor?: DiscussionAnchor; /** The reply text when the Point has no excerpt (cut to DISCUSSION_REPLY_MAX), for the first prompt. */ reply?: string; text: string }
+  /** Done on a Point: the outcome turn runs in the Point's session (status `summarizing`); again on a done Point = regenerate. Reply `{}`. Errors unknown_discussion, unknown_point, discussion_busy. */
+  | { type: "discussion.done"; sessionId: string; id: string; pointId: string }
+  /** The user's edit of a Point's outcome (status `done`). Reply `{}`. */
+  | { type: "discussion.outcome"; sessionId: string; id: string; pointId: string; outcome: string }
+  /** Skip (`skipped: true`) or include a Point; a skipped Point is left out of the announce turn. Reply `{}`. */
+  | { type: "discussion.skip"; sessionId: string; id: string; pointId: string; skipped: boolean }
+  /** Deletes a Point and its Aside; the last Point of an `active` Discussion removes the Discussion. Reply `{}`. */
+  | { type: "discussion.deletePoint"; sessionId: string; id: string; pointId: string }
+  /** End: open Points get their outcome turns in parallel, then one tagged announce turn goes to the owner through the prompt queue. `carry`: the message the user typed (a normal message ends the Discussion). Reply `{}`. Errors unknown_discussion, bad_request. */
+  | { type: "discussion.end"; sessionId: string; id: string; carry?: { text: string; images?: string[] } }
+  /** Cancel send: allowed while `ending` (until the queue item is taken); the Discussion is `active` again. Reply `{carry?}`: the carried text, for the prompt box. */
+  | { type: "discussion.cancelSend"; sessionId: string; id: string }
+  /** Cancel discussion: deletes every Point session and the record; sends nothing. Reply `{}`. */
+  | { type: "discussion.cancel"; sessionId: string; id: string }
+  /** Send update: after a send, one update turn with the Points whose outcome changed since. Reply `{}`. */
+  | { type: "discussion.update"; sessionId: string; id: string }
   /** Saves (string) or clears (null) the Jira token in secrets.json; write-only. The token belongs to the origin of the Jira URL in effect: the global one, or with `project` the one that Project's overrides set (a Project without its own URL: the global one). Reply SettingsResult; broadcasts `settings_changed`. Error `bad_settings`. */
   | { type: "jira.token"; token: string | null; project?: ProjectRef }
   /** Saves a named Claude token (from `claude setup-token`) in secrets.json; write-only, at most 20. Reply SettingsResult; broadcasts `settings_changed`. Error `bad_settings`. Hub only. */
@@ -685,6 +703,8 @@ export type CreateResult = { session: SessionInfo };
 /** `draft`: the prompt `/undo` took back (its shown text and image URLs); only the client that sent `/undo` gets it. */
 export type PromptResult = { local?: true; draft?: { text: string; images: string[] } };
 export type AsideOpenResult = { session: SessionInfo; title: string; from: string };
+/** discussion.point reply: the Discussion and Point as stored, the Point's Aside session and `from` (the id of its first `user_text`, as `AsideOpenResult`). */
+export type DiscussionPointResult = { discussion: Discussion; point: DiscussionPoint; session: SessionInfo; from: string };
 /** Reply of `session.quickCompact`: the new session, the digest's size (~chars/4) and whether a model condensed the oldest part. */
 /** `fallback`: the Engine compacts in place, but could not here (e.g. an untested OpenCode version): why `session` is a new one. */
 /** `source` (new-session results only): what became of the source session: `archived` (no background task: archived now), `waiting` (a background task runs: the daemon archives it when the last one ends). Absent: the archive failed, the source stays listed. */
@@ -1149,6 +1169,54 @@ export const BACK_REMIND_MIN_MS = 60_000;
 export const BACK_REMIND_MAX_MS = 7 * 86_400_000;
 /** First line of the brief turn's prompt; the web app folds a user_text that starts with it. */
 export const BACK_TAG = /^<claude-ui-brief part="([^"]+)"\/>$/;
+/** GH-1117: where a Point's excerpt sits in the reply text (a W3C text-quote selector over the reply's `textContent`). */
+export type DiscussionAnchor = { quote: string; prefix: string; suffix: string };
+export type DiscussionPoint = {
+  id: string;
+  at: number;
+  /** Absent: the whole reply. */
+  anchor?: DiscussionAnchor;
+  /** The Point's Aside session. */
+  sessionId: string;
+  /** The id of the Point's first `user_text` (its timeline starts there; the popup shows only the Point's own messages). */
+  from?: string;
+  /** The first line of the user's question, for lists. */
+  title: string;
+  status: "open" | "summarizing" | "done" | "skipped" | "failed";
+  outcome?: string;
+  outcomeAt?: number;
+  error?: string;
+  /** The outcome text of the last sent turn; `outcome !== sentOutcome` = edited since sent. */
+  sentOutcome?: string;
+};
+export type Discussion = {
+  id: string;
+  /** The `assistant_text` part id of the reply. */
+  partId: string;
+  at: number;
+  /** First line of the reply, like `BackMark.title`. */
+  title: string;
+  state: "active" | "ending" | "sent";
+  points: DiscussionPoint[];
+  /** The message the user typed while ending (a normal message ends the Discussion). */
+  carry?: string;
+  sentAt?: number;
+  updates?: number;
+  notice?: string;
+};
+export const DISCUSSION_QUOTE_MAX = 300;
+export const DISCUSSION_REPLY_MAX = 4000;
+export const DISCUSSION_CONTEXT_MAX = 32;
+export const DISCUSSION_OUTCOME_MAX = 1000;
+export const DISCUSSION_CARRY_MAX = 20_000;
+export const DISCUSSION_POINTS_MAX = 20;
+export const DISCUSSION_MAX = 100;
+/** First line of the announce turn's prompt (owner session); the web app folds a user_text that starts with it. `update`: the number of this update turn. */
+export const DISCUSSION_TAG = /^<claude-ui-discussion id="([^"]+)" points="(\d+)"(?: update="(\d+)")?\/>$/;
+/** First line of an outcome turn's prompt (Point session). */
+export const OUTCOME_TAG = /^<claude-ui-outcome point="([^"]+)"\/>$/;
+/** First line of a Point's first prompt (Point session). */
+export const POINT_TAG = /^<claude-ui-point id="([^"]+)"\/>$/;
 
 /** Overrides of global settings for one Project (ADR 0013); an absent field inherits the global value. Applied by the daemon that owns the Project's Sessions (docs/spec.md "Project settings"). */
 export type ProjectOverrides = {
@@ -1235,6 +1303,8 @@ export type Settings = { orchestration: { enabled: boolean; /** Live workers of 
   /** The app icon and name shared by every browser (tab and installed app); served at /app-icon and in /manifest.webmanifest. */
   /** GH-622 "I'll be back": Back marks per session ID. Written only by back.set, back.done and back.brief (settings.set refuses it). */
   back: { marks: Record<string, BackMark[]> };
+  /** GH-1117 Discussion mode: Discussions per owner session ID. Written only by discussion.* (settings.set refuses it). */
+  discussion: { byOwner: Record<string, Discussion[]> };
   /** GH-646: the user's own editor for "Open in <name>". `command`: one line, program then arguments, `"..."` groups; `{path}` and `{root}` are replaced, else the paths are appended. `name`: menu label, "" = the program name. Only a browser on the daemon machine may change it. */
   editor: { command: string; name: string };
   /** Overrides per Project, keyed by Side id (`local` = the daemon that stores it, `wsl:<distro>`, `ssh:<alias>`, `docker:<name>`), then Project cwd. A Side receives only its own entries as `local`, without `account`. `settings.set` replaces the whole map, `settings.project` sets one Project's entry. */

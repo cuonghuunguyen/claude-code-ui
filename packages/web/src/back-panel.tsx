@@ -11,8 +11,8 @@ import { TOAST_CARD } from "./toast.tsx";
 
 const clock = (at: number) => new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }).format(at);
 /** Panel and row targets: 28 px from md up, 44 px below. */
-/** The 2px --ring outline (plan 6.0 Focus); the shared Button only draws a halo. */
-export const RING = "focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-[2.5px] focus-visible:outline-ring";
+import { RING } from "./ring.ts";
+export { RING };
 const BTN = `max-md:h-11 max-md:px-3 ${RING}`;
 const INPUT = "h-7 min-w-0 rounded-md border-[0.5px] border-border bg-background px-2 text-base text-foreground outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-[2.5px] focus-visible:outline-ring max-md:h-11 md:text-[13px]";
 
