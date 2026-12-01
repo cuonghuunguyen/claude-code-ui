@@ -108,7 +108,7 @@ function SidebarOptions({ view, onView, canMerge, archived, onArchived, onExpand
               <Menu.GroupLabel className="px-2 py-1 text-muted-foreground text-xs">{t("sidebar.show")}</Menu.GroupLabel>
               {check(t("sidebar.archivedSessions"), archived, onArchived, "sidebar-opt-archived")}
               {check(t("sidebar.dayHeaders"), view.dayHeaders, (dayHeaders) => onView({ dayHeaders }), "sidebar-opt-day-headers")}
-              {check(t("sidebar.needsAttention"), view.needsAttention, (needsAttention) => onView({ needsAttention }), "sidebar-opt-needs-attention")}
+              {check(t("sidebar.needsAttention"), view.needsAttention, (on) => onView({ needsAttention: on }), "sidebar-opt-needs-attention")}
             </Menu.Group>
             <Menu.Separator className="my-1 h-px bg-border" />
             <Menu.Group>
@@ -344,7 +344,7 @@ export function SessionList({
       else statusAt.set(groupKey(g), [...(statusAt.get(groupKey(g)) ?? []), cwd]);
     }
   }
-  // Menu targets come from the unfiltered, unsearched groups: search and Only active never shrink what an action covers.
+  // Menu targets come from the unfiltered, unsearched groups: search and Needs attention never shrink what an action covers.
   let unfiltered: SessionGroup[] | undefined;
   const baseGroup = (cwd: string) => (unfiltered ??= groupByCwd(nested.top, "", projects, archived, worktrees, nested.workers, merge)).find((g) => g.cwd === cwd);
   const idle = (sessions: SessionListItem[], days: number) => idleTargets(sessions, nested.workers, { days, now: Date.now(), activeId, state });

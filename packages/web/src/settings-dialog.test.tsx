@@ -333,7 +333,7 @@ it("Default diff view is a per-browser choice: picking Session changes saves it 
 });
 
 
-it("Sidebar section: Merge sides of one repository mirrors the sidebar menu's option, on by default (GH-591); Show only active sessions is the sidebar's own per-browser setting, off by default (GH-159); Group by is Worktree or Project, stored in the sidebarView object, applied at once and synced from the menu (GH-222, GH-333)", async () => {
+it("Sidebar section: Merge sides of one repository mirrors the sidebar menu's option, on by default (GH-591); Show only sessions that need attention is the sidebar's own per-browser setting, off by default (GH-159); Group by is Worktree or Project, stored in the sidebarView object, applied at once and synced from the menu (GH-222, GH-333)", async () => {
   localStorage.clear();
   const { q, pick } = await render();
   await pick("layout");
