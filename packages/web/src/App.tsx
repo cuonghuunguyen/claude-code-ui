@@ -673,6 +673,18 @@ export function App() {
     open(sessionId);
     setRevealBack({ sessionId, partId });
   };
+  /** Open of a Discussion from Focus: the session shows and its panel scrolls into view (the reply may still be loading: a few frames of retry). */
+  const openDiscussionPanel = (sessionId: string, partId: string) => {
+    history.pushState(null, "", location.href);
+    open(sessionId);
+    let n = 0;
+    const find = () => {
+      const el = [...document.querySelectorAll<HTMLElement>("[data-discussion-panel]")].find((e) => e.dataset.discussionPanel === partId);
+      if (el) return void (el.scrollIntoView({ block: "nearest" }), el.focus({ preventScroll: true }));
+      if (++n < 40) requestAnimationFrame(find);
+    };
+    requestAnimationFrame(find);
+  };
   // A push click that opened a new window: ?back=<part id>#<session id> (sw.js).
   useEffect(() => {
     const part = new URLSearchParams(location.search).get("back");
@@ -4499,6 +4511,9 @@ export function App() {
                   marks={backMarks}
                   onOpenBack={(sessionId, partId) => openBackMark(sessionId, partId)}
                   onBack={(m) => client.current!.request(m as never)}
+                  discussions={discussions}
+                  onOpenDiscussion={(sessionId, partId) => openDiscussionPanel(sessionId, partId)}
+                  onDiscussion={(m) => client.current!.request(m as never)}
                 />
               )}
               {!(layout.side === "left" && lg) && (

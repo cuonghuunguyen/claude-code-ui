@@ -973,4 +973,7 @@ export default {
   "app.discussion.queueWaiting": "Đang chờ kết quả của {count} điểm",
   "app.discussion.selectionButton": "Thảo luận",
   "app.discussion.sendUpdate": "Gửi cập nhật",
+  "app.discussion.focusHeading": "Thảo luận · {count}",
+  "app.discussion.focusPoints": "{count} điểm",
+  "app.discussion.focusWriting": "{count} đang viết",
 } satisfies Partial<Messages>;

@@ -3,9 +3,9 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { engineOf, type SessionListItem, type Worktree } from "@claude-ui/protocol";
 import { ArrowLeftIcon, ArrowRightIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, CircleAlertIcon, ClockIcon, CrosshairIcon, HourglassIcon, LoaderCircleIcon, TriangleAlertIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import type { BackMark } from "@claude-ui/protocol";
+import type { BackMark, Discussion } from "@claude-ui/protocol";
 import { RING, Snooze } from "./back-panel.tsx";
-import { answeredLabel, backRows, type BackRow, attentionRows, BLOCKING, capRows, focusSubtitle, KIND_LABEL, loadFocusCollapsed, nestRows, nextWaiting, QUIET_SHOWN_MS, quietLabel, rowTodos, saveFocusCollapsed, taskProgress, waitLabel, workingRows, type AttentionKind, type AttentionRow, type Waiting } from "./focus.ts";
+import { answeredLabel, backRows, discussionRows, type DiscussionRow, type BackRow, attentionRows, BLOCKING, capRows, focusSubtitle, KIND_LABEL, loadFocusCollapsed, nestRows, nextWaiting, QUIET_SHOWN_MS, quietLabel, rowTodos, saveFocusCollapsed, taskProgress, waitLabel, workingRows, type AttentionKind, type AttentionRow, type Waiting } from "./focus.ts";
 import { useT, type Key } from "./i18n.ts";
 import { loadDraft, saveDraft } from "./drafts.ts";
 import { announceDraft, flushDrafts } from "./use-draft.ts";
@@ -113,6 +113,10 @@ type Props = {
   marks?: Record<string, BackMark[]>;
   onOpenBack?: (sessionId: string, partId: string) => void;
   onBack?: (m: Record<string, unknown>) => Promise<unknown>;
+  /** GH-1117 "Discussions": the Discussions per session, Open of one (scrolls to its panel), and discussion.end / discussion.update for End and Send update. */
+  discussions?: Record<string, Discussion[]>;
+  onOpenDiscussion?: (sessionId: string, partId: string) => void;
+  onDiscussion?: (m: Record<string, unknown>) => Promise<unknown>;
 };
 
 const TASK_GROUPS: { status: TodoItem["status"]; label: Key }[] = [
@@ -162,7 +166,7 @@ const KIND_ICON: Record<AttentionKind, { icon: typeof CircleAlertIcon; tone: str
 
 type SectionKey = "needs" | "working" | "finished";
 
-export function FocusPage({ list, views, worktrees, waiting, selected, onSelect, onRespond, onAnswer, onOpenSession, unread, activity, onCancelContinue, marks, onOpenBack, onBack }: Props) {
+export function FocusPage({ list, views, worktrees, waiting, selected, onSelect, onRespond, onAnswer, onOpenSession, unread, activity, onCancelContinue, marks, onOpenBack, onBack, discussions, onOpenDiscussion, onDiscussion }: Props) {
   const t = useT();
   const now = useNow(1000);
   const [expanded, setExpanded] = useState<Record<SectionKey, boolean>>({ needs: false, working: false, finished: false });
@@ -214,6 +218,7 @@ export function FocusPage({ list, views, worktrees, waiting, selected, onSelect,
   const finished = capRows(attention.filter((r) => r.kind === "finished"), expanded.finished);
   const workingShown = capRows(working, expanded.working);
   const back = backRows(list, marks ?? {});
+  const talks = discussionRows(list, discussions ?? {});
   // The rows are in the displayed order already (kind, then time); the answered lines lead.
   const needsEmpty = !answered.length && !needs.shown.length;
   const more = (key: SectionKey, n: number) =>
@@ -366,6 +371,16 @@ export function FocusPage({ list, views, worktrees, waiting, selected, onSelect,
               {more("finished", finished.more)}
             </section>
           )}
+          {talks.length > 0 && (
+            <section aria-labelledby="focus-discussions" data-testid="focus-discussion-list">
+              <h2 id="focus-discussions" className="mb-1.5 px-1 font-medium text-muted-foreground text-xs">{t("app.discussion.focusHeading", { count: talks.length })}</h2>
+              <ul className="flex flex-col gap-1.5">
+                {talks.map((r) => (
+                  <DiscussionRowView key={`${r.sessionId}:${r.discussion.id}`} row={r} title={titleOf(r.sessionId)} now={now} onOpen={() => onOpenDiscussion?.(r.sessionId, r.discussion.partId)} onAct={(type) => void onDiscussion?.({ type, sessionId: r.sessionId, id: r.discussion.id })} />
+                ))}
+              </ul>
+            </section>
+          )}
           {back.length > 0 && (
             <section aria-labelledby="focus-back" data-testid="focus-back-list">
               <h2 id="focus-back" className="mb-1.5 px-1 font-medium text-muted-foreground text-xs">{t("app.back.focusHeading", { count: back.length })}</h2>
@@ -438,6 +453,32 @@ export function FocusPage({ list, views, worktrees, waiting, selected, onSelect,
         </div>
       </div>
     </div>
+  );
+}
+
+/** A Discussion: session and reply, the counts, and Open, End or Send update beside it. */
+function DiscussionRowView({ row, title, now, onOpen, onAct }: { row: DiscussionRow; title: string; now: number; onOpen: () => void; onAct: (type: "discussion.end" | "discussion.update") => void }) {
+  const t = useT();
+  const { discussion: d } = row;
+  const writing = d.points.filter((p) => p.status === "summarizing").length;
+  const counts = [t("app.discussion.focusPoints", { count: row.points }), writing ? t("app.discussion.focusWriting", { count: writing }) : undefined, row.edited ? t("app.discussion.edited") : undefined].filter(Boolean).join(" · ");
+  return (
+    <li className="flex flex-wrap items-start gap-1 rounded-lg px-1 py-1" data-testid="focus-discussion-row">
+      <div className="flex min-w-0 flex-1 basis-48 flex-col px-1.5 py-1 text-sm">
+        <span className="flex items-baseline gap-1.5">
+          <span className="shrink-0 font-[530] text-[11px] text-muted-foreground">{t("app.discussion.title")}</span>
+          <span className="min-w-0 flex-1 truncate font-medium">{title}</span>
+          <span className="shrink-0 text-muted-foreground text-xs tabular-nums">{timeAgo(d.at, now)}</span>
+        </span>
+        <span className="truncate text-muted-foreground text-xs" title={d.title}>{d.title}</span>
+        <span className="truncate text-muted-foreground text-xs">{counts}</span>
+      </div>
+      <div className="flex shrink-0 flex-wrap gap-2 max-sm:basis-full max-sm:px-1.5">
+        <Button type="button" variant="outline" size="sm" className={`max-md:h-11 ${RING}`} onClick={onOpen}>{t("app.back.open")}</Button>
+        {d.state === "active" && row.pending === 0 && <Button type="button" variant="ghost" size="sm" className={`max-md:h-11 max-md:px-3 ${RING}`} onClick={() => onAct("discussion.end")}>{t("app.discussion.end")}</Button>}
+        {d.state === "sent" && row.edited > 0 && <Button type="button" variant="ghost" size="sm" className={`max-md:h-11 max-md:px-3 ${RING}`} onClick={() => onAct("discussion.update")}>{t("app.discussion.sendUpdate")}</Button>}
+      </div>
+    </li>
   );
 }
 

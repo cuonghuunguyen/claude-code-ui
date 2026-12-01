@@ -971,4 +971,7 @@ export default {
   "app.discussion.queueWaiting": {"one": "Waiting for the outcome of {count} point", "other": "Waiting for the outcomes of {count} points"},
   "app.discussion.selectionButton": "Discuss",
   "app.discussion.sendUpdate": "Send update",
+  "app.discussion.focusHeading": {"one": "Discussions · {count}", "other": "Discussions · {count}"},
+  "app.discussion.focusPoints": {"one": "{count} point", "other": "{count} points"},
+  "app.discussion.focusWriting": "{count} writing",
 } as const;
