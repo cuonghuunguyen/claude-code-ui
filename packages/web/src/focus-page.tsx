@@ -12,7 +12,7 @@ import { announceDraft, flushDrafts } from "./use-draft.ts";
 import { PermissionPanel, type PermissionAnswer } from "./permission.tsx";
 import { SessionEngineContext } from "./viewer.ts";
 import { QuestionPanel } from "./question.tsx";
-import { foldLabel, signalItems } from "./signal.ts";
+import { foldDescriptions, foldLabel, lastParagraph, signalItems, turnSummary } from "./signal.ts";
 import { keyLabels } from "./shortcuts.ts";
 import { useKeymap } from "./keymap.ts";
 import { displayTitle, timeAgo, worktreeName } from "./sessions.ts";
@@ -43,27 +43,52 @@ const LAST_ITEMS = 6;
 /** The last steps of the session in signal-only form, read-only: the last prompt onward, never the request itself. */
 function RecentContext({ view }: { view: SessionView }) {
   const t = useT();
-  const items = useMemo(() => {
-    const all = signalItems(timeline(view), (c) => awaitingPermission(view).has(c.toolUseId));
+  const { items, summary } = useMemo(() => {
+    const tl = timeline(view);
+    const lastTurn = tl.map((i) => i.kind === "part" && i.part.type === "user_text").lastIndexOf(true);
+    const turn = tl.slice(Math.max(lastTurn, 0));
+    const turnCalls = turn.flatMap((i) => (i.kind === "context" ? i.calls : i.part.type === "tool_call" ? [i.part] : []));
+    // The waiting AskUserQuestion repeats the request itself: never part of the context.
+    const shown = tl.flatMap((i): typeof tl => {
+      if (i.kind === "context") {
+        const calls = i.calls.filter((c) => c.tool !== "AskUserQuestion");
+        return calls.length ? [{ ...i, calls }] : [];
+      }
+      return i.part.type === "tool_call" && i.part.tool === "AskUserQuestion" ? [] : [i];
+    });
+    const all = signalItems(shown, (c) => awaitingPermission(view).has(c.toolUseId));
     const lastPrompt = all.map((i) => i.kind === "part" && i.part.type === "user_text").lastIndexOf(true);
-    return all
+    const items = all
       .slice(Math.max(lastPrompt, 0))
       .filter((i) => i.kind === "fold" || (i.kind === "part" && ["user_text", "assistant_text", "tool_call", "notice"].includes(i.part.type) && !(i.part.type === "tool_call" && awaitingPermission(view).has(i.part.toolUseId))))
       .slice(-LAST_ITEMS);
+    return { items, summary: turnSummary(turnCalls) };
   }, [view]);
   if (!items.length) return <p className="text-muted-foreground text-sm">{t("app.focusPage.noSteps")}</p>;
   return (
+    <div className="flex flex-col gap-1.5">
+    {summary && <p className="text-muted-foreground text-xs" data-testid="focus-turn-summary">{summary}</p>}
     <ul className="flex flex-col gap-1.5" data-testid="focus-context">
       {items.map((item) => {
-        if (item.kind === "fold") return <li key={item.id} className="font-mono text-muted-foreground text-xs">{foldLabel(item.calls)}</li>;
+        if (item.kind === "fold") {
+          const d = foldDescriptions(item.calls);
+          if (!d) return <li key={item.id} className="font-mono text-muted-foreground text-xs">{foldLabel(item.calls)}</li>;
+          return (
+            <li key={item.id} className="flex flex-col font-mono text-muted-foreground text-xs">
+              {d.lines.map((l, n) => <span key={n} className="truncate">{l}</span>)}
+              {d.more > 0 && <span>{t("app.focusPage.moreCalls", { count: d.more })}</span>}
+            </li>
+          );
+        }
         if (item.kind !== "part") return null;
         const { part } = item;
         if (part.type === "user_text") return <li key={part.id} className="line-clamp-2 w-fit max-w-full rounded-lg bg-secondary px-2.5 py-1 text-sm [overflow-wrap:anywhere]">{summarizePasted(part.text)}</li>;
-        if (part.type === "assistant_text") return <li key={part.id} className="line-clamp-4 whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{part.text}</li>;
+        if (part.type === "assistant_text") return <li key={part.id} className="line-clamp-4 whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{lastParagraph(part.text)}</li>;
         if (part.type === "tool_call") return <li key={part.id} className="truncate font-mono text-destructive text-xs">{part.tool} {toolSummary(part.input)} · {part.status}</li>;
         return part.type === "notice" ? <li key={part.id} className="text-muted-foreground text-xs">{part.text}</li> : null;
       })}
     </ul>
+    </div>
   );
 }
 

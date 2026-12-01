@@ -96,6 +96,30 @@ it("the detail shows the selected session, its signal-only context and the reque
   expect(open).toHaveBeenCalledWith("a");
 });
 
+it("the context shows what the calls did, a turn summary, the last paragraph, and never the AskUserQuestion", async () => {
+  const withInput = (id: string, tool: string, input: Record<string, unknown>): Part => ({ type: "tool_call", id, toolUseId: id, tool, input, status: "done" });
+  const s = base();
+  s.views.a = view([
+    { type: "user_text", id: "u", text: "update the glossary", images: [] },
+    withInput("e1", "Edit", { file_path: "/work/a/docs/glossary.md" }),
+    withInput("b1", "Bash", { command: "npm test", description: "Run the glossary tests" }),
+    withInput("b2", "Bash", { command: "git status", description: "Check the tree" }),
+    withInput("q1", "AskUserQuestion", { questions: [] }),
+    { type: "assistant_text", id: "at", text: "First I read it.\n\nNow waiting on your answer.", } as Part,
+    bash("ra", "npm run test -- auth", NOW - 90_000),
+  ]);
+  await render(s);
+  const ctx = el.querySelector('[data-testid="focus-context"]')!.textContent!;
+  expect(ctx).toContain("Run the glossary tests");
+  expect(ctx).toContain("Check the tree");
+  expect(ctx).toContain("+1 more");
+  expect(ctx).not.toContain("tool calls");
+  expect(ctx).not.toContain("AskUserQuestion");
+  expect(ctx).toContain("Now waiting on your answer.");
+  expect(ctx).not.toContain("First I read it.");
+  expect(el.querySelector('[data-testid="focus-turn-summary"]')!.textContent).toBe("Last turn · 4 tool calls · 1 edit (glossary.md) · 1 question");
+});
+
 it("high tier: the badge and no Always allow; a low tier request shows the rule and Allow always", async () => {
   await render();
   expect(el.textContent).toContain("High tier · always asks");
