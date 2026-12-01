@@ -1074,6 +1074,40 @@ describe("gitLog / gitShow / gitFileAt", () => {
     expect(log.branches).toEqual(expect.arrayContaining(["refs/heads/main", "refs/heads/f"]));
   });
 
+  // GH-1114: one rev-parse answers prefix, HEAD, object format and the operation marks; the diff, untracked and unmerged reads follow in parallel.
+  it.skipIf(process.platform === "win32")("git.diff of the working tree runs 4 git processes (5 on an unborn HEAD) and keeps prefix, files and operation", { tags: ["regression"] }, async () => {
+    const r = graphRepo();
+    mkdirSync(join(r.dir, "sub"));
+    writeFileSync(join(r.dir, "sub", "n.txt"), "new\n");
+    writeFileSync(join(r.dir, "b.txt"), "changed\n");
+    let d: Awaited<ReturnType<typeof gitDiff>>;
+    const calls = await recorded(async () => void (d = await gitDiff(join(r.dir, "sub"), { base: "head", allowed: all })));
+    expect(calls).toHaveLength(4);
+    expect(d!.prefix).toBe("sub/");
+    expect(d!.base).toBe(r.c5);
+    expect(d!.files.map((f) => f.path)).toEqual(["b.txt", "sub/n.txt"]);
+    expect(d!.operation).toBeUndefined();
+    writeFileSync(join(r.dir, ".git", "MERGE_HEAD"), `${r.c2}\n`);
+    expect((await gitDiff(r.dir, { base: "head", allowed: all }))!.operation).toEqual({ kind: "merge", conflicted: [] });
+    rmSync(join(r.dir, ".git", "MERGE_HEAD"));
+    sh(r.dir, {}, "checkout", "-q", "--orphan", "x");
+    const unborn = await recorded(async () => void (d = await gitDiff(r.dir, { base: "head", allowed: all })));
+    expect(unborn).toHaveLength(5);
+    expect(d!.base).toBeUndefined();
+    expect(d!.files.map((f) => f.path)).toContain("b.txt");
+  });
+
+  // GH-1114 review: a folder name with a newline kept the prefix intact (it was parsed by line).
+  it.skipIf(process.platform === "win32")("git.diff keeps a prefix with a newline in the folder name", { tags: ["regression"] }, async () => {
+    const r = graphRepo();
+    const odd = join(r.dir, "a\nb");
+    mkdirSync(odd);
+    expect((await gitDiff(odd, { base: "head", allowed: all }))!.prefix).toBe("a\nb/");
+    expect((await gitDiff(odd, { base: "head", allowed: all }))!.base).toBe(r.c5);
+    sh(r.dir, {}, "checkout", "-q", "--orphan", "x");
+    expect((await gitDiff(odd, { base: "head", allowed: all }))!.prefix).toBe("a\nb/");
+  });
+
   it("lists HEAD first when attached (HEAD -> branch) and after the other refs when detached", async () => {
     const r = graphRepo();
     const tip = async () => (await gitLog(r.dir, { allowed: all }))!.commits;

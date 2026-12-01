@@ -24,9 +24,9 @@ export function createGitArea(ctx: GitAreaContext): Area<GitTypes> {
   let rewording: AbortController | undefined;
 
   const status = async (msg: Msg<"git.status">, r: Respond) =>
-    answer(r, await gitRequest(git, msg, gitRead(async (cwd) => ({ status: await statusOf(cwd) }))));
+    answer(r, await gitRequest(git, msg, gitRead(async (cwd) => ({ status: await statusOf(cwd) }), JSON.stringify([appSettings.get().git.ignoreSubmodules]))));
   const refs = async (msg: Msg<"git.refs">, r: Respond) =>
-    answer(r, await gitRequest(git, msg, gitRead(async (cwd, inside) => ({ refs: await gitRefs(cwd, inside) }))));
+    answer(r, await gitRequest(git, msg, gitRead(async (cwd, inside) => ({ refs: await gitRefs(cwd, inside) }), "")));
   const repos = async (msg: Msg<"git.repos">, r: Respond) =>
     answer(r, await gitRequest(git, msg, gitRead(async (cwd) => {
       const files = msg.openFiles;
@@ -36,6 +36,15 @@ export function createGitArea(ctx: GitAreaContext): Area<GitTypes> {
       lastOpen.set(cwd, open);
       return await reposOf(cwd, open, msg.fresh === true);
     })));
+  /** The arguments of a log, diff, commit, blame or fileAt request that change its result (the share key; `exact` and the connection are not part of it). */
+  const shareKey = (msg: Msg<"git.log" | "git.diff" | "git.commit" | "git.blame" | "git.fileAt">) =>
+    JSON.stringify(
+      msg.type === "git.log" ? [msg.skip, msg.limit, msg.ref, msg.author, msg.text, msg.fresh === true, msg.path]
+      : msg.type === "git.diff" ? [msg.base, msg.ref, appSettings.get().git.ignoreSubmodules]
+      : msg.type === "git.commit" ? [msg.hash]
+      : msg.type === "git.blame" ? [msg.path]
+      : [msg.hash, msg.path],
+    );
   const logDiffCommitBlameFileAt = async (msg: Msg<"git.log" | "git.diff" | "git.commit" | "git.blame" | "git.fileAt">, r: Respond) =>
     // No filter text in the log (it may hold a secret).
     answer(r, await gitRequest(git, msg, gitRead(async (cwd, inside) => {
@@ -51,7 +60,7 @@ export function createGitArea(ctx: GitAreaContext): Area<GitTypes> {
       const t = decodeText(buf);
       if ("code" in t) throw new GitRequestError(t.code, `${t.code === "binary" ? "binary file" : "not UTF-8 text"}: ${msg.path}`, buf.length);
       return { content: t.content };
-    })));
+    }, shareKey(msg))));
   const fetch = async (msg: Msg<"git.fetch">, r: Respond) =>
     // Output and URLs are never logged.
     answer(r, await gitRequest(git, msg, gitWrite(async (cwd, inside) => {
@@ -123,7 +132,7 @@ export function createGitArea(ctx: GitAreaContext): Area<GitTypes> {
       return { remoteTag: await netSlot(() => gitTagRemote(cwd, { name: msg.name, remote: msg.remote, allowed: inside })) };
     })));
   const operation = async (msg: Msg<"git.operation">, r: Respond) =>
-    answer(r, await gitRequest(git, msg, gitRead(async (cwd, inside) => ({ operation: await gitOperationOf(cwd, inside) }))));
+    answer(r, await gitRequest(git, msg, gitRead(async (cwd, inside) => ({ operation: await gitOperationOf(cwd, inside) }), "")));
   const stashList = async (msg: Msg<"git.stashList">, r: Respond) =>
     answer(r, await gitRequest(git, msg, gitRead(async (cwd, inside) => ({ stashes: await gitStashList(cwd, { allowed: inside }) }))));
   const stash = async (msg: Msg<"git.stashPush" | "git.stashApply" | "git.stashPop" | "git.stashDrop">, r: Respond) => {

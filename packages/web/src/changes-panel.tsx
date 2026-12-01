@@ -362,6 +362,8 @@ export function ChangesPanel({
   const effective: DiffMode = git === false ? "session" : mode;
   const gitMode = effective !== "session";
   const diffSeq = useRef(0);
+  /** The reload counter and session-changes key of the last git.diff request (undefined: none yet). */
+  const diffToken = useRef<string | undefined>(undefined);
   const [gd, setGd] = useState<{ mode?: DiffMode; repo?: string; diff?: GitDiff; error?: string }>({});
   const [branches, setBranches] = useState<string[]>([]);
   // Bumped by every git.diff reply: the before/after sides of the files on screen are read again.
@@ -371,7 +373,11 @@ export function ChangesPanel({
     if (!gitMode || hidden) return;
     let live = true;
     const seq = ++diffSeq.current;
-    client.request<GitDiffResult>({ type: "git.diff", cwd: gitCwd, ...ex, base: effective === "uncommitted" ? "head" : "branch", ...(refChoice && { ref: refChoice }) }).then(
+    // Only a read that a change caused is fresh (Reload button, changed file, a new tool result): it never joins a daemon read that started before the change. A turn end drops the daemon's shares itself.
+    const token = `${reload}\n${key}`;
+    const freshRead = diffToken.current !== undefined && token !== diffToken.current;
+    diffToken.current = token;
+    client.request<GitDiffResult>({ type: "git.diff", cwd: gitCwd, ...ex, ...(freshRead && { fresh: true as const }), base: effective === "uncommitted" ? "head" : "branch", ...(refChoice && { ref: refChoice }) }).then(
       (r) => {
         // A reply of an older read (another mode, branch or reload since) is dropped.
         if (!live || seq !== diffSeq.current) return;
