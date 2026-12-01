@@ -20,7 +20,9 @@ afterEach(() => act(() => root.render(<></>)));
 
 const request = vi.fn(async () => ({}));
 /** The Discussion UI loads lazily: let its chunks arrive. */
-const loaded = () => act(async () => void (await new Promise((r) => setTimeout(r, 40))));
+const loaded = async (ready: () => boolean = () => !!el.querySelector("[data-discuss-part]")) => {
+  for (let i = 0; i < 100 && !ready(); i++) await act(async () => void (await new Promise((r) => setTimeout(r, 20))));
+};
 const render = async (v: SessionView) => {
   await act(async () =>
     root.render(
@@ -49,7 +51,7 @@ const render = async (v: SessionView) => {
       />,
     ),
   );
-  await loaded();
+  await loaded(() => !!el.querySelector("[data-discuss-part], [data-testid=discussion-row]"));
 };
 
 const turnResult = (id = "r1"): Part => ({ type: "turn_result", id, durationMs: 1000, usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheCreationTokens: 0 }, isError: false });
@@ -100,7 +102,7 @@ it("a normal message while a Discussion is active ends it and is carried instead
       <SessionPane scrollKey={0} onInserted={noop} connected session={{ id: "s1", cwd: "/tmp", state: "idle", model: "default", permissionMode: "default", effort: "default", permissionModes: [] }} view={view([user("u1", "go"), text("m2:0", "Reply"), turnResult()])} models={[]} onModel={noop} onMode={noop} onEffort={noop} onUpload={async () => ""} onPrompt={onPrompt} onSearch={async () => []} onInterrupt={noop} onRewindPreview={async () => ({ filesChanged: [], insertions: 0, deletions: 0, conversation: false })} onRewind={async () => {}} onRespond={noop} onAnswer={noop} onBack={async () => ({})} onDiscussion={request} onDiscussStart={noop} onOpenPoint={noop} />,
     ),
   );
-  await loaded();
+  await loaded(() => !!el.querySelector("[data-discuss-part]"));
   const box = el.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')!;
   const type = async (t: string) => {
     await act(async () => {
