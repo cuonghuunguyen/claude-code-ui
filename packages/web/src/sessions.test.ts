@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { setLocalePref } from "./i18n.ts";
 import type { SessionListItem } from "@claude-ui/protocol";
-import { activeOnly, classicGroup, groupKey, isWorkerKey, loadExpandedWorkers, saveExpandedWorkers, collapseKeys, loadSidebarView, revealKeys, saveSidebarView, sortGroups, byDay, groupByCwd, inProject, nestWorkers, parseSessionQuery, patchSession, resumeSearchText, projectOf, removableWorktree, externalWorktree, keepsBranch, removeWorktreeText, repoOf, timeAgo, worktreeName, displayTitle, projectIs, type MergeContext } from "./sessions.ts";
+import { attentionOnly, needsAttention, classicGroup, groupKey, isWorkerKey, loadExpandedWorkers, saveExpandedWorkers, collapseKeys, loadSidebarView, revealKeys, saveSidebarView, sortGroups, byDay, groupByCwd, inProject, nestWorkers, parseSessionQuery, patchSession, resumeSearchText, projectOf, removableWorktree, externalWorktree, keepsBranch, removeWorktreeText, repoOf, timeAgo, worktreeName, displayTitle, projectIs, type MergeContext } from "./sessions.ts";
 import { setLabels } from "./labels.ts";
 
 const item = (id: string, cwd: string, lastActivity: number, title = id, archived = false): SessionListItem => ({
@@ -326,21 +326,38 @@ describe("sidebar actions (GH-152)", () => {
     expect(groups[0]!.cwd).toBe("/b/zed");
   });
 
-  it("activeOnly: keeps sessions that hold or have a worker that holds, drops the rest and the projects and rows with none, counts what it hides", () => {
+  it("attentionOnly: keeps sessions that hold or have a worker that holds, drops the rest and the projects and rows with none, counts what it hides", () => {
     const { groups, workers } = view();
-    const out = activeOnly(groups, workers, (s) => s.id === "w1");
+    const out = attentionOnly(groups, workers, (s) => s.id === "w1");
     expect(out.groups.flatMap((g) => [...g.sessions, ...g.worktrees.flatMap((r) => r.sessions)]).map((s) => s.id)).toEqual(["c1"]);
     // /zeta has nothing active: hidden. s2 (idle, in the worktree row) is the one idle session of /r; the row of w1's worktree is gone.
     expect(out.groups.map((g) => g.cwd)).toEqual(["/r"]);
     // The wt row (only s2, idle) is gone; the main row keeps c1.
     expect(out.groups[0]!.worktrees.map((r) => r.path)).toEqual(["/r"]);
-    expect(out.groups[0]!.idle).toBe(1);
-    expect(out.idleTotal).toBe(2);
+    expect(out.groups[0]!.hidden).toBe(1);
+    expect(out.hiddenTotal).toBe(2);
+  });
+
+  describe("needsAttention predicate", () => {
+    const item = (id: string) => ({ id }) as SessionListItem;
+    it.each([
+      ["running", "running", false, true],
+      ["needs input", "needs_input", false, true],
+      ["unread idle", "idle", true, true],
+      ["unread error", "error", true, true],
+      ["the open one", "idle", false, true],
+      ["seen idle", "idle", false, false],
+      ["seen error", "error", false, false],
+      ["seen closed", "closed", false, false],
+    ] as const)("%s", (name, st, unread, want) => {
+      const open = name === "the open one" ? "x" : "other";
+      expect(needsAttention(item("x"), { activeId: open, state: () => st, unread: new Set(unread ? ["x"] : []) })).toBe(want);
+    });
   });
 
   describe("sidebar view settings", () => {
     afterEach(() => localStorage.clear());
-    const def = { alwaysSelect: false, dayHeaders: true, layout: "default", merge: true, onlyActive: false, sort: "recent" };
+    const def = { alwaysSelect: false, dayHeaders: true, layout: "default", merge: true, needsAttention: false, sort: "recent" };
     it("defaults when missing, corrupt or of the wrong type", () => {
       expect(loadSidebarView()).toEqual(def);
       localStorage.setItem("claude-ui.sidebarView", "{nope");
@@ -356,8 +373,14 @@ describe("sidebar actions (GH-152)", () => {
       localStorage.setItem("claude-ui.sidebarView", JSON.stringify({ merge: false }));
       expect(loadSidebarView().merge).toBe(false);
     });
+    it("a view saved as onlyActive loads as needsAttention; the new key wins", () => {
+      localStorage.setItem("claude-ui.sidebarView", JSON.stringify({ onlyActive: true }));
+      expect(loadSidebarView().needsAttention).toBe(true);
+      localStorage.setItem("claude-ui.sidebarView", JSON.stringify({ onlyActive: true, needsAttention: false }));
+      expect(loadSidebarView().needsAttention).toBe(false);
+    });
     it("round-trips", () => {
-      const v = { alwaysSelect: true, dayHeaders: false, layout: "classic" as const, merge: false, onlyActive: true, sort: "name" as const };
+      const v = { alwaysSelect: true, dayHeaders: false, layout: "classic" as const, merge: false, needsAttention: true, sort: "name" as const };
       saveSidebarView(v);
       expect(loadSidebarView()).toEqual(v);
     });
@@ -468,10 +491,10 @@ describe("merging the projects of one repository (mergeRepositories)", () => {
     expect(revealKeys("o", groups, new Map(), false)).toEqual(["/p/other"]);
   });
 
-  it("Only active keeps the rows with an active session and counts the idle ones of the merged group", () => {
-    const { groups: kept, idleTotal } = activeOnly(group(), new Map(), (x) => x.id === "w");
+  it("Needs attention keeps the rows with a session that needs attention and counts the hidden ones of the merged group", () => {
+    const { groups: kept, hiddenTotal } = attentionOnly(group(), new Map(), (x) => x.id === "w");
     expect(kept.map((g) => rows(g))).toEqual([[["wsl:Ubuntu", "main", undefined, "/home/me/app", ["w"]]]]);
-    expect(idleTotal).toBe(5);
+    expect(hiddenTotal).toBe(5);
   });
 
   it("classic: the flat list names the branch of a linked worktree and the clone folder, and gives the project of a session not on this machine (its Side badge)", () => {

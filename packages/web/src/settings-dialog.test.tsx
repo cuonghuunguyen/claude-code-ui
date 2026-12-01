@@ -343,14 +343,14 @@ it("Sidebar section: Merge sides of one repository mirrors the sidebar menu's op
   await act(async () => merge.click());
   expect(merge.getAttribute("aria-checked")).toBe("false");
   expect(JSON.parse(localStorage.getItem("claude-ui.sidebarView")!).merge).toBe(false);
-  const sw = q("settings-sidebar-active-only")!;
-  expect(q("settings-sidebar")!.textContent).toContain("Lists sessions that are running or need input. Search still finds every session, and the one you have open stays listed.");
+  const sw = q("settings-sidebar-needs-attention")!;
+  expect(q("settings-sidebar")!.textContent).toContain("Lists sessions that are running, need input, or finished or failed since you last saw them. Search still finds every session, and the one you have open stays listed.");
   expect(sw.getAttribute("aria-checked")).toBe("false");
   await act(async () => sw.click());
   expect(sw.getAttribute("aria-checked")).toBe("true");
-  expect(JSON.parse(localStorage.getItem("claude-ui.sidebarView")!).onlyActive).toBe(true);
+  expect(JSON.parse(localStorage.getItem("claude-ui.sidebarView")!).needsAttention).toBe(true);
   await act(async () => sw.click());
-  expect(JSON.parse(localStorage.getItem("claude-ui.sidebarView")!).onlyActive).toBe(false);
+  expect(JSON.parse(localStorage.getItem("claude-ui.sidebarView")!).needsAttention).toBe(false);
   expect(document.getElementById("settings-sidebar-layout-label")!.textContent).toBe("Group by");
   expect(q("settings-sidebar-layout")!.textContent).toContain("Worktree");
   await act(async () => q("settings-sidebar-layout")!.click());

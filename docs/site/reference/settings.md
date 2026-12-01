@@ -77,7 +77,7 @@ Opens the [Keyboard shortcuts](shortcuts) dialog, where you can rebind every sho
 
 | Setting | Does |
 | --- | --- |
-| Show only active sessions | Lists only sessions that run or need input. Search still finds all. |
+| Show only sessions that need attention | Lists only sessions that run, need input, or finished or failed since you last saw them. Search still finds all. |
 | Group by | **Worktree** groups a project's sessions by worktree. **Project** lists them right under the project, with their state as text. |
 
 ### Tabs

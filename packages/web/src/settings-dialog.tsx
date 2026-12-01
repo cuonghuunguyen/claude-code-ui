@@ -561,10 +561,10 @@ function SidebarSection() {
     <Section id="sidebar" title={t("settings.sidebar.title")}>
       <div className="flex items-center gap-3 border-t py-2 max-md:min-h-11">
         <div className="min-w-0 flex-1">
-          <span id="settings-sidebar-active-label" className="block text-sm">{t("settings.sidebar.onlyActive")}</span>
-          <span id="settings-sidebar-active-hint" className="block text-muted-foreground text-xs">{t("settings.sidebar.onlyActiveHint")}</span>
+          <span id="settings-sidebar-needs-attention-label" className="block text-sm">{t("settings.sidebar.needsAttention")}</span>
+          <span id="settings-sidebar-needs-attention-hint" className="block text-muted-foreground text-xs">{t("settings.sidebar.needsAttentionHint")}</span>
         </div>
-        <Switch on={view.onlyActive} label={t("settings.sidebar.onlyActive")} held={false} onToggle={(on) => saveSidebarView({ ...loadSidebarView(), onlyActive: on })} title={t("settings.sidebar.onlyActive")} describedBy="settings-sidebar-active-hint" testId="settings-sidebar-active-only" />
+        <Switch on={view.needsAttention} label={t("settings.sidebar.needsAttention")} held={false} onToggle={(on) => saveSidebarView({ ...loadSidebarView(), needsAttention: on })} title={t("settings.sidebar.needsAttention")} describedBy="settings-sidebar-needs-attention-hint" testId="settings-sidebar-needs-attention" />
       </div>
       <div className="flex items-center gap-3 border-t py-2 max-md:min-h-11">
         <div className="min-w-0 flex-1">
