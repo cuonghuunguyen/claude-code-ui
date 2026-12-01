@@ -1,13 +1,13 @@
 // Discussion mode UI (docs/spec.md "Discussion mode"): the Discuss button of a reply, the Discussion panel under it, the draft of a first question and the outcome card of a Point popup.
 import { useEffect, useId, useRef, useState } from "react";
-import { ChevronDownIcon, CheckIcon, CircleDashedIcon, LoaderCircleIcon, MessageSquareDotIcon, MessagesSquareIcon, PencilIcon, RefreshCwIcon, SquareArrowOutUpRightIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronUpIcon, CheckIcon, CircleDashedIcon, LoaderCircleIcon, MessageSquareDotIcon, MessagesSquareIcon, PencilIcon, RefreshCwIcon, SquareArrowOutUpRightIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react";
 import { DISCUSSION_OUTCOME_MAX, type Discussion, type DiscussionPoint } from "@claude-ui/protocol";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { MessageAction, MessageResponse } from "@/components/ai-elements/message";
 import { RING } from "./back-panel.tsx";
-import { counts, editedSinceSent, excerptOf } from "./discussions.ts";
+import { counts, discussionTag, editedSinceSent, excerptOf } from "./discussions.ts";
 import { useT } from "./i18n.ts";
 
 const BTN = `max-md:h-11 max-md:px-3 ${RING}`;
@@ -288,6 +288,103 @@ export function OutcomeRow({ answer }: { answer?: string }) {
       </button>
       <div id={body} hidden={!open} className="px-1 pb-1 pt-1">
         {open && answer ? <MessageResponse className="text-sm leading-[1.6]">{answer}</MessageResponse> : null}
+      </div>
+    </div>
+  );
+}
+
+/** Banner above the prompt box while a Discussion is active or waiting to be sent (in the page flow, never over the composer). */
+export function DiscussionBanner({ discussion: d, queued, request, onGo, onCancelSend, onNotice }: { discussion: Discussion; queued: boolean; request: (m: Record<string, unknown>) => Promise<unknown>; onGo: () => void; onCancelSend: () => void; onNotice?: (m: string) => void }) {
+  const tr = useT();
+  const [confirm, setConfirm] = useState(false);
+  const c = counts(d);
+  const waiting = c.open + c.summarizing;
+  const run = (type: string) => request({ type, id: d.id }).catch((e: Error) => void onNotice?.(e.message));
+  return (
+    <section role="region" aria-label={tr("app.discussion.title")} data-discussion-banner className="flex flex-col gap-1.5 rounded-[10px] border-[0.5px] border-border bg-muted p-2.5">
+      <div className="flex flex-wrap items-center gap-2">
+        {d.state === "ending" ? <Spin /> : <MessagesSquareIcon aria-hidden className="size-4 shrink-0" />}
+        <span className="min-w-0 flex-1 text-[13px] [overflow-wrap:anywhere] max-md:basis-full">
+          {d.state === "ending"
+            ? queued && !waiting
+              ? tr("app.discussion.bannerQueued")
+              : tr("app.discussion.bannerEnding", { count: c.summarizing + c.open })
+            : tr("app.discussion.banner", { count: d.points.length })}
+          <span className="ml-2 text-[11px] text-muted-foreground max-md:hidden">{d.state === "active" ? tr("app.discussion.counts", { done: c.done, open: c.open + c.summarizing + c.failed, skipped: c.skipped }) : ""}</span>
+        </span>
+        {d.state === "active" ? (
+          confirm ? (
+            <span role="group" aria-label={tr("app.discussion.confirmCancel", { count: d.points.length })} className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[12px]">{tr("app.discussion.confirmCancel", { count: d.points.length })}</span>
+              <Button variant="destructive" size="sm" className={BTN} onClick={() => void run("discussion.cancel")}>
+                {tr("app.discussion.cancel")}
+              </Button>
+              <Button variant="ghost" size="sm" className={BTN} onClick={() => setConfirm(false)}>
+                {tr("app.discussion.confirmNo")}
+              </Button>
+            </span>
+          ) : (
+            <>
+              <Button size="sm" className={BTN} onClick={() => void run("discussion.end")}>
+                {tr("app.discussion.end")}
+              </Button>
+              <Button variant="ghost" size="sm" className={BTN} onClick={() => setConfirm(true)}>
+                {tr("app.discussion.cancel")}
+              </Button>
+              <Button variant="ghost" size="icon-sm" className={`max-md:size-11 ${RING}`} aria-label={tr("app.discussion.goPanel")} title={tr("app.discussion.goPanel")} onClick={onGo}>
+                <ChevronUpIcon aria-hidden />
+              </Button>
+            </>
+          )
+        ) : (
+          <Button variant="secondary" size="sm" className={BTN} onClick={onCancelSend}>
+            {tr("app.discussion.cancelSend")}
+          </Button>
+        )}
+      </div>
+      {d.state === "active" && <p className="text-[12px] text-muted-foreground">{tr("app.discussion.helper")}</p>}
+      {d.notice && <p className="text-[12px] text-warning [overflow-wrap:anywhere]">{d.notice}</p>}
+    </section>
+  );
+}
+
+/** The parsed body of an announce turn: excerpt and outcome per Point. */
+export function parseAnnounce(text: string): { on: string; outcome: string }[] {
+  const out: { on: string; outcome: string }[] = [];
+  for (const line of text.split("\n")) {
+    const on = /^\d+\. On(?:: "(.*)"| your whole reply)$/.exec(line);
+    if (on) out.push({ on: on[1] ?? "", outcome: "" });
+    else if (line.startsWith("   Outcome: ") && out.length) out.at(-1)!.outcome = line.slice("   Outcome: ".length);
+  }
+  return out;
+}
+
+/** The timeline row of an announce turn (or its update): collapsed "Discussion: N points", the Points as excerpt and outcome pairs. */
+export function DiscussionRow({ text }: { text: string }) {
+  const tr = useT();
+  const [open, setOpen] = useState(false);
+  const body = useId();
+  const tag = discussionTag(text);
+  const rows = parseAnnounce(text);
+  const label = tag?.update !== undefined ? tr("app.discussion.rowUpdate", { count: tag.points }) : tr("app.discussion.row", { count: tag?.points ?? rows.length });
+  return (
+    <div className="mt-3" data-testid="discussion-row">
+      <button type="button" aria-expanded={open} aria-controls={body} onClick={() => setOpen(!open)} className={`flex min-h-8 w-full min-w-0 items-center gap-2 rounded-md px-1 text-left hover:bg-muted ${RING}`}>
+        <MessagesSquareIcon aria-hidden className="size-4 shrink-0 text-faint" />
+        <span className="shrink-0 font-medium text-sm">{label}</span>
+        <ChevronDownIcon aria-hidden className={`ml-auto size-4 shrink-0 text-faint transition-transform motion-reduce:transition-none ${open ? "rotate-180" : ""}`} />
+      </button>
+      <div id={body} hidden={!open} className="px-1 pb-1 pt-1">
+        {open && (
+          <dl className="grid gap-y-1.5 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] sm:gap-x-3">
+            {rows.map((r, i) => (
+              <div key={i} className="contents">
+                <dt className="text-[12px] text-muted-foreground [overflow-wrap:anywhere]">{r.on ? `“${r.on}”` : tr("app.discussion.wholeReply")}</dt>
+                <dd className="min-w-0 text-sm leading-[1.6] [overflow-wrap:anywhere]">{r.outcome}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
       </div>
     </div>
   );

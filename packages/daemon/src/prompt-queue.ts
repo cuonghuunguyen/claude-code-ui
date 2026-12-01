@@ -2,7 +2,7 @@
 import { randomUUID } from "node:crypto";
 
 export const MAX_QUEUED = 20;
-export type QueueItem = { id: string; text: string; images: string[]; bash?: true; /** GH-622: the part id of the Back mark this brief turn belongs to. */ brief?: string; /** GH-1117: the Point id whose outcome turn this is (the Point session's queue). */ outcome?: string; /** A bash item that failed to run (why it stays at the head). */ error?: string };
+export type QueueItem = { id: string; text: string; images: string[]; bash?: true; /** GH-622: the part id of the Back mark this brief turn belongs to. */ brief?: string; /** GH-1117: the Point id whose outcome turn this is (the Point session's queue). */ outcome?: string; /** GH-1117: the id of the Discussion whose announce turn this is (the text is built when it is sent; held until the Points settle). */ discussion?: string; /** A bash item that failed to run (why it stays at the head). */ error?: string };
 /** Refusals that pass by themselves: no error on the item. */
 const RETRYABLE = new Set(["session_not_live", "external_turn", "session_busy"]);
 export type QueueHeld = { reason: "usage_limit" | "not_live"; until?: number };
@@ -13,6 +13,8 @@ export function createPromptQueue(o: {
   /** The session takes a prompt as a new turn now. */
   ready: (id: string) => boolean;
   /** Sends the item like session.prompt (a bash item runs like session.bash); the reason when it is not taken. */
+  /** The item may be sent now (a Discussion item waits for its outcomes); default yes. */
+  itemReady?: (id: string, item: QueueItem) => boolean;
   send: (id: string, item: QueueItem) => Promise<Err | undefined>;
   show: (id: string, items: QueueItem[], held: QueueHeld | undefined) => void;
 }) {
@@ -26,7 +28,7 @@ export function createPromptQueue(o: {
 
   async function run(id: string) {
     const e = map.get(id);
-    if (!e || e.inflight || e.now || e.held || !e.items.length || !o.ready(id)) return;
+    if (!e || e.inflight || e.now || e.held || !e.items.length || !o.ready(id) || o.itemReady?.(id, e.items[0]!) === false) return;
     const item = e.items.shift()!;
     e.inflight = true;
     show(id);
@@ -43,7 +45,7 @@ export function createPromptQueue(o: {
 
   return {
     /** The new item's id, or the reason it is refused. */
-    enqueue(id: string, item: { text: string; images: string[]; bash?: true; brief?: string; outcome?: string }): string | Err {
+    enqueue(id: string, item: { text: string; images: string[]; bash?: true; brief?: string; outcome?: string; discussion?: string }): string | Err {
       const e = entry(id);
       if (e.items.length >= MAX_QUEUED) return { code: "queue_full", message: `at most ${MAX_QUEUED} queued messages` };
       const full = { id: randomUUID(), ...item };
@@ -77,6 +79,11 @@ export function createPromptQueue(o: {
       return err;
     },
     kick,
+    /** The shown queue changed meaning (a Discussion's Points settled): shown again, then sent when ready. */
+    refresh(id: string) {
+      if (map.has(id)) show(id);
+      kick(id);
+    },
     /** A send of the queue is in flight (a command arriving now must queue behind it to keep the submit order). */
     sending: (id: string) => !!map.get(id) && (map.get(id)!.inflight || map.get(id)!.now > 0),
     /** Pauses sending until `until` (ms) or, without it, until release(). */

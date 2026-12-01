@@ -152,8 +152,8 @@ import { AsideAsk } from "./aside-ask.tsx";
 import { AsidePopup } from "./aside-popup.tsx";
 import { isClearCommand } from "./clear.ts";
 import { asideItem, clampRect, defaultRect, raise, setMinimized, type AsideState, type PointDraft } from "./aside.ts";
-import { DiscussButton, DiscussionPanel, DraftPointBody, OutcomeRow, PointFooter } from "./discussion-panel.tsx";
-import { discussionOf, excerptOf, foldedTag, pointBySession, pointTag, questionOf, useDiscussions } from "./discussions.ts";
+import { DiscussButton, DiscussionBanner, DiscussionPanel, DiscussionRow, DraftPointBody, OutcomeRow, PointFooter } from "./discussion-panel.tsx";
+import { discussionOf, excerptOf, foldedTag, openDiscussion, pointBySession, pointTag, questionOf, useDiscussions } from "./discussions.ts";
 import { phaseOf, useJustFinished, useRootLifecycle } from "./lifecycle.ts";
 import { nextWaiting, waitingCount, waitingRequests, waitingStatus } from "./focus.ts";
 import { useAppIcon, useAppName } from "./app-icon.ts";
@@ -5856,6 +5856,10 @@ export function SessionPane({
     if (how === "send") return void onSendQueued?.(id).catch(fail);
     void onDequeue?.(id).then((r) => how === "edit" && setTakeBack({ key: pendingKey(), text: r.text, images: r.images, bash: r.bash }), fail);
   };
+  /** Discussion mode: while one is active on this session a normal message (not a slash command) ends it and is carried in the announce turn. */
+  const openD = discussion ? openDiscussion(discussionsAll, session.id) : undefined;
+  const endsDiscussion = (text: string) => !!discussion && openD?.state === "active" && !text.trimStart().startsWith("/");
+  const carryToDiscussion = (text: string, images: string[]) => discussion!.request({ type: "discussion.end", sessionId: session.id, id: openD!.id, carry: { text, images } }) as Promise<PromptResult | undefined>;
   const prompt = useRef<HTMLTextAreaElement>(null);
   const dock = useRef<HTMLDivElement>(null);
   // Phone: scrolling up through an idle transcript hides the prompt dock for reading space; scrolling down or the end brings it back (GH-166).
@@ -5994,7 +5998,13 @@ export function SessionPane({
             ) : item.part.type === "user_text" && quickCompactOf(item.part.text) ? (
               <QuickCompactCard text={item.part.text} />
             ) : item.part.type === "user_text" && foldedTag(item.part.text) ? (
-              foldedTag(item.part.text) === "outcome" ? <OutcomeRow answer={folded.answers.get(item.part.id)} /> : <BriefRow answer={folded.answers.get(item.part.id)} />
+              foldedTag(item.part.text) === "outcome" ? (
+                <OutcomeRow answer={folded.answers.get(item.part.id)} />
+              ) : foldedTag(item.part.text) === "discussion" ? (
+                <DiscussionRow text={item.part.text} />
+              ) : (
+                <BriefRow answer={folded.answers.get(item.part.id)} />
+              )
             ) : item.part.type === "user_text" ? (
               <UserMessage
                 part={pointTag(item.part.text) ? { ...item.part, text: questionOf(item.part.text) } : item.part}
@@ -6163,6 +6173,24 @@ export function SessionPane({
         ) : (
           <>
             {view.continueAt !== undefined && <ContinueDock at={view.continueAt} onCancel={() => onCancelContinue?.()} />}
+            {openD && discussion && (
+              <DiscussionBanner
+                discussion={openD}
+                queued={!!view.queue?.items.some((i) => i.discussion)}
+                request={(m) => discussion.request({ ...m, sessionId: session.id })}
+                onNotice={onNotice}
+                onGo={() => {
+                  const el = [...document.querySelectorAll<HTMLElement>("[data-discussion-panel]")].find((e) => e.dataset.discussionPanel === openD.partId);
+                  el?.scrollIntoView({ block: "nearest", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+                  el?.focus({ preventScroll: true });
+                }}
+                onCancelSend={() => {
+                  const it = view.queue?.items.find((i) => i.discussion);
+                  if (it) chipAction(it.id, "edit");
+                  else void discussion.request({ type: "discussion.cancelSend", sessionId: session.id, id: openD.id }).catch(() => {});
+                }}
+              />
+            )}
             <AddonBands sessionId={session.id} session={view} />
             <PromptBox
               draftKey={session.id}
@@ -6191,13 +6219,13 @@ export function SessionPane({
               onUpload={onUpload}
               // /undo (OpenCode): the reply carries the undone prompt; it goes back into the box as the rewind panel's does.
               onPrompt={(text, images) =>
-                onPrompt(text, images).then((r) => {
+                (endsDiscussion(text) ? carryToDiscussion(text, images) : onPrompt(text, images)).then((r) => {
                   const draft = (r as PromptResult | undefined)?.draft;
                   if (draft) setDraft(draft);
                   return r;
                 })
               }
-              onQueue={onQueue}
+              onQueue={onQueue && ((text, images) => (endsDiscussion(text) ? carryToDiscussion(text, images).then(() => undefined) : onQueue(text, images)))}
               takeBack={takeBack}
               onTaken={() => (setTakeBack(undefined), setDraft(undefined))}
               onBash={capabilitiesOf(session).shell ? onBash : undefined}

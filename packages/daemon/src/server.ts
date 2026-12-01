@@ -11,7 +11,7 @@ import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { WebSocketServer, type RawData, type WebSocket } from "ws";
-import { DISCUSSION_OUTCOME_MAX, OUTCOME_TAG, type Discussion, type DiscussionPoint, DEFAULT_ENGINE, EFFORTS, type Effort, createAdapter, type Settings, editorLabel, type Engine as EngineName, type PromptResult, type EditorId, imageBlock, LOCAL_SIDE, MAX_UPLOAD_BYTES, TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type ArtifactPreviewResult, type BackMark, BACK_BRIEF_MAX, BACK_TAG, type ClientMessage, type ListResult, type MediaReadResult, type ModelInfo, type ServerMessage, type SessionListItem, type SlashCommand, type Worktree } from "@claude-ui/protocol";
+import { DISCUSSION_CARRY_MAX, DISCUSSION_OUTCOME_MAX, OUTCOME_TAG, type Discussion, type DiscussionPoint, DEFAULT_ENGINE, EFFORTS, type Effort, createAdapter, type Settings, editorLabel, type Engine as EngineName, type PromptResult, type EditorId, imageBlock, LOCAL_SIDE, MAX_UPLOAD_BYTES, TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type ArtifactPreviewResult, type BackMark, BACK_BRIEF_MAX, BACK_TAG, type ClientMessage, type ListResult, type MediaReadResult, type ModelInfo, type ServerMessage, type SessionListItem, type SlashCommand, type Worktree } from "@claude-ui/protocol";
 import { deleteSession, forkSession, getSessionInfo, getSessionMessages, getSubagentMessages, listSessions, listSubagents, renameSession, tagSession, type query as sdkQuery, type SessionMessage } from "@anthropic-ai/claude-agent-sdk";
 import { ARTIFACT_ASSET_HEADERS, ARTIFACT_PREVIEW_MAX, artifactHeaders, assetKey, assetRequestAllowed, assetType, scratchpadOf, sideArtifactUrl } from "./artifact-preview.ts";
 import { configDir } from "./token.ts";
@@ -47,7 +47,7 @@ import { TEST_ARGS, TEST_TIMEOUT_MS, testOutcome } from "./claude-test.ts";
 import { createPlanTrackers, RESET_GRACE_MS, usesOauthToken } from "./plan-usage.ts";
 import { createPromptQueue } from "./prompt-queue.ts";
 import { briefPrompt, find as findMark } from "./back-marks.ts";
-import { outcomePrompt } from "./discussions.ts";
+import { announceText, includable, outcomePrompt } from "./discussions.ts";
 import { createBackReminders, TICK_MS as BACK_TICK_MS, type Due } from "./back-reminders.ts";
 import { CONTINUE_GAP_MS, CONTINUE_PROMPT, createAutoContinue } from "./auto-continue.ts";
 import { createCompactArchive } from "./compact-archive.ts";
@@ -1072,14 +1072,27 @@ export function createDaemon(opts: {
 
   const queue = createPromptQueue({
     ready: (id) => !!sessions.get(id)?.takesQueued() && !autoContinue.isScheduled(id),
+    itemReady: (id, item) => {
+      if (!item.discussion) return true;
+      const d = appSettings.get().discussion.byOwner[id]?.find((x) => x.id === item.discussion);
+      return !d || d.state !== "ending" || discussionWaiting(d) === 0;
+    },
     send: async (id, item) => {
       const s = sessions.get(id);
       if (!s) return { code: "session_not_live", message: `no session ${id}` };
+      if (item.discussion) return sendAnnounce(s, item);
       const err = item.bash ? await runBash(s, item.text) : await sendPrompt(s, item.text, item.images);
       if (!err && !item.bash) autoContinue.cancel(id);
       return err;
     },
-    show: (id, items, held) => sessions.get(id)?.setQueue(items, held),
+    show: (id, items, held) =>
+      sessions.get(id)?.setQueue(
+        items.map((i) => {
+          const d = i.discussion ? appSettings.get().discussion.byOwner[id]?.find((x) => x.id === i.discussion) : undefined;
+          return d ? { ...i, discussionChip: { points: d.points.filter((p) => p.status !== "skipped").length, waiting: discussionWaiting(d) > 0 } } : i;
+        }),
+        held,
+      ),
   });
 
   // ---- GH-622 "I'll be back": Back marks, the brief turn and reminders (docs/spec.md "I'll be back") ----
@@ -1201,7 +1214,7 @@ export function createDaemon(opts: {
     } catch (err) {
       console.error("saving discussions failed:", err);
     }
-    if (ownerOf) broadcastSettings();
+    if (ownerOf) (broadcastSettings(), queue.refresh(ownerOf));
     return ownerOf;
   };
   const outcomeFailed = (pointId: string, why: string) =>
@@ -1242,10 +1255,100 @@ export function createDaemon(opts: {
   }
   /** An outcome item the user deleted from the Point's queue (or a deleted Point): the Point says so. */
   const outcomeDropped = (item: { outcome?: string } | undefined) => item?.outcome && outcomeFailed(item.outcome, "Removed from queue");
+  /** Points whose outcome is still to come (the announce turn waits for them). */
+  const discussionWaiting = (d: Discussion) => d.points.filter((p) => p.status === "open" || p.status === "summarizing").length;
+  const editDiscussion = (ownerId: string, id: string, fn: (d: Discussion) => void | false) => {
+    let changed = false;
+    try {
+      appSettings.changeDiscussions((all) => {
+        const d = all[ownerId]?.find((x) => x.id === id);
+        if (d && fn(d) !== false) changed = true;
+      });
+    } catch (err) {
+      console.error("saving discussions failed:", err);
+    }
+    if (changed) (broadcastSettings(), queue.refresh(ownerId));
+    return changed;
+  };
+  /** The announce turn of an ending Discussion goes to the owner: its text is built now from the outcomes; sent = state `sent`, `sentOutcome` recorded. A cancelled Discussion sends nothing. */
+  async function sendAnnounce(s: Session, item: { discussion?: string; images: string[] }) {
+    const d = appSettings.get().discussion.byOwner[s.id]?.find((x) => x.id === item.discussion);
+    if (!d || d.state !== "ending") return undefined;
+    const included = includable(d);
+    const text = included.length ? announceText(d, d.carry) : (d.carry ?? "");
+    if (!text.trim()) return undefined;
+    const err = await sendPrompt(s, text, item.images);
+    if (err) return err;
+    autoContinue.cancel(s.id);
+    editDiscussion(s.id, d.id, (x) => {
+      x.state = "sent";
+      x.sentAt = Date.now();
+      delete x.carry;
+      for (const p of x.points) if (p.status === "done" && p.outcome) p.sentOutcome = p.outcome;
+    });
+    return undefined;
+  }
+  /** End on a Discussion (or a normal message while one is active): open Points get outcome turns, one announce item waits in the owner's queue. */
+  async function endDiscussion(owner: Session, id: string, carry?: { text: string; images?: string[] }): Promise<{ code: string; message: string } | undefined> {
+    const d = appSettings.get().discussion.byOwner[owner.id]?.find((x) => x.id === id);
+    if (!d) return { code: "unknown_discussion", message: "no such discussion" };
+    if (d.state !== "active") return { code: "discussion_busy", message: "the discussion is already ending or sent" };
+    const text = carry?.text ?? "";
+    const open = d.points.filter((p) => p.status === "open");
+    const nothing = !open.length && !includable(d).length && !text.trim();
+    editDiscussion(owner.id, id, (x) => {
+      x.state = nothing ? "sent" : "ending";
+      if (nothing) x.sentAt = Date.now();
+      else if (text.trim()) x.carry = text.slice(0, DISCUSSION_CARRY_MAX);
+      delete x.notice;
+    });
+    if (nothing) return undefined;
+    for (const p of open) {
+      const ps = await findSession(p.sessionId).catch(() => undefined);
+      if (ps) await startOutcome(ps, p.id);
+      else outcomeFailed(p.id, "The side session is gone");
+    }
+    const r = queue.enqueue(owner.id, { text: "", images: carry?.images ?? [], discussion: id });
+    if (typeof r !== "string") {
+      editDiscussion(owner.id, id, (x) => void ((x.state = "active"), delete x.carry));
+      return r;
+    }
+    queue.setNotLive(owner.id, !owner.isLive());
+    return undefined;
+  }
+  /** Cancel send: the announce item leaves the queue and the Discussion is active again; the carried text, for the prompt box. Undefined carry with `ok`: nothing was carried. */
+  function cancelDiscussionSend(ownerId: string, id: string): { ok: true; carry?: string } | { code: string; message: string } {
+    const d = appSettings.get().discussion.byOwner[ownerId]?.find((x) => x.id === id);
+    if (!d) return { code: "unknown_discussion", message: "no such discussion" };
+    if (d.state !== "ending") return { code: "discussion_busy", message: "the discussion is not waiting to be sent" };
+    const item = queue.items(ownerId).find((i) => i.discussion === id);
+    if (!item) return { code: "discussion_busy", message: "the message is being sent" };
+    queue.take(ownerId, item.id);
+    return { ok: true, carry: discussionSendTaken(ownerId, id) };
+  }
+  /** The announce item left the queue unsent (Cancel send, or Delete on its chip): the Discussion is active again; the carried text. */
+  function discussionSendTaken(ownerId: string, id: string): string | undefined {
+    const carry = appSettings.get().discussion.byOwner[ownerId]?.find((x) => x.id === id)?.carry;
+    editDiscussion(ownerId, id, (x) => void ((x.state = "active"), delete x.carry));
+    return carry;
+  }
+  /** A cancelled Discussion or a deleted owner: its queued announce item goes. */
+  const dropDiscussionItem = (ownerId: string, id: string) => {
+    const item = queue.items(ownerId).find((i) => i.discussion === id);
+    if (item) queue.take(ownerId, item.id);
+  };
   // A restart ends every queued or running outcome turn (the queue lives in memory).
   if (!opts.attached) {
     const stuck = Object.values(appSettings.get().discussion.byOwner).flatMap((l) => l.flatMap((d) => d.points.filter((p) => p.status === "summarizing").map((p) => p.id)));
     for (const id of stuck) outcomeFailed(id, "Interrupted by a restart");
+    // An ending Discussion lost its queue item: it is active again, the user presses End again (the typed message is kept in the notice).
+    const ending = Object.entries(appSettings.get().discussion.byOwner).flatMap(([o, l]) => l.filter((d) => d.state === "ending").map((d) => [o, d.id, d.carry] as const));
+    for (const [o, id, carry] of ending)
+      editDiscussion(o, id, (d) => {
+        d.state = "active";
+        delete d.carry;
+        d.notice = `Sending was interrupted by a restart${carry ? `. Your message was not sent: ${carry.slice(0, 120)}` : ""}`;
+      });
   }
   const clock = opts.backReminders?.now ?? Date.now;
   const hhmm = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -2329,6 +2432,10 @@ export function createDaemon(opts: {
     briefFailed,
     outcomeDropped,
     startOutcome,
+    endDiscussion,
+    cancelDiscussionSend,
+    discussionSendTaken,
+    dropDiscussionItem,
     startBrief,
     dropQueuedBrief,
     asideOf,

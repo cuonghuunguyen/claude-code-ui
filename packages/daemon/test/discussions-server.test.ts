@@ -100,3 +100,73 @@ describe("Point outcome turn in the daemon", { timeout: 20_000 }, () => {
     expect((await h.request(done(owner, { pointId: "zz" }))).code).toBe("unknown_point");
   });
 });
+
+const end = (owner: string, extra: object = {}) => ({ type: "discussion.end", sessionId: owner, id: "d1", ...extra });
+const userTexts = (h: Awaited<ReturnType<typeof harness>>, id: string) => h.parts(id).filter((x: any) => x.type === "user_text").map((x: any) => x.text as string);
+
+describe("End: the announce turn", { timeout: 20_000 }, () => {
+  it("End with a done Point and a carried message sends one tagged turn to the owner, then the Discussion is sent", async () => {
+    const h = await harness(fakeQuery);
+    const { owner } = await h.seed();
+    await h.request({ type: "discussion.outcome", sessionId: owner, id: "d1", pointId: "p1", outcome: "Use A." });
+    await h.request({ type: "session.subscribe", sessionId: owner, sinceSeq: 0 });
+    expect((await h.request(end(owner, { carry: { text: "Go on" } }))).type).toBe("reply");
+    await vi.waitFor(() => expect(h.appSettings.get().discussion.byOwner[owner]![0]!.state).toBe("sent"), { timeout: 5000 });
+    const user = userTexts(h, owner);
+    expect(user).toHaveLength(1);
+    expect(user[0]!.split("\n")[0]).toBe('<claude-ui-discussion id="d1" points="1"/>');
+    expect(user[0]).toContain("Outcome: Use A.");
+    expect(user[0]!.endsWith("User message:\nGo on")).toBe(true);
+    expect(h.points(owner)[0]).toMatchObject({ sentOutcome: "Use A." });
+  });
+  it("End writes the outcome of an open Point first, then sends; a skipped Point is left out", async () => {
+    const h = await harness(fakeQuery);
+    const { owner, point } = await h.seed();
+    await h.request({ type: "session.subscribe", sessionId: owner, sinceSeq: 0 });
+    await h.request(end(owner));
+    await vi.waitFor(() => expect(h.appSettings.get().discussion.byOwner[owner]![0]!.state).toBe("sent"), { timeout: 8000 });
+    expect(userTexts(h, point)[0]!.split("\n")[0]).toBe('<claude-ui-outcome point="p1"/>');
+    const user = userTexts(h, owner);
+    expect(user).toHaveLength(1);
+    expect(user[0]).toContain("1. On your whole reply");
+  });
+  it("End with nothing to say sends nothing; End twice is refused", async () => {
+    const h = await harness(fakeQuery);
+    const { owner } = await h.seed("skipped");
+    await h.request({ type: "session.subscribe", sessionId: owner, sinceSeq: 0 });
+    expect((await h.request(end(owner))).type).toBe("reply");
+    expect(h.appSettings.get().discussion.byOwner[owner]![0]!.state).toBe("sent");
+    expect(userTexts(h, owner)).toEqual([]);
+    expect((await h.request(end(owner))).code).toBe("discussion_busy");
+  });
+  it("End while the owner is busy queues a Discussion chip; Cancel send takes it back with the carried text; Cancel sends nothing", async () => {
+    const h = await harness(permissionQuery);
+    const { owner } = await h.seed("done");
+    await h.request({ type: "discussion.outcome", sessionId: owner, id: "d1", pointId: "p1", outcome: "Use A." });
+    await h.request({ type: "session.subscribe", sessionId: owner, sinceSeq: 0 });
+    await h.request({ type: "session.prompt", sessionId: owner, text: "first" });
+    await vi.waitFor(() => expect(h.inbox.some((m: any) => m.type === "event" && m.sessionId === owner && m.part.type === "permission_request")).toBe(true), { timeout: 5000 });
+    await h.request(end(owner, { carry: { text: "typed" } }));
+    expect(h.appSettings.get().discussion.byOwner[owner]![0]!.state).toBe("ending");
+    const chip = () => (h.parts(owner).filter((x: any) => x.type === "prompt_queue").at(-1) as any).items;
+    expect(chip()).toMatchObject([{ discussion: { points: 1, waiting: false } }]);
+    const r = await h.request({ type: "discussion.cancelSend", sessionId: owner, id: "d1" });
+    expect(r.result).toEqual({ carry: "typed" });
+    expect(h.appSettings.get().discussion.byOwner[owner]![0]!.state).toBe("active");
+    expect(chip()).toEqual([]);
+    expect((await h.request({ type: "discussion.cancelSend", sessionId: owner, id: "d1" })).code).toBe("discussion_busy");
+    await h.request(end(owner));
+    expect(chip()).toHaveLength(1);
+    await h.request({ type: "discussion.cancel", sessionId: owner, id: "d1" });
+    expect(chip()).toEqual([]);
+    expect(h.appSettings.get().discussion.byOwner[owner]).toBeUndefined();
+  });
+  it("a restart turns an ending Discussion active again with a notice that keeps the typed message", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "back-"));
+    const s = createSettings({ file: join(dir, "settings.json") });
+    s.changeDiscussions((all) => void (all.sess = [{ id: "d1", partId: "m:0", at: 1, title: "t", state: "ending", carry: "my message", points: [{ id: "p1", at: 1, sessionId: "x", title: "q", status: "done", outcome: "o" }] }]));
+    await harness(fakeQuery, { appSettings: s });
+    expect(s.get().discussion.byOwner.sess![0]).toMatchObject({ state: "active", notice: expect.stringContaining("my message") });
+    expect(s.get().discussion.byOwner.sess![0]!.carry).toBeUndefined();
+  });
+});

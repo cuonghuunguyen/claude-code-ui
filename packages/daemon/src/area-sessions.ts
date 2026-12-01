@@ -9,7 +9,7 @@ import type { SessionsTypes } from "./areas.ts";
 import type { DaemonContext } from "./daemon-context.ts";
 import type { Area, Connection, Handlers, Msg, Respond } from "./dispatch.ts";
 import type { ArtifactAsset } from "./artifact-preview.ts";
-import { checkPoint, newPoint, openOf, pointFrame, total as discussionsTotal } from "./discussions.ts";
+import { checkCarry, checkPoint, newPoint, openOf, pointFrame, total as discussionsTotal } from "./discussions.ts";
 import { checkSet, find as findMark, total as marksTotal, upsert as upsertMark } from "./back-marks.ts";
 import { transcriptFile } from "./claude-catalogue.ts";
 import { searchTranscripts } from "./content-search.ts";
@@ -51,10 +51,10 @@ function parseKnown(v: unknown): Map<string, string> | undefined | null {
   return out;
 }
 
-export type SessionsAreaContext = Pick<DaemonContext, "sessions" | "findSession" | "restoreRefusal" | "locate" | "titleOf" | "list" | "listVersions" | "sessionIds" | "catalogues" | "rememberEngine" | "rememberLastUsed" | "addProject" | "projects" | "allowed" | "inside" | "refused" | "isRemoving" | "deleting" | "uploads" | "firstSend" | "localFiles" | "localFilesCache" | "mirror" | "holds" | "unhold" | "queue" | "sendPrompt" | "runBash" | "autoContinue" | "compactArchive" | "briefDropped" | "briefFailed" | "outcomeDropped" | "startOutcome" | "startBrief" | "dropQueuedBrief" | "asideOf" | "settings" | "saveSettings" | "orchestration" | "deleteSessionById" | "appSettings" | "broadcast" | "broadcastSettings" | "clock" | "perfMon" | "logEpoch" | "media" | "checkArtifact" | "readArtifactPiece" | "scratchpadRoot" | "within" | "transcripts" | "transcriptCwd" | "sessionCwd" | "projectsDir" | "port"> & { opts: Pick<DaemonContext["opts"], "attached" | "replayMaxEvents"> };
+export type SessionsAreaContext = Pick<DaemonContext, "sessions" | "findSession" | "restoreRefusal" | "locate" | "titleOf" | "list" | "listVersions" | "sessionIds" | "catalogues" | "rememberEngine" | "rememberLastUsed" | "addProject" | "projects" | "allowed" | "inside" | "refused" | "isRemoving" | "deleting" | "uploads" | "firstSend" | "localFiles" | "localFilesCache" | "mirror" | "holds" | "unhold" | "queue" | "sendPrompt" | "runBash" | "autoContinue" | "compactArchive" | "briefDropped" | "briefFailed" | "endDiscussion" | "cancelDiscussionSend" | "discussionSendTaken" | "dropDiscussionItem" | "outcomeDropped" | "startOutcome" | "startBrief" | "dropQueuedBrief" | "asideOf" | "settings" | "saveSettings" | "orchestration" | "deleteSessionById" | "appSettings" | "broadcast" | "broadcastSettings" | "clock" | "perfMon" | "logEpoch" | "media" | "checkArtifact" | "readArtifactPiece" | "scratchpadRoot" | "within" | "transcripts" | "transcriptCwd" | "sessionCwd" | "projectsDir" | "port"> & { opts: Pick<DaemonContext["opts"], "attached" | "replayMaxEvents"> };
 
 export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): Area<SessionsTypes> {
-  const { sessions, findSession, restoreRefusal, locate, titleOf, list, listVersions, sessionIds, catalogues, rememberEngine, rememberLastUsed, addProject, projects, allowed, inside, refused, isRemoving, deleting, uploads, firstSend, localFiles, localFilesCache, mirror, holds, unhold, queue, sendPrompt, runBash, autoContinue, compactArchive, briefDropped, briefFailed, outcomeDropped, startOutcome, startBrief, dropQueuedBrief, asideOf, settings, saveSettings, orchestration, deleteSessionById, appSettings, broadcast, broadcastSettings, clock, perfMon, logEpoch, media, checkArtifact, readArtifactPiece, scratchpadRoot, within, transcripts, transcriptCwd, sessionCwd, projectsDir, port, opts } = ctx;
+  const { sessions, findSession, restoreRefusal, locate, titleOf, list, listVersions, sessionIds, catalogues, rememberEngine, rememberLastUsed, addProject, projects, allowed, inside, refused, isRemoving, deleting, uploads, firstSend, localFiles, localFilesCache, mirror, holds, unhold, queue, sendPrompt, runBash, autoContinue, compactArchive, briefDropped, briefFailed, endDiscussion, cancelDiscussionSend, discussionSendTaken, dropDiscussionItem, outcomeDropped, startOutcome, startBrief, dropQueuedBrief, asideOf, settings, saveSettings, orchestration, deleteSessionById, appSettings, broadcast, broadcastSettings, clock, perfMon, logEpoch, media, checkArtifact, readArtifactPiece, scratchpadRoot, within, transcripts, transcriptCwd, sessionCwd, projectsDir, port, opts } = ctx;
   const unsubscribes = new Map<string, () => void>();
   /** This connection's session feeds: events go to the socket while its buffer allows, else from the log later (feed.ts). */
   const feeds = createFeeds(conn.ws, (e) => conn.send(e));
@@ -292,7 +292,9 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     const item = queue.take(s.id, msg.itemId);
     briefDropped(s.id, item);
     outcomeDropped(item);
-    return item ? r.reply({ text: item.text, images: item.images, ...(item.bash && { bash: true }) }) : r.fail("unknown_item", "queued message not found (already sent?)");
+    // Delete on the announce chip = Cancel send: the Discussion is active again and the carried message comes back.
+    const back = item?.discussion ? discussionSendTaken(s.id, item.discussion) : undefined;
+    return item ? r.reply({ text: back ?? item.text, images: item.images, ...(item.bash && { bash: true }) }) : r.fail("unknown_item", "queued message not found (already sent?)");
   };
   const sendQueued = async (msg: Msg<"session.sendQueued">, r: Respond) => {
     const s = sessions.get(msg.sessionId);
@@ -300,7 +302,7 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     const queued = queue.items(s.id).find((i) => i.id === msg.itemId);
     const bash = queued?.bash;
     // A brief turn never steers into a running turn: Send now only while the session takes a prompt.
-    if ((queued?.brief || queued?.outcome) && !s.takesQueued()) return r.fail("session_busy", "The brief waits for the current turn to end");
+    if ((queued?.brief || queued?.outcome || queued?.discussion) && !s.takesQueued()) return r.fail("session_busy", "The brief waits for the current turn to end");
     const err = await queue.sendNow(s.id, msg.itemId);
     // A refused Send now (any reason) leaves a scheduled auto-continue alone.
     if (err) return r.fail(err.code, err.message);
@@ -652,7 +654,18 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     const dOf = () => discussionsOf()[ownerId]?.find((x) => x.id === msg.id);
     const d0 = dOf();
     if (!d0) return res.fail("unknown_discussion", "no such discussion");
+    if (msg.type === "discussion.end") {
+      const bad = checkCarry(msg.carry);
+      if (bad) return res.fail("bad_request", bad);
+      const err = await endDiscussion(owner, msg.id, msg.carry);
+      return err ? res.fail(err.code, err.message) : res.reply({});
+    }
+    if (msg.type === "discussion.cancelSend") {
+      const out = cancelDiscussionSend(ownerId, msg.id);
+      return "ok" in out ? res.reply({ ...(out.carry && { carry: out.carry }) }) : res.fail(out.code, out.message);
+    }
     if (msg.type === "discussion.cancel") {
+      dropDiscussionItem(ownerId, msg.id);
       const sessionIds = d0.points.map((p) => p.sessionId);
       try {
         changeDiscussions((all) => void (all[ownerId] = (all[ownerId] ?? []).filter((x) => x.id !== msg.id)));
