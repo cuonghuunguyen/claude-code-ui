@@ -1,5 +1,5 @@
 // Discussion mode (docs/spec.md "Discussion mode"): pure rules for Discussions and their Points: validation, upsert, the prompts the daemon builds. The server owns the effects (Point sessions, queue, observer).
-import { DISCUSSION_CARRY_MAX, DISCUSSION_CONTEXT_MAX, DISCUSSION_MAX, DISCUSSION_OUTCOME_MAX, DISCUSSION_POINTS_MAX, DISCUSSION_QUOTE_MAX, type Discussion, type DiscussionAnchor, type DiscussionPoint } from "@claude-ui/protocol";
+import { DISCUSSION_REPLY_MAX, DISCUSSION_CARRY_MAX, DISCUSSION_CONTEXT_MAX, DISCUSSION_MAX, DISCUSSION_OUTCOME_MAX, DISCUSSION_POINTS_MAX, DISCUSSION_QUOTE_MAX, type Discussion, type DiscussionAnchor, type DiscussionPoint } from "@claude-ui/protocol";
 
 export type ByOwner = Record<string, Discussion[]>;
 
@@ -43,13 +43,14 @@ export const total = (all: ByOwner) => Object.values(all).reduce((n, l) => n + l
 /** The Discussion of an owner that is still open (active or ending), if any. */
 export const openOf = (all: ByOwner, ownerId: string) => all[ownerId]?.find((d) => d.state !== "sent");
 
-export type PointInput = { partId: unknown; title: unknown; anchor?: unknown; text: unknown };
+export type PointInput = { partId: unknown; title: unknown; anchor?: unknown; reply?: unknown; text: unknown };
 
 /** The first problem of a discussion.point (trust boundary), or undefined. */
 export function checkPoint(m: PointInput): string | undefined {
   if (!str(m.partId, 200, 1)) return "partId must be 1 to 200 characters";
   if (!str(m.title, 200)) return "title must be at most 200 characters";
   if (m.anchor !== undefined && !anchorOk(m.anchor)) return `anchor needs a quote of 1 to ${DISCUSSION_QUOTE_MAX} characters and a prefix and suffix of at most ${DISCUSSION_CONTEXT_MAX}`;
+  if (!optStr(m.reply, DISCUSSION_REPLY_MAX)) return `reply must be at most ${DISCUSSION_REPLY_MAX} characters`;
   if (typeof m.text !== "string" || !m.text.trim()) return "text must be a non-empty string";
 }
 

@@ -478,3 +478,89 @@ describe("Aside and keep computer awake (GH-523)", () => {
     await until(() => child.kill.mock.calls.length === 1);
   });
 });
+
+describe("discussion points (docs/spec.md Discussion mode)", () => {
+  const settingsOf = () => createSettings({ file: join(mkdtempSync(join(tmpdir(), "dp-cfg-")), "settings.json") });
+  const point = (extra: object = {}) => ({ type: "discussion.point", sessionId: OWNER, partId: "msg_1:0", title: "Reply", text: "why this?\nmore", ...extra });
+
+  it("the first Point creates the Discussion and an Aside Point session; the question is framed with the excerpt; a second Point joins; another reply is refused", async () => {
+    const appSettings = settingsOf();
+    const t = await start({ extra: { appSettings } });
+    const before = inputs.length;
+    const r = await t.request(point({ anchor: { quote: "the quote", prefix: "a", suffix: "b" } }));
+    expect(r.type).toBe("reply");
+    const { discussion, point: p, session, from } = r.result;
+    expect(discussion).toMatchObject({ partId: "msg_1:0", state: "active", points: [{ id: p.id, sessionId: session.id, status: "open", title: "why this?" }] });
+    expect(linkOf(t.settingsFile, session.id)).toMatchObject({ ownerId: OWNER, readOnly: true, pointOf: p.id });
+    expect(t.forks).toHaveLength(1);
+    const text = String(inputs.at(-1)!.message.content);
+    expect(inputs.length - before).toBe(1);
+    expect(text.split("\n")[0]).toBe(`<claude-ui-point id="${p.id}"/>`);
+    expect(text).toContain("the quote");
+    expect(text).toContain("why this?\nmore");
+    expect(inputs.at(-1)!.uuid).toBe(from);
+    expect(appSettings.get().discussion.byOwner[OWNER]).toHaveLength(1);
+    const r2 = await t.request(point({ text: "second" }));
+    expect(r2.result.discussion.id).toBe(discussion.id);
+    expect(r2.result.discussion.points).toHaveLength(2);
+    const r3 = await t.request(point({ partId: "msg_9:0" }));
+    expect(r3).toMatchObject({ type: "error", code: "discussion_active" });
+    expect((await t.request(point({ text: " " }))).code).toBe("bad_request");
+    expect((await t.request({ ...point(), sessionId: "nope" })).code).toBe("unknown_session");
+  });
+
+  it("without a reply to fork at it fails and stores nothing", async () => {
+    const appSettings = settingsOf();
+    const t = await start({ messages: [chain[0]!], extra: { appSettings } });
+    expect((await t.request(point())).code).toBe("aside_unavailable");
+    expect(appSettings.get().discussion.byOwner).toEqual({});
+  });
+
+  it("skip, edit the outcome and delete Points; the last Point of an active Discussion removes it and its session", async () => {
+    const appSettings = settingsOf();
+    const t = await start({ extra: { appSettings } });
+    const a = (await t.request(point())).result;
+    const b = (await t.request(point({ text: "two" }))).result;
+    const key = { sessionId: OWNER, id: a.discussion.id };
+    const pts = () => appSettings.get().discussion.byOwner[OWNER]![0]!.points;
+    await t.request({ type: "discussion.skip", ...key, pointId: a.point.id, skipped: true });
+    expect(pts()[0]!.status).toBe("skipped");
+    await t.request({ type: "discussion.skip", ...key, pointId: a.point.id, skipped: false });
+    expect(pts()[0]!.status).toBe("open");
+    await t.request({ type: "discussion.outcome", ...key, pointId: a.point.id, outcome: "  Use A.  " });
+    expect(pts()[0]).toMatchObject({ status: "done", outcome: "Use A." });
+    expect((await t.request({ type: "discussion.outcome", ...key, pointId: a.point.id, outcome: "x".repeat(1001) })).code).toBe("bad_request");
+    expect((await t.request({ type: "discussion.skip", ...key, pointId: "zzz", skipped: true })).code).toBe("unknown_point");
+    expect((await t.request({ type: "discussion.skip", ...key, id: "zzz", pointId: a.point.id, skipped: true })).code).toBe("unknown_discussion");
+    await t.request({ type: "discussion.deletePoint", ...key, pointId: b.point.id });
+    await until(() => t.deleted.includes(b.session.id));
+    expect(pts()).toHaveLength(1);
+    await t.request({ type: "discussion.deletePoint", ...key, pointId: a.point.id });
+    await until(() => t.deleted.includes(a.session.id));
+    expect(appSettings.get().discussion.byOwner).toEqual({});
+  });
+
+  it("cancel and deleting the owner remove every Point session", async () => {
+    const appSettings = settingsOf();
+    const t = await start({ extra: { appSettings } });
+    const a = (await t.request(point())).result;
+    const b = (await t.request(point({ text: "two" }))).result;
+    await t.request({ type: "discussion.cancel", sessionId: OWNER, id: a.discussion.id });
+    await until(() => t.deleted.includes(a.session.id) && t.deleted.includes(b.session.id));
+    expect(appSettings.get().discussion.byOwner).toEqual({});
+    const c = (await t.request(point())).result;
+    expect((await t.request({ type: "session.delete", sessionId: OWNER })).type).toBe("reply");
+    await until(() => t.deleted.includes(c.session.id));
+    expect(appSettings.get().discussion.byOwner).toEqual({});
+  });
+
+  it("the startup sweep keeps a Point session with a record and deletes one without", { tags: ["regression"] }, async () => {
+    const kept = "00000000-0000-4000-8000-0000000000c1";
+    const orphan = "00000000-0000-4000-8000-0000000000c2";
+    const appSettings = settingsOf();
+    appSettings.changeDiscussions((all) => void (all[OWNER] = [{ id: "d1", partId: "m:0", at: 1, title: "t", state: "active", points: [{ id: "p1", at: 1, sessionId: kept, title: "q", status: "open" }] }]));
+    const t = await start({ extra: { appSettings }, seed: { [kept]: { ownerId: OWNER, readOnly: true, pointOf: "p1" }, [orphan]: { ownerId: OWNER, readOnly: true, pointOf: "p2" } } });
+    await until(() => t.deleted.includes(orphan));
+    expect(t.deleted).not.toContain(kept);
+  });
+});

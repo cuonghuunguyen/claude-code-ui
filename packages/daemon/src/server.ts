@@ -1672,6 +1672,17 @@ export function createDaemon(opts: {
     if (!folderInUse(id)) await uploads.remove(id).catch((e) => console.error(`session ${id}: removing its uploads failed:`, e));
     if (settings.get(id)) saveSettings(() => settings.delete([id]));
     briefs.delete(id);
+    // Discussion mode: the owner's Discussions go with it, and their Point sessions (not recursive: a Point session owns none).
+    const gone = appSettings.get().discussion.byOwner[id];
+    if (gone) {
+      try {
+        appSettings.changeDiscussions((all) => void delete all[id]);
+        broadcastSettings();
+      } catch (e) {
+        console.error(`session ${id}: removing its discussions failed:`, e);
+      }
+      for (const p of gone.flatMap((d) => d.points)) await deleteSessionById(p.sessionId, true).catch((e) => console.error(`point session ${p.sessionId}: delete failed:`, e));
+    }
     if (appSettings.get().back.marks[id]) {
       try {
         appSettings.changeMarks((marks) => void delete marks[id]);
@@ -1709,6 +1720,10 @@ export function createDaemon(opts: {
 
   /** An Aside's owner (link not dropped by Keep as session). */
   const asideOf = (id: string) => settings.get(id)?.ownerId;
+  /** The Point (Discussion mode) whose Aside session is `id`, or undefined. */
+  const pointRecord = (id: string) => Object.values(appSettings.get().discussion.byOwner).flatMap((l) => l.flatMap((d) => d.points)).find((p) => p.sessionId === id);
+  /** Aside links of Discussion Points: kept while their record exists (docs/spec.md "Discussion mode"). */
+  const isPoint = (id: string) => settings.get(id)?.pointOf !== undefined;
 
   /**
    * Asides never kept, left by a closed browser or a restart of this daemon (same port) or by a daemon of another port that no
@@ -1731,7 +1746,7 @@ export function createDaemon(opts: {
       for (const [id] of [...settings.entries()]) {
         if (deferred && !deferredAsides.has(id)) continue;
         const l = settings.get(id);
-        if (!l?.ownerId || sessions.has(id)) {
+        if (!l?.ownerId || sessions.has(id) || (isPoint(id) && !!pointRecord(id))) {
           deferredAsides.delete(id);
           continue;
         }
@@ -2445,7 +2460,7 @@ export function createDaemon(opts: {
           const now = Date.now();
           for (const s of sessions.values()) {
             // An Aside whose popup is gone (browser closed, reload): thrown away, not only its CLI closed.
-            if (asideOf(s.id) && !holds.get(s.id) && now - (touched.get(s.id) ?? 0) >= idleCloseMs && !["running", "needs_input"].includes(s.info().state)) {
+            if (asideOf(s.id) && !pointRecord(s.id) && !holds.get(s.id) && now - (touched.get(s.id) ?? 0) >= idleCloseMs && !["running", "needs_input"].includes(s.info().state)) {
               console.log(`session ${s.id}: aside without a popup for ${Math.round(idleCloseMs / 60_000)} min, deleted`);
               void deleteSessionById(s.id, true).then(
                 (err) => console.log(`session ${s.id}: aside delete ${err ? `failed: ${err.message}` : "done"}`),

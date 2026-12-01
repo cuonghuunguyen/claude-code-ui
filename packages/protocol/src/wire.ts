@@ -256,7 +256,7 @@ export type ClientMessage = { reqId: string; side?: string } & (
   /** Refresh or Retry: sends a new brief turn for the mark. Error `brief_busy` while one is queued or running, `unknown_mark`. */
   | { type: "back.brief"; sessionId: string; partId: string }
   /** GH-1117 Discussion mode (docs/spec.md "Discussion mode"): one Point of a Discussion on an assistant reply. The first Point of a session creates the Discussion; the Point is an Aside forked at the session's latest fork-safe message, the first prompt carries the anchor. `anchor` absent: the whole reply. Reply `{discussion, point, session, from}`. Errors bad_request, unknown_session, discussion_active (another reply has one), too_many_points, discussion_unsupported (a Side, or an Engine that cannot fork). */
-  | { type: "discussion.point"; sessionId: string; partId: string; title: string; anchor?: DiscussionAnchor; text: string }
+  | { type: "discussion.point"; sessionId: string; partId: string; title: string; anchor?: DiscussionAnchor; /** The reply text when the Point has no excerpt (cut to DISCUSSION_REPLY_MAX), for the first prompt. */ reply?: string; text: string }
   /** Done on a Point: the outcome turn runs in the Point's session (status `summarizing`); again on a done Point = regenerate. Reply `{}`. Errors unknown_discussion, unknown_point, discussion_busy. */
   | { type: "discussion.done"; sessionId: string; id: string; pointId: string }
   /** The user's edit of a Point's outcome (status `done`). Reply `{}`. */
@@ -703,6 +703,8 @@ export type CreateResult = { session: SessionInfo };
 /** `draft`: the prompt `/undo` took back (its shown text and image URLs); only the client that sent `/undo` gets it. */
 export type PromptResult = { local?: true; draft?: { text: string; images: string[] } };
 export type AsideOpenResult = { session: SessionInfo; title: string; from: string };
+/** discussion.point reply: the Discussion and Point as stored, the Point's Aside session and `from` (the id of its first `user_text`, as `AsideOpenResult`). */
+export type DiscussionPointResult = { discussion: Discussion; point: DiscussionPoint; session: SessionInfo; from: string };
 /** Reply of `session.quickCompact`: the new session, the digest's size (~chars/4) and whether a model condensed the oldest part. */
 /** `fallback`: the Engine compacts in place, but could not here (e.g. an untested OpenCode version): why `session` is a new one. */
 /** `source` (new-session results only): what became of the source session: `archived` (no background task: archived now), `waiting` (a background task runs: the daemon archives it when the last one ends). Absent: the archive failed, the source stays listed. */
@@ -1201,6 +1203,7 @@ export type Discussion = {
   notice?: string;
 };
 export const DISCUSSION_QUOTE_MAX = 300;
+export const DISCUSSION_REPLY_MAX = 4000;
 export const DISCUSSION_CONTEXT_MAX = 32;
 export const DISCUSSION_OUTCOME_MAX = 1000;
 export const DISCUSSION_CARRY_MAX = 20_000;
