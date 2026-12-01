@@ -1163,6 +1163,8 @@ export function App() {
         // The source still gets a background task's report: its tab goes into a split beside the new session (not shown below the split width: the tab stays in the strip).
         if (outcome.layout === "beside") {
           open(sourceId);
+          // Opened again: the split pairs the source with the active tab, which must be the new session.
+          open(r.session.id);
           splitTab(sourceId, "row");
           focusSplit(r.session.id);
         }

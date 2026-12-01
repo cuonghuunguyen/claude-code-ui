@@ -256,12 +256,12 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     const s = await find(r, msg.sessionId);
     if (!s) return;
     autoContinue.cancel(s.id);
-    // The user went on working in a compacted source: archiving it later would surprise.
-    compactArchive.cancel(s.id);
     const images = msg.images ?? [];
     if (!Array.isArray(images) || !images.every((i) => imageBlock(i)))
       return r.fail("bad_images", "images must be base64 data URLs of type png, jpeg, gif or webp");
     if (typeof msg.text !== "string" || (!msg.text.trim() && !images.length)) return r.fail("bad_prompt", "empty prompt");
+    // The user went on working in a compacted source: archiving it later would surprise.
+    compactArchive.cancel(s.id);
     const { err, reply } = await sendOnce(firstSend, s.id, msg.once, async () => {
       const out: PromptResult = {};
       const e = await sendPrompt(s, msg.text, images, undefined, out);
