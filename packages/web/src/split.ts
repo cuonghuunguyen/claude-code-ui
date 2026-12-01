@@ -15,10 +15,10 @@ export const MIN_RATIO = 0.15;
 export const MAX_RATIO = 0.85;
 
 export const isSession = (id: unknown): id is string => typeof id === "string" && !!id && id !== NEW_TAB && id !== FOCUS_TAB && !isPaneRef(id);
-/** May show in a split (R7): a session or a splittable pane. A split holds at least one session. */
 /** Both splits can be drawn: a pane tab needs its session listed (a standalone file tab, GH-1112, has none), a session tab its view or a loading skeleton. */
 export const splitShowable = (ids: readonly string[], o: { listed: (session: string) => boolean; ready: (session: string) => boolean }): boolean =>
   ids.every((id) => (isPaneRef(id) ? isStandalone(id) || o.listed(ownerOf(id)) : o.listed(id) && o.ready(id)));
+/** May show in a split (R7): a session or a splittable pane. A split holds at least one session. */
 export const splitContent = (id: unknown): id is string => isSession(id) || (typeof id === "string" && splittable(id));
 const valid = (ids: readonly string[]) => ids.length === MAX_SPLITS && ids.some(isSession);
 export const clampRatio = (r: number) => (Number.isFinite(r) ? Math.min(MAX_RATIO, Math.max(MIN_RATIO, r)) : 0.5);
