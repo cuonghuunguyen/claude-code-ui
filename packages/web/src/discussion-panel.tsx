@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { MessageAction, MessageResponse } from "@/components/ai-elements/message";
 import { RING } from "./ring.ts";
-import { counts, discussionTag, editedSinceSent, excerptOf } from "./discussions.ts";
+import { canSendOutcomes, counts, discussionTag, editedSinceSent, excerptOf } from "./discussions.ts";
 import { useT } from "./i18n.ts";
 import { OutcomePopover, Spin, StatusIcon } from "./outcome-popover.tsx";
 import { useMissing } from "./point-highlights.ts";
@@ -159,7 +159,7 @@ export function DiscussionPanel({ discussion: d, request, onOpenPoint, onNotice 
           {tr("app.discussion.heading", { count: d.points.length })}
         </span>
         <span className="text-[11px] text-muted-foreground">{d.state === "sent" ? (d.sentAt === undefined ? tr("app.discussion.state.endedEmpty") : tr("app.discussion.state.sent", { time: clock(d.sentAt) })) : d.state === "ending" ? tr("app.discussion.state.ending") : ""}</span>
-        {d.state === "sent" && d.points.some((p) => editedSinceSent(d, p)) && (
+        {d.state === "sent" && (d.points.some((p) => editedSinceSent(d, p)) || canSendOutcomes(d)) && (
           <Button size="sm" className={`ml-auto ${BTN}`} onClick={() => void request({ type: "discussion.update", id: d.id }).catch((e: Error) => void onNotice?.(e.message))}>
             {tr("app.discussion.sendUpdate")}
           </Button>
@@ -200,9 +200,9 @@ export function DiscussionPanel({ discussion: d, request, onOpenPoint, onNotice 
 }
 
 /** The body of a draft Point popup: the first question; sending creates the Point. */
-export function DraftPointBody({ onSend }: { onSend: (text: string) => Promise<unknown> }) {
+export function DraftPointBody({ onSend, initial = "", onText }: { onSend: (text: string) => Promise<unknown>; /** The text typed before (kept across a replaced popup). */ initial?: string; onText?: (text: string) => void }) {
   const tr = useT();
-  const [text, setText] = useState("");
+  const [text, setText] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string>();
   const ref = useRef<HTMLTextAreaElement>(null);
@@ -223,7 +223,7 @@ export function DraftPointBody({ onSend }: { onSend: (text: string) => Promise<u
         value={text}
         rows={4}
         className={`w-full resize-y rounded-md border-[0.5px] border-border bg-background p-2 text-base text-foreground outline-none ${RING}`}
-        onChange={(e) => setText(e.target.value)}
+        onChange={(e) => (setText(e.target.value), onText?.(e.target.value))}
         onKeyDown={(e) => e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && (e.preventDefault(), send())}
       />
       {err && (
@@ -322,9 +322,11 @@ export function DiscussionBanner({ discussion: d, queued, request, onGo, onCance
             ? queued && !waiting
               ? tr("app.discussion.bannerQueued")
               : tr("app.discussion.bannerEnding", { count: c.summarizing + c.open })
-            : tr("app.discussion.banner", { count: d.points.length })}
-          <span className="ml-2 text-[11px] text-muted-foreground max-md:hidden">{d.state === "active" ? tr("app.discussion.counts", { done: c.done, open: c.open + c.summarizing + c.failed, skipped: c.skipped }) : ""}</span>
+            : d.state === "sent"
+              ? tr("app.discussion.state.endedEmpty")
+              : tr("app.discussion.banner", { count: d.points.length })}
         </span>
+        {d.state === "active" && <span className="shrink-0 whitespace-nowrap text-[11px] text-muted-foreground max-md:hidden">{tr("app.discussion.counts", { done: c.done, open: c.open + c.summarizing + c.failed, skipped: c.skipped })}</span>}
         {d.state === "active" ? (
           confirm ? (
             <span role="group" aria-label={tr("app.discussion.confirmCancel", { count: d.points.length })} className="flex basis-full flex-wrap items-center gap-1.5">
@@ -349,17 +351,17 @@ export function DiscussionBanner({ discussion: d, queued, request, onGo, onCance
               </Button>
             </>
           )
-        ) : (
+        ) : d.state === "ending" ? (
           <Button variant="secondary" size="sm" className={BTN} onClick={onCancelSend}>
             {tr("app.discussion.cancelSend")}
           </Button>
-        )}
+        ) : null}
       </div>
       {d.state === "active" && <p className="text-[12px] text-muted-foreground">{tr("app.discussion.helper")}</p>}
       {d.notice && (
         <p className="flex flex-wrap items-center gap-2 text-[12px] text-warning [overflow-wrap:anywhere]">
           {d.notice}
-          {d.state === "active" && d.carry && onRestoreCarry && (
+          {d.state !== "ending" && d.carry && onRestoreCarry && (
             <Button variant="secondary" size="sm" className={BTN} onClick={onRestoreCarry}>
               {tr("app.discussion.putBack")}
             </Button>
@@ -444,4 +446,27 @@ export function SwitchDiscussionDialog({ onConfirm, onCancel }: { onConfirm: () 
       </div>
     </div>
   );
+}
+
+/** The banners of a session: one per Discussion that is active, waiting for its send or holding a typed message. */
+export function DiscussionBanners({ discussions, queue, request, onNotice, onCancelQueued, onTakeBack }: { discussions: Discussion[]; queue?: readonly { id: string; discussion?: { id: string } }[]; request: (m: Record<string, unknown>) => Promise<unknown>; onNotice?: (m: string) => void; /** Take the queued announce item back (its text returns to the prompt box). */ onCancelQueued: (itemId: string) => void; /** The typed message of an interrupted send goes back into the prompt box. */ onTakeBack: (text: string) => void }) {
+  return discussions.map((d) => {
+    const item = queue?.find((i) => i.discussion?.id === d.id);
+    return (
+      <DiscussionBanner
+        key={d.id}
+        discussion={d}
+        queued={!!item}
+        request={request}
+        onNotice={onNotice}
+        onGo={() => {
+          const el = [...document.querySelectorAll<HTMLElement>("[data-discussion-panel]")].find((e) => e.dataset.discussionPanel === d.partId);
+          el?.scrollIntoView({ block: "nearest", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+          el?.focus({ preventScroll: true });
+        }}
+        onRestoreCarry={() => void request({ type: "discussion.cancelSend", id: d.id }).then((r) => onTakeBack((r as { carry?: string }).carry ?? ""), () => {})}
+        onCancelSend={() => (item ? onCancelQueued(item.id) : void request({ type: "discussion.cancelSend", id: d.id }).catch(() => {}))}
+      />
+    );
+  });
 }

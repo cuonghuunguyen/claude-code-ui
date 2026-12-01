@@ -64,7 +64,7 @@ export function QueueChips({
       <ul ref={list} className={`flex min-w-0 flex-col ${items.length > 3 ? "max-h-40 overflow-y-auto" : ""}`}>
         {items.map((item, i) => {
           // GH-622: the brief turn of a Back mark shows as a label, not its prompt text; it has no Edit.
-          const shown = item.brief ? t("app.back.queueChip") : item.outcome ? t("session.point.queueChip") : item.discussion ? t(item.discussion.waiting ? "app.discussion.queueWaiting" : "app.discussion.banner", { count: item.discussion.points }) : summarizePasted(item.text);
+          const shown = item.brief ? t("app.back.queueChip") : item.outcome ? t("session.point.queueChip") : item.discussion ? t(item.discussion.waiting ? "app.discussion.queueWaiting" : "app.discussion.banner", { count: item.discussion.waiting ? item.discussion.pending : item.discussion.points }) : summarizePasted(item.text);
           const label = (item.bash ? "! " : "") + shown.slice(0, 40);
           const waits = !!item.bash && !!bashWait;
           return (

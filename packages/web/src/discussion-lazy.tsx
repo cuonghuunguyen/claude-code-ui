@@ -3,6 +3,7 @@ import { lazy, Suspense, type ComponentProps } from "react";
 
 const Panel = lazy(() => import("./discussion-panel.tsx").then((m) => ({ default: m.DiscussionPanel })));
 const Banner = lazy(() => import("./discussion-panel.tsx").then((m) => ({ default: m.DiscussionBanner })));
+const Banners = lazy(() => import("./discussion-panel.tsx").then((m) => ({ default: m.DiscussionBanners })));
 const Row = lazy(() => import("./discussion-panel.tsx").then((m) => ({ default: m.DiscussionRow })));
 const OutRow = lazy(() => import("./discussion-panel.tsx").then((m) => ({ default: m.OutcomeRow })));
 const Draft = lazy(() => import("./discussion-panel.tsx").then((m) => ({ default: m.DraftPointBody })));
@@ -13,6 +14,7 @@ const Selection = lazy(() => import("./point-anchor.tsx").then((m) => ({ default
 
 export const DiscussionPanel = (p: ComponentProps<typeof Panel>) => <Suspense fallback={null}><Panel {...p} /></Suspense>;
 export const DiscussionBanner = (p: ComponentProps<typeof Banner>) => <Suspense fallback={null}><Banner {...p} /></Suspense>;
+export const DiscussionBanners = (p: ComponentProps<typeof Banners>) => <Suspense fallback={null}><Banners {...p} /></Suspense>;
 export const DiscussionRow = (p: ComponentProps<typeof Row>) => <Suspense fallback={null}><Row {...p} /></Suspense>;
 export const OutcomeRow = (p: ComponentProps<typeof OutRow>) => <Suspense fallback={null}><OutRow {...p} /></Suspense>;
 export const DraftPointBody = (p: ComponentProps<typeof Draft>) => <Suspense fallback={null}><Draft {...p} /></Suspense>;

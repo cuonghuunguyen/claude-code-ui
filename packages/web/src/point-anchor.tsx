@@ -21,6 +21,10 @@ export function PointAnchor({ ownerId, partId, title, discussions, request, onOp
   const painted = useRef<Painted[]>([]);
   const [open, setOpen] = useState<{ pointId: string; rect: DOMRect }>();
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  /** How the card was opened: a card opened by hover closes when the pointer leaves, one opened by a click or tap stays. */
+  const by = useRef<"hover" | "click">("click");
+  /** A card closed with Escape does not come back until the pointer has left that highlight. */
+  const dismissed = useRef<string>(undefined);
   const points = discussions?.flatMap((d) => d.points);
   const sig = JSON.stringify(points?.map((p) => [p.id, p.status, p.anchor]));
   // Resolve and paint on a change of the Points and after every DOM change of the reply (a markdown re-render).
@@ -63,14 +67,21 @@ export function PointAnchor({ ownerId, partId, title, discussions, request, onOp
       data-discuss-title={title}
       onClick={(e) => {
         const h = hit(e.clientX, e.clientY);
-        if (h && !window.getSelection()?.toString()) setOpen(h);
+        if (h && !window.getSelection()?.toString()) (by.current = "click"), setOpen(h);
+      }}
+      onPointerLeave={() => {
+        clearTimeout(timer.current);
+        dismissed.current = undefined;
+        if (open && by.current === "hover") timer.current = setTimeout(() => setOpen(undefined), HOVER_CLOSE_MS);
       }}
       onPointerMove={(e) => {
         if (!finePointer() || e.pointerType === "touch") return;
         const h = hit(e.clientX, e.clientY);
         clearTimeout(timer.current);
-        if (h && h.pointId !== open?.pointId) timer.current = setTimeout(() => setOpen(h), HOVER_OPEN_MS);
-        else if (!h && open) timer.current = setTimeout(() => setOpen(undefined), HOVER_CLOSE_MS);
+        if (!h || h.pointId !== dismissed.current) dismissed.current = undefined;
+        if (h && h.pointId === dismissed.current) return;
+        if (h && h.pointId !== open?.pointId) timer.current = setTimeout(() => (by.current = "hover", setOpen(h)), HOVER_OPEN_MS);
+        else if (!h && open && by.current === "hover") timer.current = setTimeout(() => setOpen(undefined), HOVER_CLOSE_MS);
       }}
     >
       {children}
@@ -81,9 +92,11 @@ export function PointAnchor({ ownerId, partId, title, discussions, request, onOp
           discussion={owner}
           request={request}
           onOpen={() => (setOpen(undefined), onOpenPoint(point))}
-          onClose={() => setOpen(undefined)}
+          onClose={(escape) => (escape && (dismissed.current = open.pointId), setOpen(undefined))}
           onNotice={onNotice}
           keep={() => clearTimeout(timer.current)}
+          onLeave={() => by.current === "hover" && (timer.current = setTimeout(() => setOpen(undefined), HOVER_CLOSE_MS))}
+          focusOnOpen={by.current === "click"}
         />
       )}
     </div>

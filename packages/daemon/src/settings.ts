@@ -3,7 +3,7 @@
 import { isAbsolute } from "node:path";
 import { createJsonFile } from "./json-file.ts";
 import { marksOk } from "./back-marks.ts";
-import { discussionsOk } from "./discussions.ts";
+import { discussionsOk, sanitizeDiscussions } from "./discussions.ts";
 import { EFFORTS, ENGINES, parseEditorCommand, PROJECT_OVERRIDES_SIDES_MAX, APP_ICON_MAX, COMMIT_INSTRUCTION_MAX, AUTO_REPOSITORY_DETECTION, DEFAULT_BRANCH_TEMPLATE, jiraUrlProblem, JIRA_HTTPS_RULE, LABEL_EMOJI_MAX, LABEL_ENTRIES_MAX, LABEL_ICON_MAX, LABEL_NAME_MAX, SESSION_MODES, WORKER_MODES, type BackMark, type Discussion, type LastUsed, type ProjectOverrides, type Settings, type SettingsPatch } from "@claude-ui/protocol";
 
 export const DEFAULTS: Settings = { orchestration: { enabled: false, workerCap: 4, workerMode: "coordinator", workerNotifications: true, closeFinished: true }, sessions: { defaultMode: "auto", engine: "claude" }, opencode: { path: "" }, usageLimit: { autoContinue: true }, focus: { nextForYou: false }, notifications: { desktop: true }, power: { keepAwake: false }, performance: { monitor: true }, chrome: { enabled: false }, chat: { visualize: true }, terminalAccess: { enabled: true }, inlineTask: { enabled: true, model: "haiku", openCodeModel: "" }, fork: { enabled: true }, claude: { account: "" }, history: { enabled: true, exclude: ["**/node_modules/**", "**/.git/**"] }, jira: { url: "", email: "", template: DEFAULT_BRANCH_TEMPLATE, jql: "" }, git: { autoRepositoryDetection: true, repositoryScanIgnoredFolders: ["node_modules"], scanRepositories: [], ignoredRepositories: [], detectSubmodules: true, ignoreSubmodules: false, commitMessageInstruction: "", commitMessageInstructions: {}, commitMessageWarm: false, commitMessageEngine: "claude", commitMessageModel: "haiku", commitMessageOpenCodeModel: "" }, launcher: { port: 4280, roots: [], tailscale: false, lan: false, allowBypass: false, updateCheck: true, osNotify: true, open: true }, labels: { projects: {}, sides: {} }, projects: { overrides: {}, lastUsed: {} }, editor: { command: "", name: "" }, back: { marks: {} }, discussion: { byOwner: {} }, app: { icon: "", name: "" } };
@@ -211,7 +211,7 @@ const CHECKS: { [S in keyof Settings]: { [K in keyof Settings[S]]: Check } } = {
   // Written only by back.set / back.done / back.brief and the reminder runner (one mark at a time): a whole-map patch would undo their writes.
   back: { marks: { valid: marksOk, label: "Back marks", rule: "valid", patch: () => false, patchRule: "changed with back.set, back.done or back.brief" } },
   // Written only by discussion.* (one change at a time): a whole-map patch would undo their writes.
-  discussion: { byOwner: { valid: discussionsOk, label: "Discussions", rule: "valid", patch: () => false, patchRule: "changed with discussion.point, discussion.done, discussion.end and the other discussion.* requests" } },
+  discussion: { byOwner: { valid: discussionsOk, stored: sanitizeDiscussions, label: "Discussions", rule: "valid", patch: () => false, patchRule: "changed with discussion.point, discussion.done, discussion.end and the other discussion.* requests" } },
   app: { icon: { valid: (v) => typeof v === "string" && (v === "" || iconOk(v, APP_ICON_MAX)), label: "App icon", rule: "empty (the built-in icon), an emoji, or a square png, webp or jpeg image of at most 300 KB" }, name: { valid: (v) => v === "" || nameOk(v), label: "App name", rule: `empty (Claude UI) or 1 to ${LABEL_NAME_MAX} characters, no control characters, not only spaces` } },
 };
 /**
@@ -424,7 +424,10 @@ export function createSettings({ file }: { file?: string } = {}) {
       store.change((d) => {
         const byOwner = structuredClone((d.discussion?.byOwner ?? {}) as Record<string, Discussion[]>);
         fn(byOwner);
-        for (const k of Object.keys(byOwner)) if (!byOwner[k]!.length) delete byOwner[k];
+        // One `active` Discussion per owner holds whatever the caller did: the map is read back through `stored`, which would otherwise have to demote it.
+        const clean = sanitizeDiscussions(byOwner) ?? {};
+        for (const k of Object.keys(byOwner)) delete byOwner[k];
+        Object.assign(byOwner, clean);
         if (Object.keys(byOwner).length) d.discussion = { byOwner };
         else delete d.discussion;
       });

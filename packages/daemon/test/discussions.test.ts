@@ -1,7 +1,11 @@
 // @module-tag contract
 import { describe, expect, it } from "vitest";
 import { DISCUSSION_TAG, OUTCOME_TAG, POINT_TAG, type Discussion } from "@claude-ui/protocol";
-import { announceText, changedSinceSent, checkCarry, checkPoint, discussionsOk, includable, newPoint, openOf, outcomePrompt, pointFrame, settled, updateText } from "../src/discussions.ts";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createSettings } from "../src/settings.ts";
+import { sanitizeDiscussions, announceText, changedSinceSent, checkCarry, checkPoint, discussionsOk, includable, newPoint, openOf, outcomePrompt, pointFrame, settled, updateText } from "../src/discussions.ts";
 
 const disc = (over: Partial<Discussion> = {}): Discussion => ({
   id: "d1", partId: "m1:0", at: 1, title: "Reply", state: "active",
@@ -75,5 +79,26 @@ describe("validation", () => {
     expect(discussionsOk({ s: [disc({ points: [{ ...disc().points[0]!, status: "weird" as never }] })] })).toBe(false);
     expect(discussionsOk({ s: [disc({ points: Array.from({ length: 21 }, (_, i) => ({ ...disc().points[0]!, id: `p${i}` })) })] })).toBe(false);
     expect(discussionsOk([])).toBe(false);
+  });
+});
+
+describe("stored map", () => {
+  it("one bad entry or a second active Discussion never empties the map", { tags: ["regression"] }, () => {
+    const good = disc({ id: "g" });
+    const out = sanitizeDiscussions({ a: [good, { id: "bad" }, disc({ id: "g2" })], b: [disc({ id: "s", state: "sent", sentAt: 1 })], c: "nope" })!;
+    expect(Object.keys(out).sort()).toEqual(["a", "b"]);
+    expect(out.a!.map((d) => [d.id, d.state])).toEqual([["g", "active"], ["g2", "sent"]]);
+    expect(out.a![1]!.notice).toContain("another reply is active");
+    expect(sanitizeDiscussions([])).toBeUndefined();
+  });
+  it("a settings file with a bad Discussion and a good one loads the good one", { tags: ["regression"] }, () => {
+    const file = join(mkdtempSync(join(tmpdir(), "disc-")), "settings.json");
+    writeFileSync(file, JSON.stringify({ discussion: { byOwner: { s: [disc({ id: "ok" }), { id: "broken", state: "weird" }] } } }));
+    expect(createSettings({ file }).get().discussion.byOwner.s!.map((d) => d.id)).toEqual(["ok"]);
+  });
+  it("changeDiscussions never writes two active Discussions of one owner", { tags: ["regression"] }, () => {
+    const s = createSettings({ file: join(mkdtempSync(join(tmpdir(), "disc-")), "settings.json") });
+    s.changeDiscussions((all) => void (all.s = [disc({ id: "a" }), disc({ id: "b" })]));
+    expect(s.get().discussion.byOwner.s!.filter((d) => d.state === "active")).toHaveLength(1);
   });
 });

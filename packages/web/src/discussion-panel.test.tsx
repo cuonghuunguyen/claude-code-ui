@@ -6,7 +6,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { Discussion, DiscussionPoint } from "@claude-ui/protocol";
 import { DiscussButton } from "./discuss-button.tsx";
 import { DiscussionBanner, DiscussionPanel, DiscussionRow, DraftPointBody, PointFooter, SwitchDiscussionDialog } from "./discussion-panel.tsx";
-import { carriedOf, discussionsOfPart, editedSinceSent, foldedTag, openDiscussion, questionOf } from "./discussions.ts";
+import { canSendOutcomes, carriedOf, discussionsOfPart, editedSinceSent, foldedTag, openDiscussion, questionOf, bannerDiscussions } from "./discussions.ts";
 import { QueueChips } from "./queue-chips.tsx";
 
 let unmount = () => {};
@@ -55,7 +55,7 @@ it("the panel is a named group with one row per Point: status text, outcome, wri
   expect(rows[0]!.textContent).toContain("Use A.");
   expect(rows[0]!.textContent).toContain("Outcome ready");
   expect(rows[1]!.textContent).toContain("Writing outcome…");
-  expect(rows[2]!.textContent).toContain("Discussion failed: The session closed");
+  expect(rows[2]!.textContent).toContain("Failed: The session closed");
   expect(rows[3]!.textContent).toContain("“the quote”");
   expect(rows[3]!.textContent).toContain("Skipped");
 });
@@ -190,7 +190,9 @@ it("a Discussion that ended with nothing to send says so: no 'Sent' time, no Sen
   const el = await render(panel(d));
   expect(el.textContent).toContain("Ended, nothing to send");
   expect(el.textContent).not.toContain("Sent ");
-  expect(buttonNamed(el, /^Send update$/)).toBeUndefined();
+  // A written outcome is offered as a send (never as "edited since sent").
+  expect(buttonNamed(el, /^Send update$/)).toBeDefined();
+  expect(el.textContent).not.toContain("Edited since sent");
   expect(editedSinceSent(d, d.points[0]!)).toBe(false);
 });
 
@@ -206,7 +208,7 @@ it("after a restart the interrupted message is offered back; the two Cancel send
   await click(buttonNamed(el, /Put my message back/));
   expect(onRestoreCarry).toHaveBeenCalled();
   unmount();
-  const chips = await render(<QueueChips items={[{ id: "i1", text: "", imageCount: 0, discussion: { points: 1, waiting: false } }]} onSendNow={vi.fn()} onEdit={vi.fn()} onDelete={vi.fn()} onEmpty={vi.fn()} />);
+  const chips = await render(<QueueChips items={[{ id: "i1", text: "", imageCount: 0, discussion: { id: "d1", points: 1, waiting: false, pending: 0 } }]} onSendNow={vi.fn()} onEdit={vi.fn()} onDelete={vi.fn()} onEmpty={vi.fn()} />);
   const ending = await render(banner(disc([point({ status: "done", outcome: "x" })], { state: "ending" }), { queued: true }));
   const names = [...chips.querySelectorAll("button"), ...ending.querySelectorAll("button")].map((b) => b.getAttribute("aria-label") ?? b.textContent).filter((n) => /Cancel (the queued discussion )?send/i.test(n ?? ""));
   expect(names).toHaveLength(2);
@@ -228,4 +230,39 @@ it("starting a Discussion on another reply asks to end the active one first; the
   expect(openDiscussion({ s: [waiting, active] }, "s")?.id).toBe("dA");
   expect(openDiscussion({ s: [waiting] }, "s")?.id).toBe("dE");
   expect(discussionsOfPart({ s: [active, sent] }, "s", "m1:0").map((d) => d.id)).toEqual(["dS", "dA"]);
+});
+
+it("a Discussion that ended with the typed message kept still has its banner with Put my message back; the banner list also holds active and ending ones", { tags: ["regression"] }, async () => {
+  const kept = disc([point({ status: "done", outcome: "x" })], { id: "dK", state: "sent", carry: "my message", notice: "Not sent: a discussion on another reply is active" });
+  const plain = disc([point()], { id: "dP", state: "sent", sentAt: 1 });
+  expect(bannerDiscussions({ s: [kept, plain, disc([point()], { id: "dA" }), disc([point()], { id: "dE", state: "ending" })] }, "s").map((d) => d.id)).toEqual(["dK", "dA", "dE"]);
+  const onRestoreCarry = vi.fn();
+  const el = await render(banner(kept, { onRestoreCarry }));
+  expect(buttonNamed(el, /^End discussion$/)).toBeUndefined();
+  await click(buttonNamed(el, /Put my message back/));
+  expect(onRestoreCarry).toHaveBeenCalled();
+});
+
+it("the queue chip counts the outcomes still to come, not all Points; the banner stats keep their own line instead of wrapping", { tags: ["regression"] }, async () => {
+  const chips = await render(<QueueChips items={[{ id: "i1", text: "", imageCount: 0, discussion: { id: "d1", points: 3, waiting: true, pending: 1 } }]} onSendNow={vi.fn()} onEdit={vi.fn()} onDelete={vi.fn()} onEmpty={vi.fn()} />);
+  expect(chips.textContent).toContain("Waiting for outcomes (1)");
+  expect(chips.textContent).not.toContain("(3)");
+  unmount();
+  const el = await render(banner(disc([point({ status: "done", outcome: "x" }), point({ id: "p2" })])));
+  expect(el.querySelector("[data-discussion-banner] span.whitespace-nowrap")!.textContent).toContain("1 done");
+});
+
+it("a Discussion that ended without a send offers Send update once a retried Point has an outcome; a draft keeps the text typed before", { tags: ["regression"] }, async () => {
+  const request = vi.fn(async () => ({}));
+  const empty = disc([point({ status: "skipped" })], { state: "sent" });
+  expect(canSendOutcomes(empty)).toBe(false);
+  const written = disc([point({ status: "done", outcome: "Use A." })], { state: "sent" });
+  expect(canSendOutcomes(written)).toBe(true);
+  const el = await render(panel(written, request));
+  await click(buttonNamed(el, /^Send update$/));
+  expect(request).toHaveBeenCalledWith({ type: "discussion.update", id: "d1" });
+  unmount();
+  const onText = vi.fn();
+  const draft = await render(<DraftPointBody initial="typed before" onText={onText} onSend={vi.fn()} />);
+  expect(draft.querySelector("textarea")!.value).toBe("typed before");
 });

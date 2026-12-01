@@ -7,7 +7,7 @@ export type Rect = { x: number; y: number; w: number; h: number };
 /** One open Aside popup. Array order = stacking order, last on top. `from`: the Aside question's part id (its timeline starts there). */
 export type AsideState = { id: string; ownerId: string; title: string; from: string; minimized: boolean; readOnly: boolean; /** Position and size once moved or resized; absent: the cascade slot. */ rect?: Rect; /** A Discussion Point (docs/spec.md "Discussion mode"): closing the popup keeps the session. */ point?: { pointId: string }; /** A Point not asked yet: no session, `id` is a client id. */ draft?: PointDraft };
 /** What a draft Point popup knows: the reply and the excerpt. */
-export type PointDraft = { partId: string; title: string; anchor?: { quote: string; prefix: string; suffix: string }; reply?: string };
+export type PointDraft = { partId: string; title: string; anchor?: { quote: string; prefix: string; suffix: string }; reply?: string; /** The question typed so far (kept when the popup is replaced, e.g. after "End and start"). */ text?: string };
 
 /** Room for a readable answer above the composer, and for a permission panel (command, rules, reason box, buttons). */
 export const DEFAULT_SIZE = { w: 640, h: 760 };

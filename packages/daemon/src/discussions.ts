@@ -39,6 +39,33 @@ export function discussionsOk(v: unknown): v is ByOwner {
   });
 }
 
+/**
+ * What is usable of a stored (or about to be stored) map: an invalid Discussion is dropped (with the rest of its owner kept), a second `active` one of an owner ends as `sent` without `sentAt`,
+ * and at most DISCUSSION_MAX are kept. One bad entry never empties the map. undefined when `v` is no object.
+ */
+export function sanitizeDiscussions(v: unknown): ByOwner | undefined {
+  if (!isObj(v)) return undefined;
+  const out: ByOwner = {};
+  let n = 0;
+  for (const [owner, list] of Object.entries(v)) {
+    if (!str(owner, 4096, 1) || !Array.isArray(list)) continue;
+    const seen = new Set<string>();
+    let active = false;
+    for (const d of list) {
+      if (n >= DISCUSSION_MAX || !discussionOk(d) || seen.has(d.id)) continue;
+      seen.add(d.id);
+      const keep: Discussion = { ...d };
+      if (keep.state === "active") {
+        if (active) (keep.state = "sent"), delete keep.sentAt, (keep.notice = "Not sent: a discussion on another reply is active");
+        active = true;
+      }
+      (out[owner] ??= []).push(keep);
+      n++;
+    }
+  }
+  return out;
+}
+
 export const total = (all: ByOwner) => Object.values(all).reduce((n, l) => n + l.length, 0);
 /** The active Discussion of an owner (one at a time; an `ending` one waits for its send and does not block a new one), if any. */
 export const openOf = (all: ByOwner, ownerId: string) => all[ownerId]?.find((d) => d.state === "active");

@@ -79,3 +79,29 @@ it("a selection inside a reply offers Discuss with the anchor; a selection elsew
   act(() => b.click());
   expect(onDiscuss).toHaveBeenCalledWith("s", { partId: "m:0", title: "Reply title", anchor: { quote: "option A", prefix: "Use ", suffix: " for the cache." } });
 });
+
+it("a hover card closes on Escape and stays closed while the pointer rests on that highlight, and closes when the pointer leaves the reply", { tags: ["regression"] }, async () => {
+  vi.stubGlobal("matchMedia", (q: string) => ({ matches: /hover: hover|pointer: fine/.test(q), media: q, addEventListener() {}, removeEventListener() {} }));
+  const d = disc(["option A"]);
+  Range.prototype.getClientRects = () => [{ left: 0, top: 0, right: 200, bottom: 100, width: 200, height: 100 }] as unknown as DOMRectList;
+  const el = await render(
+    <PointAnchor ownerId="s" partId="m:0" title="T" discussions={[d]} request={request} onOpenPoint={vi.fn()}>
+      <div data-testid="assistant-text"><p>Use option A for the cache.</p></div>
+    </PointAnchor>,
+  );
+  const wrap = el.querySelector<HTMLElement>("[data-discuss-part]")!;
+  const move = () => act(() => (wrap.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 10, clientY: 10 })), void vi.advanceTimersByTime(400)));
+  const card = () => document.querySelector('[data-testid="outcome-popover"]');
+  await move();
+  expect(card()).not.toBeNull();
+  act(() => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+  expect(card()).toBeNull();
+  await move();
+  expect(card()).toBeNull();
+  // Leaving the highlight clears the Escape: hovering it again opens the card, leaving the reply closes it.
+  act(() => void wrap.dispatchEvent(new MouseEvent("pointerout", { bubbles: true, relatedTarget: document.body })));
+  await move();
+  expect(card()).not.toBeNull();
+  act(() => (wrap.dispatchEvent(new MouseEvent("pointerout", { bubbles: true, relatedTarget: document.body })), void vi.advanceTimersByTime(200)));
+  expect(card()).toBeNull();
+});

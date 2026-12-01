@@ -20,20 +20,21 @@ export function StatusIcon({ status }: { status: DiscussionPoint["status"] }) {
 }
 
 /** The outcome of a Point over its highlight: status, outcome, Open discussion, Skip or Include. Esc closes. */
-export function OutcomePopover({ point: p, rect, discussion: d, request, onOpen, onClose, onNotice, keep }: { point: DiscussionPoint; rect: DOMRect; discussion: Discussion; request: (m: Record<string, unknown>) => Promise<unknown>; onOpen: () => void; onClose: () => void; onNotice?: (m: string) => void; keep: () => void }) {
+export function OutcomePopover({ point: p, rect, discussion: d, request, onOpen, onClose, onNotice, keep, onLeave, focusOnOpen = true }: { point: DiscussionPoint; rect: DOMRect; discussion: Discussion; request: (m: Record<string, unknown>) => Promise<unknown>; onOpen: () => void; onClose: (escape?: boolean) => void; onNotice?: (m: string) => void; keep: () => void; /** The pointer left the card (a card opened by hover closes). */ onLeave?: () => void; /** Move focus into the card (a click or tap); a hover does not take the focus. */ focusOnOpen?: boolean }) {
   const tr = useT();
   const ref = useRef<HTMLDivElement>(null);
   const coarse = !!window.matchMedia?.("(pointer: coarse)").matches;
   useEffect(() => {
-    const key = (e: KeyboardEvent) => e.key === "Escape" && (e.stopPropagation(), onClose());
+    const key = (e: KeyboardEvent) => e.key === "Escape" && (e.stopPropagation(), onClose(true));
     const down = (e: Event) => !ref.current?.contains(e.target as Node) && onClose();
     window.addEventListener("keydown", key, true);
     window.addEventListener("pointerdown", down, true);
-    ref.current?.focus();
+    if (focusOnOpen) ref.current?.focus();
     return () => (window.removeEventListener("keydown", key, true), window.removeEventListener("pointerdown", down, true));
-  }, [onClose]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const place = menuPosition(rect, { width: window.innerWidth, height: window.innerHeight }, true, 360);
-  const run = (type: string, extra: Record<string, unknown> = {}) => request({ type, id: d.id, pointId: p.id, ...extra }).then(onClose, (e: Error) => void onNotice?.(e.message));
+  const run = (type: string, extra: Record<string, unknown> = {}) => request({ type, id: d.id, pointId: p.id, ...extra }).then(() => onClose(), (e: Error) => void onNotice?.(e.message));
   return createPortal(
     <div
       ref={ref}
@@ -42,6 +43,7 @@ export function OutcomePopover({ point: p, rect, discussion: d, request, onOpen,
       tabIndex={-1}
       data-testid="outcome-popover"
       onPointerEnter={keep}
+      onPointerLeave={onLeave}
       className={`fixed z-50 flex w-[min(360px,calc(100vw-32px))] flex-col gap-2 rounded-lg bg-popover p-3 text-popover-foreground shadow-md ring-1 ring-border outline-none ${coarse ? "max-sm:inset-x-4 max-sm:bottom-4 max-sm:top-auto max-sm:w-auto max-sm:translate-x-0" : ""}`}
       style={coarse && window.innerWidth < 640 ? { left: 16, right: 16, bottom: 16 } : place}
     >

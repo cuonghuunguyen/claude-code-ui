@@ -49,6 +49,10 @@ export const counts = (d: Discussion): Counts => {
 };
 /** The Point's outcome was edited after the Discussion was sent. */
 export const editedSinceSent = (d: Discussion, p: DiscussionPoint) => d.state === "sent" && d.sentAt !== undefined && p.status === "done" && !!p.outcome && p.outcome !== p.sentOutcome;
+/** A Discussion that ended without a send holds outcomes written since (a retried Point): Send update sends them. */
+export const canSendOutcomes = (d: Discussion) => d.state === "sent" && d.sentAt === undefined && d.points.some((p) => p.status === "done" && !!p.outcome && !p.sentOutcome);
+/** Discussions the banner shows: active or waiting for their send, or holding a typed message the user can put back. */
+export const bannerDiscussions = (all: ByOwner, sessionId: string): Discussion[] => (all[sessionId] ?? []).filter((d) => d.state !== "sent" || !!d.carry);
 /** The first 60 characters of the Point's excerpt, or undefined for the whole reply. */
 export const excerptOf = (p: DiscussionPoint, max = 60) => (p.anchor ? (p.anchor.quote.length > max ? `${p.anchor.quote.slice(0, max - 1)}…` : p.anchor.quote) : undefined);
 

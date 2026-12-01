@@ -116,3 +116,15 @@ it("a normal message while a Discussion is active ends it and is carried instead
   expect(request).toHaveBeenCalledWith({ type: "discussion.end", sessionId: "s1", id: "d1", carry: { text: "Now implement it", images: [] } });
   expect(onPrompt).not.toHaveBeenCalled();
 });
+
+it("the Discussion banner stays reachable while a permission card is pending; every active or ending Discussion has its banner", { tags: ["regression"] }, async () => {
+  setDiscussions({ byOwner: { s1: [disc({ id: "dE", partId: "m1:0", state: "ending" }), disc()] } });
+  await render(view([user("u1", "go"), text("m2:0", "Reply"), { type: "permission_request", id: "perm1", requestId: "r1", toolUseId: "t1", tool: "Bash", input: { command: "npm test" }, suggestions: [], settled: false } as Part]), "[data-discussion-banner]");
+  expect(el.querySelectorAll("[data-discussion-banner]")).toHaveLength(2);
+  expect([...el.querySelectorAll("[data-discussion-banner]")].map((b) => /^(End discussion|Cancel send)/.test(b.textContent ?? "") || b.textContent)).toBeTruthy();
+  const names = [...el.querySelectorAll("[data-discussion-banner] button")].map((b) => b.textContent);
+  expect(names).toContain("End discussion");
+  expect(names).toContain("Cancel send");
+  // The permission card is there too.
+  expect(el.textContent).toContain("npm test");
+});

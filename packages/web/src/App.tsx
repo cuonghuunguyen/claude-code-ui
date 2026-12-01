@@ -152,10 +152,10 @@ import { AsideAsk } from "./aside-ask.tsx";
 import { AsidePopup } from "./aside-popup.tsx";
 import { isClearCommand } from "./clear.ts";
 import { asideItem, clampRect, defaultRect, raise, setMinimized, type AsideState, type PointDraft } from "./aside.ts";
-import { DiscussSelection, PointAnchor, DiscussionBanner, SwitchDiscussionDialog, DiscussionPanel, DiscussionRow, DraftPointBody, OutcomeRow, PointFooter } from "./discussion-lazy.tsx";
+import { DiscussSelection, PointAnchor, DiscussionBanners, SwitchDiscussionDialog, DiscussionPanel, DiscussionRow, DraftPointBody, OutcomeRow, PointFooter } from "./discussion-lazy.tsx";
 import { DiscussButton } from "./discuss-button.tsx";
 import { getDiscussions } from "./discussions.ts";
-import { carriedOf, discussionOf, discussionsOfPart, excerptOf, foldedTag, openDiscussion, pointBySession, pointTag, questionOf, useDiscussions } from "./discussions.ts";
+import { bannerDiscussions, carriedOf, discussionOf, discussionsOfPart, excerptOf, foldedTag, openDiscussion, pointBySession, pointTag, questionOf, useDiscussions } from "./discussions.ts";
 import { phaseOf, useJustFinished, useRootLifecycle } from "./lifecycle.ts";
 import { nextWaiting, waitingCount, waitingRequests, waitingStatus } from "./focus.ts";
 import { useAppIcon, useAppName } from "./app-icon.ts";
@@ -4439,7 +4439,7 @@ export function App() {
                     onFocus={() => (setAsideFocused(a.id), setAsides((l) => raise(l, a.id)))}
                   >
                     {draft ? (
-                      <DraftPointBody onSend={(text) => sendPointDraft(a.id, text)} />
+                      <DraftPointBody initial={draft.text} onText={(text) => setAsides((l) => l.map((x) => (x.id === a.id && x.draft ? { ...x, draft: { ...x.draft, text } } : x)))} onSend={(text) => sendPointDraft(a.id, text)} />
                     ) : s && v ? (
                       renderTab(a.id, s, v, optimistic[a.id], {
                         active: asideFocused === a.id,
@@ -4741,7 +4741,9 @@ export function App() {
           onConfirm={() => {
             const s = switching;
             setSwitching(undefined);
-            void client.current!.request({ type: "discussion.end", sessionId: s.ownerId, id: s.id }).then(() => openPointDraft(s.ownerId, s.draft), (e: Error) => setToast(e.message));
+            // The question typed in a draft popup of this session so far goes into the new one.
+            const typed = [...asidesRef.current].reverse().find((a) => a.draft && a.ownerId === s.ownerId)?.draft?.text;
+            void client.current!.request({ type: "discussion.end", sessionId: s.ownerId, id: s.id }).then(() => openPointDraft(s.ownerId, { ...s.draft, ...(typed && { text: typed }) }), (e: Error) => setToast(e.message));
           }}
         />
       )}
@@ -6217,6 +6219,17 @@ export function SessionPane({
             onEmpty={() => prompt.current?.focus()}
           />
         )}
+        {/* Discussion mode: every Discussion that is active, waiting for its send or holding a typed message; above the panels so a pending permission card does not hide End and Cancel. */}
+        {discussion && (
+          <DiscussionBanners
+            discussions={bannerDiscussions(discussionsAll, session.id)}
+            queue={view.queue?.items}
+            request={(m) => discussion.request({ ...m, sessionId: session.id })}
+            onNotice={onNotice}
+            onCancelQueued={(id) => chipAction(id, "edit")}
+            onTakeBack={(text) => setTakeBack({ key: pendingKey(), text, images: [] })}
+          />
+        )}
         {(permission || (question && !question.detached)) && onAside && !aside && <AsideAsk onAside={onAside} insert={insert} onInserted={onInserted} />}
         {/* A coordinator's detached question (GH-851) holds no turn: the prompt box stays under its card, so /clear and other prompts still go (GH-1077). */}
         {!permission && question?.detached && (
@@ -6231,27 +6244,6 @@ export function SessionPane({
         ) : (
           <>
             {view.continueAt !== undefined && <ContinueDock at={view.continueAt} onCancel={() => onCancelContinue?.()} />}
-            {openD && discussion && (
-              <DiscussionBanner
-                discussion={openD}
-                queued={!!view.queue?.items.some((i) => i.discussion)}
-                request={(m) => discussion.request({ ...m, sessionId: session.id })}
-                onNotice={onNotice}
-                onGo={() => {
-                  const el = [...document.querySelectorAll<HTMLElement>("[data-discussion-panel]")].find((e) => e.dataset.discussionPanel === openD.partId);
-                  el?.scrollIntoView({ block: "nearest", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
-                  el?.focus({ preventScroll: true });
-                }}
-                onRestoreCarry={() =>
-                  void discussion.request({ type: "discussion.cancelSend", sessionId: session.id, id: openD.id }).then((r) => setTakeBack({ key: pendingKey(), text: (r as { carry?: string }).carry ?? "", images: [] }), () => {})
-                }
-                onCancelSend={() => {
-                  const it = view.queue?.items.find((i) => i.discussion);
-                  if (it) chipAction(it.id, "edit");
-                  else void discussion.request({ type: "discussion.cancelSend", sessionId: session.id, id: openD.id }).catch(() => {});
-                }}
-              />
-            )}
             <AddonBands sessionId={session.id} session={view} />
             <PromptBox
               draftKey={session.id}

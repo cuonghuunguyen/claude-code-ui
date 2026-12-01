@@ -1089,7 +1089,7 @@ export function createDaemon(opts: {
       sessions.get(id)?.setQueue(
         items.map((i) => {
           const d = i.discussion ? appSettings.get().discussion.byOwner[id]?.find((x) => x.id === i.discussion) : undefined;
-          return d ? { ...i, discussionChip: { points: d.points.filter((p) => p.status !== "skipped").length, waiting: discussionWaiting(d) > 0 } } : i;
+          return d ? { ...i, discussionChip: { id: d.id, points: d.points.filter((p) => p.status !== "skipped").length, waiting: discussionWaiting(d) > 0, pending: discussionWaiting(d) } } : i;
         }),
         held,
       ),
@@ -1280,18 +1280,41 @@ export function createDaemon(opts: {
     if (changed) (broadcastSettings(), queue.refresh(ownerId));
     return changed;
   };
+  /**
+   * The one way back from `ending`: the Discussion is `active` again (notice `notice`). One `active` Discussion per owner: when another is active already
+   * (an ending one does not block a new one) this one ends without a send instead (`sent`, no `sentAt`, notice says so). `keepCarry`: the typed message stays in the record (a restart).
+   */
+  function backToActive(ownerId: string, id: string, notice: string, keepCarry = false) {
+    const another = (appSettings.get().discussion.byOwner[ownerId] ?? []).some((o) => o.id !== id && o.state === "active");
+    return editDiscussion(ownerId, id, (x) => {
+      if (another) {
+        x.state = "sent";
+        delete x.sentAt;
+        x.notice = "Not sent: a discussion on another reply is active";
+      } else {
+        x.state = "active";
+        if (notice) x.notice = notice;
+        else delete x.notice;
+      }
+      if (!keepCarry) delete x.carry;
+    });
+  }
   /** The announce turn of an ending Discussion goes to the owner: its text is built now from the outcomes; sent = state `sent`, `sentOutcome` recorded. A cancelled Discussion sends nothing. */
   async function sendAnnounce(s: Session, item: { discussion?: string; images: string[]; update?: true }) {
     const d = appSettings.get().discussion.byOwner[s.id]?.find((x) => x.id === item.discussion);
     if (item.update) {
       // The update turn of a sent Discussion: the Points whose outcome changed since the last send, built now.
-      if (!d || d.state !== "sent" || !changedSinceSent(d).length) return undefined;
-      const changed = changedSinceSent(d).map((p) => p.id);
-      const err = await sendPrompt(s, updateText(d, (d.updates ?? 0) + 1), []);
+      if (!d || d.state !== "sent") return undefined;
+      // Ended without a send, outcomes written since (a retried Point): they go as the announce turn now.
+      const first = d.sentAt === undefined;
+      const changed = (first ? includable(d) : changedSinceSent(d)).map((p) => p.id);
+      if (!changed.length) return undefined;
+      const err = await sendPrompt(s, first ? announceText(d) : updateText(d, (d.updates ?? 0) + 1), []);
       if (err) return err;
       autoContinue.cancel(s.id);
       editDiscussion(s.id, d.id, (x) => {
-        x.updates = (x.updates ?? 0) + 1;
+        if (first) (x.sentAt = clock()), delete x.notice;
+        else x.updates = (x.updates ?? 0) + 1;
         for (const p of x.points) if (changed.includes(p.id)) p.sentOutcome = p.outcome;
       });
       return undefined;
@@ -1301,7 +1324,7 @@ export function createDaemon(opts: {
     const text = included.length ? announceText(d, d.carry) : (d.carry ?? "");
     if (!text.trim()) {
       // No outcome to send (every outcome failed or was skipped, the last Point was deleted) and no message: the Discussion must not stay `ending`.
-      editDiscussion(s.id, d.id, (x) => void ((x.state = "active"), delete x.carry, (x.notice = "Nothing was sent: no point has an outcome")));
+      backToActive(s.id, d.id, "Nothing was sent: no point has an outcome");
       if (!d.points.length) editDiscussions(s.id, (list) => list.filter((x) => x.id !== d.id));
       return undefined;
     }
@@ -1321,10 +1344,11 @@ export function createDaemon(opts: {
     const d = appSettings.get().discussion.byOwner[owner.id]?.find((x) => x.id === id);
     if (!d) return { code: "unknown_discussion", message: "no such discussion" };
     if (d.state !== "active") return { code: "discussion_busy", message: "the discussion is already ending or sent" };
-    const text = carry?.text ?? "";
-    const open = d.points.filter((p) => p.status === "open");
+    // A message kept from a restart is sent with the new one; a failed outcome is tried again (a restart fails the Points that were writing).
+    const text = [d.carry, carry?.text].filter((t) => t?.trim()).join("\n\n");
+    const open = d.points.filter((p) => p.status === "open" || p.status === "failed");
     // A Point whose outcome is being written counts: the turn waits for it.
-    const nothing = !d.points.some((p) => p.status === "open" || p.status === "summarizing") && !includable(d).length && !text.trim();
+    const nothing = !d.points.some((p) => p.status === "open" || p.status === "summarizing" || p.status === "failed") && !includable(d).length && !text.trim();
     editDiscussion(owner.id, id, (x) => {
       // Nothing to send: ended without a send (`sentAt` stays unset: the panel says so and no update can follow).
       x.state = nothing ? "sent" : "ending";
@@ -1340,7 +1364,7 @@ export function createDaemon(opts: {
     }
     const r = queue.enqueue(owner.id, { text: "", images: carry?.images ?? [], discussion: id });
     if (typeof r !== "string") {
-      editDiscussion(owner.id, id, (x) => void ((x.state = "active"), delete x.carry));
+      backToActive(owner.id, id, "Not sent: the queue is full");
       return r;
     }
     queue.setNotLive(owner.id, !owner.isLive());
@@ -1351,7 +1375,7 @@ export function createDaemon(opts: {
     const d = appSettings.get().discussion.byOwner[owner.id]?.find((x) => x.id === id);
     if (!d) return { code: "unknown_discussion", message: "no such discussion" };
     if (d.state !== "sent") return { code: "discussion_busy", message: "the discussion is not sent yet" };
-    if (!changedSinceSent(d).length) return { code: "bad_request", message: "no outcome changed since the last send" };
+    if (!(d.sentAt === undefined ? includable(d) : changedSinceSent(d)).length) return { code: "bad_request", message: "no outcome to send" };
     if (queue.items(owner.id).some((i) => i.discussion === id && i.update)) return { code: "discussion_busy", message: "an update is already queued" };
     const r = queue.enqueue(owner.id, { text: "", images: [], discussion: id, update: true });
     if (typeof r !== "string") return r;
@@ -1363,7 +1387,10 @@ export function createDaemon(opts: {
     const d = appSettings.get().discussion.byOwner[ownerId]?.find((x) => x.id === id);
     if (!d) return { code: "unknown_discussion", message: "no such discussion" };
     // After a restart the message of an interrupted send waits in `carry` of the active Discussion: Cancel send hands it back.
-    if (d.state === "active" && d.carry) return { ok: true, carry: discussionSendTaken(ownerId, id) };
+    if (d.state !== "ending" && d.carry) {
+      editDiscussion(ownerId, id, (x) => void (delete x.carry, delete x.notice));
+      return { ok: true, carry: d.carry };
+    }
     if (d.state !== "ending") return { code: "discussion_busy", message: "the discussion is not waiting to be sent" };
     const item = queue.items(ownerId).find((i) => i.discussion === id);
     if (!item) return { code: "discussion_busy", message: "the message is being sent" };
@@ -1373,7 +1400,7 @@ export function createDaemon(opts: {
   /** The announce item left the queue unsent (Cancel send, or Delete on its chip): the Discussion is active again; the carried text. */
   function discussionSendTaken(ownerId: string, id: string): string | undefined {
     const carry = appSettings.get().discussion.byOwner[ownerId]?.find((x) => x.id === id)?.carry;
-    editDiscussion(ownerId, id, (x) => void ((x.state = "active"), delete x.carry));
+    backToActive(ownerId, id, "");
     return carry;
   }
   /** A cancelled Discussion or a deleted owner: its queued announce item goes. */
@@ -1387,12 +1414,8 @@ export function createDaemon(opts: {
     for (const id of stuck) outcomeFailed(id, "Interrupted by a restart");
     // An ending Discussion lost its queue item: it is active again, the user presses End again (the typed message is kept in the notice).
     const ending = Object.entries(appSettings.get().discussion.byOwner).flatMap(([o, l]) => l.filter((d) => d.state === "ending").map((d) => [o, d.id, d.carry] as const));
-    for (const [o, id, carry] of ending)
-      editDiscussion(o, id, (d) => {
-        d.state = "active";
-        // The typed message stays in `carry`: the banner puts it back into the prompt box.
-        d.notice = "Sending was interrupted by a restart. Press End again" + (carry ? "; your message was not sent." : ".");
-      });
+    // The typed message stays in `carry`: the banner puts it back into the prompt box, and End again sends it.
+    for (const [o, id, carry] of ending) backToActive(o, id, "Sending was interrupted by a restart. Press End again" + (carry ? "; your message was not sent." : "."), true);
   }
   const clock = opts.backReminders?.now ?? Date.now;
   const hhmm = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });

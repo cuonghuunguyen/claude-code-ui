@@ -484,7 +484,7 @@ export class Session {
   }
 
   /** Shows the queued messages and why they are paused (prompt-queue.ts). */
-  setQueue(items: { id: string; text: string; images: string[]; bash?: true; brief?: string; outcome?: string; discussionChip?: { points: number; waiting: boolean }; error?: string }[], held: { reason: "usage_limit" | "not_live"; until?: number } | undefined) {
+  setQueue(items: { id: string; text: string; images: string[]; bash?: true; brief?: string; outcome?: string; discussionChip?: { id: string; points: number; waiting: boolean; pending: number }; error?: string }[], held: { reason: "usage_limit" | "not_live"; until?: number } | undefined) {
     const next = { items: items.map((i) => ({ id: i.id, text: i.text, imageCount: i.images.length, ...(i.bash && { bash: true as const }), ...(i.brief && { brief: true as const }), ...(i.outcome && { outcome: true as const }), ...(i.discussionChip && { discussion: i.discussionChip }), ...(i.error && { error: i.error }) })), ...(held && { held }) };
     if (JSON.stringify(next) === JSON.stringify(this.queueShown)) return;
     this.queueShown = next;
