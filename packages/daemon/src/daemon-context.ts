@@ -148,6 +148,9 @@ export type DaemonContext = {
   runBash(s: Session, command: string): Promise<{ code: string; message: string } | undefined>;
   briefDropped(sessionId: string, item: { brief?: string } | undefined): unknown;
   briefFailed(sessionId: string, partId: string, why: string, at?: number): unknown;
+  outcomeDropped(item: { outcome?: string } | undefined): unknown;
+  /** Done on a Point: its outcome turn in the Point session `s`. */
+  startOutcome(s: Session, pointId: string): Promise<unknown>;
   startBrief(s: Session, partId: string, refresh: boolean): Promise<unknown>;
   dropQueuedBrief(sessionId: string, partId: string): void;
   /** The owner of an Aside, undefined for any other session. */

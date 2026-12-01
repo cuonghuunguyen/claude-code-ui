@@ -11,7 +11,7 @@ import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { WebSocketServer, type RawData, type WebSocket } from "ws";
-import { DEFAULT_ENGINE, EFFORTS, type Effort, createAdapter, type Settings, editorLabel, type Engine as EngineName, type PromptResult, type EditorId, imageBlock, LOCAL_SIDE, MAX_UPLOAD_BYTES, TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type ArtifactPreviewResult, type BackMark, BACK_BRIEF_MAX, BACK_TAG, type ClientMessage, type ListResult, type MediaReadResult, type ModelInfo, type ServerMessage, type SessionListItem, type SlashCommand, type Worktree } from "@claude-ui/protocol";
+import { DISCUSSION_OUTCOME_MAX, OUTCOME_TAG, type Discussion, type DiscussionPoint, DEFAULT_ENGINE, EFFORTS, type Effort, createAdapter, type Settings, editorLabel, type Engine as EngineName, type PromptResult, type EditorId, imageBlock, LOCAL_SIDE, MAX_UPLOAD_BYTES, TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type ArtifactPreviewResult, type BackMark, BACK_BRIEF_MAX, BACK_TAG, type ClientMessage, type ListResult, type MediaReadResult, type ModelInfo, type ServerMessage, type SessionListItem, type SlashCommand, type Worktree } from "@claude-ui/protocol";
 import { deleteSession, forkSession, getSessionInfo, getSessionMessages, getSubagentMessages, listSessions, listSubagents, renameSession, tagSession, type query as sdkQuery, type SessionMessage } from "@anthropic-ai/claude-agent-sdk";
 import { ARTIFACT_ASSET_HEADERS, ARTIFACT_PREVIEW_MAX, artifactHeaders, assetKey, assetRequestAllowed, assetType, scratchpadOf, sideArtifactUrl } from "./artifact-preview.ts";
 import { configDir } from "./token.ts";
@@ -47,6 +47,7 @@ import { TEST_ARGS, TEST_TIMEOUT_MS, testOutcome } from "./claude-test.ts";
 import { createPlanTrackers, RESET_GRACE_MS, usesOauthToken } from "./plan-usage.ts";
 import { createPromptQueue } from "./prompt-queue.ts";
 import { briefPrompt, find as findMark } from "./back-marks.ts";
+import { outcomePrompt } from "./discussions.ts";
 import { createBackReminders, TICK_MS as BACK_TICK_MS, type Due } from "./back-reminders.ts";
 import { CONTINUE_GAP_MS, CONTINUE_PROMPT, createAutoContinue } from "./auto-continue.ts";
 import { createCompactArchive } from "./compact-archive.ts";
@@ -1083,7 +1084,7 @@ export function createDaemon(opts: {
 
   // ---- GH-622 "I'll be back": Back marks, the brief turn and reminders (docs/spec.md "I'll be back") ----
   /** The brief turn running per session (started by the tag line of its prompt): the mark's part id and the last assistant text so far. */
-  const briefs = new Map<string, { partId: string; at: number; text?: string }>();
+  const briefs = new Map<string, { key: string; at: number; text?: string }>();
   /** Changes one mark under the settings file's change() and tells every browser; false when the mark is gone (Done). */
   function editMark(sessionId: string, partId: string, fn: (m: BackMark) => void): boolean {
     let found = false;
@@ -1121,29 +1122,48 @@ export function createDaemon(opts: {
     // A closed or errored session: the queue shows its pause (the panel says why) instead of a brief that stays queued without a reason.
     queue.setNotLive(s.id, !s.isLive());
   }
-  /** Follows a session's events for its brief turn: starts at the tagged prompt, takes the last assistant text, ends at the result. */
-  function observeBrief(s: Session, e: { part: { type: string } }) {
-    const part = e.part as { type: string; text?: string; streaming?: boolean; isError?: boolean; state?: string };
-    const cap = briefs.get(s.id);
+  /** The parts of a tagged turn's events a follower needs. */
+  type TurnPart = { type: string; text?: string; streaming?: boolean; isError?: boolean; state?: string };
+  /**
+   * Follows a session's events for a tagged turn the daemon sent (brief, outcome): starts at the user_text whose first line matches `tag`, takes the last assistant text, ends at the result.
+   * `claim(key)`: the record's start time when the turn is still wanted; `fail` and `done` end it, `noun` names it in the reasons.
+   */
+  function followTurn(caps: Map<string, { key: string; at: number; text?: string }>, s: Session, e: { part: { type: string } }, h: { tag: RegExp; noun: string; claim(key: string): number | undefined; running(key: string): void; fail(key: string, why: string, at: number): void; done(key: string, text: string | undefined, at: number): void }) {
+    const part = e.part as TurnPart;
+    const cap = caps.get(s.id);
     if (part.type === "user_text") {
-      const tag = BACK_TAG.exec((part.text ?? "").split("\n")[0] ?? "");
-      const partId = tag?.[1];
-      // Another prompt (a steer) during the brief turn: its text would become the brief.
-      if (!partId && cap) (briefs.delete(s.id), briefFailed(s.id, cap.partId, "Another message arrived during the brief", cap.at));
-      if (!partId) return;
-      const m = findMark(appSettings.get().back.marks, s.id, partId);
-      if (!m || (m.briefState !== "queued" && m.briefState !== "running")) return;
-      briefs.set(s.id, { partId, at: m.at });
-      if (m.briefState === "queued") editMark(s.id, partId, (x) => (x.briefState = "running"));
+      const key = h.tag.exec((part.text ?? "").split("\n")[0] ?? "")?.[1];
+      // Another prompt (a steer) during the turn: its text would become the answer.
+      if (!key && cap) (caps.delete(s.id), h.fail(cap.key, `Another message arrived during the ${h.noun}`, cap.at));
+      if (!key) return;
+      const at = h.claim(key);
+      if (at === undefined) return;
+      caps.set(s.id, { key, at });
+      h.running(key);
     } else if (!cap) return;
     else if (part.type === "assistant_text") cap.text = part.text;
     else if (part.type === "turn_result") {
-      briefs.delete(s.id);
-      if (part.isError) briefFailed(s.id, cap.partId, "The brief turn failed", cap.at);
-      else briefDone(s.id, cap.partId, cap.text, cap.at);
-    } else if (part.type === "turn_interrupted") (briefs.delete(s.id), briefFailed(s.id, cap.partId, "The brief turn was stopped", cap.at));
-    else if (part.type === "session_state" && (part.state === "error" || part.state === "closed")) (briefs.delete(s.id), briefFailed(s.id, cap.partId, part.state === "error" ? "The session stopped with an error" : "The session closed", cap.at));
+      caps.delete(s.id);
+      if (part.isError) h.fail(cap.key, `The ${h.noun} turn failed`, cap.at);
+      else h.done(cap.key, cap.text, cap.at);
+    } else if (part.type === "turn_interrupted") (caps.delete(s.id), h.fail(cap.key, `The ${h.noun} turn was stopped`, cap.at));
+    else if (part.type === "session_state" && (part.state === "error" || part.state === "closed")) (caps.delete(s.id), h.fail(cap.key, part.state === "error" ? "The session stopped with an error" : "The session closed", cap.at));
   }
+  /** Follows a session's events for its brief turn. */
+  const observeBrief = (s: Session, e: { part: { type: string } }) =>
+    followTurn(briefs, s, e, {
+      tag: BACK_TAG,
+      noun: "brief",
+      claim: (partId) => {
+        const m = findMark(appSettings.get().back.marks, s.id, partId);
+        return m && (m.briefState === "queued" || m.briefState === "running") ? m.at : undefined;
+      },
+      running: (partId) => {
+        if (findMark(appSettings.get().back.marks, s.id, partId)?.briefState === "queued") editMark(s.id, partId, (x) => (x.briefState = "running"));
+      },
+      fail: (partId, why, at) => briefFailed(s.id, partId, why, at),
+      done: (partId, text, at) => briefDone(s.id, partId, text, at),
+    });
   /** A brief item the user deleted from the queue (or Done removed): the mark says so. */
   const briefDropped = (sessionId: string, item: { brief?: string } | undefined) => item?.brief && briefFailed(sessionId, item.brief, "Removed from queue");
   /** Done or a deleted session: the queued brief leaves the queue. A running brief turn goes on; its answer is dropped (the mark is gone). */
@@ -1164,6 +1184,68 @@ export function createDaemon(opts: {
         console.error("saving back marks failed:", err);
       }
     }
+  }
+  // ---- GH-1117 Discussion mode: the outcome turn of a Point (docs/spec.md "Discussion mode") ----
+  const outcomes = new Map<string, { key: string; at: number; text?: string }>();
+  /** One change to a Point (found by its id under any owner), saved and broadcast; `fn` returns false for no change. */
+  const editPoint = (pointId: string, fn: (p: DiscussionPoint, d: Discussion, ownerId: string) => void | false) => {
+    let ownerOf: string | undefined;
+    try {
+      appSettings.changeDiscussions((all) => {
+        for (const [ownerId, list] of Object.entries(all))
+          for (const d of list) {
+            const p = d.points.find((x) => x.id === pointId);
+            if (p && fn(p, d, ownerId) !== false) ownerOf = ownerId;
+          }
+      });
+    } catch (err) {
+      console.error("saving discussions failed:", err);
+    }
+    if (ownerOf) broadcastSettings();
+    return ownerOf;
+  };
+  const outcomeFailed = (pointId: string, why: string) =>
+    editPoint(pointId, (p) => {
+      if (p.status !== "summarizing") return false;
+      p.status = "failed";
+      p.error = why.slice(0, 200);
+    });
+  const outcomeDone = (pointId: string, text: string | undefined) => {
+    const t = text?.trim().slice(0, DISCUSSION_OUTCOME_MAX);
+    if (!t) return void outcomeFailed(pointId, "The outcome was empty");
+    editPoint(pointId, (p) => {
+      if (p.status !== "summarizing") return false;
+      p.status = "done";
+      p.outcome = t;
+      p.outcomeAt = Date.now();
+      delete p.error;
+    });
+  };
+  const observeOutcome = (s: Session, e: { part: { type: string } }) =>
+    followTurn(outcomes, s, e, {
+      tag: OUTCOME_TAG,
+      noun: "outcome",
+      claim: (pointId) => {
+        const p = Object.values(appSettings.get().discussion.byOwner).flatMap((l) => l.flatMap((d) => d.points)).find((x) => x.id === pointId && x.sessionId === s.id);
+        return p?.status === "summarizing" ? p.at : undefined;
+      },
+      running: () => {},
+      fail: (pointId, why) => void outcomeFailed(pointId, why),
+      done: (pointId, text) => outcomeDone(pointId, text),
+    });
+  /** Done on a Point: status `summarizing`, then the outcome turn through the Point session's queue (it sends at once when the session takes a prompt). */
+  async function startOutcome(s: Session, pointId: string) {
+    editPoint(pointId, (p) => void ((p.status = "summarizing"), delete p.error));
+    const r = queue.enqueue(s.id, { text: outcomePrompt(pointId), images: [], outcome: pointId });
+    if (typeof r !== "string") return void outcomeFailed(pointId, r.message);
+    queue.setNotLive(s.id, !s.isLive());
+  }
+  /** An outcome item the user deleted from the Point's queue (or a deleted Point): the Point says so. */
+  const outcomeDropped = (item: { outcome?: string } | undefined) => item?.outcome && outcomeFailed(item.outcome, "Removed from queue");
+  // A restart ends every queued or running outcome turn (the queue lives in memory).
+  if (!opts.attached) {
+    const stuck = Object.values(appSettings.get().discussion.byOwner).flatMap((l) => l.flatMap((d) => d.points.filter((p) => p.status === "summarizing").map((p) => p.id)));
+    for (const id of stuck) outcomeFailed(id, "Interrupted by a restart");
   }
   const clock = opts.backReminders?.now ?? Date.now;
   const hhmm = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -1214,6 +1296,7 @@ export function createDaemon(opts: {
     });
     s.subscribe(Infinity, notifier.observe);
     s.subscribe(Infinity, (e) => observeBrief(s, e));
+    s.subscribe(Infinity, (e) => observeOutcome(s, e));
     s.subscribe(Infinity, (e) => orchestration.observe(s, e));
     s.subscribe(Infinity, (e) => compactArchive.observe(s, e));
     s.subscribe(Infinity, () => touched.set(s.id, Date.now()));
@@ -1672,6 +1755,7 @@ export function createDaemon(opts: {
     if (!folderInUse(id)) await uploads.remove(id).catch((e) => console.error(`session ${id}: removing its uploads failed:`, e));
     if (settings.get(id)) saveSettings(() => settings.delete([id]));
     briefs.delete(id);
+    outcomes.delete(id);
     // Discussion mode: the owner's Discussions go with it, and their Point sessions (not recursive: a Point session owns none).
     const gone = appSettings.get().discussion.byOwner[id];
     if (gone) {
@@ -2243,6 +2327,8 @@ export function createDaemon(opts: {
     runBash,
     briefDropped,
     briefFailed,
+    outcomeDropped,
+    startOutcome,
     startBrief,
     dropQueuedBrief,
     asideOf,

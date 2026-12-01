@@ -1,0 +1,102 @@
+// @module-tag user-visible
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { AddressInfo } from "node:net";
+import { afterAll, describe, expect, it, vi } from "vitest";
+import WebSocket from "ws";
+import type { Discussion, Part, ServerMessage } from "@claude-ui/protocol";
+import { TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL } from "@claude-ui/protocol";
+import { createDaemon } from "../src/server.ts";
+import { createSettings } from "../src/settings.ts";
+import { fakeQuery, permissionQuery } from "./fake-query.ts";
+
+const token = "t0ken-for-tests_abcdefghijklmnopqrstuvwxyz0";
+const servers: { close(): unknown }[] = [];
+afterAll(() => servers.forEach((s) => s.close()));
+vi.spyOn(console, "log").mockImplementation(() => {});
+
+async function harness(query: unknown, extra: Partial<Parameters<typeof createDaemon>[0]> = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "back-"));
+  const appSettings = createSettings({ file: join(dir, "settings.json") });
+  const http = createDaemon({ webRoot: dir, roots: [dir], query: query as never, token, appSettings, ...extra });
+  servers.push(http);
+  await new Promise<void>((r) => http.listen(0, "127.0.0.1", r));
+  const port = (http.address() as AddressInfo).port;
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, [WS_PROTOCOL, `${TOKEN_PROTOCOL_PREFIX}${token}`], { origin: `http://127.0.0.1:${port}` });
+  const inbox: ServerMessage[] = [];
+  ws.on("message", (d) => inbox.push(JSON.parse(String(d))));
+  await new Promise((r) => ws.once("open", r));
+  const request = async (msg: object) => {
+    const reqId = Math.random().toString(36);
+    ws.send(JSON.stringify({ ...msg, reqId }));
+    return vi.waitFor(() => inbox.find((m) => (m.type === "reply" || m.type === "error") && m.reqId === reqId) ?? Promise.reject(new Error("no reply")), { timeout: 5000 }) as unknown as Promise<{ type: string; result?: any; code?: string }>;
+  };
+  const session = async () => {
+    const id = ((await request({ type: "session.create", cwd: dir })).result as any).session.id as string;
+    await request({ type: "session.subscribe", sessionId: id, sinceSeq: 0 });
+    return id;
+  };
+  const points = (owner: string) => appSettings.get().discussion.byOwner[owner]?.[0]?.points ?? [];
+  /** An owner with a Discussion holding one Point whose Aside session is a second session (seeded: the fork itself is covered by aside-server.test.ts). */
+  const seed = async (status: Discussion["points"][number]["status"] = "open") => {
+    const owner = await session();
+    const point = await session();
+    appSettings.changeDiscussions((all) => void (all[owner] = [{ id: "d1", partId: "m:0", at: 1, title: "Reply", state: "active", points: [{ id: "p1", at: 1, sessionId: point, title: "q", status }] }]));
+    return { owner, point };
+  };
+  const parts = (id: string) => inbox.filter((m: any) => m.type === "event" && m.sessionId === id).map((m: any) => m.part as Part);
+  return { dir, appSettings, request, session, points, seed, parts, inbox };
+}
+
+const done = (owner: string, extra: object = {}) => ({ type: "discussion.done", sessionId: owner, id: "d1", pointId: "p1", ...extra });
+
+describe("Point outcome turn in the daemon", { timeout: 20_000 }, () => {
+  it("Done sends a tagged outcome turn to the Point session and stores its answer as the outcome", async () => {
+    const h = await harness(fakeQuery);
+    const { owner, point } = await h.seed();
+    expect((await h.request(done(owner))).type).toBe("reply");
+    await vi.waitFor(() => expect(h.points(owner)[0]?.status).toBe("done"), { timeout: 5000 });
+    const p = h.points(owner)[0]!;
+    expect(p.outcome).toBeTruthy();
+    expect(p.error).toBeUndefined();
+    const user = h.parts(point).filter((x: any) => x.type === "user_text").map((x: any) => x.text as string);
+    expect(user[0]!.split("\n")[0]).toBe('<claude-ui-outcome point="p1"/>');
+    // The owner session got nothing.
+    expect(h.parts(owner).filter((x: any) => x.type === "user_text")).toEqual([]);
+  });
+  it("on a running Point session the outcome is queued, Done again while summarizing is refused, and a deleted queue item fails the Point", async () => {
+    const h = await harness(permissionQuery);
+    const { owner, point } = await h.seed();
+    await h.request({ type: "session.subscribe", sessionId: point, sinceSeq: 0 });
+    await h.request({ type: "session.prompt", sessionId: point, text: "first" });
+    await vi.waitFor(() => expect(h.inbox.some((m: any) => m.type === "event" && m.sessionId === point && m.part.type === "permission_request")).toBe(true), { timeout: 5000 });
+    await h.request(done(owner));
+    expect(h.points(owner)[0]!.status).toBe("summarizing");
+    const q = h.parts(point).filter((x: any) => x.type === "prompt_queue").at(-1) as any;
+    expect(q.items).toMatchObject([{ outcome: true }]);
+    expect((await h.request(done(owner))).code).toBe("discussion_busy");
+    await h.request({ type: "session.dequeue", sessionId: point, itemId: q.items[0].id });
+    expect(h.points(owner)[0]).toMatchObject({ status: "failed", error: "Removed from queue" });
+    // Retry = Done again.
+    expect((await h.request(done(owner))).type).toBe("reply");
+    expect(h.points(owner)[0]!.status).toBe("summarizing");
+  });
+  it("a restart turns a summarizing Point into failed", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "back-"));
+    const s = createSettings({ file: join(dir, "settings.json") });
+    s.changeDiscussions((all) => void (all.sess = [{ id: "d1", partId: "m:0", at: 1, title: "t", state: "active", points: [{ id: "p1", at: 1, sessionId: "x", title: "q", status: "summarizing" }] }]));
+    await harness(fakeQuery, { appSettings: s });
+    expect(s.get().discussion.byOwner.sess![0]!.points[0]).toMatchObject({ status: "failed", error: "Interrupted by a restart" });
+  });
+  it("a Side refuses discussion.*; settings.set refuses the discussion section; unknown discussion and point are named", async () => {
+    const side = await harness(fakeQuery, { attached: true });
+    const id = await side.session();
+    expect((await side.request({ type: "discussion.point", sessionId: id, partId: "m:0", title: "t", text: "q" })).code).toBe("discussion_unsupported");
+    const h = await harness(fakeQuery);
+    const { owner } = await h.seed();
+    expect((await h.request({ type: "settings.set", patch: { discussion: { byOwner: {} } } })).code).toBe("bad_settings");
+    expect((await h.request(done(owner, { id: "zz" }))).code).toBe("unknown_discussion");
+    expect((await h.request(done(owner, { pointId: "zz" }))).code).toBe("unknown_point");
+  });
+});
