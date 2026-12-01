@@ -236,6 +236,20 @@ _Avoid_: hierarchy, manager chain
 A Session forked from an owner session with `/btw` (or palette Ask aside), shown in a floating popup over the owner. Read-only by default (no Edit, Write, NotebookEdit until the user changes its permission mode) and without the orchestration tools. Linked to its owner by `ownerId` in `sessions.json`; never listed; thrown away when the popup closes, unless kept with Keep as session (then an ordinary Session). Forked at the owner's last complete main-thread message, so it works while the owner's turn runs.
 _Avoid_: side question (Claude Code's tool-less `/btw`), side chat, branch, fork session. Not a Subagent run, not a Worker.
 
+**Discussion**:
+A mode on one assistant reply: the user talks about parts of it in **Points** and the decisions go back to the reply's Session as one **Announce turn**. One per Session that is not yet sent. Stored in Hub settings (`discussion.byOwner`).
+_Avoid_: thread, side chat, review.
+
+**Point**:
+One part of a Discussion: an optional excerpt of the reply (absent = the whole reply) and its own Aside Session (`pointOf` link). Created at its first message. Has an **Outcome**.
+_Avoid_: comment, annotation.
+
+**Outcome turn**:
+The tagged turn sent to a Point's Session when the user is done with it; the last assistant text becomes the Point's editable **Outcome** (at most 3 short lines).
+
+**Announce turn**:
+The one tagged turn sent to the owner Session when a Discussion ends (or later as an update turn): the Outcome of each included Point, plus the user's message when a normal message ended the Discussion. It goes through the prompt queue.
+
 **Escalation**:
 A worker's pending question or permission request goes straight to the user: the daemon marks it `escalated` when it arrives, and the coordinator gets no event and has no tool to answer it (`worker_list` shows it as `waitingForUser`). Only the user answers it. The coordinator can still stop or close the worker, which cancels it.
 

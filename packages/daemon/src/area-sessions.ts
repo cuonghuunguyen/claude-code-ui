@@ -25,6 +25,7 @@ import { SESSION_DIR } from "./uploads.ts";
 import { remember, sendOnce } from "./first-send.ts";
 import { MEDIA_CHUNK, MEDIA_TTL_MS } from "./media.ts";
 
+type DiscussionType = `discussion.${"point" | "done" | "outcome" | "skip" | "deletePoint" | "end" | "cancelSend" | "cancel" | "update"}`;
 const REWIND_MODES: RewindMode[] = ["code", "conversation", "both"];
 
 /** A background resubscribe that is behind by more events than this gets the snapshot (last page) instead of the replay (GH-767). */
@@ -594,6 +595,8 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     if (isNew) void startBrief(s, msg.partId, false).catch((e) => briefFailed(s.id, msg.partId, (e as Error).message));
     return res.reply({});
   };
+  // Slice by slice: the handlers of Discussion mode (docs/spec.md "Discussion mode") replace this one.
+  const discussion = async (_msg: Msg<DiscussionType>, res: Respond) => res.fail("discussion_unsupported", "Discussion mode is not available yet");
   const renameOrArchive = async (msg: Msg<"session.rename" | "session.archive">, r: Respond) => {
     const title = msg.type === "session.rename" && typeof msg.title === "string" ? msg.title.trim() : "";
     // 200: the web title input's maxLength.
@@ -781,6 +784,15 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     "back.set": back,
     "back.done": back,
     "back.brief": back,
+    "discussion.point": discussion,
+    "discussion.done": discussion,
+    "discussion.outcome": discussion,
+    "discussion.skip": discussion,
+    "discussion.deletePoint": discussion,
+    "discussion.end": discussion,
+    "discussion.cancelSend": discussion,
+    "discussion.cancel": discussion,
+    "discussion.update": discussion,
     "session.rename": renameOrArchive,
     "session.archive": renameOrArchive,
     "session.delete": del,
