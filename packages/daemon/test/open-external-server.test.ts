@@ -139,6 +139,19 @@ describe("fs.openExternal in a WSL daemon (winPath)", () => {
   });
 });
 
+describe("fs.outside from a browser that is not on the daemon machine (GH-1112)", () => {
+  it("not_local before any file check, and a local grant is not readable from there", async () => {
+    const local = await client(tailPort);
+    const remote = await client(tailPort, "box.tail1234.ts.net");
+    const file = join(outside, "o.txt");
+    expect(await remote({ type: "fs.outside", path: file, grant: true })).toMatchObject({ type: "error", code: "not_local" });
+    expect(await remote({ type: "fs.outside", path: join(outside, "missing.txt") })).toMatchObject({ type: "error", code: "not_local" });
+    expect(await local({ type: "fs.outside", path: file, grant: true })).toMatchObject({ type: "reply", result: { state: "granted" } });
+    expect(await local({ type: "fs.read", path: file })).toMatchObject({ type: "reply", result: { content: "x" } });
+    expect(await remote({ type: "fs.read", path: file })).toMatchObject({ type: "error", code: "path_not_allowed" });
+  });
+});
+
 describe("fs.openExternal custom editor (GH-646)", () => {
   const prog = process.execPath;
   it("unset: editor_missing, runs nothing", async () => {

@@ -98,7 +98,7 @@ describe("parseCli", () => {
       expect(parseCli(["status"], {}, "/h")).toEqual({ kind: "client", cmd: "status", json: false });
       expect(parseCli(["status", "--json", "--port", "5000", "--token-file", "/t"], {}, "/h")).toEqual({ kind: "client", cmd: "status", json: true, port: 5000, tokenFile: "/t" });
       expect(parseCli(["open", "--print"], {}, "/h")).toEqual({ kind: "client", cmd: "open", json: false, print: true });
-      expect(parseCli(["open", "abc"], {}, "/h")).toMatchObject({ cmd: "open", sessionId: "abc" });
+      expect(parseCli(["open", "abc"], {}, "/h")).toMatchObject({ cmd: "open", target: "abc" });
       expect(parseCli(["sessions", "--project", "/p", "--state", "needs_input", "--archived"], {}, "/h")).toMatchObject({ cmd: "sessions", project: "/p", state: "needs_input", archived: true });
       expect(parseCli(["ls"], {}, "/h")).toMatchObject({ cmd: "sessions" });
       expect(parseCli(["projects"], {}, "/h")).toMatchObject({ cmd: "projects" });

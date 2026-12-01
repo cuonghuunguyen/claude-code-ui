@@ -13,6 +13,8 @@ import { ChevronDownIcon, ChevronRightIcon, ChevronsDownUpIcon, ExternalLinkIcon
 import { SelectionMenu, useMenuGate } from "./selection-menu.tsx";
 import { count, tipMiddleClick } from "./recommendations.ts";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import type { Readable } from "./open-path.ts";
 import { MessageResponse } from "@/components/ai-elements/message";
 import { useNarrow } from "@/lib/use-narrow.ts";
 import { useContainerWidth } from "@/lib/use-container-width.ts";
@@ -25,7 +27,7 @@ import { useLocale, useT } from "./i18n.ts";
 import { matchesKey } from "./shortcuts.ts";
 import { useDark } from "./theme.ts";
 import { loadLanguage, syntaxStyle } from "./code-theme.ts";
-import { baseName, inDir, relPath, repoDir } from "./paths.ts";
+import { baseName, dirName, inDir, relPath, repoDir } from "./paths.ts";
 import { repoOfPath } from "./file-tree-model.ts";
 import type { RepoList } from "./repo-choice.ts";
 import { MediaView } from "./media-view.tsx";
@@ -534,9 +536,10 @@ export function FileEditor({
   onOpenCommit?: (repo: GitRepo, hash: string) => void;
   /** The mounted CodeEditor's view (the selection menu and Alt+K read it); one ref per mounted editor. */
   viewRef: RefObject<EditorView | undefined>;
-  onSend: (mention: string) => void;
-  /** A breadcrumb folder was clicked. */
-  onFolder: (dir: string) => void;
+  /** Without it (a standalone file tab, GH-1112) there is no "Add to chat", no Quote and no Alt+K. */
+  onSend?: (mention: string) => void;
+  /** A breadcrumb folder was clicked; without it the path is plain text. */
+  onFolder?: (dir: string) => void;
   /** A link of the markdown preview to a file. */
   onLink: (path: string, line?: number) => void;
   /** The header's last button(s): Pop out, Open in editor, Move to Files. */
@@ -558,7 +561,7 @@ export function FileEditor({
   /** Split needs room: below md it shows Preview. */
   const view: MdView = !md ? "source" : sourceOnly === path ? "source" : mdView === "split" && narrow ? "preview" : mdView;
   const previewDoc = useDeferredValue(active?.draft ?? "");
-  const previewBase = useMemo(() => ({ base: path.slice(0, Math.max(path.length - baseName(path).length - 1, 1)), root: cwd }), [path, cwd]);
+  const previewBase = useMemo(() => ({ base: dirName(path), root: cwd }), [path, cwd]);
   /** GH-1020: an HTML file tab shows its source or, per tab, the rendered page. */
   const html = !!active && !active.media && isHtml(path);
   const htmlPreview = html && active?.htmlView === "preview";
@@ -712,9 +715,15 @@ export function FileEditor({
                 {tr("files.annotate.toggle")}
               </Button>
             )}
-            <Button size="xs" className="max-md:h-11 pointer-coarse:h-11" disabled={!isDirty(active) || !!active.conflict} onClick={() => void save(path)} data-testid="editor-save">
-              {tr("files.panel.save")}
-            </Button>
+            {active.readOnly ? (
+              <Badge variant="secondary" data-testid="editor-read-only">
+                {tr("files.readOnly")}
+              </Badge>
+            ) : (
+              <Button size="xs" className="max-md:h-11 pointer-coarse:h-11" disabled={!isDirty(active) || !!active.conflict} onClick={() => void save(path)} data-testid="editor-save">
+                {tr("files.panel.save")}
+              </Button>
+            )}
             {place}
           </div>
           {annotateNotice && (
@@ -730,7 +739,8 @@ export function FileEditor({
                 path={path}
                 doc={active.draft}
                 viewRef={viewRef}
-                onSend={(state) => onSend(selectionMention(state, path, cwd))}
+                onSend={onSend && ((state) => onSend(selectionMention(state, path, cwd)))}
+                readOnly={active.readOnly}
                 onSelect={(s) => (setSel(s), setSeq((n) => n + 1))}
                 onChange={(draft) => update(path, (t) => ({ ...pin(t), draft }))}
                 goto={goto?.path === path ? goto : undefined}
@@ -759,7 +769,7 @@ export function FileEditor({
               </div>
             )}
           </div>
-          {menuShown && sel && (
+          {menuShown && sel && onSend && (
             <SelectionMenu
               anchor={() => editorHeadRect(viewRef.current, sel.head)}
               source={() => viewRef.current?.dom ?? null}
@@ -799,17 +809,23 @@ export function FileTab({
   onLink,
   onMoveToFiles,
   onFocusTab,
+  standalone,
+  readOnly,
 }: {
   store: EditorStore;
   path: string;
   cwd: string;
   client: Client;
   focusKey?: number;
-  onSend: (mention: string) => void;
-  onFolder: (dir: string) => void;
+  /** The session actions (Add to chat, reveal a folder, Move to Files) exist only in a session's file tab. */
+  onSend?: (mention: string) => void;
+  onFolder?: (dir: string) => void;
   onLink: (path: string, line?: number) => void;
-  onMoveToFiles: (path: string) => void;
+  onMoveToFiles?: (path: string) => void;
   onFocusTab: () => void;
+  /** A tab opened by path (GH-1112): no session behind it. `readOnly`: the file is outside the allowed folders. */
+  standalone?: boolean;
+  readOnly?: boolean;
 }) {
   const tr = useT();
   const { tabs, error } = useEditorStore(store);
@@ -818,9 +834,10 @@ export function FileTab({
   useEffect(() => {
     const t = store.get().tabs[path];
     // Reopen closed tab after Move to Files: the store tab is a Files tab again and must leave Files.
-    if (!t) void store.open(path, { cwd, item: true });
-    else if (!t.item) store.toItem(path);
-  }, [path]);
+    if (t && readOnly && !t.readOnly) store.discard([path]); // restored before the grant was known: read it again, read-only
+    if (!store.get().tabs[path]) void store.open(path, { cwd, item: true, ...(readOnly ? { readOnly } : {}) });
+    else if (!t?.item) store.toItem(path);
+  }, [path, !!readOnly]);
   useEffect(() => {
     if (!focusKey || !loaded) return;
     if (!window.matchMedia?.("(pointer: fine)").matches) return onFocusTab();
@@ -850,22 +867,67 @@ export function FileTab({
       onFolder={onFolder}
       onLink={onLink}
       place={
-        <Button size="icon-sm" variant="ghost" onClick={() => onMoveToFiles(path)} title={tr("files.panel.moveToFiles")} aria-label={tr("files.panel.moveToFiles")} className="max-md:size-11 pointer-coarse:size-11" data-testid="file-tab-to-files">
-          <FolderInputIcon />
-        </Button>
+        onMoveToFiles && (
+          <Button size="icon-sm" variant="ghost" onClick={() => onMoveToFiles(path)} title={tr("files.panel.moveToFiles")} aria-label={tr("files.panel.moveToFiles")} className="max-md:size-11 pointer-coarse:size-11" data-testid="file-tab-to-files">
+            <FolderInputIcon />
+          </Button>
+        )
       }
     />
   );
 }
 
+/**
+ * A file tab opened by path (GH-1112): no session behind it. It asks the daemon first (`ensure`: inside the roots, granted, or the confirm), also after a reload,
+ * because a grant lasts as long as the daemon. Cancel closes the tab.
+ */
+export function StandaloneFileTab({ ensure, onCancel, ...rest }: Omit<Parameters<typeof FileTab>[0], "standalone" | "readOnly"> & { ensure: (path: string) => Promise<Readable>; onCancel: () => void }) {
+  const tr = useT();
+  const [r, setR] = useState<Readable>();
+  const cancel = useRef(onCancel);
+  cancel.current = onCancel;
+  useEffect(() => {
+    let live = true;
+    setR(undefined);
+    void ensure(rest.path).then((x) => {
+      if (!live) return;
+      if ("cancelled" in x) cancel.current();
+      else setR(x);
+    });
+    return () => void (live = false);
+  }, [rest.path]);
+  if (!r || "cancelled" in r)
+    return (
+      <p className="m-auto p-4 text-muted-foreground text-sm" role="status" data-testid="file-tab-loading">
+        {tr("files.loadingFile")}
+      </p>
+    );
+  if ("error" in r)
+    return (
+      <p className="m-auto p-4 text-destructive text-sm" role="status" data-testid="file-tab-loading">
+        {r.error}
+      </p>
+    );
+  return <FileTab {...rest} standalone readOnly={r.readOnly} />;
+}
+
 /** The file's path below `cwd` as folders (a click reveals one in the tree) and the file name. */
-function Breadcrumb({ path, cwd, onFolder }: { path: string; cwd: string; onFolder: (dir: string) => void }) {
+function Breadcrumb({ path, cwd, onFolder }: { path: string; cwd: string; onFolder?: (dir: string) => void }) {
   const tr = useT();
   const rel = relPath(path, cwd);
   const parts = rel.split(/[\\/]/).filter(Boolean);
   const base = rel === path ? "" : path.slice(0, path.length - rel.length);
   const sep = path.includes("\\") && !path.includes("/") ? "\\" : "/";
   const collapse = useNarrow() && parts.length > 4;
+  // A standalone file tab (GH-1112) has no folder to reveal: the full path as text, cut at its start.
+  if (!onFolder)
+    return (
+      <nav aria-label={tr("files.panel.breadcrumb")} className="min-w-0 max-md:basis-full md:flex-1" title={path}>
+        <span className="block truncate text-left font-mono text-muted-foreground" dir="rtl">
+          <bdi>{path}</bdi>
+        </span>
+      </nav>
+    );
   // A file at the cwd root has no folders: its name alone would repeat the tab label. The spacer keeps the buttons right-aligned.
   if (parts.length === 1 && rel !== path) return <span className="md:flex-1" />;
   return (
@@ -909,13 +971,13 @@ function Breadcrumb({ path, cwd, onFolder }: { path: string; cwd: string; onFold
 }
 
 /** Keys the editor owns: handled here, so the app's shortcuts (defaultPrevented) leave them alone. */
-export const editorKeys = ({ onSave, onSend }: { onSave: () => void; onSend: (state: EditorState) => void }): KeyBinding[] => [
+export const editorKeys = ({ onSave, onSend }: { onSave: () => void; onSend?: (state: EditorState) => void }): KeyBinding[] => [
   // Not key: "Mod-s": CodeMirror drops Shift for a letter key, so Ctrl+Shift+S typed as "s" (Caps Lock) would save instead of New session.
   { any: (_, e) => matchesKey("mod+s", e) && (e.preventDefault(), onSave(), true) },
   // VS Code's Ctrl+L, also on Linux and Windows (CodeMirror has Alt-L there); without it Ctrl+L would be the app's Focus prompt.
   { key: "Mod-l", preventDefault: true, run: selectLine },
   // Claude Code's shortcut for inserting an @-mention of the selection.
-  { key: "Alt-k", preventDefault: true, run: (v) => (onSend(v.state), true) },
+  ...(onSend ? [{ key: "Alt-k", preventDefault: true, run: (v: EditorView) => (onSend(v.state), true) }] : []),
   // VS Code's Go to Line, also on Linux and Windows where basicSetup's Ctrl+G is find next (still F3); on macOS Cmd+G stays find next.
   { key: "Ctrl-g", preventDefault: true, run: gotoLine },
 ];
@@ -1038,7 +1100,7 @@ export function CodeEditor({
   viewRef: RefObject<EditorView | undefined>;
   onChange: (doc: string) => void;
   onSave: () => void;
-  onSend: (state: EditorState) => void;
+  onSend?: (state: EditorState) => void;
   /** The main selection after each change of it or of the document (undefined when empty). */
   onSelect?: (sel: EditorSel | undefined) => void;
   readOnly?: boolean;
@@ -1062,7 +1124,7 @@ export function CodeEditor({
     // One state per tab outlives its views: Files tab and file dialog share it through the store. The compartments are module-level
     // because a parked state holds them; the wiring (keys, change listener) is reconfigured to this mount's callbacks.
     const wiring = () => [
-      Prec.high(keymap.of(editorKeys({ onSave: () => cb.current.onSave(), onSend: (s) => cb.current.onSend(s) }))),
+      Prec.high(keymap.of(editorKeys({ onSave: () => cb.current.onSave(), onSend: cb.current.onSend && ((s) => cb.current.onSend?.(s)) }))),
       EditorView.updateListener.of((u) => {
         if (u.selectionSet || u.docChanged) {
           const m = u.state.selection.main;

@@ -32,10 +32,10 @@ import { visualizeReadable } from "./visualize-write.ts";
 // ponytail: stat polling, robust to atomic rename-writes and WSL; fs.watch per directory if many tabs make polling costly.
 export const WATCH_INTERVAL_MS = 1000;
 
-export type FilesAreaContext = Pick<DaemonContext, "git" | "allowed" | "inside" | "roots" | "missingInRoots" | "localHistory" | "replaceUndo" | "reposOf" | "lastOpen" | "appSettings" | "media" | "fsOps" | "uploads" | "checkArtifact" | "within"> & { opts: Pick<DaemonContext["opts"], "openExternal"> };
+export type FilesAreaContext = Pick<DaemonContext, "git" | "allowed" | "outsideGrants" | "inside" | "roots" | "missingInRoots" | "localHistory" | "replaceUndo" | "reposOf" | "lastOpen" | "appSettings" | "media" | "fsOps" | "uploads" | "checkArtifact" | "within"> & { opts: Pick<DaemonContext["opts"], "openExternal"> };
 
 export function createFilesArea(ctx: FilesAreaContext, conn: Connection): Area<FilesTypes> {
-  const { git, allowed, inside, roots, missingInRoots, localHistory, replaceUndo, reposOf, lastOpen, appSettings, media, fsOps, uploads, checkArtifact, within, opts } = ctx;
+  const { git, allowed, outsideGrants, inside, roots, missingInRoots, localHistory, replaceUndo, reposOf, lastOpen, appSettings, media, fsOps, uploads, checkArtifact, within, opts } = ctx;
   // fs.watch: watched path as the client gave it → canonical path and its stat listener.
   const watched = new Map<string, { real: string; listener: (curr: Stats, prev: Stats) => void }>();
   /** The running `fs.grep` of this connection: stopped by a newer one and the close. */
@@ -235,9 +235,14 @@ export function createFilesArea(ctx: FilesAreaContext, conn: Connection): Area<F
     }
   };
 
+  const outside = async (msg: Msg<"fs.outside">, r: Respond) => {
+    const x = msg.grant ? outsideGrants.grant(msg.path, conn.sameHost) : outsideGrants.check(msg.path, conn.sameHost);
+    return "code" in x ? r.fail(x.code, x.message) : r.reply(x);
+  };
+
   const read = async (msg: Msg<"fs.read">, r: Respond) => {
     // GH-807: a visualize file of a session's upload folder is readable without a root covering that folder.
-    const file = allowed(msg.path) ?? visualizeReadable(msg.path, uploads.parent);
+    const file = allowed(msg.path) ?? (conn.sameHost ? outsideGrants.readable(msg.path) : undefined) ?? visualizeReadable(msg.path, uploads.parent);
     // A missing file whose nearest existing ancestor is allowed (deleted after an Edit, also with its directory): the changes tab shows it deleted.
     if (!file && missingInRoots(msg.path)) return r.fail("not_found", `no such file: ${msg.path}`);
     if (!file) return r.fail("path_not_allowed", `outside the allowlisted roots: ${msg.path}`);
@@ -428,7 +433,7 @@ export function createFilesArea(ctx: FilesAreaContext, conn: Connection): Area<F
         watched.delete(path);
       }
     for (const path of msg.paths) {
-      const canon = allowed(path);
+      const canon = allowed(path) ?? (conn.sameHost ? outsideGrants.readable(path) : undefined);
       if (!canon || watched.has(path)) continue;
       // Parent folder dev/ino (not the file's: an atomic rename-write changes the file's inode).
       const dir = dirname(canon);
@@ -464,6 +469,7 @@ export function createFilesArea(ctx: FilesAreaContext, conn: Connection): Area<F
     "fs.replace": replace,
     "fs.replaceUndo": replace,
     "fs.read": read,
+    "fs.outside": outside,
     "media.read": mediaRead,
     "fs.media": fsMedia,
     "fs.htmlPreview": htmlPreview,

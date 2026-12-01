@@ -21,6 +21,7 @@ import { asideDisallowed, portListening } from "./aside.ts";
 import { createReplaceUndo} from "./replace.ts";
 import { clearSearchCache} from "./search.ts";
 import { createReposCache } from "./repos-cache.ts";
+import { createOutsideGrants } from "./outside-grants.ts";
 import { foreignPointer, refusedPath, winPathKind } from "./remote-path.ts";
 import { type FsOpsContext } from "./fs-ops.ts";
 import { openChecked, OPEN_READ, readAt, real } from "./fd-check.ts";
@@ -743,6 +744,8 @@ export function createDaemon(opts: {
   /** The cwd a restored session's transcript was written under (as the CLI typed it): a junction or subst drive differs from sessionCwd in more than case. */
   const transcriptCwds = new Map<string, string>();
   const transcriptCwd = (id: string, cwd: string) => transcriptCwds.get(id) ?? cwd;
+
+  const outsideGrants = createOutsideGrants({ real, refused, allowed });
 
   /** A missing absolute path whose nearest existing ancestor is allowed: deleted inside the roots (outside them, existence stays hidden). */
   const missingInRoots = (path: unknown) => {
@@ -2538,6 +2541,7 @@ export function createDaemon(opts: {
     refused,
     roots,
     missingInRoots,
+    outsideGrants,
     claudeDir,
     git: { allowed, inside, topOf: gitTopOf, markStale: markRepoStale },
     statusOf,

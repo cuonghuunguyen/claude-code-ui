@@ -1,11 +1,14 @@
 // @module-tag user-visible
 import { beforeEach, describe, expect, it } from "vitest";
-import { FOCUS_TAB, NEW_TAB, keysFinal, avatarColor, avatarColors, closeMany, closeTab, stepNoWrap, groupTabs, loadCollapsed, loadPinned, savePinned, loadTabs, moveGroup, moveGroupTo, moveTab, moveTabIn, openTab, saveCollapsed, staleTabs, replaceTab, insertPaneTab, saveTabs, tabFromHash, tabHash } from "./tabs.ts";
+import { FOCUS_TAB, NEW_TAB, keysFinal, avatarColor, avatarColors, closeMany, closeTab, stepNoWrap, groupTabs, loadCollapsed, loadPinned, savePinned, loadTabs, moveGroup, moveGroupTo, moveTab, moveTabIn, openTab, saveCollapsed, staleTabs, openFromHash, replaceTab, insertPaneTab, saveTabs, tabFromHash, tabHash } from "./tabs.ts";
 
 describe("tabs", () => {
   it("restored tabs the daemon does not list are stale; the new-session tab always stays", () => {
     expect(staleTabs(["a", "gone", NEW_TAB, "b"], new Set(["a", "b"]))).toEqual(["gone"]);
     expect(staleTabs(["a", NEW_TAB], new Set(["a"]))).toEqual([]);
+    // GH-1112: a standalone file tab has no session, so it is never stale and never blocks the final group keys.
+    expect(staleTabs(["file:@local:/x/a.ts", "gone"], new Set())).toEqual(["gone"]);
+    expect(keysFinal(["file:@local:/x/a.ts"], true, () => false)).toBe(true);
   });
 
   it("opening a session adds its tab at the end once; opening it again only focuses it", () => {
@@ -48,6 +51,17 @@ describe("tabs", () => {
     expect(avatarColors([...cwds].reverse())).toEqual(colors);
     const nine = Array.from({ length: 9 }, (_, i) => `/p/${i}`);
     expect(new Set(nine.map((c) => avatarColor(c, avatarColors(nine)))).size).toBe(9);
+  });
+
+  it("claude-ui open <path> links (GH-1112): #open-file= and #open-folder= parse, a Windows path survives, other hashes and a standalone tab hash are not these", () => {
+    const win = String.raw`C:\a b\x.ts`;
+    expect(openFromHash("#open-file=" + encodeURIComponent("/x/a b.ts"))).toEqual({ kind: "file", path: "/x/a b.ts" });
+    expect(openFromHash("#open-folder=" + encodeURIComponent("/x/dir"))).toEqual({ kind: "folder", path: "/x/dir" });
+    expect(openFromHash("#open-file=" + encodeURIComponent(win))).toEqual({ kind: "file", path: win });
+    for (const h of ["", "#open-file=", "#open-file=%E0%A4%A", "#token=abc", "#new"]) expect(openFromHash(h)).toBeUndefined();
+    expect(tabFromHash("#open-file=%2Fx%2Fa.ts")).toBeUndefined();
+    const ref = "file:@local:/x/a.ts";
+    expect(tabFromHash(tabHash(ref))).toBe(ref);
   });
 
   it("the URL hash keeps the active tab, also the new-session tab", () => {

@@ -8,8 +8,9 @@ export const HELP = `Usage: claude-ui [options]
 
 Commands:
   status                       daemon up, version, port, session counts
-  open [sessionId] [--print]   open claude-ui (or one session) in the browser; --print prints the link
-                               (without a session id the link holds the token)
+  open [sessionId|path] [--print]   open claude-ui, one session, a file (outside --roots it asks for a
+                               read-only confirm in the browser) or a folder (asks to add it as a project);
+                               --print prints the link (without an argument the link holds the token)
   sessions, ls                 list sessions [--project <dir>] [--state <state>] [--archived]
   projects                     list projects
   workers                      list orchestration workers by coordinator
@@ -47,7 +48,7 @@ export const USAGE_HINT = "Usage: claude-ui [options] | claude-ui update | claud
 /** Printed under the pairing URL of an HTTPS start (--tailscale, --hostname): installing the app needs HTTPS. */
 export const PHONE_HINT = "Phone: open the link, then Install app (Android Chrome) or Share > Add to Home Screen (iOS Safari); on iOS paste the link into the app's pairing field.";
 
-export type Cli = { kind: "run"; port: number; roots: string[]; hostname: string | undefined; lan: boolean; allowBypass: boolean; idleCloseMinutes: number; tailscale?: true; updateCheck?: false; osNotify?: false; open?: false } | { kind: "update" } | { kind: "attach"; start: boolean } | { kind: "client"; cmd: ClientCmd; json: boolean; port?: number; tokenFile?: string; sessionId?: string; print?: true; project?: string; state?: string; archived?: true; addonPath?: string } | { kind: "help" } | { kind: "version" } | { kind: "error"; message: string };
+export type Cli = { kind: "run"; port: number; roots: string[]; hostname: string | undefined; lan: boolean; allowBypass: boolean; idleCloseMinutes: number; tailscale?: true; updateCheck?: false; osNotify?: false; open?: false } | { kind: "update" } | { kind: "attach"; start: boolean } | { kind: "client"; cmd: ClientCmd; json: boolean; port?: number; tokenFile?: string; target?: string; print?: true; project?: string; state?: string; archived?: true; addonPath?: string } | { kind: "help" } | { kind: "version" } | { kind: "error"; message: string };
 
 export type ClientCmd = "status" | "open" | "sessions" | "projects" | "workers" | "addon";
 const CLIENT_CMDS: Record<string, ClientCmd> = { status: "status", open: "open", sessions: "sessions", ls: "sessions", projects: "projects", workers: "workers", addon: "addon" };
@@ -115,7 +116,7 @@ export function parseCli(argv: string[], env: NodeJS.ProcessEnv, home: string, s
       json: values.json ?? false,
       ...(values.port !== undefined && { port: Number(values.port) }),
       ...(values["token-file"] !== undefined && { tokenFile: values["token-file"] }),
-      ...(cmd === "open" && positionals[1] !== undefined && { sessionId: positionals[1] }),
+      ...(cmd === "open" && positionals[1] !== undefined && { target: positionals[1] }),
       ...(cmd === "addon" && { addonPath: positionals[2]! }),
       ...(values.print && { print: true as const }),
       ...(values.project !== undefined && { project: values.project }),

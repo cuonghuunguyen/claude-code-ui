@@ -4,7 +4,7 @@
 import { type ClosedTab, loadClosed, popClosed, pushClosed, restoreClosed, restoreMany, saveClosed } from "./closed-tabs.ts";
 import { type Docked, dock, dockedIn, loadDocked, neighbourAfterDock, saveDocked, stripTabs, subscribeDocked, undock } from "./docked-sessions.ts";
 import type { DockArea } from "./layout.ts";
-import { isPaneRef, ownerOf } from "./pane-ref.ts";
+import { isPaneRef, isStandalone, ownerOf } from "./pane-ref.ts";
 import { type Split, type SplitDir, followSplit, isSession, loadSplit, nextAfterClose, placeIn, saveSplit, splitTo, switchRuns } from "./split.ts";
 import { FOCUS_TAB, NEW_TAB, closeMany, closeTab, insertPaneTab, loadPinned, loadTabs, moveGroup, moveGroupTo, moveTabIn, openTab, replaceTab, runFromHash, runHash, savePinned, saveTabs, setPinned, tabFromHash, tabHash } from "./tabs.ts";
 
@@ -187,7 +187,8 @@ function open(d: Draft, id: string | undefined, fromUrl = false) {
   setTabs(d, openTab(d.s.tabs, id));
   if (fresh) d.fx.push({ type: "tabOpened" });
   if (!fromUrl) d.fx.push({ type: "url", hash: tabHash(id) });
-  if (isPaneRef(id)) return void d.fx.push({ type: "ensure", id: ownerOf(id) });
+  // A standalone file tab (GH-1112) has no session to follow.
+  if (isPaneRef(id)) return void (!isStandalone(id) && d.fx.push({ type: "ensure", id: ownerOf(id) }));
   if (id !== NEW_TAB) d.fx.push({ type: "show", id, explicit: true });
 }
 
@@ -203,6 +204,7 @@ function activate(d: Draft, next: string | undefined) {
 function release(d: Draft, id: string, left: string[]) {
   if (id === NEW_TAB) return;
   d.s.closed = pushClosed(d.s.closed, id, d.tabs0.indexOf(id));
+  if (isStandalone(id)) return;
   const o = ownerOf(id);
   const live = d.host.live(o);
   if (isPaneRef(id)) {

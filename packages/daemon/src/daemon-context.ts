@@ -1,5 +1,6 @@
 // What the areas (area-*.ts) may reach of the daemon: one object, built once in createDaemon, named after the closures it replaces.
 // Type only. Each area narrows it with `Pick<DaemonContext, ...>`, so a test fakes only what its area reads.
+import type { OutsideGrants } from "./outside-grants.ts";
 import type { Session } from "./session.ts";
 import type { Conn, DaemonOptions } from "./server.ts";
 import type { ServerMessage, Settings } from "@claude-ui/protocol";
@@ -43,6 +44,8 @@ export type DaemonContext = {
   // Roots and paths
   /** The canonical path when it is an existing path inside a root. */
   allowed(path: unknown): string | undefined;
+  /** Read-only grants of single files outside the roots (GH-1112). */
+  outsideGrants: OutsideGrants;
   /** Path callback of git.ts, git-write.ts and git-remote.ts: inside a root, symlinks resolved. */
   inside(p: string): boolean;
   /** A path a request must not reach (UNC outside the roots). */

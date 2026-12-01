@@ -138,6 +138,7 @@ export const ROUTES: { readonly [T in ClientMessage["type"]]: Route } = {
   "push.focus": FAN_OUT,
   "fs.openExternal": PATH_WSL_APP,
   "fs.read": PATH,
+  "fs.outside": PATH,
   "fs.media": PATH_MEDIA,
   "fs.htmlPreview": PATH_PAGE,
   "media.read": PATH,

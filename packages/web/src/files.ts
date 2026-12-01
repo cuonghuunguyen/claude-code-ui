@@ -26,6 +26,8 @@ export type Tab = {
   outside?: boolean;
   /** GH-399: the file shows in its own main-area tab, not in Files; never a preview. */
   item?: boolean;
+  /** GH-1112: a file granted read-only outside the allowed folders; the editor is read-only and nothing saves. */
+  readOnly?: true;
   /** A restored draft whose file is gone: Save creates it again (GH-366). */
   gone?: true;
   /** GH-1020: an HTML file tab shows the rendered page ("preview"); absent: the source, the default. Per tab, kept across a reload. */
