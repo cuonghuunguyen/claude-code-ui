@@ -28,7 +28,7 @@ export function createOutsideGrants(d: OutsideDeps) {
       const kind = kindOf(inside);
       return kind ? { path: inside, kind, state: "inside" } : fail("not_a_file", `not a file or folder: ${path}`);
     }
-    // Before any file-system access: a remote browser learns nothing about paths outside the roots.
+    // A remote browser learns nothing about a path outside the roots: nothing of it is returned, not even that it is missing.
     if (!local) return fail("not_local", "Only a browser on the daemon machine can open a file outside the allowed folders");
     const canon = d.real(path);
     if (!canon) return fail("not_found", `no such file or folder: ${path}`);

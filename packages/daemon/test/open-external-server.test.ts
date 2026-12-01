@@ -131,6 +131,12 @@ describe("fs.openExternal in a WSL daemon (winPath)", () => {
       { cmd: "/bin/code", args: [root, a] },
     ]);
   });
+  it("a request the Hub forwards to this side daemon is not the browser's own: fs.outside is not_local and a file stays unreadable (GH-1112)", async () => {
+    const req = virtual(wsl);
+    const file = join(outside, "o.txt");
+    expect(await req({ type: "fs.outside", path: file, grant: true })).toMatchObject({ type: "error", code: "not_local" });
+    expect(await req({ type: "fs.read", path: file })).toMatchObject({ type: "error", code: "path_not_allowed" });
+  });
   it("a winPath failure is open_failed and runs nothing", async () => {
     run.mockClear();
     winPath.mockRejectedValueOnce(new Error("wslpath: not found"));

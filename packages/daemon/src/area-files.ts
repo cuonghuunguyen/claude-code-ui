@@ -236,13 +236,13 @@ export function createFilesArea(ctx: FilesAreaContext, conn: Connection): Area<F
   };
 
   const outside = async (msg: Msg<"fs.outside">, r: Respond) => {
-    const x = msg.grant ? outsideGrants.grant(msg.path, conn.sameHost) : outsideGrants.check(msg.path, conn.sameHost);
+    const x = msg.grant ? outsideGrants.grant(msg.path, conn.sameBrowser) : outsideGrants.check(msg.path, conn.sameBrowser);
     return "code" in x ? r.fail(x.code, x.message) : r.reply(x);
   };
 
   const read = async (msg: Msg<"fs.read">, r: Respond) => {
     // GH-807: a visualize file of a session's upload folder is readable without a root covering that folder.
-    const file = allowed(msg.path) ?? (conn.sameHost ? outsideGrants.readable(msg.path) : undefined) ?? visualizeReadable(msg.path, uploads.parent);
+    const file = allowed(msg.path) ?? (conn.sameBrowser ? outsideGrants.readable(msg.path) : undefined) ?? visualizeReadable(msg.path, uploads.parent);
     // A missing file whose nearest existing ancestor is allowed (deleted after an Edit, also with its directory): the changes tab shows it deleted.
     if (!file && missingInRoots(msg.path)) return r.fail("not_found", `no such file: ${msg.path}`);
     if (!file) return r.fail("path_not_allowed", `outside the allowlisted roots: ${msg.path}`);
@@ -433,7 +433,7 @@ export function createFilesArea(ctx: FilesAreaContext, conn: Connection): Area<F
         watched.delete(path);
       }
     for (const path of msg.paths) {
-      const canon = allowed(path) ?? (conn.sameHost ? outsideGrants.readable(path) : undefined);
+      const canon = allowed(path) ?? (conn.sameBrowser ? outsideGrants.readable(path) : undefined);
       if (!canon || watched.has(path)) continue;
       // Parent folder dev/ino (not the file's: an atomic rename-write changes the file's inode).
       const dir = dirname(canon);

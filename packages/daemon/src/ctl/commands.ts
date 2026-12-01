@@ -24,7 +24,7 @@ export type ClientIo = {
 };
 
 /** An `open` argument that names a path rather than a session id (a missing one is an error, not a session lookup). */
-const looksLikePath = (a: string) => isAbsolute(a) || /[\/]/.test(a) || a.startsWith(".") || a.startsWith("~");
+const looksLikePath = (a: string) => isAbsolute(a) || /[/\\]/.test(a) || a.startsWith(".") || a.startsWith("~");
 
 type Client = Extract<Cli, { kind: "client" }>;
 

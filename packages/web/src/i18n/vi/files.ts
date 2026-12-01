@@ -16,6 +16,7 @@ export default {
   "files.openPath.outsideTitle": "Mở tệp ngoài các thư mục cho phép?",
   "files.openPath.outsideBody": "{path} nằm ngoài các thư mục claude-ui được đọc. Tệp mở ở chế độ chỉ đọc cho đến khi claude-ui khởi động lại.",
   "files.openPath.openReadOnly": "Mở chỉ đọc",
+  "files.openPath.folderOutside": "{path} nằm ngoài các thư mục cho phép; dự án phải nằm trong đó",
   "files.openPath.addProjectTitle": "Thêm {folder} làm dự án?",
   "files.openPath.addProjectBody": "{path}",
   // artifact-preview.tsx

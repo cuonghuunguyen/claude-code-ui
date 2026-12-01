@@ -14,6 +14,7 @@ export default {
   "files.openPath.outsideTitle": "Open a file outside the allowed folders?",
   "files.openPath.outsideBody": "{path} is outside the folders claude-ui may read. It opens read-only until claude-ui restarts.",
   "files.openPath.openReadOnly": "Open read-only",
+  "files.openPath.folderOutside": "{path} is outside the allowed folders; a project must be inside them",
   "files.openPath.addProjectTitle": "Add {folder} as a project?",
   "files.openPath.addProjectBody": "{path}",
   // artifact-preview.tsx

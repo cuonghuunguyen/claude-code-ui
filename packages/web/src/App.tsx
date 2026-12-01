@@ -54,7 +54,7 @@ import type {
   WorktreeStatusResult,
 } from "@claude-ui/protocol";
 import { rawItems } from "./transfer.ts";
-import { ALL_CAPABILITIES, capabilitiesOf, DEFAULT_ENGINE, engineCapabilities, engineOf, ENGINES, LOCAL_SIDE, isAttention, isPromptImage, MAX_UPLOAD_BYTES, ORCHESTRATION_KEEPWARM, ORCHESTRATION_NOTICE, PERMISSION_MODES, QUESTION_ANSWER, permissionModesFor, quickCompactOf, SESSION_MODES, type AsideOpenResult, type DiscussionPointResult, type QuickCompactResult, type FsReadResult, type SearchHit, type SettingsResult, type ShellOutputResult, type UpdateCheckResult } from "@claude-ui/protocol";
+import { ALL_CAPABILITIES, capabilitiesOf, DEFAULT_ENGINE, engineCapabilities, engineOf, ENGINES, LOCAL_SIDE, isAttention, isPromptImage, MAX_UPLOAD_BYTES, ORCHESTRATION_KEEPWARM, ORCHESTRATION_NOTICE, PERMISSION_MODES, QUESTION_ANSWER, permissionModesFor, quickCompactOf, SESSION_MODES, type AsideOpenResult, type DiscussionPointResult, type QuickCompactResult, type FsOutsideResult, type FsReadResult, type SearchHit, type SettingsResult, type ShellOutputResult, type UpdateCheckResult } from "@claude-ui/protocol";
 import { Conversation, ConversationContent, ConversationScrollButton } from "@/components/ai-elements/conversation";
 import { Shimmer } from "@/components/ai-elements/shimmer";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -2336,7 +2336,7 @@ export function App() {
     return ratioFor(split.ratio * total, total, row ? SPLIT_MIN_W : SPLIT_MIN_H);
   })();
   /** Both splits render (a loading session shows its skeleton in its split, GH-774). */
-  const splitShown = splitOn && split.ids.every((id) => (isPaneRef(id) ? !!sessionOf(ownerOf(id)) : !!sessionOf(id) && (!!viewOf(id) || loadingTab(id))));
+  const splitShown = splitOn && split.ids.every((id) => (isPaneRef(id) ? isStandalone(id) || !!sessionOf(ownerOf(id)) : !!sessionOf(id) && (!!viewOf(id) || loadingTab(id))));
   const inSplit = (id: string) => splitShown && split!.ids.includes(id);
   // GH-774: a split partner with no view (restored by a reload, idle, not followed) is asked for, so its skeleton does not stay.
   useEffect(() => {
@@ -3094,7 +3094,13 @@ export function App() {
   const [folderAsk, setFolderAsk] = useState<string>();
   const lastFolderAsk = useRef(folderAsk);
   if (folderAsk) lastFolderAsk.current = folderAsk;
-  const confirmOutside = (path: string) => new Promise<boolean>((done) => setOutsideAsk({ path, done }));
+  // One dialog, one question at a time: a second tab that needs a confirm waits for the first answer.
+  const outsideQueue = useRef<Promise<unknown>>(Promise.resolve());
+  const confirmOutside = (path: string) => {
+    const ask = outsideQueue.current.then(() => new Promise<boolean>((done) => setOutsideAsk({ path, done })));
+    outsideQueue.current = ask;
+    return ask;
+  };
   const ensureFile = (path: string): Promise<Readable> => ensureReadable(path, (m) => client.current!.request(m), confirmOutside);
   /** A file by absolute path in a standalone tab (no session, local side), also when it lies in a project. */
   async function openByPath(path: string) {
@@ -3122,7 +3128,12 @@ export function App() {
     history.replaceState(null, "", location.pathname + location.search);
     if (o.kind === "file") void openByPath(o.path);
     else if (projects.includes(o.path)) newSession(o.path);
-    else setFolderAsk(o.path);
+    else
+      // A folder outside the allowed folders cannot be a project: say so instead of asking.
+      client.current!.request<FsOutsideResult>({ type: "fs.outside", path: o.path }).then(
+        (r) => (r.state === "ask" ? setToast(tr("files.openPath.folderOutside", { path: r.path })) : setFolderAsk(r.path)),
+        (e: Error) => setToast(e.message),
+      );
   };
   const openHashRef = useRef(handleOpenHash);
   openHashRef.current = handleOpenHash;

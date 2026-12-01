@@ -159,6 +159,8 @@ describe("client against a real daemon", () => {
     const missing = await run(["open", "./missing.ts"], { cwd: projectDir });
     expect(missing.code).toBe(2);
     expect(missing.err).toContain("no such file or folder");
+    // A Windows separator marks a path too, so a bare `src\missing.ts` is exit 2, not a session lookup.
+    expect((await run(["open", "src\\missing.ts"], { cwd: projectDir })).code).toBe(2);
     const outsideDir = tmp("cu-outside-");
     const o = await run(["open", outsideDir]);
     expect(o.code).toBe(1);
