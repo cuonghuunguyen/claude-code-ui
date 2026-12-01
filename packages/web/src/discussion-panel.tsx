@@ -9,6 +9,7 @@ import { MessageAction, MessageResponse } from "@/components/ai-elements/message
 import { RING } from "./back-panel.tsx";
 import { counts, discussionTag, editedSinceSent, excerptOf } from "./discussions.ts";
 import { useT } from "./i18n.ts";
+import { useMissing } from "./point-highlights.ts";
 
 const BTN = `max-md:h-11 max-md:px-3 ${RING}`;
 const clock = (at: number) => new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }).format(at);
@@ -75,6 +76,7 @@ function PointRow({ n, d, p, request, onOpen, onNotice }: { n: number; d: Discus
   const excerpt = excerptOf(p, 400);
   const edited = editedSinceSent(d, p);
   const busy = p.status === "summarizing";
+  const lost = useMissing().has(p.id);
   return (
     <li className="flex flex-col gap-1.5 rounded-md border-[0.5px] border-border bg-background p-2.5" data-point={p.id}>
       <div className="flex flex-wrap items-center gap-2">
@@ -85,6 +87,7 @@ function PointRow({ n, d, p, request, onOpen, onNotice }: { n: number; d: Discus
         </button>
         <span className="text-[11px] text-muted-foreground">{tr(`app.discussion.status.${p.status}`)}</span>
         {edited && <Badge variant="secondary">{tr("app.discussion.edited")}</Badge>}
+        {lost && <Badge variant="secondary">{tr("app.discussion.excerptMissing")}</Badge>}
       </div>
       {p.title && <p className="text-[12px] text-muted-foreground [overflow-wrap:anywhere]">{p.title}</p>}
       {busy ? (

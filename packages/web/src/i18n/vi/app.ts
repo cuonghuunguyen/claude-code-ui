@@ -971,4 +971,5 @@ export default {
   "app.discussion.rowUpdate": "Cập nhật thảo luận: {count} điểm",
   "app.discussion.queueChip": "Thảo luận: {count} điểm",
   "app.discussion.queueWaiting": "Đang chờ kết quả của {count} điểm",
+  "app.discussion.selectionButton": "Thảo luận",
 } satisfies Partial<Messages>;

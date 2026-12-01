@@ -152,6 +152,7 @@ import { AsideAsk } from "./aside-ask.tsx";
 import { AsidePopup } from "./aside-popup.tsx";
 import { isClearCommand } from "./clear.ts";
 import { asideItem, clampRect, defaultRect, raise, setMinimized, type AsideState, type PointDraft } from "./aside.ts";
+import { DiscussSelection, PointAnchor } from "./point-anchor.tsx";
 import { DiscussButton, DiscussionBanner, DiscussionPanel, DiscussionRow, DraftPointBody, OutcomeRow, PointFooter } from "./discussion-panel.tsx";
 import { discussionOf, excerptOf, foldedTag, openDiscussion, pointBySession, pointTag, questionOf, useDiscussions } from "./discussions.ts";
 import { phaseOf, useJustFinished, useRootLifecycle } from "./lifecycle.ts";
@@ -4709,6 +4710,9 @@ export function App() {
           else (setInsert(q), setPane("session"));
         }}
       />
+      <DiscussSelection
+        onDiscuss={(ownerId, draft) => startPointDraft(ownerId, draft)}
+      />
       {guideRun && (
         <GuideTour
           key={guideRun.n}
@@ -6064,9 +6068,19 @@ export function SessionPane({
             const part = item.kind === "part" ? item.part : undefined;
             const mark = part?.type === "assistant_text" ? markOf(backMarks, session.id, part.id) : undefined;
             const discussed = part?.type === "assistant_text" && discussion ? discussionOf(discussionsAll, session.id, part.id) : undefined;
+            // A turn-end reply of a session that can fork carries its Points' highlights and takes a selection as a Point (`data-discuss-part`).
+            const replyD = part?.type === "assistant_text" && copyText && discussion ? markFields(shownItems, index) : undefined;
+            const anchored =
+              replyD && discussion && replyD.partId === part!.id ? (
+                <PointAnchor ownerId={session.id} partId={replyD.partId} title={replyD.title} discussion={discussed} request={(m) => discussion.request({ ...m, sessionId: session.id })} onOpenPoint={(p) => discussion.onOpenPoint(p)} onNotice={onNotice}>
+                  {row}
+                </PointAnchor>
+              ) : (
+                row
+              );
             const withBack = mark ? (
               <>
-                {row}
+                {anchored}
                 <BackPanel
                   sessionId={session.id}
                   mark={mark}
@@ -6078,7 +6092,7 @@ export function SessionPane({
                 />
               </>
             ) : (
-              row
+              anchored
             );
             const shownRow = discussed ? (
               <>
