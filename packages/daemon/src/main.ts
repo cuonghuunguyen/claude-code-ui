@@ -6,7 +6,7 @@ import { basename, delimiter, dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import QRCode from "qrcode";
-import { HELP, PHONE_HINT, USAGE_HINT, autoOpen, parseCli } from "./cli.ts";
+import { HELP, PHONE_HINT, USAGE_HINT, autoOpen, isDaemonRun, parseCli } from "./cli.ts";
 import { createSettings } from "./settings.ts";
 import { createShortcut } from "./shortcut.ts";
 import { createSecrets } from "./secrets.ts";
@@ -46,7 +46,8 @@ const startedBy = process.env.CLAUDE_UI_STARTED_BY === "attach" ? ("attach" as c
 delete process.env.CLAUDE_UI_STARTED_BY;
 const appSettings = createSettings({ file: join(configDir(), "settings.json") });
 const argv = process.argv.slice(2);
-const cli = parseCli(argv, process.env, homedir());
+// Saved Settings › Launcher options: a daemon start of the user only (not a client command, not a Hub another computer's attach started).
+const cli = parseCli(argv, process.env, homedir(), isDaemonRun(argv) && !startedBy ? appSettings.get().launcher : undefined);
 // The exit line is for a daemon's log; a client command, update, help or a usage error prints only its own output.
 logExit(process, (line) => cli.kind === "run" && console.error(line));
 let cleanup = () => {};

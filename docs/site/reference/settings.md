@@ -13,7 +13,7 @@ The 11 groups sit under four headings:
 | Integrations | Engines, Jira, Files & Git |
 | System | Sides, Launcher, Help & diagnostics |
 
-Most App settings are **kept in this browser** only. Sessions, Orchestration, Engines, Jira, Files & Git, Sides, the Launcher shortcut, the performance monitor and desktop notifications are saved in the daemon and apply to every browser. Rarely changed rows sit in a collapsed **Advanced (n)** block at the end of their section.
+Most App settings are **kept in this browser** only. Sessions, Orchestration, Engines, Jira, Files & Git, Sides, Launcher, the performance monitor and desktop notifications are saved in the daemon and apply to every browser. Rarely changed rows sit in a collapsed **Advanced (n)** block at the end of their section.
 
 ## Appearance
 
@@ -236,11 +236,19 @@ A Hub that Claude UI started on a side keeps running for 30 minutes with no Clau
 
 ## Launcher
 
+Start options of claude-ui on the daemon's computer. They apply from the next start; a command-line flag or an environment variable of that start wins (see [CLI flags](cli)).
+
 | Setting | Does |
 | --- | --- |
 | Launcher shortcut | Adds Claude UI to Applications (macOS), the app menu (Linux) or the Start menu (Windows). A click opens claude-ui in the browser when it runs, else starts it in a terminal window. |
-
-Port, roots, Tailscale, LAN, bypass permissions, update check, desktop notification and opening the browser are start options: set them with [CLI flags](cli) or environment variables.
+| Port | Port of the web UI. Default 4280. |
+| Roots | Directories claude-ui may open. Empty: the home directory. |
+| Open browser at start | Opens the web UI in this computer's browser at start. |
+| Tailscale | Serves on your tailnet and prints the https link. |
+| LAN | Also listens on the local network, plain HTTP. Read the warning in the dialog. |
+| Allow bypass permissions | Offers the Bypass permissions mode. |
+| Check for updates | Checks npm for a newer version at start. |
+| Desktop notification on this computer | A desktop notification when no browser has push on. |
 
 ## Help & diagnostics
 

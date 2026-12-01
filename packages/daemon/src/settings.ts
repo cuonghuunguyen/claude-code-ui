@@ -5,7 +5,7 @@ import { createJsonFile } from "./json-file.ts";
 import { marksOk } from "./back-marks.ts";
 import { EFFORTS, ENGINES, parseEditorCommand, PROJECT_OVERRIDES_SIDES_MAX, APP_ICON_MAX, COMMIT_INSTRUCTION_MAX, AUTO_REPOSITORY_DETECTION, DEFAULT_BRANCH_TEMPLATE, jiraUrlProblem, JIRA_HTTPS_RULE, LABEL_EMOJI_MAX, LABEL_ENTRIES_MAX, LABEL_ICON_MAX, LABEL_NAME_MAX, SESSION_MODES, WORKER_MODES, type BackMark, type LastUsed, type ProjectOverrides, type Settings, type SettingsPatch } from "@claude-ui/protocol";
 
-export const DEFAULTS: Settings = { orchestration: { enabled: false, workerCap: 4, workerMode: "coordinator", workerNotifications: true, closeFinished: true }, sessions: { defaultMode: "auto", engine: "claude" }, opencode: { path: "" }, usageLimit: { autoContinue: true }, focus: { nextForYou: false }, notifications: { desktop: true }, power: { keepAwake: false }, performance: { monitor: true }, chrome: { enabled: false }, chat: { visualize: true }, terminalAccess: { enabled: true }, inlineTask: { enabled: true, model: "haiku", openCodeModel: "" }, fork: { enabled: true }, claude: { account: "" }, history: { enabled: true, exclude: ["**/node_modules/**", "**/.git/**"] }, jira: { url: "", email: "", template: DEFAULT_BRANCH_TEMPLATE, jql: "" }, git: { autoRepositoryDetection: true, repositoryScanIgnoredFolders: ["node_modules"], scanRepositories: [], ignoredRepositories: [], detectSubmodules: true, ignoreSubmodules: false, commitMessageInstruction: "", commitMessageInstructions: {}, commitMessageWarm: false, commitMessageEngine: "claude", commitMessageModel: "haiku", commitMessageOpenCodeModel: "" }, labels: { projects: {}, sides: {} }, projects: { overrides: {}, lastUsed: {} }, editor: { command: "", name: "" }, back: { marks: {} }, app: { icon: "", name: "" } };
+export const DEFAULTS: Settings = { orchestration: { enabled: false, workerCap: 4, workerMode: "coordinator", workerNotifications: true, closeFinished: true }, sessions: { defaultMode: "auto", engine: "claude" }, opencode: { path: "" }, usageLimit: { autoContinue: true }, focus: { nextForYou: false }, notifications: { desktop: true }, power: { keepAwake: false }, performance: { monitor: true }, chrome: { enabled: false }, chat: { visualize: true }, terminalAccess: { enabled: true }, inlineTask: { enabled: true, model: "haiku", openCodeModel: "" }, fork: { enabled: true }, claude: { account: "" }, history: { enabled: true, exclude: ["**/node_modules/**", "**/.git/**"] }, jira: { url: "", email: "", template: DEFAULT_BRANCH_TEMPLATE, jql: "" }, git: { autoRepositoryDetection: true, repositoryScanIgnoredFolders: ["node_modules"], scanRepositories: [], ignoredRepositories: [], detectSubmodules: true, ignoreSubmodules: false, commitMessageInstruction: "", commitMessageInstructions: {}, commitMessageWarm: false, commitMessageEngine: "claude", commitMessageModel: "haiku", commitMessageOpenCodeModel: "" }, launcher: { port: 4280, roots: [], tailscale: false, lan: false, allowBypass: false, updateCheck: true, osNotify: true, open: true }, labels: { projects: {}, sides: {} }, projects: { overrides: {}, lastUsed: {} }, editor: { command: "", name: "" }, back: { marks: {} }, app: { icon: "", name: "" } };
 
 /**
  * `patch`: a stricter rule for a new value only; a stored value that fails it is kept (and refused at use), never emptied.
@@ -187,6 +187,16 @@ const CHECKS: { [S in keyof Settings]: { [K in keyof Settings[S]]: Check } } = {
     commitMessageModel: { valid: (v) => typeof v === "string" && v.length >= 1 && v.length <= 200 && !/[\0-\x1f\x7f]/.test(v), label: "Commit message generator model", rule: "1 to 200 characters" },
     commitMessageOpenCodeModel: { valid: (v) => typeof v === "string" && v.length <= 200 && !/[\0-\x1f]/.test(v) && (v === "" || /^[^/\s]+\/\S+$/.test(v)), label: "Commit message generator OpenCode model", rule: "empty or provider/model of at most 200 characters" },
   },
+  launcher: {
+    port: intIn("Port", 1, 65535),
+    roots: strings("Roots", (s) => isAbsolute(s), "at most 50 absolute paths of at most 260 characters"),
+    tailscale: bool("Tailscale"),
+    lan: bool("LAN"),
+    allowBypass: bool("Allow bypass permissions"),
+    updateCheck: bool("Check for updates"),
+    osNotify: bool("Desktop notification on this computer"),
+    open: bool("Open browser at start"),
+  },
   labels: { projects: labels("Project names and icons"), sides: labels("Machine names and icons") },
   projects: {
     overrides: overrides("Project overrides"),
@@ -224,6 +234,8 @@ export const SETTINGS_SCOPE: { [S in keyof Settings]: "synced" | "hub" } = {
   history: "synced",
   jira: "synced",
   git: "synced",
+  // The start options of this machine's claude-ui (a later manual start there would use them).
+  launcher: "hub",
   // A Side gets only its own entries, without the Claude account (`sideSettings`).
   projects: "synced",
   labels: "synced",
@@ -295,7 +307,7 @@ export function parseSettings(raw: unknown): Settings {
 
 /**
  * Settings that were removed; their value is a constant in code now. A patch of one (an older hub's synced settings, a cached web bundle)
- * is accepted and never stored; a stored one is dropped on the next write. The whole `launcher` section is gone too (CLI flags and env only).
+ * is accepted and never stored; a stored one is dropped on the next write.
  */
 const REMOVED: Record<string, string[]> = {
   orchestration: ["coordinatorPermissions", "workerCapTotal", "maxDepth", "maxChildren", "stallMinutes", "keepWarmMinutes"],
@@ -309,7 +321,6 @@ export function checkPatch(patch: unknown): string | undefined {
   for (const s of Object.keys(patch)) {
     const sec = Object.hasOwn(checks, s) ? checks[s] : undefined;
     const v = patch[s];
-    if (!sec && s === "launcher" && isObj(v)) continue;
     if (!sec || !isObj(v)) return `unknown setting ${s}`;
     for (const k of Object.keys(v)) {
       // Removed (GH-835, GH-1078): an older hub or cached web bundle may still send it; it is accepted and never stored.
