@@ -94,6 +94,18 @@ it("after a send an edited outcome shows the badge", async () => {
   expect(el.textContent).toContain("Sent ");
 });
 
+it("Send update shows only after an edit since sent and sends discussion.update", async () => {
+  const request = vi.fn(async () => ({}));
+  const fresh = disc([point({ status: "done", outcome: "Same", sentOutcome: "Same" })], { state: "sent", sentAt: 1 });
+  const el = await render(panel(fresh, request));
+  expect(buttonNamed(el, /^Send update$/)).toBeUndefined();
+  unmount();
+  const edited = disc([point({ status: "done", outcome: "New", sentOutcome: "Old" })], { state: "sent", sentAt: 1 });
+  const el2 = await render(panel(edited, request));
+  await click(buttonNamed(el2, /^Send update$/));
+  expect(request).toHaveBeenCalledWith({ type: "discussion.update", id: "d1" });
+});
+
 it("a draft Point sends its first question on Enter and shows the failure", async () => {
   const onSend = vi.fn().mockRejectedValueOnce(new Error("aside_unavailable")).mockResolvedValue(undefined);
   const el = await render(<DraftPointBody onSend={onSend} />);

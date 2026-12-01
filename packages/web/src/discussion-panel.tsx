@@ -175,6 +175,11 @@ export function DiscussionPanel({ discussion: d, request, onOpenPoint, onNotice 
           {tr("app.discussion.heading", { count: d.points.length })}
         </span>
         <span className="text-[11px] text-muted-foreground">{d.state === "sent" ? tr("app.discussion.state.sent", { time: clock(d.sentAt ?? d.at) }) : tr(`app.discussion.state.${d.state}`)}</span>
+        {d.state === "sent" && d.points.some((p) => editedSinceSent(d, p)) && (
+          <Button size="sm" className={`ml-auto ${BTN}`} onClick={() => void request({ type: "discussion.update", id: d.id }).catch((e: Error) => void onNotice?.(e.message))}>
+            {tr("app.discussion.sendUpdate")}
+          </Button>
+        )}
         <span className="ml-auto text-[11px] text-muted-foreground max-md:hidden">{tr("app.discussion.counts", { done: c.done, open: c.open + c.summarizing + c.failed, skipped: c.skipped })}</span>
       </div>
       <div role="status" aria-atomic="true" className="sr-only">

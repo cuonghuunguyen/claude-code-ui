@@ -153,6 +153,7 @@ export type DaemonContext = {
   startOutcome(s: Session, pointId: string): Promise<unknown>;
   /** discussion.end: the failure, or undefined. */
   endDiscussion(owner: Session, id: string, carry?: { text: string; images?: string[] }): Promise<{ code: string; message: string } | undefined>;
+  updateDiscussion(owner: Session, id: string): { code: string; message: string } | undefined;
   cancelDiscussionSend(ownerId: string, id: string): { ok: true; carry?: string } | { code: string; message: string };
   discussionSendTaken(ownerId: string, id: string): string | undefined;
   dropDiscussionItem(ownerId: string, id: string): void;

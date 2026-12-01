@@ -47,7 +47,7 @@ import { TEST_ARGS, TEST_TIMEOUT_MS, testOutcome } from "./claude-test.ts";
 import { createPlanTrackers, RESET_GRACE_MS, usesOauthToken } from "./plan-usage.ts";
 import { createPromptQueue } from "./prompt-queue.ts";
 import { briefPrompt, find as findMark } from "./back-marks.ts";
-import { announceText, includable, outcomePrompt } from "./discussions.ts";
+import { announceText, changedSinceSent, includable, outcomePrompt, updateText } from "./discussions.ts";
 import { createBackReminders, TICK_MS as BACK_TICK_MS, type Due } from "./back-reminders.ts";
 import { CONTINUE_GAP_MS, CONTINUE_PROMPT, createAutoContinue } from "./auto-continue.ts";
 import { createCompactArchive } from "./compact-archive.ts";
@@ -1271,8 +1271,21 @@ export function createDaemon(opts: {
     return changed;
   };
   /** The announce turn of an ending Discussion goes to the owner: its text is built now from the outcomes; sent = state `sent`, `sentOutcome` recorded. A cancelled Discussion sends nothing. */
-  async function sendAnnounce(s: Session, item: { discussion?: string; images: string[] }) {
+  async function sendAnnounce(s: Session, item: { discussion?: string; images: string[]; update?: true }) {
     const d = appSettings.get().discussion.byOwner[s.id]?.find((x) => x.id === item.discussion);
+    if (item.update) {
+      // The update turn of a sent Discussion: the Points whose outcome changed since the last send, built now.
+      if (!d || d.state !== "sent" || !changedSinceSent(d).length) return undefined;
+      const changed = changedSinceSent(d).map((p) => p.id);
+      const err = await sendPrompt(s, updateText(d, (d.updates ?? 0) + 1), []);
+      if (err) return err;
+      autoContinue.cancel(s.id);
+      editDiscussion(s.id, d.id, (x) => {
+        x.updates = (x.updates ?? 0) + 1;
+        for (const p of x.points) if (changed.includes(p.id)) p.sentOutcome = p.outcome;
+      });
+      return undefined;
+    }
     if (!d || d.state !== "ending") return undefined;
     const included = includable(d);
     const text = included.length ? announceText(d, d.carry) : (d.carry ?? "");
@@ -1313,6 +1326,18 @@ export function createDaemon(opts: {
       editDiscussion(owner.id, id, (x) => void ((x.state = "active"), delete x.carry));
       return r;
     }
+    queue.setNotLive(owner.id, !owner.isLive());
+    return undefined;
+  }
+  /** Send update: one update turn with the changed outcomes of a sent Discussion, through the owner's queue. */
+  function updateDiscussion(owner: Session, id: string): { code: string; message: string } | undefined {
+    const d = appSettings.get().discussion.byOwner[owner.id]?.find((x) => x.id === id);
+    if (!d) return { code: "unknown_discussion", message: "no such discussion" };
+    if (d.state !== "sent") return { code: "discussion_busy", message: "the discussion is not sent yet" };
+    if (!changedSinceSent(d).length) return { code: "bad_request", message: "no outcome changed since the last send" };
+    if (queue.items(owner.id).some((i) => i.discussion === id && i.update)) return { code: "discussion_busy", message: "an update is already queued" };
+    const r = queue.enqueue(owner.id, { text: "", images: [], discussion: id, update: true });
+    if (typeof r !== "string") return r;
     queue.setNotLive(owner.id, !owner.isLive());
     return undefined;
   }
@@ -2433,6 +2458,7 @@ export function createDaemon(opts: {
     outcomeDropped,
     startOutcome,
     endDiscussion,
+    updateDiscussion,
     cancelDiscussionSend,
     discussionSendTaken,
     dropDiscussionItem,

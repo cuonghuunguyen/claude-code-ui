@@ -161,6 +161,24 @@ describe("End: the announce turn", { timeout: 20_000 }, () => {
     expect(chip()).toEqual([]);
     expect(h.appSettings.get().discussion.byOwner[owner]).toBeUndefined();
   });
+  it("Send update after an edit sends one tagged update turn with only the changed Point; nothing changed is refused", async () => {
+    const h = await harness(fakeQuery);
+    const { owner } = await h.seed("done");
+    await h.request({ type: "discussion.outcome", sessionId: owner, id: "d1", pointId: "p1", outcome: "Use A." });
+    await h.request({ type: "session.subscribe", sessionId: owner, sinceSeq: 0 });
+    await h.request(end(owner));
+    await vi.waitFor(() => expect(h.appSettings.get().discussion.byOwner[owner]![0]!.state).toBe("sent"), { timeout: 5000 });
+    const upd = (extra: object = {}) => ({ type: "discussion.update", sessionId: owner, id: "d1", ...extra });
+    expect((await h.request(upd())).code).toBe("bad_request");
+    await h.request({ type: "discussion.outcome", sessionId: owner, id: "d1", pointId: "p1", outcome: "Use B." });
+    expect((await h.request(upd())).type).toBe("reply");
+    await vi.waitFor(() => expect(h.points(owner)[0]!.sentOutcome).toBe("Use B."), { timeout: 5000 });
+    await vi.waitFor(() => expect(userTexts(h, owner)).toHaveLength(2), { timeout: 5000 });
+    const user = userTexts(h, owner);
+    expect(user[1]!.split("\n")[0]).toBe('<claude-ui-discussion id="d1" points="1" update="1"/>');
+    expect(user[1]).toContain("Outcome: Use B.");
+    expect(h.appSettings.get().discussion.byOwner[owner]![0]!.updates).toBe(1);
+  });
   it("a restart turns an ending Discussion active again with a notice that keeps the typed message", async () => {
     const dir = mkdtempSync(join(tmpdir(), "back-"));
     const s = createSettings({ file: join(dir, "settings.json") });

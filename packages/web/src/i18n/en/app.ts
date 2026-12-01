@@ -970,4 +970,5 @@ export default {
   "app.discussion.queueChip": {"one": "Discussion: {count} point", "other": "Discussion: {count} points"},
   "app.discussion.queueWaiting": {"one": "Waiting for the outcome of {count} point", "other": "Waiting for the outcomes of {count} points"},
   "app.discussion.selectionButton": "Discuss",
+  "app.discussion.sendUpdate": "Send update",
 } as const;
