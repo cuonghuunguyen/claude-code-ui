@@ -23,7 +23,7 @@ const request = vi.fn(async () => ({}));
 const loaded = async (ready: () => boolean = () => !!el.querySelector("[data-discuss-part]")) => {
   for (let i = 0; i < 100 && !ready(); i++) await act(async () => void (await new Promise((r) => setTimeout(r, 20))));
 };
-const render = async (v: SessionView) => {
+const render = async (v: SessionView, ready: string = "[data-discuss-part]") => {
   await act(async () =>
     root.render(
       <SessionPane
@@ -51,7 +51,7 @@ const render = async (v: SessionView) => {
       />,
     ),
   );
-  await loaded(() => !!el.querySelector("[data-discuss-part], [data-testid=discussion-row]"));
+  await loaded(() => !!el.querySelector(ready));
 };
 
 const turnResult = (id = "r1"): Part => ({ type: "turn_result", id, durationMs: 1000, usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheCreationTokens: 0 }, isError: false });
@@ -71,7 +71,7 @@ it("the turn-end reply is wrapped for highlights and the selection button althou
 
 it("a whole-reply Point shows a chip under the reply that opens the outcome card; Open discussion goes to the Point", async () => {
   setDiscussions({ byOwner: { s1: [disc()] } });
-  await render(view([user("u1", "go"), text("m2:0", "The final reply"), turnResult()]));
+  await render(view([user("u1", "go"), text("m2:0", "The final reply"), turnResult()]), "[data-whole-chip]");
   const chip = el.querySelector<HTMLElement>("[data-whole-chip]")!;
   expect(chip.textContent).toContain("Whole reply");
   await click(chip);
@@ -87,6 +87,7 @@ it("the announce turn is one row with the typed message as a normal bubble, and 
       text("m1:0", "OK, implementing with A."),
       turnResult(),
     ]),
+    '[data-testid="discussion-row"]',
   );
   expect(el.querySelector('[data-testid="discussion-row"]')!.textContent).toContain("Discussion: 1 point");
   expect([...el.querySelectorAll('[data-testid="user-message"]')].map((n) => n.textContent)).toEqual(["Now implement it"]);
