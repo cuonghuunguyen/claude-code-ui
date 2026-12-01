@@ -302,7 +302,7 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     const queued = queue.items(s.id).find((i) => i.id === msg.itemId);
     const bash = queued?.bash;
     // A brief turn never steers into a running turn: Send now only while the session takes a prompt.
-    if ((queued?.brief || queued?.outcome || queued?.discussion) && !s.takesQueued()) return r.fail("session_busy", "The brief waits for the current turn to end");
+    if ((queued?.brief || queued?.outcome || queued?.discussion) && !s.takesQueued()) return r.fail("session_busy", queued.discussion ? "The discussion waits for the current turn to end" : queued.outcome ? "The outcome waits for the current turn to end" : "The brief waits for the current turn to end");
     const err = await queue.sendNow(s.id, msg.itemId);
     // A refused Send now (any reason) leaves a scheduled auto-continue alone.
     if (err) return r.fail(err.code, err.message);
@@ -621,7 +621,6 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
       if (bad) return res.fail("bad_request", bad);
       const open = openOf(discussionsOf(), ownerId);
       if (open && open.partId !== msg.partId) return res.fail("discussion_active", "this session has a discussion on another reply");
-      if (open?.state === "ending") return res.fail("discussion_busy", "the discussion is being sent");
       if (open && open.points.length >= DISCUSSION_POINTS_MAX) return res.fail("too_many_points", `at most ${DISCUSSION_POINTS_MAX} points`);
       if (!open && discussionsTotal(discussionsOf()) >= DISCUSSION_MAX) return res.fail("too_many_points", `at most ${DISCUSSION_MAX} discussions`);
       const pointId = randomUUID().slice(0, 8);
@@ -634,8 +633,8 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
       try {
         changeDiscussions((all) => {
           const list = (all[ownerId] ??= []);
-          let d = list.find((x) => x.state !== "sent");
-          if (d && (d.partId !== msg.partId || d.state === "ending" || d.points.length >= DISCUSSION_POINTS_MAX)) return void (conflict = "discussion_active");
+          let d = list.find((x) => x.state === "active");
+          if (d && (d.partId !== msg.partId || d.points.length >= DISCUSSION_POINTS_MAX)) return void (conflict = "discussion_active");
           if (!d) list.push((d = { id: randomUUID().slice(0, 8), partId: msg.partId, at: clock(), title: msg.title, state: "active", points: [] }));
           d.points.push(point);
           found = d;
@@ -689,6 +688,8 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
         if (d && p) fn(p, d);
       });
       broadcastSettings();
+      // A waiting send (state `ending`) re-checks: this edit may have settled the last Point.
+      queue.refresh(ownerId);
     };
     try {
       if (msg.type === "discussion.skip") {
@@ -709,6 +710,7 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
           if (!d.points.length && d.state === "active") all[ownerId] = all[ownerId]!.filter((x) => x !== d);
         });
         broadcastSettings();
+        queue.refresh(ownerId);
         await dropPointSession(sessionId);
       } else if (msg.type === "discussion.done") {
         const p = d0.points.find((x) => x.id === pointId)!;

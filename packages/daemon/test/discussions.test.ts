@@ -43,6 +43,9 @@ describe("state", () => {
     expect(includable(d).map((p) => p.id)).toEqual(["p1", "p2"]);
     expect(settled(d)).toBe(true);
     expect(settled(disc({ points: [{ ...d.points[0]!, status: "summarizing" }] }))).toBe(false);
+    // Nothing sent yet (no sentAt): nothing can have changed since.
+    expect(changedSinceSent(d)).toEqual([]);
+    d.sentAt = 5;
     d.points[0]!.sentOutcome = "Use A.\nKeep B.";
     d.points[1]!.sentOutcome = "old";
     expect(changedSinceSent(d).map((p) => p.id)).toEqual(["p2"]);

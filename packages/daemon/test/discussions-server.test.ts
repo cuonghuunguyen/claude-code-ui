@@ -104,6 +104,85 @@ describe("Point outcome turn in the daemon", { timeout: 20_000 }, () => {
 const end = (owner: string, extra: object = {}) => ({ type: "discussion.end", sessionId: owner, id: "d1", ...extra });
 const userTexts = (h: Awaited<ReturnType<typeof harness>>, id: string) => h.parts(id).filter((x: any) => x.type === "user_text").map((x: any) => x.text as string);
 
+/** A Point session that is busy with a permission request: its outcome turn stays queued. */
+async function busyPoint(h: Awaited<ReturnType<typeof harness>>) {
+  const s = await h.seed();
+  await h.request({ type: "session.subscribe", sessionId: s.point, sinceSeq: 0 });
+  await h.request({ type: "session.prompt", sessionId: s.point, text: "first" });
+  await vi.waitFor(() => expect(h.inbox.some((m: any) => m.type === "event" && m.sessionId === s.point && m.part.type === "permission_request")).toBe(true), { timeout: 5000 });
+  await h.request({ type: "session.subscribe", sessionId: s.owner, sinceSeq: 0 });
+  return s;
+}
+const stateOf = (h: Awaited<ReturnType<typeof harness>>, owner: string) => h.appSettings.get().discussion.byOwner[owner]?.[0];
+
+describe("End edge cases (review of GH-1117)", { timeout: 20_000 }, () => {
+  it("End while the only Point is summarizing and nothing typed waits for the outcome, then sends", { tags: ["regression"] }, async () => {
+    const h = await harness(permissionQuery);
+    const { owner, point } = await busyPoint(h);
+    await h.request(done(owner));
+    expect(h.points(owner)[0]!.status).toBe("summarizing");
+    await h.request(end(owner));
+    expect(stateOf(h, owner)!.state).toBe("ending");
+    // The outcome arrives (the Point's turn ends): the announce goes. Answer the permission request by hand: here the outcome is set the way the observer does.
+    h.appSettings.changeDiscussions((all) => void Object.assign(all[owner]![0]!.points[0]!, { status: "done", outcome: "Use A." }));
+    await h.request({ type: "discussion.skip", sessionId: owner, id: "d1", pointId: "p1", skipped: false });
+    await vi.waitFor(() => expect(stateOf(h, owner)!.state).toBe("sent"), { timeout: 5000 });
+    void point;
+  });
+  it("End where the only open Point's session is gone does not leave the Discussion ending: Cancel send, End and a Point on another reply work", { tags: ["regression"] }, async () => {
+    const h = await harness(fakeQuery);
+    const { owner, point } = await h.seed();
+    await h.request({ type: "session.delete", sessionId: point });
+    await h.request({ type: "session.subscribe", sessionId: owner, sinceSeq: 0 });
+    expect((await h.request(end(owner))).type).toBe("reply");
+    await vi.waitFor(() => expect(stateOf(h, owner)!.state).toBe("active"), { timeout: 5000 });
+    expect(stateOf(h, owner)!.notice).toContain("Nothing was sent");
+    expect(userTexts(h, owner)).toEqual([]);
+    expect((await h.request(end(owner))).type).toBe("reply");
+  });
+  it("the last Point deleted while ending (no message) ends cleanly: the empty Discussion is removed", { tags: ["regression"] }, async () => {
+    const h = await harness(permissionQuery);
+    const { owner } = await busyPoint(h);
+    await h.request(end(owner));
+    expect(stateOf(h, owner)!.state).toBe("ending");
+    // The reply waits for the busy session's CLI to close (slow in the fake): poll the effect.
+    void h.request({ type: "discussion.deletePoint", sessionId: owner, id: "d1", pointId: "p1" }).catch(() => {});
+    await vi.waitFor(() => expect(h.appSettings.get().discussion.byOwner[owner]).toBeUndefined(), { timeout: 15_000 });
+    expect((await h.request({ type: "discussion.point", sessionId: owner, partId: "m:9", title: "t", text: "q" })).code).not.toBe("discussion_active");
+  });
+  it("Skip of the only waiting Point while ending sends the held message", { tags: ["regression"] }, async () => {
+    const h = await harness(permissionQuery);
+    const { owner } = await busyPoint(h);
+    await h.request(end(owner, { carry: { text: "go on" } }));
+    await h.request({ type: "discussion.skip", sessionId: owner, id: "d1", pointId: "p1", skipped: true });
+    await vi.waitFor(() => expect(stateOf(h, owner)!.state).toBe("sent"), { timeout: 5000 });
+    expect(userTexts(h, owner)).toEqual(["go on"]);
+  });
+  it("End with only skipped Points ends without a send: no sentAt, no update possible", async () => {
+    const h = await harness(fakeQuery);
+    const { owner } = await h.seed("skipped");
+    await h.request(end(owner));
+    const d = stateOf(h, owner)!;
+    expect(d.state).toBe("sent");
+    expect(d.sentAt).toBeUndefined();
+    await h.request({ type: "discussion.skip", sessionId: owner, id: "d1", pointId: "p1", skipped: false });
+    await h.request({ type: "discussion.outcome", sessionId: owner, id: "d1", pointId: "p1", outcome: "x" });
+    expect((await h.request({ type: "discussion.update", sessionId: owner, id: "d1" })).code).toBe("bad_request");
+  });
+  it("a restart while ending keeps the whole typed message; Cancel send hands it back", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "back-"));
+    const s = createSettings({ file: join(dir, "settings.json") });
+    const long = "m".repeat(500);
+    s.changeDiscussions((all) => void (all.sess = [{ id: "d1", partId: "m:0", at: 1, title: "t", state: "ending", carry: long, points: [{ id: "p1", at: 1, sessionId: "x", title: "q", status: "done", outcome: "o" }] }]));
+    const h = await harness(fakeQuery, { appSettings: s });
+    expect(s.get().discussion.byOwner.sess![0]).toMatchObject({ state: "active", carry: long });
+    const id = await h.session();
+    s.changeDiscussions((all) => void (all[id] = all.sess!));
+    expect((await h.request({ type: "discussion.cancelSend", sessionId: id, id: "d1" })).result).toEqual({ carry: long });
+    expect(s.get().discussion.byOwner[id]![0]!.carry).toBeUndefined();
+  });
+});
+
 describe("End: the announce turn", { timeout: 20_000 }, () => {
   it("End with a done Point and a carried message sends one tagged turn to the owner, then the Discussion is sent", async () => {
     const h = await harness(fakeQuery);
@@ -179,12 +258,11 @@ describe("End: the announce turn", { timeout: 20_000 }, () => {
     expect(user[1]).toContain("Outcome: Use B.");
     expect(h.appSettings.get().discussion.byOwner[owner]![0]!.updates).toBe(1);
   });
-  it("a restart turns an ending Discussion active again with a notice that keeps the typed message", async () => {
+  it("a restart turns an ending Discussion active again with a notice and keeps the typed message", async () => {
     const dir = mkdtempSync(join(tmpdir(), "back-"));
     const s = createSettings({ file: join(dir, "settings.json") });
     s.changeDiscussions((all) => void (all.sess = [{ id: "d1", partId: "m:0", at: 1, title: "t", state: "ending", carry: "my message", points: [{ id: "p1", at: 1, sessionId: "x", title: "q", status: "done", outcome: "o" }] }]));
     await harness(fakeQuery, { appSettings: s });
-    expect(s.get().discussion.byOwner.sess![0]).toMatchObject({ state: "active", notice: expect.stringContaining("my message") });
-    expect(s.get().discussion.byOwner.sess![0]!.carry).toBeUndefined();
+    expect(s.get().discussion.byOwner.sess![0]).toMatchObject({ state: "active", carry: "my message", notice: expect.stringContaining("interrupted by a restart") });
   });
 });

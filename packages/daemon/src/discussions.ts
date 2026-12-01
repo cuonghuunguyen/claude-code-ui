@@ -35,13 +35,13 @@ export function discussionsOk(v: unknown): v is ByOwner {
   return Object.entries(v).every(([id, list]) => {
     if (!str(id, 4096, 1) || !Array.isArray(list)) return false;
     n += list.length;
-    return n <= DISCUSSION_MAX && list.every(discussionOk) && list.filter((d) => d.state !== "sent").length <= 1 && new Set(list.map((d) => d.id)).size === list.length;
+    return n <= DISCUSSION_MAX && list.every(discussionOk) && list.filter((d) => d.state === "active").length <= 1 && new Set(list.map((d) => d.id)).size === list.length;
   });
 }
 
 export const total = (all: ByOwner) => Object.values(all).reduce((n, l) => n + l.length, 0);
-/** The Discussion of an owner that is still open (active or ending), if any. */
-export const openOf = (all: ByOwner, ownerId: string) => all[ownerId]?.find((d) => d.state !== "sent");
+/** The active Discussion of an owner (one at a time; an `ending` one waits for its send and does not block a new one), if any. */
+export const openOf = (all: ByOwner, ownerId: string) => all[ownerId]?.find((d) => d.state === "active");
 
 export type PointInput = { partId: unknown; title: unknown; anchor?: unknown; reply?: unknown; text: unknown };
 
@@ -85,7 +85,7 @@ export const includable = (d: Discussion) => d.points.filter((p) => p.status ===
 /** Every Point of the Discussion has settled (no open or summarizing one). */
 export const settled = (d: Discussion) => d.points.every((p) => p.status !== "open" && p.status !== "summarizing");
 /** Edited since sent: the outcome differs from the one in the last sent turn. */
-export const changedSinceSent = (d: Discussion) => d.points.filter((p) => p.status === "done" && !!p.outcome && p.outcome !== p.sentOutcome);
+export const changedSinceSent = (d: Discussion) => d.sentAt === undefined ? [] : d.points.filter((p) => p.status === "done" && !!p.outcome && p.outcome !== p.sentOutcome);
 
 const lineOf = (n: number, p: DiscussionPoint) => [p.anchor ? `${n}. On: "${noQuote(p.anchor.quote).slice(0, DISCUSSION_QUOTE_MAX)}"` : `${n}. On your whole reply`, `   Outcome: ${(p.outcome ?? "").trim().replace(/\n+/g, " / ")}`];
 

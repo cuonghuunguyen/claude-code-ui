@@ -509,6 +509,15 @@ describe("discussion points (docs/spec.md Discussion mode)", () => {
     expect((await t.request({ ...point(), sessionId: "nope" })).code).toBe("unknown_session");
   });
 
+  it("a Discussion that is ending (waiting for its send) does not block a new one on another reply", { tags: ["regression"] }, async () => {
+    const t = await start({ extra: { appSettings: settingsOf() } });
+    const a = (await t.request(point())).result;
+    expect((await t.request({ type: "discussion.end", sessionId: OWNER, id: a.discussion.id })).type).toBe("reply");
+    const r = await t.request(point({ partId: "msg_9:0" }));
+    expect(r.type).toBe("reply");
+    expect(r.result.discussion.id).not.toBe(a.discussion.id);
+  });
+
   it("without a reply to fork at it fails and stores nothing", async () => {
     const appSettings = settingsOf();
     const t = await start({ messages: [chain[0]!], extra: { appSettings } });
