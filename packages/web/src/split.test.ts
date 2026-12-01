@@ -2,7 +2,7 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
 import { FOCUS_TAB, NEW_TAB } from "./tabs.ts";
-import { type Split, isSession, switchRuns, clampRatio, dropZone, followSplit, loadSplit, nextAfterClose, nextSplit, parseSplit, placeIn, dropRefusal, REFUSAL_TEXT, ratioFor, saveSplit, splitTo } from "./split.ts";
+import { type Split, isSession, switchRuns, clampRatio, dropZone, followSplit, loadSplit, nextAfterClose, nextSplit, parseSplit, splitShowable, placeIn, dropRefusal, REFUSAL_TEXT, ratioFor, saveSplit, splitTo } from "./split.ts";
 
 const U = "0f8e7d6c-1234-4abc-8def-0123456789ab";
 const sp = (o: Partial<Split> = {}): Split => ({ dir: "row", ids: ["a", "b"], at: 1, ratio: 0.5, ...o });
@@ -146,4 +146,11 @@ it("GH-398 dropRefusal: Git graph is refused at an edge and over a split; a drop
   expect(dropRefusal(s, true, tabs, plan, files, "center", 1)).toBeUndefined();
   expect(dropRefusal(undefined, false, tabs, "a", files, "center", -1)).toBeUndefined();
   expect(REFUSAL_TEXT.whole).toBe("Git graph needs the whole area");
+});
+
+it("a split holding a standalone file tab is shown; a pane tab of an unlisted session is not (GH-1112)", () => {
+  const U = "0f8e0f8e-0f8e-4f8e-8f8e-0f8e0f8e0f8e";
+  const o = { listed: (id: string) => id === U, ready: () => true };
+  expect(splitShowable([U, "file:@local:/x/a.ts"], o)).toBe(true);
+  expect(splitShowable([U, "file:1f8e0f8e-0f8e-4f8e-8f8e-0f8e0f8e0f8e:/x/a.ts"], o)).toBe(false);
 });

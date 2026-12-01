@@ -215,7 +215,7 @@ import { type Drag, type DropCtx, type MainDrop, dockDrop, mainDrop } from "./pa
 import type { TabCommand } from "./tab-menu.ts";
 import { OpenExternalContext, canOpenSide, externalHow, isExternalId, onDaemonMachine, type OpenExternal } from "./open-external-menu.ts";
 import { useSplitDrop } from "./split-drop.ts";
-import { SPLIT_MIN_H, SPLIT_MIN_W, type DropZone, type Split, type SplitDir, type SplitRefusal, dropRefusal, isSession, REFUSAL_TEXT, splitContent, nextSplit, ratioFor } from "./split.ts";
+import { SPLIT_MIN_H, SPLIT_MIN_W, type DropZone, type Split, type SplitDir, type SplitRefusal, dropRefusal, isSession, REFUSAL_TEXT, splitContent, splitShowable, nextSplit, ratioFor } from "./split.ts";
 import { AvatarColors, IconButton, ProjectAvatar, QUIET_PRESSED, TAB_DRAG_TYPE, TabsBar, draggedTab, useGroupedTabs } from "./tabs-bar.tsx";
 import { ConfirmDialog, DeleteDialog, QuickCompactDialog, type SessionAction } from "./session-actions.tsx";
 import { anySessionRunning, useKeepAwake } from "./keep-awake.ts";
@@ -2336,7 +2336,7 @@ export function App() {
     return ratioFor(split.ratio * total, total, row ? SPLIT_MIN_W : SPLIT_MIN_H);
   })();
   /** Both splits render (a loading session shows its skeleton in its split, GH-774). */
-  const splitShown = splitOn && split.ids.every((id) => (isPaneRef(id) ? isStandalone(id) || !!sessionOf(ownerOf(id)) : !!sessionOf(id) && (!!viewOf(id) || loadingTab(id))));
+  const splitShown = splitOn && splitShowable(split.ids, { listed: (id) => !!sessionOf(id), ready: (id) => !!viewOf(id) || loadingTab(id) });
   const inSplit = (id: string) => splitShown && split!.ids.includes(id);
   // GH-774: a split partner with no view (restored by a reload, idle, not followed) is asked for, so its skeleton does not stay.
   useEffect(() => {
@@ -3132,7 +3132,7 @@ export function App() {
       // A folder outside the allowed folders cannot be a project: say so instead of asking.
       client.current!.request<FsOutsideResult>({ type: "fs.outside", path: o.path }).then(
         (r) => (r.state === "ask" ? setToast(tr("files.openPath.folderOutside", { path: r.path })) : setFolderAsk(r.path)),
-        (e: Error) => setToast(e.message),
+        (e: Error & { code?: string }) => setToast(e.code === "not_local" ? tr("files.openPath.folderOutside", { path: o.path }) : e.message),
       );
   };
   const openHashRef = useRef(handleOpenHash);
