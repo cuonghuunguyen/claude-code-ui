@@ -3,6 +3,9 @@
 import type { createSessionSettings } from "./session-settings.ts";
 import type { ServerMessage } from "@claude-ui/protocol";
 
+/** The idle that ends a background task's last turn lasts this long before the source is archived: a report turn that starts after it (inline task notice) keeps the source. */
+export const GRACE_MS = 2000;
+
 export type CompactSource = { id: string; cwd: string; working(): boolean; info(): { state: string } };
 /** The part of a session event this module reads. */
 type Event = { part: { type: string; state?: string; working?: true } };
@@ -13,7 +16,16 @@ export function createCompactArchive(o: {
   /** Archives the session; throws when the engine cannot. */
   archive: (s: CompactSource) => Promise<void>;
   broadcast: (m: ServerMessage) => void;
+  /** How long the idle without background work must last before the archive (default GRACE_MS). */
+  graceMs?: number;
 }) {
+  const grace = o.graceMs ?? GRACE_MS;
+  /** The archive armed by an idle without background work, by session id; a turn that starts in the grace period drops it. */
+  const timers = new Map<string, ReturnType<typeof setTimeout>>();
+  const disarm = (id: string) => {
+    clearTimeout(timers.get(id));
+    timers.delete(id);
+  };
   const flagged = (id: string) => !!o.settings.get(id)?.archiveWhenIdle;
   const clear = (id: string) => o.saveSettings(() => o.settings.set(id, { archiveWhenIdle: undefined }, ["archiveWhenIdle"]));
   /** The archive call; false (logged) when it failed. */
@@ -38,11 +50,20 @@ export function createCompactArchive(o: {
       }
       return (await run(s)) ? "archived" : undefined;
     },
-    /** A session event: the idle without background work that follows a flagged session's last background task archives it. */
+    /** A session event: the idle without background work that follows a flagged session's last background task archives it, once it lasted the grace period.
+     *  The end of a background inline task sends that idle just before its report turn starts (the notice is posted after it): the turn drops the armed archive, its final idle arms it again. */
     observe(s: CompactSource, e: Event) {
-      if (e.part.type !== "session_state" || e.part.state !== "idle" || e.part.working || !flagged(s.id)) return;
-      clear(s.id);
-      fire(s);
+      if (e.part.type !== "session_state") return;
+      if (e.part.state !== "idle" || e.part.working) return disarm(s.id);
+      if (!flagged(s.id) || timers.has(s.id)) return;
+      const t = setTimeout(() => {
+        timers.delete(s.id);
+        if (!flagged(s.id) || !settled(s)) return;
+        clear(s.id);
+        fire(s);
+      }, grace);
+      t.unref?.();
+      timers.set(s.id, t);
     },
     /** A session was tracked (daemon restart): a flagged one that is already idle without background work is archived. Otherwise `observe` does it later. */
     restored(s: CompactSource) {
@@ -52,6 +73,7 @@ export function createCompactArchive(o: {
     },
     /** The user archived the session or sent it a prompt: no archive later. */
     cancel(id: string) {
+      disarm(id);
       if (flagged(id)) clear(id);
     },
   };
