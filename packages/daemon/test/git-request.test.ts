@@ -1,7 +1,8 @@
 // @module-tag user-visible
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { WorktreeError } from "../src/git.ts";
 import { GitRequestError, gitRequest, read, write, type GitRequestContext } from "../src/git-request.ts";
+import { dropShares, shareRead } from "../src/git-share.ts";
 
 const context = () => {
   const marked: string[] = [];
@@ -47,5 +48,59 @@ describe("gitRequest refusals", () => {
     const out = await gitRequest(ctx, msg, write(async () => { ran = true; return {}; }));
     expect(out).toMatchObject({ error: { code } });
     expect([ran, marked]).toEqual([false, []]);
+  });
+});
+
+describe("gitRequest shared reads", () => {
+  const gate = () => {
+    let open: () => void = () => {};
+    const wait = new Promise<void>((r) => (open = r));
+    return { wait, open };
+  };
+  it("reads with one type, folder and share key run once; another key, type or folder runs again", async () => {
+    const { ctx } = context();
+    const g = gate();
+    let runs = 0;
+    const op = (share: string) => read(async () => { const n = ++runs; await g.wait; return { n }; }, share);
+    const all = [
+      gitRequest(ctx, { type: "git.diff", cwd: "/r" }, op("a")),
+      gitRequest(ctx, { type: "git.diff", cwd: "/r", exact: true }, op("a")),
+      gitRequest(ctx, { type: "git.diff", cwd: "/r" }, op("b")),
+      gitRequest(ctx, { type: "git.log", cwd: "/r" }, op("a")),
+      gitRequest(ctx, { type: "git.diff", cwd: "/other" }, op("a")),
+    ];
+    await vi.waitFor(() => expect(runs).toBe(4));
+    g.open();
+    const out = await Promise.all(all);
+    expect(out[0]).toEqual(out[1]);
+    expect(runs).toBe(4);
+    expect(await gitRequest(ctx, { type: "git.diff", cwd: "/r" }, op("a"))).toEqual({ result: { n: 5 } });
+  });
+  it("a write drops the running read: a read after it starts a new one, the earlier waiters keep their result", async () => {
+    const { ctx } = context();
+    const g = gate();
+    let runs = 0;
+    const slow = read(async () => { const n = ++runs; await g.wait; return { n }; }, "a");
+    const first = gitRequest(ctx, { type: "git.status", cwd: "/r" }, slow);
+    await vi.waitFor(() => expect(runs).toBe(1));
+    await gitRequest(ctx, { type: "git.fetch", cwd: "/r" }, write(async () => ({})));
+    const second = gitRequest(ctx, { type: "git.status", cwd: "/r" }, slow);
+    await vi.waitFor(() => expect(runs).toBe(2));
+    g.open();
+    expect(await first).toEqual({ result: { n: 1 } });
+    expect(await second).toEqual({ result: { n: 2 } });
+  });
+  it("dropShares(match) drops only the reads whose repository top matches", async () => {
+    const g = gate();
+    let runs = 0;
+    const run = () => { runs++; return g.wait; };
+    void shareRead("k1", "/a", run);
+    void shareRead("k2", "/b", run);
+    dropShares((top) => top === "/a");
+    void shareRead("k1", "/a", run);
+    void shareRead("k2", "/b", run);
+    expect(runs).toBe(3);
+    g.open();
+    await g.wait;
   });
 });

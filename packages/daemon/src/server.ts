@@ -828,16 +828,8 @@ export function createDaemon(opts: {
     return entry.key;
   };
 
-  /**
-   * git.status of a folder, shared by the requests that arrive while it runs: the web app asks up to three times for the same
-   * folder when a session opens (status bar, header, changes), and every git process start blocks the event loop on Windows.
-   */
-  const statusReads = new Map<string, ReturnType<typeof gitStatus>>();
-  const statusOf = (cwd: string) => {
-    let read = statusReads.get(cwd);
-    if (!read) statusReads.set(cwd, (read = gitStatus(cwd, { allowed: inside, ignoreSubmodules: appSettings.get().git.ignoreSubmodules }).finally(() => statusReads.delete(cwd))));
-    return read;
-  };
+  /** git.status of a folder; identical requests that overlap share one read in `gitRequest` (git-share.ts). */
+  const statusOf = (cwd: string) => gitStatus(cwd, { allowed: inside, ignoreSubmodules: appSettings.get().git.ignoreSubmodules });
 
   /** New worktree of `cwd`'s repository (roots enforced); other clients refresh their list. */
   const createIn = async (cwd: string, o: Pick<CreateWorktreeOptions, "name" | "branch" | "base" | "checkout" | "onCreated"> = {}) => {
