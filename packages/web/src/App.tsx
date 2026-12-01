@@ -100,6 +100,7 @@ import { Backdrop } from "./backdrop.tsx";
 import { AddonEffects } from "./addon-effects.tsx";
 import { reopenMenu, sessionRow } from "./rec-highlight.ts";
 import { QuickCompactCard, QuickCompactSourceContext } from "./quick-compact-card.tsx";
+import { quickCompactOutcome } from "./quick-compact-outcome.ts";
 import { SlotsProvider, useThinkingPhrase } from "./slots.tsx";
 import { isPreviewHash } from "./addon-preview-route.ts";
 import { OPEN_SETTINGS_EVENT, saveGroup as saveSettingsGroup } from "./settings-group.ts";
@@ -1150,14 +1151,23 @@ export function App() {
     setToast(tr("app.quickCompact.opening"));
     try {
       const r = await client.current!.request<QuickCompactResult>({ type: "session.quickCompact", sessionId: sourceId }, { timeoutMs: 0 });
+      const outcome = quickCompactOutcome(r, sourceId);
+      const text = () => outcome.toast.map((t) => tr(t.key as never, t.params as never)).join(" ");
       // In place: the same session, its card is already in the timeline; nothing to open.
-      if (r.session.id === sourceId) return setToast(tr("app.quickCompact.done", { n: r.tokens }));
+      if (outcome.layout === "inPlace") return setToast(text());
       setInfos((i) => ({ ...i, [r.session.id]: r.session }));
       await refreshList();
-      open(r.session.id);
-      // The Engine compacts in place but could not here: say why the session is a new one.
-      if (r.fallback) setToast(tr("app.quickCompact.fallback", { reason: r.fallback }));
-      else closeToast();
+      if (outcome.layout === "replace" && ws.get().tabs.includes(sourceId)) follow(sourceId, r.session.id);
+      else {
+        open(r.session.id);
+        // The source still gets a background task's report: its tab goes into a split beside the new session (not shown below the split width: the tab stays in the strip).
+        if (outcome.layout === "beside") {
+          open(sourceId);
+          splitTab(sourceId, "row");
+          focusSplit(r.session.id);
+        }
+      }
+      setToast(text());
     } catch (e) {
       closeToast();
       throw e;

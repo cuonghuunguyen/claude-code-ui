@@ -49,6 +49,7 @@ import { createPromptQueue } from "./prompt-queue.ts";
 import { briefPrompt, find as findMark } from "./back-marks.ts";
 import { createBackReminders, TICK_MS as BACK_TICK_MS, type Due } from "./back-reminders.ts";
 import { CONTINUE_GAP_MS, CONTINUE_PROMPT, createAutoContinue } from "./auto-continue.ts";
+import { createCompactArchive } from "./compact-archive.ts";
 import { listModels, queuedQuery, type QuestionStore, Session, type SessionSettings, type Transcript } from "./session.ts";
 import { createTerminals } from "./terminals.ts";
 import { ConfigError, createConfig, runCli, timed, type CliRunner} from "./config.ts";
@@ -621,6 +622,16 @@ export function createDaemon(opts: {
       if (!err) console.log(`session ${id}: sent continue after the usage limit reset`);
       return !err;
     },
+  });
+  const compactArchive = createCompactArchive({
+    settings,
+    saveSettings,
+    archive: async (s) => {
+      const owner = catalogues.ownerOf(s.id, sessions.get(s.id));
+      if (!owner) throw new Error(`no engine for session ${s.id}`);
+      await owner.archive(s.id, s.cwd, true);
+    },
+    broadcast: (m) => broadcast(m),
   });
   const connections = new Set<Conn>();
   const terminals = createTerminals();
@@ -1212,7 +1223,9 @@ export function createDaemon(opts: {
     s.subscribe(Infinity, notifier.observe);
     s.subscribe(Infinity, (e) => observeBrief(s, e));
     s.subscribe(Infinity, (e) => orchestration.observe(s, e));
+    s.subscribe(Infinity, (e) => compactArchive.observe(s, e));
     s.subscribe(Infinity, () => touched.set(s.id, Date.now()));
+    compactArchive.restored(s);
     // GH-851: a coordinator's question still open at the last daemon stop shows again.
     const questions = settings.get(s.id)?.questions;
     if (questions?.length) s.restoreDetached(questions.filter((q) => !claimLive(q.claimedBy)).map(({ claimedBy: _, ...q }) => q));
@@ -2273,6 +2286,7 @@ export function createDaemon(opts: {
     warmCommit,
     catalogues,
     autoContinue,
+    compactArchive,
     sessions,
     perfMon,
     firstSend,

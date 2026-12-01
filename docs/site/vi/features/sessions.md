@@ -40,7 +40,7 @@ Cùng menu này mở bằng bấm chuột phải. Xem [Menu ngữ cảnh](/vi/fe
 
 Thu gọn một phiên dài thành phiên mới mà không nhờ model viết lại (`/compact` của Engine làm việc đó). Dùng được với Claude Code, OpenCode 1 và OpenCode 2. Chọn **Nén nhanh** trong menu phiên, hoặc gõ riêng `/quick-compact` trong ô nhập (không bao giờ gửi đến Engine).
 
-- Phiên mới mở ngay, cùng Engine, thư mục, model, effort và chế độ quyền. Phiên gốc giữ nguyên, kể cả khi đang chạy.
+- Phiên mới mở ngay, cùng Engine, thư mục, model, effort và chế độ quyền. Phiên gốc được lưu trữ và tab của nó nhường chỗ cho phiên mới (Bỏ lưu trữ trong thanh bên đưa nó trở lại). Nếu một tác vụ nền của phiên gốc còn chạy, phiên gốc vẫn mở cạnh phiên mới và được lưu trữ khi tác vụ kết thúc. Gửi tin nhắn ở phiên gốc trước đó sẽ hủy việc lưu trữ.
 - Tin nhắn đầu là một **bản tóm tắt (digest)**, hiện thành thẻ gập có kích thước (số token ước tính) và liên kết về phiên gốc. **Xem bản tóm tắt** mở thẻ ra.
 - Bản tóm tắt giữ văn bản của người dùng và trợ lý, và một dòng cho mỗi lần gọi công cụ cùng input. Kết quả công cụ và input dài được lưu thành tệp để phiên mới đọc; dòng đó ghi tên tệp. Phần gần nhất giữ nguyên văn.
 - Digest giới hạn ở 30 % cửa sổ ngữ cảnh của model. Vượt giới hạn, các dòng công cụ cũ gộp thành số đếm; vẫn vượt thì một model nhỏ chỉ cô đọng phần cũ nhất (thẻ ghi **phần cũ nhất đã được tóm tắt**). Dưới giới hạn thì không model nào chạy.
