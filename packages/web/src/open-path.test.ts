@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { describe, expect, it, vi } from "vitest";
 import type { FsOutsideResult } from "@claude-ui/protocol";
 import type { Request } from "./client.ts";
