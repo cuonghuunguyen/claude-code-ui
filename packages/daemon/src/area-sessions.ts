@@ -626,7 +626,7 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
       const text = msg.text.trim();
       const out = await spawnAside(owner, text.split("\n")[0]!.trim().slice(0, 80), pointFrame(pointId, msg.anchor, msg.reply, text), { pointOf: pointId });
       if ("code" in out) return res.fail(out.code, out.message);
-      const point = newPoint(pointId, out.session.id, msg.anchor, text, clock());
+      const point = newPoint(pointId, out.session.id, msg.anchor, text, clock(), out.from);
       let found: Discussion | undefined;
       let conflict: string | undefined;
       try {

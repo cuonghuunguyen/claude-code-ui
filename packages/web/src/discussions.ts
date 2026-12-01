@@ -1,0 +1,68 @@
+// Discussion mode (docs/spec.md "Discussion mode"): the Discussions of the daemon's `discussion` setting in one module store, plus the pure rules the panel, the timeline and Focus share.
+import { useSyncExternalStore } from "react";
+import { BACK_TAG, DISCUSSION_TAG, OUTCOME_TAG, POINT_TAG, type Discussion, type DiscussionPoint, type Settings } from "@claude-ui/protocol";
+
+type ByOwner = Settings["discussion"]["byOwner"];
+const EMPTY: ByOwner = {};
+let cur = EMPTY;
+const subs = new Set<() => void>();
+
+/** From settings.get and settings_changed; an older daemon has no `discussion`. */
+export function setDiscussions(d: Settings["discussion"] | undefined) {
+  const next = d?.byOwner ?? EMPTY;
+  if (JSON.stringify(next) === JSON.stringify(cur)) return;
+  cur = next;
+  subs.forEach((f) => f());
+}
+export const getDiscussions = () => cur;
+export const useDiscussions = () => useSyncExternalStore((f) => (subs.add(f), () => void subs.delete(f)), getDiscussions);
+/** Test seam. */
+export const resetDiscussions = () => (cur = EMPTY);
+
+/** The Discussion of a session that is not sent yet (active or ending). */
+export const openDiscussion = (all: ByOwner, sessionId: string): Discussion | undefined => all[sessionId]?.find((d) => d.state !== "sent");
+/** The Discussion of `partId` (the open one, else the last sent one). */
+export const discussionOf = (all: ByOwner, sessionId: string, partId: string): Discussion | undefined => {
+  const l = all[sessionId]?.filter((d) => d.partId === partId) ?? [];
+  return l.find((d) => d.state !== "sent") ?? l.at(-1);
+};
+/** The Point whose Aside session is `sessionId`, with its Discussion and owner. */
+export function pointBySession(all: ByOwner, sessionId: string): { ownerId: string; discussion: Discussion; point: DiscussionPoint } | undefined {
+  for (const [ownerId, list] of Object.entries(all))
+    for (const discussion of list) {
+      const point = discussion.points.find((p) => p.sessionId === sessionId);
+      if (point) return { ownerId, discussion, point };
+    }
+}
+
+export type Counts = { open: number; summarizing: number; done: number; skipped: number; failed: number };
+export const counts = (d: Discussion): Counts => {
+  const c: Counts = { open: 0, summarizing: 0, done: 0, skipped: 0, failed: 0 };
+  for (const p of d.points) c[p.status]++;
+  return c;
+};
+/** The Point's outcome was edited after the Discussion was sent. */
+export const editedSinceSent = (d: Discussion, p: DiscussionPoint) => d.state === "sent" && p.status === "done" && !!p.outcome && p.outcome !== p.sentOutcome;
+/** The first 60 characters of the Point's excerpt, or undefined for the whole reply. */
+export const excerptOf = (p: DiscussionPoint, max = 60) => (p.anchor ? (p.anchor.quote.length > max ? `${p.anchor.quote.slice(0, max - 1)}…` : p.anchor.quote) : undefined);
+
+// ---- tags ----
+export const outcomeTag = (text: string) => OUTCOME_TAG.exec(text.split("\n")[0] ?? "")?.[1];
+export const pointTag = (text: string) => POINT_TAG.exec(text.split("\n")[0] ?? "")?.[1];
+export const discussionTag = (text: string) => {
+  const m = DISCUSSION_TAG.exec(text.split("\n")[0] ?? "");
+  return m && { id: m[1]!, points: Number(m[2]), update: m[3] === undefined ? undefined : Number(m[3]) };
+};
+/** A turn the daemon sent that the timeline folds into one row (brief, outcome or announce turn). */
+export const foldedTag = (text: string): "brief" | "outcome" | "discussion" | undefined => {
+  const line = text.split("\n")[0] ?? "";
+  return BACK_TAG.test(line) ? "brief" : OUTCOME_TAG.test(line) ? "outcome" : DISCUSSION_TAG.test(line) ? "discussion" : undefined;
+};
+
+/** The question of a Point's first prompt (the text after the frame), else the text unchanged. */
+export function questionOf(text: string): string {
+  if (!pointTag(text)) return text;
+  const at = text.indexOf("\nThe user's question:\n");
+  return at < 0 ? text : text.slice(at + "\nThe user's question:\n".length);
+}
+

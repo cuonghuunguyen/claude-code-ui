@@ -2,6 +2,7 @@
 import { DEFAULT_ENGINE, type ClaudeAccountInfo, type Engine, type PermissionMode, type Settings, type SettingsResult } from "@claude-ui/protocol";
 import { setApp } from "./app-icon.ts";
 import { setBack } from "./back-marks.ts";
+import { setDiscussions } from "./discussions.ts";
 import { setLabels } from "./labels.ts";
 import { setCommitGenerator } from "./commit-generator.ts";
 import { customEditor, type EditorInfo } from "./open-external-menu.ts";
@@ -86,5 +87,6 @@ export function publishSettings(s: Settings, source: "get" | "changed") {
   setLabels(s.labels);
   setCommitGenerator(s);
   setBack(s.back, source === "get");
+  setDiscussions(s.discussion);
   setApp(s.app);
 }

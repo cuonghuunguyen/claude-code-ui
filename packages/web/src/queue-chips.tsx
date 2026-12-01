@@ -64,7 +64,7 @@ export function QueueChips({
       <ul ref={list} className={`flex min-w-0 flex-col ${items.length > 3 ? "max-h-40 overflow-y-auto" : ""}`}>
         {items.map((item, i) => {
           // GH-622: the brief turn of a Back mark shows as a label, not its prompt text; it has no Edit.
-          const shown = item.brief ? t("app.back.queueChip") : summarizePasted(item.text);
+          const shown = item.brief ? t("app.back.queueChip") : item.outcome ? t("session.point.queueChip") : summarizePasted(item.text);
           const label = (item.bash ? "! " : "") + shown.slice(0, 40);
           const waits = !!item.bash && !!bashWait;
           return (
@@ -78,7 +78,7 @@ export function QueueChips({
                 {shown}
               </span>
               {item.imageCount > 0 && <span className="shrink-0 rounded-md bg-secondary px-1.5 text-muted-foreground text-xs">+{t("session.queue.images", { count: item.imageCount })}</span>}
-              {!item.brief && (
+              {!item.brief && !item.outcome && (
                 <button
                   type="button"
                   data-action="send"
@@ -91,7 +91,7 @@ export function QueueChips({
                   <ArrowUpIcon aria-hidden />
                 </button>
               )}
-              {!item.brief && (
+              {!item.brief && !item.outcome && (
                 <button type="button" data-action="edit" className={BTN} aria-label={t("session.queue.editLabel", { label })} title={t("session.queue.edit")} onClick={() => run("edit", i, item.id)}>
                   <PencilIcon aria-hidden />
                 </button>

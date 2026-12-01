@@ -1,6 +1,7 @@
 // "I'll be back" (docs/spec.md): the Back marks of the daemon's `back` setting in one module store, plus the pure rules the panel,
 // the timeline and Focus share: interval parsing, brief parsing, the brief written without the model, the tag, the stale count.
 import { useSyncExternalStore } from "react";
+import { foldedTag } from "./discussions.ts";
 import { BACK_REMIND_MAX_MS, BACK_REMIND_MIN_MS, BACK_TAG, type BackMark, type Part, type Settings } from "@claude-ui/protocol";
 
 type Marks = Settings["back"]["marks"];
@@ -94,14 +95,14 @@ export function staleTurns(parts: readonly Part[], partId: string): number {
   return parts.slice(after + 1).filter((p) => p.type === "user_text" && briefTag(p.text) === undefined).length;
 }
 
-/** Brief turns hidden from the timeline: each tagged prompt maps to the text Claude answered with (the assistant texts of that turn); the same turn's assistant text and tool parts are dropped, its result footer stays. */
+/** Turns the daemon sent (brief, outcome, announce) hidden from the timeline: each tagged prompt maps to the text Claude answered with (the assistant texts of that turn); the same turn's assistant text and tool parts are dropped, its result footer stays. */
 export function foldBriefTurns<T extends { kind: string; part?: Part }>(items: readonly T[]): { items: T[]; answers: Map<string, string> } {
   const out: T[] = [];
   const answers = new Map<string, string>();
   let into: string | undefined;
   for (const item of items) {
     const p = item.kind === "part" ? item.part : undefined;
-    if (p?.type === "user_text") into = briefTag(p.text) ? p.id : undefined;
+    if (p?.type === "user_text") into = foldedTag(p.text) ? p.id : undefined;
     else if (p?.type === "bash") into = undefined;
     else if (into && (item.kind !== "part" || (p && p.type !== "turn_result"))) {
       if (p?.type === "assistant_text") answers.set(into, [answers.get(into), p.text].filter(Boolean).join("\n\n"));

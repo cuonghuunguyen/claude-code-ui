@@ -1,0 +1,294 @@
+// Discussion mode UI (docs/spec.md "Discussion mode"): the Discuss button of a reply, the Discussion panel under it, the draft of a first question and the outcome card of a Point popup.
+import { useEffect, useId, useRef, useState } from "react";
+import { ChevronDownIcon, CheckIcon, CircleDashedIcon, LoaderCircleIcon, MessageSquareDotIcon, MessagesSquareIcon, PencilIcon, RefreshCwIcon, SquareArrowOutUpRightIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react";
+import { DISCUSSION_OUTCOME_MAX, type Discussion, type DiscussionPoint } from "@claude-ui/protocol";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
+import { MessageAction, MessageResponse } from "@/components/ai-elements/message";
+import { RING } from "./back-panel.tsx";
+import { counts, editedSinceSent, excerptOf } from "./discussions.ts";
+import { useT } from "./i18n.ts";
+
+const BTN = `max-md:h-11 max-md:px-3 ${RING}`;
+const clock = (at: number) => new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }).format(at);
+const Spin = () => <LoaderCircleIcon aria-hidden className="size-4 shrink-0 animate-spin motion-reduce:animate-none" />;
+
+/** `request` of the discussion.* messages (the panel adds `sessionId`). */
+export type DiscussionRequest = (m: { type: string } & Record<string, unknown>) => Promise<unknown>;
+
+/** The Discuss button of a reply's action row. With a Discussion on this reply it only goes to the panel (End and Cancel are in the banner and the panel). */
+export function DiscussButton({ partId, points, onStart, onGo }: { partId: string; points: number; onStart: () => void; onGo: () => void }) {
+  const tr = useT();
+  const text = points ? tr("app.discussion.discussing", { count: points }) : tr("app.discussion.discuss");
+  return (
+    <MessageAction data-discuss-button={partId} className={`max-md:size-11 max-md:ml-1 ${RING}`} title={text} label={text} onClick={points ? onGo : onStart}>
+      {points ? <MessageSquareDotIcon className="text-foreground" /> : <MessagesSquareIcon />}
+    </MessageAction>
+  );
+}
+
+/** Status icon of a Point: spinner, check, alert or the open ring; the text is beside it (never colour only). */
+export function StatusIcon({ status }: { status: DiscussionPoint["status"] }) {
+  if (status === "summarizing") return <Spin />;
+  if (status === "done") return <CheckIcon aria-hidden className="size-4 shrink-0 text-success" />;
+  if (status === "failed") return <TriangleAlertIcon aria-hidden className="size-4 shrink-0 text-destructive" />;
+  return <CircleDashedIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />;
+}
+
+/** Edit field of an outcome: Save and Cancel; Esc cancels. */
+function OutcomeEditor({ label, initial, onSave, onCancel }: { label: string; initial: string; onSave: (text: string) => void; onCancel: () => void }) {
+  const tr = useT();
+  const [text, setText] = useState(initial);
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => ref.current?.focus(), []);
+  return (
+    <div className="flex flex-col gap-2">
+      <textarea
+        ref={ref}
+        aria-label={label}
+        value={text}
+        maxLength={DISCUSSION_OUTCOME_MAX}
+        rows={3}
+        className={`w-full resize-y rounded-md border-[0.5px] border-border bg-background p-2 text-base text-foreground outline-none ${RING}`}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), onCancel())}
+      />
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" className={BTN} disabled={!text.trim()} onClick={() => onSave(text)}>
+          {tr("app.discussion.save")}
+        </Button>
+        <Button size="sm" variant="ghost" className={BTN} onClick={onCancel}>
+          {tr("app.discussion.cancelEdit")}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function PointRow({ n, d, p, request, onOpen, onNotice }: { n: number; d: Discussion; p: DiscussionPoint; request: (m: Record<string, unknown>) => Promise<unknown>; onOpen: () => void; onNotice?: (m: string) => void }) {
+  const tr = useT();
+  const [editing, setEditing] = useState(false);
+  const [confirm, setConfirm] = useState(false);
+  const [open, setOpen] = useState(false);
+  const run = (type: string, extra: Record<string, unknown> = {}) => request({ type, id: d.id, pointId: p.id, ...extra }).catch((e: Error) => void onNotice?.(e.message));
+  const excerpt = excerptOf(p, 400);
+  const edited = editedSinceSent(d, p);
+  const busy = p.status === "summarizing";
+  return (
+    <li className="flex flex-col gap-1.5 rounded-md border-[0.5px] border-border bg-background p-2.5" data-point={p.id}>
+      <div className="flex flex-wrap items-center gap-2">
+        <StatusIcon status={p.status} />
+        <button type="button" className={`min-w-0 flex-1 rounded-sm text-left text-[13px] ${open ? "" : "line-clamp-1"} ${RING}`} aria-expanded={open} onClick={() => setOpen(!open)} title={excerpt ?? tr("app.discussion.wholeReply")}>
+          <span className="font-[530]">{n}. </span>
+          {excerpt ? `“${excerpt}”` : tr("app.discussion.wholeReply")}
+        </button>
+        <span className="text-[11px] text-muted-foreground">{tr(`app.discussion.status.${p.status}`)}</span>
+        {edited && <Badge variant="secondary">{tr("app.discussion.edited")}</Badge>}
+      </div>
+      {p.title && <p className="text-[12px] text-muted-foreground [overflow-wrap:anywhere]">{p.title}</p>}
+      {busy ? (
+        <div className="flex flex-col gap-2" aria-hidden>
+          <Skeleton className="h-3 w-full" />
+          <Skeleton className="h-3 w-3/4" />
+        </div>
+      ) : editing ? (
+        <OutcomeEditor
+          label={tr("app.discussion.outcomeLabel", { n })}
+          initial={p.outcome ?? ""}
+          onCancel={() => setEditing(false)}
+          onSave={(outcome) => void run("discussion.outcome", { outcome }).then(() => setEditing(false))}
+        />
+      ) : p.status === "failed" ? (
+        <p className="text-[13px] text-destructive [overflow-wrap:anywhere]">{tr("app.discussion.failed", { reason: p.error ?? "" })}</p>
+      ) : p.outcome ? (
+        <MessageResponse className={`text-sm leading-[1.6] [overflow-wrap:anywhere] ${open ? "" : "line-clamp-2"}`}>{p.outcome}</MessageResponse>
+      ) : (
+        <p className="text-[13px] text-muted-foreground">{tr("app.discussion.noOutcome")}</p>
+      )}
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Button variant="secondary" size="sm" className={BTN} onClick={onOpen}>
+          <SquareArrowOutUpRightIcon aria-hidden />
+          {tr("app.discussion.openPoint")}
+        </Button>
+        {!busy && p.status !== "skipped" && (
+          <Button variant="ghost" size="sm" className={BTN} onClick={() => void run("discussion.done")}>
+            {p.status === "done" ? <RefreshCwIcon aria-hidden /> : <CheckIcon aria-hidden />}
+            {tr(p.status === "failed" ? "app.discussion.retry" : p.status === "done" ? "app.discussion.regenerate" : "app.discussion.done")}
+          </Button>
+        )}
+        {(p.status === "done" || p.status === "failed") && !editing && !busy && (
+          <Button variant="ghost" size="sm" className={BTN} onClick={() => setEditing(true)}>
+            <PencilIcon aria-hidden />
+            {tr("app.discussion.edit")}
+          </Button>
+        )}
+        {!busy && (
+          <Button variant="ghost" size="sm" className={BTN} onClick={() => void run("discussion.skip", { skipped: p.status !== "skipped" })}>
+            {tr(p.status === "skipped" ? "app.discussion.include" : "app.discussion.skip")}
+          </Button>
+        )}
+        {confirm ? (
+          <span role="group" aria-label={tr("app.discussion.confirmDelete")} className="ml-auto flex flex-wrap items-center gap-1.5">
+            <span className="text-[12px]">{tr("app.discussion.confirmDelete")}</span>
+            <Button variant="destructive" size="sm" className={BTN} onClick={() => void run("discussion.deletePoint")}>
+              {tr("app.discussion.confirmYes")}
+            </Button>
+            <Button variant="ghost" size="sm" className={BTN} onClick={() => setConfirm(false)}>
+              {tr("app.discussion.confirmNo")}
+            </Button>
+          </span>
+        ) : (
+          <Button variant="ghost" size="sm" className={`ml-auto ${BTN}`} aria-label={tr("app.discussion.deleteLabel", { n })} title={tr("app.discussion.delete")} onClick={() => setConfirm(true)}>
+            <Trash2Icon aria-hidden />
+          </Button>
+        )}
+      </div>
+    </li>
+  );
+}
+
+/** The panel under the Discussion's reply: one row per Point. `request` sends discussion.* with the session id. */
+export function DiscussionPanel({ discussion: d, request, onOpenPoint, onNotice }: { discussion: Discussion; request: (m: Record<string, unknown>) => Promise<unknown>; onOpenPoint: (p: DiscussionPoint) => void; onNotice?: (m: string) => void }) {
+  const tr = useT();
+  const head = useId();
+  const c = counts(d);
+  // One polite phrase per change: an outcome that became ready or failed.
+  const seen = useRef(new Map(d.points.map((p) => [p.id, p.status])));
+  const [live, setLive] = useState("");
+  useEffect(() => {
+    d.points.forEach((p, i) => {
+      const before = seen.current.get(p.id);
+      if (before === "summarizing" && p.status === "done") setLive(tr("app.discussion.ready", { n: i + 1 }));
+      else if (before === "summarizing" && p.status === "failed") setLive(tr("app.discussion.failedLive", { n: i + 1 }));
+      seen.current.set(p.id, p.status);
+    });
+  }, [d.points, tr]);
+  return (
+    <section role="group" aria-labelledby={head} tabIndex={-1} data-discussion-panel={d.partId} className={`my-2 flex scroll-mt-14 flex-col gap-2.5 rounded-[10px] border-[0.5px] border-border bg-muted p-3 outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-[2.5px] focus-visible:outline-ring`}>
+      <div className="flex flex-wrap items-center gap-2">
+        <MessagesSquareIcon aria-hidden className="size-4 shrink-0" />
+        <span id={head} className="font-[530] text-[13px]">
+          {tr("app.discussion.heading", { count: d.points.length })}
+        </span>
+        <span className="text-[11px] text-muted-foreground">{d.state === "sent" ? tr("app.discussion.state.sent", { time: clock(d.sentAt ?? d.at) }) : tr(`app.discussion.state.${d.state}`)}</span>
+        <span className="ml-auto text-[11px] text-muted-foreground max-md:hidden">{tr("app.discussion.counts", { done: c.done, open: c.open + c.summarizing + c.failed, skipped: c.skipped })}</span>
+      </div>
+      <div role="status" aria-atomic="true" className="sr-only">
+        {live}
+      </div>
+      <ul className="flex flex-col gap-2">
+        {d.points.map((p, i) => (
+          <PointRow key={p.id} n={i + 1} d={d} p={p} request={request} onOpen={() => onOpenPoint(p)} onNotice={onNotice} />
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** The body of a draft Point popup: the first question; sending creates the Point. */
+export function DraftPointBody({ onSend }: { onSend: (text: string) => Promise<unknown> }) {
+  const tr = useT();
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string>();
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => ref.current?.focus(), []);
+  const send = () => {
+    if (!text.trim() || busy) return;
+    setBusy(true);
+    setErr(undefined);
+    onSend(text).catch((e: Error) => (setErr(e.message), setBusy(false)));
+  };
+  return (
+    <div className="flex flex-1 flex-col gap-3 p-3">
+      <p className="text-[13px] text-muted-foreground">{tr("app.discussion.draftHint")}</p>
+      <textarea
+        ref={ref}
+        aria-label={tr("app.discussion.draftLabel")}
+        placeholder={tr("app.discussion.draftPlaceholder")}
+        value={text}
+        rows={4}
+        className={`w-full resize-y rounded-md border-[0.5px] border-border bg-background p-2 text-base text-foreground outline-none ${RING}`}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && (e.preventDefault(), send())}
+      />
+      {err && (
+        <p role="alert" className="text-[13px] text-destructive [overflow-wrap:anywhere]">
+          {err}
+        </p>
+      )}
+      <Button className={`self-end ${BTN}`} disabled={!text.trim() || busy} onClick={send}>
+        {busy ? <Spin /> : null}
+        {tr("app.discussion.send")}
+      </Button>
+    </div>
+  );
+}
+
+/** Footer of a Point popup: Done / Regenerate, Skip, and the outcome card (writing, text with Edit, failure). */
+export function PointFooter({ discussion: d, point: p, request }: { discussion: Discussion; point: DiscussionPoint; request: (m: Record<string, unknown>) => Promise<unknown> }) {
+  const tr = useT();
+  const [editing, setEditing] = useState(false);
+  const run = (type: string, extra: Record<string, unknown> = {}) => request({ type, id: d.id, pointId: p.id, ...extra }).catch(() => {});
+  const busy = p.status === "summarizing";
+  return (
+    <footer aria-label={tr("session.point.footerLabel")} className="flex shrink-0 flex-col gap-2 border-t bg-muted p-2.5" data-point-footer>
+      {busy ? (
+        <p role="status" className="flex items-center gap-2 text-[13px] text-muted-foreground">
+          <Spin />
+          {tr("session.point.writing")}
+        </p>
+      ) : editing ? (
+        <OutcomeEditor label={tr("session.point.outcome")} initial={p.outcome ?? ""} onCancel={() => setEditing(false)} onSave={(outcome) => void run("discussion.outcome", { outcome }).then(() => setEditing(false))} />
+      ) : p.status === "failed" ? (
+        <p role="alert" className="text-[13px] text-destructive [overflow-wrap:anywhere]">
+          {tr("session.point.failed", { reason: p.error ?? "" })}
+        </p>
+      ) : p.status === "skipped" ? (
+        <p className="text-[13px] text-muted-foreground">{tr("session.point.skipped")}</p>
+      ) : p.outcome ? (
+        <div className="flex flex-col gap-1">
+          <span className="font-[530] text-[11px] text-muted-foreground">{tr("session.point.outcome")}</span>
+          <MessageResponse className="text-sm leading-[1.6] [overflow-wrap:anywhere]">{p.outcome}</MessageResponse>
+        </div>
+      ) : null}
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {p.status === "done" && !editing && (
+          <Button variant="ghost" size="sm" className={BTN} onClick={() => setEditing(true)}>
+            <PencilIcon aria-hidden />
+            {tr("session.point.edit")}
+          </Button>
+        )}
+        <Button variant="secondary" size="sm" className={BTN} onClick={() => void run("discussion.skip", { skipped: p.status !== "skipped" })}>
+          {tr(p.status === "skipped" ? "session.point.include" : "session.point.skip")}
+        </Button>
+        {p.status !== "skipped" && (
+          <Button size="sm" className={BTN} disabled={busy} onClick={() => void run("discussion.done")}>
+            <CheckIcon aria-hidden />
+            {tr(p.status === "failed" ? "session.point.retry" : p.status === "done" ? "session.point.regenerate" : "session.point.done")}
+          </Button>
+        )}
+      </div>
+    </footer>
+  );
+}
+
+/** The timeline row of an outcome turn (Point popup): collapsed, the answer as its body. The tagged prompt itself never shows. */
+export function OutcomeRow({ answer }: { answer?: string }) {
+  const tr = useT();
+  const [open, setOpen] = useState(false);
+  const body = useId();
+  return (
+    <div className="mt-3" data-testid="outcome-row">
+      <button type="button" aria-expanded={open} aria-controls={body} onClick={() => setOpen(!open)} className={`flex min-h-8 w-full min-w-0 items-center gap-2 rounded-md px-1 text-left hover:bg-muted ${RING}`}>
+        <CheckIcon aria-hidden className="size-4 shrink-0 text-faint" />
+        <span className="shrink-0 font-medium text-sm">{tr("session.point.outcomeRow")}</span>
+        <ChevronDownIcon aria-hidden className={`ml-auto size-4 shrink-0 text-faint transition-transform motion-reduce:transition-none ${open ? "rotate-180" : ""}`} />
+      </button>
+      <div id={body} hidden={!open} className="px-1 pb-1 pt-1">
+        {open && answer ? <MessageResponse className="text-sm leading-[1.6]">{answer}</MessageResponse> : null}
+      </div>
+    </div>
+  );
+}

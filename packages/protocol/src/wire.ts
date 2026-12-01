@@ -1178,6 +1178,8 @@ export type DiscussionPoint = {
   anchor?: DiscussionAnchor;
   /** The Point's Aside session. */
   sessionId: string;
+  /** The id of the Point's first `user_text` (its timeline starts there; the popup shows only the Point's own messages). */
+  from?: string;
   /** The first line of the user's question, for lists. */
   title: string;
   status: "open" | "summarizing" | "done" | "skipped" | "failed";

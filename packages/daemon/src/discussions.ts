@@ -17,7 +17,7 @@ const pointOk = (p: unknown): p is DiscussionPoint =>
   str(p.id, 100, 1) &&
   optTime(p.at) && p.at !== undefined &&
   (p.anchor === undefined || anchorOk(p.anchor)) &&
-  str(p.sessionId, 4096, 1) &&
+  str(p.sessionId, 4096, 1) && optStr(p.from, 4096) &&
   str(p.title, 200) &&
   STATUS.includes(p.status as string) &&
   optStr(p.outcome, DISCUSSION_OUTCOME_MAX) && optTime(p.outcomeAt) && optStr(p.error, 200) && optStr(p.sentOutcome, DISCUSSION_OUTCOME_MAX);
@@ -62,8 +62,8 @@ export function checkCarry(c: unknown): string | undefined {
 }
 
 /** A Point: its id, and the text a user question about it starts with. */
-export const newPoint = (id: string, sessionId: string, anchor: DiscussionAnchor | undefined, text: string, now: number): DiscussionPoint => ({
-  id, at: now, sessionId, status: "open", title: text.trim().split("\n")[0]!.slice(0, 200), ...(anchor ? { anchor } : {}),
+export const newPoint = (id: string, sessionId: string, anchor: DiscussionAnchor | undefined, text: string, now: number, from?: string): DiscussionPoint => ({
+  id, at: now, sessionId, ...(from ? { from } : {}), status: "open", title: text.trim().split("\n")[0]!.slice(0, 200), ...(anchor ? { anchor } : {}),
 });
 
 /** The Point's first prompt: the tag line, the anchor and the question. The daemon builds it; `reply` is the whole reply text when the Point has no excerpt (cut to 4000). */
