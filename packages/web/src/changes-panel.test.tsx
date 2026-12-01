@@ -728,6 +728,8 @@ it("a git.diff error is shown (role=alert) with the header kept, and Reload retr
   await act(async () => (el.querySelector<HTMLButtonElement>("button[aria-label='Reload from disk']")!.click(), undefined));
   await flush();
   expect(gitCalls(client, "git.diff")).toHaveLength(2);
+  // Reload from disk must not join a daemon read that started before it (GH-1114); the first read is not fresh.
+  expect(gitCalls(client, "git.diff").map((c) => (c as { fresh?: boolean }).fresh)).toEqual([undefined, true]);
 });
 
 it("git empty states keep the header", async () => {
@@ -1163,7 +1165,7 @@ describe("repository selector", () => {
     expect(rows()).toEqual(["Modified x.ts, +1 -1"]);
     await pickRepo("libs/lib");
     expect(getRepoChoice("/p")).toBe("libs/lib");
-    expect(gitCalls(client, "git.diff").at(-1)).toEqual({ type: "git.diff", cwd: "/p/libs/lib", exact: true, base: "head" });
+    expect(gitCalls(client, "git.diff").at(-1)).toMatchObject({ type: "git.diff", cwd: "/p/libs/lib", exact: true, base: "head" });
     expect(rows()).toEqual(["Modified libs/lib/a.txt, +1 -1", "Modified libs/lib/pic.png"]);
     expect(gitCalls(client, "git.fileAt")).toContainEqual({ type: "git.fileAt", cwd: "/p/libs/lib", exact: true, hash: BASE, path: "a.txt" });
     await act(async () => el.querySelectorAll<HTMLElement>("[data-testid=changed-file]")[1]!.click());
@@ -1343,7 +1345,7 @@ describe("submodule and nested repository rows", () => {
     await act(async () => btn.click());
     await flush();
     expect(getRepoChoice("/p")).toBe("libs/lib");
-    expect(gitCalls(client, "git.diff").at(-1)).toEqual({ type: "git.diff", cwd: "/p/libs/lib", exact: true, base: "head" });
+    expect(gitCalls(client, "git.diff").at(-1)).toMatchObject({ type: "git.diff", cwd: "/p/libs/lib", exact: true, base: "head" });
     expect(rows()).toEqual(["Modified libs/lib/a.txt, +1 -1"]);
     expect(selector()!.getAttribute("aria-label")).toBe("Repository: lib, branch dev");
   });
@@ -1358,7 +1360,7 @@ describe("submodule and nested repository rows", () => {
     await act(async () => el.querySelector<HTMLElement>("[data-testid=show-repo-changes]")!.click());
     await flush();
     const last = gitCalls(client, "git.diff").at(-1)!;
-    expect(last).toEqual({ type: "git.diff", cwd: "/p/libs/lib", exact: true, base: "branch" });
+    expect(last).toMatchObject({ type: "git.diff", cwd: "/p/libs/lib", exact: true, base: "branch" });
   });
 
   it("no Show changes button for an outsideRoots or unlisted submodule", async () => {

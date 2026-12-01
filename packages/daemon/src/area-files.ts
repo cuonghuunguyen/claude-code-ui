@@ -18,7 +18,14 @@ import { HistoryError } from "./local-history.ts";
 import { MEDIA_BLOB_CACHE_MAX, MEDIA_BLOB_MAX, MEDIA_CHUNK, mediaType } from "./media.ts";
 import { customCommand, EDITORS, findOnPath, isOpenWith, openCommand } from "./open-external.ts";
 import { replaceInFiles, ReplaceError, undoReplace } from "./replace.ts";
-import { clearSearchCache, searchFiles } from "./search.ts";
+import { clearSearchCache as clearSearch, searchFiles } from "./search.ts";
+import { dropShares } from "./git-share.ts";
+
+/** A file of the work tree changed: the search cache is outdated and a running git read (status, diff, ...) must not serve a request that arrives after the change. */
+const clearSearchCache = () => {
+  clearSearch();
+  dropShares();
+};
 import { MAX_FILE_BYTES, decodeText } from "./text-file.ts";
 import { visualizeReadable } from "./visualize-write.ts";
 
@@ -438,7 +445,11 @@ export function createFilesArea(ctx: FilesAreaContext, conn: Connection): Area<F
         if ((r !== undefined && r !== canon) || !now || now.dev !== id.dev || now.ino !== id.ino) {
           unwatchFile(canon, listener);
           watched.delete(path);
-        } else if (curr.mtimeMs !== prev.mtimeMs) conn.send({ type: "fs.changed", path, mtime: curr.mtimeMs });
+        } else if (curr.mtimeMs !== prev.mtimeMs) {
+          // The editor and the Changes panel read git again on this event: they must not join a read that started before the change.
+          dropShares();
+          conn.send({ type: "fs.changed", path, mtime: curr.mtimeMs });
+        }
       };
       watchFile(canon, { interval: WATCH_INTERVAL_MS }, listener);
       watched.set(path, { real: canon, listener });

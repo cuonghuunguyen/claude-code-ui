@@ -362,6 +362,7 @@ export function ChangesPanel({
   const effective: DiffMode = git === false ? "session" : mode;
   const gitMode = effective !== "session";
   const diffSeq = useRef(0);
+  const diffReload = useRef(0);
   const [gd, setGd] = useState<{ mode?: DiffMode; repo?: string; diff?: GitDiff; error?: string }>({});
   const [branches, setBranches] = useState<string[]>([]);
   // Bumped by every git.diff reply: the before/after sides of the files on screen are read again.
@@ -371,7 +372,10 @@ export function ChangesPanel({
     if (!gitMode || hidden) return;
     let live = true;
     const seq = ++diffSeq.current;
-    client.request<GitDiffResult>({ type: "git.diff", cwd: gitCwd, ...ex, base: effective === "uncommitted" ? "head" : "branch", ...(refChoice && { ref: refChoice }) }).then(
+    // Only the read that a reload (button, changed file, turn end) caused is fresh: it never joins a daemon read that started before the change.
+    const freshRead = reload !== diffReload.current;
+    diffReload.current = reload;
+    client.request<GitDiffResult>({ type: "git.diff", cwd: gitCwd, ...ex, ...(freshRead && { fresh: true as const }), base: effective === "uncommitted" ? "head" : "branch", ...(refChoice && { ref: refChoice }) }).then(
       (r) => {
         // A reply of an older read (another mode, branch or reload since) is dropped.
         if (!live || seq !== diffSeq.current) return;

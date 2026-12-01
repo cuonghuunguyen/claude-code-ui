@@ -3,7 +3,7 @@
 // GH-1114: git.diff shares the same way, with or without `exact`; a git write request between two reads never lets the later read join the earlier one.
 // git.status requests for one folder that arrive while its read runs share that read (one set of git processes, not one per request).
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, utimesSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -79,5 +79,38 @@ it("git.diff requests for one folder share one read (exact or not); a write requ
   await vi.waitFor(() => expect(gitDiff).toHaveBeenCalledTimes(3));
   releaseDiff();
   for (const id of ["a", "b", "c", "d"]) expect(await reply(id)).toMatchObject({ type: "reply", result: { diff: { files: [] } } });
+  ws.close();
+});
+
+it("a file write through the daemon, a watched file change or a fresh request means the next git.diff never joins a read that started before", async () => {
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, [WS_PROTOCOL, `${TOKEN_PROTOCOL_PREFIX}${token}`], { origin: `http://127.0.0.1:${port}` });
+  const replies = new Map<string, unknown>();
+  ws.on("message", (d) => {
+    const m = JSON.parse(String(d));
+    replies.set(m.reqId ?? `${m.type}`, m);
+  });
+  await new Promise((r) => ws.once("open", r));
+  const file = join(repo, "f.txt");
+  writeFileSync(file, "one");
+  const ask = (msg: object) => ws.send(JSON.stringify({ cwd: repo, ...msg }));
+  const reply = (reqId: string) => vi.waitFor(() => replies.get(reqId) ?? Promise.reject(new Error("no reply")));
+  gitDiff.mockClear();
+  ask({ type: "git.diff", base: "head", reqId: "a" });
+  await vi.waitFor(() => expect(gitDiff).toHaveBeenCalledTimes(1));
+  ask({ type: "fs.write", path: file, content: "two", reqId: "w" });
+  expect(await reply("w")).toMatchObject({ type: "reply" });
+  ask({ type: "git.diff", base: "head", reqId: "b" });
+  await vi.waitFor(() => expect(gitDiff).toHaveBeenCalledTimes(2));
+  // The watched file changes outside the daemon: the change event drops the share before the client asks again.
+  ask({ type: "fs.watch", paths: [file], reqId: "watch" });
+  await reply("watch");
+  utimesSync(file, new Date(), new Date(Date.now() + 5000));
+  await vi.waitFor(() => expect(replies.get("fs.changed")).toBeDefined(), { timeout: 5000 });
+  ask({ type: "git.diff", base: "head", reqId: "c" });
+  await vi.waitFor(() => expect(gitDiff).toHaveBeenCalledTimes(3));
+  ask({ type: "git.diff", base: "head", fresh: true, reqId: "d" });
+  await vi.waitFor(() => expect(gitDiff).toHaveBeenCalledTimes(4));
+  releaseDiff();
+  for (const id of ["a", "b", "c", "d"]) expect(await reply(id)).toMatchObject({ type: "reply" });
   ws.close();
 });

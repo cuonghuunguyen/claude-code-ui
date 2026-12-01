@@ -1097,6 +1097,17 @@ describe("gitLog / gitShow / gitFileAt", () => {
     expect(d!.files.map((f) => f.path)).toContain("b.txt");
   });
 
+  // GH-1114 review: a folder name with a newline kept the prefix intact (it was parsed by line).
+  it.skipIf(process.platform === "win32")("git.diff keeps a prefix with a newline in the folder name", { tags: ["regression"] }, async () => {
+    const r = graphRepo();
+    const odd = join(r.dir, "a\nb");
+    mkdirSync(odd);
+    expect((await gitDiff(odd, { base: "head", allowed: all }))!.prefix).toBe("a\nb/");
+    expect((await gitDiff(odd, { base: "head", allowed: all }))!.base).toBe(r.c5);
+    sh(r.dir, {}, "checkout", "-q", "--orphan", "x");
+    expect((await gitDiff(odd, { base: "head", allowed: all }))!.prefix).toBe("a\nb/");
+  });
+
   it("lists HEAD first when attached (HEAD -> branch) and after the other refs when detached", async () => {
     const r = graphRepo();
     const tip = async () => (await gitLog(r.dir, { allowed: all }))!.commits;

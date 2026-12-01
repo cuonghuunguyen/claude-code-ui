@@ -1,6 +1,6 @@
 import type { Respond } from "./dispatch.ts";
 import { WorktreeError } from "./git.ts";
-import { dropShares, shareRead } from "./git-share.ts";
+import { dropShares, forgetShare, shareRead } from "./git-share.ts";
 
 /** What a git request needs from the daemon. Injected: the unit test passes fakes, the daemon passes its own. */
 export type GitRequestContext = {
@@ -40,7 +40,7 @@ export function gitFailure(e: unknown): GitFailure {
 export const staleAfterFailure = (code: string) => code !== "bad_request";
 
 /** Root check, top check (`exact: true`), run, error map, stale marking. Never throws. */
-export async function gitRequest(ctx: GitRequestContext, msg: { type?: string; cwd?: unknown; exact?: unknown }, op: GitOp): Promise<GitOutcome> {
+export async function gitRequest(ctx: GitRequestContext, msg: { type?: string; cwd?: unknown; exact?: unknown; fresh?: unknown }, op: GitOp): Promise<GitOutcome> {
   const cwd = ctx.allowed(msg.cwd);
   if (!cwd) return { error: { code: "cwd_not_allowed", message: `outside the allowlisted roots: ${String(msg.cwd)}` } };
   // `exact: true` and `cwd` is not its repository's top (an uninitialised submodule folder would answer for the superproject). Both sides canonical.
@@ -54,7 +54,10 @@ export async function gitRequest(ctx: GitRequestContext, msg: { type?: string; c
   try {
     // A read that starts after a write began never joins a read that started before it. `exact` is no part of the key: it is checked above.
     if (op.write) dropShares();
-    const result = await (op.share !== undefined && !op.write ? shareRead(`${msg.type}\0${cwd}\0${op.share}`, top ?? null, () => op.run(cwd, ctx.inside)) : op.run(cwd, ctx.inside));
+    const key = `${msg.type}\0${cwd}\0${op.share}`;
+    // `fresh` (Reload from disk): the request never joins a read that started before it, and later requests join this one.
+    if (msg.fresh === true) forgetShare(key);
+    const result = await (op.share !== undefined && !op.write ? shareRead(key, top ?? null, () => op.run(cwd, ctx.inside)) : op.run(cwd, ctx.inside));
     if (op.write) ctx.markStale(cwd);
     return { result };
   } catch (e) {

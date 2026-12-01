@@ -17,6 +17,9 @@ export function shareRead<T>(key: string, top: string | null, fn: () => Promise<
   return entry.read as Promise<T>;
 }
 
+/** Forgets the running read of `key` only (a request that must not join it). */
+export const forgetShare = (key: string) => void running.delete(key);
+
 /** Forgets the running reads that match (all without argument): their current waiters still get the result, a new request starts a new read. */
 export function dropShares(match?: (top: string | null) => boolean) {
   for (const [key, entry] of running) if (!match || match(entry.top)) running.delete(key);

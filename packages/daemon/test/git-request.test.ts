@@ -1,6 +1,6 @@
 // @module-tag user-visible
 import { describe, expect, it, vi } from "vitest";
-import { WorktreeError } from "../src/git.ts";
+import { WorktreeError, markWorktreeStale } from "../src/git.ts";
 import { GitRequestError, gitRequest, read, write, type GitRequestContext } from "../src/git-request.ts";
 import { dropShares, shareRead } from "../src/git-share.ts";
 
@@ -102,5 +102,37 @@ describe("gitRequest shared reads", () => {
     expect(runs).toBe(3);
     g.open();
     await g.wait;
+  });
+  it("fresh never joins the running read, and later requests join the fresh one", async () => {
+    const { ctx } = context();
+    let disk = "old";
+    const open: (() => void)[] = [];
+    const op = () => read(async () => { const seen = disk; await new Promise<void>((r) => open.push(r)); return { seen }; }, "k");
+    const first = gitRequest(ctx, { type: "git.diff", cwd: "/r" }, op());
+    await vi.waitFor(() => expect(open).toHaveLength(1));
+    disk = "new";
+    const reload = gitRequest(ctx, { type: "git.diff", cwd: "/r", fresh: true }, op());
+    const joined = gitRequest(ctx, { type: "git.diff", cwd: "/r" }, op());
+    await vi.waitFor(() => expect(open).toHaveLength(2));
+    open.forEach((f) => f());
+    expect(await first).toEqual({ result: { seen: "old" } });
+    expect(await reload).toEqual({ result: { seen: "new" } });
+    expect(await joined).toEqual({ result: { seen: "new" } });
+  });
+  it("a session turn end drops the share of a repository below the session folder, and of the one that holds it, not of an unrelated one", async () => {
+    for (const [top, turn, dropped] of [["/ws/a", "/ws", true], ["/ws", "/ws/a/sub", true], ["/ws/a", "/ws/a", true], ["/x/other", "/ws", false]] as const) {
+      const ctx: GitRequestContext = { allowed: (p) => String(p), inside: () => true, topOf: async () => top, markStale: () => {} };
+      let runs = 0;
+      const open: (() => void)[] = [];
+      const op = () => read(async () => { runs++; await new Promise<void>((r) => open.push(r)); return {}; }, "k");
+      const first = gitRequest(ctx, { type: "git.diff", cwd: top }, op());
+      await vi.waitFor(() => expect(runs).toBe(1));
+      markWorktreeStale(turn);
+      const second = gitRequest(ctx, { type: "git.diff", cwd: top }, op());
+      await new Promise((r) => setTimeout(r, 20));
+      expect(runs).toBe(dropped ? 2 : 1);
+      open.forEach((f) => f());
+      await Promise.all([first, second]);
+    }
   });
 });

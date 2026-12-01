@@ -1264,7 +1264,8 @@ export function markWorktreeStale(cwd: string) {
   marks++;
   const c = real(cwd);
   // Running reads of this folder's repository (git.status, git.diff, ...) must not serve a request that arrives after the turn.
-  dropShares((top) => top === null || c === top || c.startsWith(top.endsWith(sep) ? top : top + sep));
+  // Both directions: a repository under the session folder (multi-repo workspace) changes with the turn too.
+  dropShares((top) => top === null || c === top || c.startsWith(top.endsWith(sep) ? top : top + sep) || top.startsWith(c.endsWith(sep) ? c : c + sep));
   for (const [k, v] of previews.entries()) if (c === k || c.startsWith(k.endsWith(sep) ? k : k + sep)) v.stale = true;
 }
 /** The daemon changed the repository of `cwd` (create, remove, fetch, push, pull): every worktree of it is checked again. */
@@ -1726,18 +1727,17 @@ function operationFrom(paths: string[], unmerged: string): GitOperation | undefi
 const EMPTY_TREE = { sha1: "4b825dc642cb6eb9a060e54bf8d69288fbee4904", sha256: "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321" };
 /** One `rev-parse` in `cwd` for what `gitDiff` needs before its diff: object format, prefix, the operation marks' paths and HEAD ("" while unborn). */
 async function diffHeadFacts(cwd: string) {
-  const facts = ["--show-object-format", "--show-prefix", ...OPERATION_MARKS.flatMap((m) => ["--git-path", m])];
-  const parse = (out: string, head: string) => {
-    const lines = out.split("\n");
-    return { format: lines[0] === "sha256" ? ("sha256" as const) : ("sha1" as const), prefix: lines[1] ?? "", paths: lines.slice(2, 2 + OPERATION_MARKS.length).map((p) => hostOf(cwd, p)), head };
-  };
+  // The prefix (a folder name may hold a newline) comes last before HEAD, so every other line keeps its place.
+  const facts = ["--show-object-format", ...OPERATION_MARKS.flatMap((m) => ["--git-path", m]), "--show-prefix"];
+  const n = OPERATION_MARKS.length;
+  const parse = (lines: string[], head: string, prefix: string[]) => ({ format: lines[0] === "sha256" ? ("sha256" as const) : ("sha1" as const), prefix: prefix.join("\n"), paths: lines.slice(1, 1 + n).map((p) => hostOf(cwd, p)), head });
   try {
-    const out = await g(cwd, ["rev-parse", ...facts, "--verify", "-q", "HEAD^{commit}"]);
-    const lines = out.split("\n");
-    return parse(lines.slice(0, -1).join("\n"), lines[lines.length - 1]!.trim());
+    const lines = (await g(cwd, ["rev-parse", ...facts, "--verify", "-q", "HEAD^{commit}"])).split("\n");
+    return parse(lines, lines[lines.length - 1]!.trim(), lines.slice(1 + n, -1));
   } catch {
-    // Unborn HEAD fails `--verify`; any other failure throws again here.
-    return parse(await g(cwd, ["rev-parse", ...facts]), "");
+    // Unborn HEAD fails `--verify` (the run discards its output): one more call without it. Any other failure throws again here.
+    const lines = (await g(cwd, ["rev-parse", ...facts])).split("\n");
+    return parse(lines, "", lines.slice(1 + n));
   }
 }
 
