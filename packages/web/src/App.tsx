@@ -259,6 +259,7 @@ const MemoFilesPanel = memo(FilesPanel);
 const NO_WATCH: string[] = [];
 const MemoShortcutsDialog = memo(ShortcutsDialog);
 const FileTab = lazy(() => import("./files-panel.tsx").then((x) => ({ default: x.FileTab })));
+const OpenPathDialogs = lazy(() => import("./open-path-dialogs.tsx").then((x) => ({ default: x.OpenPathDialogs })));
 const StandaloneFileTab = lazy(() => import("./files-panel.tsx").then((x) => ({ default: x.StandaloneFileTab })));
 const ChangesPanel = lazy(() => import("./changes-panel.tsx").then((x) => ({ default: x.ChangesPanel })));
 const GraphTab = lazy(() => import("./graph-tab.tsx").then((m) => ({ default: m.GraphTab })));
@@ -4925,55 +4926,24 @@ export function App() {
           }}
         />
       )}
-      <ConfirmDialog
-        open={pathDialog !== undefined}
-        title={tr("files.openPath.title")}
-        description=""
-        confirm={tr("files.openPath.open")}
-        confirmDisabled={!pathDialog?.value.trim()}
-        onConfirm={submitPath}
-        onCancel={() => setPathDialog(undefined)}
-        testId="open-path-dialog"
-      >
-        <label className="flex flex-col gap-1 text-sm">
-          <span>{tr("files.openPath.label")}</span>
-          <input
-            autoFocus
-            className="h-9 rounded-md border bg-transparent px-2 font-mono text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-11"
-            value={pathDialog?.value ?? ""}
-            onChange={(e) => setPathDialog({ value: e.target.value })}
-            onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), submitPath())}
-            data-testid="open-path-input"
-          />
-          {pathDialog?.error && (
-            <span role="alert" className="text-destructive text-xs" data-testid="open-path-error">
-              {pathDialog.error}
-            </span>
-          )}
-        </label>
-      </ConfirmDialog>
-      <ConfirmDialog
-        open={outsideAsk !== undefined}
-        title={tr("files.openPath.outsideTitle")}
-        description={tr("files.openPath.outsideBody", { path: lastOutsideAsk.current?.path ?? "" })}
-        confirm={tr("files.openPath.openReadOnly")}
-        onConfirm={() => (outsideAsk!.done(true), setOutsideAsk(undefined))}
-        onCancel={() => (outsideAsk?.done(false), setOutsideAsk(undefined))}
-        testId="open-outside-confirm"
-      />
-      <ConfirmDialog
-        open={folderAsk !== undefined}
-        title={tr("files.openPath.addProjectTitle", { folder: baseName(lastFolderAsk.current ?? "") })}
-        description={tr("files.openPath.addProjectBody", { path: lastFolderAsk.current ?? "" })}
-        confirm={tr("app.main.openProject")}
-        onConfirm={() => {
-          const p = folderAsk!;
-          setFolderAsk(undefined);
-          openProject(p).catch((e: Error) => setToast(e.message));
-        }}
-        onCancel={() => setFolderAsk(undefined)}
-        testId="open-folder-confirm"
-      />
+      <OnFirstOpen open={pathDialog !== undefined || outsideAsk !== undefined || folderAsk !== undefined} fallback={null}>
+        <OpenPathDialogs
+          pathDialog={pathDialog}
+          onPathChange={setPathDialog}
+          onSubmitPath={submitPath}
+          outsideOpen={outsideAsk !== undefined}
+          outsidePath={lastOutsideAsk.current?.path ?? ""}
+          onOutside={(ok) => (outsideAsk?.done(ok), setOutsideAsk(undefined))}
+          folderOpen={folderAsk !== undefined}
+          folderPath={lastFolderAsk.current ?? ""}
+          onFolderYes={() => {
+            const p = folderAsk!;
+            setFolderAsk(undefined);
+            openProject(p).catch((e: Error) => setToast(e.message));
+          }}
+          onFolderNo={() => setFolderAsk(undefined)}
+        />
+      </OnFirstOpen>
       <OnFirstOpen open={!!openingProject}><OpenProjectDialog
         open={!!openingProject}
         mode={openingProject || "open"}

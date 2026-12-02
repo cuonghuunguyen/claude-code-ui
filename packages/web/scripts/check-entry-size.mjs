@@ -13,7 +13,8 @@ import { brotliCompressSync, constants } from "node:zlib";
 // GH-1015: first load budget +4_000 B for two recommendation rules (about 2.2 KB; they must be in the entry, the rules table is read by the App at load).
 // GH-1019: first load budget +2_000 B for the in-place Quick compact (gate "task", card mode, prompt box lock; used at load by the App and the menu).
 // GH-1131: first load budget +13_000 B: the React Compiler runtime calls of the two opted-in components (about 5.6 KB) and the 775 B that main was already over.
-export const BUDGET = { raw: 940_000, br: 240_000, initial: 2_380_000 };
+// GH-1112: first load budget +1_000 B: the glue of Open file by path that the App needs at load (the #open-file hash handler, the read grant check, standalone tab refs, the English strings); the dialogs and the file tab view are lazy chunks (first load 2,380,499 B).
+export const BUDGET = { raw: 940_000, br: 240_000, initial: 2_381_000 };
 
 export function entryOf(dist) {
   const html = readFileSync(join(dist, "index.html"), "utf8");
