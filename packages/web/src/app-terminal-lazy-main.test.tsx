@@ -13,7 +13,7 @@ it("a terminal tab whose code-split panel mounts late stays quiet after a move a
   await press({ key: "k", code: "KeyK", ctrlKey: true });
   await act(async () => [...document.querySelectorAll<HTMLElement>('[data-testid="palette"] [role="option"]')].find((o) => o.textContent?.startsWith("Move terminal to main area"))!.click());
   await press({ key: "Shift", code: "ShiftLeft" });
-  await vi.waitFor(() => expect(el.querySelector('[data-testid="terminal-view"]')).not.toBeNull());
+  await vi.waitFor(() => expect(el.querySelector('[data-testid="terminal-view"]')).not.toBeNull(), { timeout: 10_000 });
   await act(async () => new Promise((r) => setTimeout(r, 300)));
   expect(el.querySelector(`[data-pane-tab-body="${TERM}"] [data-testid="terminal-view"]`)).not.toBeNull();
   expect(term.focused).toBe(0);

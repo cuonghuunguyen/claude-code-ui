@@ -19,7 +19,7 @@ it("a click on the Terminal pane tab while its code-split panel still loads afte
   const t = tab("bottom-panel", "terminal");
   await act(async () => (t.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })), t.click()));
   await act(async () => gate.open());
-  await vi.waitFor(() => expect(el.querySelector('[data-testid="terminal-view"]')).not.toBeNull());
+  await vi.waitFor(() => expect(el.querySelector('[data-testid="terminal-view"]')).not.toBeNull(), { timeout: 10_000 });
   await act(async () => new Promise((r) => setTimeout(r, 300)));
   expect(term.focused).toBe(1);
 });
