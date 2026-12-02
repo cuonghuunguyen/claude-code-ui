@@ -57,6 +57,7 @@ export default {
   "files.menu.mention": "Add to prompt",
   "files.menu.copyPath": "Copy path",
   "files.menu.copyRel": "Copy relative path",
+  "files.menu.download": "Download",
   "files.menu.revealMac": "Reveal in Finder",
   "files.menu.revealWin": "Reveal in File Explorer",
   "files.menu.revealOther": "Open Containing Folder",

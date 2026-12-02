@@ -7,13 +7,14 @@ import { tipMiddleClick, count, offer, tipOpenInFileManager } from "./recommenda
 import { reopenMenu } from "./rec-highlight.ts";
 import type { connect, RequestError } from "./client.ts";
 import { FileIcon } from "./file-icon.tsx";
+import { downloadBlob } from "./download.ts";
 import { ancestors, dropPaths, gitMarks, moveFocus, movePaths, pathKey, repoFolders, repoIconText, repoMarks, repoOfPath, searchRows, sortEntries, typeAhead, visibleRows, type DirMark, type DirState, type Editing, type Mark, type RepoRead, type Row } from "./file-tree-model.ts";
 import { nameSelection, opErrorText, treeMenuSections, type TreeCommand, type TreeMenuEntry, type TreeTarget } from "./file-tree-menu.ts";
 import { canOpenSide, externalEntries, externalHow, isExternalId, useOpenExternal } from "./open-external-menu.ts";
 import { createLimiter, gitRows } from "./git-changes.ts";
 import { PasteClashDialog, type ClashAsk } from "./paste-clash-dialog.tsx";
 import { treeClipboard } from "./tree-clipboard.ts";
-import { browserItems, planPaste, rawItems, runTransfer, type Item, type Progress, type TransferResult } from "./transfer.ts";
+import { browserItems, planPaste, rawItems, readFileBlob, runTransfer, type Item, type Progress, type TransferResult } from "./transfer.ts";
 import { t, useT, type Key } from "./i18n.ts";
 
 /** Why `name` cannot be a file name, in the UI language. */
@@ -545,6 +546,20 @@ export function FileTree({
     await reveal(r.result.path, true);
   }
 
+  /** Saves a file of an SSH or container Side on this computer. */
+  async function download(entry: FsEntry) {
+    setOpError(undefined);
+    setBusyPath(entry.path);
+    try {
+      downloadBlob(entry.name, await readFileBlob((m) => client.request(m as never), side, entry.path));
+    } catch (e) {
+      const err = e as RequestError;
+      setOpError(opErrorText(err.code ?? "", err.message, entry.name));
+    } finally {
+      setBusyPath(undefined);
+    }
+  }
+
   function askDelete(entry: FsEntry) {
     setOpError(undefined);
     delPath.current = entry.path;
@@ -758,6 +773,8 @@ export function FileTree({
         return void startRename(path);
       case "duplicate":
         return entry && void duplicate(entry);
+      case "download":
+        return entry && void download(entry);
       case "delete":
         return entry && askDelete(entry);
       case "newFile":
@@ -1074,7 +1091,7 @@ export function FileTree({
             data-testid="tree-menu"
             finalFocus={() => (movedFocus.current ? false : (rowEl(root.current, menuTarget.kind === "root" ? tabPath : menuTarget.entry.path) ?? true))}
           >
-            {treeMenuSections(menuTarget, MAC, !!onViewer, !!onShowGraph, !!onOpenTab, !!clip, external ? externalEntries({ isDir: menuTarget.kind !== "file", editors: external.editors, local: side === LOCAL_SIDE }) : []).map((section, i) => (
+            {treeMenuSections(menuTarget, MAC, !!onViewer, !!onShowGraph, !!onOpenTab, !!clip, external ? externalEntries({ isDir: menuTarget.kind !== "file", editors: external.editors, local: side === LOCAL_SIDE }) : [], !canOpenSide(side)).map((section, i) => (
                 <div key={i} role="none">
                   {i > 0 && <ContextMenu.Separator className="-mx-1 my-1 h-px bg-border" />}
                   {section.map((x) => (

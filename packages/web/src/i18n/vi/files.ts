@@ -59,6 +59,7 @@ export default {
   "files.menu.mention": "Thêm vào prompt",
   "files.menu.copyPath": "Sao chép đường dẫn",
   "files.menu.copyRel": "Sao chép đường dẫn tương đối",
+  "files.menu.download": "Tải xuống",
   "files.menu.revealMac": "Hiện trong Finder",
   "files.menu.revealWin": "Hiện trong File Explorer",
   "files.menu.revealOther": "Mở thư mục chứa tệp",

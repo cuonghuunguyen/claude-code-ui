@@ -288,3 +288,19 @@ export async function browserItems(raw: Raw[], folders: boolean): Promise<{ item
   }
   return { items, osFolders };
 }
+
+/** The whole file `path` of `side` as a Blob, read CHUNK_BYTES at a time. Fails `too_large` over TRANSFER_MAX_BYTES. */
+export async function readFileBlob(send: Send, side: string, path: string): Promise<Blob> {
+  const parts: Uint8Array<ArrayBuffer>[] = [];
+  for (let at = 0; ; ) {
+    const c = await send<FsChunkResult>({ type: "fs.readChunk", side, path, offset: at, length: CHUNK_BYTES });
+    if (c.size > TRANSFER_MAX_BYTES) throw Object.assign(new Error("too large"), { code: "too_large" });
+    const bin = atob(c.data);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    parts.push(bytes);
+    at += bytes.length;
+    if (bytes.length === 0 || at >= c.size) break;
+  }
+  return new Blob(parts);
+}

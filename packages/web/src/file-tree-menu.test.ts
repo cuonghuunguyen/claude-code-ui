@@ -32,6 +32,12 @@ describe("treeMenuSections (GH-360)", () => {
     expect(change!.map((e) => [e.shortcut, e.keys, e.destructive, e.testId])).toEqual([["F2", "F2", undefined, "tree-menu-rename"], [undefined, undefined, undefined, "tree-menu-duplicate"], ["Del", "Delete", true, "tree-menu-delete"]]);
     expect(treeMenuSections({ kind: "file", entry: file, changed: false }, true)[3]![2]!.shortcut).toBe("⌘⌫");
   });
+  it("Download: a file of an SSH or container Side only, in its own section before rename", () => {
+    const f = { kind: "file", entry: file, changed: false } as const;
+    expect(ids(treeMenuSections(f, false, true, false, true, false, [], true))[3]).toEqual(["download"]);
+    expect(ids(treeMenuSections(f, false)).flat()).not.toContain("download");
+    expect(ids(treeMenuSections({ kind: "dir", entry: dir, expanded: false }, false, true, false, true, false, [], true)).flat()).not.toContain("download");
+  });
 });
 
 describe("cut, copy, paste (GH-555)", () => {
