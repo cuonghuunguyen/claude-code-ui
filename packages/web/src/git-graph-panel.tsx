@@ -1,5 +1,5 @@
 // Graph tab (docs/spec.md "Layout"): the commit history of the selected repository: lanes, filters, Fetch, details, per-file diff.
-import { cloneElement, memo, Suspense, useCallback, type ReactElement, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { cloneElement, memo, Suspense, useCallback, type ReactElement, type ReactNode, useEffect, useEffectEvent, useImperativeHandle, useMemo, useRef, useState } from "react";
 import type { GitCommit, GitRepo, GitCommitDetail, GitCommitResult, GitDiff, GitDiffResult, GitFileChange, GitLogResult, GitRefsResult, FsReadResult } from "@claude-ui/protocol";
 import { observeElementRect, useVirtualizer } from "@tanstack/react-virtual";
 import { MultiFileDiff } from "./diffs.tsx";
@@ -122,6 +122,34 @@ const CommitRow = memo(function CommitRow({ c, row, start, on, filtered, h, sets
         {when(c)}
       </span>
       <span className="shrink-0 font-mono text-muted-foreground text-xs">{c.hash.slice(0, 7)}</span>
+    </div>
+  );
+});
+
+type CommitRowsApi = { scrollToIndex: (i: number) => void };
+/** The virtualized rows of the commit list. Owns the virtualizer: a scroll re-renders this component only, not the Graph panel (toolbar, branch popup, dialogs). */
+const CommitRows = memo(function CommitRows({ scroller, api, commits, rows, selected, filtered, h, more, canLoad, onLoadMore, onPick }: {
+  scroller: React.RefObject<HTMLDivElement | null>; api: React.Ref<CommitRowsApi>; commits: GitCommit[]; rows: GraphRow[]; selected?: string;
+  filtered: boolean; h: number; more: boolean; canLoad: boolean; onLoadMore: () => void; onPick: (hash: string) => void;
+}) {
+  const v = useVirtualizer({ count: rows.length, getScrollElement: () => scroller.current, estimateSize: () => h, overscan: 10, useFlushSync: false, initialRect: { width: 0, height: window.innerHeight },
+    // Zero size (jsdom, a hidden tab) keeps the last size.
+    observeElementRect: (inst, cb) => observeElementRect(inst, (r) => void (r.height && cb(r))),
+  });
+  useEffect(() => v.measure(), [h]);
+  useImperativeHandle(api, () => ({ scrollToIndex: (i) => v.scrollToIndex(i, { align: "auto" }) }), [v]);
+  const items = v.getVirtualItems();
+  const last = items.at(-1)?.index ?? -1;
+  const load = useEffectEvent(onLoadMore);
+  useEffect(() => {
+    if (canLoad && last >= rows.length - 20) load();
+  }, [last, canLoad, rows.length]);
+  return (
+    <div className="relative w-full" style={{ height: v.getTotalSize() }}>
+      {items.map((it) => {
+        const c = commits[it.index]!;
+        return <CommitRow key={c.hash} c={c} row={rows[it.index]!} start={it.start} on={c.hash === selected} filtered={filtered} h={h} setsize={more ? -1 : commits.length} posinset={it.index + 1} onPick={onPick} />;
+      })}
     </div>
   );
 });
@@ -273,22 +301,13 @@ export function GraphPanel({ client, cwd, hidden = false, exact = false, onRefre
   const listRef = useRef<HTMLDivElement>(null);
   const [listWidth, setListWidth] = useState(() => loadListWidth(GRAPH_LIST_WIDTH_KEY));
   useEffect(() => saveListWidth(listWidth, GRAPH_LIST_WIDTH_KEY), [listWidth]);
-  const v = useVirtualizer({ count: rows.length, getScrollElement: () => scroller.current, estimateSize: () => ROW, overscan: 10, useFlushSync: false, initialRect: { width: 0, height: window.innerHeight },
-    // Zero size (jsdom, a hidden tab) keeps the last size.
-    observeElementRect: (inst, cb) => observeElementRect(inst, (r) => void (r.height && cb(r))),
-  });
-  useEffect(() => v.measure(), [ROW]);
-  const items = v.getVirtualItems();
-  const last = items.at(-1)?.index ?? -1;
-  useEffect(() => {
-    if (more && !loading && last >= rows.length - 20) loadMore();
-  }, [last, more, loading, rows.length]);
+  const rowsApi = useRef<CommitRowsApi>(null);
   const pick = useCallback((hash: string) => setSelected(hash), []);
   const select = (i: number) => {
     const c = commits[Math.max(0, Math.min(i, commits.length - 1))];
     if (!c) return;
     setSelected(c.hash);
-    v.scrollToIndex(commits.indexOf(c), { align: "auto" });
+    rowsApi.current?.scrollToIndex(commits.indexOf(c));
   };
   const onKey = (e: React.KeyboardEvent) => {
     const next = { ArrowDown: index + 1, ArrowUp: index < 0 ? 0 : index - 1, Home: 0, End: commits.length - 1 }[e.key];
@@ -367,12 +386,7 @@ export function GraphPanel({ client, cwd, hidden = false, exact = false, onRefre
               className="min-h-0 flex-1 overflow-auto outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
               data-testid="commit-list"
             >
-              <div className="relative w-full" style={{ height: v.getTotalSize() }}>
-                {items.map((it) => {
-                  const c = commits[it.index]!;
-                  return <CommitRow key={c.hash} c={c} row={rows[it.index]!} start={it.start} on={c.hash === selected} filtered={filtered} h={row} setsize={more ? -1 : commits.length} posinset={it.index + 1} onPick={pick} />;
-                })}
-              </div>
+              <CommitRows scroller={scroller} api={rowsApi} commits={commits} rows={rows} selected={selected} filtered={filtered} h={row} more={more} canLoad={more && !loading} onLoadMore={loadMore} onPick={pick} />
             </div>
             </BranchMenu>
             {loading && <p className="absolute right-3 bottom-2 rounded bg-card px-2 text-muted-foreground text-xs">{tr("files.graph.loading")}</p>}

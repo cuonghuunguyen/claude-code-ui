@@ -13,6 +13,11 @@ import { forgetRemoteOps } from "./git-remote-ops.ts";
 import { askPanel } from "./panel-ask.ts";
 import { focusCommit } from "./graph-focus.ts";
 
+const renders = vi.hoisted(() => ({ popup: 0 }));
+vi.mock("./git-branch-popup.tsx", async (orig) => {
+  const m = await orig<typeof import("./git-branch-popup.tsx")>();
+  return { ...m, BranchPopup: (p: Parameters<typeof m.BranchPopup>[0]) => (renders.popup++, <m.BranchPopup {...p} />) };
+});
 vi.mock("@pierre/diffs/react", () => ({ MultiFileDiff: () => <div data-testid="pierre-diff" /> }));
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 globalThis.ResizeObserver ??= class {
@@ -145,6 +150,20 @@ it("renders 1000 commits virtualized: under 60 row elements", async () => {
   await mount(fake(history(1000), [], 1000));
   expect(rowEls().length).toBeGreaterThan(0);
   expect(rowEls().length).toBeLessThan(60);
+});
+
+it("scrolling the commit list re-renders the rows only, not the branch popup", { tags: ["regression"] }, async () => {
+  await mount(fake(history(1000), [], 1000));
+  const first = () => rowEls()[0]!.getAttribute("data-hash");
+  const [before, popups] = [first(), renders.popup];
+  for (let k = 1; k <= 5; k++)
+    await act(async () => {
+      list().scrollTop = k * 28 * 40;
+      list().dispatchEvent(new Event("scroll"));
+    });
+  await flush();
+  expect(first()).not.toBe(before);
+  expect(renders.popup).toBe(popups);
 });
 
 it("loads the next page when scrolled near the end", async () => {
