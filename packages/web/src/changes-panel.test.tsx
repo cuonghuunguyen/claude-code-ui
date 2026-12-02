@@ -11,6 +11,7 @@ import { changesFocus, resetChangesFocusForTests } from "./changes-focus.ts";
 import { getRepoChoice, setRepoChoice } from "./repo-choice.ts";
 import type { connect } from "./client.ts";
 import { loadDiffMode, saveDiffMode, sessionDiffChoice } from "./diff-mode.ts";
+import { forgetRemoteOps, runRemoteOp } from "./git-remote-ops.ts";
 import { resetPageForTests, setRecommendationHost } from "./recommendations.ts";
 import { applyEvent, emptySession, type SessionView } from "./store.ts";
 
@@ -73,7 +74,7 @@ const el = document.createElement("div");
 document.body.append(el);
 const root = createRoot(el);
 // Most tests here read the session changes; the app default is Uncommitted.
-beforeEach(() => saveDiffMode("session"));
+beforeEach(() => (saveDiffMode("session"), forgetRemoteOps()));
 afterEach(() => {
   act(() => root.render(null));
   narrow = false;
@@ -1092,11 +1093,6 @@ const nested = (top: string, rel: string, parent: string, extra: Partial<GitRepo
 const submodule = (top: string, rel: string, extra: Partial<GitRepo> = {}): GitRepo => ({ ...nested(top, rel, top), kind: "submodule", ...extra });
 const R = (list: GitRepo[] | null, projectKey = "/p"): React.ComponentProps<typeof ChangesPanel>["repos"] => ({ list, projectKey });
 const selector = () => el.querySelector<HTMLElement>("[data-testid=repo-selector]");
-// Switching to a repository whose remote-operation counter differs (module state of an earlier test) bumps the reload counter once: that read is legitimately fresh.
-const withoutFresh = (m: unknown) => {
-  const { fresh: _fresh, ...rest } = m as { fresh?: boolean };
-  return rest;
-};
 const pickRepo = async (rel: string) => {
   await act(async () => selector()!.click());
   await flush();
@@ -1181,12 +1177,26 @@ describe("repository selector", () => {
     expect(rows()).toEqual(["Modified x.ts, +1 -1"]);
     await pickRepo("libs/lib");
     expect(getRepoChoice("/p")).toBe("libs/lib");
-    expect(withoutFresh(gitCalls(client, "git.diff").at(-1))).toEqual({ type: "git.diff", cwd: "/p/libs/lib", exact: true, base: "head" });
+    expect(gitCalls(client, "git.diff")).toEqual([
+      { type: "git.diff", cwd: "/p", exact: true, base: "head" },
+      { type: "git.diff", cwd: "/p/libs/lib", exact: true, base: "head" },
+    ]);
     expect(rows()).toEqual(["Modified libs/lib/a.txt, +1 -1", "Modified libs/lib/pic.png"]);
     expect(gitCalls(client, "git.fileAt")).toContainEqual({ type: "git.fileAt", cwd: "/p/libs/lib", exact: true, hash: BASE, path: "a.txt" });
     await act(async () => el.querySelectorAll<HTMLElement>("[data-testid=changed-file]")[1]!.click());
     await flush();
     expect(gitCalls(client, "fs.media").find((m) => m.hash)).toMatchObject({ cwd: "/p/libs/lib", exact: true, hash: BASE, path: "pic.png" });
+  });
+
+  it("a switch to a repository with an earlier push or fetch sends one git.diff, not two (regression)", async () => {
+    saveDiffMode("uncommitted");
+    const client = fakeClient(files, { diffs, at });
+    runRemoteOp(client, { type: "git.fetch", cwd: "/p/libs/lib", exact: true } as never, "ok", "running");
+    await flush();
+    await act(async () => root.render(panel(client, { repos: R(two) })));
+    await flush();
+    await pickRepo("libs/lib");
+    expect(gitCalls(client, "git.diff").filter((c) => c.cwd === "/p/libs/lib")).toHaveLength(1);
   });
 
   it("Against branch after a switch drops the previous ref and lists the new repository's branches", async () => {
@@ -1361,7 +1371,7 @@ describe("submodule and nested repository rows", () => {
     await act(async () => btn.click());
     await flush();
     expect(getRepoChoice("/p")).toBe("libs/lib");
-    expect(withoutFresh(gitCalls(client, "git.diff").at(-1))).toEqual({ type: "git.diff", cwd: "/p/libs/lib", exact: true, base: "head" });
+    expect(gitCalls(client, "git.diff").at(-1)).toEqual({ type: "git.diff", cwd: "/p/libs/lib", exact: true, base: "head" });
     expect(rows()).toEqual(["Modified libs/lib/a.txt, +1 -1"]);
     expect(selector()!.getAttribute("aria-label")).toBe("Repository: lib, branch dev");
   });
@@ -1376,7 +1386,7 @@ describe("submodule and nested repository rows", () => {
     await act(async () => el.querySelector<HTMLElement>("[data-testid=show-repo-changes]")!.click());
     await flush();
     const last = gitCalls(client, "git.diff").at(-1)!;
-    expect(withoutFresh(last)).toEqual({ type: "git.diff", cwd: "/p/libs/lib", exact: true, base: "branch" });
+    expect(last).toEqual({ type: "git.diff", cwd: "/p/libs/lib", exact: true, base: "branch" });
   });
 
   it("no Show changes button for an outsideRoots or unlisted submodule", async () => {
