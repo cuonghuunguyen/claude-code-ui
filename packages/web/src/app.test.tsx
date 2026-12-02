@@ -5238,6 +5238,23 @@ describe("Aside popup (GH-465)", () => {
     await press({ key: "1", code: "Digit1", altKey: true });
     expect(popup(), "back with its owner").not.toBeNull();
   });
+  it("Quote of a selection in the aside's timeline goes into the aside's prompt box, not the main one", { tags: ["regression"] }, async () => {
+    Range.prototype.getBoundingClientRect = () => new DOMRect(100, 200, 80, 20);
+    await typeInto("/btw which file?");
+    await act(async () => emit({ type: "event", sessionId: AS, seq: 1, part: { type: "assistant_text", id: "a1", text: "Alpha beta", streaming: false } }));
+    // Markdown renders late and a re-render drops the selection: select again until the button shows.
+    for (let i = 0; i < 40 && !document.querySelector('[data-testid="quote-button"]'); i++) {
+      const p = popup()?.querySelector('[data-testid="assistant-text"] p');
+      if (p) document.getSelection()!.selectAllChildren(p);
+      await act(async () => {
+        document.dispatchEvent(new Event("selectionchange"));
+        await new Promise((r) => setTimeout(r, 160));
+      });
+    }
+    await act(async () => document.querySelector<HTMLElement>('[data-testid="quote-button"]')!.click());
+    expect(popup()!.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')!.value).toBe("> Alpha beta\n\n");
+    expect(el.querySelector<HTMLTextAreaElement>('[data-testid="session-area"] textarea[aria-label="Prompt"]')!.value).toBe("");
+  });
 });
 
 describe("GH-397 Terminal in the main area", () => {

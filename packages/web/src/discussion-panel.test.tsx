@@ -101,6 +101,10 @@ it("Send update shows only after an edit since sent and sends discussion.update"
   const fresh = disc([point({ status: "done", outcome: "Same", sentOutcome: "Same" })], { state: "sent", sentAt: 1 });
   const el = await render(panel(fresh, request));
   expect(buttonNamed(el, /^Send update$/)).toBeUndefined();
+  // Nothing left to send: the panel folds to its header (the announce row lists the outcomes); Show points unfolds it.
+  expect(el.textContent).not.toContain("Same");
+  await click(buttonNamed(el, /^Show points$/));
+  expect(el.textContent).toContain("Same");
   unmount();
   const edited = disc([point({ status: "done", outcome: "New", sentOutcome: "Old" })], { state: "sent", sentAt: 1 });
   const el2 = await render(panel(edited, request));

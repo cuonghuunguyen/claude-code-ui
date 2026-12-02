@@ -4547,11 +4547,14 @@ export function App() {
                     {draft ? (
                       <DraftPointBody initial={draft.text} onText={(text) => setAsides((l) => l.map((x) => (x.id === a.id && x.draft ? { ...x, draft: { ...x.draft, text } } : x)))} onSend={(text) => sendPointDraft(a.id, text)} />
                     ) : s && v ? (
-                      renderTab(a.id, s, v, optimistic[a.id], {
+                      <QuoteContext value={(q) => setDockInsert((m) => ({ ...m, [a.id]: q }))}>
+                      {renderTab(a.id, s, v, optimistic[a.id], {
                         active: asideFocused === a.id,
                         aside: true,
                         scrollKey: 0,
-                        insert: undefined,
+                        // A quote from the aside's own timeline goes into the aside's prompt box (same map as docked sessions).
+                        insert: dockInsert[a.id],
+                        onInserted: () => setDockInsert((m) => without(m, a.id)),
                         rewindTo: undefined,
                         revealHit: undefined,
                         run: undefined,
@@ -4562,7 +4565,8 @@ export function App() {
                         onQuickCompact: undefined,
                         onMode: (mode) => (setAsides((l) => l.map((x) => (x.id === a.id ? { ...x, readOnly: false } : x))), configure({ type: "session.setPermissionMode", sessionId: a.id, mode })),
                         onPrompt: (text, images) => (isClearCommand(text) ? notHere() : sendPrompt(a.id, text, images)),
-                      })
+                      })}
+                      </QuoteContext>
                     ) : (
                       failedTabs.has(a.id) ? <p className="m-auto text-muted-foreground text-sm">{tr("app.main.loading")}</p> : <SessionSkeleton session={s} />
                     )}
@@ -4837,8 +4841,12 @@ export function App() {
         onQuote={(q) => {
           // GH-503: a selection inside a docked timeline quotes into that session's prompt box.
           const node = window.getSelection()?.anchorNode;
-          const dockedId = (node instanceof Element ? node : node?.parentElement)?.closest<HTMLElement>("[data-docked-session]")?.dataset.dockedSession;
-          if (dockedId) dockCtl(dockedId).quote(q);
+          const el = node instanceof Element ? node : node?.parentElement;
+          // A selection inside an aside popup quotes into the aside's prompt box.
+          const asideId = el?.closest<HTMLElement>("[data-aside-popup]")?.dataset.asideId;
+          const dockedId = el?.closest<HTMLElement>("[data-docked-session]")?.dataset.dockedSession;
+          if (asideId) setDockInsert((m) => ({ ...m, [asideId]: q }));
+          else if (dockedId) dockCtl(dockedId).quote(q);
           else (setInsert(q), setPane("session"));
         }}
       />

@@ -926,6 +926,8 @@ export default {
   "app.discussion.heading": "Thảo luận · {count} điểm",
   "app.discussion.state.ending": "Đang viết kết quả, sẽ gửi khi xong",
   "app.discussion.state.sent": "Đã gửi {time}",
+  "app.discussion.showPoints": "Hiện các điểm",
+  "app.discussion.hidePoints": "Ẩn các điểm",
   "app.discussion.wholeReply": "Toàn bộ câu trả lời",
   "app.discussion.excerptMissing": "Không thấy đoạn trích trong câu trả lời",
   "app.discussion.status.open": "Đang mở",

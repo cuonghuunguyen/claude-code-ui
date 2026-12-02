@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createSettings } from "../src/settings.ts";
-import { sanitizeDiscussions, announceText, changedSinceSent, checkCarry, checkPoint, discussionsOk, includable, newPoint, openOf, outcomePrompt, pointFrame, settled, updateText } from "../src/discussions.ts";
+import { sanitizeDiscussions, announceText, changedSinceSent, checkCarry, checkPoint, discussionsOk, includable, newPoint, openOf, outcomePrompt, POINT_GUIDE, pointFrame, settled, updateText } from "../src/discussions.ts";
 
 const disc = (over: Partial<Discussion> = {}): Discussion => ({
   id: "d1", partId: "m1:0", at: 1, title: "Reply", state: "active",
@@ -37,7 +37,8 @@ describe("prompts", () => {
   });
   it("point frame: excerpt, or the whole reply cut to 4000", () => {
     expect(pointFrame("p", { quote: "the quote", prefix: "", suffix: "" }, "ignored", "why?")).toContain('"""\nthe quote\n"""');
-    expect(pointFrame("p", undefined, "x".repeat(5000), "why?").length).toBeLessThan(4300);
+    expect(pointFrame("p", undefined, "x".repeat(5000), "why?").length).toBeLessThan(4300 + POINT_GUIDE.length);
+    expect(pointFrame("p", undefined, "r", "why?")).toContain(`${POINT_GUIDE}\nThe user's question:\nwhy?`);
   });
 });
 

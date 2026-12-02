@@ -924,6 +924,8 @@ export default {
   "app.discussion.heading": {"one": "Discussion · {count} point", "other": "Discussion · {count} points"},
   "app.discussion.state.ending": "Sends when outcomes are ready",
   "app.discussion.state.sent": "Sent {time}",
+  "app.discussion.showPoints": "Show points",
+  "app.discussion.hidePoints": "Hide points",
   "app.discussion.wholeReply": "Whole reply",
   "app.discussion.excerptMissing": "Excerpt not found in this reply",
   "app.discussion.status.open": "Open",

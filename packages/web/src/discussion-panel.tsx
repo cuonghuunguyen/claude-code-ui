@@ -144,6 +144,11 @@ export function DiscussionPanel({ discussion: d, request, onOpenPoint, onNotice 
   // One polite phrase per change: an outcome that became ready or failed.
   const seen = useRef(new Map(d.points.map((p) => [p.id, p.status])));
   const [live, setLive] = useState("");
+  // A sent Discussion with nothing left to send folds to its header: the announce row under the reply already lists the outcomes.
+  const quiet = d.state === "sent" && d.sentAt !== undefined && !d.points.some((p) => editedSinceSent(d, p)) && !canSendOutcomes(d);
+  const [expanded, setExpanded] = useState(false);
+  const folded = quiet && !expanded;
+  const listId = useId();
   useEffect(() => {
     d.points.forEach((p, i) => {
       const before = seen.current.get(p.id);
@@ -166,11 +171,16 @@ export function DiscussionPanel({ discussion: d, request, onOpenPoint, onNotice 
           </Button>
         )}
         <span className="ml-auto text-[11px] text-muted-foreground max-md:hidden">{tr("app.discussion.counts", { done: c.done, open: c.open + c.summarizing + c.failed, skipped: c.skipped })}</span>
+        {quiet && (
+          <Button variant="ghost" size="sm" className={BTN} aria-expanded={expanded} aria-controls={listId} aria-label={tr(expanded ? "app.discussion.hidePoints" : "app.discussion.showPoints")} title={tr(expanded ? "app.discussion.hidePoints" : "app.discussion.showPoints")} onClick={() => setExpanded(!expanded)}>
+            {expanded ? <ChevronUpIcon aria-hidden /> : <ChevronDownIcon aria-hidden />}
+          </Button>
+        )}
       </div>
       <div role="status" aria-atomic="true" className="sr-only">
         {live}
       </div>
-      {whole.length > 0 && (
+      {!folded && whole.length > 0 && (
         <div className="flex flex-wrap gap-1.5" data-testid="whole-reply-chips">
           {whole.map((p) => (
             <button
@@ -191,8 +201,8 @@ export function DiscussionPanel({ discussion: d, request, onOpenPoint, onNotice 
       {pop && pointOpen && (
         <OutcomePopover point={pointOpen} rect={pop.rect} discussion={d} request={request} onOpen={() => (setPop(undefined), onOpenPoint(pointOpen))} onClose={() => setPop(undefined)} onNotice={onNotice} keep={() => {}} />
       )}
-      <ul className="flex flex-col gap-2">
-        {d.points.map((p, i) => (
+      <ul id={listId} hidden={folded} className="flex flex-col gap-2">
+        {!folded && d.points.map((p, i) => (
           <PointRow key={p.id} n={i + 1} d={d} p={p} request={request} onOpen={() => onOpenPoint(p)} onNotice={onNotice} />
         ))}
       </ul>

@@ -93,10 +93,19 @@ export const newPoint = (id: string, sessionId: string, anchor: DiscussionAnchor
   id, at: now, sessionId, ...(from ? { from } : {}), status: "open", title: text.trim().split("\n")[0]!.slice(0, 200), ...(anchor ? { anchor } : {}),
 });
 
-/** The Point's first prompt: the tag line, the anchor and the question. The daemon builds it; `reply` is the whole reply text when the Point has no excerpt (cut to 4000). */
+/** How the Point session behaves: discussion only, the decisions reach the main session as the Outcome. */
+export const POINT_GUIDE = [
+  "You are in a discussion about this point only. When it ends, its decisions go back to the main session as a short outcome.",
+  "- Discuss: explain, give options with trade-offs, recommend one, ask the user when the choice is theirs.",
+  "- Stay on this point. Do not continue the main task.",
+  "- Do not edit files, commit or run commands that change state. Reading and searching to check facts is allowed.",
+  "- Keep answers short.",
+].join("\n");
+
+/** The Point's first prompt: the tag line, the anchor, the guide and the question. The daemon builds it; `reply` is the whole reply text when the Point has no excerpt (cut to 4000). The web shows only the text after "The user's question:". */
 export function pointFrame(pointId: string, anchor: DiscussionAnchor | undefined, reply: string | undefined, text: string): string {
   const about = anchor ? anchor.quote : (reply ?? "").slice(0, 4000);
-  return [`<claude-ui-point id="${pointId.replace(/"/g, "")}"/>`, "Side discussion about this part of your reply:", about ? `"""\n${about}\n"""` : "(the whole reply)", "The user's question:", text].join("\n");
+  return [`<claude-ui-point id="${pointId.replace(/"/g, "")}"/>`, "Side discussion about this part of your reply:", about ? `"""\n${about}\n"""` : "(the whole reply)", POINT_GUIDE, "The user's question:", text].join("\n");
 }
 
 /** The outcome turn's prompt (Point session). */
