@@ -14,7 +14,7 @@ import { lastEntryTime, mapLimit } from "./session-scan.ts";
 import { Session, transcriptModel, type SessionSettings, type Transcript } from "./session.ts";
 import { interleaveRuns } from "./transcript.ts";
 import { capOf, fitCap, writeDigestFiles } from "./quick-compact.ts";
-import { claudeDigestEvents, claudeSummarise, inPlaceRows } from "./quick-compact-claude.ts";
+import { claudeDigestEvents, claudeSummarise, inPlaceRows, nameRows } from "./quick-compact-claude.ts";
 
 /** A Claude session id is a UUID: it becomes a transcript file name, so only this shape does. */
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -337,7 +337,7 @@ export function createClaudeCatalogue(ctx: CatalogueContext, d: ClaudeDeps): Eng
           return {
             digest: digest.text,
             append: async () => {
-              const rows = inPlaceRows({ id: source.id, cwd: dir, lastUuid: await lastChainUuid(file), digest: digest.text, preTokens: usage?.totalTokens ?? Math.round(digest.tokens), now: new Date(), boundary });
+              const rows = inPlaceRows({ id: source.id, cwd: dir, lastUuid: await lastChainUuid(file), digest: digest.text, preTokens: usage?.totalTokens ?? Math.round(digest.tokens), now: new Date(), boundary, names: await nameRows(file) });
               await appendFile(file, rows.text);
               return rows;
             },

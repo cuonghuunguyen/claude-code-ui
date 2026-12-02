@@ -6,7 +6,7 @@ import { getSessionInfo, getSessionMessages } from "@anthropic-ai/claude-agent-s
 import { transcriptFile } from "./claude-catalogue.ts";
 import type { SessionMessage } from "@anthropic-ai/claude-agent-sdk";
 import { describe, expect, it } from "vitest";
-import { claudeDigestEvents, inPlaceRows } from "./quick-compact-claude.ts";
+import { claudeDigestEvents, inPlaceRows, nameRows } from "./quick-compact-claude.ts";
 
 const row = (type: "user" | "assistant", content: unknown, more: object = {}) => ({ type, uuid: "u", session_id: "s", parent_tool_use_id: null, parent_agent_id: null, message: { role: type, content }, ...more }) as unknown as SessionMessage;
 
@@ -57,6 +57,40 @@ describe("quick compact in place rows", () => {
       expect(JSON.stringify(main)).not.toContain("OLD");
       expect(main[0]).toMatchObject({ type: "user", isCompactSummary: true, message: { content: "DIGEST" } });
       expect(main.at(-1)?.type).toBe("assistant");
+    } finally {
+      if (prev === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+      else process.env.CLAUDE_CONFIG_DIR = prev;
+    }
+  });
+});
+
+describe("quick compact in place, session list", () => {
+  it("keeps a session without a first prompt listed when the digest is over the SDK's 64 KB tail", async () => {
+    const config = mkdtempSync(join(tmpdir(), "qc-title-"));
+    const prev = process.env.CLAUDE_CONFIG_DIR;
+    process.env.CLAUDE_CONFIG_DIR = config;
+    try {
+      const cwd = join(config, "proj");
+      const id = "11111111-2222-4333-8444-777777777777";
+      const file = transcriptFile(join(config, "projects"), cwd, id);
+      mkdirSync(dirname(file), { recursive: true });
+      const base = { isSidechain: false, userType: "external", cwd, sessionId: id };
+      // A first prompt the SDK does not take as a title (a tag), named only by rows near the end.
+      const old = [
+        { parentUuid: null, ...base, type: "user", uuid: "u1", timestamp: new Date(0).toISOString(), message: { role: "user", content: "<notice>start</notice>" } },
+        // Over the SDK's 64 KB head: the title rows below are only in the tail.
+        { parentUuid: "u1", ...base, type: "assistant", uuid: "a1", timestamp: new Date(1).toISOString(), message: { id: "m1", model: "x", role: "assistant", type: "message", stop_reason: "end_turn", content: [{ type: "text", text: "ok ".repeat(30_000) }] } },
+        { type: "custom-title", customTitle: "My session", sessionId: id },
+        { type: "last-prompt", lastPrompt: "the last prompt", leafUuid: "a1", sessionId: id },
+      ];
+      writeFileSync(file, old.map((r) => `${JSON.stringify(r)}\n`).join(""));
+      let last = "a1";
+      for (let i = 0; i < 3; i++) {
+        const rows = inPlaceRows({ id, cwd, lastUuid: last, digest: "D".repeat(70 * 1024), preTokens: 5, now: new Date(10 + i), names: await nameRows(file) });
+        appendFileSync(file, rows.text);
+        last = rows.ack;
+      }
+      expect(await getSessionInfo(id, { dir: cwd })).toMatchObject({ sessionId: id, customTitle: "My session" });
     } finally {
       if (prev === undefined) delete process.env.CLAUDE_CONFIG_DIR;
       else process.env.CLAUDE_CONFIG_DIR = prev;

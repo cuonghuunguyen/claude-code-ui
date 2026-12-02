@@ -1,5 +1,7 @@
 // Quick compact, Claude Code side (docs/spec.md "Quick compact"): the SDK main chain as digest events, the three rows of an in-place compact, the Haiku summariser.
 import { randomUUID } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { createInterface } from "node:readline";
 import { query as sdkQuery, type SessionMessage } from "@anthropic-ai/claude-agent-sdk";
 import { claudeEnv } from "./claude-env.ts";
 import { foldDigest, stripText, summarySystem, type DigestEvent, type Summarise } from "./quick-compact.ts";
@@ -71,8 +73,9 @@ function ackRow(o: { parentUuid: string; uuid: string; messageId: string; timest
  * The three rows a quick compact in place appends to the session's transcript, in the shape the CLI 2.1.323 writes for `/compact`: the `compact_boundary`
  * (chain cut: `parentUuid` null, `logicalParentUuid` the last row), the `isCompactSummary` user row with the digest, and the ack. The CLI resumes at the
  * last row: it loads from the summary on. `lastUuid`: the last chain row of the file (undefined for an empty one). Three JSONL lines; `uuids` in row order.
+ * `names` (`nameRows`) follow the ack: the SDK names a session from the last 64 KB of its file, which a large digest alone fills.
  */
-export function inPlaceRows(o: { id: string; cwd: string; lastUuid?: string; digest: string; preTokens: number; now: Date; boundary?: string; uuid?: () => string }): { text: string; boundary: string; summary: string; ack: string } {
+export function inPlaceRows(o: { id: string; cwd: string; lastUuid?: string; digest: string; preTokens: number; now: Date; boundary?: string; uuid?: () => string; names?: readonly object[] }): { text: string; boundary: string; summary: string; ack: string } {
   const uuid = o.uuid ?? randomUUID;
   const boundary = o.boundary ?? uuid();
   const [summary, ack] = [uuid(), uuid()] as const;
@@ -82,8 +85,34 @@ export function inPlaceRows(o: { id: string; cwd: string; lastUuid?: string; dig
     { parentUuid: null, ...(o.lastUuid && { logicalParentUuid: o.lastUuid }), ...base, type: "system", subtype: "compact_boundary", content: "Conversation compacted", isMeta: false, timestamp: at(0), uuid: boundary, level: "info", compactMetadata: { trigger: "manual", preTokens: o.preTokens } },
     { parentUuid: boundary, ...base, type: "user", message: { role: "user", content: o.digest }, isVisibleInTranscriptOnly: true, isCompactSummary: true, uuid: summary, timestamp: at(1) },
     ackRow({ parentUuid: summary, uuid: ack, messageId: uuid(), timestamp: at(2), base }),
+    ...(o.names ?? []),
   ];
   return { text: rows.map((r) => `${JSON.stringify(r)}\n`).join(""), boundary, summary, ack };
+}
+
+/** Row types the SDK names a session by, read from the file's last 64 KB (`listSessions`, `getSessionInfo`). */
+const NAME_TYPES = ["custom-title", "ai-title", "last-prompt"] as const;
+
+/** The last row of each NAME_TYPES type in `file`, in file order; [] when the file cannot be read. Re-appended after a compact (`inPlaceRows` `names`). */
+export async function nameRows(file: string): Promise<object[]> {
+  const last = new Map<string, { at: number; row: object }>();
+  const needles = NAME_TYPES.map((t) => `"type":"${t}"`);
+  let n = 0;
+  try {
+    for await (const line of createInterface({ input: createReadStream(file, "utf8"), crlfDelay: Infinity })) {
+      n++;
+      if (!needles.some((x) => line.includes(x))) continue;
+      try {
+        const row = JSON.parse(line) as { type?: string };
+        if (NAME_TYPES.includes(row.type as never)) last.set(row.type!, { at: n, row });
+      } catch {
+        // A line that is no JSON.
+      }
+    }
+  } catch {
+    return [];
+  }
+  return [...last.values()].sort((a, b) => a.at - b.at).map((x) => x.row);
 }
 
 export const SUMMARY_TIMEOUT_MS = 120_000;
