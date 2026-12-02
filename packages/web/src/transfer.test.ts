@@ -1,7 +1,7 @@
 // @module-tag user-visible
 import { describe, expect, it } from "vitest";
 import { CHUNK_BYTES } from "@claude-ui/protocol";
-import { planPaste, runTransfer, type Item, type Send } from "./transfer.ts";
+import { planPaste, readFileBlob, runTransfer, type Item, type Send } from "./transfer.ts";
 
 type Node = { kind: "file"; data: string } | { kind: "dir" } | { kind: "link"; target: string };
 const dirOf = (p: string) => p.slice(0, p.lastIndexOf("/")) || "/";
@@ -317,5 +317,13 @@ describe("planPaste (GH-555)", () => {
     expect(planPaste([many], t, "copy").refused).toEqual([{ name: "", code: "too_many" }]);
     const huge: Item = { kind: "browser", name: "h", isDir: false, items: [{ rel: "", kind: "file", size: 513 * 1024 * 1024 }] };
     expect(planPaste([huge], t, "copy")).toEqual({ items: [], refused: [{ name: "", code: "too_large" }] });
+  });
+});
+
+describe("readFileBlob", () => {
+  it("reads a file over several chunks into one Blob", async () => {
+    const text = "x".repeat(CHUNK_BYTES + 5);
+    const send = (async (m: { path: string; offset: number; length: number }) => ({ data: btoa(text.slice(m.offset, m.offset + m.length)), size: text.length })) as unknown as Send;
+    expect(await (await readFileBlob(send, "ssh:box", "/a.txt")).text()).toBe(text);
   });
 });
