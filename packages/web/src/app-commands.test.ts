@@ -24,6 +24,7 @@ const ctx = (over: Partial<CommandContext> = {}): CommandContext => ({
   selectTab: vi.fn(),
   closeTab: vi.fn(),
   quickOpen: vi.fn(),
+  openPath: vi.fn(),
   findInFiles: vi.fn(),
   replaceInFiles: vi.fn(),
   toggleSidebar: vi.fn(),
@@ -64,6 +65,7 @@ it("lists the issue's commands with shortcuts, then the sessions", () => {
   expect(items.map((i) => [i.id, i.keys])).toEqual([
     ["session.new", "mod+shift+s"],
     ["file.open", "mod+p"],
+    ["file.openPath", undefined],
     ["find.files", "mod+shift+f"],
     ["replace.files", undefined],
     ["tab.next", "mod+alt+arrowright"],
@@ -166,7 +168,7 @@ it("rewind lists prompts newest first; hidden while a turn runs, when Stop shows
 
 it("without a shown session only the app-level commands remain", () => {
   const items = appCommands(ctx({ session: undefined, panels: false, canQuickOpen: false, tabs: ["new"], activeId: "new", sessions: [] }));
-  expect(items.map((i) => i.id)).toEqual(["session.new", "tab.close", "tab.goto1", "tab.gotoLast", "shortcuts.open", "settings.open", "guide.start", "tips.reset", "sidebar.toggle", "signal.toggle", "layout.reset"]);
+  expect(items.map((i) => i.id)).toEqual(["session.new", "file.openPath", "tab.close", "tab.goto1", "tab.gotoLast", "shortcuts.open", "settings.open", "guide.start", "tips.reset", "sidebar.toggle", "signal.toggle", "layout.reset"]);
 });
 
 it("find.files needs canQuickOpen and runs findInFiles", () => {

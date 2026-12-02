@@ -1771,6 +1771,24 @@ describe("daemon", () => {
     expect(readFileSync(join(dir, "chart.html"), "utf8")).toBe("<b>chart</b>");
   });
 
+  it("fs.outside: an outside file is read only after a grant from a local browser; write, list and history stay refused (GH-1112)", async () => {
+    const out = realpathSync(mkdtempSync(join(tmpdir(), "grant-out-")));
+    const file = join(out, "b.txt");
+    writeFileSync(file, "outside text");
+    const c = await client();
+    expect(await c.request({ type: "fs.read", path: file })).toMatchObject({ code: "path_not_allowed" });
+    expect(await c.request({ type: "fs.outside", path: file })).toMatchObject({ result: { path: file, kind: "file", state: "ask" } });
+    expect(await c.request({ type: "fs.read", path: file })).toMatchObject({ code: "path_not_allowed" });
+    expect(await c.request({ type: "fs.outside", path: file, grant: true })).toMatchObject({ result: { state: "granted" } });
+    expect(await c.request({ type: "fs.read", path: file })).toMatchObject({ result: { content: "outside text" } });
+    expect(await c.request({ type: "fs.write", path: file, content: "changed", baseMtime: 0 })).toMatchObject({ type: "error" });
+    expect(readFileSync(file, "utf8")).toBe("outside text");
+    expect(await c.request({ type: "fs.list", path: out })).toMatchObject({ type: "error" });
+    expect(await c.request({ type: "history.list", path: file })).toMatchObject({ code: "path_not_allowed" });
+    expect(await c.request({ type: "fs.outside", path: out, grant: true })).toMatchObject({ code: "not_a_file" });
+    if (process.platform === "win32") expect(await c.request({ type: "fs.outside", path: "\\\\server\\share\\a.txt" })).toMatchObject({ code: "path_not_allowed" });
+  });
+
   it("two consecutive saves with the returned mtime both succeed; fs.write keeps the inode, leaves no tail bytes, and refuses a directory; fs.read keeps a BOM, CRLF and a missing final newline byte for byte", async () => {
     {
       const file = join(webRoot, "proj", "twice.txt");

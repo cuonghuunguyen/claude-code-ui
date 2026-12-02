@@ -131,11 +131,30 @@ describe("fs.openExternal in a WSL daemon (winPath)", () => {
       { cmd: "/bin/code", args: [root, a] },
     ]);
   });
+  it("a request the Hub forwards to this side daemon is not the browser's own: fs.outside is not_local and a file stays unreadable (GH-1112)", async () => {
+    const req = virtual(wsl);
+    const file = join(outside, "o.txt");
+    expect(await req({ type: "fs.outside", path: file, grant: true })).toMatchObject({ type: "error", code: "not_local" });
+    expect(await req({ type: "fs.read", path: file })).toMatchObject({ type: "error", code: "path_not_allowed" });
+  });
   it("a winPath failure is open_failed and runs nothing", async () => {
     run.mockClear();
     winPath.mockRejectedValueOnce(new Error("wslpath: not found"));
     expect(await virtual(wsl)(open(join(root, "a.txt"), "reveal"))).toMatchObject({ type: "error", code: "open_failed", message: "wslpath: not found" });
     expect(run).not.toHaveBeenCalled();
+  });
+});
+
+describe("fs.outside from a browser that is not on the daemon machine (GH-1112)", () => {
+  it("not_local before any file check, and a local grant is not readable from there", async () => {
+    const local = await client(tailPort);
+    const remote = await client(tailPort, "box.tail1234.ts.net");
+    const file = join(outside, "o.txt");
+    expect(await remote({ type: "fs.outside", path: file, grant: true })).toMatchObject({ type: "error", code: "not_local" });
+    expect(await remote({ type: "fs.outside", path: join(outside, "missing.txt") })).toMatchObject({ type: "error", code: "not_local" });
+    expect(await local({ type: "fs.outside", path: file, grant: true })).toMatchObject({ type: "reply", result: { state: "granted" } });
+    expect(await local({ type: "fs.read", path: file })).toMatchObject({ type: "reply", result: { content: "x" } });
+    expect(await remote({ type: "fs.read", path: file })).toMatchObject({ type: "error", code: "path_not_allowed" });
   });
 });
 

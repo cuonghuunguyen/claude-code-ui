@@ -6838,3 +6838,15 @@ describe("plan meter of a Project that overrides the Claude account (GH-900)", (
     }
   });
 });
+
+it("phone: a standalone file tab shows its page when the remembered narrow pane is Files (GH-1112)", async () => {
+  width = 600;
+  localStorage.setItem("claude-ui.paneTabs", JSON.stringify({ side: "files", narrow: "files" }));
+  replies["fs.outside"] = { path: "/tmp/outside.ts", kind: "file", state: "inside" };
+  location.hash = "#open-file=%2Ftmp%2Foutside.ts";
+  await rerender();
+  await vi.waitFor(() => expect(el.querySelector('[data-pane-tab-body^="file:@"], [data-pane-tab-body*="outside.ts"]')).not.toBeNull(), { timeout: 10_000 });
+  const body = el.querySelector<HTMLElement>("[data-pane-tab-body]")!;
+  for (let n: HTMLElement | null = body; n && n !== el; n = n.parentElement) expect(n.className.split(/\s+/), n.className).not.toContain("hidden");
+  delete replies["fs.outside"];
+});

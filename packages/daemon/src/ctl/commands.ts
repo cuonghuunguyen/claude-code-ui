@@ -1,10 +1,10 @@
-// The client commands (docs/spec.md "CLI"): status, open, sessions, projects, workers. Text by default, `--json` for scripts.
+// The client commands (docs/spec.md "CLI"): status, open (also `open <path>`), sessions, projects, workers. Text by default, `--json` for scripts.
 // The token is never written to stdout or stderr except by `open --print`.
 import { spawn } from "node:child_process";
-import { realpathSync } from "node:fs";
+import { existsSync, realpathSync, statSync } from "node:fs";
 import { release } from "node:os";
-import { resolve } from "node:path";
-import type { AddonInfo, ListResult, SessionListItem } from "@claude-ui/protocol";
+import { isAbsolute, resolve } from "node:path";
+import type { AddonInfo, FsOutsideResult, ListResult, SessionListItem } from "@claude-ui/protocol";
 import type { Cli } from "../cli.ts";
 import { CtlError, pidAlive, probe, readToken, request, resolvePort, tokenPath } from "./connect.ts";
 import { readDaemonFile } from "./daemon-file.ts";
@@ -17,9 +17,14 @@ export type ClientIo = {
   stderr: (s: string) => void;
   /** Opens `url`; resolves "app" when the installed app took it (docs/spec.md "Launcher shortcut"), else the browser did. */
   openUrl: (url: string) => Promise<"app" | "browser" | void>;
+  /** The folder a relative `open` path resolves against; default `process.cwd()`. */
+  cwd?: string;
   /** Replaces the daemon's `session.list` reply (tests). */
   request?: () => Promise<ListResult>;
 };
+
+/** An `open` argument that names a path rather than a session id (a missing one is an error, not a session lookup). */
+const looksLikePath = (a: string) => isAbsolute(a) || /[/\\]/.test(a) || a.startsWith(".") || a.startsWith("~");
 
 type Client = Extract<Cli, { kind: "client" }>;
 
@@ -121,11 +126,29 @@ export async function runClient(cli: Client, io: ClientIo): Promise<number> {
       }
       case "open": {
         let target = `${url}#token=${token}`;
-        if (cli.sessionId) {
-          const found = (await list()).sessions.some((s) => s.id === cli.sessionId);
-          if (!found) throw new CtlError(1, "not_found", `no session ${cli.sessionId}`);
+        let opened = "";
+        const arg = cli.target;
+        const abs = arg === undefined ? undefined : resolve(io.cwd ?? process.cwd(), arg);
+        if (arg !== undefined && abs && existsSync(abs)) {
+          // A file or folder (GH-1112): the browser on this machine opens it; no token, like a session link.
+          const canon = realpathSync(abs);
+          if (statSync(canon).isDirectory()) {
+            const o = await request<FsOutsideResult>(port, token, { type: "fs.outside", path: canon });
+            if (o.state === "ask") throw new CtlError(1, "path_not_allowed", `${canon} is outside the allowed folders (--roots); a project must be inside them`);
+            target = `${url}#open-folder=${encodeURIComponent(o.path)}`;
+            opened = (await list()).projects.includes(o.path) ? `Opened project ${o.path}` : `Asked the browser to add ${o.path} as a project`;
+          } else {
+            target = `${url}#open-file=${encodeURIComponent(canon)}`;
+            opened = `Opened ${canon}`;
+          }
+        } else if (arg !== undefined && looksLikePath(arg)) {
+          throw new CtlError(2, "not_found", `no such file or folder: ${abs}`);
+        } else if (arg) {
+          const found = (await list()).sessions.some((s) => s.id === arg);
+          if (!found) throw new CtlError(1, "not_found", `no session ${arg}`);
           // The pairing fragment replaces the session fragment: a deep link opens in a browser that is already paired.
-          target = `${url}#${cli.sessionId}`;
+          target = `${url}#${arg}`;
+          opened = `Opened session ${arg}`;
         }
         if (cli.print) return out(target), 0;
         let where: "app" | "browser" | void;
@@ -135,7 +158,7 @@ export async function runClient(cli: Client, io: ClientIo): Promise<number> {
           throw new CtlError(1, "open_failed", `cannot open a browser: ${(e as Error).message}; use --print`);
         }
         const into = where === "app" ? "the app" : "the browser";
-        out(cli.sessionId ? `Opened session ${cli.sessionId} in ${into}.` : `Opened claude-ui in ${into}.`);
+        out(opened ? `${opened} in ${into}.` : `Opened claude-ui in ${into}.`);
         return 0;
       }
     }

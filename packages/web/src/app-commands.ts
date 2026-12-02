@@ -69,6 +69,8 @@ export type CommandContext = {
   splitPrev?: () => void;
   joinSplits?: () => void;
   quickOpen: () => void;
+  /** Asks for an absolute path and opens that file in a standalone tab (GH-1112). */
+  openPath: () => void;
   /** Opens Find in files (Ctrl+Shift+F), prefilled from the selection. */
   findInFiles: () => void;
   replaceInFiles: () => void;
@@ -186,6 +188,7 @@ export function appCommands(c: CommandContext): PaletteItem[] {
     c.newWorktree && cmd("worktree.new", t("app.cmd.worktreeNew"), c.newWorktree),
     c.cleanUp && cmd("cleanup.open", t("app.cmd.cleanupOpen"), c.cleanUp),
     c.canQuickOpen && cmd("file.open", t("app.cmd.fileOpen"), c.quickOpen),
+    cmd("file.openPath", t("app.cmd.fileOpenPath"), c.openPath),
     c.canQuickOpen && cmd("find.files", t("app.cmd.findFiles"), c.findInFiles),
     c.canQuickOpen && cmd("replace.files", t("app.cmd.replaceFiles"), c.replaceInFiles),
     c.tabs.length > 1 && cmd("tab.next", t("app.cmd.tabNext"), () => go(step(1))),

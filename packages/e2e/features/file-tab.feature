@@ -32,3 +32,19 @@ Feature: Open a single file as a tab (GH-399)
     When I open the tab switcher
     Then the tab switcher lists the file row "a.ts"
     And I capture "file-tab-phone"
+
+  Scenario: A file in no project opens in a standalone tab and stays after a reload
+    Given the viewport is 1440x900
+    And the run has the file "projects/loose/a.ts" with the text "export const loose = 1;"
+    And the app is open
+    When I open the file by path "projects/loose/a.ts"
+    Then the file tab "a.ts" shows the text "export const loose = 1;"
+    And the file tab "a.ts" has no session tab and no session actions
+    And I capture "file-tab-standalone"
+    When I open the file by path "projects/loose/a.ts"
+    Then there is one file tab "a.ts"
+    When I reload the page
+    Then the file tab "a.ts" shows the text "export const loose = 1;"
+    And I capture "file-tab-standalone-reload"
+    Given the viewport is 390x844
+    Then the page is exactly 390px wide

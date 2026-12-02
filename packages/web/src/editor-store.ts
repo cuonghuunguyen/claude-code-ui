@@ -42,6 +42,8 @@ export type OpenOptions = {
   outside?: boolean;
   /** A file tab (GH-399): the new tab is an item, pinned, and does not take Files' preview slot. */
   item?: boolean;
+  /** A file granted read-only outside the allowed folders (GH-1112): the editor is read-only and nothing saves. */
+  readOnly?: boolean;
 };
 
 const WRITE_DELAY_MS = 300;
@@ -204,7 +206,7 @@ export function createEditorStore(getClient: () => Client | undefined, storage: 
     set((s) => ({ ...s, error: undefined, sourceOnly: !o.line && s.sourceOnly === path ? undefined : s.sourceOnly }));
     // Answers come back in any order: only the latest open may take the preview slot and the focus.
     const seq = ++openSeq;
-    const make = (tab: Tab): Tab => ({ ...tab, ...(o.outside ? { outside: true } : {}), ...(o.item ? { item: true } : {}) });
+    const make = (tab: Tab): Tab => ({ ...tab, ...(o.outside ? { outside: true } : {}), ...(o.item ? { item: true } : {}), ...(o.readOnly ? { readOnly: true } : {}) });
     // An open tab (say, from another project's Files tab) a Read card now opens from outside this folder is listed by the file dialog.
     if (state.tabs[path]) setTabs((ts) => (ts[path] ? placeTab(o.outside ? { ...ts, [path]: { ...ts[path]!, outside: true } } : ts, o.outside ? { ...ts[path]!, outside: true } : ts[path]!, preview, scope) : ts));
     else {
@@ -250,7 +252,7 @@ export function createEditorStore(getClient: () => Client | undefined, storage: 
   async function save(path: string, overwrite = false) {
     const t = state.tabs[path];
     // A draft in conflict is never written plainly: its base mtime may equal the newer disk version.
-    if (!t || (t.conflict && !overwrite)) return;
+    if (!t || t.readOnly || (t.conflict && !overwrite)) return;
     const content = t.draft;
     try {
       // A deleted file (restored draft): create it, then write without a base version. If it came back meanwhile, its content meets the draft as a conflict.

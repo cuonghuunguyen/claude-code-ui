@@ -1,6 +1,6 @@
 // @module-tag user-visible
 import { execFile } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, readFileSync, statSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
@@ -16,7 +16,7 @@ import { createProjects } from "../src/projects.ts";
 import { createDaemon } from "../src/server.ts";
 import { fakeQuery } from "./fake-query.ts";
 
-const tmp = (p: string) => mkdtempSync(join(tmpdir(), p));
+const tmp = (p: string) => realpathSync(mkdtempSync(join(tmpdir(), p)));
 const token = "t0ken-for-ctl-tests_abcdefghijklmnopqrstuvwxyz";
 
 describe("daemon.json", () => {
@@ -139,6 +139,33 @@ describe("client against a real daemon", () => {
       expect(o.out.trim()).toBe(`http://127.0.0.1:${port}/#${sessionIds[1]}`);
       expect((await run(["open", "44444444-4444-4444-8444-444444444444"])).code).toBe(1);
     }
+  });
+  it("open <path>: a file or folder opens in the browser without the token; a missing path is exit 2; a folder outside the roots is exit 1 (GH-1112)", async () => {
+    const file = join(projectDir, "a.ts");
+    writeFileSync(file, "x");
+    const canon = realpathSync(file);
+    const f = await run(["open", file, "--print"]);
+    expect(f.out.trim()).toBe(`http://127.0.0.1:${port}/#open-file=${encodeURIComponent(canon)}`);
+    expect((await run(["open", "./a.ts", "--print"], { cwd: projectDir })).out.trim()).toBe(f.out.trim());
+    const text = await run(["open", file]);
+    expect(text.opened).toEqual([f.out.trim()]);
+    expect(text.out).toContain(`Opened ${canon} in the browser.`);
+    const sub = join(projectDir, "newproj");
+    mkdirSync(sub);
+    const known = await run(["open", projectDir, "--print"]);
+    expect(known.out.trim()).toBe(`http://127.0.0.1:${port}/#open-folder=${encodeURIComponent(realpathSync(projectDir))}`);
+    expect((await run(["open", sub])).out).toContain("Asked the browser to add");
+    expect((await run(["open", projectDir])).out).toContain("Opened project");
+    const missing = await run(["open", "./missing.ts"], { cwd: projectDir });
+    expect(missing.code).toBe(2);
+    expect(missing.err).toContain("no such file or folder");
+    // A Windows separator marks a path too, so a bare `src\missing.ts` is exit 2, not a session lookup.
+    expect((await run(["open", "src\\missing.ts"], { cwd: projectDir })).code).toBe(2);
+    const outsideDir = tmp("cu-outside-");
+    const o = await run(["open", outsideDir]);
+    expect(o.code).toBe(1);
+    expect(o.err).toContain("outside the allowed folders");
+    expect(o.opened).toEqual([]);
   });
   it("no output of any command holds the token, except open --print", async () => {
     for (const argv of [["status"], ["status", "--json"], ["sessions"], ["sessions", "--json"], ["projects"], ["projects", "--json"], ["workers"], ["workers", "--json"], ["open"], ["open", sessionIds[0]!]]) {

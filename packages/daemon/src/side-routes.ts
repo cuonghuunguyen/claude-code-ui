@@ -138,6 +138,8 @@ export const ROUTES: { readonly [T in ClientMessage["type"]]: Route } = {
   "push.focus": FAN_OUT,
   "fs.openExternal": PATH_WSL_APP,
   "fs.read": PATH,
+  // This machine only (GH-1112): a hub-forwarded request must not look local to a side daemon.
+  "fs.outside": HUB,
   "fs.media": PATH_MEDIA,
   "fs.htmlPreview": PATH_PAGE,
   "media.read": PATH,

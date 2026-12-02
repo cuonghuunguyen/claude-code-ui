@@ -3,6 +3,22 @@ import type { Messages } from "../../i18n.ts";
 export default {
   // shared
   "files.openInTab": "Mở trong tab",
+  // open-path.ts, App.tsx (GH-1112)
+  "files.readOnly": "Chỉ đọc",
+  "files.openPath.title": "Mở tệp theo đường dẫn",
+  "files.openPath.label": "Đường dẫn tuyệt đối",
+  "files.openPath.absolute": "Nhập đường dẫn tuyệt đối",
+  "files.openPath.open": "Mở",
+  "files.openPath.isFolder": "{path} là một thư mục; hãy mở một tệp",
+  "files.openPath.notLocal": "Chỉ trình duyệt trên máy chạy daemon mới mở được tệp ngoài các thư mục cho phép",
+  "files.openPath.notFound": "Không có tệp: {path}",
+  "files.openPath.refused": "Không thể mở đường dẫn này: {path}",
+  "files.openPath.outsideTitle": "Mở tệp ngoài các thư mục cho phép?",
+  "files.openPath.outsideBody": "{path} nằm ngoài các thư mục claude-ui được đọc. Tệp mở ở chế độ chỉ đọc cho đến khi claude-ui khởi động lại.",
+  "files.openPath.openReadOnly": "Mở chỉ đọc",
+  "files.openPath.folderOutside": "{path} nằm ngoài các thư mục cho phép; dự án phải nằm trong đó",
+  "files.openPath.addProjectTitle": "Thêm {folder} làm dự án?",
+  "files.openPath.addProjectBody": "{path}",
   // artifact-preview.tsx
   "files.artifact.notLoaded": { other: "{count} tệp phụ chưa tải được: {names}" },
   "files.artifact.unavailable": "Không có bản xem trước: {reason}",

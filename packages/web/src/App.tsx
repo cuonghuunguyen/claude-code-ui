@@ -54,7 +54,7 @@ import type {
   WorktreeStatusResult,
 } from "@claude-ui/protocol";
 import { rawItems } from "./transfer.ts";
-import { ALL_CAPABILITIES, capabilitiesOf, DEFAULT_ENGINE, engineCapabilities, engineOf, ENGINES, LOCAL_SIDE, isAttention, isPromptImage, MAX_UPLOAD_BYTES, ORCHESTRATION_KEEPWARM, ORCHESTRATION_NOTICE, PERMISSION_MODES, QUESTION_ANSWER, permissionModesFor, quickCompactOf, SESSION_MODES, type AsideOpenResult, type DiscussionPointResult, type QuickCompactResult, type FsReadResult, type SearchHit, type SettingsResult, type ShellOutputResult, type UpdateCheckResult } from "@claude-ui/protocol";
+import { ALL_CAPABILITIES, capabilitiesOf, DEFAULT_ENGINE, engineCapabilities, engineOf, ENGINES, LOCAL_SIDE, isAttention, isPromptImage, MAX_UPLOAD_BYTES, ORCHESTRATION_KEEPWARM, ORCHESTRATION_NOTICE, PERMISSION_MODES, QUESTION_ANSWER, permissionModesFor, quickCompactOf, SESSION_MODES, type AsideOpenResult, type DiscussionPointResult, type QuickCompactResult, type FsOutsideResult, type FsReadResult, type SearchHit, type SettingsResult, type ShellOutputResult, type UpdateCheckResult } from "@claude-ui/protocol";
 import { Conversation, ConversationContent, ConversationScrollButton } from "@/components/ai-elements/conversation";
 import { Shimmer } from "@/components/ai-elements/shimmer";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -163,7 +163,8 @@ import { announcement, faviconHref, setAppleTitle, setAppleTouchIcon, setFavicon
 import { useStableProps, useStableValue } from "@/lib/utils";
 import { sameList, sameRecord, sameSet } from "./stable.ts";
 import { showTodoDock, TodoDock } from "./todo-dock.tsx";
-import { baseName, inDir, joinPath, relPath } from "./paths.ts";
+import { baseName, dirName, inDir, joinPath, relPath } from "./paths.ts";
+import { ensureReadable, type Readable } from "./open-path.ts";
 import { EditorSync } from "./editor-sync.ts";
 import { createEditorStore, useEditorStore } from "./editor-store.ts";
 import { entryMention, fileMention, isDirty } from "./files.ts";
@@ -201,20 +202,20 @@ import { briefTag, foldBriefTurns, markFields, markOf, staleTurns, turnReplies, 
 import { ProjectPicker } from "./project-picker.tsx";
 import { SideBadge, SideLabel, SideState, sideLookup } from "./sides.tsx";
 import { applyListReply } from "./list-delta.ts";
-import { FOCUS_TAB, NEW_TAB, avatarColors, keysFinal as tabKeysFinal, closeTargets, otherGroupTargets, projectName, runFromHash, staleTabs, tabFromHash } from "./tabs.ts";
+import { FOCUS_TAB, NEW_TAB, avatarColors, keysFinal as tabKeysFinal, closeTargets, otherGroupTargets, openFromHash, projectName, runFromHash, staleTabs, tabFromHash } from "./tabs.ts";
 import { type WorkspaceEffect, type WorkspaceHost, createWorkspaceLayout, canSplit, dockedHere as dockedOf, loadWorkspace, placeRefused, reopenable, stripOf } from "./workspace-layout.ts";
 import { AgentLinksContext, AgentsButton, inRun, isRunning, NotPromptable, OpenRunContext, runOf, SubagentBar } from "./agents.tsx";
 import { loadTabCompact, loadTabGrouping, saveTabCompact, saveTabGrouping, tabGroup, type TabGrouping } from "./tab-grouping.ts";
 import { type Area, type DockArea, type DockSide, PANE_IDS, canMain, type PaneId, activePane, areaOf, flipSide, isAddonPane, loadLayout, loadPaneTabs, movePane, paneLabel, paneTabText, rememberPane, resetLayout, saveLayout, setAddonPaneTitles, useLayout, useMinWidth, withPane, withPanes } from "./layout.ts";
 import { DialogFallback, OnFirstOpen, PaneFallback } from "./lazy-dialog.tsx";
 import { PlanPane } from "./plan-pane.tsx";
-import { PER_CWD, artifactRef, identityOf, isItem, isPaneRef, kindOf, ownerOf, paneTabFor, paneTabTitle, parseRef, partIdOf, pathOf, refOf } from "./pane-ref.ts";
+import { PER_CWD, artifactRef, identityOf, isItem, isPaneRef, isStandalone, kindOf, ownerOf, standaloneOwner, paneTabFor, paneTabTitle, parseRef, partIdOf, pathOf, refOf } from "./pane-ref.ts";
 import { type DockedCommand, type DockedSession, DOCKED_DRAG_TYPE, DockHeader, DropStrip, useAreaDrop, type DropAt, droppedPane, isPaneDrag, PANE_DRAG_TYPE, PaneSlot, usePaneHosts } from "./dock-area.tsx";
 import { type Drag, type DropCtx, type MainDrop, dockDrop, mainDrop } from "./pane-drop.ts";
 import type { TabCommand } from "./tab-menu.ts";
 import { OpenExternalContext, canOpenSide, externalHow, isExternalId, onDaemonMachine, type OpenExternal } from "./open-external-menu.ts";
 import { useSplitDrop } from "./split-drop.ts";
-import { SPLIT_MIN_H, SPLIT_MIN_W, type DropZone, type Split, type SplitDir, type SplitRefusal, dropRefusal, isSession, REFUSAL_TEXT, splitContent, nextSplit, ratioFor } from "./split.ts";
+import { SPLIT_MIN_H, SPLIT_MIN_W, type DropZone, type Split, type SplitDir, type SplitRefusal, dropRefusal, isSession, REFUSAL_TEXT, splitContent, splitShowable, nextSplit, ratioFor } from "./split.ts";
 import { AvatarColors, IconButton, ProjectAvatar, QUIET_PRESSED, TAB_DRAG_TYPE, TabsBar, draggedTab, useGroupedTabs } from "./tabs-bar.tsx";
 import { ConfirmDialog, DeleteDialog, QuickCompactDialog, type SessionAction } from "./session-actions.tsx";
 import { anySessionRunning, useKeepAwake } from "./keep-awake.ts";
@@ -258,6 +259,8 @@ const MemoFilesPanel = memo(FilesPanel);
 const NO_WATCH: string[] = [];
 const MemoShortcutsDialog = memo(ShortcutsDialog);
 const FileTab = lazy(() => import("./files-panel.tsx").then((x) => ({ default: x.FileTab })));
+const OpenPathDialogs = lazy(() => import("./open-path-dialogs.tsx").then((x) => ({ default: x.OpenPathDialogs })));
+const StandaloneFileTab = lazy(() => import("./files-panel.tsx").then((x) => ({ default: x.StandaloneFileTab })));
 const ChangesPanel = lazy(() => import("./changes-panel.tsx").then((x) => ({ default: x.ChangesPanel })));
 const GraphTab = lazy(() => import("./graph-tab.tsx").then((m) => ({ default: m.GraphTab })));
 const GraphPane = lazy(() => import("./git-graph-panel.tsx").then((m) => ({ default: m.GraphPane })));
@@ -1466,7 +1469,7 @@ export function App() {
         const owner = listRef.current.find((s) => s.id === ownerOf(id));
         // A file tab with unsaved edits is a draft: no rule closes it (GH-399).
         const fileTab = kindOf(id) === "file" ? editors.get().tabs[pathOf(id)!] : undefined;
-        return { id, unread: false, draft: !!fileTab && isDirty(fileTab), listed: !!owner, archived: !!owner?.archived, worker: false, transcript: false, busy: false, loading: !follows.listFresh(), lastUsed: usedAt(id) };
+        return { id, unread: false, draft: !!fileTab && isDirty(fileTab), listed: !!owner || isStandalone(id), archived: !!owner?.archived, worker: false, transcript: false, busy: false, loading: !follows.listFresh(), lastUsed: usedAt(id) };
       }
       const item = listRef.current.find((s) => s.id === id);
       const v = follows.views()[id];
@@ -2219,7 +2222,7 @@ export function App() {
   const keysFinal = tabKeysFinal(tabs, listShown, (id) => !!sessionOf(id), failedTabs);
   useGroupedTabs(tabs, (t) => void ws.dispatch({ type: "reorder", tabs: t }), groupOfTab, keysFinal, pinnedSet);
   // Every owner of an open pane tab is followed (reload, a closed owner, Undo, Reopen); `follows.ensure` keeps it to one subscribe.
-  const ownersKey = [...new Set(tabs.filter(isPaneRef).map(ownerOf))].sort().join();
+  const ownersKey = [...new Set(tabs.filter((t) => isPaneRef(t) && !isStandalone(t)).map(ownerOf))].sort().join();
   useEffect(() => {
     if (status !== "connected" || !ownersKey) return;
     for (const o of ownersKey.split(",")) follows.ensure(o);
@@ -2257,7 +2260,7 @@ export function App() {
   /** What a tab is called in toasts. */
   const tabLabel = (id: string) => (isPaneRef(id) ? paneTitle(id) : ownerTitle(id));
   /** A closed or Undo-restored tab can come back: its session is listed, and a pane tab's kind still has the main area as its home. */
-  const existsTab = (id: string) => id === NEW_TAB || (listRef.current.some((s) => s.id === ownerOf(id)) && (!kindOf(id) || isItem(id) || areaOf(loadLayout(), kindOf(id) as PaneId) === "main"));
+  const existsTab = (id: string) => id === NEW_TAB || isStandalone(id) || (listRef.current.some((s) => s.id === ownerOf(id)) && (!kindOf(id) || isItem(id) || areaOf(loadLayout(), kindOf(id) as PaneId) === "main"));
   wsHostFns.current = {
     splitFits: (sp) => !area || !area.w || (sp.dir === "row" ? area.w >= 2 * SPLIT_MIN_W + 8 : area.h >= 2 * SPLIT_MIN_H + 8),
     groupOf: groupOfTab,
@@ -2334,7 +2337,7 @@ export function App() {
     return ratioFor(split.ratio * total, total, row ? SPLIT_MIN_W : SPLIT_MIN_H);
   })();
   /** Both splits render (a loading session shows its skeleton in its split, GH-774). */
-  const splitShown = splitOn && split.ids.every((id) => (isPaneRef(id) ? !!sessionOf(ownerOf(id)) : !!sessionOf(id) && (!!viewOf(id) || loadingTab(id))));
+  const splitShown = splitOn && splitShowable(split.ids, { listed: (id) => !!sessionOf(id), ready: (id) => !!viewOf(id) || loadingTab(id) });
   const inSplit = (id: string) => splitShown && split!.ids.includes(id);
   // GH-774: a split partner with no view (restored by a reload, idle, not followed) is asked for, so its skeleton does not stay.
   useEffect(() => {
@@ -2552,7 +2555,8 @@ export function App() {
   // A restored narrow Terminal pane without shells shows the session.
   const planListed = !!panelPlan && areaOf(layout, "plan") !== "main";
   const artifactsListed = panelHasArtifacts && areaOf(layout, "artifacts") !== "main";
-  const pane: Pane = (!lg && histPane === "terminal" && !termAvail) || (histPane === "plan" && !planListed) || (histPane === "artifacts" && !artifactsListed) || (histPane !== "session" && canMain(histPane) && areaOf(layout, histPane) === "main") ? "session" : histPane;
+  // A standalone file tab has no session and no pane strip: a remembered narrow Files/Changes pane would leave the page blank.
+  const pane: Pane = (!!activeId && isStandalone(activeId)) || (!lg && histPane === "terminal" && !termAvail) || (histPane === "plan" && !planListed) || (histPane === "artifacts" && !artifactsListed) || (histPane !== "session" && canMain(histPane) && areaOf(layout, histPane) === "main") ? "session" : histPane;
   // A project or worktree listed by session.list is a git work tree: the tab shows at once, without a git.status (a working-tree diff).
   const knownGit = !!panelCwd && !!worktrees[projectOf(panelCwd, worktrees)];
   const { repos, truncated: reposTruncated } = useRepos(client.current, panelCwd, { connected: status === "connected" && synced, openFiles, seq: reposSeq, fresh: reposFresh });
@@ -3084,6 +3088,65 @@ export function App() {
     ws.dispatch({ type: "openPane", ref });
     setFileFocus((f) => ({ ref, seq: (f?.seq ?? 0) + 1 }));
   };
+  /** Open file by path (GH-1112): the path dialog, the confirm for a file outside the allowed folders, and the "add as a project?" of `claude-ui open <folder>`. */
+  const [pathDialog, setPathDialog] = useState<{ value: string; error?: string }>();
+  const [outsideAsk, setOutsideAsk] = useState<{ path: string; done: (ok: boolean) => void }>();
+  const lastOutsideAsk = useRef(outsideAsk);
+  if (outsideAsk) lastOutsideAsk.current = outsideAsk;
+  const [folderAsk, setFolderAsk] = useState<string>();
+  const lastFolderAsk = useRef(folderAsk);
+  if (folderAsk) lastFolderAsk.current = folderAsk;
+  // One dialog, one question at a time: a second tab that needs a confirm waits for the first answer.
+  const outsideQueue = useRef<Promise<unknown>>(Promise.resolve());
+  const confirmOutside = (path: string) => {
+    const ask = outsideQueue.current.then(() => new Promise<boolean>((done) => setOutsideAsk({ path, done })));
+    outsideQueue.current = ask;
+    return ask;
+  };
+  const ensureFile = (path: string): Promise<Readable> => ensureReadable(path, (m) => client.current!.request(m), confirmOutside);
+  /** A file by absolute path in a standalone tab (no session, local side), also when it lies in a project. */
+  async function openByPath(path: string) {
+    const r = await ensureFile(path);
+    if ("cancelled" in r) return;
+    if ("error" in r) return setToast(r.error);
+    const ref = paneTabFor(ws.get().tabs, "file", standaloneOwner(LOCAL_SIDE), cwdOfOwner, r.path);
+    editors.toItem(r.path);
+    setFileDialog(undefined);
+    openUi(ref);
+    ws.dispatch({ type: "openPane", ref });
+    setFileFocus((f) => ({ ref, seq: (f?.seq ?? 0) + 1 }));
+  }
+  const submitPath = () => {
+    const v = pathDialog?.value.trim() ?? "";
+    if (!v) return;
+    if (!/^(?:[a-z]:[\\/]|[\\/])/i.test(v)) return setPathDialog({ value: pathDialog!.value, error: tr("files.openPath.absolute") });
+    setPathDialog(undefined);
+    void openByPath(v);
+  };
+  // `claude-ui open <path>` (GH-1112) opens the page at #open-file=<path> or #open-folder=<path>: handled once the list is known, the hash replaced first (no loop).
+  const handleOpenHash = () => {
+    const o = openFromHash(location.hash);
+    if (!o) return;
+    history.replaceState(null, "", location.pathname + location.search);
+    if (o.kind === "file") void openByPath(o.path);
+    else if (projects.includes(o.path)) newSession(o.path);
+    else
+      // A folder outside the allowed folders cannot be a project: say so instead of asking.
+      client.current!.request<FsOutsideResult>({ type: "fs.outside", path: o.path }).then(
+        (r) => (r.state === "ask" ? setToast(tr("files.openPath.folderOutside", { path: r.path })) : setFolderAsk(r.path)),
+        (e: Error & { code?: string }) => setToast(e.code === "not_local" ? tr("files.openPath.folderOutside", { path: o.path }) : e.message),
+      );
+  };
+  const openHashRef = useRef(handleOpenHash);
+  openHashRef.current = handleOpenHash;
+  useEffect(() => {
+    if (listLoaded && status === "connected") openHashRef.current();
+  }, [listLoaded, status === "connected"]);
+  useEffect(() => {
+    const on = () => void (openFromHash(location.hash) && openHashRef.current());
+    window.addEventListener("hashchange", on);
+    return () => window.removeEventListener("hashchange", on);
+  }, []);
   /** A Files open of a path that is a file tab: that tab takes the focus. */
   const focusFileTab = (path: string) => {
     const ref = ws.get().tabs.find((t) => pathOf(t) === path);
@@ -3189,6 +3252,24 @@ export function App() {
           {termSeen.has(ref) && <PaneSlot host={ref === carryRef ? hosts.terminal : hostOf(ref)} />}
         </div>
       );
+    if (kind === "file" && isStandalone(ref)) {
+      const path = pathOf(ref)!;
+      return (
+        <div key={ref} {...box("flex flex-col")} data-pane-tab-body={ref} tabIndex={-1}>
+          <Suspense fallback={<PaneFallback />}><StandaloneFileTab
+            store={editors}
+            path={path}
+            cwd={dirName(path)}
+            client={client.current!}
+            focusKey={fileFocus?.ref === ref ? fileFocus.seq : undefined}
+            ensure={ensureFile}
+            onCancel={() => closeGroup([ref], true)}
+            onLink={(p) => void openByPath(p)}
+            onFocusTab={() => focusTabOf(ref)}
+          /></Suspense>
+        </div>
+      );
+    }
     if (kind === "file") {
       const cwd = cwdOfOwner(ownerOf(ref));
       return (
@@ -3589,6 +3670,7 @@ export function App() {
     togglePin: activeId && activeId !== NEW_TAB && activeId !== FOCUS_TAB && strip.includes(activeId) ? () => togglePin(activeId) : undefined,
     pinned: !!activeId && pinnedSet.has(activeId),
     quickOpen: showQuickOpen,
+    openPath: () => setPathDialog({ value: "" }),
     findInFiles: () => showFind(),
     replaceInFiles: () => showFind(true),
     // md: the sidebar breakpoint; below it the sidebar is a drawer.
@@ -4040,6 +4122,10 @@ export function App() {
               const groupInfo = keysFinal ? { group: g.key, groupLabel: g.label || undefined, groupSub: g.sub, groupColor: g.color || undefined, groupSides: g.multiSide } : { group: "" };
               const pk = kindOf(id);
               // A pane tab: the owner's project and group, no session state of its own.
+              if (pk === "file" && isStandalone(id)) {
+                const t = editorTabs[pathOf(id)!];
+                return { title: paneTitle(id) + (t && isDirty(t) ? " ●" : ""), kind: pk, path: pathOf(id), standalone: true, group: "", unread: false, transcript: false };
+              }
               if (pk === "file") {
                 const t = editorTabs[pathOf(id)!];
                 return { title: paneTitle(id) + (t && isDirty(t) ? " ●" : ""), kind: pk, path: pathOf(id), cwd: s?.cwd, ...groupInfo, worktree: s?.cwd ? worktreeName(s.cwd, worktrees) : undefined, unread: false, transcript: false };
@@ -4499,6 +4585,7 @@ export function App() {
                   onOpenProject={() => setOpeningProject("open")}
                   onNewProject={() => setOpeningProject("new")}
                   onCloneRepo={() => setOpeningProject("clone")}
+                  onOpenPath={() => setPathDialog({ value: "" })}
                   onUpload={upload(() => uploadOwnerFor(unprompted.current.current, draftProject, draftUpload.current), draftProject, () => void (draftUpload.current = rotateDraftToken()))}
                   onSearch={search}
                   commandsRev={Object.values(configChanged).reduce((a, b) => a + b, 0)}
@@ -4839,6 +4926,24 @@ export function App() {
           }}
         />
       )}
+      <OnFirstOpen open={pathDialog !== undefined || outsideAsk !== undefined || folderAsk !== undefined} fallback={null}>
+        <OpenPathDialogs
+          pathDialog={pathDialog}
+          onPathChange={setPathDialog}
+          onSubmitPath={submitPath}
+          outsideOpen={outsideAsk !== undefined}
+          outsidePath={lastOutsideAsk.current?.path ?? ""}
+          onOutside={(ok) => (outsideAsk?.done(ok), setOutsideAsk(undefined))}
+          folderOpen={folderAsk !== undefined}
+          folderPath={lastFolderAsk.current ?? ""}
+          onFolderYes={() => {
+            const p = folderAsk!;
+            setFolderAsk(undefined);
+            openProject(p).catch((e: Error) => setToast(e.message));
+          }}
+          onFolderNo={() => setFolderAsk(undefined)}
+        />
+      </OnFirstOpen>
       <OnFirstOpen open={!!openingProject}><OpenProjectDialog
         open={!!openingProject}
         mode={openingProject || "open"}
@@ -5327,6 +5432,7 @@ export function NewSession({
   onOpenProject,
   onNewProject,
   onCloneRepo,
+  onOpenPath,
   onUpload,
   onSearch,
   onCommands,
@@ -5361,6 +5467,7 @@ export function NewSession({
   onOpenProject: () => void;
   onNewProject: () => void;
   onCloneRepo: () => void;
+  onOpenPath?: () => void;
   onUpload: (file: File) => Promise<string>;
   onSearch: (cwd: string) => (query: string) => Promise<string[]>;
   /** Commands and skills of a project for the `/` menu (no session exists yet). */
@@ -5551,6 +5658,11 @@ export function NewSession({
         <Button variant="secondary" size="sm" onClick={onOpenProject} data-testid="new-open-project" className="max-md:h-11">
           <FolderPlusIcon />
           {tr("app.main.openProject")}
+        </Button>
+      )}
+      {onOpenPath && (
+        <Button variant="ghost" size="sm" onClick={onOpenPath} data-testid="new-open-path" className="max-md:h-11">
+          {tr("app.main.openPath")}
         </Button>
       )}
     </div>

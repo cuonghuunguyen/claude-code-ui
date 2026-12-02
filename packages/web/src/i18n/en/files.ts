@@ -1,6 +1,22 @@
 export default {
   // shared
   "files.openInTab": "Open in tab",
+  // open-path.ts, App.tsx (GH-1112)
+  "files.readOnly": "Read-only",
+  "files.openPath.title": "Open file by path",
+  "files.openPath.label": "Absolute path",
+  "files.openPath.absolute": "Enter an absolute path",
+  "files.openPath.open": "Open",
+  "files.openPath.isFolder": "{path} is a folder; open a file",
+  "files.openPath.notLocal": "Only a browser on the daemon machine can open a file outside the allowed folders",
+  "files.openPath.notFound": "No such file: {path}",
+  "files.openPath.refused": "This path cannot be opened: {path}",
+  "files.openPath.outsideTitle": "Open a file outside the allowed folders?",
+  "files.openPath.outsideBody": "{path} is outside the folders claude-ui may read. It opens read-only until claude-ui restarts.",
+  "files.openPath.openReadOnly": "Open read-only",
+  "files.openPath.folderOutside": "{path} is outside the allowed folders; a project must be inside them",
+  "files.openPath.addProjectTitle": "Add {folder} as a project?",
+  "files.openPath.addProjectBody": "{path}",
   // artifact-preview.tsx
   "files.artifact.notLoaded": { one: "{count} supporting file not loaded: {names}", other: "{count} supporting files not loaded: {names}" },
   "files.artifact.unavailable": "Preview not available: {reason}",

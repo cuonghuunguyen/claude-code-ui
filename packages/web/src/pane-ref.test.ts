@@ -1,6 +1,6 @@
 // @module-tag user-visible
 import { describe, expect, it } from "vitest";
-import { artifactRef, partIdOf, fileRef, identityOf, isItem, isPaneRef, kindOf, pathOf, ownerOf, paneTabFor, paneTabTitle, parseRef, refOf, splittable } from "./pane-ref.ts";
+import { artifactRef, isStandalone, partIdOf, fileRef, standaloneOwner, identityOf, isItem, isPaneRef, kindOf, pathOf, ownerOf, paneTabFor, paneTabTitle, parseRef, refOf, splittable } from "./pane-ref.ts";
 
 const U = "0f8e7d6c-1234-4abc-8def-0123456789ab";
 
@@ -65,6 +65,16 @@ describe("GH-399 file refs", () => {
     for (const id of [`file:${U}`, `file:${U}:`, `file:abc:/p/a.ts`, `file:${U.toUpperCase()}:/p/a.ts`, `files:${U}:/p/a.ts`]) expect(parseRef(id)).toBeUndefined();
     expect(pathOf(`plan:${U}`)).toBeUndefined();
     expect(ownerOf(`file:${U}:/p/a.ts`)).toBe(U);
+  });
+  it("a standalone file tab (GH-1112): the owner is the encoded side, the path may hold colons; no session behind it", () => {
+    expect(parseRef("file:@local:C:\a\b.ts")).toEqual({ kind: "file", owner: "@local", path: "C:\a\b.ts" });
+    const ref = fileRef(standaloneOwner("wsl:Ubuntu"), "/a/b.ts");
+    expect(ref).toBe("file:@wsl%3AUbuntu:/a/b.ts");
+    expect(parseRef(ref)).toEqual({ kind: "file", owner: "@wsl%3AUbuntu", path: "/a/b.ts" });
+    expect(refOf(parseRef(ref)!)).toBe(ref);
+    expect(isStandalone(ref)).toBe(true);
+    expect(isStandalone(`file:${U}:/p/a.ts`)).toBe(false);
+    expect(isStandalone(`plan:${U}`)).toBe(false);
   });
   it("identity is the path, whatever the owner; paneTabFor finds the open file tab", () => {
     const cwd = () => "/p";

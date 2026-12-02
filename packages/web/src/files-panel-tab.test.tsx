@@ -224,3 +224,16 @@ it("the HTML preview shows the saved file: an unsaved edit is said so (GH-1020)"
   await act(async () => store.update("/p/a.html", (t) => ({ ...t, draft: "<p>edited</p>" })));
   expect(el.textContent).toContain("Preview shows the saved file. Save to see your edits.");
 });
+
+it("a standalone FileTab (GH-1112): no session actions, a read-only editor with its badge and no Save, the full path as plain text", async () => {
+  const { client, store, el } = setup();
+  await act(async () => root!.render(<FileTab store={store} client={client} path="/o/x.ts" cwd="/o" onLink={() => {}} onFocusTab={() => {}} standalone readOnly />));
+  await act(async () => {});
+  expect(q(el, "file-tab-to-files")).toBeNull();
+  expect(q(el, "editor-read-only")?.textContent).toBe("Read-only");
+  expect(q(el, "editor-save")).toBeNull();
+  expect(store.get().tabs["/o/x.ts"]?.readOnly).toBe(true);
+  expect(EditorView.findFromDOM(el.querySelector<HTMLElement>(".cm-editor")!)!.state.readOnly).toBe(true);
+  expect(el.querySelector("[data-testid=file-path-header] nav")?.getAttribute("title")).toBe("/o/x.ts");
+  expect(el.querySelector("[data-testid=file-path-header] button")).toBeNull();
+});

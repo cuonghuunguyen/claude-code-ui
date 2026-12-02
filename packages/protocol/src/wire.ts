@@ -351,6 +351,8 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "fs.openExternal"; path: string; cwd: string; with: "reveal" | "default" | EditorId | "custom" }
   /** Text files only; `mtime` (ms) identifies the disk version. */
   | { type: "fs.read"; path: string }
+  /** A file or folder outside the allowlisted roots (docs/spec.md "Security", GH-1112). Without `grant`: what it is (`inside`: no grant needed; `granted`; `ask`: needs the user's confirm). With `grant` (files only): grants read-only access (`fs.read`, `fs.watch`) for the daemon's lifetime, to browsers on the daemon machine. Errors: `bad_request`, `path_not_allowed` (UNC or device path), `not_local` (browser not on the daemon machine, for any path outside the roots), `not_found`, `not_a_file`. Reply FsOutsideResult. */
+  | { type: "fs.outside"; path: string; grant?: true }
   /** Image, SVG, video or audio file (extension allowlist): a URL that serves its bytes to this connection (docs/spec.md "Security"). */
   /** Image, SVG, video or audio file (extension allowlist): a URL that serves its bytes to this connection (docs/spec.md "Security"). With `hash` (and `cwd`): the file at that commit, `path` relative to the repository top as in git.fileAt, at most 32 MiB (a gitlink path: `bad_request` "Submodule: open its repository"; `exact` applies with `hash` only). A side's file or commit is served by the hub (bytes read with media.read). */
   | { type: "fs.media"; path: string; cwd?: string; hash?: string; exact?: true }
@@ -922,6 +924,7 @@ export type ReplaceLine = { n: number; after?: string; ranges?: [number, number]
 export type ReplaceFile = { path: string; mtime?: number; size?: number; lines?: ReplaceLine[]; skipped?: ReplaceSkip; message?: string };
 /** Dry run: `files` with `lines`. Apply/undo: `changed` files and lines, `files` holds only skipped ones; `undoId` absent: cannot be undone. */
 export type FsReplaceResult = { files: ReplaceFile[]; changedFiles: number; changedLines: number; undoId?: string; cut?: true };
+export type FsOutsideResult = { path: string; kind: "file" | "dir"; state: "inside" | "granted" | "ask" };
 export type FsReadResult = { content: string; mtime: number };
 /** `url`: same-origin path, valid while this connection is open and used within 10 min. */
 /** `unavailable`: published paths of supporting files named in the call that this preview does not serve (absent when none; GH-335). */
