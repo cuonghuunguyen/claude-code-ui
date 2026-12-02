@@ -1,7 +1,7 @@
 // Keyboard shortcuts dialog (docs/spec.md "Keyboard shortcuts"): every shortcut by group, a filter, and a recorder to rebind one (per browser).
 import { useEffect, useRef, useState } from "react";
 import { ConfigDialog } from "./config-dialog.tsx";
-import { bind, bindingError, conflictOf, pressError, resetAll, resetBinding, specFromEvent, useKeymapState } from "./keymap.ts";
+import { bind, bindingError, conflictOf, isChanged, pressError, resetAll, resetBinding, specFromEvent, specOf, useKeymap } from "./keymap.ts";
 import { PREFIX_KEYS } from "./leader.ts";
 import { FORMAT_KEYS } from "./markdown-toolbar.tsx";
 import { IS_MAC, SHORTCUTS, keyLabels, shortcutById, type ShortcutGroup } from "./shortcuts.ts";
@@ -35,7 +35,7 @@ const FIXED: { title: Key; spec: string }[] = [
 
 export function ShortcutsDialog({ open, onClose, edit }: { open: boolean; onClose: () => void; /** Opens recording on this command's row (the key promoter's "Assign a shortcut…"). */ edit?: string }) {
   const t = useT();
-  const { specOf, isChanged } = useKeymapState();
+  useKeymap();
   const [filter, setFilter] = useState("");
   const [recording, setRecording] = useState<string>();
   const [pending, setPending] = useState<{ id: string; spec: string; with: { id?: string; title: string } }>();
@@ -94,8 +94,7 @@ export function ShortcutsDialog({ open, onClose, edit }: { open: boolean; onClos
   const shows = (title: string, spec?: string) => !q || title.toLowerCase().includes(q) || (!!spec && keyLabels(spec, false).join("+").toLowerCase().includes(q)) || (!!spec && keyLabels(spec).join("").toLowerCase().includes(q));
   const rowClass = "flex min-h-9 items-center gap-2 border-t py-1 max-md:min-h-11";
 
-  // Not `section`: the React Compiler 1.0 takes the `<section>` tag below for this variable.
-  const block = (title: string, rows: React.ReactNode[]) =>
+  const section = (title: string, rows: React.ReactNode[]) =>
     rows.length > 0 && (
       <section key={title} aria-label={title} className="flex flex-col">
         <h3 className="pb-1 font-medium text-[13px] text-muted-foreground">{title}</h3>
@@ -129,7 +128,7 @@ export function ShortcutsDialog({ open, onClose, edit }: { open: boolean; onClos
         data-testid="shortcuts-filter"
       />
       {GROUPS.map((g) =>
-        block(
+        section(
           groupTitle(g),
           [
             ...SHORTCUTS.filter((s) => s.group === g && shows(shortcutTitle(s.id), specOf(s.id))).map((s) => (
@@ -192,7 +191,7 @@ export function ShortcutsDialog({ open, onClose, edit }: { open: boolean; onClos
           ],
         ),
       )}
-      {block(
+      {section(
         t("shortcuts.inPrompt"),
         (Object.entries(FORMAT_KEYS) as [keyof typeof FORMAT_KEYS, string][])
           .filter(([name, spec]) => shows(t(`shortcuts.format.${name}`), spec))
@@ -203,7 +202,7 @@ export function ShortcutsDialog({ open, onClose, edit }: { open: boolean; onClos
             </div>
           )),
       )}
-      {block(
+      {section(
         t("shortcuts.fixed"),
         FIXED.filter((f) => shows(t(f.title), f.spec)).map((f) => (
           <div key={f.title} className={rowClass}>

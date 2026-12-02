@@ -12,8 +12,8 @@ import { brotliCompressSync, constants } from "node:zlib";
  */
 // GH-1015: first load budget +4_000 B for two recommendation rules (about 2.2 KB; they must be in the entry, the rules table is read by the App at load).
 // GH-1019: first load budget +2_000 B for the in-place Quick compact (gate "task", card mode, prompt box lock; used at load by the App and the menu).
-// GH-1131: React Compiler on: its memo cache code adds about 8% to the entry (914,418 -> 991,153 raw, 233,840 -> 257,010 brotli) and 6% to the first load (2,367,775 -> 2,518,875) for fewer renders per session event; budgets set from that build plus about 5%.
-export const BUDGET = { raw: 1_040_000, br: 270_000, initial: 2_650_000 };
+// GH-1131: first load budget +13_000 B: the React Compiler runtime calls of the two opted-in components (about 5.6 KB) and the 775 B that main was already over.
+export const BUDGET = { raw: 940_000, br: 240_000, initial: 2_380_000 };
 
 export function entryOf(dist) {
   const html = readFileSync(join(dist, "index.html"), "utf8");

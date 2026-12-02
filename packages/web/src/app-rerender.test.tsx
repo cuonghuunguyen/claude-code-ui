@@ -5,6 +5,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import type { SessionListItem } from "@claude-ui/protocol";
+import { setLocalePref } from "./i18n.ts";
 
 Element.prototype.scrollIntoView ??= () => {};
 window.matchMedia = ((query: string) => ({
@@ -78,7 +79,7 @@ beforeEach(async () => {
   await act(async () => root.render(<App />));
   await settle(300);
 });
-afterEach(() => (act(() => root.unmount()), el.remove(), window.dispatchEvent(new Event("pagehide")), localStorage.clear(), sessionStorage.clear()));
+afterEach(() => (setLocalePref("system"), act(() => root.unmount()), el.remove(), window.dispatchEvent(new Event("pagehide")), localStorage.clear(), sessionStorage.clear()));
 
 it("a streamed event of one session re-renders neither the session list nor the file tree", async () => {
   expect(el.querySelectorAll('[data-testid="session-item"]').length).toBeGreaterThan(10);
@@ -97,4 +98,19 @@ it("a state change of one session re-renders the session list once", async () =>
   await act(async () => emit({ type: "event", sessionId: ID, seq: 2, part: { type: "session_state", id: "s2", state: "idle" } }));
   expect(row().getAttribute("data-state")).toBe("idle");
   expect(counts.sessionList).toBe(1);
+});
+
+// The sidebar and the file tree are compiled (opt-in, react-compiler.ts): their texts come from helpers that read the module language, so a language change must still reach them.
+it("a language change reaches the compiled session list and file tree", async () => {
+  const q = (id: string) => el.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+  const dayHeaders = () => [...el.querySelectorAll('[data-testid="day-header"]')].map((h) => h.textContent);
+  const sessionDays = dayHeaders();
+  expect(q("session-search")).toBeInstanceOf(HTMLInputElement);
+  expect((q("session-search") as HTMLInputElement).placeholder).toBe("Search sessions");
+  expect((q("tree-filter") as HTMLInputElement).placeholder).toBe("Filter files");
+  await act(async () => setLocalePref("vi"));
+  await settle(100);
+  expect((q("session-search") as HTMLInputElement).placeholder).toBe("Tìm phiên");
+  expect((q("tree-filter") as HTMLInputElement).placeholder).not.toBe("Filter files");
+  if (sessionDays.length) expect(dayHeaders()).not.toEqual(sessionDays);
 });

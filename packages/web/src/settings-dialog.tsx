@@ -290,7 +290,7 @@ function AppearanceSection({ app, request }: { app?: Settings["app"]; request: <
   const list = useMemo(() => [...THEMES, ...addonThemes(enabledAddons(addons))], [addons]);
   const id = list.some((th) => th.id === stored) ? stored : "default";
   const [optionsRev, bump] = useReducer((n: number) => n + 1, 0);
-  const options = useMemo(() => getThemeOptions(list.find((th) => th.id === id), optionsRev), [list, id, optionsRev]);
+  const options = useMemo(() => getThemeOptions(list.find((th) => th.id === id)), [list, id, optionsRev]);
   return (
     <section aria-labelledby="settings-appearance-title" className="flex flex-col" data-testid="settings-appearance">
       <h3 id="settings-appearance-title" className="pb-1 font-medium text-[13px] text-muted-foreground">
@@ -342,8 +342,6 @@ function SidesSection({ sides, request, onError }: { sides: SideInfo[]; request:
   const t = useT();
   const names = useLabels().sides;
   const [editing, setEditing] = useState<SideInfo>();
-  // Read outside the closure: the React Compiler 1.0 loaded `editing!.id` of the onSave closure before the render knew `editing` was set.
-  const editingId = editing?.id;
   const rows = sides.filter((x) => x.id !== LOCAL_SIDE);
   const set = (side: string, patch: { start?: boolean; update?: boolean }) => void request({ type: "side.prefs", side, ...patch }).catch((e: Error) => onError(e.message));
   return (
@@ -407,7 +405,7 @@ function SidesSection({ sides, request, onError }: { sides: SideInfo[]; request:
         title={t("label.machineTitle", { name: editing ? sideTitle(editing, names) : "" })}
         fallbackName={editing?.label ?? ""}
         label={editing && Object.hasOwn(names, editing.id) ? names[editing.id] : undefined}
-        onSave={(l) => saveLabel(request, "sides", editingId!, l)}
+        onSave={(l) => saveLabel(request, "sides", editing!.id, l)}
         onClose={() => setEditing(undefined)}
       />
     </section>

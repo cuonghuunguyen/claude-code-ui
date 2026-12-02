@@ -16,7 +16,7 @@ it("a terminal that mounts for the first time because a pane moved (lazy panel, 
   expect(el.querySelector('[data-testid="terminal-panel"]')).toBeNull();
   // Files back: the terminal becomes the bottom panel's shown pane and mounts once its chunk has loaded.
   await moveByContextMenu(tab("bottom-panel", "files"));
-  await vi.waitFor(() => expect(el.querySelector('[data-testid="terminal-view"]')).not.toBeNull(), { timeout: 10_000 });
+  await vi.waitFor(() => expect(el.querySelector('[data-testid="terminal-view"]')).not.toBeNull());
   await act(async () => new Promise((r) => setTimeout(r, 300)));
   expect(document.activeElement).toBe(tab("side-panel", "files"));
   expect(term.focused).toBe(0);

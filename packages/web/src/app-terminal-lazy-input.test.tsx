@@ -21,7 +21,7 @@ it("a key pressed after a move, before the terminal's code-split panel has loade
   await act(async () => void document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true })));
   next.focus();
   await act(async () => gate.open());
-  await vi.waitFor(() => expect(el.querySelector('[data-testid="terminal-view"]')).not.toBeNull(), { timeout: 10_000 });
+  await vi.waitFor(() => expect(el.querySelector('[data-testid="terminal-view"]')).not.toBeNull());
   await act(async () => new Promise((r) => setTimeout(r, 300)));
   expect(term.focused).toBe(0);
   expect(document.activeElement).toBe(next);

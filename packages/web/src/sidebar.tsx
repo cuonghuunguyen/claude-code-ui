@@ -232,6 +232,7 @@ export function SessionList({
   /** Archive idle sessions older than `days` in `where` (a project or worktree name); the app confirms first. */
   onArchiveIdle?: (ids: string[], where: string, days: number) => void;
 }) {
+  "use memo"; // opt-in compile (react-compiler.ts); texts come from helpers that read the module language, so App keys this list by the language
   const t = useT();
   const emptyId = useId();
   useLabels();

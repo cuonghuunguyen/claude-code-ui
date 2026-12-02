@@ -110,7 +110,7 @@ import { activeMention, insertAtCaret, matchAgents, insertCommand, insertMention
 import { SessionList } from "./sidebar.tsx";
 import { copyFailText } from "./copy-text.ts";
 import { prefixTitle } from "./shortcut-titles.ts";
-import { t as tt, useT } from "./i18n.ts";
+import { t as tt, useLocale, useT } from "./i18n.ts";
 import { noteRefs } from "./git-refs.ts";
 import { agentLinks, NO_LINKS, sameLinks, workerState, type AgentLinks } from "./workers.ts";
 import { confirmNames, daysLabel } from "./sidebar-menus.ts";
@@ -5596,7 +5596,9 @@ const MemoSessionList = memo(SessionList);
  * every other function becomes a stable forwarder to the latest closure.
  */
 function SidebarList({ state, compactGate, titleLoading: loading, removing, ...rest }: ComponentProps<typeof SessionList>) {
-  return <MemoSessionList {...useStableProps(rest)} state={state} compactGate={compactGate} titleLoading={loading} removing={removing} />;
+  // Keyed by the language: the compiled list caches texts from helpers that read the module language, so a language change remounts it.
+  const { locale } = useLocale();
+  return <MemoSessionList key={locale} {...useStableProps(rest)} state={state} compactGate={compactGate} titleLoading={loading} removing={removing} />;
 }
 
 function SessionTab(props: ComponentProps<typeof SessionPane>) {

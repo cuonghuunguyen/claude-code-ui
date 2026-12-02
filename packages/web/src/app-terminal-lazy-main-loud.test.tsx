@@ -9,6 +9,6 @@ import { TERM, el, start, press, tab, term } from "./app-terminal-lazy-harness.t
 it("Ctrl+` before the terminal chunk loaded focuses the shell once it mounts (home main)", async () => {
   await start({ side: "right", areas: { side: ["changes", "files", "graph", "plan"], bottom: [], main: ["terminal"] } });
   await press({ key: "`", code: "Backquote", ctrlKey: true });
-  await vi.waitFor(() => expect(el.querySelector(`[data-pane-tab-body="${TERM}"] [data-testid="terminal-view"]`)).not.toBeNull(), { timeout: 10_000 });
+  await vi.waitFor(() => expect(el.querySelector(`[data-pane-tab-body="${TERM}"] [data-testid="terminal-view"]`)).not.toBeNull());
   await vi.waitFor(() => expect(term.focused).toBeGreaterThan(0));
 });

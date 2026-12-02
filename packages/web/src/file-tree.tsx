@@ -269,6 +269,7 @@ export function FileTree({
   /** Told whether the filter field has a query (the tree then shows results). */
   onFilter?: (active: boolean) => void;
 }) {
+  "use memo"; // opt-in compile (react-compiler.ts); the Files panel keys this tree by the language
   const tr = useT();
   const [model, setModel] = useState<{ dirs: Record<string, DirState>; expanded: ReadonlySet<string> }>({ dirs: {}, expanded: new Set() });
   const modelRef = useRef(model);

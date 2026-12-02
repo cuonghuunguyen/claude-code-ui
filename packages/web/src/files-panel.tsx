@@ -21,7 +21,7 @@ import { trapTab } from "./focus-trap.ts";
 import { ITEM, POPUP } from "./session-actions.tsx";
 import { openContextMenuFromKey } from "./tab-menu.ts";
 import type { connect, ConnectionStatus, RequestError } from "./client.ts";
-import { useT } from "./i18n.ts";
+import { useLocale, useT } from "./i18n.ts";
 import { matchesKey } from "./shortcuts.ts";
 import { useDark } from "./theme.ts";
 import { loadLanguage, syntaxStyle } from "./code-theme.ts";
@@ -152,6 +152,7 @@ export function FilesPanel({
   sync?: boolean;
 }) {
   const tr = useT();
+  const { locale } = useLocale(); // keys the compiled FileTree: its texts come from helpers that read the module language
   const openExt = useOpenExternal();
   const external = !side || canOpenSide(side) ? openExt : undefined;
   const [own] = useState(() => (editors ? undefined : createEditorStore(() => client)));
@@ -283,7 +284,7 @@ export function FilesPanel({
           aria-label={tr("files.panel.tree")}
         >
           <FileTree
-            key={cwd}
+            key={`${cwd}\0${locale}`}
             client={client}
             cwd={cwd}
             side={side}

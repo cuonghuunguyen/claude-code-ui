@@ -11,7 +11,7 @@ it("a pointer press after Ctrl+` and before the chunk mounts cancels the pending
   await start({ side: "right", areas: { side: ["changes", "files", "graph", "plan"], bottom: [], main: ["terminal"] } });
   act(() => void document.body.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "`", code: "Backquote", ctrlKey: true })));
   act(() => void document.body.dispatchEvent(new Event("pointerdown", { bubbles: true })));
-  await vi.waitFor(() => expect(el.querySelector(`[data-pane-tab-body="${TERM}"] [data-testid="terminal-view"]`)).not.toBeNull(), { timeout: 10_000 });
+  await vi.waitFor(() => expect(el.querySelector(`[data-pane-tab-body="${TERM}"] [data-testid="terminal-view"]`)).not.toBeNull());
   await act(async () => new Promise((r) => setTimeout(r, 300)));
   expect(term.focused).toBe(0);
 });
