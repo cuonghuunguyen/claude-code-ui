@@ -4583,7 +4583,6 @@ export function App() {
                   onOpenProject={() => setOpeningProject("open")}
                   onNewProject={() => setOpeningProject("new")}
                   onCloneRepo={() => setOpeningProject("clone")}
-                  onOpenProject={() => setOpeningProject(true)}
                   onOpenPath={() => setPathDialog({ value: "" })}
                   onUpload={upload(() => uploadOwnerFor(unprompted.current.current, draftProject, draftUpload.current), draftProject, () => void (draftUpload.current = rotateDraftToken()))}
                   onSearch={search}
