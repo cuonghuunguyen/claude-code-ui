@@ -71,7 +71,9 @@ let memory: Stored = {};
 export type OptionState = { id: string; label: string; option: ThemeOption; value: boolean | string | number };
 
 /** The options of a theme with their current values. */
-export function getThemeOptions(theme: Theme | undefined): OptionState[] {
+/** `rev`: unused; a caller that memoizes passes the counter it bumps on a change, because the stored values are read from module state (the React Compiler keys a cache by arguments only). */
+export function getThemeOptions(theme: Theme | undefined, rev = 0): OptionState[] {
+  void rev;
   const stored = theme ? { ...loadOptions()[theme.id], ...memory[theme.id] } : undefined;
   return (theme?.options ?? []).map((o) => ({ id: o.id, label: o.label, option: o, value: optionValue(o, stored?.[o.id]) }));
 }

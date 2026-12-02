@@ -1,5 +1,5 @@
 // The Files tab's file tree (docs/spec.md "Layout", Side panel): a flat ARIA tree with file-type icons, git marks (each file marked by its own repository), a filter field and keyboard navigation.
-import { Fragment, useEffect, useImperativeHandle, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent, type RefObject } from "react";
+import { Fragment, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent, type RefObject } from "react";
 import { ContextMenu } from "@base-ui/react/context-menu";
 import { fileNameProblem, LOCAL_SIDE, type FsDeleteResult, type FsEntry, type FsListResult, type FsPathResult, type FsSearchResult, type GitDiffResult, type GitRepo } from "@claude-ui/protocol";
 import { ChevronRightIcon, FolderIcon, FolderOpenIcon, XIcon } from "lucide-react";
@@ -176,6 +176,24 @@ function NameInput({
   );
 }
 
+/** A promise as a value: the React Compiler skips a component with a try/catch whose body has conditionals, so the catch lives here. */
+async function settle<T>(p: Promise<T>): Promise<{ ok: true; result: T } | { ok: false; err: RequestError }> {
+  try {
+    return { ok: true, result: await p };
+  } catch (e) {
+    return { ok: false, err: e as RequestError };
+  }
+}
+
+/** Best effort: no clipboard access is not an error. */
+function copyText(text: string) {
+  try {
+    void navigator.clipboard?.writeText(text)?.catch(() => {});
+  } catch {
+    // no clipboard access
+  }
+}
+
 const rowEl = (root: HTMLElement | null, path: string) => [...(root?.querySelectorAll<HTMLElement>("[data-path]") ?? [])].find((e) => e.dataset.path === path);
 
 export function FileTree({
@@ -254,7 +272,10 @@ export function FileTree({
   const tr = useT();
   const [model, setModel] = useState<{ dirs: Record<string, DirState>; expanded: ReadonlySet<string> }>({ dirs: {}, expanded: new Set() });
   const modelRef = useRef(model);
-  modelRef.current = model;
+  // Layout effect, not a write in render (the React Compiler skips a component that writes a ref while rendering): runs before any effect of the same commit.
+  useLayoutEffect(() => {
+    modelRef.current = model;
+  });
   const [query, setQuery] = useState("");
   const [found, setFound] = useState<{ query: string; paths: string[] }>();
   const [focused, setFocused] = useState<string>();
@@ -301,6 +322,13 @@ export function FileTree({
   const [dropAsk, setDropAsk] = useState<{ items: Item[]; first: Item; count: number; op: "copy" | "cut"; dir: string }>();
   const abort = useRef<AbortController>(undefined);
   useEffect(() => treeClipboard.subscribe(() => setClip(treeClipboard.get())), []);
+  async function list(dir: string) {
+    setModel((m) => ({ ...m, dirs: { ...m.dirs, [dir]: Array.isArray(m.dirs[dir]) ? m.dirs[dir]! : "loading" } }));
+    const got = await settle(client.request<FsListResult>({ type: "fs.list", path: dir }));
+    const next: DirState = got.ok ? sortEntries(got.result.entries) : { error: got.err.message };
+    setModel((m) => ({ ...m, dirs: { ...m.dirs, [dir]: next } }));
+  }
+
   useEffect(
     () =>
       treeClipboard.onChanged((s, dir) => {
@@ -308,17 +336,6 @@ export function FileTree({
       }),
     [side],
   );
-
-  async function list(dir: string) {
-    setModel((m) => ({ ...m, dirs: { ...m.dirs, [dir]: Array.isArray(m.dirs[dir]) ? m.dirs[dir]! : "loading" } }));
-    let next: DirState;
-    try {
-      next = sortEntries((await client.request<FsListResult>({ type: "fs.list", path: dir })).entries);
-    } catch (e) {
-      next = { error: (e as Error).message };
-    }
-    setModel((m) => ({ ...m, dirs: { ...m.dirs, [dir]: next } }));
-  }
 
   const expand = (dir: string) => {
     setModel((m) => ({ ...m, expanded: new Set(m.expanded).add(dir) }));
@@ -357,8 +374,7 @@ export function FileTree({
   const folders = useMemo(() => (repoList ? repoFolders(repoList, cwd) : new Map<string, GitRepo>()), [repoList, cwd]);
   const listKey = repoList?.map((r) => `${r.path}\0${r.rel}\0${r.outsideRoots ? 1 : 0}`).join("\n");
   const reads = useRef(new Map<string, RepoRead>());
-  const limiter = useRef<ReturnType<typeof createLimiter>>(undefined);
-  limiter.current ??= createLimiter(4);
+  const [limiter] = useState(() => createLimiter(4));
 
   // Git marks: read while the tree is on screen in a git work tree; a failed read or a plain directory shows none. One `git.diff` per
   // readable listed repository (at most 4 in flight over all runs); each reply draws at once, the previous marks of a repository stay until its reply.
@@ -383,7 +399,7 @@ export function FileTree({
       }
       reads.current = next;
       if (!targets.length) return void setMarks(undefined);
-      const limit = limiter.current!;
+      const limit = limiter;
       // Replies of one frame merge once.
       const draw = () => {
         if (frame) return;
@@ -466,15 +482,11 @@ export function FileTree({
   /** A write request: the entry's name for the error text; nothing else runs while one is in flight. */
   async function write<T>(msg: Parameters<Client["request"]>[0], name: string, dir: string): Promise<{ ok: true; result: T } | { ok: false; text: string }> {
     opBusy.current = true;
-    try {
-      return { ok: true, result: await client.request<T>(msg) };
-    } catch (e) {
-      const err = e as RequestError;
-      if (err.code === "not_found") void list(dir);
-      return { ok: false, text: opErrorText(err.code ?? "", err.message, name) };
-    } finally {
-      opBusy.current = false;
-    }
+    const r = await settle(client.request<T>(msg));
+    opBusy.current = false;
+    if (r.ok) return r;
+    if (r.err.code === "not_found") void list(dir);
+    return { ok: false, text: opErrorText(r.err.code ?? "", r.err.message, name) };
   }
 
   /** The names already used in `dir` (a rename's own name excepted); case-insensitive on Windows. */
@@ -550,14 +562,9 @@ export function FileTree({
   async function download(entry: FsEntry) {
     setOpError(undefined);
     setBusyPath(entry.path);
-    try {
-      downloadBlob(entry.name, await readFileBlob((m) => client.request(m as never), side, entry.path));
-    } catch (e) {
-      const err = e as RequestError;
-      setOpError(opErrorText(err.code ?? "", err.message, entry.name));
-    } finally {
-      setBusyPath(undefined);
-    }
+    const r = await settle(readFileBlob((m) => client.request(m as never), side, entry.path).then((blob) => downloadBlob(entry.name, blob)));
+    if (!r.ok) setOpError(opErrorText(r.err.code ?? "", r.err.message, entry.name));
+    setBusyPath(undefined);
   }
 
   function askDelete(entry: FsEntry) {
@@ -625,10 +632,9 @@ export function FileTree({
     setBusyPath(dir);
     setProgress({ p: { files: 0, totalFiles: 0, bytes: 0, totalBytes: 0 }, cancel: false });
     const timer = setTimeout(() => setProgress((s) => s && { ...s, cancel: true }), 300);
-    let r: TransferResult;
-    try {
+    const run = async () => {
       const names = (await client.request<FsListResult>({ type: "fs.list", path: dir, side } as never)).entries.map((e) => e.name);
-      r = await runTransfer({
+      return runTransfer({
         send: (m) => client.request(m as never),
         items: plan.items,
         target: { side, dir, names },
@@ -640,9 +646,9 @@ export function FileTree({
             setClash({ name, folder: dir === cwd ? tr("files.tree.theProject") : relPath(dir, cwd), remaining, answer: (choice, all) => (setClash(undefined), res({ choice, all })) }),
           ),
       });
-    } catch (e) {
-      r = { done: [], moved: [], skipped: [], linksSkipped: 0, kept: [], failed: [], error: { code: (e as RequestError).code ?? "", message: (e as Error).message, name: "" } };
-    }
+    };
+    const ran = await settle<TransferResult>(run());
+    const r: TransferResult = ran.ok ? ran.result : { done: [], moved: [], skipped: [], linksSkipped: 0, kept: [], failed: [], error: { code: ran.err.code ?? "", message: ran.err.message, name: "" } };
     clearTimeout(timer);
     abort.current = undefined;
     opBusy.current = false;
@@ -690,11 +696,7 @@ export function FileTree({
   function setClipboard(op: "copy" | "cut", entry: FsEntry) {
     treeClipboard.set({ op, path: entry.path, name: entry.name, isDir: entry.isDir, side });
     // Also as text: a later paste that carries files then means the user copied files in the OS after this.
-    try {
-      void navigator.clipboard?.writeText(entry.path)?.catch(() => {});
-    } catch {
-      // no clipboard access
-    }
+    copyText(entry.path);
   }
   /** The folder a paste or drop at `target` goes into: a folder row itself, a file row's folder, else the project. */
   const dirAt = (target: EventTarget) => {

@@ -1,5 +1,5 @@
 // The user's keybindings (docs/spec.md "Keyboard shortcuts"): overrides of the defaults in shortcuts.ts, kept per browser.
-import { useSyncExternalStore } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 import { IS_MAC, SHORTCUTS, altGrChar, canon, isAltCode, matchesKey, parseSpec, defaultSpec, shortcutById, type Shortcut } from "./shortcuts.ts";
 import { FORMAT_KEYS } from "./markdown-toolbar.tsx";
 import { t, type Key } from "./i18n.ts";
@@ -88,8 +88,9 @@ const set = (next: Overrides) => {
 };
 
 /** The spec `id` is bound to now; undefined when the user removed the binding. */
-export const specOf = (id: string, mac = IS_MAC) => {
-  if (id in overrides) return overrides[id] ?? undefined;
+export const specOf = (id: string, mac = IS_MAC) => specIn(overrides, id, mac);
+const specIn = (o: typeof overrides, id: string, mac: boolean) => {
+  if (id in o) return o[id] ?? undefined;
   const s = shortcutById(id);
   return s && defaultSpec(s, mac);
 };
@@ -98,13 +99,19 @@ export const bind = (id: string, spec: string | null) => set({ ...overrides, [id
 export const resetBinding = (id: string) => set(Object.fromEntries(Object.entries(overrides).filter(([k]) => k !== id)));
 export const resetAll = () => set({});
 
-/** Re-renders on a binding change; returns `specOf`. */
-export function useKeymap() {
-  useSyncExternalStore(
+/** Re-renders on a binding change; returns `specOf` and `isChanged` of that moment. */
+export function useKeymapState() {
+  const current = useSyncExternalStore(
     (cb) => (subs.add(cb), () => void subs.delete(cb)),
     () => overrides,
   );
-  return specOf;
+  // New functions per change: the React Compiler caches `specOf(id)` by the identity of the function, so a stable one would keep the old binding.
+  return useMemo(() => ({ specOf: ((id: string, mac = IS_MAC) => specIn(current, id, mac)) as typeof specOf, isChanged: (id: string) => id in current }), [current]);
+}
+
+/** Re-renders on a binding change; returns `specOf`. */
+export function useKeymap() {
+  return useKeymapState().specOf;
 }
 
 /**

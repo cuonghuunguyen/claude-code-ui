@@ -9,11 +9,11 @@ import { loadSidebarView, saveSidebarView } from "./sessions.ts";
 import { setLocalePref } from "./i18n.ts";
 import { SideLabel, SideState, SideStatusLine } from "./sides.tsx";
 
-// One actions menu per rendered row: counts the rows' renders by title.
+// One context menu wraps each rendered row and its children change with the row's active mark: counts the rows' renders by title.
 const rowRenders = vi.hoisted(() => [] as string[]);
 vi.mock("./session-actions.tsx", async (orig) => {
   const m = await orig<typeof import("./session-actions.tsx")>();
-  return { ...m, SessionMenu: (p: Parameters<typeof m.SessionMenu>[0]) => (rowRenders.push(p.target.title), <m.SessionMenu {...p} />) };
+  return { ...m, SessionContextMenu: (p: Parameters<typeof m.SessionContextMenu>[0]) => (rowRenders.push(p.target.title), <m.SessionContextMenu {...p} />) };
 });
 
 /** The tooltip text a button shows on keyboard focus (the app Tooltip replaces the native title on rows and headers). */

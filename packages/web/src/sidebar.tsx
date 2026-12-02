@@ -2,7 +2,7 @@
 import { EngineTag } from "./engine-tag.tsx";
 import { SideBadge, SideIcon, SideLabel, SideState, SideStatusLine } from "./sides.tsx";
 import { LabelIcon } from "./label-icon.tsx";
-import { Fragment, memo, use, useEffect, useId, useRef, useState, type ReactElement, type ReactNode, type UIEvent } from "react";
+import { Fragment, memo, use, useEffect, useEffectEvent, useId, useRef, useState, type ReactElement, type ReactNode, type UIEvent } from "react";
 import { useNarrow } from "@/lib/use-narrow.ts";
 import { Menu } from "@base-ui/react/menu";
 import { ArchiveIcon, ChevronRightIcon, ChevronsDownUpIcon, ChevronsUpDownIcon, CircleAlertIcon, EllipsisVerticalIcon, LocateFixedIcon, FolderPlusIcon, GitBranchIcon, GitBranchPlusIcon, HouseIcon, LoaderCircleIcon, LockIcon, SearchIcon, SquarePenIcon, Trash2Icon, UsersIcon, XIcon } from "lucide-react";
@@ -245,7 +245,9 @@ export function SessionList({
   const searchRef = useRef<HTMLInputElement>(null);
   // GH-518: a long scroll through the list, then 200 ms of stillness, suggests the search box.
   const queryRef = useRef(query);
-  queryRef.current = query;
+  useEffect(() => {
+    queryRef.current = query;
+  });
   const scrolls = useRef<{ t: number; top: number }[]>([]);
   const stopTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const onListScroll = (e: UIEvent<HTMLElement>) => {
@@ -256,14 +258,16 @@ export function SessionList({
     stopTimer.current = setTimeout(() => offer("searchSessions", { far: scrolledFar(scrolls.current, Date.now(), el.clientHeight), empty: queryRef.current === "" }, () => searchRef.current?.focus()), 200);
   };
   useEffect(() => () => clearTimeout(stopTimer.current), []);
-  useEffect(() => {
+  const applySearch = useEffectEvent(() => {
     if (!search) return;
     setQuery(search.text);
     const input = searchRef.current;
     input?.focus();
     input?.setSelectionRange(search.text.length, search.text.length);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [search?.seq]);
+  });
+  // Per request (seq), not per object: App may pass a new `search` object with the same seq.
+  const searchSeq = search?.seq;
+  useEffect(() => applySearch(), [searchSeq]);
   const [archived, setArchived] = useState(false);
   const [view, setViewState] = useState(loadSidebarView);
   const setView = (patch: Partial<SidebarView>) => {
@@ -345,8 +349,11 @@ export function SessionList({
     }
   }
   // Menu targets come from the unfiltered, unsearched groups: search and Needs attention never shrink what an action covers.
-  let unfiltered: SessionGroup[] | undefined;
-  const baseGroup = (cwd: string) => (unfiltered ??= groupByCwd(nested.top, "", projects, archived, worktrees, nested.workers, merge)).find((g) => g.cwd === cwd);
+  const unfiltered: { groups?: SessionGroup[] } = {};
+  const baseGroup = (cwd: string) => {
+    if (!unfiltered.groups) unfiltered.groups = groupByCwd(nested.top, "", projects, archived, worktrees, nested.workers, merge);
+    return unfiltered.groups.find((g) => g.cwd === cwd);
+  };
   const idle = (sessions: SessionListItem[], days: number) => idleTargets(sessions, nested.workers, { days, now: Date.now(), activeId, state });
   const menuBase = (sessions: () => SessionListItem[], where: string, prefix: string) => ({
     prefix,
@@ -447,17 +454,18 @@ export function SessionList({
     setReveal({ id: activeSession.id, focus, ring });
   };
   const servedReveal = useRef(revealSeq);
-  useEffect(() => {
+  const serveReveal = useEffectEvent(() => {
     // One-shot: a value present at mount (the list remounts after a re-pair) was served already.
     if (revealSeq && revealSeq !== servedReveal.current) revealActive(true);
     servedReveal.current = revealSeq;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [revealSeq]);
+  });
+  useEffect(() => serveReveal(), [revealSeq]);
   const known = !!activeKeys;
-  useEffect(() => {
-    if (view.alwaysSelect && known) revealActive(false);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view.alwaysSelect, activeId, known]);
+  const alwaysSelect = view.alwaysSelect;
+  const selectActive = useEffectEvent(() => {
+    if (alwaysSelect && known) revealActive(false);
+  });
+  useEffect(() => selectActive(), [alwaysSelect, activeId, known]);
   useEffect(() => {
     if (!reveal) return;
     const row = listRef.current?.querySelector<HTMLElement>(`[data-session-id="${CSS.escape(reveal.id)}"]`);
