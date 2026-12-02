@@ -21,8 +21,9 @@ export function createOutsideGrants(d: OutsideDeps) {
   const fail = (code: OutsideFail["code"], message: string): OutsideFail => ({ code, message });
 
   function check(path: unknown, local: boolean): FsOutsideResult | OutsideFail {
-    if (typeof path !== "string" || !isAbsolute(path) || path.includes("\0") || path.length > 4096) return fail("bad_request", "path must be an absolute path");
+    if (typeof path !== "string" || path.includes("\0") || path.length > 4096) return fail("bad_request", "path must be an absolute path");
     if (d.refused(path)) return fail("path_not_allowed", `UNC and device paths are refused: ${path}`);
+    if (!isAbsolute(path)) return fail("bad_request", "path must be an absolute path");
     const inside = d.allowed(path);
     if (inside) {
       const kind = kindOf(inside);

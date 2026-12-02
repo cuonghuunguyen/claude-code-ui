@@ -16,7 +16,7 @@ import { createProjects } from "../src/projects.ts";
 import { createDaemon } from "../src/server.ts";
 import { fakeQuery } from "./fake-query.ts";
 
-const tmp = (p: string) => mkdtempSync(join(tmpdir(), p));
+const tmp = (p: string) => realpathSync(mkdtempSync(join(tmpdir(), p)));
 const token = "t0ken-for-ctl-tests_abcdefghijklmnopqrstuvwxyz";
 
 describe("daemon.json", () => {
