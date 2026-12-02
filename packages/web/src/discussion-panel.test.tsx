@@ -6,7 +6,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { Discussion, DiscussionPoint } from "@claude-ui/protocol";
 import { DiscussButton } from "./discuss-button.tsx";
 import { DiscussionBanner, DiscussionPanel, DiscussionRow, DraftPointBody, PointFooter, SwitchDiscussionDialog } from "./discussion-panel.tsx";
-import { canSendOutcomes, carriedOf, discussionsOfPart, editedSinceSent, foldedTag, openDiscussion, outcomeStale, questionOf, bannerDiscussions } from "./discussions.ts";
+import { canSendOutcomes, carriedOf, discussionsOfPart, editedSinceSent, foldedTag, openDiscussion, outcomeStale, questionOf, setPointStale, bannerDiscussions } from "./discussions.ts";
 import { QueueChips } from "./queue-chips.tsx";
 
 let unmount = () => {};
@@ -160,11 +160,12 @@ it("a done Point with no message since its outcome: Done closes the popup and se
 
 it("the panel row hides Done/Regenerate for a done Point whose outcome is current", async () => {
   const d = disc([point({ status: "done", outcome: "Use A." })]);
-  const el = await render(<DiscussionPanel discussion={d} request={vi.fn(async () => ({}))} onOpenPoint={vi.fn()} staleOf={() => false} />);
+  const el = await render(<DiscussionPanel discussion={d} request={vi.fn(async () => ({}))} onOpenPoint={vi.fn()} />);
+  expect(buttonNamed(el, /^Regenerate$/)).toBeDefined(); // unknown
+  await act(async () => setPointStale("a1", false));
   expect(buttonNamed(el, /^(Regenerate|Done)$/)).toBeUndefined();
-  unmount();
-  const el2 = await render(<DiscussionPanel discussion={d} request={vi.fn(async () => ({}))} onOpenPoint={vi.fn()} staleOf={() => true} />);
-  expect(buttonNamed(el2, /^Regenerate$/)).toBeDefined();
+  await act(async () => setPointStale("a1", true)); // chat in the popup re-renders the row
+  expect(buttonNamed(el, /^Regenerate$/)).toBeDefined();
 });
 
 it("tags fold and the Point's first prompt shows only the question", () => {

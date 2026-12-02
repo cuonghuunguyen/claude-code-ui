@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { MessageAction, MessageResponse } from "@/components/ai-elements/message";
 import { RING } from "./ring.ts";
-import { canSendOutcomes, counts, discussionTag, editedSinceSent, excerptOf } from "./discussions.ts";
+import { canSendOutcomes, counts, discussionTag, editedSinceSent, excerptOf, usePointStale } from "./discussions.ts";
 import { useT } from "./i18n.ts";
 import { OutcomePopover, Spin, StatusIcon } from "./outcome-popover.tsx";
 import { useMissing } from "./point-highlights.ts";
@@ -47,7 +47,7 @@ function OutcomeEditor({ label, initial, onSave, onCancel }: { label: string; in
   );
 }
 
-function PointRow({ n, d, p, request, onOpen, onNotice, stale }: { stale?: boolean; n: number; d: Discussion; p: DiscussionPoint; request: (m: Record<string, unknown>) => Promise<unknown>; onOpen: () => void; onNotice?: (m: string) => void }) {
+function PointRow({ n, d, p, request, onOpen, onNotice }: { n: number; d: Discussion; p: DiscussionPoint; request: (m: Record<string, unknown>) => Promise<unknown>; onOpen: () => void; onNotice?: (m: string) => void }) {
   const tr = useT();
   const [editing, setEditing] = useState(false);
   const [confirm, setConfirm] = useState(false);
@@ -56,6 +56,7 @@ function PointRow({ n, d, p, request, onOpen, onNotice, stale }: { stale?: boole
   const excerpt = excerptOf(p, 400);
   const edited = editedSinceSent(d, p);
   const busy = p.status === "summarizing";
+  const stale = usePointStale(p.sessionId);
   const lost = useMissing().has(p.id);
   return (
     <li className="flex flex-col gap-1.5 rounded-md border-[0.5px] border-border bg-background p-2.5" data-point={p.id}>
@@ -132,7 +133,7 @@ function PointRow({ n, d, p, request, onOpen, onNotice, stale }: { stale?: boole
 }
 
 /** The panel under the Discussion's reply: one row per Point. `request` sends discussion.* with the session id. */
-export function DiscussionPanel({ discussion: d, request, onOpenPoint, onNotice, staleOf }: { staleOf?: (p: DiscussionPoint) => boolean | undefined; discussion: Discussion; request: (m: Record<string, unknown>) => Promise<unknown>; onOpenPoint: (p: DiscussionPoint) => void; onNotice?: (m: string) => void }) {
+export function DiscussionPanel({ discussion: d, request, onOpenPoint, onNotice }: { discussion: Discussion; request: (m: Record<string, unknown>) => Promise<unknown>; onOpenPoint: (p: DiscussionPoint) => void; onNotice?: (m: string) => void }) {
   const tr = useT();
   const head = useId();
   const c = counts(d);
@@ -192,7 +193,7 @@ export function DiscussionPanel({ discussion: d, request, onOpenPoint, onNotice,
       )}
       <ul className="flex flex-col gap-2">
         {d.points.map((p, i) => (
-          <PointRow key={p.id} stale={staleOf?.(p)} n={i + 1} d={d} p={p} request={request} onOpen={() => onOpenPoint(p)} onNotice={onNotice} />
+          <PointRow key={p.id} n={i + 1} d={d} p={p} request={request} onOpen={() => onOpenPoint(p)} onNotice={onNotice} />
         ))}
       </ul>
     </section>

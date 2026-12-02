@@ -155,7 +155,7 @@ import { asideItem, clampRect, defaultRect, raise, setMinimized, type AsideState
 import { DiscussSelection, PointAnchor, DiscussionBanners, SwitchDiscussionDialog, DiscussionPanel, DiscussionRow, DraftPointBody, OutcomeRow, PointFooter } from "./discussion-lazy.tsx";
 import { DiscussButton } from "./discuss-button.tsx";
 import { getDiscussions } from "./discussions.ts";
-import { bannerDiscussions, carriedOf, discussionOf, discussionsOfPart, excerptOf, foldedTag, openDiscussion, outcomeStale, pointBySession, pointTag, questionOf, useDiscussions } from "./discussions.ts";
+import { bannerDiscussions, carriedOf, discussionOf, discussionsOfPart, excerptOf, foldedTag, openDiscussion, outcomeStale, setPointStale, pointBySession, pointTag, questionOf, useDiscussions } from "./discussions.ts";
 import { phaseOf, useJustFinished, useRootLifecycle } from "./lifecycle.ts";
 import { nextWaiting, waitingCount, waitingRequests, waitingStatus } from "./focus.ts";
 import { useAppIcon, useAppName } from "./app-icon.ts";
@@ -672,6 +672,10 @@ export function App() {
   const [revealRun, setRevealRun] = useState<{ sessionId: string; callId: string }>();
   const backMarks = useBack();
   const discussions = useDiscussions();
+  // The Discussion panel row reads the last known outcome staleness of each Point session (its view is dropped with the popup).
+  useEffect(() => {
+    for (const list of Object.values(discussions)) for (const d of list) for (const p of d.points) setPointStale(p.sessionId, outcomeStale(views[p.sessionId]));
+  }, [views, discussions]);
   /** Open of a mark from Focus or a card: a history entry first, so browser Back returns to where it was (open() replaces the entry). */
   const openBackMark = (sessionId: string, partId: string) => {
     history.pushState(null, "", location.href);
@@ -2381,7 +2385,6 @@ export function App() {
                         onDiscussion={capabilitiesOf(s).fork && !o.aside ? (m) => client.current!.request(m as never) : undefined}
                         onDiscussStart={(d) => startPointDraft(s.id, d)}
                         onOpenPoint={(p) => openPoint(s.id, p)}
-                        pointStale={(id) => outcomeStale(views[id])}
                         onNotice={setToast}
                         run={id === activeId ? run : splitShown ? split!.runs?.[id] : undefined}
                         onOpenRun={(r) => openRun(s.id, r)}
@@ -5639,7 +5642,6 @@ export function SessionPane({
   onDiscussion,
   onDiscussStart,
   onOpenPoint,
-  pointStale,
   onNotice,
   onLoadOlder,
   loadingOlder,
@@ -5725,8 +5727,6 @@ export function SessionPane({
   onDiscussion?: (m: Record<string, unknown>) => Promise<unknown>;
   onDiscussStart?: (draft: PointDraft) => void;
   onOpenPoint?: (p: { id: string; sessionId: string; from?: string; title: string }) => void;
-  /** Whether the outcome of the Point session is stale (see `outcomeStale`). */
-  pointStale?: (sessionId: string) => boolean | undefined;
   /** A short message in the toast corner. */
   onNotice?: (message: string) => void;
   /** Loads the page before the view's cursor; `until`: back to the turn holding that part or message id. */
@@ -6182,7 +6182,6 @@ export function SessionPane({
                     key={d.id}
                     discussion={d}
                     request={(m) => discussion!.request({ ...m, sessionId: session.id })}
-                    staleOf={(p) => pointStale?.(p.sessionId)}
                     onOpenPoint={(p) => discussion!.onOpenPoint(p)}
                     onNotice={onNotice}
                   />
