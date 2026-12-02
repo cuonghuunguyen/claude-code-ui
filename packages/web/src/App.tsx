@@ -2556,7 +2556,7 @@ export function App() {
   const planListed = !!panelPlan && areaOf(layout, "plan") !== "main";
   const artifactsListed = panelHasArtifacts && areaOf(layout, "artifacts") !== "main";
   // A standalone file tab has no session and no pane strip: a remembered narrow Files/Changes pane would leave the page blank.
-  const pane: Pane = (!!currentId && isStandalone(currentId)) || (!lg && histPane === "terminal" && !termAvail) || (histPane === "plan" && !planListed) || (histPane === "artifacts" && !artifactsListed) || (histPane !== "session" && canMain(histPane) && areaOf(layout, histPane) === "main") ? "session" : histPane;
+  const pane: Pane = (!!activeId && isStandalone(activeId)) || (!lg && histPane === "terminal" && !termAvail) || (histPane === "plan" && !planListed) || (histPane === "artifacts" && !artifactsListed) || (histPane !== "session" && canMain(histPane) && areaOf(layout, histPane) === "main") ? "session" : histPane;
   // A project or worktree listed by session.list is a git work tree: the tab shows at once, without a git.status (a working-tree diff).
   const knownGit = !!panelCwd && !!worktrees[projectOf(panelCwd, worktrees)];
   const { repos, truncated: reposTruncated } = useRepos(client.current, panelCwd, { connected: status === "connected" && synced, openFiles, seq: reposSeq, fresh: reposFresh });
