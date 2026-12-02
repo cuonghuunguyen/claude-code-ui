@@ -325,8 +325,9 @@ export function FileTree({
   useEffect(() => treeClipboard.subscribe(() => setClip(treeClipboard.get())), []);
   async function list(dir: string) {
     setModel((m) => ({ ...m, dirs: { ...m.dirs, [dir]: Array.isArray(m.dirs[dir]) ? m.dirs[dir]! : "loading" } }));
-    const got = await settle(client.request<FsListResult>({ type: "fs.list", path: dir }));
-    const next: DirState = got.ok ? sortEntries(got.result.entries) : { error: got.err.message };
+    // The sort is inside the settled promise: a reply that cannot be read becomes the folder's error row, as before GH-1131.
+    const got = await settle(client.request<FsListResult>({ type: "fs.list", path: dir }).then((r) => sortEntries(r.entries)));
+    const next: DirState = got.ok ? got.result : { error: got.err.message };
     setModel((m) => ({ ...m, dirs: { ...m.dirs, [dir]: next } }));
   }
 
