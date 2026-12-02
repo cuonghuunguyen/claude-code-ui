@@ -1,7 +1,7 @@
 // UI language: a message catalog per locale (i18n/<code>/index.ts), English the source and the fallback.
 // The language follows the browser (`navigator.languages`) by default, or a pick in Settings kept in this browser.
 // A new language is one more i18n/<code>/ folder: it is found by the glob below, offered in Settings under its `name`.
-import { useSyncExternalStore } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 import en from "./i18n/en/index.ts";
 
 /** A count-dependent message: one form per `Intl.PluralRules` category the language uses; `other` always. */
@@ -96,10 +96,13 @@ const subscribe = (cb: () => void) => {
   return () => listeners.delete(cb);
 };
 
-/** `t` for a component: re-renders it when the language changes. */
+/**
+ * `t` for a component: re-renders it when the language changes.
+ * A new function per language: the React Compiler caches `t("key")` by the identity of `t`, so a stable `t` would keep the old text.
+ */
 export function useT() {
-  useSyncExternalStore(subscribe, getLocale, getLocale);
-  return t;
+  const current = useSyncExternalStore(subscribe, getLocale, getLocale);
+  return useMemo(() => ((key: Key, vars?: Vars) => translate(current, key, vars)) as typeof t, [current]);
 }
 
 /** The pick and the language in use, for the Settings picker. */

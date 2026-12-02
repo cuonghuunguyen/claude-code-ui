@@ -1,6 +1,7 @@
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 import { changedFiles, missingCompanions } from "./vitest.changed.ts";
+import { reactCompiler } from "./packages/web/react-compiler.ts";
 import { KEEP_TAGS, TAGS, untaggedFiles } from "./vitest.tags.ts";
 const win = process.platform === "win32";
 // Windows starts a process several times slower: tests that spawn many git processes need more under a full suite (files that need more than this say so themselves).
@@ -45,6 +46,7 @@ export default defineConfig({
       },
       {
         extends: true,
+        plugins: [reactCompiler()],
         // The 223 web files (jsdom) run in worker threads, not one forked process each: on Windows a forked worker has to start within vitest's fixed 60 s, which a busy machine
         // missed for one web file in most full runs ("Failed to start forks worker ... Timeout waiting for worker to respond"; never a daemon file). Nothing in them needs a process of its own.
         test: { ...shared, name: "web", include: WEB_TESTS, pool: "threads" },

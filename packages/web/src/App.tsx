@@ -110,7 +110,7 @@ import { activeMention, insertAtCaret, matchAgents, insertCommand, insertMention
 import { SessionList } from "./sidebar.tsx";
 import { copyFailText } from "./copy-text.ts";
 import { prefixTitle } from "./shortcut-titles.ts";
-import { t as tt, useT } from "./i18n.ts";
+import { t as tt, useLocale, useT } from "./i18n.ts";
 import { noteRefs } from "./git-refs.ts";
 import { agentLinks, NO_LINKS, sameLinks, workerState, type AgentLinks } from "./workers.ts";
 import { confirmNames, daysLabel } from "./sidebar-menus.ts";
@@ -160,7 +160,8 @@ import { phaseOf, useJustFinished, useRootLifecycle } from "./lifecycle.ts";
 import { nextWaiting, waitingCount, waitingRequests, waitingStatus } from "./focus.ts";
 import { useAppIcon, useAppName } from "./app-icon.ts";
 import { announcement, faviconHref, setAppleTitle, setAppleTouchIcon, setFavicon } from "./attention.ts";
-import { useStableProps } from "@/lib/utils";
+import { useStableProps, useStableValue } from "@/lib/utils";
+import { sameList, sameRecord, sameSet } from "./stable.ts";
 import { showTodoDock, TodoDock } from "./todo-dock.tsx";
 import { baseName, inDir, joinPath, relPath } from "./paths.ts";
 import { EditorSync } from "./editor-sync.ts";
@@ -253,6 +254,9 @@ const ViewerDialog = lazy(() => import("./viewer-dialog.tsx").then((x) => ({ def
 const FileDialog = lazy(() => import("./file-dialog.tsx").then((x) => ({ default: x.FileDialog })));
 const ArtifactsPane = lazy(() => import("./artifacts-pane.tsx").then((x) => ({ default: x.ArtifactsPane })));
 const FilesPanel = lazy(() => import("./files-panel.tsx").then((x) => ({ default: x.FilesPanel })));
+const MemoFilesPanel = memo(FilesPanel);
+const NO_WATCH: string[] = [];
+const MemoShortcutsDialog = memo(ShortcutsDialog);
 const FileTab = lazy(() => import("./files-panel.tsx").then((x) => ({ default: x.FileTab })));
 const ChangesPanel = lazy(() => import("./changes-panel.tsx").then((x) => ({ default: x.ChangesPanel })));
 const GraphTab = lazy(() => import("./graph-tab.tsx").then((m) => ({ default: m.GraphTab })));
@@ -1768,7 +1772,8 @@ export function App() {
   useEffect(() => applyTheme(theme), [theme]);
 
   // GH-378: a view of another daemon run than the seen mark, and a tab of a session not loaded in this run (no view), also count output after the lastActivity this browser last showed.
-  const unread = new Set(list.filter((s) => (views[s.id] || (!followed(s) && tabs.includes(s.id))) && tabUnread(views[s.id], seen[s.id], s.lastActivity, shownActivity[s.id]) === true).map((s) => s.id));
+  // Content-stable: the sidebar rows and tabs re-render when a mark changes, not when an event leaves the marks as they were.
+  const unread = useStableValue(new Set(list.filter((s) => (views[s.id] || (!followed(s) && tabs.includes(s.id))) && tabUnread(views[s.id], seen[s.id], s.lastActivity, shownActivity[s.id]) === true).map((s) => s.id)), sameSet);
   const unreadRef = useRef(unread);
   unreadRef.current = unread;
   // Focus (GH-159): every unanswered request; the sidebar row, the Focus tab, the browser tab and the status text all show the same number of sessions.
@@ -2492,7 +2497,8 @@ export function App() {
   const panelHasArtifacts = useMemo(() => !!panelView && sessionArtifacts(panelView).length > 0, [panelView?.parts, panelView?.aux]);
   const artifactLoad = (owner: string) => (partId: string) => client.current!.request<ArtifactPreviewResult>({ type: "artifact.preview", sessionId: owner, partId });
   const panelPlan = useMemo(() => (panelView ? latestPlan(panelView) : undefined), [panelView?.parts, panelView?.aux]);
-  const changedPaths = useMemo(() => (panelView ? sessionChanges(panelView).map((c) => c.path) : []), [panelView?.parts, panelView?.aux]);
+  // Content-stable: the parts change with every streamed event, the list of changed files rarely.
+  const changedPaths = useStableValue(useMemo(() => (panelView ? sessionChanges(panelView).map((c) => c.path) : []), [panelView?.parts, panelView?.aux]), sameList);
   // The pane tab counts the files the changes panel lists (a file created and deleted again is not listed).
   const [listedChanges, setListedChanges] = useState<{ id: string; n: number }>();
   const changeCount = listedChanges && listedChanges.id === panelTarget?.key ? listedChanges.n : changedPaths.length;
@@ -2554,7 +2560,7 @@ export function App() {
   // Changes and the Graph resolve the remembered choice themselves.
   // Panes: the pane owner session's cwd replaces panelCwd here (the choice is kept per owner project).
   const repoKey = repoProjectKey(panelCwd, worktrees, listLoaded);
-  const repoList: RepoList | undefined = panelCwd && repos && repoKey ? { list: repos, truncated: reposTruncated, projectKey: repoKey } : undefined;
+  const repoList: RepoList | undefined = useMemo(() => (panelCwd && repos && repoKey ? { list: repos, truncated: reposTruncated, projectKey: repoKey } : undefined), [panelCwd, repos, reposTruncated, repoKey]);
   const isGit = repos ? !!repo : gitProbe;
   // The Files tab marks files of every listed repository, also when the folder itself is none; the setting changes the moved-submodule marks.
   const treeStamp = isGit ? `${panelView?.state}|${changedPaths.length}|${ignoreSubmodules}` : undefined;
@@ -3232,7 +3238,7 @@ export function App() {
         {!cwd ? (
           loading
         ) : kind === "files" ? (
-          <Suspense fallback={<PaneFallback />}><FilesPanel
+          <Suspense fallback={<PaneFallback />}><FilesPanelTab
             client={client.current!}
             status={status}
             cwd={cwd}
@@ -3255,7 +3261,7 @@ export function App() {
             revealPath={treeReveal && inDir(treeReveal.path, cwd) ? treeReveal : undefined}
             onRevealed={() => setTreeReveal(undefined)}
             onOpened={() => setOpenFile(undefined)}
-            watch={[]}
+            watch={NO_WATCH}
             showTree={fileTree}
             onToggleTree={() => setFileTree((v) => !v)}
             gitStamp={treeStamp}
@@ -3781,6 +3787,16 @@ export function App() {
   }, [status]);
 
   const prompted = useMemo(() => promptedIds(optimistic, views), [optimistic, views]);
+  // What the sidebar rows read, as content-stable values: a streamed event changes none of them, so the list does not render (GH-1131).
+  const rowStates = useStableValue(Object.fromEntries(list.map((s) => [s.id, listState(s)])), sameRecord);
+  const rowLoading = useStableValue(new Set(list.filter((s) => titleLoading(s.title, prompted.has(s.id))).map((s) => s.id)), sameSet);
+  const rowGates = useStableValue(Object.fromEntries(list.map((s) => [s.id, compactGateOf(s)])), sameRecord);
+  const rowStateOf = useCallback((s: SessionListItem) => rowStates[s.id] ?? s.state, [rowStates]);
+  const rowLoadingOf = useCallback((s: SessionListItem) => rowLoading.has(s.id), [rowLoading]);
+  const rowGateOf = useCallback((s: SessionListItem) => rowGates[s.id], [rowGates]);
+  const sideOrder = useMemo(() => sides?.map((x) => x.id), [sides]);
+  const closeShortcuts = useCallback(() => (setShortcutsOpen(false), setShortcutsEdit(undefined)), []);
+  const removingPath = useCallback((path: string) => removingPaths.has(path), [removingPaths]);
 
 
   // The terminal panel: the dock's (one) and each terminal tab's, built the same way.
@@ -4284,16 +4300,16 @@ export function App() {
           {error && <p className="text-destructive">{error}</p>}
           {status !== "unauthorized" && <FocusRow count={waitingN} active={activeId === FOCUS_TAB} onOpen={() => open(FOCUS_TAB)} />}
           {status !== "unauthorized" && (
-            <SessionList
+            <SidebarList
               onCopy={copyText}
               list={list}
               projects={projects}
               worktrees={worktrees}
               origins={origins}
-              sideOrder={sides?.map((x) => x.id)}
-              state={listState}
-              compactGate={compactGateOf}
-              titleLoading={(s) => titleLoading(s.title, prompted.has(s.id))}
+              sideOrder={sideOrder}
+              state={rowStateOf}
+              compactGate={rowGateOf}
+              titleLoading={rowLoadingOf}
               unread={unread}
               activeId={currentId}
               onOpen={open}
@@ -4302,7 +4318,7 @@ export function App() {
               onNewWorktree={(cwd, quick) => (setDrawer(false), quick ? void newWorktree(cwd) : setCreatingWt(cwd))}
               onRemoveWorktree={askRemoveWorktree}
               onWarmWorktree={warmWorktree}
-              removing={(path) => removingPaths.has(path)}
+              removing={removingPath}
               onCleanUp={(scope) => (setDrawer(false), setCleanup(scope))}
               onEditProject={(cwd) => (setDrawer(false), setLabeling(cwd))}
               onProjectSettings={(cwd, side) => (setDrawer(false), setProjectSettings({ open: true, cwd, side }))}
@@ -4545,7 +4561,7 @@ export function App() {
                   {createPortal(
                     areaOf(layout, "files") !== "main" && (
                     <div className={shows("files") ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
-                      <Suspense fallback={<PaneFallback />}><FilesPanel
+                      <Suspense fallback={<PaneFallback />}><FilesPanelTab
                         client={client.current!}
                         status={status}
                         cwd={panelTarget.cwd}
@@ -4951,7 +4967,7 @@ export function App() {
           onItem={focusFileTab}
         /></OnFirstOpen>
       )}
-      <ShortcutsDialog open={shortcutsOpen} edit={shortcutsEdit} onClose={() => (setShortcutsOpen(false), setShortcutsEdit(undefined))} />
+      <MemoShortcutsDialog open={shortcutsOpen} edit={shortcutsEdit} onClose={closeShortcuts} />
       {/* Always mounted so a screen reader announces the hint when it fills in. */}
       <div role="status" aria-live="polite" className="pointer-events-none fixed bottom-3 left-1/2 z-50 w-max max-w-[calc(100vw-24px)] -translate-x-1/2" data-testid="prefix-hint">
         {prefixOn && (
@@ -5568,6 +5584,23 @@ const MemoSessionPane = memo(SessionPane);
  * A mounted session tab: its pane re-renders only when a value prop changes (its view, session, connection), not for the new callbacks of
  * every App render (a tab switch, another session's event). The callbacks it gets are stable and call the latest App closure.
  */
+/** The Files panel behind a memo boundary (GH-1131): it stays mounted behind other tabs, so a session event must not render its tree. */
+function FilesPanelTab(props: ComponentProps<typeof FilesPanel>) {
+  return <MemoFilesPanel {...useStableProps(props)} />;
+}
+
+const MemoSessionList = memo(SessionList);
+/**
+ * The sidebar behind a memo boundary (GH-1131): App renders per session event, the list only when a value it shows changes.
+ * `state`, `compactGate`, `titleLoading` and `removing` change identity with their content (App builds them from content-stable maps), so they pass as they are;
+ * every other function becomes a stable forwarder to the latest closure.
+ */
+function SidebarList({ state, compactGate, titleLoading: loading, removing, ...rest }: ComponentProps<typeof SessionList>) {
+  // Keyed by the language: the compiled list caches texts from helpers that read the module language, so a language change remounts it.
+  const { locale } = useLocale();
+  return <MemoSessionList key={locale} {...useStableProps(rest)} state={state} compactGate={compactGate} titleLoading={loading} removing={removing} />;
+}
+
 function SessionTab(props: ComponentProps<typeof SessionPane>) {
   return <MemoSessionPane {...useStableProps(props)} />;
 }
