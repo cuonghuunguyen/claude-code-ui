@@ -516,12 +516,14 @@ export function ChangesPanel({
   // Rollback (GH-558): the dialog of the checked rows or of one row's paths.
   const [rollbackPaths, setRollbackPaths] = useState<string[]>();
   const opRunning = running !== undefined;
-  const lastSettled = useRef(settled);
+  // A repository switch only re-bases the counter (the key change reads once); only an op of the same repository bumps the reload.
+  const lastSettled = useRef({ cwd: gitCwd, settled });
   useEffect(() => {
-    if (settled === lastSettled.current) return;
-    lastSettled.current = settled;
+    const last = lastSettled.current;
+    lastSettled.current = { cwd: gitCwd, settled };
+    if (last.cwd !== gitCwd || last.settled === settled) return;
     setReload((n) => n + 1);
-  }, [settled]);
+  }, [gitCwd, settled]);
   const rowCheck = (r: Row, className?: string) =>
     commitMode && commitable(r) ? (
       <label className={cn("flex size-11 shrink-0 cursor-pointer items-center justify-center md:size-7", className)}>
