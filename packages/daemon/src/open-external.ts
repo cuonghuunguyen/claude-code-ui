@@ -14,6 +14,8 @@ export interface OpenCommand {
   verbatim?: boolean;
   /** explorer.exe exits 1 on success. */
   ignoreExit?: boolean;
+  /** Windows: start without windowsHide. explorer.exe applies SW_HIDE to the window it opens, so Reveal and Open with Default App would stay invisible. */
+  show?: boolean;
 }
 /** How an editor starts: its CLI (full path) or, on macOS, its app bundle (`open -a`). */
 export type Launcher = { cli: string } | { app: string };
@@ -74,16 +76,16 @@ export function detectEditors(o: { platform: NodeJS.Platform; env: NodeJS.Proces
 export function openCommand(platform: NodeJS.Platform, how: Exclude<OpenWith, "custom">, path: string, root: string, isDir: boolean, launcher?: Launcher, wslPath?: string): OpenCommand {
   const win = platform === "win32";
   if (how === "reveal") {
-    if (wslPath) return { cmd: "explorer.exe", args: ["/select," + wslPath], ignoreExit: true };
+    if (wslPath) return { cmd: "explorer.exe", args: ["/select," + wslPath], ignoreExit: true, show: true };
     if (platform === "darwin") return { cmd: "open", args: ["-R", path] };
-    if (win) return { cmd: "explorer.exe", args: [`/select,"${path}"`], verbatim: true, ignoreExit: true };
+    if (win) return { cmd: "explorer.exe", args: [`/select,"${path}"`], verbatim: true, ignoreExit: true, show: true };
     // shortcut: no item selection on Linux, upgrade with org.freedesktop.FileManager1.ShowItems when asked.
     return { cmd: "xdg-open", args: [isDir ? path : dirname(path)] };
   }
   if (how === "default") {
     if (isDir) throw new Error("a folder has no default app");
-    if (wslPath) return { cmd: "explorer.exe", args: [wslPath], ignoreExit: true };
-    return platform === "darwin" ? { cmd: "open", args: [path] } : win ? { cmd: "explorer.exe", args: [`"${path}"`], verbatim: true, ignoreExit: true } : { cmd: "xdg-open", args: [path] };
+    if (wslPath) return { cmd: "explorer.exe", args: [wslPath], ignoreExit: true, show: true };
+    return platform === "darwin" ? { cmd: "open", args: [path] } : win ? { cmd: "explorer.exe", args: [`"${path}"`], verbatim: true, ignoreExit: true, show: true } : { cmd: "xdg-open", args: [path] };
   }
   if (!launcher) throw new Error(`${EDITORS[how].label} is not installed`);
   // A folder opens as the workspace itself; a file opens beside its session folder.
@@ -99,7 +101,7 @@ export function openCommand(platform: NodeJS.Platform, how: Exclude<OpenWith, "c
 
 /** Starts the command detached; rejects when it cannot start or fails. */
 // The user's environment without the daemon's PORT and CLAUDE_UI_* (as terminals); detached on POSIX so a foreground viewer or IDE outlives the daemon's Ctrl+C.
-export const spawnOpen = (c: OpenCommand) => runOpener(c.cmd, c.args, undefined, { verbatim: c.verbatim, ignoreExit: c.ignoreExit, env: shellEnv(), detached: process.platform !== "win32" });
+export const spawnOpen = (c: OpenCommand) => runOpener(c.cmd, c.args, undefined, { verbatim: c.verbatim, ignoreExit: c.ignoreExit, show: c.show, env: shellEnv(), detached: process.platform !== "win32" });
 
 /** CLAUDE_UI_OPEN_LOG (end-to-end tests): records the command as a JSON line instead of starting an app. */
 export const logOpen = (file: string) => async (c: OpenCommand) => void appendFileSync(file, JSON.stringify({ cmd: c.cmd, args: c.args }) + "\n");

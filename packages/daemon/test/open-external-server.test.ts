@@ -126,8 +126,8 @@ describe("fs.openExternal in a WSL daemon (winPath)", () => {
     expect(await req(open(a, "code"))).toMatchObject({ type: "reply" });
     const w = await winPath(a);
     expect(run.mock.calls.map((c) => c[0])).toEqual([
-      { cmd: "explorer.exe", args: ["/select," + w], ignoreExit: true },
-      { cmd: "explorer.exe", args: [w], ignoreExit: true },
+      { cmd: "explorer.exe", args: ["/select," + w], ignoreExit: true, show: true },
+      { cmd: "explorer.exe", args: [w], ignoreExit: true, show: true },
       { cmd: "/bin/code", args: [root, a] },
     ]);
   });

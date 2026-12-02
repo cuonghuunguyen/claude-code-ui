@@ -8,13 +8,13 @@ describe("openCommand", () => {
   it("reveal; default app: files only", () => {
     {
       expect(openCommand("darwin", "reveal", "/p/a b.txt", "/p", false)).toEqual({ cmd: "open", args: ["-R", "/p/a b.txt"] });
-      expect(openCommand("win32", "reveal", "C:\\p\\a b.txt", "C:\\p", false)).toEqual({ cmd: "explorer.exe", args: ['/select,"C:\\p\\a b.txt"'], verbatim: true, ignoreExit: true });
+      expect(openCommand("win32", "reveal", "C:\\p\\a b.txt", "C:\\p", false)).toEqual({ cmd: "explorer.exe", args: ['/select,"C:\\p\\a b.txt"'], verbatim: true, ignoreExit: true, show: true });
       expect(openCommand("linux", "reveal", "/p/a.txt", "/p", false)).toEqual({ cmd: "xdg-open", args: ["/p"] });
       expect(openCommand("linux", "reveal", "/p/dir", "/p", true)).toEqual({ cmd: "xdg-open", args: ["/p/dir"] });
     }
     {
       expect(openCommand("darwin", "default", "/p/a.pdf", "/p", false)).toEqual({ cmd: "open", args: ["/p/a.pdf"] });
-      expect(openCommand("win32", "default", "C:\\p\\a & b.pdf", "C:\\p", false)).toEqual({ cmd: "explorer.exe", args: ['"C:\\p\\a & b.pdf"'], verbatim: true, ignoreExit: true });
+      expect(openCommand("win32", "default", "C:\\p\\a & b.pdf", "C:\\p", false)).toEqual({ cmd: "explorer.exe", args: ['"C:\\p\\a & b.pdf"'], verbatim: true, ignoreExit: true, show: true });
       expect(openCommand("linux", "default", "/p/a.pdf", "/p", false)).toEqual({ cmd: "xdg-open", args: ["/p/a.pdf"] });
       expect(() => openCommand("linux", "default", "/p/d", "/p", true)).toThrow(/folder/);
     }
@@ -62,9 +62,9 @@ describe("detectEditors", () => {
   it("WSL: reveal and default go to Windows Explorer with the Windows path as one argument; an editor keeps the POSIX paths", () => {
     {
       const w = "\\\\wsl.localhost\\Ubuntu\\p\\a b\\ä.txt";
-      expect(openCommand("linux", "reveal", "/p/a b/ä.txt", "/p", false, undefined, w)).toEqual({ cmd: "explorer.exe", args: ["/select," + w], ignoreExit: true });
-      expect(openCommand("linux", "reveal", "/p/d", "/p", true, undefined, w)).toEqual({ cmd: "explorer.exe", args: ["/select," + w], ignoreExit: true });
-      expect(openCommand("linux", "default", "/p/a.pdf", "/p", false, undefined, w)).toEqual({ cmd: "explorer.exe", args: [w], ignoreExit: true });
+      expect(openCommand("linux", "reveal", "/p/a b/ä.txt", "/p", false, undefined, w)).toEqual({ cmd: "explorer.exe", args: ["/select," + w], ignoreExit: true, show: true });
+      expect(openCommand("linux", "reveal", "/p/d", "/p", true, undefined, w)).toEqual({ cmd: "explorer.exe", args: ["/select," + w], ignoreExit: true, show: true });
+      expect(openCommand("linux", "default", "/p/a.pdf", "/p", false, undefined, w)).toEqual({ cmd: "explorer.exe", args: [w], ignoreExit: true, show: true });
       expect(() => openCommand("linux", "default", "/p/d", "/p", true, undefined, w)).toThrow(/folder/);
     }
     {
