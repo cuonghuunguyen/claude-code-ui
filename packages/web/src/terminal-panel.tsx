@@ -183,10 +183,16 @@ export function TerminalPanel({
     return () => void (stale = true);
   }, [client, status, cwd]);
 
+  // The first shell of an empty folder: ensure and Run in terminal arrive together and share one create.
+  const firstShell = useRef<Promise<void>>(undefined);
+  const createFirst = (focus: boolean) => {
+    if (firstShell.current) return void (focus && (focusShell.current = true));
+    firstShell.current = create(focus).finally(() => (firstShell.current = undefined));
+  };
   // The requested first shell takes the focus as the panel would (none when it opened quietly).
   useEffect(() => {
     if (!ensure || !loaded) return;
-    if (!terminals.length) void create(focusShell.current);
+    if (!terminals.length) createFirst(focusShell.current);
     onEnsured?.();
   }, [ensure, loaded]);
   useEffect(() => {
@@ -194,13 +200,9 @@ export function TerminalPanel({
     void create(true, true);
     onLoginStarted?.();
   }, [login, loaded]);
-  const runCreating = useRef(false);
   useEffect(() => {
     if (!run || !loaded) return;
-    if (!activeId) {
-      if (!runCreating.current) (runCreating.current = true), void create(true).finally(() => (runCreating.current = false));
-      return;
-    }
+    if (!activeId) return createFirst(true);
     for (const part of inputParts(`${run.command}\r`))
       client.request({ type: "terminal.input", terminalId: activeId, data: part }).catch((e: Error) => e.message !== "disconnected" && setError(e.message));
     onRunStarted?.();

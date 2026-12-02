@@ -162,7 +162,7 @@ function fakeClient(running: { id: string; title: string; cwd?: string }[] = [],
 
 const flush = () => act(async () => void (await new Promise((r) => setTimeout(r, 0))));
 const tabs = () => [...el.querySelectorAll("[data-testid=terminal-tab]")].map((t) => t.textContent);
-const render = (client: ReturnType<typeof fakeClient>, status: ConnectionStatus = "connected", onEmpty = () => {}, extra: { ensure?: boolean; onEnsured?: () => void; onTerminals?: (n: number) => void } = {}) =>
+const render = (client: ReturnType<typeof fakeClient>, status: ConnectionStatus = "connected", onEmpty = () => {}, extra: { ensure?: boolean; onEnsured?: () => void; onTerminals?: (n: number) => void; run?: { command: string; n: number }; onRunStarted?: () => void } = {}) =>
   act(async () => root.render(<TerminalPanel client={client} status={status} cwd="/p" onEmpty={onEmpty} {...extra} />));
 
 it("opens Terminal 1 in the project when none runs and an open is requested (ensure), streams its output and sends typed input", async () => {
@@ -531,6 +531,17 @@ it("AC9: without ensure an empty list spawns no shell; ensure after the empty li
   await render(client, "connected", () => {}, { ensure: true, onEnsured });
   await flush();
   expect(client.sent().filter((m) => m.type === "terminal.create")).toHaveLength(1);
+});
+
+it("Run in terminal with no shell (ensure and run together) starts one shell and types the command there", { tags: ["regression"] }, async () => {
+  const client = fakeClient();
+  const onRunStarted = vi.fn();
+  await render(client, "connected", () => {}, { ensure: true, run: { command: "ls", n: 1 }, onRunStarted });
+  await flush();
+  expect(client.sent().filter((m) => m.type === "terminal.create")).toHaveLength(1);
+  expect(tabs()).toEqual(["Terminal 1"]);
+  expect(client.sent()).toContainEqual({ type: "terminal.input", terminalId: "t1", data: "ls\r" });
+  expect(onRunStarted).toHaveBeenCalledTimes(1);
 });
 
 it("GH-468: the terminal colors follow the colour theme: ANSI colors for Catppuccin, none for Default", async () => {
