@@ -6,7 +6,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { Discussion, DiscussionPoint } from "@claude-ui/protocol";
 import { DiscussButton } from "./discuss-button.tsx";
 import { DiscussionBanner, DiscussionPanel, DiscussionRow, DraftPointBody, PointFooter, SwitchDiscussionDialog } from "./discussion-panel.tsx";
-import { canSendOutcomes, carriedOf, discussionsOfPart, editedSinceSent, foldedTag, openDiscussion, questionOf, bannerDiscussions } from "./discussions.ts";
+import { canSendOutcomes, carriedOf, discussionsOfPart, editedSinceSent, foldedTag, openDiscussion, outcomeStale, questionOf, bannerDiscussions } from "./discussions.ts";
 import { QueueChips } from "./queue-chips.tsx";
 
 let unmount = () => {};
@@ -129,6 +129,41 @@ it("the Point popup footer: Done writes the outcome, the outcome card shows with
   const done = point({ status: "done", outcome: "Use A." });
   const el2 = await render(<PointFooter discussion={disc([done])} point={done} request={request} />);
   expect(el2.textContent).toContain("Use A.");
+  expect(buttonNamed(el2, /^Regenerate$/)).toBeDefined();
+});
+
+const view = (...texts: string[]) => ({ order: texts.map((_, i) => `u${i}`), parts: new Map(texts.map((text, i) => [`u${i}`, { type: "user_text", text }])) });
+const OUT = '<claude-ui-outcome point="p1"/>\nsummarize';
+
+it("a done Point with no message since its outcome: Done closes the popup and sends no turn; chat after it brings Regenerate back", async () => {
+  expect(outcomeStale(view("why A?", OUT))).toBe(false);
+  expect(outcomeStale(view("why A?", OUT, "and B?"))).toBe(true);
+  expect(outcomeStale(view("why A?", OUT, "and B?", OUT))).toBe(false);
+  expect(outcomeStale(undefined)).toBeUndefined();
+  const request = vi.fn(async () => ({}));
+  const onClose = vi.fn();
+  const done = point({ status: "done", outcome: "Use A." });
+  const el = await render(<PointFooter discussion={disc([done])} point={done} request={request} stale={false} onClose={onClose} />);
+  expect(buttonNamed(el, /^Regenerate$/)).toBeUndefined();
+  await click(buttonNamed(el, /^Done$/));
+  expect(onClose).toHaveBeenCalledTimes(1);
+  expect(request).not.toHaveBeenCalled();
+  unmount();
+  const el2 = await render(<PointFooter discussion={disc([done])} point={done} request={request} stale onClose={onClose} />);
+  await click(buttonNamed(el2, /^Regenerate$/));
+  expect(request).toHaveBeenLastCalledWith({ type: "discussion.done", id: "d1", pointId: "p1" });
+  unmount();
+  const failed = point({ status: "failed" });
+  const el3 = await render(<PointFooter discussion={disc([failed])} point={failed} request={request} stale={false} onClose={onClose} />);
+  expect(buttonNamed(el3, /^Retry$/)).toBeDefined();
+});
+
+it("the panel row hides Done/Regenerate for a done Point whose outcome is current", async () => {
+  const d = disc([point({ status: "done", outcome: "Use A." })]);
+  const el = await render(<DiscussionPanel discussion={d} request={vi.fn(async () => ({}))} onOpenPoint={vi.fn()} staleOf={() => false} />);
+  expect(buttonNamed(el, /^(Regenerate|Done)$/)).toBeUndefined();
+  unmount();
+  const el2 = await render(<DiscussionPanel discussion={d} request={vi.fn(async () => ({}))} onOpenPoint={vi.fn()} staleOf={() => true} />);
   expect(buttonNamed(el2, /^Regenerate$/)).toBeDefined();
 });
 

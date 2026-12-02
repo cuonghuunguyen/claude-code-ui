@@ -47,7 +47,7 @@ function OutcomeEditor({ label, initial, onSave, onCancel }: { label: string; in
   );
 }
 
-function PointRow({ n, d, p, request, onOpen, onNotice }: { n: number; d: Discussion; p: DiscussionPoint; request: (m: Record<string, unknown>) => Promise<unknown>; onOpen: () => void; onNotice?: (m: string) => void }) {
+function PointRow({ n, d, p, request, onOpen, onNotice, stale }: { stale?: boolean; n: number; d: Discussion; p: DiscussionPoint; request: (m: Record<string, unknown>) => Promise<unknown>; onOpen: () => void; onNotice?: (m: string) => void }) {
   const tr = useT();
   const [editing, setEditing] = useState(false);
   const [confirm, setConfirm] = useState(false);
@@ -94,7 +94,7 @@ function PointRow({ n, d, p, request, onOpen, onNotice }: { n: number; d: Discus
           <SquareArrowOutUpRightIcon aria-hidden />
           {tr("app.discussion.openPoint")}
         </Button>
-        {!busy && p.status !== "skipped" && (
+        {!busy && p.status !== "skipped" && !(p.status === "done" && stale === false) && (
           <Button variant="ghost" size="sm" className={BTN} onClick={() => void run("discussion.done")}>
             {p.status === "done" ? <RefreshCwIcon aria-hidden /> : <CheckIcon aria-hidden />}
             {tr(p.status === "failed" ? "app.discussion.retry" : p.status === "done" ? "app.discussion.regenerate" : "app.discussion.done")}
@@ -132,7 +132,7 @@ function PointRow({ n, d, p, request, onOpen, onNotice }: { n: number; d: Discus
 }
 
 /** The panel under the Discussion's reply: one row per Point. `request` sends discussion.* with the session id. */
-export function DiscussionPanel({ discussion: d, request, onOpenPoint, onNotice }: { discussion: Discussion; request: (m: Record<string, unknown>) => Promise<unknown>; onOpenPoint: (p: DiscussionPoint) => void; onNotice?: (m: string) => void }) {
+export function DiscussionPanel({ discussion: d, request, onOpenPoint, onNotice, staleOf }: { staleOf?: (p: DiscussionPoint) => boolean | undefined; discussion: Discussion; request: (m: Record<string, unknown>) => Promise<unknown>; onOpenPoint: (p: DiscussionPoint) => void; onNotice?: (m: string) => void }) {
   const tr = useT();
   const head = useId();
   const c = counts(d);
@@ -192,7 +192,7 @@ export function DiscussionPanel({ discussion: d, request, onOpenPoint, onNotice 
       )}
       <ul className="flex flex-col gap-2">
         {d.points.map((p, i) => (
-          <PointRow key={p.id} n={i + 1} d={d} p={p} request={request} onOpen={() => onOpenPoint(p)} onNotice={onNotice} />
+          <PointRow key={p.id} stale={staleOf?.(p)} n={i + 1} d={d} p={p} request={request} onOpen={() => onOpenPoint(p)} onNotice={onNotice} />
         ))}
       </ul>
     </section>
@@ -240,11 +240,13 @@ export function DraftPointBody({ onSend, initial = "", onText }: { onSend: (text
 }
 
 /** Footer of a Point popup: Done / Regenerate, Skip, and the outcome card (writing, text with Edit, failure). */
-export function PointFooter({ discussion: d, point: p, request }: { discussion: Discussion; point: DiscussionPoint; request: (m: Record<string, unknown>) => Promise<unknown> }) {
+export function PointFooter({ discussion: d, point: p, request, stale, onClose }: { discussion: Discussion; point: DiscussionPoint; request: (m: Record<string, unknown>) => Promise<unknown>; stale?: boolean; onClose?: () => void }) {
   const tr = useT();
   const [editing, setEditing] = useState(false);
   const run = (type: string, extra: Record<string, unknown> = {}) => request({ type, id: d.id, pointId: p.id, ...extra }).catch(() => {});
   const busy = p.status === "summarizing";
+  // A done Point with no message since its outcome: Done only closes the popup (no new outcome turn).
+  const closes = p.status === "done" && stale === false && !!onClose;
   return (
     <footer aria-label={tr("session.point.footerLabel")} className="flex shrink-0 flex-col gap-2 border-t bg-muted p-2.5" data-point-footer>
       {busy ? (
@@ -277,9 +279,9 @@ export function PointFooter({ discussion: d, point: p, request }: { discussion: 
           {tr(p.status === "skipped" ? "app.discussion.include" : "app.discussion.skip")}
         </Button>
         {p.status !== "skipped" && (
-          <Button size="sm" className={BTN} disabled={busy} onClick={() => void run("discussion.done")}>
+          <Button size="sm" className={BTN} disabled={busy} onClick={() => (closes ? onClose!() : void run("discussion.done"))}>
             <CheckIcon aria-hidden />
-            {tr(p.status === "failed" ? "app.discussion.retry" : p.status === "done" ? "app.discussion.regenerate" : "app.discussion.done")}
+            {tr(p.status === "failed" ? "app.discussion.retry" : p.status === "done" && !closes ? "app.discussion.regenerate" : "app.discussion.done")}
           </Button>
         )}
       </div>

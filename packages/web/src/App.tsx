@@ -155,7 +155,7 @@ import { asideItem, clampRect, defaultRect, raise, setMinimized, type AsideState
 import { DiscussSelection, PointAnchor, DiscussionBanners, SwitchDiscussionDialog, DiscussionPanel, DiscussionRow, DraftPointBody, OutcomeRow, PointFooter } from "./discussion-lazy.tsx";
 import { DiscussButton } from "./discuss-button.tsx";
 import { getDiscussions } from "./discussions.ts";
-import { bannerDiscussions, carriedOf, discussionOf, discussionsOfPart, excerptOf, foldedTag, openDiscussion, pointBySession, pointTag, questionOf, useDiscussions } from "./discussions.ts";
+import { bannerDiscussions, carriedOf, discussionOf, discussionsOfPart, excerptOf, foldedTag, openDiscussion, outcomeStale, pointBySession, pointTag, questionOf, useDiscussions } from "./discussions.ts";
 import { phaseOf, useJustFinished, useRootLifecycle } from "./lifecycle.ts";
 import { nextWaiting, waitingCount, waitingRequests, waitingStatus } from "./focus.ts";
 import { useAppIcon, useAppName } from "./app-icon.ts";
@@ -2381,6 +2381,7 @@ export function App() {
                         onDiscussion={capabilitiesOf(s).fork && !o.aside ? (m) => client.current!.request(m as never) : undefined}
                         onDiscussStart={(d) => startPointDraft(s.id, d)}
                         onOpenPoint={(p) => openPoint(s.id, p)}
+                        pointStale={(id) => outcomeStale(views[id])}
                         onNotice={setToast}
                         run={id === activeId ? run : splitShown ? split!.runs?.[id] : undefined}
                         onOpenRun={(r) => openRun(s.id, r)}
@@ -4436,7 +4437,7 @@ export function App() {
                 const pointInfo = a.point ? pointBySession(discussions, a.id) : undefined;
                 const draft = a.draft;
                 const excerpt = pointInfo ? excerptOf(pointInfo.point) : draft?.anchor ? excerptOf({ anchor: draft.anchor } as never) : undefined;
-                const pointMode = pointInfo || draft ? { heading: excerpt ? tr("session.point.title", { excerpt }) : tr("session.point.wholeTitle"), quote: pointInfo?.point.anchor?.quote ?? draft?.anchor?.quote, footer: pointInfo ? <PointFooter discussion={pointInfo.discussion} point={pointInfo.point} request={(m) => client.current!.request({ ...m, sessionId: pointInfo.ownerId } as never)} /> : undefined } : undefined;
+                const pointMode = pointInfo || draft ? { heading: excerpt ? tr("session.point.title", { excerpt }) : tr("session.point.wholeTitle"), quote: pointInfo?.point.anchor?.quote ?? draft?.anchor?.quote, footer: pointInfo ? <PointFooter discussion={pointInfo.discussion} point={pointInfo.point} stale={outcomeStale(v)} onClose={() => closePointPopup(a.id)} request={(m) => client.current!.request({ ...m, sessionId: pointInfo.ownerId } as never)} /> : undefined } : undefined;
                 return (
                   <AsidePopup
                     key={a.id}
@@ -5638,6 +5639,7 @@ export function SessionPane({
   onDiscussion,
   onDiscussStart,
   onOpenPoint,
+  pointStale,
   onNotice,
   onLoadOlder,
   loadingOlder,
@@ -5723,6 +5725,8 @@ export function SessionPane({
   onDiscussion?: (m: Record<string, unknown>) => Promise<unknown>;
   onDiscussStart?: (draft: PointDraft) => void;
   onOpenPoint?: (p: { id: string; sessionId: string; from?: string; title: string }) => void;
+  /** Whether the outcome of the Point session is stale (see `outcomeStale`). */
+  pointStale?: (sessionId: string) => boolean | undefined;
   /** A short message in the toast corner. */
   onNotice?: (message: string) => void;
   /** Loads the page before the view's cursor; `until`: back to the turn holding that part or message id. */
@@ -6178,6 +6182,7 @@ export function SessionPane({
                     key={d.id}
                     discussion={d}
                     request={(m) => discussion!.request({ ...m, sessionId: session.id })}
+                    staleOf={(p) => pointStale?.(p.sessionId)}
                     onOpenPoint={(p) => discussion!.onOpenPoint(p)}
                     onNotice={onNotice}
                   />
