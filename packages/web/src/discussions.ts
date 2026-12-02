@@ -63,6 +63,35 @@ export const discussionTag = (text: string) => {
   const m = DISCUSSION_TAG.exec(text.split("\n")[0] ?? "");
   return m && { id: m[1]!, points: Number(m[2]), update: m[3] === undefined ? undefined : Number(m[3]) };
 };
+/** The outcome of a done Point is stale when the user wrote a message in the Point session after its last outcome turn. `undefined` view (not loaded) = unknown. Parts carry no time, so the order of the session decides. */
+export function outcomeStale(view: { order: readonly string[]; parts: ReadonlyMap<string, { type: string; text?: string | null }> } | undefined): boolean | undefined {
+  if (!view) return undefined;
+  let stale = false;
+  for (const id of view.order) {
+    const part = view.parts.get(id);
+    if (part?.type !== "user_text") continue;
+    const text = part.text ?? "";
+    if (outcomeTag(text)) stale = false;
+    else if (!foldedTag(text)) stale = true;
+  }
+  return stale;
+}
+
+// Last known staleness per Point session: the row in the Discussion panel reads it after the popup (and its view) is gone.
+let staleBy: ReadonlyMap<string, boolean> = new Map();
+const staleSubs = new Set<() => void>();
+export function setPointStale(sessionId: string, stale: boolean | undefined) {
+  if (stale === undefined || staleBy.get(sessionId) === stale) return;
+  staleBy = new Map(staleBy).set(sessionId, stale);
+  staleSubs.forEach((f) => f());
+}
+export function usePointStale(sessionId: string): boolean | undefined {
+  return useSyncExternalStore(
+    (f) => (staleSubs.add(f), () => void staleSubs.delete(f)),
+    () => staleBy.get(sessionId),
+  );
+}
+
 /** A turn the daemon sent that the timeline folds into one row (brief, outcome or announce turn). */
 export const foldedTag = (text: string): "brief" | "outcome" | "discussion" | undefined => {
   const line = text.split("\n")[0] ?? "";

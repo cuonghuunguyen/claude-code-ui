@@ -155,7 +155,7 @@ import { asideItem, clampRect, defaultRect, raise, setMinimized, type AsideState
 import { DiscussSelection, PointAnchor, DiscussionBanners, SwitchDiscussionDialog, DiscussionPanel, DiscussionRow, DraftPointBody, OutcomeRow, PointFooter } from "./discussion-lazy.tsx";
 import { DiscussButton } from "./discuss-button.tsx";
 import { getDiscussions } from "./discussions.ts";
-import { bannerDiscussions, carriedOf, discussionOf, discussionsOfPart, excerptOf, foldedTag, openDiscussion, pointBySession, pointTag, questionOf, useDiscussions } from "./discussions.ts";
+import { bannerDiscussions, carriedOf, discussionOf, discussionsOfPart, excerptOf, foldedTag, openDiscussion, outcomeStale, setPointStale, pointBySession, pointTag, questionOf, useDiscussions } from "./discussions.ts";
 import { phaseOf, useJustFinished, useRootLifecycle } from "./lifecycle.ts";
 import { nextWaiting, waitingCount, waitingRequests, waitingStatus } from "./focus.ts";
 import { useAppIcon, useAppName } from "./app-icon.ts";
@@ -675,6 +675,10 @@ export function App() {
   const [revealRun, setRevealRun] = useState<{ sessionId: string; callId: string }>();
   const backMarks = useBack();
   const discussions = useDiscussions();
+  // The Discussion panel row reads the last known outcome staleness of each Point session (its view is dropped with the popup).
+  useEffect(() => {
+    for (const list of Object.values(discussions)) for (const d of list) for (const p of d.points) setPointStale(p.sessionId, outcomeStale(views[p.sessionId]));
+  }, [views, discussions]);
   /** Open of a mark from Focus or a card: a history entry first, so browser Back returns to where it was (open() replaces the entry). */
   const openBackMark = (sessionId: string, partId: string) => {
     history.pushState(null, "", location.href);
@@ -4522,7 +4526,7 @@ export function App() {
                 const pointInfo = a.point ? pointBySession(discussions, a.id) : undefined;
                 const draft = a.draft;
                 const excerpt = pointInfo ? excerptOf(pointInfo.point) : draft?.anchor ? excerptOf({ anchor: draft.anchor } as never) : undefined;
-                const pointMode = pointInfo || draft ? { heading: excerpt ? tr("session.point.title", { excerpt }) : tr("session.point.wholeTitle"), quote: pointInfo?.point.anchor?.quote ?? draft?.anchor?.quote, footer: pointInfo ? <PointFooter discussion={pointInfo.discussion} point={pointInfo.point} request={(m) => client.current!.request({ ...m, sessionId: pointInfo.ownerId } as never)} /> : undefined } : undefined;
+                const pointMode = pointInfo || draft ? { heading: excerpt ? tr("session.point.title", { excerpt }) : tr("session.point.wholeTitle"), quote: pointInfo?.point.anchor?.quote ?? draft?.anchor?.quote, footer: pointInfo ? <PointFooter discussion={pointInfo.discussion} point={pointInfo.point} stale={outcomeStale(v)} onClose={() => closePointPopup(a.id)} request={(m) => client.current!.request({ ...m, sessionId: pointInfo.ownerId } as never)} /> : undefined } : undefined;
                 return (
                   <AsidePopup
                     key={a.id}
