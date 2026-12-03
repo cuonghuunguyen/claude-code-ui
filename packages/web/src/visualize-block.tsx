@@ -128,9 +128,11 @@ export function VisualizeBlock({ code, name = "visualization.html" }: { code: st
   }, [expanded]);
   // The kit is a lazy chunk: visualize-block is in the entry chunk, the kit (about 20 KB) must not be.
   const download = async () => {
-    const k = await import("@claude-ui/protocol/visualize-kit");
-    downloadText(name, standaloneHtml(code, name.replace(/\.html?$/i, ""), { css: k.VISUALIZE_KIT_CSS, js: k.VISUALIZE_KIT_JS }), "text/html");
+    // A failed chunk load (offline, stale build) must not lose the download: the page is saved without the kit and the error is logged.
+    const k = await import("@claude-ui/protocol/visualize-kit").catch((e: unknown) => (console.error("visualize: component kit not loaded, saving the page without it", e), undefined));
+    downloadText(name, standaloneHtml(code, name.replace(/\.html?$/i, ""), k && { css: k.VISUALIZE_KIT_CSS, js: k.VISUALIZE_KIT_JS }), "text/html");
   };
+
   const downloadBtn = (
     <button type="button" onClick={download} title={t("visualize.download")} aria-label={t("visualize.download")} className={ICON_BTN} data-testid="visualize-download">
       <DownloadIcon aria-hidden size={14} />
