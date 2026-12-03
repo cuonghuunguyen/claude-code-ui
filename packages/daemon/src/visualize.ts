@@ -2,6 +2,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { VISUALIZE_KIT_CSS, VISUALIZE_KIT_JS } from "@claude-ui/protocol/visualize-kit";
 
 /** The visualize plugin folder: the bundled dist copy, else the source checkout; undefined when neither exists. */
 export function visualizePluginDir(base = import.meta.url): string | undefined {
@@ -70,9 +71,9 @@ const INNER = `(function(){var p=parent,H=function(){p.postMessage({v:1,type:"he
 // :where() keeps them at specificity 0, so any rule of the fence HTML wins.
 export const VISUALIZE_FIT = ":where(*,*::before,*::after){box-sizing:border-box;min-width:0}body{overflow-wrap:break-word}:where(pre){overflow-x:auto;max-width:100%}:where(img,svg,canvas,video,table){max-width:100%}:where(img,canvas,video){height:auto}";
 
-/** The shell: waits for the host's render message, then replaces its document with the fence HTML after a style and script prefix. */
+/** The shell: waits for the host's render message, then replaces its document with the fence HTML after a style and two script prefixes: the theme plumbing (INNER), then the component kit (GH-1146, packages/protocol/src/visualize-kit.ts). */
 export const VISUALIZE_SHELL = `<!doctype html><meta charset="utf-8"><title>visualization</title><script>
-var FIT=${JSON.stringify(VISUALIZE_FIT)};
+var FIT=${JSON.stringify(VISUALIZE_FIT)},KC=${JSON.stringify(VISUALIZE_KIT_CSS)},KJ=${JSON.stringify(VISUALIZE_KIT_JS)};
 var OK=function(k,v){return /^--[a-z0-9-]+$/.test(k)&&typeof v==="string"&&v.length<200&&!/[<;{}]/.test(v)};
 var done=false;
 addEventListener("message",function(e){
@@ -82,7 +83,7 @@ done=true;
 var vars="";for(var k in (d.vars||{}))if(OK(k,d.vars[k]))vars+=k+":"+d.vars[k]+";";
 var ok="var OK="+OK.toString()+";";
 document.open();
-document.write("<!doctype html><meta charset=utf-8><style>:root{"+vars+"}html{color-scheme:var(--scheme,light)}html,body{margin:0;background:var(--background);color:var(--foreground);font:13px var(--font-sans,ui-sans-serif,system-ui,sans-serif)}body{padding:12px}"+FIT+"</style><scr"+"ipt>"+ok+${JSON.stringify(INNER)}+"</scr"+"ipt>"+d.html);
+document.write("<!doctype html><meta charset=utf-8><style>:root{"+vars+"}html{color-scheme:var(--scheme,light)}html,body{margin:0;background:var(--background);color:var(--foreground);font:13px var(--font-sans,ui-sans-serif,system-ui,sans-serif)}body{padding:12px}"+FIT+KC+"</style><scr"+"ipt>"+ok+${JSON.stringify(INNER)}+"</scr"+"ipt><scr"+"ipt>"+KJ+"</scr"+"ipt>"+d.html);
 document.close();
 });
 parent.postMessage({v:1,type:"ready"},"*");

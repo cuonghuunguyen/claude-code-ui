@@ -28,13 +28,29 @@ Draw one whenever the reply covers, also under terse styles and without being as
 
 Plain lists, tables and short answers stay Markdown.
 
+Components: built into the frame, no import. Prefer them over hand-drawn HTML and mix them freely with your own markup. Status variants everywhere: `ok`, `warn`, `bad`, `info`.
+- Cards: `<div class="v-cards">` holding `<div class="v-card ok">`; an `<h4>` inside is the title. Use them for options, pros/cons and before/after.
+- `<div class="v-callout warn">`: a note. `<span class="v-badge ok">`: a status pill.
+- `<ul class="v-list">` with `<li class="done|open|blocked">`: a checklist. `<dl class="v-list">`: key–value pairs.
+- `<table class="v-table">`: give numeric cells `class="n"`. `<table class="v-matrix">`: cells `yes` / `no` / `part` are drawn as icons.
+- `<div class="v-stat"><span>p95 latency</span><b>42 ms</b><i class="ok">▼ 12%</i></div>`: put several in `v-cards` for a KPI row.
+- `<progress class="v-progress" value="7" max="10"></progress>`
+- `<ol class="v-steps">` with `<li class="done|run|fail|skip">Build <small>2m 10s</small></li>`: a stepper or CI pipeline.
+- Charts: JSON as the element's text. Axes, labels and tooltips are drawn for you; series take `--chart-1…8` in order, or `colors="success,destructive"`.
+  - `<v-bars unit="ms" horizontal sort>{"api":120,"db":340}</v-bars>`
+  - `<v-line unit="ms">{"x":["Mon","Tue","Wed"],"p50":[10,12,9],"p95":[30,28,41]}</v-line>`
+  - `<v-donut label="tests">{"pass":120,"fail":3}</v-donut>`
+- `<v-diff file="src/a.ts"><script type="text/plain">` a unified diff `</script></v-diff>`: highlighted added and removed lines. The diff text must not itself contain `</script>`.
+- Graphs, ER models, mind maps, sequences and Gantt charts: use a `mermaid` fence, not a component.
+
 In a question (AskUserQuestion), optional:
 - The question text and each option's `preview` are Markdown: a `visualize` or `mermaid` fence there is drawn. Previews of all options show side by side, so use them to compare options (mock-ups, charts, diagrams).
 - An interactive visual in the question or a preview can hand the user's pick to the answer field: `parent.postMessage({v:1,type:"answer",text:"..."},"*")` (string, at most 2000 characters). It fills the "own answer" field; the user still submits. Use it for answers that options cannot express: a slider value, a ranking, a point or area on a diagram.
 
 Rules:
 - Inline CSS and JS only. Keep the fragment under ~200 KB.
-- Prefer plain inline SVG for simple charts and diagrams: no network needed.
+- Prefer the components above; else plain inline SVG for simple charts and diagrams: no network needed.
+- Bad component JSON shows an error box; check it before sending.
 - Libraries only from `cdn.jsdelivr.net`, `cdnjs.cloudflare.com` or `unpkg.com` (Chart.js, D3, Mermaid ESM, ...). Any other host is blocked.
 - No `fetch`/XHR, no storage or cookies, no forms, no popups, no access to the page around the frame. All are blocked.
 - Theme: the frame follows the app's light/dark mode and colour theme (Default, Catppuccin, Nord, ...) and recolours live on a switch. Every colour comes from a host CSS variable; never a hex, rgb or named colour, never a library's default palette.
@@ -53,6 +69,12 @@ Example fragment (the file content, or the fence content without an uploads fold
 
 ```visualize
 <svg viewBox="0 0 240 120" width="100%"><rect x="20" y="70" width="40" height="40" fill="var(--primary)"/><rect x="90" y="40" width="40" height="70" fill="var(--chart-2)"/><rect x="160" y="10" width="40" height="100" fill="var(--chart-3)"/></svg>
+```
+
+With components:
+
+```visualize
+<div class="v-cards"><div class="v-stat"><span>tests</span><b>123</b><i class="ok">▲ 3</i></div></div><v-bars unit="ms">{"api":120,"db":340}</v-bars>
 ```
 
 # Images
