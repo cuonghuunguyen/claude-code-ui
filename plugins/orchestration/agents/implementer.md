@@ -28,7 +28,7 @@ Your whole input is the HANDOFF block (`references/handoff.md` of the orchestrat
 
 ## Your own workers (you are a coordinator)
 
-After the commit, start both verifiers on that SHA, in parallel, each with one `worker_start` call: `{name, worktree: <folder of your worktree>, project, agent, model, mode, prompt: <HANDOFF block>}`.
+After the commit, start both verifiers on that SHA, in parallel, each with one `worker_start` call named `<slug>-ui` and `<slug>-review` (`<slug>`: your branch without the ticket key): `{name, worktree: <folder of your worktree>, project, agent, model, mode, prompt: <HANDOFF block>}`.
 
 | name | agent | model | mode | HANDOFF role |
 |---|---|---|---|---|
@@ -39,7 +39,7 @@ After the commit, start both verifiers on that SHA, in parallel, each with one `
 
 HANDOFF for them: same ticket, worktree, branch and report-dir; `commit` = your SHA; `coordinator` = your own worker name; `attempts` = used/budget of that stage. After the starts, end your turn and wait for the notices; call `worker_wait` once per notice, never in a loop. Answer every notice with one `worker_wait`, even one that looks stale (for a worker you closed or stopped yourself): it can be the only wake-up for events still queued. Read results with `worker_read` (path form `<name>` for your own) and the report files.
 
-- Red from either: fix, commit, start a **fresh** verifier of that kind (`reviewer-2`, `ui-tester-2`) on the new SHA. Never reuse a verifier for a new SHA.
+- Red from either: fix, commit, start a **fresh** verifier of that kind (`<slug>-review-2`, `<slug>-ui-2`) on the new SHA. Never reuse a verifier for a new SHA.
 - Join: continue only when both are green on the same SHA.
 - Attempts: three per stage; one tier up (`sonnet` to `opus`) after a failed worker result or two review rejects; never a third attempt on the same model. At the budget end `RESULT: failed` with the report paths.
 - Questions and permission requests of your workers go to the user, not to you or your coordinator: no event, no answer tool. `worker_list` shows them as `waitingForUser`. Never answer on a worker's behalf.

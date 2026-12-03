@@ -26,8 +26,8 @@ mode, prompt: <HANDOFF block>}`. An explicit `model` wins over the agent type's 
 1. Build per the playbook, commit, record the SHA.
 2. Start `ui-tester` and `reviewer` in parallel on that SHA (HANDOFF with `commit`), end the turn,
    wait for the notices.
-3. Red from either: fix, commit, start a **fresh** verifier of that kind (`reviewer-2`,
-   `ui-tester-2`) on the new SHA. Never reuse a verifier for a new SHA.
+3. Red from either: fix, commit, start a **fresh** verifier of that kind (`<slug>-review-2`,
+   `<slug>-ui-2`) on the new SHA. Never reuse a verifier for a new SHA.
 4. **Join**: proceed only when both are green **on the same SHA**.
 5. Delivery stages the playbook gives the implementer (push when `push` allows, ask the user
    through the question tool when `push: ask`, build watch) per `references/delivery.md`.

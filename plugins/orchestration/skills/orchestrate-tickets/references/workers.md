@@ -32,10 +32,14 @@ Behaviour below is the daemon's (`packages/daemon/src/orchestration.ts`, `docs/s
 
 ### Names
 
-`name` is `[a-z0-9-]{1,40}` and unique among this coordinator's workers, so the key is
-lowercased: `esaca-151-plan`, `esaca-151-impl`, `esaca-151-ui`, `esaca-151-ci`,
-`esaca-151-review`. Retries get a suffix: `esaca-151-ui-2`. An escalated implementer:
-`esaca-151-impl-opus`. Names are never reused within a batch.
+`name` is `<slug>-<stage>`: the ticket's short description, then the stage. `<slug>` is the
+slug of the ticket's branch (2 to 4 words, no ticket key), so a reader knows the ticket without
+looking up a number: `terminal-cwd-plan`, `terminal-cwd-impl`, `terminal-cwd-ui`,
+`terminal-cwd-ci`, `terminal-cwd-review`. Stages: `plan`, `impl`, `ui`, `ci`, `review`; a
+helper outside the stages names its task (`batch-baseline`, `repo-playbook`). Retries get a
+suffix: `terminal-cwd-ui-2`. An escalated implementer: `terminal-cwd-impl-opus`. `name` must
+match `[a-z0-9-]{1,40}` and be unique among this coordinator's workers; never reused within a
+batch.
 
 Branch: letters, numbers, `.`, `_`, `-`, no `/`. A host convention like `feature/<KEY>-<slug>`
 is applied at push time with a renaming refspec (`references/delivery.md`). The branch stays
@@ -110,16 +114,16 @@ next worker, so a restarted coordinator can pick the batch up from the file alon
 
 ```markdown
 # Batch 2026-10-07 sprint-42
-playbook: ~/.claude/playbooks/esaca-sandbox.md
-order: ESACA-151 → ESACA-152 (both touch src/terminal/); ESACA-160 parallel
+playbook: ~/.claude/playbooks/proj-sandbox.md
+order: PROJ-151 → PROJ-152 (both touch src/terminal/); PROJ-160 parallel
 
 | ticket | stage | worker | model | attempt | tracker | worktree | last report |
 |---|---|---|---|---|---|---|---|
-| ESACA-151 | 2 acceptance | esaca-151-ui | sonnet | 1 | started | …/.claude/worktrees/ESACA-151-terminal-cwd | notes.md |
-| ESACA-152 | waiting on ESACA-151 | — | — | — | — | — | — |
+| PROJ-151 | 2 acceptance | terminal-cwd-ui | sonnet | 1 | started | …/.claude/worktrees/PROJ-151-terminal-cwd | notes.md |
+| PROJ-152 | waiting on PROJ-151 | — | — | — | — | — | — |
 
 ## Log
-- 10:42 esaca-151-impl succeeded, 412/0/3, APP npm run dev :5173, closed
+- 10:42 terminal-cwd-impl succeeded, 412/0/3, APP npm run dev :5173, closed
 ```
 
 Read it back at the start of every turn you were woken for. It is your memory, not the
