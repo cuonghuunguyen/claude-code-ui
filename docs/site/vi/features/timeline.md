@@ -13,8 +13,8 @@ Phần giữa màn hình là **dòng thời gian**: các prompt của bạn, câ
   - TodoWrite: danh sách việc cần làm của Claude. Khi Claude làm việc, danh sách cũng nằm phía trên ô nhập prompt.
   - Agent: một lần chạy subagent. Mở ra để xem dòng thời gian riêng của subagent.
   - Bash chạy nền: xem [Shell nền](background-shells).
-  - Artifact: một trang Claude đã xuất bản. Thẻ hiển thị bản xem trước. **Mở trong tab** hiển thị nó trong tab riêng, và khung Artifacts liệt kê toàn bộ artifact của phiên (xem [Khung & bố cục](panes)).
-- **Câu trả lời Markdown** với tô sáng mã, bảng, công thức toán và sơ đồ Mermaid.
+  - Artifact: một trang Claude đã xuất bản. Thẻ hiển thị bản xem trước, cả với phiên trên [môi trường](/vi/features/wsl-docker) WSL, Docker hoặc SSH. **Mở trong tab** hiển thị nó trong tab riêng, và khung Artifacts liệt kê toàn bộ artifact của phiên (xem [Khung & bố cục](panes)).
+- **Câu trả lời Markdown** với tô sáng mã, bảng, công thức toán và sơ đồ Mermaid. Một phần `<details>` hiện dưới dạng thẻ có thể thu gọn: một dòng có mũi tên, đóng trừ khi có `open`. Claude và OpenCode mặc định đặt phần chi tiết trong các phần như vậy và đưa câu trả lời lên trước. Phần đang được viết dở giữ trạng thái đóng và hiện vòng quay.
 - **Prompt dính:** khi bạn cuộn lên, prompt của lượt bạn đang đọc nằm cố định ở đầu. Bấm vào nó để nhảy tới đó.
 
 ## Cách dùng {#how-to-use}

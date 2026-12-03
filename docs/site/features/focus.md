@@ -33,3 +33,9 @@ One page that shows, per session, what needs you, what is working and what finis
 - Focus opens also while the bottom panel is maximized. The side and bottom panels stay while Focus shows, so the prompt box does not jump when you switch between Focus and a session.
 - With **Next for you** on (see [Settings › Sessions › Features](../reference/settings#features)), a finished row has a chip with the predicted next prompt. Click it to put the text in that session's prompt box.
 - While Focus is open, [in-app notifications](notifications) for requests are hidden: you already see them here.
+- **Discussions · N** lists open [Discussions](discussion) with the number of Points. **End discussion** sends one that is open and has no outcome being written; **Send update** sends the changes of a sent one; **Open** scrolls to its panel.
+- **Recent context · signal only** in the detail of the selected row shows what the session did lately:
+  - A summary line for the last turn: "Last turn · 4 tool calls · 1 edit (glossary.md) · 1 question".
+  - Each group of tool calls shows the last two call descriptions (the call's description, else the file name) and "+N more". With no description it shows the usual count.
+  - An assistant text shows its last paragraph, which is its latest status.
+  - The question that waits for you is never part of it: the request card already shows it.

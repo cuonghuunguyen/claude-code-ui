@@ -24,6 +24,7 @@
 - Tab đang hoạt động, đã ghim, đang chạy, chưa đọc, và tab có bản nháp chưa gửi luôn được giữ lại. Đóng tab không dừng phiên của nó.
 - Gỡ một worktree có công việc cần thêm một ô đánh dấu: **Bỏ tệp chưa commit và commit chưa push**. Nhánh đã merge có thể được xóa cùng (**Xóa cả nhánh**, mặc định tắt).
 - Việc quét nhanh và không làm chậm thanh trạng thái. Nhánh đã squash-merge được tính là đã merge, nên worktree của nó là **An toàn**. Trạng thái của worktree được lưu đệm để hiển thị; khi gỡ luôn kiểm tra lại.
+- Worktree và worker bị **Bị chặn** khi cây worker dùng chúng đang bận: coordinator gốc hoặc một worker của nó đang chạy, cần phản hồi, làm việc nền hoặc đang khởi động. Dòng nêu tên worker ("Worker *tên* hoặc coordinator của nó vẫn đang chạy"). Một phiên thường chạy trong worktree cũng chặn nó. Chạy lại Dọn dẹp khi cây rảnh.
 - Việc gỡ worktree chạy nền: mọi hàng trong hàng đợi hiển thị **Đang gỡ…**.
 - Mọi worktree liên kết nằm trong các thư mục gốc của bạn đều gỡ được, kể cả worktree tạo thủ công hoặc bằng công cụ khác. Worktree bị khóa hoặc là symlink thì **Bị chặn**.
 - **Dọn dẹp…** của nhóm kho gộp (một kho trên nhiều Side) liệt kê worktree và worker của mọi Side. Dòng chính của mỗi Side có **Dọn dẹp…** riêng. Xem [Nhóm kho gộp](projects#merged-repository-group).

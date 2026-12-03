@@ -70,13 +70,18 @@ Mở hộp thoại [Phím tắt](shortcuts), nơi bạn có thể gán lại m�
 | --- | --- |
 | Hiện đề xuất | Gợi ý một cài đặt hoặc tính năng đúng một lần, vào lúc nó có ích. Tối đa 5 mỗi ngày. Được lưu trong trình duyệt này. |
 
+Hai trong số các đề xuất:
+
+- **Nén nhanh:** phiên bạn đang xem đã dùng hơn 70 % cửa sổ ngữ cảnh và có nội dung. **Xem** mở menu phiên trong thanh bên với **Nén nhanh** được viền sáng. Nó không chạy lệnh.
+- **Chạy trong terminal:** bạn sao chép một khối mã shell lần thứ 2. **Xem** viền sáng nút **Chạy trong terminal** của khối đó.
+
 ## Bố cục {#layout}
 
 ### Thanh bên {#sidebar}
 
 | Cài đặt | Chức năng |
 | --- | --- |
-| Chỉ hiện phiên đang hoạt động | Chỉ liệt kê phiên đang chạy hoặc cần phản hồi. Tìm kiếm vẫn tìm thấy tất cả. |
+| Chỉ hiện phiên cần chú ý | Chỉ liệt kê phiên đang chạy, cần phản hồi, hoặc đã xong hay lỗi mà bạn chưa xem. Mọi dự án vẫn được liệt kê. Tìm kiếm vẫn tìm thấy tất cả. |
 | Nhóm theo | **Worktree** nhóm các phiên của một dự án theo worktree. **Dự án** liệt kê chúng ngay dưới dự án, với trạng thái dạng văn bản. |
 
 ### Tab {#tabs}
@@ -86,7 +91,7 @@ Mở hộp thoại [Phím tắt](shortcuts), nơi bạn có thể gán lại m�
 | Nhóm tab | Theo dự án, Theo worktree, hoặc Không |
 | Tab gọn | Hiện mỗi nhóm thành một chip. Mở các tab của nhóm từ chip. Cần có nhóm tab. |
 | Tự đóng tab rảnh sau | Tắt, 1 giờ hoặc 1 ngày. Không bao giờ đóng tab đã ghim, đang chạy hoặc chưa đọc, hay tab có bản nháp. Các phiên vẫn chạy. |
-| Lắc chuột để tìm phiên đang hoạt động (trong **Nâng cao**) | Lắc nhanh chuột sang trái phải để cuộn tới tab và phiên đang hoạt động và viền sáng chúng. Không áp dụng trên điện thoại. |
+| Lắc chuột để tìm phiên đang hoạt động (trong **Nâng cao**) | Lắc nhanh chuột sang trái phải để cuộn tới tab đang hoạt động và viền sáng nó. Dòng phiên trong thanh bên được hiện ra như **Chọn phiên đang hoạt động** làm (các nhóm chứa nó mở ra, ô tìm kiếm được xóa) và viền sáng. Không áp dụng trên điện thoại. |
 
 ### Thay đổi {#changes}
 
@@ -239,10 +244,10 @@ Tùy chọn khởi động của claude-ui trên máy của daemon. Áp dụng t
 
 | Cài đặt | Chức năng |
 | --- | --- |
-| Lối tắt khởi chạy | Thêm Claude UI vào Applications (macOS), menu ứng dụng (Linux) hoặc menu Start (Windows). Nhấp mở claude-ui trong trình duyệt khi nó đang chạy, nếu không thì chạy nó trong cửa sổ terminal. |
+| Lối tắt khởi chạy | Thêm Claude UI vào Applications (macOS), menu ứng dụng (Linux) hoặc menu Start (Windows). Khi claude-ui đang chạy, nhấp mở nó trong ứng dụng (PWA) đã cài nếu có, nếu không thì trong trình duyệt; khi chưa chạy thì chạy nó trong cửa sổ terminal. |
 | Cổng | Cổng của giao diện web. Mặc định 4280. |
 | Thư mục gốc | Các thư mục claude-ui được mở. Để trống: thư mục home. |
-| Mở trình duyệt khi khởi động | Mở giao diện web trong trình duyệt của máy này khi khởi động. |
+| Mở trình duyệt khi khởi động | Mở giao diện web trong ứng dụng (PWA) đã cài của máy này nếu có, nếu không thì trong trình duyệt của máy, khi khởi động. |
 | Tailscale | Phục vụ trên tailnet và in liên kết https. |
 | LAN | Nghe thêm trên mạng cục bộ, HTTP thường. Đọc cảnh báo trong hộp thoại. |
 | Cho phép bỏ qua quyền | Cung cấp chế độ Bypass permissions. |

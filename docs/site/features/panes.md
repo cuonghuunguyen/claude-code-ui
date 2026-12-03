@@ -24,7 +24,7 @@ Drag a pane tab onto the side panel or the bottom panel to move it there.
 | --- | --- |
 | [Changes](changes), [Files](files), [Git graph](git-graph), [Terminal](terminal) | See their pages. |
 | **Plan** | The newest plan of the session, with the same text as the plan card. It is listed only while the session has a plan. While a plan waits for your answer it says so, with **Go to request**. **Open in tab** on a plan card or on the plan approval shows the pane wherever it lives. |
-| **Artifacts** | The artifacts the session published (Claude's Artifact tool). Pick one to preview it, or click **Open in tab**. Listed only while the session has published one. |
+| **Artifacts** | The artifacts the session published (Claude's Artifact tool). Pick one to preview it, or click **Open in tab**. Listed only while the session has published one. Works for sessions on WSL, Docker and SSH [sides](wsl-docker) too. |
 
 ## One file or one artifact as a tab
 

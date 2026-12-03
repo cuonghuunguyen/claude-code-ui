@@ -16,8 +16,8 @@ Khung **Tệp**: cây tệp và một trình soạn thảo đơn giản cho thư
 - Cây hiện biểu tượng loại tệp và dấu trạng thái git (đã sửa, đã thêm, chưa theo dõi…) cho từng tệp. Tệp trong kho mã lồng nhau hoặc submodule nhận dấu của kho mã riêng của nó. Thư mục kho mã hiện biểu tượng kho mã và submodule hiện biểu tượng lưu trữ; cả hai đều không nhận một chữ `U` đơn lẻ từ kho mã cha. Bấm chuột phải vào một mục để chọn **Xem thay đổi** hoặc **Xem đồ thị**: chúng chuyển [bộ chọn kho mã](/vi/features/changes#repositories) của Thay đổi và Git graph.
 - Các tab đang mở và chỉnh sửa chưa lưu được khôi phục sau khi tải lại trang.
 - Một cú bấm đơn mở **tab xem trước** (tiêu đề in nghiêng); cú bấm đơn tiếp theo thay thế nó. Bấm đúp vào tab hoặc dòng trong cây, hoặc sửa tệp, để giữ nó mở.
-- Đường dẫn breadcrumb và dấu chưa lưu (●) nằm phía trên trình soạn thảo. Tệp Markdown có thể hiện bản xem trước đã dựng.
-- Bản xem trước Markdown hiện bảng với chiều cao đầy đủ; bản xem trước cuộn được.
+- Đường dẫn breadcrumb và dấu chưa lưu (●) nằm phía trên trình soạn thảo. Tệp Markdown có thể hiện bản xem trước đã dựng. Tệp `.html` hoặc `.htm` có nút chuyển **Nguồn** và **Xem trước** (xem [Xem trước HTML](#html-preview)).
+- Bản xem trước Markdown hiện bảng với chiều cao đầy đủ; bản xem trước cuộn được. Một phần `<details>` hiện dưới dạng thẻ có thể thu gọn với mũi tên; nó đóng trừ khi có `open`.
 - Tệp nhị phân và tệp rất lớn hiện thông báo rõ ràng thay vì mở.
 - **Lọc tệp** và `@` trong hộp prompt cũng tìm tệp bên trong kho mã lồng nhau và submodule.
 - Khi chưa mở tệp nào, cây chiếm toàn bộ tab. Từ chiều rộng bảng 672px, cây nằm cạnh trình soạn thảo; hẹp hơn thì nó là ngăn kéo (nút **Tệp** hoặc <kbd>Ctrl</kbd>+<kbd>\\</kbd>).
@@ -44,10 +44,30 @@ Bấm chuột phải (nhấn giữ, hoặc <kbd>Shift</kbd>+<kbd>F10</kbd>) vào
 | **Mở bằng ứng dụng mặc định** | Mở tệp bằng ứng dụng mà hệ thống chọn cho loại tệp đó. Không dùng cho thư mục. |
 | **Mở trong tab** | Chuyển tệp thành tab riêng cạnh phiên của nó (cũng có thể bấm chuột giữa vào dòng). Xem [Khung & bố cục](/vi/features/panes#one-file-or-one-artifact-as-a-tab). |
 | **Thêm vào prompt** | Chèn tệp vào hộp prompt dưới dạng @mention. |
+| **Tải xuống** | Lưu tệp vào thư mục tải xuống của trình duyệt. Chỉ cho tệp của [môi trường](/vi/features/wsl-docker) SSH hoặc container. Tệp của máy này hoặc của distro WSL đã nằm sẵn trên máy này. Giới hạn: 512 MiB; trình duyệt đọc từng phần 1 MiB. |
 
 ### Mở trong trình quản lý tệp, trình soạn thảo hoặc ứng dụng mặc định {#open-in-the-file-manager-an-editor-or-the-default-app}
 
 Ba mục **Hiện trong…**, **Mở bằng** và **Mở bằng ứng dụng mặc định** khởi động một chương trình trên máy chạy claude-code-ui, không phải trên máy của trình duyệt. Chúng hiển thị ở mọi trình duyệt đã ghép nối (điện thoại, địa chỉ Tailscale hoặc LAN cũng vậy) cho tệp nằm trên máy đó hoặc trong một [môi trường](wsl-docker) WSL. Nếu không ai nhìn màn hình máy đó, bạn không thấy gì xảy ra. Môi trường Docker hay SSH không có chúng. Trình duyệt không chạy trên máy đó hiện **Mở thư mục chứa tệp** thay cho tên trình quản lý tệp. Trên Linux, **Mở thư mục chứa tệp** mở thư mục mà không chọn tệp. Các mục này cũng có trong menu của các hàng ở Thay đổi. Bảng lệnh có **Mở trong trình quản lý tệp** (không có phím mặc định) cho tệp đang mở, hàng đang chọn ở Thay đổi hoặc thư mục của phiên. **Cài đặt › Tệp & Git › Mở bằng ứng dụng** có thể thêm lệnh trình soạn thảo của riêng bạn.
+
+## Xem trước HTML {#html-preview}
+
+Tab tệp `.html` hoặc `.htm` có hai nút phía trên trình soạn thảo: **Nguồn** (mặc định) và **Xem trước**. Lựa chọn áp dụng cho từng tab và còn lại sau khi tải lại.
+
+- Bản xem trước hiện tệp đã lưu: hãy lưu để thấy chỉnh sửa. Nó chạy trong cùng sandbox với trang artifact: script nội tuyến chạy, yêu cầu mạng, script từ xa và liên kết bị chặn.
+- Ảnh, style và script nằm cạnh trang được tải khi trang nằm trong thư mục dự án. Trang nằm ngoài thư mục đó hiện một mình.
+- Cũng dùng được cho tệp của [môi trường](/vi/features/wsl-docker) WSL, Docker hoặc SSH.
+- Nhảy tới một dòng (kết quả tìm kiếm) chuyển tab về **Nguồn**. Tệp trên 16 MiB không có bản xem trước.
+
+## Mở tệp theo đường dẫn {#open-a-file-by-path}
+
+**Mở tệp theo đường dẫn…** (bảng lệnh, không có phím tắt mặc định, và một nút ở tab Phiên mới) hỏi một đường dẫn tuyệt đối và mở nó thành tab tệp không thuộc phiên nào. Dùng được cho tệp trong dự án và cho mọi tệp bên ngoài.
+
+- Tab không có thao tác của phiên: không có **Thêm vào prompt**, **Trích dẫn** hay <kbd>Alt</kbd>+<kbd>K</kbd>. Breadcrumb hiện dưới dạng văn bản.
+- Tệp ngoài các thư mục cho phép ([`--roots`](/vi/reference/cli)) hỏi trước: "Mở tệp ngoài các thư mục cho phép?". **Mở chỉ đọc** mở nó với huy hiệu **Chỉ đọc** và không có **Lưu**. Quyền này kéo dài đến khi claude-ui khởi động lại. Sau đó tab hỏi lại.
+- Chỉ trình duyệt trên máy chạy claude-ui mới mở được tệp ngoài các thư mục cho phép. Điện thoại hoặc trình duyệt từ xa nhận lỗi.
+- Thư mục bị từ chối. Xem trước ảnh, media và HTML không dùng được cho tệp ngoài các thư mục cho phép. Đường dẫn UNC và thiết bị bị từ chối.
+- Từ terminal, `claude-ui open <tệp>` làm như vậy (xem [Tham số CLI](/vi/reference/cli)).
 
 ## Sao chép, cắt, dán và kéo thả {#copy-cut-paste-and-drag}
 
@@ -92,4 +112,4 @@ Mũi tên bên trái ô tìm kiếm (**Bật/tắt thay thế**) hiện ô **Tha
 - Ảnh và video mở dưới dạng bản xem trước. Tệp SVG chuyển đổi được giữa xem trước và văn bản (**Hiện bản xem trước**).
 - Nếu tệp thay đổi trên đĩa trong khi bạn đang sửa, bạn chọn: tải lại hoặc ghi đè.
 - Trình duyệt cảnh báo trước khi bạn rời trang khi còn thay đổi chưa lưu.
-- Chỉ mở được tệp nằm trong roots cho phép. Xem [`--roots`](/vi/reference/cli).
+- Cây tệp và trình soạn thảo chỉ mở tệp nằm trong roots cho phép. Xem [`--roots`](/vi/reference/cli). **Mở tệp theo đường dẫn…** có thể đọc một tệp ngoài đó, ở chế độ chỉ đọc.

@@ -9,6 +9,7 @@ One session (the **coordinator**) can start and steer other sessions (the **work
 3. Ask it to use workers, for example: "Split this into two tasks and start a worker for each in its own worktree."
 4. Workers show in the sidebar under their coordinator, as normal sessions you can open. A worker's own workers show under the same coordinator, named `parent › child`.
 5. A worker's permission requests and questions come to you directly, never through the coordinator. They show up like any other request, and on the [Focus page](focus). The coordinator can see that a worker waits for you with `worker_list`, but cannot answer.
+6. A question of the coordinator itself does not block its turn. The tool call is answered at once with "Not answered yet". The coordinator continues work that does not depend on it, or ends its turn. The session does not turn to needs-input, and the question card stays open. When you answer, the coordinator gets your answer as a new prompt (`[claude-ui question answer] …`). A dismissed question sends the prompt too. Stop does not close the card. An open question survives a restart.
 
 ## Settings
 

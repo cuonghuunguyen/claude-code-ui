@@ -10,6 +10,22 @@
 2. Chọn một dự án gần đây, duyệt đến một thư mục, hoặc gõ đường dẫn.
 3. Dự án hiện trong thanh bên. Bắt đầu một phiên trong đó.
 
+## Dự án mới và Sao chép kho mã {#new-project-and-clone}
+
+Chip dự án của phiên mới liệt kê **Mở dự án…**, **Dự án mới…** và **Sao chép kho mã…** dưới các dự án. [Bảng lệnh](palette) có **Dự án mới…** và **Sao chép kho mã…**. Cả hai dùng hộp thoại Mở dự án với một biểu mẫu thay cho **Mở**.
+
+1. Chọn thư mục cha trong trình duyệt thư mục (bấm vào một thư mục để đi vào; không có gì được mở) và Side nơi tạo nó.
+2. **Dự án mới:** nhập **Tên**. **Khởi tạo kho git** được bật sẵn. Thư mục được tạo và `git init` chạy.
+3. **Sao chép kho mã:** nhập URL kho (https, http, ssh, git hoặc dạng scp). Tên tự điền từ URL; sửa nếu muốn. Dòng dưới biểu mẫu hiện tiến trình của `git clone`. **Hủy** dừng nó và để lại thư mục dở.
+4. Dự án mới mở cùng một phiên mới.
+
+Ghi chú:
+
+- Việc chạy trên Side đã chọn, với thiết lập git riêng của nó. Side chạy claude-ui cũ hơn sẽ báo cần cập nhật.
+- Một lần clone thuộc về daemon: đóng trình duyệt không dừng nó, và dự án được thêm khi nó kết thúc. Hộp thoại bỏ qua <kbd>Esc</kbd> và bấm ra ngoài khi clone đang chạy.
+- git không thể hỏi mật khẩu hay host key. Lần clone cần chúng sẽ thất bại kèm gợi ý: dùng credential helper, ssh-agent hoặc `known_hosts`.
+- Đường dẫn cục bộ hoặc URL `file://` chỉ dùng được trong các thư mục gốc cho phép.
+
 ## Cách gỡ dự án {#how-to-remove-a-project}
 
 - Mở menu của dự án trong thanh bên và chọn **Gỡ khỏi danh sách (giữ tệp)**.
@@ -49,11 +65,13 @@ Tóm tắt ticket dài sẽ được rút ngắn, nên tên được tạo luôn
 
 ### Nhóm kho gộp {#merged-repository-group}
 
-Một kho mở trên nhiều Side hiện thành một nhóm trong thanh bên. Dòng chỉ hiện nhánh. Biểu tượng cho biết loại (ngôi nhà: checkout chính, nhánh: worktree) và, trong nhóm gộp, Side; tooltip có Side, loại, tên nhánh đầy đủ và đường dẫn. Checkout chính của mọi Side nằm trước. Worktree chưa có phiên chiếm một dòng; bấm vào mở phiên mới trong đó.
+Một kho mở trên nhiều Side hiện thành một nhóm trong thanh bên. Dòng chỉ hiện nhánh. Ở **Nhóm theo › Worktree** biểu tượng cho biết loại (ngôi nhà: checkout chính, nhánh: worktree) và, trong nhóm gộp, Side; tooltip có Side, loại, tên nhánh đầy đủ và đường dẫn. Checkout chính của mọi Side nằm trước. Worktree chưa có phiên chiếm một dòng; bấm vào mở phiên mới trong đó.
 
 - Menu nhóm có **Cài đặt dự án · *Side*…** và **Tạo worktree · *Side*…** cho từng Side. Dòng chính của mỗi Side có **Tạo worktree…** và **Dọn dẹp** riêng. Nút **+ worktree** dùng Side đầu tiên; nhãn của nó nêu tên Side đó.
 - **Dọn dẹp** từ nhóm bao gồm worktree và worker của mọi Side ([Dọn dẹp](clean-up)).
 - Hộp thoại Tạo worktree nêu Side ở chân khi kho nằm trên nhiều Side.
+- Với **Nhóm theo › Dự án** các phiên được liệt kê phẳng. Phiên không nằm trên máy này hiện huy hiệu Side sau tiêu đề và nhánh; tooltip nêu Side.
+- Thanh tab nhóm tương tự: với nhóm tab **Theo dự án**, một nhóm chứa các tab của kho trên mọi Side, và mỗi tab hiện huy hiệu Side thay cho biểu tượng (xem [Phiên và tab](sessions#tabs)). **Gộp các phía của một kho** trong tùy chọn thanh bên tắt việc này cho cả thanh bên và thanh tab.
 
 Chip **Chạy phiên trong** của phiên mới gọi bản checkout chính là **Worktree chính**.
 

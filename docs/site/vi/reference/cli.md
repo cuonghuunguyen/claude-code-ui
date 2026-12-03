@@ -19,7 +19,7 @@ Các lệnh này giao tiếp với daemon đang chạy trên máy tính này. Ch
 | Lệnh | Chức năng |
 | --- | --- |
 | `status` | Daemon có chạy không, phiên bản, cổng, số phiên theo trạng thái |
-| `open [sessionId] [--print]` | Mở claude-ui trong trình duyệt. `--print` in liên kết thay vì mở. Khi không có session id, liên kết chứa token ghép nối; khi có, đó là liên kết thường cho trình duyệt đã được ghép nối |
+| `open [sessionId\|path] [--print]` | Mở claude-ui trong ứng dụng đã cài, nếu không thì trong trình duyệt. `--print` in liên kết thay vì mở. Khi không có đối số, liên kết chứa token ghép nối. Session id cho liên kết thường dành cho trình duyệt đã được ghép nối. Tệp tồn tại sẽ mở trong giao diện đang chạy dưới dạng tab tệp. Thư mục tồn tại sẽ yêu cầu giao diện thêm nó làm dự án (thư mục đã là dự án thì mở nó); thư mục nằm ngoài `--roots` bị từ chối. Đối số trông như đường dẫn (tuyệt đối, chứa `/`, bắt đầu bằng `.` hoặc `~`) mà không tồn tại thì thoát với mã 2; mọi đối số khác được coi là session id |
 | `sessions` (`ls`) | Liệt kê phiên. `--project <dir>`, `--state <idle\|running\|needs_input\|error\|closed>`, `--archived` (hiện cả phiên đã lưu trữ) |
 | `projects` | Liệt kê dự án |
 | `workers` | Liệt kê worker điều phối theo coordinator |
@@ -49,7 +49,7 @@ Chưa có: `new`, `send`, `tail`, `interrupt`, `doctor`, `logs`, `stop` (tên đ
 | `-v`, `--version` | | | In phiên bản |
 | `-h`, `--help` | | | In trợ giúp |
 
-Cờ được ưu tiên hơn biến môi trường tương ứng. Cả hai đều được ưu tiên hơn các tùy chọn lưu trong Cài đặt › Trình khởi chạy (cổng, thư mục gốc, Tailscale, LAN, bypass, kiểm tra cập nhật, thông báo desktop, mở trình duyệt), áp dụng từ lần khởi động sau. Cài đặt › Trình khởi chạy cũng thêm lối tắt vào Applications (macOS), menu ứng dụng (Linux) hoặc menu Start (Windows): nhấp để mở claude-ui trong trình duyệt khi nó đang chạy, nếu không thì chạy nó trong terminal.
+Cờ được ưu tiên hơn biến môi trường tương ứng. Cả hai đều được ưu tiên hơn các tùy chọn lưu trong Cài đặt › Trình khởi chạy (cổng, thư mục gốc, Tailscale, LAN, bypass, kiểm tra cập nhật, thông báo desktop, mở trình duyệt), áp dụng từ lần khởi động sau. Cài đặt › Trình khởi chạy cũng thêm lối tắt vào Applications (macOS), menu ứng dụng (Linux) hoặc menu Start (Windows): nhấp để mở claude-ui trong ứng dụng đã cài (hoặc trình duyệt) khi nó đang chạy, nếu không thì chạy nó trong terminal.
 
 ## Biến môi trường {#environment-variables}
 
