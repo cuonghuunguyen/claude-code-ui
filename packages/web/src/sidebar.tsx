@@ -12,7 +12,9 @@ import { LOCAL_SIDE, type SessionListItem, type SessionState, type Worktree } fr
 import { cn, useStableProps } from "@/lib/utils";
 import { TitleSkeleton } from "@/components/ui/skeleton";
 import type { CleanupScope } from "./cleanup.ts";
-import { displayTitle, attentionOnly, attentionWorkers, needsAttention, byDay, collapseKeys, groupByCwd, groupKey, limitSessions, isWorkerKey, loadCollapsed, loadExpandedWorkers, loadSidebarView, VIEW_EVENT, MORE, removableWorktree, revealKeys, rowKey, SHOWN, saveCollapsed, saveExpandedWorkers, saveSidebarView, nestWorkers, classicGroup, projectIs, parseSessionQuery, sortGroups, stateName, timeAgo, workerKey, worktreeName, type MergeContext, type SessionGroup, type SidebarView, type WorktreeRow } from "./sessions.ts";
+import { SessionSearch } from "./session-search.tsx";
+import { addTag, parseSessionQuery, valueContext, type FilterTag, type ParsedQuery } from "./session-filters.ts";
+import { displayTitle, attentionOnly, attentionWorkers, needsAttention, byDay, collapseKeys, groupByCwd, groupKey, limitSessions, isWorkerKey, loadCollapsed, loadExpandedWorkers, loadSidebarView, VIEW_EVENT, MORE, removableWorktree, revealKeys, rowKey, SHOWN, saveCollapsed, saveExpandedWorkers, saveSidebarView, nestWorkers, classicGroup, projectIs, sortGroups, stateName, timeAgo, workerKey, worktreeName, type FilterContext, type MergeContext, type SessionGroup, type SidebarView, type WorktreeRow } from "./sessions.ts";
 import { ringLocate, useShakeToLocate } from "./locate.ts";
 import { useNow } from "./plan-meter.tsx";
 import { useLabels } from "./labels.ts";
@@ -63,9 +65,11 @@ const stateLabel = (st: SessionState) => (st === "running" || st === "needs_inpu
 const PAD = ["pl-7", "pl-12", "pl-17"] as const;
 type Depth = 0 | 1 | 2;
 
-/** The empty-list text for a search: names the project of an `@project=` token. */
-function emptySearch(query: string, archived: boolean, projects: string[]) {
-  const { project, text } = parseSessionQuery(query);
+/** The empty-list text for a search: names the project of a single `project` tag. */
+function emptySearch(query: ParsedQuery, archived: boolean, projects: string[]) {
+  const { tags, text } = query;
+  const project = tags.length === 1 && tags[0]!.key === "project" ? tags[0]!.value : undefined;
+  if (tags.length && !project) return t(archived ? "sidebar.noFilterMatchArchived" : "sidebar.noFilterMatch");
   if (!project) return t(archived ? "sidebar.noMatchArchived" : "sidebar.noMatchSession", { text });
   if (!projects.some((p) => projectIs(p, project))) return t("sidebar.noProjectNamed", { project });
   return text ? t(archived ? "sidebar.noInProjectMatchArchived" : "sidebar.noInProjectMatch", { project, text }) : t(archived ? "sidebar.noInProjectArchived" : "sidebar.noInProject", { project });
@@ -242,12 +246,15 @@ export function SessionList({
   // Stable for the memo rows: a tab switch re-renders only the two rows whose active mark changes.
   // Relative times and day groups move on without a list refresh; a row re-renders only when its label changes.
   const now = useNow(60_000, true);
-  const [query, setQuery] = useState("");
+  const [tags, setTags] = useState<FilterTag[]>([]);
+  const [text, setText] = useState("");
+  const query: ParsedQuery = { tags, text: text.trim() };
   const searchRef = useRef<HTMLInputElement>(null);
   // GH-518: a long scroll through the list, then 200 ms of stillness, suggests the search box.
-  const queryRef = useRef(query);
+  const emptyQuery = !text && !tags.length;
+  const queryRef = useRef(emptyQuery);
   useEffect(() => {
-    queryRef.current = query;
+    queryRef.current = emptyQuery;
   });
   const scrolls = useRef<{ t: number; top: number }[]>([]);
   const stopTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -256,20 +263,30 @@ export function SessionList({
     const now = Date.now();
     scrolls.current = [...scrolls.current.filter((x) => now - x.t <= 10_000), { t: now, top: el.scrollTop }];
     clearTimeout(stopTimer.current);
-    stopTimer.current = setTimeout(() => offer("searchSessions", { far: scrolledFar(scrolls.current, Date.now(), el.clientHeight), empty: queryRef.current === "" }, () => searchRef.current?.focus()), 200);
+    stopTimer.current = setTimeout(() => offer("searchSessions", { far: scrolledFar(scrolls.current, Date.now(), el.clientHeight), empty: queryRef.current }, () => searchRef.current?.focus()), 200);
   };
   useEffect(() => () => clearTimeout(stopTimer.current), []);
   const applySearch = useEffectEvent(() => {
     if (!search) return;
-    setQuery(search.text);
+    const p = parseSessionQuery(search.text);
+    const next = p.text ? `${p.text} ` : "";
+    setTags(p.tags.reduce(addTag, [] as FilterTag[]));
+    setText(next);
     const input = searchRef.current;
     input?.focus();
-    input?.setSelectionRange(search.text.length, search.text.length);
+    input?.setSelectionRange(next.length, next.length);
   });
   // Per request (seq), not per object: App may pass a new `search` object with the same seq.
   const searchSeq = search?.seq;
   useEffect(() => applySearch(), [searchSeq]);
-  const [archived, setArchived] = useState(false);
+  const [archivedToggle, setArchived] = useState(false);
+  // `@status=archived` shows the archived view like the toggle does.
+  const archivedTag = tags.some((x) => x.key === "status" && x.value === "archived");
+  const archived = archivedToggle || archivedTag;
+  const toggleArchived = (on: boolean) => {
+    if (!on) setTags((c) => c.filter((x) => !(x.key === "status" && x.value === "archived")));
+    setArchived(on);
+  };
   const [view, setViewState] = useState(loadSidebarView);
   const setView = (patch: Partial<SidebarView>) => {
     const next = { ...loadSidebarView(), ...view, ...patch };
@@ -315,9 +332,12 @@ export function SessionList({
   const merge: MergeContext | undefined = view.merge && origins ? { origins, sideOf: (cwd) => sideInfo(cwd)?.id ?? LOCAL_SIDE, sideOrder: sideOrder ?? [], worktrees: worktrees ?? {}, sideLabel: (cwd) => sideOf(cwd)?.label } : undefined;
   // The menu item shows when merging can matter: several Sides, or two projects of one repository.
   const canMerge = (sideOrder?.length ?? 0) > 1 || (origins ? new Set(Object.values(origins)).size < Object.keys(origins).length : false);
-  const shown = sortGroups(groupByCwd(top, query, projects, archived, worktrees, nested.workers, merge), view.sort);
+  const sideName = (cwd: string) => sideOf(cwd)?.label ?? sideInfo(cwd)?.label ?? t("sidebar.filter.thisMachine");
+  const filters: FilterContext = { sideName, stateOf: state, attention: keepAttention };
+  const values = valueContext({ projects, worktrees: worktrees ?? {}, sideName, sideId: (cwd) => sideInfo(cwd)?.id ?? LOCAL_SIDE, sideOrder: sideOrder ?? [] });
+  const shown = sortGroups(groupByCwd(top, query, projects, archived, worktrees, nested.workers, merge, filters), view.sort);
   // Needs attention: a coordinator lists just its workers that qualify too.
-  const searching = !!query.trim();
+  const searching = !!text.trim() || tags.length > 0;
   // Search still finds every session, and the archived view lists archived ones only.
   const filtering = view.needsAttention && !searching && !archived;
   const workers = filtering ? attentionWorkers(nested.workers, keepAttention) : nested.workers;
@@ -438,7 +458,8 @@ export function SessionList({
     if (!activeSession || !keys) return;
     const a = activeSession.archived;
     if (focus || ring) {
-      setQuery("");
+      setTags([]);
+      setText("");
       setArchived(a);
     }
     setCollapsed((c) => {
@@ -510,7 +531,7 @@ export function SessionList({
   const days = (all: SessionListItem[], depth: 0 | 1, key: string, name: string) => {
     key = archived ? `archived:${key}` : key;
     // While searching every match shows; the active, running and needs-input sessions always do.
-    const { shown: sessions, hidden } = query.trim()
+    const { shown: sessions, hidden } = searching
       ? { shown: all, hidden: undefined }
       : limitSessions(all, limits[key] ?? SHOWN, (s) => s.id === activeId || !!workers.get(s.id)?.some((w) => w.id === activeId) || state(s) === "running" || state(s) === "needs_input" || !!workers.get(s.id)?.some((w) => state(w) === "running" || state(w) === "needs_input"));
     return [
@@ -635,7 +656,7 @@ export function SessionList({
                 </IconButton>
               </>
             )}
-            <SidebarOptions view={view} onView={setView} canMerge={canMerge} archived={archived} onArchived={setArchived} onExpand={expandAll} onCollapse={collapseAll} treeHint={treeHint} narrow={narrow} />
+            <SidebarOptions view={view} onView={setView} canMerge={canMerge} archived={archived} onArchived={toggleArchived} onExpand={expandAll} onCollapse={collapseAll} treeHint={treeHint} narrow={narrow} />
           </>
         )}
       </div>
@@ -655,23 +676,22 @@ export function SessionList({
     <div className="flex min-h-0 flex-col gap-2">
       {header}
       <div className="flex items-center gap-1 max-md:gap-2">
-        <label className="relative flex min-w-0 flex-1 items-center">
-          <SearchIcon className="pointer-events-none absolute left-2 size-4 text-faint" aria-hidden />
-          <input
-            type="search"
-            ref={searchRef}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder={t("sidebar.searchSessions")}
-            aria-label={t("sidebar.searchSessionsAria")}
-            className="h-8 w-full rounded-md bg-secondary/60 pr-2 pl-8 text-sm outline-none placeholder:text-muted-foreground hover:bg-secondary focus-visible:bg-secondary focus-visible:ring-2 focus-visible:ring-ring max-md:h-11"
-            data-testid="session-search" data-part="session-search"
-          />
-        </label>
+        <SessionSearch
+          tags={tags}
+          text={text}
+          values={values}
+          inputRef={searchRef}
+          onChange={(next, to) => {
+            // A running or needs-attention tag leaves the archived view the toggle holds.
+            if (archivedToggle && next.some((x) => x.key === "status" && x.value !== "archived")) setArchived(false);
+            setTags(next);
+            setText(to);
+          }}
+        />
         <IconButton
           label={t(archived ? "sidebar.showSessions" : "sidebar.showArchived")}
           pressed={archived}
-          onClick={() => setArchived(!archived)}
+          onClick={() => toggleArchived(!archived)}
           testId="archived-filter"
         >
           <ArchiveIcon />
@@ -696,7 +716,7 @@ export function SessionList({
         )}
         {!groups.length && (
           <p className="px-1.5 text-muted-foreground text-sm">
-            {query.trim()
+            {searching
               ? emptySearch(query, archived, projects)
               : archived
                 ? t("sidebar.noArchived")

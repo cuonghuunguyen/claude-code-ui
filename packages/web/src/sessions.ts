@@ -3,6 +3,7 @@ import { LOCAL_SIDE, type SessionListItem, type SessionState, type Worktree, typ
 import { baseName } from "./paths.ts";
 import { projectName } from "./tabs.ts";
 import { t, type Key } from "./i18n.ts";
+import { parseSessionQuery, type FilterKey, type ParsedQuery } from "./session-filters.ts";
 
 const STATE_KEY = { running: "sidebar.state.running", idle: "sidebar.state.idle", needs_input: "sidebar.state.needs_input", error: "sidebar.state.error", closed: "sidebar.state.closed" } as const satisfies Record<SessionState, Key>;
 /** A session state in words. */
@@ -74,16 +75,7 @@ export function worktreeName(cwd: string, worktrees: Record<string, Worktree[]> 
 /** The main worktree of a project in a git repository, else the project itself: projects of one repository share it. */
 export const repoOf = (cwd: string, worktrees: Record<string, Worktree[]> = {}) => worktrees[cwd]?.find((w) => w.main)?.path ?? cwd;
 
-/**
- * The sidebar search: `@project=<name>` (quotes for spaces) anywhere in the query names a project; the rest is `text`.
- * An empty value or a token inside a word is plain text.
- */
-export function parseSessionQuery(query: string): { project?: string; text: string } {
-  const m = /(^|\s)@project=(?:"([^"]+)"|([^\s"]\S*))(?=\s|$)/.exec(query);
-  if (!m) return { text: query.trim() };
-  const text = (query.slice(0, m.index) + " " + query.slice(m.index + m[0].length)).replace(/\s+/g, " ").trim();
-  return { project: m[2] ?? m[3], text };
-}
+export { parseSessionQuery } from "./session-filters.ts";
 
 /**
  * The search text `/resume` fills in: `@project=<name> <text>`; a name with spaces is quoted. The syntax has no escape: a name that cannot be
@@ -178,26 +170,44 @@ export function mergeRepositories(groups: SessionGroup[], ctx: MergeContext): Se
   });
 }
 
+/** What the `@side`, `@status` filters need from the sidebar: the Side name of a cwd, a session's state, the "Needs attention" predicate. */
+export type FilterContext = { sideName: (cwd: string) => string; stateOf: (s: SessionListItem) => SessionState; attention: (s: SessionListItem) => boolean };
+
 /**
  * One group per working directory (per repository with `worktrees`) whatever the input order; groups and sessions newest first.
- * `@project=<name>` in the query (parseSessionQuery) keeps only the group with a project (its main checkout or an added worktree) of that name (case-insensitive), worktree rows included; with several tokens the first one counts.
- * A query keeps sessions whose title, project name or worktree branch contains it. Archived sessions show only with `archived`, and then only they.
+ * `query` is the search text or its parse (parseSessionQuery). Tags: different filters combine with AND, the values of one filter with OR.
+ * `@project=<name>` keeps only the group with a project (its main checkout or an added worktree) of that name (case-insensitive), worktree rows included.
+ * `@side=<label>` keeps the projects (rows of a merged group) of that Side. `@branch=`, `@engine=` (absent = claude), `@status=running|attention` keep the sessions that match
+ * (`filters`: state, Needs attention and Side lookups of the sidebar); `@status=archived` is the caller's `archived`.
+ * A text keeps sessions whose title, project name or worktree branch contains it. Archived sessions show only with `archived`, and then only they.
  * With `projects` (the daemon's known projects): one group per project in that order, empty ones too (not with `archived`); other sessions
- * are dropped, except those of the projects' worktrees (`worktrees`: session.list's, docs/spec.md "Projects").
- * `workers` (nestWorkers): a coordinator also matches the query by the title or name of one of its workers.
+ * are dropped, except those of the projects' worktrees (`worktrees`: session.list's, docs/spec.md "Projects"). A text or a session-level tag
+ * (`@branch`, `@engine`, `@status`) keeps only the groups and rows with a match.
+ * `workers` (nestWorkers): a coordinator also matches the text by the title or name of one of its workers, a status by one of its workers.
  * `merge` (with `projects`): the groups of one repository merge (`mergeRepositories`) before the search and `@project=` decide what stays:
  * a project of the repository named by `@project=` keeps the whole merged group, a text also matches a row by its Side label.
  */
-export function groupByCwd(items: SessionListItem[], query = "", projects?: string[], archived = false, worktrees: Record<string, Worktree[]> = {}, workers?: Map<string, SessionListItem[]>, merge?: MergeContext): SessionGroup[] {
-  const { project, text } = parseSessionQuery(query);
+export function groupByCwd(items: SessionListItem[], query: string | ParsedQuery = "", projects?: string[], archived = false, worktrees: Record<string, Worktree[]> = {}, workers?: Map<string, SessionListItem[]>, merge?: MergeContext, filters?: FilterContext): SessionGroup[] {
+  const { tags, text } = typeof query === "string" ? parseSessionQuery(query) : query;
+  const values = (key: FilterKey) => tags.filter((x) => x.key === key).map((x) => x.value.toLowerCase());
+  const projectTags = values("project");
+  const sideTags = values("side");
+  const branchTags = values("branch");
+  const engineTags = values("engine");
+  const statusTags = values("status").filter((v) => v !== "archived");
+  const sessionTagged = !!(branchTags.length || engineTags.length || statusTags.length);
+  const sideName = filters?.sideName ?? ((cwd: string) => merge?.sideLabel?.(cwd) ?? t("sidebar.filter.thisMachine"));
+  const stateOf = filters?.stateOf ?? ((s: SessionListItem) => s.state);
+  const attention = filters?.attention ?? ((s: SessionListItem) => s.state === "running" || s.state === "needs_input");
+  const sideOk = (cwd: string) => !sideTags.length || sideTags.includes(sideName(cwd).toLowerCase());
   // Merging needs the known projects: the groups are complete before the first session is placed.
   const ctx = projects ? merge : undefined;
   const q = text.toLowerCase();
-  const direct = (g: SessionGroup) => [g.cwd, ...g.members].some((c) => projectIs(c, project!));
+  const direct = (g: SessionGroup) => [g.cwd, ...g.members].some((c) => projectTags.some((n) => projectIs(c, n)));
   const keyOfGroup = (g: SessionGroup) => repoKeyOf(g, ctx!.origins);
   let scoped: Set<string> | undefined;
   let shared: Set<string> | undefined;
-  const inScope = (g: SessionGroup) => !project || direct(g) || (!!ctx && !!keyOfGroup(g) && (scoped ??= new Set([...groups.values()].filter(direct).map(keyOfGroup).filter((k): k is string => !!k))).has(keyOfGroup(g)!));
+  const inScope = (g: SessionGroup) => (!projectTags.length || direct(g) || (!!ctx && !!keyOfGroup(g) && (scoped ??= new Set([...groups.values()].filter(direct).map(keyOfGroup).filter((k): k is string => !!k))).has(keyOfGroup(g)!))) && (!sideTags.length || [g.cwd, ...g.members].some(sideOk));
   // A text search also finds the sessions of a Side by its label, in a repository that has several projects.
   const sideNamed = (g: SessionGroup) => {
     if (!ctx || !q || !has(ctx.sideLabel?.(g.cwd))) return false;
@@ -226,6 +236,13 @@ export function groupByCwd(items: SessionListItem[], query = "", projects?: stri
     if (!at.has(cwd)) at.set(cwd, { g });
     return at.get(cwd)!;
   };
+  /** The branch a session works on: its worktree row's, else the group's main checkout. */
+  const branchOf = (found: { g: SessionGroup; row?: WorktreeRow }) => found.row?.branch ?? (worktrees[found.g.cwd] ?? worktrees[repoOf(found.g.cwd, worktrees)])?.find((w) => w.main)?.branch;
+  const statusOk = (s: SessionListItem) => statusTags.some((v) => (v === "running" ? stateOf(s) === "running" : v === "attention" && attention(s)));
+  const sessionOk = (s: SessionListItem, found: { g: SessionGroup; row?: WorktreeRow }) =>
+    (!branchTags.length || branchTags.includes((branchOf(found) ?? "").toLowerCase())) &&
+    (!engineTags.length || engineTags.includes(s.engine ?? "claude")) &&
+    (!statusTags.length || statusOk(s) || !!workers?.get(s.id)?.some(statusOk));
   projects?.forEach(add);
   for (const s of [...items].sort((a, b) => b.lastActivity - a.lastActivity)) {
     if (s.archived !== archived) continue;
@@ -233,16 +250,19 @@ export function groupByCwd(items: SessionListItem[], query = "", projects?: stri
     const found = at.get(cwd) ?? (projects ? undefined : add(cwd));
     if (!found) continue;
     if (!inScope(found.g)) continue;
+    if (!sessionOk(s, found)) continue;
     if (q && !has(s.title) && !has(projectName(found.g.cwd)) && !has(baseName(found.g.cwd)) && !has(found.row?.branch) && !sideNamed(found.g) && !workers?.get(s.id)?.some((w) => has(w.title) || has(w.workerName))) continue;
     (found.row ?? found.g).sessions.push(s);
   }
   const all = [...groups.values()];
   return (ctx ? mergeRepositories(all, ctx) : all).filter(inScope).flatMap((g) => {
     const named = !q || [g.cwd, ...(g.repo ? g.members : [])].some((c) => has(projectName(c)) || has(baseName(c)));
-    // Empty rows show unless archived; while searching, only those the project name, branch or Side label matches.
-    const rows = g.worktrees.filter((r) => r.sessions.length || (!archived && (named || has(r.branch) || (!!r.side && has(ctx?.sideLabel?.(r.project ?? r.path))))));
+    // A merged group keeps the rows of the Side named by `@side=`.
+    const own = g.repo && sideTags.length ? g.worktrees.filter((r) => sideOk(r.project ?? r.path)) : g.worktrees;
+    // Empty rows show unless archived or a session-level tag narrows; while searching, only those the project name, branch or Side label matches.
+    const rows = own.filter((r) => r.sessions.length || (!archived && !sessionTagged && (named || has(r.branch) || (!!r.side && has(ctx?.sideLabel?.(r.project ?? r.path))))));
     const count = g.sessions.length + rows.reduce((n, r) => n + r.sessions.length, 0);
-    return count || (!archived && (named || rows.length)) ? [{ ...g, worktrees: rows }] : [];
+    return count || (!archived && !sessionTagged && (named || rows.length) && (!g.repo || !sideTags.length || own.length)) ? [{ ...g, worktrees: rows }] : [];
   });
 }
 

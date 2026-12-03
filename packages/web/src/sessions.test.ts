@@ -77,16 +77,33 @@ describe("groupByCwd with projects", () => {
 
 describe("parseSessionQuery", () => {
   it("takes @project=<name> from anywhere; quotes allow spaces; the rest is the text", () => {
-    expect(parseSessionQuery("@project=foo bar")).toEqual({ project: "foo", text: "bar" });
-    expect(parseSessionQuery("bar @project=foo baz")).toEqual({ project: "foo", text: "bar baz" });
-    expect(parseSessionQuery('@project="my app" x')).toEqual({ project: "my app", text: "x" });
-    expect(parseSessionQuery("@project=foo ")).toEqual({ project: "foo", text: "" });
-    expect(parseSessionQuery("plain")).toEqual({ text: "plain" });
+    expect(parseSessionQuery("@project=foo bar")).toEqual({ tags: [{ key: "project", value: "foo" }], text: "bar" });
+    expect(parseSessionQuery("bar @project=foo baz")).toEqual({ tags: [{ key: "project", value: "foo" }], text: "bar baz" });
+    expect(parseSessionQuery('@project="my app" x')).toEqual({ tags: [{ key: "project", value: "my app" }], text: "x" });
+    expect(parseSessionQuery("@project=foo ")).toEqual({ tags: [{ key: "project", value: "foo" }], text: "" });
+    expect(parseSessionQuery("plain")).toEqual({ tags: [], text: "plain" });
   });
-  it("ignores an empty value and a token inside a word", () => {
-    expect(parseSessionQuery("@project= x")).toEqual({ text: "@project= x" });
-    expect(parseSessionQuery('@project="" x')).toEqual({ text: '@project="" x' });
-    expect(parseSessionQuery("a@project=foo")).toEqual({ text: "a@project=foo" });
+  it("ignores an empty value, an unknown key and a token inside a word", () => {
+    expect(parseSessionQuery("@project= x")).toEqual({ tags: [], text: "@project= x" });
+    expect(parseSessionQuery('@project="" x')).toEqual({ tags: [], text: '@project="" x' });
+    expect(parseSessionQuery("a@project=foo")).toEqual({ tags: [], text: "a@project=foo" });
+    expect(parseSessionQuery("@foo=x")).toEqual({ tags: [], text: "@foo=x" });
+  });
+  it("reads every filter; engine and status values become their ids", () => {
+    expect(parseSessionQuery('@side="SSH: box" @branch=feat/x @engine=OpenCode @status="needs attention"').tags).toEqual([
+      { key: "side", value: "SSH: box" },
+      { key: "branch", value: "feat/x" },
+      { key: "engine", value: "opencode" },
+      { key: "status", value: "attention" },
+    ]);
+    expect(parseSessionQuery("@status=archived").tags).toEqual([{ key: "status", value: "archived" }]);
+  });
+  it("two tokens of one filter are two tags", () => {
+    expect(parseSessionQuery("@project=foo @project=bar")).toEqual({ tags: [{ key: "project", value: "foo" }, { key: "project", value: "bar" }], text: "" });
+  });
+  it("while typing, a token at the very end stays text until whitespace follows", () => {
+    expect(parseSessionQuery("@project=fo", false)).toEqual({ tags: [], text: "@project=fo" });
+    expect(parseSessionQuery("@project=foo ", false).tags).toEqual([{ key: "project", value: "foo" }]);
   });
 });
 
@@ -95,12 +112,12 @@ describe("resumeSearchText", () => {
     expect(resumeSearchText("foo")).toBe("@project=foo ");
     expect(resumeSearchText("my app")).toBe('@project="my app" ');
     expect(resumeSearchText("my app", "login")).toBe('@project="my app" login');
-    expect(parseSessionQuery(resumeSearchText("my app", "login"))).toEqual({ project: "my app", text: "login" });
-    expect(parseSessionQuery(resumeSearchText('a"b'))).toEqual({ project: 'a"b', text: "" });
+    expect(parseSessionQuery(resumeSearchText("my app", "login"))).toEqual({ tags: [{ key: "project", value: "my app" }], text: "login" });
+    expect(parseSessionQuery(resumeSearchText('a"b'))).toEqual({ tags: [{ key: "project", value: 'a"b' }], text: "" });
   });
   it("falls back to plain text for a name the syntax cannot write, and gives only the text for an empty name", () => {
     expect(resumeSearchText('"odd', "x")).toBe("odd x");
-    expect(parseSessionQuery(resumeSearchText('"odd')).project).toBeUndefined();
+    expect(parseSessionQuery(resumeSearchText('"odd')).tags).toEqual([]);
     expect(resumeSearchText('my "x" app')).toBe("my x app ");
     expect(resumeSearchText("", "login")).toBe("login");
     expect(resumeSearchText("")).toBe("");
@@ -127,12 +144,60 @@ describe("groupByCwd with @project=", () => {
     expect(g.map((x) => x.cwd)).toEqual(["/p/foo"]);
     expect(g[0]!.sessions.length + g[0]!.worktrees.flatMap((r) => r.sessions).length).toBe(2);
   });
-  it("with two tokens the first one counts, the second stays plain text", () => {
-    expect(parseSessionQuery("@project=foo @project=bar")).toEqual({ project: "foo", text: "@project=bar" });
+  it("two @project= tokens keep both projects (OR)", () => {
+    expect(ids("@project=foo @project=bar").sort()).toEqual(["a", "b", "c", "d"]);
   });
   it("an unknown project gives no group; archived still shows only archived", () => {
     expect(groupByCwd(list, "@project=nope", ["/p/foo", "/p/bar"], false, worktrees)).toEqual([]);
     expect(ids("@project=foo", true)).toEqual(["e"]);
+  });
+});
+
+describe("groupByCwd with @side, @branch, @engine, @status", () => {
+  const sess = (id: string, cwd: string, extra: Partial<SessionListItem> = {}) => ({ ...item(id, cwd, 10, id), ...extra });
+  const list = [sess("a", "/p/foo", { state: "running", engine: "opencode" }), sess("b", "/p/foo", {}), sess("c", "/p/foo-wt", { state: "needs_input", engine: "opencode" }), sess("d", "/p/bar", { engine: "claude" }), sess("e", "/srv/box", {})];
+  const worktrees = { "/p/foo": [{ path: "/p/foo", branch: "main", main: true }, { path: "/p/foo-wt", branch: "feat/x", main: false }], "/p/bar": [{ path: "/p/bar", branch: "dev", main: true }] } as never;
+  const projects = ["/p/foo", "/p/bar", "/srv/box"];
+  const filters = { sideName: (cwd: string) => (cwd === "/srv/box" ? "SSH: box" : "This machine"), stateOf: (s: SessionListItem) => s.state, attention: (s: SessionListItem) => s.id === "b" };
+  const ids = (q: string, merge?: MergeContext) => groupByCwd(list, q, projects, false, worktrees, undefined, merge, filters).flatMap((g) => [...g.sessions, ...g.worktrees.flatMap((r) => r.sessions)].map((s) => s.id).sort());
+  const cwds = (q: string) => groupByCwd(list, q, projects, false, worktrees, undefined, undefined, filters).map((g) => g.cwd);
+
+  it("@side keeps a project that exists only on that Side", () => {
+    expect(cwds('@side="SSH: box"')).toEqual(["/srv/box"]);
+    expect(ids('@side="SSH: box"')).toEqual(["e"]);
+    expect(cwds('@side="this machine"')).toEqual(["/p/foo", "/p/bar"]);
+  });
+  it("@side in a merged group keeps only the rows of that Side", () => {
+    const KEY = "example.com/acme/app";
+    const ctx: MergeContext = { origins: { "/p/foo": KEY, "/srv/box": KEY }, sideOf: (cwd) => (cwd === "/srv/box" ? "ssh:box" : "local"), sideOrder: ["local", "ssh:box"], worktrees: worktrees as never, sideLabel: filters.sideName };
+    const g = groupByCwd(list, '@side="SSH: box"', projects, false, worktrees, undefined, ctx, filters);
+    expect(g.map((x) => [x.cwd, x.repo ? x.worktrees.map((r) => r.project) : []])).toEqual([["/p/foo", ["/srv/box"]]]);
+  });
+  it("@branch keeps the sessions of that worktree, or of the main checkout's branch", () => {
+    expect(ids("@branch=feat/x")).toEqual(["c"]);
+    expect(ids("@branch=DEV")).toEqual(["d"]);
+    expect(ids("@branch=main")).toEqual(["a", "b"]);
+  });
+  it("@engine keeps the sessions of that engine; an absent engine is claude", () => {
+    expect(ids("@engine=opencode")).toEqual(["a", "c"]);
+    expect(ids("@engine=claude")).toEqual(["b", "d", "e"]);
+  });
+  it("@status=running and @status=attention use the sidebar's lookups", () => {
+    expect(ids("@status=running")).toEqual(["a"]);
+    expect(ids("@status=attention")).toEqual(["b"]);
+    expect(ids("@status=running @status=attention")).toEqual(["a", "b"]);
+  });
+  it("different filters AND, one filter ORs, with the text", () => {
+    expect(ids("@engine=opencode @status=running")).toEqual(["a"]);
+    expect(ids("@engine=opencode @branch=main")).toEqual(["a"]);
+    expect(ids("@branch=feat/x @branch=dev")).toEqual(["c", "d"]);
+    expect(ids("@engine=opencode c")).toEqual(["c"]);
+  });
+  it("a session-level tag hides empty groups and rows; a project or side tag alone keeps them", () => {
+    expect(cwds("@engine=opencode")).toEqual(["/p/foo"]);
+    expect(groupByCwd(list, "@engine=opencode", projects, false, worktrees, undefined, undefined, filters)[0]!.worktrees.map((r) => r.branch)).toEqual(["feat/x", "main"].sort((x, y) => (x === "main" ? -1 : y === "main" ? 1 : 0)));
+    expect(cwds("@project=bar")).toEqual(["/p/bar"]);
+    expect(groupByCwd([], "@project=bar", projects, false, worktrees).map((g) => g.cwd)).toEqual(["/p/bar"]);
   });
 });
 
