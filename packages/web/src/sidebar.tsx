@@ -13,7 +13,7 @@ import { cn, useStableProps } from "@/lib/utils";
 import { TitleSkeleton } from "@/components/ui/skeleton";
 import type { CleanupScope } from "./cleanup.ts";
 import { SessionSearch } from "./session-search.tsx";
-import { addTag, parseSessionQuery, valueContext, type FilterTag, type ParsedQuery } from "./session-filters.ts";
+import { addTag, parseSessionQuery, type FilterTag, type ParsedQuery } from "./session-filters.ts";
 import { displayTitle, attentionOnly, attentionWorkers, needsAttention, byDay, collapseKeys, groupByCwd, groupKey, limitSessions, isWorkerKey, loadCollapsed, loadExpandedWorkers, loadSidebarView, VIEW_EVENT, MORE, removableWorktree, revealKeys, rowKey, SHOWN, saveCollapsed, saveExpandedWorkers, saveSidebarView, nestWorkers, classicGroup, projectIs, sortGroups, stateName, timeAgo, workerKey, worktreeName, type FilterContext, type MergeContext, type SessionGroup, type SidebarView, type WorktreeRow } from "./sessions.ts";
 import { ringLocate, useShakeToLocate } from "./locate.ts";
 import { useNow } from "./plan-meter.tsx";
@@ -284,7 +284,8 @@ export function SessionList({
   const archivedTag = tags.some((x) => x.key === "status" && x.value === "archived");
   const archived = archivedToggle || archivedTag;
   const toggleArchived = (on: boolean) => {
-    if (!on) setTags((c) => c.filter((x) => !(x.key === "status" && x.value === "archived")));
+    // Off removes the archived tag; on removes the running and needs-attention tags (they exclude the archived view).
+    setTags((c) => c.filter((x) => !(x.key === "status" && (on ? x.value !== "archived" : x.value === "archived"))));
     setArchived(on);
   };
   const [view, setViewState] = useState(loadSidebarView);
@@ -334,7 +335,7 @@ export function SessionList({
   const canMerge = (sideOrder?.length ?? 0) > 1 || (origins ? new Set(Object.values(origins)).size < Object.keys(origins).length : false);
   const sideName = (cwd: string) => sideOf(cwd)?.label ?? sideInfo(cwd)?.label ?? t("sidebar.filter.thisMachine");
   const filters: FilterContext = { sideName, stateOf: state, attention: keepAttention };
-  const values = valueContext({ projects, worktrees: worktrees ?? {}, sideName, sideId: (cwd) => sideInfo(cwd)?.id ?? LOCAL_SIDE, sideOrder: sideOrder ?? [] });
+  const values = () => ({ projects, worktrees: worktrees ?? {}, sideName, sideId: (cwd: string) => sideInfo(cwd)?.id ?? LOCAL_SIDE, sideOrder: sideOrder ?? [] });
   const shown = sortGroups(groupByCwd(top, query, projects, archived, worktrees, nested.workers, merge, filters), view.sort);
   // Needs attention: a coordinator lists just its workers that qualify too.
   const searching = !!text.trim() || tags.length > 0;

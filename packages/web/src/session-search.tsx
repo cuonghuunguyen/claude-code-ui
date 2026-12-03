@@ -2,7 +2,8 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { SearchIcon, XIcon } from "lucide-react";
 import { useT } from "./i18n.ts";
-import { activeFilterToken, addTag, filterDesc, filterNames, filterValues, parseSessionQuery, tagLabel, type FilterKey, type FilterTag, type ValueContext } from "./session-filters.ts";
+import { addTag, parseSessionQuery, tagLabel, type FilterKey, type FilterTag } from "./session-filters.ts";
+import type { ValueInputs } from "./session-suggest.ts";
 
 type Option = { id: string; label: string; desc?: string };
 
@@ -13,7 +14,7 @@ function absorb(tags: FilterTag[], raw: string, complete: boolean): { tags: Filt
   return { tags: p.tags.reduce(addTag, tags), text: p.text && /\s$/.test(raw) ? `${p.text} ` : p.text };
 }
 
-export function SessionSearch({ tags, text, onChange, inputRef, values }: { tags: FilterTag[]; text: string; onChange: (tags: FilterTag[], text: string) => void; inputRef: RefObject<HTMLInputElement | null>; values: ValueContext }) {
+export function SessionSearch({ tags, text, onChange, inputRef, values }: { tags: FilterTag[]; text: string; onChange: (tags: FilterTag[], text: string) => void; inputRef: RefObject<HTMLInputElement | null>; values: () => ValueInputs }) {
   const t = useT();
   const listId = useId();
   const [caret, setCaret] = useState(0);
@@ -29,12 +30,18 @@ export function SessionSearch({ tags, text, onChange, inputRef, values }: { tags
     pending.current = undefined;
   });
 
-  const token = focused ? activeFilterToken(text, caret) : undefined;
-  const options: Option[] = !token
+  // The suggestion logic is a lazy chunk, fetched on the first `@` at the caret.
+  const [suggest, setSuggest] = useState<typeof import("./session-suggest.ts")>();
+  const wantsList = focused && /(?:^|\s)@[^\s=]*(?:=\S*|="[^"]*)?$/.test(text.slice(0, caret));
+  useEffect(() => {
+    if (wantsList && !suggest) void import("./session-suggest.ts").then(setSuggest);
+  }, [wantsList, suggest]);
+  const token = focused && suggest ? suggest.activeFilterToken(text, caret) : undefined;
+  const options: Option[] = !token || !suggest
     ? []
     : token.stage === "name"
-      ? filterNames(token.query).map((k) => ({ id: k, label: `@${k}`, desc: filterDesc(k) }))
-      : filterValues(token.key, token.query, values, tags).map((v) => ({ id: v.value, label: v.label }));
+      ? suggest.filterNames(token.query).map((k) => ({ id: k, label: `@${k}`, desc: suggest.filterDesc(k) }))
+      : suggest.filterValues(token.key, token.query, suggest.valueContext(values()), tags).map((v) => ({ id: v.value, label: v.label }));
   const open = options.length > 0 && closed !== `${text}|${caret}`;
   const at = Math.min(selected, Math.max(options.length - 1, 0));
   const optionId = (i: number) => `${listId}-${i}`;
@@ -80,7 +87,7 @@ export function SessionSearch({ tags, text, onChange, inputRef, values }: { tags
       }
     }
     if (e.key === "Enter" && complete()) e.preventDefault();
-    if (e.key === "Backspace" && tags.length && e.currentTarget.selectionStart === 0 && e.currentTarget.selectionEnd === 0) {
+    if (e.key === "Backspace" && !text && tags.length && e.currentTarget.selectionStart === 0 && e.currentTarget.selectionEnd === 0) {
       e.preventDefault();
       pending.current = 0;
       onChange(tags.slice(0, -1), text);
@@ -122,7 +129,7 @@ export function SessionSearch({ tags, text, onChange, inputRef, values }: { tags
           value={text}
           role="combobox"
           aria-expanded={open}
-          aria-controls={listId}
+          aria-controls={open ? listId : undefined}
           aria-autocomplete="list"
           aria-activedescendant={open ? optionId(at) : undefined}
           onChange={(e) => {

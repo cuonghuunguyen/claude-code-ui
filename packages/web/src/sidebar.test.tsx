@@ -1131,6 +1131,8 @@ describe("session search filters: @ suggestions and tags (GH-1134)", () => {
       set.call(input(), value);
       input().dispatchEvent(new Event("input", { bubbles: true }));
     });
+    // The suggestion logic is a lazy chunk, loaded on the first `@`.
+    await act(async () => void (await vi.dynamicImportSettled()));
   };
   const key = (k: string) => act(async () => void input().dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })));
   const options = () => [...document.querySelectorAll('[data-testid="search-suggestion"]')].map((o) => o.textContent);
@@ -1214,6 +1216,20 @@ describe("session search filters: @ suggestions and tags (GH-1134)", () => {
     expect(chips()).toEqual([]);
     expect(toggle().getAttribute("aria-pressed")).toBe("false");
     expect(document.body.textContent).not.toContain("Old thing");
+  });
+
+  it("the archived button drops a running chip; Backspace keeps the chip while there is text", async () => {
+    await render();
+    await type("@status=running ");
+    expect(chips()).toEqual(["status: running"]);
+    await act(async () => void document.querySelector<HTMLElement>('[data-testid="archived-filter"]')!.click());
+    expect(chips()).toEqual([]);
+    await act(async () => void document.querySelector<HTMLElement>('[data-testid="archived-filter"]')!.click());
+    await type("@project=web fix");
+    expect(chips()).toEqual(["project: web"]);
+    await act(async () => void input().setSelectionRange(0, 0));
+    await key("Backspace");
+    expect(chips()).toEqual(["project: web"]);
   });
 });
 

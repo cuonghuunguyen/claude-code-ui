@@ -1,6 +1,7 @@
 // @module-tag user-visible
 import { describe, expect, it } from "vitest";
-import { activeFilterToken, addTag, filterNames, filterValues, formatTag, tagLabel, valueContext, type FilterTag } from "./session-filters.ts";
+import { addTag, formatTag, tagLabel, type FilterTag } from "./session-filters.ts";
+import { activeFilterToken, filterNames, filterValues, valueContext } from "./session-suggest.ts";
 import { parseSessionQuery } from "./sessions.ts";
 
 describe("activeFilterToken", () => {
