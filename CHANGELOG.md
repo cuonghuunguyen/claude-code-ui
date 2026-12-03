@@ -2,6 +2,47 @@
 
 All notable changes to `claude-code-ui` (npm). Versions follow [Semantic Versioning](https://semver.org/).
 
+## 1.8.0 - 2026-12-03
+
+### Added
+
+- Discussion mode: **Discuss** on a reply (chip) or on a selected text opens a Point, a side Aside that quotes it. **Done** writes an editable outcome. **End discussion** sends the outcomes of all Points to the agent as one turn (queued while the agent is busy; a normal message in the main chat also ends it); **Cancel discussion** removes all Points. **Edit after send** and **Send update** change an outcome later. Open Discussions are listed in the reply panel and on the **Focus** page ([#1117](https://github.com/cuonghuunguyen/claude-code-ui/issues/1117), [#1138](https://github.com/cuonghuunguyen/claude-code-ui/issues/1138)).
+- Inline tasks run in the background: a `run_in_background` task returns at once and its result arrives as a notice; the agent reads progress and stops a run with `inline_task_output` and `inline_task_stop`. Background tasks are listed under **Inline tasks** in the status bar list. Works on Claude, OpenCode 1 and OpenCode 2. On Claude, a running foreground task moves to the background with **Run in background** or Ctrl+Shift+B, or after 10 minutes ([#1075](https://github.com/cuonghuunguyen/claude-code-ui/issues/1075)).
+- **Open file by path…** (command palette, New session tab) opens any absolute path in a file tab, also outside the project: a file outside the allowed folders opens read-only after a confirm, until claude-ui restarts, in a browser on the computer that runs claude-ui. `claude-ui open <file|folder>` opens a file in the running app, or asks to add a folder as a project ([#1112](https://github.com/cuonghuunguyen/claude-code-ui/issues/1112)).
+- Project picker: **New project** (creates a folder, optional git init) and **Clone repository** (URL, parent folder, progress, **Cancel**), on this computer and on Sides ([#1018](https://github.com/cuonghuunguyen/claude-code-ui/issues/1018)).
+- Files: an `.html` file has a **Source** and **Preview** toggle, per tab, also on Sides ([#1020](https://github.com/cuonghuunguyen/claude-code-ui/issues/1020)).
+- Files: **Download** in the file tree menu for a file of an SSH or container Side.
+- Markdown: `<details>` renders as a collapsible card in replies and in the Markdown preview; Claude and OpenCode now answer first by default ([#1052](https://github.com/cuonghuunguyen/claude-code-ui/issues/1052)).
+- New session: the project chip popup has a search field (name, path, Side) ([#1017](https://github.com/cuonghuunguyen/claude-code-ui/issues/1017)).
+- Artifact preview works for sessions on WSL, Docker and SSH Sides ([#336](https://github.com/cuonghuunguyen/claude-code-ui/issues/336)).
+- OpenCode 1: subagents can run in the background ([#1014](https://github.com/cuonghuunguyen/claude-code-ui/issues/1014)).
+- Recommendations: **Quick compact** after a long context, and **Run in terminal** after copying from a second shell block ([#1015](https://github.com/cuonghuunguyen/claude-code-ui/issues/1015)).
+- Launcher opens the installed app (PWA) instead of a browser tab when claude-ui is installed as an app ([#1016](https://github.com/cuonghuunguyen/claude-code-ui/issues/1016)).
+- Open in app, Reveal and Open with Default App show in every paired browser ([#1021](https://github.com/cuonghuunguyen/claude-code-ui/issues/1021)).
+
+### Changed
+
+- Settings: 11 groups under 4 headings (App, Sessions, Integrations, System). Tuning settings are removed and fixed: terminal position, inline task max turns, orchestration limits, git scan limits, Sides keep-running time. A few rarely used options sit under **Advanced**. An old remembered group opens the group that holds it now ([#1078](https://github.com/cuonghuunguyen/claude-code-ui/issues/1078)).
+- Quick compact keeps the session id on Claude Code and on OpenCode 1. With OpenCode 2 (and OpenCode 1 when in place is not possible) the source session is archived beside the new one, after a running background task ends; Quick compact is refused while a turn runs ([#1019](https://github.com/cuonghuunguyen/claude-code-ui/issues/1019), [#1116](https://github.com/cuonghuunguyen/claude-code-ui/issues/1116)).
+- Sidebar filter **Needs attention** also lists unread finished and failed sessions, and keeps every project listed ([#1115](https://github.com/cuonghuunguyen/claude-code-ui/issues/1115)).
+- Focus: recent context shows the last two call descriptions, a turn summary and the last paragraph, and never the waiting question ([#1118](https://github.com/cuonghuunguyen/claude-code-ui/issues/1118)).
+- Tab strip: one group per merged project across Sides, with a Side badge in place of each tab icon; the classic sidebar layout shows the Side as a badge ([#1051](https://github.com/cuonghuunguyen/claude-code-ui/issues/1051)).
+- Shake to locate also reveals the active session row in the sidebar.
+- A coordinator's question no longer blocks its turn; the answer reaches it later as a new prompt ([#851](https://github.com/cuonghuunguyen/claude-code-ui/issues/851), [#1077](https://github.com/cuonghuunguyen/claude-code-ui/issues/1077)).
+- **Clean up** keeps a worktree and worker while its worker tree is busy ([#663](https://github.com/cuonghuunguyen/claude-code-ui/issues/663)).
+- Opening a session on a folder starts fewer git processes; the Changes panel reads `git.diff` once when you switch repository; scrolling the Graph commit list and session events re-render less ([#1114](https://github.com/cuonghuunguyen/claude-code-ui/issues/1114), [#1121](https://github.com/cuonghuunguyen/claude-code-ui/issues/1121), [#1132](https://github.com/cuonghuunguyen/claude-code-ui/issues/1132), [#1131](https://github.com/cuonghuunguyen/claude-code-ui/issues/1131)).
+
+### Fixed
+
+- Quick compact in place keeps the session listed when the digest is over 64 KB; focus stays in the prompt box after Quick compact, so the next prompt does not rename the session ([#1129](https://github.com/cuonghuunguyen/claude-code-ui/issues/1129), [#1071](https://github.com/cuonghuunguyen/claude-code-ui/issues/1071)).
+- OpenCode: an agent's ask rule after its deny no longer overrides **Always allow**; exceptions after a deny on `*` or a wildcard keep their order; **Always allow** sends only its own new rule ([#713](https://github.com/cuonghuunguyen/claude-code-ui/issues/713), [#714](https://github.com/cuonghuunguyen/claude-code-ui/issues/714), [#1057](https://github.com/cuonghuunguyen/claude-code-ui/issues/1057), [#1063](https://github.com/cuonghuunguyen/claude-code-ui/issues/1063)).
+- OpenCode 2: a late `/redo` or `/undo` event of your own is not taken for an external revert ([#1108](https://github.com/cuonghuunguyen/claude-code-ui/issues/1108)); a wake of the event stream while it connects is no longer lost.
+- OpenCode 1: an inline task asks before a granted `Bash` or edit step in **Ask before edits** ([#1098](https://github.com/cuonghuunguyen/claude-code-ui/issues/1098)).
+- OpenCode: the permission card, the Stop label and the working placeholder name OpenCode on OpenCode sessions ([#1102](https://github.com/cuonghuunguyen/claude-code-ui/issues/1102)).
+- Edit Commit Message: a refused reword names the leftover `amend!` commit and how to drop it, and names `rebase --abort` when a rebase stays open ([#1065](https://github.com/cuonghuunguyen/claude-code-ui/issues/1065), [#1067](https://github.com/cuonghuunguyen/claude-code-ui/issues/1067)).
+- Run in terminal starts one shell, not two.
+- Windows: Reveal and Open with Default App show the Explorer window; inline visualization files with a drive path are written correctly ([#807](https://github.com/cuonghuunguyen/claude-code-ui/issues/807)).
+
 ## 1.7.0 - 2026-11-26
 
 ### Added
