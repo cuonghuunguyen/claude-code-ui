@@ -1291,7 +1291,7 @@ describe("sidebar header actions (GH-152)", () => {
     expect(document.querySelector('[data-testid="sidebar-options-menu"]')).toBeNull();
   });
 
-  it("Needs attention lists just the qualifying workers, hides a project with nothing to look at and counts the hidden ones", async () => {
+  it("Needs attention lists just the qualifying workers, keeps a project with nothing to look at and counts the hidden ones", async () => {
     const l = [
       item("co", "/home/u/api", "Coord", 3),
       { ...item("w1", "/home/u/api", "W1", 4, "running"), coordinatorId: "co", workerName: "run" },
@@ -1303,9 +1303,10 @@ describe("sidebar header actions (GH-152)", () => {
     const m = await open();
     await act(async () => m("sidebar-opt-needs-attention").click());
     expect(r.rows().map((x) => x.dataset.sessionId)).toEqual(["co", "w1"]);
-    expect(r.groups().map((g) => g.dataset.cwd)).toEqual(["/home/u/api"]);
+    expect(r.groups().map((g) => g.dataset.cwd)).toEqual(["/home/u/web", "/home/u/api"]);
+    expect(r.groups()[0]!.textContent).toContain("No sessions need attention");
     expect(q("needs-attention-chip")!.textContent).toBe("Needs attention · 2 hiddenShow all");
-    expect(q("hidden-count")!.textContent).toBe("+1 hidden");
+    expect([...document.querySelectorAll('[data-testid="hidden-count"]')].map((x) => x.textContent)).toEqual(["+1 hidden", "+1 hidden"]);
   });
 
   it("Needs attention lists an unread finished or failed session and hides it again once it is seen", async () => {

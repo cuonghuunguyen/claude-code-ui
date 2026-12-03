@@ -416,8 +416,9 @@ export function needsAttention(s: SessionListItem, o: { activeId: string | undef
 }
 
 /**
- * "Needs attention": groups with only the sessions `keep` holds for (see needsAttention), or whose workers it holds for. A project or
- * worktree row with none is dropped; `hidden` counts what each keeps out (workers included), `hiddenTotal` is the sum.
+ * "Needs attention": groups with only the sessions `keep` holds for (see needsAttention), or whose workers it holds for. Every project
+ * stays listed (an empty one reads "No sessions need attention"); a worktree row with none is dropped. `hidden` counts what each keeps
+ * out (workers included), `hiddenTotal` is the sum.
  */
 export function attentionOnly(groups: SessionGroup[], workers: Map<string, SessionListItem[]>, keep: (s: SessionListItem) => boolean): { groups: SessionGroup[]; hiddenTotal: number } {
   const kept = (s: SessionListItem) => keep(s) || !!workers.get(s.id)?.some(keep);
@@ -430,7 +431,7 @@ export function attentionOnly(groups: SessionGroup[], workers: Map<string, Sessi
     const sessions = g.sessions.filter(kept);
     const hidden = hiddenOf(g.sessions) + g.worktrees.reduce((n, r) => n + hiddenOf(r.sessions), 0);
     hiddenTotal += hidden;
-    if (sessions.length || rows.length) out.push({ ...g, sessions, worktrees: rows, hidden });
+    out.push({ ...g, sessions, worktrees: rows, hidden });
   }
   return { groups: out, hiddenTotal };
 }

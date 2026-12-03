@@ -326,12 +326,13 @@ describe("sidebar actions (GH-152)", () => {
     expect(groups[0]!.cwd).toBe("/b/zed");
   });
 
-  it("attentionOnly: keeps sessions that hold or have a worker that holds, drops the rest and the projects and rows with none, counts what it hides", () => {
+  it("attentionOnly: keeps sessions that hold or have a worker that holds, drops the rest and the worktree rows with none, keeps every project, counts what it hides", () => {
     const { groups, workers } = view();
     const out = attentionOnly(groups, workers, (s) => s.id === "w1");
     expect(out.groups.flatMap((g) => [...g.sessions, ...g.worktrees.flatMap((r) => r.sessions)]).map((s) => s.id)).toEqual(["c1"]);
-    // /zeta has nothing active: hidden. s2 (idle, in the worktree row) is the one idle session of /r; the row of w1's worktree is gone.
-    expect(out.groups.map((g) => g.cwd)).toEqual(["/r"]);
+    // /zeta has nothing active: listed, empty. s2 (idle, in the worktree row) is the one idle session of /r; the row of w1's worktree is gone.
+    expect(out.groups.map((g) => g.cwd)).toEqual(["/r", "/zeta"]);
+    expect(out.groups[1]!.sessions).toEqual([]);
     // The wt row (only s2, idle) is gone; the main row keeps c1.
     expect(out.groups[0]!.worktrees.map((r) => r.path)).toEqual(["/r"]);
     expect(out.groups[0]!.hidden).toBe(1);
@@ -493,7 +494,8 @@ describe("merging the projects of one repository (mergeRepositories)", () => {
 
   it("Needs attention keeps the rows with a session that needs attention and counts the hidden ones of the merged group", () => {
     const { groups: kept, hiddenTotal } = attentionOnly(group(), new Map(), (x) => x.id === "w");
-    expect(kept.map((g) => rows(g))).toEqual([[["wsl:Ubuntu", "main", undefined, "/home/me/app", ["w"]]]]);
+    // /p/other has nothing to look at: still listed, with no rows.
+    expect(kept.map((g) => rows(g))).toEqual([[], [["wsl:Ubuntu", "main", undefined, "/home/me/app", ["w"]]]]);
     expect(hiddenTotal).toBe(5);
   });
 
