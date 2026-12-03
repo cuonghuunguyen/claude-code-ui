@@ -10,19 +10,18 @@ claude-code-ui chạy một máy chủ cục bộ nhỏ (**daemon**) trên máy 
 
 ## Cách khởi động {#how-to-start}
 
-1. Chạy mà không cần cài đặt:
+1. Cài một lần và khởi động. Lệnh là `claude-ui`:
    ```sh
-   npx claude-code-ui
-   ```
-   Hoặc cài đặt một lần. Khi đó lệnh là `claude-ui`:
-   ```sh
-   npm i -g claude-code-ui
+   npm install -g claude-code-ui
    claude-ui
    ```
+   Chỉ muốn thử? `npx claude-code-ui` chạy mà không cần cài.
 2. Terminal in ra một **liên kết ghép nối** (`http://127.0.0.1:4280/#token=…`) và mã QR.
 3. Mở liên kết trong trình duyệt. Token trong liên kết ghép nối trình duyệt này với daemon.
 4. Nhấn **Mở dự án** và chọn một thư mục. Để bắt đầu từ đầu, dùng **Dự án mới…** hoặc **Sao chép kho mã…** trong chip dự án của tab Phiên mới (xem [Dự án](../features/projects#new-project-and-clone)).
 5. Nhập prompt và nhấn <kbd>Enter</kbd>.
+
+Sau đó thêm trình khởi chạy: **Cài đặt › Trình khởi chạy › Lối tắt khởi chạy** đưa Claude UI vào menu Start (Windows), Applications (macOS) hoặc menu ứng dụng (Linux). Nhấp mở claude-ui trong trình duyệt khi nó đang chạy, nếu không thì chạy nó trong cửa sổ terminal. Xem [Cài đặt › Trình khởi chạy](../reference/settings#launcher).
 
 Lần đầu, một **Tham quan có hướng dẫn** ngắn sẽ giới thiệu giao diện. Bạn có thể bỏ qua, hoặc chạy lại sau trong **Cài đặt › Trợ giúp & chẩn đoán › Hướng dẫn**.
 

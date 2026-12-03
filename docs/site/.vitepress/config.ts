@@ -179,7 +179,7 @@ export default defineConfig({
           description:
             "claude-code-ui is a free, open-source (MIT) web UI and GUI for Claude Code. A small local daemon runs Claude Code sessions on your own machine; you run, watch and steer many of them from any browser, including your phone. No cloud, no relay, no telemetry. Unofficial; not affiliated with Anthropic.",
           details: [
-            "- Run: `npx claude-code-ui` (or `npm i -g claude-code-ui`; the command is `claude-ui`). Needs Node.js 22+ and Claude Code logged in (`claude login`); uses the Claude subscription, no API key.",
+            "- Install: `npm install -g claude-code-ui`, then run `claude-ui` (or try it without installing: `npx claude-code-ui`). Step-by-step install for an agent: https://claudecodeui.cuonghuunguyen.app/install.md. Needs Node.js 22+ and Claude Code logged in (`claude login`); uses the Claude subscription, no API key.",
             `- Source: ${repo} (npm package \`claude-code-ui\`).`,
             "- Not the same project as CloudCLI (also called \"Claude Code UI\", repo siteboon/claudecodeui), opcode or claude-code-webui.",
           ].join("\n"),

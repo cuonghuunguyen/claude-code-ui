@@ -11,7 +11,7 @@ hero:
   actions:
     - theme: brand
       text: Cài đặt trong 30 giây
-      link: /vi/guide/install
+      link: "#30-second-install"
     - theme: alt
       text: Tham quan nhanh
       link: /vi/guide/tour
@@ -38,11 +38,21 @@ features:
 
 Bạn cần Node.js 22+ và Claude Code đã đăng nhập (`claude login`).
 
-```sh
-npx claude-code-ui
-```
+1. Cài và khởi động:
+   ```sh
+   npm install -g claude-code-ui
+   claude-ui
+   ```
+2. Lệnh in ra một liên kết và mã QR. Mở liên kết.
+3. Thêm trình khởi chạy: **Cài đặt › Trình khởi chạy › Lối tắt khởi chạy** đưa Claude UI vào menu Start (Windows), Applications (macOS) hoặc menu ứng dụng (Linux). Lần sau mở từ đó, không cần terminal.
 
-Lệnh in ra một liên kết và mã QR. Mở liên kết là xong. [Chi tiết hơn](/vi/guide/install).
+Chỉ muốn thử? `npx claude-code-ui` chạy mà không cần cài. [Chi tiết hơn](/vi/guide/install).
+
+Hoặc để AI assistant cài giúp. Dán câu này vào Claude Code:
+
+```text
+Install claude-code-ui by following https://claudecodeui.cuonghuunguyen.app/install.md
+```
 
 <img class="only-light" src="/screenshots/workspace-light.png" alt="claude-code-ui: dự án và phiên ở bên trái, một phiên ở giữa, bảng thay đổi ở bên phải">
 <img class="only-dark" src="/screenshots/workspace-dark.png" alt="claude-code-ui ở chế độ tối">

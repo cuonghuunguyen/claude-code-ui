@@ -21,7 +21,7 @@ The CLI and claude-code-ui run the same Claude Code and share the same history i
 | Sessions after you close the window | End with the terminal | Keep running in the daemon |
 | Waiting requests across sessions | Check each terminal | One [Focus page](../features/focus) |
 | Files, diffs, git graph | Separate tools | Panels next to the chat |
-| Install | `npm i -g @anthropic-ai/claude-code` | `npx claude-code-ui` (uses your logged-in Claude Code) |
+| Install | `npm i -g @anthropic-ai/claude-code` | `npm install -g claude-code-ui` (uses your logged-in Claude Code) |
 
 ## Compared with Anthropic's own apps
 

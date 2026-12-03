@@ -13,7 +13,7 @@ A 40-second video of claude-code-ui. It shows the install, sessions, the git gra
 
 ## What the video shows
 
-1. **Install:** `npx claude-code-ui` prints a link and a QR code. See [Install & first run](./guide/install).
+1. **Install:** `npm install -g claude-code-ui`, then `claude-ui` prints a link and a QR code. See [Install & first run](./guide/install).
 2. **Sessions:** many Claude Code sessions in tabs, grouped by project. See [Sessions & tabs](./features/sessions).
 3. **Git graph:** branches and commits next to the chat. See [Git graph](./features/git-graph).
 4. **Command palette:** every action from the keyboard. See [Command palette](./features/palette).

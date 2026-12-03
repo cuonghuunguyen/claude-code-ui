@@ -10,19 +10,18 @@ claude-code-ui runs a small local server (the **daemon**) on your computer. You 
 
 ## How to start
 
-1. Run it without installing:
+1. Install it once and start it. The command is `claude-ui`:
    ```sh
-   npx claude-code-ui
-   ```
-   Or install it once. The command is then `claude-ui`:
-   ```sh
-   npm i -g claude-code-ui
+   npm install -g claude-code-ui
    claude-ui
    ```
+   Just trying it? `npx claude-code-ui` runs it without installing.
 2. The terminal prints a **pairing link** (`http://127.0.0.1:4280/#token=…`) and a QR code.
 3. Open the link in your browser. The token in the link pairs this browser with the daemon.
 4. Click **Open project** and pick a folder. To start from nothing, use **New project…** or **Clone repository…** in the project chip of the New session tab (see [Projects](../features/projects#new-project-and-clone)).
 5. Type a prompt and press <kbd>Enter</kbd>.
+
+Then add the launcher: **Settings › Launcher › Launcher shortcut** puts Claude UI in the Start menu (Windows), Applications (macOS) or the app menu (Linux). A click opens claude-ui in the browser when it runs, else starts it in a terminal window. See [Settings › Launcher](../reference/settings#launcher).
 
 A short **guided tour** shows you around the first time. Skip it, or restart it later in **Settings › Help & diagnostics › Guide**.
 

@@ -21,7 +21,7 @@ CLI và claude-code-ui chạy cùng một Claude Code và dùng chung lịch s�
 | Phiên sau khi đóng cửa sổ | Kết thúc cùng terminal | Vẫn chạy trong daemon |
 | Yêu cầu đang chờ ở nhiều phiên | Xem từng terminal | Một [trang Focus](../features/focus) |
 | Tệp, diff, đồ thị git | Công cụ riêng | Các bảng cạnh khung chat |
-| Cài đặt | `npm i -g @anthropic-ai/claude-code` | `npx claude-code-ui` (dùng Claude Code đã đăng nhập của bạn) |
+| Cài đặt | `npm i -g @anthropic-ai/claude-code` | `npm install -g claude-code-ui` (dùng Claude Code đã đăng nhập của bạn) |
 
 ## So với ứng dụng của Anthropic {#compared-with-anthropics-own-apps}
 

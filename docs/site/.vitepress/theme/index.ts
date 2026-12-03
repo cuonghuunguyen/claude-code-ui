@@ -1,10 +1,11 @@
-// The default theme plus a few lines of CSS (light/dark screenshots) and the promo video under the home hero.
+// The default theme plus a few lines of CSS (light/dark screenshots), the promo video under the home hero, and a visible language button in the navbar.
 import { h } from "vue";
 import DefaultTheme from "vitepress/theme";
 import HeroVideo from "./HeroVideo.vue";
+import LangSwitch from "./LangSwitch.vue";
 import "./custom.css";
 
 export default {
   extends: DefaultTheme,
-  Layout: () => h(DefaultTheme.Layout, null, { "home-hero-after": () => h(HeroVideo) }),
+  Layout: () => h(DefaultTheme.Layout, null, { "home-hero-after": () => h(HeroVideo), "nav-bar-content-after": () => h(LangSwitch) }),
 };

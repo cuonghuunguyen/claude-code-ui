@@ -11,7 +11,7 @@ hero:
   actions:
     - theme: brand
       text: Install in 30 seconds
-      link: /guide/install
+      link: "#30-second-install"
     - theme: alt
       text: A quick tour
       link: /guide/tour
@@ -38,11 +38,21 @@ features:
 
 You need Node.js 22+ and Claude Code logged in (`claude login`).
 
-```sh
-npx claude-code-ui
-```
+1. Install it and start it:
+   ```sh
+   npm install -g claude-code-ui
+   claude-ui
+   ```
+2. It prints a link and a QR code. Open the link.
+3. Add the launcher: **Settings › Launcher › Launcher shortcut** puts Claude UI in the Start menu (Windows), Applications (macOS) or the app menu (Linux). Next time, start it from there, no terminal needed.
 
-It prints a link and a QR code. Open the link. Done. [More details](/guide/install).
+Just trying it? `npx claude-code-ui` runs it without installing. [More details](/guide/install).
+
+Or let your AI assistant install it. Paste this into Claude Code:
+
+```text
+Install claude-code-ui by following https://claudecodeui.cuonghuunguyen.app/install.md
+```
 
 <img class="only-light" src="/screenshots/workspace-light.png" alt="claude-code-ui: projects and sessions on the left, a session in the middle, the changes panel on the right">
 <img class="only-dark" src="/screenshots/workspace-dark.png" alt="claude-code-ui in dark mode">

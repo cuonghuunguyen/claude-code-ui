@@ -11,7 +11,7 @@ Short answers to the questions people ask most about claude-code-ui. For error m
 
 ### Is there a web UI or GUI for Claude Code?
 
-Yes. claude-code-ui is a free, open-source (MIT) web UI for Claude Code. Run `npx claude-code-ui`, open the link it prints, and you use Claude Code in your browser: sessions in tabs, permission prompts as buttons, file tree, diffs, a git graph and a terminal next to the chat. It runs on your own machine. It is unofficial and not affiliated with Anthropic.
+Yes. claude-code-ui is a free, open-source (MIT) web UI for Claude Code. Run `npm install -g claude-code-ui`, start `claude-ui`, open the link it prints, and you use Claude Code in your browser: sessions in tabs, permission prompts as buttons, file tree, diffs, a git graph and a terminal next to the chat. It runs on your own machine. It is unofficial and not affiliated with Anthropic.
 
 ### What exactly is claude-code-ui?
 
@@ -29,7 +29,7 @@ Yes. claude-code-ui is MIT licensed and has no paid tier. Claude itself is used 
 
 ### What do I need to run it?
 
-Node.js 22 or newer and Claude Code logged in (`claude login`). On Linux and WSL also a C++ toolchain for the terminal panel (`sudo apt install build-essential python3`). Then run `npx claude-code-ui`. See [Install & first run](install).
+Node.js 22 or newer and Claude Code logged in (`claude login`). On Linux and WSL also a C++ toolchain for the terminal panel (`sudo apt install build-essential python3`). Then run `npm install -g claude-code-ui` and `claude-ui`. See [Install & first run](install).
 
 ### Does it need an Anthropic API key?
 
