@@ -11,10 +11,10 @@ Right-click (or long press, or <kbd>Shift</kbd>+<kbd>F10</kbd> on the focused ro
 | Project | New session, New worktree (at once, generated name), Create worktree…, Needs attention only, Archive idle sessions older than 1, 7 or 30 days, Clean up…, Remove from list (files stay) |
 | Worktree | New session, Needs attention only, the same archive items, Delete worktree… |
 | Session | Rename, Archive, Copy session ID, Close tab, Delete… |
-
-**Needs attention only** lists sessions that run, need input, are unread (finished or failed since you last looked) or are open. Every project stays listed. A chip under the search field says how many sessions are hidden, with **Show all**.
 | Worker | Close worker, Remove worker… (with an option to remove its worktree too) |
 | Coordinator, or its "N workers" row | Close finished workers, Remove closed workers…, Clean up workers… |
+
+**Needs attention only** lists sessions that run, need input, are unread (finished or failed since you last looked) or are open. Every project stays listed. A chip under the search field says how many sessions are hidden, with **Show all**.
 
 On a narrow screen, the **⋯** button of a project or worktree row lists the same items.
 

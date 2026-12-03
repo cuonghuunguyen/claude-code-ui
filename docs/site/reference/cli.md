@@ -19,7 +19,7 @@ They talk to the daemon running on this computer. They never start it and never 
 | Command | Does |
 | --- | --- |
 | `status` | Daemon up, version, port, sessions by state |
-| `open [sessionId\|path] [--print]` | Open claude-ui in the installed app, else in your browser. `--print` prints the link instead. Without an argument the link holds the pairing token. A session id gives a plain link for a browser that is already paired. An existing file opens in the running UI as a file tab. An existing folder asks the UI to add it as a project (a folder that is already a project opens it); a folder outside `--roots` is refused. An argument that looks like a path (absolute, contains `/`, starts with `.` or `~`) and does not exist exits 2; any other argument is a session id |
+| `open [sessionId\|path] [--print]` | Open claude-ui in the installed app, else in your browser. `--print` prints the link instead. Without an argument the link holds the pairing token. A session id gives a plain link for a browser that is already paired. An existing file opens in the running UI as a file tab; a file outside `--roots` asks in the browser to open it read-only. An existing folder asks the UI to add it as a project (a folder that is already a project opens it); a folder outside `--roots` is refused. An argument that looks like a path (absolute, contains `/`, starts with `.` or `~`) and does not exist exits 2; any other argument is a session id |
 | `sessions` (`ls`) | List sessions. `--project <dir>`, `--state <idle\|running\|needs_input\|error\|closed>`, `--archived` (also show archived ones) |
 | `projects` | List projects |
 | `workers` | List orchestration workers by coordinator |
