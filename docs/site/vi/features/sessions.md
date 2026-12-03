@@ -17,9 +17,9 @@ Trên màn hình rộng (từ 1024px trở lên), tab Phiên mới đã hiện b
 ## Cách tìm một phiên {#how-to-find-a-session}
 
 - Gõ vào **Tìm phiên** ở đầu thanh bên. Nó khớp với tiêu đề, dự án và nhánh.
-- Thêm `@project=my-app` để chỉ tìm trong một dự án.
+- Gõ `@` để lọc: project, side, branch, engine, status. Chọn bộ lọc rồi chọn giá trị; giá trị thành chip. Các bộ lọc khác nhau kết hợp bằng AND, các giá trị của cùng một bộ lọc bằng OR. Gõ `@project=my-app` vẫn dùng được.
 - Để tìm trong nội dung tin nhắn, mở [bảng lệnh](/vi/features/palette) (<kbd>Ctrl</kbd>+<kbd>K</kbd>) và gõ.
-- Gõ `/resume` trong hộp prompt để tìm các phiên của dự án hiện tại.
+- Gõ `/resume` trong hộp prompt để tìm các phiên của dự án hiện tại; nó điền chip project.
 
 ## Menu phiên {#session-menu}
 

@@ -19,6 +19,8 @@ All notable changes to `claude-code-ui` (npm). Versions follow [Semantic Version
 - Recommendations: **Quick compact** after a long context, and **Run in terminal** after copying from a second shell block ([#1015](https://github.com/cuonghuunguyen/claude-code-ui/issues/1015)).
 - Launcher opens the installed app (PWA) instead of a browser tab when claude-ui is installed as an app ([#1016](https://github.com/cuonghuunguyen/claude-code-ui/issues/1016)).
 - Open in app, Reveal and Open with Default App show in every paired browser ([#1021](https://github.com/cuonghuunguyen/claude-code-ui/issues/1021)).
+- Visualize: a `visualize` block can use a built-in component kit: cards, callout, badge, list, table, matrix, stat, progress, steps, bar, line and donut charts (tooltip on hover, tap and keyboard focus) and diff. The kit follows the theme; bad JSON in a component shows an error box with the reason; **Download** keeps the kit. Works on Claude and OpenCode ([#1146](https://github.com/cuonghuunguyen/claude-code-ui/issues/1146)).
+- Session search: `@` in **Search sessions** lists the filters project, side, branch, engine and status, then their values; a picked value becomes a chip. Different filters combine with AND, values of one filter with OR; `@project=my-app` typed by hand still works. `/resume` fills a project chip ([#1134](https://github.com/cuonghuunguyen/claude-code-ui/issues/1134)).
 
 ### Changed
 
