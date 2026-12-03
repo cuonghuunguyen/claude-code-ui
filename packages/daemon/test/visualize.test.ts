@@ -177,8 +177,16 @@ it("every kit CSS rule is at specificity 0 under :where(), so the fence's own CS
   expect(bare).toEqual([]);
 });
 
-it("the OpenCode system text also carries the Components section", { tags: ["regression"] }, () => {
+it("the OpenCode system text also carries the Components section", { tags: ["contract"] }, () => {
   const oc = visualizeSystem(visualizePluginDir()!, "opencode")!;
   expect(oc).toContain("Components:");
   expect(oc).toContain("<v-bars");
+});
+
+it("status variants come after every component default of --v, or the default wins by source order (callout warn, badge ok, progress bad)", { tags: ["regression"] }, () => {
+  const last = (re: RegExp) => Math.max(...[...VISUALIZE_KIT_CSS.matchAll(re)].map((m) => m.index!));
+  const defaults = last(/:where\(\.v-(?:callout|badge|progress)\)\{--v:/g);
+  const variants = [...VISUALIZE_KIT_CSS.matchAll(/\)\.(ok|warn|bad|info)\)?\{--v:/g)].map((m) => m.index!);
+  expect(variants).toHaveLength(4);
+  for (const v of variants) expect(v).toBeGreaterThan(defaults);
 });

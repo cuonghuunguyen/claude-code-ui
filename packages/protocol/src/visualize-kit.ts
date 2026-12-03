@@ -4,11 +4,7 @@
 // Not exported from the package index on purpose: it stays out of the web entry chunk (subpath "@claude-ui/protocol/visualize-kit").
 
 /** Kit CSS, written after VISUALIZE_FIT inside the frame's style tag. */
-export const VISUALIZE_KIT_CSS = `:where(:where(.v-card,.v-callout,.v-badge,.v-progress,.v-stat>i).ok){--v:var(--success)}
-:where(:where(.v-card,.v-callout,.v-badge,.v-progress,.v-stat>i).warn){--v:var(--warning)}
-:where(:where(.v-card,.v-callout,.v-badge,.v-progress,.v-stat>i).bad){--v:var(--destructive)}
-:where(:where(.v-card,.v-callout,.v-badge,.v-progress,.v-stat>i).info){--v:var(--info)}
-:where(.v-cards){display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}
+export const VISUALIZE_KIT_CSS = `:where(.v-cards){display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}
 :where(.v-card){background:var(--card);color:var(--card-foreground);border:1px solid var(--border);border-radius:calc(var(--radius,6px) + 4px);padding:14px 16px}
 :where(.v-card.ok,.v-card.warn,.v-card.bad,.v-card.info){background:linear-gradient(180deg,color-mix(in oklab,var(--v) 9%,var(--card)),var(--card) 70%);border-color:color-mix(in oklab,var(--v) 30%,var(--border))}
 :where(.v-card h4){margin:0 0 10px;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted-foreground)}
@@ -72,7 +68,7 @@ export const VISUALIZE_KIT_CSS = `:where(:where(.v-card,.v-callout,.v-badge,.v-p
 :where(ol.v-steps small){display:block;font-weight:400;font-size:11px;color:var(--muted-foreground);font-variant-numeric:tabular-nums}
 :where(v-bars,v-line,v-donut,v-diff){display:block;position:relative}
 :where(:where(v-bars,v-line,v-donut,v-diff):not(:defined)){display:none}
-:where(.v-tip){position:absolute;z-index:2;pointer-events:none;background:var(--card);color:var(--card-foreground);border:1px solid var(--border);border-radius:8px;padding:6px 10px;font-size:12px;white-space:nowrap;box-shadow:0 6px 20px color-mix(in oklab,#000 25%,transparent);display:grid;gap:2px;font-variant-numeric:tabular-nums}
+:where(.v-tip){position:absolute;z-index:2;pointer-events:none;background:var(--card);color:var(--card-foreground);border:1px solid var(--border);border-radius:8px;padding:6px 10px;font-size:12px;white-space:nowrap;box-shadow:0 6px 20px color-mix(in oklab,var(--foreground) 30%,transparent);display:grid;gap:2px;font-variant-numeric:tabular-nums}
 :where(.v-tip[hidden]){display:none}
 :where(.v-tip b){font-weight:600}
 :where(.v-sw){display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px}
@@ -114,8 +110,11 @@ export const VISUALIZE_KIT_CSS = `:where(:where(.v-card,.v-callout,.v-badge,.v-p
 :where(.v-diff .del .c)::before{content:"−";color:var(--destructive)}
 :where(.v-diff .ctx .c)::before{content:" "}
 :where(.v-diff .hunk){color:var(--info);background:color-mix(in oklab,var(--info) 7%,transparent)}
-
-`;
+/* variants last: same specificity (0) as the component defaults of --v, so they must come after them */
+:where(:where(.v-card,.v-callout,.v-badge,.v-progress,.v-stat>i).ok){--v:var(--success)}
+:where(:where(.v-card,.v-callout,.v-badge,.v-progress,.v-stat>i).warn){--v:var(--warning)}
+:where(:where(.v-card,.v-callout,.v-badge,.v-progress,.v-stat>i).bad){--v:var(--destructive)}
+:where(:where(.v-card,.v-callout,.v-badge,.v-progress,.v-stat>i).info){--v:var(--info)}`;
 
 /** Kit JS: static-block helpers and the v-bars, v-line, v-donut, v-diff custom elements. Runs after the shell's INNER script, so `themechange` exists. */
 export const VISUALIZE_KIT_JS = `(function(){
