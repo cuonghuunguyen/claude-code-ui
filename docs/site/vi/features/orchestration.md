@@ -9,6 +9,7 @@ Một phiên (**coordinator**) có thể khởi động và điều khiển các
 3. Yêu cầu nó dùng worker, ví dụ: "Chia việc này thành hai tác vụ và khởi động một worker cho mỗi tác vụ trong worktree riêng."
 4. Worker hiện trong thanh bên dưới coordinator của chúng, như các phiên bình thường mà bạn có thể mở. Worker của một worker hiện dưới cùng coordinator, đặt tên `parent › child`.
 5. Yêu cầu quyền và câu hỏi của worker đến thẳng bạn, không qua coordinator. Chúng hiện như mọi yêu cầu khác, và trên [trang Focus](/vi/features/focus). Coordinator thấy worker đang chờ bạn qua `worker_list`, nhưng không trả lời được.
+6. Câu hỏi của chính coordinator không chặn lượt của nó. Lệnh gọi công cụ được trả lời ngay bằng "Not answered yet". Coordinator tiếp tục phần việc không phụ thuộc vào câu trả lời, hoặc kết thúc lượt. Phiên không chuyển sang trạng thái cần phản hồi, và thẻ câu hỏi vẫn mở. Khi bạn trả lời, coordinator nhận câu trả lời của bạn dưới dạng prompt mới (`[claude-ui question answer] …`). Câu hỏi bị bỏ qua cũng gửi prompt. Dừng không đóng thẻ. Câu hỏi đang mở vẫn còn sau khi khởi động lại.
 
 ## Cài đặt {#settings}
 

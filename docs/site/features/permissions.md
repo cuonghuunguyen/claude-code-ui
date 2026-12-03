@@ -47,3 +47,4 @@ When Claude finishes a plan, the card shows it with three buttons:
 
 - Rules you save with **Allow always** are Claude Code's own rules. The `claude` CLI uses them too.
 - The models and modes on offer depend on your Claude account.
+- In an OpenCode session the permission card, the Stop label and the working placeholder name OpenCode. An inline task of an OpenCode 1 session also asks in **Ask before edits** (see [Inline tasks](inline-tasks#opencode-sessions)).

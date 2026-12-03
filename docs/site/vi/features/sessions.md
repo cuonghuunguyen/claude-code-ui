@@ -5,7 +5,7 @@
 ## Cách bắt đầu một phiên {#how-to-start-a-session}
 
 1. Bấm **Phiên mới** (hoặc nhấn <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd>).
-2. Chọn dự án, model, chế độ và effort trong hộp prompt.
+2. Chọn dự án, model, chế độ và effort trong hộp prompt. Chip dự án mở một popup có ô tìm kiếm: gõ để lọc các dự án đã thêm theo tên, đường dẫn hoặc Side ("Không có dự án nào khớp" khi không có kết quả). **Mở dự án…**, **Dự án mới…** và **Sao chép kho mã…** nằm dưới danh sách (xem [Dự án](projects#new-project-and-clone)).
 3. Gõ prompt và nhấn <kbd>Enter</kbd>.
 
 Để bắt đầu trong một dự án cụ thể, dùng nút **+** trên dòng dự án đó trong thanh bên.
@@ -38,19 +38,21 @@ Cùng menu này mở bằng bấm chuột phải. Xem [Menu ngữ cảnh](/vi/fe
 
 ## Nén nhanh {#quick-compact}
 
-Thu gọn một phiên dài thành phiên mới mà không nhờ model viết lại (`/compact` của Engine làm việc đó). Dùng được với Claude Code, OpenCode 1 và OpenCode 2. Chọn **Nén nhanh** trong menu phiên, hoặc gõ riêng `/quick-compact` trong ô nhập (không bao giờ gửi đến Engine).
+Thu gọn một phiên dài mà không nhờ model viết lại (`/compact` của Engine làm việc đó). Dùng được với Claude Code, OpenCode 1 và OpenCode 2. Claude Code và OpenCode 1 nén phiên tại chỗ: phiên giữ ID, nên worker và báo cáo nền vẫn tiếp tục đến. OpenCode 2 tạo phiên mới. OpenCode 1 cũng vậy khi cơ sở dữ liệu của nó không khớp; toast khi đó mở đầu bằng "Không thể nén tại chỗ" và lý do. Chọn **Nén nhanh** trong menu phiên, hoặc gõ riêng `/quick-compact` trong ô nhập (không bao giờ gửi đến Engine).
 
-- Phiên mới mở ngay, cùng Engine, thư mục, model, effort và chế độ quyền. Phiên gốc được lưu trữ và tab của nó nhường chỗ cho phiên mới (Bỏ lưu trữ trong thanh bên đưa nó trở lại). Nếu một tác vụ nền của phiên gốc còn chạy, phiên gốc vẫn mở cạnh phiên mới và được lưu trữ khi tác vụ kết thúc. Gửi tin nhắn ở phiên gốc trước đó sẽ hủy việc lưu trữ.
-- Tin nhắn đầu là một **bản tóm tắt (digest)**, hiện thành thẻ gập có kích thước (số token ước tính) và liên kết về phiên gốc. **Xem bản tóm tắt** mở thẻ ra.
-- Bản tóm tắt giữ văn bản của người dùng và trợ lý, và một dòng cho mỗi lần gọi công cụ cùng input. Kết quả công cụ và input dài được lưu thành tệp để phiên mới đọc; dòng đó ghi tên tệp. Phần gần nhất giữ nguyên văn.
+- Claude Code và OpenCode 1: thẻ **Đã nén tại chỗ** hiện trong cùng cuộc trò chuyện, và tin nhắn kế tiếp chỉ thấy bản tóm tắt và những gì sau nó. Tin nhắn bạn gửi trong lúc đó chờ và được gửi khi xong. Bị từ chối khi một Claude Code trong terminal đang mở phiên.
+- OpenCode 2 (và OpenCode 1 khi không nén tại chỗ được): phiên mới mở ngay, cùng Engine, thư mục, model, effort và chế độ quyền. Phiên gốc được lưu trữ và tab của nó nhường chỗ cho phiên mới (Bỏ lưu trữ trong thanh bên đưa nó trở lại). Nếu một tác vụ nền của phiên gốc còn chạy, phiên gốc vẫn mở cạnh phiên mới và được lưu trữ khi tác vụ kết thúc. Gửi tin nhắn ở phiên gốc trước đó sẽ hủy việc lưu trữ.
+- Tin nhắn đầu là một **bản tóm tắt (digest)**, hiện thành thẻ gập có kích thước (số token ước tính); ở phiên mới nó liên kết về phiên gốc. **Xem bản tóm tắt** mở thẻ ra.
+- Bản tóm tắt giữ văn bản của người dùng và trợ lý, và một dòng cho mỗi lần gọi công cụ cùng input. Kết quả công cụ và input dài được lưu thành tệp để phiên đọc; dòng đó ghi tên tệp. Phần gần nhất giữ nguyên văn.
 - Digest giới hạn ở 30 % cửa sổ ngữ cảnh của model. Vượt giới hạn, các dòng công cụ cũ gộp thành số đếm; vẫn vượt thì một model nhỏ chỉ cô đọng phần cũ nhất (thẻ ghi **phần cũ nhất đã được tóm tắt**). Dưới giới hạn thì không model nào chạy.
+- Ở phiên mới, worker của phiên chuyển sang đó và báo cáo ở đó. Khi một lượt đang chạy, mục bị tắt ("Lượt đang chạy"). Tại chỗ (Claude Code, OpenCode 1), một tác vụ nền đang chạy cũng tắt nó ("Tác vụ nền đang chạy"). Với phiên mới, một hộp thoại hỏi trước: tác vụ tiếp tục chạy ở phiên cũ và báo cáo ở đó; phiên cũ mở cạnh phiên mới và được lưu trữ khi tác vụ kết thúc.
 - Toast tiến trình hiện khi digest đang được tạo và kết thúc cùng lúc với tác vụ, cả với dự án nằm trong đường dẫn thư mục sâu. Khi lỗi, hiện **Nén nhanh thất bại** kèm lý do, và không để lại phiên tạo dở.
 
 ## Tab {#tabs}
 
 Bấm chuột phải vào tab để có **Đóng các tab khác**, **Ghim tab**, **Hiện trong thanh bên** và nhiều mục khác: [Menu ngữ cảnh](/vi/features/context-menus). Để hiện hai phiên cùng lúc, xem [Chia màn hình](/vi/features/split-view). Để đóng nhiều tab theo quy tắc, xem [Dọn dẹp](/vi/features/clean-up).
 
-Mỗi phiên đang mở là một tab ở phía trên. Các tab được nhóm theo dự án, như nhóm tab của Chrome.
+Mỗi phiên đang mở là một tab ở phía trên. Các tab được nhóm theo dự án, như nhóm tab của Chrome. Một kho mở trên nhiều Side là một nhóm, không phải mỗi Side một nhóm, khi **Gộp các phía của một kho** đang bật (xem [Nhóm kho gộp](projects#merged-repository-group)). Trong nhóm đó, huy hiệu Side thay biểu tượng của mỗi tab: dấu đang chạy hoặc cần phản hồi vẫn nằm trước huy hiệu, chấm chưa đọc nằm trên huy hiệu. Tooltip của tab nêu Side và Engine.
 
 ![Tab nhóm theo dự án: nhóm demo-shop đang mở, nhóm demo-api thu gọn thành chip](/screenshots/sessions.png)
 

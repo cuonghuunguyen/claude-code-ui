@@ -57,7 +57,7 @@ The agent can start an inline task in the background (`run_in_background`), for 
 - Stopping the session's turn (Esc or Stop) does not stop a background task. Closing or deleting the session, `/clear` and a daemon restart do. After a restart the card shows Stopped with the note "The daemon stopped while this ran." (after a close or `/clear`: "The session was closed while this ran." or "The conversation was cleared while this ran."), and the agent is told with your next message.
 - The agent can read a running task's progress (`inline_task_output`) and stop it (`inline_task_stop`); it does not need to poll, the result arrives as a notice.
 - Rewinding the session is refused while a background task runs: stop the task first.
-- A running foreground task can be moved to the background: the **Run in background** button on its card, or Ctrl+Shift+B. The call returns at once and the task goes on as a background task. A foreground task that reaches 10 minutes moves the same way instead of stopping; its total limit is then 30 minutes.
+- In a Claude session, a running foreground task can be moved to the background: the **Run in background** button on its card, or Ctrl+Shift+B. The call returns at once and the task goes on as a background task. A foreground task that reaches 10 minutes moves the same way instead of stopping; its total limit is then 30 minutes.
 - Time limit: 30 minutes. The session counts as working while the task runs, so it is not closed when idle and an update waits for it.
 - OpenCode sessions (OpenCode 1 and 2) support background runs the same way. Differences: the result notice reaches the model as a hidden message; after a close or `/clear`, a later restore says "The daemon stopped while this ran." instead of the cause.
 
@@ -106,3 +106,4 @@ Inline tasks work in OpenCode sessions with these gaps:
 - OpenCode keeps its base prompt and `AGENTS.md`, so the context is smaller by tools and history only, not by instructions.
 - The turn limit is enforced after the turn by stopping the task, not by the model.
 - If the call cannot be matched to the running call, the task still runs and returns its result, but the card has no steps.
+- In **Ask before edits**, an inline task of an OpenCode 1 session asks before a `Bash` or edit step the agent granted, as the session itself would. The request shows in the session like any other.

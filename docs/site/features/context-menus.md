@@ -14,6 +14,8 @@ Right-click (or long press, or <kbd>Shift</kbd>+<kbd>F10</kbd> on the focused ro
 | Worker | Close worker, Remove worker… (with an option to remove its worktree too) |
 | Coordinator, or its "N workers" row | Close finished workers, Remove closed workers…, Clean up workers… |
 
+**Needs attention only** lists sessions that run, need input, are unread (finished or failed since you last looked) or are open. Every project stays listed. A chip under the search field says how many sessions are hidden, with **Show all**.
+
 On a narrow screen, the **⋯** button of a project or worktree row lists the same items.
 
 ## Tabs

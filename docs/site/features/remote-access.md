@@ -28,7 +28,7 @@ Needs HTTPS (Tailscale or your own proxy).
 
 - **Android Chrome:** menu › **Install app**.
 - **iPhone/iPad (iOS 16.4+), Safari:** **Share** › **Add to Home Screen**. Open the new app, paste the pairing link the terminal printed into **Pairing link or token**, and tap **Pair**.
-- **Desktop Chrome:** the install icon in the address bar.
+- **Desktop Chrome:** the install icon in the address bar. On the computer that runs claude-ui, `claude-ui open` and the launcher then open the installed app (Chrome, Edge, Brave or Chromium) instead of a browser tab. Only the app of `http://127.0.0.1:<port>/` counts. Without it, or when the launch fails, the browser opens.
 
 ## LAN
 

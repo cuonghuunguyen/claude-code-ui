@@ -33,3 +33,9 @@ Một trang cho thấy, theo từng phiên, phiên nào cần phản hồi, phi�
 - Focus cũng mở được khi bảng dưới đang phóng to. Bảng bên và bảng dưới vẫn giữ nguyên khi Focus hiện, nên hộp prompt không nhảy khi bạn chuyển giữa Focus và một phiên.
 - Khi bật **Tiếp theo cho bạn** (xem [Cài đặt › Phiên › Tính năng](/vi/reference/settings#features)), dòng đã xong có một chip với prompt tiếp theo được dự đoán. Bấm vào chip để đưa văn bản vào hộp prompt của phiên đó.
 - Khi Focus đang mở, [thông báo trong ứng dụng](/vi/features/notifications) cho các yêu cầu bị ẩn: bạn đã thấy chúng ở đây.
+- **Thảo luận · N** liệt kê các [cuộc thảo luận](discussion) đang mở cùng số điểm. **Kết thúc thảo luận** gửi cuộc thảo luận đang mở và không còn kết quả nào đang được viết; **Gửi cập nhật** gửi các thay đổi của cuộc đã gửi; **Mở** cuộn đến bảng của nó.
+- **Ngữ cảnh gần đây · chỉ tín hiệu** trong phần chi tiết của dòng đang chọn cho thấy phiên đã làm gì gần đây:
+  - Một dòng tóm tắt lượt vừa rồi: "Lượt vừa rồi · 4 lệnh gọi công cụ · 1 lần sửa (glossary.md) · 1 câu hỏi".
+  - Mỗi nhóm lệnh gọi công cụ hiện hai mô tả cuối cùng (mô tả của lệnh gọi, nếu không có thì tên tệp) và "+N nữa". Không có mô tả thì hiện số đếm như thường.
+  - Văn bản của trợ lý hiện đoạn cuối, tức trạng thái mới nhất.
+  - Câu hỏi đang chờ bạn không bao giờ nằm trong đó: thẻ yêu cầu đã hiện nó.

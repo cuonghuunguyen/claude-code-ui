@@ -71,6 +71,11 @@ Opens the [Keyboard shortcuts](shortcuts) dialog, where you can rebind every sho
 | --- | --- |
 | Show recommendations | Suggests a setting or feature once, at the moment it helps. At most 5 a day. Kept in this browser. |
 
+Two of the recommendations:
+
+- **Quick compact:** the session you look at has used over 70 % of its context window and has a transcript. **Show me** opens the session menu in the sidebar with **Quick compact** ringed. It does not run it.
+- **Run in terminal:** you copied a shell code block for the 2nd time. **Show me** rings the **Run in terminal** button of that block.
+
 ## Layout
 
 ### Sidebar
@@ -87,7 +92,7 @@ Opens the [Keyboard shortcuts](shortcuts) dialog, where you can rebind every sho
 | Tab grouping | By project, By worktree, or None |
 | Compact tabs | Shows each group as one chip. Open its tabs from the chip. Needs a tab grouping. |
 | Auto-close idle tabs after | Off, 1 hour or 1 day. Never closes pinned, running or unread tabs, or tabs with a draft. Sessions keep running. |
-| Shake mouse to locate the active session (in **Advanced**) | A quick left-right shake of the mouse scrolls to the active tab and session and outlines them. Not on phones. |
+| Shake mouse to locate the active session (in **Advanced**) | A quick left-right shake of the mouse scrolls to the active tab and outlines it. The session row in the sidebar is revealed as **Select active session** does (groups that hold it open, the search clears) and outlined. Not on phones. |
 
 ### Changes
 
@@ -240,10 +245,10 @@ Start options of claude-ui on the daemon's computer. They apply from the next st
 
 | Setting | Does |
 | --- | --- |
-| Launcher shortcut | Adds Claude UI to Applications (macOS), the app menu (Linux) or the Start menu (Windows). A click opens claude-ui in the browser when it runs, else starts it in a terminal window. |
+| Launcher shortcut | Adds Claude UI to Applications (macOS), the app menu (Linux) or the Start menu (Windows). A click opens claude-ui in the installed app (PWA) when there is one, else in the browser, when it runs; else it starts in a terminal window. |
 | Port | Port of the web UI. Default 4280. |
 | Roots | Directories claude-ui may open. Empty: the home directory. |
-| Open browser at start | Opens the web UI in this computer's browser at start. |
+| Open browser at start | Opens the web UI in this computer's installed app (PWA) if there is one, else in its browser, at start. |
 | Tailscale | Serves on your tailnet and prints the https link. |
 | LAN | Also listens on the local network, plain HTTP. Read the warning in the dialog. |
 | Allow bypass permissions | Offers the Bypass permissions mode. |

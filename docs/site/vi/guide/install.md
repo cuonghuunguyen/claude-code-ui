@@ -21,7 +21,7 @@ claude-code-ui chạy một máy chủ cục bộ nhỏ (**daemon**) trên máy 
    ```
 2. Terminal in ra một **liên kết ghép nối** (`http://127.0.0.1:4280/#token=…`) và mã QR.
 3. Mở liên kết trong trình duyệt. Token trong liên kết ghép nối trình duyệt này với daemon.
-4. Nhấn **Mở dự án** và chọn một thư mục.
+4. Nhấn **Mở dự án** và chọn một thư mục. Để bắt đầu từ đầu, dùng **Dự án mới…** hoặc **Sao chép kho mã…** trong chip dự án của tab Phiên mới (xem [Dự án](../features/projects#new-project-and-clone)).
 5. Nhập prompt và nhấn <kbd>Enter</kbd>.
 
 Lần đầu, một **Tham quan có hướng dẫn** ngắn sẽ giới thiệu giao diện. Bạn có thể bỏ qua, hoặc chạy lại sau trong **Cài đặt › Trợ giúp & chẩn đoán › Hướng dẫn**.

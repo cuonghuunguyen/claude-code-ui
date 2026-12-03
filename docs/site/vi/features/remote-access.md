@@ -28,7 +28,7 @@ Cần HTTPS (Tailscale hoặc proxy riêng của bạn).
 
 - **Chrome trên Android:** menu › **Cài đặt ứng dụng**.
 - **iPhone/iPad (iOS 16.4+), Safari:** **Chia sẻ** › **Thêm vào Màn hình chính**. Mở ứng dụng mới, dán liên kết ghép nối mà terminal đã in vào **Liên kết hoặc token ghép nối**, rồi chạm **Ghép nối**.
-- **Chrome trên máy tính:** biểu tượng cài đặt ở thanh địa chỉ.
+- **Chrome trên máy tính:** biểu tượng cài đặt ở thanh địa chỉ. Trên máy chạy claude-ui, `claude-ui open` và trình khởi chạy sau đó mở ứng dụng đã cài (Chrome, Edge, Brave hoặc Chromium) thay cho tab trình duyệt. Chỉ ứng dụng của `http://127.0.0.1:<port>/` được tính. Không có nó, hoặc khi mở thất bại, trình duyệt sẽ mở.
 
 ## LAN {#lan}
 

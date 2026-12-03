@@ -19,7 +19,7 @@ They talk to the daemon running on this computer. They never start it and never 
 | Command | Does |
 | --- | --- |
 | `status` | Daemon up, version, port, sessions by state |
-| `open [sessionId] [--print]` | Open claude-ui in your browser. `--print` prints the link instead. Without a session id the link holds the pairing token; with one it is a plain link for a browser that is already paired |
+| `open [sessionId\|path] [--print]` | Open claude-ui in the installed app, else in your browser. `--print` prints the link instead. Without an argument the link holds the pairing token. A session id gives a plain link for a browser that is already paired. An existing file opens in the running UI as a file tab; a file outside `--roots` asks in the browser to open it read-only. An existing folder asks the UI to add it as a project (a folder that is already a project opens it); a folder outside `--roots` is refused. An argument that looks like a path (absolute, contains `/`, starts with `.` or `~`) and does not exist exits 2; any other argument is a session id |
 | `sessions` (`ls`) | List sessions. `--project <dir>`, `--state <idle\|running\|needs_input\|error\|closed>`, `--archived` (also show archived ones) |
 | `projects` | List projects |
 | `workers` | List orchestration workers by coordinator |
@@ -49,7 +49,7 @@ Not yet: `new`, `send`, `tail`, `interrupt`, `doctor`, `logs`, `stop` (names res
 | `-v`, `--version` | | | Print the version |
 | `-h`, `--help` | | | Print the help |
 
-A flag wins over its environment variable. Both win over the options saved in Settings › Launcher (port, roots, Tailscale, LAN, bypass, update check, desktop notification, open browser), which apply from the next start. Settings › Launcher also adds a launcher shortcut to Applications (macOS), the app menu (Linux) or the Start menu (Windows): a click opens claude-ui in the browser when it runs, else starts it in a terminal.
+A flag wins over its environment variable. Both win over the options saved in Settings › Launcher (port, roots, Tailscale, LAN, bypass, update check, desktop notification, open browser), which apply from the next start. Settings › Launcher also adds a launcher shortcut to Applications (macOS), the app menu (Linux) or the Start menu (Windows): a click opens claude-ui in the installed app (or the browser) when it runs, else starts it in a terminal.
 
 ## Environment variables
 

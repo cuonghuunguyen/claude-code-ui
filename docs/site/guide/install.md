@@ -21,7 +21,7 @@ claude-code-ui runs a small local server (the **daemon**) on your computer. You 
    ```
 2. The terminal prints a **pairing link** (`http://127.0.0.1:4280/#token=…`) and a QR code.
 3. Open the link in your browser. The token in the link pairs this browser with the daemon.
-4. Click **Open project** and pick a folder.
+4. Click **Open project** and pick a folder. To start from nothing, use **New project…** or **Clone repository…** in the project chip of the New session tab (see [Projects](../features/projects#new-project-and-clone)).
 5. Type a prompt and press <kbd>Enter</kbd>.
 
 A short **guided tour** shows you around the first time. Skip it, or restart it later in **Settings › Help & diagnostics › Guide**.

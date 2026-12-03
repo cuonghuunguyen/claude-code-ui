@@ -92,4 +92,5 @@ When the Claude UI on the host and yours cannot work together, the row names bot
 - A typed path picks its side: `C:\...` is Windows, `/home/...` is WSL, `\\wsl.localhost\<distro>\...` is that distro.
 - Docker and Rancher Desktop's own WSL distros are skipped.
 - In a container you can browse its home folder and the image's working directory. Set `CLAUDE_UI_ROOTS` in the container to change that.
+- On a side, the artifact preview, the HTML file preview and the file tree **Download** work for the files of a side. **Download** is for SSH and container sides and has a 512 MiB limit. An HTML or artifact page is at most 16 MiB.
 - Without Docker, or while its engine is stopped, nothing changes. The Docker tab shows a hint.

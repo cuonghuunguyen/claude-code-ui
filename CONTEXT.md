@@ -108,7 +108,7 @@ A linked git worktree of a project's repository, identified by its directory. Th
 _Avoid_: workspace, sandbox
 
 **Nested repository**:
-A git repository below a project's folder that is not the project's own repository: a submodule (listed in its parent's `.gitmodules` and checked out) or an independent repository with its own `.git`. Found as VS Code finds them (Settings › Git); shown in the repository selector and the file tree marks. Not a Project, not a Worktree.
+A git repository below a project's folder that is not the project's own repository: a submodule (listed in its parent's `.gitmodules` and checked out) or an independent repository with its own `.git`. Found as VS Code finds them (Settings › Files & Git › Git repositories); shown in the repository selector and the file tree marks. Not a Project, not a Worktree.
 _Avoid_: subrepo, child repo, workspace repo
 
 **Selected repository**:
@@ -197,7 +197,7 @@ A `> `-prefixed passage of an earlier message, inserted into the prompt as markd
 _Avoid_: reply, thread
 
 **Guided tour**:
-The first-use walkthrough: a dimmed page, a spotlight on one real control and a popover with Back, Next and Skip, in two chapters (Basics, Your session). Per browser; restarted from Settings › Help & about or the palette ("Show guide").
+The first-use walkthrough: a dimmed page, a spotlight on one real control and a popover with Back, Next and Skip, in two chapters (Basics, Your session). Per browser; restarted from Settings › Help & diagnostics › Guide or the palette ("Show guide").
 _Avoid_: onboarding, walkthrough, wizard
 
 **Subagent run**:
@@ -319,7 +319,7 @@ The session area showing a session and one more pane (another session, or one of
 _Avoid_: group, editor group
 
 **In-app notification**:
-A notice card in the open page about another session that needs input or finished; one per session, acted on in place (Allow once or Deny for a low-tier read) or in Focus. Per browser, on by default (Settings › Notifications).
+A notice card in the open page about another session that needs input or finished; one per session, acted on in place (Allow once or Deny for a low-tier read) or in Focus. Per browser, on by default (Settings › General › Notifications).
 _Avoid_: toast (the component), alert, banner
 
 **Signal only**:

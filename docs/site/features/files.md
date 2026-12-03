@@ -16,8 +16,8 @@ The **Files** pane: a file tree and a simple editor for the session's folder. It
 - The tree shows a file-type icon and a git status mark (modified, added, untracked…) for each file. A file inside a nested repository or a submodule gets the mark of its own repository. A repository folder shows a repository icon and a submodule an archive icon; neither gets a single `U` from the parent. Right-click one for **Show changes** or **Show graph**: they switch the [repository selector](changes#repositories) of Changes and Git graph.
 - Open tabs and unsaved edits come back after a page reload.
 - A single click opens a **preview tab** (its title is in italics); the next single click replaces it. Double click the tab or the tree row, or edit the file, to keep it open.
-- A breadcrumb path and an unsaved marker (●) sit above the editor. Markdown files can show a rendered preview.
-- Markdown preview shows tables at full height; the preview scrolls.
+- A breadcrumb path and an unsaved marker (●) sit above the editor. Markdown files can show a rendered preview. An `.html` or `.htm` file has a **Source** and **Preview** toggle (see [HTML preview](#html-preview)).
+- Markdown preview shows tables at full height; the preview scrolls. A `<details>` section shows as a collapsible card with a chevron; it is closed unless it has `open`.
 - Binary and very large files show a clear message instead of opening.
 - **Filter files** and `@` in the prompt box also find files inside nested repositories and submodules.
 - With no file open, the tree fills the tab. From 672px of panel width the tree sits beside the editor; below that it is a drawer (the **Files** button or <kbd>Ctrl</kbd>+<kbd>\\</kbd>).
@@ -44,10 +44,30 @@ Right-click (long press, or <kbd>Shift</kbd>+<kbd>F10</kbd>) a file or folder:
 | **Open with Default App** | Opens a file with the app your system picked for its type. Not for folders. |
 | **Open in tab** | Moves the file into its own tab next to its session (also middle click on the row). See [Panes & layout](panes#one-file-or-one-artifact-as-a-tab). |
 | **Add to prompt** | Inserts the file into the prompt box as an @mention. |
+| **Download** | Saves the file in your browser's downloads. Only for a file of an SSH or container [side](wsl-docker). A file of this computer or a WSL distro is already on this computer. Limit: 512 MiB; the browser reads it 1 MiB at a time. |
 
 ### Open in the file manager, an editor or the default app
 
 The three **Reveal**, **Open in** and **Open with Default App** items start a program on the computer that runs claude-code-ui, not on the computer of your browser. They show in every browser you paired (a phone, a Tailscale or LAN address too) for a file on that computer or in a WSL [side](wsl-docker). If nobody looks at that computer's screen, you see nothing happen. A Docker or an SSH side does not get them. A browser that is not on that computer shows **Open Containing Folder** instead of the name of the file manager. On Linux, **Open Containing Folder** opens the folder without selecting the file. The same items are in the menus of Changes rows. The command palette has **Open in file manager** (no default key) for the open file, the selected Changes row or the session folder. **Settings › Files & Git › Open in app** can add your own editor command.
+
+## HTML preview
+
+An `.html` or `.htm` file tab has two buttons above the editor: **Source** (default) and **Preview**. The choice is per tab and comes back after a reload.
+
+- The preview shows the saved file: save to see your edits. It runs in the same sandbox as an artifact page: inline scripts run, network requests, remote scripts and links are blocked.
+- Images, styles and scripts next to the page load when the page is inside the project folder. A page outside it shows alone.
+- It works for files of a WSL, Docker or SSH [side](wsl-docker) too.
+- A jump to a line (a search hit) switches the tab back to **Source**. A file over 16 MiB has no preview.
+
+## Open a file by path
+
+**Open file by path…** (command palette, no default key, and a button on the New session tab) asks for an absolute path and opens it as a file tab of no session. It works for a file inside a project and for any file outside.
+
+- The tab has no session actions: no **Add to prompt**, **Quote** or <kbd>Alt</kbd>+<kbd>K</kbd>. The breadcrumb shows as text.
+- A file outside the allowed folders ([`--roots`](../reference/cli)) asks first: "Open a file outside the allowed folders?". **Open read-only** opens it with a **Read-only** badge and no **Save**. The permission lasts until claude-ui restarts. Then the tab asks again.
+- Only a browser on the computer that runs claude-ui can open a file outside the allowed folders. A phone or a remote browser gets an error.
+- A folder is refused. The preview of images, media and HTML does not work for a file outside the allowed folders. UNC and device paths are refused.
+- From a terminal, `claude-ui open <file>` does the same (see [CLI flags](../reference/cli)).
 
 ## Copy, cut, paste and drag
 
@@ -92,4 +112,4 @@ The arrow left of the query box (**Toggle replace**) shows a **Replace** box. Ty
 - Images and videos open as a preview. SVG files can switch between preview and text (**Show preview**).
 - If the file changed on disk while you edited it, you choose: reload it or overwrite it.
 - The browser warns you before you leave the page with unsaved changes.
-- Only files inside the allowed roots can be opened. See [`--roots`](../reference/cli).
+- The tree and the editor open only files inside the allowed roots. See [`--roots`](../reference/cli). **Open file by path…** can read one file outside them, read-only.
