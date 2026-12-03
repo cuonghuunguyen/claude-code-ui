@@ -35,15 +35,14 @@ const themeVars = () => {
   return { ...Object.fromEntries(pairs.filter(([, x]) => x)), "--scheme": scheme };
 };
 
-/** A standalone page of the fragment: the current theme tokens are written in, so the file draws the same outside the app. */
-export const standaloneHtml = (code: string, title: string): string => {
+/** A standalone page of the fragment: the current theme tokens are written in, so the file draws the same outside the app. `kit` (GH-1146) embeds the component kit, so v-* markup keeps its style and charts. */
+export const standaloneHtml = (code: string, title: string, kit?: { css: string; js: string }): string => {
   const { "--scheme": scheme, ...vars } = themeVars();
   const root = Object.entries(vars).map(([k, v]) => `${k}:${v};`).join("");
   const esc = title.replace(/[<&]/g, (c) => (c === "<" ? "&lt;" : "&amp;"));
   return `<!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc}</title>
-<style>:root{${root}color-scheme:${scheme}}body{margin:16px;background:var(--background);color:var(--foreground);font:13px var(--font-sans,system-ui)}</style>
-</head><body>
+<style>:root{${root}color-scheme:${scheme}}body{margin:16px;background:var(--background);color:var(--foreground);font:13px var(--font-sans,system-ui)}</style>${kit ? `<style>${kit.css}</style><script>${kit.js}</script>\n` : ""}</head><body>
 ${code}
 </body></html>
 `;
@@ -127,7 +126,11 @@ export function VisualizeBlock({ code, name = "visualization.html" }: { code: st
     document.addEventListener("keydown", key);
     return () => document.removeEventListener("keydown", key);
   }, [expanded]);
-  const download = () => downloadText(name, standaloneHtml(code, name.replace(/\.html?$/i, "")), "text/html");
+  // The kit is a lazy chunk: visualize-block is in the entry chunk, the kit (about 20 KB) must not be.
+  const download = async () => {
+    const k = await import("@claude-ui/protocol/visualize-kit");
+    downloadText(name, standaloneHtml(code, name.replace(/\.html?$/i, ""), { css: k.VISUALIZE_KIT_CSS, js: k.VISUALIZE_KIT_JS }), "text/html");
+  };
   const downloadBtn = (
     <button type="button" onClick={download} title={t("visualize.download")} aria-label={t("visualize.download")} className={ICON_BTN} data-testid="visualize-download">
       <DownloadIcon aria-hidden size={14} />

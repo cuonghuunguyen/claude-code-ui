@@ -17,3 +17,4 @@ Tắt trong [Cài đặt › Phiên › Tính năng](../reference/settings#featu
 - Hình theo giao diện sáng/tối và giao diện màu: màu, bảng màu chuỗi dữ liệu và font lấy từ ứng dụng, đổi ngay khi bạn đổi giao diện.
 - Trong câu hỏi của Claude, hình có thể hiện trong câu hỏi và cạnh từng lựa chọn, đặt cạnh nhau để so sánh. Hình tương tác ở đó (thanh trượt, xếp hạng) có thể điền vào ô câu trả lời riêng; bạn vẫn bấm Submit.
 - Hoạt động trên môi trường Docker, WSL và SSH (sau khi môi trường cập nhật lên bản này) và với engine OpenCode. OpenCode nhận hướng dẫn kèm mỗi prompt, nên đổi cài đặt áp dụng từ prompt tiếp theo.
+- Thành phần dựng sẵn: Claude có thể dùng thẻ, hộp ghi chú, huy hiệu, danh sách việc, bảng, ma trận lựa chọn, ô số liệu, thanh tiến độ, các bước, biểu đồ cột, đường, tròn và diff mã. Biểu đồ hiện tooltip khi rê chuột, chạm và khi focus bằng bàn phím, và theo giao diện. Trang tải về vẫn giữ chúng.

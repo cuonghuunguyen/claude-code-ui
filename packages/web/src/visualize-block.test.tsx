@@ -155,11 +155,16 @@ it("Expand opens a fullscreen frame that gets the code; Escape closes it; Downlo
     name = this.download;
   });
   await act(async () => document.querySelector<HTMLElement>('[data-testid="visualize-fullscreen"] [data-testid="visualize-download"]')!.click());
+  await vi.waitFor(() => expect(saved).toHaveLength(1)); // the kit is a lazy import
   expect(name).toBe("chart.html");
   const page = await saved[0]!.text();
   expect(page).toMatch(/^<!doctype html>/);
   expect(page).toContain("--card:#123456;");
   expect(page).toContain("<p>big</p>");
+  // GH-1146: the component kit travels with the page, so v-* markup stays styled and charts draw.
+  expect(page).toContain('customElements.get(n))customElements.define(n,c)');
+  expect(page).toContain('"v-bars"');
+  expect(page).toContain("v-card");
   url.mockRestore();
   click.mockRestore();
   document.documentElement.style.removeProperty("--card");
