@@ -3,9 +3,10 @@ import { h } from "vue";
 import DefaultTheme from "vitepress/theme";
 import HeroVideo from "./HeroVideo.vue";
 import LangSwitch from "./LangSwitch.vue";
+import HeroInstall from "./HeroInstall.vue";
 import "./custom.css";
 
 export default {
   extends: DefaultTheme,
-  Layout: () => h(DefaultTheme.Layout, null, { "home-hero-after": () => h(HeroVideo), "nav-bar-content-after": () => h(LangSwitch) }),
+  Layout: () => h(DefaultTheme.Layout, null, { "home-hero-actions-after": () => h(HeroInstall), "home-hero-after": () => h(HeroVideo), "nav-bar-content-after": () => h(LangSwitch) }),
 };

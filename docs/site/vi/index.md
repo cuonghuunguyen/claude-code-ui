@@ -11,7 +11,7 @@ hero:
   actions:
     - theme: brand
       text: Cài đặt trong 30 giây
-      link: "#30-second-install"
+      link: /vi/guide/install
     - theme: alt
       text: Tham quan nhanh
       link: /vi/guide/tour

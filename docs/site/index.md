@@ -11,7 +11,7 @@ hero:
   actions:
     - theme: brand
       text: Install in 30 seconds
-      link: "#30-second-install"
+      link: /guide/install
     - theme: alt
       text: A quick tour
       link: /guide/tour
