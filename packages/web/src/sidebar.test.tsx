@@ -1196,6 +1196,16 @@ describe("session search filters: @ suggestions and tags (GH-1134)", () => {
     expect(rows()).toHaveLength(1);
   });
 
+  it("the list opens again for the same text after Escape and a cleared box", async () => {
+    await render();
+    await type("@");
+    await key("Escape");
+    expect(options()).toEqual([]);
+    await type("");
+    await type("@");
+    expect(options()).toHaveLength(5);
+  });
+
   it("an @ inside a word opens no list", async () => {
     await render();
     await type("a@");

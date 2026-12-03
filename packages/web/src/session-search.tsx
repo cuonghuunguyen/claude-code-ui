@@ -136,6 +136,7 @@ export function SessionSearch({ tags, text, onChange, inputRef, values }: { tags
             const raw = e.target.value;
             setCaret(e.target.selectionStart ?? raw.length);
             setSelected(0);
+            setClosed(undefined);
             const found = absorb(tags, raw, false);
             if (found) move(found.text, found.tags);
             else onChange(tags, raw);
@@ -144,6 +145,7 @@ export function SessionSearch({ tags, text, onChange, inputRef, values }: { tags
           onFocus={() => setFocused(true)}
           onBlur={() => {
             setFocused(false);
+            setClosed(undefined);
             complete();
           }}
           onKeyDown={onKeyDown}

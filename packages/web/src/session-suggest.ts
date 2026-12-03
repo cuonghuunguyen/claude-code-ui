@@ -41,8 +41,8 @@ export const filterNames = (query: string): FilterKey[] => narrow(FILTER_KEYS, q
 /** What the suggestion lists draw values from: project names, branches and Side names, in display order. */
 export type ValueContext = { projects: string[]; branches: string[]; sides: string[] };
 
-/** Distinct project names (custom name and folder name), branches of every worktree and Side names (this machine first, then `sideOrder`). */
 export type ValueInputs = { projects: string[]; worktrees: Record<string, { branch?: string }[]>; sideName: (cwd: string) => string; sideId: (cwd: string) => string; sideOrder: string[] };
+/** Distinct project names (custom name and folder name), branches of every worktree and Side names (this machine first, then `sideOrder`). */
 export function valueContext(o: ValueInputs): ValueContext {
   const uniq = (xs: string[]) => [...new Set(xs)];
   const rank = (id: string) => (id === LOCAL_SIDE ? -1 : o.sideOrder.includes(id) ? o.sideOrder.indexOf(id) : Number.MAX_SAFE_INTEGER);
