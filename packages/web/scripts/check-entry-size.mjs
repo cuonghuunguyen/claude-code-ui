@@ -15,7 +15,8 @@ import { brotliCompressSync, constants } from "node:zlib";
 // GH-1131: first load budget +13_000 B: the React Compiler runtime calls of the two opted-in components (about 5.6 KB) and the 775 B that main was already over.
 // GH-1112: first load budget +1_000 B: the glue of Open file by path that the App needs at load (the #open-file hash handler, the read grant check, standalone tab refs, the English strings); the dialogs and the file tab view are lazy chunks (first load 2,380,499 B).
 // GH-1138: first load budget +1_000 B: outcomeStale, setPointStale and the App effect that feeds the Point outcome state to the Discussion panel row (about 1 KB; the App needs them at load, the panel and footer are lazy; first load 2,381,100 B).
-export const BUDGET = { raw: 940_000, br: 240_000, initial: 2_382_000 };
+// GH-1134: first load budget +9_000 B: the sidebar search with @ filters that the sidebar needs at load (search box, chips, tag parser, the groupByCwd filter matching, the English strings; first load 2,389,974 B). The suggestion list logic (names, values, narrowing) is the lazy chunk session-suggest, fetched on the first `@`.
+export const BUDGET = { raw: 940_000, br: 240_000, initial: 2_391_000 };
 
 export function entryOf(dist) {
   const html = readFileSync(join(dist, "index.html"), "utf8");

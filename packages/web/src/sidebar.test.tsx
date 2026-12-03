@@ -1089,7 +1089,7 @@ describe("project row below md (GH-132): name, chevron and New session inline; t
   });
 });
 
-it("a search request (/resume) fills the box, focuses it with the caret at the end and filters by @project=; a new seq refocuses (GH-100)", async () => {
+it("a search request (/resume) fills the box, focuses it with the caret at the end and fills a project chip and the text; a new seq refocuses (GH-100)", async () => {
   const el = document.createElement("div");
   document.body.append(el);
   root = createRoot(el);
@@ -1101,22 +1101,146 @@ it("a search request (/resume) fills the box, focuses it with the caret at the e
     );
   const input = () => el.querySelector<HTMLInputElement>('[data-testid="session-search"]')!;
   const groups = () => [...el.querySelectorAll<HTMLElement>('[data-testid="session-group"]')].map((g) => g.dataset.cwd);
+  const chips = () => [...el.querySelectorAll('[data-testid="search-tag"]')].map((c) => c.textContent);
   await show({ text: "@project=web ", seq: 1 });
-  expect(input().value).toBe("@project=web ");
+  expect(chips()).toEqual(["project: web"]);
+  expect(input().value).toBe("");
   expect(document.activeElement).toBe(input());
-  expect(input().selectionStart).toBe(13);
   expect(groups()).toEqual(["/home/u/web"]);
   input().blur();
   await show({ text: "@project=web ", seq: 1 });
   expect(document.activeElement).not.toBe(input());
   await show({ text: "@project=api refactor", seq: 2 });
   expect(document.activeElement).toBe(input());
-  expect(input().value).toBe("@project=api refactor");
+  expect(chips()).toEqual(["project: api"]);
+  expect(input().value).toBe("refactor ");
+  expect(input().selectionStart).toBe(9);
   expect(el.querySelectorAll('[data-testid="session-item"]')).toHaveLength(1);
   await show({ text: "@project=api zzz", seq: 3 });
   expect(el.textContent).toContain('No session in api matches "zzz".');
   await show({ text: "@project=nope ", seq: 4 });
   expect(el.textContent).toContain('No project named "nope".');
+});
+
+describe("session search filters: @ suggestions and tags (GH-1134)", () => {
+  const input = () => document.querySelector<HTMLInputElement>('[data-testid="session-search"]')!;
+  const type = async (value: string) => {
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    await act(async () => {
+      input().focus();
+      set.call(input(), value);
+      input().dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    // The suggestion logic is a lazy chunk, loaded on the first `@`.
+    await act(async () => void (await vi.dynamicImportSettled()));
+  };
+  const key = (k: string) => act(async () => void input().dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })));
+  const options = () => [...document.querySelectorAll('[data-testid="search-suggestion"]')].map((o) => o.textContent);
+  const chips = () => [...document.querySelectorAll('[data-testid="search-tag"]')].map((c) => c.textContent);
+  const cwds = (groups: () => HTMLElement[]) => groups().map((g) => g.dataset.cwd);
+  beforeEach(() => document.body.replaceChildren());
+
+  it("@ lists the filter names; Enter picks one and lists its values; typing narrows; Enter makes a chip that filters the list", async () => {
+    const { groups } = await render();
+    await type("@");
+    expect(options().map((o) => ["@project", "@side", "@branch", "@engine", "@status"].find((k) => o!.startsWith(k)))).toEqual(["@project", "@side", "@branch", "@engine", "@status"]);
+    expect(input().getAttribute("aria-expanded")).toBe("true");
+    await key("Enter");
+    expect(input().value).toBe("@project=");
+    expect(options()).toEqual(["api", "web"]);
+    await type("@project=w");
+    expect(options()).toEqual(["web"]);
+    await key("Enter");
+    expect(chips()).toEqual(["project: web"]);
+    expect(input().value).toBe("");
+    expect(options()).toEqual([]);
+    expect(cwds(groups)).toEqual(["/home/u/web"]);
+  });
+
+  it("ArrowDown moves and wraps, Tab picks, a click picks, Escape closes the list and keeps the text", async () => {
+    await render();
+    await type("@");
+    await key("ArrowUp");
+    expect(document.querySelector('[data-testid="search-suggestion"][aria-selected="true"]')!.textContent).toContain("@status");
+    await key("Escape");
+    expect(options()).toEqual([]);
+    expect(input().value).toBe("@");
+    await type("@e");
+    await key("Tab");
+    expect(input().value).toBe("@engine=");
+    await act(async () => void document.querySelectorAll<HTMLElement>('[data-testid="search-suggestion"]')[1]!.click());
+    expect(chips()).toEqual(["engine: OpenCode"]);
+  });
+
+  it("Backspace on an empty box removes the last chip; a chip's remove button removes that chip", async () => {
+    const { groups } = await render();
+    await type("@project=web @engine=claude ");
+    expect(chips()).toEqual(["project: web", "engine: Claude"]);
+    await key("Backspace");
+    expect(chips()).toEqual(["project: web"]);
+    const remove = document.querySelector<HTMLButtonElement>('[data-testid="search-tag-remove"]')!;
+    expect(remove.getAttribute("aria-label")).toBe("Remove filter project: web");
+    await act(async () => void remove.click());
+    expect(chips()).toEqual([]);
+    expect(cwds(groups)).toEqual(["/home/u/web", "/home/u/api"]);
+  });
+
+  it("a typed @project=web followed by a space becomes a chip; the rest stays text; same filter twice is OR", async () => {
+    const { groups, rows } = await render();
+    await type("@project=web");
+    expect(chips()).toEqual([]);
+    await type("@project=web fix @project=api ");
+    expect(chips()).toEqual(["project: web", "project: api"]);
+    expect(input().value).toBe("fix ");
+    expect(cwds(groups)).toEqual(["/home/u/web"]);
+    expect(rows()).toHaveLength(1);
+  });
+
+  it("the list opens again for the same text after Escape and a cleared box", async () => {
+    await render();
+    await type("@");
+    await key("Escape");
+    expect(options()).toEqual([]);
+    await type("");
+    await type("@");
+    expect(options()).toHaveLength(5);
+  });
+
+  it("an @ inside a word opens no list", async () => {
+    await render();
+    await type("a@");
+    expect(options()).toEqual([]);
+  });
+
+  it("@status=archived is the archived view: it presses the archived button, and the button removes the tag", async () => {
+    await render({ list: [...LIST, { ...item("z", "/home/u/web", "Old thing", 9000), archived: true }] });
+    await type("@status=");
+    expect(options()).toEqual(["running", "needs attention", "archived"]);
+    await type("@status=arch");
+    await key("Enter");
+    expect(chips()).toEqual(["status: archived"]);
+    const toggle = () => document.querySelector<HTMLElement>('[data-testid="archived-filter"]')!;
+    expect(toggle().getAttribute("aria-pressed")).toBe("true");
+    expect(document.body.textContent).toContain("Old thing");
+    await act(async () => void toggle().click());
+    expect(chips()).toEqual([]);
+    expect(toggle().getAttribute("aria-pressed")).toBe("false");
+    expect(document.body.textContent).not.toContain("Old thing");
+  });
+
+  it("the archived button drops a running chip; Backspace keeps the chip while there is text", async () => {
+    await render();
+    await type("@status=running ");
+    expect(chips()).toEqual(["status: running"]);
+    await act(async () => void document.querySelector<HTMLElement>('[data-testid="archived-filter"]')!.click());
+    expect(chips()).toEqual([]);
+    await act(async () => void document.querySelector<HTMLElement>('[data-testid="archived-filter"]')!.click());
+    await type("@project=web fix");
+    expect(chips()).toEqual(["project: web"]);
+    await act(async () => void input().setSelectionRange(0, 0));
+    await key("Backspace");
+    expect(chips()).toEqual(["project: web"]);
+  });
 });
 
 describe("sidebar header actions (GH-152)", () => {
