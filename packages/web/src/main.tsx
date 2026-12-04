@@ -9,6 +9,7 @@ import { adoptToken } from "./pairing.ts";
 import { startBrowserLogs } from "./browser-logs.ts";
 import { stallLog } from "./stall-log.ts";
 import { consumeLaunches } from "./launch-queue.ts";
+import { startFrameCap } from "./frame-cap.ts";
 
 // First thing, before the theme or the app write any claude-ui.* key: the guided tour starts only in a browser that has none (docs/spec.md "First-use guide").
 takeFirstUseSnapshot();
@@ -17,6 +18,9 @@ takeFirstUseSnapshot();
 startBrowserLogs();
 // After the console capture: its busy-page lines (docs/spec.md "Browser logs") reach the export and, with a reconnect, the daemon log.
 stallLog.start();
+
+// Spinners and theme effects at 25 frames a second, not 60: each frame repaints the page (frame-cap.ts).
+startFrameCap();
 
 // Before the first render, so a dark theme does not flash light. App's effect owns the "system" listener; stop this one.
 applyColorTheme(loadColorTheme());

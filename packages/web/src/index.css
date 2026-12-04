@@ -763,8 +763,8 @@ html:root[data-theme="neon"]:not(.dark) {
 }
 :root[data-theme="neon"] [data-part="thinking"] > span { font-family: var(--nx-mono); text-transform: uppercase; letter-spacing: .14em; font-size: 11px; }
 /* ---------- Loading indicator: Chrome HUD target. ---------- */
-/* Every spinner (lucide loader / any spinning svg): amber corner brackets that breathe and turn (2.8 s) around a pulsing core ring and dot (SMIL inside the
-   image: an svg has no ::before). Icon sizes (12-22 px): no dashed outer ring, strokes thickened so the glyph reads. The svg keeps its box (no layout shift),
+/* Every spinner (lucide loader / any spinning svg): amber corner brackets around a core ring and dot (the still image), the whole target breathes and turns
+   (2.8 s, nx-target-turn). --nx-target / --nx-target-frame (SMIL inside the image) stay for addon themes; the app no longer draws them. Icon sizes (12-22 px): no dashed outer ring, strokes thickened so the glyph reads. The svg keeps its box (no layout shift),
    its own glyph is hidden. The spinner over the send button (absolute) gets the brackets only. Light: darker amber / green (3:1). Reduced motion: still. */
 :root[data-theme="neon"].dark {
     --nx-target: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 200'%3E%3Cg fill='none' stroke='%23ffb800' stroke-width='14' stroke-linecap='square'%3E%3Cg transform='translate(100 100)'%3E%3Cg%3E%3CanimateTransform attributeName='transform' type='rotate' values='0;6;-4;0' keyTimes='0;.4;.75;1' calcMode='spline' keySplines='.42 0 .58 1;.42 0 .58 1;.42 0 .58 1' dur='2.8s' repeatCount='indefinite'/%3E%3Cg%3E%3CanimateTransform attributeName='transform' type='scale' values='1.08;.92;1.02;1.08' keyTimes='0;.4;.75;1' calcMode='spline' keySplines='.42 0 .58 1;.42 0 .58 1;.42 0 .58 1' dur='2.8s' repeatCount='indefinite'/%3E%3Cpath transform='translate(-100 -100)' d='M32 62L32 32L62 32M138 32L168 32L168 62M168 138L168 168L138 168M62 168L32 168L32 138'/%3E%3C/g%3E%3C/g%3E%3C/g%3E%3C/g%3E%3Cg transform='translate(100 100)'%3E%3Cg%3E%3CanimateTransform attributeName='transform' type='scale' values='.88;1.14;.88' keyTimes='0;.5;1' calcMode='spline' keySplines='.42 0 .58 1;.42 0 .58 1' dur='2.8s' repeatCount='indefinite'/%3E%3Ccircle r='24' fill='none' stroke='%23ffb800' stroke-width='10'/%3E%3Ccircle r='9' fill='%23ffb800'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E");
@@ -784,16 +784,19 @@ html:root[data-theme="neon"]:not(.dark) {
     --nx-load: #7a4d00;
     --nx-done: #007a45;
 }
-:root[data-theme="neon"] svg:is([class*="animate-spin"], .lucide-loader-circle) { animation: none !important; background: var(--nx-target) center / contain no-repeat; }
+/* The motion is a CSS animation on the svg over the still image, not the SMIL of --nx-target: SMIL in an image repaints the page every frame and the
+   frame cap (frame-cap.ts) cannot slow it. */
+@keyframes nx-target-turn { 0%, 100% { transform: rotate(0) scale(1.04); } 40% { transform: rotate(6deg) scale(.94); } 75% { transform: rotate(-4deg) scale(1.01); } }
+:root[data-theme="neon"] svg:is([class*="animate-spin"], .lucide-loader-circle) { animation: nx-target-turn 2.8s ease-in-out infinite !important; background: var(--nx-target-still) center / contain no-repeat; }
 :root[data-theme="neon"].dark svg:is([class*="animate-spin"], .lucide-loader-circle) { filter: drop-shadow(0 0 2px rgb(255 184 0 / .45)); }
 :root[data-theme="neon"] svg:is([class*="animate-spin"], .lucide-loader-circle) > * { display: none; }
-:root[data-theme="neon"] svg:is([class*="animate-spin"], .lucide-loader-circle).absolute { background-image: var(--nx-target-frame); }
+:root[data-theme="neon"] svg:is([class*="animate-spin"], .lucide-loader-circle).absolute { background-image: var(--nx-target-frame-still); }
 /* Done (a tool row's spinner turns into its check): green brackets at rest around a diamond with the check; it pops in once with a shockwave ring. */
 :root[data-theme="neon"] [data-part="tool-card"] span[data-state="output-available"] { position: relative; }
 :root[data-theme="neon"] [data-part="tool-card"] span[data-state="output-available"] > svg.lucide-check { background: var(--nx-target-done) center / contain no-repeat; }
 :root[data-theme="neon"] [data-part="tool-card"] span[data-state="output-available"] > svg.lucide-check > * { display: none; }
 /* Thinking chip: the target before the label; the label rotates through HUD phrases (CSS content; the element keeps its own text), amber, mono, bold. */
-:root[data-theme="neon"] [data-part="thinking"] { padding-left: 24px; background: var(--nx-target) 5px center / 15px 15px no-repeat, linear-gradient(90deg, color-mix(in srgb, var(--nx-pink) 12%, transparent), transparent 40%); }
+:root[data-theme="neon"] [data-part="thinking"] { padding-left: 24px; background: var(--nx-target-still) 5px center / 15px 15px no-repeat, linear-gradient(90deg, color-mix(in srgb, var(--nx-pink) 12%, transparent), transparent 40%); }
 :root[data-theme="neon"] [data-part="thinking"] > span { --color-muted-foreground: var(--nx-load); --muted-foreground: var(--nx-load); font-size: 0 !important; }
 :root[data-theme="neon"] [data-part="thinking"] > span::after { content: "SYNCING NEURAL CORTEX..."; font-family: var(--nx-mono); font-size: 11px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }
 @media (prefers-reduced-motion: no-preference) {
@@ -827,9 +830,7 @@ html:root[data-theme="neon"]:not(.dark) {
     }
 }
 @media (prefers-reduced-motion: reduce) {
-    :root[data-theme="neon"] svg:is([class*="animate-spin"], .lucide-loader-circle) { background-image: var(--nx-target-still); }
-    :root[data-theme="neon"] svg:is([class*="animate-spin"], .lucide-loader-circle).absolute { background-image: var(--nx-target-frame-still); }
-    :root[data-theme="neon"] [data-part="thinking"] { background-image: var(--nx-target-still), linear-gradient(90deg, color-mix(in srgb, var(--nx-pink) 12%, transparent), transparent 40%); }
+    :root[data-theme="neon"] svg:is([class*="animate-spin"], .lucide-loader-circle) { animation: none !important; }
 }
 
 /* Jump-to-latest chip, day chip. */

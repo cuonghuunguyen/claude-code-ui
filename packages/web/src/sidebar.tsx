@@ -2,7 +2,7 @@
 import { EngineTag } from "./engine-tag.tsx";
 import { SideBadge, SideIcon, SideLabel, SideState, SideStatusLine } from "./sides.tsx";
 import { LabelIcon } from "./label-icon.tsx";
-import { Fragment, memo, use, useEffect, useEffectEvent, useId, useRef, useState, type ReactElement, type ReactNode, type UIEvent } from "react";
+import { Fragment, memo, use, useDeferredValue, useEffect, useEffectEvent, useId, useRef, useState, type ReactElement, type ReactNode, type UIEvent } from "react";
 import { useNarrow } from "@/lib/use-narrow.ts";
 import { Menu } from "@base-ui/react/menu";
 import { ArchiveIcon, ChevronRightIcon, ChevronsDownUpIcon, ChevronsUpDownIcon, CircleAlertIcon, EllipsisVerticalIcon, LocateFixedIcon, FolderPlusIcon, GitBranchIcon, GitBranchPlusIcon, HouseIcon, LoaderCircleIcon, LockIcon, SearchIcon, SquarePenIcon, Trash2Icon, UsersIcon, XIcon } from "lucide-react";
@@ -248,7 +248,13 @@ export function SessionList({
   const now = useNow(60_000, true);
   const [tags, setTags] = useState<FilterTag[]>([]);
   const [text, setText] = useState("");
-  const query: ParsedQuery = { tags, text: text.trim() };
+  // The list follows the search a step behind (deferred): the box takes each key at once, and a long list of matches renders in the background,
+  // dropped when the next key comes (one letter can match ~900 sessions; rendering them held every key for over a second).
+  // A cleared search applies at once: the short list is cheap, and revealing the active session focuses its row right after.
+  const deferredTags = useDeferredValue(tags);
+  const deferredText = useDeferredValue(text);
+  const cleared = !text.trim() && !tags.length;
+  const query: ParsedQuery = cleared ? { tags, text: "" } : { tags: deferredTags, text: deferredText.trim() };
   const searchRef = useRef<HTMLInputElement>(null);
   // GH-518: a long scroll through the list, then 200 ms of stillness, suggests the search box.
   const emptyQuery = !text && !tags.length;
@@ -338,7 +344,7 @@ export function SessionList({
   const values = () => ({ projects, worktrees: worktrees ?? {}, sideName, sideId: (cwd: string) => sideInfo(cwd)?.id ?? LOCAL_SIDE, sideOrder: sideOrder ?? [] });
   const shown = sortGroups(groupByCwd(top, query, projects, archived, worktrees, nested.workers, merge, filters), view.sort);
   // Needs attention: a coordinator lists just its workers that qualify too.
-  const searching = !!text.trim() || tags.length > 0;
+  const searching = !!query.text || query.tags.length > 0;
   // Search still finds every session, and the archived view lists archived ones only.
   const filtering = view.needsAttention && !searching && !archived;
   const workers = filtering ? attentionWorkers(nested.workers, keepAttention) : nested.workers;
