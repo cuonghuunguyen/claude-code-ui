@@ -5,6 +5,6 @@ export { default as ToolInput } from "./tool-input.svelte";
 export { default as ToolOutput } from "./tool-output.svelte";
 export { default as ToolStatusMark } from "./tool-status-mark.svelte";
 export { default as ToolChevron } from "./tool-chevron.svelte";
-export { default as LoaderMark } from "./loader-mark.svelte";
-export { default as DoneMark } from "./done-mark.svelte";
+export { default as LoaderMark } from "@/components/app/slots-loader-mark.svelte";
+export { default as DoneMark } from "@/components/app/slots-done-mark.svelte";
 export { toolRowClass, type ToolPart, type ToolState } from "./types";

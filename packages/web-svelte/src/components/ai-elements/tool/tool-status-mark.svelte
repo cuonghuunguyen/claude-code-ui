@@ -5,8 +5,8 @@
   import ShieldAlert from "@lucide/svelte/icons/shield-alert";
   import XCircle from "@lucide/svelte/icons/x-circle";
   import { t } from "@/lib/runes/i18n.svelte";
-  import DoneMark from "./done-mark.svelte";
-  import LoaderMark from "./loader-mark.svelte";
+  import DoneMark from "@/components/app/slots-done-mark.svelte";
+  import LoaderMark from "@/components/app/slots-loader-mark.svelte";
   import type { ToolState } from "./types";
 
   // Icon-only while in progress or done; outcomes that need attention also show their label.

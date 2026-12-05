@@ -69,7 +69,7 @@ export async function shoot(page: Page, scene: string, o: ShootOptions = {}, inf
   const { test } = await import("@playwright/test");
   const testInfo = info ?? test.info();
   const name = `${scene}-${o.theme ?? "light"}-${o.viewport ?? "desktop"}.png`;
-  const th = thresholdFor(o.thresholdKey ?? "", name.replace(/\.png$/, ""), scene);
+  const th = await thresholdFor(o.thresholdKey ?? "", name.replace(/\.png$/, ""), scene);
   const mask = [...(th?.mask ?? []), ...(o.mask ?? [])].map((s) => page.locator(s));
   await openScene(page, scene, o);
   if (testInfo.project.name === "react") {

@@ -13,3 +13,6 @@ export const sessions = [
 
 /** Empty app: no sessions, new-session tab. */
 export const empty: Scene = { hash: "#new", sessions: [], projects, storage: { "claude-ui.tabs": JSON.stringify(["new"]) } };
+
+/** The scene registry contract (harness/scenes.ts): the shared `empty` scene. */
+export const scenes: Record<string, Scene> = { empty };

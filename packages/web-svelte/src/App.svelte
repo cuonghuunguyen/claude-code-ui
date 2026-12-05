@@ -16,7 +16,7 @@
   import SidebarResizer from "./shell/sidebar-resizer.svelte";
   import SplitResizer from "./shell/split-resizer.svelte";
   import TerminalResizer from "./shell/terminal-resizer.svelte";
-  import ToastRegion from "./shell/toast-region.svelte";
+  import ToastRegion from "./components/app/toast-region.svelte";
 
   interface Props {
     /** Daemon connection; "unauthorized" swaps the main area for `pairing` and hides the tabs. */
