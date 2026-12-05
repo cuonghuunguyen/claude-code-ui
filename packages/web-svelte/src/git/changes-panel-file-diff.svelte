@@ -5,7 +5,6 @@
   import RotateCcwIcon from "@lucide/svelte/icons/rotate-ccw";
   import SquareArrowOutUpRightIcon from "@lucide/svelte/icons/square-arrow-out-up-right";
   import TextQuoteIcon from "@lucide/svelte/icons/text-quote";
-  import type { ComponentProps } from "svelte";
   import type { DiffLineAnnotation, SelectedLineRange } from "@pierre/diffs";
   import { diffThemes } from "@web/code-palette.ts";
   import { setDiffSelection } from "@web/changes-focus.ts";
@@ -36,7 +35,6 @@
   import SubmoduleBadge from "./changes-panel-submodule-badge.svelte";
   import RepoIcon from "./repo-selector-repo-icon.svelte";
 
-  type PierreOptions = ComponentProps<typeof PierreFileDiff>["options"];
 
   interface Props {
     row: Row;
@@ -262,7 +260,7 @@
       <p class="p-2 text-muted-foreground">{git ? (row.kind === "R" ? t("files.changes.renamedOnly") : t("files.changes.noContent")) : t("files.changes.noAgainstBefore")}</p>
     {:else if files}
       {#if parsed}
-        <PierreFileDiff fileDiff={parsed} options={options as PierreOptions} lineAnnotations={anchors?.lines} renderAnnotation={annotation} />
+        <PierreFileDiff fileDiff={parsed} {options} lineAnnotations={anchors?.lines} renderAnnotation={annotation} />
       {/if}
     {:else if !row.error && row.after !== undefined}
       <div class="flex flex-col gap-2">

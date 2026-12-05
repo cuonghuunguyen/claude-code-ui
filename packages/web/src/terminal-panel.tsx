@@ -1,6 +1,5 @@
 // Terminal panel (OpenCode terminal-panel-v2): tabs "Terminal N" + "+", one xterm per terminal. The PTYs live in the daemon
 // (terminals.ts), so a reconnect re-attaches and redraws from the daemon's scrollback.
-import { MAX_TERMINAL_INPUT_BYTES } from "@claude-ui/protocol";
 import type { TerminalAttachResult, TerminalCreateResult, TerminalInfo, TerminalListResult } from "@claude-ui/protocol";
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
@@ -21,30 +20,9 @@ import { cellRect, selectionAnchorCell, terminalSnippet } from "./terminal-snipp
 import { IconButton } from "./tabs-bar.tsx";
 import { useColorTheme, useDark } from "./theme-react.ts";
 import { terminalTheme } from "./themes.ts";
+import { inputParts, storage } from "./terminal-panel-model.ts";
 
 type Client = ReturnType<typeof connect>;
-
-/** The selected terminal's ID per project folder (`{ [cwd]: id }`), so a reload selects it again. */
-const ACTIVE_KEY = "claude-ui.terminalActive";
-const readMap = (): Record<string, string> => {
-  try {
-    const v: unknown = JSON.parse(localStorage.getItem(ACTIVE_KEY) ?? "");
-    return v && typeof v === "object" ? (v as Record<string, string>) : {};
-  } catch {
-    return {}; // Blocked, absent or the legacy plain id: the first terminal is selected.
-  }
-};
-const storage = {
-  get: (cwd: string) => readMap()[cwd],
-  set: (cwd: string, id: string) => {
-    try {
-      // shortcut: one entry per folder ever opened, never pruned; prune to listed folders if the key grows large.
-      localStorage.setItem(ACTIVE_KEY, JSON.stringify({ ...readMap(), [cwd]: id }));
-    } catch {
-      // Storage blocked: a reload selects the first terminal.
-    }
-  },
-};
 
 /**
  * Shows the folder's running shells. It starts one only while `ensure` is set (an active open: Toggle terminal, New terminal,
@@ -533,17 +511,4 @@ function TerminalView({
 /** xterm's own scrollbar: dragging it scrolls, the selection stays, so the menu stays (GH-762). */
 const onScrollbar = (el: Element) => !!el.closest(".xterm .scrollbar");
 
-/** 3 UTF-8 bytes at most per UTF-16 unit, so a part of this many units stays within MAX_TERMINAL_INPUT_BYTES. */
-const PART = Math.floor(MAX_TERMINAL_INPUT_BYTES / 3);
-
-/** A big paste in parts the daemon accepts; a part does not end inside a surrogate pair. */
-export function inputParts(data: string): string[] {
-  const parts: string[] = [];
-  for (let i = 0; i < data.length; ) {
-    let end = Math.min(i + PART, data.length);
-    if (end < data.length && /[\uD800-\uDBFF]/.test(data[end - 1]!)) end--;
-    parts.push(data.slice(i, end));
-    i = end;
-  }
-  return parts;
-}
+export { inputParts };
