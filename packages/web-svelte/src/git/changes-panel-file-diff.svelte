@@ -227,16 +227,14 @@
         {/if}
         {#if dirtyText}
           <span data-testid="submodule-dirty">
-            {row.dirtyOnly ? ": " : " · "}
-            {dirtyText}
+            {row.dirtyOnly ? ": " : " · "}{dirtyText}
           </span>
         {/if}
       </p>
     {/if}
     {#if nested}
       <p class="p-2 text-muted-foreground" data-testid="nested-detail">
-        {t("files.changes.nested", { path: relPath(path, cwd) })}
-        {nested.branch ? ` (${nested.branch})` : ""}
+        {t("files.changes.nested", { path: relPath(path, cwd) })}{nested.branch ? ` (${nested.branch})` : ""}
       </p>
     {/if}
     {#if row.repoRel !== undefined && onShowRepo}

@@ -12,7 +12,7 @@
   <M.SubContent {sideOffset} {alignOffset} {collisionPadding} {...rest}>
     {#snippet child({ wrapperProps, props })}
       {@const positioner = positionerAttrs(wrapperProps, props, positionerClass)}
-      {@const popup = { ...baseAttrs(props, "popup"), class: className }}
+      {@const popup = { ...baseAttrs(props, "popup"), ...(className ? { class: className } : {}) }}
       <div {...positioner}>
         <div {...popup}>{@render children?.()}</div>
       </div>

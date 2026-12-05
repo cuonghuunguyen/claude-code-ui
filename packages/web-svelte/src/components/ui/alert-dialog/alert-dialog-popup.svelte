@@ -18,7 +18,7 @@
 
 <D.Content bind:ref onOpenAutoFocus={focusHandler(initialFocus)} onCloseAutoFocus={focusHandler(finalFocus)} {...rest}>
   {#snippet child({ props })}
-    {@const attrs = { ...baseAttrs(props, "popup"), class: className }}
+    {@const attrs = { ...baseAttrs(props, "popup"), ...(className ? { class: className } : {}) }}
     <div {...attrs}>{@render children?.()}</div>
   {/snippet}
 </D.Content>

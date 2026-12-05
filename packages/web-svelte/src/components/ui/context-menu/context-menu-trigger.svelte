@@ -10,7 +10,7 @@
 
 <M.Trigger {...rest}>
   {#snippet child({ props })}
-    {@const attrs = { ...baseAttrs(props, "trigger"), class: className }}
+    {@const attrs = { ...baseAttrs(props, "trigger"), ...(className ? { class: className } : {}) }}
     {#if render}
       {@render render({ props: attrs })}
     {:else}

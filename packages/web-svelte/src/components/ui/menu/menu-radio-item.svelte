@@ -10,7 +10,7 @@
 
 <M.RadioItem {value} closeOnSelect={closeOnClick} {...rest}>
   {#snippet child({ props, checked })}
-    {@const attrs = { ...baseAttrs(props, "check"), class: className }}
+    {@const attrs = { ...baseAttrs(props, "check"), ...(className ? { class: className } : {}) }}
     <div {...attrs}>{@render children?.({ checked })}</div>
   {/snippet}
 </M.RadioItem>

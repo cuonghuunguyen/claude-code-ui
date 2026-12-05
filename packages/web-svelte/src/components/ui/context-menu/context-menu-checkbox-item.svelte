@@ -10,7 +10,7 @@
 
 <M.CheckboxItem bind:checked closeOnSelect={closeOnClick} {...rest}>
   {#snippet child({ props, checked: on })}
-    {@const attrs = { ...baseAttrs(props, "check"), class: className }}
+    {@const attrs = { ...baseAttrs(props, "check"), ...(className ? { class: className } : {}) }}
     <div {...attrs}>{@render children?.({ checked: on })}</div>
   {/snippet}
 </M.CheckboxItem>

@@ -17,7 +17,7 @@
 
 <C.Item {value} {label} {...rest}>
   {#snippet child({ props, selected: on, highlighted })}
-    {@const attrs = { ...props, class: className }}
+    {@const attrs = { ...props, ...(className ? { class: className } : {}) }}
     <div {...attrs}>{@render children?.({ selected: on, highlighted })}</div>
   {/snippet}
 </C.Item>

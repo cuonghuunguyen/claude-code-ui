@@ -78,8 +78,7 @@
         </label>
       {/if}
       <p class="text-muted-foreground" data-testid="remove-worker-worktree-text">
-        {lw.error ?? (lw.loading ? t("app.main.checkingWorktree") : lw.text)}
-        {!lw.error && lw.others > 0 ? ` ${t("app.main.otherSessions", { count: lw.others })}` : ""}
+        {lw.error ?? (lw.loading ? t("app.main.checkingWorktree") : lw.text)}{!lw.error && lw.others > 0 ? ` ${t("app.main.otherSessions", { count: lw.others })}` : ""}
       </p>
     </div>
   {/if}

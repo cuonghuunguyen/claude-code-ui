@@ -59,7 +59,7 @@ const VARS =
 /** Props for the Base UI "Positioner" element (bits-ui wrapper div): class, data-side/align and the Base UI CSS variables (`--transform-origin`, `--available-height`, `--anchor-width` ...). */
 export function positionerAttrs(wrapperProps: Attrs, popupProps: Attrs, className?: string): Attrs {
   const style = typeof wrapperProps.style === "string" ? wrapperProps.style : "";
-  return { ...wrapperProps, ...placement(popupProps), class: className, style: `${style};${VARS}` };
+  return { ...wrapperProps, ...placement(popupProps), ...(className ? { class: className } : {}), style: `${style};${VARS}` };
 }
 
 /** Removes the transform / transform-origin declarations bits-ui puts in an arrow's inline style (the React class strings own the transform). */

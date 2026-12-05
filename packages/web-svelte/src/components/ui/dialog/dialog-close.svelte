@@ -9,7 +9,7 @@
 
 <D.Close {...rest}>
   {#snippet child({ props })}
-    {@const attrs = { ...props, class: className }}
+    {@const attrs = { ...props, ...(className ? { class: className } : {}) }}
     {#if render}
       {@render render({ props: attrs })}
     {:else}

@@ -397,9 +397,7 @@
                     >
                       <FileIcon path={p} class="size-4 shrink-0" />
                       <span>
-                        {baseName(p)}
-                        {#if isDirty(tab)}<span aria-label={t("files.panel.unsaved")}>{" ●"}</span>{/if}
-                        {#if tab.conflict}<span class="text-warning">{" !"}</span>{/if}
+                        {baseName(p)}{#if isDirty(tab)}<span aria-label={t("files.panel.unsaved")}>{" ●"}</span>{/if}{#if tab.conflict}<span class="text-warning">{" !"}</span>{/if}
                       </span>
                     </button>
                     <button

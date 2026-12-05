@@ -250,8 +250,7 @@
         </p>
         <p id="{id}-b" class="line-clamp-2 text-[13px] leading-[18px] [overflow-wrap:anywhere]">
           {#if d.tool}
-            <strong data-tool class="font-[530]">{d.tool}</strong>
-            {#if d.body}{` · ${d.body}`}{/if}
+            <strong data-tool class="font-[530]">{d.tool}</strong>{#if d.body}{` · ${d.body}`}{/if}
           {:else}
             {d.body}
           {/if}

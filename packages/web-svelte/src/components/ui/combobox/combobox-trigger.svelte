@@ -15,7 +15,7 @@
 
 <C.Trigger {...rest}>
   {#snippet child({ props })}
-    {@const attrs = { ...baseAttrs(props, "trigger"), class: className }}
+    {@const attrs = { ...baseAttrs(props, "trigger"), ...(className ? { class: className } : {}) }}
     <button {...attrs} bind:this={el}>{@render children?.()}</button>
   {/snippet}
 </C.Trigger>

@@ -55,8 +55,7 @@
         >
           <Mark status={item.status} />
           <span class="min-w-0">
-            <span class="sr-only">{statusText[item.status]}{": "}</span>
-            {item.content}
+            <span class="sr-only">{statusText[item.status]}{": "}</span>{item.content}
           </span>
         </TaskItem>
       {/each}

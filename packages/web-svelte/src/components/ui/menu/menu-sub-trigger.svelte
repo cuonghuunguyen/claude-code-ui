@@ -9,7 +9,7 @@
 
 <M.SubTrigger {...rest}>
   {#snippet child({ props })}
-    {@const attrs = { ...baseAttrs(props, "trigger"), class: className }}
+    {@const attrs = { ...baseAttrs(props, "trigger"), ...(className ? { class: className } : {}) }}
     <div {...attrs}>{@render children?.()}</div>
   {/snippet}
 </M.SubTrigger>

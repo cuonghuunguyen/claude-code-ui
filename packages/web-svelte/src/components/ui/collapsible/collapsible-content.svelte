@@ -13,7 +13,7 @@
   {#snippet child({ props })}
     {#if !props.hidden}
       {@const style = `${props.style ?? ""};--collapsible-panel-height:var(--bits-collapsible-content-height,auto);--collapsible-panel-width:var(--bits-collapsible-content-width,auto)`}
-      {@const attrs = { ...baseAttrs(props, "popup"), style, class: className }}
+      {@const attrs = { ...baseAttrs(props, "popup"), style, ...(className ? { class: className } : {}) }}
       <div {...attrs}>{@render children?.()}</div>
     {/if}
   {/snippet}

@@ -10,7 +10,7 @@
 
 <C.Trigger data-slot="collapsible-trigger" {...(rest as Record<string, never>)}>
   {#snippet child({ props })}
-    {@const attrs = { ...baseAttrs(props, "panel-trigger"), class: className }}
+    {@const attrs = { ...baseAttrs(props, "panel-trigger"), ...(className ? { class: className } : {}) }}
     {#if render}
       {@render render({ props: attrs })}
     {:else}

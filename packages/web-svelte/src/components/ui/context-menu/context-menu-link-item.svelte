@@ -9,7 +9,7 @@
 
 <M.Item closeOnSelect={closeOnClick} {...rest}>
   {#snippet child({ props })}
-    {@const attrs = { ...props, href, target, rel, class: className }}
+    {@const attrs = { ...props, href, target, rel, ...(className ? { class: className } : {}) }}
     <a {...attrs}>{@render children?.()}</a>
   {/snippet}
 </M.Item>

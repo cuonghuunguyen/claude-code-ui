@@ -18,7 +18,7 @@
 
 <C.Root bind:open data-slot="collapsible" {...(rest as Record<string, never>)}>
   {#snippet child({ props })}
-    {@const attrs = { ...baseAttrs(props, "popup"), class: className }}
+    {@const attrs = { ...baseAttrs(props, "popup"), ...(className ? { class: className } : {}) }}
     <div {...attrs}>{@render children?.()}</div>
   {/snippet}
 </C.Root>

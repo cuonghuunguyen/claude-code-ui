@@ -1,6 +1,7 @@
 <script lang="ts">
   import { ContextMenu as M } from "bits-ui";
   import type { Snippet } from "svelte";
+  import { clampToViewport } from "../_clamp";
   import { baseAttrs, focusHandler, positionerAttrs, type FocusTarget } from "../_attrs";
 
   /** Portal + Positioner + Popup. `positionerClass` = Base UI `Positioner className` (default `isolate z-50`); `class` = Popup className. */
@@ -26,8 +27,8 @@
   <M.Content bind:ref {side} {align} {sideOffset} {alignOffset} {collisionPadding} customAnchor={anchor ?? null} onCloseAutoFocus={focusHandler(finalFocus)} {...rest}>
     {#snippet child({ wrapperProps, props })}
       {@const positioner = positionerAttrs(wrapperProps, props, positionerClass)}
-      {@const popup = { ...baseAttrs(props, "popup"), class: className }}
-      <div {...positioner}>
+      {@const popup = { ...baseAttrs(props, "popup"), ...(className ? { class: className } : {}) }}
+      <div {...positioner} use:clampToViewport={collisionPadding ?? 5}>
         <div {...popup}>{@render children?.()}</div>
       </div>
     {/snippet}

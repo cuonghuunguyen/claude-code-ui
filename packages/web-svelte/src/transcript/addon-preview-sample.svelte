@@ -15,8 +15,7 @@
 
 <div class={`flex min-w-0 flex-col gap-1.5 ${wide ? "lg:col-span-2" : ""}`}>
   <h3 class="font-medium text-[13px]">
-    {t(name)}
-    {#if state}<code class="ml-2 font-normal text-muted-foreground text-xs [overflow-wrap:anywhere]">{state}</code>{/if}
+    {t(name)}{#if state}<code class="ml-2 font-normal text-muted-foreground text-xs [overflow-wrap:anywhere]">{state}</code>{/if}
   </h3>
   {@render children?.()}
 </div>
