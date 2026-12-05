@@ -1,14 +1,22 @@
 <script lang="ts">
-  // The `headerActions` snippet (App.tsx 4189-4211): the theme toggle. Plan meter, quick open, keep awake and the dock toggles come with their slices.
+  // The `headerActions` snippet (App.tsx 4189-4211): the theme toggle and the side panel and terminal toggles (S4). Plan meter, quick open and keep awake come with their slices.
   import MonitorIcon from "@lucide/svelte/icons/monitor";
   import MoonIcon from "@lucide/svelte/icons/moon";
+  import PanelLeftIcon from "@lucide/svelte/icons/panel-left";
+  import PanelRightIcon from "@lucide/svelte/icons/panel-right";
+  import SquareTerminalIcon from "@lucide/svelte/icons/square-terminal";
   import SunIcon from "@lucide/svelte/icons/sun";
+  import { withKey } from "@web/shortcuts.ts";
   import { nextPref } from "@web/theme.ts";
   import IconButton from "@/chrome/tabs-bar-icon-button.svelte";
+  import { QUIET_PRESSED } from "@/chrome/tabs-bar";
+  import { keymap } from "@/lib/runes/keymap.svelte";
   import { t } from "@/lib/runes/i18n.svelte";
   import { useApp } from "./app-context.ts";
 
   const app = useApp();
+  const specOf = keymap();
+  const pn = app.panels;
   const ThemeIcon = $derived({ system: MonitorIcon, light: SunIcon, dark: MoonIcon }[app.ui.theme]);
 </script>
 
@@ -16,3 +24,20 @@
 <IconButton class="max-sm:hidden" label={t("app.main.themeLabel", { theme: t(`app.main.theme.${app.ui.theme}`) })} onClick={() => (app.ui.theme = nextPref(app.ui.theme))} testId="theme-toggle">
   <ThemeIcon />
 </IconButton>
+{#if pn.panelHost}
+  <IconButton
+    class="max-lg:hidden aria-expanded:bg-transparent aria-expanded:text-faint aria-expanded:shadow-none aria-expanded:hover:bg-accent aria-expanded:hover:text-foreground"
+    label={pn.sideEmpty ? t("app.main.noSidePanes") : withKey(t("app.main.toggleSidePanel"), specOf("panel.toggle"))}
+    disabled={pn.sideEmpty}
+    expanded={pn.panel && !pn.sideEmpty}
+    controls="side-panel"
+    onClick={() => ((pn.bottomMax = false), (pn.panel = !pn.panel))}
+    testId="panel-toggle"
+    command="panel.toggle"
+  >
+    {#if pn.layout.side === "left"}<PanelLeftIcon />{:else}<PanelRightIcon />{/if}
+  </IconButton>
+  <IconButton class={`max-lg:hidden ${QUIET_PRESSED}`} label={withKey(t("app.main.toggleTerminal"), specOf("terminal.toggle"))} pressed={pn.inSight("terminal")} onClick={() => app.term.toggleTerminal()} testId="terminal-toggle-titlebar" command="terminal.toggle">
+    <SquareTerminalIcon />
+  </IconButton>
+{/if}

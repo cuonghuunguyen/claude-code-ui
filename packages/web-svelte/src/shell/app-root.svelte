@@ -9,7 +9,9 @@
   import { AvatarColors, OpenExternalContext, QuickCompactSourceContext, SideLabel, SideState, VisualizeContext, VisualizeReadContext } from "@/lib/context";
   import { AppContext } from "./app-context.ts";
   import { createApp } from "./app.svelte.ts";
+  import ShellFileDialogs from "./shell-file-dialogs.svelte";
   import ShellConfigDialogs from "./shell-config-dialogs.svelte";
+  import ShellDock from "./shell-dock.svelte";
   import ShellDialogs from "./shell-dialogs.svelte";
   import ShellHeaderActions from "./shell-header-actions.svelte";
   import ShellMain from "./shell-main.svelte";
@@ -49,7 +51,9 @@
 {#snippet headerActions()}<ShellHeaderActions />{/snippet}
 {#snippet sidebar()}<ShellSidebar />{/snippet}
 {#snippet dialogs()}<ShellDialogs />{/snippet}
-{#snippet overlays()}<ShellConfigDialogs />{/snippet}
+{#snippet overlays()}<ShellConfigDialogs /><ShellFileDialogs />{/snippet}
+{#snippet sidePanel()}<ShellDock area="side" />{/snippet}
+{#snippet terminal()}<ShellDock area="bottom" />{/snippet}
 {#snippet main()}<ShellMain />{/snippet}
 {#snippet mainExtra()}<ShellMainExtra />{/snippet}
 {#snippet toasts()}<ShellToasts />{/snippet}
@@ -80,7 +84,11 @@
     bottomMax={app.panels.bottomMax}
     terminalHeight={app.panels.terminalHeight}
     onTerminalHeight={(h) => (app.panels.terminalHeight = h)}
-    hosted={false}
+    hosted={!!app.ws.hosted}
+    panes={app.panels.narrowPanes}
+    pane={app.panels.narrowValue}
+    onPane={app.panels.switchPane}
+    changes={app.panels.changeCount}
     loadingMain={app.ws.loadingMain}
     mainShown={app.ws.mainShown}
     empty={app.ws.activeId !== NEW_TAB && app.ws.activeId !== FOCUS_TAB && !app.ws.mainShown}
@@ -93,6 +101,8 @@
     {dialogs}
     {overlays}
     {mainExtra}
+    {sidePanel}
+    {terminal}
     {pairing}
     {toasts}
   />

@@ -1,65 +1,28 @@
 // Slices of the shell not built yet (docs: development-docs/GH-1153/shell-design.md 1.1): neutral values, so the slices that exist read them at once.
 // Each later slice replaces its `stubX` with the real factory and deletes it from here; S10 deletes this file.
 // A member the stubs of earlier slices do not read is left out (undefined at run time); the slice that builds it adds the whole member list.
-import { EMPTY_ADDONS } from "@web/addons.ts";
-import { loadLayout } from "@web/layout.ts";
-import type { App, AddonsSlice, AlertsSlice, AsidesSlice, CacheSlice, CmdsSlice, DocksSlice, GuideSlice, PaneTabSlice, PanelsSlice, SplitSlice, TermSlice } from "./app-types.ts";
+import { EMPTY_ADDONS, type AddonApi } from "@web/addons.ts";
+import { loadDraft, saveDraft } from "@web/drafts.ts";
+import { announceDraft } from "@web/use-draft.ts";
+import type { App, AddonsSlice, AlertsSlice, AsidesSlice, CacheSlice, CmdsSlice, DocksSlice, GuideSlice, PaneTabSlice, SplitSlice, TermSlice } from "./app-types.ts";
 
 const noop = () => {};
 /** A slice with the members the earlier slices read; the rest is undefined until its slice is built. */
 const neutral = <T>(o: Partial<T>) => o as T;
 
-/** Panels (S4): no side or bottom panel. */
-export function stubPanels(_app: App): PanelsSlice {
-  const editors = neutral<PanelsSlice["editors"]>({ forget: noop, discard: noop, get: () => ({ tabs: {} }) as ReturnType<PanelsSlice["editors"]["get"]> });
-  return neutral<PanelsSlice>({
-    layout: loadLayout(),
-    paneHist: {},
-    panel: false,
-    fileTree: false,
-    bottomOpen: false,
-    bottomMax: false,
-    panelWidth: 480,
-    terminalHeight: 280,
-    panelTarget: undefined,
-    panelHost: false,
-    sideShown: false,
-    bottomShown: false,
-    sideEmpty: true,
-    changeCount: 0,
-    openFiles: [],
-    editors,
-    viewer: undefined,
-    fileDialog: undefined,
-    openExternal: undefined,
-    reveal: noop,
-    showSession: noop,
-    openArea: noop,
-    showPlan: noop,
-    showArtifacts: noop,
-    openFileLink: noop,
-    openViewer: noop,
-    inSight: () => false,
-    shows: () => false,
-    setPane: noop,
-    selectPane: noop,
-    switchPane: noop,
-  });
-}
-
 /** Pane tabs in the main area (S5). */
 export function stubPaneTab(_app: App): PaneTabSlice {
-  return neutral<PaneTabSlice>({ artTitles: {}, fileFocus: undefined, openArtifactTab: () => "", openByPath: async () => {}, focusTabOf: noop, moveToFiles: noop, moveToArtifacts: noop, revealInFiles: noop });
+  return neutral<PaneTabSlice>({ artTitles: {}, fileFocus: undefined, openArtifactTab: () => "", openPaneTab: () => "", openFileTab: noop, focusFileTab: noop, goToRequest: noop, showKind: noop, mainTab: () => undefined, openByPath: async () => {}, focusTabOf: noop, moveToFiles: noop, moveToArtifacts: noop, revealInFiles: noop });
 }
 
 /** Terminal (S5). */
 export function stubTerm(_app: App): TermSlice {
-  return neutral<TermSlice>({ terminalTick: 0, runInTerminal: noop, openLogin: noop, toggleTerminal: noop, newTerminal: noop, loudTerminal: noop });
+  return neutral<TermSlice>({ terminalTick: 0, termFocusReq: 0, askTerminal: noop, showTerminal: noop, runInTerminal: noop, openLogin: noop, toggleTerminal: noop, newTerminal: noop, loudTerminal: noop });
 }
 
 /** Docks and drag and drop (S6). */
 export function stubDocks(_app: App): DocksSlice {
-  return neutral<DocksSlice>({ drag: undefined, dropAt: undefined, stripDrag: undefined, stripOver: false, sideEl: null, bottomEl: null, dockedVisible: [], dockedHere: () => [], move: () => undefined, dockSession: noop, dockCtl: () => ({ viewer: noop, plan: noop, link: noop, quote: noop }) });
+  return neutral<DocksSlice>({ drag: undefined, dropAt: undefined, stripDrag: undefined, stripOver: false, sideEl: null, bottomEl: null, dockedVisible: [], dockedHere: () => [], dockSelOf: () => undefined, resetPanes: noop, dropCls: () => "", dragging: () => false, takes: () => () => false, dropTab: noop, dropPane: () => noop, dockedProps: () => ({ sessions: [], activeSession: undefined, onSelectSession: noop, onSessionCommand: noop }), tabDrop: () => ({ accepts: () => false, onDropTab: noop, onDragDocked: noop }), move: () => undefined, dockSession: noop, dockCtl: () => ({ viewer: noop, plan: noop, link: noop, quote: noop }) });
 }
 
 /** Split view (S6): the active tab shows alone. */
@@ -111,12 +74,24 @@ export function stubAlerts(_app: App): AlertsSlice {
 
 /** Commands, palette, shortcuts, quick open, find, config dialogs, plan meter (S9). */
 export function stubCmds(_app: App): CmdsSlice {
-  return neutral<CmdsSlice>({ palette: undefined, quickOpen: false, findOpen: false, shortcutsOpen: false, settingsOpen: false, canQuickOpen: false, noteStatus: noop, openDialog: noop, openShells: noop, openSettingsGroup: noop, showQuickOpen: noop, hideQuickOpen: noop });
+  return neutral<CmdsSlice>({ palette: undefined, quickOpen: false, quickOpenQuery: "", quickOpenOwner: undefined, showFind: noop, findOpen: false, shortcutsOpen: false, settingsOpen: false, canQuickOpen: false, noteStatus: noop, openDialog: noop, openShells: noop, openSettingsGroup: noop, showQuickOpen: noop, hideQuickOpen: noop });
 }
 
 /** Addons (S10). */
-export function stubAddons(_app: App): AddonsSlice {
-  return neutral<AddonsSlice>({ addons: EMPTY_ADDONS, addonsReady: false, addonsRev: 0, addonStatus: {}, previewHash: false, leavePreview: noop });
+export function stubAddons(app: App): AddonsSlice {
+  // Only `insert` (the Changes panel's "Resolve with Claude") is real until S10: the owner session's prompt box when it shows, else its saved draft.
+  const addonApi: AddonApi = {
+    insert: (sid, text) => {
+      if (app.ws.shown?.id === sid && !app.ws.paneRef) return void (app.send.insert = text);
+      saveDraft(sid, loadDraft(sid) + text);
+      announceDraft(sid);
+    },
+    status: noop,
+    toast: noop,
+    refused: noop,
+    log: noop,
+  };
+  return neutral<AddonsSlice>({ addons: EMPTY_ADDONS, addonsReady: false, addonsRev: 0, addonStatus: {}, addonApi, previewHash: false, leavePreview: noop });
 }
 
 /** Guided tour (S10). */
