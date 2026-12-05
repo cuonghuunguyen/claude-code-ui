@@ -13,34 +13,15 @@ import { ConfirmDialog, ITEM, POPUP } from "./session-actions.tsx";
 import { t } from "./i18n.ts";
 import { useT } from "./i18n-react.ts";
 import type { RemoteRequest } from "./git-requests.ts";
+import { command, commits, name, note, ofRepo, ownerSentence, short7, targetOf, type Kind, type Target } from "./git-branch-model.ts";
+export { command, ofRepo, type Kind };
 export type { RemoteRequest } from "./git-requests.ts";
 
 type Client = ReturnType<typeof connect>;
-export type Kind = "push" | "force" | "pull" | "merge" | "rebase";
 type Done = string | ((r: OpReply) => string);
 /** A checkout or create the daemon refused with `local_changes`: Smart checkout resends it with `smart`. */
 type Smart = { msg: Extract<RemoteRequest, { smart?: boolean }>; done: Done; running: string; target: string; message: string };
 type OnRun = (msg: RemoteRequest, done: Done, running: string, onFail?: (e: RequestError) => boolean, onDone?: () => void) => void;
-
-/** "<text> of <repo>" while the repository is named (the Graph shows the repository selector), else the text. */
-export const ofRepo = (text: string, repoName?: string) => (repoName ? t("sidebar.git.ofRepo", { text, repo: repoName }) : text);
-const name = (ref: string) => ref.replace(/^refs\/(heads|remotes)\//, "");
-const base = (p: string) => p.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || p;
-/** Display form of an argv: arguments with spaces quoted. */
-export const command = (argv: string[]) => `git ${argv.map((a) => (/[\s"']/.test(a) ? JSON.stringify(a) : a)).join(" ")}`;
-/** Where the branch is checked out, as a short note (absent: in the session's worktree). */
-const note = (i: GitBranchInfo) => (i.checkedOut === "here" ? undefined : i.checkedOut ? t("sidebar.git.checkedOutIn", { name: base(i.checkedOut) }) : t("sidebar.git.notCheckedOut"));
-const ownerSentence = (i: GitBranchInfo) => (i.checkedOut === "here" ? "" : ` ${i.checkedOut ? t("sidebar.git.ownerIn", { name: base(i.checkedOut) }) : t("sidebar.git.ownerNone")}`);
-const short7 = (h?: string) => (h ?? "").slice(0, 7);
-const commits = (count: number) => t("sidebar.git.commits", { count });
-
-type Target = { ref?: string; tag?: string; hash?: string };
-const isBranch = (r: string) => r.startsWith("refs/heads/") || (r.startsWith("refs/remotes/") && !r.endsWith("/HEAD"));
-/** What a press landed on: a branch or tag chip (`data-ref`), else the commit row (`data-hash`). `hash` "" = a press on no row. */
-const targetOf = (el: Element): Target => {
-  const ref = el.closest<HTMLElement>("[data-ref]")?.dataset.ref;
-  return { ref: ref && isBranch(ref) ? ref : undefined, tag: ref?.startsWith("refs/tags/") ? ref : undefined, hash: el.closest<HTMLElement>("[data-hash]")?.dataset.hash };
-};
 
 /** Dialogs and runners of the branch actions, shared by the context menu and the branch popup. Render `dialogs` once. */
 export function useBranchHost({ client, cwd, exact = false, repoName, busy, onRun }: { client: Client; cwd: string; exact?: boolean; repoName?: string; busy: boolean; onRun: OnRun }) {

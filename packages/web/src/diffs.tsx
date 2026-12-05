@@ -1,41 +1,19 @@
 import type * as Pierre from "@pierre/diffs";
 import { lazy, useEffect, useState } from "react";
+import { loadedPierre, loadPierre, onPierreLoaded } from "./pierre-load.ts";
 
-/**
- * @pierre/diffs (its renderer, parser and Shiki grammars, ~530 KB) is a separate chunk: the app loads it with the first diff
- * that is drawn (tool card, Changes tab, viewer compare), not with the entry. The themes of code-palette.ts register as the
- * library loads, so they are in place before any diff renders.
- */
-let loaded: typeof Pierre | undefined;
-let pending: Promise<typeof Pierre> | undefined;
-const listeners = new Set<() => void>();
-
-export function loadPierre(): Promise<typeof Pierre> {
-  return (pending ??= Promise.all([import("@pierre/diffs"), import("./code-palette.ts")]).then(
-    ([pierre, palette]) => {
-      palette.registerDiffThemes(pierre.registerCustomTheme);
-      loaded = pierre;
-      for (const l of listeners) l();
-      return pierre;
-    },
-    (e) => {
-      pending = undefined;
-      throw e;
-    },
-  ));
-}
+export { loadPierre };
 
 /** The library once it has loaded (undefined before): starts the load on first use and re-renders when done. */
 export function usePierre(): typeof Pierre | undefined {
   const [, bump] = useState(0);
   useEffect(() => {
-    if (loaded) return;
-    const l = () => bump((n) => n + 1);
-    listeners.add(l);
+    if (loadedPierre()) return;
+    const off = onPierreLoaded(() => bump((n) => n + 1));
     void loadPierre().catch(() => undefined);
-    return () => void listeners.delete(l);
+    return off;
   }, []);
-  return loaded;
+  return loadedPierre();
 }
 
 /** The diff components, loaded on first render: draw them inside a `Suspense` whose fallback has the diff's final size. */
