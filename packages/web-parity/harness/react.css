@@ -1,0 +1,3 @@
+/* Tailwind v4 scans from the Vite root (harness/); point it at the app sources, as docs/site/shots/shots.css does. */
+@import "../../web/src/index.css";
+@source "../../web/src";

@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { App } from "../../web/src/App.tsx";
 import { fakeEmitted, useFakeDaemon } from "../../web/src/fake-client.ts";
 import { GUIDE_KEY, takeFirstUseSnapshot } from "../../web/src/guide.ts";
-import "../../web/src/index.css";
+import "./react.css";
 import { applyTheme } from "../../web/src/theme.ts";
 import { daemonFor } from "./scene.ts";
 import { SCENES } from "./scenes.ts";
