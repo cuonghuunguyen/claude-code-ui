@@ -1,5 +1,5 @@
 // Tool cards, context groups and thinking blocks (docs/spec.md "Message model", "Session view UX").
-import { isPromptImage, type Part, type ToolStatus } from "@claude-ui/protocol";
+import { isPromptImage, type Part } from "@claude-ui/protocol";
 import { useMediaSrc } from "./media-react.ts";
 import { MediaPlaceholder } from "./media-notice.tsx";
 import type { FileDiffOptions } from "@pierre/diffs";
@@ -7,7 +7,6 @@ import { DiffSkeleton, MultiFileDiff } from "./diffs.tsx";
 import { useColorTheme, useDark } from "./theme-react.ts";
 import { diffThemes } from "./code-palette.ts";
 import { DIFF_OPTIONS } from "./tool-options.ts";
-import type { ToolUIPart } from "ai";
 import { createContext, Suspense, use, useEffect, useMemo, useState, type ReactNode } from "react";
 import { SendToBackIcon, Maximize2Icon, PanelsTopLeftIcon, SquareArrowOutUpRightIcon } from "lucide-react";
 import { MessageResponse } from "@/components/ai-elements/message";
@@ -21,7 +20,6 @@ import type { ToolCall } from "./store.ts";
 import { relPath } from "./paths.ts";
 import { specOf } from "./keymap.ts";
 import { keyText } from "./shortcuts.ts";
-import { fileSize } from "./files.ts";
 import { cardTarget, type OpenViewer, type ViewerTarget } from "./viewer.ts";
 import { AllowDeniedContext, AlwaysAllowDeniedContext, BackgroundShellContext, InlineStepContext, LocalSettingsFileContext, PlanTabContext, ViewerContext } from "./viewer-react.ts";
 import { ArtifactLinkMenu, ArtifactPreview, usePreviewOpen } from "./artifact-preview.tsx";
@@ -33,40 +31,7 @@ import { AddonBlock } from "./addon-render.tsx";
 import { rendererFor } from "./addons.ts";
 import { AddonsContext } from "./addons-react.ts";
 
-type ToolResult = Extract<Part, { type: "tool_result" }>;
-
-const STATE: Record<ToolStatus, ToolUIPart["state"]> = {
-  pending: "input-streaming",
-  running: "input-available",
-  done: "output-available",
-  error: "output-error",
-  denied: "output-denied",
-  stopped: "output-denied",
-};
-/** Labels that differ from the state's own. */
-const label = (status: ToolStatus) => (status === "stopped" ? tr("session.toolCard.stopped") : undefined);
-
-/** Base64 content block of a tool result (Read of an image or PDF): the data is not text, so cards show it as an image or one line. */
-const mediaBlock = (b: unknown) => {
-  const { type, source } = (b ?? {}) as { type?: unknown; source?: { type?: unknown; data?: unknown; media_type?: unknown; bytes?: unknown } };
-  if (type !== "image" && type !== "document") return;
-  const media = typeof source?.media_type === "string" ? source.media_type : type;
-  // `omitted`: a snapshot or page left the data out (GH-274); it loads on demand.
-  if (source?.type === "omitted" && typeof source.bytes === "number") return { media, size: fileSize(source.bytes), src: undefined, omitted: true };
-  if (typeof source?.data !== "string") return;
-  return { media, size: fileSize(Math.floor((source.data.length * 3) / 4)), src: type === "image" && isPromptImage(media) ? `data:${media};base64,${source.data}` : undefined, omitted: false };
-};
-const note = (b: unknown) => {
-  const m = mediaBlock(b);
-  return m && `[${m.media}, ${m.size}]`;
-};
-/** The output with each base64 block replaced by its one-line note. */
-const redact = (output: unknown) => (Array.isArray(output) ? output.map((b) => note(b) ?? b) : output);
-
-// The CLI wraps a tool's error message in <tool_use_error> tags.
-const text = (output: unknown) =>
-  typeof output === "string" ? output.replace(/^<tool_use_error>([\s\S]*?)\s*<\/tool_use_error>$/, "$1") : JSON.stringify(redact(output), null, 2);
-
+import { field, label, LINK, mediaOf, MAX_LINES, openLabel, OPEN_CLASS, PANEL_BUTTON, redact, skeletonRows, STATE, text, type ToolResult } from "./tool-card-logic.ts";
 export { DIFF_OPTIONS } from "./tool-options.ts";
 
 /** The session cwd: card headers and diff headers show file paths relative to it. */
@@ -227,15 +192,6 @@ function PlainToolCard({ call, result, awaiting, plan }: { call: ToolCall; resul
   );
 }
 
-const openLabel = (target: ViewerTarget, stats: { added: number; removed: number } | undefined, cwd: string) => {
-  if (target.kind === "plan") return tr("session.permission.openPlanPopup");
-  const name = target.kind === "file" ? filePath(target.path, cwd).name : target.kind === "diff" ? filePath(field(target.call.input, "file_path"), cwd).name : "";
-  return target.kind === "diff" && stats ? tr("session.toolCard.openDiff", { name, added: stats.added, removed: stats.removed }) : target.kind === "file" ? tr("session.toolCard.openFile", { name }) : tr("session.toolCard.openPopup", { name });
-};
-
-const OPEN_CLASS =
-  "flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground opacity-0 outline-none hover:bg-accent hover:text-foreground focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-info group-hover/head:opacity-100 group-has-[[data-panel-open]]/head:opacity-100 max-md:size-11 pointer-coarse:size-11 pointer-coarse:opacity-100";
-
 /** Run in background (GH-440): always visible while the command runs (a transient action), 44 px below md. */
 export function BackgroundButton({ pending, onClick }: { pending: boolean; onClick: () => void }) {
   const t = useT();
@@ -305,9 +261,6 @@ function AlwaysAllowedLabel({ scope }: { scope: "session" | "local" }) {
     </button>
   );
 }
-
-const PANEL_BUTTON =
-  "flex h-7 cursor-pointer items-center rounded-md border px-2 text-xs font-medium text-foreground outline-none hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-info disabled:cursor-default disabled:opacity-50 max-md:min-h-11 pointer-coarse:min-h-11";
 
 /** The rule that will be saved and the scope to save it for; a call with no rule gets the reason and Cancel only. */
 function AlwaysAllowPanel({ call, rule, pending, error, onCancel, onPick }: { call: ToolCall; rule?: string; pending?: "session" | "local"; error?: string; onCancel: () => void; onPick: (scope: "session" | "local") => void }) {
@@ -391,11 +344,6 @@ function OpenButton({ target, onOpen, label }: { target: ViewerTarget; onOpen: O
   );
 }
 
-const field = (input: unknown, key: string) => {
-  const v = (input as Record<string, unknown> | null)?.[key];
-  return typeof v === "string" ? v : "";
-};
-
 /** File name, then its directory relative to cwd; a narrow row cuts the directory from the left first, then the name; the range stays. */
 function FileSummary({ path, range }: { path: string; range: string }) {
   const { name, dir } = filePath(path, use(CwdContext));
@@ -419,9 +367,6 @@ function FileSummary({ path, range }: { path: string; range: string }) {
 }
 
 /** Card body by tool type; tools without a purpose-built body get the generic JSON view. */
-/** Image/document blocks of a result with their index in the output (session.media names a payload by it). */
-const mediaOf = (result?: ToolResult) => (Array.isArray(result?.output) ? result.output.flatMap((b, index) => { const m = mediaBlock(b); return m ? [{ ...m, index }] : []; }) : []);
-
 /** The image of a tool result (Read, MCP screenshots): inline, or loaded with session.media when the snapshot left it out; PDFs and other types show only the caption. */
 function ReadImage({ partId, index, m, alt }: { partId: string; index: number; m: { media: string; src?: string; omitted: boolean }; alt: string }) {
   const loads = m.omitted && isPromptImage(m.media);
@@ -571,8 +516,6 @@ function BuiltinToolBody({ call, result, plan: folded, tail }: { call: ToolCall;
   );
 }
 
-const LINK = "inline-flex min-h-11 items-center break-all text-foreground text-xs underline md:min-h-0";
-
 /** A claude.ai artifact link opening in a new tab; any other URL is plain text (a result is not trusted). */
 function ArtifactLink({ url }: { url: string }) {
   const t = useT();
@@ -666,14 +609,6 @@ function EditDiff({ call, result }: { call: ToolCall; result?: ToolResult }) {
   );
 }
 
-/** Rows the unified diff will have: changed lines plus up to 3 context lines around them (never more than both sides together). */
-function skeletonRows(tool: string, input: unknown, files: { oldFile: { contents: string }; newFile: { contents: string } }) {
-  const both = lineCount(files.oldFile.contents) + lineCount(files.newFile.contents);
-  const s = diffStats(tool, input);
-  return s ? Math.min(both, s.added + s.removed + 6) : both;
-}
-const lineCount = (s: string) => (s ? s.split("\n").length - (s.endsWith("\n") ? 1 : 0) : 0);
-
 /** The Edit/Write diff of a tool input; `fallback` while the input is incomplete. Also used by the permission panel. */
 export function InputDiff({
   tool,
@@ -712,8 +647,6 @@ export function InputDiff({
     </div>
   );
 }
-
-const MAX_LINES = 20;
 
 /** Monospace output, cut to MAX_LINES lines until expanded. `plain`: Bash output, ANSI colors and no box of its own. `tail`: the cut keeps the last lines (live shell output). */
 function Lines({ id, text, error, plain = false, wrap = false, tail = false }: { id: string; text: string; error: boolean; plain?: boolean; wrap?: boolean; tail?: boolean }) {

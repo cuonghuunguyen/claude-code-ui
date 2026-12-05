@@ -1,51 +1,15 @@
 // Todo dock above the prompt box: the latest TodoWrite list (OpenCode session-todo-dock), on AI Elements `task`.
-import type { SessionState, TodoItem } from "@claude-ui/protocol";
+import type { TodoItem } from "@claude-ui/protocol";
 import { CheckIcon, ChevronDownIcon } from "lucide-react";
 import { useState } from "react";
 import { Task, TaskItem, TaskTrigger } from "@/components/ai-elements/task";
 import { CollapsibleContent } from "@/components/ui/collapsible";
 import { cn } from "@/lib/utils";
 import { todoSummary } from "./tools.ts";
-import { t as tr } from "./i18n.ts";
 import { useT } from "./i18n-react.ts";
+import { loadOpen, saveOpen, showTodoDock, statusText } from "./todo-dock-logic.ts";
 
-/**
- * OpenCode shows the dock only while the session works or waits for an answer, and hides it once all items are done.
- * `blocked` = a permission or question panel is open: OpenCode hides the whole composer region then, dock included.
- */
-export const showTodoDock = (state: SessionState, items: TodoItem[], blocked: boolean) =>
-  !blocked && (state === "running" || state === "needs_input") && items.some((i) => i.status !== "completed");
-
-// Collapsed or not, kept per browser across reloads.
-const COLLAPSED_KEY = "claude-ui.todoDockCollapsed";
-const loadOpen = () => {
-  try {
-    return localStorage.getItem(COLLAPSED_KEY) !== "1";
-  } catch {
-    return true;
-  }
-};
-const saveOpen = (open: boolean) => {
-  try {
-    if (open) localStorage.removeItem(COLLAPSED_KEY);
-    else localStorage.setItem(COLLAPSED_KEY, "1");
-  } catch {
-    // Storage blocked: the state lasts until the page reloads.
-  }
-};
-// Screen-reader status; the mark is aria-hidden and strikethrough is not announced.
-// Getters: the text is read at render time, in the language then current.
-export const statusText = {
-  get completed() {
-    return tr("session.todo.completed");
-  },
-  get in_progress() {
-    return tr("session.todo.inProgress");
-  },
-  get pending() {
-    return tr("session.todo.pending");
-  },
-};
+export { showTodoDock, statusText };
 
 export function Mark({ status }: { status: TodoItem["status"] }) {
   return (

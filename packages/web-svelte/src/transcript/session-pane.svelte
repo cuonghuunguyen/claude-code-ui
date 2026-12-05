@@ -1,13 +1,63 @@
 <script lang="ts">
-  import type { AgentLinks } from "@web/workers.ts";
-  import type { SearchHit, SessionInfo, ModelInfo, PermissionMode, Effort, RewindPreview, RewindMode, GitStatus } from "@claude-ui/protocol";
+  import { untrack } from "svelte";
+  import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
+  import { capabilitiesOf, engineOf, type Effort, type GitStatus, type ModelInfo, type Part, type PermissionMode, type PromptResult, type RewindMode, type RewindPreview, type SearchHit, type SessionInfo } from "@claude-ui/protocol";
   import type { PointDraft } from "@web/aside.ts";
-  import type { SessionView } from "@web/store.ts";
-  import type { Pending } from "@web/optimistic.ts";
-  import type { MediaLoader } from "@web/media.ts";
+  import { markOf, turnReplies, foldBriefTurns } from "@web/back-marks.ts";
+  import { clearing } from "@web/clear.ts";
+  import type { RequestError } from "@web/client.ts";
   import type { DialogName } from "@web/commands.ts";
+  import { bannerDiscussions, foldedTag, openDiscussion } from "@web/discussions.ts";
+  import { ENGINE_NAME } from "@web/engine-name.ts";
+  import { entryMention } from "@web/files.ts";
+  import type { MediaLoader } from "@web/media.ts";
+  import { restoreImages } from "@web/media.ts";
+  import { splitUploads } from "@web/mentions.ts";
+  import { pendingKey, unechoed, type Pending } from "@web/optimistic.ts";
+  import { pasteTagId, summarizePasted } from "@web/pasted-text.ts";
+  import { sessionArtifacts } from "@web/artifacts.ts";
+  import { signalItems, type SignalItem } from "@web/signal.ts";
+  import { awaitingPermission, bashRunning, pendingPermission, pendingQuestion, timeline, type SessionView } from "@web/store.ts";
+  import { totals } from "@web/status-totals.ts";
+  import { isEntriesDrag, readEntriesDrag } from "@web/tree-drag.ts";
+  import { inRun, isRunning, runOf } from "@web/agents-runs.ts";
+  import { showTodoDock } from "@web/todo-dock-logic.ts";
+  import { NO_LINKS, type AgentLinks } from "@web/workers.ts";
+  import { Conversation, ConversationContent, ConversationScrollButton } from "@/components/ai-elements/conversation";
+  import { AgentLinksContext, AllowDeniedContext, AlwaysAllowDeniedContext, ArtifactConnectedContext, ArtifactOpenedContext, ArtifactPreviewContext, ArtifactTabContext, ArtifactUrlContext, BackgroundShellContext, CwdContext, FileImageContext, InlineMoveContext, LocalSettingsFileContext, MediaContext, OpenRunContext, SessionEngineContext, StopRunContext } from "@/lib/context";
+  import { back } from "@/lib/runes/back-marks.svelte";
+  import { discussions } from "@/lib/runes/discussions.svelte";
+  import { hideOnScroll } from "@/lib/runes/hide-on-scroll.svelte";
+  import { t } from "@/lib/runes/i18n.svelte";
+  import { phone } from "@/lib/runes/narrow.svelte";
+  import { sendMode } from "@/lib/runes/send-mode.svelte";
+  import AddonBands from "@/markdown/addon-bands.svelte";
+  import AsideAsk from "./aside-ask.svelte";
+  import AgentsButton from "./agents.svelte";
+  import NotPromptable from "./agents-not-promptable.svelte";
+  import SubagentBar from "./agents-subagent-bar.svelte";
+  import BackPanel from "./back-panel.svelte";
+  import DiscussionBanners from "./discussion-lazy-discussion-banners.svelte";
+  import RetryRow from "./retry-row.svelte";
+  import SessionPaneHeader from "./session-pane-header.svelte";
+  import SessionPaneRow from "./session-pane-row.svelte";
+  import { escapeStops, openRun, revealEffects } from "./session-pane.svelte.ts";
+  import { modesOf, noticeMarker } from "./session-pane.ts";
+  import type { BackRequest } from "./session-pane.types.ts";
+  import Timeline from "./timeline.svelte";
+  import PendingMessage from "./timeline-pending-message.svelte";
+  import ThinkingRow from "./timeline-thinking-row.svelte";
+  import { timelineKey } from "./timeline.ts";
+  import VirtualTimeline from "./virtual-timeline.svelte";
   import type { ArtifactPreviewLoader } from "./artifact-tab.types.ts";
+  import ContinueDock from "../composer/continue-dock.svelte";
+  import ModePicker from "../composer/toolbar-mode-picker.svelte";
   import type { PermissionAnswer } from "../composer/permission.types.ts";
+  import PermissionPanel from "../composer/permission.svelte";
+  import PromptBox from "../composer/prompt-box.svelte";
+  import QuestionPanel from "../composer/question.svelte";
+  import QueueChips from "../composer/queue-chips.svelte";
+  import StatusBar from "../composer/status-bar.svelte";
 
   interface Props {
     /** Split view: only the active split stops its turn on Esc. */
@@ -47,7 +97,7 @@
     revealRun?: string;
     onRunRevealed?: () => void;
     /** back.set / back.done / back.brief of this session's marks. */
-    onBack?: (m: { type: "back.set" | "back.done" | "back.brief"; sessionId: string; partId: string } & Record<string, unknown>) => Promise<unknown>;
+    onBack?: BackRequest;
     /** Discussion mode (docs/spec.md "Discussion mode"): undefined where the session cannot fork. `request` sends a discussion.* message for this session. */
     onDiscussion?: (m: Record<string, unknown>) => Promise<unknown>;
     onDiscussStart?: (draft: PointDraft) => void;
@@ -121,8 +171,474 @@
     docked?: boolean;
   }
 
-  let { active, place, coordinator, scrollKey, run, onOpenRun, links, onOpenSession, onStopRun, onBackgroundShell, canMoveInline, onAllowDenied, onAlwaysAllowDenied, onLocalSettingsFile, insert, onInserted, rewindTo, onRewindShown, revealHit, onRevealShown, revealBack, onBackRevealed, revealRun, onRunRevealed, onBack, onDiscussion, onDiscussStart, onOpenPoint, onNotice, onLoadOlder, loadingOlder, session, view, pending, models, modelsError, onModelsRetry, onModelsConnect, onModel, onMode, onAgent, onRetryAgents, onEffort, onUpload, onPrompt, onQueue, onDequeue, onSendQueued, onBash, onSearch, onInterrupt, onCancelContinue, onRewindPreview, onRewind, onMedia, onFileImage, onArtifactPreview, onArtifactTab, onRespond, onAnswer, connected, onGitStatus, onDialog, onShells, onAside, onQuickCompact, quickCompacting, aside, docked, signalOnly }: Props = $props();
-  void [active, place, coordinator, scrollKey, run, onOpenRun, links, onOpenSession, onStopRun, onBackgroundShell, canMoveInline, onAllowDenied, onAlwaysAllowDenied, onLocalSettingsFile, insert, onInserted, rewindTo, onRewindShown, revealHit, onRevealShown, revealBack, onBackRevealed, revealRun, onRunRevealed, onBack, onDiscussion, onDiscussStart, onOpenPoint, onNotice, onLoadOlder, loadingOlder, session, view, pending, models, modelsError, onModelsRetry, onModelsConnect, onModel, onMode, onAgent, onRetryAgents, onEffort, onUpload, onPrompt, onQueue, onDequeue, onSendQueued, onBash, onSearch, onInterrupt, onCancelContinue, onRewindPreview, onRewind, onMedia, onFileImage, onArtifactPreview, onArtifactTab, onRespond, onAnswer, connected, onGitStatus, onDialog, onShells, onAside, onQuickCompact, quickCompacting, aside, docked, signalOnly];
+
+  /**
+   * A mounted session tab (React SessionPane in App.tsx). Svelte props are reactive, so React's memo boundary and `useStableProps` forwarders are not needed.
+   * The contexts of the cards are set once; a callback that is absent at mount (no Run in background button, no Allow and retry) stays absent (React re-renders the providers).
+   */
+  let {
+    active = true,
+    place,
+    coordinator,
+    scrollKey,
+    run,
+    onOpenRun = () => {},
+    links = NO_LINKS,
+    onOpenSession = () => {},
+    onStopRun = async () => {},
+    onBackgroundShell,
+    canMoveInline,
+    onAllowDenied,
+    onAlwaysAllowDenied,
+    onLocalSettingsFile,
+    insert,
+    onInserted,
+    rewindTo,
+    onRewindShown,
+    revealHit,
+    onRevealShown,
+    revealBack,
+    onBackRevealed,
+    revealRun,
+    onRunRevealed,
+    onBack,
+    onDiscussion,
+    onDiscussStart,
+    onOpenPoint,
+    onNotice,
+    onLoadOlder,
+    loadingOlder,
+    session,
+    view,
+    pending,
+    models,
+    modelsError,
+    onModelsRetry,
+    onModelsConnect,
+    onModel,
+    onMode,
+    onAgent,
+    onRetryAgents,
+    onEffort,
+    onUpload,
+    onPrompt,
+    onQueue,
+    onDequeue,
+    onSendQueued,
+    onBash,
+    onSearch,
+    onInterrupt,
+    onCancelContinue,
+    onRewindPreview,
+    onRewind,
+    onMedia,
+    onFileImage,
+    onArtifactPreview,
+    onArtifactTab,
+    onRespond,
+    onAnswer,
+    connected,
+    onGitStatus,
+    onDialog,
+    onShells,
+    onAside,
+    onQuickCompact,
+    quickCompacting = false,
+    aside = false,
+    docked = false,
+    signalOnly = false,
+  }: Props = $props();
+
+  type UserTextPart = Extract<Part, { type: "user_text" }>;
+  const isPhone = phone();
+  const sendModeSetting = sendMode();
+  const backMarks = back();
+  const discussionsAll = discussions();
+
+  // Forwarders to the latest prop: the contexts are set once, the props change.
+  const forward = <F extends (...a: never[]) => unknown>(get: () => F | undefined) => ((...a: Parameters<F>) => get()!(...a)) as F;
+  const given = <F,>(get: () => F | undefined, make: () => F) => (untrack(get) ? make() : undefined);
+
+  const current = $derived(runOf(view, run));
+  const pendingPart = $derived(pendingPermission(view));
+  const pendingAsk = $derived(pendingQuestion(view));
+  // In a subagent view only a request from inside that run replaces the notice; the session view shows every one.
+  const permission = $derived(pendingPart && (!current || inRun(view, pendingPart.toolUseId, current.id)) ? pendingPart : undefined);
+  const question = $derived(pendingAsk && (!current || inRun(view, pendingAsk.toolUseId, current.id)) ? pendingAsk : undefined);
+  const caps = $derived(capabilitiesOf(session));
+  const engine = $derived(engineOf(session));
+  const modeNow = $derived(view.permissionMode ?? session.permissionMode);
+  const modesNow = $derived(modesOf(session.permissionModes, view.model ?? session.model, models, caps));
+  // Waiting for a permission answer is part of the running turn.
+  const turnRunning = $derived(view.state === "running" || view.state === "needs_input");
+  // Idle while a background subagent of an OpenCode session runs (GH-1014; Claude's idle Stop does not end background work): Stop, Esc and the Stop button end it; the box still takes prompts.
+  const backgroundOnly = $derived(view.state === "idle" && !!view.working && !view.externalTurn && engine === "opencode");
+  const isClearing = $derived(clearing(view, pending) || quickCompacting);
+  // A bash mode command runs: Stop and Esc kill it.
+  const shellRunning = $derived(bashRunning(view));
+  // Stop agent of the shown run: pending until the run ends, or the request's error next to the button.
+  let stop = $state.raw<{ run: string; error?: string }>();
+  const stopRun = (id: string) => {
+    stop = { run: id };
+    onStopRun(id).catch((e: Error) => (stop = { run: id, error: e.message }));
+  };
+  const stopOf = $derived(current && stop?.run === current.id ? stop : undefined);
+
+  // Esc stops the turn, like Claude Code; in a subagent view it stops only that run, like Stop agent.
+  const escStops = $derived(current ? isRunning(current) && !(stopOf && !stopOf.error) : turnRunning || shellRunning || backgroundOnly);
+  escapeStops({ stops: () => escStops, active: () => active, aside: () => aside, docked: () => docked, sessionId: () => session.id, onEscape: () => (current ? stopRun(current.id) : onInterrupt()) });
+
+  let rewinding = $state<string>();
+  /** A rewind request is in flight (the daemon takes no shell command meanwhile). */
+  let rewindRunning = $state(false);
+  // Palette Rewind: the timeline scrolls to the message first (it can be outside the rendered window), then its panel opens.
+  let reveal = $state.raw<{ key: string }>();
+  $effect(() => {
+    const id = rewindTo;
+    if (!id) return;
+    untrack(() => {
+      reveal = { key: id };
+      rewinding = id;
+      onRewindShown?.();
+    });
+  });
+  const items = $derived(timeline(view));
+  const baseItems = $derived<SignalItem[]>(signalOnly ? signalItems(items, (c) => awaitingPermission(view).has(c.toolUseId)) : items);
+  // GH-622: a brief turn (tagged prompt) shows as one collapsed row; its own text and tools are folded into it.
+  const folded = $derived(foldBriefTurns(baseItems));
+  const shownItems = $derived(folded.items);
+  // Turn-end replies (Discussion mode): the reply row is wrapped for highlights and the selection button, whatever follows it (the turn's result footer).
+  const replies = $derived(turnReplies(shownItems, view.state === "running" || view.state === "needs_input" || !!view.externalTurn));
+  const discussion = $derived(onDiscussion && onDiscussStart && onOpenPoint ? { request: onDiscussion, onStart: onDiscussStart, onOpenPoint } : undefined);
+  // A mark whose reply is gone (rewind, /clear) shows at the end of the timeline once every page is loaded.
+  const orphans = $derived(view.older ? [] : (backMarks.current[session.id] ?? []).filter((m) => !view.parts.has(m.partId)));
+  revealEffects({
+    view: () => view,
+    items: () => items,
+    loadingOlder: () => loadingOlder,
+    onLoadOlder: () => onLoadOlder,
+    revealBack: () => revealBack,
+    onBackRevealed: () => onBackRevealed,
+    revealRun: () => revealRun,
+    onRunRevealed: () => onRunRevealed,
+    revealHit: () => revealHit,
+    onRevealShown: () => onRevealShown,
+    reveal: (key) => (reveal = { key }),
+    openRun,
+  });
+  // Reasoning text stays hidden (OpenCode default); this row shows the turn (or the shown run) is working.
+  // GH-133: a sent prompt shows its bubble and the Thinking row before the daemon's own state arrives.
+  const shownPending = $derived(current ? [] : unechoed(pending, view));
+  // GH-683: while OpenCode waits to retry a failed model call, the retry line (why, and when) stands in for Thinking.
+  const thinking = $derived((view.state === "running" && (!current || current.status === "running")) || shownPending.length > 0);
+  const showsRetry = $derived(!!view.retry && view.state === "running" && !current);
+  const thinkingTurn = $derived(shownPending.length ? shownPending[shownPending.length - 1]!.key : [...view.order].reverse().find((pid) => view.parts.get(pid)?.type === "user_text"));
+  let draft = $state.raw<{ text: string; images: string[] }>();
+  // A queued message taken back (Edit) or an error of a chip action: the prompt box shows it once per key.
+  let takeBack = $state.raw<{ key: string; text: string; images: string[]; bash?: boolean; error?: string }>();
+  const chipAction = (id: string, how: "edit" | "delete" | "send") => {
+    const fail = (e: Error) => {
+      // Delete and Send now of an item that is gone: nothing to report, nothing to change in the box.
+      const gone = (e as RequestError).code === "unknown_item";
+      if (gone && how !== "edit") return;
+      takeBack = { key: pendingKey(), text: "", images: [], error: gone ? t("app.prompt.alreadySent") : t(how === "send" ? "app.prompt.sendNowFailed" : how === "edit" ? "app.prompt.editFailed" : "app.prompt.deleteFailed", { message: e.message }) };
+    };
+    if (how === "send") return void onSendQueued?.(id).catch(fail);
+    void onDequeue?.(id).then((r) => how === "edit" && (takeBack = { key: pendingKey(), text: r.text, images: r.images, bash: r.bash }), fail);
+  };
+  /** Discussion mode: while one is active on this session a normal message (not a slash command) ends it and is carried in the announce turn. */
+  const openD = $derived(discussion ? openDiscussion(discussionsAll.current, session.id) : undefined);
+  const endsDiscussion = (text: string) => !!discussion && openD?.state === "active" && !text.trimStart().startsWith("/");
+  const carryToDiscussion = (text: string, images: string[]) => discussion!.request({ type: "discussion.end", sessionId: session.id, id: openD!.id, carry: { text, images } }) as Promise<PromptResult | undefined>;
+  let prompt = $state<HTMLTextAreaElement | null>(null);
+  let dock = $state<HTMLDivElement>();
+  // Phone: scrolling up through an idle transcript hides the prompt dock for reading space; scrolling down or the end brings it back (GH-166).
+  // Never while a turn or shell runs (Stop), a panel waits for an answer, or the dock has focus (typing).
+  let card = $state<HTMLElement | null>(null);
+  $effect(() => void (card = dock?.parentElement ?? null));
+  let dockFocused = $state(false);
+  const artifactOpened = new Set<string>(); // the card previews this session shows (ArtifactOpenedContext)
+  const parts = $derived(view.parts);
+  const aux = $derived(view.aux);
+  const artifactUrls = $derived.by(() => {
+    void [parts, aux];
+    return new Map(untrack(() => sessionArtifacts(view)).flatMap((r) => (r.url && r.previewable ? [[r.url, r.partId] as const] : [])));
+  });
+  const dockHidden = hideOnScroll(
+    () => card,
+    () => isPhone.current,
+    () => turnRunning || shellRunning || !!permission || !!question || !!current || dockFocused,
+  );
+  // GH-707: rows dragged from the Files tab onto the timeline or anywhere in the pane go to this pane's prompt box (none: not a drop target).
+  const promptable = $derived(!permission && !question && !current);
+  let treeDrop = $state<string>();
+  let treeRing = $state(false);
+  const paneDrag = {
+    ondragover: (e: DragEvent) => {
+      if (!promptable || !e.dataTransfer || !isEntriesDrag(e.dataTransfer)) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "copy";
+      treeRing = true;
+    },
+    ondragleave: (e: DragEvent) => !(e.relatedTarget instanceof Node && (e.currentTarget as Node).contains(e.relatedTarget)) && (treeRing = false),
+    ondrop: (e: DragEvent) => {
+      treeRing = false;
+      if (!promptable || e.defaultPrevented || !e.dataTransfer || !isEntriesDrag(e.dataTransfer)) return;
+      e.preventDefault();
+      const entries = readEntriesDrag(e.dataTransfer);
+      if (entries) treeDrop = entryMention(entries, session.cwd);
+    },
+  };
+
+  const rewindRun = async (prompt: UserTextPart, mode: RewindMode) => {
+    // Images a snapshot or page left out load before the rewind (it drops the prompt from the daemon). One that fails to load
+    // stops the rewind with a notice in the panel: the image would be lost for good.
+    const images = mode === "code" ? [] : await restoreImages(prompt.images, prompt.id, onMedia);
+    rewindRunning = true;
+    try {
+      await onRewind(prompt.id, mode);
+    } finally {
+      rewindRunning = false;
+    }
+    rewinding = undefined;
+    // Conversation modes: the original prompt goes back into the prompt box.
+    if (mode !== "code") draft = { text: prompt.text, images };
+  };
+
+  // Contexts of the cards of this session.
+  MediaContext.set(given(() => onMedia, () => forward(() => onMedia)));
+  FileImageContext.set(given(() => onFileImage, () => forward(() => onFileImage)));
+  ArtifactPreviewContext.set(given(() => onArtifactPreview, () => forward(() => onArtifactPreview)));
+  ArtifactConnectedContext.set({ get current() { return connected; } });
+  ArtifactOpenedContext.set(artifactOpened);
+  ArtifactTabContext.set(given(() => onArtifactTab, () => forward(() => onArtifactTab)));
+  ArtifactUrlContext.set({ get current() { return artifactUrls; } });
+  CwdContext.set({ get current() { return session.cwd; } });
+  OpenRunContext.set((id) => onOpenRun(id));
+  StopRunContext.set((id) => onStopRun(id));
+  BackgroundShellContext.set(given(() => onBackgroundShell, () => forward(() => onBackgroundShell)));
+  InlineMoveContext.set({ get current() { return !!canMoveInline; } });
+  SessionEngineContext.set({ get current() { return engine; } });
+  AllowDeniedContext.set(given(() => onAllowDenied, () => forward(() => onAllowDenied)));
+  AlwaysAllowDeniedContext.set(given(() => onAlwaysAllowDenied, () => forward(() => onAlwaysAllowDenied)));
+  LocalSettingsFileContext.set(given(() => onLocalSettingsFile, () => forward(() => onLocalSettingsFile)));
+  AgentLinksContext.set({ get links() { return links; }, get onOpenSession() { return onOpenSession; } });
 </script>
 
-<div data-stub="session-pane"></div>
+{#snippet modePicker()}
+  <ModePicker mode={modeNow} modes={modesNow} {onMode} shortcut={false} />
+{/snippet}
+
+{#snippet thinkingRow()}
+  {#if showsRetry}
+    <RetryRow retry={view.retry!} class="mt-3" />
+  {:else}
+    <ThinkingRow class={shownPending.length ? "mt-3" : ""} turn={thinkingTurn} />
+  {/if}
+{/snippet}
+
+{#snippet footer()}
+  {#each orphans as m (m.partId)}
+    <BackPanel sessionId={session.id} mark={m} gone stale={0} held={view.queue?.held} request={(m2) => onBack!(m2)} {onNotice} />
+  {/each}
+  {#each shownPending as p, i (p.key)}
+    <PendingMessage {p} {view} index={shownItems.length + i} />
+  {/each}
+  {#if thinking}{@render thinkingRow()}{/if}
+{/snippet}
+
+{#snippet renderRow(item: SignalItem, index: number)}
+  <SessionPaneRow
+    {item}
+    {index}
+    items={shownItems}
+    {session}
+    {view}
+    {coordinator}
+    {turnRunning}
+    answers={folded.answers}
+    {replies}
+    {discussion}
+    discussionsAll={discussionsAll.current}
+    backMarks={backMarks.current}
+    {onBack}
+    {onNotice}
+    {rewinding}
+    onRewinding={(id) => (rewinding = id)}
+    {onRewindPreview}
+    onRewindRun={rewindRun}
+  />
+{/snippet}
+
+<div class="contents" role="presentation" {...paneDrag}>
+  {#if current}
+    <SubagentBar {view} run={current} onOpen={onOpenRun} />
+  {:else if !isPhone.current}
+    <SessionPaneHeader {session} {view} {place} />
+  {/if}
+  {#if current}
+    {#key `${scrollKey}:${current.id}`}
+      <Conversation class="flex-1">
+        <ConversationContent class="timeline mx-auto w-full max-w-[800px] 2xl:max-w-[1000px]">
+          <Timeline {view} parentId={current.id} />
+          {#if thinking}{@render thinkingRow()}{/if}
+        </ConversationContent>
+        <ConversationScrollButton />
+      </Conversation>
+    {/key}
+  {:else}
+    {#key scrollKey}
+      <VirtualTimeline
+        items={shownItems}
+        itemKey={timelineKey}
+        {reveal}
+        sticky={(item) => {
+          if (item.kind !== "part" || item.part.type !== "user_text" || foldedTag(item.part.text) || (coordinator && noticeMarker(item.part.text))) return;
+          const { text } = splitUploads(summarizePasted(item.part.text));
+          const n = item.part.images.length;
+          const label = text || `${n} image${n === 1 ? "" : "s"}`;
+          return { label, content: n && text ? `${text} (${n} image${n === 1 ? "" : "s"})` : label };
+        }}
+        onJump={() => {
+          if (window.matchMedia?.("(pointer: coarse)").matches) return;
+          // A permission or question panel replaces the prompt box: its first option or action is the target (a question's Dismiss stops the turn, so it is never first).
+          (prompt ?? dock?.querySelector<HTMLElement>("form input[type=radio], form input[type=checkbox], form button"))?.focus();
+        }}
+        footer={shownPending.length > 0 || thinking || orphans.length > 0 ? footer : undefined}
+        onReachTop={view.older && onLoadOlder ? (user) => onLoadOlder({ user }) : undefined}
+        {loadingOlder}
+        renderItem={renderRow}
+      />
+    {/key}
+  {/if}
+  <div
+    bind:this={dock}
+    class="relative mx-auto flex w-full max-w-3xl flex-col gap-2 p-4 max-sm:px-2 max-sm:py-2 {dockHidden.current ? 'hidden' : ''}"
+    data-hidden={dockHidden.current || undefined}
+    onfocusin={() => (dockFocused = true)}
+    onfocusout={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && (dockFocused = false)}
+  >
+    {#if !current}
+      <QueueChips
+        items={view.queue?.items ?? []}
+        held={view.queue?.held}
+        bashWait={view.externalTurn || view.working
+          ? t("app.prompt.bashWaitCli")
+          : rewindRunning
+            ? t("app.prompt.bashWaitRewind")
+            : shellRunning
+              ? t("app.prompt.bashWaitShell")
+              : turnRunning || isClearing
+                ? t("app.prompt.bashWaitTurn")
+                : undefined}
+        onSendNow={(id) => chipAction(id, "send")}
+        onEdit={(id) => chipAction(id, "edit")}
+        onDelete={(id) => chipAction(id, "delete")}
+        onEmpty={() => prompt?.focus()}
+      />
+    {/if}
+    <!-- Discussion mode: every Discussion that is active, waiting for its send or holding a typed message; above the panels so a pending permission card does not hide End and Cancel. -->
+    {#if discussion}
+      <DiscussionBanners
+        discussions={bannerDiscussions(discussionsAll.current, session.id)}
+        queue={view.queue?.items}
+        request={(m) => discussion.request({ ...m, sessionId: session.id })}
+        {onNotice}
+        onCancelQueued={(id) => chipAction(id, "edit")}
+        onTakeBack={(text) => (takeBack = { key: pendingKey(), text, images: [] })}
+      />
+    {/if}
+    {#if (permission || (question && !question.detached)) && onAside && !aside}<AsideAsk {onAside} {insert} {onInserted} />{/if}
+    <!-- A coordinator's detached question (GH-851) holds no turn: the prompt box stays under its card, so /clear and other prompts still go (GH-1077). -->
+    {#if !permission && question?.detached}
+      {#key question.id}
+        <QuestionPanel part={question} onAnswer={(a, c) => onAnswer(question.requestId, a, c)} onDismiss={() => onAnswer(question.requestId, {}, {})} mode={modePicker} />
+      {/key}
+    {/if}
+    {#if permission}
+      {#key permission.id}
+        <PermissionPanel part={permission} onRespond={(a) => onRespond(permission.requestId, a)} mode={modePicker} onStop={onInterrupt} />
+      {/key}
+    {:else if question && !question.detached}
+      {#key question.id}
+        <QuestionPanel part={question} onAnswer={(a, c) => onAnswer(question.requestId, a, c)} onDismiss={onInterrupt} mode={modePicker} />
+      {/key}
+    {:else if current}
+      <NotPromptable {view} run={current} onOpen={onOpenRun} onStop={stopRun} stopping={!!stopOf && !stopOf.error} error={stopOf?.error} />
+    {:else}
+      {#if view.continueAt !== undefined}<ContinueDock at={view.continueAt} onCancel={() => onCancelContinue?.()} />{/if}
+      <AddonBands sessionId={session.id} session={view} />
+      <PromptBox
+        draftKey={session.id}
+        pasteTag={pasteTagId(session.id)}
+        cwd={session.cwd}
+        commands={view.commands}
+        {onDialog}
+        {onAside}
+        {onQuickCompact}
+        {models}
+        modelFooter={modelsError !== undefined || onModelsConnect ? { error: modelsError, onRetry: () => onModelsRetry?.(), onConnect: () => onModelsConnect?.() } : undefined}
+        model={view.model ?? session.model}
+        {onModel}
+        effort={view.effort ?? session.effort}
+        {onEffort}
+        mode={modeNow}
+        modes={modesNow}
+        {caps}
+        {onMode}
+        agent={view.agent ?? session.agent}
+        agentList={view.agents}
+        subagents={view.subagents}
+        {onAgent}
+        agentsFailed={view.agentsFailed}
+        {onRetryAgents}
+        {onUpload}
+        onPrompt={(text, images) =>
+          (endsDiscussion(text) ? carryToDiscussion(text, images) : onPrompt(text, images)).then((r) => {
+            // /undo (OpenCode): the reply carries the undone prompt; it goes back into the box as the rewind panel's does.
+            const d = (r as PromptResult | undefined)?.draft;
+            if (d) draft = d;
+            return r;
+          })}
+        onQueue={onQueue && ((text, images) => (endsDiscussion(text) ? carryToDiscussion(text, images).then(() => undefined) : onQueue(text, images)))}
+        {takeBack}
+        onTaken={() => ((takeBack = undefined), (draft = undefined))}
+        onBash={caps.shell ? onBash : undefined}
+        {onSearch}
+        insert={treeDrop ?? insert}
+        onInserted={() => (treeDrop !== undefined ? (treeDrop = undefined) : onInserted())}
+        {treeRing}
+        {draft}
+        state={connected ? (turnRunning ? (view.state as "running" | "needs_input") : shellRunning || backgroundOnly ? "running" : "idle") : "disconnected"}
+        {onInterrupt}
+        usage={view.contextUsage}
+        stats={totals(view)}
+        todos={showTodoDock(view.state, view.todos, false) ? view.todos : undefined}
+        blocked={view.externalTurn ? t("app.prompt.blockedCli") : quickCompacting ? t("app.prompt.blockedCompacting") : isClearing ? t("app.prompt.blockedClearing") : undefined}
+        queueing={!view.externalTurn && isClearing}
+        blockedIcon={!view.externalTurn && isClearing ? blockedIcon : undefined}
+        agents={agentsButton}
+        label={t("app.prompt.label")}
+        bind:inputRef={prompt}
+        placeholder={isPhone.current
+          ? turnRunning
+            ? t("app.prompt.working", { engine: ENGINE_NAME[engine] })
+            : t("app.prompt.ask", { engine: ENGINE_NAME[engine] })
+          : turnRunning
+            ? onQueue
+              ? t(sendModeSetting.current === "queue" || caps.steering === false ? "app.prompt.workingQueue" : "app.prompt.workingSteerQueue", { engine: ENGINE_NAME[engine] })
+              : t("app.prompt.workingSteer", { engine: ENGINE_NAME[engine] })
+            : t("app.prompt.askFull", { engine: ENGINE_NAME[engine] })}
+      />
+    {/if}
+    <StatusBar {view} git={onGitStatus} {onShells} sessionId={session.id} />
+  </div>
+</div>
+
+{#snippet blockedIcon()}
+  <LoaderCircleIcon aria-hidden="true" class="size-4 shrink-0 animate-spin text-muted-foreground motion-reduce:animate-none" />
+{/snippet}
+
+{#snippet agentsButton()}
+  <AgentsButton {view} onOpen={onOpenRun} />
+{/snippet}
