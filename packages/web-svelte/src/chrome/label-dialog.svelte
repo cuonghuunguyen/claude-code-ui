@@ -1,7 +1,9 @@
 <script lang="ts">
   import type { Label } from "@claude-ui/protocol";
+  import { Dialog } from "@/components/ui/dialog";
+  import Body from "./label-dialog-body.svelte";
 
-  interface Props {
+  type Props = {
     open: boolean;
     title: string;
     /** Placeholder of the name: the folder name or the machine's own name. */
@@ -16,10 +18,12 @@
     iconMax?: number;
     /** Where the focus goes on close (default: the element that opened the dialog). A dialog opened over another one returns it to its button. */
     finalFocus?: () => HTMLElement | null;
-  }
-
+  };
   let { open, title, fallbackName, label, onSave, onClose, iconPx, iconMax, finalFocus }: Props = $props();
-  void [open, title, fallbackName, label, onSave, onClose, iconPx, iconMax, finalFocus];
 </script>
 
-<div data-stub="label-dialog"></div>
+<Dialog bind:open={() => open, (o) => !o && onClose()}>
+  {#if open}
+    <Body {title} {fallbackName} {label} {onSave} {onClose} {iconPx} {iconMax} {finalFocus} />
+  {/if}
+</Dialog>
