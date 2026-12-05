@@ -367,6 +367,9 @@ export function createPanels(app: App): PanelsSlice {
   });
 
   return {
+    resetPaneTabs() {
+      paneTabs = {};
+    },
     get layout() {
       return layoutNow;
     },

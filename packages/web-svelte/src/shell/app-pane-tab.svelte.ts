@@ -221,6 +221,9 @@ export function createPaneTab(app: App): PaneTabSlice {
     get fileFocus() {
       return fileFocus;
     },
+    set fileFocus(v) {
+      fileFocus = v;
+    },
     get artTitles() {
       return artTitles;
     },

@@ -4,38 +4,11 @@
 import { EMPTY_ADDONS, type AddonApi } from "@web/addons.ts";
 import { loadDraft, saveDraft } from "@web/drafts.ts";
 import { announceDraft } from "@web/use-draft.ts";
-import type { App, AddonsSlice, AlertsSlice, AsidesSlice, CacheSlice, CmdsSlice, DocksSlice, GuideSlice, SplitSlice } from "./app-types.ts";
+import type { App, AddonsSlice, AlertsSlice, AsidesSlice, CacheSlice, CmdsSlice, GuideSlice } from "./app-types.ts";
 
 const noop = () => {};
 /** A slice with the members the earlier slices read; the rest is undefined until its slice is built. */
 const neutral = <T>(o: Partial<T>) => o as T;
-
-/** Docks and drag and drop (S6). */
-export function stubDocks(_app: App): DocksSlice {
-  return neutral<DocksSlice>({ drag: undefined, dropAt: undefined, stripDrag: undefined, stripOver: false, sideEl: null, bottomEl: null, dockedVisible: [], dockedHere: () => [], dockSelOf: () => undefined, resetPanes: noop, dropCls: () => "", dragging: () => false, takes: () => () => false, dropTab: noop, dropPane: () => noop, dockedProps: () => ({ sessions: [], activeSession: undefined, onSelectSession: noop, onSessionCommand: noop }), tabDrop: () => ({ accepts: () => false, onDropTab: noop, onDragDocked: noop }), move: () => undefined, dockSession: noop, dockCtl: () => ({ viewer: noop, plan: noop, link: noop, quote: noop }) });
-}
-
-/** Split view (S6): the active tab shows alone. */
-export function stubSplit(app: App): SplitSlice {
-  return neutral<SplitSlice>({
-    areaEl: null,
-    fits: () => true,
-    splitFits: true,
-    splitCramped: false,
-    splitOn: false,
-    splitShown: false,
-    drawnRatio: 0.5,
-    get visibleIds() {
-      return app.ws.activeId ? [app.ws.activeId] : [];
-    },
-    onScreen: (id) => id === app.ws.activeId,
-    inSplit: () => false,
-    focusSplit: noop,
-    splitTab: noop,
-    showInSplit: noop,
-    joinSplits: noop,
-  });
-}
 
 /** Asides, discussions, quick compact, back marks (S7). */
 export function stubAsides(_app: App): AsidesSlice {

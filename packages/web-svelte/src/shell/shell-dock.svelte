@@ -1,6 +1,6 @@
 <script lang="ts">
   // The inside of the side panel (`sidePanel` snippet) and the bottom panel (`terminal` snippet): the dock header and the slots of the panes the area holds (App.tsx 4070-4090, 4823-4848).
-  // The pane contents render once in `shell-pane-hosts.svelte`; each host sits in the slot of the area that holds the pane. Docked session bodies come with S6.
+  // The pane contents render once in `shell-pane-hosts.svelte`; each host sits in the slot of the area that holds the pane. Docked session bodies follow the panes.
   import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
   import ChevronUpIcon from "@lucide/svelte/icons/chevron-up";
   import SquareTerminalIcon from "@lucide/svelte/icons/square-terminal";
@@ -14,6 +14,7 @@
   import { keymap } from "@/lib/runes/keymap.svelte";
   import { t } from "@/lib/runes/i18n.svelte";
   import { useApp } from "./app-context.ts";
+  import ShellDockedBody from "./shell-docked-body.svelte";
 
   let { area }: { area: DockArea } = $props();
   const app = useApp();
@@ -61,4 +62,7 @@
 />
 {#each panes as p (p)}
   <PaneSlot host={pn.hosts[p]} />
+{/each}
+{#each app.docks.dockedHere(area) as id (app.ws.tabKeys[id] ?? id)}
+  <ShellDockedBody {id} {area} />
 {/each}

@@ -18,6 +18,7 @@ import type { Area, DockArea, PaneId, Layout } from "@web/layout.ts";
 import type { parseRef } from "@web/pane-ref.ts";
 import type { Drag, DropCtx, MainDrop } from "@web/pane-drop.ts";
 import type { Split, SplitDir, SplitRefusal, DropZone } from "@web/split.ts";
+import type { DropState } from "@web/split-drop.ts";
 import type { OpenViewer, ViewerState } from "@web/viewer.ts";
 import type { OpenExternal } from "@web/open-external-menu.ts";
 import type { AsideState, PointDraft } from "@web/aside.ts";
@@ -196,7 +197,7 @@ export interface PanelsSlice { // S4, app-panels.svelte.ts
   readonly panelView: SessionView | undefined; readonly panelCwd: string | undefined; readonly panelPlan: ReturnType<typeof import("@web/viewer.ts").latestPlan>;
   readonly panelHasArtifacts: boolean; readonly changedPaths: string[]; readonly changeCount: number; listedChanges: { id: string; n: number } | undefined;
   readonly repos: GitRepo[] | null | undefined; readonly repoList: RepoList | undefined; readonly isGit: boolean; readonly treeStamp: string | undefined; readonly gitChecked: string | undefined;
-  reloadRepos(): void; readonly graphCwd: string | undefined;
+  reloadRepos(): void; readonly graphCwd: string | undefined; resetPaneTabs(): void;
   areaPanes(a: DockArea): PaneId[]; selectable(a: DockArea): PaneId[]; activeOf(a: DockArea): PaneId | undefined;
   readonly sideShown: boolean; readonly bottomShown: boolean; readonly sideEmpty: boolean;
   shows(p: PaneId): boolean; inSight(p: PaneId): boolean; openArea(a: DockArea, v?: boolean): void; showSession(): void;
@@ -239,7 +240,7 @@ export interface DocksSlice { // S6, app-docks.svelte.ts
   dockSession(id: string, area: DockArea): void; undockSession(id: string): void;
   dockedHere(a: DockArea): string[]; dockSelOf(a: DockArea): string | undefined; readonly dockedVisible: string[];
   dockedProps(a: DockArea): { sessions: DockedSession[]; activeSession: string | undefined; onSelectSession: (id: string) => void; onSessionCommand: (id: string, c: DockedCommand) => void };
-  dockCtl(id: string): { viewer: OpenViewer; plan: () => void; link: (path: string, line?: number) => void; quote: (q: string) => void };
+  dockCtl(id: string): { viewer: OpenViewer; plan: () => void; link: (path: string, line?: number) => void; quote: (q: string) => void }; forgetCtl(id: string): void;
   readonly dropCtx: DropCtx; readonly dragged: Drag | undefined; dragging(a: DockArea): boolean; takes(a: DockArea): (e: { dataTransfer: DataTransfer | null }) => boolean;
   dropTab(a: DockArea, before?: PaneId): void; tabDrop(a: DockArea): { accepts: (e: { dataTransfer: DataTransfer | null }) => boolean | "before"; onDropTab: (e: unknown, before?: PaneId) => void; onDragDocked: (id?: string) => void };
   runMain(r: MainDrop | undefined): void; mainRefusal(d: Drag, zone: DropZone, over: number): SplitRefusal | undefined; stripDropOf(): MainDrop | undefined;
@@ -253,7 +254,7 @@ export interface SplitSlice { // S6, app-split.svelte.ts
   readonly visibleIds: string[];                                       // 761
   onScreen(id: string): boolean; inSplit(id: string): boolean;
   splitProps(id: string): { class: string; style: string; id: string; role: "group"; "aria-label": string; "data-testid": "split"; "data-active"?: ""; onpointerdowncapture: () => void; onfocuscapture: () => void };
-  readonly drop: { readonly state: { zone: string; refused?: SplitRefusal; box: string } | undefined };  // splitDrop rune state
+  readonly drop: { readonly state: DropState | undefined };           // splitDrop rune state
   focusSplit(id: string): void; splitTab(t: string, dir: SplitDir, before?: boolean): void; showInSplit(t: string, i: number): void; joinSplits(): void; focusSplitContent(t: string): void;
 }
 

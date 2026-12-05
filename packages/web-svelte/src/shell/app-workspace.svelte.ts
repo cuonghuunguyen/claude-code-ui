@@ -155,6 +155,7 @@ export function createWs(app: App): WsSlice {
   /** Closes the tab; the session stays in the sidebar. A live session is followed in the background only (its CLI closes after the idle time), any other is unsubscribed. */
   // The layout reads its own latest state: a close can run from a timer of an earlier render (a swipe's slide-out), after another close.
   function close(id: string): boolean | void {
+    app.docks.forgetCtl(id);
     if (kindOf(id) === "file") {
       if (!app.tabs.askDirtyFiles([id]).length) return false;
       if (app.panels.editors.get().tabs[pathOf(id)!]?.item) app.panels.editors.discard([pathOf(id)!]);

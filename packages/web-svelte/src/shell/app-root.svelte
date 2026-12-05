@@ -12,6 +12,7 @@
   import ShellFileDialogs from "./shell-file-dialogs.svelte";
   import ShellConfigDialogs from "./shell-config-dialogs.svelte";
   import ShellDock from "./shell-dock.svelte";
+  import ShellDropStrip from "./shell-drop-strip.svelte";
   import ShellDialogs from "./shell-dialogs.svelte";
   import ShellHeaderActions from "./shell-header-actions.svelte";
   import ShellMain from "./shell-main.svelte";
@@ -56,6 +57,8 @@
 {#snippet overlays()}<ShellConfigDialogs /><ShellFileDialogs />{/snippet}
 {#snippet sidePanel()}<ShellDock area="side" />{/snippet}
 {#snippet terminal()}<ShellDock area="bottom" />{/snippet}
+{#snippet sideDropStrip()}<ShellDropStrip area="side" />{/snippet}
+{#snippet bottomDropStrip()}<ShellDropStrip area="bottom" />{/snippet}
 {#snippet main()}<ShellMain />{/snippet}
 {#snippet mainExtra()}<ShellMainExtra />{/snippet}
 {#snippet toasts()}<ShellToasts />{/snippet}
@@ -96,6 +99,16 @@
     empty={app.ws.activeId !== NEW_TAB && app.ws.activeId !== FOCUS_TAB && !app.ws.mainShown}
     phase={app.ws.phase}
     justFinished={app.ws.justFinished}
+    split={app.ws.split ? { ...app.ws.split, ratio: app.split.drawnRatio } : undefined}
+    splitShown={app.split.splitShown}
+    onResizeSplit={(ratio) => void app.ws.store.dispatch({ type: "resizeSplit", ratio })}
+    sideDropClass={app.docks.dropCls("side")}
+    sideDropTarget={app.docks.dragging("side") && app.docks.dropAt?.area === "side"}
+    bottomDropClass={app.docks.dropCls("bottom")}
+    bottomDropTarget={app.docks.dragging("bottom") && app.docks.dropAt?.area === "bottom"}
+    bind:areaEl={app.split.areaEl}
+    bind:sideEl={app.docks.sideEl}
+    bind:bottomEl={app.docks.bottomEl}
     {tabs}
     {headerActions}
     {sidebar}
@@ -105,6 +118,8 @@
     {mainExtra}
     {sidePanel}
     {terminal}
+    {sideDropStrip}
+    {bottomDropStrip}
     {pairing}
     {toasts}
   />
