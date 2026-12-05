@@ -6,6 +6,7 @@
   import App from "../App.svelte";
   import PaneFallback from "@/components/app/lazy-dialog-pane-fallback.svelte";
   import Backdrop from "@/components/app/backdrop.svelte";
+  import { TooltipProvider } from "@/components/ui/tooltip";
   import Slots from "@/components/app/slots.svelte";
   import AddonEffects from "@/transcript/addon-effects.svelte";
   import { AddonApiContext, AddonCommandContext, AddonStatusContext, AddonsContext, AvatarColors, ClaudeLoginContext, OpenExternalContext, RunInTerminalContext, QuickCompactSourceContext, SideLabel, SideState, VisualizeContext, VisualizeReadContext } from "@/lib/context";
@@ -99,6 +100,7 @@
   {/await}
 {/snippet}
 
+<TooltipProvider>
 <Slots>
   <App
     connection={app.conn.status}
@@ -155,3 +157,4 @@
     {status}
   />
 </Slots>
+</TooltipProvider>

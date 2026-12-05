@@ -140,7 +140,7 @@ it("run sends one request at a time, then shows 'Removed 2, skipped 1' with the 
   });
   await click(check("wt:/x/ext"));
   await click(confirm());
-  await new Promise((r) => setTimeout(r, 60));
+  await vi.waitFor(() => expect(q("cleanup-summary")).not.toBeNull(), { timeout: 3000 });
   await settle();
   expect(max).toBe(1);
   expect(sent.filter((m) => !["worktree.status", "worktree.cached", "git.fetch", "worktree.cancel"].includes(m.type as string)).map((m) => m.type)).toEqual(["worker.remove", "worktree.remove", "worktree.remove"]);

@@ -5,7 +5,7 @@ import type { SessionListItem } from "@claude-ui/protocol";
 import { clearDrafts } from "@web/drafts.ts";
 import { renderApp, replies, resetFakeDaemon, settle } from "./app-test-utils.svelte.ts";
 
-vi.mock("@web/client.ts", async (orig) => ({ ...(await orig<typeof import("@web/client.ts")>()), connect: (await import("./app-test-utils.svelte.ts")).fakeConnect }));
+vi.mock("@web/client.ts", async (orig) => ({ ...(await orig<typeof import("@web/client.ts")>()), connect: (await import("./app-fake-daemon.ts")).fakeConnect }));
 
 const A = "11111111-2222-3333-4444-555555555555";
 const B = "66666666-7777-8888-9999-000000000000";
@@ -24,6 +24,7 @@ beforeEach(async () => {
     "git.repos": { repos: [] },
     "terminal.list": { terminals: [] },
   });
+  localStorage.setItem("claude-ui.tabs", JSON.stringify([A, B]));
   location.hash = `#${A}`;
   page = renderApp();
   await settle();

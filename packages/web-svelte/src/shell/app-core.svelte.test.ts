@@ -5,7 +5,7 @@ import type { SessionListItem } from "@claude-ui/protocol";
 import { clearDrafts } from "@web/drafts.ts";
 import { emit, renderApp, replies, resetFakeDaemon, sent, sessionsChanged, setStatus, settle, tabIds } from "./app-test-utils.svelte.ts";
 
-vi.mock("@web/client.ts", async (orig) => ({ ...(await orig<typeof import("@web/client.ts")>()), connect: (await import("./app-test-utils.svelte.ts")).fakeConnect }));
+vi.mock("@web/client.ts", async (orig) => ({ ...(await orig<typeof import("@web/client.ts")>()), connect: (await import("./app-fake-daemon.ts")).fakeConnect }));
 
 const ID = "11111111-2222-3333-4444-555555555555";
 const B = "66666666-7777-8888-9999-000000000000";
@@ -106,6 +106,8 @@ describe("connect and open", () => {
     await settle();
     const options = [...document.querySelectorAll<HTMLElement>("[role=option]")];
     expect(options).toHaveLength(3);
+    // bits-ui selects an item on pointerup, not on click.
+    options[2]!.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, cancelable: true }));
     options[2]!.click();
     await settle();
     expect(location.hash).toBe(`#${B}`);
@@ -157,7 +159,7 @@ describe("/clear", () => {
     await mountPage();
     const box = promptBox();
     await typeInto(box, "draft");
-    emit({ type: "event", sessionId: ID, seq: 1, part: { type: "session_cleared", id: "c1", sessionId: NEXT } });
+    emit({ type: "event", sessionId: ID, seq: 2, part: { type: "session_cleared", id: "c1", sessionId: NEXT } });
     await settle();
     expect(location.hash).toBe(`#${NEXT}`);
     expect(promptBox()).toBe(box);
@@ -169,7 +171,7 @@ describe("/clear", () => {
     holdNext();
     await mountPage();
     await typeInto(promptBox(), "draft");
-    emit({ type: "event", sessionId: ID, seq: 1, part: { type: "session_cleared", id: "c1", sessionId: NEXT } });
+    emit({ type: "event", sessionId: ID, seq: 2, part: { type: "session_cleared", id: "c1", sessionId: NEXT } });
     await settle();
     sent.length = 0;
     await enter(promptBox());

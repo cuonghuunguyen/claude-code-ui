@@ -1,5 +1,6 @@
 // Panels slice: the side and bottom panel, pane selection per session, Files/Changes/Graph/Plan/Artifacts state, the popup viewer and the file dialog
 // (App.tsx 657-685, 728-748, 775-793, 1552-1556, 1819-1820, 2497-2536, 2579-2636, 2688-2712, 2970-2986, 3037-3084, 3399-3406). Docks (S6) and terminal (S5) members are read lazily from their slices.
+import { pre } from "./app-pre.svelte.ts";
 import { untrack } from "svelte";
 import type { ArtifactPreviewResult, GitRepo, GitStatusResult, FsSearchResult } from "@claude-ui/protocol";
 import { LOCAL_SIDE } from "@claude-ui/protocol";
@@ -57,7 +58,7 @@ export function createPanels(app: App): PanelsSlice {
   // GH-381: after a reload the first shown session tab reopens on the last selected pane (narrow: the pane switcher).
   const restoreTo = loadPaneTabs().narrow;
   let paneRestored = false;
-  $effect.pre(() => {
+  pre(() => {
     const id = app.ws.currentId;
     untrack(() => {
       if (paneRestored || !id || !isSession(id)) return;
@@ -91,7 +92,7 @@ export function createPanels(app: App): PanelsSlice {
   const addonPanes = $derived(paneIdsOf(enabledAddons(app.addons.addons.addons), phoneRune.current) as PaneId[]);
   const layoutNow = $derived(withPanes(savedLayout.current, addonPanes as never));
   // Render-phase write of the React app (titles of addon panes): before the DOM updates.
-  $effect.pre(() => setAddonPaneTitles(paneTitlesOf(enabledAddons(app.addons.addons.addons))));
+  pre(() => setAddonPaneTitles(paneTitlesOf(enabledAddons(app.addons.addons.addons))));
   const hostsOfAddons = paneHosts();
   const hosts = $derived(hostsOfAddons(addonPanes));
 

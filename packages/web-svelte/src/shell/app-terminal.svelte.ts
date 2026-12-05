@@ -1,5 +1,6 @@
 // Terminal slice: availability per folder, the dock terminal's mount rules, terminal tabs (home = main), loud and quiet opens, login and run requests
 // (App.tsx 431, 2537-2578 (terminal part), 2579-2636 (termHome, termKeep, termMounted), 2637-2687, 2946-2969, 3236-3240, 3588-3615, 3708-3718).
+import { pre } from "./app-pre.svelte.ts";
 import type { TerminalListResult } from "@claude-ui/protocol";
 import { paneLabel, areaOf, loadPaneTabs, type DockArea } from "@web/layout.ts";
 import { kindOf, ownerOf, paneTabFor } from "@web/pane-ref.ts";
@@ -97,14 +98,14 @@ export function createTerm(app: App): TermSlice {
   let termSeen = $state.raw<ReadonlySet<string>>(new Set());
   // A terminal in the other split mounts too (a restored split): React set it during render, so it is `$effect.pre`.
   const visibleKey = $derived(app.split.visibleIds.join());
-  $effect.pre(() => {
+  pre(() => {
     visibleKey;
     app.ws.tabs;
     const unseen = app.split.visibleIds.filter((id): id is string => kindOf(id ?? "") === "terminal" && !termSeen.has(id!));
     if (unseen.length) termSeen = new Set([...termSeen, ...unseen]);
   });
   let termLoud = $state<string>();
-  $effect.pre(() => {
+  pre(() => {
     if (termLoud && termLoud !== app.ws.activeId) termLoud = undefined;
   });
   // A pending explicit request (its panel may mount late, GH-382) ends at the user's next key or pointer press: later navigation must not focus the shell.
@@ -152,7 +153,7 @@ export function createTerm(app: App): TermSlice {
   // Render-phase `setState` of the React app (termShowsBefore, termAsk): before the DOM updates.
   let shownBefore: boolean | undefined;
   let askBefore = 0;
-  $effect.pre(() => {
+  pre(() => {
     const shows = termShows;
     const ask = termFocusReq + terminalTick;
     if (shownBefore === undefined) {

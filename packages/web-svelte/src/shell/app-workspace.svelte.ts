@@ -1,4 +1,5 @@
 // Workspace slice: tabs, the active tab and its derivations, open and close (App.tsx 464-493, 523, 574, 688-691, 750, 1074-1098, 1299-1330, 1357-1392, 1990-1995, 2240-2342, 2387-2392, 3576-3587).
+import { pre } from "./app-pre.svelte.ts";
 import { untrack } from "svelte";
 import type { SessionInfo } from "@claude-ui/protocol";
 import { EMPTY_VIEW, hashId, hashTab } from "@web/app-shell.ts";
@@ -44,7 +45,7 @@ export function createWs(app: App): WsSlice {
   const off = store.onChange(() => (lay = store.get()));
   $effect(() => off);
   // A change of the width re-runs the invariants (a narrow window widened over a docked active tab), before paint.
-  $effect.pre(() => {
+  pre(() => {
     const on = lgRune.current;
     untrack(() => void store.dispatch({ type: "wide", on }));
   });

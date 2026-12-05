@@ -32,7 +32,7 @@
   const retry = () => ((found = undefined), (attempt += 1));
   let input = $state<HTMLInputElement>();
   // Folders are for @-mentions; quick open opens files.
-  const paths = $derived(found?.paths.filter((p) => !p.endsWith("/")) ?? []);
+  const paths = $derived((found?.paths ?? []).filter((p) => !p.endsWith("/")));
 
   $effect(() => {
     input?.focus();

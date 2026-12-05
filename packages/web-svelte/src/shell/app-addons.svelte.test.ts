@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearDrafts } from "@web/drafts.ts";
 import { renderApp, replies, resetFakeDaemon, sent, settle } from "./app-test-utils.svelte.ts";
 
-vi.mock("@web/client.ts", async (orig) => ({ ...(await orig<typeof import("@web/client.ts")>()), connect: (await import("./app-test-utils.svelte.ts")).fakeConnect }));
+vi.mock("@web/client.ts", async (orig) => ({ ...(await orig<typeof import("@web/client.ts")>()), connect: (await import("./app-fake-daemon.ts")).fakeConnect }));
 
 let page: ReturnType<typeof renderApp>;
 
@@ -37,6 +37,7 @@ describe("addons", () => {
     location.hash = "#/addon-preview";
     window.dispatchEvent(new HashChangeEvent("hashchange"));
     await settle(200);
-    expect(document.querySelector('[data-testid="titlebar"]')).toBeNull();
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="addon-preview"]')).not.toBeNull(), { timeout: 5000 });
+    expect(document.querySelector('[data-testid="open-settings"]')).toBeNull();
   });
 });

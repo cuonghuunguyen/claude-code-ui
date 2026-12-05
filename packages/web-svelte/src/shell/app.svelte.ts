@@ -1,5 +1,6 @@
 // The shell state: `createApp()` builds the slices in the order of the React effects (docs: development-docs/GH-1153/shell-design.md 1.2, R2/R3).
 // A slice reads its siblings only inside functions, `$derived` and `$effect` (all lazy), so the order only decides the order of the effects.
+import { beginSlices, endSlices } from "./app-pre.svelte.ts";
 import type { App } from "./app-types.ts";
 import { createActions } from "./app-actions.svelte.ts";
 import { createConn } from "./app-connection.svelte.ts";
@@ -22,6 +23,7 @@ import { createGuide } from "./app-guide.svelte.ts";
 /** Call in the `<script>` of a component (the slices own `$effect`s). */
 export function createApp(): App {
   const app = {} as App;
+  beginSlices();
   app.ui = createUi(app);
   app.conn = createConn(app);
   app.ws = createWs(app);
@@ -39,5 +41,6 @@ export function createApp(): App {
   app.addons = createAddons(app);
   app.guide = createGuide(app);
   app.cache = createCache(app);
+  endSlices();
   return app;
 }
