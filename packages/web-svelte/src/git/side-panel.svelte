@@ -133,7 +133,7 @@
     </p>
   {/if}
   <!-- What is happening (checking, progress, an older hub). Errors are alerts of their own, outside this region. -->
-  <div role="status" aria-live="polite" class="flex w-full max-w-md shrink-0 flex-col items-center gap-3 empty:hidden" data-testid="side-live">
+  <div role="status" aria-live="polite" class="flex w-full max-w-md shrink-0 flex-col items-center gap-3 [&:not(:has(*))]:hidden" data-testid="side-live">
     {#if inProgress}
       <p class="flex flex-wrap items-center justify-center gap-2 text-muted-foreground" data-testid="side-progress">
         <LoaderCircleIcon class="size-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />

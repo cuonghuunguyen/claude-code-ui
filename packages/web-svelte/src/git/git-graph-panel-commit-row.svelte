@@ -20,7 +20,7 @@
   aria-posinset={posinset}
   tabindex="-1"
   onclick={() => onPick(c.hash)}
-  class={cn("absolute top-0 left-0 flex w-full cursor-pointer items-center gap-2 px-2 text-sm hover:bg-accent", on && "bg-secondary")}
+  class={cn("absolute top-0 left-0 flex w-full cursor-pointer items-center gap-2 px-2 text-sm hover:bg-accent [[data-popup-open]_&]:hover:bg-transparent", on && "bg-secondary")}
   style="height: {h}px; transform: translateY({start}px)"
   data-testid="commit-row"
   data-hash={c.hash}

@@ -412,7 +412,7 @@
                   </div>
                 {/snippet}
               </ContextMenuTrigger>
-              <ContextMenuContent positionerClass="z-50" class={POPUP} data-testid="editor-tab-menu">
+              <ContextMenuContent positionerClass="z-50" side="right" align="start" sideOffset={2} alignOffset={-5} collisionPadding={5} class={POPUP} data-testid="editor-tab-menu">
                 {#if onOpenTab && inDir(p, cwd)}
                   <ContextMenuItem class={ITEM} data-testid="editor-tab-menu-openTab" onclick={() => onOpenTab(p)}>
                     {t("files.openInTab")}

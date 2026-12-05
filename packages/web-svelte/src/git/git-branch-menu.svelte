@@ -71,7 +71,7 @@
       {@render children({ props: { ...props, oncontextmenucapture: open, onpointerdowncapture: press, ontouchstartcapture: press, onkeydowncapture: key } })}
     {/snippet}
   </ContextMenuTrigger>
-  <ContextMenuContent positionerClass="z-50" class={cn(POPUP, "max-w-[calc(100vw-1rem)]")} data-testid="branch-menu">
+  <ContextMenuContent positionerClass="z-50" side="right" align="start" sideOffset={2} alignOffset={-5} collisionPadding={5} class={cn(POPUP, "max-w-[calc(100vw-1rem)]")} data-testid="branch-menu">
     {#if target.ref}
       {#key target.ref}
         <BranchActions {client} {cwd} {exact} gitRef={target.ref} {host} Item={CtxItem} Sep={CtxSep} />
