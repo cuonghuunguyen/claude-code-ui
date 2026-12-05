@@ -248,6 +248,10 @@ import { FIRST_SEND_TIMEOUT_MS, firstSendMarks, maybeTaken, type FirstSendMarks 
 import { timelineKey, agentOfDraft, autoUnavailable, draftEngine, draftStartMode, isEngineStartError, NEW_DRAFT, NEW_SESSION_MODES, projectEngines, type DraftPick, type FirstMessage, type StartOptions } from "./new-session.ts";
 import { fitHeight, replaceRange, sendHows } from "./prompt-dom.ts";
 import { draftToken, rotateDraftToken, uploadOwnerFor, uploadWithRetry, type UploadOwner } from "./upload-owner.ts";
+import { EMPTY_VIEW, FILE_TREE_HIDDEN_KEY, hashId, hashTab, lastSegment, loadFlag, loadNumber, PANEL_HIDDEN_KEY, pageFocusedNow as pageFocused, removeDialogText, saveFlag, SIDEBAR_WIDTH_KEY, TERMINAL_HEIGHT_KEY, TERMINAL_KEY, without, type RemovingWt } from "./app-shell.ts";
+import { startSession, type FirstSendState } from "./start-session.ts";
+
+export { startSession, type FirstSendState };
 
 type Client = ReturnType<typeof connect>;
 /** An error whose message the screen already shows elsewhere (the prompt box adds no line for it). */
@@ -255,8 +259,6 @@ type ShownError = Error & { shown?: boolean };
 /** What the side and bottom panel show: the shown session, or the new-session tab's project (`key` NEW_TAB, no session). */
 type PanelTarget = { key: string; cwd: string; sessionId?: string };
 
-// The active tab lives in the URL hash, so a reload reopens it.
-const hashTab = () => tabFromHash(location.hash);
 const card = CARD;
 // xterm (~300 KB) loads with the first opened terminal panel, not with the app.
 // Dialogs and panels load on first use: the entry chunk stays small (GH-775).
@@ -287,55 +289,6 @@ const ChangesPanel = lazy(() => import("./changes-panel.tsx").then((x) => ({ def
 const GraphTab = lazy(() => import("./graph-tab.tsx").then((m) => ({ default: m.GraphTab })));
 const GraphPane = lazy(() => import("./git-graph-panel.tsx").then((m) => ({ default: m.GraphPane })));
 const TerminalPanel = lazy(() => import("./terminal-panel.tsx").then((m) => ({ default: m.TerminalPanel })));
-const TERMINAL_KEY = "claude-ui.terminalOpen";
-const PANEL_HIDDEN_KEY = "claude-ui.sidePanelHidden";
-const FILE_TREE_HIDDEN_KEY = "claude-ui.fileTreeHidden";
-const lastSegment = (p: string) => p.split(/[\\/]/).pop()!;
-type RemovingWt = { project: string; path: string; branch: string; status?: WorktreeStatusResult; cached?: WorktreeStatusResult; checking: boolean; error?: string };
-/** The remove dialog's text: Checking… (with the cached status and its age when there is one), the reason when blocked, the error, or the counts. */
-function removeDialogText(w: RemovingWt | undefined, worktrees: Record<string, Worktree[]>) {
-  if (!w) return "";
-  const text = (st: WorktreeStatusResult) => removeWorktreeText(st, { keepsBranch: keepsBranch(worktrees[w.project], w.path, st) });
-  if (w.error !== undefined) return w.error;
-  if (w.checking) return w.cached ? (w.cached.checkedAt ? tt("app.main.checkedAgo", { text: text(w.cached), time: timeAgo(w.cached.checkedAt) }) : tt("app.main.checkingCached", { text: text(w.cached) })) : tt("app.main.checkingEllipsis"); // an older daemon sends no checkedAt
-  if (w.status?.safety === "blocked") return tt("app.main.worktreeBlocked", { branch: w.status.branch, reason: BLOCK_TEXT[w.status.blocked!] });
-  return w.status ? text(w.status) : "";
-}
-const loadFlag = (key: string) => {
-  try {
-    return localStorage.getItem(key) === "1";
-  } catch {
-    return false;
-  }
-};
-const saveFlag = (key: string, on: boolean) => {
-  try {
-    if (on) localStorage.setItem(key, "1");
-    else localStorage.removeItem(key);
-  } catch {
-    // Storage blocked: the state lasts until the page reloads.
-  }
-};
-const TERMINAL_HEIGHT_KEY = "claude-ui.terminalHeight";
-const SIDEBAR_WIDTH_KEY = "claude-ui.sidebarWidth";
-const loadNumber = (key: string, fallback: number) => {
-  try {
-    return Number(localStorage.getItem(key)) || fallback;
-  } catch {
-    return fallback;
-  }
-};
-/** `r` without the entry of `id`. */
-const without = <T,>(r: Record<string, T>, id: string) => Object.fromEntries(Object.entries(r).filter(([k]) => k !== id));
-
-/** The session in the URL hash; none for the new-session tab, the Focus page and a pane tab (`plan:<session>`). */
-const hashId = () => {
-  const t = hashTab();
-  return t && t !== NEW_TAB && t !== FOCUS_TAB && !isPaneRef(t) ? t : undefined;
-};
-
-const pageFocused = () => document.visibilityState === "visible" && document.hasFocus();
-
 /** True while this tab is visible and has focus: the only case in which a session counts as seen. */
 function usePageFocused() {
   const [focused, setFocused] = useState(pageFocused);
@@ -5317,67 +5270,6 @@ function ConnectionBadge({ status }: { status: ConnectionStatus }) {
     </div>
   );
 }
-
-/** The first send in progress or failed: the session made (reused by the retry), its `once` key and whether the daemon may have taken the message. */
-export type FirstSendState = { current?: SessionInfo; once?: string; sent?: boolean };
-
-/**
- * Creates the session (or reuses `created`: one in `cwd` whose first prompt failed), applies mode and effort, sends the first prompt
- * or runs the first bash mode command. Rejects when it was not taken; `created` then keeps the session for the retry.
- * Every request has the first-send timeout. The prompt or command carries one `once` key per session: a retry after a lost reply is not run twice.
- */
-export async function startSession(
-  request: Client["request"],
-  created: FirstSendState,
-  cwd: string,
-  { model, mode, effort, draft, engine, agent }: StartOptions,
-  first: FirstMessage,
-  onInfo: (s: SessionInfo) => void = () => {},
-  /** The draft token is spent by session.create: the caller makes a new one at once (later attachments go by session id). */
-  onDraftClaimed: () => void = () => {},
-  marks?: FirstSendMarks,
-): Promise<SessionInfo> {
-  const reused = created.current?.cwd === cwd;
-  const timeoutMs = FIRST_SEND_TIMEOUT_MS;
-  let session = reused
-    ? created.current!
-    : (await request<CreateResult>({ type: "session.create", cwd, model, ...(engine && { engine }), ...(effort !== undefined && { effort }), ...(draft && { draft }) }, { timeoutMs, onSent: () => marks?.mark("firstSend.sent") })).session;
-  if (!reused && draft) onDraftClaimed();
-  created.current = session;
-  onInfo(session);
-  marks?.mark("firstSend.info");
-  // Before the first prompt, mode and effort become the query's start options; on failure the prompt is not sent.
-  // The model is compared after any create: a repeated create (lost reply) returns the session as it was made.
-  for (const msg of [
-    model !== undefined && model !== session.model && { type: "session.setModel" as const, sessionId: session.id, model },
-    agent && agent !== session.agent && { type: "session.setAgent" as const, sessionId: session.id, agent },
-    mode !== session.permissionMode && { type: "session.setPermissionMode" as const, sessionId: session.id, mode },
-    effort !== session.effort && { type: "session.setEffort" as const, sessionId: session.id, effort },
-  ])
-    if (msg) {
-      session = created.current = (await request<SetModelResult>(msg, { timeoutMs })).session;
-      onInfo(session);
-    }
-  // A command starts the query too (Session.bash), so mode and effort are set before it as well.
-  const once = (created.once ??= draftToken());
-  try {
-    await request(
-      "command" in first
-        ? { type: "session.bash", sessionId: session.id, command: first.command, once }
-        : { type: "session.prompt", sessionId: session.id, text: first.text, images: first.images, once },
-      { timeoutMs },
-    );
-  } catch (e) {
-    if (maybeTaken(e)) created.sent = true;
-    throw e;
-  }
-  marks?.mark("firstSend.taken");
-  created.current = created.once = created.sent = undefined;
-  return session;
-}
-
-/** Stable empty view for a session tab shown before its subscribe reply (the memoized pane must not re-render for a fresh object). */
-const EMPTY_VIEW = emptySession();
 
 /** The new-session tab while its first prompt creates the session (GH-133): SessionPane's layout with the prompt, Thinking and skeletons. */
 function StartingSession({ cwd, place, pending }: { cwd: string; place?: string; pending: Pending[] }) {

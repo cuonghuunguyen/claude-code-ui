@@ -7,7 +7,7 @@ import { adoptToken } from "@web/pairing.ts";
 import { reloadOnStalePage } from "@web/preload-reload.ts";
 import { stallLog } from "@web/stall-log.ts";
 import { applyColorTheme, applyTheme, loadColorTheme, loadPref } from "@web/theme.ts";
-import App from "./App.svelte";
+import App from "./shell/app-root.svelte";
 import "./index.css";
 
 // First thing, before the theme or the app write any claude-ui.* key: the guided tour starts only in a browser that has none (docs/spec.md "First-use guide").

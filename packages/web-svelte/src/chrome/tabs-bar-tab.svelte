@@ -63,7 +63,8 @@
   };
   let { id, t, active, focusable, first, pinned, moveFirst, moveLast, onSelect, onClose, onMove, onDragTab, cleanup, onCleanup, onMenuMove, onMenuClose, canOthers, canRight, canAll, canReopen, canSplit, splitDir, splitN, splitHidden, onCommand, renaming, menuRename, onAction, onRenamed }: Props = $props();
 
-  const openExt = OpenExternalContext.get();
+  const openExtRef = OpenExternalContext.get();
+  const openExt = $derived(openExtRef.current);
   const badge = SideLabel.get();
   const coarse = touchPrimary();
   const m = keyContextMenu();

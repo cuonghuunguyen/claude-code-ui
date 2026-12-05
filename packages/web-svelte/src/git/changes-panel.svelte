@@ -115,7 +115,8 @@
 
   const narrowNow = narrowRune();
   const narrow = $derived(narrowNow.current);
-  const openExt = OpenExternalContext.get();
+  const openExtRef = OpenExternalContext.get();
+  const openExt = $derived(openExtRef.current);
 
   // --- session changes ---
   const fresh = $derived(sessionChanges(view));

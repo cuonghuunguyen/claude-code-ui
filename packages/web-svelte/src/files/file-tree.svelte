@@ -148,7 +148,8 @@
   let delConfirmed = false;
   const windows = $derived(isWinPath(cwd));
   /** GH-612: open in an app; a side's files are not on this machine. */
-  const openExt = OpenExternalContext.get();
+  const openExtRef = OpenExternalContext.get();
+  const openExt = $derived(openExtRef.current);
   const external = $derived(canOpenSide(side) ? openExt : undefined);
   // Copy, cut, paste, drag and drop (GH-555).
   let clip = $state.raw(treeClipboard.get());

@@ -101,7 +101,8 @@
   let { client, status, cwd, side, sideLabel, onSend, onCopy, onViewer, onShowChanges, onFindInFiles, repos, onShowGraph, onOpenCommit, openPath, openLine, openFocus, onOpened, watch = [], showTree, onToggleTree, gitStamp, visible = true, editors, surface = "panel", suspended, onPopOut, onOpenInFiles, onOpenTab, onItem, revealPath, onRevealed, headerEnd, sync = true }: Props = $props();
 
   const loc = localeRune(); // keys the FileTree: its texts come from helpers that read the module language
-  const openExt = OpenExternalContext.get();
+  const openExtRef = OpenExternalContext.get();
+  const openExt = $derived(openExtRef.current);
   const external = $derived(!side || canOpenSide(side) ? openExt : undefined);
   const own = untrack(() => (editors ? undefined : createEditorStore(() => client)));
   const store = $derived((editors ?? own)!);

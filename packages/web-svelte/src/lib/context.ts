@@ -46,7 +46,7 @@ export const SlotsContext = context<Ref<ThemeSlots | undefined>>("Slots", consta
 
 // --- media, viewer, open-external ---
 export const MediaContext = context<MediaLoader>("Media");
-export const OpenExternalContext = context<OpenExternal>("OpenExternal");
+export const OpenExternalContext = context<Ref<OpenExternal | undefined>>("OpenExternal", constant(undefined));
 export const ViewerContext = context<OpenViewer>("Viewer");
 export const PlanTabContext = context<() => void>("PlanTab");
 export const BackgroundShellContext = context<(toolUseId: string) => Promise<unknown>>("BackgroundShell");

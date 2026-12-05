@@ -1,6 +1,6 @@
 // Svelte entry: same flow as react-main.tsx, mounting packages/web-svelte App.svelte.
 import { mount } from "svelte";
-import App from "../../web-svelte/src/App.svelte";
+import App from "../../web-svelte/src/shell/app-root.svelte";
 import "../../web-svelte/src/index.css";
 import { fakeEmitted, useFakeDaemon } from "../../web/src/fake-client.ts";
 import { GUIDE_KEY, takeFirstUseSnapshot } from "../../web/src/guide.ts";

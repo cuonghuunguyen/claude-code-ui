@@ -1,0 +1,93 @@
+<script lang="ts">
+  // The app: the shell state of `createApp()` rendered through the frame `App.svelte` (App.tsx App(), 4093-5178).
+  // Root contexts hold stable values (a getter object, a forwarder): a context set at init never changes later.
+  import { untrack } from "svelte";
+  import { avatarColors, NEW_TAB, FOCUS_TAB } from "@web/tabs.ts";
+  import App from "../App.svelte";
+  import PaneFallback from "@/components/app/lazy-dialog-pane-fallback.svelte";
+  import Slots from "@/components/app/slots.svelte";
+  import { AvatarColors, OpenExternalContext, QuickCompactSourceContext, SideLabel, SideState, VisualizeContext, VisualizeReadContext } from "@/lib/context";
+  import { AppContext } from "./app-context.ts";
+  import { createApp } from "./app.svelte.ts";
+  import ShellHeaderActions from "./shell-header-actions.svelte";
+  import ShellMain from "./shell-main.svelte";
+  import ShellMainExtra from "./shell-main-extra.svelte";
+  import ShellSidebar from "./shell-sidebar.svelte";
+  import ShellTabs from "./shell-tabs.svelte";
+  import ShellToasts from "./shell-toasts.svelte";
+
+  const app = createApp();
+  AppContext.set(app);
+  OpenExternalContext.set({
+    get current() {
+      return app.panels.openExternal;
+    },
+  });
+  VisualizeContext.set({
+    get current() {
+      return app.conn.visualizeOn;
+    },
+  });
+  VisualizeReadContext.set((path, cwd) => app.conn.visualizeRead(path, cwd));
+  QuickCompactSourceContext.set({ open: (id) => app.ws.open(id), title: (id) => app.conn.list.find((s) => s.id === id)?.title });
+  const colors = $derived(avatarColors(app.conn.projects));
+  AvatarColors.set({
+    get current() {
+      return colors;
+    },
+  });
+  SideLabel.set((cwd) => app.conn.sideOf.badge(cwd));
+  SideState.set({ of: (cwd) => app.conn.sideState.of(cwd), act: (side, setup) => app.conn.sideState.act(side, setup) });
+
+  // The connection and everything hanging off it; the teardown closes it.
+  $effect(() => untrack(() => app.conn.start()));
+</script>
+
+{#snippet tabs()}<ShellTabs />{/snippet}
+{#snippet headerActions()}<ShellHeaderActions />{/snippet}
+{#snippet sidebar()}<ShellSidebar />{/snippet}
+{#snippet main()}<ShellMain />{/snippet}
+{#snippet mainExtra()}<ShellMainExtra />{/snippet}
+{#snippet toasts()}<ShellToasts />{/snippet}
+{#snippet pairing()}
+  {#await import("@/chrome/pairing-form.svelte")}
+    <PaneFallback />
+  {:then m}
+    {@const PairingForm = m.default}
+    <PairingForm />
+  {/await}
+{/snippet}
+
+<Slots>
+  <App
+    connection={app.conn.status}
+    error={app.conn.error}
+    drawer={app.ui.drawer}
+    onDrawer={(open) => (app.ui.drawer = open)}
+    sidebarShown={app.ui.sidebar}
+    sidebarWidth={app.ui.sidebarWidth}
+    onSidebarWidth={(w) => (app.ui.sidebarWidth = w)}
+    panelHost={app.panels.panelHost}
+    panelTarget={!!app.panels.panelTarget}
+    panelWidth={app.panels.panelWidth}
+    onPanelWidth={(w) => (app.panels.panelWidth = w)}
+    sideShown={app.panels.sideShown}
+    bottomShown={app.panels.bottomShown}
+    bottomMax={app.panels.bottomMax}
+    terminalHeight={app.panels.terminalHeight}
+    onTerminalHeight={(h) => (app.panels.terminalHeight = h)}
+    hosted={false}
+    loadingMain={app.ws.loadingMain}
+    mainShown={app.ws.mainShown}
+    empty={app.ws.activeId !== NEW_TAB && app.ws.activeId !== FOCUS_TAB && !app.ws.mainShown}
+    phase={app.ws.phase}
+    justFinished={app.ws.justFinished}
+    {tabs}
+    {headerActions}
+    {sidebar}
+    {main}
+    {mainExtra}
+    {pairing}
+    {toasts}
+  />
+</Slots>
