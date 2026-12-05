@@ -1,6 +1,6 @@
 // The app's commands: palette rows and the shortcuts that run them. Only commands that apply right now are listed.
 import type { Effort, EngineCapabilities, ModelInfo, PermissionMode, SessionListItem } from "@claude-ui/protocol";
-import { grp, type PaletteItem } from "./palette.tsx";
+import { grp, type PaletteItem } from "./palette-types.ts";
 import { type Area, type DockArea } from "./layout.ts";
 import { matchesKey, shortcutById } from "./shortcuts.ts";
 import { specOf } from "./keymap.ts";
@@ -8,7 +8,7 @@ import type { CleanupMenu, CleanupRule } from "./tab-cleanup.ts";
 import { displayTitle, timeAgo } from "./sessions.ts";
 import { t } from "./i18n.ts";
 import { projectName } from "./tabs.ts";
-import { EFFORT_LABEL, MODE_LABEL, effortOptions } from "./toolbar.tsx";
+import { EFFORT_LABEL, MODE_KEYS, effortOptions } from "./toolbar-options.ts";
 
 export type CommandContext = {
   tabs: string[];
@@ -294,7 +294,7 @@ export function appCommands(c: CommandContext): PaletteItem[] {
         "mode.choose",
         t("app.cmd.changeMode"),
         t("app.cmd.chooseMode"),
-        s.modes.map((m) => ({ id: `mode:${m}`, ...grp("app.cmd.groupMode"), title: t(MODE_LABEL[m].label), checked: m === s.mode, run: () => c.setMode(m) })),
+        s.modes.map((m) => ({ id: `mode:${m}`, ...grp("app.cmd.groupMode"), title: t(MODE_KEYS[m].label), checked: m === s.mode, run: () => c.setMode(m) })),
         // Shown only: Shift+Tab in the prompt box cycles the mode (SessionPane).
         "shift+tab",
       ),

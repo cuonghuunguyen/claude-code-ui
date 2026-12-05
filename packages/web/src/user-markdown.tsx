@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import type { CodeHighlighterPlugin, HighlightResult } from "@streamdown/code";
-import { useMarkdownPlugins } from "./markdown-plugins.ts";
+import { useMarkdownPlugins } from "./markdown-plugins-react.ts";
 import { defaultRehypePlugins, defaultRemarkPlugins, type Streamdown } from "streamdown";
 import { MessageResponse } from "./components/ai-elements/message.tsx";
 import { useAddonFenceRenderers } from "./addon-render.tsx";

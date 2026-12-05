@@ -5,7 +5,8 @@ import { useState } from "react";
 import { DownloadIcon } from "lucide-react";
 import type { ServerMessage, UpdateState } from "@claude-ui/protocol";
 import type { Request, RequestError } from "./client.ts";
-import { t, useT } from "./i18n.ts";
+import { t } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 import { TOAST_CARD } from "./toast.tsx";
 
 export type UpdateInfo = { version: string; current: string; state?: UpdateState };

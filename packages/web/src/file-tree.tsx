@@ -10,12 +10,14 @@ import { FileIcon } from "./file-icon.tsx";
 import { downloadBlob } from "./download.ts";
 import { ancestors, dropPaths, gitMarks, moveFocus, movePaths, pathKey, repoFolders, repoIconText, repoMarks, repoOfPath, searchRows, sortEntries, typeAhead, visibleRows, type DirMark, type DirState, type Editing, type Mark, type RepoRead, type Row } from "./file-tree-model.ts";
 import { nameSelection, opErrorText, treeMenuSections, type TreeCommand, type TreeMenuEntry, type TreeTarget } from "./file-tree-menu.ts";
-import { canOpenSide, externalEntries, externalHow, isExternalId, useOpenExternal } from "./open-external-menu.ts";
+import { canOpenSide, externalEntries, externalHow, isExternalId } from "./open-external-menu.ts";
+import { useOpenExternal } from "./open-external-menu-react.ts";
 import { createLimiter, gitRows } from "./git-changes.ts";
 import { PasteClashDialog, type ClashAsk } from "./paste-clash-dialog.tsx";
 import { treeClipboard } from "./tree-clipboard.ts";
 import { browserItems, planPaste, rawItems, readFileBlob, runTransfer, type Item, type Progress, type TransferResult } from "./transfer.ts";
-import { t, useT, type Key } from "./i18n.ts";
+import { t, type Key } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 
 /** Why `name` cannot be a file name, in the UI language. */
 const nameProblemText = (name: string, windows: boolean) => {

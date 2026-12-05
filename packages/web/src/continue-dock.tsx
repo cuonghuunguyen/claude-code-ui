@@ -2,7 +2,7 @@
 import { TimerIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { clockText } from "./plan-meter.tsx";
-import { useT } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 
 export function ContinueDock({ at, onCancel }: { at: number; onCancel: () => void }) {
   const t = useT();

@@ -3,7 +3,8 @@ import { Dialog } from "@base-ui/react/dialog";
 import { ChevronRightIcon, EyeIcon, FileTextIcon, UnfoldVerticalIcon, XIcon } from "lucide-react";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { trapTab } from "./focus-trap.ts";
-import { t as tr, useT } from "./i18n.ts";
+import { t as tr } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 import { newlineCount, type Pastes, pasteRefs } from "./pasted-text.ts";
 
 const BTN =

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { PencilIcon, XIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { isImeKey } from "./ime.ts";
-import { useT } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 
 /** A list of strings, edited like VS Code's settings UI: a row per entry with Edit and Remove, "Add item" opens an input with OK / Cancel. Every OK saves the whole array. */
 export function ListSetting({ id, label, hint, value, saving, onSave }: { id: string; label: string; hint: string; value: string[]; saving: boolean; onSave: (next: string[]) => Promise<void> }) {

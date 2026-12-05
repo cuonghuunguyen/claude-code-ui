@@ -3,7 +3,8 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { backslashMathToDollars, loadMarkdownPlugin, markdownNeeds, resetMarkdownPlugins, useMarkdownPlugins, type MarkdownPlugins } from "./markdown-plugins.ts";
+import { backslashMathToDollars, loadMarkdownPlugin, markdownNeeds, resetMarkdownPlugins, type MarkdownPlugins } from "./markdown-plugins.ts";
+import { useMarkdownPlugins } from "./markdown-plugins-react.ts";
 
 const sheet = vi.hoisted(() => ({ loaded: 0 }));
 

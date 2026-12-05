@@ -11,7 +11,7 @@ import { Banner, ConfigDialog } from "./config-dialog.tsx";
 import { baseOptions, branchesWithKey, branchKind, branchWithKey, checkoutRef, pasteOf, filterBranches, folderOf, saveSource, SOURCES, storedSource, type Source } from "./create-worktree.ts";
 import { isImeKey } from "./ime.ts";
 import { projectName } from "./tabs.ts";
-import { useT } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 import { jiraOf, jiraTokenFor } from "./project-settings.ts";
 import { offer } from "./recommendations.ts";
 

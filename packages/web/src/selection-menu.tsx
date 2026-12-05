@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/button";
-import { useT } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 import { menuPosition } from "./selection-menu.ts";
 
 export type SelectionAction = { id: string; label: string; icon: ReactNode; title?: string; disabled?: boolean; onSelect: () => void };

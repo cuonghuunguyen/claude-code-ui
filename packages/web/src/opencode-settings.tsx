@@ -4,7 +4,7 @@ import { OPENCODE_MIN, OPENCODE2_MIN, type OpenCodeStatus, type Settings, type S
 import { Button } from "@/components/ui/button";
 import type { Request } from "./client.ts";
 import { isImeKey } from "./ime.ts";
-import { useT } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 import { OpenCodeProviders } from "./opencode-providers.tsx";
 
 export function OpenCodeSection({ opencode, saving, save, request, onProviders }: { opencode: Settings["opencode"]; saving: boolean; /** `quiet`: a refusal throws and is not shown in the dialog banner (the caller shows it). */ save: (patch: SettingsPatch, field?: string, rethrow?: boolean, quiet?: boolean) => Promise<void>; request: <T>(m: Request) => Promise<T>; /** The provider set changed (login, logout): model lists of OpenCode are stale. */ onProviders?: () => void }) {

@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { Dialog } from "@base-ui/react/dialog";
 import { XIcon } from "lucide-react";
 import { trapTab } from "./focus-trap.ts";
-import { useT } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 
 /** The prompt box of the shown tab (session or new-session tab); hidden tabs' boxes have no layout box. */
 // Split view (GH-356): the prompt box of the active split only, never the other split's (focusing it would make that split active). The split has none (permission panel, subagent view): null.

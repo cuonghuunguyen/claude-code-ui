@@ -1,7 +1,8 @@
 // GH-722: the one-time Local history hint in the confirm of Reset hard, stash drop and rollback (recommendation `localHistory`, inline).
 import { useEffect, useState, type ReactNode } from "react";
 import { XIcon } from "lucide-react";
-import { t, useT } from "./i18n.ts";
+import { t } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 import { offer } from "./recommendations.ts";
 
 /** `trigger`: the confirm shows the replacing action; `open`: the dialog is open (closing clears the hint). Returns the hint to render as a child of the dialog. */

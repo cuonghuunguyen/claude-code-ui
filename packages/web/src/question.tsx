@@ -4,7 +4,7 @@ import { checkAnswer, isActive, type InputError, type Question } from "@claude-u
 import { CircleCheckIcon, CircleHelpIcon, CircleIcon, CircleXIcon } from "lucide-react";
 import { MessageResponse } from "@/components/ai-elements/message";
 import { Button } from "@/components/ui/button";
-import { useT } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 import { DOCK, TRAY } from "./permission.tsx";
 import type { QuestionRequest } from "./store.ts";
 import { VisualizeAnswerContext } from "./visualize-block.tsx";

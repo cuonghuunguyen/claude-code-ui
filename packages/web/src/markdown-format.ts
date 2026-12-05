@@ -94,3 +94,5 @@ export function formatEdit(text: string, start: number, end: number, format: Mar
       return bulletList(text, start, end);
   }
 }
+
+export const FORMAT_KEYS = { bold: "mod+b", italic: "mod+i", code: "mod+e" } as const;

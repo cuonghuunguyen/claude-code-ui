@@ -2,7 +2,7 @@
 import { MessageSquareDotIcon, MessagesSquareIcon } from "lucide-react";
 import { MessageAction } from "@/components/ai-elements/message";
 import { RING } from "./ring.ts";
-import { useT } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 
 /** The Discuss button of a reply's action row. With a Discussion on this reply it only goes to the panel (End and Cancel are in the banner and the panel). */
 export function DiscussButton({ partId, points, onStart, onGo }: { partId: string; points: number; onStart: () => void; onGo: () => void }) {

@@ -2,40 +2,16 @@
 import { useEffect, useRef, useState } from "react";
 import { MIN_SEARCH_CHARS, type SearchHit, type SessionSearchHits, type SessionsSearchResult } from "@claude-ui/protocol";
 import { CheckIcon, ChevronRightIcon, FileIcon, SearchIcon } from "lucide-react";
-import { t, useT, type Key } from "./i18n.ts";
+import { t, type Key } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 import { keyLabels } from "./shortcuts.ts";
 import { isImeKey } from "./ime.ts";
 import { ProjectAvatar } from "./tabs-bar.tsx";
 import { cleanSnippet } from "./pasted-text.ts";
 
-/** The `groupId` and translated `group` of a catalog-named group. */
-export const grp = (key: Key) => ({ groupId: key, group: t(key) });
+import { grp, type PaletteItem } from "./palette-types.ts";
 
-export type PaletteItem = {
-  id: string;
-  /** Stable id of the group (a catalog key): groups, orders and limits rows; `group` is only its translated label. */
-  groupId: string;
-  group: string;
-  title: string;
-  description?: string;
-  /** Shortcut spec (shortcuts.ts), shown as keybind chips. */
-  keys?: string;
-  checked?: boolean;
-  /** Listed only for a typed query, e.g. sessions older than the recent ones. */
-  searchOnly?: boolean;
-  /** Session rows, like OpenCode's: project avatar, open-tab marker, relative time. */
-  cwd?: string;
-  open?: boolean;
-  meta?: string;
-  /** File rows: the path, shown as dir + name. */
-  path?: string;
-  /** Message hits: the text around the match, shown with the match highlighted in place of `description`. */
-  snippet?: { text: string; query: string };
-  /** Shown dimmed and not chosen (a rule with nothing to close). */
-  disabled?: boolean;
-  /** Choosing runs it without closing the palette. */
-  keep?: boolean;
-} & ({ run: () => void } | { page: { placeholder: string; items: PaletteItem[] } });
+export { grp, type PaletteItem };
 
 /** Rows per group, so a broad query over hundreds of sessions stays a short list (OpenCode asks the server for 50). The commands group is a finite catalog and is never cut: a command must not vanish when the catalog grows. */
 const GROUP_LIMIT = 50;

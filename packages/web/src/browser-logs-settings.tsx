@@ -2,9 +2,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { BUTTON } from "./about-settings.tsx";
-import { browserLogs, logFileName, saveKeepLogs, useKeepLogs, type BrowserLogger } from "./browser-logs.ts";
+import { browserLogs, logFileName, saveKeepLogs, type BrowserLogger } from "./browser-logs.ts";
+import { useKeepLogs } from "./browser-logs-react.ts";
 import { downloadText } from "./download.ts";
-import { useLocale, useT } from "./i18n.ts";
+import { useLocale, useT } from "./i18n-react.ts";
 import { Switch } from "./switch.tsx";
 
 type Status = { count: number; oldest?: number; unavailable: boolean };

@@ -1,8 +1,9 @@
 // The theme background (docs/spec.md "Addon themes and CSS" › Background): `<div data-part="backdrop">` fixed behind the app, only while the current addon theme has an image whose file exists for the current mode.
 // The image, the veil and the panel alpha come from custom properties of the theme's colour rule (themes.ts `addonBackground`); index.css (host layer) draws it.
 import { useContext, useLayoutEffect, useMemo } from "react";
-import { AddonsContext, enabledAddons } from "./addons.ts";
-import { useColorTheme, useDark } from "./theme.ts";
+import { enabledAddons } from "./addons.ts";
+import { AddonsContext } from "./addons-react.ts";
+import { useColorTheme, useDark } from "./theme-react.ts";
 import { addonThemes, backgroundOf } from "./themes.ts";
 
 export function Backdrop() {

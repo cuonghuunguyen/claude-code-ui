@@ -4,7 +4,8 @@ import type { GitRepo } from "@claude-ui/protocol";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
-import { forgetRepoChoices, getRepoChoice, repoLabel, repoProjectKey, resolveRepoChoice, selectorVisible, setRepoChoice, subscribeRepoChoice, useRepoChoice, useSelectedRepo, type RepoList } from "./repo-choice.ts";
+import { forgetRepoChoices, getRepoChoice, repoLabel, repoProjectKey, resolveRepoChoice, selectorVisible, setRepoChoice, subscribeRepoChoice, type RepoList } from "./repo-choice.ts";
+import { useRepoChoice, useSelectedRepo } from "./repo-choice-react.ts";
 
 const KEY = "claude-ui.repoChoice";
 const r = (rel: string, kind: GitRepo["kind"], extra: Partial<GitRepo> = {}): GitRepo => ({ path: rel ? `/p/${rel}` : "/p", rel, kind, ...(kind !== "main" && { parent: "/p" }), ...extra });

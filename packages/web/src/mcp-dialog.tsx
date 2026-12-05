@@ -29,7 +29,7 @@ import {
   type AddForm,
   type McpAction,
 } from "./mcp.ts";
-import { useT } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 
 /** Status polling: every 2 s while an OAuth flow waits (the extension's), every 5 s while a server is connecting. */
 export const AUTH_POLL_MS = 2000;

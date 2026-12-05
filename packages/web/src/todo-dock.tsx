@@ -6,7 +6,8 @@ import { Task, TaskItem, TaskTrigger } from "@/components/ai-elements/task";
 import { CollapsibleContent } from "@/components/ui/collapsible";
 import { cn } from "@/lib/utils";
 import { todoSummary } from "./tools.ts";
-import { t as tr, useT } from "./i18n.ts";
+import { t as tr } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 
 /**
  * OpenCode shows the dock only while the session works or waits for an answer, and hides it once all items are done.

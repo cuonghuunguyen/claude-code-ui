@@ -7,7 +7,7 @@ import type { EditorStore } from "./editor-store.ts";
 import { shownPrompt } from "./config-dialog.tsx";
 import { FilesPanel } from "./files-panel.tsx";
 import { trapTab } from "./focus-trap.ts";
-import { useT } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 import { DialogClose } from "./viewer-dialog.tsx";
 import type { RepoList } from "./repo-choice.ts";
 import type { GitRepo } from "@claude-ui/protocol";

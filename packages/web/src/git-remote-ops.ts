@@ -1,8 +1,7 @@
 // Remote operations of the Graph (docs/spec.md "Layout", Graph tab), per repository path: they outlive a GraphPanel remount (repository switch).
-import { useSyncExternalStore } from "react";
 import type { GitCommitFilesResult, GitOperationKind, GitRemoteResult, GitRollbackResult, GitWriteResult } from "@claude-ui/protocol";
 import type { connect, RequestError } from "./client.ts";
-import type { RemoteRequest } from "./git-branch-menu.tsx";
+import type { RemoteRequest } from "./git-requests.ts";
 import { t } from "./i18n.ts";
 import { noteRefs } from "./git-refs.ts";
 
@@ -54,11 +53,10 @@ export function dismissRemoteResult(path: string): void {
   if (get(path).result) set(path, { ...get(path), result: undefined });
 }
 
-const subscribe = (cb: () => void) => {
+export const subscribeRemoteOps = (cb: () => void) => {
   subs.add(cb);
   return () => void subs.delete(cb);
 };
-export const useRemoteOp = (path: string): RemoteOpState => useSyncExternalStore(subscribe, () => get(path));
 
 /** Tests: forgets every repository's op. */
 export const forgetRemoteOps = (): void => ops.clear();

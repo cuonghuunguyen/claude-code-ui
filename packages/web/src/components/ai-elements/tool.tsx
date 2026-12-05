@@ -20,7 +20,8 @@ import type { ComponentProps, ReactNode } from "react";
 import { isValidElement } from "react";
 
 import { CodeBlock } from "./code-block";
-import { t as tr, useT } from "../../i18n.ts";
+import { t as tr } from "../../i18n.ts";
+import { useT } from "../../i18n-react.ts";
 
 export type ToolProps = ComponentProps<typeof Collapsible>;
 

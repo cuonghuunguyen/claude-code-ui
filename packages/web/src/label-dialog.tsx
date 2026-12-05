@@ -5,7 +5,7 @@ import { LABEL_EMOJI_MAX, LABEL_ICON_MAX, LABEL_ICON_PX, LABEL_NAME_MAX, type La
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { trapTab } from "./focus-trap.ts";
-import { useT } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 import { clampPan, rezoom, scaleOf, sourceRect } from "./icon-crop.ts";
 import { LabelIcon } from "./label-icon.tsx";
 import { iconSrc } from "./labels.ts";

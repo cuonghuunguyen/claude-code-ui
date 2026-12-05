@@ -6,10 +6,10 @@ import { createPortal } from "react-dom";
 import { CodeBlock } from "@/components/ai-elements/code-block";
 import { clampHeight } from "./addons.ts";
 import { downloadText } from "./download.ts";
-import { useT } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 import { useNear } from "./lib/use-near.ts";
 import { CwdContext } from "./tool-card.tsx";
-import { useColorTheme, useDark } from "./theme.ts";
+import { useColorTheme, useDark } from "./theme-react.ts";
 
 /** Settings › Chat › Inline visualizations: off (or an older daemon without the setting) shows the fence as code. */
 export const VisualizeContext = createContext(false);

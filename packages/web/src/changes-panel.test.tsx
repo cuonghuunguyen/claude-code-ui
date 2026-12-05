@@ -123,7 +123,8 @@ function fakeClient(files: Record<string, string>, git: FakeGit = {}) {
   return Object.assign({ request, onFsChanged } as unknown as ReturnType<typeof connect>, { changed, calls: request });
 }
 
-import { OpenExternalContext, type OpenExternal } from "./open-external-menu.ts";
+import { type OpenExternal } from "./open-external-menu.ts";
+import { OpenExternalContext } from "./open-external-menu-react.ts";
 const flush = () => act(async () => void (await new Promise((r) => setTimeout(r, 0))));
 // Each row by its accessible name: kind, path relative to cwd, stats.
 const rows = () => [...el.querySelectorAll("[data-testid=changed-file]")].map((b) => b.getAttribute("aria-label"));

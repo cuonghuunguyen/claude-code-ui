@@ -1,12 +1,14 @@
 // Keyboard shortcuts dialog (docs/spec.md "Keyboard shortcuts"): every shortcut by group, a filter, and a recorder to rebind one (per browser).
 import { useEffect, useRef, useState } from "react";
 import { ConfigDialog } from "./config-dialog.tsx";
-import { bind, bindingError, conflictOf, isChanged, pressError, resetAll, resetBinding, specFromEvent, specOf, useKeymap } from "./keymap.ts";
+import { bind, bindingError, conflictOf, isChanged, pressError, resetAll, resetBinding, specFromEvent, specOf } from "./keymap.ts";
+import { useKeymap } from "./keymap-react.ts";
 import { PREFIX_KEYS } from "./leader.ts";
 import { FORMAT_KEYS } from "./markdown-toolbar.tsx";
 import { IS_MAC, SHORTCUTS, keyLabels, shortcutById, type ShortcutGroup } from "./shortcuts.ts";
 import { groupTitle, prefixTitle, shortcutTitle } from "./shortcut-titles.ts";
-import { useT, type Key } from "./i18n.ts";
+import { type Key } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 
 const GROUPS: ShortcutGroup[] = ["General", "Tabs", "Panels", "Session", "Prefix"];
 

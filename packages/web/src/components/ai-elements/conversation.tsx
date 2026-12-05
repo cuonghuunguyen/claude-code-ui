@@ -8,7 +8,7 @@ import { ArrowDownIcon, DownloadIcon } from "lucide-react";
 import type { ComponentProps } from "react";
 import { useCallback } from "react";
 import { StickToBottom, useStickToBottomContext } from "use-stick-to-bottom";
-import { useT } from "../../i18n.ts";
+import { useT } from "../../i18n-react.ts";
 
 export type ConversationProps = ComponentProps<typeof StickToBottom>;
 

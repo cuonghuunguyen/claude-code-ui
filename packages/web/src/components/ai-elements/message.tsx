@@ -30,9 +30,10 @@ import { Streamdown } from "streamdown";
 import { useAddonFenceRenderers } from "../../addon-render.tsx";
 import { SHELL_LANGUAGES, ShellFence } from "../../shell-fence.tsx";
 import { VisualizeContext, VisualizeFence } from "../../visualize-block.tsx";
-import { useDark } from "../../theme.ts";
-import { useT } from "../../i18n.ts";
-import { backslashMathToDollars, markdownNeeds, useMarkdownPlugins } from "../../markdown-plugins.ts";
+import { useDark } from "../../theme-react.ts";
+import { useT } from "../../i18n-react.ts";
+import { backslashMathToDollars, markdownNeeds } from "../../markdown-plugins.ts";
+import { useMarkdownPlugins } from "../../markdown-plugins-react.ts";
 import { DETAILS_COMPONENTS, DetailsStreamingContext, hasUnclosedDetails } from "../../markdown-details.tsx";
 import { MathPlaceholderParagraph, MermaidPlaceholder } from "../../markdown-placeholders.tsx";
 

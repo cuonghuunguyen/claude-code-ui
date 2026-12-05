@@ -5,7 +5,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { DOCKED_DRAG_TYPE, PANE_DRAG_TYPE } from "./dock-area.tsx";
 import type { Drag } from "./pane-drop.ts";
-import { useSplitDrop } from "./split-drop.ts";
+import { useSplitDrop } from "./split-drop-react.ts";
 
 let root: ReturnType<typeof createRoot> | undefined;
 afterEach(() => act(() => root?.unmount()));

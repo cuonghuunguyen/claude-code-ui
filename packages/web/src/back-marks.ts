@@ -1,6 +1,5 @@
 // "I'll be back" (docs/spec.md): the Back marks of the daemon's `back` setting in one module store, plus the pure rules the panel,
 // the timeline and Focus share: interval parsing, brief parsing, the brief written without the model, the tag, the stale count.
-import { useSyncExternalStore } from "react";
 import { foldedTag } from "./discussions.ts";
 import { BACK_REMIND_MAX_MS, BACK_REMIND_MIN_MS, BACK_TAG, type BackMark, type Part, type Settings } from "@claude-ui/protocol";
 
@@ -27,7 +26,7 @@ export function setBack(b: Settings["back"] | undefined, first = false) {
   if (fired.length) firedSubs.forEach((f) => f(fired));
 }
 export const getBack = () => cur;
-export const useBack = () => useSyncExternalStore((f) => (subs.add(f), () => void subs.delete(f)), getBack);
+export const subscribeBack = (f: () => void) => (subs.add(f), () => void subs.delete(f));
 export const markOf = (marks: Marks, sessionId: string, partId: string) => marks[sessionId]?.find((m) => m.partId === partId);
 /** Test seam. */
 export const resetBack = () => ((cur = EMPTY), (live = false));

@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import type { ToolCall } from "./store.ts";
 import { StopRunContext } from "./run-card.tsx";
 import { ToolCard } from "./tool-card.tsx";
-import { BackgroundShellContext, InlineMoveContext, SessionEngineContext } from "./viewer.ts";
+import { BackgroundShellContext, InlineMoveContext, SessionEngineContext } from "./viewer-react.ts";
 
 const el = document.createElement("div");
 document.body.append(el);

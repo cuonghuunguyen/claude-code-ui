@@ -1,5 +1,4 @@
 // Tab context menu above the session items (GH-359): data, so more sections (Split, GH-356) slot in.
-import type { KeyboardEvent } from "react";
 import { t } from "./i18n.ts";
 import type { ExternalEntry, ExternalId } from "./open-external-menu.ts";
 
@@ -41,7 +40,7 @@ function focusFirstItem(frames = 12) {
 }
 
 /** Shift+F10 / the ContextMenu key: opens the element's context menu at its bottom-left (Base UI opens one only on a contextmenu event) and focuses its first enabled item. True when handled. */
-export function openContextMenuFromKey(e: KeyboardEvent<HTMLElement>, target: HTMLElement): boolean {
+export function openContextMenuFromKey(e: Pick<KeyboardEvent, "key" | "shiftKey" | "ctrlKey" | "altKey" | "metaKey" | "preventDefault" | "stopPropagation">, target: HTMLElement): boolean {
   if (!(e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey))) return false;
   e.preventDefault();
   e.stopPropagation();

@@ -86,7 +86,7 @@ describe("RetryRow", () => {
     expect(cls).toContain("text-info");
     expect(cls).not.toContain("text-primary");
     expect(cls).toEqual(expect.arrayContaining(["min-h-11", "md:min-h-0", "focus-visible:ring-2", "focus-visible:ring-ring"]));
-    const css = readFileSync(["packages/web/src/index.css", "src/index.css"].find((f) => existsSync(f))!, "utf8");
+    const css = readFileSync(["packages/web/src/tokens.css", "src/tokens.css"].find((f) => existsSync(f))!, "utf8");
     const block = (sel: RegExp) => css.match(sel)![1]!;
     const tok = (b: string, name: string) => b.match(new RegExp(`--${name}:\\s*(#[0-9a-fA-F]{6})`))![1]!;
     const lum = (h: string) => {

@@ -1,8 +1,7 @@
-import { cjk } from "@streamdown/cjk";
+import type { cjk } from "@streamdown/cjk";
 import type { code as codePlugin } from "@streamdown/code";
 import type { math as mathPlugin, MathPlugin } from "@streamdown/math";
 import type { mermaid as mermaidPlugin } from "@streamdown/mermaid";
-import { useEffect, useMemo, useState } from "react";
 
 /**
  * The streamdown plugins that cost bundle size (katex ~585 KB, mermaid ~190 KB, shiki ~145 KB) load on demand, once, when a
@@ -117,11 +116,11 @@ const loaders: { [K in Need]: () => Promise<NonNullable<MarkdownPlugins[K]>> } =
   math: () => Promise.all([import("katex/dist/katex.min.css"), import("@streamdown/math")]).then(([, m]) => withBackslashDelimiters(m.math)),
   mermaid: () => import("@streamdown/mermaid").then((m) => m.mermaid),
 };
-const loaded: { [K in Need]?: NonNullable<MarkdownPlugins[K]> } = {};
+export const loaded: { [K in Need]?: NonNullable<MarkdownPlugins[K]> } = {};
 const pending: { [K in Need]?: Promise<void> } = {};
-const listeners = new Set<() => void>();
+export const listeners = new Set<() => void>();
 
-function load(need: Need): Promise<void> | undefined {
+export function load(need: Need): Promise<void> | undefined {
   if (loaded[need]) return;
   return (pending[need] ??= loaders[need]().then(
     (p) => {
@@ -142,22 +141,4 @@ export function loadMarkdownPlugin(need: Need): Promise<void> {
 
 export function resetMarkdownPlugins(): void {
   for (const k of ["code", "math", "mermaid"] as const) (delete loaded[k], (pending[k] = undefined));
-}
-
-/** The plugins `text` needs, as far as they have loaded; a re-render follows each load. Stable while nothing loads. */
-export function useMarkdownPlugins(text: string): MarkdownPlugins {
-  const needs = useMemo(() => markdownNeeds(text), [text]);
-  const [, bump] = useState(0);
-  useEffect(() => {
-    const want = (["code", "math", "mermaid"] as const).filter((n) => needs[n] && !loaded[n]);
-    if (!want.length) return;
-    const l = () => bump((n) => n + 1);
-    listeners.add(l);
-    for (const n of want) load(n);
-    return () => void listeners.delete(l);
-  }, [needs]);
-  const code = needs.code ? loaded.code : undefined;
-  const math = needs.math ? loaded.math : undefined;
-  const mermaid = needs.mermaid ? loaded.mermaid : undefined;
-  return useMemo(() => ({ cjk, ...(code && { code }), ...(math && { math }), ...(mermaid && { mermaid }) }), [code, math, mermaid]);
 }

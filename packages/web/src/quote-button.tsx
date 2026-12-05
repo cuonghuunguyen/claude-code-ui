@@ -8,7 +8,7 @@ import {
   selectedQuote,
   selectionTarget,
 } from "./quote.ts";
-import { useT } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 import { menuPosition } from "./selection-menu.ts";
 
 /** Sends a quote to the active prompt box; absent outside App (the hover action then renders nothing). */

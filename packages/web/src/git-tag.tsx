@@ -7,13 +7,13 @@ import { cn } from "@/lib/utils";
 import type { connect, RequestError } from "./client.ts";
 import { command, ofRepo, type MenuItem, type RemoteRequest } from "./git-branch-menu.tsx";
 import { ConfirmDialog } from "./session-actions.tsx";
-import { t, useT } from "./i18n.ts";
+import { t } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
+import type { TagRequest } from "./git-requests.ts";
+export type { TagRequest } from "./git-requests.ts";
 
 type Client = ReturnType<typeof connect>;
 type Run = (msg: RemoteRequest, done: string, running: string, onFail?: (e: RequestError) => boolean, onDone?: () => void) => void;
-export type TagRequest =
-  | { type: "git.tagCreate"; cwd: string; hash: string; name: string; message?: string; sign?: boolean; argv: string[]; exact?: true }
-  | { type: "git.tagDelete"; cwd: string; name: string; hash: string; argv: string[]; remotes?: { remote: string; hash: string; argv: string[] }[]; exact?: true };
 
 const short7 = (h: string) => h.slice(0, 7);
 /** Menu items shown for the tags of one commit: the chip menu covers the rest. */

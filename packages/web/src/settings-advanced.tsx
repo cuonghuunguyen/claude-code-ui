@@ -1,7 +1,7 @@
 // The collapsed "Advanced (n)" block at the end of a Settings section (GH-1078): rarely changed rows stay out of the way until opened.
 import { useId, useState, type ReactNode } from "react";
 import { ChevronRightIcon } from "lucide-react";
-import { useT } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 
 /** A disclosure button (aria-expanded) over `count` rows; collapsed on every mount. */
 export function AdvancedBlock({ id, count, children }: { id: string; count: number; children: ReactNode }) {

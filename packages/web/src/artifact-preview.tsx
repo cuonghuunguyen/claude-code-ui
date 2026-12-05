@@ -3,8 +3,9 @@ import { Menu } from "@base-ui/react/menu";
 import { createContext, use, useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { useKeyboardOpen } from "./menu-keyboard.ts";
-import { t, useT } from "./i18n.ts";
+import { useKeyboardOpen } from "./menu-keyboard-react.ts";
+import { t } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 import { ITEM, POPUP } from "./session-actions.tsx";
 import type { connect } from "./client.ts";
 

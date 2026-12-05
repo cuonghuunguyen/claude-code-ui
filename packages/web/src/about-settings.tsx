@@ -5,7 +5,7 @@ import { useState } from "react";
 import type { UpdateCheckResult } from "@claude-ui/protocol";
 import type { Request, RequestError } from "./client.ts";
 import { WEB_VERSION } from "./version.ts";
-import { useT } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 import { checkError, installUpdate, updateText, type UpdateInfo } from "./update.tsx";
 
 export const BUTTON = "h-7 shrink-0 rounded-md border px-2.5 text-foreground text-xs outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 max-md:h-11";

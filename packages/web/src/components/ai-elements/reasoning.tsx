@@ -23,8 +23,9 @@ import {
 import { Streamdown } from "streamdown";
 
 import { Shimmer } from "./shimmer";
-import { t as tr, useT } from "../../i18n.ts";
-import { useMarkdownPlugins } from "../../markdown-plugins.ts";
+import { t as tr } from "../../i18n.ts";
+import { useT } from "../../i18n-react.ts";
+import { useMarkdownPlugins } from "../../markdown-plugins-react.ts";
 
 interface ReasoningContextValue {
   isStreaming: boolean;

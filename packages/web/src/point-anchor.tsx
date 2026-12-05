@@ -4,7 +4,7 @@ import { MessagesSquareIcon } from "lucide-react";
 import type { Discussion, DiscussionPoint } from "@claude-ui/protocol";
 import { Button } from "@/components/ui/button";
 import { OutcomePopover } from "./outcome-popover.tsx";
-import { useT } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 import { clear, highlightsSupported, paint, pointAt, setMissing, type Painted } from "./point-highlights.ts";
 import { anchorOf, resolve } from "./text-anchor.ts";
 import { menuPosition } from "./selection-menu.ts";

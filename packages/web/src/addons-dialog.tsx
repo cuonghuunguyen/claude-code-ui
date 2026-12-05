@@ -8,7 +8,7 @@ import type { Request } from "./client.ts";
 import { Banner, ConfigDialog } from "./config-dialog.tsx";
 import { PREVIEW_HASH } from "./addon-preview-route.ts";
 import { isImeKey } from "./ime.ts";
-import { useT } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 import { capabilityDiff, capabilityLine, rendererConflicts, sourceText, type AddonCandidate, type AddonInfo, type AddonSource, type AddonLogEntry, type AddonUpdateCheck, type AddonsListResult } from "./addons.ts";
 import { Switch } from "./switch.tsx";
 

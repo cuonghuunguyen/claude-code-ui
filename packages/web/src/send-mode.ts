@@ -1,5 +1,4 @@
 // What Enter does while Claude works (docs/spec.md "Queued messages"): steer the running turn or queue the message. Per browser, like the other Settings.
-import { useSyncExternalStore } from "react";
 import { t } from "./i18n.ts";
 
 export type SendMode = "steer" | "queue";
@@ -32,7 +31,7 @@ export function saveSendMode(m: SendMode) {
   listeners.forEach((l) => l());
 }
 
-function subscribe(l: () => void) {
+export function subscribeSendMode(l: () => void) {
   listeners.add(l);
   const onStorage = (e: StorageEvent) => (e.key === KEY || e.key === null) && l();
   window.addEventListener("storage", onStorage);
@@ -41,5 +40,3 @@ function subscribe(l: () => void) {
     window.removeEventListener("storage", onStorage);
   };
 }
-/** The setting; re-renders when it is saved here or in another tab. */
-export const useSendMode = (): SendMode => useSyncExternalStore(subscribe, loadSendMode, () => "steer");

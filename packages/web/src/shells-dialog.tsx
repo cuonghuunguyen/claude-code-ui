@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { duration, useNow } from "./agents.tsx";
 import { Banner, ConfigDialog } from "./config-dialog.tsx";
-import { useT } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 import { ConfirmDialog } from "./session-actions.tsx";
 import { ENGINE_NAME } from "./engine-tag.tsx";
 import { inlineStatus, inlineTasksOf, isRunningInline, isRunningShell, shellStatus, shellInput, shellsOf, type InlineTask, type Shell } from "./shells.ts";

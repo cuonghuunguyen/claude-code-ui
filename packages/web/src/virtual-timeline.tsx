@@ -2,7 +2,7 @@ import { elementScroll, measureElement, observeElementRect, useVirtualizer } fro
 import { ArrowDownIcon, LoaderCircleIcon } from "lucide-react";
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { markAppScroll } from "./scroll-rest.ts";
-import { useT } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 
 /** Scrolling down to this distance from the end returns to the bottom (follow output, no scroll button). */
 const END_THRESHOLD = 80;

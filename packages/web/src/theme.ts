@@ -1,5 +1,4 @@
 // Color scheme: follows the OS by default (OpenCode `system`), or forced light / dark; kept per browser.
-import { useSyncExternalStore } from "react";
 import { optionCss, optionType, optionValue, type AddonInfo } from "@claude-ui/protocol";
 import { ADDON_THEME_ID, baseThemes, THEMES, themeById, themeCss, type Theme, type ThemeId, type ThemeOption } from "./themes.ts";
 export type ThemePref = "system" | "light" | "dark";
@@ -208,16 +207,10 @@ export function applyTheme(pref: ThemePref) {
   return () => mq.removeEventListener("change", set);
 }
 
-const isDark = () => document.documentElement.classList.contains("dark");
-const onDarkChange = (cb: () => void) => {
+export const isDark = () => document.documentElement.classList.contains("dark");
+export const onDarkChange = (cb: () => void) => {
   const o = new MutationObserver(cb);
   o.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "data-theme"] });
   return () => o.disconnect();
 };
-
-/** True while `.dark` is on <html>: for components that theme themselves (diffs). */
-export const useDark = () => useSyncExternalStore(onDarkChange, isDark, () => false);
-
-const colorTheme = () => (document.documentElement.getAttribute("data-theme") ?? "default") as ThemeId;
-/** The colour theme id on <html>: for components that hand colours to a library (diffs, terminal). */
-export const useColorTheme = () => useSyncExternalStore(onDarkChange, colorTheme, () => "default" as ThemeId);
+export const colorTheme = () => (document.documentElement.getAttribute("data-theme") ?? "default") as ThemeId;

@@ -7,7 +7,7 @@ import { LoaderCircleIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { Request } from "./client.ts";
 import { isImeKey } from "./ime.ts";
-import { useT } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 import { AdvancedBlock } from "./settings-advanced.tsx";
 
 type Props = {

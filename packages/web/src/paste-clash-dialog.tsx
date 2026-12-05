@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { AlertDialog } from "@base-ui/react/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { trapTab } from "./focus-trap.ts";
-import { useT } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 import type { Clash } from "./transfer.ts";
 
 export type ClashAsk = { name: string; folder: string; remaining: number; answer: (choice: Clash, all: boolean) => void };

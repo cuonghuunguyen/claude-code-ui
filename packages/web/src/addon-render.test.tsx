@@ -5,7 +5,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, expect, it } from "vitest";
 import type { AddonInfo, Part } from "@claude-ui/protocol";
 import { MessageResponse } from "./components/ai-elements/message.tsx";
-import { AddonsContext } from "./addons.ts";
+import { AddonsContext } from "./addons-react.ts";
 import type { ToolCall } from "./store.ts";
 import { ToolBody } from "./tool-card.tsx";
 

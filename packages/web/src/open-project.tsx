@@ -17,11 +17,12 @@ import { browse, matchFolders } from "./folders.ts";
 import { sepOf, withSep } from "./paths.ts";
 import { isImeKey } from "./ime.ts";
 import { timeAgo } from "./sessions.ts";
-import { t, useT } from "./i18n.ts";
+import { t } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 import { projectName } from "./tabs.ts";
 import { baseName } from "./paths.ts";
 import { LabelIcon } from "./label-icon.tsx";
-import { useLabels } from "./labels.ts";
+import { useLabels } from "./labels-react.ts";
 import { defaultTarget, DOCKER_HINT, fromMnt, fromWslUnc, kindsOf, loadSide, loadSideFor, localIsWindows, saveSide, saveSideFor, SideBadge, sideKind, sideName, sideNameOf, sideTitle, type SideKind } from "./sides.tsx";
 
 /**

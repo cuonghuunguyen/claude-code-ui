@@ -18,13 +18,14 @@ import { readFailure, mediaKind } from "./files.ts";
 import { CodeEditor } from "./files-panel.tsx";
 import { shownPrompt } from "./config-dialog.tsx";
 import { trapTab } from "./focus-trap.ts";
-import { t, useT } from "./i18n.ts";
+import { t } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 import { MediaView } from "./media-view.tsx";
 import { inDir, relPath } from "./paths.ts";
 import type { SessionView } from "./store.ts";
 import { CwdContext, DIFF_OPTIONS, InputDiff } from "./tool-card.tsx";
 import { diffThemes } from "./code-palette.ts";
-import { useColorTheme, useDark } from "./theme.ts";
+import { useColorTheme, useDark } from "./theme-react.ts";
 import { callPath, type CompareSide, type ViewerTarget } from "./viewer.ts";
 
 /** What this dialog shows: a file opens in the file dialog (file-dialog.tsx). */

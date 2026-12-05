@@ -1,13 +1,13 @@
 // Context menus of the sidebar rows (GH-358): one entry list per row, rendered as a right click / long press / key menu or as the kebab menu below md.
-import type { ReactElement } from "react";
+import type { ReactElement, ReactNode } from "react";
 import { ContextMenu } from "@base-ui/react/context-menu";
 import { Menu } from "@base-ui/react/menu";
 import { CheckIcon, EllipsisIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { useKeyContextMenu } from "./context-menu-key.ts";
+import { useKeyContextMenu } from "./context-menu-key-react.ts";
 import { ITEM, POPUP } from "./session-actions.tsx";
 import type { MenuEntry } from "./sidebar-menus.ts";
-import { useT } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 
 export const CHECK_ITEM = cn(ITEM, "gap-2");
 export const Tick = ({ on }: { on: boolean }) => <span className="grid size-4 shrink-0 place-items-center">{on && <CheckIcon className="size-4" aria-hidden />}</span>;
@@ -26,15 +26,15 @@ export function MenuEntries({ kind, entries }: { kind: "menu" | "context"; entri
         );
       if (e.kind === "item")
         return (
-          <P.Item key={e.id} className={cn(ITEM, e.icon && "gap-2", e.destructive && "text-destructive")} disabled={e.disabled} onClick={e.onSelect} data-testid={e.id}>
-            {e.icon}
+          <P.Item key={e.id} className={cn(ITEM, !!e.icon && "gap-2", e.destructive && "text-destructive")} disabled={e.disabled} onClick={e.onSelect} data-testid={e.id}>
+            {e.icon as ReactNode}
             {e.label}
           </P.Item>
         );
       if (e.kind === "info")
         return (
           <div key={`info:${e.label}`} className="flex max-w-72 items-center gap-2 px-2 py-1 text-muted-foreground text-xs" aria-hidden data-testid="menu-info">
-            {e.icon}
+            {e.icon as ReactNode}
             <span className="min-w-0 truncate">{e.label}</span>
           </div>
         );

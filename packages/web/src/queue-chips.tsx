@@ -2,7 +2,8 @@
 import { useEffect, useRef } from "react";
 import { ArrowUpIcon, PencilIcon, XIcon } from "lucide-react";
 import type { QueuedPrompt } from "@claude-ui/protocol";
-import { dateFormat, t as tr, useT } from "./i18n.ts";
+import { dateFormat, t as tr } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 import { summarizePasted } from "./pasted-text.ts";
 
 type Held = { reason: "usage_limit" | "not_live"; until?: number };

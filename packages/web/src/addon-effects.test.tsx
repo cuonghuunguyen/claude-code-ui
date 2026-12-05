@@ -4,7 +4,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AddonEffect, AddonInfo } from "@claude-ui/protocol";
-import { AddonApiContext, AddonsContext, type AddonApi } from "./addons.ts";
+import { type AddonApi } from "./addons.ts";
+import { AddonApiContext, AddonsContext } from "./addons-react.ts";
 import { capFrames, effectDpr, watchdog, whenMatches, type EffectSpec } from "./addon-effects.ts";
 import { AddonEffects } from "./addon-effects.tsx";
 

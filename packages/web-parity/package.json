@@ -1,0 +1,12 @@
+{
+  "name": "@claude-ui/web-parity",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "parity": "playwright test",
+    "typecheck": "tsc -p ."
+  },
+  "devDependencies": {
+    "@playwright/test": "1.64.1"
+  }
+}

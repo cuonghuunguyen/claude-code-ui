@@ -5,7 +5,7 @@ import { aboutOf } from "./back-marks.ts";
 import { t } from "./i18n.ts";
 import { lastLine } from "./notify.ts";
 import { relPath } from "./paths.ts";
-import { clockText } from "./plan-meter.tsx";
+import { clockText } from "./plan-meter-clock.ts";
 import { nestWorkers } from "./sessions.ts";
 import { shownState, type PermissionRequest, type QuestionRequest, type SessionView } from "./store.ts";
 import { diffStats, toolSummary } from "./tools.ts";

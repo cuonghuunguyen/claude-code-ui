@@ -2,7 +2,7 @@ import { Fragment } from "react";
 import type { SessionInfo } from "@claude-ui/protocol";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EngineTag } from "./engine-tag.tsx";
-import { useT } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 import { usePhone } from "./lib/use-narrow.ts";
 import { SideBadge } from "./sides.tsx";
 import { ProjectAvatar } from "./tabs-bar.tsx";

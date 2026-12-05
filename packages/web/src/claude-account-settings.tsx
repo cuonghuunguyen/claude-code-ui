@@ -6,7 +6,7 @@ import { CheckIcon, LoaderCircleIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { Request, RequestError } from "./client.ts";
 import { isImeKey } from "./ime.ts";
-import { useT } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 
 const INPUT = "h-8 min-w-0 flex-1 rounded-md border bg-transparent px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-11";
 const ROW = "flex items-center gap-2 border-t py-1 max-md:min-h-11";

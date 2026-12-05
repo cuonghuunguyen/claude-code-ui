@@ -6,7 +6,8 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ImageStrip } from "./images.tsx";
-import { loadMedia, MediaContext, restoreImages, useMediaSrc } from "./media.ts";
+import { loadMedia, restoreImages } from "./media.ts";
+import { MediaContext, useMediaSrc } from "./media-react.ts";
 import { ToolBody } from "./tool-card.tsx";
 
 const el = document.createElement("div");

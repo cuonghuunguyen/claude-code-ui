@@ -7,7 +7,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { Event, Part, PermissionUpdate } from "@claude-ui/protocol";
 import { editedInput, PermissionPanel, ruleLabel, type PermissionAnswer } from "./permission.tsx";
-import { PlanTabContext, SessionEngineContext, ViewerContext, type ViewerTarget } from "./viewer.ts";
+import { type ViewerTarget } from "./viewer.ts";
+import { PlanTabContext, SessionEngineContext, ViewerContext } from "./viewer-react.ts";
 import { applyEvent, emptySession, pendingPermission, type PermissionRequest } from "./store.ts";
 
 const bash: PermissionUpdate = { type: "addRules", rules: [{ toolName: "Bash", ruleContent: "npm test:*" }], behavior: "allow", destination: "localSettings" };

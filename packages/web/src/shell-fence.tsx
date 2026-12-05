@@ -2,7 +2,7 @@
 import { CheckIcon, CopyIcon, PlayIcon } from "lucide-react";
 import { createContext, use, useRef, useState } from "react";
 import { CodeBlock, CodeBlockActions, CodeBlockHeader, CodeBlockTitle } from "@/components/ai-elements/code-block";
-import { useT } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 import { tipRunInTerminal } from "./recommendations.ts";
 import { ringLocate } from "./locate.ts";
 

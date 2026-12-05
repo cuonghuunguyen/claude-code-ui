@@ -5,7 +5,7 @@ import type { OpenCodeAuthMethod, OpenCodeAuthPrompt, OpenCodeLoginStart, OpenCo
 import { LoaderCircleIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { Request } from "./client.ts";
-import { useT } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 import { safeAuthUrl } from "./mcp.ts";
 import { ConfirmDialog } from "./session-actions.tsx";
 

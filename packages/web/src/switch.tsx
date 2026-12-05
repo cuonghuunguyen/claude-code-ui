@@ -1,6 +1,6 @@
 // Own module so the first load (key-tip) does not pull the lazy plugins dialog.
 import { cn } from "@/lib/utils";
-import { useT } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 
 /** The extension's plugin switch: `role="switch"`, Enter/Space toggle; OpenCode's 28×16 switch look, 44 px hit area on touch. */
 export function Switch({ on, label, held, onToggle, title, describedBy, testId = "plugin-switch", text }: { on: boolean; label: string; held: boolean; onToggle: (on: boolean) => void; title?: string; describedBy?: string; testId?: string; text?: string }) {

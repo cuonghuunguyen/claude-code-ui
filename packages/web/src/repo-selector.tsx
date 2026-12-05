@@ -8,7 +8,7 @@ import { repoTree, type GitRepo, type GitReposResult } from "@claude-ui/protocol
 import { cn } from "@/lib/utils";
 import { useNarrow } from "@/lib/use-narrow.ts";
 import { baseName } from "./paths.ts";
-import { useT } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 import { repoMove, repoRows, repoTypeAhead, truncationNotes, type RepoRow } from "./repo-selector-model.ts";
 
 /** Above this many entries the tree has a filter. */

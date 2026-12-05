@@ -6,12 +6,14 @@ import type { connect, RequestError } from "./client.ts";
 import { command, ofRepo, type RemoteRequest } from "./git-branch-menu.tsx";
 import type { OpReply } from "./git-remote-ops.ts";
 import { ConfirmDialog } from "./session-actions.tsx";
-import { t, useT } from "./i18n.ts";
+import { t } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
+import type { RewordRequest } from "./git-requests.ts";
+export type { RewordRequest } from "./git-requests.ts";
 
 type Client = ReturnType<typeof connect>;
 type Done = string | ((r: OpReply) => string);
 type Run = (msg: RemoteRequest, done: Done, running: string, onFail?: (e: RequestError) => boolean, onDone?: () => void) => void;
-export type RewordRequest = { type: "git.reword"; cwd: string; hash: string; message: string; headRef: string; headHash: string; argv: string[][]; exact?: true };
 
 const short7 = (h: string) => h.slice(0, 7);
 const branchOf = (ref?: string) => (ref ?? "").replace(/^refs\/heads\//, "");

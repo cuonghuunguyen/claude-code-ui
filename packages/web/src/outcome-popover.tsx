@@ -6,7 +6,7 @@ import type { Discussion, DiscussionPoint } from "@claude-ui/protocol";
 import { Button } from "@/components/ui/button";
 import { MessageResponse } from "@/components/ai-elements/message";
 import { RING } from "./ring.ts";
-import { useT } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 import { menuPosition } from "./selection-menu.ts";
 
 export const Spin = () => <LoaderCircleIcon aria-hidden className="size-4 shrink-0 animate-spin motion-reduce:animate-none" />;

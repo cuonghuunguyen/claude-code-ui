@@ -4,7 +4,7 @@ import { ChevronRightIcon, LoaderCircleIcon } from "lucide-react";
 import { Children, createContext, isValidElement, use, type ComponentProps, type ReactElement, type ReactNode } from "react";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { cn } from "@/lib/utils";
-import { useT } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 
 /** True while the text being streamed has a `<details>` still open: its section shows the streaming hint. */
 export const DetailsStreamingContext = createContext(false);

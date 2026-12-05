@@ -1,6 +1,6 @@
 // What an image a snapshot or page left out shows while it loads and when the load failed (GH-274).
 import { cn } from "@/lib/utils";
-import { useT } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 
 /** A box of fixed size, so the layout does not jump when the image arrives: "Loading image", or the failure notice with Retry. */
 export function MediaPlaceholder({ failed, retry, label, className }: { failed: boolean; retry: () => void; label: string; className: string }) {

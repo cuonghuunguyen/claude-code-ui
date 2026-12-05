@@ -3,7 +3,8 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
-import { withPanes, DEFAULT_LAYOUT, activePane, areaOf, loadLayout, loadPaneTabs, movePane, parsePaneTabs, parseLayout, rememberPane, resetLayout, saveLayout, withPane, useLayout, useMinWidth } from "./layout.ts";
+import { withPanes, DEFAULT_LAYOUT, activePane, areaOf, loadLayout, loadPaneTabs, movePane, parsePaneTabs, parseLayout, rememberPane, resetLayout, saveLayout, withPane } from "./layout.ts";
+import { useLayout, useMinWidth } from "./layout-react.ts";
 
 afterEach(() => (vi.restoreAllMocks(), resetLayout(), localStorage.clear()));
 

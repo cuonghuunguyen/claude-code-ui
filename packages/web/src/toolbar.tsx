@@ -1,11 +1,15 @@
 // Prompt box toolbar (OpenCode prompt input v2): attach, model, effort, permission mode; context meter, send / stop on the right.
 import { use, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ENGINE_NAME } from "./engine-tag.tsx";
-import { SessionEngineContext } from "./viewer.ts";
+import { SessionEngineContext } from "./viewer-react.ts";
 import { ArrowUpIcon, BotIcon, BrainIcon, CheckIcon, ChevronDownIcon, FilePenIcon, ListPlusIcon, ListTodoIcon, LoaderCircleIcon, MessageCircleQuestionIcon, PlugIcon, PlusIcon, SearchIcon, ShieldAlertIcon, ShieldBanIcon, ShieldCheckIcon, ShieldIcon, SlidersHorizontalIcon, SquareIcon, WifiOffIcon } from "lucide-react";
 import { Popover } from "@base-ui/react/popover";
 import { Combobox } from "@base-ui/react/combobox";
-import { t, useT, type Key } from "./i18n.ts";
+import { t, type Key } from "./i18n.ts";
+import { EFFORT_LABEL, MODE_KEYS, effortOptions } from "./toolbar-options.ts";
+
+export { EFFORT_LABEL, effortOptions };
+import { useT } from "./i18n-react.ts";
 import { keyText } from "./shortcuts.ts";
 import { count, offer } from "./recommendations.ts";
 import type { SendMode } from "./send-mode.ts";
@@ -20,22 +24,13 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrig
 
 /** Claude Code's names for the modes (config is OpenCode's); `short` fits the toolbar on a phone. */
 export const MODE_LABEL: Record<PermissionMode, { label: Key; short: Key; Icon: typeof ShieldIcon }> = {
-  config: { label: "app.toolbar.mode.config", short: "app.toolbar.modeShort.config", Icon: SlidersHorizontalIcon },
-  default: { label: "app.toolbar.mode.default", short: "app.toolbar.modeShort.default", Icon: ShieldIcon },
-  acceptEdits: { label: "app.toolbar.mode.acceptEdits", short: "app.toolbar.modeShort.acceptEdits", Icon: FilePenIcon },
-  plan: { label: "app.toolbar.mode.plan", short: "app.toolbar.modeShort.plan", Icon: ListTodoIcon },
-  bypassPermissions: { label: "app.toolbar.mode.bypassPermissions", short: "app.toolbar.modeShort.bypassPermissions", Icon: ShieldAlertIcon },
-  auto: { label: "app.toolbar.mode.auto", short: "app.toolbar.modeShort.auto", Icon: ShieldCheckIcon },
-  dontAsk: { label: "app.toolbar.mode.dontAsk", short: "app.toolbar.modeShort.dontAsk", Icon: ShieldBanIcon },
-};
-
-export const EFFORT_LABEL: Record<Effort, Key> = {
-  default: "app.toolbar.effort.default",
-  low: "app.toolbar.effort.low",
-  medium: "app.toolbar.effort.medium",
-  high: "app.toolbar.effort.high",
-  xhigh: "app.toolbar.effort.xhigh",
-  max: "app.toolbar.effort.max",
+  config: { ...MODE_KEYS.config, Icon: SlidersHorizontalIcon },
+  default: { ...MODE_KEYS.default, Icon: ShieldIcon },
+  acceptEdits: { ...MODE_KEYS.acceptEdits, Icon: FilePenIcon },
+  plan: { ...MODE_KEYS.plan, Icon: ListTodoIcon },
+  bypassPermissions: { ...MODE_KEYS.bypassPermissions, Icon: ShieldAlertIcon },
+  auto: { ...MODE_KEYS.auto, Icon: ShieldCheckIcon },
+  dontAsk: { ...MODE_KEYS.dontAsk, Icon: ShieldBanIcon },
 };
 
 /** Shift+Tab: the next mode in Claude Code's order, wrapping around. Don't ask is only chosen from the picker: a silently denying mode must not be entered by accident. */
@@ -61,13 +56,6 @@ export const shortModel = (name: string) => {
 /** The modes a session offers now: SessionInfo.permissionModes is from the last reply; auto follows the current model, which another client can change. `caps`: the session's Engine. */
 export const modesOf = (offered: PermissionMode[], model: string, models: ModelInfo[], caps: EngineCapabilities = ALL_CAPABILITIES) =>
   offered.length && models.length ? permissionModesFor({ allowBypass: offered.includes("bypassPermissions"), supportsAuto: models.some((m) => m.value === model && m.supportsAutoMode), modes: caps.permissionModes }) : offered;
-
-/** The model's effort levels plus "default"; none when the model does not support effort or the Engine has no effort (the chooser is hidden). */
-export function effortOptions(models: ModelInfo[], model: string, caps: EngineCapabilities = ALL_CAPABILITIES): Effort[] {
-  if (!caps.effort) return [];
-  const m = models.find((x) => x.value === model);
-  return m?.supportsEffort && m.supportedEffortLevels?.length ? ["default", ...m.supportedEffortLevels] : [];
-}
 
 // OpenCode ghost-muted ButtonV2: 28px (44px on touch screens), padding 0 11px, 13px/20px weight 440, focus outline 2px offset 2px.
 // Focus outline uses --info (3:1 on every surface; OpenCode's #7698fd is 2.8:1 on white). `!`: SelectTrigger's data-[size] height has higher specificity.

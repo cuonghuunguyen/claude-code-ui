@@ -1,6 +1,6 @@
 // Sidebar session search filters (docs/spec.md "Sidebar search"): `@key=value` tags typed or picked from suggestions.
 import { ENGINES, type Engine } from "@claude-ui/protocol";
-import { ENGINE_NAME } from "./engine-tag.tsx";
+import { ENGINE_NAME } from "./engine-name.ts";
 import { t, type Key } from "./i18n.ts";
 
 export const FILTER_KEYS = ["project", "side", "branch", "engine", "status"] as const;

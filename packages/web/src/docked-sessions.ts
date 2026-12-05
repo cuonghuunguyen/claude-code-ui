@@ -1,13 +1,12 @@
 // Docked sessions (GH-401, docs/spec.md "Layout"): a session tab shown in the side or bottom panel instead of the tabs bar, per browser.
 // The id stays in the stored tab list (`claude-ui.tabs`); this map says which dock holds it. Narrow screens ignore the map.
-import { useSyncExternalStore } from "react";
 import type { DockArea } from "./layout.ts";
 import { ownerOf } from "./pane-ref.ts";
 import { closeTab } from "./tabs.ts";
 
 export type Docked = Record<string, DockArea>;
 const KEY = "claude-ui.dockedSessions";
-const NONE: Docked = {};
+export const NONE: Docked = {};
 const ID = /^[0-9a-f-]{36}$/;
 
 /** Never throws: bad input reads as empty; keys that are no session id and unknown areas drop. */
@@ -75,5 +74,3 @@ export function subscribeDocked(l: () => void) {
     window.removeEventListener("storage", onStorage);
   };
 }
-
-export const useDocked = (): Docked => useSyncExternalStore(subscribeDocked, loadDocked, () => NONE);

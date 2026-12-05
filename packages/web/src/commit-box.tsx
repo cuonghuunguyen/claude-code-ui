@@ -6,12 +6,14 @@ import { Button } from "@/components/ui/button";
 import type { connect } from "./client.ts";
 import { commitPaths } from "./git-changes.ts";
 import { BranchDialog, ofRepo } from "./git-branch-menu.tsx";
-import { runRemoteOp, useRemoteOp } from "./git-remote-ops.ts";
-import { useT } from "./i18n.ts";
+import { runRemoteOp } from "./git-remote-ops.ts";
+import { useRemoteOp } from "./git-remote-ops-react.ts";
+import { useT } from "./i18n-react.ts";
 import { cn } from "@/lib/utils";
 import { IS_MAC } from "./shortcuts.ts";
 import { COMMIT_ASK_EVENT, takeCommitAsk } from "./commit-ask.ts";
-import { commitGeneratorOf, useCommitGeneratorState } from "./commit-generator.ts";
+import { commitGeneratorOf } from "./commit-generator.ts";
+import { useCommitGeneratorState } from "./commit-generator-react.ts";
 import { askSettings } from "./settings-group.ts";
 
 // Keys scoped to the box: Mod+Enter commit, Alt+M amend (IntelliJ). The app keys Commit and Push are in shortcuts.ts.

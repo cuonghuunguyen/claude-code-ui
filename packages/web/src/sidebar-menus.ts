@@ -1,13 +1,15 @@
 // Pure parts of the sidebar context menus (GH-358): menu entries, bulk worker targets, idle sessions to archive.
-import type { ReactNode } from "react";
 import type { SessionListItem, SessionState } from "@claude-ui/protocol";
 import type { SessionGroup, WorktreeRow } from "./sessions.ts";
 import { t } from "./i18n.ts";
 
+/** A rendered icon: opaque here (a React node in the React UI, a component in the Svelte UI). */
+export type MenuIcon = unknown;
+
 export type MenuEntry =
-  | { kind: "item"; id: string; label: string; onSelect: () => void; disabled?: boolean; destructive?: boolean; icon?: ReactNode }
+  | { kind: "item"; id: string; label: string; onSelect: () => void; disabled?: boolean; destructive?: boolean; icon?: MenuIcon }
   /** A line of text that is not an item: where the row is (merged group, touch has no tooltip). */
-  | { kind: "info"; label: string; icon?: ReactNode }
+  | { kind: "info"; label: string; icon?: MenuIcon }
   | { kind: "check"; id: string; label: string; checked: boolean; onChange: (on: boolean) => void }
   | { kind: "label"; label: string }
   | { kind: "sep" };
@@ -74,7 +76,7 @@ export function groupEntries(o: {
   prefix: string;
   newSession?: () => void;
   /** `quick`: "New worktree", at once with a generated name; else "Create worktree…", the modal. */
-  newWorktree?: ((quick: boolean) => void) | { label: string; icon?: ReactNode; onSelect: () => void }[];
+  newWorktree?: ((quick: boolean) => void) | { label: string; icon?: MenuIcon; onSelect: () => void }[];
   archivedView: boolean;
   needsAttention: boolean;
   setNeedsAttention: (on: boolean) => void;
@@ -85,9 +87,9 @@ export function groupEntries(o: {
   /** "Change name and icon…" (GH-515): the Label dialog of this project. */
   rename?: () => void;
   /** "Project settings…" (GH-894): the Project settings dialog of this project. A list (merged group): one item per Side project, "Project settings · <Side>…". */
-  projectSettings?: (() => void) | { label: string; icon?: ReactNode; onSelect: () => void }[];
+  projectSettings?: (() => void) | { label: string; icon?: MenuIcon; onSelect: () => void }[];
   /** First lines of the menu, not items: the Sides and paths a merged row or group stands for. */
-  info?: { label: string; icon?: ReactNode }[];
+  info?: { label: string; icon?: MenuIcon }[];
   /** "Clean up…" (GH-377): the Clean up dialog scoped to this project. */
   cleanUp?: () => void;
   /** Last section (Remove from list, Delete worktree…). */

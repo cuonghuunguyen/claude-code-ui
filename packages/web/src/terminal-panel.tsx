@@ -13,13 +13,13 @@ import type { connect, ConnectionStatus } from "./client.ts";
 import { TERMINAL_FONT, loadTerminalFont, terminalFontSettled } from "./terminal-font.ts";
 import { leavesTerminal, specOf } from "./keymap.ts";
 import { withKey } from "./shortcuts.ts";
-import { useT } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 import { SelectionMenu, useMenuGate } from "./selection-menu.tsx";
 import { ITEM, POPUP } from "./session-actions.tsx";
 import { openContextMenuFromKey } from "./tab-menu.ts";
 import { cellRect, selectionAnchorCell, terminalSnippet } from "./terminal-snippet.ts";
 import { IconButton } from "./tabs-bar.tsx";
-import { useColorTheme, useDark } from "./theme.ts";
+import { useColorTheme, useDark } from "./theme-react.ts";
 import { terminalTheme } from "./themes.ts";
 
 type Client = ReturnType<typeof connect>;

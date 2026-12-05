@@ -5,7 +5,8 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it } from "vitest";
 import { SessionPane } from "./App.tsx";
-import { saveSignalOnly, useSignalOnly } from "./signal.ts";
+import { saveSignalOnly } from "./signal.ts";
+import { useSignalOnly } from "./signal-react.ts";
 import { applyEvent, emptySession, type SessionView } from "./store.ts";
 
 const noop = () => {};

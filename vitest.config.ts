@@ -1,5 +1,6 @@
 import { fileURLToPath } from "node:url";
-import { defineConfig } from "vitest/config";
+import { svelte } from "@sveltejs/vite-plugin-svelte";
+import { configDefaults, defineConfig } from "vitest/config";
 import { changedFiles, missingCompanions } from "./vitest.changed.ts";
 import { reactCompiler } from "./packages/web/react-compiler.ts";
 import { KEEP_TAGS, TAGS, untaggedFiles } from "./vitest.tags.ts";
@@ -11,8 +12,10 @@ const ROOT = fileURLToPath(new URL(".", import.meta.url));
 const ROOT_GLOB = ROOT.replaceAll("\\", "/").replace(/[()[\]{}*?!+@]/g, "\\$&");
 const NODE_TESTS = ["packages/*/test/**/*.test.ts"];
 const WEB_TESTS = ["packages/*/src/**/*.test.{ts,tsx}"];
+// The Svelte port (packages/web-svelte) has its own project: the React one must not pick its tests up.
+const SVELTE_TESTS = ["packages/web-svelte/src/**/*.test.ts"];
 // docs/testing.md: every test belongs to a keep group. A file without one stops every run, `--changed` ones included, before any test starts.
-const untagged = untaggedFiles([...NODE_TESTS, ...WEB_TESTS], ROOT);
+const untagged = untaggedFiles([...NODE_TESTS, ...WEB_TESTS, ...SVELTE_TESTS], ROOT);
 if (untagged.length > 0)
   throw new Error(`Test files without a keep-group tag (${KEEP_TAGS.join(", ")}); add \`// @module-tag <tag>\` at the top (docs/testing.md › Tags):\n${untagged.join("\n")}`);
 const missing = missingCompanions(ROOT);
@@ -49,7 +52,15 @@ export default defineConfig({
         plugins: [reactCompiler()],
         // The 223 web files (jsdom) run in worker threads, not one forked process each: on Windows a forked worker has to start within vitest's fixed 60 s, which a busy machine
         // missed for one web file in most full runs ("Failed to start forks worker ... Timeout waiting for worker to respond"; never a daemon file). Nothing in them needs a process of its own.
-        test: { ...shared, name: "web", include: WEB_TESTS, pool: "threads" },
+        test: { ...shared, name: "web", include: WEB_TESTS, exclude: [...configDefaults.exclude, ...SVELTE_TESTS], pool: "threads" },
+      },
+      {
+        extends: true,
+        // Svelte components are compiled by the plugin; `resolve.conditions: ["browser"]` makes `svelte` load its client build, not the server one.
+        plugins: [svelte({ configFile: fileURLToPath(new URL("./packages/web-svelte/svelte.config.js", import.meta.url)) })],
+        resolve: { alias: { "@": fileURLToPath(new URL("./packages/web-svelte/src", import.meta.url)), "@web": fileURLToPath(new URL("./packages/web/src", import.meta.url)) }, conditions: ["browser"] },
+        // bits-ui and its helpers ship .svelte files: Vitest must run them through the Svelte plugin, not load them as Node externals.
+        test: { testTimeout, server: { deps: { inline: [/bits-ui/, /svelte-toolbelt/, /runed/, /@lucide\/svelte/] } }, setupFiles: ["vitest.env.ts", "packages/web-svelte/src/vitest.setup.ts"], name: "web-svelte", include: SVELTE_TESTS, environment: "jsdom", pool: "threads" },
       },
     ],
   },

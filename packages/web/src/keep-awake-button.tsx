@@ -1,7 +1,8 @@
 import { CoffeeIcon } from "lucide-react";
 import { IconButton } from "./tabs-bar.tsx";
 import { wakeLockReason, type KeepAwakeStatus } from "./keep-awake.ts";
-import { t, useT } from "./i18n.ts";
+import { t } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 
 /** The tooltip for each state; the accessible name stays fixed and `aria-pressed` carries the state. */
 export function keepAwakeTitle(status: KeepAwakeStatus, error?: string): string {

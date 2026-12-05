@@ -4,7 +4,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import type { GitRepo } from "@claude-ui/protocol";
-import { useRepos } from "./repos.ts";
+import { useRepos } from "./repos-react.ts";
 
 const el = document.createElement("div");
 document.body.append(el);

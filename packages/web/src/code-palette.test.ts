@@ -7,7 +7,7 @@ import { ADJUST, DIFF_THEMES, diffThemes, paletteTheme, registerDiffThemes, SYNT
 import { THEMES, tokensOf } from "./themes.ts";
 
 // GH-394: one palette for the editor and every diff. Every colour must reach 4.5:1 on every background code sits on.
-const css = readFileSync(new URL("./index.css", import.meta.url), "utf8");
+const css = readFileSync(new URL("./tokens.css", import.meta.url), "utf8");
 const block = (selector: string) => new RegExp(`^${selector.replace(".", "\\.")} \\{([^}]*)\\}`, "m").exec(css)![1]!;
 const cssVar = (selector: string, name: string) => new RegExp(`--${name}:\\s*(#[0-9a-f]{6,8})\\s*;`, "i").exec(block(selector))![1]!.toLowerCase();
 

@@ -1,7 +1,7 @@
 import { TriangleAlertIcon } from "lucide-react";
 import { createContext, use } from "react";
 import { Button } from "@/components/ui/button";
-import { useT } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 
 /** Opens the Claude login terminal; set by the App, so the warning row can offer it. */
 export const ClaudeLoginContext = createContext<(() => void) | undefined>(undefined);

@@ -5,7 +5,8 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { AddonInfo } from "@claude-ui/protocol";
 import { AddonFrame } from "./addon-frame.tsx";
-import { AddonApiContext, LOG_KEY, useAddonLog, type AddonApi, type AddonLog, type LogOp } from "./addons.ts";
+import { LOG_KEY, type AddonApi, type AddonLog, type LogOp } from "./addons.ts";
+import { AddonApiContext, useAddonLog } from "./addons-react.ts";
 
 let root: ReturnType<typeof createRoot> | undefined;
 beforeEach(() => localStorage.clear());

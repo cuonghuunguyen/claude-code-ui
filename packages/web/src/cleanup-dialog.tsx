@@ -10,7 +10,8 @@ import { cleanupCandidates, cleanupItems, confirmLabel, defaultSelection, filter
 import { trapTab } from "./focus-trap.ts";
 import { stateName, timeAgo } from "./sessions.ts";
 import { ARCHIVE_DAYS, daysLabel } from "./sidebar-menus.ts";
-import { t, useT } from "./i18n.ts";
+import { t } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 import { projectName } from "./tabs.ts";
 import { SideIcon, SideLabel, SideState } from "./sides.tsx";
 

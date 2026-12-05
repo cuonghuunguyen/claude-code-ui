@@ -4,7 +4,7 @@ import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import type { AddonInfo, DockerState, Settings, SideInfo } from "@claude-ui/protocol";
-import { AddonsContext } from "./addons.ts";
+import { AddonsContext } from "./addons-react.ts";
 import { applyAddonThemes } from "./theme.ts";
 import { addonThemes } from "./themes.ts";
 import type { Request } from "./client.ts";

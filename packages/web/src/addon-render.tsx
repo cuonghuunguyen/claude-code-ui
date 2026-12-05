@@ -4,8 +4,9 @@ import { use, useCallback, useMemo, useRef, useState, type ReactNode } from "rea
 import type { FenceRender, ToolRender } from "@claude-ui/addon-sdk";
 import { CodeBlock } from "@/components/ai-elements/code-block";
 import { AddonFrame, type AddonHandle } from "./addon-frame.tsx";
-import { AddonsContext, fenceLanguages, rendererFor } from "./addons.ts";
-import { useT } from "./i18n.ts";
+import { fenceLanguages, rendererFor } from "./addons.ts";
+import { AddonsContext } from "./addons-react.ts";
+import { useT } from "./i18n-react.ts";
 import { useNear } from "./lib/use-near.ts";
 
 type Payload = FenceRender | ToolRender;

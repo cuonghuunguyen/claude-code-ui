@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import type { ToolCall } from "./store.ts";
 import { ArtifactPreviewContext, ArtifactTabContext } from "./artifact-preview.tsx";
 import { ContextGroup, CwdContext, SubagentGroup, ToolBody, ToolCard } from "./tool-card.tsx";
-import { ViewerContext } from "./viewer.ts";
+import { ViewerContext } from "./viewer-react.ts";
 
 const call = (status: ToolCall["status"], tool = "Bash"): ToolCall => ({
   type: "tool_call",

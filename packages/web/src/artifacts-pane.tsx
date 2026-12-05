@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils";
 import { useContainerWidth } from "@/lib/use-container-width";
 import { ArtifactConnectedContext, ArtifactFrame, ArtifactPreviewContext, type ArtifactPreviewLoader } from "./artifact-preview.tsx";
 import { sessionArtifacts, type ArtifactRow } from "./artifacts.ts";
-import { useT } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 import { timeAgo } from "./sessions.ts";
 import type { SessionView } from "./store.ts";
 import { isClaudeUrl } from "./tools.ts";

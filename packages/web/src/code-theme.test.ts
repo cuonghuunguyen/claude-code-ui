@@ -14,7 +14,7 @@ import { loadLanguage, syntaxStyle } from "./code-theme.ts";
 
 // GH-394: the editor (Lezer + syntaxStyle + --syntax-* in index.css) and the diff (Shiki + the adjusted pierre theme) are two engines
 // on one palette. This test colours the same samples with both and compares them character by character.
-const css = readFileSync(new URL("./index.css", import.meta.url), "utf8");
+const css = readFileSync(new URL("./tokens.css", import.meta.url), "utf8");
 const block = (selector: string) => new RegExp(`^${selector.replace(".", "\\.")} \\{([^}]*)\\}`, "m").exec(css)![1]!;
 const cssVars = (mode: "light" | "dark") => Object.fromEntries([...block(mode === "light" ? ":root" : ".dark").matchAll(/--([\w-]+):\s*(#[0-9a-f]{6})\s*;/gi)].map((m) => [m[1]!, m[2]!.toLowerCase()]));
 

@@ -1,6 +1,5 @@
 // The commit message generator settings (GH-984) in one module store, so the commit box reads them without props (the same way as labels.ts):
 // the global `git.commitMessage*` keys and the Project overrides. The daemon decides the real engine; this is only the box's hint.
-import { useSyncExternalStore } from "react";
 import { LOCAL_SIDE, type Engine, type Settings } from "@claude-ui/protocol";
 
 export type CommitGenerator = { engine: Engine; model: string; openCodeModel: string };
@@ -16,11 +15,8 @@ export function setCommitGenerator(s: Settings) {
   cur = next;
   subs.forEach((f) => f());
 }
-export const useCommitGeneratorState = () =>
-  useSyncExternalStore(
-    (f) => (subs.add(f), () => void subs.delete(f)),
-    () => cur,
-  );
+export const subscribeCommitGenerator = (f: () => void) => (subs.add(f), () => void subs.delete(f));
+export const getCommitGeneratorState = () => cur;
 
 /** The generator of the Project at `project`: its override fields over the global ones. The Project's Side is not known here: this machine's entry first, then another Side's. */
 export function commitGeneratorOf(s: State, project: string | undefined): CommitGenerator {

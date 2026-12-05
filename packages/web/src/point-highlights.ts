@@ -1,6 +1,5 @@
 // Excerpt Points painted over a reply with the CSS Custom Highlight API (docs/spec.md "Discussion mode"): no DOM change, so a markdown re-render only needs the ranges resolved again.
 // Browsers without `CSS.highlights` paint nothing; the Discussion panel is the way to every Point.
-import { useSyncExternalStore } from "react";
 import type { DiscussionPoint } from "@claude-ui/protocol";
 
 export const highlightsSupported = () => typeof CSS !== "undefined" && "highlights" in CSS && typeof Highlight === "function";
@@ -46,4 +45,5 @@ export function setMissing(ids: string[], all: string[]) {
   missing = next;
   subs.forEach((f) => f());
 }
-export const useMissing = () => useSyncExternalStore((f) => (subs.add(f), () => void subs.delete(f)), () => missing);
+export const subscribeMissing = (f: () => void) => (subs.add(f), () => void subs.delete(f));
+export const getMissing = (): ReadonlySet<string> => missing;

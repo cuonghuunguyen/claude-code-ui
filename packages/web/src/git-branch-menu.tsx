@@ -10,10 +10,12 @@ import type { OpReply } from "./git-remote-ops.ts";
 import { cn } from "@/lib/utils";
 import type { connect, RequestError } from "./client.ts";
 import { ConfirmDialog, ITEM, POPUP } from "./session-actions.tsx";
-import { t, useT } from "./i18n.ts";
+import { t } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
+import type { RemoteRequest } from "./git-requests.ts";
+export type { RemoteRequest } from "./git-requests.ts";
 
 type Client = ReturnType<typeof connect>;
-export type RemoteRequest = { type: "git.fetch"; cwd: string; exact?: true } | { type: "git.push"; cwd: string; ref: string; local: string; argv: string[]; lease?: string; tracking?: string; exact?: true } | { type: "git.pull"; cwd: string; ref: string; local: string; argv: string[]; tracking?: string; exact?: true } | { type: "git.merge" | "git.rebase"; cwd: string; ref: string; local: string; headRef: string; headHash: string; argv: string[]; exact?: true } | CommitActionRequest | { type: "git.checkout"; cwd: string; ref: string; smart?: boolean; exact?: true } | { type: "git.branchCreate"; cwd: string; name: string; at?: string; checkout?: boolean; smart?: boolean; exact?: true } | TagRequest | RewordRequest;
 export type Kind = "push" | "force" | "pull" | "merge" | "rebase";
 type Done = string | ((r: OpReply) => string);
 /** A checkout or create the daemon refused with `local_changes`: Smart checkout resends it with `smart`. */

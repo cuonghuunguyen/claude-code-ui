@@ -3,7 +3,8 @@
 import { act, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cancelFlight, FLIGHT_MS, launchFlight, useLanding } from "./flight.ts";
+import { cancelFlight, FLIGHT_MS, launchFlight } from "./flight.ts";
+import { useLanding } from "./flight-react.ts";
 
 function Row({ text }: { text: string }) {
   const r = useRef<HTMLDivElement>(null);

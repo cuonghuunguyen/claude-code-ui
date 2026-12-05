@@ -6,7 +6,7 @@ import type { FsGrepResult, FsReplaceResult, ReplaceFile, ReplaceLine } from "@c
 import type { RequestError } from "./client.ts";
 import { FileIcon } from "./file-icon.tsx";
 import { fileCheckState, type FindEntry, lineSegments, loadFindHistory, loadReplaceOpen, matchRows, pushFindHistory, replaceRequestFiles, saveFindHistory, saveReplaceOpen, skippedRows, splitUnsaved } from "./find-in-files.ts";
-import { useT } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 import { isImeKey } from "./ime.ts";
 
 export type FindQuery = { query: string; regex: boolean; globs: string; includeIgnored?: boolean };

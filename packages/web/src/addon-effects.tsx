@@ -3,11 +3,11 @@
 // attribute values, pulses and theme colours: never text, session data or the token. Pure rules in addon-effects.ts.
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type { EffectColors, EffectPulse, EffectState, EventMessage } from "@claude-ui/addon-sdk";
-import { AddonApiContext, AddonsContext } from "./addons.ts";
+import { AddonApiContext, AddonsContext } from "./addons-react.ts";
 import { capFrames, effectDpr, effectSpecs, FADE_MS, specKey, watchdog, watchedAttrs, whenMatches, type EffectSpec } from "./addon-effects.ts";
 import { frameUrl } from "./addon-frame.tsx";
-import { useT } from "./i18n.ts";
-import { useColorTheme, useDark } from "./theme.ts";
+import { useT } from "./i18n-react.ts";
+import { useColorTheme, useDark } from "./theme-react.ts";
 
 type Box = { x: number; y: number; w: number; h: number };
 type Live = { key: string; spec: EffectSpec; el: Element; fading: boolean };

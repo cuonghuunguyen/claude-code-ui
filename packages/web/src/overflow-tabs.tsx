@@ -1,10 +1,11 @@
 import { Menu } from "@base-ui/react/menu";
 import { EllipsisIcon } from "lucide-react";
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
-import { useT } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 import { useContainerWidth } from "./lib/use-container-width.ts";
 import { cn } from "@/lib/utils";
-import { MENU_BUTTON, useKeyboardOpen } from "./menu-keyboard.ts";
+import { MENU_BUTTON } from "./menu-keyboard.ts";
+import { useKeyboardOpen } from "./menu-keyboard-react.ts";
 import { fitTabs } from "./overflow-tabs.ts";
 import { ITEM, POPUP } from "./session-actions.tsx";
 

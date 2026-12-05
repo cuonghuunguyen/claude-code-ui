@@ -5,7 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { clampRect, resizeRect, type Rect, type ResizeEdge } from "./aside.ts";
 import { usePhone } from "./lib/use-narrow.ts";
-import { useT } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 
 type Props = {
   title: string;

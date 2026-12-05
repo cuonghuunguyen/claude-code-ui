@@ -1,5 +1,4 @@
 // Recommendations (GH-518, docs/spec.md "Recommendations"): rules, gates and per-browser counters. Nothing reaches the daemon.
-import { useSyncExternalStore } from "react";
 import { DIFF_MODES, type DiffMode } from "./diff-mode.ts";
 import { t } from "./i18n.ts";
 import type { AutoClose } from "./tab-cleanup.ts";
@@ -223,7 +222,7 @@ export function setRecommendationsOn(on: boolean) {
   const { off: _, ...rest } = load();
   save(on ? rest : { ...rest, off: true });
 }
-function subscribe(l: () => void) {
+export function subscribeRecommendations(l: () => void) {
   listeners.add(l);
   const onStorage = (e: StorageEvent) => (e.key === KEY || e.key === null) && l();
   window.addEventListener("storage", onStorage);
@@ -232,7 +231,7 @@ function subscribe(l: () => void) {
     window.removeEventListener("storage", onStorage);
   };
 }
-export const useRecommendationsOn = () => useSyncExternalStore(subscribe, () => !load().off, () => false);
+export const recommendationsOn = (): boolean => !load().off;
 
 /** Test seam. */
 export const resetPageForTests = () => {

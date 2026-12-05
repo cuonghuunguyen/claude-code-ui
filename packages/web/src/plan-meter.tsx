@@ -4,8 +4,11 @@ import { Popover } from "@base-ui/react/popover";
 import { CheckIcon, FolderCogIcon, TriangleAlertIcon } from "lucide-react";
 import type { PlanUsage, PlanWindow } from "@claude-ui/protocol";
 import { Ring } from "./context-meter.tsx";
-import { dateFormat, t, useT } from "./i18n.ts";
-import { ringWindow, useUsageRing } from "./usage-ring.ts";
+import { t } from "./i18n.ts";
+import { clockText } from "./plan-meter-clock.ts";
+import { useT } from "./i18n-react.ts";
+import { ringWindow } from "./usage-ring.ts";
+import { useUsageRing } from "./usage-ring-react.ts";
 
 /** A window at or past this percent shows the warning state, also when the server still grades it normal. */
 const WARN_PERCENT = 80;
@@ -34,16 +37,7 @@ function duration(ms: number) {
   return `${Math.floor(m / 1440)}d ${Math.floor(m / 60) % 24}h`;
 }
 
-// numberFormat/dateFormat build a formatter once per language: with options it costs ~1 ms, and every render of a meter formats.
-const TIME = { format: (d: Date) => dateFormat({ hour: "numeric", minute: "2-digit" }).format(d) };
-const DAY = { format: (d: Date) => dateFormat({ weekday: "short", month: "short", day: "numeric" }).format(d) };
-
-/** "13:40", with weekday and date unless it is today. */
-export function clockText(at: number, now = Date.now()) {
-  const d = new Date(at);
-  const day = d.toDateString() === new Date(now).toDateString() ? "" : `${DAY.format(d)} `;
-  return `${day}${TIME.format(d)}`;
-}
+export { clockText };
 
 /** "Resets 13:40 (in 2h 5m)": time only today, weekday and date otherwise. */
 export function resetText(at: number, now = Date.now()) {

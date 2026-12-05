@@ -1,11 +1,12 @@
 // Tool cards, context groups and thinking blocks (docs/spec.md "Message model", "Session view UX").
 import { isPromptImage, type Part, type ToolStatus } from "@claude-ui/protocol";
-import { useMediaSrc } from "./media.ts";
+import { useMediaSrc } from "./media-react.ts";
 import { MediaPlaceholder } from "./media-notice.tsx";
 import type { FileDiffOptions } from "@pierre/diffs";
 import { DiffSkeleton, MultiFileDiff } from "./diffs.tsx";
-import { useColorTheme, useDark } from "./theme.ts";
-import { DIFF_THEMES, diffThemes } from "./code-palette.ts";
+import { useColorTheme, useDark } from "./theme-react.ts";
+import { diffThemes } from "./code-palette.ts";
+import { DIFF_OPTIONS } from "./tool-options.ts";
 import type { ToolUIPart } from "ai";
 import { createContext, Suspense, use, useEffect, useMemo, useState, type ReactNode } from "react";
 import { SendToBackIcon, Maximize2Icon, PanelsTopLeftIcon, SquareArrowOutUpRightIcon } from "lucide-react";
@@ -21,13 +22,16 @@ import { relPath } from "./paths.ts";
 import { specOf } from "./keymap.ts";
 import { keyText } from "./shortcuts.ts";
 import { fileSize } from "./files.ts";
-import { AllowDeniedContext, AlwaysAllowDeniedContext, BackgroundShellContext, InlineStepContext, LocalSettingsFileContext, PlanTabContext, ViewerContext, cardTarget, type OpenViewer, type ViewerTarget } from "./viewer.ts";
+import { cardTarget, type OpenViewer, type ViewerTarget } from "./viewer.ts";
+import { AllowDeniedContext, AlwaysAllowDeniedContext, BackgroundShellContext, InlineStepContext, LocalSettingsFileContext, PlanTabContext, ViewerContext } from "./viewer-react.ts";
 import { ArtifactLinkMenu, ArtifactPreview, usePreviewOpen } from "./artifact-preview.tsx";
 import { ARTIFACT_TOOLS, artifactPreviewable, artifactSummary, artifactTitle, claudeUrl, diffStats, editFiles, filePath, inlineTaskTool, isClaudeUrl, readRange, terminalResult, terminalSummary, terminalTool, todoItems, todoSummary, toolSummary } from "./tools.ts";
-import { t as tr, useT } from "./i18n.ts";
+import { t as tr } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 import { InlineTaskCard, type RunSteps } from "./run-card.tsx";
 import { AddonBlock } from "./addon-render.tsx";
-import { AddonsContext, rendererFor } from "./addons.ts";
+import { rendererFor } from "./addons.ts";
+import { AddonsContext } from "./addons-react.ts";
 
 type ToolResult = Extract<Part, { type: "tool_result" }>;
 
@@ -63,12 +67,7 @@ const redact = (output: unknown) => (Array.isArray(output) ? output.map((b) => n
 const text = (output: unknown) =>
   typeof output === "string" ? output.replace(/^<tool_use_error>([\s\S]*?)\s*<\/tool_use_error>$/, "$1") : JSON.stringify(redact(output), null, 2);
 
-// themeType follows the app theme (`.dark` on <html>), not the OS: "system" would ignore the theme toggle.
-export const DIFF_OPTIONS: FileDiffOptions<undefined, undefined> = {
-  diffStyle: "unified",
-  theme: DIFF_THEMES,
-  overflow: "wrap",
-};
+export { DIFF_OPTIONS } from "./tool-options.ts";
 
 /** The session cwd: card headers and diff headers show file paths relative to it. */
 export const CwdContext = createContext("");

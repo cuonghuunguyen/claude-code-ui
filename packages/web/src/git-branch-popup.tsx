@@ -6,10 +6,11 @@ import { CheckIcon, ChevronDownIcon, ChevronRightIcon } from "lucide-react";
 import type { GitBranchResult } from "@claude-ui/protocol";
 import { cn } from "@/lib/utils";
 import type { connect, RequestError } from "./client.ts";
-import { usePanelAsk, type BranchAskAction } from "./panel-ask.ts";
+import { type BranchAskAction } from "./panel-ask.ts";
+import { usePanelAsk } from "./panel-ask-react.ts";
 import { BranchActions, useBranchHost, type BranchHost, type MenuItem } from "./git-branch-menu.tsx";
 import { POPUP } from "./session-actions.tsx";
-import { useT } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 
 type Client = ReturnType<typeof connect>;
 type Row = { id: string; kind: "all" | "head" | "local" | "remote" | "remotes" | "title"; value: string; label: string };

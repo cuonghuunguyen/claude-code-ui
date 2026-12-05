@@ -1,12 +1,14 @@
+import { FORMAT_KEYS } from "./markdown-format.ts";
+export { FORMAT_KEYS };
 import { useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { BoldIcon, CodeIcon, ItalicIcon, LinkIcon, ListIcon, SquareCodeIcon } from "lucide-react";
 import { formatEdit, type MarkdownFormat } from "./markdown-format.ts";
 import { IS_MAC, keyLabels, matchesKey } from "./shortcuts.ts";
 import { GHOST } from "./toolbar.tsx";
-import { useT, type Key } from "./i18n.ts";
+import { type Key } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 
 /** Not in `KEYS`: `mod+b` is the sidebar there; inside the prompt box it formats instead. */
-export const FORMAT_KEYS = { bold: "mod+b", italic: "mod+i", code: "mod+e" } as const;
 
 /** Apply `format` to the textarea's selection as one native edit (Ctrl+Z undoes it); React's onChange follows from the input event. */
 export function applyFormat(el: HTMLTextAreaElement, format: MarkdownFormat) {

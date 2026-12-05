@@ -1,7 +1,6 @@
 // The repository a project's Changes pane shows (docs/spec.md "Repository selector"): per browser, per project, `rel` relative to the owner cwd.
-import { useCallback, useSyncExternalStore } from "react";
 import { repoTree, type GitRepo, type GitReposResult, type Worktree } from "@claude-ui/protocol";
-import { baseName, repoDir } from "./paths.ts";
+import { baseName } from "./paths.ts";
 import { projectOf } from "./sessions.ts";
 
 /** A repository the git panes read: `path` the canonical top for requests, `dir` the same top spelled from the session cwd for row paths. */
@@ -81,15 +80,6 @@ export function subscribeRepoChoice(l: () => void): () => void {
   };
 }
 
-/** The stored `rel` of the project; re-renders when it is written here or in another tab. */
-export function useRepoChoice(projectKey: string | undefined): string | undefined {
-  return useSyncExternalStore(
-    subscribeRepoChoice,
-    () => (projectKey ? getRepoChoice(projectKey) : undefined),
-    () => undefined,
-  );
-}
-
 /** The stored choice if listed and readable, else own, else the first root, else any readable entry. */
 export function resolveRepoChoice(list: GitRepo[], stored: string | undefined): GitRepo | undefined {
   const usable = (r: GitRepo) => !r.outsideRoots;
@@ -112,17 +102,3 @@ export const repoProjectKey = (cwd: string | undefined, worktrees: Record<string
 
 /** `git.repos` of the pane's cwd; `projectKey` keys the remembered choice (the owner session's project). */
 export type RepoList = { list: GitRepo[] | null | undefined; truncated?: GitReposResult["truncated"]; projectKey: string };
-
-/**
- * The selected repository of a pane. `target`: undefined while the list is unknown (the pane asks `git.status` itself), null without a
- * usable repository, else where git requests go. Never writes: an unresolvable stored choice is kept.
- */
-export function useSelectedRepo(repos: RepoList | undefined, cwd: string): { repo?: GitRepo; target: RepoTarget | null | undefined; choose: (rel: string) => void } {
-  const stored = useRepoChoice(repos?.projectKey);
-  const key = repos?.projectKey;
-  const choose = useCallback((rel: string) => key !== undefined && setRepoChoice(key, rel), [key]);
-  const list = repos?.list;
-  if (!list) return { target: undefined, choose };
-  const repo = resolveRepoChoice(list, stored);
-  return { repo, target: repo ? { path: repo.path, dir: repoDir(cwd, repo.rel) } : null, choose };
-}

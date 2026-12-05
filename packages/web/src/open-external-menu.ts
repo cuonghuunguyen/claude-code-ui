@@ -1,5 +1,4 @@
 // GH-612: "Reveal in file manager / Open in editor / Open with default app" entries of the file context menus, as data.
-import { createContext, useContext } from "react";
 import { editorLabel, LOCAL_SIDE, type EditorId } from "@claude-ui/protocol";
 import { t } from "./i18n.ts";
 
@@ -16,8 +15,6 @@ export const customEditor = (e?: { command: string; name: string }): EditorInfo[
 export type OpenExternal = { editors: EditorInfo[]; run: (path: string, how: ExternalHow, cwd: string) => void; /** The session folder is on this machine or in a WSL side (a Docker or SSH side cannot open it). */ canOpen: (cwd: string) => boolean; /** The folder is on this machine, not in a WSL side: only then the custom editor (a hub setting) is offered. */ isLocal: (cwd: string) => boolean };
 /** The side id of a path: this machine or a WSL distro (its daemon starts the app on the same Windows desktop). */
 export const canOpenSide = (side: string) => side === LOCAL_SIDE || side.startsWith("wsl:");
-export const OpenExternalContext = createContext<OpenExternal | undefined>(undefined);
-export const useOpenExternal = () => useContext(OpenExternalContext);
 
 /** The browser runs on the daemon machine (a LAN or Tailscale address of it counts as remote). Gates what the daemon also checks by peer address (editor command, MCP login), not opening an app. */
 export const onDaemonMachine = () => ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);

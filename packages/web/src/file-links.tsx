@@ -3,7 +3,7 @@ import { createContext, createElement, use, useEffect, useState, type ComponentP
 import { ArtifactLinkMenu, ArtifactUrlContext } from "./artifact-preview.tsx";
 import { isClaudeUrl } from "./tools.ts";
 import { defaultComponents, defaultRemarkPlugins, type Components } from "streamdown";
-import { useT } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 import { baseName, inDir, isWinPath, joinPath, relPath, sepOf, withSep } from "./paths.ts";
 import { CwdContext } from "./tool-card.tsx";
 

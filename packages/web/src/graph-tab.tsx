@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { connect } from "./client.ts";
 import { GraphPane } from "./git-graph-panel.tsx";
 import type { RepoList } from "./repo-choice.ts";
-import { useRepos } from "./repos.ts";
+import { useRepos } from "./repos-react.ts";
 
 type Client = ReturnType<typeof connect>;
 

@@ -4,11 +4,12 @@ import type { PermissionUpdate } from "@claude-ui/protocol";
 import { FileDiffIcon, ListTodoIcon, Maximize2Icon, PanelsTopLeftIcon, PencilIcon, ShieldAlertIcon, SquareIcon, TriangleAlertIcon } from "lucide-react";
 import { MessageResponse } from "@/components/ai-elements/message";
 import { Button } from "@/components/ui/button";
-import { t as tr, useT } from "./i18n.ts";
+import { t as tr } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 import type { PermissionRequest } from "./store.ts";
 import { InputDiff } from "./tool-card.tsx";
 import { ENGINE_NAME } from "./engine-tag.tsx";
-import { PlanTabContext, SessionEngineContext, ViewerContext } from "./viewer.ts";
+import { PlanTabContext, SessionEngineContext, ViewerContext } from "./viewer-react.ts";
 
 export type PermissionAnswer = {
   decision: "allow" | "allow_always" | "deny";

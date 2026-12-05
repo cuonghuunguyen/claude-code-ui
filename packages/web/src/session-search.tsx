@@ -1,7 +1,7 @@
 // The sidebar's session search box (docs/spec.md "Sidebar search"): filter tags (chips) and free text in one field; `@` opens the filter names, a name opens its values.
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { SearchIcon, XIcon } from "lucide-react";
-import { useT } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 import { addTag, parseSessionQuery, tagLabel, type FilterKey, type FilterTag } from "./session-filters.ts";
 import type { ValueInputs } from "./session-suggest.ts";
 

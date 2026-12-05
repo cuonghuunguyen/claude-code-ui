@@ -4,7 +4,7 @@ import { useState } from "react";
 import type { Settings, SettingsResult } from "@claude-ui/protocol";
 import type { Request, RequestError } from "./client.ts";
 import { isImeKey } from "./ime.ts";
-import { useT } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 
 type Key = keyof Settings["editor"];
 type Props = {

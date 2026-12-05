@@ -3,7 +3,7 @@ import { useState } from "react";
 import type { FsMediaResult } from "@claude-ui/protocol";
 import { Button } from "@/components/ui/button";
 import { fileSize, mediaKind } from "./files.ts";
-import { useT } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 import { baseName } from "./paths.ts";
 
 const touch = "max-md:h-11 pointer-coarse:h-11";

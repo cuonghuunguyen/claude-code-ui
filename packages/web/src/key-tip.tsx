@@ -2,12 +2,13 @@
 // a toast names its shortcut, or offers to assign one. Never on touch; never takes focus; role=status (polite).
 import { useEffect, useRef, useState } from "react";
 import { Toast } from "./toast.tsx";
-import { useKeymap } from "./keymap.ts";
+import { useKeymap } from "./keymap-react.ts";
 import { keyText, shortcutById } from "./shortcuts.ts";
 import { shortcutTitle } from "./shortcut-titles.ts";
-import { recordClick, setKeyTipsOn, useKeyTipsOn } from "./key-tips.ts";
+import { recordClick, setKeyTipsOn } from "./key-tips.ts";
+import { useKeyTipsOn } from "./key-tips-react.ts";
 import { Switch } from "./switch.tsx";
-import { useT } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 
 /** The command a click counts for, or undefined: a mouse click (not touch, pen or keyboard) on an enabled [data-command] in the registry. */
 export function clickedCommand(e: MouseEvent, lastPointer: string | undefined): string | undefined {

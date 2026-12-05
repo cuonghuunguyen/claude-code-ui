@@ -8,9 +8,10 @@ import { createAdapter, type Part } from "@claude-ui/protocol";
 import { PermissionPanel } from "./permission.tsx";
 import { applyEvent, emptySession } from "./store.ts";
 import { PlanPane } from "./plan-pane.tsx";
-import { PlanTabContext, planOfPart } from "./viewer.ts";
+import { planOfPart } from "./viewer.ts";
+import { PlanTabContext } from "./viewer-react.ts";
 import { ToolCard } from "./tool-card.tsx";
-import { ViewerContext } from "./viewer.ts";
+import { ViewerContext } from "./viewer-react.ts";
 
 const planCall = (id: string, plan: string): Part => ({ type: "tool_call", id, toolUseId: id, tool: "ExitPlanMode", input: { plan }, status: "done" });
 const perm = (settled = false): Part => ({ type: "permission_request", id: "perm", requestId: "r", toolUseId: "p1", tool: "ExitPlanMode", input: { plan: "x" }, suggestions: [], settled }) as Part;

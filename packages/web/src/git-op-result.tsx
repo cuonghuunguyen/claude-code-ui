@@ -1,8 +1,9 @@
 // The result line of a git operation of one repository (Graph: fetch, push, pull; Changes: commit), from the per-repository op store.
 import { XIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { dismissRemoteResult, useRemoteOp } from "./git-remote-ops.ts";
-import { useT } from "./i18n.ts";
+import { dismissRemoteResult } from "./git-remote-ops.ts";
+import { useRemoteOp } from "./git-remote-ops-react.ts";
+import { useT } from "./i18n-react.ts";
 
 /** Nothing while the repository has no result. `testId`: `<testId>` on the line, `<testId>-error` on git's error text. */
 export function GitOpResult({ cwd, testId = "graph-remote-result", errorId = "graph-remote-error" }: { cwd: string; testId?: string; errorId?: string }) {

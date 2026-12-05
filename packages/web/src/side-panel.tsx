@@ -5,7 +5,8 @@ import { useEffect, useRef, useState } from "react";
 import { CheckIcon, LoaderCircleIcon, MinusIcon, TriangleAlertIcon } from "lucide-react";
 import { NODE_MIN, NODE_MIN_MAJOR, type SideCheck, type SideInfo, type SidePhase, type SideSetup } from "@claude-ui/protocol";
 import { Button } from "@/components/ui/button";
-import { t, useT } from "./i18n.ts";
+import { t } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 import { ContainerNeeds } from "./container-needs.tsx";
 import { MessageDetails, splitMessage } from "./sides.tsx";
 

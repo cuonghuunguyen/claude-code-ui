@@ -7,10 +7,11 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { MessageAction, MessageResponse } from "@/components/ai-elements/message";
 import { RING } from "./ring.ts";
-import { canSendOutcomes, counts, discussionTag, editedSinceSent, excerptOf, usePointStale } from "./discussions.ts";
-import { useT } from "./i18n.ts";
+import { canSendOutcomes, counts, discussionTag, editedSinceSent, excerptOf } from "./discussions.ts";
+import { usePointStale } from "./discussions-react.ts";
+import { useT } from "./i18n-react.ts";
 import { OutcomePopover, Spin, StatusIcon } from "./outcome-popover.tsx";
-import { useMissing } from "./point-highlights.ts";
+import { useMissing } from "./point-highlights-react.ts";
 
 const BTN = `max-md:h-11 max-md:px-3 ${RING}`;
 const clock = (at: number) => new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }).format(at);

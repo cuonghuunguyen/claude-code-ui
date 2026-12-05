@@ -5,7 +5,8 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { BackMark } from "@claude-ui/protocol";
 import { BackButton, BackPanel, BackReminderCards, BriefRow } from "./back-panel.tsx";
-import { resetBack, setBack, useBack } from "./back-marks.ts";
+import { resetBack, setBack } from "./back-marks.ts";
+import { useBack } from "./back-marks-react.ts";
 
 let unmount = () => {};
 beforeEach(resetBack);

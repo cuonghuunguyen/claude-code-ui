@@ -4,7 +4,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import type { AddonInfo } from "@claude-ui/protocol";
-import { AddonsContext } from "./addons.ts";
+import { AddonsContext } from "./addons-react.ts";
 import { Backdrop } from "./backdrop.tsx";
 import { applyAddonThemes, applyColorTheme, applyTheme } from "./theme.ts";
 import { addonThemes, themeCss } from "./themes.ts";

@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { connect } from "./client.ts";
 import type { GitRepo } from "@claude-ui/protocol";
 import { FileTree, type FileTreeHandle } from "./file-tree.tsx";
-import { OpenExternalContext } from "./open-external-menu.ts";
+import { OpenExternalContext } from "./open-external-menu-react.ts";
 import { forgetRepoChoices, getRepoChoice } from "./repo-choice.ts";
 
 const ent = (path: string, isDir = false) => ({ name: path.split("/").at(-1)!, path, isDir });

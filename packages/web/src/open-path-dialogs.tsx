@@ -2,7 +2,7 @@
 // Lazy (OnFirstOpen in App.tsx): none of it is needed at load.
 import { ConfirmDialog } from "./session-actions.tsx";
 import { baseName } from "./paths.ts";
-import { useT } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 
 export type PathDialogState = { value: string; error?: string };
 

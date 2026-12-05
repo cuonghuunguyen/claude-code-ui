@@ -4,7 +4,8 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptySession } from "./store.ts";
-import { HOLD_MS, phaseOf, useJustFinished, useRootLifecycle, type Phase } from "./lifecycle.ts";
+import { HOLD_MS, phaseOf, type Phase } from "./lifecycle.ts";
+import { useJustFinished, useRootLifecycle } from "./lifecycle-react.ts";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

@@ -2,7 +2,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { parsePairing, storeToken } from "./pairing.ts";
-import { useT } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 
 export function PairingForm({ reload = () => location.reload() }: { reload?: () => void }) {
   const t = useT();

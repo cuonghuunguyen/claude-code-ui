@@ -1,7 +1,6 @@
 // The user's keybindings (docs/spec.md "Keyboard shortcuts"): overrides of the defaults in shortcuts.ts, kept per browser.
-import { useSyncExternalStore } from "react";
 import { IS_MAC, SHORTCUTS, altGrChar, canon, isAltCode, matchesKey, parseSpec, defaultSpec, shortcutById, type Shortcut } from "./shortcuts.ts";
-import { FORMAT_KEYS } from "./markdown-toolbar.tsx";
+import { FORMAT_KEYS } from "./markdown-format.ts";
 import { t, type Key } from "./i18n.ts";
 import { shortcutTitle } from "./shortcut-titles.ts";
 
@@ -98,14 +97,8 @@ export const bind = (id: string, spec: string | null) => set({ ...overrides, [id
 export const resetBinding = (id: string) => set(Object.fromEntries(Object.entries(overrides).filter(([k]) => k !== id)));
 export const resetAll = () => set({});
 
-/** Re-renders on a binding change; returns `specOf`. */
-export function useKeymap() {
-  useSyncExternalStore(
-    (cb) => (subs.add(cb), () => void subs.delete(cb)),
-    () => overrides,
-  );
-  return specOf;
-}
+export const subscribeKeymap = (cb: () => void) => (subs.add(cb), () => void subs.delete(cb));
+export const getOverrides = () => overrides;
 
 /**
  * What `spec` would clash with as the binding of `id`: another shortcut, or a prompt box format key. Mod+B is the sidebar's by default and bold in the prompt box on purpose.

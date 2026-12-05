@@ -3,7 +3,8 @@
 // no bundle): the container installs claude-ui itself.
 import { CheckIcon, XIcon } from "lucide-react";
 import { NODE_MIN, type SideCheck } from "@claude-ui/protocol";
-import { t, useT } from "./i18n.ts";
+import { t } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 
 /** One item; `ok`: found (true), not found (false), not known (undefined: no check yet or not checkable). `optional`: a missing one is no problem. */
 export type NeedItem = { name: string; ok?: boolean; optional?: boolean };

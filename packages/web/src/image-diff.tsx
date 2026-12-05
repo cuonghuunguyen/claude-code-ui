@@ -3,7 +3,7 @@ import { useState } from "react";
 import type { FsMediaResult } from "@claude-ui/protocol";
 import { cn } from "@/lib/utils";
 import { fileSize } from "./files.ts";
-import { useT } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 import { baseName } from "./paths.ts";
 
 /** One side: its media, or the notice why it cannot be shown. */

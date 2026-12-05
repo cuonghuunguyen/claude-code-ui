@@ -642,3 +642,7 @@ SOFTWARE.
   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
   SOFTWARE.
   ```
+
+## Svelte markdown renderer (packages/web-svelte/src/markdown)
+
+- **Streamdown** 2.7 (https://github.com/vercel/streamdown), Apache License 2.0, Copyright Vercel, Inc. The files `blocks.ts`, `pipeline.ts`, `elements.ts`, `icons.ts`, `extensions.ts`, `table-export.ts`, `mermaid-svg.ts` and the `sd-*.svelte` components are a port of its block splitting, remark/rehype pipeline, element classes, icons and toolbars from React to Svelte. Changes: rendering of the hast tree by recursive Svelte components instead of React elements. The package ships no NOTICE file; its Apache License 2.0 text is the one printed above for Tokyo Night and in `node_modules/streamdown/LICENSE`.

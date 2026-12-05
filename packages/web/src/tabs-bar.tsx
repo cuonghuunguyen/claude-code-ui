@@ -4,16 +4,16 @@
 // Below md the strip collapses into a switcher (a Select showing the active tab).
 // Pinned tabs (GH-359): icon only, first in their group. Tab context menu: Close others / to the right / all, Reopen closed tab, Copy session ID / cwd path, Reveal in sidebar (GH-359), Clean up tabs submenu (GH-378); Shift+F10 or the ContextMenu key opens it.
 // Clean up tabs by rule (GH-378): tab menu submenu, group chip "Clean up group", long press (or right click) on the phone close button.
-import type { QuickCompactGate } from "./store.ts";
+import { CHIP_HOVER_DELAY_MS, CHIP_POPUP, STATUS_LABEL, TAB_DRAG_TYPE, draggedTab, setDraggedTab, status, type TabInfo, type TabStatus } from "./tab-status.ts";
 import { Fragment, createContext, memo, use, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties, type DragEvent, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import { ContextMenu } from "@base-ui/react/context-menu";
 import { Menu } from "@base-ui/react/menu";
 import { AppWindowIcon, ChevronDownIcon, ChevronRightIcon, CircleAlertIcon, Columns2Icon, CrosshairIcon, FolderIcon, GitGraphIcon, LayoutGridIcon, ListTodoIcon, LoaderCircleIcon, PanelLeftIcon, PlusIcon, PuzzleIcon, Rows2Icon, SquarePenIcon, SquareTerminalIcon, XIcon } from "lucide-react";
-import type { Engine, SessionState } from "@claude-ui/protocol";
-import { cn, useStableProps } from "@/lib/utils";
+import { cn } from "@/lib/utils";
+import { useStableProps } from "@/lib/utils-react";
 import { TitleSkeleton } from "@/components/ui/skeleton";
 import { LabelIcon } from "./label-icon.tsx";
-import { useLabels } from "./labels.ts";
+import { useLabels } from "./labels-react.ts";
 import { FOCUS_TAB, NEW_TAB, avatarColor, closeMany, closeTab, closeTargets, groupTabs, pinOrder, loadCollapsed, projectName, saveCollapsed, stepNoWrap, type AvatarColor } from "./tabs.ts";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select";
@@ -23,61 +23,22 @@ import { ENGINE_NAME } from "./engine-tag.tsx";
 import { ROW_SWIPE, enterFrom, mirror, opacityFor, swipe, type SwipeConfig, type SwipeState } from "./swipe.ts";
 import type { CleanupMenu, CleanupRule } from "./tab-cleanup.ts";
 import { openContextMenuFromKey, tabMenuSections, type TabCommand } from "./tab-menu.ts";
-import { externalEntries, useOpenExternal } from "./open-external-menu.ts";
+import { externalEntries } from "./open-external-menu.ts";
+import { useOpenExternal } from "./open-external-menu-react.ts";
 import { kindLabel, type PaneKind } from "./pane-ref.ts";
 import { FileIcon } from "./file-icon.tsx";
-import { t as tt, useT } from "./i18n.ts";
+import { t as tt } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 import { LoaderMark } from "./slots.tsx";
 import { count, offer } from "./recommendations.ts";
 import { usePhone } from "./lib/use-narrow.ts";
-import { ringLocate, useShakeToLocate } from "./locate.ts";
+import { ringLocate } from "./locate.ts";
+import { useShakeToLocate } from "./locate-react.ts";
 import { swallowKeyFollowup } from "./context-menu-key.ts";
 import { ITEM, Items, POPUP, RenameInput, usePicked, type SessionAction } from "./session-actions.tsx";
 
 /** No tab is pinned. */
 const NO_PINS: ReadonlySet<string> = new Set();
-
-export type TabInfo = {
-  title: string;
-  cwd?: string;
-  /** Group key (tab-grouping.ts tabGroup): "" = no group; falls back to `cwd` when unset. */
-  group?: string;
-  /** Chip text of the tab's group, its branch in worktree grouping, and the cwd whose avatar color the chip takes. */
-  groupLabel?: string; groupSub?: string; groupColor?: string;
-  /** The group is a merged project that spans several Sides (GH-1051): its tabs show their Side badge in place of the icon. */
-  groupSides?: boolean;
-  /** The session's Engine: named in the tooltip and label of a tab that shows its Side badge. */
-  engine?: Engine;
-  /** "<project> · <branch>" of a session in a linked worktree: a tooltip line. */
-  worktree?: string; state?: SessionState; compactGate?: QuickCompactGate; unread: boolean; archived?: boolean;
-  transcript?: boolean;
-  /** Prompted but the SDK title is not there yet (GH-133): the title shows a skeleton. */
-  titleLoading?: boolean;
-  /** A pane tab (GH-395: `plan:<session>`): its kind's icon, no session state, a pane tab menu. */
-  kind?: PaneKind;
-  /** A file tab (GH-399): its absolute path (icon by file type, tooltip). */
-  path?: string;
-  /** A file tab opened by path (GH-1112): no session behind it. */
-  standalone?: boolean;
-};
-export type TabStatus = "new" | "running" | "needs_input" | "unread" | "idle";
-
-export const status = (id: string, t: TabInfo): TabStatus =>
-  id === NEW_TAB ? "new" : t.state === "running" ? "running" : t.state === "needs_input" ? "needs_input" : t.unread ? "unread" : "idle";
-
-export const STATUS_LABEL: Record<TabStatus, string> = {
-  new: "",
-  get running() {
-    return tt("app.tabs.status.running");
-  },
-  get needs_input() {
-    return tt("app.tabs.status.needsInput");
-  },
-  get unread() {
-    return tt("app.tabs.status.unread");
-  },
-  idle: "",
-};
 
 /** The states only the session header showed (GH-165): error and closed, noted in the switcher below md where the header row is gone. */
 const stateNote = (t: TabInfo) => (t.state === "error" ? tt("app.tabs.state.error") : t.state === "closed" ? tt("app.tabs.state.closed") : "");
@@ -144,19 +105,10 @@ export function TabLead({ s, t }: { s: TabStatus; t: TabInfo }) {
 /** The accessible name parts a Side badge replaces the icon for: the Side and the Engine (the badge itself is no text for a tab's name). */
 const sideNote = (t: TabInfo, side?: string) => (t.groupSides && !t.kind ? [side, t.engine && ENGINE_NAME[t.engine]].filter(Boolean) : []);
 
-export const TAB_DRAG_TYPE = "application/x-claude-ui-tab";
-let dragged: string | undefined;
-/** The strip tab being dragged (dragover cannot read the data). */
-export const draggedTab = () => dragged;
-// A drop ends every drag; dragend does not fire on a source that was unmounted meanwhile.
-if (typeof window !== "undefined") window.addEventListener("drop", () => (dragged = undefined), true);
+export { CHIP_HOVER_DELAY_MS, CHIP_POPUP, STATUS_LABEL, TAB_DRAG_TYPE, draggedTab, status } from "./tab-status.ts";
+export type { TabInfo, TabStatus } from "./tab-status.ts";
 const DRAG_TYPE = TAB_DRAG_TYPE;
 const GROUP_DRAG_TYPE = "application/x-claude-ui-tab-group";
-// Hover time before a compact chip opens its menu: none. Base UI's `delay` on a menu trigger is a rest time (the pointer must stop moving that long), so any value above 0 shows up as waiting; with 0 the menu opens on mouseenter. Mouse only (touch opens by tap); a drag fires no mouseenter, and the drag start closes the menu.
-export const CHIP_HOVER_DELAY_MS = 0;
-// The menu popup without its opening fade and scale (POPUP animates in over 100 ms, which read as a delay on top of the hover); closing keeps the fade.
-export const CHIP_POPUP = cn(POPUP, "max-w-80 data-starting-style:scale-100 data-starting-style:opacity-100");
-
 /**
  * Keeps the stored tab list grouped by project, also once the session cwds arrive (the strip draws groups; close, next tab and moves use this order).
  * It regroups only when `ready` (every tab's group key is final): on partial keys, unknown tabs of different projects form one group and the damaged order is persisted (GH-196).
@@ -1251,7 +1203,7 @@ function Tab({
     e.preventDefault();
     e.dataTransfer.dropEffect = "move";
   };
-  useEffect(() => () => void (dragged === id && (dragged = undefined)), [id]);
+  useEffect(() => () => void (draggedTab() === id && setDraggedTab(undefined)), [id]);
   const button = useRef<HTMLButtonElement>(null);
   const keyOpenedAt = useRef(-Infinity);
   const coarse = useTouchPrimary();
@@ -1280,9 +1232,9 @@ function Tab({
         data-pinned={pinned || undefined}
         data-first={first || undefined}
         draggable={!renaming && !coarse}
-        onDragEnd={() => ((dragged = undefined), onDragTab?.(undefined))}
+        onDragEnd={() => (setDraggedTab(undefined), onDragTab?.(undefined))}
         onDragStart={(e) => {
-          dragged = id;
+          setDraggedTab(id);
           e.dataTransfer.setData(DRAG_TYPE, id);
           e.dataTransfer.effectAllowed = "move";
           onDragTab?.(id);

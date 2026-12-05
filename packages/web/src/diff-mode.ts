@@ -1,6 +1,5 @@
 // Changes tab view modes (docs/spec.md "Layout"): what the panel diffs (session changes, uncommitted work, work against a branch),
 // the session scope filter and the default mode of Settings. All per browser, like the tab grouping.
-import { useSyncExternalStore } from "react";
 import { t } from "./i18n.ts";
 
 export type DiffMode = "session" | "uncommitted" | "branch";
@@ -37,7 +36,7 @@ export function saveDiffMode(m: DiffMode) {
   }
   listeners.forEach((l) => l());
 }
-function readMode(): DiffMode {
+export function readMode(): DiffMode {
   try {
     localStorage.getItem(MODE_KEY);
     return loadDiffMode();
@@ -62,7 +61,7 @@ export function saveDiffScope(s: DiffScope) {
   }
 }
 
-function subscribe(l: () => void) {
+export function subscribe(l: () => void) {
   listeners.add(l);
   // Another tab of this browser changed the default.
   const onStorage = (e: StorageEvent) => (e.key === MODE_KEY || e.key === null) && l();
@@ -72,9 +71,6 @@ function subscribe(l: () => void) {
     window.removeEventListener("storage", onStorage);
   };
 }
-/** The Settings default; re-renders when it is saved here or in another tab. */
-export const useDefaultDiffMode = (): DiffMode => useSyncExternalStore(subscribe, readMode, () => "uncommitted");
-
 /** A panel's own choice per session, for this page only (a panel remounts on every session tab switch); `ref`: the branch compared, `refRepo`: the repository (its canonical top) it belongs to. */
 export const sessionDiffChoice = new Map<string, { mode: DiffMode; ref?: string; refRepo?: string }>();
 

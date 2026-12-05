@@ -1,5 +1,4 @@
 // Addons in the web app (docs/spec.md "Frontend" › Addons dialog; ADR 0006): the list the daemon sent, shared by context, and the pure helpers on it.
-import { createContext, useCallback, useEffect, useRef, useState } from "react";
 import type { RequestType } from "@claude-ui/addon-sdk";
 import type { AddonInfo, AddonSource, SlashCommand } from "@claude-ui/protocol";
 import { ASIDE_COMMAND, DIALOG_COMMANDS } from "./commands.ts";
@@ -44,54 +43,6 @@ export type LogOp = { add: string; entry: AddonLogEntry } | { drop: string } | {
 export const applyLogOps = (log: AddonLog, ops: readonly LogOp[]): AddonLog =>
   ops.reduce((l, op) => ("add" in op ? addLog(l, op.add, op.entry) : "drop" in op ? pruneLog(l, [...l.keys()].filter((k) => k !== op.drop)) : pruneLog(l, op.keep)), log);
 
-/** The addon log of this browser, shared by its tabs: a tab keeps its unsaved changes and applies them on top of the stored log when it saves
- * (at most every 300 ms, on pagehide and on unmount) and when another tab saved, so no tab overwrites another's lines or clears.
- * Storage blocked or full: from then on the log of this page lives in memory only (it shows every line, no other tab's).
- * shortcut: memory-only lasts until a reload even if the quota frees up; retry the save when that matters.
- * shortcut: changes of two tabs within one 300 ms window merge in save order, not time order (a clear in one tab does not remove a line
- * another tab logged just before it but saves after it; a `keep` list does not know an addon installed in that window). Upgrade with per-op times if it matters. */
-export function useAddonLog(): readonly [AddonLog, (op: LogOp) => void] {
-  const [log, setLog] = useState(() => loadAddonLog());
-  const pending = useRef<LogOp[]>([]);
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const memoryOnly = useRef(false);
-  const flush = useCallback(() => {
-    clearTimeout(timer.current);
-    timer.current = undefined;
-    if (!pending.current.length) return;
-    const stored = memoryOnly.current ? undefined : readAddonLog();
-    const next = stored && applyLogOps(stored, pending.current);
-    // The shown log already has every pending change: on a storage failure it stays as it is.
-    pending.current = [];
-    if (!next || !saveAddonLog(next)) return void (memoryOnly.current = true);
-    setLog(next);
-  }, []);
-  const change = useCallback(
-    (op: LogOp) => {
-      pending.current.push(op);
-      setLog((l) => applyLogOps(l, [op]));
-      timer.current ??= setTimeout(flush, 300);
-    },
-    [flush],
-  );
-  useEffect(() => {
-    // key null: another tab cleared the whole storage.
-    const onStorage = (e: StorageEvent) => {
-      if (memoryOnly.current || (e.key !== LOG_KEY && e.key !== null)) return;
-      const stored = readAddonLog();
-      if (stored) setLog(applyLogOps(stored, pending.current));
-    };
-    window.addEventListener("storage", onStorage);
-    window.addEventListener("pagehide", flush);
-    return () => {
-      window.removeEventListener("storage", onStorage);
-      window.removeEventListener("pagehide", flush);
-      flush();
-    };
-  }, [flush]);
-  return [log, change] as const;
-}
-
 const isEntry = (e: unknown): e is AddonLogEntry => !!e && typeof (e as AddonLogEntry).at === "number" && LOG_LEVELS.includes((e as AddonLogEntry).level) && typeof (e as AddonLogEntry).text === "string";
 /** The stored log; empty when storage is blocked or the value is not ours. Entries of the wrong shape are dropped. */
 export const loadAddonLog = (storage: Storage = localStorage): AddonLog => readAddonLog(storage) ?? new Map();
@@ -120,7 +71,6 @@ export function saveAddonLog(log: AddonLog, storage: Storage = localStorage): bo
     return false;
   }
 }
-export const AddonsContext = createContext<AddonsState>(EMPTY_ADDONS);
 
 /** Addons that run: enabled with a base URL and a manifest. */
 export const enabledAddons = (addons: AddonInfo[]) => addons.filter((a) => a.state === "enabled" && a.base && a.manifest);
@@ -202,9 +152,6 @@ export type AddonApi = {
   refused: (addon: string, type: string, message: string) => void;
   log: (addon: string, level: AddonLogLevel, text: string) => void;
 };
-export const AddonApiContext = createContext<AddonApi>({ insert() {}, status() {}, toast() {}, refused() {}, log() {} });
-/** Status texts by session, then addon (the status bar shows them). */
-export const AddonStatusContext = createContext<Record<string, Record<string, string>>>({});
 
 /** The picker rows of the enabled addons' commands, `<addon>:<command>`. A row whose name is a session command (or alias), a dialog command or /btw is left out: an addon never hides a built-in or a skill. */
 export function commandRows(addons: AddonInfo[], sessionCommands: SlashCommand[]): SlashCommand[] {
@@ -220,8 +167,6 @@ export function addonCommandOf(text: string, rows: SlashCommand[]): { addon: str
   return { addon, name, args: (m[2] ?? "").trim() };
 }
 export type AddonCommandRun = { addon: string; name: string; args: string };
-/** Runs an addon command for a session (App provides it). */
-export const AddonCommandContext = createContext<(sessionId: string, c: AddonCommandRun) => void>(() => {});
 
 /** The addon that draws `target` (`fence:<lang>` or `tool:<name>`): the only enabled claimer; of several the one picked in the Addons dialog, else the first by name. */
 export function rendererFor(state: Pick<AddonsState, "addons" | "picks">, target: string): { addon: AddonInfo; entry: string } | undefined {

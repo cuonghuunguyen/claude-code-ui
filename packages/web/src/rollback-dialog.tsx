@@ -4,10 +4,10 @@ import { ContextMenu } from "@base-ui/react/context-menu";
 import type { GitRollbackPreview, GitRollbackPreviewResult } from "@claude-ui/protocol";
 import { cn } from "@/lib/utils";
 import type { connect } from "./client.ts";
-import { useKeyContextMenu } from "./context-menu-key.ts";
+import { useKeyContextMenu } from "./context-menu-key-react.ts";
 import { ofRepo } from "./git-branch-menu.tsx";
 import { runRemoteOp } from "./git-remote-ops.ts";
-import { useT } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 import { useLocalHistoryHint } from "./local-history-hint.tsx";
 import { ConfirmDialog, ITEM, POPUP } from "./session-actions.tsx";
 

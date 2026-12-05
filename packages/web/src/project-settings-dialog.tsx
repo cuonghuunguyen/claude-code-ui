@@ -15,7 +15,7 @@ import { InstructionSetting } from "./instruction-setting.tsx";
 import { LabelDialog } from "./label-dialog.tsx";
 import { LabelIcon } from "./label-icon.tsx";
 import { setLabels, withLabel } from "./labels.ts";
-import { useT } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 import { ProjectJiraToken } from "./project-jira-token.tsx";
 import { jiraOf, jiraOriginOf, jiraTokenFor, overridesOf, overridesRequest } from "./project-settings.ts";
 import { EFFORT_LABEL, MODE_LABEL } from "./toolbar.tsx";

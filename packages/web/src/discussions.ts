@@ -1,5 +1,4 @@
 // Discussion mode (docs/spec.md "Discussion mode"): the Discussions of the daemon's `discussion` setting in one module store, plus the pure rules the panel, the timeline and Focus share.
-import { useSyncExternalStore } from "react";
 import { BACK_TAG, DISCUSSION_TAG, OUTCOME_TAG, POINT_TAG, type Discussion, type DiscussionPoint, type Settings } from "@claude-ui/protocol";
 
 type ByOwner = Settings["discussion"]["byOwner"];
@@ -15,7 +14,7 @@ export function setDiscussions(d: Settings["discussion"] | undefined) {
   subs.forEach((f) => f());
 }
 export const getDiscussions = () => cur;
-export const useDiscussions = () => useSyncExternalStore((f) => (subs.add(f), () => void subs.delete(f)), getDiscussions);
+export const subscribeDiscussions = (f: () => void) => (subs.add(f), () => void subs.delete(f));
 /** Test seam. */
 export const resetDiscussions = () => (cur = EMPTY);
 
@@ -85,12 +84,8 @@ export function setPointStale(sessionId: string, stale: boolean | undefined) {
   staleBy = new Map(staleBy).set(sessionId, stale);
   staleSubs.forEach((f) => f());
 }
-export function usePointStale(sessionId: string): boolean | undefined {
-  return useSyncExternalStore(
-    (f) => (staleSubs.add(f), () => void staleSubs.delete(f)),
-    () => staleBy.get(sessionId),
-  );
-}
+export const subscribePointStale = (f: () => void) => (staleSubs.add(f), () => void staleSubs.delete(f));
+export const pointStaleOf = (sessionId: string): boolean | undefined => staleBy.get(sessionId);
 
 /** A turn the daemon sent that the timeline folds into one row (brief, outcome or announce turn). */
 export const foldedTag = (text: string): "brief" | "outcome" | "discussion" | undefined => {

@@ -1,7 +1,7 @@
 // "Daemon runs older code" notice (docs/spec.md "Updates"): the daemon sent `daemon_stale` on connect, so tools or permission
 // modes the user expects may be missing until it restarts. Persistent until dismissed (per page load); the user restarts the daemon.
 import { TriangleAlertIcon } from "lucide-react";
-import { useT } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 import { TOAST_CARD } from "./toast.tsx";
 
 export function StaleToast({ note, onDismiss }: { note: string; onDismiss: () => void }) {

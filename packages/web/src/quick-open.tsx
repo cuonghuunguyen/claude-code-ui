@@ -3,7 +3,8 @@ import { useEffect, useRef, useState } from "react";
 import { AtSignIcon, SearchIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { FileIcon } from "./file-icon.tsx";
-import { t, useT } from "./i18n.ts";
+import { t } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 import { isImeKey } from "./ime.ts";
 
 const mod = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";

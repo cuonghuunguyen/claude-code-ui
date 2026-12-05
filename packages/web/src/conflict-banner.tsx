@@ -6,8 +6,9 @@ import type { GitOperation } from "@claude-ui/protocol";
 import { Button } from "@/components/ui/button";
 import type { connect } from "./client.ts";
 import { ofRepo } from "./git-branch-menu.tsx";
-import { runRemoteOp, useRemoteOp } from "./git-remote-ops.ts";
-import { useT } from "./i18n.ts";
+import { runRemoteOp } from "./git-remote-ops.ts";
+import { useRemoteOp } from "./git-remote-ops-react.ts";
+import { useT } from "./i18n-react.ts";
 import { joinPath } from "./paths.ts";
 import { ConfirmDialog } from "./session-actions.tsx";
 

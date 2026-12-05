@@ -6,7 +6,7 @@ import { LoaderCircleIcon } from "lucide-react";
 import type { ProjectRef, SettingsResult } from "@claude-ui/protocol";
 import { Button } from "@/components/ui/button";
 import type { Request } from "./client.ts";
-import { useT } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 import { isImeKey } from "./ime.ts";
 import { ConfirmDialog } from "./session-actions.tsx";
 import { jiraOriginOf } from "./project-settings.ts";

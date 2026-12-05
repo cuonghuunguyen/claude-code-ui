@@ -8,7 +8,7 @@ import { shownPrompt } from "./config-dialog.tsx";
 import { trapTab } from "./focus-trap.ts";
 import { GUTTER, isVisible, placePopover, resolveAnchor, type GuideHost, type Rect, type Side } from "./guide.ts";
 import { adapt, stepById } from "./guide-steps.ts";
-import { useT } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 import { keyLabels } from "./shortcuts.ts";
 
 const PAD = 4;

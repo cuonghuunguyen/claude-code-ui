@@ -61,8 +61,9 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { SessionSkeleton, SkeletonComposer, SkeletonHeader } from "./session-skeleton.tsx";
 import { showsSkeleton } from "./session-loading.ts";
 import { usePhone } from "./lib/use-narrow.ts";
-import { useHideOnScroll } from "./lib/hide-on-scroll.ts";
-import { cancelFlight, launchFlight, useLanding } from "./flight.ts";
+import { useHideOnScroll } from "./lib/hide-on-scroll-react.ts";
+import { cancelFlight, launchFlight } from "./flight.ts";
+import { useLanding } from "./flight-react.ts";
 import { clearing, heirView } from "./clear.ts";
 import { addPending, dropPending, movePending, pendingKey, promptedIds, pruneEchoed, titleLoading, unechoed, type Pending } from "./optimistic.ts";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
@@ -82,7 +83,8 @@ import { ArtifactTab } from "./artifact-tab.tsx";
 import { forgetArtifactSelection, selectArtifact } from "./artifact-selection.ts";
 import { sessionArtifacts } from "./artifacts.ts";
 import { artifactTitle, inlineTaskResult, inlineTaskTool } from "./tools.ts";
-import { MediaContext, restoreImages, type MediaLoader } from "./media.ts";
+import { restoreImages, type MediaLoader } from "./media.ts";
+import { MediaContext } from "./media-react.ts";
 import { Toast, ToastRegion } from "./toast.tsx";
 import { count, offer, offerAfterTurn, promptBusy, streak, seen as recSeen, setRecommendationHost } from "./recommendations.ts";
 import { createModelCatalogue, type ModelSource } from "./model-catalogue.ts";
@@ -93,7 +95,8 @@ import { StaleToast } from "./stale-toast.tsx";
 import { NotificationStack, useNotifications, type CardItem } from "./notifications.tsx";
 import { cardText, describeCard, IN_APP_EVENT, loadInApp, type Card } from "./notify.ts";
 import { VisualizeContext, VisualizeReadContext } from "./visualize-block.tsx";
-import { addonCommandOf, commandRows, AddonApiContext, AddonCommandContext, AddonStatusContext, AddonsContext, EMPTY_ADDONS, enabledAddons, logAllowed, useAddonLog, paneIdsOf, paneTitlesOf, addonViewOf, type AddonApi, type AddonsListResult, type AddonsState } from "./addons.ts";
+import { addonCommandOf, commandRows, EMPTY_ADDONS, enabledAddons, logAllowed, paneIdsOf, paneTitlesOf, addonViewOf, type AddonApi, type AddonsListResult, type AddonsState } from "./addons.ts";
+import { AddonApiContext, AddonCommandContext, AddonStatusContext, AddonsContext, useAddonLog } from "./addons-react.ts";
 import { AddonBands, AddonFrame, type AddonHandle } from "./addon-frame.tsx";
 import { addonThemes } from "./themes.ts";
 import { Backdrop } from "./backdrop.tsx";
@@ -110,7 +113,8 @@ import { activeMention, insertAtCaret, matchAgents, insertCommand, insertMention
 import { SessionList } from "./sidebar.tsx";
 import { copyFailText } from "./copy-text.ts";
 import { prefixTitle } from "./shortcut-titles.ts";
-import { t as tt, useLocale, useT } from "./i18n.ts";
+import { t as tt } from "./i18n.ts";
+import { useLocale, useT } from "./i18n-react.ts";
 import { noteRefs } from "./git-refs.ts";
 import { agentLinks, NO_LINKS, sameLinks, workerState, type AgentLinks } from "./workers.ts";
 import { confirmNames, daysLabel } from "./sidebar-menus.ts";
@@ -131,7 +135,7 @@ import { GLOBAL_ROW, PlanMeter, type PlanProject } from "./plan-meter.tsx";
 import { ContinueDock } from "./continue-dock.tsx";
 import { foregroundShells, StatusBar, totals, type Totals } from "./status-bar.tsx";
 import { rewindOptions } from "./rewind.ts";
-import { useSmoothText } from "./smooth.ts";
+import { useSmoothText } from "./smooth-react.ts";
 import { disablePush, enablePush, pushSubscription, pushSupported, sendSubscription } from "./push.ts";
 import { isUnread, loadSeen, loadShownActivity, pruneShownActivity, saveSeen, saveShownActivity, seenNow, tabTitle, tabUnread, type Seen } from "./unread.ts";
 import { PermissionPanel, type PermissionAnswer } from "./permission.tsx";
@@ -139,12 +143,14 @@ import { QuestionMarker, QuestionPanel } from "./question.tsx";
 import { awaitingPermission, bashRunning, quickCompactGate, emptySession, pendingPermission, pendingQuestion, hitKey, partOf, shownState, tabState, timeline, turnText, withoutResultText, lastTextOf, stepCountOf, type SessionView, type TimelineItem, type ToolCall } from "./store.ts";
 import { createSessionFollow, type Effect, type FollowHost } from "./session-follow.ts";
 import { FILE_LINK_PROPS, FileImageContext, FileLinkContext, resolveBareName } from "./file-links.tsx";
-import { AllowDeniedContext, AlwaysAllowDeniedContext, BackgroundShellContext, InlineMoveContext, LocalSettingsFileContext, PlanTabContext, SessionEngineContext, ViewerContext, isFileTarget, latestPlan, planOfPart, useOpenViewer, type OpenViewer, type ViewerState } from "./viewer.ts";
+import { isFileTarget, latestPlan, planOfPart, type OpenViewer, type ViewerState } from "./viewer.ts";
+import { AllowDeniedContext, AlwaysAllowDeniedContext, BackgroundShellContext, InlineMoveContext, LocalSettingsFileContext, PlanTabContext, SessionEngineContext, ViewerContext, useOpenViewer } from "./viewer-react.ts";
 import { BackgroundButton, ContextGroup, CwdContext, SubagentGroup, ToolBody, ToolCard, useExpanded } from "./tool-card.tsx";
 import { ForkCard, openRun, StopRunContext } from "./run-card.tsx";
 import { VirtualTimeline } from "./virtual-timeline.tsx";
-import { useSendMode } from "./send-mode.ts";
-import { loadSignalOnly, saveSignalOnly, signalItems, useSignalOnly, type SignalItem } from "./signal.ts";
+import { useSendMode } from "./send-mode-react.ts";
+import { loadSignalOnly, saveSignalOnly, signalItems, type SignalItem } from "./signal.ts";
+import { useSignalOnly } from "./signal-react.ts";
 import { FoldRow } from "./signal-fold.tsx";
 import { FocusPage, FocusRow, useNow } from "./focus-page.tsx";
 import { RetryRow } from "./retry-row.tsx";
@@ -155,21 +161,25 @@ import { asideItem, clampRect, defaultRect, raise, setMinimized, type AsideState
 import { DiscussSelection, PointAnchor, DiscussionBanners, SwitchDiscussionDialog, DiscussionPanel, DiscussionRow, DraftPointBody, OutcomeRow, PointFooter } from "./discussion-lazy.tsx";
 import { DiscussButton } from "./discuss-button.tsx";
 import { getDiscussions } from "./discussions.ts";
-import { bannerDiscussions, carriedOf, discussionOf, discussionsOfPart, excerptOf, foldedTag, openDiscussion, outcomeStale, setPointStale, pointBySession, pointTag, questionOf, useDiscussions } from "./discussions.ts";
-import { phaseOf, useJustFinished, useRootLifecycle } from "./lifecycle.ts";
+import { bannerDiscussions, carriedOf, discussionOf, discussionsOfPart, excerptOf, foldedTag, openDiscussion, outcomeStale, setPointStale, pointBySession, pointTag, questionOf } from "./discussions.ts";
+import { useDiscussions } from "./discussions-react.ts";
+import { phaseOf } from "./lifecycle.ts";
+import { useJustFinished, useRootLifecycle } from "./lifecycle-react.ts";
 import { nextWaiting, waitingCount, waitingRequests, waitingStatus } from "./focus.ts";
-import { useAppIcon, useAppName } from "./app-icon.ts";
+import { useAppIcon, useAppName } from "./app-icon-react.ts";
 import { announcement, faviconHref, setAppleTitle, setAppleTouchIcon, setFavicon } from "./attention.ts";
-import { useStableProps, useStableValue } from "@/lib/utils";
+import { useStableProps, useStableValue } from "@/lib/utils-react";
 import { sameList, sameRecord, sameSet } from "./stable.ts";
 import { showTodoDock, TodoDock } from "./todo-dock.tsx";
 import { baseName, dirName, inDir, joinPath, relPath } from "./paths.ts";
 import { ensureReadable, type Readable } from "./open-path.ts";
-import { EditorSync } from "./editor-sync.ts";
-import { createEditorStore, useEditorStore } from "./editor-store.ts";
+import { EditorSync } from "./editor-sync-react.ts";
+import { createEditorStore } from "./editor-store.ts";
+import { useEditorStore } from "./editor-store-react.ts";
 import { entryMention, fileMention, isDirty } from "./files.ts";
 import { isEntriesDrag, readEntriesDrag } from "./tree-drag.ts";
-import { defaultRepo, useRepos } from "./repos.ts";
+import { defaultRepo } from "./repos.ts";
+import { useRepos } from "./repos-react.ts";
 import { repoProjectKey, setRepoChoice, type RepoList } from "./repo-choice.ts";
 import { focusCommit } from "./graph-focus.ts";
 import { sessionDiffChoice } from "./diff-mode.ts";
@@ -184,7 +194,8 @@ import { autoChapter, decideFirstUse, finishRun, GUIDE_KEY, isVisible, loadGuide
 import { chaptersOf, stepById, stepsFor } from "./guide-steps.ts";
 import { GuideTour } from "./guide-tour.tsx";
 import { keyText, matchesKey, withKey } from "./shortcuts.ts";
-import { specOf, useKeymap } from "./keymap.ts";
+import { specOf } from "./keymap.ts";
+import { useKeymap } from "./keymap-react.ts";
 import { LEADER_MS, PREFIX_KEYS, leaderStep } from "./leader.ts";
 import { KeyTips } from "./key-tip.tsx";
 import { markKeyUsed, resetAllKeyTips } from "./key-tips.ts";
@@ -195,10 +206,12 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSepa
 import { LabelDialog } from "./label-dialog.tsx";
 import { accountScopeOf, draftStart, lastUsedOf, overridesOf, overridesRequest, sideOfCwd } from "./project-settings.ts";
 import { applySettingsChanged, fromSettingsGet, publishSettings, type SettingsView } from "./settings-projection.ts";
-import { projectLabel, saveLabel, useLabels } from "./labels.ts";
+import { projectLabel, saveLabel } from "./labels.ts";
+import { useLabels } from "./labels-react.ts";
 import { ENGINE_ICON, ENGINE_NAME, EngineTag } from "./engine-tag.tsx";
 import { BackButton, BackPanel, BackReminderCards, BriefRow } from "./back-panel.tsx";
-import { briefTag, foldBriefTurns, markFields, markOf, staleTurns, turnReplies, useBack } from "./back-marks.ts";
+import { briefTag, foldBriefTurns, markFields, markOf, staleTurns, turnReplies } from "./back-marks.ts";
+import { useBack } from "./back-marks-react.ts";
 import { ProjectPicker } from "./project-picker.tsx";
 import { SideBadge, SideLabel, SideState, sideLookup } from "./sides.tsx";
 import { applyListReply } from "./list-delta.ts";
@@ -206,23 +219,28 @@ import { FOCUS_TAB, NEW_TAB, avatarColors, keysFinal as tabKeysFinal, closeTarge
 import { type WorkspaceEffect, type WorkspaceHost, createWorkspaceLayout, canSplit, dockedHere as dockedOf, loadWorkspace, placeRefused, reopenable, stripOf } from "./workspace-layout.ts";
 import { AgentLinksContext, AgentsButton, inRun, isRunning, NotPromptable, OpenRunContext, runOf, SubagentBar } from "./agents.tsx";
 import { loadTabCompact, loadTabGrouping, saveTabCompact, saveTabGrouping, tabGroup, type TabGrouping } from "./tab-grouping.ts";
-import { type Area, type DockArea, type DockSide, PANE_IDS, canMain, type PaneId, activePane, areaOf, flipSide, isAddonPane, loadLayout, loadPaneTabs, movePane, paneLabel, paneTabText, rememberPane, resetLayout, saveLayout, setAddonPaneTitles, useLayout, useMinWidth, withPane, withPanes } from "./layout.ts";
+import { type Area, type DockArea, type DockSide, PANE_IDS, canMain, type PaneId, activePane, areaOf, flipSide, isAddonPane, loadLayout, loadPaneTabs, movePane, paneLabel, paneTabText, rememberPane, resetLayout, saveLayout, setAddonPaneTitles, withPane, withPanes } from "./layout.ts";
+import { useLayout, useMinWidth } from "./layout-react.ts";
 import { DialogFallback, OnFirstOpen, PaneFallback } from "./lazy-dialog.tsx";
 import { PlanPane } from "./plan-pane.tsx";
 import { PER_CWD, artifactRef, identityOf, isItem, isPaneRef, isStandalone, kindOf, ownerOf, standaloneOwner, paneTabFor, paneTabTitle, parseRef, partIdOf, pathOf, refOf } from "./pane-ref.ts";
 import { type DockedCommand, type DockedSession, DOCKED_DRAG_TYPE, DockHeader, DropStrip, useAreaDrop, type DropAt, droppedPane, isPaneDrag, PANE_DRAG_TYPE, PaneSlot, usePaneHosts } from "./dock-area.tsx";
 import { type Drag, type DropCtx, type MainDrop, dockDrop, mainDrop } from "./pane-drop.ts";
 import type { TabCommand } from "./tab-menu.ts";
-import { OpenExternalContext, canOpenSide, externalHow, isExternalId, onDaemonMachine, type OpenExternal } from "./open-external-menu.ts";
-import { useSplitDrop } from "./split-drop.ts";
+import { canOpenSide, externalHow, isExternalId, onDaemonMachine, type OpenExternal } from "./open-external-menu.ts";
+import { OpenExternalContext } from "./open-external-menu-react.ts";
+import { useSplitDrop } from "./split-drop-react.ts";
+import { CARD, clampPanelWidth, clampSidebarWidth, clampTerminalHeight, paneCommand, panelKeyDelta, panelWidthAt, sidebarKeyDelta, SIDEBAR_DEFAULT_WIDTH, splitRatioAt, splitRatioKey, splitTotal, terminalHeightAt, terminalKeyDelta } from "./app-layout.ts";
+import { CONNECTION_STYLE, connectionKey } from "./app-connection.ts";
 import { SPLIT_MIN_H, SPLIT_MIN_W, type DropZone, type Split, type SplitDir, type SplitRefusal, dropRefusal, isSession, REFUSAL_TEXT, splitContent, splitShowable, nextSplit, ratioFor } from "./split.ts";
 import { AvatarColors, IconButton, ProjectAvatar, QUIET_PRESSED, TAB_DRAG_TYPE, TabsBar, draggedTab, useGroupedTabs } from "./tabs-bar.tsx";
 import { ConfirmDialog, DeleteDialog, QuickCompactDialog, type SessionAction } from "./session-actions.tsx";
-import { anySessionRunning, useKeepAwake } from "./keep-awake.ts";
+import { anySessionRunning } from "./keep-awake.ts";
+import { useKeepAwake } from "./keep-awake-react.ts";
 import { KeepAwakeButton } from "./keep-awake-button.tsx";
 import { askCommitBox } from "./commit-ask.ts";
 import { askPanel } from "./panel-ask.ts";
-import { useChangesFocus } from "./changes-focus.ts";
+import { useChangesFocus } from "./changes-focus-react.ts";
 import { applyAddonCss, applyAddonThemes, applyTheme, loadPref, nextPref, type ThemePref } from "./theme.ts";
 import { FIRST_SEND_TIMEOUT_MS, firstSendMarks, maybeTaken, type FirstSendMarks } from "./first-send.ts";
 import { draftToken, rotateDraftToken, uploadOwnerFor, uploadWithRetry, type UploadOwner } from "./upload-owner.ts";
@@ -235,7 +253,7 @@ type PanelTarget = { key: string; cwd: string; sessionId?: string };
 
 // The active tab lives in the URL hash, so a reload reopens it.
 const hashTab = () => tabFromHash(location.hash);
-const card = "flex min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl border bg-card shadow-raised";
+const card = CARD;
 // xterm (~300 KB) loads with the first opened terminal panel, not with the app.
 // Dialogs and panels load on first use: the entry chunk stays small (GH-775).
 const OpenProjectDialog = lazy(() => import("./open-project.tsx").then((x) => ({ default: x.OpenProjectDialog })));
@@ -5163,7 +5181,7 @@ type Pane = "session" | PaneId;
 /** `changes`: the changed file count, shown on the changes tab like OpenCode's "Files Changed N". */
 export function PaneTabs({ panes, value, onChange, changes = 0 }: { panes: Pane[]; value: Pane; onChange: (p: Pane) => void; changes?: number }) {
   const tr = useT();
-  const command = (p: Pane) => (p === "files" || p === "changes" || p === "graph" ? `pane.${p}` : undefined);
+  const command = paneCommand;
   const count = (p: Pane) => p === "changes" && changes > 0 && <span className="text-muted-foreground tabular-nums">{changes}</span>;
   return (
     <OverflowTabs
@@ -5188,7 +5206,7 @@ export function PaneTabs({ panes, value, onChange, changes = 0 }: { panes: Pane[
 /** Drag handle (or arrow keys) between the session and the side panel on wide screens. */
 function PanelResizer({ width, onResize, side }: { width: number; onResize: (w: number) => void; side: DockSide }) {
   const tr = useT();
-  const clamp = (w: number) => Math.round(Math.max(280, Math.min(w, window.innerWidth - 480)));
+  const clamp = (w: number) => clampPanelWidth(w, window.innerWidth);
   return (
     <div
       role="separator"
@@ -5199,9 +5217,9 @@ function PanelResizer({ width, onResize, side }: { width: number; onResize: (w: 
       className={`hidden w-1.5 shrink-0 cursor-col-resize touch-none ${side === "left" ? "border-r" : "border-l"} bg-border/40 hover:bg-primary/30 focus-visible:bg-primary/30 lg:block`}
       onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
       // Right: the panel ends at the window edge; left: it starts at its own left edge (the element before the resizer).
-      onPointerMove={(e) => e.currentTarget.hasPointerCapture(e.pointerId) && onResize(clamp(side === "left" ? e.clientX - e.currentTarget.previousElementSibling!.getBoundingClientRect().left : window.innerWidth - e.clientX))}
+      onPointerMove={(e) => e.currentTarget.hasPointerCapture(e.pointerId) && onResize(panelWidthAt(side, e.clientX, { viewport: window.innerWidth, panelLeft: side === "left" ? e.currentTarget.previousElementSibling!.getBoundingClientRect().left : 0 }))}
       onKeyDown={(e) => {
-        const d = (side === "left" ? { ArrowLeft: -32, ArrowRight: 32 } : { ArrowLeft: 32, ArrowRight: -32 })[e.key];
+        const d = panelKeyDelta(side, e.key);
         if (d) onResize(clamp(width + d));
       }}
     />
@@ -5212,17 +5230,8 @@ function PanelResizer({ width, onResize, side }: { width: number; onResize: (w: 
 function SplitResizer({ split, onResize }: { split: Split; onResize: (ratio: number) => void }) {
   const tr = useT();
   const row = split.dir === "row";
-  const min = row ? SPLIT_MIN_W : SPLIT_MIN_H;
-  const GAP = 8;
-  const at = (e: { clientX: number; clientY: number }, el: HTMLElement) => {
-    const r = el.parentElement!.getBoundingClientRect();
-    return row ? ratioFor(e.clientX - r.left - GAP / 2, r.width - GAP, min) : ratioFor(e.clientY - r.top - GAP / 2, r.height - GAP, min);
-  };
-  const total = (el: HTMLElement) => {
-    const r = el.parentElement!.getBoundingClientRect();
-    return (row ? r.width : r.height) - GAP;
-  };
-  const step = (el: HTMLElement, px: number) => onResize(ratioFor(split.ratio * total(el) + px, total(el), min));
+  const at = (e: { clientX: number; clientY: number }, el: HTMLElement) => splitRatioAt(split.dir, e, el.parentElement!.getBoundingClientRect());
+  const total = (el: HTMLElement) => splitTotal(split.dir, el.parentElement!.getBoundingClientRect());
   return (
     <div
       role="separator"
@@ -5240,11 +5249,8 @@ function SplitResizer({ split, onResize }: { split: Split; onResize: (ratio: num
       onPointerMove={(e) => e.currentTarget.hasPointerCapture(e.pointerId) && onResize(at(e, e.currentTarget))}
       onDoubleClick={() => onResize(0.5)}
       onKeyDown={(e) => {
-        const d = (row ? { ArrowLeft: -32, ArrowRight: 32 } : { ArrowUp: -32, ArrowDown: 32 })[e.key as "ArrowLeft"];
-        if (d) return (e.preventDefault(), step(e.currentTarget, d));
-        if (e.key === "Home") (e.preventDefault(), onResize(ratioFor(0, total(e.currentTarget), min)));
-        else if (e.key === "End") (e.preventDefault(), onResize(ratioFor(total(e.currentTarget), total(e.currentTarget), min)));
-        else if (e.key === "Enter") (e.preventDefault(), onResize(0.5));
+        const r = splitRatioKey(split.dir, split.ratio, e.key, total(e.currentTarget));
+        if (r !== undefined) (e.preventDefault(), onResize(r));
       }}
     />
   );
@@ -5253,7 +5259,7 @@ function SplitResizer({ split, onResize }: { split: Split; onResize: (ratio: num
 /** Drag handle (or arrow keys) on the sessions sidebar's right edge on md and up; it sits in the gap beside the sidebar. */
 function SidebarResizer({ width, onResize }: { width: number; onResize: (w: number) => void }) {
   const tr = useT();
-  const clamp = (w: number) => Math.round(Math.max(200, Math.min(w, 560, window.innerWidth / 2)));
+  const clamp = (w: number) => clampSidebarWidth(w, window.innerWidth);
   return (
     <div
       role="separator"
@@ -5267,9 +5273,9 @@ function SidebarResizer({ width, onResize }: { width: number; onResize: (w: numb
       onPointerMove={(e) =>
         e.currentTarget.hasPointerCapture(e.pointerId) && onResize(clamp(e.clientX - e.currentTarget.previousElementSibling!.getBoundingClientRect().left))
       }
-      onDoubleClick={() => onResize(288)}
+      onDoubleClick={() => onResize(SIDEBAR_DEFAULT_WIDTH)}
       onKeyDown={(e) => {
-        const d = { ArrowLeft: -32, ArrowRight: 32 }[e.key];
+        const d = sidebarKeyDelta(e.key);
         if (d) (e.preventDefault(), onResize(clamp(width + d)));
       }}
     />
@@ -5279,7 +5285,7 @@ function SidebarResizer({ width, onResize }: { width: number; onResize: (w: numb
 /** Drag handle (or arrow keys) between the work area and the bottom panel on wide screens (OpenCode: 100px to 60% of the window). */
 function TerminalResizer({ height, onResize }: { height: number; onResize: (h: number) => void }) {
   const tr = useT();
-  const clamp = (h: number) => Math.round(Math.max(100, Math.min(h, window.innerHeight * 0.6)));
+  const clamp = (h: number) => clampTerminalHeight(h, window.innerHeight);
   return (
     <div
       role="separator"
@@ -5290,29 +5296,22 @@ function TerminalResizer({ height, onResize }: { height: number; onResize: (h: n
       className="hidden h-2 shrink-0 cursor-row-resize touch-none rounded-full hover:bg-primary/30 focus-visible:bg-primary/30 lg:block"
       onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
       onPointerMove={(e) =>
-        e.currentTarget.hasPointerCapture(e.pointerId) && onResize(clamp(e.currentTarget.parentElement!.getBoundingClientRect().bottom - e.clientY - 4))
+        e.currentTarget.hasPointerCapture(e.pointerId) && onResize(terminalHeightAt(e.clientY, { viewport: window.innerHeight, areaBottom: e.currentTarget.parentElement!.getBoundingClientRect().bottom }))
       }
       onKeyDown={(e) => {
-        const d = { ArrowUp: 32, ArrowDown: -32 }[e.key];
+        const d = terminalKeyDelta(e.key);
         if (d) (e.preventDefault(), onResize(clamp(height + d)));
       }}
     />
   );
 }
 
-const STATUS_STYLE: Record<ConnectionStatus, string> = {
-  connected: "bg-success",
-  reconnecting: "bg-warning animate-pulse motion-reduce:animate-none",
-  offline: "bg-destructive",
-  unauthorized: "bg-destructive",
-};
-
 function ConnectionBadge({ status }: { status: ConnectionStatus }) {
   const tr = useT();
   return (
     <div className="flex items-center gap-2 text-muted-foreground text-xs" data-testid="connection-status" data-status={status} role="status">
-      <span className={`size-2 rounded-full ${STATUS_STYLE[status]}`} aria-hidden />
-      {tr(`app.main.conn.${status}`)}
+      <span className={`size-2 rounded-full ${CONNECTION_STYLE[status]}`} aria-hidden />
+      {tr(connectionKey(status))}
     </div>
   );
 }

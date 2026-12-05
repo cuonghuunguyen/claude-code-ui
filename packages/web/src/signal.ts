@@ -1,5 +1,4 @@
 // Signal only (docs/spec.md "Session view UX"): a run of tool cards folds into one line; prompts, text, errors and pending requests stay.
-import { useSyncExternalStore } from "react";
 import type { TimelineItem, ToolCall } from "./store.ts";
 import { t } from "./i18n.ts";
 import { toolSummary } from "./tools.ts";
@@ -119,5 +118,3 @@ export function subscribeSignalOnly(l: () => void) {
     window.removeEventListener("storage", onStorage);
   };
 }
-/** The setting; re-renders when it changes here (Settings, palette, shortcut) or in another tab. */
-export const useSignalOnly = (): boolean => useSyncExternalStore(subscribeSignalOnly, loadSignalOnly, () => false);

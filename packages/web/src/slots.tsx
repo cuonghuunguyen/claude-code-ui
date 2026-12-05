@@ -3,9 +3,10 @@
 // The image is a same-origin addon file URL (themes.ts `assetUrl` checks it), decorative (`alt=""`, `aria-hidden`): the accessible name of the control around it stays.
 import { createContext, useContext, useLayoutEffect, useMemo, type ReactNode } from "react";
 import { phrasesFor } from "@claude-ui/protocol";
-import { AddonsContext, enabledAddons } from "./addons.ts";
-import { useLocale } from "./i18n.ts";
-import { useColorTheme } from "./theme.ts";
+import { enabledAddons } from "./addons.ts";
+import { AddonsContext } from "./addons-react.ts";
+import { useLocale } from "./i18n-react.ts";
+import { useColorTheme } from "./theme-react.ts";
 import { addonThemes, type ThemeSlots } from "./themes.ts";
 
 export const SlotsContext = createContext<ThemeSlots | undefined>(undefined);

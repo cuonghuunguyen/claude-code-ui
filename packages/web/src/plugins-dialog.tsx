@@ -24,7 +24,7 @@ import { Banner, ConfigDialog } from "./config-dialog.tsx";
 import { trapTab } from "./focus-trap.ts";
 import { isImeKey } from "./ime.ts";
 import { chipOf, failureDialog, filterAvailable, formatInstalls, INSTALL_SCOPES, marketplaceLink, marketplaceOf, marketplaceText, trustWarning, updateNotice, type FailureAction } from "./plugins.ts";
-import { useT } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 import { Switch } from "./switch.tsx";
 
 type Failure = { plugin: InstalledPlugin; kind: PluginUpdateFailure; message: string };

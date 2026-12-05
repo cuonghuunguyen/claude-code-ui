@@ -5,7 +5,7 @@ import { MessageResponse } from "@/components/ai-elements/message";
 import { Button } from "@/components/ui/button";
 import type { SessionView } from "./store.ts";
 import { latestPlan, planWaiting } from "./viewer.ts";
-import { useT } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 
 type Props = {
   view: SessionView | undefined;

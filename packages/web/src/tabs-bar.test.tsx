@@ -403,7 +403,7 @@ it("Alt+Shift+Arrow on a chip moves its group; a tab does not move across groups
 });
 
 it("chip text has 4.5:1 contrast on every avatar color, light and dark", () => {
-  const css = readFileSync(`${import.meta.dirname}/index.css`, "utf8");
+  const css = readFileSync(`${import.meta.dirname}/tokens.css`, "utf8");
   const lum = (h: string) => {
     const [r, g, b] = [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255).map((x) => (x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4));
     return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;

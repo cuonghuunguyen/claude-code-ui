@@ -1,7 +1,7 @@
 import { use, useState, type ReactNode } from "react";
 import { Combobox } from "@base-ui/react/combobox";
 import { CheckIcon, DownloadIcon, FolderOpenIcon, FolderPlusIcon, SearchIcon } from "lucide-react";
-import { useT } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 import { SideBadge, SideLabel } from "./sides.tsx";
 import { ProjectAvatar } from "./tabs-bar.tsx";
 import { GHOST } from "./toolbar.tsx";

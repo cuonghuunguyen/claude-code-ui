@@ -1,7 +1,7 @@
 // Ask aside while a permission or question panel replaces the prompt box (docs/spec.md "Aside"): a one-line question input.
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { useT } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 
 type Props = {
   onAside: (question: string) => Promise<unknown>;

@@ -2,7 +2,7 @@
 // At 600px and below it is full width (16px offsets). It slides in and out (280ms transform, 160ms opacity; none under reduced motion).
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { XIcon } from "lucide-react";
-import { useT } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 
 /** Surface of a toast (Toast, UpdateToast, StaleToast, the notification card); the ToastRegion places it. */
 export const TOAST_CARD = "pointer-events-auto rounded-lg bg-card p-3 text-foreground shadow-floating ring-[0.5px] ring-foreground/15";

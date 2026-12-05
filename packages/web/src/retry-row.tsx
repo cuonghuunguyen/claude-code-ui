@@ -1,7 +1,7 @@
 // The retry line (GH-683): while OpenCode waits to retry a failed model call it takes the place of the Thinking row: why it failed, and a countdown to the next try.
 import { ExternalLinkIcon, TriangleAlertIcon } from "lucide-react";
 import { useEffect, useState } from "react";
-import { useT } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 
 /** Whole seconds to `next` (rounded up, so "1s" shows until it starts), or "now" when it is due or unknown. */
 export function retryCountdown(next: number | undefined, now: number): { seconds: number } | "now" {

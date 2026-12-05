@@ -4,8 +4,8 @@ import { Dialog } from "@base-ui/react/dialog";
 import { XIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { trapTab } from "./focus-trap.ts";
-import { useT } from "./i18n.ts";
-import { useMediaSrc } from "./media.ts";
+import { useT } from "./i18n-react.ts";
+import { useMediaSrc } from "./media-react.ts";
 import { MediaPlaceholder } from "./media-notice.tsx";
 
 /** Data URLs of the files the API accepts as images (png, jpeg, gif, webp); other files are skipped. */

@@ -3,9 +3,10 @@
 import { useContext, useEffect, useImperativeHandle, useRef, useState, type CSSProperties, type Ref } from "react";
 import type { ErrorCode, EventMessage, Requests } from "@claude-ui/addon-sdk";
 import type { Part } from "@claude-ui/protocol";
-import { AddonApiContext, AddonsContext, bandsOf, clampHeight, enabledAddons, gate, LOG_LEVELS, type AddonInfo, type AddonLogLevel } from "./addons.ts";
+import { bandsOf, clampHeight, enabledAddons, gate, LOG_LEVELS, type AddonInfo, type AddonLogLevel } from "./addons.ts";
+import { AddonApiContext, AddonsContext } from "./addons-react.ts";
 import { usePhone } from "./lib/use-narrow.ts";
-import { useColorTheme, useDark } from "./theme.ts";
+import { useColorTheme, useDark } from "./theme-react.ts";
 import { wholeParts, type SessionView } from "./store.ts";
 
 export type AddonRole = "pane" | "band" | "command" | "render";

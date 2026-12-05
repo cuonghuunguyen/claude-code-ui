@@ -8,14 +8,15 @@ import { ToolChevron, ToolContent, ToolHeader, Tool } from "@/components/ai-elem
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { cn } from "@/lib/utils";
 import { tokens } from "./status-bar.tsx";
-import { InlineStepContext } from "./viewer.ts";
+import { InlineStepContext } from "./viewer-react.ts";
 import { inlineTaskResult, inlineTaskSummary, inlineTokens, type InlineTokens } from "./tools.ts";
 import { MessageResponse } from "@/components/ai-elements/message";
 import type { Part } from "@claude-ui/protocol";
 import type { ToolCall } from "./store.ts";
-import { t as tr, useT } from "./i18n.ts";
+import { t as tr } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 import { BackgroundButton, useExpanded } from "./tool-card.tsx";
-import { BackgroundShellContext, InlineMoveContext, SessionEngineContext } from "./viewer.ts";
+import { BackgroundShellContext, InlineMoveContext, SessionEngineContext } from "./viewer-react.ts";
 import { ENGINE_NAME } from "./engine-tag.tsx";
 import { ConfirmDialog } from "./session-actions.tsx";
 import { duration } from "./agents.tsx";

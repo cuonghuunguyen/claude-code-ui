@@ -32,7 +32,7 @@ it("every listed part that is not deprecated is rendered", () => {
 });
 
 it("the built-in Neon CSS selects parts, not test hooks, for listed parts", () => {
-  const css = readFileSync(new URL("index.css", dir), "utf8");
+  const css = readFileSync(new URL("tokens.css", dir), "utf8");
   const hooks = [...css.matchAll(/\[data-testid="([^"]+)"\]/g)].map((m) => m[1]!);
   const listed = new Set<string>(PARTS.map((x) => x.name));
   expect(hooks.filter((n) => listed.has(n))).toEqual([]);

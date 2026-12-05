@@ -10,7 +10,8 @@ import type { connect } from "./client.ts";
 import { sessionDiffChoice } from "./diff-mode.ts";
 import { applyEvent, emptySession, type ToolCall } from "./store.ts";
 import { CwdContext, ToolCard } from "./tool-card.tsx";
-import { ViewerContext, type ViewerTarget } from "./viewer.ts";
+import { type ViewerTarget } from "./viewer.ts";
+import { ViewerContext } from "./viewer-react.ts";
 import { ViewerDialog } from "./viewer-dialog.tsx";
 
 vi.mock("@pierre/diffs/react", () => ({

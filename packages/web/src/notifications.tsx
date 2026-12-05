@@ -9,7 +9,8 @@ import { addCard, ageLabel, createTracker, dismissSession, inlineActions, reconc
 import type { SessionView } from "./store.ts";
 import { ProjectAvatar } from "./tabs-bar.tsx";
 import { TOAST_CARD } from "./toast.tsx";
-import { useT, type Key } from "./i18n.ts";
+import { type Key } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 
 const FINISHED_MS = 8000;
 /** The daemon's FINISH_DELAY_MS: running, idle, running again inside a tool loop never shows "finished". */

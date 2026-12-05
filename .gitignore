@@ -25,3 +25,6 @@ CLAUDE.local.md
 .vitest/
 .worktrees/
 .env
+# Parity harness (packages/web-parity): React baselines are regenerated per run, never committed
+packages/web-parity/.baselines/
+packages/web-parity/test-results/

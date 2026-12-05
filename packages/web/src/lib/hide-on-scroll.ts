@@ -1,5 +1,3 @@
-import { useEffect, useState, type RefObject } from "react";
-
 /** Distance one way before the direction counts: a thumb rest or a momentum wobble must not flicker the dock. */
 export const SLOP = 24;
 /** Within this of the end the reader is at the bottom: the dock is back. */
@@ -19,30 +17,4 @@ export function scrolled(s: Scroll, top: number, toEnd: number, keep: boolean): 
   const anchor = dir === s.dir ? s.anchor : s.last;
   const moved = Math.abs(top - anchor);
   return { hidden: moved >= SLOP ? dir < 0 : s.hidden, last: top, anchor, dir };
-}
-
-/**
- * True while the reader scrolls up through the transcript of `card` (the element holding the `role="log"` scroller): the caller hides the dock.
- * Only while `enabled`; `keep` shows it regardless.
- */
-export function useHideOnScroll(card: RefObject<HTMLElement | null>, enabled: boolean, keep: boolean) {
-  const [hidden, setHidden] = useState(false);
-  useEffect(() => {
-    const el = card.current;
-    if (!el || !enabled || keep) return void setHidden(false);
-    let s = SCROLL_START;
-    const onScroll = (e: Event) => {
-      const t = e.target as HTMLElement;
-      if (t.getAttribute?.("role") !== "log") return;
-      s = scrolled(s, t.scrollTop, t.scrollHeight - t.clientHeight - t.scrollTop, false);
-      setHidden(s.hidden);
-    };
-    // Capture: scroll events do not bubble.
-    el.addEventListener("scroll", onScroll, { capture: true, passive: true });
-    return () => {
-      el.removeEventListener("scroll", onScroll, { capture: true });
-      setHidden(false);
-    };
-  }, [card, enabled, keep]);
-  return hidden;
 }

@@ -6,7 +6,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { ALL_CAPABILITIES, type AddonInfo } from "@claude-ui/protocol";
 import { ToolStatusMark } from "@/components/ai-elements/tool";
-import { AddonsContext } from "./addons.ts";
+import { AddonsContext } from "./addons-react.ts";
 import { setLocalePref } from "./i18n.ts";
 import { SlotsProvider, useThinkingPhrase } from "./slots.tsx";
 import { applyAddonThemes, applyColorTheme } from "./theme.ts";

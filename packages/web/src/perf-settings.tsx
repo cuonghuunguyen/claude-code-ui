@@ -7,7 +7,8 @@ import type { Request } from "./client.ts";
 import { Button } from "@/components/ui/button";
 import { WEB_VERSION } from "./version.ts";
 import { downloadBlob } from "./download.ts";
-import { t, useT } from "./i18n.ts";
+import { t } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 
 const POLL_MS = 5000;
 const ms = (v?: number) => (v === undefined ? "—" : v >= 1000 ? `${(v / 1000).toFixed(1)} s` : v >= 100 ? `${Math.round(v)} ms` : `${v < 10 ? v.toFixed(1) : Math.round(v)} ms`);

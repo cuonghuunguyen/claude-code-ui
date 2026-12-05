@@ -1,8 +1,8 @@
 import type { Engine } from "@claude-ui/protocol";
 import type { SVGProps } from "react";
+import { ENGINE_NAME } from "./engine-name.ts";
 
-/** Product names: not translated. */
-export const ENGINE_NAME: Record<Engine, string> = { claude: "Claude", opencode: "OpenCode" };
+export { ENGINE_NAME };
 
 // Brand marks from Simple Icons (CC0), 24x24, drawn in currentColor. Sized like lucide icons (24, overridden by size-* classes).
 const logo = (d: string) =>

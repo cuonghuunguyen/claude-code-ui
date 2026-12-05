@@ -2,7 +2,7 @@
 import { createContext, useContext, useState } from "react";
 import { quickCompactOf } from "@claude-ui/protocol";
 import { ChevronDownIcon, ChevronRightIcon, ScrollTextIcon } from "lucide-react";
-import { useT } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 
 /** What the card needs of the app: opening the source session and its title (from the session list). */
 export type QuickCompactSource = { open: (id: string) => void; title: (id: string) => string | undefined };

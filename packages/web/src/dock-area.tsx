@@ -5,15 +5,15 @@ import { EllipsisIcon } from "lucide-react";
 import { type ReactNode, useCallback, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { AREA_LABEL, type Area, type DockArea, type DockSide, PANE_IDS, type PaneId, canMain, isPaneId, paneLabel, paneTabText } from "./layout.ts";
-import { useT } from "./i18n.ts";
-import { MENU_BUTTON, useKeyboardOpen } from "./menu-keyboard.ts";
+import { useT } from "./i18n-react.ts";
+import { MENU_BUTTON } from "./menu-keyboard.ts";
+import { useKeyboardOpen } from "./menu-keyboard-react.ts";
+import { DOCKED_DRAG_TYPE, PANE_DRAG_TYPE } from "./dock-drag.ts";
 import { OverflowTabs } from "./overflow-tabs.tsx";
 import { ITEM, POPUP } from "./session-actions.tsx";
 import { STATUS_LABEL, TabIcon, type TabInfo, status, useTouchPrimary } from "./tabs-bar.tsx";
 
-export const PANE_DRAG_TYPE = "application/x-claude-ui-pane";
-/** GH-402: a docked session tab being dragged (its data is the session id). */
-export const DOCKED_DRAG_TYPE = "application/x-claude-ui-docked";
+export { DOCKED_DRAG_TYPE, PANE_DRAG_TYPE } from "./dock-drag.ts";
 type DragEv = { dataTransfer: DataTransfer | null };
 /** Where a dragged pane would land: the end of `area`, or before the tab `before`. */
 export type DropAt = { area: DockArea; before?: PaneId };

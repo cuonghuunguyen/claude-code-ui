@@ -4,7 +4,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { ToolCard } from "./tool-card.tsx";
-import { AllowDeniedContext } from "./viewer.ts";
+import { AllowDeniedContext } from "./viewer-react.ts";
 import type { ToolCall } from "./store.ts";
 
 const call = (over: Partial<ToolCall> = {}): ToolCall =>

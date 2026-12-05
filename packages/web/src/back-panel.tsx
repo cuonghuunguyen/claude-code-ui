@@ -6,7 +6,8 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { MessageAction, MessageResponse } from "@/components/ai-elements/message";
 import { aboutOf, fallbackBrief, formatInterval, intervalWords, onFired, parseBrief, parseInterval, type Fired } from "./back-marks.ts";
-import { useT, type Key } from "./i18n.ts";
+import { type Key } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 import { TOAST_CARD } from "./toast.tsx";
 
 const clock = (at: number) => new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }).format(at);

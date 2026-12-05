@@ -1,5 +1,5 @@
 // Changed files for `vitest --changed` (vitest.config.ts experimental.vcsProvider): git's list, as Vitest's own provider builds it, plus the test files
-// that read a changed file with fs or start it as a child process. `--changed` follows imports only; without this a change to `index.css` or to a
+// that read a changed file with fs or start it as a child process. `--changed` follows imports only; without this a change to `tokens.css` or to a
 // component's JSX text runs none of the tests that check it.
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -9,7 +9,7 @@ import { relative } from "node:path";
 const COMPANIONS: { when: RegExp; tests: string[] }[] = [
   // Scan the source text of every component.
   { when: /^packages\/web\/src\/.*(?<!\.test)\.tsx$/, tests: ["packages/web/src/i18n-hardcoded.test.ts", "packages/web/src/addon-parts.test.ts"] },
-  // Read index.css (the theme and palette checks).
+  // Read tokens.css (the theme and palette checks).
   {
     when: /^packages\/web\/src\/.*\.css$/,
     tests: ["code-palette.test.ts", "code-theme.test.ts", "theme.test.ts", "addon-parts.test.ts", "retry-row.test.tsx", "tabs-bar.test.tsx"].map((f) => `packages/web/src/${f}`),

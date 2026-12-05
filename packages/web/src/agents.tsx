@@ -7,7 +7,8 @@ import type { Part, SessionState, ToolStatus } from "@claude-ui/protocol";
 import { partOf, wholeParts, type SessionView } from "./store.ts";
 import { GHOST } from "./toolbar.tsx";
 import { NO_LINKS, type AgentLinks, type WorkerRow } from "./workers.ts";
-import { t, useT, type Key } from "./i18n.ts";
+import { t, type Key } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 
 export type Run = Extract<Part, { type: "subagent" }>;
 

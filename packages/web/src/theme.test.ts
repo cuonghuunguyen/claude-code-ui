@@ -5,7 +5,7 @@ import { AVATAR_COLORS } from "./tabs.ts";
 import { THEMES, tokensOf, type Mode } from "./themes.ts";
 
 // WCAG contrast of every text/background token pair in index.css, light and dark (4.5:1 text, 3:1 icons).
-const css = readFileSync(new URL("./index.css", import.meta.url), "utf8");
+const css = readFileSync(new URL("./tokens.css", import.meta.url), "utf8");
 
 function tokens(selector: string) {
   const body = new RegExp(`^${selector.replace(".", "\\.")} \\{([^}]*)\\}`, "m").exec(css)![1]!;
@@ -191,7 +191,10 @@ describe("index.css cascade layers", () => {
   })();
 
   it("declares the layer order first, host after utilities and addon last", () => {
-    expect(topLevel[0]!.prelude).toBe("@layer theme, base, components, utilities, host, addon");
+    // The entry (index.css) states the order and imports tokens.css, which holds every other rule.
+    const entry = readFileSync(new URL("./index.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").trim();
+    expect(entry.startsWith("@layer theme, base, components, utilities, host, addon;")).toBe(true);
+    expect(entry).toContain('@import "./tokens.css";');
   });
 
   it("keeps no host rule outside a layer", () => {

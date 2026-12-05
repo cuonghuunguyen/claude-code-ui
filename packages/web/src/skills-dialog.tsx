@@ -7,7 +7,7 @@ import type { Request, RequestError } from "./client.ts";
 import { Banner, ConfigDialog } from "./config-dialog.tsx";
 import { choose } from "./commands.ts";
 import { buildRows, lockText, nextState, noticeSlow, noticeUnconfirmed, skillMeta, stateHint, stateLabel, type Row } from "./skills.ts";
-import { useT } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 
 /**
  * `commands`: the shown session's commands (none on the new-session tab: every skill is then an inert row). `onRun`: what

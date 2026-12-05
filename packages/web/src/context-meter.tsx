@@ -2,7 +2,8 @@
 import { useId } from "react";
 import { Popover } from "@base-ui/react/popover";
 import type { ContextUsage } from "@claude-ui/protocol";
-import { numberFormat, useT } from "./i18n.ts";
+import { numberFormat } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 import type { Totals } from "./status-bar.tsx";
 
 const compact = { format: (n: number) => numberFormat({ notation: "compact", maximumFractionDigits: 1 }).format(n) };

@@ -8,16 +8,15 @@ import type { connect, RequestError } from "./client.ts";
 import { command, ofRepo, type RemoteRequest } from "./git-branch-menu.tsx";
 import type { OpReply } from "./git-remote-ops.ts";
 import { ConfirmDialog, ITEM } from "./session-actions.tsx";
-import { t, useT } from "./i18n.ts";
+import { t } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 import { useLocalHistoryHint } from "./local-history-hint.tsx";
+import type { CommitActionRequest, Mode } from "./git-requests.ts";
+export type { CommitActionRequest, Mode } from "./git-requests.ts";
 
 type Client = ReturnType<typeof connect>;
 type Done = string | ((r: OpReply) => string);
 type Run = (msg: RemoteRequest, done: Done, running: string) => void;
-export type Mode = "soft" | "mixed" | "hard";
-export type CommitActionRequest =
-  | { type: "git.undoCommit" | "git.revert" | "git.cherryPick"; cwd: string; hash: string; headRef: string; headHash: string; argv: string[]; exact?: true }
-  | { type: "git.reset"; cwd: string; hash: string; mode: Mode; headRef: string; headHash: string; argv: string[]; dirty?: string; exact?: true };
 const short7 = (h: string) => h.slice(0, 7);
 const branchOf = (ref?: string) => (ref ?? "").replace(/^refs\/heads\//, "");
 

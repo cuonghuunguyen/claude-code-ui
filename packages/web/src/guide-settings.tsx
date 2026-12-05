@@ -1,6 +1,6 @@
 // Settings > Help & about (docs/spec.md "First-use guide"): per browser, nothing here reaches the daemon.
 import { Button } from "@/components/ui/button";
-import { useT } from "./i18n.ts";
+import { useT } from "./i18n-react.ts";
 
 export function GuideSection({ onRestart }: { onRestart: () => void }) {
   const t = useT();
