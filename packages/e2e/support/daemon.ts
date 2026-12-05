@@ -152,6 +152,8 @@ export function daemonEnv(base: NodeJS.ProcessEnv, run: string, port: number, pl
     // Open in an app (GH-612) is recorded, never started.
     CLAUDE_UI_OPEN_LOG: openLog(run),
     ANTHROPIC_MODEL: "haiku",
+    // Another build of the web app (the Svelte port): E2E_WEB_ROOT names its dist folder.
+    ...(base.E2E_WEB_ROOT ? { CLAUDE_UI_WEB_ROOT: resolve(base.E2E_WEB_ROOT) } : {}),
   };
 }
 

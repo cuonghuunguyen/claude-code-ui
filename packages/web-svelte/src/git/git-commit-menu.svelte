@@ -31,8 +31,11 @@
   const menu = $derived(loaded.menu);
   const of = (text: string) => ofRepo(text, repoName);
   const s = $derived(short7(hash));
-  const go = (type: "git.undoCommit" | "git.revert" | "git.cherryPick", argv: string[], done: Done, running: string) =>
-    onRun({ type, cwd, ...(exact && { exact: true as const }), hash, headRef: menu!.headRef ?? "", headHash: menu!.headHash ?? "", argv }, done, running);
+  // The op starts after the click handler returns: it sets `busy`, which disables the item, and bits-ui skips closing the menu for an item that is disabled by then.
+  const go = (type: "git.undoCommit" | "git.revert" | "git.cherryPick", argv: string[], done: Done, running: string) => {
+    const req = { type, cwd, ...(exact && { exact: true as const }), hash, headRef: menu!.headRef ?? "", headHash: menu!.headHash ?? "", argv };
+    queueMicrotask(() => onRun(req, done, running));
+  };
   const stop = (stopped: string, ok: string) => (r: OpReply) => of(r.written?.operation ? stopped : ok);
   const ROW = "h-auto min-h-8 flex-col items-start justify-center py-1 max-md:min-h-11";
   const copy = () => void navigator.clipboard?.writeText(hash).catch(() => {});

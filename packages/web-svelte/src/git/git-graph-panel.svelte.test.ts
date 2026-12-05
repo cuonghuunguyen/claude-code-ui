@@ -171,6 +171,21 @@ it("right click on a row offers Copy Revision Number, Cherry-Pick, Reset, Revert
   for (const id of ["commit-copy-hash", "commit-cherry-pick", "commit-reset", "commit-revert", "commit-undo", "commit-reword", "branch-new", "tag-new"]) expect(q(id, menu), id).not.toBeNull();
 });
 
+it("Revert Commit and Cherry-Pick send their request and close the commit menu", async () => {
+  for (const [id, type] of [["commit-revert", "git.revert"], ["commit-cherry-pick", "git.cherryPick"]] as const) {
+    const c = fake();
+    await mountPanel(c);
+    await contextMenu(rowEls()[0]!);
+    await click(q(id));
+    await new Promise((r) => setTimeout(r, 50));
+    await settle();
+    expect(c.sent.find((m) => m.type === type), id).toMatchObject({ hash: hash(3) });
+    expect(q("branch-menu"), id).toBeNull();
+    view!.unmount();
+    forgetRemoteOps();
+  }
+});
+
 it("right click on a local branch chip offers its actions; Push opens a dialog with the exact command and Confirm sends git.push", async () => {
   const info = { ref: "refs/heads/main", local: hash(3), checkedOut: "here", remote: "origin", tracking: "refs/remotes/origin/main", trackingHash: hash(2), headRef: "refs/heads/main", headHash: hash(3), push: ["push", "origin", "refs/heads/main:refs/heads/main"], forcePush: ["push", "--force-with-lease", "origin", "x"], pull: ["pull", "--ff-only"], ahead: 1, behind: 0 };
   const c = fake();
