@@ -82,10 +82,8 @@
 
 {#snippet fileSummary()}<FileSummary {path} {range} />{/snippet}
 {#snippet diffMeta()}
-  <span data-testid="diff-stats" class="font-mono text-xs">
-    <span class="text-success">+{stats!.added}</span>
-    <span class="ml-1 text-destructive">-{stats!.removed}</span>
-  </span>
+  <!-- No whitespace between the spans: JSX drops it in React, Svelte would render a space. -->
+  <span data-testid="diff-stats" class="font-mono text-xs"><span class="text-success">+{stats!.added}</span><span class="ml-1 text-destructive">-{stats!.removed}</span></span>
 {/snippet}
 {#snippet header()}
   <ToolHeader
