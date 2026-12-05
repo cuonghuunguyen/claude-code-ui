@@ -6,7 +6,7 @@
   import App from "../App.svelte";
   import PaneFallback from "@/components/app/lazy-dialog-pane-fallback.svelte";
   import Slots from "@/components/app/slots.svelte";
-  import { AvatarColors, OpenExternalContext, QuickCompactSourceContext, SideLabel, SideState, VisualizeContext, VisualizeReadContext } from "@/lib/context";
+  import { AvatarColors, ClaudeLoginContext, OpenExternalContext, RunInTerminalContext, QuickCompactSourceContext, SideLabel, SideState, VisualizeContext, VisualizeReadContext } from "@/lib/context";
   import { AppContext } from "./app-context.ts";
   import { createApp } from "./app.svelte.ts";
   import ShellFileDialogs from "./shell-file-dialogs.svelte";
@@ -40,6 +40,8 @@
       return colors;
     },
   });
+  RunInTerminalContext.set((command) => app.term.runInTerminal(command));
+  ClaudeLoginContext.set(() => app.term.openLogin());
   SideLabel.set((cwd) => app.conn.sideOf.badge(cwd));
   SideState.set({ of: (cwd) => app.conn.sideState.of(cwd), act: (side, setup) => app.conn.sideState.act(side, setup) });
 

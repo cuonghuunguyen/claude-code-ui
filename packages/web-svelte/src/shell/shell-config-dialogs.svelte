@@ -1,12 +1,37 @@
 <script lang="ts">
-  // The `overlays` snippet: Open project (S3); the open-path dialogs (S5) and the config dialogs (S9) follow (App.tsx 4926-4960, 4979-5003).
+  // The `overlays` snippet: Open project (S3), the open-path dialogs (S5); the config dialogs (S9) follow (App.tsx 4926-4960, 4979-5003).
   import type { FsListResult, SideCheck, SideSetup, SshAddResult } from "@claude-ui/protocol";
   import OnFirstOpen from "@/components/app/lazy-dialog.svelte";
   import { useApp } from "./app-context.ts";
 
   const app = useApp();
   const act = app.actions;
+  const pt = app.paneTab;
 </script>
+
+<!-- Open file by path (GH-1112): the path dialog, the confirm for a file outside the allowed folders, the "add as a project?" of `claude-ui open <folder>` (App.tsx 4961-4978). -->
+<OnFirstOpen
+  open={pt.pathDialog !== undefined || pt.outsideAsk !== undefined || pt.folderAsk !== undefined}
+  load={() => import("@/files/open-path-dialogs.svelte")}
+  props={{
+    pathDialog: pt.pathDialog,
+    onPathChange: (v: { value: string; error?: string } | undefined) => (pt.pathDialog = v),
+    onSubmitPath: pt.submitPath,
+    outsideOpen: pt.outsideAsk !== undefined,
+    outsidePath: pt.lastOutsideAsk?.path ?? "",
+    onOutside: (ok: boolean) => (pt.outsideAsk?.done(ok), (pt.outsideAsk = undefined)),
+    folderOpen: pt.folderAsk !== undefined,
+    folderPath: pt.lastFolderAsk ?? "",
+    onFolderYes: () => {
+      const p = pt.folderAsk!;
+      pt.folderAsk = undefined;
+      act.openProject(p).catch((e: Error) => app.ui.setToast(e.message));
+    },
+    onFolderNo: () => (pt.folderAsk = undefined),
+  }}
+>
+  {#snippet fallback()}{/snippet}
+</OnFirstOpen>
 
 <OnFirstOpen
   open={!!act.openingProject}

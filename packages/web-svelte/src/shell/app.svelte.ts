@@ -3,12 +3,14 @@
 import type { App } from "./app-types.ts";
 import { createActions } from "./app-actions.svelte.ts";
 import { createConn } from "./app-connection.svelte.ts";
+import { createPaneTab } from "./app-pane-tab.svelte.ts";
 import { createPanels } from "./app-panels.svelte.ts";
+import { createTerm } from "./app-terminal.svelte.ts";
 import { createSend } from "./app-send.svelte.ts";
 import { createTabs } from "./app-tabs.svelte.ts";
 import { createUi } from "./app-ui.svelte.ts";
 import { createWs } from "./app-workspace.svelte.ts";
-import { stubAddons, stubAlerts, stubAsides, stubCache, stubCmds, stubDocks, stubGuide, stubPaneTab, stubSplit, stubTerm } from "./app-stubs.ts";
+import { stubAddons, stubAlerts, stubAsides, stubCache, stubCmds, stubDocks, stubGuide, stubSplit } from "./app-stubs.ts";
 
 /** Call in the `<script>` of a component (the slices own `$effect`s). */
 export function createApp(): App {
@@ -20,8 +22,8 @@ export function createApp(): App {
   app.tabs = createTabs(app);
   app.actions = createActions(app);
   app.panels = createPanels(app);
-  app.paneTab = stubPaneTab(app);
-  app.term = stubTerm(app);
+  app.paneTab = createPaneTab(app);
+  app.term = createTerm(app);
   app.docks = stubDocks(app);
   app.split = stubSplit(app);
   app.asides = stubAsides(app);

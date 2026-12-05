@@ -4,21 +4,11 @@
 import { EMPTY_ADDONS, type AddonApi } from "@web/addons.ts";
 import { loadDraft, saveDraft } from "@web/drafts.ts";
 import { announceDraft } from "@web/use-draft.ts";
-import type { App, AddonsSlice, AlertsSlice, AsidesSlice, CacheSlice, CmdsSlice, DocksSlice, GuideSlice, PaneTabSlice, SplitSlice, TermSlice } from "./app-types.ts";
+import type { App, AddonsSlice, AlertsSlice, AsidesSlice, CacheSlice, CmdsSlice, DocksSlice, GuideSlice, SplitSlice } from "./app-types.ts";
 
 const noop = () => {};
 /** A slice with the members the earlier slices read; the rest is undefined until its slice is built. */
 const neutral = <T>(o: Partial<T>) => o as T;
-
-/** Pane tabs in the main area (S5). */
-export function stubPaneTab(_app: App): PaneTabSlice {
-  return neutral<PaneTabSlice>({ artTitles: {}, fileFocus: undefined, openArtifactTab: () => "", openPaneTab: () => "", openFileTab: noop, focusFileTab: noop, goToRequest: noop, showKind: noop, mainTab: () => undefined, openByPath: async () => {}, focusTabOf: noop, moveToFiles: noop, moveToArtifacts: noop, revealInFiles: noop });
-}
-
-/** Terminal (S5). */
-export function stubTerm(_app: App): TermSlice {
-  return neutral<TermSlice>({ terminalTick: 0, termFocusReq: 0, askTerminal: noop, showTerminal: noop, runInTerminal: noop, openLogin: noop, toggleTerminal: noop, newTerminal: noop, loudTerminal: noop });
-}
 
 /** Docks and drag and drop (S6). */
 export function stubDocks(_app: App): DocksSlice {
