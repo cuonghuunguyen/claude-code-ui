@@ -8,6 +8,9 @@
 // `--reload N`: after the quiet rows, N `page.reload()` rows (the socket is closed by the navigation, no proxy cut): WebSocket bytes down and up by class, HTTP bytes (CDP, info only),
 //   cachedMs (navigation start until the shown tab's timeline is in the DOM while the connection status is not "connected"; -1 = never, e.g. code without a view cache), shownMs, settledMs.
 //   Before each reload row the harness waits until the page link is idle (cap 300 s) plus 7 s, so the page drained its backlog and the view cache saves landed.
+// `--web-root <dir>`: serve another web build (default: env CLAUDE_UI_WEB_ROOT, else packages/web/dist), e.g. packages/web-svelte/dist.
+// `--metrics`: per row add `metrics` (page main thread, CDP Performance.getMetrics): JS heap, task and script ms per received event, long tasks (>50 ms, PerformanceObserver), ms from a received
+//   event to the frame after it (paintMs p50/p95; includes queueing under CPU throttle), FCP (reload rows); after the turns ended: heap after a forced GC (`postStream` in the report).
 // Exit code 1 when the daemon logs a "no pong ... dropped" line; 2 when the page's last seq of a followed live session differs from the harness client's after the last reconnect (missed events).
 import { randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -34,6 +37,8 @@ const opt = {
   quiet: Number(arg("quiet", "0")),
   reload: Number(arg("reload", "0")),
   stream: process.argv.includes("--stream"),
+  metrics: process.argv.includes("--metrics"),
+  webRoot: resolve(arg("web-root", process.env.CLAUDE_UI_WEB_ROOT ?? "") || join(fileURLToPath(new URL("../../..", import.meta.url)), "packages/web/dist")),
 };
 const repo = resolve(fileURLToPath(new URL("../../..", import.meta.url)));
 
@@ -127,7 +132,7 @@ const projects = createProjects({ file: join(process.env.XDG_CONFIG_HOME, "claud
 realDirs.forEach((d) => projects.open(d));
 const daemonPort = opt.port + 1;
 const daemon = createDaemon({
-  webRoot: join(repo, "packages/web/dist"),
+  webRoot: opt.webRoot,
   token,
   roots: [root],
   query: fakeQuery as never,
@@ -226,6 +231,22 @@ console.log(`harness: daemon on ${daemonPort}, proxy on ${opt.port}, ${opt.sessi
 const browser = await chromium.launch();
 const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
 const page = await context.newPage();
+// --metrics: long tasks and event-to-frame latency inside the page (a string for the same reason as the reload init script below).
+if (opt.metrics)
+  await context.addInitScript(`(() => {
+    const p = (window.__perf = { lt: [], paint: [] });
+    try { new PerformanceObserver((l) => { for (const e of l.getEntries()) p.lt.push(e.duration); }).observe({ type: "longtask", buffered: true }); } catch {}
+    const Native = window.WebSocket;
+    window.WebSocket = class extends Native {
+      constructor(...a) {
+        super(...a);
+        this.addEventListener("message", (ev) => {
+          const t = performance.now();
+          if (typeof ev.data === "string" && ev.data.includes('"seq"')) requestAnimationFrame(() => setTimeout(() => p.paint.push(performance.now() - t), 0));
+        });
+      }
+    };
+  })();`);
 const pageLines: string[] = [];
 page.on("console", (m) => {
   const t = m.text();
@@ -292,6 +313,14 @@ const cdp = await context.newCDPSession(page);
 const http = { bytes: 0, n: 0 };
 cdp.on("Network.loadingFinished", (e: { encodedDataLength: number }) => ((http.bytes += e.encodedDataLength), http.n++));
 await cdp.send("Network.enable");
+await cdp.send("Performance.enable");
+const sample = async () => {
+  const m: Record<string, number> = {};
+  for (const x of (await cdp.send("Performance.getMetrics")).metrics) m[x.name] = x.value;
+  return m;
+};
+const pct = (a: number[], q: number) => (a.length ? [...a].sort((x, y) => x - y)[Math.min(a.length - 1, Math.floor(q * a.length))]! : -1);
+const r1 = (n: number) => Math.round(n * 10) / 10;
 await cdp.send("Emulation.setCPUThrottlingRate", { rate: opt.cpu });
 proxy.setKbps(opt.kbps);
 
@@ -350,7 +379,7 @@ const cacheSummary = () =>
       [shownId, shownId ? (daemonSeq.get(shownId) ?? 0) : 0] as const,
     )
     .catch((e: Error) => `cache: ${e.message}`);
-type Row = { n: number; phase: "live" | "quiet" | "reload"; settledMs: number; shownMs: number; bytesDown: number; genKBps: number; classes: Record<string, { n: number; b: number }>; drops: number; kept: number; bytesUp?: number; wsDown?: number; httpBytes?: number; httpRequests?: number; cachedMs?: number; classesUp?: Record<string, { n: number; b: number }> };
+type Row = { n: number; phase: "live" | "quiet" | "reload"; settledMs: number; shownMs: number; bytesDown: number; genKBps: number; classes: Record<string, { n: number; b: number }>; drops: number; kept: number; bytesUp?: number; wsDown?: number; httpBytes?: number; httpRequests?: number; cachedMs?: number; classesUp?: Record<string, { n: number; b: number }>; metrics?: Record<string, unknown> };
 const rows: Row[] = [];
 const shownId = liveIds[Math.min(opt.tabs, liveIds.length) - 1];
 const MB = (n: number) => (n / 2 ** 20).toFixed(2);
@@ -364,6 +393,8 @@ async function reconnect(n: number, phase: Row["phase"]) {
   const http0 = { ...http };
   const reload = phase === "reload";
   if (reload) pageSeq.clear();
+  const m0 = opt.metrics ? await sample().catch(() => undefined) : undefined;
+  if (opt.metrics && !reload) await page.evaluate(() => ((window as unknown as { __perf: { lt: number[]; paint: number[] } }).__perf.lt.length = 0, (window as unknown as { __perf: { lt: number[]; paint: number[] } }).__perf.paint.length = 0)).catch(() => {});
   const t0 = Date.now();
   const target = shownId ? (daemonSeq.get(shownId) ?? 0) : 0;
   listReplyAt = 0;
@@ -388,6 +419,28 @@ async function reconnect(n: number, phase: Row["phase"]) {
   const sum = (c: Record<string, { b: number }>) => Object.values(c).reduce((a, v) => a + v.b, 0);
   const row: Row = { n, phase, settledMs, shownMs, bytesDown: proxy.stats.down - down0, genKBps: (gen.bytes - g0) / secs / 1024, classes: structuredClone(cls), drops: fresh.filter((l) => /no pong .*dropped/.test(l)).length, kept: fresh.filter((l) => /no pong .*kept/.test(l)).length };
   if (reload) Object.assign(row, { bytesUp: sum(clsUp), wsDown: sum(cls), httpBytes: http.bytes - http0.bytes, httpRequests: http.n - http0.n, cachedMs, classesUp: structuredClone(clsUp) });
+  if (opt.metrics) {
+    const m1 = await sample().catch(() => undefined);
+    const pp = await page.evaluate(() => (window as unknown as { __perf?: { lt: number[]; paint: number[] } }).__perf).catch(() => undefined);
+    const fcp = reload ? await page.evaluate(() => performance.getEntriesByName("first-contentful-paint")[0]?.startTime ?? -1).catch(() => -1) : undefined;
+    const events = (cls["event live"]?.n ?? 0) + (cls["event replay"]?.n ?? 0);
+    const lt = pp?.lt ?? [];
+    row.metrics = {
+      heapMB: m1 ? r1(m1.JSHeapUsedSize! / 2 ** 20) : -1,
+      events,
+      taskMsPerEvent: m0 && m1 && events ? r1(((m1.TaskDuration! - m0.TaskDuration!) * 1000) / events) : -1,
+      scriptMsPerEvent: m0 && m1 && events ? r1(((m1.ScriptDuration! - m0.ScriptDuration!) * 1000) / events) : -1,
+      taskMs: m0 && m1 ? Math.round((m1.TaskDuration! < m0.TaskDuration! ? m1.TaskDuration! : m1.TaskDuration! - m0.TaskDuration!) * 1000) : -1, // reload rows: counters restart with the new document
+      longTasks: lt.length,
+      longTaskTotalMs: Math.round(lt.reduce((a, v) => a + v, 0)),
+      longTaskMaxMs: Math.round(Math.max(0, ...lt)),
+      paintN: pp?.paint.length ?? 0,
+      paintP50: r1(pct(pp?.paint ?? [], 0.5)),
+      paintP95: r1(pct(pp?.paint ?? [], 0.95)),
+      ...(reload ? { fcpMs: Math.round(fcp as number) } : {}),
+    };
+    console.log(`  metrics: ${JSON.stringify(row.metrics)}`);
+  }
   rows.push(row);
   if (reload) console.log(`  reload: WebSocket ${MB(row.wsDown!)}MB down + ${MB(row.bytesUp!)}MB up, HTTP ${MB(row.httpBytes!)}MB (${row.httpRequests} requests, info only), cachedMs ${cachedMs! < 0 ? "-" : cachedMs}`);
   const sec = (ms: number) => (ms < 0 ? ">90s" : `${(ms / 1000).toFixed(1)}s`);
@@ -410,6 +463,23 @@ if (opt.quiet > 0) {
   }
   console.log(`harness: turns ${idle >= 10 ? "ended" : "still running"}, ${opt.quiet} quiet reconnects`);
   for (let n = 1; n <= opt.quiet; n++) await reconnect(opt.reconnects + n, "quiet");
+}
+let postStream: Record<string, number> | undefined;
+if (opt.metrics) {
+  // Turns ended: heap before and after a forced GC (what the page retains after the stream).
+  let last = gen.bytes;
+  let idle = 0;
+  for (let t = 0; t < 600 && idle < 10; t++) {
+    await sleep(500);
+    idle = gen.bytes === last ? idle + 1 : 0;
+    last = gen.bytes;
+  }
+  await linkIdle();
+  const before = await sample();
+  await cdp.send("HeapProfiler.collectGarbage");
+  const after = await sample();
+  postStream = { heapMB: r1(before.JSHeapUsedSize! / 2 ** 20), heapAfterGcMB: r1(after.JSHeapUsedSize! / 2 ** 20), domNodes: after.Nodes!, jsListeners: after.JSEventListeners! };
+  console.log(`harness: post-stream ${JSON.stringify(postStream)}`);
 }
 if (opt.reload > 0) {
   // Reload rows need the turns ended too (a reload row measures what a reload costs, not live traffic).
@@ -453,7 +523,7 @@ const missed = liveIds.filter((id) => pageSeq.has(id) && pageSeq.get(id) !== dae
 console.log(missed.length ? `MISSED EVENTS in ${missed.length} sessions: ${JSON.stringify(missed.slice(0, 5))}` : `no missed events (${[...pageSeq.keys()].filter((id) => liveIds.includes(id)).length} followed live sessions checked)`);
 
 const drops = daemonLog.filter((l) => /no pong .*dropped/.test(l));
-const report = { label: opt.label, opts: opt, rows, missed, drops: drops.length, daemonLines: daemonLog.filter((l) => /no pong|closed/.test(l)).slice(-60), pageLines: pageLines.slice(-60) };
+const report = { label: opt.label, opts: opt, postStream, rows, missed, drops: drops.length, daemonLines: daemonLog.filter((l) => /no pong|closed/.test(l)).slice(-60), pageLines: pageLines.slice(-60) };
 mkdirSync(opt.reportDir, { recursive: true });
 writeFileSync(join(opt.reportDir, `perf-${opt.label}.json`), JSON.stringify(report, null, 2));
 console.log(`\n n | phase | shown s | settled s | MB down | gen KB/s | drops | kept\n${rows.map((r) => `${String(r.n).padStart(2)} | ${r.phase.padEnd(5)} | ${(r.shownMs / 1000).toFixed(1).padStart(7)} | ${(r.settledMs / 1000).toFixed(1).padStart(9)} | ${MB(r.bytesDown).padStart(7)} | ${r.genKBps.toFixed(0).padStart(8)} | ${String(r.drops).padStart(5)} | ${r.kept}`).join("\n")}\ntotal drops: ${drops.length}`);
