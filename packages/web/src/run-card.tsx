@@ -20,6 +20,8 @@ import { BackgroundShellContext, InlineMoveContext, SessionEngineContext } from 
 import { ENGINE_NAME } from "./engine-tag.tsx";
 import { ConfirmDialog } from "./session-actions.tsx";
 import { duration } from "./agents.tsx";
+import { runMeta } from "./run-meta.ts";
+export { openRun, runMeta } from "./run-meta.ts";
 
 const STATE: Record<ToolStatus, ToolUIPart["state"]> = {
   pending: "input-streaming",
@@ -64,18 +66,6 @@ export type RunCardProps = {
 };
 
 const FOCUS = "outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-info";
-
-/** `model · 3/10 turns · 2.0k tokens`, what is known. */
-export function runMeta({ model, turns, usage, elapsed }: Pick<RunCardProps, "model" | "turns" | "usage" | "elapsed">): string {
-  return [
-    model,
-    turns && (turns.max ? tr("session.run.turnsOf", { used: turns.used, max: turns.max }) : tr("session.run.turns", { count: turns.used })),
-    usage && tr("session.run.tokens", { count: tokens(inlineTokens(usage)) }),
-    elapsed,
-  ]
-    .filter(Boolean)
-    .join(" · ");
-}
 
 export function RunCard({ id, label, summary, status, model, usage, elapsed, turns, filesChanged = [], result, steps, stepCount, stepsKept = true, onCancel, awaiting, onOpen, background, onBackground }: RunCardProps) {
   const t = useT();
@@ -208,16 +198,6 @@ export function RunCard({ id, label, summary, status, model, usage, elapsed, tur
       </ToolContent>
     </Tool>
   );
-}
-
-/** Opens the run card of tool call `id` and brings it to the middle of the view once it is mounted (the virtualized timeline mounts it after a scroll, so this retries for a moment). */
-export function openRun(id: string, tries = 40): void {
-  const card = [...document.querySelectorAll<HTMLElement>("[data-run-id]")].find((e) => e.dataset.runId === id);
-  if (!card) return void (tries > 0 && setTimeout(() => openRun(id, tries - 1), 50));
-  // The trigger says whether the card is open (the collapsible's state attribute differs by library version).
-  const trigger = card.querySelector<HTMLElement>("button[aria-expanded]");
-  if (trigger?.getAttribute("aria-expanded") === "false") trigger.click();
-  card.scrollIntoView({ block: "center", behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "instant" : "auto" });
 }
 
 /** Stops the run of a tool call (`session.stopSubagent`, subagentId = the call id); provided by the session pane. */

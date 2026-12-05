@@ -8,6 +8,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { MessageAction, MessageResponse } from "@/components/ai-elements/message";
 import { RING } from "./ring.ts";
 import { canSendOutcomes, counts, discussionTag, editedSinceSent, excerptOf } from "./discussions.ts";
+import { parseAnnounce } from "./discussion-announce.ts";
+export { parseAnnounce };
 import { usePointStale } from "./discussions-react.ts";
 import { useT } from "./i18n-react.ts";
 import { OutcomePopover, Spin, StatusIcon } from "./outcome-popover.tsx";
@@ -384,17 +386,6 @@ export function DiscussionBanner({ discussion: d, queued, request, onGo, onCance
       )}
     </section>
   );
-}
-
-/** The parsed body of an announce turn: excerpt and outcome per Point. */
-export function parseAnnounce(text: string): { on: string; outcome: string }[] {
-  const out: { on: string; outcome: string }[] = [];
-  for (const line of text.split("\n")) {
-    const on = /^\d+\. On(?:: "(.*)"| your whole reply)$/.exec(line);
-    if (on) out.push({ on: on[1] ?? "", outcome: "" });
-    else if (line.startsWith("   Outcome: ") && out.length) out.at(-1)!.outcome = line.slice("   Outcome: ".length);
-  }
-  return out;
 }
 
 /** The timeline row of an announce turn (or its update): collapsed "Discussion: N points", the Points as excerpt and outcome pairs. */

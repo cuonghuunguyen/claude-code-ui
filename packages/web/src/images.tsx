@@ -1,26 +1,14 @@
 // Prompt images: read pasted/dropped files as data URLs, show them as thumbnails.
-import { imageBlock, isPromptImage, parseOmitted } from "@claude-ui/protocol";
+import { parseOmitted } from "@claude-ui/protocol";
 import { Dialog } from "@base-ui/react/dialog";
 import { XIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { trapTab } from "./focus-trap.ts";
+import { readDataUrl, readImages } from "./image-files.ts";
+export { readDataUrl, readImages } from "./image-files.ts";
 import { useT } from "./i18n-react.ts";
 import { useMediaSrc } from "./media-react.ts";
 import { MediaPlaceholder } from "./media-notice.tsx";
-
-/** Data URLs of the files the API accepts as images (png, jpeg, gif, webp); other files are skipped. */
-export async function readImages(files: Iterable<File>): Promise<string[]> {
-  const urls = await Promise.all([...files].filter((f) => isPromptImage(f.type)).map(readDataUrl));
-  return urls.filter((u) => imageBlock(u));
-}
-
-export const readDataUrl = (f: File) =>
-  new Promise<string>((resolve, reject) => {
-    const r = new FileReader();
-    r.onload = () => resolve(r.result as string);
-    r.onerror = () => reject(r.error);
-    r.readAsDataURL(f);
-  });
 
 /** One image in its own aspect ratio (never cropped), a real button that opens it whole in a modal; Esc, the backdrop or Close returns the focus to it. */
 function ImageThumb({ src: given, index, compact, partId }: { src: string; index: number; compact: boolean; partId?: string }) {
