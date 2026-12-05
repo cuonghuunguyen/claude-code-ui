@@ -3,50 +3,11 @@
 // A member the stubs of earlier slices do not read is left out (undefined at run time); the slice that builds it adds the whole member list.
 import { EMPTY_ADDONS } from "@web/addons.ts";
 import { loadLayout } from "@web/layout.ts";
-import { engineOf, type SessionListItem } from "@claude-ui/protocol";
-import { quickCompactGate, tabState } from "@web/store.ts";
-import { titleLoading } from "@web/optimistic.ts";
-import { workerState } from "@web/workers.ts";
-import type { App, ActionsSlice, AddonsSlice, AlertsSlice, AsidesSlice, CacheSlice, CmdsSlice, DocksSlice, GuideSlice, PaneTabSlice, PanelsSlice, SplitSlice, TermSlice } from "./app-types.ts";
+import type { App, AddonsSlice, AlertsSlice, AsidesSlice, CacheSlice, CmdsSlice, DocksSlice, GuideSlice, PaneTabSlice, PanelsSlice, SplitSlice, TermSlice } from "./app-types.ts";
 
 const noop = () => {};
 /** A slice with the members the earlier slices read; the rest is undefined until its slice is built. */
 const neutral = <T>(o: Partial<T>) => o as T;
-
-/** Session actions, projects, worktrees, workers (S3): the sidebar rows read the live state; no dialogs. */
-export function stubActions(app: App): ActionsSlice {
-  const gateFor = (s: SessionListItem) => {
-    const caps = app.conn.engines.find((e) => e.engine === engineOf(s))?.capabilities;
-    return quickCompactGate(app.conn.views[s.id], s.state, !!caps?.quickCompactInPlace, !!caps?.quickCompactKeepsTasks);
-  };
-  const listState = (s: SessionListItem) => (s.coordinatorId ? workerState(s, app.conn.views[s.id]) : (tabState(app.conn.views[s.id]) ?? s.state));
-  return neutral<ActionsSlice>({
-    renaming: undefined,
-    deleting: undefined,
-    removing: undefined,
-    removingAll: undefined,
-    openingProject: false,
-    worktreeJob: undefined,
-    creatingWt: undefined,
-    cleanup: undefined,
-    projectSettings: undefined,
-    sessionAction: () => noop,
-    renamed: noop,
-    removingPath: () => false,
-    markRemoving: noop,
-    openProject: async () => {},
-    newWorktree: async () => {},
-    askRemoveWorktree: async () => {},
-    warmWorktree: noop,
-    runWorkers: async () => {},
-    archiveIdle: async () => {},
-    removeProject: async () => {},
-    listState,
-    rowStateOf: listState,
-    rowLoadingOf: (s) => titleLoading(s.title, app.send.prompted.has(s.id)),
-    rowGateOf: gateFor,
-  });
-}
 
 /** Panels (S4): no side or bottom panel. */
 export function stubPanels(_app: App): PanelsSlice {

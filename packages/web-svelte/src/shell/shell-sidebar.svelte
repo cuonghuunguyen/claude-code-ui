@@ -1,9 +1,10 @@
 <script lang="ts">
-  // The `sidebar` snippet (App.tsx 4398-4460, below the connection badge and the error line): drawer tools, the session list, the settings button.
+  // The `sidebar` snippet, S3 complete except the Focus row (S8) and the drawer search and keep-awake (S8, S9) (App.tsx 4398-4460, below the connection badge and the error line): drawer tools, the session list, the settings button.
   import MonitorIcon from "@lucide/svelte/icons/monitor";
   import MoonIcon from "@lucide/svelte/icons/moon";
   import SettingsIcon from "@lucide/svelte/icons/settings";
   import SunIcon from "@lucide/svelte/icons/sun";
+  import { confirmNames } from "@web/sidebar-menus.ts";
   import { nextPref } from "@web/theme.ts";
   import IconButton from "@/chrome/tabs-bar-icon-button.svelte";
   import SessionList from "@/chrome/sidebar.svelte";
@@ -38,10 +39,30 @@
       activeId={app.ws.currentId}
       onOpen={(id) => app.ws.open(id)}
       onNew={(cwd) => app.send.newSession(cwd)}
-      onRemove={(cwd, all) => void app.actions.removeProject(cwd, all)}
+      onRemove={(cwd, all) => {
+        app.actions.removing = cwd;
+        app.actions.removingAll = all;
+      }}
+      onNewWorktree={(cwd, quick) => {
+        app.ui.drawer = false;
+        if (quick) void app.actions.newWorktree(cwd);
+        else app.actions.creatingWt = cwd;
+      }}
       onRemoveWorktree={(project, path) => void app.actions.askRemoveWorktree(project, path)}
       onWarmWorktree={(project, path) => app.actions.warmWorktree(project, path)}
       removing={(path) => app.actions.removingPath(path)}
+      onCleanUp={(scope) => {
+        app.ui.drawer = false;
+        app.actions.cleanup = scope;
+      }}
+      onEditProject={(cwd) => {
+        app.ui.drawer = false;
+        app.actions.labeling = cwd;
+      }}
+      onProjectSettings={(cwd, side) => {
+        app.ui.drawer = false;
+        app.actions.projectSettings = { open: true, cwd, side };
+      }}
       onOpenProject={() => {
         app.ui.drawer = false;
         app.actions.openingProject = "open";
@@ -50,6 +71,12 @@
       renamingFromMenu={app.actions.renaming?.menu}
       onAction={app.actions.sessionAction("list")}
       onRenamed={(id, title) => app.actions.renamed(id, title)}
+      onWorkers={(ids, a, c) => {
+        if (!ids.length) return;
+        if (a === "close") return void app.actions.runWorkers(ids, "close");
+        app.actions.removingWorkers = { ids, title: c.title, names: confirmNames(ids.map((id) => app.conn.list.find((s) => s.id === id)?.workerName ?? id)) };
+      }}
+      onArchiveIdle={(ids, where, days) => void (ids.length && (app.actions.archiving = { ids, where, days }))}
       search={app.cmds.resumeSearch}
       reveal={app.tabs.revealSeq}
       openTabs={app.ws.openTabIds}

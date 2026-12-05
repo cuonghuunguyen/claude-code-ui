@@ -180,6 +180,10 @@ export interface ActionsSlice { // S3, app-actions.svelte.ts
   removingWorkers: { ids: string[]; names: string; title: string } | undefined; archiving: { ids: string[]; where: string; days: number } | undefined; archiveIdle(ids: string[]): Promise<void>;
   cleanup: CleanupScope | undefined; cleanupRequest<T>(m: Request): Promise<T>; labeling: string | undefined;
   projectSettings: { open: boolean; cwd: string; side?: string } | undefined;
+  /** The dialogs keep their text while they close (the React `last*` refs). */
+  readonly last: { readonly removing: string | undefined; readonly removingAll: string[] | undefined; readonly removingWt: import("@web/app-shell.ts").RemovingWt | undefined; readonly removingWorker: ActionsSlice["removingWorker"]; readonly removingWorkers: ActionsSlice["removingWorkers"]; readonly archiving: ActionsSlice["archiving"] };
+  confirmRemoveProject(): void; takeRemovedRow(): { next?: string } | undefined;
+  confirmRemoveWorktree(): void; cancelRemoveWorktree(): void; takeRemovedWt(): string | undefined; confirmRemoveWorker(): void;
   rowStateOf(s: SessionListItem): SessionState; rowLoadingOf(s: SessionListItem): boolean; rowGateOf(s: SessionListItem): QuickCompactGate | undefined; listState(s: SessionListItem): SessionState;
 }
 

@@ -1,12 +1,13 @@
 // The shell state: `createApp()` builds the slices in the order of the React effects (docs: development-docs/GH-1153/shell-design.md 1.2, R2/R3).
 // A slice reads its siblings only inside functions, `$derived` and `$effect` (all lazy), so the order only decides the order of the effects.
 import type { App } from "./app-types.ts";
+import { createActions } from "./app-actions.svelte.ts";
 import { createConn } from "./app-connection.svelte.ts";
 import { createSend } from "./app-send.svelte.ts";
 import { createTabs } from "./app-tabs.svelte.ts";
 import { createUi } from "./app-ui.svelte.ts";
 import { createWs } from "./app-workspace.svelte.ts";
-import { stubActions, stubAddons, stubAlerts, stubAsides, stubCache, stubCmds, stubDocks, stubGuide, stubPaneTab, stubPanels, stubSplit, stubTerm } from "./app-stubs.ts";
+import { stubAddons, stubAlerts, stubAsides, stubCache, stubCmds, stubDocks, stubGuide, stubPaneTab, stubPanels, stubSplit, stubTerm } from "./app-stubs.ts";
 
 /** Call in the `<script>` of a component (the slices own `$effect`s). */
 export function createApp(): App {
@@ -16,7 +17,7 @@ export function createApp(): App {
   app.ws = createWs(app);
   app.send = createSend(app);
   app.tabs = createTabs(app);
-  app.actions = stubActions(app);
+  app.actions = createActions(app);
   app.panels = stubPanels(app);
   app.paneTab = stubPaneTab(app);
   app.term = stubTerm(app);
