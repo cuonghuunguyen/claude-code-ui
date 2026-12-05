@@ -4,46 +4,11 @@ import { Popover } from "@base-ui/react/popover";
 import { CheckIcon, FolderCogIcon, TriangleAlertIcon } from "lucide-react";
 import type { PlanUsage, PlanWindow } from "@claude-ui/protocol";
 import { Ring } from "./context-meter.tsx";
-import { t } from "./i18n.ts";
-import { clockText } from "./plan-meter-clock.ts";
+import { GLOBAL_ROW, NAME, FILL, STROKE, TEXT, clockText, headline, limitText, linkClass, lower, planLevel, resetText, rowClass, windowLevel, type PlanLevel } from "./plan-meter-logic.ts";
+export { GLOBAL_ROW, clockText, planLevel, resetText, type PlanLevel };
 import { useT } from "./i18n-react.ts";
 import { ringWindow } from "./usage-ring.ts";
 import { useUsageRing } from "./usage-ring-react.ts";
-
-/** A window at or past this percent shows the warning state, also when the server still grades it normal. */
-const WARN_PERCENT = 80;
-
-/** Daemon login CLAUDE_CODE_OAUTH_TOKEN (claude setup-token): plan usage is not readable (GH-261). */
-
-export type PlanLevel = "ok" | "warning" | "limit";
-const RANK: PlanLevel[] = ["ok", "warning", "limit"];
-
-const windowLevel = (w: PlanWindow): PlanLevel => (w.percent >= 100 ? "limit" : w.percent >= WARN_PERCENT || w.severity !== "normal" ? "warning" : "ok");
-
-/** The worst window, raised by the last rate_limit_event (rejected = a limit is hit). */
-export function planLevel(u: PlanUsage): PlanLevel {
-  const status: PlanLevel = u.status === "rejected" ? "limit" : u.status === "allowed_warning" ? "warning" : "ok";
-  return [status, ...u.windows.map(windowLevel)].reduce((a, b) => (RANK.indexOf(b) > RANK.indexOf(a) ? b : a));
-}
-
-const STROKE: Record<PlanLevel, string> = { ok: "stroke-ring-progress", warning: "stroke-warning", limit: "stroke-destructive" };
-const FILL: Record<PlanLevel, string> = { ok: "bg-ring-progress", warning: "bg-warning", limit: "bg-destructive" };
-const TEXT: Record<PlanLevel, string> = { ok: "", warning: "text-warning", limit: "text-destructive" };
-
-function duration(ms: number) {
-  const m = Math.floor(ms / 60_000);
-  if (m < 60) return `${m}m`;
-  if (m < 1440) return `${Math.floor(m / 60)}h ${m % 60}m`;
-  return `${Math.floor(m / 1440)}d ${Math.floor(m / 60) % 24}h`;
-}
-
-export { clockText };
-
-/** "Resets 13:40 (in 2h 5m)": time only today, weekday and date otherwise. */
-export function resetText(at: number, now = Date.now()) {
-  if (at <= now) return t("app.plan.resetsNow");
-  return t("app.plan.resets", { time: clockText(at, now), duration: duration(at - now) });
-}
 
 /** Date.now(), updated every `ms` while `on`: relative reset times count down. */
 export function useNow(ms: number, on: boolean) {
@@ -57,29 +22,11 @@ export function useNow(ms: number, on: boolean) {
   return now;
 }
 
-/** "Limit reached" plus the window when the server named it. */
-const limitText = (u: PlanUsage) => (u.statusLimit ? t("app.plan.limitReachedWindow", { window: u.statusLimit }) : t("app.plan.limitReached"));
-
-const lower = (s: string) => s[0]!.toLowerCase() + s.slice(1);
-
-const NAME: Record<PlanLevel, () => string> = { ok: () => t("app.plan.name"), warning: () => t("app.plan.nameWarning"), limit: () => t("app.plan.nameLimit") };
-
-/** The server's headline window; in a warning or limit state the highest window in that state, so the number matches the icon. */
-function headline(windows: PlanWindow[], level: PlanLevel) {
-  const worst = level === "ok" ? [] : windows.filter((w) => windowLevel(w) === level);
-  return worst.reduce((a, w) => (w.percent > a.percent ? w : a), worst[0]!) ?? windows.find((w) => w.active) ?? windows[0];
-}
-
 /** The Claude accounts the ring's popover can switch to (GH-615). `active`: the setting (`""` Default, `"cli"`, a token account's id). `envToken`: Default is a token of the daemon's environment (else Default and CLI login are the same login). */
 export type PlanAccounts = { accounts: { id: string; name: string }[]; active: string; envToken: boolean; onSwitch: (id: string) => void; onManage?: () => void };
 
 /** The shown Session's Project sets its own Claude account (GH-900): the meter then reads that account's usage and the switcher changes the Project's account. `account`: its name; `globalName`: the account the Project falls back to (the Global row); `onGlobal` removes the override. */
 export type PlanProject = { name: string; account: string; globalName: string; onGlobal: () => void; onSettings?: () => void };
-
-/** The id of the "Global (name)" row of a Project scope switcher (the palette page uses it too): it unsets the Project's account. */
-export const GLOBAL_ROW = "\0global";
-const rowClass = "flex h-8 items-center gap-2 rounded-md px-2 text-left text-xs outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring max-md:h-11 pointer-coarse:h-11";
-const linkClass = "h-8 rounded-md px-2 text-muted-foreground text-xs underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring max-md:h-11 pointer-coarse:h-11";
 
 /** One window of the plan popup: label, percent, bar and reset time. Exported for the addon preview page (the popup itself is a portal that needs a trigger). */
 export function PlanWindowRow({ w, now }: { w: PlanWindow; now: number }) {

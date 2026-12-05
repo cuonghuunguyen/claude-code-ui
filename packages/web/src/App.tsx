@@ -54,7 +54,7 @@ import type {
   WorktreeStatusResult,
 } from "@claude-ui/protocol";
 import { rawItems } from "./transfer.ts";
-import { ALL_CAPABILITIES, capabilitiesOf, DEFAULT_ENGINE, engineCapabilities, engineOf, ENGINES, LOCAL_SIDE, isAttention, isPromptImage, MAX_UPLOAD_BYTES, ORCHESTRATION_KEEPWARM, ORCHESTRATION_NOTICE, PERMISSION_MODES, QUESTION_ANSWER, permissionModesFor, quickCompactOf, SESSION_MODES, type AsideOpenResult, type DiscussionPointResult, type QuickCompactResult, type FsOutsideResult, type FsReadResult, type SearchHit, type SettingsResult, type ShellOutputResult, type UpdateCheckResult } from "@claude-ui/protocol";
+import { ALL_CAPABILITIES, capabilitiesOf, DEFAULT_ENGINE, engineCapabilities, engineOf, ENGINES, LOCAL_SIDE, isAttention, isPromptImage, MAX_UPLOAD_BYTES, ORCHESTRATION_KEEPWARM, ORCHESTRATION_NOTICE, QUESTION_ANSWER, permissionModesFor, quickCompactOf, SESSION_MODES, type AsideOpenResult, type DiscussionPointResult, type QuickCompactResult, type FsOutsideResult, type FsReadResult, type SearchHit, type SettingsResult, type ShellOutputResult, type UpdateCheckResult } from "@claude-ui/protocol";
 import { Conversation, ConversationContent, ConversationScrollButton } from "@/components/ai-elements/conversation";
 import { Shimmer } from "@/components/ai-elements/shimmer";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -74,7 +74,8 @@ import { followed } from "./follow.ts";
 import { storedToken } from "./pairing.ts";
 import { createSaveScheduler, createViewCache, idbFactory, tokenHash, type CacheMeta, type CachedView, type Hydrated } from "./view-cache.ts";
 import { connect, type CloneProgressMessage, type ConnectionStatus, type DaemonHello, type Request, type RequestError } from "./client.ts";
-import { ImageStrip, readDataUrl, readImages } from "./images.tsx";
+import { ImageStrip } from "./images.tsx";
+import { readDataUrl, readImages } from "./read-images.ts";
 import { PastedBlock, pastedBlockId, PasteChips } from "./pasted-text.tsx";
 import { backspaceToken, cleanTitle, collapsePasted, dedupePasteTokens, deleteToken, expandPastes, healDeletion, isLargePaste, nextPasteId, normalizePaste, type Pastes, pasteRefs, pasteTagId, pasteToken, prunePastes, splitPasted, stripPasted, summarizePasted } from "./pasted-text.ts";
 import { OverflowTabs } from "./overflow-tabs.tsx";
@@ -243,6 +244,8 @@ import { askPanel } from "./panel-ask.ts";
 import { useChangesFocus } from "./changes-focus-react.ts";
 import { applyAddonCss, applyAddonThemes, applyTheme, loadPref, nextPref, type ThemePref } from "./theme.ts";
 import { FIRST_SEND_TIMEOUT_MS, firstSendMarks, maybeTaken, type FirstSendMarks } from "./first-send.ts";
+import { timelineKey, agentOfDraft, autoUnavailable, draftEngine, draftStartMode, isEngineStartError, NEW_DRAFT, NEW_SESSION_MODES, projectEngines, type DraftPick, type FirstMessage, type StartOptions } from "./new-session.ts";
+import { fitHeight, replaceRange, sendHows } from "./prompt-dom.ts";
 import { draftToken, rotateDraftToken, uploadOwnerFor, uploadWithRetry, type UploadOwner } from "./upload-owner.ts";
 
 type Client = ReturnType<typeof connect>;
@@ -5499,7 +5502,7 @@ export function NewSession({
 }) {
   const tr = useT();
   const { model, mode, effort } = draft;
-  const engine = draft.engine ?? DEFAULT_ENGINE;
+  const engine = draftEngine(draft);
   // A failed start of the OpenCode engine (missing, too old, failed to start, OpenCode 2 not supported yet) shows under the chips with the way to fix it.
   // `engine`: the Engine of the failed start (the draft may be switched meanwhile); the settings button opens its group.
   const [engineError, setEngineError] = useState<{ message: string; engine: Engine }>();
@@ -5507,7 +5510,7 @@ export function NewSession({
     setEngineError(undefined);
     return onStart(c, { model, mode, effort, engine: draft.engine, ...(agent && { agent }) }, first).catch((e: RequestError) => {
       // Shown under the chips with the settings button: the prompt box keeps the draft and adds no "Prompt not sent" line.
-      if (e.code === "opencode_missing" || e.code === "opencode_old" || e.code === "opencode_failed" || e.code === "opencode_v2_unsupported") (setEngineError({ message: e.message, engine }), (e as ShownError).shown = true);
+      if (isEngineStartError(e.code)) (setEngineError({ message: e.message, engine }), (e as ShownError).shown = true);
       throw e;
     });
   };
@@ -5530,7 +5533,7 @@ export function NewSession({
     return () => void (stale = true);
   }, [cwd, connected, engine, caps?.agents, agentsTry]);
   // Until the list arrives (or when it failed) the chooser shows the pick, else the first agent of the list (OpenCode's default agent), else build.
-  const agent = caps?.agents ? (draft.agent && (!agentList.length || agentList.some((a) => a.name === draft.agent)) ? draft.agent : agentList[0]?.name ?? "build") : undefined;
+  const agent = agentOfDraft(caps, draft.agent, agentList);
   const [commands, setCommands] = useState<SlashCommand[]>([]);
   useEffect(() => {
     if (!cwd || !connected) return setCommands([]);
@@ -5685,21 +5688,8 @@ function EngineIcon({ engine }: { engine: Engine }) {
   return <Icon aria-hidden />;
 }
 
-const projectEngines = (list: { engine: Engine }[]): Engine[] => (list.length ? list.map((e) => e.engine) : [DEFAULT_ENGINE]);
-const autoUnavailable = (models: ModelInfo[], model: string) => tt("app.main.autoUnavailable", { model: models.find((m) => m.value === model)?.displayName ?? model });
+export { draftStartMode, type FirstMessage, type StartOptions };
 
-/** `draft`: the new-session tab's upload token (upload-owner.ts), claimed by session.create. */
-export type StartOptions = { model: string; mode: PermissionMode; effort: Effort; draft?: string; engine?: Engine; /** OpenCode: the agent the session starts as. */ agent?: string };
-/** What starts a session: a first prompt, or a bash mode command (`!` in the first prompt box). */
-export type FirstMessage = { text: string; images: string[] } | { command: string };
-/** The mode a new-session draft starts in: config when the Engine offers it (OpenCode, GH-705), else the settings default when offered, else Ask. */
-export const draftStartMode = (modes: PermissionMode[], defaultMode: PermissionMode): PermissionMode => (modes.includes("config") ? "config" : modes.includes(defaultMode) ? defaultMode : modes.includes("default") ? "default" : modes[0]!);
-const NEW_SESSION_MODES = PERMISSION_MODES.filter((m) => m !== "bypassPermissions");
-/** `model` and `effort` absent: not picked in the tab, the Project's settings or Default apply (draftStart). */
-type DraftPick = Omit<StartOptions, "mode" | "model" | "effort"> & { mode?: PermissionMode; model?: string; effort?: Effort };
-const NEW_DRAFT: DraftPick = {};
-
-const timelineKey = (item: SignalItem) => (item.kind === "part" ? item.part.id : item.id);
 
 const MemoSessionPane = memo(SessionPane);
 
@@ -6481,14 +6471,6 @@ export function SessionPane({
   );
 }
 
-function fitHeight(el: HTMLTextAreaElement) {
-  const parent = el.parentElement!;
-  parent.style.minHeight = `${parent.offsetHeight}px`;
-  el.style.height = "auto";
-  el.style.height = `${el.scrollHeight}px`;
-  parent.style.minHeight = "";
-}
-
 /** The prompt box: text with / commands and @ mentions, images, attach and the toolbar. Session view and new-session tab. */
 function PromptBox({
   cwd,
@@ -6800,8 +6782,7 @@ function PromptBox({
   const sendSetting = useSendMode();
   const sendMode = noSteer ? "queue" : sendSetting;
   const running = state === "running" || state === "needs_input";
-  const enterHow: "send" | "queue" = running && onQueue && sendMode === "queue" ? "queue" : "send";
-  const altHow: "send" | "queue" = running && onQueue && sendMode === "queue" && !noSteer ? "send" : "queue";
+  const { enter: enterHow, alt: altHow } = sendHows(running, !!onQueue, sendMode, noSteer);
   const send = (given = text, how: "send" | "queue" = enterHow) => {
     // Each pasted text goes as the CLI's pasted_content block at its token (GH-441); the bash and dialog paths never hold one.
     const t = bash ? given : expandPastes(given, pastes, pasteTag ?? pasteTagId());
@@ -6925,11 +6906,8 @@ function PromptBox({
       offer("expandChip", { n: count("pasteChip") });
       const el = e.currentTarget as HTMLTextAreaElement;
       const token = pasteToken(id, content);
-      // One native edit keeps the textarea's undo stack; setRangeText is the fallback (jsdom, a browser that refuses).
-      if (!(typeof document.execCommand === "function" && document.execCommand("insertText", false, token))) {
-        el.setRangeText(token, el.selectionStart, el.selectionEnd, "end");
-        el.dispatchEvent(new Event("input", { bubbles: true }));
-      }
+      // One native edit keeps the textarea's undo stack.
+      replaceRange(el, token);
       return;
     }
     e.preventDefault();
@@ -7049,10 +7027,7 @@ function PromptBox({
         // The entry stays in pastes: Undo brings the token back and the chip with it. One native edit = one undo step.
         el.focus();
         el.setSelectionRange(r.index, r.index + r.match.length);
-        if (!(typeof document.execCommand === "function" && document.execCommand("insertText", false, pastes[id]))) {
-          el.setRangeText(pastes[id], r.index, r.index + r.match.length, "end");
-          el.dispatchEvent(new Event("input", { bubbles: true }));
-        }
+        replaceRange(el, pastes[id]!, r.index, r.index + r.match.length);
       }}
     />
     {pickerOpen && !matches?.length && (

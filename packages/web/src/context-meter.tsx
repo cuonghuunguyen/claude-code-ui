@@ -2,26 +2,14 @@
 import { useId } from "react";
 import { Popover } from "@base-ui/react/popover";
 import type { ContextUsage } from "@claude-ui/protocol";
-import { numberFormat } from "./i18n.ts";
 import { useT } from "./i18n-react.ts";
-import type { Totals } from "./status-bar.tsx";
-
-const compact = { format: (n: number) => numberFormat({ notation: "compact", maximumFractionDigits: 1 }).format(n) };
-const full = { format: (n: number) => numberFormat().format(n) };
-const usd = { format: (n: number) => numberFormat({ style: "currency", currency: "USD" }).format(n) };
-const share = (tokens: number, max: number) => `${((tokens / max) * 100).toFixed(1)}%`;
-
-const COLORS = [1, 2, 3, 4, 5, 6].map((i) => `var(--context-${i})`);
-// Per category name (Claude Code /context), so a category keeps its colour when another one is absent (no MCP row).
-const SLOTS: Record<string, number> = { Messages: 0, "System prompt": 1, "System tools": 2, "MCP tools": 3, "Memory files": 4, Skills: 5 };
-/** Colour of a category: its fixed slot, else one picked from its name; free space and buffer are faint. */
-const colorOf = ({ name, kind }: ContextUsage["categories"][number]) =>
-  kind !== "used" ? "var(--faint)" : COLORS[SLOTS[name] ?? [...name].reduce((h, ch) => h + ch.charCodeAt(0), 0) % COLORS.length];
+import type { Totals } from "./status-totals.ts";
+import { colorOf, compact, costText, full, ringOffset, RING_C, RING_R, share } from "./context-meter-logic.ts";
 
 /** OpenCode ProgressCircle v2: 14px, stroke 1.5, from 12 o'clock. `progress`: the stroke class of the filled arc. */
 export function Ring({ percent, progress = "stroke-ring-progress" }: { percent: number; progress?: string }) {
-  const r = 6.25;
-  const c = 2 * Math.PI * r;
+  const r = RING_R;
+  const c = RING_C;
   return (
     <svg viewBox="0 0 14 14" className="size-3.5 shrink-0 -rotate-90" aria-hidden>
       <circle cx="7" cy="7" r={r} fill="none" strokeWidth="1.5" className="stroke-ring-track" />
@@ -32,15 +20,12 @@ export function Ring({ percent, progress = "stroke-ring-progress" }: { percent: 
         fill="none"
         strokeWidth="1.5"
         strokeDasharray={c}
-        strokeDashoffset={c * (1 - Math.min(percent, 100) / 100)}
+        strokeDashoffset={ringOffset(percent)}
         className={`${progress} transition-[stroke-dashoffset] duration-350 ease-[cubic-bezier(0.65,0,0.35,1)] motion-reduce:transition-none`}
       />
     </svg>
   );
 }
-
-/** A sum that misses some turns' cost is a lower bound: "≥ $0.12". */
-const costText = (t: Totals) => (t.cost === undefined ? "—" : `${t.costPartial ? "≥ " : ""}${usd.format(t.cost)}`);
 
 /** The stacked bar of the breakdown popup. Exported for the addon preview page (the popup itself is a portal that needs a trigger). */
 export function ContextBar({ usage: { categories, maxTokens } }: { usage: ContextUsage }) {

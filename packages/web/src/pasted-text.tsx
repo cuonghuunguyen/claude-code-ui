@@ -5,6 +5,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { trapTab } from "./focus-trap.ts";
 import { t as tr } from "./i18n.ts";
 import { useT } from "./i18n-react.ts";
+import { pastedBlockId } from "./pasted-block-id.ts";
 import { newlineCount, type Pastes, pasteRefs } from "./pasted-text.ts";
 
 const BTN =
@@ -75,12 +76,7 @@ export function PasteChips({ text, pastes, onRemove, onExpand }: { text: string;
 /** Expanded blocks by id: the open state outlives a remount of the bubble (pending prompt replaced by its echo, a row scrolled out of the window). */
 const expanded = new Set<string>();
 
-/** Id of block `index` of a user message: its text, not the part id, because the pending bubble and its echo have different part ids and the same text. */
-export function pastedBlockId(text: string, index: number): string {
-  let h = 5381;
-  for (let i = 0; i < text.length; i++) h = (Math.imul(h, 33) + text.charCodeAt(i)) | 0;
-  return `${text.length}:${h >>> 0}:${index}`;
-}
+export { pastedBlockId };
 
 /** A pasted block inside a user message: collapsed, expands on click. `id`: pastedBlockId of the message and the block index. */
 export function PastedBlock({ body, id }: { body: string; id: string }) {

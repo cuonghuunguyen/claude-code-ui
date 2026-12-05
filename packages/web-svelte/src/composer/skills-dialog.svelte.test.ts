@@ -1,0 +1,201 @@
+// @module-tag user-visible
+import { flushSync, mount, unmount } from "svelte";
+import { afterEach, expect, it, vi } from "vitest";
+import type { SkillRow, SlashCommand } from "@claude-ui/protocol";
+import type { Request } from "@web/client.ts";
+import SkillsDialog from "./skills-dialog.svelte";
+import { addPrompt, all, click, q, settle, type as typeIn } from "./dialog-test-utils.ts";
+
+const skill = (name: string, over: Partial<SkillRow> = {}): SkillRow => ({ name, displayName: name, description: `${name} desc`, source: "user", tokens: 100, state: "on", advertised: true, handles: {}, ...over });
+const SKILLS: SkillRow[] = [
+  skill("probe", { source: "project", tokens: 17 }),
+  skill("review-pr", { source: "user", tokens: 285 }),
+  skill("ponytail:ponytail", { source: "plugin", tokens: 281, lockedBy: "plugin", handles: { aliases: ["ponytail"] } }),
+  skill("hidden", { source: "user", tokens: 40, state: "off", advertised: false }),
+  skill("fixed", { source: "user", state: "name-only", lockedBy: "reserved-name" }),
+];
+const cmd = (name: string, description: string, argumentHint = ""): SlashCommand => ({ name, description, argumentHint });
+const COMMANDS = [cmd("compact", "Shrink the transcript"), cmd("probe", "Probe skill"), cmd("review-pr", "Review a PR", "<pr>"), cmd("ponytail:ponytail", "Lazy")];
+
+let app: ReturnType<typeof mount> | undefined;
+afterEach(() => {
+  if (app) unmount(app);
+  app = undefined;
+  document.body.innerHTML = "";
+});
+
+type Handler = (msg: Request) => unknown;
+async function render(handlers: Record<string, Handler> = {}, commands = COMMANDS, extra: Record<string, unknown> = {}) {
+  let skills = structuredClone(SKILLS);
+  const calls: Request[] = [];
+  const request = vi.fn(async (msg: Request) => {
+    calls.push(msg);
+    const h = handlers[msg.type];
+    if (h) return h(msg);
+    if (msg.type === "skills.list") return { skills };
+    if (msg.type === "skills.setState") {
+      const m = msg as { name: string; state: string };
+      skills = skills.map((s) => (s.name === m.name ? { ...s, state: m.state } : s));
+      return { skills, confirmed: true };
+    }
+    return {};
+  });
+  addPrompt();
+  const runs: unknown[] = [];
+  const props = $state({ open: true, changed: 0, onClose: () => void (props.open = false) });
+  app = mount(SkillsDialog, { target: document.body, props: { cwd: "/p", sessionId: "s1", commands, request: request as never, onRun: (r: unknown) => runs.push(r), ...extra, get open() { return props.open; }, get changed() { return props.changed; }, onClose: () => props.onClose() } });
+  await settle();
+  const text = () => q("skills-dialog")?.textContent ?? "";
+  const state = (label: string) => document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+  return { text, state, calls, runs, props, setChanged: async (n: number) => ((props.changed = n), await settle()) };
+}
+
+it("lists commands with their skills: meta text, state buttons, locks (no button, reason as tooltip), inert rows last; ordered by source then name", async () => {
+  const d = await render();
+  expect(d.calls[0]).toEqual({ type: "skills.list", cwd: "/p", sessionId: "s1" });
+  expect(d.text()).toContain("Slash commands");
+  expect(all("skills-row").map((r) => r.textContent!.replace(/\s+/g, ""))).toEqual([
+    "/compactShrinkthetranscript".replace(/\s+/g, ""),
+    "/ponytail:ponytailplugin·~281tokensOn·locked",
+    "/probeproject·<20tokensOn",
+    "/review-pruser·~285tokensOn",
+    "/fixeduser·~100tokensNameonly·locked",
+    "/hiddenuser·~40tokensOff",
+  ]);
+  expect(all("skills-inert").map((r) => r.textContent!.replace(/\s+/g, " ").trim())).toEqual(["/fixeduser · ~100 tokens", "/hiddenuser · ~40 tokens"]);
+  expect(all("skills-lock").map((l) => [l.textContent!.trim(), l.title])).toEqual([
+    ["On · locked", "Controlled by its plugin"],
+    ["Name only · locked", "This name can't be saved in settings; rename the skill's folder or file to change it"],
+  ]);
+  expect(d.state("/ponytail:ponytail: On")).toBeNull();
+});
+
+it("state button: tooltip, cycle to the next state, 'Saving…' while saving, then the daemon's rows", async () => {
+  let release!: (v: unknown) => void;
+  const d = await render({ "skills.setState": () => new Promise((r) => (release = r)) });
+  const btn = d.state("/probe: On");
+  expect(btn.title).toBe("Claude sees it and you can invoke it. Click to change.");
+  await click(btn);
+  expect(d.calls.at(-1)).toEqual({ type: "skills.setState", cwd: "/p", sessionId: "s1", name: "probe", state: "name-only", handles: {} });
+  expect(btn.textContent!.trim()).toBe("Saving…");
+  // One save at a time.
+  expect(all("skills-state").every((b) => (b as HTMLButtonElement).disabled)).toBe(true);
+  release({ skills: SKILLS.map((s) => (s.name === "probe" ? { ...s, state: "name-only" } : s)), confirmed: true });
+  await settle();
+  expect(d.state("/probe: Name only").textContent!.trim()).toBe("Name only");
+  expect(d.state("/probe: Name only").title).toBe("Claude sees only its name. Click to change.");
+  expect(q("banner-success")).toBeNull();
+});
+
+it("cycles name-only → user-invocable-only → off → on", async () => {
+  const d = await render();
+  for (const [from, to] of [["On", "Name only"], ["Name only", "User only"], ["User only", "Off"], ["Off", "On"]] as const) {
+    await click(d.state(`/probe: ${from}`));
+    expect(d.state(`/probe: ${to}`)).toBeTruthy();
+  }
+  expect(d.calls.filter((c) => c.type === "skills.setState").map((c) => (c as { state: string }).state)).toEqual(["name-only", "user-invocable-only", "off", "on"]);
+});
+
+it("a hidden skill can be turned back on from its inert row", async () => {
+  const d = await render();
+  await click(d.state("/hidden: Off"));
+  expect(d.calls.at(-1)).toMatchObject({ type: "skills.setState", name: "hidden", state: "on" });
+});
+
+it("an unconfirmed save shows the 'Saved, but…' notice with the daemon's rows", async () => {
+  const d = await render({ "skills.setState": () => ({ skills: SKILLS, confirmed: false }) });
+  await click(d.state("/probe: On"));
+  expect(q("banner-warning")!.textContent!.trim()).toBe("Saved. This session still has the old state and may not have reloaded yet; reopen the dialog to check.");
+  expect(q("banner-success")).toBeNull();
+  expect(d.state("/probe: On")).toBeTruthy();
+});
+
+it("a CLI timeout shows the 'took too long' notice and re-reads the list", async () => {
+  const slow = await render({ "skills.setState": () => Promise.reject(Object.assign(new Error("Claude CLI timed out after 30s"), { code: "cli_timeout" })) });
+  await click(slow.state("/probe: On"));
+  expect(q("banner-warning")!.textContent!.trim()).toBe("No confirmation from Claude Code in time; this session still has the old state. Retry, or reopen the dialog to check.");
+  expect(slow.calls.filter((c) => c.type === "skills.list")).toHaveLength(2);
+});
+
+it("another failure shows the error and re-reads the list", async () => {
+  const d = await render({ "skills.setState": () => Promise.reject(new Error("This setting cannot be changed")) });
+  await click(d.state("/probe: On"));
+  expect(q("banner-error")!.textContent!.trim()).toBe("This setting cannot be changed");
+  expect(d.state("/probe: On")).toBeTruthy();
+});
+
+const firstSpans = () => all("skills-row").map((r) => r.querySelector("span")!.textContent!.trim());
+
+it("filters by name, description and source; texts for no match", async () => {
+  const d = await render();
+  await typeIn(q("skills-filter")!, "/PRO");
+  expect(firstSpans()).toEqual(["/probe"]);
+  await typeIn(q("skills-filter")!, "plugin");
+  expect(firstSpans()).toEqual(["/ponytail:ponytail"]);
+  await typeIn(q("skills-filter")!, "zzz");
+  expect(d.text()).toContain("No matching commands.");
+});
+
+it("shows the empty text when there is nothing at all", async () => {
+  const empty = await render({ "skills.list": () => ({ skills: [] }) }, []);
+  expect(empty.text()).toContain("No slash commands available.");
+});
+
+it("clicking a command runs it as the picker does and closes the dialog; inert rows do not run", async () => {
+  const d = await render();
+  const rows = all("skills-row");
+  await click(rows.find((r) => r.textContent!.trim().startsWith("/review-pr"))!.querySelector("button"));
+  expect(d.runs).toEqual([{ text: "/review-pr " }]);
+  await settle(20);
+  expect(q("skills-dialog")).toBeNull();
+  d.props.open = true;
+  await settle();
+  expect(all("skills-inert")[0]!.tagName).toBe("DIV");
+  await click(all("skills-row")[0]!.querySelector("button"));
+  expect(d.runs.at(-1)).toEqual({ send: "/compact" });
+});
+
+it("shows commands alone when the CLI has no skill list", async () => {
+  await render({ "skills.list": () => ({ skills: [] }) });
+  expect(firstSpans()).toEqual(["/compact", "/ponytail:ponytail", "/probe", "/review-pr"]);
+});
+
+it("shows the load error together with the commands", async () => {
+  const bad = await render({ "skills.list": () => Promise.reject(new Error("boom")) });
+  expect(bad.text()).toContain("Failed to load skills: boom");
+  expect(all("skills-row")).toHaveLength(COMMANDS.length);
+});
+
+it("rows and state buttons are 44 px high on phone and buttons for the keyboard; Esc closes", async () => {
+  await render();
+  expect(all("skills-row")[1]!.querySelector("button")!.className).toContain("min-h-11");
+  expect(all("skills-state")[0]!.className).toContain("max-md:h-11");
+  (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  await settle();
+  flushSync();
+  expect(q("skills-dialog")).toBeNull();
+});
+
+it("with OpenCode flags the state button cycles On, Ask, Off and no token count shows", async () => {
+  const config = { mcpScopes: ["project"], mcpTransports: ["stdio", "http"], skillStates: ["on", "ask", "off"], gaps: { skillTokens: "OpenCode does not report a token count." } } as const;
+  const rows = [skill("probe", { source: "project", tokens: undefined }), skill("denied", { source: "user", tokens: undefined, state: "off" })];
+  const saved = (m: Request) => ({ skills: rows.map((r) => (r.name === (m as { name: string }).name ? { ...r, state: (m as { state: SkillRow["state"] }).state } : r)), confirmed: (m as { name: string }).name !== "probe" });
+  const d = await render({ "skills.list": () => ({ skills: rows }), "skills.setState": saved }, [cmd("probe", "Probe skill")], { engine: "opencode", config: config as never });
+  expect(d.calls[0]).toEqual({ type: "skills.list", cwd: "/p", sessionId: "s1", engine: "opencode" });
+  expect(all("skills-row").map((r) => r.textContent!.replace(/\s+/g, ""))).toEqual(["/probeprojectOn", "/denieduserOff"]);
+  expect(q("skills-tokens-gap")!.textContent).toBe("OpenCode does not report a token count.");
+  expect(d.text()).not.toContain("tokens ·");
+  expect(d.state("/probe: On").title).toBe("The agent loads it without asking. Click to change.");
+  await click(d.state("/probe: On"));
+  expect(d.calls.at(-1)).toEqual({ type: "skills.setState", cwd: "/p", sessionId: "s1", engine: "opencode", name: "probe", state: "ask", handles: {} });
+  // A folder with a busy session was not reloaded: the notice says when it applies, not Claude's "old state" text.
+  expect(d.text()).toContain("Saved in opencode.json. OpenCode uses it when the sessions of this folder are idle.");
+  // The folder was reloaded when its sessions were idle (config.changed): the note goes and the rows are read again.
+  const reads = d.calls.filter((c) => c.type === "skills.list").length;
+  await d.setChanged(1);
+  expect(d.text()).not.toContain("Saved in opencode.json");
+  expect(d.calls.filter((c) => c.type === "skills.list")).toHaveLength(reads + 1);
+  // Off is followed by On again.
+  await click(d.state("/denied: Off"));
+  expect(d.calls.at(-1)).toMatchObject({ name: "denied", state: "on" });
+});

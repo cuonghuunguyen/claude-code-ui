@@ -3,12 +3,12 @@ import { useEffect, useRef, useState } from "react";
 import { AtSignIcon, SearchIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { FileIcon } from "./file-icon.tsx";
-import { t } from "./i18n.ts";
 import { useT } from "./i18n-react.ts";
 import { isImeKey } from "./ime.ts";
 
-const mod = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
-export const quickOpenLabel = () => t("app.quickOpen.searchKey", { key: `${mod}P` });
+import { mod, quickOpenLabel } from "./quick-open-key.ts";
+
+export { quickOpenLabel };
 
 /** Paths are relative to the session cwd, best first. Enter opens the active file (Alt+Enter or a middle click: as a tab); Ctrl/Cmd+Enter or a row's @ button inserts `@path`.
  * Not `connected`, it says so and searches once the daemon is back; a failed search offers Retry (button or Enter). */

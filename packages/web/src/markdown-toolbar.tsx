@@ -2,27 +2,15 @@ import { FORMAT_KEYS } from "./markdown-format.ts";
 export { FORMAT_KEYS };
 import { useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { BoldIcon, CodeIcon, ItalicIcon, LinkIcon, ListIcon, SquareCodeIcon } from "lucide-react";
-import { formatEdit, type MarkdownFormat } from "./markdown-format.ts";
+import { type MarkdownFormat } from "./markdown-format.ts";
+import { applyFormat } from "./markdown-apply.ts";
+export { applyFormat };
 import { IS_MAC, keyLabels, matchesKey } from "./shortcuts.ts";
 import { GHOST } from "./toolbar.tsx";
 import { type Key } from "./i18n.ts";
 import { useT } from "./i18n-react.ts";
 
 /** Not in `KEYS`: `mod+b` is the sidebar there; inside the prompt box it formats instead. */
-
-/** Apply `format` to the textarea's selection as one native edit (Ctrl+Z undoes it); React's onChange follows from the input event. */
-export function applyFormat(el: HTMLTextAreaElement, format: MarkdownFormat) {
-  const { from, to, insert, selectionStart, selectionEnd } = formatEdit(el.value, el.selectionStart, el.selectionEnd, format);
-  el.focus();
-  el.setSelectionRange(from, to);
-  // execCommand is deprecated but the only way to keep the textarea's undo stack; setRangeText is the fallback (jsdom, a browser that refuses).
-  const ok = typeof document.execCommand === "function" && document.execCommand("insertText", false, insert);
-  if (!ok) {
-    el.setRangeText(insert, from, to, "end");
-    el.dispatchEvent(new Event("input", { bubbles: true }));
-  }
-  el.setSelectionRange(selectionStart, selectionEnd);
-}
 
 /** Ctrl/Cmd+B, I, E in the prompt box: format and prevent the browser and the global shortcuts. */
 export function formatShortcut(e: KeyboardEvent<HTMLTextAreaElement>): boolean {
