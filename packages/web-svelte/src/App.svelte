@@ -1,7 +1,7 @@
 <script lang="ts">
   // Shell skeleton of the app (packages/web/src/App.tsx, the root JSX of App()): the same outer element tree, classes, ids and test ids.
   // The state of App() (sessions, follows, effects) is not here: the shell integration passes it as props and fills the snippets.
-  // Every prop is optional: without any, the shell renders `data-stub` placeholders (the parity harness mounts it so).
+  // Every prop and snippet is optional: a missing snippet renders nothing.
   import type { Snippet } from "svelte";
   import type { ConnectionStatus } from "@web/client.ts";
   import type { Split } from "@web/split.ts";
@@ -164,10 +164,6 @@
   const left = $derived(side === "left" && lg.current);
 </script>
 
-{#snippet stub(name: string)}
-  <div data-stub={name}></div>
-{/snippet}
-
 {#snippet resizer()}
   {#if panelHost && sideShown}
     <PanelResizer width={panelWidth} onResize={onPanelWidth} {side} />
@@ -190,7 +186,7 @@
         data-drop-target={sideDropTarget ? "" : undefined}
         bind:this={sideEl}
       >
-        {#if sidePanel}{@render sidePanel()}{:else}{@render stub("side-panel")}{/if}
+        {@render sidePanel?.()}
       </section>
     </div>
   {/if}
@@ -206,7 +202,7 @@
         <Menu />
       </IconButton>
       {#if connection !== "unauthorized"}
-        {#if tabs}{@render tabs()}{:else}{@render stub("tabs")}{/if}
+        {@render tabs?.()}
       {/if}
       <div class="ml-auto flex shrink-0 items-center gap-1.5 max-md:gap-2">
         {@render headerActions?.()}
@@ -226,7 +222,7 @@
       >
         <ConnectionBadge status={connection} />
         {#if error}<p class="text-destructive">{error}</p>{/if}
-        {#if sidebar}{@render sidebar()}{:else}{@render stub("sidebar")}{/if}
+        {@render sidebar?.()}
       </aside>
       {#if sidebarShown}
         <SidebarResizer width={sidebarWidth} onResize={onSidebarWidth} />
@@ -236,7 +232,7 @@
           {#if connection === "unauthorized"}
             <!-- Also over an open session: nothing works until the browser is paired again (e.g. the token was rotated). -->
             <div class={`${CARD} flex-1`}>
-              {#if pairing}{@render pairing()}{:else}{@render stub("pairing")}{/if}
+              {@render pairing?.()}
             </div>
           {:else}
             {#if hosted}
@@ -261,7 +257,7 @@
               data-just-finished={justFinished ? "" : undefined}
               data-split={splitShown ? split?.dir : undefined}
             >
-              {#if main}{@render main()}{:else}{@render stub("main")}{/if}
+              {@render main?.()}
               {#if splitShown && split}
                 <SplitResizer {split} onResize={onResizeSplit} />
               {/if}
@@ -292,7 +288,7 @@
             data-drop-target={bottomDropTarget ? "" : undefined}
             bind:this={bottomEl}
           >
-            {#if terminal}{@render terminal()}{:else}{@render stub("terminal")}{/if}
+            {@render terminal?.()}
           </section>
         {:else if connection !== "unauthorized" && panelTarget && panelHost}
           {@render bottomDropStrip?.()}

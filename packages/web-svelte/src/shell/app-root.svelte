@@ -5,8 +5,10 @@
   import { avatarColors, NEW_TAB, FOCUS_TAB } from "@web/tabs.ts";
   import App from "../App.svelte";
   import PaneFallback from "@/components/app/lazy-dialog-pane-fallback.svelte";
+  import Backdrop from "@/components/app/backdrop.svelte";
   import Slots from "@/components/app/slots.svelte";
-  import { AvatarColors, ClaudeLoginContext, OpenExternalContext, RunInTerminalContext, QuickCompactSourceContext, SideLabel, SideState, VisualizeContext, VisualizeReadContext } from "@/lib/context";
+  import AddonEffects from "@/transcript/addon-effects.svelte";
+  import { AddonApiContext, AddonCommandContext, AddonStatusContext, AddonsContext, AvatarColors, ClaudeLoginContext, OpenExternalContext, RunInTerminalContext, QuickCompactSourceContext, SideLabel, SideState, VisualizeContext, VisualizeReadContext } from "@/lib/context";
   import { AppContext } from "./app-context.ts";
   import { createApp } from "./app.svelte.ts";
   import ShellFileDialogs from "./shell-file-dialogs.svelte";
@@ -39,6 +41,18 @@
   });
   VisualizeReadContext.set((path, cwd) => app.conn.visualizeRead(path, cwd));
   QuickCompactSourceContext.set({ open: (id) => app.ws.open(id), title: (id) => app.conn.list.find((s) => s.id === id)?.title });
+  AddonsContext.set({
+    get current() {
+      return app.addons.addons;
+    },
+  });
+  AddonStatusContext.set({
+    get current() {
+      return app.addons.addonStatus;
+    },
+  });
+  AddonApiContext.set(app.addons.addonApi);
+  AddonCommandContext.set((sid, c) => app.addons.runAddonCommand(sid, c));
   const colors = $derived(avatarColors(app.conn.projects));
   AvatarColors.set({
     get current() {
@@ -54,6 +68,15 @@
   $effect(() => untrack(() => app.conn.start()));
 </script>
 
+{#snippet preview()}
+  {#await import("@/transcript/addon-preview.svelte")}
+    <PaneFallback />
+  {:then m}
+    {@const AddonPreview = m.default}
+    <AddonPreview onBack={() => app.addons.leavePreview()} />
+  {/await}
+{/snippet}
+{#snippet backdrop()}<Backdrop /><AddonEffects />{/snippet}
 {#snippet tabs()}<ShellTabs />{/snippet}
 {#snippet headerActions()}<ShellHeaderActions />{/snippet}
 {#snippet sidebar()}<ShellSidebar />{/snippet}
@@ -114,6 +137,8 @@
     bind:areaEl={app.split.areaEl}
     bind:sideEl={app.docks.sideEl}
     bind:bottomEl={app.docks.bottomEl}
+    preview={app.addons.previewHash ? preview : undefined}
+    {backdrop}
     {tabs}
     {headerActions}
     {sidebar}

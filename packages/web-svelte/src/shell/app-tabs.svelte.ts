@@ -427,6 +427,9 @@ export function createTabs(app: App): TabsSlice {
     get unread() {
       return unread.current;
     },
+    get used() {
+      return used;
+    },
     get revealSeq() {
       return revealSeq;
     },

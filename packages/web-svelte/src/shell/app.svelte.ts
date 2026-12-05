@@ -15,7 +15,9 @@ import { createWs } from "./app-workspace.svelte.ts";
 import { createAlerts } from "./app-alerts.svelte.ts";
 import { createAsides } from "./app-asides.svelte.ts";
 import { createCmds } from "./app-commands.svelte.ts";
-import { stubAddons, stubCache, stubGuide } from "./app-stubs.ts";
+import { createAddons } from "./app-addons.svelte.ts";
+import { createCache } from "./app-cache.svelte.ts";
+import { createGuide } from "./app-guide.svelte.ts";
 
 /** Call in the `<script>` of a component (the slices own `$effect`s). */
 export function createApp(): App {
@@ -34,8 +36,8 @@ export function createApp(): App {
   app.asides = createAsides(app);
   app.alerts = createAlerts(app);
   app.cmds = createCmds(app);
-  app.addons = stubAddons(app);
-  app.guide = stubGuide(app);
-  app.cache = stubCache(app);
+  app.addons = createAddons(app);
+  app.guide = createGuide(app);
+  app.cache = createCache(app);
   return app;
 }

@@ -1,4 +1,4 @@
-// The shell state, split in slices (docs: development-docs/GH-1153/shell-design.md). Every slice is built by app-<slice>.svelte.ts; slices not built yet come from app-stubs.ts.
+// The shell state, split in slices (docs: development-docs/GH-1153/shell-design.md). Every slice is built by app-<slice>.svelte.ts.
 import type { ArtifactPreviewResult, Engine, EngineCapabilities, GitRepo, ListResult, ModelInfo, PermissionMode, PlanUsage, RecentProject, SearchHit, SessionInfo, SessionListItem, SessionState, SlashCommand, UpdateCheckResult, Worktree, WorktreeStatusResult } from "@claude-ui/protocol";
 import type { connect, ConnectionStatus, Request } from "@web/client.ts";
 import type { createSessionFollow, Effect } from "@web/session-follow.ts";
@@ -150,7 +150,7 @@ export interface SendSlice { // S1, app-send.svelte.ts
 export interface TabsSlice { // S2, app-tabs.svelte.ts
   grouping: TabGrouping; compact: boolean; autoClose: AutoClose;   // setters persist (504-521)
   readonly mergeOn: boolean; readonly tabMerge: MergeContext | undefined; readonly keysFinal: boolean;
-  readonly seen: Record<string, Seen>; readonly unread: ReadonlySet<string>;
+  readonly seen: Record<string, Seen>; readonly unread: ReadonlySet<string>; readonly used: Record<string, number>;
   revealSeq: number;
   groupOfTab(id: string): string; tabInfo(id: string): TabInfo; paneTitle(ref: string): string; tabLabel(id: string): string;
   closeFromList(id: string): void; closeGroup(ids: string[], asked?: boolean): { id: string; at: number }[];
@@ -323,6 +323,7 @@ export interface GuideSlice { // S10, app-guide.svelte.ts
 
 export interface CacheSlice { // S10, app-cache.svelte.ts
   readonly enabled: boolean; hydrate(): Promise<import("@web/view-cache.ts").Hydrated | undefined>; applyHydrated(h: import("@web/view-cache.ts").Hydrated): void;
+  newer(): void;                                                       // something newer than the cache was applied (a real list, a subscribe reply, a hello)
   readCached: ((id: string) => Promise<void>) | undefined; onHello(hello: import("@web/client.ts").DaemonHello, gen: number, resume: () => void): boolean; // true: it called resume later
   remove(id: string): void; markList(): void; destroy(): void;
 }

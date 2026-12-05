@@ -1,5 +1,5 @@
 <script lang="ts">
-  // The `overlays` part 3: the open-path dialogs (S5), Open project (S3), the config dialogs (S9): MCP, slash commands, shells, addons, plugins, settings (App.tsx 4926-5042). The addon command frames (S10) go between shells and addons.
+  // The `overlays` part 3: the open-path dialogs (S5), Open project (S3), the config dialogs (S9): MCP, slash commands, shells, addons, plugins, settings (App.tsx 4926-5042).
   import type { FsListResult, SideCheck, SideSetup, SshAddResult } from "@claude-ui/protocol";
   import { projectOf } from "@web/sessions.ts";
   import { projectName } from "@web/tabs.ts";
@@ -8,6 +8,7 @@
   import DialogFallback from "@/components/app/lazy-dialog-dialog-fallback.svelte";
   import OnFirstOpen from "@/components/app/lazy-dialog.svelte";
   import { useApp } from "./app-context.ts";
+  import ShellAddonCommands from "./shell-addon-commands.svelte";
 
   const app = useApp();
   const act = app.actions;
@@ -126,14 +127,15 @@
     }}
   />
 {/if}
+<ShellAddonCommands />
 <OnFirstOpen
   open={cmds.addonsOpen}
   load={() => import("@/transcript/addons-dialog.svelte")}
   props={{
     open: cmds.addonsOpen,
     changed: app.addons.addonsRev,
-    log: app.addons.addonLog?.log,
-    onClearLog: (name: string) => app.addons.addonLog?.change({ drop: name }),
+    log: app.addons.addonLog.log,
+    onClearLog: (name: string) => app.addons.addonLog.change({ drop: name }),
     request,
     onClose: () => (cmds.addonsOpen = false),
   }}

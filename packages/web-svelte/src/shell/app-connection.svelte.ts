@@ -22,7 +22,8 @@ import { applySettingsChanged, fromSettingsGet, publishSettings, type SettingsVi
 import type { UpdateInfo } from "@web/update.ts";
 import { nextUpdate, undismissUpdate } from "@/chrome/update.ts";
 import { labels } from "@/lib/runes/labels.svelte";
-import { untrack } from "svelte";
+import { flushSync, untrack } from "svelte";
+import type { Hydrated } from "@web/view-cache.ts";
 import type { App, Client, ConnSlice } from "./app-types.ts";
 import { watch } from "./runes.svelte.ts";
 import type { ModelInfo } from "@claude-ui/protocol";
@@ -106,6 +107,10 @@ export function createConn(app: App): ConnSlice {
     unread: (id) => app.tabs.unread.has(id),
     pageVisible: () => document.visibilityState === "visible",
     onScreen: (id) => app.split.visibleIds.includes(id),
+    // View cache (S10): a follow of a session without a view reads its cached view first; absent without a cache.
+    get readCached() {
+      return app.cache.readCached;
+    },
     refreshList: () => refreshList(),
     replied: (id, r) => followReplied(id, r),
     dropped: (id) => followDropped(id),
@@ -143,6 +148,7 @@ export function createConn(app: App): ConnSlice {
   function applyList(reply: ListResult, sessions: ListResult["sessions"], gen?: number) {
     const { projects: listedProjects, recentProjects: listedRecent = [], permissionModes, engines: listedEngines, sideEngines: listedSideEngines, sides: listedSides, docker: listedDocker, ssh: listedSsh, cwdSides: listedCwdSides = {}, origins: listedOrigins = {}, worktrees: listedWorktrees = {} } = reply;
     if (gen !== undefined) {
+      app.cache.newer();
       // A project removed here or by another client: its session tabs close (they would show a session no longer listed).
       // The page-load hash session is kept on the first list: its own subscribe forgets it when unknown, and addProject may add its project.
       const listed = new Set(sessions.map((s) => s.id));
@@ -200,6 +206,7 @@ export function createConn(app: App): ConnSlice {
 
   /** A subscribe reply: what the shell keeps of it besides the view. */
   function followReplied(id: string, r: SubscribeResult) {
+    app.cache.newer();
     infos = { ...infos, [id]: r.session };
     if (failedTabs.has(id)) failedTabs = new Set([...failedTabs].filter((x) => x !== id));
     app.ws.store.dispatch({ type: "heirReplied", id });
@@ -285,7 +292,7 @@ export function createConn(app: App): ConnSlice {
           (e: Error) => void (e.message !== "disconnected" && (error = `models: ${e.message}`)),
         );
         c.request<SettingsResult>({ type: "settings.get" }).then((r) => (publishSettings(r.settings, "get"), (settingsView = fromSettingsGet(r)))).catch(() => {});
-        // View cache (S10): it checks the daemon of the cache and calls `resume` once the check is done.
+        // View cache (GH-771): it checks the daemon of the cache and calls `resume` once the check is done. Without a hello (older daemon) nothing is known: keep.
         if (hello && app.cache.onHello(hello, gen, resume)) return;
         resume();
         function resume() {
@@ -548,10 +555,24 @@ export function createConn(app: App): ConnSlice {
       linksCache.set(id, l);
       return l;
     },
-    /** The page reads the view cache first (S10), then connects. Without a cache: at once. */
+    /** The page reads the view cache first (at most 300 ms), then connects; the cached state is committed before any socket event. Without a cache: at once. */
     start() {
       restored = untrack(() => app.ws.tabs);
-      return connectApp();
+      if (!app.cache.enabled) return connectApp();
+      let off = false;
+      let stop: (() => void) | undefined;
+      const go = (h?: Hydrated) => {
+        if (off) return;
+        stop = connectApp();
+        // Committed in this same task, right after connect() (the client exists for what the cached render mounts): no socket event can run before it, so the cached view
+        // is in the DOM before "connected"; a plain state write would let a fast socket open batch "connected" into the first cached render.
+        if (h) flushSync(() => app.cache.applyHydrated(h));
+      };
+      app.cache.hydrate().then(go, () => go());
+      return () => {
+        off = true;
+        stop?.();
+      };
     },
   };
 }

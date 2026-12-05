@@ -1,6 +1,7 @@
 <script lang="ts">
-  // The `overlays` part 1 (App.tsx 4860-4887): the Quote button, the switch-Discussion dialog and the Discuss selection button, lazy loaded (React `lazy`, fallback null).
+  // The `overlays` part 1 (App.tsx 4860-4887): the Quote button, the switch-Discussion dialog and the Discuss selection button, lazy loaded (React `lazy`, fallback null), then the guide tour (4841-4859).
   import QuoteButton from "@/transcript/quote-button.svelte";
+  import GuideTour from "@/chrome/guide-tour.svelte";
   import { useApp } from "./app-context.ts";
 
   const app = useApp();
@@ -17,3 +18,10 @@
   {@const DiscussSelection = m.default}
   <DiscussSelection onDiscuss={(ownerId, draft) => app.asides.startPointDraft(ownerId, draft)} />
 {/await}
+
+{#if app.guide.guideRun}
+  {@const run = app.guide.guideRun}
+  {#key run.n}
+    <GuideTour ids={run.ids} start={run.start} host={app.guide.guideHost} onStep={(id) => app.guide.onStep(id)} onEnd={(o) => app.guide.endGuide(o)} returnFocus={app.guide.returnFocus()} />
+  {/key}
+{/if}
