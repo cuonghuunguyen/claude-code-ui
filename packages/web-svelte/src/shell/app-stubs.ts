@@ -4,31 +4,11 @@
 import { EMPTY_ADDONS, type AddonApi } from "@web/addons.ts";
 import { loadDraft, saveDraft } from "@web/drafts.ts";
 import { announceDraft } from "@web/use-draft.ts";
-import type { App, AddonsSlice, AlertsSlice, AsidesSlice, CacheSlice, CmdsSlice, GuideSlice } from "./app-types.ts";
+import type { App, AddonsSlice, AlertsSlice, CacheSlice, CmdsSlice, GuideSlice } from "./app-types.ts";
 
 const noop = () => {};
 /** A slice with the members the earlier slices read; the rest is undefined until its slice is built. */
 const neutral = <T>(o: Partial<T>) => o as T;
-
-/** Asides, discussions, quick compact, back marks (S7). */
-export function stubAsides(_app: App): AsidesSlice {
-  return neutral<AsidesSlice>({
-    asides: [],
-    asideFocused: undefined,
-    switching: undefined,
-    compactingIds: new Set<string>(),
-    compactConfirm: undefined,
-    revealBack: undefined,
-    focusList: [],
-    isQuickCompacting: () => false,
-    compactGateFor: () => undefined,
-    requestQuickCompact: async () => {},
-    openAside: async () => {},
-    startPointDraft: noop,
-    openPoint: noop,
-    showAside: noop,
-  });
-}
 
 /** Notifications, Focus page, attention, push, keep awake, recommendations (S8). */
 export function stubAlerts(_app: App): AlertsSlice {

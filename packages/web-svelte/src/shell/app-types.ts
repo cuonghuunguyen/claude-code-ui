@@ -21,7 +21,7 @@ import type { Split, SplitDir, SplitRefusal, DropZone } from "@web/split.ts";
 import type { DropState } from "@web/split-drop.ts";
 import type { OpenViewer, ViewerState } from "@web/viewer.ts";
 import type { OpenExternal } from "@web/open-external-menu.ts";
-import type { AsideState, PointDraft } from "@web/aside.ts";
+import type { AsideState, PointDraft, Rect } from "@web/aside.ts";
 import type { AddonApi, AddonsState, AddonCommandRun } from "@web/addons.ts";
 import type { ThemePref } from "@web/theme.ts";
 import type { UpdateInfo } from "@web/update.ts";
@@ -270,6 +270,9 @@ export interface AsidesSlice { // S7, app-asides.svelte.ts
   readonly backMarks: ReturnType<typeof import("@web/back-marks.ts").getBack>; readonly discussions: ReturnType<typeof import("@web/discussions.ts").getDiscussions>;
   readonly focusList: SessionListItem[];                              // 1807
   quoteSelection(q: string): void;                                    // QuoteButton 4861-4871
+  // Popup state changes of the render (App.tsx 4513-4521, 4539) and the switch dialog's confirm (4829-4836).
+  setRect(id: string, r: Rect): void; minimize(id: string): void; restore(id: string): void; focus(id: string): void;
+  setDraftText(id: string, text: string): void; unlock(id: string): void; confirmSwitch(): void;
 }
 
 export interface AlertsSlice { // S8, app-alerts.svelte.ts

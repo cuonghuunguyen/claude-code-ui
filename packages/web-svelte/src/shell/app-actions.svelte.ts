@@ -1,6 +1,6 @@
 // Actions slice: rename, archive, delete, projects (open, create, clone, remove), worktrees, workers, Clean up, labels, project settings, sidebar row state
 // (App.tsx 411-412, 422-423, 525-526, 796-846, 1913-1966 (projects), 1968-1989, 1996-2082, 2102-2109, 2143-2230, 3896-3906).
-import { engineOf, type ProjectOpenResult, type SessionListItem, type WorktreeCreateResult, type WorktreeRemoveResult, type WorktreeStatusResult } from "@claude-ui/protocol";
+import { type ProjectOpenResult, type SessionListItem, type WorktreeCreateResult, type WorktreeRemoveResult, type WorktreeStatusResult } from "@claude-ui/protocol";
 import type { CloneProgressMessage, Request } from "@web/client.ts";
 import { lastSegment, type RemovingWt } from "@web/app-shell.ts";
 import { BLOCK_TEXT, ignoredText, type CleanupScope } from "@web/cleanup.ts";
@@ -8,7 +8,7 @@ import { titleLoading } from "@web/optimistic.ts";
 import { inProject, keepsBranch, patchSession, removableWorktree, removeWorktreeText, repoOf } from "@web/sessions.ts";
 import type { SessionAction } from "@web/session-action.ts";
 import { sameRecord, sameSet } from "@web/stable.ts";
-import { quickCompactGate, tabState } from "@web/store.ts";
+import { tabState } from "@web/store.ts";
 import { workerState } from "@web/workers.ts";
 import { OPEN_SETTINGS_EVENT, saveGroup as saveSettingsGroup } from "@web/settings-group.ts";
 import type { CloneProgress, ProjectMode } from "@/git/open-project.types.ts";
@@ -300,11 +300,9 @@ export function createActions(app: App): ActionsSlice {
 
   // Sidebar rows read content-stable maps: a row re-renders when its own state changes, not on every event.
   const listState = (s: SessionListItem) => (s.coordinatorId ? workerState(s, app.conn.views[s.id]) : (tabState(app.conn.views[s.id]) ?? s.state));
-  // The Engine decides whether a background task disables the compact or only asks (S7 swaps this for `asides.compactGateFor`).
-  const gateOf = (s: SessionListItem) => {
-    const caps = app.conn.engines.find((e) => e.engine === engineOf(s))?.capabilities;
-    return quickCompactGate(app.conn.views[s.id], s.state, !!caps?.quickCompactInPlace, !!caps?.quickCompactKeepsTasks);
-  };
+  // The Engine decides whether a background task disables the compact or only asks.
+  // `follows.views()` is not reactive: reading `conn.views` makes the gate follow the live view.
+  const gateOf = (s: SessionListItem) => (void app.conn.views[s.id], app.asides.compactGateFor(s.id, s.state));
   const rowStates = stable(() => Object.fromEntries(app.conn.list.map((s) => [s.id, listState(s)])), sameRecord);
   const rowLoading = stable(() => new Set(app.conn.list.filter((s) => titleLoading(s.title, app.send.prompted.has(s.id))).map((s) => s.id)), sameSet);
   const rowGates = stable(() => Object.fromEntries(app.conn.list.map((s) => [s.id, gateOf(s)])), sameRecord);

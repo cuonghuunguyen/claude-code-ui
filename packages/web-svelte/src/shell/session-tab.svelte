@@ -41,8 +41,12 @@
   onRevealShown={() => (app.send.revealHit = undefined)}
   revealRun={id === app.send.revealRun?.sessionId ? app.send.revealRun!.callId : undefined}
   onRunRevealed={() => (app.send.revealRun = undefined)}
+  revealBack={id === app.asides.revealBack?.sessionId ? app.asides.revealBack.partId : undefined}
+  onBackRevealed={() => (app.asides.revealBack = undefined)}
   onBack={(m) => request(m as never)}
   onDiscussion={capabilitiesOf(s).fork && !o.aside ? (m) => request(m) : undefined}
+  onDiscussStart={(d) => app.asides.startPointDraft(s.id, d)}
+  onOpenPoint={(p) => app.asides.openPoint(s.id, p)}
   onNotice={(m) => app.ui.setToast(m)}
   run={id === app.ws.activeId ? app.ws.run : app.split.splitShown ? app.ws.split?.runs?.[id] : undefined}
   onOpenRun={(r) => app.ws.openRun(s.id, r)}
@@ -86,6 +90,9 @@
   onRespond={(requestId, answer) => app.send.respond(requestId, answer)}
   onSearch={app.send.search(s.cwd)}
   onDialog={(d, arg) => app.cmds.openDialog(d, arg)}
+  onAside={capabilitiesOf(s).fork ? (q) => app.asides.openAside(s.id, q) : undefined}
+  onQuickCompact={() => app.asides.requestQuickCompact(s.id)}
+  quickCompacting={app.asides.compactingIds.has(s.id) || !!v.compacting}
   onShells={() => app.cmds.openShells(s.id)}
   signalOnly={app.send.signalOnly}
   onAnswer={(requestId, answers, choices) => app.send.answer(requestId, answers, choices)}

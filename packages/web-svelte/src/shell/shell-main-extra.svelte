@@ -1,5 +1,6 @@
 <script lang="ts">
-  // The `mainExtra` snippet (App.tsx 4540-4659, 4672-4807): siblings of the session area. S1: the new-session tab and the starting card; S4: the editor sync and the pane hosts; S5: the terminal panels.
+  // The `mainExtra` snippet (App.tsx 4540-4659, 4672-4807): siblings of the session area. S7: the Aside popups; S1: the new-session tab and the starting card; S4: the editor sync and the pane hosts; S5: the terminal panels.
+  import ShellAsides from "./shell-asides.svelte";
   import EditorSyncHost from "./editor-sync-host.svelte";
   import ShellNewSession from "./shell-new-session.svelte";
   import ShellPaneHosts from "./shell-pane-hosts.svelte";
@@ -9,6 +10,7 @@
   const app = useApp();
 </script>
 
+<ShellAsides />
 <ShellNewSession />
 {#if app.panels.panelTarget && app.conn.client}
   {#key app.conn.client}

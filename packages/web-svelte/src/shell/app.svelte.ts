@@ -12,7 +12,8 @@ import { createSplit } from "./app-split.svelte.ts";
 import { createTabs } from "./app-tabs.svelte.ts";
 import { createUi } from "./app-ui.svelte.ts";
 import { createWs } from "./app-workspace.svelte.ts";
-import { stubAddons, stubAlerts, stubAsides, stubCache, stubCmds, stubGuide } from "./app-stubs.ts";
+import { createAsides } from "./app-asides.svelte.ts";
+import { stubAddons, stubAlerts, stubCache, stubCmds, stubGuide } from "./app-stubs.ts";
 
 /** Call in the `<script>` of a component (the slices own `$effect`s). */
 export function createApp(): App {
@@ -28,7 +29,7 @@ export function createApp(): App {
   app.term = createTerm(app);
   app.docks = createDocks(app);
   app.split = createSplit(app);
-  app.asides = stubAsides(app);
+  app.asides = createAsides(app);
   app.alerts = stubAlerts(app);
   app.cmds = stubCmds(app);
   app.addons = stubAddons(app);
