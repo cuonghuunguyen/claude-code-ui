@@ -1,4 +1,10 @@
 <script lang="ts">
+  // 16px project initial on the project's color (OpenCode project-avatar-v2).
+  import { cn } from "@web/lib/utils";
+  import { avatarColor, projectName } from "@web/tabs.ts";
+  import { AvatarColors } from "@/lib/context";
+  import { labels } from "@/lib/runes/labels.svelte";
+  import LabelIcon from "@/components/app/label-icon.svelte";
 
   interface Props {
     cwd: string;
@@ -6,7 +12,17 @@
   }
 
   let { cwd, unread }: Props = $props();
-  void [cwd, unread];
+  const colors = AvatarColors.get();
+  const stored = labels();
+  const c = $derived(avatarColor(cwd, colors.current));
+  const icon = $derived(stored.current.projects[cwd]?.icon);
 </script>
 
-<div data-stub="tabs-bar-project-avatar"></div>
+<span
+  class={cn("relative grid size-4 shrink-0 place-items-center rounded-sm font-medium text-(--av-fg) text-[11px] leading-none tabular-nums shadow-[inset_0_0_0_0.5px_var(--border)]", !icon && "bg-(--av)")}
+  style="--av: var(--avatar-{c}); --av-fg: var(--avatar-{c}-fg)"
+  aria-hidden="true"
+>
+  {#if icon}<LabelIcon {icon} class="size-4 text-[12px]" />{:else}{[...projectName(cwd)][0]?.toUpperCase()}{/if}
+  {#if unread}<span data-dot="unread" class="-top-0.5 -right-0.5 absolute size-1.5 rounded-full bg-info ring-2 ring-background"></span>{/if}
+</span>

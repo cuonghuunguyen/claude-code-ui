@@ -1,5 +1,7 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
+  import { cn } from "@web/lib/utils";
+  import { ICON_BUTTON } from "./tabs-bar";
 
   interface Props {
     label: string;
@@ -18,11 +20,26 @@
     controls?: string;
     /** Looks and acts disabled but stays focusable (`aria-disabled`); put the reason in `label`. */
     disabled?: boolean;
-    ref?: HTMLButtonElement | null /* bindable: ref -> $bindable element */;
+    ref?: HTMLButtonElement | null;
   }
 
   let { label, title, onClick, children, class: className, testId, command, pressed, expanded, controls, disabled, onWarm, ref = $bindable() }: Props = $props();
-  void [label, title, onClick, children, className, testId, command, pressed, expanded, controls, disabled, onWarm, ref];
 </script>
 
-<div data-stub="tabs-bar-icon-button"></div>
+<button
+  bind:this={ref}
+  aria-label={label}
+  title={title ?? label}
+  aria-pressed={pressed}
+  aria-expanded={expanded}
+  aria-controls={controls}
+  aria-disabled={disabled || undefined}
+  class={cn(ICON_BUTTON, className)}
+  onclick={disabled ? undefined : onClick}
+  onpointerenter={onWarm}
+  onfocus={onWarm}
+  data-testid={testId}
+  data-command={command}
+>
+  {@render children()}
+</button>

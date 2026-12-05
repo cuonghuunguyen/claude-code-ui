@@ -1,0 +1,94 @@
+<script lang="ts">
+  import { OPENCODE_MIN, OPENCODE2_MIN, type OpenCodeStatus, type Settings, type SettingsPatch } from "@claude-ui/protocol";
+  import type { Request } from "@web/client.ts";
+  import { isImeKey } from "@web/ime.ts";
+  import { Button } from "@/components/ui/button";
+  import { t } from "@/lib/runes/i18n.svelte";
+  import OpenCodeProviders from "./opencode-providers.svelte";
+
+  type Props = {
+    opencode: Settings["opencode"];
+    saving: boolean;
+    /** `quiet`: a refusal throws and is not shown in the dialog banner (the caller shows it). */
+    save: (patch: SettingsPatch, field?: string, rethrow?: boolean, quiet?: boolean) => Promise<void>;
+    request: <T>(m: Request) => Promise<T>;
+    /** The provider set changed (login, logout): model lists of OpenCode are stale. */
+    onProviders?: () => void;
+  };
+  let { opencode, saving, save, request, onProviders }: Props = $props();
+
+  let draft = $state<string>();
+  // The daemon alone judges the path (its platform decides what is absolute): its refusal shows under the field.
+  let invalid = $state<string>();
+  let status = $state<OpenCodeStatus>();
+  let failed = $state<string>();
+  const check = () =>
+    request<OpenCodeStatus>({ type: "opencode.status" }).then(
+      (s) => ((status = s), (failed = undefined)),
+      (e: Error) => (failed = e.message),
+    );
+  // Also after a save from another client or tab.
+  $effect(() => {
+    opencode.path;
+    void check();
+  });
+  let restarting = $state(false);
+  // The daemon broadcasts opencode.providersChanged after the restart: the model lists reload from there.
+  const restart = () => {
+    restarting = true;
+    return request({ type: "opencode.restart" })
+      .then(check, (e: Error) => (failed = e.message))
+      .finally(() => (restarting = false));
+  };
+
+  const commit = () => {
+    if (draft === undefined) return;
+    const v = draft.trim();
+    invalid = undefined;
+    if (v === opencode.path) return (draft = undefined);
+    save({ opencode: { path: v } }, undefined, true, true).then(
+      () => ((draft = undefined), check()),
+      (e: Error) => (invalid = e.message),
+    );
+  };
+  const text = $derived(
+    failed ??
+      (!status
+        ? t("settings.opencode.checking")
+        : status.state === "missing"
+          ? t("settings.opencode.missing")
+          : status.state === "old"
+            ? t("settings.opencode.old", { version: status.version ?? "?", min: status.major === 2 ? OPENCODE2_MIN : OPENCODE_MIN })
+            : status.state === "failed"
+              ? (status.message ?? t("settings.opencode.failed"))
+              : t(status.state === "running" ? "settings.opencode.running" : "settings.opencode.stopped", { version: status.version ?? "?" })),
+  );
+</script>
+
+<section aria-labelledby="settings-opencode" class="flex flex-col" data-testid="settings-opencode">
+  <h3 id="settings-opencode" class="pb-1 font-medium text-[13px] text-muted-foreground">OpenCode</h3>
+  <label class="flex flex-col gap-1 border-t py-2">
+    <span class="text-sm">{t("settings.opencode.path.label")}</span>
+    <input
+      value={draft ?? opencode.path}
+      oninput={(e) => ((draft = e.currentTarget.value), (invalid = undefined))}
+      onblur={commit}
+      onkeydown={(e) => e.key === "Enter" && !isImeKey(e) && (e.preventDefault(), e.currentTarget.blur())}
+      disabled={saving}
+      aria-invalid={!!invalid}
+      aria-describedby="settings-opencode-path-hint settings-opencode-path-error"
+      class="h-8 w-full rounded-md border bg-background px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-11"
+      data-testid="settings-opencode-path"
+    />
+    <span id="settings-opencode-path-hint" class="text-muted-foreground text-xs">{t("settings.opencode.path.hint")}</span>
+    {#if invalid}
+      <span id="settings-opencode-path-error" role="alert" class="text-destructive text-xs" data-testid="settings-opencode-path-error">{invalid}</span>
+    {/if}
+  </label>
+  <div class="flex flex-wrap items-center gap-2 border-t py-2">
+    <p class="min-w-0 flex-1 text-sm" role="status" data-testid="settings-opencode-status">{text}</p>
+    <Button variant="secondary" size="sm" onclick={() => void check()} class="max-md:h-11" data-testid="settings-opencode-check">{t("settings.opencode.check")}</Button>
+    <Button variant="secondary" size="sm" onclick={() => void restart()} disabled={restarting} class="max-md:h-11" data-testid="settings-opencode-restart">{t("settings.opencode.restart")}</Button>
+  </div>
+  <OpenCodeProviders {status} {request} onProviders={onProviders ?? (() => {})} onLoaded={() => void check()} />
+</section>
