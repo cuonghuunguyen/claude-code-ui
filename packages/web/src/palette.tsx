@@ -1,51 +1,16 @@
 // Command palette (Ctrl+K / Ctrl+Shift+P, Cmd on macOS): app actions with their shortcuts and the sessions, like OpenCode's palette.
 import { useEffect, useRef, useState } from "react";
-import { MIN_SEARCH_CHARS, type SearchHit, type SessionSearchHits, type SessionsSearchResult } from "@claude-ui/protocol";
+import { MIN_SEARCH_CHARS } from "@claude-ui/protocol";
 import { CheckIcon, ChevronRightIcon, FileIcon, SearchIcon } from "lucide-react";
-import { t, type Key } from "./i18n.ts";
 import { useT } from "./i18n-react.ts";
 import { keyLabels } from "./shortcuts.ts";
 import { isImeKey } from "./ime.ts";
 import { ProjectAvatar } from "./tabs-bar.tsx";
-import { cleanSnippet } from "./pasted-text.ts";
 
 import { grp, type PaletteItem } from "./palette-types.ts";
+import { fileItems, matchItems, messageItems, SEARCH_DEBOUNCE_MS, startRow, type MessageSearch, type Messages } from "./palette-logic.ts";
 
-export { grp, type PaletteItem };
-
-/** Rows per group, so a broad query over hundreds of sessions stays a short list (OpenCode asks the server for 50). The commands group is a finite catalog and is never cut: a command must not vanish when the catalog grows. */
-const GROUP_LIMIT = 50;
-const UNLIMITED_GROUP = "app.palette.groupCommands";
-
-export const matchItems = (items: PaletteItem[], query: string) => {
-  const q = query.trim().toLowerCase();
-  const count: Record<string, number> = {};
-  return items.filter(
-    (i) => (q || !i.searchOnly) && `${i.title} ${i.description ?? ""}`.toLowerCase().includes(q) && (i.groupId === UNLIMITED_GROUP || (count[i.groupId] = (count[i.groupId] ?? 0) + 1) <= GROUP_LIMIT),
-  );
-};
-
-/** On an option page the current value is the active row, so Enter keeps it. */
-const startRow = (items: PaletteItem[]) => Math.max(0, items.findIndex((i) => i.checked));
-
-/** Folders are for @-mentions; the palette opens files (quick open does the same). */
-const fileItems = (paths: string[], open: (path: string) => void): PaletteItem[] =>
-  paths
-    .filter((p) => !p.endsWith("/"))
-    .map((p) => ({ id: `file:${p}`, ...grp("app.palette.groupFiles"), title: p, path: p, run: () => open(p) }));
-
-const SEARCH_DEBOUNCE_MS = 250;
-
-type MessageSearch = { query: string; all: boolean; results: SessionSearchHits[]; done?: SessionsSearchResult; error?: string };
-
-/** Message hits as rows; below them (project scope) the row that searches all projects. */
-const messageItems = (m: MessageSearch, messages: Messages, setAll: (all: boolean) => void): PaletteItem[] => {
-  const group = grp(m.error ? "app.palette.groupMessagesFailed" : !m.done ? "app.palette.groupMessagesSearching" : m.done.stopped === "time" || m.done.stopped === "bytes" ? "app.palette.groupMessagesStopped" : "app.palette.groupMessages");
-  const rows = m.results.flatMap((r) =>
-    r.hits.map((h) => ({ id: `msg:${r.sessionId}:${h.messageId}`, ...group, title: r.title || t("app.palette.untitled"), cwd: r.cwd, snippet: { text: cleanSnippet(h.snippet), query: m.query }, run: () => messages.open(r.sessionId, h, m.query) })),
-  );
-  return !m.all && messages.cwd ? [...rows, { id: "msg:all", ...group, title: t("app.palette.searchAllProjects"), keep: true, run: () => setAll(true) }] : rows;
-};
+export { grp, matchItems, type PaletteItem };
 
 /** `text` with the first case-insensitive match of `query` marked. */
 function Highlight({ text, query }: { text: string; query: string }) {
@@ -59,13 +24,6 @@ function Highlight({ text, query }: { text: string; query: string }) {
     </>
   );
 }
-
-type Messages = {
-  /** The shown project (absent: all projects only). */
-  cwd?: string;
-  search: (query: string, cwd: string | undefined, onResult: (r: SessionSearchHits) => void) => Promise<SessionsSearchResult>;
-  open: (sessionId: string, hit: SearchHit, query: string) => void;
-};
 
 /**
  * The list is the one the palette opened with: a row does not vanish under the cursor when, e.g., the turn ends (Stop).

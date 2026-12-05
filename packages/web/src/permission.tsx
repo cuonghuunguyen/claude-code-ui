@@ -1,69 +1,16 @@
 // Permission panel (replaces the prompt box) and its timeline marker (docs/spec.md "Permission bridge").
 import { use, useState, type FormEvent, type ReactNode } from "react";
-import type { PermissionUpdate } from "@claude-ui/protocol";
 import { FileDiffIcon, ListTodoIcon, Maximize2Icon, PanelsTopLeftIcon, PencilIcon, ShieldAlertIcon, SquareIcon, TriangleAlertIcon } from "lucide-react";
 import { MessageResponse } from "@/components/ai-elements/message";
 import { Button } from "@/components/ui/button";
-import { t as tr } from "./i18n.ts";
 import { useT } from "./i18n-react.ts";
+import { editedInput, inputText, planOf, proposed, ruleLabel, DOCK, TRAY, type PermissionAnswer } from "./permission-logic.ts";
 import type { PermissionRequest } from "./store.ts";
 import { InputDiff } from "./tool-card.tsx";
 import { ENGINE_NAME } from "./engine-tag.tsx";
 import { PlanTabContext, SessionEngineContext, ViewerContext } from "./viewer-react.ts";
 
-export type PermissionAnswer = {
-  decision: "allow" | "allow_always" | "deny";
-  ruleIndex?: number;
-  message?: string;
-  updatedInput?: Record<string, unknown>;
-};
-
-/** The input field the user may edit before accepting (docs/spec.md "Permission bridge" 4). */
-const EDIT_FIELD: Record<string, string> = { Edit: "new_string", Write: "content" };
-
-const proposed = (part: PermissionRequest) => {
-  const v = (part.input as Record<string, unknown> | null)?.[EDIT_FIELD[part.tool]];
-  return typeof v === "string" ? v : undefined;
-};
-
-/** The full input with the edited content, or undefined when unchanged (then Yes behaves as a normal Yes). */
-export function editedInput(part: PermissionRequest, draft: string): Record<string, unknown> | undefined {
-  const field = EDIT_FIELD[part.tool];
-  const old = proposed(part);
-  return old === undefined || draft === old ? undefined : { ...(part.input as Record<string, unknown>), [field]: draft };
-}
-
-/** A suggested rule as Claude Code writes it, e.g. `Bash(npm test:*)`. */
-export function ruleLabel(s: PermissionUpdate): string {
-  switch (s.type) {
-    case "addRules":
-    case "replaceRules":
-    case "removeRules":
-      return s.rules.map((r) => (r.ruleContent ? `${r.toolName}(${r.ruleContent})` : r.toolName)).join(", ");
-    case "addDirectories":
-    case "removeDirectories":
-      return s.directories.join(", ");
-    case "setMode":
-      return s.mode === "acceptEdits" ? tr("session.permission.rule.allEdits") : tr("session.permission.rule.mode", { mode: s.mode });
-  }
-}
-
-const inputText = (input: unknown) => {
-  const command = (input as { command?: unknown } | null)?.command;
-  return typeof command === "string" ? command : JSON.stringify(input, null, 2);
-};
-
-/** ExitPlanMode's plan (markdown), shown with Claude Code's plan approval options. */
-const planOf = (part: PermissionRequest) => {
-  if (part.tool !== "ExitPlanMode") return undefined;
-  // The daemon's `plan` is display data (the plan file folded as the Plan pane does: planOfCall); the CLI's input has none or a plan read before an Edit of the same message ran.
-  const plan = part.plan || (part.input as { plan?: unknown } | null)?.plan;
-  return typeof plan === "string" && plan ? plan : undefined;
-};
-
-/** Dock tray (OpenCode DockTray): actions right-aligned under the dock body. */
-export const DOCK = "flex flex-col overflow-hidden rounded-xl border bg-card text-sm shadow-sm";
-export const TRAY = "@container flex flex-wrap items-center justify-end gap-2 border-t bg-muted px-2 py-2 max-md:[&_button]:h-11 pointer-coarse:[&_button]:h-11";
+export { DOCK, editedInput, ruleLabel, TRAY, type PermissionAnswer } from "./permission-logic.ts";
 
 /** OpenCode permission dock: header, hint, content, rule patterns; tray Deny · Allow always · Allow once. */
 export function PermissionPanel({ part, onRespond, mode, onStop, tier }: { part: PermissionRequest; onRespond: (a: PermissionAnswer) => void; mode?: ReactNode; /** Stops the turn (Esc). The panel replaces the prompt box, so without it a phone could not (GH-165). */ onStop?: () => void; /** The Focus page (GH-159): a "high" request shows "High tier · always asks" and offers no Always allow; "low" words the rule line as what Always allow saves. Absent: the session's own panel. */ tier?: "low" | "high" }) {
@@ -151,7 +98,7 @@ export function PermissionPanel({ part, onRespond, mode, onStop, tier }: { part:
         {/* Like Claude Code: "Allow always" applies every SDK suggestion (e.g. the Bash rule plus its directory). */}
         {plan === undefined && always && (
           <p className="text-muted-foreground text-xs" data-testid="permission-rules">
-            {tier ? t("session.permission.alwaysSaves") : t("session.permission.alwaysRule")} <code className="font-mono">{part.suggestions.map(ruleLabel).join(", ")}</code>
+            {tier ? t("session.permission.alwaysSaves") : t("session.permission.alwaysRule")} <code className="font-mono">{part.suggestions.map((s) => ruleLabel(s, t)).join(", ")}</code>
           </p>
         )}
         <input
