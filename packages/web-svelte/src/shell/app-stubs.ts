@@ -4,16 +4,11 @@
 import { EMPTY_ADDONS, type AddonApi } from "@web/addons.ts";
 import { loadDraft, saveDraft } from "@web/drafts.ts";
 import { announceDraft } from "@web/use-draft.ts";
-import type { App, AddonsSlice, CacheSlice, CmdsSlice, GuideSlice } from "./app-types.ts";
+import type { App, AddonsSlice, CacheSlice, GuideSlice } from "./app-types.ts";
 
 const noop = () => {};
 /** A slice with the members the earlier slices read; the rest is undefined until its slice is built. */
 const neutral = <T>(o: Partial<T>) => o as T;
-
-/** Commands, palette, shortcuts, quick open, find, config dialogs, plan meter (S9). */
-export function stubCmds(_app: App): CmdsSlice {
-  return neutral<CmdsSlice>({ palette: undefined, quickOpen: false, quickOpenQuery: "", quickOpenOwner: undefined, showFind: noop, findOpen: false, shortcutsOpen: false, settingsOpen: false, canQuickOpen: false, noteStatus: noop, openDialog: noop, openShells: noop, openSettingsGroup: noop, showQuickOpen: noop, hideQuickOpen: noop });
-}
 
 /** Addons (S10). */
 export function stubAddons(app: App): AddonsSlice {
@@ -34,7 +29,7 @@ export function stubAddons(app: App): AddonsSlice {
 
 /** Guided tour (S10). */
 export function stubGuide(_app: App): GuideSlice {
-  return neutral<GuideSlice>({ guideRun: undefined, decide: noop });
+  return neutral<GuideSlice>({ guideRun: undefined, decide: noop, startGuide: noop });
 }
 
 /** View cache (S10): no cache, the page starts as without one. */

@@ -1,5 +1,5 @@
 // The shell state, split in slices (docs: development-docs/GH-1153/shell-design.md). Every slice is built by app-<slice>.svelte.ts; slices not built yet come from app-stubs.ts.
-import type { ArtifactPreviewResult, Engine, EngineCapabilities, GitRepo, ListResult, ModelInfo, PermissionMode, PlanUsage, RecentProject, SearchHit, SessionInfo, SessionListItem, SessionState, UpdateCheckResult, Worktree, WorktreeStatusResult } from "@claude-ui/protocol";
+import type { ArtifactPreviewResult, Engine, EngineCapabilities, GitRepo, ListResult, ModelInfo, PermissionMode, PlanUsage, RecentProject, SearchHit, SessionInfo, SessionListItem, SessionState, SlashCommand, UpdateCheckResult, Worktree, WorktreeStatusResult } from "@claude-ui/protocol";
 import type { connect, ConnectionStatus, Request } from "@web/client.ts";
 import type { createSessionFollow, Effect } from "@web/session-follow.ts";
 import type { createWorkspaceLayout, WorkspaceState } from "@web/workspace-layout.ts";
@@ -38,7 +38,7 @@ import type { CardItem } from "@/chrome/notifications.types.ts";
 import type { DockedCommand, DockedSession, DropAt } from "@/chrome/dock-area.ts";
 import type { TabInfo } from "@/chrome/tabs-bar.ts";
 import type { ModelFooterProps } from "@/composer/toolbar.types.ts";
-import type { PlanProject } from "@/composer/plan-meter.types.ts";
+import type { PlanAccounts, PlanProject } from "@/composer/plan-meter.types.ts";
 import type { CloneProgress, ProjectMode } from "@/git/open-project.types.ts";
 import type { PermissionAnswer } from "@web/permission-logic.ts";
 import type { Pane } from "./pane-tabs.svelte";
@@ -294,15 +294,15 @@ export interface CmdsSlice { // S9, app-commands.svelte.ts
   palette: { start?: string } | undefined; paletteOpener: Element | null; readonly prefixOn: boolean;
   quickOpen: boolean; quickOpenQuery: string; quickOpenOwner: Owner | undefined; readonly canQuickOpen: boolean; showQuickOpen(): void; hideQuickOpen(restoreFocus: boolean): void;
   findOpen: boolean; readonly findQuery: string | undefined; readonly findReplace: boolean; showFind(withReplace?: boolean): void; hideFind(restoreFocus: boolean): void;
-  grep(cwd: string): (q: import("@/files/find-in-files.types.ts").FindQuery) => Promise<unknown>; replaceFiles(cwd: string): (r: unknown) => Promise<unknown>; undoReplace(cwd: string): (id: string, unsaved: string[]) => Promise<unknown>;
+  grep(cwd: string): (q: import("@/files/find-in-files.types.ts").FindQuery) => Promise<import("@claude-ui/protocol").FsGrepResult>; replaceFiles(cwd: string): (r: import("@/files/find-in-files.types.ts").FindReplace) => Promise<import("@claude-ui/protocol").FsReplaceResult>; undoReplace(cwd: string): (id: string, unsaved: string[]) => Promise<import("@claude-ui/protocol").FsReplaceResult>;
   shortcutsOpen: boolean; shortcutsEdit: string | undefined; closeShortcuts(): void;
   mcp: DialogOf<{ cwd: string; sessionId?: string; server?: string }>; skillsDialog: DialogOf<{ cwd: string; sessionId?: string }>;
   shellsDialog: DialogOf<{ sessionId?: string }>; plugins: DialogOf<{ cwd: string; sessionId?: string }>;
   settingsOpen: boolean; addonsOpen: boolean; openSettingsGroup(id: string): void;
   openDialog(d: import("@web/commands.ts").DialogName, arg?: string): void; openMcp(server?: string): void; openPlugins(): void; openSkills(): void; openShells(sessionId?: string): void; openResume(arg?: string): void;
-  readonly skillsCommands: unknown[]; runCommand(r: ReturnType<typeof import("@web/commands.ts").choose>): void; mcpRows(): Promise<unknown[]>;
+  readonly skillsCommands: SlashCommand[]; runCommand(r: ReturnType<typeof import("@web/commands.ts").choose>): void; mcpRows(): Promise<import("@web/palette-types.ts").PaletteItem[]>;
   resumeSearch: { text: string; seq: number } | undefined;
-  readonly planProject: PlanProject | undefined; readonly meterUsage: PlanUsage | null; readonly switcherActive: string | undefined;
+  readonly planProject: PlanProject | undefined; readonly meterSwitcher: PlanAccounts | undefined; readonly meterUsage: PlanUsage | null; readonly switcherActive: string | undefined;
   setProjectAccount(cwd: string, account: string | undefined): void; noteStatus(key: string, u: PlanUsage | null): void;
   readonly gitProject: string | undefined; readonly canWorktree: boolean;
 }

@@ -16,6 +16,8 @@
   import ShellDialogs from "./shell-dialogs.svelte";
   import ShellHeaderActions from "./shell-header-actions.svelte";
   import ShellOverlays from "./shell-overlays.svelte";
+  import ShellPickers from "./shell-pickers.svelte";
+  import ShellPrefixHint from "./shell-prefix-hint.svelte";
   import ShellMain from "./shell-main.svelte";
   import ShellMainExtra from "./shell-main-extra.svelte";
   import ShellSidebar from "./shell-sidebar.svelte";
@@ -56,7 +58,7 @@
 {#snippet headerActions()}<ShellHeaderActions />{/snippet}
 {#snippet sidebar()}<ShellSidebar />{/snippet}
 {#snippet dialogs()}<ShellDialogs />{/snippet}
-{#snippet overlays()}<ShellOverlays /><ShellConfigDialogs /><ShellFileDialogs />{/snippet}
+{#snippet overlays()}<ShellOverlays /><ShellPickers /><ShellConfigDialogs /><ShellFileDialogs /><ShellPrefixHint />{/snippet}
 {#snippet sidePanel()}<ShellDock area="side" />{/snippet}
 {#snippet terminal()}<ShellDock area="bottom" />{/snippet}
 {#snippet sideDropStrip()}<ShellDropStrip area="side" />{/snippet}

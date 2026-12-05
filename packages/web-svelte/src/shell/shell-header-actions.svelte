@@ -1,13 +1,16 @@
 <script lang="ts">
-  // The `headerActions` snippet (App.tsx 4189-4211): the theme toggle and the side panel and terminal toggles (S4). Plan meter and quick open come with S9.
+  // The `headerActions` snippet (App.tsx 4189-4211): the theme toggle and the side panel and terminal toggles (S4). The plan meter and quick open come first.
   import MonitorIcon from "@lucide/svelte/icons/monitor";
   import MoonIcon from "@lucide/svelte/icons/moon";
   import PanelLeftIcon from "@lucide/svelte/icons/panel-left";
   import PanelRightIcon from "@lucide/svelte/icons/panel-right";
+  import SearchIcon from "@lucide/svelte/icons/search";
   import SquareTerminalIcon from "@lucide/svelte/icons/square-terminal";
   import SunIcon from "@lucide/svelte/icons/sun";
   import { withKey } from "@web/shortcuts.ts";
   import { nextPref } from "@web/theme.ts";
+  import { quickOpenLabel } from "@web/quick-open-key.ts";
+  import PlanMeter from "@/composer/plan-meter.svelte";
   import KeepAwakeButton from "@/composer/keep-awake-button.svelte";
   import IconButton from "@/chrome/tabs-bar-icon-button.svelte";
   import { QUIET_PRESSED } from "@/chrome/tabs-bar";
@@ -21,8 +24,16 @@
   const ThemeIcon = $derived({ system: MonitorIcon, light: SunIcon, dark: MoonIcon }[app.ui.theme]);
 </script>
 
-<KeepAwakeButton class="max-sm:hidden" status={app.alerts.awake.status} error={app.alerts.awake.error} onToggle={app.alerts.toggleScreen} testId="keep-awake" />
+{#if app.cmds.meterUsage && app.conn.status !== "unauthorized" && app.send.shownCaps.planMeter}
+  <PlanMeter usage={app.cmds.meterUsage} project={app.cmds.planProject} switcher={app.cmds.meterSwitcher} />
+{/if}
 <!-- Below sm the tab switcher needs the width for the session name: search and theme live in the drawer. -->
+{#if app.cmds.canQuickOpen}
+  <IconButton class="max-sm:hidden" label={quickOpenLabel()} onClick={() => app.cmds.showQuickOpen()} testId="quick-open-button" command="file.open">
+    <SearchIcon />
+  </IconButton>
+{/if}
+<KeepAwakeButton class="max-sm:hidden" status={app.alerts.awake.status} error={app.alerts.awake.error} onToggle={app.alerts.toggleScreen} testId="keep-awake" />
 <IconButton class="max-sm:hidden" label={t("app.main.themeLabel", { theme: t(`app.main.theme.${app.ui.theme}`) })} onClick={() => (app.ui.theme = nextPref(app.ui.theme))} testId="theme-toggle">
   <ThemeIcon />
 </IconButton>

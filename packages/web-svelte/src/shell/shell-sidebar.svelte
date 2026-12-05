@@ -1,10 +1,12 @@
 <script lang="ts">
-  // The `sidebar` snippet, S3 complete, S8: Focus row and drawer keep-awake; the drawer search comes with S9 (App.tsx 4398-4460, below the connection badge and the error line): drawer tools, the session list, the settings button.
+  // The `sidebar` snippet, S3 complete, S8: Focus row and drawer keep-awake; drawer search (App.tsx 4398-4460, below the connection badge and the error line): drawer tools, the session list, the settings button.
   import MonitorIcon from "@lucide/svelte/icons/monitor";
   import MoonIcon from "@lucide/svelte/icons/moon";
+  import SearchIcon from "@lucide/svelte/icons/search";
   import SettingsIcon from "@lucide/svelte/icons/settings";
   import SunIcon from "@lucide/svelte/icons/sun";
   import { confirmNames } from "@web/sidebar-menus.ts";
+  import { quickOpenLabel } from "@web/quick-open-key.ts";
   import { nextPref } from "@web/theme.ts";
   import { FOCUS_TAB } from "@web/tabs.ts";
   import KeepAwakeButton from "@/composer/keep-awake-button.svelte";
@@ -21,6 +23,18 @@
 </script>
 
 <div class="flex items-center gap-2 sm:hidden" data-testid="drawer-tools">
+  {#if app.cmds.canQuickOpen}
+    <IconButton
+      label={quickOpenLabel()}
+      onClick={() => {
+        app.ui.drawer = false;
+        app.cmds.showQuickOpen();
+      }}
+      testId="drawer-quick-open"
+    >
+      <SearchIcon />
+    </IconButton>
+  {/if}
   <KeepAwakeButton status={app.alerts.awake.status} error={app.alerts.awake.error} onToggle={app.alerts.toggleScreen} testId="drawer-keep-awake" />
   <IconButton label={t("app.main.themeLabel", { theme: t(`app.main.theme.${app.ui.theme}`) })} onClick={() => (app.ui.theme = nextPref(app.ui.theme))} testId="drawer-theme">
     <ThemeIcon />

@@ -10,7 +10,6 @@ import type { SessionAction } from "@web/session-action.ts";
 import { sameRecord, sameSet } from "@web/stable.ts";
 import { tabState } from "@web/store.ts";
 import { workerState } from "@web/workers.ts";
-import { OPEN_SETTINGS_EVENT, saveGroup as saveSettingsGroup } from "@web/settings-group.ts";
 import type { CloneProgress, ProjectMode } from "@/git/open-project.types.ts";
 import { t } from "@/lib/runes/i18n.svelte";
 import type { ActionsSlice, App } from "./app-types.ts";
@@ -63,17 +62,6 @@ export function createActions(app: App): ActionsSlice {
   $effect(() => {
     if (openingProject) void app.conn.refreshList();
   });
-  // The commit box asks for Settings › Git when Generate has no OpenCode model.
-  $effect(() => {
-    const open: EventListener = (e) => {
-      const id = String((e as unknown as { detail?: string }).detail);
-      saveSettingsGroup(id);
-      app.cmds.settingsOpen = true;
-    };
-    window.addEventListener(OPEN_SETTINGS_EVENT, open);
-    return () => window.removeEventListener(OPEN_SETTINGS_EVENT, open);
-  });
-
   /** Creates a worktree of `project`'s repository and opens the new-session tab in it (prompt held until git is done). */
   async function newWorktree(project: string) {
     if (worktreeJob && !worktreeJob.error) return;
