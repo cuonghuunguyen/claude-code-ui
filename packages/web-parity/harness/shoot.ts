@@ -51,6 +51,58 @@ export async function waitReady(page: Page, allowStubs = false): Promise<void> {
   await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
 }
 
+/**
+ * Wait until the page is calm: no DOM mutation and no change of `document.activeElement` for `quietFrames` consecutive animation frames.
+ * Cause of the React flake it removes: focus effects of the app retry on rAF (autofocus of the prompt vs a dialog taking focus: focus ring on the composer or on the menu button that gets focus back),
+ * and `useSmoothText` reveals streamed text frame by frame in real time (`performance.now`, not the fixed clock). Both end after a few frames, but a shot taken earlier catches a random stage.
+ * The cap only bounds scenes that mutate forever; hitting it is not an error.
+ */
+export async function settleUi(page: Page, quietFrames = 30, maxMs = 5000): Promise<void> {
+  await page.evaluate(
+    ({ quiet, max }) =>
+      new Promise<void>((resolve) => {
+        let dirty = true;
+        const mo = new MutationObserver(() => { dirty = true; });
+        mo.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+        let active = document.activeElement;
+        let calm = 0;
+        const t0 = performance.now();
+        const frame = () => {
+          if (document.activeElement !== active) { active = document.activeElement; dirty = true; }
+          calm = dirty ? 0 : calm + 1;
+          dirty = false;
+          if (calm >= quiet || performance.now() - t0 > max) { mo.disconnect(); resolve(); } else requestAnimationFrame(frame);
+        };
+        requestAnimationFrame(frame);
+      }),
+    { quiet: quietFrames, max: maxMs },
+  );
+}
+
+/**
+ * Force a full repaint and re-raster of the page: toggle `opacity: 0.999` on <html> for two frames (no layout change, no focus or DOM effect).
+ * Cause it removes: with identical DOM, layout (all element rects equal), CSS and focus, fresh loads of the same scene differ by +-1..6 levels on rounded-corner AA of focus rings and on glyph edges
+ * (`chrome-sidebar-search` dark desktop: 1 px at the input ring corner, two states in 20 loads; `chrome-dialog-mcp` light desktop: composer behind the scrim, 3 states in 20 loads).
+ * A page screenshotted five times over 3 s is stable, so the state is fixed at load: Chromium partial raster re-rasterizes only the invalidated rect of a tile (focus change, caret, late layout) and AA at the edge of that rect depends on the order of invalidations.
+ * `--disable-partial-raster` gives one hash in 10 of 10 loads of both scenes; the toggle gives the same two hashes in 14 of 14 loads each (a viewport resize does not: it still leaves 2 states).
+ * Must run last, after the page is calm: a later invalidation would partially raster again.
+ */
+export async function resetRaster(page: Page): Promise<void> {
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        const el = document.documentElement;
+        const old = el.style.opacity;
+        const frames = (n: number, then: () => void) => requestAnimationFrame(() => (n > 1 ? frames(n - 1, then) : then()));
+        el.style.opacity = "0.999";
+        frames(2, () => {
+          el.style.opacity = old;
+          frames(2, resolve);
+        });
+      }),
+  );
+}
+
 export async function openScene(page: Page, scene: string, o: ShootOptions = {}): Promise<void> {
   if (process.env.PARITY_DEBUG) { page.on("console", (m) => console.log("[page]", m.type(), m.text().slice(0, 200))); page.on("pageerror", (e) => console.log("[pageerror]", e.message.slice(0, 300))); }
   await page.setViewportSize(VIEWPORTS[o.viewport ?? "desktop"]);
@@ -63,6 +115,8 @@ export async function openScene(page: Page, scene: string, o: ShootOptions = {})
   }
   await waitReady(page, o.allowStubs);
   await o.steps?.(page);
+  await settleUi(page);
+  await resetRaster(page);
 }
 
 export async function shoot(page: Page, scene: string, o: ShootOptions = {}, info?: TestInfo): Promise<void> {

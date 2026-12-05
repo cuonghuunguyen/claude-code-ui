@@ -3,11 +3,14 @@ import type { Page } from "@playwright/test";
 import { DEMO, listDir } from "../../../../docs/site/shots/demo.ts";
 import { openPane, sceneMap, widenSide, wsScene, type WsState } from "./base.ts";
 
+// The git marks arrive on a 300 ms timer after the tree shows and add an sr-only ", contains changes" / ", modified" suffix to the row names.
+// Wait for them first so every step meets the settled names, and match the name with or without that suffix (and the aria-hidden M/U badge text that precedes it).
 const open = async (page: Page) => {
   await openPane(page, "files");
   await widenSide(page);
+  await page.getByRole("treeitem").filter({ hasText: /contains changes/ }).first().waitFor();
 };
-const row = (page: Page, name: string) => page.getByRole("treeitem").filter({ hasText: new RegExp(`^${name}$`) }).first();
+const row = (page: Page, name: string) => page.getByRole("treeitem").filter({ hasText: new RegExp(`^${name.replace(/\./g, "\\.")}[MU]?(, .*)?$`) }).first();
 const expand = async (page: Page) => {
   await open(page);
   await row(page, "src").click();
