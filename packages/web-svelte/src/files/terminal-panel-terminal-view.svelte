@@ -180,15 +180,18 @@
   });
 
   // Attach on mount and after every reconnect: the reply precedes the live output on the socket.
+  // A new xterm (or a status change) attaches again while an older reply is pending: only the newest reply replays, an older one would write after the reset and double the output.
+  let attachSeq = 0;
   $effect(() => {
     const s = status;
     const v0 = term;
     if (s !== "connected" || !v0) return;
+    const seq = ++attachSeq;
     untrack(() =>
       client.request<TerminalAttachResult>({ type: "terminal.attach", terminalId: id }).then(
         ({ buffer }) => {
           const v = term;
-          if (!v) return;
+          if (!v || seq !== attachSeq) return;
           v.t.reset();
           if (buffer) v.t.write(buffer);
           // The daemon's size may be another browser's: send this view's.
@@ -242,7 +245,7 @@
       </div>
     {/snippet}
   </ContextMenuTrigger>
-  <ContextMenuContent positionerClass="z-50" class={POPUP} aria-label={t("files.terminal.menu")} data-testid="terminal-menu" finalFocus={false}>
+  <ContextMenuContent positionerClass="z-50" side="right" align="start" sideOffset={2} alignOffset={-5} collisionPadding={5} class={POPUP} aria-label={t("files.terminal.menu")} data-testid="terminal-menu" finalFocus={false}>
     <ContextMenuItem class={ITEM} disabled={!ctxSel} data-testid="terminal-menu-copy" onclick={copy}>{t("files.terminal.copy")}</ContextMenuItem>
     <ContextMenuItem class={ITEM} disabled={!canPaste} title={canPaste ? undefined : t("files.terminal.pasteUnavailable")} data-testid="terminal-menu-paste" onclick={paste}>{t("files.terminal.paste")}</ContextMenuItem>
     {#if onSend}

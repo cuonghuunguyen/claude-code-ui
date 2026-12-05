@@ -21,7 +21,7 @@
 {:else}
   <ContextMenu>
     <ContextMenuTrigger {child} {...key} />
-    <ContextMenuContent positionerClass="z-50" class={cn(POPUP, "max-w-[calc(100vw-2rem)]", className)}>
+    <ContextMenuContent positionerClass="z-50" side="right" align="start" sideOffset={2} alignOffset={-5} collisionPadding={5} class={cn(POPUP, "max-w-[calc(100vw-2rem)]", className)}>
       {#if onMention}
         <ContextMenuItem class={ITEM} onclick={onMention} data-testid="row-mention">
           {t("files.menu.mention")}
