@@ -3,50 +3,15 @@
 // A member the stubs of earlier slices do not read is left out (undefined at run time); the slice that builds it adds the whole member list.
 import { EMPTY_ADDONS } from "@web/addons.ts";
 import { loadLayout } from "@web/layout.ts";
-import { loadAutoClose } from "@web/tab-cleanup.ts";
-import { loadTabCompact, loadTabGrouping } from "@web/tab-grouping.ts";
-import { displayTitle } from "@web/sessions.ts";
 import { engineOf, type SessionListItem } from "@claude-ui/protocol";
 import { quickCompactGate, tabState } from "@web/store.ts";
 import { titleLoading } from "@web/optimistic.ts";
 import { workerState } from "@web/workers.ts";
-import { NEW_TAB } from "@web/tabs.ts";
-import { t } from "@/lib/runes/i18n.svelte";
-import type { App, ActionsSlice, AddonsSlice, AlertsSlice, AsidesSlice, CacheSlice, CmdsSlice, DocksSlice, GuideSlice, PaneTabSlice, PanelsSlice, SplitSlice, TabsSlice, TermSlice } from "./app-types.ts";
+import type { App, ActionsSlice, AddonsSlice, AlertsSlice, AsidesSlice, CacheSlice, CmdsSlice, DocksSlice, GuideSlice, PaneTabSlice, PanelsSlice, SplitSlice, TermSlice } from "./app-types.ts";
 
 const noop = () => {};
 /** A slice with the members the earlier slices read; the rest is undefined until its slice is built. */
 const neutral = <T>(o: Partial<T>) => o as T;
-
-/** Tabs (S2): the strip shows the title, project and state of each tab; no groups, no unread marks, no close variants. */
-export function stubTabs(app: App): TabsSlice {
-  const tabLabel = (id: string) => app.ws.ownerTitle(id);
-  return neutral<TabsSlice>({
-    grouping: loadTabGrouping(),
-    compact: loadTabCompact(),
-    autoClose: loadAutoClose(),
-    mergeOn: false,
-    tabMerge: undefined,
-    keysFinal: false,
-    seen: {},
-    unread: new Set<string>(),
-    revealSeq: 0,
-    groupOfTab: () => "",
-    tabLabel,
-    tabInfo(id) {
-      if (id === NEW_TAB) return { title: t("app.main.newSession"), unread: false, titleLoading: !!app.send.optimistic[NEW_TAB]?.length };
-      const s = app.ws.sessionOf(id);
-      const item = app.conn.list.find((l) => l.id === id);
-      const raw = item?.title || app.conn.titles[id] || "Untitled";
-      return { title: displayTitle(raw), titleLoading: titleLoading(raw, app.send.prompted.has(id)), cwd: s?.cwd, group: "", engine: engineOf(s ?? {}), state: tabState(app.conn.views[id]) ?? s?.state, unread: false, archived: item?.archived, transcript: item?.transcript };
-    },
-    askDirtyFiles: (ids) => ids,
-    closeFromList: (id) => void app.ws.close(id),
-    reopen: undefined,
-    togglePin: noop,
-    revealTab: noop,
-  });
-}
 
 /** Session actions, projects, worktrees, workers (S3): the sidebar rows read the live state; no dialogs. */
 export function stubActions(app: App): ActionsSlice {
@@ -123,7 +88,7 @@ export function stubPanels(_app: App): PanelsSlice {
 
 /** Pane tabs in the main area (S5). */
 export function stubPaneTab(_app: App): PaneTabSlice {
-  return neutral<PaneTabSlice>({ artTitles: {}, fileFocus: undefined, openArtifactTab: () => "", openByPath: async () => {} });
+  return neutral<PaneTabSlice>({ artTitles: {}, fileFocus: undefined, openArtifactTab: () => "", openByPath: async () => {}, focusTabOf: noop, moveToFiles: noop, moveToArtifacts: noop, revealInFiles: noop });
 }
 
 /** Terminal (S5). */
@@ -133,7 +98,7 @@ export function stubTerm(_app: App): TermSlice {
 
 /** Docks and drag and drop (S6). */
 export function stubDocks(_app: App): DocksSlice {
-  return neutral<DocksSlice>({ drag: undefined, dropAt: undefined, stripDrag: undefined, stripOver: false, sideEl: null, bottomEl: null, dockedVisible: [], dockedHere: () => [], dockCtl: () => ({ viewer: noop, plan: noop, link: noop, quote: noop }) });
+  return neutral<DocksSlice>({ drag: undefined, dropAt: undefined, stripDrag: undefined, stripOver: false, sideEl: null, bottomEl: null, dockedVisible: [], dockedHere: () => [], move: () => undefined, dockSession: noop, dockCtl: () => ({ viewer: noop, plan: noop, link: noop, quote: noop }) });
 }
 
 /** Split view (S6): the active tab shows alone. */

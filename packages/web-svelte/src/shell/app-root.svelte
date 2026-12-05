@@ -9,6 +9,7 @@
   import { AvatarColors, OpenExternalContext, QuickCompactSourceContext, SideLabel, SideState, VisualizeContext, VisualizeReadContext } from "@/lib/context";
   import { AppContext } from "./app-context.ts";
   import { createApp } from "./app.svelte.ts";
+  import ShellDialogs from "./shell-dialogs.svelte";
   import ShellHeaderActions from "./shell-header-actions.svelte";
   import ShellMain from "./shell-main.svelte";
   import ShellMainExtra from "./shell-main-extra.svelte";
@@ -46,6 +47,7 @@
 {#snippet tabs()}<ShellTabs />{/snippet}
 {#snippet headerActions()}<ShellHeaderActions />{/snippet}
 {#snippet sidebar()}<ShellSidebar />{/snippet}
+{#snippet dialogs()}<ShellDialogs />{/snippet}
 {#snippet main()}<ShellMain />{/snippet}
 {#snippet mainExtra()}<ShellMainExtra />{/snippet}
 {#snippet toasts()}<ShellToasts />{/snippet}
@@ -86,6 +88,7 @@
     {headerActions}
     {sidebar}
     {main}
+    {dialogs}
     {mainExtra}
     {pairing}
     {toasts}

@@ -159,7 +159,7 @@ export interface TabsSlice { // S2, app-tabs.svelte.ts
   dirtyFileCount(ids: string[]): number; askDirtyFiles(ids: string[]): string[];
   tabFacts(): TabFacts[]; cleanUp(rule: CleanupRule, scope?: string[]): void; cleanupInfo(scope?: string[]): ReturnType<typeof cleanupMenu>;
   tabCommand(id: string, c: TabCommand): void; togglePin(id: string): void; revealTab(id: string): void;
-  reopenClosed(): void; readonly reopen: string | undefined;
+  reopenClosed(): void; readonly reopen: ReturnType<typeof import("@web/workspace-layout.ts").reopenable>;
 }
 
 export interface ActionsSlice { // S3, app-actions.svelte.ts

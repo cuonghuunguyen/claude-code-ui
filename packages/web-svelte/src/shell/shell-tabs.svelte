@@ -1,10 +1,16 @@
 <script lang="ts">
-  // The `tabs` snippet: the tabs bar in the titlebar (App.tsx 4119-4188). Close variants, cleanup and the tab menu commands come with the tabs slice, split and drops with the docks.
+  // The `tabs` snippet: the tabs bar in the titlebar (App.tsx 4119-4188). Drops come with the docks.
   import { kindOf } from "@web/pane-ref.ts";
+  import { otherGroupTargets } from "@web/tabs.ts";
+  import { canSplit } from "@web/workspace-layout.ts";
   import TabsBar from "@/chrome/tabs-bar.svelte";
   import { useApp } from "./app-context.ts";
 
   const app = useApp();
+  const split = $derived(app.ws.split);
+  const splitShown = $derived(
+    split && app.split.splitShown ? { id: split.ids[1 - split.at]!, dir: split.dir, n: 2 - split.at } : split && app.split.splitCramped ? { id: split.ids[1 - split.at]!, dir: split.dir, n: 2 - split.at, hidden: true } : undefined,
+  );
 </script>
 
 <TabsBar
@@ -23,8 +29,15 @@
   onMove={(from, to) => void app.ws.store.dispatch({ type: "move", from, to })}
   onMoveGroup={(cwd, by) => void app.ws.store.dispatch({ type: "moveGroup", key: cwd, by })}
   onMoveGroupTo={(from, to) => void app.ws.store.dispatch({ type: "moveGroupTo", from, to })}
+  onCloseGroup={(key, ids) => app.tabs.requestCloseGroup(key, ids)}
+  onCloseOtherGroups={(key) => app.tabs.closeSeveral(otherGroupTargets(app.ws.strip, app.ws.pinnedSet, (id) => app.tabs.groupOfTab(id), key))}
+  onTabCommand={(id, c) => app.tabs.tabCommand(id, c)}
+  cleanupMenu={(scope) => app.tabs.cleanupInfo(scope)}
+  onCleanup={(rule, scope) => app.tabs.cleanUp(rule, scope)}
   canReopen={!!app.tabs.reopen}
   pinned={app.ws.pinnedSet}
+  canSplit={app.ws.lg ? (id) => canSplit(app.ws.lay, id, "row") : undefined}
+  {splitShown}
   onNew={() => app.send.newSession()}
   home={app.ui.sidebar}
   onHome={() => (app.ui.sidebar = !app.ui.sidebar)}
