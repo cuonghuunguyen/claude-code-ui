@@ -4,16 +4,11 @@
 import { EMPTY_ADDONS, type AddonApi } from "@web/addons.ts";
 import { loadDraft, saveDraft } from "@web/drafts.ts";
 import { announceDraft } from "@web/use-draft.ts";
-import type { App, AddonsSlice, AlertsSlice, CacheSlice, CmdsSlice, GuideSlice } from "./app-types.ts";
+import type { App, AddonsSlice, CacheSlice, CmdsSlice, GuideSlice } from "./app-types.ts";
 
 const noop = () => {};
 /** A slice with the members the earlier slices read; the rest is undefined until its slice is built. */
 const neutral = <T>(o: Partial<T>) => o as T;
-
-/** Notifications, Focus page, attention, push, keep awake, recommendations (S8). */
-export function stubAlerts(_app: App): AlertsSlice {
-  return neutral<AlertsSlice>({ focusSel: undefined, waitingN: 0, everWaiting: false, inApp: false, cards: [], cardItems: [], pushOn: false, rec: undefined, effect: noop, tabOpened: noop, offerKeepAwake: noop, offerPush: () => false, noteSlept: noop });
-}
 
 /** Commands, palette, shortcuts, quick open, find, config dialogs, plan meter (S9). */
 export function stubCmds(_app: App): CmdsSlice {

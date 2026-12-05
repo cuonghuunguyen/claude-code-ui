@@ -20,6 +20,7 @@
   import ShellMainExtra from "./shell-main-extra.svelte";
   import ShellSidebar from "./shell-sidebar.svelte";
   import ShellTabs from "./shell-tabs.svelte";
+  import ShellStatus from "./shell-status.svelte";
   import ShellToasts from "./shell-toasts.svelte";
 
   const app = createApp();
@@ -63,6 +64,7 @@
 {#snippet main()}<ShellMain />{/snippet}
 {#snippet mainExtra()}<ShellMainExtra />{/snippet}
 {#snippet toasts()}<ShellToasts />{/snippet}
+{#snippet status()}<ShellStatus />{/snippet}
 {#snippet pairing()}
   {#await import("@/chrome/pairing-form.svelte")}
     <PaneFallback />
@@ -123,5 +125,6 @@
     {bottomDropStrip}
     {pairing}
     {toasts}
+    {status}
   />
 </Slots>

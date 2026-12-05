@@ -284,6 +284,9 @@ export interface AlertsSlice { // S8, app-alerts.svelte.ts
   rec: ToastState | undefined;
   effect(f: Effect): void;                                             // notify / offerPush / offerContextBreakdown of perform()
   tabOpened(): void; offerKeepAwake(): void; offerPush(): boolean; noteSlept(): void;
+  quickCompactFacts(id: string): { supported: boolean; running: boolean; row: boolean }; showQuickCompact(sessionId: string): void;
+  nextWaitingId(): string | undefined;                                  // the "next waiting" command (3713)
+  openFocus(requestId?: string): void;                                  // opens the Focus tab with the request selected
 }
 
 export interface CmdsSlice { // S9, app-commands.svelte.ts

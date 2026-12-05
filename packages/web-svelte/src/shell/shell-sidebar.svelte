@@ -1,11 +1,14 @@
 <script lang="ts">
-  // The `sidebar` snippet, S3 complete except the Focus row (S8) and the drawer search and keep-awake (S8, S9) (App.tsx 4398-4460, below the connection badge and the error line): drawer tools, the session list, the settings button.
+  // The `sidebar` snippet, S3 complete, S8: Focus row and drawer keep-awake; the drawer search comes with S9 (App.tsx 4398-4460, below the connection badge and the error line): drawer tools, the session list, the settings button.
   import MonitorIcon from "@lucide/svelte/icons/monitor";
   import MoonIcon from "@lucide/svelte/icons/moon";
   import SettingsIcon from "@lucide/svelte/icons/settings";
   import SunIcon from "@lucide/svelte/icons/sun";
   import { confirmNames } from "@web/sidebar-menus.ts";
   import { nextPref } from "@web/theme.ts";
+  import { FOCUS_TAB } from "@web/tabs.ts";
+  import KeepAwakeButton from "@/composer/keep-awake-button.svelte";
+  import FocusRow from "@/chrome/focus-page-focus-row.svelte";
   import IconButton from "@/chrome/tabs-bar-icon-button.svelte";
   import SessionList from "@/chrome/sidebar.svelte";
   import { t, locale } from "@/lib/runes/i18n.svelte";
@@ -18,11 +21,13 @@
 </script>
 
 <div class="flex items-center gap-2 sm:hidden" data-testid="drawer-tools">
+  <KeepAwakeButton status={app.alerts.awake.status} error={app.alerts.awake.error} onToggle={app.alerts.toggleScreen} testId="drawer-keep-awake" />
   <IconButton label={t("app.main.themeLabel", { theme: t(`app.main.theme.${app.ui.theme}`) })} onClick={() => (app.ui.theme = nextPref(app.ui.theme))} testId="drawer-theme">
     <ThemeIcon />
   </IconButton>
 </div>
 {#if app.conn.status !== "unauthorized"}
+  <FocusRow count={app.alerts.waitingN} active={app.ws.activeId === FOCUS_TAB} onOpen={() => app.ws.open(FOCUS_TAB)} />
   <!-- The list renders its text at init: a language change remounts it (React `memo` + `key={locale}`). -->
   {#key loc.locale}
     <SessionList

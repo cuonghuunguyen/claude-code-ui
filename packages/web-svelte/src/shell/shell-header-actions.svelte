@@ -1,5 +1,5 @@
 <script lang="ts">
-  // The `headerActions` snippet (App.tsx 4189-4211): the theme toggle and the side panel and terminal toggles (S4). Plan meter, quick open and keep awake come with their slices.
+  // The `headerActions` snippet (App.tsx 4189-4211): the theme toggle and the side panel and terminal toggles (S4). Plan meter and quick open come with S9.
   import MonitorIcon from "@lucide/svelte/icons/monitor";
   import MoonIcon from "@lucide/svelte/icons/moon";
   import PanelLeftIcon from "@lucide/svelte/icons/panel-left";
@@ -8,6 +8,7 @@
   import SunIcon from "@lucide/svelte/icons/sun";
   import { withKey } from "@web/shortcuts.ts";
   import { nextPref } from "@web/theme.ts";
+  import KeepAwakeButton from "@/composer/keep-awake-button.svelte";
   import IconButton from "@/chrome/tabs-bar-icon-button.svelte";
   import { QUIET_PRESSED } from "@/chrome/tabs-bar";
   import { keymap } from "@/lib/runes/keymap.svelte";
@@ -20,6 +21,7 @@
   const ThemeIcon = $derived({ system: MonitorIcon, light: SunIcon, dark: MoonIcon }[app.ui.theme]);
 </script>
 
+<KeepAwakeButton class="max-sm:hidden" status={app.alerts.awake.status} error={app.alerts.awake.error} onToggle={app.alerts.toggleScreen} testId="keep-awake" />
 <!-- Below sm the tab switcher needs the width for the session name: search and theme live in the drawer. -->
 <IconButton class="max-sm:hidden" label={t("app.main.themeLabel", { theme: t(`app.main.theme.${app.ui.theme}`) })} onClick={() => (app.ui.theme = nextPref(app.ui.theme))} testId="theme-toggle">
   <ThemeIcon />
