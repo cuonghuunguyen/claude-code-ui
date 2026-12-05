@@ -70,7 +70,9 @@
         }),
       ];
       const dk = isDark.current;
-      const parkedState = readOnly ? undefined : store?.takeParked(p);
+      // Read once: the cleanup runs after the tab closed, when the prop getter (the closed tab) no longer resolves.
+      const ro = !!readOnly;
+      const parkedState = ro ? undefined : store?.takeParked(p);
       const v = new EditorView({
         parent,
         ...(parkedState
@@ -85,7 +87,7 @@
                 languageC.of([]),
                 chrome,
                 darkC.of(EditorView.darkTheme.of(dk)),
-                readOnly ? EditorState.readOnly.of(true) : [],
+                ro ? EditorState.readOnly.of(true) : [],
                 tabbable ? EditorView.contentAttributes.of({ tabindex: "0", "aria-label": `${baseName(p)}, read-only` }) : [],
               ],
             }),
@@ -101,7 +103,7 @@
       loadLanguage(p)?.then((l) => live && v.dispatch({ effects: languageC.reconfigure(l) }));
       return () => {
         live = false;
-        if (!readOnly) store?.park(p, v.state);
+        if (!ro) store?.park(p, v.state);
         v.destroy();
         if (view === v) view = undefined;
         if (viewRef.current === v) viewRef.current = undefined;

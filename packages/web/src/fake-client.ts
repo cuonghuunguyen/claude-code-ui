@@ -15,6 +15,8 @@ export type FakeDaemon = {
   replies: Record<string, unknown | ((req: Req) => unknown)>;
   /** Server messages pushed once the connection is open, in order. */
   events?: ServerMessage[];
+  /** Hold the connection in this status instead of opening it (the badge and pairing states); no event is pushed. */
+  status?: Exclude<Parameters<NonNullable<Opts["onStatus"]>>[0], "connected">;
 };
 
 let data: FakeDaemon | undefined;
@@ -30,7 +32,7 @@ export function useFakeDaemon(d: FakeDaemon): void {
 
 export function connect(opts: Opts): Client {
   if (!data) throw new Error("fake daemon: call useFakeDaemon() before the app connects");
-  const { replies, events = [] } = data;
+  const { replies, events = [], status } = data;
   const warned = new Set<string>();
   const fs = new Set<(m: Extract<ServerMessage, { type: "fs.changed" }>) => void>();
   const terminal = new Set<(m: Extract<ServerMessage, { type: "terminal.output" | "terminal.exit" }>) => void>();
@@ -51,6 +53,11 @@ export function connect(opts: Opts): Client {
   };
 
   queueMicrotask(() => {
+    if (status) {
+      opts.onStatus?.(status);
+      setTimeout(markEmitted, 200);
+      return;
+    }
     opts.onStatus?.("connected");
     opts.onOpen?.(undefined);
     // After the app's startup requests, so an event lands on a subscribed view.

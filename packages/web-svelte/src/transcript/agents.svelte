@@ -21,9 +21,9 @@
   let { view, current, onOpen, side = "top" }: Props = $props();
   let open = $state(false);
   const all = $derived(wholeParts(view).filter((p): p is Run => p.type === "subagent"));
-  // Read as `ctx.links` each time: a provider whose links change gives a getter (the context value is set once).
+  // The links change while a session runs: the context is a Ref, read as `ctx.current` each time.
   const ctx = AgentLinksContext.get();
-  const links = $derived(ctx.links);
+  const links = $derived(ctx.current.links);
   // Another session's tab hides this pane (Activity), which would freeze the closing popup: it opens that tab once the map is closed.
   let target: string | undefined;
   const running = $derived(all.filter(isRunning).length + links.workers.filter((w) => w.state === "running").length);
@@ -41,7 +41,7 @@
       if (o || !target) return;
       const id = target;
       target = undefined;
-      ctx.onOpenSession(id);
+      ctx.current.onOpenSession(id);
     }}
   >
     <PopoverTrigger aria-label={label} title={label} data-testid="agents-button" class={`${GHOST} flex shrink-0 items-center`}>

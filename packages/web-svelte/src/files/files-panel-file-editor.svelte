@@ -313,7 +313,7 @@
               data-testid="md-preview"
               class={`min-h-0 min-w-0 flex-1 overflow-auto px-4 py-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset ${view === "split" ? "border-l" : ""}`}
             >
-              <MessageResponse mode="static" children={previewDoc} {...FILE_LINK_PROPS} />
+              <MessageResponse mode="static" tableMaxHeight={0} children={previewDoc} {...FILE_LINK_PROPS} />
             </div>
           {/if}
         </div>

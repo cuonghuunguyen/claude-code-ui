@@ -13,8 +13,8 @@
   import MultiFileDiff from "@/files/diffs.svelte";
   import { colorTheme } from "@/lib/runes/theme.svelte";
   import { t } from "@/lib/runes/i18n.svelte";
-  import KindBadge from "./git-graph-panel-kind-badge.svelte";
-  import StatsText from "./git-graph-panel-stats-text.svelte";
+  import KindBadge from "./changes-panel-kind-badge.svelte";
+  import StatsText from "./changes-panel-stats-text.svelte";
 
   type Sides = { before: string; after: string };
   let { file: f, load, loadKey, back, dark, narrow, onBack }: { file: GitFileChange; load: () => Promise<Sides>; loadKey: string; back: string; dark: boolean; narrow: boolean; onBack: () => void } = $props();

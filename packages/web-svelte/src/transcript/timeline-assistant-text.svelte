@@ -3,7 +3,7 @@
   import { smoothText } from "@/lib/runes/smooth.svelte";
   import MessageResponse from "@/markdown/message-response.svelte";
   import QuoteAction from "./quote-button-quote-action.svelte";
-  import { FILE_LINK_PROPS } from "./timeline-file-link-props.ts";
+  import { FILE_LINK_PROPS } from "@/files/file-links";
 
   let { text, streaming }: { text: string; streaming: boolean } = $props();
   const smooth = smoothText(() => text, () => streaming);

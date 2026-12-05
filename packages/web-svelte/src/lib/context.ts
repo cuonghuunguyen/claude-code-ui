@@ -74,7 +74,7 @@ export const QuoteContext = context<(quote: string) => void>("Quote");
 export type QuickCompactSource = { open: (id: string) => void; title: (id: string) => string | undefined };
 export const QuickCompactSourceContext = context<QuickCompactSource>("QuickCompactSource");
 export const OpenRunContext = context<(id?: string) => void>("OpenRun");
-export const AgentLinksContext = context<{ links: AgentLinks; onOpenSession: (id: string) => void }>("AgentLinks", { links: { workers: [], closed: [] }, onOpenSession: () => {} });
+export const AgentLinksContext = context<Ref<{ links: AgentLinks; onOpenSession: (id: string) => void }>>("AgentLinks", constant({ links: { workers: [], closed: [] }, onOpenSession: () => {} }));
 
 // --- artifacts ---
 export type ArtifactPreviewLoader = (partId: string) => Promise<unknown>;

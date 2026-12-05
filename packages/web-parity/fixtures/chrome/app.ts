@@ -1,4 +1,4 @@
-// Spec screen "app": no projects, update banner, stale toast, toast stack. (Pairing form and connection badge need harness support: see RESULT.)
+// Spec screen "app": no projects, update banner, stale toast, toast stack.
 import type { Part } from "@claude-ui/protocol";
 import { MIN, NOW, session, userText } from "../common.ts";
 import { base, sessions, type Shot } from "./base.ts";
@@ -37,4 +37,7 @@ export const appShots: Shot[] = [
       await page.getByTestId("notification").first().waitFor();
     },
   },
+  { name: "chrome-app-pairing-form", scene: { ...base(), connection: "unauthorized" }, steps: async (page) => void (await page.getByTestId("pairing-needed").waitFor()) },
+  { name: "chrome-app-badge-connecting", scene: { ...base(), connection: "reconnecting" }, viewports: ["desktop"], steps: async (page) => void (await page.getByTestId("connection-status").waitFor()) },
+  { name: "chrome-app-badge-offline", scene: { ...base(), connection: "offline" }, viewports: ["desktop"], steps: async (page) => void (await page.getByTestId("connection-status").waitFor()) },
 ];

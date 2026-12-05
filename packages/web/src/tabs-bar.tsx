@@ -28,6 +28,9 @@ import { useOpenExternal } from "./open-external-menu-react.ts";
 import { kindLabel, type PaneKind } from "./pane-ref.ts";
 import { FileIcon } from "./file-icon.tsx";
 import { t as tt } from "./i18n.ts";
+import { ICON_BUTTON } from "./icon-button.ts";
+
+export { ICON_BUTTON };
 import { useT } from "./i18n-react.ts";
 import { LoaderMark } from "./slots.tsx";
 import { count, offer } from "./recommendations.ts";
@@ -1354,9 +1357,6 @@ function Tab({
   );
 }
 
-/** The look of an icon button; `aria-disabled` keeps it focusable and its tooltip readable. */
-export const ICON_BUTTON =
-  "grid size-7 shrink-0 cursor-pointer place-items-center max-md:size-11 pointer-coarse:size-11 rounded-md text-faint outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-secondary aria-pressed:text-foreground aria-pressed:shadow-[inset_0_-2px_0_var(--foreground)] aria-expanded:bg-secondary aria-expanded:text-foreground aria-expanded:shadow-[inset_0_-2px_0_var(--foreground)] [&_svg]:size-4 aria-disabled:cursor-default aria-disabled:opacity-50 aria-disabled:hover:bg-transparent aria-disabled:hover:text-faint";
 
 /** Quiet pressed state of the aria-pressed toggles (sidebar, titlebar terminal, side panel header terminal; not the aria-expanded side panel toggle): no fill, no shadow, faint icon; hover shows the accent. */
 export const QUIET_PRESSED =

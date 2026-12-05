@@ -23,6 +23,8 @@ export type Scene = {
   worktrees?: ListResult["worktrees"];
   /** Replies by request type, over the defaults in demo.ts; a function gets the request. Unknown types resolve `{}` with a console warning. */
   replies?: Record<string, unknown | ((req: { type: string; [k: string]: unknown }) => unknown)>;
+  /** Hold the daemon connection in this status (default: connected): the connection badge and the pairing form. */
+  connection?: "reconnecting" | "offline" | "unauthorized";
   /** Server messages pushed once the connection is open, in order. */
   events?: ServerMessage[];
   /** Shell output a terminal attach replays, by terminal id; the scene's `terminal.list` reply comes from the keys. */

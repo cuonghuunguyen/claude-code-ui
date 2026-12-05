@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { cn } from "@web/lib/utils";
   import { isImeKey } from "@web/ime.ts";
   import { t } from "@/lib/runes/i18n.svelte";
@@ -11,7 +12,8 @@
    * `fromMenu`: opened by a menu item, whose closing returns the focus (a blur right away is that, not the user); a double-click edit ends on any blur.
    */
   let { title, onDone, class: className, fromMenu }: { title: string; onDone: (title: string | undefined) => void; class?: string; fromMenu?: boolean } = $props();
-  let value = $state(title);
+  // The editor starts from the title at mount; later title changes do not overwrite what is typed.
+  let value = $state(untrack(() => title));
   // Enter unmounts the input, whose blur would then save a second time.
   let done = false;
   const mountedAt = performance.now();

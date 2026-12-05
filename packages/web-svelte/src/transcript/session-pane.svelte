@@ -422,7 +422,7 @@
   AllowDeniedContext.set(given(() => onAllowDenied, () => forward(() => onAllowDenied)));
   AlwaysAllowDeniedContext.set(given(() => onAlwaysAllowDenied, () => forward(() => onAlwaysAllowDenied)));
   LocalSettingsFileContext.set(given(() => onLocalSettingsFile, () => forward(() => onLocalSettingsFile)));
-  AgentLinksContext.set({ get links() { return links; }, get onOpenSession() { return onOpenSession; } });
+  AgentLinksContext.set({ get current() { return { links, onOpenSession }; } });
 </script>
 
 {#snippet modePicker()}

@@ -12,10 +12,13 @@ Foundation stubs with final typed props. Owner area replaces the body; may add p
 | transcript/tool-card-input-diff.svelte | tool-card.tsx | InputDiff | tool, input, fallback, diffStyle, fileHeader | git: changes-panel, composer: permission, files: viewer-dialog |
 | transcript/run-card.svelte | run-card.tsx | RunCard | id, label, summary, status, model, usage, elapsed, … (18) | shell (App) |
 | transcript/run-card-fork-card.svelte | run-card.tsx | ForkCard | part, awaiting, run, text, onOpen | shell (App) |
+| transcript/run-card-inline-step.svelte | run-card.tsx | InlineStep | children | transcript: run-card |
 | transcript/run-card-inline-task-card.svelte | run-card.tsx | InlineTaskCard | call, result, awaiting, run | transcript: tool-card |
 | transcript/todo-dock.svelte | todo-dock.tsx | TodoDock | items, className | shell (App) |
 | transcript/todo-dock-mark.svelte | todo-dock.tsx | Mark | status | chrome: focus-page, transcript: tool-card |
 | transcript/agents.svelte | agents.tsx | AgentsButton | view, current, onOpen, side | shell (App) |
+| transcript/agents-not-promptable.svelte | agents.tsx | NotPromptable | view, run, onOpen, onStop, stopping, error | shell (App) |
+| transcript/agents-agent-tree.svelte | agents.tsx | AgentTree | view, current, links, onOpen, onOpenSession, onClose | transcript: agents |
 | transcript/agents-subagent-bar.svelte | agents.tsx | SubagentBar | view, run, onOpen | shell (App) |
 | transcript/back-panel.svelte | back-panel.tsx | BackPanel | sessionId, mark, stale, gone, held, request, onNotice, … (8) | shell (App) |
 | transcript/back-panel-back-button.svelte | back-panel.tsx | BackButton | partId, marked, onMark, onGo | shell (App) |

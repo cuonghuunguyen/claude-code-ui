@@ -11,13 +11,7 @@ export const short = (ref: string) => ref.replace(/^refs\/(heads|remotes|tags)\/
 export const DATETIME: Intl.DateTimeFormatOptions = { year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric" };
 export const when = (c: { time: number }) => (Date.now() / 1000 - c.time < 7 * 86400 ? timeAgo(c.time * 1000) : dateFormat().format(new Date(c.time * 1000)));
 /** Same as the changes pane's diff style choice (no toggle here). */
-export const storedStyle = (): "unified" | "split" => {
-  try {
-    return localStorage.getItem("claude-ui.diffStyle") === "unified" ? "unified" : "split";
-  } catch {
-    return "split";
-  }
-};
+export { loadStyle as storedStyle } from "./changes-panel-prefs.ts";
 
 // Tinted chips (tokens in index.css, 4.5:1 text in both themes): local branch green, remote purple, HEAD yellow; tags keep the neutral border.
 export const REF_LOCAL = "border-transparent bg-[color-mix(in_srgb,var(--ref-local)_18%,transparent)] text-ref-local";
@@ -28,22 +22,7 @@ export const INPUT = "h-8 w-full rounded-md bg-secondary/60 pr-2 pl-2 text-sm ou
 
 /** Commit list width after a drag, per browser; unset: the details pane keeps its default width. */
 export const GRAPH_LIST_WIDTH_KEY = "claude-ui.graphListWidth";
-export function loadListWidth(key: string): number | undefined {
-  try {
-    const n = Number(localStorage.getItem(key));
-    return n > 0 ? n : undefined;
-  } catch {
-    return undefined;
-  }
-}
-export function saveListWidth(w: number | undefined, key: string) {
-  try {
-    if (w) localStorage.setItem(key, String(w));
-    else localStorage.removeItem(key);
-  } catch {
-    // Storage blocked: the width lasts while the panel is open.
-  }
-}
+export { loadListWidth, saveListWidth } from "./changes-panel-prefs.ts";
 
 /** The lanes of one row as SVG paths, one `d` per lane color (input lines from the top, parent lines to the bottom). `width`: the SVG width; `x`: the x of lane `i`. */
 export function cellPaths(row: GraphRow, h: number) {

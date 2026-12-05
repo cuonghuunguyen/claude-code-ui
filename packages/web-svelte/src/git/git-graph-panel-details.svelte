@@ -8,9 +8,9 @@
   import { t } from "@/lib/runes/i18n.svelte";
   import type { Client, OnRun } from "./git-branch-menu.types";
   import BranchMenu from "./git-branch-menu.svelte";
-  import KindBadge from "./git-graph-panel-kind-badge.svelte";
+  import KindBadge from "./changes-panel-kind-badge.svelte";
   import RefChips from "./git-graph-panel-ref-chips.svelte";
-  import StatsText from "./git-graph-panel-stats-text.svelte";
+  import StatsText from "./changes-panel-stats-text.svelte";
 
   type Props = {
     detail: GitCommitDetail;

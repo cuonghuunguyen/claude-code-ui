@@ -35,8 +35,10 @@
     /** Replaces the loaded plugins and the built-in renderers (UserMarkdown passes its own). */
     plugins?: Partial<MarkdownPlugins> & { renderers?: FenceRenderer[] };
     controls?: Controls;
+    /** Cap of a table box in px; 0 shows the table full height (the Files preview). */
+    tableMaxHeight?: number;
   };
-  let { children: text = "", class: className, mode = "streaming", isAnimating = false, parseIncompleteMarkdown = true, components, remarkPlugins, rehypePlugins, plugins, controls = true }: Props = $props();
+  let { children: text = "", class: className, mode = "streaming", isAnimating = false, parseIncompleteMarkdown = true, components, remarkPlugins, rehypePlugins, plugins, controls = true, tableMaxHeight = 300 }: Props = $props();
 
   // Fences an addon draws (GH-516): its renderer is checked before mermaid and the code plugin. The built-in `visualize` renderer (GH-690) goes first.
   const addons = AddonsContext.get();
@@ -86,7 +88,9 @@
     },
     lineNumbers: true,
     codeBlockMaxHeight: 400,
-    tableMaxHeight: 300,
+    get tableMaxHeight() {
+      return tableMaxHeight;
+    },
   });
 
   // While the math plugin loads a `\[ \]` block is a `$$` block, so the placeholder paragraph reserves its height.

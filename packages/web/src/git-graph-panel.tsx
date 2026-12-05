@@ -7,7 +7,8 @@ import { ArchiveIcon, ArrowLeftIcon, CloudDownloadIcon, GitCommitHorizontalIcon,
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { connect, RequestError } from "./client.ts";
-import { KindBadge, ListResizer, loadListWidth, saveListWidth, StatsText, useNarrow } from "./changes-panel.tsx";
+import { KindBadge, ListResizer, StatsText, useNarrow } from "./changes-panel.tsx";
+import { ALL, cellPaths, chipsOf, DATETIME, GRAPH_LIST_WIDTH_KEY, HEAD, INPUT, loadListWidth, PAGE, REF_HEAD, saveListWidth, short, storedStyle, when } from "./git-graph-panel-model.ts";
 import { FileIcon } from "./file-icon.tsx";
 import { pathKey } from "./file-tree-model.ts";
 import { repoRoot } from "./diff-mode.ts";
@@ -30,44 +31,20 @@ import { useSelectedRepo } from "./repo-choice-react.ts";
 import { noteRefs } from "./git-refs.ts";
 import { ackGraphFocus } from "./graph-focus.ts";
 import { useGraphFocus } from "./graph-focus-react.ts";
-import { timeAgo } from "./sessions.ts";
 import { useColorTheme, useDark } from "./theme-react.ts";
 import { diffThemes } from "./code-palette.ts";
 import { DIFF_OPTIONS } from "./tool-card.tsx";
 
 type Client = ReturnType<typeof connect>;
-const PAGE = 200;
-const LANE_W = 14;
-const ALL = "all";
-const HEAD = "HEAD";
-const short = (ref: string) => ref.replace(/^refs\/(heads|remotes|tags)\//, "");
-const DATETIME: Intl.DateTimeFormatOptions = { year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric" };
-const when = (c: { time: number }) => (Date.now() / 1000 - c.time < 7 * 86400 ? timeAgo(c.time * 1000) : dateFormat().format(new Date(c.time * 1000)));
-// Same as the changes pane's diff style choice (no toggle here).
-const storedStyle = (): "unified" | "split" => {
-  try {
-    return localStorage.getItem("claude-ui.diffStyle") === "unified" ? "unified" : "split";
-  } catch {
-    return "split";
-  }
-};
-
-// Tinted chips (tokens in index.css, 4.5:1 text in both themes): local branch green, remote purple, HEAD yellow; tags keep the neutral border.
-const REF_LOCAL = "border-transparent bg-[color-mix(in_srgb,var(--ref-local)_18%,transparent)] text-ref-local";
-const REF_REMOTE = "border-transparent bg-[color-mix(in_srgb,var(--ref-remote)_18%,transparent)] text-ref-remote";
-const REF_HEAD = "border-transparent bg-[color-mix(in_srgb,var(--ref-head)_18%,transparent)] text-ref-head";
-
 function RefChips({ refs }: { refs: string[] }) {
-  // refs[0] === "HEAD": attached, the branch after it is HEAD's; HEAD later in the list: detached.
-  const head = refs[0] === "HEAD";
-  const names = refs.filter((r) => r !== "HEAD");
+  const { headChip, chips } = chipsOf(refs);
   return (
     <>
-      {refs.includes("HEAD") && (!head || !names.length) && <Chip className={cn(REF_HEAD, "font-semibold")}>{HEAD}</Chip>}
-      {names.map((r, i) => (
-        <Chip key={r} data-ref={r} title={short(r)} className={cn(head && i === 0 ? REF_HEAD : r.startsWith("refs/heads/") ? REF_LOCAL : r.startsWith("refs/remotes/") && REF_REMOTE, head && i === 0 && "font-semibold")}>
-          {r.startsWith("refs/tags/") && <TagIcon className="size-3" aria-hidden />}
-          <span className="truncate">{short(r)}</span>
+      {headChip && <Chip className={cn(REF_HEAD, "font-semibold")}>{HEAD}</Chip>}
+      {chips.map((c) => (
+        <Chip key={c.ref} data-ref={c.ref} title={short(c.ref)} className={cn(c.cls, c.bold && "font-semibold")}>
+          {c.tag && <TagIcon className="size-3" aria-hidden />}
+          <span className="truncate">{short(c.ref)}</span>
         </Chip>
       ))}
     </>
@@ -82,23 +59,15 @@ const Chip = ({ children, className, title, "data-ref": ref }: { children: React
 
 /** The lanes of one row, drawn with SVG: input lines from the top, parent lines to the bottom, the node. One path per lane color. */
 const GraphCell = memo(function GraphCell({ row, head, h }: { row: GraphRow; head: boolean; h: number }) {
-  const x = (i: number) => LANE_W / 2 + i * LANE_W;
+  const { width, mid, cx, paths } = cellPaths(row, h);
   const col = (n: number) => `var(--graph-${n + 1})`;
-  const mid = h / 2;
-  const curve = (i: number, j: number) => `M ${x(i)} 0 C ${x(i)} ${mid}, ${x(j)} ${mid}, ${x(j)} ${h} `;
-  const width = Math.max(row.input.length, row.output.length, row.col + 1) * LANE_W;
-  const byColor: Record<number, string> = {};
-  const add = (color: number, d: string) => void (byColor[color] = (byColor[color] ?? "") + d);
-  // A lane waiting for this commit ends at its node; any other lane goes on, to its index in `output`.
-  row.input.forEach((l, i) => add(l.color, row.through[i]! < 0 ? `M ${x(i)} 0 L ${x(row.col)} ${mid} ` : curve(i, row.through[i]!)));
-  for (const j of row.edges) add(row.output[j]!.color, `M ${x(row.col)} ${mid} L ${x(j)} ${h} `);
   return (
     <svg width={width} height={h} className="shrink-0" aria-hidden fill="none" strokeWidth={1.5} data-testid="commit-graph">
-      {Object.entries(byColor).map(([c, d]) => (
-        <path key={c} d={d} stroke={col(Number(c))} />
+      {paths.map((p) => (
+        <path key={p.color} d={p.d} stroke={col(p.color)} />
       ))}
-      <circle cx={x(row.col)} cy={mid} r={head ? 4.5 : 3.5} fill={head ? "var(--card)" : col(row.color)} stroke={col(row.color)} />
-      {head && <circle cx={x(row.col)} cy={mid} r={2} fill={col(row.color)} stroke="none" />}
+      <circle cx={cx} cy={mid} r={head ? 4.5 : 3.5} fill={head ? "var(--card)" : col(row.color)} stroke={col(row.color)} />
+      {head && <circle cx={cx} cy={mid} r={2} fill={col(row.color)} stroke="none" />}
     </svg>
   );
 });
@@ -160,9 +129,6 @@ const CommitRows = memo(function CommitRows({ scroller, api, commits, rows, sele
 
 type Page = { commits: GitCommit[]; rows: GraphRow[]; state: GraphState };
 const NO_PAGE: Page = { commits: [], rows: [], state: emptyGraph() };
-
-// Commit list width after a drag, per browser; unset: the details pane keeps its default width.
-const GRAPH_LIST_WIDTH_KEY = "claude-ui.graphListWidth";
 
 /** `hidden`: the tab is not showing; the panel stays mounted and keeps its list (docs/spec.md "Layout", Graph tab). */
 /** `exact`: `cwd` is a repository top from `git.repos` (every request carries `exact: true`); `onRefresh`: Refresh also re-reads the repository list. `repoName`: names the repository in remote result and running texts. `toolbar`: first in the filter row (the repository selector). `repos`, `onShowRepo`: a submodule entry of a commit that the list holds offers "Show graph of <path>". */
@@ -440,9 +406,6 @@ export function GraphPane({ client, cwd, hidden = false, repos, onRefresh }: { c
     />
   );
 }
-
-const INPUT =
-  "h-8 w-full rounded-md bg-secondary/60 pr-2 pl-2 text-sm outline-none placeholder:text-muted-foreground hover:bg-secondary focus-visible:bg-secondary focus-visible:ring-2 focus-visible:ring-ring max-md:h-11";
 
 function Details({ detail: d, refs, loaded, onSelect, onFile, wrap, showRepo, onShowRepo }: { showRepo?: (f: GitFileChange) => string | undefined; onShowRepo?: (rel: string) => void; wrap: (el: ReactElement<{ onContextMenuCapture?: (e: React.MouseEvent) => void; onPointerDownCapture?: (e: React.SyntheticEvent) => void; onTouchStartCapture?: (e: React.SyntheticEvent) => void; onKeyDownCapture?: (e: React.SyntheticEvent) => void }>, refs: string[]) => ReactElement; detail: GitCommitDetail; refs: string[]; loaded: GitCommit[]; onSelect: (h: string) => void; onFile: (f: GitFileChange) => void }) {
   const tr = useT();

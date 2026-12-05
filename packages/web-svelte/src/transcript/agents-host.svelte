@@ -10,10 +10,9 @@
 
   let { view, links, current, run, onOpen, onOpenSession, onStop, stopping, error }: { view: SessionView; links: AgentLinks; current?: string; run?: Run; onOpen: (id?: string) => void; onOpenSession: (id: string) => void; onStop: (id: string) => void; stopping?: boolean; error?: string } = $props();
   AgentLinksContext.set({
-    get links() {
-      return links;
+    get current() {
+      return { links, onOpenSession: (id: string) => onOpenSession(id) };
     },
-    onOpenSession: (id) => onOpenSession(id),
   });
 </script>
 

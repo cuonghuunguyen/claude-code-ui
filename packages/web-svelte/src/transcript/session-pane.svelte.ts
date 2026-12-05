@@ -116,12 +116,4 @@ export function revealEffects(h: Reveals) {
   });
 }
 
-/** Opens the run card of tool call `id` and brings it to the middle of the view once it is mounted (the virtualized timeline mounts it after a scroll, so this retries for a moment). Copy of `openRun` in run-card.tsx. */
-export function openRun(id: string, tries = 40): void {
-  const card = [...document.querySelectorAll<HTMLElement>("[data-run-id]")].find((e) => e.dataset.runId === id);
-  if (!card) return void (tries > 0 && setTimeout(() => openRun(id, tries - 1), 50));
-  // The trigger says whether the card is open (the collapsible's state attribute differs by library version).
-  const trigger = card.querySelector<HTMLElement>("button[aria-expanded]");
-  if (trigger?.getAttribute("aria-expanded") === "false") trigger.click();
-  card.scrollIntoView({ block: "center", behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "instant" : "auto" });
-}
+export { openRun } from "@web/run-meta.ts";

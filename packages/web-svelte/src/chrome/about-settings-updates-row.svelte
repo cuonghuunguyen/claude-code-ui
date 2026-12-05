@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { UpdateCheckResult } from "@claude-ui/protocol";
   import type { Request, RequestError } from "@web/client.ts";
-  import { t } from "@/lib/runes/i18n.svelte";
+  import { locale, t } from "@/lib/runes/i18n.svelte";
   import { BUTTON, checkError, installUpdate, updateText } from "./about-settings.ts";
   import type { UpdateInfo } from "./update.types.ts";
 
@@ -25,13 +25,14 @@
     // The notice shows the phases from here on; a failure also comes back as update_available.
     if (request) installUpdate(request).catch((e: Error) => e.message !== "disconnected" && (result = { error: e.message }));
   };
+  const loc = locale();
   const status = $derived(
     checking
       ? t("app.update.checking")
       : result?.error
         ? result.error
         : update && phase
-          ? updateText(update).title
+          ? (void loc.locale, updateText(update).title)
           : update
             ? t("app.update.availableText", { version: update.version, current: update.current })
             : result?.upToDate

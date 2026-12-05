@@ -19,9 +19,10 @@
   import AssistantText from "./timeline-assistant-text.svelte";
   import BashCard from "./timeline-bash-card.svelte";
   import CompactionDivider from "./timeline-compaction-divider.svelte";
-  import PastedBlock from "./timeline-pasted-block.svelte";
+  import PastedBlock from "@/composer/pasted-text.svelte";
   import TurnFooter from "./timeline-turn-footer.svelte";
-  import { pastedBlockId, resultOf } from "./timeline.ts";
+  import { pastedBlockId } from "@web/pasted-block-id.ts";
+  import { resultOf } from "./timeline.ts";
   import SubagentGroup from "./tool-card-subagent-group.svelte";
   import ToolCard from "./tool-card.svelte";
   import UserMarkdown from "./user-markdown.svelte";

@@ -14,8 +14,8 @@
   import { t } from "@/lib/runes/i18n.svelte";
   import type { Client } from "./git-branch-menu.types";
   import FileView from "./git-graph-panel-file-view.svelte";
-  import KindBadge from "./git-graph-panel-kind-badge.svelte";
-  import StatsText from "./git-graph-panel-stats-text.svelte";
+  import KindBadge from "./changes-panel-kind-badge.svelte";
+  import StatsText from "./changes-panel-stats-text.svelte";
 
   type Props = { client: Client; cwd: string; ex: { exact?: true }; compare: { hash: string; base: string; before: boolean }; reload: number; dark: boolean; narrow: boolean; onBack: () => void };
   let { client, cwd, ex, compare, reload, dark, narrow, onBack }: Props = $props();
