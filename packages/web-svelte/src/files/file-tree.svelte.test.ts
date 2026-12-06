@@ -110,8 +110,8 @@ it("git.diff marks: a modified file shows M, an untracked one U, the parent fold
   expect(mark("/p/src/app.ts").textContent).toBe("M");
   expect(mark("/p/new.ts").textContent).toBe("U");
   expect(mark("/p/src").className).toContain("rounded-full");
-  expect(t.row("/p/src/app.ts").textContent!.trim().replace(/\s+/g, " ")).toBe("app.ts M , modified");
-  expect(t.row("/p/src").textContent!.trim().replace(/\s+/g, " ")).toBe("src , contains changes");
+  expect(t.row("/p/src/app.ts").textContent!.trim().replace(/\s+/g, " ")).toBe("app.tsM, modified");
+  expect(t.row("/p/src").textContent!.trim().replace(/\s+/g, " ")).toBe("src, contains changes");
   expect(t.request).toHaveBeenCalledWith({ type: "git.diff", cwd: "/p", base: "head" });
 });
 

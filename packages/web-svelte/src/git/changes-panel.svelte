@@ -658,7 +658,7 @@
       >
         {@render rowIcon(r)}
         <span class="min-w-0 flex-1 truncate">
-          {#if flat && filePath(r.path, cwd).dir}<span class="text-faint">{slashed(filePath(r.path, cwd).dir.replace(/[\\/]$/, ""))}/</span>{/if}{filePath(r.path, cwd).name}
+          {#if flat && filePath(r.path, cwd).dir}<span class="text-faint">{#key r.path}{slashed(filePath(r.path, cwd).dir.replace(/[\\/]$/, ""))}{/key}/</span>{/if}{filePath(r.path, cwd).name}
         </span>
         {#if r.submodule}<SubmoduleBadge />{/if}
         {#if r.nested}<RepoBadge />{/if}
@@ -947,7 +947,7 @@
                   >
                     {@render rowIcon(r)}
                     <span class="min-w-0 flex-1 truncate">
-                      {#if fp.dir}<span class="text-muted-foreground">{slashed(fp.dir.replace(/[\\/]$/, ""))}/</span>{/if}{fp.name}
+                      {#if fp.dir}<span class="text-muted-foreground">{#key r.path}{slashed(fp.dir.replace(/[\\/]$/, ""))}{/key}/</span>{/if}{fp.name}
                     </span>
                     {#if r.submodule}<SubmoduleBadge />{/if}
                     {#if r.nested}<RepoBadge />{/if}
