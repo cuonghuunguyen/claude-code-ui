@@ -14,10 +14,7 @@
   import BackPanel from "./back-panel.svelte";
   import BriefRow from "./back-panel-brief-row.svelte";
   import DiscussButton from "./discuss-button.svelte";
-  import DiscussionPanel from "./discussion-lazy.svelte";
-  import DiscussionRow from "./discussion-lazy-discussion-row.svelte";
-  import OutcomeRow from "./discussion-lazy-outcome-row.svelte";
-  import PointAnchor from "./discussion-lazy-point-anchor.svelte";
+  import { discussionParts } from "./discussion-parts.svelte";
   import QuickCompactCard from "./quick-compact-card.svelte";
   import QuoteAction from "./quote-button-quote-action.svelte";
   import FoldRow from "./signal-fold.svelte";
@@ -96,9 +93,11 @@
     <QuickCompactCard text={item.part.text} />
   {:else if item.part.type === "user_text" && foldedTag(item.part.text)}
     {#if foldedTag(item.part.text) === "outcome"}
-      <OutcomeRow answer={answers.get(item.part.id)} />
+      {@const OutcomeRow = discussionParts.current?.OutcomeRow}
+      {#if OutcomeRow}<OutcomeRow answer={answers.get(item.part.id)} />{/if}
     {:else if foldedTag(item.part.text) === "discussion"}
-      <DiscussionRow text={item.part.text} />
+      {@const DiscussionRow = discussionParts.current?.DiscussionRow}
+      {#if DiscussionRow}<DiscussionRow text={item.part.text} />{/if}
       <!-- The message the user typed with it is a normal bubble; the agent's reply below stays in the timeline. -->
       {#if carriedOf(item.part.text)}
         <UserMessage part={{ ...item.part, id: `${item.part.id}:carry`, text: carriedOf(item.part.text)!, images: [] }} {view} index={index + 1} actions={null} />
@@ -133,7 +132,9 @@
   {/if}
 {/snippet}
 
-{#if replyD && discussion}
+<!-- The reply shows at once; the highlights and the selection button come with the Discussion chunk (React Suspense fallback = children). -->
+{#if replyD && discussion && discussionParts.current}
+  {@const PointAnchor = discussionParts.current.PointAnchor}
   <PointAnchor ownerId={session.id} partId={replyD.partId} title={replyD.title} discussions={discussed} request={(m) => discussion.request({ ...m, sessionId: session.id })} onOpenPoint={(p) => discussion.onOpenPoint(p)} {onNotice}>
     {@render row()}
   </PointAnchor>
@@ -152,7 +153,8 @@
   />
 {/if}
 {#each discussed as d (d.id)}
-  <DiscussionPanel discussion={d} request={(m) => discussion!.request({ ...m, sessionId: session.id })} onOpenPoint={(p) => discussion!.onOpenPoint(p)} {onNotice} />
+  {@const DiscussionPanel = discussionParts.current?.DiscussionPanel}
+  {#if DiscussionPanel}<DiscussionPanel discussion={d} request={(m) => discussion!.request({ ...m, sessionId: session.id })} onOpenPoint={(p) => discussion!.onOpenPoint(p)} {onNotice} />{/if}
 {/each}
 {#if copyText}
   <MessageActions class="mt-1">

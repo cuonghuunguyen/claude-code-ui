@@ -5,6 +5,7 @@ import { defineConfig } from "vite";
 import { assetsInlineLimit } from "../web/assets-inline.ts";
 import { precompress } from "../web/precompress.ts";
 import { appVersion, preloadInter, thirdPartyLicenses } from "../web/vite-plugins.ts";
+import { lucideIcon } from "./lucide-icon-plugin.ts";
 
 const here = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 const port = process.env.PORT ?? 4280;
@@ -12,7 +13,7 @@ const port = process.env.PORT ?? 4280;
 // Same build contract as packages/web: pure logic comes from packages/web/src through `@web`; public assets are shared.
 export default defineConfig({
   define: { __APP_VERSION__: JSON.stringify(appVersion) },
-  plugins: [svelte(), tailwindcss(), preloadInter(), thirdPartyLicenses(), precompress()],
+  plugins: [lucideIcon(), svelte(), tailwindcss(), preloadInter(), thirdPartyLicenses(), precompress()],
   publicDir: here("../web/public"),
   build: { assetsInlineLimit },
   resolve: { alias: { "@web": here("../web/src"), "@": here("./src") } },

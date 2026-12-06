@@ -3,6 +3,7 @@ import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { configDefaults, defineConfig } from "vitest/config";
 import { changedFiles, missingCompanions } from "./vitest.changed.ts";
 import { reactCompiler } from "./packages/web/react-compiler.ts";
+import { lucideIcon } from "./packages/web-svelte/lucide-icon-plugin.ts";
 import { KEEP_TAGS, TAGS, untaggedFiles } from "./vitest.tags.ts";
 const win = process.platform === "win32";
 // Windows starts a process several times slower: tests that spawn many git processes need more under a full suite (files that need more than this say so themselves).
@@ -57,7 +58,7 @@ export default defineConfig({
       {
         extends: true,
         // Svelte components are compiled by the plugin; `resolve.conditions: ["browser"]` makes `svelte` load its client build, not the server one.
-        plugins: [svelte({ configFile: fileURLToPath(new URL("./packages/web-svelte/svelte.config.js", import.meta.url)) })],
+        plugins: [lucideIcon(), svelte({ configFile: fileURLToPath(new URL("./packages/web-svelte/svelte.config.js", import.meta.url)) })],
         resolve: { alias: { "@": fileURLToPath(new URL("./packages/web-svelte/src", import.meta.url)), "@web": fileURLToPath(new URL("./packages/web/src", import.meta.url)) }, conditions: ["browser"] },
         // bits-ui and its helpers ship .svelte files: Vitest must run them through the Svelte plugin, not load them as Node externals.
         test: { testTimeout, server: { deps: { inline: [/bits-ui/, /svelte-toolbelt/, /runed/, /@lucide\/svelte/] } }, setupFiles: ["vitest.env.ts", "packages/web-svelte/src/vitest.setup.ts"], name: "web-svelte", include: SVELTE_TESTS, environment: "jsdom", pool: "threads" },

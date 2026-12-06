@@ -37,7 +37,7 @@
   import NotPromptable from "./agents-not-promptable.svelte";
   import SubagentBar from "./agents-subagent-bar.svelte";
   import BackPanel from "./back-panel.svelte";
-  import DiscussionBanners from "./discussion-lazy-discussion-banners.svelte";
+  import { discussionParts } from "./discussion-parts.svelte";
   import RetryRow from "./retry-row.svelte";
   import SessionPaneHeader from "./session-pane-header.svelte";
   import SessionPaneRow from "./session-pane-row.svelte";
@@ -538,15 +538,20 @@
       />
     {/if}
     <!-- Discussion mode: every Discussion that is active, waiting for its send or holding a typed message; above the panels so a pending permission card does not hide End and Cancel. -->
+    <!-- The Discussion chunk loads with the first banner (an empty list renders nothing). -->
     {#if discussion}
+      {@const banners = bannerDiscussions(discussionsAll.current, session.id)}
+      {@const DiscussionBanners = banners.length ? discussionParts.current?.DiscussionBanners : undefined}
+      {#if DiscussionBanners}
       <DiscussionBanners
-        discussions={bannerDiscussions(discussionsAll.current, session.id)}
+        discussions={banners}
         queue={view.queue?.items}
         request={(m) => discussion.request({ ...m, sessionId: session.id })}
         {onNotice}
         onCancelQueued={(id) => chipAction(id, "edit")}
         onTakeBack={(text) => (takeBack = { key: pendingKey(), text, images: [] })}
       />
+      {/if}
     {/if}
     {#if (permission || (question && !question.detached)) && onAside && !aside}<AsideAsk {onAside} {insert} {onInserted} />{/if}
     <!-- A coordinator's detached question (GH-851) holds no turn: the prompt box stays under its card, so /clear and other prompts still go (GH-1077). -->

@@ -6,6 +6,7 @@
   import { NEW_TAB } from "@web/tabs.ts";
   import SessionSkeleton from "@/transcript/session-skeleton.svelte";
   import { FileLinkContext, PlanTabContext, QuoteContext, ViewerContext } from "@/lib/context";
+  import { afterFrame } from "@/lib/runes/after-frame.svelte";
   import { useApp } from "./app-context.ts";
   import SessionTab from "./session-tab.svelte";
 
@@ -14,6 +15,9 @@
   PlanTabContext.set(() => app.panels.showPlan());
   FileLinkContext.set((p, l) => app.panels.openFileLink(p, l));
   QuoteContext.set((q) => (app.send.insert = q));
+  // Tabs not on screen mount from a frame after the first view arrived (the cached load draws the shown tab in a task of its own, the others
+  // after it); from then on every tab stays mounted as before, so a tab that leaves the screen later keeps its scroll position and draft.
+  const offScreen = afterFrame(() => app.ws.strip.some((id) => !!app.ws.viewOf(id)));
 </script>
 
 {#each app.ws.strip as id (app.ws.tabKeys[id] ?? id)}
@@ -21,7 +25,7 @@
   <!-- Just created: shown before its subscribe reply, so the card is never blank. -->
   {@const v = app.ws.viewOf(id)}
   {@const onScreen = app.split.onScreen(id)}
-  {#if (v || (onScreen && app.ws.loadingTab(id))) && !(v && !s)}
+  {#if (v || (onScreen && app.ws.loadingTab(id))) && !(v && !s) && (onScreen || offScreen.current)}
     <div data-session-id={id} style:display={onScreen ? undefined : "none"} {...app.split.inSplit(id) ? app.split.splitProps(id) : { class: "flex min-h-0 min-w-0 flex-1 flex-col" }}>
       {#if v && s}
         <!-- Outside a split every pane is "active": a tab switch re-renders no pane (GH-51). -->

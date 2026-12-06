@@ -14,12 +14,19 @@
   import IconButton from "@/chrome/tabs-bar-icon-button.svelte";
   import SessionList from "@/chrome/sidebar.svelte";
   import { t, locale } from "@/lib/runes/i18n.svelte";
+  import { afterFrame } from "@/lib/runes/after-frame.svelte";
+  import { narrow } from "@/lib/runes/narrow.svelte";
   import { useApp } from "./app-context.ts";
 
   const app = useApp();
   const loc = locale();
   const ThemeIcon = $derived({ system: MonitorIcon, light: SunIcon, dark: MoonIcon }[app.ui.theme]);
   const sideOrder = $derived(app.conn.sides?.map((x) => x.id));
+  const isNarrow = narrow();
+  // Out of view (the closed phone drawer, a hidden sidebar), the list mounts a frame after the first sessions arrived, not in the commit that
+  // draws the shown tab (the cached load); from then on it stays mounted as before.
+  const listLate = afterFrame(() => app.conn.list.length > 0);
+  const listShown = $derived((isNarrow.current ? app.ui.drawer : app.ui.sidebar) || listLate.current);
 </script>
 
 <div class="flex items-center gap-2 sm:hidden" data-testid="drawer-tools">
@@ -44,6 +51,7 @@
   <FocusRow count={app.alerts.waitingN} active={app.ws.activeId === FOCUS_TAB} onOpen={() => app.ws.open(FOCUS_TAB)} />
   <!-- The list renders its text at init: a language change remounts it (React `memo` + `key={locale}`). -->
   {#key loc.locale}
+    {#if listShown}
     <SessionList
       onCopy={(text, what) => app.ui.copyText(text, what)}
       list={app.conn.list}
@@ -100,6 +108,7 @@
       reveal={app.tabs.revealSeq}
       openTabs={app.ws.openTabIds}
     />
+    {/if}
   {/key}
 {/if}
 <button

@@ -222,9 +222,9 @@
     void collapsed;
     const el = strip;
     const reveal = () => el?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-    reveal();
-    // The strip narrows on a window resize or sidebar toggle: keep the active tab in view.
-    if (!el || typeof ResizeObserver === "undefined") return;
+    // The strip narrows on a window resize or sidebar toggle: keep the active tab in view. The observer's first callback (after layout,
+    // before paint) is the reveal for this change: a direct call here forced a synchronous layout of the page inside the commit.
+    if (!el || typeof ResizeObserver === "undefined") return reveal();
     const ro = new ResizeObserver(reveal);
     ro.observe(el);
     return () => ro.disconnect();

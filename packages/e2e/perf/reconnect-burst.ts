@@ -11,6 +11,7 @@
 // `--web-root <dir>`: serve another web build (default: env CLAUDE_UI_WEB_ROOT, else packages/web/dist), e.g. packages/web-svelte/dist.
 // `--metrics`: per row add `metrics` (page main thread, CDP Performance.getMetrics): JS heap, task and script ms per received event, long tasks (>50 ms, PerformanceObserver), ms from a received
 //   event to the frame after it (paintMs p50/p95; includes queueing under CPU throttle), FCP (reload rows); after the turns ended: heap after a forced GC (`postStream` in the report).
+// `--dom-tree` (with `--metrics`): after the turns ended, print the DOM elements holding >= 300 nodes as an indented tree (where the nodes are).
 // Exit code 1 when the daemon logs a "no pong ... dropped" line; 2 when the page's last seq of a followed live session differs from the harness client's after the last reconnect (missed events).
 import { randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -38,6 +39,7 @@ const opt = {
   reload: Number(arg("reload", "0")),
   stream: process.argv.includes("--stream"),
   metrics: process.argv.includes("--metrics"),
+  domTree: process.argv.includes("--dom-tree"),
   webRoot: resolve(arg("web-root", process.env.CLAUDE_UI_WEB_ROOT ?? "") || join(fileURLToPath(new URL("../../..", import.meta.url)), "packages/web/dist")),
 };
 const repo = resolve(fileURLToPath(new URL("../../..", import.meta.url)));
@@ -66,6 +68,22 @@ const { createDaemon } = await import("../../daemon/src/server.ts");
 const { createProjects } = await import("../../daemon/src/projects.ts");
 const { loadToken } = await import("../../daemon/src/token.ts");
 
+/** Page script (a string: see the reload init script): the elements with >= 300 nodes in their subtree, indented, with the node count. */
+const DOM_TREE = `(() => {
+  const size = new Map();
+  const count = (n) => { let c = 1; for (const k of n.childNodes) c += count(k); size.set(n, c); return c; };
+  count(document.documentElement);
+  const label = (e) => e.tagName.toLowerCase() + (e.id ? "#" + e.id : "") + (e.dataset?.testid ? "[" + e.dataset.testid + "]" : "") + (e.hidden ? "[hidden]" : "") + (e.getAttribute?.("inert") !== null ? "[inert]" : "") + (typeof e.className === "string" && e.className ? "." + e.className.trim().split(/\\s+/).slice(0, 3).join(".") : "");
+  const out = [];
+  const walk = (e, d) => { out.push("  ".repeat(d) + size.get(e) + " " + label(e) + " (" + e.children.length + " children)"); if (d < 40) for (const k of e.children) if (size.get(k) >= 300) walk(k, d + 1); };
+  walk(document.documentElement, 0);
+  const kinds = { element: 0, text: 0, blankText: 0, comment: 0, other: 0 };
+  const tw = document.createTreeWalker(document, NodeFilter.SHOW_ALL);
+  for (let n = tw.currentNode; n; n = tw.nextNode())
+    n.nodeType === 1 ? kinds.element++ : n.nodeType === 8 ? kinds.comment++ : n.nodeType === 3 ? (n.data.trim() ? kinds.text++ : kinds.blankText++) : kinds.other++;
+  out.push("by kind " + JSON.stringify(kinds));
+  return out.join("\\n");
+})()`;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 // --- sessions: transcripts of ~padKb each, in `projects` project folders so `session.list` has real work ---
@@ -400,6 +418,9 @@ async function reconnect(n: number, phase: Row["phase"]) {
   listReplyAt = 0;
   firstSeen.length = 0;
   if (reload) await page.evaluate(() => delete (window as unknown as { __cachedMs?: number }).__cachedMs).catch(() => {});
+  // PERF_CPU_PROFILE=<file>: a CPU profile of the first reload row (navigation until the shown tab caught up), for Chrome DevTools.
+  const profile = reload && process.env.PERF_CPU_PROFILE && !rows.some((r) => r.phase === "reload");
+  if (profile) await cdp.send("Profiler.enable").then(() => cdp.send("Profiler.setSamplingInterval", { interval: 200 })).then(() => cdp.send("Profiler.start"));
   if (reload) void page.reload({ waitUntil: "commit" }).catch(() => {});
   else proxy.cut();
   // shownMs: the list reply arrived and the shown tab holds every event the daemon had at the cut.
@@ -412,6 +433,7 @@ async function reconnect(n: number, phase: Row["phase"]) {
   })();
   const settledMs = await settled(up0);
   await shown;
+  if (profile) writeFileSync(process.env.PERF_CPU_PROFILE!, JSON.stringify((await cdp.send("Profiler.stop")).profile));
   const secs = (Date.now() - t0) / 1000;
   const fresh = daemonLog.slice(lines0);
   const cachedMs = reload ? await page.evaluate(() => (window as unknown as { __cachedMs?: number }).__cachedMs ?? -1).catch(() => -1) : undefined;
@@ -480,6 +502,9 @@ if (opt.metrics) {
   const after = await sample();
   postStream = { heapMB: r1(before.JSHeapUsedSize! / 2 ** 20), heapAfterGcMB: r1(after.JSHeapUsedSize! / 2 ** 20), domNodes: after.Nodes!, jsListeners: after.JSEventListeners! };
   console.log(`harness: post-stream ${JSON.stringify(postStream)}`);
+  if (opt.domTree) console.log(`harness: DOM by subtree (nodes >= 300)\n${await page.evaluate(DOM_TREE)}`);
+  if (process.env.PERF_DOM_DUMP)
+    writeFileSync(process.env.PERF_DOM_DUMP, await page.evaluate(`[document.querySelector('[data-testid="session-item"]')?.closest("li")?.outerHTML, ...[...document.querySelectorAll('[role="log"] [data-index]')].slice(0, 6).map((e) => e.outerHTML)].join("\\n\\n=====\\n\\n")`));
 }
 if (opt.reload > 0) {
   // Reload rows need the turns ended too (a reload row measures what a reload costs, not live traffic).
