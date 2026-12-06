@@ -79,7 +79,8 @@ for (const f of svFiles) {
 const gitShow = (path: string) => execFileSync("git", ["show", `${REF}:${path}`], { cwd: ROOT, encoding: "utf8", maxBuffer: 64 << 20 });
 const webList = execFileSync("git", ["ls-tree", "-r", "--name-only", REF, WEB + "/"], { cwd: ROOT, encoding: "utf8" }).split("\n").filter(Boolean);
 const webExports = new Map<string, Set<string>>();
-for (const f of webList.filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts") && !f.endsWith("-react.ts") && !f.endsWith(".d.ts"))) webExports.set(f, exportNames(f, gitShow(f)));
+// Only modules still in the work tree: the Svelte tests import them from there.
+for (const f of webList.filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts") && !f.endsWith("-react.ts") && !f.endsWith(".d.ts") && existsSync(join(ROOT, f)))) webExports.set(f, exportNames(f, gitShow(f)));
 
 /** Test names of the Svelte tests that exist now: a React case of one of these names is already ported. */
 const svTestNames = new Map<string, string>();
@@ -225,6 +226,10 @@ function transformImport(ctx: Ctx, d: ts.ImportDeclaration, sf: ts.SourceFile): 
   if (!file) return d.getText(sf);
   if (!clause) return `import "${mapSpec(ctx, spec)}";`; // side effect
   const typeOnly = clause.isTypeOnly;
+  if (!file.endsWith(".tsx") && !file.endsWith("-react.ts") && file.startsWith(WEB + "/") && !existsSync(join(ROOT, file)) && /\.tsx?$/.test(file)) {
+    ctx.todos.push(`${spec} is gone from packages/web/src`);
+    return `// TODO(codemod): ${spec} is gone from packages/web/src; import its names from the Svelte side.\n// ${d.getText(sf)}`;
+  }
   if (!file.endsWith(".tsx") && !file.endsWith("-react.ts")) {
     return d.getText(sf).replace(/(["'])[^"']+\1\s*;?\s*$/, `"${specFor(ctx, file)}";`);
   }
