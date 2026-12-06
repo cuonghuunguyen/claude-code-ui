@@ -847,8 +847,7 @@
                   <ChevronRightIcon class={`size-3.5 shrink-0 text-faint transition-transform motion-reduce:transition-none ${r.expanded ? "rotate-90" : ""}`} aria-hidden="true" />
                 {:else}
                   <span class="size-3.5 shrink-0"></span>
-                {/if}
-                {#if entry.isDir}
+                {/if}{#if entry.isDir}
                   {#if r.expanded}
                     <FolderOpenIcon class="size-4 shrink-0 text-faint" aria-hidden="true" />
                   {:else}
@@ -856,8 +855,7 @@
                   {/if}
                 {:else}
                   <FileIcon path={entry.path} class="size-4 shrink-0" />
-                {/if}
-                {#if r.renaming}
+                {/if}{#if r.renaming}
                   <NameInput
                     initial={entry.name}
                     select={nameSelection(entry.name, entry.isDir)}
@@ -874,19 +872,14 @@
                   />
                 {:else}
                   <span class="truncate">{entry.name}</span>
-                {/if}
-                {#if repo && repoText}
+                {/if}{#if repo && repoText}
                   <span role="img" aria-label={repoText.label} title={repoText.title} data-testid="tree-repo-icon" data-kind={repo.kind} class="shrink-0">
                     <RepoIcon kind={repo.kind} class="size-3.5 text-faint" />
                   </span>
-                {/if}
-                {#if mark}
-                  <span class={`ml-auto w-4 shrink-0 text-center font-semibold text-[11px] ${MARK_STYLE[mark].text}`} data-testid="git-mark" aria-hidden="true">{mark}</span>
-                  <span class="sr-only">, {MARK_STYLE[mark].label()}</span>
-                {/if}
-                {#if dirMark}
-                  <span class={`ml-auto size-1.5 shrink-0 rounded-full bg-current ${DIR_STYLE[dirMark]}`} data-testid="git-mark" aria-hidden="true"></span>
-                  <span class="sr-only">, {t("files.tree.containsChanges")}</span>
+                {/if}{#if mark}
+                  <span class={`ml-auto w-4 shrink-0 text-center font-semibold text-[11px] ${MARK_STYLE[mark].text}`} data-testid="git-mark" aria-hidden="true">{mark}</span><span class="sr-only">, {MARK_STYLE[mark].label()}</span>
+                {/if}{#if dirMark}
+                  <span class={`ml-auto size-1.5 shrink-0 rounded-full bg-current ${DIR_STYLE[dirMark]}`} data-testid="git-mark" aria-hidden="true"></span><span class="sr-only">, {t("files.tree.containsChanges")}</span>
                 {/if}
               </div>
               {#if r.renaming && nameMsg}<NameMessage text={nameMsg} depth={r.depth} />{/if}
