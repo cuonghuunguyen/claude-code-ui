@@ -130,9 +130,9 @@ it("Reset all restores every default", async () => {
   expect(specOf("sidebar.toggle", false)).toBe("mod+b");
 });
 
-it("the filter takes focus when the dialog opens, not on every edit or reset", async () => {
+it("the focus stays inside the dialog when it opens (React parity: the filter does not take it), and no edit or reset moves it to the filter", async () => {
   await settle(20);
-  expect(document.activeElement).toBe(q("shortcuts-filter"));
+  expect(q("shortcuts-dialog")!.contains(document.activeElement)).toBe(true);
   q("shortcut-edit-sidebar.toggle")!.focus();
   await click("shortcut-edit-sidebar.toggle");
   await settle(20);

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { focusOnMount } from "@/lib/focus-on-mount";
   // "Slash commands" dialog (/skills), behaves like the Claude Code VS Code extension's: every command, and for skills their source,
   // token cost and state button. Logic and texts in skills.ts.
   import { untrack } from "svelte";
@@ -112,9 +113,8 @@
 <ConfigDialog title={t("session.skillsDialog.title")} {open} {onClose} testId="skills-dialog">
   <label class="relative flex items-center">
     <SearchIcon class="pointer-events-none absolute left-3 size-4 text-faint" aria-hidden="true" />
-    <!-- svelte-ignore a11y_autofocus -->
     <input
-      autofocus
+      {@attach focusOnMount}
       type="text"
       bind:value={filter}
       placeholder={t("session.skillsDialog.filter")}

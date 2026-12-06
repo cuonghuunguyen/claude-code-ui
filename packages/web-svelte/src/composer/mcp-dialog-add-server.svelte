@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { focusOnMount } from "@/lib/focus-on-mount";
   import { untrack } from "svelte";
   import type { ConfigCapabilities, ConfigScope, McpAddConfig } from "@claude-ui/protocol";
   import { cn } from "@web/lib/utils";
@@ -77,8 +78,7 @@
     <label class={label} for="mcp-add-name">
       {t("session.mcpDialog.name")}
     </label>
-    <!-- svelte-ignore a11y_autofocus -->
-    <input id="mcp-add-name" autofocus class={cn(inputClass, "h-9 max-md:h-11")} placeholder={t("session.mcpDialog.namePlaceholder")} bind:value={form.name} autocomplete="off" spellcheck={false} />
+    <input id="mcp-add-name" {@attach focusOnMount} class={cn(inputClass, "h-9 max-md:h-11")} placeholder={t("session.mcpDialog.namePlaceholder")} bind:value={form.name} autocomplete="off" spellcheck={false} />
   </div>
   {@render options(t("session.mcpDialog.transport"), transports, form.transport, (transport) => (form.transport = transport as AddForm["transport"]))}
   {#if form.transport === "stdio"}
