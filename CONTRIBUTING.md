@@ -8,8 +8,9 @@ Spec: `docs/spec.md`. Glossary: `CONTEXT.md`. Decisions: `docs/adr/`.
 | --- | --- | --- |
 | `@claude-ui/protocol` | `packages/protocol` | Wire protocol, message model (parts), adapter (SDK messages → parts) |
 | `@claude-ui/daemon` | `packages/daemon` | Node daemon: HTTP (web app) + WebSocket `/ws`, sessions via `@anthropic-ai/claude-agent-sdk` |
-| `@claude-ui/web` | `packages/web` | React + Vite + Tailwind + shadcn/ui + AI Elements |
-| `claude-code-ui` | `packages/claude-ui` | The published package: daemon + protocol bundled to `dist/cli.js`, the web build, the `claude-ui` bin (`dist/launcher.js`, runs the newest installed daemon) |
+| `@claude-ui/web` | `packages/web` | Shared web logic (pure TypeScript: store, reducers, models, i18n catalogs, tokens.css, public assets); no app build |
+| `@claude-ui/web-svelte` | `packages/web-svelte` | The web app: Svelte 5 + Vite + Tailwind + bits-ui (shadcn/ui and AI Elements ported to Svelte); imports the shared logic as `@web/...` |
+| `claude-code-ui` | `packages/claude-ui` | The published package: daemon + protocol bundled to `dist/cli.js`, the web-svelte build (`dist/web`), the `claude-ui` bin (`dist/launcher.js`, runs the newest installed daemon) |
 
 Packages are consumed as TypeScript source; the daemon runs with `tsx`.
 
@@ -55,7 +56,7 @@ npm run docs:preview    # serve that build
 
 ### Screenshot scenes
 
-The real web app runs against a scripted fake daemon and Playwright captures it. `docs/site/shots/vite.config.ts` reuses the web app's Vite config and redirects every import of `packages/web/src/client.ts` to `packages/web/src/fake-client.ts` (the one piece that stays in `packages/web`, because it mirrors the API of `client.ts`). The fake is generic: `docs/site/shots/scenes-main.tsx` hands it the replies and events of the scene named in the URL (`scenes.html?scene=<name>`; shared defaults in `shots/defaults.ts`). The normal build is untouched; `npm run typecheck` covers the shots through `docs/site/tsconfig.json`.
+The real web app runs against a scripted fake daemon and Playwright captures it. `docs/site/shots/vite.config.ts` reuses the Svelte app's Vite config and redirects every import of `packages/web/src/client.ts` to `packages/web/src/fake-client.ts` (the one piece that stays in `packages/web`, because it mirrors the API of `client.ts`). The fake is generic: `docs/site/shots/scenes-main.ts` hands it the replies and events of the scene named in the URL (`scenes.html?scene=<name>`; shared defaults in `shots/defaults.ts`). The normal build is untouched; `npm run typecheck` covers the shots through `docs/site/tsconfig.json`.
 
 - A scene is one file in `docs/site/shots/scenes/` that exports a `Scene` (`shots/scene.ts`): its sessions (list entry plus the parts of its timeline), projects, the URL hash to open (`#new`, `#focus`, `#<session id>`), localStorage to seed (layout, selected panes, open tabs), the viewport (default 1440x900), the themes (`light`, add `dark`), optional `replies` for requests the defaults in `defaults.ts` do not cover, optional Playwright `steps` (open a menu) and an optional `clip` selector. Data is typed against `@claude-ui/protocol`, so a wire change fails `npm run typecheck`.
 - To add one: copy a scene file, register it in `shots/index.ts` (the key is the PNG name), run `npm run docs:shots <name>` and look at the PNG. A request the fake does not know resolves `{}` and logs `[scene] unhandled request "<type>"`: add a default reply in `shots/defaults.ts` when the screen needs it.

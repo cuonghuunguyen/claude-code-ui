@@ -55,7 +55,7 @@ writeFileSync(at("../dist/side/THIRD_PARTY_LICENSES.txt"), `Packages inlined in 
 const sdkDir = dirname(createRequire(import.meta.url).resolve("@anthropic-ai/claude-agent-sdk"));
 writeFileSync(at("../dist/side/side.json"), JSON.stringify({ sdk: JSON.parse(readFileSync(join(sdkDir, "package.json"), "utf8")).version }));
 for (const f of ["cli.js", "launcher.js"]) chmodSync(at(`../dist/${f}`), 0o755);
-cpSync(at("../../web/dist"), at("../dist/web"), { recursive: true });
+cpSync(at("../../web-svelte/dist"), at("../dist/web"), { recursive: true });
 // The visualize skill (GH-690): the daemon passes this folder to the CLI as a local plugin. A copy in dist/side/plugins too: the side bundles pack it next to the side JS (GH-693).
 for (const d of ["../dist/plugins/visualize", "../dist/side/plugins/visualize"]) cpSync(at("../../../plugins/visualize"), at(d), { recursive: true });
 // The markdown-style rule (GH-1052): always loaded, same two copies.

@@ -50,7 +50,7 @@ const MIME: Record<string, string> = {
   ".map": "application/json",
 };
 
-/** Types worth compressing; the web build writes .br next to these (packages/web/precompress.ts); gzip is made on request (below). */
+/** Types worth compressing; the web build writes .br next to these (packages/web/precompress.ts, used by the web-svelte build); gzip is made on request (below). */
 const COMPRESSIBLE = new Set([".js", ".css", ".html", ".svg", ".json", ".webmanifest", ".txt", ".wasm"]);
 
 /** Encodings the client accepts (q > 0), best first among those we have files for. */

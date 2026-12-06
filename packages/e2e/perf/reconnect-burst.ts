@@ -8,7 +8,7 @@
 // `--reload N`: after the quiet rows, N `page.reload()` rows (the socket is closed by the navigation, no proxy cut): WebSocket bytes down and up by class, HTTP bytes (CDP, info only),
 //   cachedMs (navigation start until the shown tab's timeline is in the DOM while the connection status is not "connected"; -1 = never, e.g. code without a view cache), shownMs, settledMs.
 //   Before each reload row the harness waits until the page link is idle (cap 300 s) plus 7 s, so the page drained its backlog and the view cache saves landed.
-// `--web-root <dir>`: serve another web build (default: env CLAUDE_UI_WEB_ROOT, else packages/web/dist), e.g. packages/web-svelte/dist.
+// `--web-root <dir>`: serve another web build (default: env CLAUDE_UI_WEB_ROOT, else packages/web-svelte/dist).
 // `--metrics`: per row add `metrics` (page main thread, CDP Performance.getMetrics): JS heap, task and script ms per received event, long tasks (>50 ms, PerformanceObserver), ms from a received
 //   event to the frame after it (paintMs p50/p95; includes queueing under CPU throttle), FCP (reload rows); after the turns ended: heap after a forced GC (`postStream` in the report).
 // `--dom-tree` (with `--metrics`): after the turns ended, print the DOM elements holding >= 300 nodes as an indented tree (where the nodes are).
@@ -40,7 +40,7 @@ const opt = {
   stream: process.argv.includes("--stream"),
   metrics: process.argv.includes("--metrics"),
   domTree: process.argv.includes("--dom-tree"),
-  webRoot: resolve(arg("web-root", process.env.CLAUDE_UI_WEB_ROOT ?? "") || join(fileURLToPath(new URL("../../..", import.meta.url)), "packages/web/dist")),
+  webRoot: resolve(arg("web-root", process.env.CLAUDE_UI_WEB_ROOT ?? "") || join(fileURLToPath(new URL("../../..", import.meta.url)), "packages/web-svelte/dist")),
 };
 const repo = resolve(fileURLToPath(new URL("../../..", import.meta.url)));
 

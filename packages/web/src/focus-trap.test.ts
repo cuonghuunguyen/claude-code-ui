@@ -1,6 +1,5 @@
 // @module-tag user-visible
 // @vitest-environment jsdom
-import type { KeyboardEvent } from "react";
 import { afterEach, expect, it } from "vitest";
 import { trapTab } from "./focus-trap.ts";
 
@@ -8,7 +7,7 @@ afterEach(() => (document.body.innerHTML = ""));
 
 function tab(root: HTMLElement, shiftKey = false) {
   const e = { key: "Tab", shiftKey, altKey: false, ctrlKey: false, metaKey: false, defaultPrevented: false, currentTarget: root, target: document.activeElement, preventDefault() { this.defaultPrevented = true; } };
-  trapTab(e as unknown as KeyboardEvent<HTMLElement>);
+  trapTab(e as unknown as Parameters<typeof trapTab>[0]);
   return e.defaultPrevented;
 }
 const dialog = (html: string) => {

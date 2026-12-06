@@ -2,7 +2,6 @@ import { fileURLToPath } from "node:url";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { configDefaults, defineConfig } from "vitest/config";
 import { changedFiles, missingCompanions } from "./vitest.changed.ts";
-import { reactCompiler } from "./packages/web/react-compiler.ts";
 import { lucideIcon } from "./packages/web-svelte/lucide-icon-plugin.ts";
 import { KEEP_TAGS, TAGS, untaggedFiles } from "./vitest.tags.ts";
 const win = process.platform === "win32";
@@ -12,8 +11,8 @@ const ROOT = fileURLToPath(new URL(".", import.meta.url));
 // The root as a glob prefix: forward slashes, glob characters escaped.
 const ROOT_GLOB = ROOT.replaceAll("\\", "/").replace(/[()[\]{}*?!+@]/g, "\\$&");
 const NODE_TESTS = ["packages/*/test/**/*.test.ts"];
-const WEB_TESTS = ["packages/*/src/**/*.test.{ts,tsx}"];
-// The Svelte port (packages/web-svelte) has its own project: the React one must not pick its tests up.
+const WEB_TESTS = ["packages/*/src/**/*.test.ts"];
+// The Svelte app (packages/web-svelte) has its own project: the logic project (jsdom, packages/web) must not pick its tests up.
 const SVELTE_TESTS = ["packages/web-svelte/src/**/*.test.ts"];
 // docs/testing.md: every test belongs to a keep group. A file without one stops every run, `--changed` ones included, before any test starts.
 const untagged = untaggedFiles([...NODE_TESTS, ...WEB_TESTS, ...SVELTE_TESTS], ROOT);
@@ -50,8 +49,7 @@ export default defineConfig({
       },
       {
         extends: true,
-        plugins: [reactCompiler()],
-        // The 223 web files (jsdom) run in worker threads, not one forked process each: on Windows a forked worker has to start within vitest's fixed 60 s, which a busy machine
+        // The web logic files (jsdom) run in worker threads, not one forked process each: on Windows a forked worker has to start within vitest's fixed 60 s, which a busy machine
         // missed for one web file in most full runs ("Failed to start forks worker ... Timeout waiting for worker to respond"; never a daemon file). Nothing in them needs a process of its own.
         test: { ...shared, name: "web", include: WEB_TESTS, exclude: [...configDefaults.exclude, ...SVELTE_TESTS], pool: "threads" },
       },
