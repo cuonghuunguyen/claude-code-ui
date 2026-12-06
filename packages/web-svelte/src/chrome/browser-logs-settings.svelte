@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { focusOnMount } from "@/lib/focus-on-mount";
   import { untrack } from "svelte";
   import { browserLogs, logFileName, saveKeepLogs, type BrowserLogger } from "@web/browser-logs.ts";
   import { downloadText } from "@web/download.ts";
@@ -72,8 +73,7 @@
       <div class="flex w-full flex-wrap items-center gap-2" data-testid="settings-browser-logs-clear-confirm">
         <span class="text-sm">{t("browserLogs.clearConfirm")}</span>
         <Button variant="destructive" class="max-md:h-11" onclick={clear} data-testid="settings-browser-logs-clear-yes">{t("browserLogs.clearYes")}</Button>
-        <!-- svelte-ignore a11y_autofocus -->
-        <Button variant="secondary" class="max-md:h-11" onclick={() => (confirm = false)} autofocus>{t("browserLogs.cancel")}</Button>
+        <Button variant="secondary" class="max-md:h-11" onclick={() => (confirm = false)} {@attach focusOnMount}>{t("browserLogs.cancel")}</Button>
       </div>
     {/if}
   </div>

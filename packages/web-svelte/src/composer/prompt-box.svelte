@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { focusOnMount } from "@/lib/focus-on-mount";
   // The prompt box: text with / commands and @ mentions, images, attach and the toolbar. Session view and new-session tab.
   import { untrack, type Snippet } from "svelte";
   import { isPromptImage, MAX_UPLOAD_BYTES, type SlashCommand, type ModelInfo, type Effort, type PermissionMode, type EngineCapabilities, type AgentInfo, type ContextUsage, type TodoItem } from "@claude-ui/protocol";
@@ -661,7 +662,6 @@
     {#if bash}
       <span data-testid="bash-mode" aria-hidden="true" class="pointer-events-none absolute top-4 left-4 font-mono text-sm text-muted-foreground pointer-coarse:text-base">!</span>
     {/if}
-    <!-- svelte-ignore a11y_autofocus -->
     <textarea
       role="combobox"
       aria-expanded={pickerOpen}
@@ -672,7 +672,7 @@
       class="field-sizing-content max-h-[min(240px,40dvh)] min-h-[calc(2lh+1.5rem)] max-sm:min-h-[calc(1lh+1.5rem)] w-full resize-none bg-transparent pt-4 pb-2 text-sm outline-none pointer-coarse:text-base {bash ? 'pr-4 pl-8 font-mono' : 'px-4'}"
       rows={phone.current ? 1 : 2}
       placeholder={bash ? (running || blocked ? tr("app.prompt.bashQueue") : tr("app.prompt.bashRun")) : placeholder}
-      autofocus={autoFocus}
+      {@attach autoFocus ? focusOnMount : undefined}
       {disabled}
       value={text}
       bind:this={input}

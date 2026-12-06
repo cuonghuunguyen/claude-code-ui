@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { focusOnMount } from "@/lib/focus-on-mount";
   // Open file by path (GH-1112): the path dialog, the confirm for a file outside the allowed folders, and the "add as a project?" of `claude-ui open <folder>`.
   // Lazy (OnFirstOpen in App): none of it is needed at load.
   import { baseName } from "@web/paths.ts";
@@ -34,9 +35,8 @@
 >
   <label class="flex flex-col gap-1 text-sm">
     <span>{t("files.openPath.label")}</span>
-    <!-- svelte-ignore a11y_autofocus -->
     <input
-      autofocus
+      {@attach focusOnMount}
       class="h-9 rounded-md border bg-transparent px-2 font-mono text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-11"
       value={pathDialog?.value ?? ""}
       oninput={(e) => onPathChange({ value: e.currentTarget.value })}

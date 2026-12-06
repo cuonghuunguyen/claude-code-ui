@@ -331,11 +331,10 @@
   {#if !loading && !adding && current}
     {@const cur = current}
     <div class="flex flex-col items-start gap-3" data-testid="mcp-detail">
-      <!-- svelte-ignore a11y_autofocus -->
       <Button
         variant="ghost"
         size="sm"
-        autofocus
+        {@attach focusOnMount}
         class="-ml-2 text-muted-foreground max-md:h-11"
         onclick={() => show(undefined)}
         onkeydown={(e) => e.repeat && (e.key === "Enter" || e.key === " ") && e.preventDefault()}

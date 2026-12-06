@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { focusOnMount } from "@/lib/focus-on-mount";
   import PencilIcon from "@lucide/svelte/icons/pencil";
   import XIcon from "@lucide/svelte/icons/x";
   import { isImeKey } from "@web/ime.ts";
@@ -38,9 +39,8 @@
 
 {#snippet input()}
   <div class="flex items-center gap-2">
-    <!-- svelte-ignore a11y_autofocus -->
     <input
-      autofocus
+      {@attach focusOnMount}
       bind:value={text}
       aria-label={label}
       disabled={saving}

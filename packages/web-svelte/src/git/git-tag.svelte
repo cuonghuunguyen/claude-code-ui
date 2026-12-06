@@ -5,6 +5,7 @@
 </script>
 
 <script lang="ts">
+  import { focusOnMount } from "@/lib/focus-on-mount";
   // New Tag of the Graph's context menu (docs/spec.md "Layout", Graph tab; GH-666): behind a dialog that shows the exact git command. The argv builders live in the
   // protocol package: the daemon runs the request only when it computes the same argv. Remove Tag: git-tag-remove-tag-dialog.svelte; the menu section: git-tag-tag-items.svelte.
   import { tagCreateArgv, type GitTagSigning, type GitTagSigningResult } from "@claude-ui/protocol";
@@ -82,9 +83,8 @@
 </script>
 
 <ConfirmDialog open title={t("sidebar.git.tagNewTitle")} description={t("sidebar.git.tagNewText", { at: short7(hash) })} confirm={t("sidebar.git.tagCreate")} confirmDisabled={!name || cfg === undefined || waiting} onConfirm={go} onCancel={cancel} testId="git-new-tag">
-  <!-- svelte-ignore a11y_autofocus -->
   <input
-    autofocus
+    {@attach focusOnMount}
     aria-label={t("sidebar.git.tagName")}
     placeholder={t("sidebar.git.tagName")}
     value={n}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { focusOnMount } from "@/lib/focus-on-mount";
   // Edit Commit Message of the Graph's commit menu (docs/spec.md "Layout", Graph tab; GH-667): a dialog with the full message and the exact git
   // command(s). The argv builder lives in the protocol package: the daemon runs the request only when it computes the same argv.
   import { rewordArgv, type GitCommitMenu, type GitCommitResult } from "@claude-ui/protocol";
@@ -87,9 +88,8 @@
 <ConfirmDialog open title={t("sidebar.git.rewordTitle")} {description} confirm={t("sidebar.git.rewordSave")} confirmDisabled={!ready} onConfirm={go} onCancel={cancel} testId="git-reword">
   <label class="flex flex-col gap-1 text-sm">
     {t("sidebar.git.rewordMessage")}
-    <!-- svelte-ignore a11y_autofocus -->
     <textarea
-      autofocus
+      {@attach focusOnMount}
       rows={6}
       value={orig === undefined ? "" : msg}
       disabled={orig === undefined || waiting}

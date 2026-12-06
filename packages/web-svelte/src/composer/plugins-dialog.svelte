@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { focusOnMount } from "@/lib/focus-on-mount";
   // "Manage Plugins" dialog (/plugins), behaves like the Claude Code VS Code extension's: tab Plugins (installed with switch,
   // Update, Uninstall, MCP chips; available with search and Install behind the scope picker), tab Marketplaces. Logic in plugins.ts.
   import { untrack } from "svelte";
@@ -535,8 +536,7 @@
             {#if confirmRemove === m.name}
               <div class="flex w-full flex-wrap items-center gap-2" data-testid="marketplace-remove-confirm">
                 <span class="text-sm">{t("session.pluginsDialog.removeConfirm", { name: m.name })}</span>
-                <!-- svelte-ignore a11y_autofocus -->
-                <Button variant="destructive" class="max-md:h-11" autofocus onclick={() => void removeMarketplace(m.name)}>
+                <Button variant="destructive" class="max-md:h-11" {@attach focusOnMount} onclick={() => void removeMarketplace(m.name)}>
                   {t("session.pluginsDialog.remove")}
                 </Button>
                 <Button variant="secondary" class="max-md:h-11" onclick={() => (confirmRemove = undefined)}>

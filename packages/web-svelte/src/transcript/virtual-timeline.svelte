@@ -109,6 +109,9 @@
       if (el) {
         const animated = opts.behavior === "smooth";
         markAppScroll(el, animated ? Math.min(to + (opts.adjustments ?? 0), el.scrollHeight - el.clientHeight) : el.scrollTop, animated);
+        // Its offset is the one it last saw: while the viewport shrinks (the follow below clamped to a short end, no scroll event yet) it
+        // aims at the top, the scroll event then reads "scrolled up" and unpins. A pinned timeline goes back to the end at once.
+        if (!animated) follow();
       }
     },
     measureElement: (el: HTMLDivElement, entry: ResizeObserverEntry | undefined, inst: V) =>

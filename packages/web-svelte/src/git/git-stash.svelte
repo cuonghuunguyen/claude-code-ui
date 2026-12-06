@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { focusOnMount } from "@/lib/focus-on-mount";
   // The Graph tab's stash section (docs/spec.md "Layout", Graph tab; wire `git.stashList` and the writes): list, push dialog, apply, pop, drop with a confirm.
   import { untrack } from "svelte";
   import type { GitStash, GitStashListResult } from "@claude-ui/protocol";
@@ -102,9 +103,8 @@
       </div>
     {/each}
     <ConfirmDialog open={!!push} title={t("files.graph.stashTitle")} description={t("files.graph.stashPushText")} confirm={t("files.graph.stashConfirm")} onConfirm={confirmPush} onCancel={() => (push = undefined)} testId="git-stash-push">
-      <!-- svelte-ignore a11y_autofocus -->
       <input
-        autofocus
+        {@attach focusOnMount}
         value={push?.message ?? ""}
         oninput={(e) => {
           const message = e.currentTarget.value;

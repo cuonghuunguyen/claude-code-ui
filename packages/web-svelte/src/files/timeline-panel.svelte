@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { focusOnMount } from "@/lib/focus-on-mount";
   // Timeline (docs/spec.md "Editor"): the Local history entries and the commits of the active file, below the file tree.
   import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
   import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
@@ -250,9 +251,8 @@
     onCancel={() => (dialog = undefined)}
     testId="timeline-name"
   >
-    <!-- svelte-ignore a11y_autofocus -->
     <input
-      autofocus
+      {@attach focusOnMount}
       bind:value={name}
       maxlength={100}
       onkeydown={(e) => e.key === "Enter" && (e.preventDefault(), submit())}
