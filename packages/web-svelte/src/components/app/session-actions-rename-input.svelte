@@ -24,7 +24,11 @@
     onDone(v && v !== title ? v : undefined);
   };
   // Opened by the Rename action, which expects the caret here.
-  const focusSelect = (el: HTMLInputElement) => el.focus();
+  // `bind:value` writes the value after this runs and would move the caret to the end: select once that is done.
+  const focusSelect = (el: HTMLInputElement) => {
+    el.focus();
+    queueMicrotask(() => el.isConnected && el.select());
+  };
 </script>
 
 <!-- svelte-ignore a11y_autofocus -->

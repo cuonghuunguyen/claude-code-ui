@@ -54,13 +54,13 @@
     if (!open) return;
     const target = edit;
     if (target && shortcutById(target)) recording = target;
-    // The popup mounts and takes its own focus after the effect: retry until its content exists (bits-ui moves focus on a later tick).
+    // React parity: its timer runs before the portal mounts, so the filter never takes the focus; the popup moves it to the first tabbable. Only the Edit button of `edit` is retried.
+    if (!target) return;
     let tries = 0;
     let timer: ReturnType<typeof setTimeout>;
     const focusIt = () => {
-      const b = target ? editEls.get(target) : undefined;
+      const b = editEls.get(target);
       if (b) return (b.scrollIntoView?.({ block: "nearest" }), b.focus());
-      if (filterEl && (!target || tries >= 19)) return filterEl.focus();
       if (++tries < 20) timer = setTimeout(focusIt, 5);
     };
     timer = setTimeout(focusIt, 0);

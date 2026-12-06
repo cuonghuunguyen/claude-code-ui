@@ -5,6 +5,7 @@
 </script>
 
 <script lang="ts">
+  import { focusOnMount } from "@/lib/focus-on-mount";
   // "MCP servers" dialog (/mcp), behaves like the Claude Code VS Code extension's: list by config scope, detail with the actions the
   // status allows, OAuth with paste-back, tools, add form, remove. Logic and texts in mcp.ts.
   import { untrack } from "svelte";
@@ -280,9 +281,8 @@
     {@render banners()}
     <label class="relative flex items-center">
       <SearchIcon class="pointer-events-none absolute left-3 size-4 text-faint" aria-hidden="true" />
-      <!-- svelte-ignore a11y_autofocus -->
       <input
-        autofocus
+        {@attach focusOnMount}
         type="text"
         bind:value={filter}
         placeholder={t("session.mcpDialog.filter")}
