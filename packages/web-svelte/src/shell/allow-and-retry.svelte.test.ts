@@ -14,10 +14,15 @@ document.body.append(el);
 const root = createRoot(el);
 afterEach(() => act(() => root.render(null)));
 
-const render = (c: ToolCall, handler?: (id: string) => Promise<unknown>) =>
-  act(async () =>
+let lastHandler: unknown;
+// `setup` runs once per mount (a context value is not reactive): a new handler needs a fresh mount.
+const render = async (c: ToolCall, handler?: (id: string) => Promise<unknown>) => {
+  if (handler !== lastHandler) await act(() => root.render(null));
+  lastHandler = handler;
+  await act(async () =>
     root.render(WithContext, { setup: () => AllowDeniedContext.set(handler), child: hx(ToolCard, { call: c }) }),
   );
+};
 const button = () => el.querySelector<HTMLButtonElement>('[data-testid="allow-and-retry"]');
 const click = () => act(async () => void button()!.click());
 

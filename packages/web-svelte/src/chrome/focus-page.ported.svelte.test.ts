@@ -1,6 +1,6 @@
 // @module-tag user-visible
 // Ported from packages/web/src/focus-page.test.tsx by scripts/codemods/react-test-to-svelte.ts.
-import { act, createRoot, h, settle } from "@/lib/test-root.svelte.ts";
+import { act, collapse, createRoot, h, settle } from "@/lib/test-root.svelte.ts";
 import type { Part, SessionListItem } from "@claude-ui/protocol";
 import { afterEach, expect, it, vi } from "vitest";
 import { loadDraft, saveDraft } from "@web/drafts.ts";
@@ -32,10 +32,9 @@ const cancelContinue = vi.fn<(id: string) => void>();
 /** A Focus page over `state`; `settle` replaces the views like the daemon's settled event does. */
 function Harness({ initial, onState }: { initial: State; onState?: (set: (s: State) => void) => void }) {
   let state = $state(initial); const setState = (next: any | ((prev: any) => any)) => (state = typeof next === "function" ? (next as (prev: any) => any)(state) : next);
-  let selected = $state<string>(); const setSelected = (next: string | ((prev: string) => string)) => (selected = typeof next === "function" ? (next as (prev: string) => string)(selected) : next);
+  let selected = $state<string>(); const setSelected = (next: string | undefined) => (selected = next);
   onState?.(setState);
-  const waiting = waitingRequests(state.list, state.views, new Map(), Date.now());
-  return h(FocusPage, { get list() { return state.list; }, get views() { return state.views; }, worktrees: {}, waiting: waiting, get selected() { return selected; }, get onSelect() { return setSelected; }, onRespond: respond, onAnswer: answer, onOpenSession: open, get unread() { return new Set(state.unread); }, get activity() { return (id) => state.activity?.[id] ?? state.list.find((x) => x.id === id)?.lastActivity ?? 0; }, onCancelContinue: cancelContinue });
+  return h(FocusPage, { get list() { return state.list; }, get views() { return state.views; }, worktrees: {}, get waiting() { return waitingRequests(state.list, state.views, new Map(), Date.now()); }, get selected() { return selected; }, get onSelect() { return setSelected; }, onRespond: respond, onAnswer: answer, onOpenSession: open, get unread() { return new Set(state.unread); }, get activity() { return (id: string) => state.activity?.[id] ?? state.list.find((x) => x.id === id)?.lastActivity ?? 0; }, onCancelContinue: cancelContinue });
 }
 
 const base = (): State => ({
@@ -73,7 +72,7 @@ it("the detail shows the selected session, its signal-only context and the reque
   expect(el.querySelector('[data-testid="focus-title"]')!.textContent).toBe("Session a");
   expect(el.querySelector('[data-testid="focus-context"]')!.textContent).toContain("run the auth tests");
   expect(el.querySelector('[data-testid="focus-context"]')!.textContent).toContain("2 tool calls · Read 2");
-  expect(el.querySelector('[data-testid="focus-waiting"]')!.textContent).toMatch(/^waiting (\d+m )?\d+s$/);
+  expect(collapse(el.querySelector('[data-testid="focus-waiting"]')!.textContent)).toMatch(/^waiting (\d+m )?\d+s$/);
   expect(el.querySelector('[data-testid="permission-panel"]')).not.toBeNull();
   const detail = el.querySelector('[data-testid="focus-detail"]') ?? el;
   expect(detail.textContent!.split("npm run test -- auth").length - 1).toBe(1);
@@ -126,7 +125,7 @@ it("Allow answers that request and moves to the next; the answered row shrinks t
   const next = base();
   next.views.a = view([bash("ra", "npm run test -- auth", NOW - 90_000), bash("ra", "npm run test -- auth", NOW - 90_000, { settled: true, decision: "allow" })]);
   await set(next); await settle();
-  expect(el.querySelector('[data-testid="focus-answered"]')!.textContent).toBe("Allowed npm run test -- auth");
+  expect(collapse(el.querySelector('[data-testid="focus-answered"]')!.textContent)).toBe("Allowed npm run test -- auth");
   expect(rows().map((r) => r.textContent)).toHaveLength(1);
   expect(el.querySelector('[data-testid="question-panel"]')).not.toBeNull();
   expect(el.querySelector('[data-testid="focus-subtitle"]')!.textContent).toBe("1 needs you · 1 working");
@@ -139,7 +138,7 @@ it("a question shows its options as choices and has no Dismiss", async () => {
   expect(panel.textContent).toContain("Keep");
   expect(panel.textContent).toContain("Drop");
   expect(button("Dismiss")).toBeUndefined();
-  expect(el.querySelector('[data-testid="focus-waiting"]')!.textContent).toMatch(/^waiting (\d+m )?\d+s$/);
+  expect(collapse(el.querySelector('[data-testid="focus-waiting"]')!.textContent)).toMatch(/^waiting (\d+m )?\d+s$/);
   expect(el.querySelector('[data-testid="focus-detail"]')!.textContent!.split("Keep the old route?").length - 1).toBe(1);
   panel.querySelector<HTMLInputElement>("input[type=radio]")!.click(); await settle();
   button("Submit").click(); await settle();
@@ -152,14 +151,14 @@ it("an answer given elsewhere (the session itself) shrinks the same way", async 
   const next = base();
   next.views.b = view([question("rb", NOW - 30_000), { ...question("rb", NOW - 30_000), settled: true, answers: { "Keep the old route?": "Drop" } } as Part]);
   await set(next); await settle();
-  expect(el.querySelector('[data-testid="focus-answered"]')!.textContent).toBe("Answered: Drop");
+  expect(collapse(el.querySelector('[data-testid="focus-answered"]')!.textContent)).toBe("Answered: Drop");
 });
 
 it("the sidebar row counts the waiting sessions and shows nothing at 0", async () => {
   root.render(FocusRow, { count: 3, active: false, onOpen: () => {} }); await settle();
-  expect(el.textContent).toBe("Focus3 waiting");
+  expect(collapse(el.textContent)).toBe("Focus 3 waiting");
   root.render(FocusRow, { count: 0, active: true, onOpen: () => {} }); await settle();
-  expect(el.textContent).toBe("Focus");
+  expect(collapse(el.textContent)).toBe("Focus");
 });
 
 const done = [{ type: "user_text", id: "u", text: "go", images: [] }, { type: "session_state", id: "st", state: "running" }] as Part[];
@@ -188,7 +187,7 @@ it("a working row shows the now line and k of n, and the quiet time above 2 min"
 
 it("finished section: last line and task summary, 5 rows then +N more, expands", async () => {
   const ids = ["f1", "f2", "f3", "f4", "f5", "f6", "f7"];
-  const s: State = { list: ids.map((id, n) => item(id, { state: "idle", lastActivity: NOW - n * 1000 })), views: Object.fromEntries(ids.map((id) => [id, finish("Wrote it\nAll tests pass", [todo(["Ship", "completed"])])])), unread: ids };
+  const s: State = { list: ids.map((id, n) => item(id, { state: "idle", lastActivity: NOW - n * 1000 })), views: Object.fromEntries(ids.map((id: string) => [id, finish("Wrote it\nAll tests pass", [todo(["Ship", "completed"])])])), unread: ids };
   await render(s);
   const section = () => el.querySelector('[aria-labelledby="focus-finished"]')!;
   expect(section().textContent).toContain("Finished while you were away · 7");

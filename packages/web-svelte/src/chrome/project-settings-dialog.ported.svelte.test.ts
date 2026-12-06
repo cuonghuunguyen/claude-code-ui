@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { ModelInfo, ProjectOverrides, Settings } from "@claude-ui/protocol";
 import type { Request } from "@web/client.ts";
 import ProjectSettingsDialog from "./project-settings-dialog.svelte";
+import { openSelect, pickItem } from "./settings-test-utils.svelte";
 import { jiraOf, jiraOriginOf } from "@web/project-settings.ts";
 
 let root: ReturnType<typeof createRoot> | undefined;
@@ -61,12 +62,16 @@ async function render({ side = "local", overrides = {}, refuse, tokens, hold, re
   const sets = () => calls.filter((c) => c.type === "settings.set").map((c) => (c as { patch: unknown }).patch);
   return { sets, q, patches, loadModels, requests, release: () => act(async () => release()) };
 }
+/** Opens the select of a row and picks one of its items. */
+const choose = async (id: string, value: string) => {
+  await openSelect(document.querySelector<HTMLElement>(`[data-testid="${id}-select"]`)!);
+  await pickItem(document.querySelector<HTMLElement>(`[data-testid="${id}-${value}"]`)!);
+};
 const click = (el: HTMLElement | null | undefined) => act(async () => el!.click());
 
 it("a daemon with the per-Project patch gets only this Project's entry (null when it empties) and never the whole map (GH-903)", async () => {
   const { q, requests, sets } = await render({ projectPatch: true, overrides: { local: { "/other": { mode: "auto" } }, "ssh:x": { "/p": { effort: "low" } } } });
-  await click(q("project-effort-select"));
-  await click(q("project-effort-high"));
+  await choose("project-effort", "high");
   expect(requests("settings.project")[0]).toMatchObject({ side: "local", cwd: "/p", overrides: { effort: "high", engine: "claude" } });
   await click(q("project-effort-reset"));
   await click(q("project-engine-reset"));
@@ -76,8 +81,7 @@ it("a daemon with the per-Project patch gets only this Project's entry (null whe
 
 it("commit message generator rows save under commitMessage and keep the other fields; the engine placeholder is the global one", async () => {
   const { q, patches } = await render();
-  await click(q("project-commit-engine-select"));
-  await click(q("project-commit-engine-opencode"));
+  await choose("project-commit-engine", "opencode");
   expect(patches()).toEqual([{ local: { "/p": { commitMessage: { engine: "opencode" } } } }]);
   const input = q("project-commit-opencode-input") as HTMLInputElement;
   await act(async () => {
@@ -135,7 +139,7 @@ const fill = async (el: HTMLTextAreaElement | HTMLInputElement, v: string) => {
     Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(el, v);
     el.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  el.dispatchEvent(new FocusEvent("focusout", { bubbles: true })); await settle();
+  el.dispatchEvent(new FocusEvent("blur")); await settle();
 };
 
 it("the commit message instruction row saves this project's key in the map and keeps the other projects' keys; blank removes only its key (GH-902)", async () => {

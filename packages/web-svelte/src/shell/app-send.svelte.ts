@@ -323,10 +323,12 @@ export function createSend(app: App): SendSlice {
     // A field the user did not change stays as picked (absent: the Project's value or Default), so a change of mode does not pin the Project's values (GH-894).
     // A picked model or effort belongs to the Engine it was picked for: it pins that Engine, so a project switch cannot send it to another one.
     const kept = { engine: d.model !== draft.model || d.effort !== draft.effort ? draft.engine : pick.engine, model: d.model === draft.model ? pick.model : d.model, effort: d.effort === draft.effort ? pick.effort : d.effort };
-    pick = lost ? { ...d, ...kept, mode: "default" } : { ...d, ...kept, mode: d.mode === draft.mode ? pick.mode : d.mode };
+    // The mode of the draft before this pick: `draft` is derived and shows the new pick once `pick` is set.
+    const modeBefore = draft.mode;
+    pick = lost ? { ...d, ...kept, mode: "default" } : { ...d, ...kept, mode: d.mode === modeBefore ? pick.mode : d.mode };
     // GH-722: the same other mode picked three times in a row in a new session suggests it as the Default permission mode.
     const mode = lost ? undefined : d.mode;
-    if (mode && mode !== draft.mode && (SESSION_MODES as readonly string[]).includes(mode))
+    if (mode && mode !== modeBefore && (SESSION_MODES as readonly string[]).includes(mode))
       offer("defaultMode", { mode, def: app.conn.sessionsMode ?? defaultMode, streak: streak(mode, "defaultMode"), label: t(MODE_KEYS[mode as PermissionMode].label) }, () => void client().request({ type: "settings.set", patch: { sessions: { defaultMode: mode as (typeof SESSION_MODES)[number] } } }).catch((e) => setError((e as Error).message)));
   }
 

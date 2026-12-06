@@ -1,6 +1,6 @@
 // @module-tag user-visible
 // Ported from packages/web/src/plan-meter.test.tsx by scripts/codemods/react-test-to-svelte.ts.
-import { act, createRoot, settle } from "@/lib/test-root.svelte.ts";
+import { act, collapse, createRoot, settle } from "@/lib/test-root.svelte.ts";
 import { afterEach, expect, it, vi } from "vitest";
 import type { PlanUsage } from "@claude-ui/protocol";
 import PlanMeter from "./plan-meter.svelte";
@@ -46,7 +46,7 @@ it("warns past the threshold or on the server's grade, with an icon (not color o
 it("warning caused by another window: the trigger shows that window and its label names the warning", async () => {
   const el = await render({ ...usage, windows: [{ ...usage.windows[0]!, percent: 72 }, { ...usage.windows[1]!, percent: 86 }] });
   expect(meter(el).dataset.level).toBe("warning");
-  expect(meter(el).textContent).toBe("86%");
+  expect(collapse(meter(el).textContent)).toBe("86%");
   expect(meter(el).getAttribute("aria-label")).toMatch(/^Plan usage warning: Current week \(all models\) 86%, resets .*, show details$/);
   expect(meter(el).title).toMatch(/^Plan usage warning: Current week \(all models\) 86%/);
 });
@@ -57,7 +57,7 @@ it("limit hit: a window at 100% or a rejected rate_limit_event, shown with its r
   expect(meter(el).dataset.level).toBe("limit");
   expect(meter(el).getAttribute("aria-label")).toMatch(/^Plan usage: limit reached, resets .* \(in 1h 5m\), show details$/);
   meter(el).click(); await settle();
-  expect(document.querySelector('[data-testid="plan-limit"]')!.textContent).toMatch(/^Limit reached\. Resets .* \(in 1h 5m\)$/);
+  expect(collapse(document.querySelector('[data-testid="plan-limit"]')!.textContent)).toMatch(/^Limit reached\. Resets .* \(in 1h 5m\)$/);
 });
 
 it("a rejected limit names its window when the event did; the popover's relative reset time counts down while open", async () => {
@@ -66,7 +66,7 @@ it("a rejected limit names its window when the event did; the popover's relative
     const el = await render({ ...usage, status: "rejected", statusLimit: "Current week (Opus)", statusResetsAt: now + 65 * 60_000 + 30_000 });
     expect(meter(el).getAttribute("aria-label")).toMatch(/^Plan usage: limit reached: Current week \(Opus\), resets /);
     meter(el).click(); await settle();
-    const limit = () => document.querySelector('[data-testid="plan-limit"]')!.textContent;
+    const limit = () => collapse(document.querySelector('[data-testid="plan-limit"]')!.textContent);
     expect(limit()).toMatch(/^Limit reached: Current week \(Opus\)\. Resets .* \(in 1h 5m\)$/);
     await vi.advanceTimersByTime(60_000); await settle();
     expect(limit()).toMatch(/\(in 1h 4m\)$/);
@@ -88,7 +88,7 @@ afterEach(() => set());
 it("Usage ring shows Weekly: the weekly window's percent and ring, the popover still lists every window", async () => {
   set("weekly");
   const el = await render(usage);
-  expect(meter(el).textContent).toBe("44%");
+  expect(collapse(meter(el).textContent)).toBe("44%");
   expect(meter(el).getAttribute("aria-label")).toContain("Current week (all models) 44%");
   meter(el).click(); await settle();
   expect(document.querySelectorAll('[data-testid="plan-window"]').length).toBe(3);
@@ -97,12 +97,12 @@ it("Usage ring shows Weekly: the weekly window's percent and ring, the popover s
 it("Usage ring shows a missing window: falls back to the highest", async () => {
   set("session");
   const el = await render({ ...usage, windows: usage.windows.slice(1) });
-  expect(meter(el).textContent).toBe("44%");
+  expect(collapse(meter(el).textContent)).toBe("44%");
 });
 
 it("env token without windows: muted ring and '–' with a 44px touch width below md, titled 'Plan usage is not available with CLAUDE_CODE_OAUTH_TOKEN'; the popover says to run claude login", async () => {
   const el = await render({ plan: null, status: "allowed", windows: [], auth: "oauth_token" });
-  expect(meter(el).textContent).toBe("–");
+  expect(collapse(meter(el).textContent)).toBe("–");
   expect(meter(el).className).toContain("max-md:min-w-11");
   expect(meter(el).title).toBe(OAUTH_UNAVAILABLE);
   expect(meter(el).getAttribute("aria-label")).toBe(`${OAUTH_UNAVAILABLE}, show details`);
@@ -128,12 +128,12 @@ it("the ring label and the popover name the active account; the switcher lists C
   const pop = await open(el);
   expect(pop.querySelector('[data-testid="plan-account"]')!.textContent).toBe("Account: bad");
   const rows = [...pop.querySelectorAll<HTMLElement>('[data-testid="plan-account-option"]')];
-  expect(rows.map((r) => [r.textContent, r.getAttribute("aria-checked")])).toEqual([["CLI login", "false"], ["bad", "true"]]);
+  expect(rows.map((r) => [collapse(r.textContent), r.getAttribute("aria-checked")])).toEqual([["CLI login", "false"], ["bad", "true"]]);
   expect(rows.every((r) => r.className.includes("max-md:h-11") && r.className.includes("pointer-coarse:h-11"))).toBe(true);
   unmount();
   const el2 = await render(usage, { ...accounts, envToken: true, active: "" });
   const rows2 = [...(await open(el2)).querySelectorAll<HTMLElement>('[data-testid="plan-account-option"]')];
-  expect(rows2.map((r) => r.textContent)).toEqual(["Default (daemon environment)", "CLI login", "bad"]);
+  expect(rows2.map((r) => collapse(r.textContent))).toEqual(["Default (daemon environment)", "CLI login", "bad"]);
   expect(rows2[0]!.getAttribute("aria-checked")).toBe("true");
 });
 
@@ -150,7 +150,7 @@ const project = (more: Partial<PlanProject> = {}): PlanProject => ({ name: "Acme
 it("Project scope: the chip names the account with an icon on desktop and the label names account and Project; no chip in global scope", async () => {
   const el = await render({ ...usage, account: "bad" }, accounts, project());
   const chip = meter(el).querySelector<HTMLElement>('[data-testid="plan-account-chip"]')!;
-  expect(chip.textContent).toBe("bad");
+  expect(collapse(chip.textContent)).toBe("bad");
   expect(chip.querySelector("svg")).not.toBeNull();
   expect(meter(el).getAttribute("aria-label")).toMatch(/^bad \(Project Acme\): Plan usage: Current session 55%.*, show details$/);
   unmount();
@@ -170,11 +170,11 @@ it("Project scope popover: account, who sets it, switcher with Global first; pic
   const onSwitch = vi.fn();
   const el = await render({ ...usage, account: "bad" }, { ...accounts, onSwitch }, p);
   const pop = await open(el);
-  expect(pop.querySelector('[data-testid="plan-account"]')!.textContent).toBe("Account: bad");
-  expect(pop.querySelector('[data-testid="plan-project"]')!.textContent).toBe("Set by Project Acme");
-  expect(pop.querySelector('[data-testid="plan-accounts"] p')!.textContent).toBe("Account for this Project");
+  expect(collapse(pop.querySelector('[data-testid="plan-account"]')!.textContent)).toBe("Account: bad");
+  expect(collapse(pop.querySelector('[data-testid="plan-project"]')!.textContent)).toBe("Set by Project Acme");
+  expect(collapse(pop.querySelector('[data-testid="plan-accounts"] p')!.textContent)).toBe("Account for this Project");
   const rows = [...pop.querySelectorAll<HTMLElement>('[data-testid="plan-account-option"]')];
-  expect(rows.map((r) => [r.textContent, r.getAttribute("aria-checked")])).toEqual([["Global (Personal)", "false"], ["CLI login", "false"], ["bad", "true"]]);
+  expect(rows.map((r) => [collapse(r.textContent), r.getAttribute("aria-checked")])).toEqual([["Global (Personal)", "false"], ["CLI login", "false"], ["bad", "true"]]);
   rows[1]!.click(); await settle();
   expect(onSwitch).toHaveBeenCalledWith("cli");
   rows[0]!.click(); await settle();
@@ -182,6 +182,7 @@ it("Project scope popover: account, who sets it, switcher with Global first; pic
   expect(onSwitch).toHaveBeenCalledTimes(1);
   pop.querySelector<HTMLElement>('[data-testid="plan-project-settings"]')!.click(); await settle();
   expect(p.onSettings).toHaveBeenCalledTimes(1);
+  await new Promise((r) => setTimeout(r, 300)); await settle(); // bits-ui keeps a closing popup until its exit animation ends
   expect(document.querySelector('[data-testid="plan-usage"]'), "the dialog opens: the popover closes").toBeNull();
 });
 

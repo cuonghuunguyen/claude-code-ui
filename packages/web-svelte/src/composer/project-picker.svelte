@@ -7,7 +7,7 @@
 
 <script lang="ts">
   // New-session project chip (GH-1017): the chip, and a popup with a search field (focused on open) over project name, path and Side label, the rows, and "Open project…", "New project…" and "Clone repository…" pinned below the list so they stay when nothing matches.
-  import type { Snippet } from "svelte";
+  import { tick, type Snippet } from "svelte";
   import CheckIcon from "@lucide/svelte/icons/check";
   import DownloadIcon from "@lucide/svelte/icons/download";
   import FolderOpenIcon from "@lucide/svelte/icons/folder-open";
@@ -43,15 +43,23 @@
     return !n || [projectName(p), p, s?.label ?? "", s?.short ?? ""].some((x) => x.toLowerCase().includes(n));
   };
   const rows = $derived(projects.filter((p) => matches(p, search)));
+  let chipEl: HTMLElement | undefined;
   const setOpen = (o: boolean) => {
+    const was = open;
     open = o;
     // The field starts empty on each open.
     if (!o) search = "";
+    // A close (Escape, a pick) returns the focus to the chip, unless the user moved it elsewhere meanwhile.
+    if (was && !o)
+      void tick().then(() => {
+        const a = document.activeElement;
+        if (!a || a === document.body || a.matches('[data-testid="project-search"]')) chipEl?.focus();
+      });
   };
 </script>
 
 <Combobox {open} onOpenChange={setOpen} {value} inputValue={search} onValueChange={(v) => v && v !== value && ((search = projectName(v)), onChange(v))}>
-  <ComboboxTrigger aria-label={t("app.main.project")} title={value} data-testid="project-chip" class={`${GHOST} flex min-w-0 max-w-full items-center gap-1.5 max-md:h-11! text-foreground hover:bg-secondary`}>
+  <ComboboxTrigger aria-label={t("app.main.project")} title={value} data-testid="project-chip" aria-expanded={open} {@attach (el: HTMLElement) => ((chipEl = el), () => (chipEl = undefined))} onkeydown={(e: KeyboardEvent) => (e.key === "ArrowDown" || e.key === "ArrowUp") && (e.preventDefault(), setOpen(true))} class={`${GHOST} flex min-w-0 max-w-full items-center gap-1.5 max-md:h-11! text-foreground hover:bg-secondary`}>
     {@render trigger()}
   </ComboboxTrigger>
   <ComboboxContent
@@ -70,6 +78,7 @@
         aria-label={t("app.main.projectSearch")}
         placeholder={t("app.main.projectSearch")}
         data-testid="project-search"
+        {@attach (el: HTMLElement) => void el.focus()}
         oninput={(e: Event) => (search = (e.currentTarget as HTMLInputElement).value)}
         class="h-9 min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-muted-foreground md:h-8 md:text-sm pointer-coarse:h-11"
       />

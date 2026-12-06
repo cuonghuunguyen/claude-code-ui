@@ -1,6 +1,7 @@
 // @module-tag user-visible
 // Ported from packages/web/src/discussion-panel.test.tsx by scripts/codemods/react-test-to-svelte.ts.
-import { act, createRoot, h, settle } from "@/lib/test-root.svelte.ts";
+import type { ComponentProps } from "svelte";
+import { act, createRoot, h, settle, type Element as TestElement } from "@/lib/test-root.svelte.ts";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Discussion, DiscussionPoint } from "@claude-ui/protocol";
 import DiscussButton from "@/transcript/discuss-button.svelte";
@@ -14,7 +15,7 @@ import QueueChips from "@/composer/queue-chips.svelte";
 
 let unmount = () => {};
 afterEach(() => unmount());
-async function render(ui: React.ReactElement) {
+async function render(ui: TestElement) {
   const el = document.createElement("div");
   document.body.append(el);
   const root = createRoot(el);
@@ -31,7 +32,7 @@ const typeInto = (t: HTMLTextAreaElement, value: string) =>
   });
 const point = (extra: Partial<DiscussionPoint> = {}): DiscussionPoint => ({ id: "p1", at: 1, sessionId: "a1", title: "Why A?", status: "open", ...extra });
 const disc = (points: DiscussionPoint[], extra: Partial<Discussion> = {}): Discussion => ({ id: "d1", partId: "m1:0", at: 1, title: "Reply", state: "active", points, ...extra });
-const panel = (d: Discussion, request = vi.fn(async () => ({})), onOpenPoint = vi.fn()) => h(DiscussionPanel /* TODO(codemod): React component */, { discussion: d, request: request, onOpenPoint: onOpenPoint });
+const panel = (d: Discussion, request = vi.fn(async () => ({})), onOpenPoint = vi.fn()) => h(DiscussionPanel, { discussion: d, request: request, onOpenPoint: onOpenPoint });
 
 const view = (...texts: string[]) => ({ order: texts.map((_, i) => `u${i}`), parts: new Map(texts.map((text, i) => [`u${i}`, { type: "user_text", text }])) });
 const OUT = '<claude-ui-outcome point="p1"/>\nsummarize';
@@ -47,7 +48,7 @@ it("tags fold and the Point's first prompt shows only the question", () => {
   expect(carriedOf('<claude-ui-discussion id="d" points="1"/>\nx')).toBeUndefined();
 });
 
-const banner = (d: Discussion, o: Partial<Parameters<typeof DiscussionBanner>[0]> = {}) => h(DiscussionBanner, { discussion: d, queued: false, request: vi.fn(async () => ({})), onGo: vi.fn(), onCancelSend: vi.fn(), ...o });
+const banner = (d: Discussion, o: Partial<ComponentProps<typeof DiscussionBanner>> = {}) => h(DiscussionBanner, { discussion: d, queued: false, request: vi.fn(async () => ({})), onGo: vi.fn(), onCancelSend: vi.fn(), ...o });
 
 it("a Discussion that ended with nothing to send says so: no 'Sent' time, no Send update, no 'edited since sent'", { tags: ["regression"] }, async () => {
   const d = disc([point({ status: "done", outcome: "late" })], { state: "sent" });

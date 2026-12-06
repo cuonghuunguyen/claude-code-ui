@@ -1,24 +1,39 @@
 // @module-tag user-visible
 // Ported from packages/web/src/repos-hook.test.tsx by scripts/codemods/react-test-to-svelte.ts.
-import { act, createRoot } from "@/lib/test-root.svelte.ts";
+import { settle } from "@/lib/test-root.svelte.ts";
 import { afterEach, expect, it, vi } from "vitest";
 import type { GitRepo } from "@claude-ui/protocol";
-// TODO(codemod): useRepos of ./repos-react.ts not found on the Svelte side
-const useRepos: any = undefined;
+import { repos } from "@/lib/runes/repos.svelte.ts";
 
-const el = document.createElement("div");
-document.body.append(el);
-const root = createRoot(el);
-afterEach(() => act(() => root.render(null)));
+const stops: (() => void)[] = [];
+afterEach(() => {
+  for (const s of stops.splice(0)) s();
+});
 
 const repo: GitRepo = { path: "/p/api", rel: "api", kind: "nested" };
 type P = { cwd?: string; connected?: boolean; openFiles?: string[]; seq?: number; fresh?: number };
 function setup(reply: (m: { type: string }) => unknown) {
   const sent: Record<string, unknown>[] = [];
   const client = { request: vi.fn(async (m: Record<string, unknown>) => (sent.push(m), reply(m as { type: string }))) } as never;
-  let out: ReturnType<typeof useRepos> = { repos: undefined };
-  const Probe = ({ cwd = "/p", connected = true, openFiles = [], seq = 0, fresh = 0 }: P) => ((out = useRepos(client, cwd, { connected, openFiles, seq, fresh })), null);
-  const render = (p: P = {}) => act(async () => root.render(Probe /* TODO(codemod): React component */, { ...p }));
+  const props = $state<Required<P>>({ cwd: "/p", connected: true, openFiles: [], seq: 0, fresh: 0 });
+  let out!: ReturnType<typeof repos>;
+  let mounted = false;
+  const render = async ({ cwd = "/p", connected = true, openFiles = [], seq = 0, fresh = 0 }: P = {}) => {
+    Object.assign(props, { cwd, connected, openFiles, seq, fresh });
+    if (!mounted) {
+      mounted = true;
+      stops.push(
+        $effect.root(() => {
+          out = repos(
+            () => client,
+            () => props.cwd,
+            () => ({ connected: props.connected, openFiles: props.openFiles, seq: props.seq, fresh: props.fresh }),
+          );
+        }),
+      );
+    }
+    await settle();
+  };
   return { sent, render, out: () => out };
 }
 

@@ -1,6 +1,6 @@
 // @module-tag user-visible
 // Ported from packages/web/src/find-in-files.test.tsx by scripts/codemods/react-test-to-svelte.ts.
-import { act, createRoot, settle } from "@/lib/test-root.svelte.ts";
+import { act, createRoot, settle, squash } from "@/lib/test-root.svelte.ts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { FsGrepResult, FsReplaceResult } from "@claude-ui/protocol";
 import FindInFiles from "./find-in-files.svelte";
@@ -71,7 +71,7 @@ it("renders no stray 0 under a file header and says 1 match in 1 file", async ()
   const { el, type, wait } = await render({ res: one });
   await type("needle");
   await wait();
-  expect(el.querySelector('[data-testid="find-results"]')!.textContent).toBe("a.ts1needle");
+  expect(squash(el.querySelector('[data-testid="find-results"]')!.textContent)).toBe("a.ts1needle");
   expect(el.querySelector('[data-testid="find-status"]')!.textContent).toBe("1 match in 1 file");
 });
 

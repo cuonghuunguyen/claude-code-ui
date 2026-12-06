@@ -19,17 +19,17 @@
 </script>
 
 {#if part === "move" && move}
-  <ContextMenuItem class={ITEM} disabled={!move.left} onclick={() => move.by(-1)}>{t("app.tabs.moveGroupLeft")}</ContextMenuItem>
-  <ContextMenuItem class={ITEM} disabled={!move.right} onclick={() => move.by(1)}>{t("app.tabs.moveGroupRight")}</ContextMenuItem>
+  <ContextMenuItem class={ITEM} disabled={!move.left} onSelect={() => move.by(-1)}>{t("app.tabs.moveGroupLeft")}</ContextMenuItem>
+  <ContextMenuItem class={ITEM} disabled={!move.right} onSelect={() => move.by(1)}>{t("app.tabs.moveGroupRight")}</ContextMenuItem>
 {:else if part === "actions"}
   {#if onCleanup}
-    <ContextMenuItem class={ITEM} disabled={count === 0} data-testid="tab-group-cleanup" onclick={onCleanup}>
+    <ContextMenuItem class={ITEM} disabled={count === 0} data-testid="tab-group-cleanup" onSelect={onCleanup}>
       <span class="flex-1">{t("app.tabs.cleanupGroup")}</span>
       <span class="ml-4 text-muted-foreground tabular-nums">{count}</span>
     </ContextMenuItem>
   {/if}
   {#if onCloseOthers}
-    <ContextMenuItem class={ITEM} disabled={!canCloseOthers} data-testid="tab-group-close-others" onclick={onCloseOthers}>{t("app.tabs.closeOtherGroups")}</ContextMenuItem>
+    <ContextMenuItem class={ITEM} disabled={!canCloseOthers} data-testid="tab-group-close-others" onSelect={onCloseOthers}>{t("app.tabs.closeOtherGroups")}</ContextMenuItem>
   {/if}
   <ContextMenuItem class={ITEM} data-testid="tab-group-close" onclick={onCloseGroup}>{t("app.tabs.closeGroup")}</ContextMenuItem>
 {/if}

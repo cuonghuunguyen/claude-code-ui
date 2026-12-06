@@ -42,12 +42,12 @@ async function render(handlers: Record<string, Handler> = {}, props: { server?: 
   document.body.append(prompt);
   let setOpen!: (o: boolean) => void;
   function Host() {
-    let open = $state(true); const set = (next: any | ((prev: any) => any)) => (open = typeof next === "function" ? (next as (prev: any) => any)(open) : next);
+    let open = $state(true); const set = (next: boolean) => (open = next);
     setOpen = set;
     return hx(McpDialog, { get open() { return open; }, cwd: "/p", sessionId: "s1", server: props.server, engine: props.engine, config: props.config, request: request as never, get onClose() { return () => set(false); } });
   }
   root = createRoot(el);
-  root!.render(Host({})); await settle();
+  root!.render(Host()); await settle();
   const q = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
   const all = (id: string) => [...document.querySelectorAll<HTMLElement>(`[data-testid="${id}"]`)];
   const text = () => q("mcp-dialog")?.textContent ?? "";

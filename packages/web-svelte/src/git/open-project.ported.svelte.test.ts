@@ -1,6 +1,6 @@
 // @module-tag user-visible
 // Ported from packages/web/src/open-project.test.tsx by scripts/codemods/react-test-to-svelte.ts.
-import { act, createRoot, settle } from "@/lib/test-root.svelte.ts";
+import { act, collapse, squash, createRoot, settle } from "@/lib/test-root.svelte.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DockerState, FsEntry, RecentProject, SideCheck, SideInfo } from "@claude-ui/protocol";
 import OpenProjectDialog from "./open-project.svelte";
@@ -23,7 +23,7 @@ async function render(onPick = vi.fn(async () => {}), recent?: RecentProject[]) 
   root = createRoot(el);
   root!.render(OpenProjectDialog, { open: true, onOpenChange: () => {}, list: list, onPick: onPick, recent: recent }); await settle();
   const input = () => document.querySelector<HTMLInputElement>('[data-testid="folder-input"]')!;
-  const rows = () => [...document.querySelectorAll<HTMLElement>('[data-testid="folder-row"]')].map((r) => r.textContent);
+  const rows = () => [...document.querySelectorAll<HTMLElement>('[data-testid="folder-row"]')].map((r) => collapse(r.textContent));
   const type = async (v: string) => {
     const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
     await act(async () => {
@@ -49,7 +49,7 @@ it("typing filters the recent projects by name; Tab and Enter still act on the t
   const withMatch = [{ cwd: "/home/u/old-api-2", sessionCount: 1, lastActivity: now }, ...recent];
   const { recents, rows, type, key, input, onPick } = await render(undefined, withMatch);
   await type("/home/u/api");
-  expect(recents().map((r) => r.textContent)).toEqual([expect.stringContaining("old-api-2"), expect.stringContaining("api/home/u/api")]);
+  expect(recents().map((r) => squash(r.textContent))).toEqual([expect.stringContaining("old-api-2"), expect.stringContaining("api/home/u/api")]);
   expect(rows()).toEqual(["api/"]);
   await key("Tab");
   expect(input().value).toBe("/home/u/api/");
@@ -57,7 +57,7 @@ it("typing filters the recent projects by name; Tab and Enter still act on the t
   await key("Enter");
   expect(onPick).toHaveBeenCalledWith("/home/u/api");
   await type("/home/u/old");
-  expect(recents().map((r) => r.textContent)).toEqual([expect.stringContaining("old-api-2"), expect.stringContaining("old-one")]);
+  expect(recents().map((r) => squash(r.textContent))).toEqual([expect.stringContaining("old-api-2"), expect.stringContaining("old-one")]);
   await key("Enter");
   expect(onPick).toHaveBeenLastCalledWith("/home/u");
   await type("/home/u/zzz");
@@ -126,12 +126,12 @@ describe("side chooser", () => {
     await show(s);
     const input = () => document.querySelector<HTMLInputElement>('[data-testid="folder-input"]');
     const kinds = () => [...document.querySelectorAll<HTMLElement>('[data-testid="side-kind"]')];
-    const checked = () => kinds().filter((o) => o.getAttribute("aria-checked") === "true").map((o) => o.textContent);
+    const checked = () => kinds().filter((o) => o.getAttribute("aria-checked") === "true").map((o) => collapse(o.textContent));
     const status = () => document.querySelector('[data-testid="side-status"]')?.textContent;
     // The label inside the trigger (its chevron is part of the button text).
     const target = () => document.querySelector<HTMLElement>('[data-testid="side-target"] > span');
     const rowEls = () => [...document.querySelectorAll<HTMLElement>('[data-testid="container-row"]')];
-    const containers = () => rowEls().map((r) => r.textContent);
+    const containers = () => rowEls().map((r) => squash(r.textContent));
     const filter = () => document.querySelector<HTMLInputElement>('[data-testid="container-filter"]')!;
     const typeIn = async (el: () => HTMLInputElement | null, v: string) => {
       const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
@@ -143,10 +143,16 @@ describe("side chooser", () => {
     const type = (v: string) => typeIn(input, v);
     const press = (el: HTMLElement, k: string) => act(async () => void el.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })));
     const click = (el: HTMLElement) => act(async () => el.click());
-    const kind = (name: string) => kinds().find((k) => k.textContent === name)!;
+    const pickItem = (el: HTMLElement) =>
+      act(async () => {
+        el.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerType: "mouse" }));
+        el.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, cancelable: true, button: 0, pointerType: "mouse" }));
+        el.click();
+      });
+    const kind = (name: string) => kinds().find((k) => collapse(k.textContent) === name)!;
     const items = () => [...document.querySelectorAll<HTMLElement>('[data-testid="side-target-item"]')];
     const byId = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
-    return { input, kinds, checked, status, target, containers, rowEls, filter, type, typeIn, press, click, kind, items, show, onPick, onStartSide, onCheckSide, byId };
+    return { pickItem, input, kinds, checked, status, target, containers, rowEls, filter, type, typeIn, press, click, kind, items, show, onPick, onStartSide, onCheckSide, byId };
   }
 
   it("a saved container that is not running (missing) is not offered as a target", async () => {
@@ -159,7 +165,7 @@ describe("side chooser", () => {
   it("shows one chip per kind: Windows and WSL; choosing WSL only checks the distro, Install sets it up, then it browses its home folder and picks on that side", async () => {
     let done!: () => void;
     const { input, checked, kind, click, byId, target, onPick, onStartSide, onCheckSide, kinds } = await renderSides(sides(), vi.fn(() => new Promise<void>((r) => (done = r))));
-    expect(kinds().map((o) => o.textContent)).toEqual(["Windows", "WSL"]);
+    expect(kinds().map((o) => collapse(o.textContent))).toEqual(["Windows", "WSL"]);
     expect(checked()).toEqual(["Windows"]);
     expect(target()).toBeNull();
     expect(input()!.value).toBe("C:\\Users\\me\\");
@@ -265,19 +271,19 @@ describe("side chooser", () => {
     const why = "SSH: box has ended (its Grace period ran out). Open the host again to start it.";
     const { kind, click, containers } = await renderSides([S("local", "Linux"), { ...S("ssh:box", "SSH: box", "off"), message: why } as SideInfo, S("ssh:lab", "SSH: lab", "off")]);
     await click(kind("SSH"));
-    expect(containers()).toEqual([`box${why}`, "labNot set up"]);
+    expect(containers()).toEqual([squash(`box${why}`), "labNotsetup"]);
   });
 
   it("an SSH chip shows with ssh sides: the host list comes first, picking one only checks it", async () => {
     const hosts = [S("ssh:box", "SSH: box", "off"), S("ssh:lab", "SSH: lab", "off")];
     const { kinds, kind, click, containers, filter, typeIn, press, onCheckSide, onStartSide, target, byId, show } = await renderSides([S("local", "Linux"), ...hosts]);
-    expect(kinds().map((o) => o.textContent)).toEqual(["Linux", "SSH"]);
+    expect(kinds().map((o) => collapse(o.textContent))).toEqual(["Linux", "SSH"]);
     await click(kind("SSH"));
-    expect(containers()).toEqual(["boxNot set up", "labNot set up"]);
+    expect(containers()).toEqual(["boxNotsetup", "labNotsetup"]);
     expect(filter().getAttribute("aria-label")).toContain("hosts");
     expect(onCheckSide).not.toHaveBeenCalled();
     await typeIn(filter, "la");
-    expect(containers()).toEqual(["labNot set up"]);
+    expect(containers()).toEqual(["labNotsetup"]);
     await press(filter(), "Enter");
     expect(onCheckSide.mock.calls).toEqual([["ssh:lab"]]);
     expect(onStartSide).not.toHaveBeenCalled();
@@ -285,7 +291,7 @@ describe("side chooser", () => {
     expect(byId("docker-hint")).toBeNull();
     // Without ssh sides there is no SSH chip.
     await show([S("local", "Linux"), ...docker("dev")]);
-    expect(kinds().map((o) => o.textContent)).toEqual(["Linux", "Docker"]);
+    expect(kinds().map((o) => collapse(o.textContent))).toEqual(["Linux", "Docker"]);
   });
 
   it("a custom name and icon (GH-515) show on the chosen SSH host", async () => {
@@ -306,7 +312,7 @@ describe("side chooser", () => {
     try {
       const { kind, click, rowEls, filter, typeIn } = await renderSides([S("local", "Linux"), S("ssh:box", "SSH: box", "off"), S("ssh:other", "SSH: other", "off")]);
       await click(kind("SSH"));
-      expect(rowEls().map((r) => r.textContent)).toEqual(["🧪Labbox", "other"].map((x) => expect.stringContaining(x)));
+      expect(rowEls().map((r) => squash(r.textContent))).toEqual(["🧪Labbox", "other"].map((x) => expect.stringContaining(x)));
       await typeIn(() => filter(), "lab");
       expect(rowEls()).toHaveLength(1);
       await typeIn(() => filter(), "box");
@@ -321,7 +327,7 @@ describe("side chooser", () => {
     try {
       const { kind, click, rowEls, typeIn, filter } = await renderSides([S("local", "Linux"), ...docker("dev", "plain")], undefined, false, undefined, "ok");
       await click(kind("Docker"));
-      expect(rowEls().map((r) => r.textContent)).toEqual([expect.stringContaining("🛠Build boxdev"), "plain"]);
+      expect(rowEls().map((r) => squash(r.textContent))).toEqual([expect.stringContaining("🛠Buildboxdev"), "plain"]);
       await typeIn(() => filter(), "build");
       expect(rowEls()).toHaveLength(1);
     } finally {
@@ -349,17 +355,17 @@ describe("side chooser", () => {
   });
 
   it("two WSL distros: a ready one opens the browser with no request; the dropdown picks the distro and shows which are not set up", async () => {
-    const { kind, click, target, items, input, byId, onStartSide, onCheckSide } = await renderSides([S("local", "Windows"), S("wsl:Ubuntu", "WSL: Ubuntu"), S("wsl:Debian", "WSL: Debian", "off")]);
+    const { kind, click, pickItem, target, items, input, byId, onStartSide, onCheckSide } = await renderSides([S("local", "Windows"), S("wsl:Ubuntu", "WSL: Ubuntu"), S("wsl:Debian", "WSL: Debian", "off")]);
     await click(kind("WSL"));
     expect(target()!.textContent).toBe("Ubuntu");
     expect(input()!.value).toBe("/home/u/");
     expect(onStartSide).not.toHaveBeenCalled();
     expect(onCheckSide).not.toHaveBeenCalled();
     await click(target()!);
-    expect(items().map((i) => i.textContent)).toEqual(["Ubuntu", "DebianNot set up"]);
+    expect(items().map((i) => squash(i.textContent))).toEqual(["Ubuntu", "DebianNotsetup"]);
     let done!: () => void;
     onStartSide.mockImplementationOnce(() => new Promise<void>((r) => (done = r)));
-    await click(items()[1]!);
+    await pickItem(items()[1]!);
     expect(onCheckSide).toHaveBeenCalledWith("wsl:Debian");
     expect(onStartSide).not.toHaveBeenCalled();
     await click(byId("side-install")!);
@@ -413,13 +419,13 @@ describe("side chooser", () => {
 
   it("a distro whose setup failed shows Error in the dropdown, not Setting up", async () => {
     const onStartSide = vi.fn(async (_id: string) => {}).mockRejectedValueOnce(new Error("no node"));
-    const { kind, click, target, items } = await renderSides([S("local", "Windows"), S("wsl:Ubuntu", "WSL: Ubuntu"), S("wsl:Debian", "WSL: Debian", "off")], onStartSide);
+    const { kind, click, pickItem, target, items } = await renderSides([S("local", "Windows"), S("wsl:Ubuntu", "WSL: Ubuntu"), S("wsl:Debian", "WSL: Debian", "off")], onStartSide);
     await click(kind("WSL"));
     await click(target()!);
-    await click(items()[1]!);
+    await pickItem(items()[1]!);
     await click(document.querySelector<HTMLElement>('[data-testid="side-install"]')!);
     await click(target()!);
-    expect(items().map((i) => i.textContent)).toEqual(["Ubuntu", "DebianError"]);
+    expect(items().map((i) => squash(i.textContent))).toEqual(["Ubuntu", "DebianError"]);
   });
 
   it("per-kind memory starts from the side used before it existed", async () => {
@@ -799,7 +805,7 @@ describe("side chooser", () => {
     for (const state of ["down", "empty"] as const) {
       it(`${state}: the Docker chip shows with no container, with a status hint and no request`, async () => {
         const { kinds, kind, click, checked, byId, onStartSide, onCheckSide } = await renderSides(only, undefined, false, undefined, state);
-        expect(kinds().map((o) => o.textContent)).toEqual(["Windows", "Docker"]);
+        expect(kinds().map((o) => collapse(o.textContent))).toEqual(["Windows", "Docker"]);
         await click(kind("Docker"));
         expect(checked()).toEqual(["Docker"]);
         const hint = byId("docker-hint")!;
@@ -838,7 +844,7 @@ describe("side chooser", () => {
 
     it("many containers still show one Docker chip, not one chip per container", async () => {
       const { kinds, checked, target } = await renderSides(many);
-      expect(kinds().map((o) => o.textContent)).toEqual(["Linux", "Docker"]);
+      expect(kinds().map((o) => collapse(o.textContent))).toEqual(["Linux", "Docker"]);
       expect(checked()).toEqual(["Linux"]);
       expect(target()).toBeNull();
       expect(document.querySelector('[data-testid="side-chooser"]')!.textContent).not.toContain("Docker:");
@@ -852,7 +858,7 @@ describe("side chooser", () => {
       const { kind, click, containers, rowEls, press, filter, onStartSide, onCheckSide, input } = await renderSides([S("local", "Linux"), S("docker:solo", "Docker: solo", "off")]);
       expect(onStartSide).not.toHaveBeenCalled();
       await click(kind("Docker"));
-      expect(containers()).toEqual(["soloNot set up"]);
+      expect(containers()).toEqual(["soloNotsetup"]);
       expect(rowEls()[0]!.getAttribute("aria-selected")).toBe("true");
       expect(onCheckSide).not.toHaveBeenCalled();
       await press(filter(), "Enter");
@@ -862,13 +868,13 @@ describe("side chooser", () => {
     });
 
     it("the dropdown switches container; the last container comes back next time", async () => {
-      const { kind, click, containers, rowEls, target, items, onStartSide } = await renderSides(many);
+      const { kind, click, pickItem, containers, rowEls, target, items, onStartSide } = await renderSides(many);
       await click(kind("Docker"));
       await click(rowEls()[0]!);
       expect(target()!.textContent).toBe("cui-alpine");
       await click(target()!);
-      expect(items().map((i) => i.textContent)).toEqual(names);
-      await click(items()[2]!);
+      expect(items().map((i) => squash(i.textContent))).toEqual(names);
+      await pickItem(items()[2]!);
       expect(target()!.textContent).toBe("cui-node");
       expect(containers()).toEqual([]);
       expect(onStartSide).not.toHaveBeenCalled();
@@ -913,7 +919,7 @@ describe("side chooser", () => {
       expect(rowEls()).toHaveLength(2);
       expect(kinds().map((k) => k.getAttribute("aria-checked"))).toEqual(["false", "false", "true"]);
       await show(withWsl.filter((s) => !s.id.startsWith("docker:")));
-      expect(kinds().map((k) => [k.textContent, k.getAttribute("aria-checked")])).toEqual([["Windows", "true"], ["WSL", "false"]]);
+      expect(kinds().map((k) => [collapse(k.textContent), k.getAttribute("aria-checked")])).toEqual([["Windows", "true"], ["WSL", "false"]]);
       expect(input()).not.toBeNull();
       expect(onStartSide).not.toHaveBeenCalled();
     });
@@ -945,7 +951,7 @@ describe("New project and Clone repository", () => {
       el.dispatchEvent(new Event("input", { bubbles: true }));
     });
   const q = <T extends HTMLElement>(id: string) => document.querySelector<T>(`[data-testid="${id}"]`);
-  const mount = async (props: Partial<Parameters<typeof OpenProjectDialog>[0]>) => {
+  const mount = async (props: Record<string, unknown>) => {
     const el = document.createElement("div");
     document.body.append(el);
     root = createRoot(el);

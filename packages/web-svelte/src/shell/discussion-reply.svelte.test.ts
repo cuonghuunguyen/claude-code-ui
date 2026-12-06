@@ -1,7 +1,7 @@
 // @module-tag user-visible
 // Ported from packages/web/src/discussion-reply.test.tsx by scripts/codemods/react-test-to-svelte.ts.
 // Discussion mode in a real timeline shape: the reply is followed by the turn's result row, which is where the action row sits.
-import { act, createRoot, settle } from "@/lib/test-root.svelte.ts";
+import { act, collapse, createRoot, settle } from "@/lib/test-root.svelte.ts";
 import type { Discussion, Part } from "@claude-ui/protocol";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import SessionPane from "@/transcript/session-pane.svelte";
@@ -63,7 +63,7 @@ it("the announce turn is one row with the typed message as a normal bubble, and 
     '[data-testid="discussion-row"]',
   );
   expect(el.querySelector('[data-testid="discussion-row"]')!.textContent).toContain("Discussion: 1 point");
-  expect([...el.querySelectorAll('[data-testid="user-message"]')].map((n) => n.textContent)).toEqual(["Now implement it"]);
+  expect([...el.querySelectorAll('[data-testid="user-message"]')].map((n) => collapse(n.textContent))).toEqual(["Now implement it"]);
   expect(el.textContent).toContain("OK, implementing with A.");
 });
 

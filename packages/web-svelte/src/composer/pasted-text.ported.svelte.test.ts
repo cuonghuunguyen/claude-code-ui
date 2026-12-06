@@ -1,7 +1,8 @@
 // @module-tag user-visible
 // Ported from packages/web/src/pasted-text.test.tsx by scripts/codemods/react-test-to-svelte.ts.
-import { act, createRoot, settle } from "@/lib/test-root.svelte.ts";
+import { act, collapse, createRoot, h, settle } from "@/lib/test-root.svelte.ts";
 import { afterEach, expect, it, vi } from "vitest";
+import Host from "./pasted-text-test-host.svelte";
 import PasteChips from "./pasted-text-paste-chips.svelte";
 import PastedBlock from "./pasted-text.svelte";
 
@@ -23,16 +24,12 @@ it("PastedBlock is collapsed with the line count and expands on click", async ()
 });
 
 it("PastedBlock stays expanded when its bubble remounts (pending prompt replaced by the echo, scrolled out of the window)", async () => {
-  const Pending = () => (
-    undefined /* TODO(codemod): JSX <div> with dynamic content */
-  );
-  const Echoed = () => (
-    undefined /* TODO(codemod): JSX <section> with dynamic content */
-  );
-  root.render(Pending({})); await settle();
+  const Pending = () => h(Host, { wrap: "div", body, id: "m1:0" });
+  const Echoed = () => h(Host, { wrap: "section", body, id: "m1:0" });
+  root.render(Pending()); await settle();
   el.querySelector<HTMLButtonElement>('[data-testid="pasted-block"]')!.click(); await settle();
   expect(el.querySelector('[data-testid="pasted-block-body"]')).not.toBeNull();
-  root.render(Echoed({})); await settle(); // another element type: React remounts the block
+  root.render(Echoed()); await settle(); // another element type: the block remounts
   expect(el.querySelector('[data-testid="pasted-block"]')!.getAttribute("aria-expanded")).toBe("true");
   expect(el.querySelector('[data-testid="pasted-block-body"]')?.textContent).toContain("line-200");
   root.render(PastedBlock, { body: body, id: "m2:0" }); await settle(); // another block stays collapsed
@@ -40,7 +37,7 @@ it("PastedBlock stays expanded when its bubble remounts (pending prompt replaced
   el.querySelector<HTMLButtonElement>('[data-testid="pasted-block"]')!.click(); await settle();
   root.render(PastedBlock, { body: body, id: "m1:0" }); await settle(); // collapsing again is remembered too
   el.querySelector<HTMLButtonElement>('[data-testid="pasted-block"]')!.click(); await settle();
-  root.render(Pending({})); await settle();
+  root.render(Pending()); await settle();
   expect(el.querySelector('[data-testid="pasted-block"]')!.getAttribute("aria-expanded")).toBe("false");
 });
 
@@ -50,7 +47,7 @@ it("PasteChips shows one chip per token in text order; Remove calls onRemove wit
   const text = "x [Pasted text #2 +199 lines] y [Pasted text #1 +3 lines] [Pasted text #9]";
   root.render(PasteChips, { text: text, pastes: { 1: "a\nb\nc\nd", 2: body }, onRemove: onRemove, onExpand: onExpand }); await settle();
   const chips = [...el.querySelectorAll('[data-testid="paste-chip"]')];
-  expect(chips.map((c) => c.textContent)).toEqual(["Pasted text #2 · 199 lines", "Pasted text #1 · 3 lines"]);
+  expect(chips.map((c) => collapse(c.textContent))).toEqual(["Pasted text #2 · 199 lines", "Pasted text #1 · 3 lines"]);
   el.querySelector<HTMLButtonElement>('[aria-label="Remove pasted text #1"]')!.click(); await settle();
   expect(onRemove).toHaveBeenCalledWith(1);
   el.querySelector<HTMLButtonElement>('[aria-label="Expand pasted text #2 into the prompt"]')!.click(); await settle();

@@ -1,27 +1,32 @@
 // @module-tag user-visible
 // Ported from packages/web/src/split-drop.test.tsx by scripts/codemods/react-test-to-svelte.ts.
-import { act, createRoot } from "@/lib/test-root.svelte.ts";
+import { act } from "@/lib/test-root.svelte.ts";
+import { flushSync } from "svelte";
 import { afterEach, expect, it, vi } from "vitest";
 import { DOCKED_DRAG_TYPE, PANE_DRAG_TYPE } from "@/chrome/dock-area.ts";
 import type { Drag } from "@web/pane-drop.ts";
-// TODO(codemod): useSplitDrop of ./split-drop-react.ts not found on the Svelte side
-const useSplitDrop: any = undefined;
+import { splitDrop } from "@/lib/runes/split-drop.svelte.ts";
 
-let root: ReturnType<typeof createRoot> | undefined;
-afterEach(() => act(() => root?.unmount()));
+let stop: (() => void) | undefined;
+let host: HTMLElement | undefined;
+afterEach(() => {
+  stop?.();
+  stop = undefined;
+  host?.remove();
+});
 
-function mount(on: Parameters<typeof useSplitDrop>[0]) {
-  let state: ReturnType<typeof useSplitDrop>["state"];
-  function C() {
-    const d = useSplitDrop(on);
-    state = d.state;
-    return undefined /* TODO(codemod): JSX <div> with dynamic content */;
-  }
-  const host = document.createElement("div");
+function mount(on: Parameters<typeof splitDrop>[0]) {
+  host = document.createElement("div");
   document.body.append(host);
-  root = createRoot(host);
-  act(() => root!.render(C /* TODO(codemod): React component */, {}));
-  return { area: host.firstElementChild as HTMLElement, state: () => state };
+  const area = document.createElement("div");
+  host.append(area);
+  let drop!: ReturnType<typeof splitDrop>;
+  stop = $effect.root(() => {
+    drop = splitDrop(on);
+    $effect(() => drop.attach(area));
+  });
+  flushSync();
+  return { area, state: () => drop.state };
 }
 const ev = (type: string, dt: Record<string, string>) => {
   const e = new Event(type, { bubbles: true, cancelable: true }) as Event & { dataTransfer: unknown; clientX: number; clientY: number };

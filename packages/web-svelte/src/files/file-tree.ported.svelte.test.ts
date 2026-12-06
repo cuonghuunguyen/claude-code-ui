@@ -215,8 +215,10 @@ it("GH-360 long press: touchstart on a row, 500 ms later the menu of that row op
   try {
     const t = setup();
     await t.render();
+    // A touch fires pointerdown (bits-ui starts its long press, 700 ms) and touchstart (the tree captures the row).
+    t.row("/p/src").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, pointerType: "touch", clientX: 10, clientY: 10 }));
     t.row("/p/src").dispatchEvent(Object.assign(new Event("touchstart", { bubbles: true, cancelable: true }), { touches: [{ clientX: 10, clientY: 10 }] })); await settle();
-    await vi.advanceTimersByTime(600); await settle();
+    await vi.advanceTimersByTime(800); await settle();
     expect(menuIds()).toEqual(["newFile", "newFolder", "cut", "copy", "paste", "mention", "copyPath", "copyRel", "rename", "delete", "collapse"]);
     t.unmount();
   } finally {

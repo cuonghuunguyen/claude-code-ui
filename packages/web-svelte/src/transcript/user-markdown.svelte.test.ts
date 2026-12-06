@@ -135,6 +135,8 @@ it("Copy copies the raw markdown", async () => {
   expect(writeText).toHaveBeenCalledWith("**bold**");
 });
 
+/** The text node of a line (Svelte puts comment anchors around the token span). */
+const textOf = (line: Element) => document.createTreeWalker(line, NodeFilter.SHOW_TEXT).nextNode();
 const TOKENS = '[data-streamdown="code-block"] span[style*="--sdm-c: #"]';
 const longCode = (n: number) => Array.from({ length: 40 }, (_, i) => `export const v${n}_${i} = (x: number) => x + ${i}; // line ${i}`).join("\n");
 const fence = (code: string) => ["```ts", code, "```"].join("\n");
@@ -230,7 +232,7 @@ it("a long code block stays plain DOM; once on screen and idle its colors are pa
   const { bubble } = await render(fence(longCode(1)));
   const [block] = blocksOf(bubble);
   expect(block!.textContent).toContain("export const v1_0");
-  const texts = () => [...block!.querySelectorAll("code > span")].map((l) => l.firstChild?.firstChild);
+  const texts = () => [...block!.querySelectorAll("code > span")].map((l) => textOf(l));
   const before = texts();
   await wait(300);
   await slot();
@@ -250,8 +252,8 @@ it("a selection in a plain block stays the same when the block is painted", asyn
   const lines = [...block!.querySelectorAll("code > span")];
   const sel = getSelection()!;
   const range = document.createRange();
-  range.setStart(lines[2]!.firstChild!.firstChild!, 3);
-  range.setEnd(lines[9]!.firstChild!.firstChild!, 7);
+  range.setStart(textOf(lines[2]!)!, 3);
+  range.setEnd(textOf(lines[9]!)!, 7);
   sel.removeAllRanges();
   sel.addRange(range);
   const text = sel.toString();
@@ -259,7 +261,7 @@ it("a selection in a plain block stays the same when the block is painted", asyn
   await slotsUntil(() => painted(block!));
   expect(sel.rangeCount).toBe(1);
   expect(sel.toString()).toBe(text);
-  expect(sel.getRangeAt(0).startContainer).toBe(lines[2]!.firstChild!.firstChild);
+  expect(sel.getRangeAt(0).startContainer).toBe(textOf(lines[2]!));
   sel.removeAllRanges();
 });
 

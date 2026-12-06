@@ -1,25 +1,7 @@
 // @module-tag user-visible
 // Ported from packages/web/src/file-links.test.tsx by scripts/codemods/react-test-to-svelte.ts.
-import { act, createRoot, settle } from "@/lib/test-root.svelte.ts";
+// The other cases of that file (markdown rendering of file references) live in files/file-links.svelte.test.ts.
 import { expect, it, vi } from "vitest";
-import MessageResponse from "@/markdown/message-response.svelte";
-import { FILE_LINK_PROPS, FileBaseContext, FileLinkContext } from "@/files/file-links.ts";
-import CwdContext from "@/transcript/tool-card.svelte";
-
-const MD = "Edit `src/a.ts:12` and `process.env`, see [the doc](docs/x.md#L3), [up](./y.md), [web](https://example.com/a) and [none](README).";
-
-async function render(open: ((p: string, l?: number) => void) | undefined, base?: { base: string; root: string }) {
-  const el = document.createElement("div");
-  const root = createRoot(el);
-  root.render(CwdContext, { value: "/w", /* TODO(codemod): children of <CwdContext>: <FileLinkContext value={open}>
-          <FileBaseContext value={base}>
-            <MessageResponse mode="static" {...FILE_LINK_PROPS}>
-              {MD}
-            </MessageResponse>
-          </F */ }); await settle();
-  await ((await new Promise((r) => setTimeout(r, 50)))); await settle();
-  return { el, done: () => act(() => root.render(null)) };
-}
 
 it("resolveBareName: one match opens it, several pick, none is missing, a path with a folder is not looked up", async () => {
   const { resolveBareName } = await import("@/files/file-links.ts");

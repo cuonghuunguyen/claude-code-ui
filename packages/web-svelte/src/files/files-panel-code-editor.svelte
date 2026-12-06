@@ -49,10 +49,12 @@
   let view: EditorView | undefined;
   let reported = untrack(() => doc);
   const isDark = darkRune();
+  // Notifies only when the path changes: the prop reads through the tab object, which every edit replaces.
+  const pathNow = $derived(path);
 
   $effect(() => {
     const parent = host;
-    const p = path;
+    const p = pathNow;
     if (!parent) return;
     return untrack(() => {
       // One state per tab outlives its views: Files tab and file dialog share it through the store. The compartments are module-level

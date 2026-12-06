@@ -11,11 +11,14 @@ type Client = ReturnType<typeof connect>;
 export function repos(client: () => Client | undefined, cwd: () => string | undefined, o: () => { connected: boolean; openFiles: string[]; seq: number; fresh: number }): { readonly repos: GitRepo[] | null | undefined; readonly truncated: GitReposResult["truncated"] | undefined } {
   let state = $state.raw<{ cwd?: string; repos: GitRepo[] | null; truncated?: GitReposResult["truncated"] }>({ repos: null });
   const filesKey = $derived([...o().openFiles].sort().join("\0"));
+  // Deriveds: a new `openFiles` array with the same files must not ask again (only `filesKey` counts).
+  const connected = $derived(o().connected);
+  const seq = $derived(o().seq);
+  const freshStamp = $derived(o().fresh);
   let lastFresh = o().fresh;
   $effect(() => {
     const c = client();
     const dir = cwd();
-    const { connected, seq, fresh: freshStamp } = o();
     void seq;
     const key = filesKey;
     if (!c || !dir || !connected) return;

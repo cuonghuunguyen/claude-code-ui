@@ -36,8 +36,12 @@
   let waiting = $state(false);
   let error = $state<string>();
   let live = true;
+  // The props come through the host's getter object (`busy` among them): deriveds keep the load from rerunning, and wiping the typed message, when only `busy` changes (a running op).
+  const theClient = $derived(client);
+  const theCwd = $derived(cwd);
+  const theExact = $derived(exact);
   $effect(() => {
-    const [c, at, ex, h] = [client, cwd, exact, hash];
+    const [c, at, ex, h] = [theClient, theCwd, theExact, hash];
     live = true;
     c.request<GitCommitResult>({ type: "git.commit", cwd: at, ...(ex && { exact: true as const }), hash: h }).then(
       (r) => {

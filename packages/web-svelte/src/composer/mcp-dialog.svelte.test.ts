@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { ConfigCapabilities, Engine, McpServerInfo } from "@claude-ui/protocol";
 import type { Request } from "@web/client.ts";
 import McpDialog from "./mcp-dialog.svelte";
-import { addPrompt, all, click, q, settle, type as typeIn } from "./dialog-test-utils.ts";
+import { addPrompt, all, click, closed, q, settle, type as typeIn } from "./dialog-test-utils.ts";
 
 const SERVERS: McpServerInfo[] = [
   { name: "ctx", status: "connected", scope: "user", config: { type: "http", url: "https://x/mcp" }, tools: [{ name: "search", readOnly: true }, { name: "drop", destructive: true }] },
@@ -281,7 +281,7 @@ it("add form: validation texts, transports, project scope warning, submit and it
 it("Esc closes the dialog and returns the focus to the prompt box", async () => {
   const d = await render();
   (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-  await settle(20);
+  await closed();
   expect(q("mcp-dialog")).toBeNull();
   expect(document.activeElement).toBe(d.prompt);
 });

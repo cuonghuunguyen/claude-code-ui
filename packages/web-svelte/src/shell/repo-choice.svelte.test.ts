@@ -1,13 +1,10 @@
 // @module-tag user-visible
 // Ported from packages/web/src/repo-choice.test.tsx by scripts/codemods/react-test-to-svelte.ts.
-import { act, createRoot, settle } from "@/lib/test-root.svelte.ts";
+import { settle } from "@/lib/test-root.svelte.ts";
 import type { GitRepo } from "@claude-ui/protocol";
 import { afterEach, expect, it, vi } from "vitest";
 import { forgetRepoChoices, getRepoChoice, repoLabel, repoProjectKey, resolveRepoChoice, selectorVisible, setRepoChoice, subscribeRepoChoice, type RepoList } from "@web/repo-choice.ts";
-// TODO(codemod): useRepoChoice of ./repo-choice-react.ts not found on the Svelte side
-const useRepoChoice: any = undefined;
-// TODO(codemod): useSelectedRepo of ./repo-choice-react.ts not found on the Svelte side
-const useSelectedRepo: any = undefined;
+import { repoChoice, selectedRepo } from "@/lib/runes/repo-choice.svelte.ts";
 
 const KEY = "claude-ui.repoChoice";
 const r = (rel: string, kind: GitRepo["kind"], extra: Partial<GitRepo> = {}): GitRepo => ({ path: rel ? `/p/${rel}` : "/p", rel, kind, ...(kind !== "main" && { parent: "/p" }), ...extra });
@@ -127,49 +124,72 @@ it("a corrupt stored value reads as no choice", () => {
 
 const el = document.createElement("div");
 document.body.append(el);
-const root = createRoot(el);
-function Probe({ k, id }: { k: string; id: string }) {
-  return undefined /* TODO(codemod): JSX <i> with dynamic content */;
-}
+const stops: (() => void)[] = [];
+afterEach(() => {
+  for (const s of stops.splice(0)) s();
+  el.replaceChildren();
+});
 const text = (id: string) => el.querySelector(`[data-id=${id}]`)!.textContent;
 
 it("two components of one project update together; another project keeps its choice", async () => {
-  root.render(undefined /* TODO(codemod): JSX fragment <>
-        <Probe k="/p" id="a" />
-        <Probe k="/p" id="b" />
-        <Prob */); await settle();
-  await setRepoChoice("/p", "libs/lib"); await settle();
+  for (const [k, id] of [["/p", "a"], ["/p", "b"], ["/q", "c"]] as const) {
+    const i = document.createElement("i");
+    i.dataset.id = id;
+    el.append(i);
+    stops.push(
+      $effect.root(() => {
+        const choice = repoChoice(() => k);
+        $effect(() => void (i.textContent = choice.current ?? "-"));
+      }),
+    );
+  }
+  await settle();
+  setRepoChoice("/p", "libs/lib"); await settle();
   expect([text("a"), text("b"), text("c")]).toEqual(["libs/lib", "libs/lib", "-"]);
-  root.render(null); await settle();
 });
 
-function Sel({ repos, cwd }: { repos?: RepoList; cwd: string }) {
-  const s = useSelectedRepo(repos, cwd);
-  return undefined /* TODO(codemod): JSX <i> with dynamic content */;
+function sel(props: { repos?: RepoList; cwd: string }) {
+  let s!: ReturnType<typeof selectedRepo>;
+  const i = document.createElement("i");
+  el.append(i);
+  stops.push(
+    $effect.root(() => {
+      s = selectedRepo(
+        () => props.repos,
+        () => props.cwd,
+      );
+      $effect(() => {
+        i.setAttribute("data-repo", s.repo?.rel ?? "none");
+        i.setAttribute("data-target", s.target === undefined ? "undef" : s.target === null ? "null" : s.target.dir);
+      });
+    }),
+  );
+  return i;
 }
 const attr = (a: string) => el.querySelector("i")!.getAttribute(a);
 
 it("useSelectedRepo target: undefined for null/undefined list, null for [], dir from repoDir", async () => {
-  root.render(Sel /* TODO(codemod): React component */, { cwd: "/p" }); await settle();
+  const props = $state<{ repos?: RepoList; cwd: string }>({ cwd: "/p" });
+  sel(props);
+  await settle();
   expect(attr("data-target")).toBe("undef");
-  root.render(Sel /* TODO(codemod): React component */, { cwd: "/p", repos: { list: null, projectKey: "/p" } }); await settle();
+  props.repos = { list: null, projectKey: "/p" }; await settle();
   expect(attr("data-target")).toBe("undef");
-  root.render(Sel /* TODO(codemod): React component */, { cwd: "/p", repos: { list: [], projectKey: "/p" } }); await settle();
+  props.repos = { list: [], projectKey: "/p" }; await settle();
   expect(attr("data-target")).toBe("null");
   setRepoChoice("/p", "libs/lib");
-  root.render(Sel /* TODO(codemod): React component */, { cwd: "/p", repos: { list: [main, sub], projectKey: "/p" } }); await settle();
+  props.repos = { list: [main, sub], projectKey: "/p" }; await settle();
   expect(attr("data-target")).toBe("/p/libs/lib");
-  root.render(null); await settle();
 });
 
 it("an unresolvable stored value is kept", async () => {
   setRepoChoice("/p", "libs/lib");
   const before = localStorage.getItem(KEY);
-  root.render(Sel /* TODO(codemod): React component */, { cwd: "/p", repos: { list: [main], projectKey: "/p" } }); await settle();
+  sel({ cwd: "/p", repos: { list: [main], projectKey: "/p" } });
+  await settle();
   expect(attr("data-repo")).toBe("");
   expect(getRepoChoice("/p")).toBe("libs/lib");
   expect(localStorage.getItem(KEY)).toBe(before);
-  root.render(null); await settle();
 });
 
 it("repoProjectKey waits for the worktree list and maps a linked worktree to its project", () => {

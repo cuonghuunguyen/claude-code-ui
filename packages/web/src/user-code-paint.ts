@@ -271,8 +271,9 @@ function paint(b: Block, data: Paint, until: number): "more" | "done" | "bad" {
   for (let i = b.at, n = 0; i < data.length; i += 4, n++) {
     if (n && n % CHUNK === 0 && now() >= until) return "more";
     const line = lines[data[i]!];
-    let node = line?.firstChild ?? null;
-    while (node && !(node instanceof Text)) node = node.firstChild;
+    // Svelte puts comment anchors around the token spans: the first Text node, not the first child.
+    let node: Node | null = line?.firstChild ?? null;
+    while (node && !(node instanceof Text)) node = node instanceof Element || node instanceof Comment ? (node.firstChild ?? node.nextSibling) : node.nextSibling;
     if (!(node instanceof Text) || node.length < data[i + 2]!) return "bad";
     const [light, dark] = palette[data[i + 3]!]!;
     const h = highlightFor(light, dark);

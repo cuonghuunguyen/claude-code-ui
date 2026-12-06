@@ -7,6 +7,18 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { connect } from "@web/client.ts";
 import FilesPanel from "./files-panel.svelte";
 
+// jsdom has no `inert` property: Svelte sets it as a property, so reflect it to the attribute the way a browser does.
+if (!("inert" in HTMLElement.prototype))
+  Object.defineProperty(HTMLElement.prototype, "inert", {
+    configurable: true,
+    get() {
+      return this.hasAttribute("inert");
+    },
+    set(v: boolean) {
+      this.toggleAttribute("inert", !!v);
+    },
+  });
+
 const ent = (path: string, isDir = false) => ({ name: path.split("/").at(-1)!, path, isDir });
 const files: Record<string, string> = { "/p/sub/c.ts": "see", "/p/a.ts": "one\ntwo", "/p/b.ts": "bee", "/o/out.ts": "outside" };
 
@@ -113,25 +125,26 @@ it("the drawer opens with the Files button (showTree is not toggled), and closes
 
 it("Ctrl+\\ (the app flips showTree) toggles the drawer, and the kept beside setting is flipped back", async () => {
   let flip = () => {};
-  const shown: boolean[] = [];
+  let appShowTree = () => true; // the app's state: what its last render would have handed the panel
   function App() {
-    let showTree = $state(true); const setShowTree = (next: any | ((prev: any) => any)) => (showTree = typeof next === "function" ? (next as (prev: any) => any)(showTree) : next);
-    flip = () => setShowTree((v) => !v);
-    shown.push(showTree);
-    return h(FilesPanel, { client: fakeClient(), status: "connected", cwd: "/p", onSend: () => {}, get showTree() { return showTree; }, get onToggleTree() { return () => setShowTree((v) => !v); }, openPath: "/p/a.ts" });
+    let showTree = $state(true);
+    const toggle = () => (showTree = !showTree);
+    flip = toggle;
+    appShowTree = () => showTree;
+    return h(FilesPanel, { client: fakeClient(), status: "connected", cwd: "/p", onSend: () => {}, get showTree() { return showTree; }, get onToggleTree() { return toggle; }, openPath: "/p/a.ts" });
   }
-  root.render(App({})); await settle();
+  root.render(App()); await settle();
   await flush();
   await resize(400);
   expect(drawerOpen()).toBe(false);
   await flip(); await settle();
   await flush();
   expect(drawerOpen()).toBe(true);
-  expect(shown.at(-1)).toBe(true);
+  expect(appShowTree()).toBe(true);
   await flip(); await settle();
   await flush();
   expect(drawerOpen()).toBe(false);
-  expect(shown.at(-1)).toBe(true);
+  expect(appShowTree()).toBe(true);
   // Wide again: the kept setting still shows the tree.
   await resize(900);
   expect(q("nav#file-tree")).not.toBeNull();

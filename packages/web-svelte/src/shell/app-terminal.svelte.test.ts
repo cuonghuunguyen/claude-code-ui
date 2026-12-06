@@ -41,6 +41,8 @@ beforeEach(async () => {
     "models.list": { models: [] },
     "git.repos": { repos: [] },
     "terminal.list": { terminals: [] },
+    // Opening the terminal on a folder without shells creates the first one (AC9): the daemon answers with the new shell.
+    "terminal.create": { terminal: { id: "t1", title: "Terminal 1" } },
   });
   location.hash = `#${ID}`;
   page = renderApp();

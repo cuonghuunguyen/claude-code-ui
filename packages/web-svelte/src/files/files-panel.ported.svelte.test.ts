@@ -1,13 +1,12 @@
 // @module-tag user-visible
 // Ported from packages/web/src/files-panel.test.tsx by scripts/codemods/react-test-to-svelte.ts.
-import { act, createRoot, settle } from "@/lib/test-root.svelte.ts";
+import { act, collapse, createRoot, h, settle } from "@/lib/test-root.svelte.ts";
 import { type ComponentProps } from "svelte";
 import { expect, it, vi } from "vitest";
 import type { connect } from "@web/client.ts";
 import { createEditorStore } from "@web/editor-store.ts";
-// TODO(codemod): EditorSync of ./files-panel.tsx not found on the Svelte side
-const EditorSync: any = undefined;
 import FilesPanel from "./files-panel.svelte";
+import Host from "./files-panel-test-host.svelte";
 
 it("editor keys: Ctrl+L selects the line and stays with the editor; Ctrl+S saves; Ctrl+Shift+S (also as a lowercase key) is left to the app", async () => {
   const { EditorState, EditorSelection } = await import("@codemirror/state");
@@ -261,7 +260,7 @@ function treePanel(opts: { read?: (path: string) => Promise<unknown> | unknown }
     act(async () => root.render(FilesPanel, { client: client, status: "connected", cwd: "/p", onSend: () => {}, showTree: true, onToggleTree: () => {}, ...props }));
   const row = (path: string) => [...el.querySelectorAll<HTMLElement>("[role=treeitem]")].find((r) => r.dataset.path === path)!;
   const tabs = () => [...el.querySelectorAll<HTMLElement>("[data-testid=editor-tab]")];
-  const tabButton = (name: string) => tabs().map((t) => t.querySelector("button")!).find((b) => b.textContent!.startsWith(name))!;
+  const tabButton = (name: string) => tabs().map((t) => t.querySelector("button")!).find((b) => collapse(b.textContent).startsWith(name))!;
   const view = async () => {
     const { EditorView } = await import("@codemirror/view");
     return EditorView.findFromDOM(el.querySelector<HTMLElement>("[data-testid=code-editor] .cm-editor")!)!;
@@ -277,7 +276,7 @@ it("a single click on a tree file opens an italic preview tab; another single cl
   expect(t.tabs()[0]!.querySelector("button")!.className).toContain("italic");
   expect(t.tabs()[0]!.querySelector("button")!.getAttribute("aria-label")).toBe("a.ts, preview");
   await t.click(t.row("/p/b.ts"));
-  expect(t.tabs().map((x) => x.textContent)).toEqual(["b.ts×"]);
+  expect(t.tabs().map((x) => collapse(x.textContent).replace(" ×", "×"))).toEqual(["b.ts×"]);
   await t.dbl(t.row("/p/b.ts"));
   expect(t.tabButton("b.ts").className).not.toContain("italic");
   await t.click(t.row("/p/a.ts"));
@@ -316,8 +315,8 @@ it("breadcrumb: the folders of the path below cwd, the file last with aria-curre
   const onToggleTree = vi.fn();
   await t.show({ openPath: "/p/src/c.ts", showTree: false, onToggleTree });
   const nav = t.el.querySelector("nav[aria-label=Breadcrumb]")!;
-  expect([...nav.querySelectorAll("li")].map((l) => l.textContent)).toEqual(["src", "c.ts"]);
-  expect(nav.querySelector("[aria-current=page]")!.textContent).toBe("c.ts");
+  expect([...nav.querySelectorAll("li")].map((l) => collapse(l.textContent))).toEqual(["src", "c.ts"]);
+  expect(collapse(nav.querySelector("[aria-current=page]")!.textContent)).toBe("c.ts");
   nav.querySelector("button")!.click(); await settle();
   expect(onToggleTree).toHaveBeenCalledOnce();
   await t.show({ showTree: true });
@@ -452,7 +451,7 @@ it("a link and a path in the markdown preview open that file in a tab, resolved 
   expect(buttons.map((b) => b.textContent)).toEqual(["next", "src/c.ts:2"]);
   buttons[0]!.click(); await settle();
   expect(t.request).toHaveBeenCalledWith({ type: "fs.read", path: "/p/docs/next.md" });
-  expect(t.tabs().map((x) => x.textContent)).toEqual(["next.md×"]);
+  expect(t.tabs().map((x) => collapse(x.textContent).replace(" ×", "×"))).toEqual(["next.md×"]);
   // A chat link with a line shows the source of a markdown file, although Preview is chosen.
   await t.show({ openPath: undefined });
   await t.show({ openPath: "/p/docs/guide.md", openLine: 3 });
@@ -496,7 +495,7 @@ it("the breadcrumb keeps the file name when the pane is narrow: folders shrink f
   const t = treePanel();
   await t.show({ openPath: "/p/a/b/c/d/long-file-name.ts" });
   const nav = t.el.querySelector("nav[aria-label=Breadcrumb]")!;
-  expect([...nav.querySelectorAll("li")].map((l) => l.textContent)).toEqual(["a", "…", "d", "long-file-name.ts"]);
+  expect([...nav.querySelectorAll("li")].map((l) => collapse(l.textContent))).toEqual(["a", "…", "d", "long-file-name.ts"]);
   const lis = [...nav.querySelectorAll("li")];
   expect(lis.at(-1)!.className).toContain("shrink");
   expect(lis.at(-1)!.className).not.toContain("shrink-[1000]");
@@ -528,7 +527,7 @@ it("two quick single clicks: an older, slower answer does not take the preview t
   await t.click(t.row("/p/a.ts"));
   await t.click(t.row("/p/b.ts"));
   await ((await new Promise((r) => setTimeout(r, 450)))); await settle();
-  expect(t.tabs().map((x) => x.textContent)).toEqual(["b.ts×"]);
+  expect(t.tabs().map((x) => collapse(x.textContent).replace(" ×", "×"))).toEqual(["b.ts×"]);
   expect((await t.view()).state.doc.toString()).toBe("bbb");
   t.root.render(null); await settle();
 });
@@ -615,8 +614,7 @@ it("GH-396 with sync false the panel sends no fs.watch; EditorSync sends one for
   const root = createRoot(el);
   root.render(FilesPanel, { client: client, status: "connected", cwd: "/p", onSend: () => {}, showTree: true, onToggleTree: () => {}, editors: store, sync: false, openPath: "/p/a.ts" }); await settle();
   expect(request.mock.calls.filter(([m]) => m.type === "fs.watch")).toEqual([]);
-  root.render(undefined /* TODO(codemod): JSX fragment <>
-      <EditorSync store={store} client={client} status="connected" watch={[]} */); await settle();
+  root.render(Host, { kind: "sync", client, store }); await settle();
   const watches = request.mock.calls.map(([m]) => m).filter((m) => m.type === "fs.watch");
   expect(watches.at(-1)).toMatchObject({ type: "fs.watch", paths: expect.arrayContaining(["/p/a.ts", "/q/b.ts"]) });
   root.render(null); await settle();
@@ -629,10 +627,7 @@ it("GH-396 two panels on one editor store keep their own shown file; becoming vi
   const el = document.createElement("div");
   document.body.append(el);
   const root = createRoot(el);
-  const panel = (cwd: string, visible: boolean, openPath?: string) => (
-    undefined /* TODO(codemod): JSX <div> with dynamic content */
-  );
-  const view = (p: string, q: string, openP?: string, openQ?: string) => undefined /* TODO(codemod): JSX fragment <>{panel("/p", p === "on", openP)}{panel("/q", q === "on", openQ)}</> */;
+  const view = (p: string, q: string, openP?: string, openQ?: string) => h(Host, { kind: "two", client, store, p: p === "on", q: q === "on", openP, openQ });
   root.render(view("on", "off", "/p/a.ts")); await settle();
   root.render(view("off", "on", undefined, "/q/b.ts")); await settle();
   expect(store.get().activePath).toBe("/q/b.ts");

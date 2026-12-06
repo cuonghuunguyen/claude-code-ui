@@ -150,6 +150,7 @@ type Ctx = {
   svelteComponents: Set<string>; // local names bound to Svelte components
   contextKeys: Set<string>; // local names bound to context keys of lib/context.ts
   rewritten: Set<string>; // React APIs imported that the transform rewrites (useState)
+  svelteTypes: Set<string>; // types the output imports from "svelte" (ComponentProps)
 };
 const CONTEXT_FILE = `${SV}/lib/context.ts`;
 /** Context keys whose value is a `Ref<T>` (a React value is wrapped in `constant()`). */
@@ -525,6 +526,12 @@ function convert(ctx: Ctx, text: string): { out: string; cases: number; kept: nu
     }
     if (ts.isLiteralTypeNode(n) && ts.isImportTypeNode(n.parent) && ts.isStringLiteral(n.literal)) return JSON.stringify(mapSpec(ctx, n.literal.text));
     if (isJsx(n)) return jsxExpr(n);
+    // React element types -> the test element; props of a Svelte component -> ComponentProps.
+    if (ts.isTypeReferenceNode(n) && /^(React\.)?(ReactNode|ReactElement)$|^JSX\.Element$/.test(n.typeName.getText(sf))) return (ctx.helpers.add("type Element as TestElement"), "TestElement");
+    if (ts.isIndexedAccessTypeNode(n) && ts.isTypeReferenceNode(n.objectType) && n.objectType.typeName.getText(sf) === "Parameters" && n.indexType.getText(sf) === "0") {
+      const arg = n.objectType.typeArguments?.[0];
+      if (arg && ts.isTypeQueryNode(arg) && ctx.svelteComponents.has(arg.exprName.getText(sf))) return (ctx.svelteTypes.add("ComponentProps"), `ComponentProps<typeof ${arg.exprName.getText(sf)}>`);
+    }
     // Svelte reserves `$` names in .svelte.ts files: `$` -> `byId`, `$$` -> `allById`, `$x` -> `x$`.
     if (ts.isIdentifier(n) && n.text.startsWith("$")) return n.text === "$" ? "byId" : n.text === "$$" ? "allById" : /^\$[A-Za-z_]/.test(n.text) ? n.text.slice(1) + "$" : "_" + n.text.slice(1);
     return undefined;
@@ -560,6 +567,9 @@ function convert(ctx: Ctx, text: string): { out: string; cases: number; kept: nu
       ctx.todos.push(`React API ${name}`);
       body = body.replace(/^(import )/m, `// TODO(codemod): React API \`${name}\` is used outside a test wrapper the codemod converts; rewrite that code.\n$1`);
     }
+  // svelte types the transform introduced and the file does not import yet
+  const missingTypes = [...ctx.svelteTypes].filter((t) => !new RegExp(`import[^;]*\\b${t}\\b[^;]*from "svelte"`).test(body));
+  if (missingTypes.length) body = body.replace(/^(import )/m, `import type { ${missingTypes.join(", ")} } from "svelte";\n$1`);
   // helpers import after the leading comments
   const helpers = [...ctx.helpers].sort();
   if (helpers.length) {
@@ -590,7 +600,7 @@ for (const f of reactTests) {
   const dir = comp ? comp.slice(SV.length + 1).split("/")[0]! : "shell";
   const area = dir === "components" ? "shell" : dir; // shared components count as shell
   const outDir = comp ? dirname(comp) : posix.join(SV, "shell");
-  const ctx: Ctx = { src: f, outDir, todos: [], helpers: new Set(), localNames: new Set(), svelteComponents: new Set(), contextKeys: new Set(), rewritten: new Set() };
+  const ctx: Ctx = { src: f, outDir, todos: [], helpers: new Set(), localNames: new Set(), svelteComponents: new Set(), contextKeys: new Set(), rewritten: new Set(), svelteTypes: new Set() };
   const { out, cases, kept, skipped } = convert(ctx, gitShow(f));
   total.cases += cases;
   total.kept += kept;

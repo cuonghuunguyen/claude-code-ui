@@ -1,12 +1,11 @@
 // @module-tag user-visible
 // Ported from packages/web/src/timeline-panel.test.tsx by scripts/codemods/react-test-to-svelte.ts.
-import { act, createRoot, htmlSnippet, settle } from "@/lib/test-root.svelte.ts";
+import { act, createRoot, settle } from "@/lib/test-root.svelte.ts";
 import type { GitRepo } from "@claude-ui/protocol";
 import { afterEach, expect, it, vi } from "vitest";
 import type { connect } from "@web/client.ts";
 import TimelinePanel from "./timeline-panel.svelte";
 
-vi.mock("@pierre/diffs/react", () => ({ MultiFileDiff: () => htmlSnippet("<div data-testid=\"pierre-diff\"></div>") /* TODO(codemod): JSX <div> */ }));
 window.matchMedia ??= ((q: string) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {} })) as never;
 
 const FILE = "/p/src/a.txt";

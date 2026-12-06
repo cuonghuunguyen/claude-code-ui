@@ -28,8 +28,10 @@
       (e: Error) => (failed = e.message),
     );
   // Also after a save from another client or tab.
+  // Keyed by the path string (a $derived only notifies on a change of the value): every settings update replaces the `opencode` object.
+  const path = $derived(opencode.path);
   $effect(() => {
-    opencode.path;
+    void path;
     void check();
   });
   let restarting = $state(false);

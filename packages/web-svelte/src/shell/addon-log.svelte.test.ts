@@ -1,23 +1,25 @@
 // @module-tag user-visible
 // Ported from packages/web/src/addon-log.test.tsx by scripts/codemods/react-test-to-svelte.ts.
-import { WithContext, act, createRoot, h as hx, settle } from "@/lib/test-root.svelte.ts";
+import { WithContext, act, createRoot, h as hx, settle, type Element as TestElement } from "@/lib/test-root.svelte.ts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { AddonInfo } from "@claude-ui/protocol";
 import AddonFrame from "@/markdown/addon-frame.svelte";
 import { LOG_KEY, type AddonApi, type AddonLog, type LogOp } from "@web/addons.ts";
-// TODO(codemod): useAddonLog of ./addons-react.ts not found on the Svelte side
-const useAddonLog: any = undefined;
+import { addonLog } from "@/lib/runes/addons.svelte.ts";
+import { flushSync } from "svelte";
 import { AddonApiContext } from "@/lib/context.ts";
 
 let root: ReturnType<typeof createRoot> | undefined;
 beforeEach(() => localStorage.clear());
 afterEach(() => {
+  stopLog?.();
+  stopLog = undefined;
   act(() => root?.unmount());
   root = undefined;
   document.body.innerHTML = "";
   vi.useRealTimers();
 });
-async function mount(node: React.ReactNode) {
+async function mount(node: TestElement) {
   const el = document.createElement("div");
   document.body.append(el);
   root = createRoot(el);
@@ -28,13 +30,14 @@ async function mount(node: React.ReactNode) {
 const stored = () => JSON.parse(localStorage.getItem(LOG_KEY) ?? "{}") as Record<string, { text: string }[]>;
 const entry = (text: string) => ({ at: 1, level: "info" as const, text });
 
+let stopLog: (() => void) | undefined;
 async function mountLog() {
-  const h: { log: AddonLog; change: (op: LogOp) => void } = {} as never;
-  function Probe() {
-    [h.log, h.change] = useAddonLog();
-    return null;
-  }
-  await mount(hx(Probe /* TODO(codemod): React component */, {}));
+  let h!: { readonly log: AddonLog; change: (op: LogOp) => void };
+  stopLog = $effect.root(() => {
+    h = addonLog();
+  });
+  flushSync();
+  await settle();
   return h;
 }
 
@@ -83,8 +86,8 @@ it("useAddonLog saves on pagehide and on unmount, and leaves no timer", async ()
   window.dispatchEvent(new Event("pagehide")); await settle();
   expect(stored().a).toHaveLength(1);
   h.change({ add: "a", entry: entry("y") }); await settle();
-  root!.unmount(); await settle();
-  root = undefined;
+  stopLog!(); await settle();
+  stopLog = undefined;
   expect(vi.getTimerCount()).toBe(0);
   expect(stored().a).toHaveLength(2);
 });

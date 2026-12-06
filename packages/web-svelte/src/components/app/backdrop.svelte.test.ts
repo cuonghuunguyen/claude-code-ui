@@ -1,6 +1,6 @@
 // @module-tag user-visible
 // Ported from packages/web/src/backdrop.test.tsx by scripts/codemods/react-test-to-svelte.ts.
-import { WithContext, act, constant, createRoot, h, settle, type Root } from "@/lib/test-root.svelte.ts";
+import { WithContext, act, createRoot, h, settle, type Root } from "@/lib/test-root.svelte.ts";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import type { AddonInfo } from "@claude-ui/protocol";
 import { AddonsContext } from "@/lib/context.ts";
@@ -29,9 +29,21 @@ const addon = (present: Record<string, boolean>, bg: object = { dark: { image: "
 
 let host: HTMLDivElement;
 let r: Root;
+// A context value is set once: the changing addon list is a reactive Ref.
+const shown = $state<{ addon?: AddonInfo }>({});
 const show = async (a: AddonInfo) => {
   applyAddonThemes(addonThemes([a]));
-  r.render(WithContext, { setup: () => AddonsContext.set(constant({ addons: [a], picks: {} })), child: h(Backdrop, {}) }); await settle();
+  shown.addon = a;
+  r.render(WithContext, {
+    setup: () =>
+      AddonsContext.set({
+        get current() {
+          return { addons: shown.addon ? [shown.addon] : [], picks: {} };
+        },
+      }),
+    child: h(Backdrop, {}),
+  });
+  await settle();
 };
 beforeEach(() => {
   window.matchMedia = (() => ({ matches: false, addEventListener() {}, removeEventListener() {} })) as never;

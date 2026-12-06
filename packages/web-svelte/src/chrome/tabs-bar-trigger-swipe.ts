@@ -8,6 +8,8 @@ import { reducedMotion, type Swiped } from "./tabs-bar";
 
 const TRIGGER_EDGE = 16;
 const TRIGGER_BOUNCE = 12;
+/** Movement (px) from which a touch in the system edge counts as a drag, not a tap. */
+const EDGE_DRAG = 10;
 
 export function createTriggerSwipe(o: { order: () => string[]; activeId: () => string | undefined; onSelect: (id: string) => void; swiped: Swiped }) {
   // The title is moved through its style, not state: every pointermove would re-render the bar, and the settle would need a second render on a timer.
@@ -25,6 +27,7 @@ export function createTriggerSwipe(o: { order: () => string[]; activeId: () => s
   let height = 0;
   let edge = false;
   let pointer = -1;
+  let edgeStart: { id: number; x: number; y: number } | undefined;
   /** The touch listeners of the button; returns the disposer. */
   const attach = (el: HTMLElement) => {
     const start = (e: TouchEvent) => void (edge = (e.touches[0]?.clientY ?? Infinity) < TRIGGER_EDGE);
@@ -60,7 +63,8 @@ export function createTriggerSwipe(o: { order: () => string[]; activeId: () => s
   const props = {
     onpointerdown: (e: PointerEvent) => {
       if (e.pointerType === "mouse" || !e.isPrimary) return;
-      if (e.clientY < TRIGGER_EDGE) return void (state = { phase: "idle" });
+      if (e.clientY < TRIGGER_EDGE) return void ((state = { phase: "idle" }), (edgeStart = { id: e.pointerId, x: e.clientX, y: e.clientY }));
+      edgeStart = undefined;
       pointer = e.pointerId;
       const order = o.order();
       const active = o.activeId();
@@ -72,7 +76,11 @@ export function createTriggerSwipe(o: { order: () => string[]; activeId: () => s
       height = (e.currentTarget as HTMLElement).getBoundingClientRect().height;
       feed(e, "down");
     },
-    onpointermove: (e: PointerEvent) => e.pointerId === pointer && state.phase !== "idle" && feed(e, "move"),
+    onpointermove: (e: PointerEvent) => {
+      // A drag that starts in the system edge is not ours, but it is no tap either: its release must not open the list.
+      if (edgeStart && e.pointerId === edgeStart.id && Math.hypot(e.clientX - edgeStart.x, e.clientY - edgeStart.y) >= EDGE_DRAG) o.swiped.at = performance.now();
+      if (e.pointerId === pointer && state.phase !== "idle") feed(e, "move");
+    },
     onpointerup: (e: PointerEvent) => {
       if (e.pointerId !== pointer || state.phase === "idle") return;
       feed(e, "up");

@@ -1,6 +1,6 @@
 // @module-tag user-visible
 // Ported from packages/web/src/create-worktree-dialog.test.tsx by scripts/codemods/react-test-to-svelte.ts.
-import { act, createRoot, settle, type Root } from "@/lib/test-root.svelte.ts";
+import { act, collapse, createRoot, settle, type Root } from "@/lib/test-root.svelte.ts";
 import type { BranchRow, JiraTicket, ProjectOverrides } from "@claude-ui/protocol";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Request } from "@web/client.ts";
@@ -103,12 +103,12 @@ it("Ticket: an empty list names the Ticket filter when one is set, else my open 
   mount({ jira: true, noTickets: true, jql: "project = ABC" });
   await flush();
   await flush();
-  expect(q("create-worktree-tickets")!.textContent).toBe("No tickets match the Ticket filter");
+  expect(collapse(q("create-worktree-tickets")!.textContent)).toBe("No tickets match the Ticket filter");
   root?.unmount(); await settle();
   mount({ jira: true, noTickets: true });
   await flush();
   await flush();
-  expect(q("create-worktree-tickets")!.textContent).toBe("No open tickets assigned to you");
+  expect(collapse(q("create-worktree-tickets")!.textContent)).toBe("No open tickets assigned to you");
 });
 
 it("Ticket: typed text searches after a pause; the existing branch of PRJ-2 checks out instead", async () => {

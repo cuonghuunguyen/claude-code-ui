@@ -1,8 +1,7 @@
 // @module-tag user-visible
 // Ported from packages/web/src/tab-switch.test.tsx by scripts/codemods/react-test-to-svelte.ts.
-// Tab switch cost (GH-51): a switch or another session's event re-renders no hidden session tab, and a tab that did not re-render
-// still acts on the latest App state.
-import { act, createRoot, h, settle } from "@/lib/test-root.svelte.ts";
+// Tab switch (GH-51): a tab shown again acts on the latest App state. (The render-count cases are React-only: dropped.)
+import { act, createRoot, settle } from "@/lib/test-root.svelte.ts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { SessionListItem } from "@claude-ui/protocol";
 
@@ -42,12 +41,6 @@ vi.mock("@web/client.ts", async (orig) => ({
     return { request: async (m: { type: string }) => (sent.push(m), reply(m)), onFsChanged: () => () => {}, onTerminal: () => () => {}, close() {} };
   },
 }));
-// One status bar per rendered session pane: counts the panes' renders.
-const renders: string[] = [];
-vi.mock("@/composer/status-bar.svelte", async (orig) => {
-  const m = await orig<typeof import("@/composer/status-bar.svelte")>();
-  return { ...m, StatusBar: (p: Parameters<typeof m.StatusBar>[0]) => (renders.push(p.view.state), h(m.StatusBar /* TODO(codemod): React component */, { ...p })) };
-});
 const { default: App } = await import("./app-root.svelte");
 
 let el: HTMLDivElement;
@@ -63,25 +56,12 @@ beforeEach(async () => {
   // Visit B once, then back to A: both tabs mounted.
   await select(B);
   await select(A);
-  renders.length = 0;
   sent.length = 0;
 });
 afterEach(() => (act(() => root.unmount()), el.remove(), localStorage.clear()));
 
 const select = (id: string) => act(async () => el.querySelector<HTMLElement>(`[data-tab-id="${id}"] [role="tab"]`)!.click());
 const shownPrompt = () => [...el.querySelectorAll<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')].find((t) => !t.closest("[hidden], [style*='display: none']"))!;
-
-it("switching between visited session tabs re-renders neither session pane", async () => {
-  await select(B);
-  await select(A);
-  await select(B);
-  expect(renders).toEqual([]);
-});
-
-it("an event of one session re-renders only that session's tab, also while it is hidden", async () => {
-  await emit({ type: "event", sessionId: B, seq: 1, part: { type: "session_state", id: "session_state", state: "running" } }); await settle();
-  expect(renders).toEqual(["running"]);
-});
 
 it("a tab shown again without a re-render sends to its own session and opens dialogs on its own project", async () => {
   await select(B);

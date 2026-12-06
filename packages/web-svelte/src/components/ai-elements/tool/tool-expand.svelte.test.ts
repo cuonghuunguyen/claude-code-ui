@@ -1,6 +1,6 @@
 // @module-tag user-visible
 // Ported from packages/web/src/tool-expand.test.tsx by scripts/codemods/react-test-to-svelte.ts.
-import { act, createRoot, settle } from "@/lib/test-root.svelte.ts";
+import { act, collapse, createRoot, settle } from "@/lib/test-root.svelte.ts";
 import type { Part } from "@claude-ui/protocol";
 import { afterEach, expect, it, vi } from "vitest";
 import SessionPane from "@/transcript/session-pane.svelte";
@@ -116,7 +116,7 @@ it("reasoning text is hidden; a Thinking row shows only while the turn runs", as
 
 it("a user message has Copy and Rewind actions", async () => {
   await render(view([{ type: "user_text", id: "u1", text: "hello", images: [] }]));
-  const labels = [...el.querySelectorAll('[data-testid="user-message"] button')].map((b) => b.textContent);
+  const labels = [...el.querySelectorAll('[data-testid="user-message"] button')].map((b) => collapse(b.textContent));
   expect(labels).toEqual(["Copy message", "Rewind to before this message"]);
 });
 
@@ -203,7 +203,7 @@ it("TodoWrite card: summary counts completed todos and the expanded card lists e
   const rows = [...card.querySelectorAll<HTMLElement>('[data-testid="todo-card-item"]')];
   expect(rows.map((r) => r.dataset.status)).toEqual(["completed", "in_progress", "pending"]);
   // Screen readers get the status as text; the mark is hidden.
-  expect(rows.map((r) => r.textContent)).toEqual(["Completed: Inspect", "In progress: Test", "Pending: Ship"]);
+  expect(rows.map((r) => collapse(r.textContent))).toEqual(["Completed: Inspect", "In progress: Test", "Pending: Ship"]);
   expect(rows[0]!.className).toContain("line-through");
 });
 

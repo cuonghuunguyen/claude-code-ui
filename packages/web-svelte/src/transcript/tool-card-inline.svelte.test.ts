@@ -1,11 +1,10 @@
 // @module-tag user-visible
 // Ported from packages/web/src/tool-card-inline.test.tsx by scripts/codemods/react-test-to-svelte.ts.
-import { WithContext, act, constant, createRoot, h, htmlSnippet, settle } from "@/lib/test-root.svelte.ts";
+import { WithContext, act, collapse, constant, createRoot, h, htmlSnippet, settle } from "@/lib/test-root.svelte.ts";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import type { ToolCall } from "@web/store.ts";
-import StopRunContext from "./run-card.svelte";
 import ToolCard from "./tool-card.svelte";
-import { BackgroundShellContext, InlineMoveContext, SessionEngineContext } from "@/lib/context.ts";
+import { BackgroundShellContext, InlineMoveContext, SessionEngineContext, StopRunContext } from "@/lib/context.ts";
 
 const el = document.createElement("div");
 document.body.append(el);
@@ -21,7 +20,7 @@ const result = (output: unknown, isError = false) => ({ type: "tool_result" as c
 const json = (over: object = {}) => JSON.stringify({ status: "done", text: "foo is called by **bar**", model: "claude-haiku-4-5", turns: 3, tokens: { input: 1000, output: 200, cacheRead: 800, cacheWrite: 0 }, filesChanged: ["src/a.ts"], durationMs: 900, ...over });
 const q = (id: string) => el.querySelector<HTMLElement>(`[data-testid="${id}"]`);
 const click = (node: Element | null) => act(async () => (node as HTMLElement).click());
-const steps = htmlSnippet("<div data-testid=\"step\">Grep foo</div>") /* TODO(codemod): JSX <div> */;
+const steps = htmlSnippet("<div data-testid=\"step\">Grep foo</div>");
 
 it("the inline_task tool renders the run card, not the plain tool card", async () => {
   root.render(ToolCard, { call: call("running") }); await settle();
@@ -79,7 +78,7 @@ it("a tool error text (not the result JSON) shows as an alert", async () => {
 it("no Stop button without a stop handler or after the run ended", async () => {
   root.render(ToolCard, { call: call("running") }); await settle();
   expect(q("run-stop")).toBeNull();
-  root.render(StopRunContext, { value: async () => {}, /* TODO(codemod): children of <StopRunContext>: <ToolCard call={call("done")} result={result(json())} /> */ }); await settle();
+  root.render(WithContext, { setup: () => StopRunContext.set(async () => {}), child: h(ToolCard, { call: call("done"), result: result(json()) }) }); await settle();
   expect(q("run-stop")).toBeNull();
 });
 
@@ -88,12 +87,12 @@ const placeholder = (over: object = {}) => JSON.stringify({ status: "running", b
 it("background (GH-1075): the placeholder result keeps the card running with a Background badge; the final result replaces it and the badge stays", async () => {
   root.render(ToolCard, { call: call("done"), result: result(placeholder()) }); await settle();
   expect(q("run-card")!.getAttribute("data-status")).toBe("running");
-  expect(q("run-background")!.textContent).toBe("Background");
+  expect(collapse(q("run-background")!.textContent)).toBe("Background");
   expect(q("run-error")).toBeNull();
   expect(q("run-meta")?.textContent ?? "").not.toContain("NaN");
   root.render(ToolCard, { call: call("done"), result: result(json({ background: true })) }); await settle();
   expect(q("run-card")!.getAttribute("data-status")).toBe("done");
-  expect(q("run-background")!.textContent).toBe("Background");
+  expect(collapse(q("run-background")!.textContent)).toBe("Background");
   expect(q("run-meta")!.textContent).toBe("claude-haiku-4-5 · 3/10 turns · 2.0k tokens");
 });
 
@@ -103,7 +102,12 @@ it.each([
 ] as const)("background: Stop asks first; confirmed, it stops the run and says the session's engine (%s) is told on the next message (GH-1099)", async (engine, name) => {
   const stopped: string[] = [];
   const draw = (res: ReturnType<typeof result>) =>
-    act(async () => root.render(WithContext, { setup: () => SessionEngineContext.set(constant(engine)), child: h(StopRunContext, { value: async (id) => void stopped.push(id), /* TODO(codemod): children of <StopRunContext>: <ToolCard call={call("done")} result={res} awaiting /> */ }) }));
+    act(async () =>
+      root.render(WithContext, {
+        setup: () => (SessionEngineContext.set(constant(engine)), StopRunContext.set(async (id) => void stopped.push(id))),
+        child: h(ToolCard, { call: call("done"), result: res, awaiting: true }),
+      }),
+    );
   await draw(result(placeholder()));
   await click(q("run-stop"));
   expect(stopped).toEqual([]);
@@ -117,7 +121,7 @@ it.each([
 
 it("a foreground Stop does not ask", async () => {
   const stopped: string[] = [];
-  root.render(StopRunContext, { value: async (id) => void stopped.push(id), /* TODO(codemod): children of <StopRunContext>: <ToolCard call={call("running")} /> */ }); await settle();
+  root.render(WithContext, { setup: () => StopRunContext.set(async (id) => void stopped.push(id)), child: h(ToolCard, { call: call("running") }) }); await settle();
   await click(q("run-stop"));
   expect(stopped).toEqual([`toolu_${n}`]);
 });
@@ -138,13 +142,13 @@ it("background run that a session close or a /clear stopped: the note names the 
 it("a restored Stopped background run keeps the Background badge (GH-1075)", async () => {
   root.render(ToolCard, { call: call("done"), result: result(JSON.stringify({ status: "stopped", background: true, orphan: true, text: "", filesChanged: [] })) }); await settle();
   expect(q("run-card")!.getAttribute("data-status")).toBe("stopped");
-  expect(q("run-background")!.textContent).toBe("Background");
+  expect(collapse(q("run-background")!.textContent)).toBe("Background");
 });
 
 it("move to background (GH-1075): a running foreground run has the Run in background button; it moves the call; it is gone once the run is a background run or ended", async () => {
   const moved: string[] = [];
   const card = (c: ToolCall, r?: ReturnType<typeof result>) => (
-    h(WithContext, { setup: () => BackgroundShellContext.set(async (id) => void moved.push(id)), child: h(WithContext, { setup: () => InlineMoveContext.set(constant(undefined)), child: h(ToolCard, { call: c, result: r }) }) })
+    h(WithContext, { setup: () => BackgroundShellContext.set(async (id) => void moved.push(id)), child: h(WithContext, { setup: () => InlineMoveContext.set(constant(true)), child: h(ToolCard, { call: c, result: r }) }) })
   );
   root.render(card(call("running"))); await settle();
   expect(q("run-in-background")!.getAttribute("aria-label")).toBe("Run in background");
@@ -161,14 +165,18 @@ it("move to background (GH-1075): a running foreground run has the Run in backgr
 it("move to background: no button without the move handler, on a pending call, on an engine that cannot move, or for a call started in the background; a failed move shows its error", async () => {
   root.render(ToolCard, { call: call("running") }); await settle();
   expect(q("run-in-background")).toBeNull();
+  root.render(null); await settle();
   root.render(WithContext, { setup: () => BackgroundShellContext.set(async () => Promise.reject(new Error("no foreground run"))), child: h(ToolCard, { call: call("pending") }) }); await settle();
   expect(q("run-in-background")).toBeNull();
   // An engine that cannot move (OpenCode), and the call that started in the background (its placeholder is on the way): no button.
+  root.render(null); await settle();
   root.render(WithContext, { setup: () => BackgroundShellContext.set(async () => {}), child: h(ToolCard, { call: call("running") }) }); await settle();
   expect(q("run-in-background")).toBeNull();
-  root.render(WithContext, { setup: () => BackgroundShellContext.set(async () => {}), child: h(WithContext, { setup: () => InlineMoveContext.set(constant(undefined)), child: h(ToolCard, { call: call("running", { prompt: "p", run_in_background: true }) }) }) }); await settle();
+  root.render(null); await settle();
+  root.render(WithContext, { setup: () => BackgroundShellContext.set(async () => {}), child: h(WithContext, { setup: () => InlineMoveContext.set(constant(true)), child: h(ToolCard, { call: call("running", { prompt: "p", run_in_background: true }) }) }) }); await settle();
   expect(q("run-in-background")).toBeNull();
-  root.render(WithContext, { setup: () => BackgroundShellContext.set(async () => Promise.reject(new Error("no foreground run"))), child: h(WithContext, { setup: () => InlineMoveContext.set(constant(undefined)), child: h(ToolCard, { call: call("running") }) }) }); await settle();
+  root.render(null); await settle();
+  root.render(WithContext, { setup: () => BackgroundShellContext.set(async () => Promise.reject(new Error("no foreground run"))), child: h(WithContext, { setup: () => InlineMoveContext.set(constant(true)), child: h(ToolCard, { call: call("running") }) }) }); await settle();
   await click(q("run-in-background"));
   expect(q("run-in-background-error")!.textContent).toContain("no foreground run");
 });

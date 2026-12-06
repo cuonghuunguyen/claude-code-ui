@@ -1,6 +1,7 @@
 // @module-tag user-visible
 // Ported from packages/web/src/status-bar.test.tsx by scripts/codemods/react-test-to-svelte.ts.
 import { act, createRoot, settle } from "@/lib/test-root.svelte.ts";
+import { type ComponentProps } from "svelte";
 import { afterEach, expect, it, vi } from "vitest";
 import type { GitStatus, Part } from "@claude-ui/protocol";
 import { applyEvent, emptySession, type SessionView } from "@web/store.ts";
@@ -57,7 +58,7 @@ it("foregroundShells also lists a running foreground inline task (GH-1075 move t
 let unmount = () => {};
 afterEach(() => unmount());
 
-type Props = Parameters<typeof StatusBar>[0];
+type Props = ComponentProps<typeof StatusBar>;
 async function render(p: Partial<Props>) {
   const el = document.createElement("div");
   document.body.append(el);

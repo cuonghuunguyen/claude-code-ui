@@ -1,6 +1,6 @@
 // @module-tag user-visible
 // Ported from packages/web/src/copy-response.test.tsx by scripts/codemods/react-test-to-svelte.ts.
-import { act, createRoot, settle } from "@/lib/test-root.svelte.ts";
+import { act, collapse, createRoot, settle } from "@/lib/test-root.svelte.ts";
 import type { Part } from "@claude-ui/protocol";
 import { afterEach, expect, it, vi } from "vitest";
 import SessionPane from "@/transcript/session-pane.svelte";
@@ -30,7 +30,7 @@ const render = (v: SessionView) =>
 
 const turnResult = (id = "r1"): Part => ({ type: "turn_result", id, durationMs: 1000, usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheCreationTokens: 0 }, isError: false });
 const text = (id: string, t: string, streaming = false): Part => ({ type: "assistant_text", id, text: t, streaming });
-const copies = () => [...el.querySelectorAll<HTMLButtonElement>("button")].filter((b) => b.textContent === "Copy response");
+const copies = () => [...el.querySelectorAll<HTMLButtonElement>("button")].filter((b) => collapse(b.textContent) === "Copy response");
 
 it("a finished turn has one Copy response action that copies its assistant text only, blocks joined by a blank line (GH-151)", async () => {
   const writeText = vi.fn(async () => {});

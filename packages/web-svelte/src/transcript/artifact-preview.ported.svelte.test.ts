@@ -12,12 +12,26 @@ document.body.append(el);
 const root = createRoot(el);
 let n = 0;
 const ok = () => vi.fn<ArtifactPreviewLoader>(async () => ({ url: `/artifact/${"a".repeat(32)}/p.html?v=${++n}`, size: 1, mtime: n }));
+// The contexts are set once when a card mounts: `connected` is a reactive box (the app's connection state); a new loader or part is a new card.
+const link = $state({ current: true });
+let shown: { loader: ArtifactPreviewLoader | undefined; partId: string } | undefined;
 const mount = async (loader: ArtifactPreviewLoader | undefined, _unused = 0, partId = `toolu_${n++}`, connected = true) => {
-  root.render(WithContext, { setup: () => ArtifactConnectedContext.set(constant(connected)), child: h(WithContext, { setup: () => ArtifactPreviewContext.set(loader), child: h(ArtifactPreview, { partId: partId, title: "T" }) }) }); await settle();
+  const same = shown && shown.loader === loader && shown.partId === partId;
+  if (shown && !same) {
+    root.render(null); await settle();
+  }
+  shown = { loader, partId };
+  link.current = connected;
+  // The same card again (only the connection changed): the box is all it reads; a rerender of a ported test would also re-run the effects of unchanged props.
+  if (same) return void (await settle());
+  root.render(WithContext, { setup: () => ArtifactConnectedContext.set(link), child: h(WithContext, { setup: () => ArtifactPreviewContext.set(loader), child: h(ArtifactPreview, { partId: partId, title: "T" }) }) }); await settle();
 };
 const button = (label: string) => [...el.querySelectorAll("button")].find((b) => b.textContent === label) as HTMLButtonElement | undefined;
 const click = async (label: string) => void (await act(async () => button(label)!.click()));
-afterEach(async () => await act(async () => root.render(null)));
+afterEach(async () => {
+  shown = undefined;
+  await act(async () => root.render(null));
+});
 
 describe("ArtifactPreview", () => {
   
@@ -112,6 +126,7 @@ describe("ArtifactFrame (GH-400)", () => {
     );
     root.render(card()); await settle();
     expect(button("Open in tab")).toBeUndefined();
+    root.render(null); await settle();
     root.render(card(onTab)); await settle();
     expect(button("Open in tab")!.className).toMatch(/min-h-11/);
     expect(button("Open in tab")!.className).toMatch(/md:min-h-0/);

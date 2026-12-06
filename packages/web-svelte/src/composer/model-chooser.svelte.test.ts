@@ -1,11 +1,10 @@
 // @module-tag user-visible
 // Ported from packages/web/src/model-chooser.test.tsx by scripts/codemods/react-test-to-svelte.ts.
-import { act, createRoot, h, settle } from "@/lib/test-root.svelte.ts";
+import { act, collapse, createRoot, settle } from "@/lib/test-root.svelte.ts";
 import { afterEach, expect, it, vi } from "vitest";
+import Host from "./model-chooser-test-host.svelte";
 import ModelChooser from "./toolbar-model-chooser.svelte";
-import ModelFooter from "./toolbar-model-footer.svelte";
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 globalThis.ResizeObserver ??= class {
   observe() {}
   unobserve() {}
@@ -27,11 +26,12 @@ const many = [
 let root: ReturnType<typeof createRoot> | undefined;
 afterEach(() => root?.unmount());
 
-const mount = async (items = many, onChange = vi.fn(), footer?: (close: () => void) => React.ReactNode) => {
+type Footer = { error?: string; onConnect: () => void };
+const mount = async (items = many, onChange = vi.fn(), footer?: Footer) => {
   const el = document.createElement("div");
   document.body.append(el);
   root = createRoot(el);
-  root!.render(ModelChooser, { label: "Model", value: "acme/beta", items: items, onChange: onChange, testId: "m", footer: footer }); await settle();
+  root!.render(Host, { chooser: ModelChooser, label: "Model", value: "acme/beta", items: items, onChange: onChange, testId: "m", footer }); await settle();
   el.querySelector<HTMLElement>('[data-testid="m"]')!.click(); await settle();
   return onChange;
 };
@@ -43,8 +43,15 @@ const type = async (text: string) => {
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
 };
-const options = () => [...document.querySelectorAll('[role="option"]')].map((o) => o.textContent);
-const labels = () => [...document.querySelectorAll('[data-slot="select-label"]')].map((o) => o.textContent);
+const options = () => [...document.querySelectorAll('[role="option"]')].map((o) => collapse(o.textContent));
+const labels = () => [...document.querySelectorAll('[data-slot="select-label"]')].map((o) => collapse(o.textContent));
+/** Picks an option the way a pointer does (bits-ui selects on pointerup). */
+const pick = async (item: HTMLElement) => {
+  item.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerType: "mouse" }));
+  item.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, cancelable: true, button: 0, pointerType: "mouse" }));
+  item.click();
+  await settle();
+};
 
 it("a long model list has a search field that filters by model name", async () => {
   await mount();
@@ -74,7 +81,7 @@ it("shows a message when nothing matches", async () => {
 it("picking a filtered model reports it", async () => {
   const onChange = await mount();
   await type("gam");
-  document.querySelector<HTMLElement>('[role="option"]')!.click(); await settle();
+  await pick(document.querySelector<HTMLElement>('[role="option"]')!);
   expect(onChange).toHaveBeenCalledWith("zen/gamma");
 });
 
@@ -84,7 +91,7 @@ it("a short list has no search field", async () => {
   expect(options()).toHaveLength(3);
 });
 
-const withFooter = (onConnect = vi.fn()) => (close: () => void) => h(ModelFooter, { error: "499", onRetry: () => {}, onConnect: onConnect, close: close });
+const withFooter = (onConnect = vi.fn()): Footer => ({ error: "499", onConnect });
 const footerEl = () => document.querySelector<HTMLElement>('[data-slot="select-footer"]');
 
 it("GH-679 + GH-680: the search field and the pinned footer show together, and filtering keeps the footer", async () => {

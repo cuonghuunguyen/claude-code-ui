@@ -1,7 +1,7 @@
 // @module-tag user-visible
 // Ported from packages/web/src/guide-app.test.tsx by scripts/codemods/react-test-to-svelte.ts.
 // App wiring of the guided tour (docs/spec.md "First-use guide"), with a fake daemon connection.
-import { act, createRoot, settle } from "@/lib/test-root.svelte.ts";
+import { act, collapse, createRoot, settle } from "@/lib/test-root.svelte.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionListItem } from "@claude-ui/protocol";
 import { setFreshBrowser, GUIDE_KEY } from "@web/guide.ts";
@@ -136,7 +136,7 @@ describe("first use", () => {
     await mount();
     await press({ key: "Escape" });
     expect(tour()).toBeNull();
-    expect(document.querySelector('[data-testid="toast"]')!.textContent).toBe("Tour closed. Restart it from Settings › Help & diagnostics.");
+    expect(collapse(document.querySelector('[data-testid="toast"]')!.textContent)).toBe("Tour closed. Restart it from Settings › Help & diagnostics.");
     expect(saved()).toMatchObject({ basics: "skipped", session: "skipped" });
     unmount();
     await mount();
@@ -182,7 +182,8 @@ describe("restart", () => {
     document.querySelector<HTMLElement>('[data-testid="settings-group-help"]')!.click(); await settle();
     document.querySelector<HTMLElement>('[data-testid="settings-guide-restart"]')!.click(); await settle();
     await act(async () => {});
-    expect(document.querySelector('[data-testid="settings-dialog"]')).toBeNull();
+    // The closed dialog leaves the DOM once its exit ends.
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="settings-dialog"]')).toBeNull(), { timeout: 5_000 });
     expect(tour()!.dataset.step).toBe("welcome");
     expect(tour()!.textContent).toContain("Step 1 of 6");
     expect(saved()).toMatchObject({ basics: "pending", session: "pending" });
@@ -339,7 +340,7 @@ describe("a tour that ends where nothing was focused", () => {
     Object.defineProperty(from, "getClientRects", { value: () => [{}] });
     from.focus();
     await press({ key: "k", code: "KeyK", ctrlKey: true });
-    const row = [...document.querySelectorAll<HTMLElement>('[data-testid="palette"] [role="option"]')].find((o) => o.textContent?.startsWith("Show guide"))!;
+    const row = [...document.querySelectorAll<HTMLElement>('[data-testid="palette"] [role="option"]')].find((o) => o.textContent?.trim().startsWith("Show guide"))!;
     row.click(); await settle();
     await act(async () => {});
     expect(tour()!.dataset.step).toBe("welcome");
@@ -361,7 +362,7 @@ describe("a palette-started tour that ends with nothing to return to", () => {
     Object.defineProperty(document.body, "getClientRects", { value: () => [{}], configurable: true });
     const bodyRect = vi.spyOn(document.body, "getBoundingClientRect").mockReturnValue({ left: 0, top: 0, width: 800, height: 600, right: 800, bottom: 600, x: 0, y: 0, toJSON() {} });
     await press({ key: "k", code: "KeyK", ctrlKey: true });
-    const row = [...document.querySelectorAll<HTMLElement>('[data-testid="palette"] [role="option"]')].find((o) => o.textContent?.startsWith("Show guide"))!;
+    const row = [...document.querySelectorAll<HTMLElement>('[data-testid="palette"] [role="option"]')].find((o) => o.textContent?.trim().startsWith("Show guide"))!;
     row.click(); await settle();
     await act(async () => {});
     expect(tour()).not.toBeNull();

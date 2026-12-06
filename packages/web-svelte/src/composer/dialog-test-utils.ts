@@ -9,6 +9,12 @@ export async function settle(rounds = 6) {
   }
 }
 
+/** A closed dialog leaves the DOM on the next animation frame (bits-ui presence exit), not within `settle`'s macrotasks. */
+export async function closed() {
+  await new Promise<void>((r) => requestAnimationFrame(() => r()));
+  await settle();
+}
+
 export const q = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
 export const all = (id: string) => [...document.querySelectorAll<HTMLElement>(`[data-testid="${id}"]`)];
 export const click = async (el: Element | null | undefined) => {

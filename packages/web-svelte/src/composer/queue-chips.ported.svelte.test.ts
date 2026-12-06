@@ -1,6 +1,6 @@
 // @module-tag user-visible
 // Ported from packages/web/src/queue-chips.test.tsx by scripts/codemods/react-test-to-svelte.ts.
-import { act, createRoot, h as hx, settle } from "@/lib/test-root.svelte.ts";
+import { act, createRoot, h as hx, settle, type Element as TestElement } from "@/lib/test-root.svelte.ts";
 import { afterEach, expect, it, vi } from "vitest";
 import type { QueuedPrompt } from "@claude-ui/protocol";
 import QueueChips from "./queue-chips.svelte";
@@ -10,7 +10,7 @@ afterEach(() => unmount());
 
 const item = (id: string, text: string, imageCount = 0): QueuedPrompt => ({ id, text, imageCount });
 
-async function render(ui: React.ReactElement) {
+async function render(ui: TestElement) {
   const el = document.createElement("div");
   document.body.append(el);
   const root = createRoot(el);

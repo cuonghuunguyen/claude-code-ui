@@ -1,6 +1,6 @@
 // @module-tag user-visible
 // Ported from packages/web/src/plan-pane.test.tsx by scripts/codemods/react-test-to-svelte.ts.
-import { WithContext, act, createRoot, h, textSnippet } from "@/lib/test-root.svelte.ts";
+import { WithContext, act, createRoot, h, type Element as El } from "@/lib/test-root.svelte.ts";
 import { describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { createAdapter, type Part } from "@claude-ui/protocol";
@@ -8,32 +8,31 @@ import PermissionPanel from "@/composer/permission.svelte";
 import { applyEvent, emptySession } from "@web/store.ts";
 import PlanPane from "./plan-pane.svelte";
 import { planOfPart } from "@web/viewer.ts";
-import { PlanTabContext } from "@/lib/context.ts";
+import { PlanTabContext, ViewerContext } from "@/lib/context.ts";
 import ToolCard from "./tool-card.svelte";
-import { ViewerContext } from "@/lib/context.ts";
 
 const planCall = (id: string, plan: string): Part => ({ type: "tool_call", id, toolUseId: id, tool: "ExitPlanMode", input: { plan }, status: "done" });
 const perm = (settled = false): Part => ({ type: "permission_request", id: "perm", requestId: "r", toolUseId: "p1", tool: "ExitPlanMode", input: { plan: "x" }, suggestions: [], settled }) as Part;
 const view = (parts: Part[]) => parts.reduce((s, part, i) => applyEvent(s, { type: "event", sessionId: "s1", seq: i + 1, part }), emptySession());
 
-function mount(node: React.ReactNode) {
+function mount(node: El) {
   const el = document.createElement("div");
   document.body.append(el);
   const root = createRoot(el);
-  act(() => root.render(node));
-  return { el, root, rerender: (n: React.ReactNode) => act(() => root.render(n)), unmount: () => (act(() => root.unmount()), el.remove()) };
+  root.render(node);
+  return { el, root, rerender: (n: El) => act(() => root.render(n)), unmount: () => (act(() => root.unmount()), el.remove()) };
 }
 
 describe("ExitPlanMode card: Open in tab", () => {
   it("shows Open in tab only inside a PlanTabContext and calls it", () => {
     const call = planCall("a", "# P") as Extract<Part, { type: "tool_call" }>;
     const card = h(ToolCard, { call: call });
-    const bare = mount(h(ViewerContext /* TODO(codemod): React component */, { value: () => {}, children: textSnippet(card) }));
+    const bare = mount(h(WithContext, { setup: () => ViewerContext.set(() => {}), child: card }));
     expect(bare.el.querySelector('[data-testid="plan-open-tab"]')).toBeNull();
     bare.unmount();
     const open = vi.fn();
     const m = mount(
-      h(WithContext, { setup: () => ViewerContext.set(() => {}), child: h(PlanTabContext /* TODO(codemod): React component */, { value: open, children: textSnippet(card) }) }),
+      h(WithContext, { setup: () => (ViewerContext.set(() => {}), PlanTabContext.set(open)), child: card }),
     );
     const btn = m.el.querySelector<HTMLButtonElement>('[data-testid="plan-open-tab"]')!;
     expect(btn.getAttribute("aria-label")).toBe("Open plan in tab");
@@ -47,7 +46,7 @@ describe("ExitPlanMode card: Open in tab", () => {
 describe("A plan Edit in the same message as ExitPlanMode (the CLI filled input.plan before the Edit ran)", () => {
   const recorded = () => {
     const adapter = createAdapter();
-    const lines = readFileSync(`${import.meta.dirname}/../../protocol/test/fixtures/plan-file-same-message.jsonl`, "utf8").trim().split("\n");
+    const lines = readFileSync(`${import.meta.dirname}/../../../protocol/test/fixtures/plan-file-same-message.jsonl`, "utf8").trim().split("\n");
     return lines.flatMap((l) => adapter.convert(JSON.parse(l) as never));
   };
   // The daemon's request: the CLI's input (empty) and the fold as display data.

@@ -67,7 +67,7 @@ afterEach(() => {
   if (root) act(() => root!.unmount()), el.remove();
   root = undefined;
 });
-const messages = () => [...document.querySelectorAll("[data-testid=user-message]")].map((n) => /^prompt u\d/.exec(n.textContent ?? "")?.[0]);
+const messages = () => [...document.querySelectorAll("[data-testid=user-message]")].map((n) => /^prompt u\d/.exec((n.textContent ?? "").trim())?.[0]);
 
 it("opening a session subscribes paged and renders the last page; reaching the top requests session.page with the cursor and prepends it", async () => {
   await mount();

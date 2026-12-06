@@ -4,6 +4,7 @@
   import { areaOf } from "@web/layout.ts";
   import { ownerOf } from "@web/pane-ref.ts";
   import { useApp } from "./app-context.ts";
+  import { sticky } from "./runes.svelte.ts";
   import TerminalSection from "./shell-terminal-section.svelte";
 
   type TermProps = { run?: { command: string; n: number }; onRunStarted?: () => void; login?: boolean; onLoginStarted?: () => void; shown: boolean; quiet: boolean; ensure: boolean; onEnsured: () => void; newTick: number; focusReq: number; onEmpty: () => void; onTerminals?: (n: number) => void; onSend?: (text: string) => void };
@@ -65,11 +66,13 @@
     const tgt = pn.panelTarget;
     return tm.termMounted && tgt ? { cwd: tgt.cwd, p: dockProps(tgt.cwd), dock: String(app.ws.lg ? areaOf(pn.layout, "terminal") : "side") } : undefined;
   });
+  const lastPrimary = sticky(() => primary);
   const others = $derived(tm.termTabs.filter((r) => r !== tm.carryRef));
 </script>
 
 {#if primary && client}
-  <TerminalSection host={pn.hosts.terminal} {client} status={app.conn.status} cwd={primary.cwd} p={primary.p} dock={primary.dock} />
+  <!-- The props are read while the block leaves, after `primary` went undefined: they read the last one. -->
+  <TerminalSection host={pn.hosts.terminal} {client} status={app.conn.status} cwd={lastPrimary.current!.cwd} p={lastPrimary.current!.p} dock={lastPrimary.current!.dock} />
 {/if}
 {#each others as r (r)}
   {@const cwd = app.ws.cwdOfOwner(ownerOf(r))}

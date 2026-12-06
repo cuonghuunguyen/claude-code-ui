@@ -1,5 +1,5 @@
 <script lang="ts" generics="T">
-  import { untrack, type Snippet } from "svelte";
+  import { tick, untrack, type Snippet } from "svelte";
   import ArrowDownIcon from "@lucide/svelte/icons/arrow-down";
   import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
   import { createVirtualizer, elementScroll, measureElement, observeElementRect, type Virtualizer } from "@tanstack/svelte-virtual";
@@ -62,6 +62,8 @@
   let focusKey: string | undefined;
   // Start padding of scrollToIndex: BAR for a reveal, 0 for the sticky button (kept across the virtualizer's updates).
   let padding = 0;
+  // The target of the last virtualizer scroll that the browser clamped (the DOM was not yet as tall as the new total size).
+  let clamped: number | undefined;
   const setPinned = (on: boolean) => void (pinned = pin = on);
 
   /** `user`: caused by a scroll event (the caller may retry a failed page then, not on every layout pass). */
@@ -108,6 +110,8 @@
       const el = inst.scrollElement;
       if (el) {
         const animated = opts.behavior === "smooth";
+        const target = to + (opts.adjustments ?? 0);
+        clamped = !animated && el.scrollTop < target - 1 ? target : undefined;
         markAppScroll(el, animated ? Math.min(to + (opts.adjustments ?? 0), el.scrollHeight - el.clientHeight) : el.scrollTop, animated);
         // Its offset is the one it last saw: while the viewport shrinks (the follow below clamped to a short end, no scroll event yet) it
         // aims at the top, the scroll event then reads "scrolled up" and unpins. A pinned timeline goes back to the end at once.
@@ -130,6 +134,20 @@
   $effect.pre(() => {
     const o = options();
     untrack(() => v.setOptions(o));
+  });
+  // svelte-virtual writes the scroll that keeps the view in place after items were prepended while the DOM still has the old total height (React:
+  // after the commit): the browser clamps it. Once the DOM has the new height, the clamped write is made again.
+  $effect(() => {
+    void [rev, items.length];
+    untrack(() => {
+      const el = scrollEl;
+      const target = clamped;
+      clamped = undefined;
+      if (el && target !== undefined && !pin && el.scrollTop < target - 1) {
+        el.scrollTop = target;
+        markAppScroll(el);
+      }
+    });
   });
   const rows = $derived.by(() => {
     void rev;
@@ -242,13 +260,17 @@
       // The item lands below the sticky "step N" bar; the sticky button's own jump (below) puts its item at the very top.
       padding = sticky ? BAR : 0;
       v.options.scrollPaddingStart = padding;
-      v.scrollToIndex(i, { align: "start" });
+      // On mount the virtualizer reads the scroll element after Svelte's next tick (svelte-virtual): scroll then.
+      const go = () => reveal === r && v.scrollToIndex(i, { align: "start" });
+      if (v.scrollElement) go();
+      else void tick().then(go);
     });
   });
 
   const stickyItem = $derived(!pinned && !keyboard && stuck >= 0 && stuck < items.length ? sticky?.(items[stuck]!, stuck) : undefined);
   const measure = (node: HTMLDivElement) => {
-    v.measureElement(node);
+    // Untracked: the options read `items` (the item key), which must not measure every row again whenever the items change (React: a ref callback runs once).
+    untrack(() => v.measureElement(node));
     return () => queueMicrotask(() => v.measureElement(null));
   };
 </script>

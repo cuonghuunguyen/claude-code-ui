@@ -6,8 +6,7 @@ import { omittedImage } from "@claude-ui/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import ImageStrip from "@/transcript/images.svelte";
 import { loadMedia, restoreImages } from "@web/media.ts";
-// TODO(codemod): useMediaSrc of ./media-react.ts not found on the Svelte side
-const useMediaSrc: any = undefined;
+import { mediaSrc } from "@/lib/runes/media.svelte.ts";
 import { MediaContext } from "@/lib/context.ts";
 import ToolBody from "@/transcript/tool-card-tool-body.svelte";
 
@@ -89,21 +88,45 @@ describe("failed and loading states", () => {
 });
 
 describe("useMediaSrc", () => {
-  function Probe({ id }: { id: string }) {
-    return undefined /* TODO(codemod): JSX <i> with dynamic content */;
+  const stops: (() => void)[] = [];
+  afterEach(() => {
+    for (const s of stops.splice(0)) s();
+  });
+  /** `<i data-src>` of an omitted image `id` of part `id`, loaded by `loader`; returns the stop of its scope. */
+  function probe(loader: (id: string, i: number) => Promise<string>, id: string) {
+    const i = document.createElement("i");
+    el.append(i);
+    const stop = $effect.root(() => {
+      const m = mediaSrc(
+        () => loader,
+        () => id,
+        () => 0,
+        () => true,
+      );
+      $effect(() => void (i.dataset.src = m.src ?? ""));
+    });
+    stops.push(stop);
+    return stop;
   }
   it("loads each part payload once and retries after a failure", async () => {
     const loader = vi.fn(async () => png);
-    root.render(MediaContext /* TODO(codemod): React component */, { value: loader, /* TODO(codemod): children of <MediaContext>: <Probe id="same" /><Probe id="same" /> */ }); await settle();
+    probe(loader, "same");
+    probe(loader, "same");
+    await settle();
     await flush();
     expect(loader).toHaveBeenCalledTimes(1);
     expect([...el.querySelectorAll("i")].map((i) => i.dataset.src)).toEqual([png, png]);
+    for (const s of stops.splice(0)) s();
+    el.replaceChildren();
 
     const bad = vi.fn(async () => { throw new Error("no"); });
-    root.render(WithContext, { setup: () => MediaContext.set(bad), child: h(Probe /* TODO(codemod): React component */, { id: "flaky" }) }); await settle();
+    const stop = probe(bad, "flaky");
+    await settle();
     await flush();
-    root.render(null); await settle();
-    root.render(WithContext, { setup: () => MediaContext.set(bad), child: h(Probe /* TODO(codemod): React component */, { id: "flaky" }) }); await settle();
+    stop();
+    el.replaceChildren();
+    probe(bad, "flaky");
+    await settle();
     await flush();
     expect(bad).toHaveBeenCalledTimes(2);
   });

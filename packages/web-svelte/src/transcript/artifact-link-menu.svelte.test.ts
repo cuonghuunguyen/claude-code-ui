@@ -1,7 +1,7 @@
 // @module-tag user-visible
 // Ported from packages/web/src/artifact-link-menu.test.tsx by scripts/codemods/react-test-to-svelte.ts.
 // GH-512: a claude.ai artifact link opens a menu (card: Preview / Open in tab / Open on claude.ai; assistant text: Open in tab / Open on claude.ai).
-import { WithContext, act, constant, createRoot, h, settle, textSnippet } from "@/lib/test-root.svelte.ts";
+import { WithContext, act, constant, createRoot, h, settle, type Element as El } from "@/lib/test-root.svelte.ts";
 import { afterEach, expect, it, vi } from "vitest";
 import MessageResponse from "@/markdown/message-response.svelte";
 import ArtifactPreview from "./artifact-preview.svelte";
@@ -21,7 +21,7 @@ afterEach(async () => {
   root.render(null); await settle();
   document.querySelectorAll("[role=menu]").forEach((n) => n.remove());
 });
-const render = (n: React.ReactNode) => act(async () => root.render(n));
+const render = (n: El) => act(async () => root.render(n));
 const card = (tab?: () => void, c = call()) =>
   render(
     h(WithContext, { setup: () => ArtifactTabContext.set(tab), child: h(WithContext, { setup: () => ArtifactPreviewContext.set(load), child: h(ToolCard, { call: c, result: out, awaiting: true }) }) }),
@@ -97,7 +97,7 @@ it("ArtifactPreview: a controlled open follows the prop", { tags: ["regression"]
 
 const md = (urls?: Map<string, string>, tab?: () => void) =>
   render(
-    h(WithContext, { setup: () => ArtifactTabContext.set(tab), child: h(WithContext, { setup: () => ArtifactUrlContext.set(constant(urls)), child: h(MessageResponse, { mode: "static", ...FILE_LINK_PROPS, children: textSnippet(`See [the page](${URL}) and [other](https://claude.ai/artifact/other).`) }) }) }),
+    h(WithContext, { setup: () => ArtifactTabContext.set(tab), child: h(WithContext, { setup: () => urls && ArtifactUrlContext.set(constant(urls)), child: h(MessageResponse, { mode: "static", ...FILE_LINK_PROPS, children: `See [the page](${URL}) and [other](https://claude.ai/artifact/other).` }) }) }),
   ).then(() => act(async () => void (await new Promise((r) => setTimeout(r, 50)))));
 
 it("a claude.ai link of a session publish in assistant text offers Open in tab and Open on claude.ai, no Preview; an unknown claude.ai link stays plain", async () => {

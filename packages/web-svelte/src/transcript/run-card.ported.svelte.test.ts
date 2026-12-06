@@ -1,11 +1,10 @@
 // @module-tag user-visible
 // Ported from packages/web/src/run-card.test.tsx by scripts/codemods/react-test-to-svelte.ts.
-// TODO(codemod): React API `ReactNode` from "react" has no Svelte equivalent here; rewrite the code that uses it.
 import { act, createRoot, h, htmlSnippet } from "@/lib/test-root.svelte.ts";
+import { type ComponentProps } from "svelte";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import RunCard from "./run-card.svelte";
-// TODO(codemod): type RunCardProps of ./run-card.tsx not found on the Svelte side
-type RunCardProps = any;
+type RunCardProps = ComponentProps<typeof RunCard>;
 
 const el = document.createElement("div");
 document.body.append(el);
@@ -25,10 +24,10 @@ const props = (over: Partial<RunCardProps> = {}): RunCardProps => ({
   turns: { used: 3, max: 10 },
   filesChanged: [],
   stepCount: 2,
-  steps: htmlSnippet("<div data-testid=\"step\">a step</div>") /* TODO(codemod): JSX <div> */,
+  steps: htmlSnippet("<div data-testid=\"step\">a step</div>"),
   ...over,
 });
-const render = (p: RunCardProps, wrap?: (n: ReactNode) => ReactNode) => act(async () => root.render(wrap ? wrap(h(RunCard, { ...p })) : h(RunCard, { ...p })));
+const render = (p: RunCardProps) => act(async () => root.render(h(RunCard, { ...p })));
 const q = (id: string) => el.querySelector<HTMLElement>(`[data-testid="${id}"]`);
 const click = (node: Element | null) => act(async () => (node as HTMLElement).click());
 const header = () => el.querySelector<HTMLElement>('[data-testid="run-card"] button')!;

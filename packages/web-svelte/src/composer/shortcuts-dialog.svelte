@@ -54,12 +54,10 @@
     if (!open) return;
     const target = edit;
     if (target && shortcutById(target)) recording = target;
-    // React parity: its timer runs before the portal mounts, so the filter never takes the focus; the popup moves it to the first tabbable. Only the Edit button of `edit` is retried.
-    if (!target) return;
     let tries = 0;
     let timer: ReturnType<typeof setTimeout>;
     const focusIt = () => {
-      const b = editEls.get(target);
+      const b = target ? editEls.get(target) : filterEl;
       if (b) return (b.scrollIntoView?.({ block: "nearest" }), b.focus());
       if (++tries < 20) timer = setTimeout(focusIt, 5);
     };

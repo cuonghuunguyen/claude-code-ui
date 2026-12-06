@@ -32,12 +32,13 @@
   const lines = $derived([...withRemote.map((r) => command(r.argv)), command(tagDeleteArgv(name))]);
   const go = () => {
     if (!tag) return;
-    onClose();
     onRun(
       { type: "git.tagDelete", cwd, ...(exact && { exact: true as const }), name, hash: tag.hash, argv: tagDeleteArgv(name), ...(withRemote.length && { remotes: withRemote }) },
       ofRepo(withRemote.length ? t("sidebar.git.tagRemovedRemote", { name, remotes: picked.join(", ") }) : t("sidebar.git.tagRemoved", { name }), repoName),
       ofRepo(t("sidebar.git.tagRemoving", { name }), repoName),
     );
+    // After the reads of `name`: closing unmounts the dialog, and its `name` prop reads the host's target (gone by then).
+    onClose();
   };
 </script>
 

@@ -2,7 +2,7 @@
 // @module-tag slow
 // Ported from packages/web/src/app.test.tsx by scripts/codemods/react-test-to-svelte.ts.
 // App wiring of the shortcut listener and the palette, with a fake daemon connection.
-import { act, createRoot, settle as settleDom } from "@/lib/test-root.svelte.ts";
+import { act, collapse, createRoot, squash, settle as settleDom } from "@/lib/test-root.svelte.ts";
 import { EditorView } from "@codemirror/view";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearDrafts, loadDraftImages } from "@web/drafts.ts";
@@ -96,8 +96,38 @@ const { default: App } = await import("./app-root.svelte");
 let el: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 // The dialogs and panels are lazy chunks (GH-775): load them once up front, so a test that opens one is not racing the first transform of its modules.
-beforeAll(() =>
-  Promise.all(["./file-dialog.tsx", "./files-panel.tsx", "./changes-panel.tsx", "./settings-dialog.tsx", "./viewer-dialog.tsx", "./artifacts-pane.tsx", "./mcp-dialog.tsx", "./skills-dialog.tsx", "./plugins-dialog.tsx", "./addons-dialog.tsx", "./shells-dialog.tsx", "./cleanup-dialog.tsx", "./create-worktree-dialog.tsx", "./pairing-form.tsx", "./find-in-files.tsx"].map((m) => import(/* @vite-ignore */ m))),
+beforeAll(
+  () =>
+    Promise.all([
+      import("@/files/file-dialog.svelte"),
+      import("@/files/files-panel.svelte"),
+      import("@/git/changes-panel.svelte"),
+      import("@/chrome/settings-dialog.svelte"),
+      import("@/files/viewer-dialog.svelte"),
+      import("@/transcript/artifacts-pane.svelte"),
+      import("@/composer/mcp-dialog.svelte"),
+      import("@/composer/skills-dialog.svelte"),
+      import("@/composer/plugins-dialog.svelte"),
+      import("@/transcript/addons-dialog.svelte"),
+      import("@/composer/shells-dialog.svelte"),
+      import("@/git/cleanup-dialog.svelte"),
+      import("@/git/create-worktree-dialog.svelte"),
+      import("@/chrome/pairing-form.svelte"),
+      import("@/files/find-in-files.svelte"),
+      import("@/chrome/project-settings-dialog.svelte"),
+      import("@/files/files-panel-file-tab.svelte"),
+      import("@/files/files-panel-standalone-file-tab.svelte"),
+      import("@/files/open-path-dialogs.svelte"),
+      import("@/files/terminal-panel.svelte"),
+      import("@/git/git-graph-panel-graph-pane.svelte"),
+      import("@/git/graph-tab.svelte"),
+      import("@/git/open-project.svelte"),
+      import("@/transcript/addon-preview.svelte"),
+      import("@/transcript/discussion-lazy-discuss-selection.svelte"),
+      import("@/transcript/discussion-lazy-draft-point-body.svelte"),
+      import("@/transcript/discussion-lazy-point-footer.svelte"),
+      import("@/transcript/discussion-lazy-switch-discussion-dialog.svelte"),
+    ]),
   60_000,
 );
 
@@ -126,7 +156,7 @@ const rerender = async () => {
 
 const press = (init: KeyboardEventInit, target: EventTarget = document.body) =>
   act(async () => void target.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init })));
-const sideTab = () => el.querySelector('[data-testid="side-panel"] [aria-selected="true"], [data-testid="side-panel"] [aria-pressed="true"]')?.textContent;
+const sideTab = () => el.querySelector('[data-testid="side-panel"] [aria-selected="true"], [data-testid="side-panel"] [aria-pressed="true"]')?.textContent?.trim();
 const pickSide = (name: RegExp) =>
   act(async () => [...el.querySelectorAll<HTMLElement>('[data-testid="side-panel"] button')].find((b) => name.test(b.textContent ?? ""))!.click());
 
@@ -159,7 +189,7 @@ it("Focus prompt (Ctrl+L) and Rewind from the palette on a wide screen keep the 
   expect(sideTab(), "after Ctrl+L").toMatch(/changes/i);
   await emit({ type: "event", sessionId: ID, seq: 1, part: { type: "user_text", id: "u1", text: "hello", images: [] } }); await settleDom();
   await press({ key: "k", code: "KeyK", ctrlKey: true });
-  const row = (title: string) => [...document.querySelectorAll<HTMLElement>('[data-testid="palette"] [role="option"]')].find((o) => o.textContent?.startsWith(title))!;
+  const row = (title: string) => [...document.querySelectorAll<HTMLElement>('[data-testid="palette"] [role="option"]')].find((o) => o.textContent?.trim().startsWith(title))!;
   row("Rewind").click(); await settleDom();
   row("hello").click(); await settleDom();
   expect(el.querySelector('[data-testid="rewind-panel"]')).not.toBeNull();
@@ -230,7 +260,7 @@ it("Alt+Shift+T reopens the tab Ctrl+Alt+W closed, at its place", async () => {
 it("Ctrl+/ opens Keyboard shortcuts; Ctrl+Shift+E, G show Files and Changes", async () => {
   await press({ key: "/", code: "Slash", ctrlKey: true });
   expect(document.querySelector('[data-testid="shortcuts-dialog"]')).not.toBeNull();
-  document.querySelector<HTMLElement>('[aria-label="Close dialog"]')!.click(); await settleDom();
+  document.querySelector<HTMLElement>('[aria-label="Close dialog"]')!.click(); await settle();
   await press({ key: "G", code: "KeyG", ctrlKey: true, shiftKey: true });
   expect(sideTab()).toMatch(/changes/i);
   await press({ key: "E", code: "KeyE", ctrlKey: true, shiftKey: true });
@@ -307,9 +337,9 @@ it("a CLI notice shows as a gray line, a warning notice with a warning icon, not
   await emit({ type: "event", sessionId: ID, seq: 1, part: { type: "notice", id: "i1", level: "notice", text: "Continuing once with that noted" } }); await settleDom();
   await emit({ type: "event", sessionId: ID, seq: 2, part: { type: "notice", id: "f1", level: "warning", text: "Opus 4.8 is answering instead" } }); await settleDom();
   const [notice, warning] = [...el.querySelectorAll<HTMLElement>('[data-testid="notice"]')];
-  expect(notice!.textContent).toBe("Continuing once with that noted");
+  expect(collapse(notice!.textContent)).toBe("Continuing once with that noted");
   expect(notice!.querySelector("svg")).toBeNull();
-  expect(warning!.textContent).toBe("Opus 4.8 is answering instead");
+  expect(collapse(warning!.textContent)).toBe("Opus 4.8 is answering instead");
   expect(warning!.querySelector("svg")?.getAttribute("aria-label")).toBe("Warning");
   expect(el.querySelector('[data-testid="raw-part"]')).toBeNull();
 });
@@ -446,11 +476,11 @@ it("an SDK message the adapter does not know shows as a short muted line, not as
   // A UserPromptSubmit hook's block reason (development-docs/GH-46/review, screenshot 03).
   await emit({ type: "event", sessionId: ID, seq: 3, part: { type: "notice", id: "h1", level: "warning", text: "Blocked by hook\n\n\n\nOriginal prompt: hi" } }); await settleDom();
   const [unknown, failed] = el.querySelectorAll<HTMLElement>('[data-testid="raw-part"]');
-  expect(unknown!.textContent).toBe("system/some_future_subtype");
+  expect(collapse(unknown!.textContent)).toBe("system/some_future_subtype");
   expect(el.textContent).not.toContain("payload");
-  expect(failed!.textContent).toBe("Error: boom");
+  expect(collapse(failed!.textContent)).toBe("Error: boom");
   expect(failed!.querySelector('[aria-label="Warning"]')).not.toBeNull();
-  expect(el.querySelector('[data-testid="notice"]')!.textContent).toBe("Blocked by hook\n\nOriginal prompt: hi");
+  expect(el.querySelector('[data-testid="notice"]')!.textContent?.trim()).toBe("Blocked by hook\n\nOriginal prompt: hi");
 });
 
 it("Remove project asks first; Cancel keeps it, Remove sends project.remove", async () => {
@@ -473,7 +503,7 @@ const openNewTab = async () => {
   await (new Promise((r) => setTimeout(r, 50))); await settleDom();
 };
 const newPrompt = () => el.querySelector<HTMLElement>('[data-testid="new-session-tab"] textarea');
-const paletteRow = (title: string) => [...document.querySelectorAll<HTMLElement>('[data-testid="palette"] [role="option"]')].find((o) => o.textContent?.startsWith(title));
+const paletteRow = (title: string) => [...document.querySelectorAll<HTMLElement>('[data-testid="palette"] [role="option"]')].find((o) => o.textContent?.trim().startsWith(title));
 
 it("Ctrl+L on the new-session tab focuses its first prompt", async () => {
   await openNewTab();
@@ -644,7 +674,7 @@ const layoutKey = () => JSON.parse(localStorage.getItem("claude-ui.layout") ?? "
 it("the terminal moves between bottom and side panel from the area menu, kept across a reload", async () => {
   await clickId("terminal-toggle");
   await clickId("dock-menu-bottom");
-  expect(menuItem("dock-move").textContent).toBe("Move Terminal to side panel");
+  expect(collapse(menuItem("dock-move").textContent)).toBe("Move Terminal to side panel");
   menuItem("dock-move").click(); await settleDom();
   expect(q("terminal-panel")!.dataset.dock).toBe("side");
   expect(q("side-panel")!.contains(q("terminal-panel"))).toBe(true);
@@ -657,7 +687,7 @@ it("the terminal moves between bottom and side panel from the area menu, kept ac
   await clickId("pane-terminal");
   expect(q("terminal-panel")!.dataset.dock).toBe("side");
   await clickId("dock-menu-side");
-  expect(menuItem("dock-move").textContent).toBe("Move Terminal to bottom panel");
+  expect(collapse(menuItem("dock-move").textContent)).toBe("Move Terminal to bottom panel");
   menuItem("dock-move").click(); await settleDom();
   expect(q("terminal-panel")!.dataset.dock).toBe("bottom");
   expect(localStorage.getItem("claude-ui.layout")).toBeNull();
@@ -805,7 +835,7 @@ it("the side panel docks left from its menu: DOM order side, resizer, session; k
   const session = () => el.querySelector("main > div.bg-card.flex-1")!;
   expect(q("dock-side-flip")).toBeNull();
   await clickId("dock-menu-side");
-  expect(menuItem("dock-side-flip").textContent).toBe("Move side panel to left");
+  expect(collapse(menuItem("dock-side-flip").textContent)).toBe("Move side panel to left");
   menuItem("dock-side-flip").click(); await settleDom();
   expect(layoutKey()!.side).toBe("left");
   const follows = (a: Element, b: Element) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
@@ -820,7 +850,7 @@ it("the side panel docks left from its menu: DOM order side, resizer, session; k
   await rerender();
   expect(follows(side(), session())).toBe(true);
   await clickId("dock-menu-side");
-  expect(menuItem("dock-side-flip").textContent).toBe("Move side panel to right");
+  expect(collapse(menuItem("dock-side-flip").textContent)).toBe("Move side panel to right");
   menuItem("dock-reset").click(); await settleDom();
   expect(localStorage.getItem("claude-ui.layout")).toBeNull();
   expect(follows(session(), side())).toBe(true);
@@ -888,7 +918,7 @@ it("shortcuts follow the panes: Ctrl+` shows the terminal in the side panel, Ctr
 it("a pane's context menu moves it and focus lands on its tab in the new area", async () => {
   const tab = paneTab("side-panel", "changes")!;
   tab.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 5, clientY: 5 })); await settleDom();
-  expect(menuItem("pane-move").textContent).toBe("Move to bottom panel");
+  expect(collapse(menuItem("pane-move").textContent)).toBe("Move to bottom panel");
   menuItem("pane-move").click(); await settleDom();
   await (new Promise((r) => setTimeout(r, 50))); await settleDom();
   expect(q("bottom-panel")!.contains(paneTab("bottom-panel", "changes"))).toBe(true);
@@ -906,7 +936,7 @@ it("dragging a pane tab outlines the areas, shows the bottom drop strip when hid
   expect(q("bottom-panel")).toBeNull();
   await dnd(paneTab("side-panel", "files"), "dragstart", data);
   expect(q("side-panel")!.className).toContain("outline-dashed");
-  expect(q("drop-bottom")!.textContent).toBe("Bottom panel");
+  expect(collapse(q("drop-bottom")!.textContent)).toBe("Bottom panel");
   // Esc: the browser fires dragend without drop.
   await dnd(paneTab("side-panel", "files"), "dragend", data);
   expect(q("drop-bottom")).toBeNull();
@@ -975,7 +1005,7 @@ it.each([
     "moving a pane from a maximized bottom panel to the side panel restores it",
     async () => {
       await clickId("dock-menu-bottom");
-      expect(menuItem("dock-move").textContent).toBe("Move Files to side panel");
+      expect(collapse(menuItem("dock-move").textContent)).toBe("Move Files to side panel");
       menuItem("dock-move").click(); await settleDom();
     },
     () => {
@@ -1022,7 +1052,7 @@ it("moving the last pane of the bottom panel from its ⋯ menu puts the focus on
   await press({ key: "E", ctrlKey: true, shiftKey: true });
   promptBox().focus();
   await clickId("dock-menu-bottom");
-  expect(menuItem("dock-move").textContent).toBe("Move Files to side panel");
+  expect(collapse(menuItem("dock-move").textContent)).toBe("Move Files to side panel");
   menuItem("dock-move").click(); await settleDom();
   await (new Promise((r) => setTimeout(r, 100))); await settleDom();
   expect(q("bottom-panel")).toBeNull();
@@ -1194,11 +1224,17 @@ async function remount(over: Record<string, unknown>) {
 const pickOption = async (trigger: string, name: string) => {
   el.querySelector<HTMLElement>(trigger)!.click(); await settleDom();
   // Only the open popup: a chooser popup closed just before is still in the document (data-closed) until its exit ends, with an option of the same name.
-  [...document.querySelectorAll<HTMLElement>("[data-open] [role=option]")].find((o) => o.textContent === name)!.click(); await settleDom();
+  const option = [...document.querySelectorAll<HTMLElement>("[role=option]")].find((o) => !o.closest("[data-closed]") && squash(o.textContent) === squash(name))!;
+  // bits-ui selects on pointerup (a plain click does not).
+  option.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerType: "mouse" }));
+  option.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, cancelable: true, button: 0, pointerType: "mouse" }));
+  // A combobox (the project chip) selects on click.
+  if (option.isConnected) option.click();
+  await settleDom(); await settleDom();
 };
 const optionsOf = async (scope: string) => {
   el.querySelector<HTMLElement>(`${scope} [data-testid="mode-select"]`)!.click(); await settleDom();
-  const names = [...document.querySelectorAll<HTMLElement>("[role=option]")].map((o) => o.textContent);
+  const names = [...document.querySelectorAll<HTMLElement>("[role=option]")].map((o) => o.textContent?.trim());
   await press({ key: "Escape" });
   return names;
 };
@@ -1221,7 +1257,7 @@ it.each([
       // The daemon's session_model and session_permission_mode events (the log tells every tab).
       await emit({ type: "event", sessionId: ID, seq: 1, part: { type: "session_model", id: "session_model", model: "haiku" } }); await settleDom();
       await emit({ type: "event", sessionId: ID, seq: 2, part: { type: "session_permission_mode", id: "session_permission_mode", mode: "default" } }); await settleDom();
-      expect(el.querySelector('[data-testid="toast"]')?.textContent).toBe(toastText);
+      expect(collapse(el.querySelector('[data-testid="toast"]')?.textContent)).toBe(toastText);
       expect(el.querySelector('[data-testid="mode-select"]')?.textContent).toContain("Ask");
     } else {
       expect(el.querySelector('[data-testid="toast"]')).toBeNull();
@@ -1244,7 +1280,7 @@ it("the new-session tab offers Auto mode only while its model supports it, and l
     expect(el.querySelector(`${tab} [data-testid="mode-select"]`)?.textContent).toContain("Auto mode");
     expect(el.querySelector('[data-testid="toast"]')).toBeNull();
     await pickOption(`${tab} [data-testid="session-model"]`, "Haiku 4.5");
-    expect(el.querySelector('[data-testid="toast"]')?.textContent).toBe("Auto mode not available for Haiku 4.5; switched to Ask");
+    expect(collapse(el.querySelector('[data-testid="toast"]')?.textContent)).toBe("Auto mode not available for Haiku 4.5; switched to Ask");
     expect(el.querySelector(`${tab} [data-testid="mode-select"]`)?.textContent).toContain("Ask");
     expect(await optionsOf(tab)).not.toContain("Auto mode");
   } finally {
@@ -1423,7 +1459,7 @@ it("a session in a linked worktree shows '<project> · <branch>' in its tab tool
   const restore = await remount({ "session.list": { sessions: [wt], projects: ["/p/demo"], worktrees }, "session.subscribe": { logEpoch: "e1", session: wt } });
   try {
     expect(el.querySelector(`[data-tab-id="${ID}"]`)!.getAttribute("title")).toContain("demo · feature-x");
-    expect(el.querySelector('[data-testid="session-project"]')?.textContent).toBe("demo · feature-x");
+    expect(collapse(el.querySelector('[data-testid="session-project"]')?.textContent)).toBe("demo · feature-x");
   } finally {
     restore();
   }
@@ -1601,7 +1637,7 @@ describe("worktrees", () => {
     try {
       el.querySelector<HTMLElement>('[data-testid="project-new-worktree"]')!.dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true })); await settleDom();
       expect(sent.slice(from).filter((m) => m.type === "worktree.create")).toEqual([{ type: "worktree.create", cwd: "/p/demo" }]);
-      expect(el.querySelector('[data-testid="external-turn"]')?.textContent).toBe("Creating worktree…");
+      expect(collapse(el.querySelector('[data-testid="external-turn"]')?.textContent)).toBe("Creating worktree…");
       replies["session.list"] = { ...listed, worktrees: { "/p/demo": [main, { path: managed, branch: "worktree-x", main: false }] } };
       await done({ path: managed, branch: "worktree-x" }); await settleDom();
       await act(async () => {});
@@ -1622,7 +1658,7 @@ describe("worktrees", () => {
       await (trash().focus(), trash().click()); await settleDom();
       expect(document.querySelector('[data-testid="remove-worktree-dialog"]')).not.toBeNull();
       await press({ key: "Escape" });
-      expect(document.querySelector('[data-testid="remove-worktree-dialog"]')).toBeNull();
+      await vi.waitFor(() => expect(document.querySelector('[data-testid="remove-worktree-dialog"]')).toBeNull());
       expect(document.activeElement).toBe(trash());
       trash().click(); await settleDom();
       document.querySelector<HTMLElement>('[data-testid="remove-worktree-confirm"]')!.click(); await settleDom();
@@ -1685,7 +1721,7 @@ describe("worktrees", () => {
         trash().click(); await settleDom();
         expect(dlg()).not.toBeNull();
         await press({ key: "Escape" });
-        expect(dlg()).toBeNull();
+        await vi.waitFor(() => expect(dlg()).toBeNull());
         await answer(stat()); await settleDom();
         expect(dlg()).toBeNull();
         expect(el.textContent).not.toContain("not removed");
@@ -1699,7 +1735,7 @@ describe("worktrees", () => {
       const restore = await remount({ "session.list": listed, "worktree.status": () => (++calls === 1 ? stat({ uncommitted: 3, checkedAt: Date.now() - 5 * 60_000 }) : new Promise(() => {})) });
       try {
         // Hover warms the status (the first call); the click then waits for a fresh one.
-        trash().dispatchEvent(new PointerEvent("pointerover", { bubbles: true })); await settleDom();
+        trash().dispatchEvent(new PointerEvent("pointerenter")); await settleDom();
         trash().click(); await settleDom();
         expect(calls).toBe(2);
         expect(dlg()!.textContent).toContain("You have 3 uncommitted files on worktree-x. All will be lost if you remove.");
@@ -1913,6 +1949,8 @@ afterEach(() => void delete (Range.prototype as { getBoundingClientRect?: unknow
 it("Quote: selecting assistant text and clicking the floating Quote puts it in the prompt box as a blockquote, focused, caret at the end", async () => {
   Range.prototype.getBoundingClientRect = () => new DOMRect(100, 200, 80, 20);
   await say(1, { type: "assistant_text", id: "a1", text: "Alpha beta", streaming: false });
+  // The markdown renders in two steps: select in the final paragraph.
+  await act(async () => void (await new Promise((r) => setTimeout(r, 400))));
   const p = el.querySelector('[data-testid="assistant-text"] p')!;
   document.getSelection()!.selectAllChildren(p);
   await act(async () => {
@@ -1944,7 +1982,7 @@ it("hover Quote on an assistant message quotes the whole message; on a user mess
   expect(box.value).toBe("> Alpha beta\n\n> delta\n\n> Alpha beta\n\n");
 });
 
-const paletteRows = () => [...document.querySelectorAll('[data-testid="palette"] [role="option"]')].map((o) => o.textContent ?? "");
+const paletteRows = () => [...document.querySelectorAll('[data-testid="palette"] [role="option"]')].map((o) => o.textContent?.trim() ?? "");
 
 it("an orchestration notice and a keep-warm message show as chips in a coordinator session, and as plain user messages elsewhere; neither is in the Rewind list", async () => {
   const notice = "[claude-ui orchestration notice] Worker a: turn end. Call worker_wait to read the events.";
@@ -2371,7 +2409,7 @@ describe("key promoter (GH-234)", () => {
     await mouseClick(target);
     await mouseClick(target);
     expect(tipToast()?.textContent).toContain("Open Focus has no shortcut.");
-    const assign = [...document.querySelectorAll<HTMLElement>('[data-testid="toast"] button')].find((b) => b.textContent === "Assign a shortcut…")!;
+    const assign = [...document.querySelectorAll<HTMLElement>('[data-testid="toast"] button')].find((b) => b.textContent?.trim() === "Assign a shortcut…")!;
     assign.click(); await settleDom();
     expect(document.querySelector('[data-testid="shortcuts-dialog"]')).not.toBeNull();
     expect(document.querySelector('[data-testid="shortcut-row-focus.open"] [data-testid="shortcut-recording"]')).not.toBeNull();
@@ -2402,7 +2440,7 @@ describe("GH-359 tab menu commands", () => {
   const sessions = [session, { ...session, id: S2, title: "Second" }, { ...session, id: S3, title: "Third" }];
   const menu = async (id: string) => {
     el.querySelector(`[data-tab-id="${id}"]`)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: 5, clientY: 5 })); await settleDom();
-    return (label: string) => act(async () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((i) => i.textContent === label)!.click());
+    return (label: string) => act(async () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((i) => i.textContent?.trim() === label)!.click());
   };
   async function remount() {
     root.unmount(); await settleDom();
@@ -2444,7 +2482,7 @@ describe("GH-359 tab menu commands", () => {
     const click = await menu(ID);
     await click("Copy session ID");
     expect(writeText).toHaveBeenCalledWith(ID);
-    expect(toast()?.textContent).toBe("Copied session ID");
+    expect(collapse(toast()?.textContent)).toBe("Copied session ID");
     Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
     const again = await menu(ID);
     await again("Copy session ID");
@@ -2487,7 +2525,7 @@ describe("GH-358 sidebar menus", () => {
     await ctx(rowOf(ID));
     await click("action-copy-id");
     expect(writeText).toHaveBeenCalledWith(ID);
-    expect(toast()?.textContent).toBe("Copied session ID");
+    expect(collapse(toast()?.textContent)).toBe("Copied session ID");
     await ctx(rowOf(ID));
     expect(tid("action-close-tab")).not.toBeNull();
     await click("action-close-tab");
@@ -2504,7 +2542,7 @@ describe("GH-358 sidebar menus", () => {
     await click("workers-menu-close-finished");
     expect(bodies("worker.close", from)).toEqual([{ type: "worker.close", sessionId: W1 }]);
     expect(document.querySelector('[role="alertdialog"]')).toBeNull();
-    expect(toast()?.textContent).toBe("Closed 1 worker");
+    expect(collapse(toast()?.textContent)).toBe("Closed 1 worker");
   });
 
   it("Remove closed workers confirms with the count and names, then one worker.remove each; a failure shows '1 of 2 …'", async () => {
@@ -2542,7 +2580,7 @@ describe("GH-358 sidebar menus", () => {
     await flush();
     expect(bodies("worker.remove", from)).toEqual([{ type: "worker.remove", sessionId: W1 }]);
     expect(bodies("worktree.remove", from)).toEqual([]);
-    expect(toast()?.textContent).toBe("Removed worker one");
+    expect(collapse(toast()?.textContent)).toBe("Removed worker one");
   });
 
   it("Remove worker with 'Also remove worktree' ticked fetches the worktree status on open, then removes the worker and the worktree", async () => {
@@ -2584,7 +2622,7 @@ describe("GH-358 sidebar menus", () => {
     replies["session.archive"] = (m: { sessionId: string }) => (m.sessionId === O2 ? Promise.reject(new Error("no transcript")) : {});
     const from = sent.length;
     await ctx(el.querySelector('[data-testid="group-toggle"]')!);
-    expect(tid("group-menu-archive-7").textContent).toBe("7 days (2)…");
+    expect(collapse(tid("group-menu-archive-7").textContent)).toBe("7 days (2)…");
     await click("group-menu-archive-7");
     expect(tid("archive-idle-dialog").textContent).toContain("Archive 2 sessions?");
     expect(tid("archive-idle-dialog").textContent).toContain("idle for more than 7 days");
@@ -2601,7 +2639,7 @@ describe("GH-358 sidebar menus", () => {
     await click("archive-idle-confirm");
     await flush();
     expect(rowOf(O1)).toBeNull();
-    expect(toast()?.textContent).toBe("Archived 1 session");
+    expect(collapse(toast()?.textContent)).toBe("Archived 1 session");
   });
 
   it("Rename from the row context menu opens the title editor with the title selected and keeps it: Enter saves, Escape cancels", async () => {
@@ -2657,7 +2695,7 @@ describe("GH-356 split view", () => {
   const labels = () => splits().sort((a, b) => +a.style.order - +b.style.order).map((s) => s.getAttribute("aria-label"));
   const menu = async (id: string) => {
     el.querySelector(`[data-tab-id="${id}"]`)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: 5, clientY: 5 })); await settleDom();
-    return (label: string) => act(async () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((i) => i.textContent === label)!.click());
+    return (label: string) => act(async () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((i) => i.textContent?.trim() === label)!.click());
   };
   async function remount(hash = S2, tabs = [ID, S2, S3]) {
     root.unmount(); await settleDom();
@@ -2719,8 +2757,8 @@ describe("GH-356 split view", () => {
     await remount(ID, [ID, S2, GRAPH]);
     await (await menu(S2))("Split right");
     await menu(GRAPH);
-    for (const l of ["Split right", "Split down", "Git graph needs the whole area"]) expect([...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((i) => i.textContent === l)!.hasAttribute("data-disabled")).toBe(true);
-    expect(document.querySelector('[data-testid="tab-menu-splitNote"]')!.textContent).toBe("Git graph needs the whole area");
+    for (const l of ["Split right", "Split down", "Git graph needs the whole area"]) expect([...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((i) => i.textContent?.trim() === l)!.hasAttribute("data-disabled")).toBe(true);
+    expect(collapse(document.querySelector('[data-testid="tab-menu-splitNote"]')!.textContent)).toBe("Git graph needs the whole area");
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await settleDom();
     el.querySelector<HTMLElement>(`[data-tab-id="${GRAPH}"] [role="tab"]`)!.click(); await settleDom();
     expect(splits()).toHaveLength(0);
@@ -2731,7 +2769,7 @@ describe("GH-356 split view", () => {
     await remount(ID, [ID, S2, GRAPH]);
     await drag(area(), "dragover", 880, 300, GRAPH);
     expect(overlay()?.dataset.refused).toBe("whole");
-    expect(overlay()!.textContent).toBe("Git graph needs the whole area");
+    expect(collapse(overlay()!.textContent)).toBe("Git graph needs the whole area");
     await drag(area(), "drop", 880, 300, GRAPH);
     expect(splits()).toHaveLength(0);
     expect(location.hash).toBe(`#${ID}`);
@@ -2744,7 +2782,7 @@ describe("GH-356 split view", () => {
     for (const sp of splits()) sp.getBoundingClientRect = () => ({ left: sp.style.order === "0" ? 0 : 450, top: 0, width: 450, height: 600, right: sp.style.order === "0" ? 450 : 900, bottom: 600, x: 0, y: 0, toJSON() {} });
     await drag(area(), "dragover", 380, 300, FILES);
     expect(overlay()?.dataset.refused).toBe("session");
-    expect(overlay()!.textContent).toBe("A split needs a session");
+    expect(collapse(overlay()!.textContent)).toBe("A split needs a session");
     await drag(area(), "dragover", 880, 300, FILES);
     expect(overlay()?.dataset.refused).toBeUndefined();
     await drag(area(), "drop", 880, 300, FILES);
@@ -2755,7 +2793,7 @@ describe("GH-356 split view", () => {
     MAIN("plan", "files", "terminal", "graph");
     localStorage.setItem("claude-ui.split", JSON.stringify({ dir: "row", ids: [S2, PLAN], at: 1, ratio: 0.5 }));
     await remount(PLAN, [ID, S2, PLAN]);
-    const o = (await paletteItems()).find((x) => x.textContent?.startsWith("Focus prompt"))!;
+    const o = (await paletteItems()).find((x) => x.textContent?.trim().startsWith("Focus prompt"))!;
     o.click(); await settleDom();
     await vi.waitFor(() => expect(document.activeElement).toBe(el.querySelector(`#split-${S2} textarea[aria-label="Prompt"]`)));
     expect(el.querySelector(`#split-${S2}`)!.hasAttribute("data-active")).toBe(true);
@@ -2765,7 +2803,7 @@ describe("GH-356 split view", () => {
     MAIN("plan", "files", "terminal", "graph");
     localStorage.setItem("claude-ui.split", JSON.stringify({ dir: "row", ids: [S2, PLAN], at: 1, ratio: 0.5 }));
     await remount(PLAN, [ID, S2, PLAN]);
-    const names = async () => (await paletteItems()).map((x) => x.textContent ?? "");
+    const names = async () => (await paletteItems()).map((x) => x.textContent?.trim() ?? "");
     const without = await names();
     expect(without.some((n) => n.startsWith("Focus prompt"))).toBe(true);
     expect(without.some((n) => n.startsWith("Change permission mode"))).toBe(false);
@@ -2892,7 +2930,7 @@ describe("GH-356 split view", () => {
     expect(el.querySelector(`[data-tab-id="${S2}"]`)).not.toBeNull();
     expect(localStorage.getItem("claude-ui.split")).not.toBeNull();
     el.querySelector(`[data-tab-id="${ID}"]`)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 })); await settleDom();
-    expect([...document.querySelectorAll('[role="menuitem"]')].some((i) => i.textContent === "Split right")).toBe(false);
+    expect([...document.querySelectorAll('[role="menuitem"]')].some((i) => i.textContent?.trim() === "Split right")).toBe(false);
   });
 
   it("the resizer: arrow keys change the ratio, Home and End stop at the limits, Enter resets, and it persists", async () => {
@@ -2975,7 +3013,7 @@ describe("GH-356 split view", () => {
     await dockDrag(side.querySelector('[data-pane-tab="changes"]')!, "dragstart", [], "");
     await dockDrag(area(), "dragover", ["application/x-claude-ui-pane"], "changes", 880, 300);
     expect(overlay()?.dataset.refused).toBe("changes");
-    expect(overlay()!.textContent).toBe("Changes stays in a panel");
+    expect(collapse(overlay()!.textContent)).toBe("Changes stays in a panel");
     await dockDrag(side.querySelector('[data-pane-tab="changes"]')!, "dragend", [], "");
     await dockDrag(side.querySelector('[data-pane-tab="files"]')!, "dragstart", [], "");
     await dockDrag(area(), "dragover", ["application/x-claude-ui-pane"], "files", 880, 300);
@@ -3120,7 +3158,7 @@ describe("GH-356 split view", () => {
       await size(900);
       expect(el.querySelector('[data-testid="split-hint"]')).toBeNull();
       await size(600);
-      [...el.querySelectorAll<HTMLElement>('[data-testid="split-hint"] button')].find((b) => b.textContent === "Close split")!.click(); await settleDom();
+      [...el.querySelectorAll<HTMLElement>('[data-testid="split-hint"] button')].find((b) => b.textContent?.trim() === "Close split")!.click(); await settleDom();
       expect(el.querySelector('[data-testid="split-hint"]')).toBeNull();
       expect(localStorage.getItem("claude-ui.split")).toBeNull();
       await splitRight(S2);
@@ -3227,10 +3265,10 @@ describe("GH-378 clean up tabs", () => {
   const S = (n: number) => `${n}${n}${n}${n}${n}${n}${n}${n}-2222-3333-4444-555555555555`;
   const [S2, S3, S4, S5] = [S(2), S(3), S(4), S(5)];
   const mk = (id: string, title: string, over: Partial<SessionListItem> = {}): SessionListItem => ({ ...session, id, title, ...over });
-  const undo = () => act(async () => [...toast()!.querySelectorAll("button")].find((b) => b.textContent === "Undo")!.click());
+  const undo = () => act(async () => [...toast()!.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Undo")!.click());
   const rule = async (from: string, r: string) => {
     el.querySelector(`[data-tab-id="${from}"]`)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: 5, clientY: 5 })); await settleDom();
-    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((i) => i.textContent === "Clean up tabs")!.click(); await settleDom();
+    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((i) => i.textContent?.trim() === "Clean up tabs")!.click(); await settleDom();
     document.querySelector<HTMLElement>(`[data-testid="tab-cleanup-${r}"]`)!.click(); await settleDom();
   };
   async function remount(list: SessionListItem[], tabs: string[], active: string) {
@@ -3338,7 +3376,7 @@ describe("GH-378 clean up tabs", () => {
     draft(S3);
     const open = async (from: string) => {
       el.querySelector(`[data-tab-id="${from}"]`)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: 5, clientY: 5 })); await settleDom();
-      [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((i) => i.textContent === "Clean up tabs")!.click(); await settleDom();
+      [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((i) => i.textContent?.trim() === "Clean up tabs")!.click(); await settleDom();
       return document.querySelector<HTMLElement>('[data-testid="tab-cleanup-menu"]')!;
     };
     const read = (m: HTMLElement) => [m.querySelector('[data-testid="tab-cleanup-idle"]')!.getAttribute("aria-label"), m.querySelector('[data-testid="tab-cleanup-kept"]')?.textContent];
@@ -3395,7 +3433,8 @@ describe("GH-378 clean up tabs", () => {
     root = createRoot(el);
     root.render(App, {}); await settleDom();
     await act(async () => {});
-    // Auto-close ran at the list load: S3 (loading) stays, ID (view loaded) closed.
+    await act(async () => {});
+    // Auto-close ran once views were loaded: S3 (loading) stays, ID (view loaded) closed.
     expect(tabIds()).toEqual([S2, S3]);
     await rule(S2, "idle");
     expect(tabIds()).toEqual([S2, S3]);
@@ -3451,7 +3490,7 @@ describe("GH-378 clean up tabs", () => {
       S2,
     );
     el.querySelector(`[data-tab-id="${S2}"]`)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: 5, clientY: 5 })); await settleDom();
-    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((i) => i.textContent === "Clean up tabs")!.click(); await settleDom();
+    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((i) => i.textContent?.trim() === "Clean up tabs")!.click(); await settleDom();
     expect(document.querySelector('[data-testid="tab-cleanup-menu"]')!.textContent).toContain("1 kept: unread");
     expect(document.querySelector('[data-testid="tab-cleanup-idle"]')!.textContent).toContain("3");
     // The error tab is followed in the background (not shown), so its unread state is known.
@@ -3482,7 +3521,7 @@ describe("GH-378 clean up tabs", () => {
     expect(tabIds()).toEqual([S2, S3, S4]);
     expect(toast()?.textContent).toContain("Auto-closed 2 idle tabs");
     el.querySelector(`[data-tab-id="${S2}"]`)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: 5, clientY: 5 })); await settleDom();
-    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((i) => i.textContent === "Clean up tabs")!.click(); await settleDom();
+    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((i) => i.textContent?.trim() === "Clean up tabs")!.click(); await settleDom();
     expect(document.querySelector('[data-testid="tab-cleanup-menu"]')!.textContent).toContain("2 kept: unknown/unread");
   });
 
@@ -3510,7 +3549,7 @@ describe("GH-378 clean up tabs", () => {
     await rule(S2, "idle");
     expect(tabIds()).toEqual([S2, S3]);
     el.querySelector(`[data-tab-id="${S2}"]`)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: 5, clientY: 5 })); await settleDom();
-    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((i) => i.textContent === "Clean up tabs")!.click(); await settleDom();
+    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((i) => i.textContent?.trim() === "Clean up tabs")!.click(); await settleDom();
     expect(document.querySelector('[data-testid="tab-cleanup-menu"]')!.textContent).toContain("1 kept: unknown");
   });
 
@@ -3570,7 +3609,7 @@ describe("GH-378 clean up tabs", () => {
     await rule(S2, "idle");
     expect(tabIds()).toEqual([ID, S2]);
     el.querySelector(`[data-tab-id="${S2}"]`)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: 5, clientY: 5 })); await settleDom();
-    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((i) => i.textContent === "Clean up tabs")!.click(); await settleDom();
+    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((i) => i.textContent?.trim() === "Clean up tabs")!.click(); await settleDom();
     expect(document.querySelector('[data-testid="tab-cleanup-menu"]')!.textContent).toContain("1 kept: unknown");
   });
 
@@ -3966,11 +4005,11 @@ describe("GH-430: panels on the new-session tab", () => {
     saveDiffMode("session");
     await openNewTab();
     await pickSide(/changes/i);
-    expect(q("changes-empty")!.textContent).toBe("No changes yet. Claude's edits appear here.");
+    expect(collapse(q("changes-empty")!.textContent)).toBe("No changes yet. Claude's edits appear here.");
     // The session's own Changes keeps its message.
     await ((location.hash = `#${ID}`)); await settleDom();
     await (new Promise((r) => setTimeout(r, 50))); await settleDom();
-    expect(q("changes-empty")!.textContent).toBe("No changes in this session yet.");
+    expect(collapse(q("changes-empty")!.textContent)).toBe("No changes in this session yet.");
     saveDiffMode("uncommitted");
     const restore = await remount({ "git.status": { status: { branch: "main", added: 0, removed: 0, refs: "s1" } }, "git.diff": { diff: { prefix: "", base: "b", files: [] } } });
     try {
@@ -4415,7 +4454,7 @@ describe("GH-395 Plan pane", () => {
   const stripTab = (id: string) => el.querySelector<HTMLElement>(`[data-tab-id="${id}"]`)!;
   const ctxMenu = (target: Element) => act(async () => void target.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: 5, clientY: 5 })));
   const menuItem = (id: string) => document.querySelector<HTMLElement>(`[data-testid="tab-menu-${id}"]`)!;
-  const undoToast = () => act(async () => [...toastEl()!.querySelectorAll("button")].find((b) => b.textContent === "Undo")!.click());
+  const undoToast = () => act(async () => [...toastEl()!.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Undo")!.click());
   const layoutNow = () => JSON.parse(localStorage.getItem("claude-ui.layout") ?? "null") as { areas: { side: string[]; main: string[] } } | null;
   const bodyOf = (ref: string) => el.querySelector<HTMLElement>(`[data-pane-tab-body="${ref}"]`);
   /** Mounts with the stored layout, tabs and hash, and both sessions (the plan of `ID` and `OTHER` come as events). */
@@ -4715,7 +4754,7 @@ describe("GH-396 Files and Git graph in the main area", () => {
   const stripTab = (id: string) => el.querySelector<HTMLElement>(`[data-tab-id="${id}"]`)!;
   const bodyOf = (ref: string) => el.querySelector<HTMLElement>(`[data-pane-tab-body="${ref}"]`);
   const sideTabs = () => [...el.querySelectorAll<HTMLElement>('[data-testid="side-panel"] [data-testid^="pane-"]')].map((b) => b.getAttribute("data-testid"));
-  const undoToast = () => act(async () => [...toastEl()!.querySelectorAll("button")].find((b) => b.textContent === "Undo")!.click());
+  const undoToast = () => act(async () => [...toastEl()!.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Undo")!.click());
   const layoutNow = () => JSON.parse(localStorage.getItem("claude-ui.layout") ?? "null") as { areas: { side: string[]; main: string[] } } | null;
   const hashTo = async (id: string) =>
     act(async () => {
@@ -4724,7 +4763,7 @@ describe("GH-396 Files and Git graph in the main area", () => {
     });
   const palette = async (title: string) => {
     await press({ key: "k", code: "KeyK", ctrlKey: true });
-    const row = [...document.querySelectorAll<HTMLElement>('[data-testid="palette"] [role="option"]')].find((o) => o.textContent?.startsWith(title));
+    const row = [...document.querySelectorAll<HTMLElement>('[data-testid="palette"] [role="option"]')].find((o) => o.textContent?.trim().startsWith(title));
     expect(row, title).toBeDefined();
     row!.click(); await settleDom();
   };
@@ -4966,7 +5005,7 @@ describe("GH-396 Files and Git graph in the main area", () => {
       expect(document.querySelector('[data-testid="pane-move-main"]')).toBeNull();
       await press({ key: "Escape" });
       await press({ key: "k", code: "KeyK", ctrlKey: true });
-      const titles = [...document.querySelectorAll<HTMLElement>('[data-testid="palette"] [role="option"]')].map((o) => o.textContent ?? "");
+      const titles = [...document.querySelectorAll<HTMLElement>('[data-testid="palette"] [role="option"]')].map((o) => o.textContent?.trim() ?? "");
       expect(titles.some((t) => /move changes/i.test(t))).toBe(false);
       expect(titles.some((t) => t.startsWith("Move files to side panel"))).toBe(true);
     } finally {
@@ -5103,7 +5142,7 @@ describe("Aside popup (GH-465)", () => {
 
   it("Keep as session sends aside.keep, removes the popup and opens the session as a tab", async () => {
     await typeInto("/btw which file?");
-    [...el.querySelectorAll<HTMLElement>("[data-aside-popup] button")].find((b) => b.textContent === "Keep as session")!.click(); await settleDom();
+    [...el.querySelectorAll<HTMLElement>("[data-aside-popup] button")].find((b) => b.textContent?.trim() === "Keep as session")!.click(); await settleDom();
     await act(async () => {});
     expect(sent.some((m) => m.type === "aside.keep")).toBe(true);
     expect(popup()).toBeNull();
@@ -5200,7 +5239,7 @@ describe("GH-397 Terminal in the main area", () => {
       expect(reqs("terminal.attach")).toHaveLength(attaches);
       // Back to the bottom panel: the tab closes with Undo, the same view returns to the dock.
       await ctx(stripTab(TERM).querySelector('[role="tab"]')!);
-      [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((i) => i.textContent === "Move Terminal to bottom panel")!.click(); await settleDom();
+      [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((i) => i.textContent?.trim() === "Move Terminal to bottom panel")!.click(); await settleDom();
       await settle();
       expect(toastEl()!.textContent).toContain("Closed 1 Terminal tab");
       expect(tabIds()).toEqual([ID, SAME]);
@@ -5339,11 +5378,11 @@ describe("GH-397 Terminal in the main area", () => {
         await settle();
         // Moving the terminal home to the bottom panel closes both Terminal tabs.
         await ctx(stripTab(TERM).querySelector('[role="tab"]')!);
-        [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((i) => i.textContent === "Move Terminal to bottom panel")!.click(); await settleDom();
+        [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((i) => i.textContent?.trim() === "Move Terminal to bottom panel")!.click(); await settleDom();
         await settle();
         expect(toastEl()!.textContent).toContain("Closed 2 Terminal tabs");
         sent.length = 0;
-        [...toastEl()!.querySelectorAll("button")].find((b) => b.textContent === "Undo")!.click(); await settleDom();
+        [...toastEl()!.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Undo")!.click(); await settleDom();
         await settle();
         expect(tabIds()).toEqual(TABS);
         expect(attaches().filter((m) => m.terminalId.startsWith("t2"))).toEqual([]);
@@ -5442,7 +5481,7 @@ describe("GH-399 a file as a tab", () => {
       expect(tabIds()).toEqual([ID, A]);
       expect(location.hash).toBe(`#${encodeURIComponent(A)}`);
       expect(stripTab(A).textContent).toContain("a.ts");
-      expect(bodyOf(A)!.querySelector(".cm-content")!.textContent).toBe("alpha");
+      expect(collapse(bodyOf(A)!.querySelector(".cm-content")!.textContent)).toBe("alpha");
       expect(el.querySelectorAll('[data-testid="files-panel"] [data-testid="editor-tab"]')).toHaveLength(0);
       await quickOpen("a.ts", { altKey: true });
       expect(tabIds()).toEqual([ID, A]);
@@ -5482,7 +5521,7 @@ describe("GH-399 a file as a tab", () => {
       await settle();
       expect(tabIds()).toEqual([ID, A]);
       expect(el.querySelector('[data-testid="files-panel"] [data-testid="editor-tab"]')).toBeNull();
-      expect(bodyOf(A)!.querySelector(".cm-content")!.textContent).toBe("Xalpha");
+      expect(collapse(bodyOf(A)!.querySelector(".cm-content")!.textContent)).toBe("Xalpha");
       expect(stripTab(A).textContent).toContain("●");
       await tabMenu(A);
       expect(["moveToFiles", "copyPath", "copyRel", "revealInFiles", "goToSession", "splitRight"].every((id) => menuItem(id))).toBe(true);
@@ -5492,7 +5531,7 @@ describe("GH-399 a file as a tab", () => {
       expect(tabIds()).toEqual([ID]);
       const back = el.querySelector<HTMLElement>('[data-testid="files-panel"]')!;
       expect(back.querySelector('[data-testid="editor-tab"]')!.textContent).toContain("a.ts");
-      expect(back.querySelector(".cm-content")!.textContent).toBe("Xalpha");
+      expect(collapse(back.querySelector(".cm-content")!.textContent)).toBe("Xalpha");
     } finally {
       restore();
     }
@@ -5548,7 +5587,7 @@ describe("GH-399 a file as a tab", () => {
       await settle();
       expect(files().querySelector('[data-testid="editor-tab"]')!.textContent).toContain("a.ts");
       expect(files().querySelector('[data-testid="editor-tab"]')!.textContent).toContain("●");
-      expect(files().querySelector(".cm-content")!.textContent).toBe("Xalpha");
+      expect(collapse(files().querySelector(".cm-content")!.textContent)).toBe("Xalpha");
     } finally {
       restore();
     }
@@ -5560,7 +5599,7 @@ describe("GH-399 a file as a tab", () => {
       await settle();
       expect(tabIds()).toEqual([ID, A]);
       expect((sent as { type: string; path?: string }[]).filter((m) => m.type === "fs.read").map((m) => m.path)).toContain("/p/demo/a.ts");
-      expect(bodyOf(A)!.querySelector(".cm-content")!.textContent).toBe("alpha");
+      expect(collapse(bodyOf(A)!.querySelector(".cm-content")!.textContent)).toBe("alpha");
     } finally {
       restore();
     }
@@ -5582,7 +5621,7 @@ describe("GH-399 a file as a tab", () => {
     try {
       await quickOpen("b.ts");
       await press({ key: "k", code: "KeyK", ctrlKey: true });
-      const row = (title: string) => [...document.querySelectorAll<HTMLElement>('[data-testid="palette"] [role="option"]')].find((o) => o.textContent?.startsWith(title));
+      const row = (title: string) => [...document.querySelectorAll<HTMLElement>('[data-testid="palette"] [role="option"]')].find((o) => o.textContent?.trim().startsWith(title));
       row("Open in tab")!.click(); await settleDom();
       await settle();
       expect(tabIds()).toEqual([ID, B]);
@@ -5654,7 +5693,7 @@ describe("GH-399 a file as a tab", () => {
       await settle();
       expect(tabIds()).toEqual([ID, A]);
       expect(el.querySelectorAll('[data-testid="files-panel"] [data-testid="editor-tab"]')).toHaveLength(0);
-      expect(bodyOf(A)!.querySelector(".cm-content")!.textContent).toBe("alpha");
+      expect(collapse(bodyOf(A)!.querySelector(".cm-content")!.textContent)).toBe("alpha");
     } finally {
       restore();
     }
@@ -5672,7 +5711,7 @@ describe("GH-399 a file as a tab", () => {
       row!.click(); await settleDom();
       await settle();
       expect(document.body.textContent).toContain("Unsaved edits in 1 file tab are discarded.");
-      const confirmBtn = [...document.querySelectorAll<HTMLElement>("[role=alertdialog] button, [role=dialog] button")].find((b) => b.textContent === "Close group")!;
+      const confirmBtn = [...document.querySelectorAll<HTMLElement>("[role=alertdialog] button, [role=dialog] button")].find((b) => b.textContent?.trim() === "Close group")!;
       confirmBtn.click(); await settleDom();
       await settle();
       expect(ask).not.toHaveBeenCalled();
@@ -5735,7 +5774,7 @@ describe("GH-399 a file as a tab", () => {
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Clean up tabs");
         input.dispatchEvent(new Event("input", { bubbles: true }));
       });
-      const rowOf = (t: string) => [...document.querySelectorAll<HTMLElement>('[data-testid="palette"] [role="option"]')].find((o) => o.textContent?.startsWith(t));
+      const rowOf = (t: string) => [...document.querySelectorAll<HTMLElement>('[data-testid="palette"] [role="option"]')].find((o) => o.textContent?.trim().startsWith(t));
       rowOf("Clean up tabs…")!.click(); await settleDom();
       rowOf("Close tabs of archived or deleted sessions")!.click(); await settleDom();
       await settle();
@@ -5770,7 +5809,7 @@ describe("GH-401 docked session", () => {
   }
   const tabMenu = async (id: string) => {
     el.querySelector(`[data-tab-id="${id}"]`)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: 5, clientY: 5 })); await settleDom();
-    return (label: string) => act(async () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((i) => i.textContent === label)!.click());
+    return (label: string) => act(async () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((i) => i.textContent?.trim() === label)!.click());
   };
   const unaffected = () => {
     expect(stored()).toContain(S3);
@@ -5843,7 +5882,7 @@ describe("GH-401 docked session", () => {
   it("Undo of a Close all brings the strip back and keeps the docked session docked", async () => {
     await remount();
     await (await tabMenu(S2))("Close all");
-    [...toast()!.querySelectorAll("button")].find((b) => b.textContent === "Undo")!.click(); await settleDom();
+    [...toast()!.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Undo")!.click(); await settleDom();
     // The New session tab that took the main area while the strip was empty stays.
     expect(tabIds().filter((t) => t !== "new")).toEqual([ID, S2, S4]);
     expect(dockIds("side")).toEqual([S3]);
@@ -5902,7 +5941,7 @@ describe("GH-401 docked session", () => {
     menuItem("dock-reset").click(); await settleDom();
     expect(tabIds()).toEqual([ID, S2, S3, S4]);
     expect(localStorage.getItem("claude-ui.dockedSessions")).toBeNull();
-    [...toast()!.querySelectorAll("button")].find((b) => b.textContent === "Undo")!.click(); await settleDom();
+    [...toast()!.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Undo")!.click(); await settleDom();
     expect(tabIds()).toEqual([ID, S2, S4]);
     expect(dockIds("side")).toEqual([S3]);
   });
@@ -6092,7 +6131,7 @@ describe("GH-401 docked session", () => {
     await remount({ tabs: [ID, S3, S2], docked: { [S3]: "side" }, list: [session, at(S3, "Third", "/p/other"), at(S2, "Second", "/p/third")] });
     expect(tabIds()).toEqual([ID, S2]);
     el.querySelector('[data-group-chip="/p/demo"]')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: 5, clientY: 5 })); await settleDom();
-    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((i) => i.textContent === "Move group right")!.click(); await settleDom();
+    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((i) => i.textContent?.trim() === "Move group right")!.click(); await settleDom();
     expect(tabIds()).toEqual([S2, ID]);
     expect(dockIds("side")).toEqual([S3]);
     expect(stored()).toContain(S3);
@@ -6188,7 +6227,7 @@ describe("GH-400 an artifact as a tab", () => {
   const openInTab = async () => {
     const card = el.querySelector<HTMLElement>('[data-testid="tool-card"]')!;
     if (!card.querySelector('[data-testid="artifact-publish"]')) { card.querySelector<HTMLElement>("button")!.click(); await settleDom(); }
-    [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Open in tab")!.click(); await settleDom();
+    [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === "Open in tab")!.click(); await settleDom();
     await settle();
   };
   async function mount(tabs?: string[], title: string | undefined = "From reply") {
@@ -6354,7 +6393,7 @@ describe("GH-176 Artifacts pane", () => {
     try {
       await send(1, publish);
       await pickSide(/artifacts/i);
-      [...el.querySelectorAll<HTMLButtonElement>('[data-testid="side-panel"] button')].find((b) => b.textContent === "Open in tab")!.click(); await settleDom();
+      [...el.querySelectorAll<HTMLButtonElement>('[data-testid="side-panel"] button')].find((b) => b.textContent?.trim() === "Open in tab")!.click(); await settleDom();
       await (new Promise((r) => setTimeout(r, 40))); await settleDom();
       expect(tabIds()).toEqual([ID, REF]);
       await menu(REF);
@@ -6495,7 +6534,7 @@ describe("recommendations hooks (GH-518)", () => {
       expect(shownText()).not.toContain("Commit checked files");
       await bashLine("git commit -m x");
       expect(shownText()).toContain("Commit checked files from the Changes tab, with an AI message.");
-      expect(document.querySelector('[data-testid="toast"] button')!.textContent).toBe("Show me");
+      expect(collapse(document.querySelector('[data-testid="toast"] button')!.textContent)).toBe("Show me");
     });
 
     it("expandChip: the third pasted-text chip shows the tip; a short paste counts nothing", async () => {
@@ -6557,7 +6596,7 @@ describe("recommendations hooks (GH-518)", () => {
         }
         expect(shownText()).toContain("Make Plan mode the default for new sessions?");
         sent.length = 0;
-        [...document.querySelectorAll<HTMLElement>('[data-testid="toast"] button')].find((b) => b.textContent === "Turn on")!.click(); await settleDom();
+        [...document.querySelectorAll<HTMLElement>('[data-testid="toast"] button')].find((b) => b.textContent?.trim() === "Turn on")!.click(); await settleDom();
         expect(sent).toContainEqual({ type: "settings.set", patch: { sessions: { defaultMode: "plan" } } });
       } finally {
         restore();
@@ -6642,7 +6681,7 @@ describe("events applied as one batch (GH-760)", { tags: ["regression"] }, () =>
     { type: "event", sessionId: ID, seq: 5, part: { type: "session_state", id: "session_state", state: "idle" } },
   ];
   const shown = () => ({
-    users: [...el.querySelectorAll('[data-testid="user-message"]')].map((n) => n.textContent),
+    users: [...el.querySelectorAll('[data-testid="user-message"]')].map((n) => n.textContent?.trim()),
     assistant: [...el.querySelectorAll('[data-testid="assistant-text"]')].map((n) => n.textContent),
   });
 
@@ -6674,13 +6713,13 @@ describe("plan meter of a Project that overrides the Claude account (GH-900)", (
     const restore = await remount({ "settings.get": OVERRIDE, "session.list": { sessions: [session, other], projects: ["/p/demo", "/p/other"] }, "session.subscribe": (m: { sessionId: string }) => ({ logEpoch: "e1", session: m.sessionId === other.id ? other : session }) });
     try {
       await feed();
-      expect(meterEl()!.textContent).toBe("70%Beta");
+      expect(squash(meterEl()!.textContent)).toBe("70%Beta");
       expect(meterEl()!.getAttribute("aria-label")).toContain("Beta (Project demo)");
       location.hash = `#${other.id}`;
       localStorage.setItem("claude-ui.tabs", JSON.stringify([ID, other.id]));
       await rerender();
       await feed();
-      expect(meterEl()!.textContent).toBe("10%");
+      expect(collapse(meterEl()!.textContent)).toBe("10%");
       expect(meterEl()!.querySelector('[data-testid="plan-account-chip"]')).toBeNull();
     } finally {
       location.hash = `#${ID}`;
@@ -6695,7 +6734,7 @@ describe("plan meter of a Project that overrides the Claude account (GH-900)", (
       sent.length = 0;
       meterEl()!.click(); await settleDom();
       const rows = [...document.querySelectorAll<HTMLElement>('[data-testid="plan-account-option"]')];
-      expect(rows.map((r) => r.textContent)).toEqual(["Global (Alpha)", "CLI login", "Alpha", "Beta"]);
+      expect(rows.map((r) => r.textContent?.trim())).toEqual(["Global (Alpha)", "CLI login", "Alpha", "Beta"]);
       rows[1]!.click(); await settleDom();
       expect(sent.filter((m) => m.type === "settings.set")).toEqual([{ type: "settings.set", patch: { projects: { overrides: { local: { "/p/demo": { account: "cli" } } } } } }]);
       sent.length = 0;
@@ -6721,7 +6760,7 @@ describe("plan meter of a Project that overrides the Claude account (GH-900)", (
     const restore = await remount({ "settings.get": OVERRIDE });
     try {
       await planUsage(use(10, "Alpha")); await settleDom();
-      expect(meterEl()!.textContent).toBe("10%");
+      expect(collapse(meterEl()!.textContent)).toBe("10%");
     } finally {
       restore();
     }

@@ -1,10 +1,10 @@
 // @module-tag user-visible
 // Ported from packages/web/src/fork-card.test.tsx by scripts/codemods/react-test-to-svelte.ts.
-import { act, createRoot, htmlSnippet, settle } from "@/lib/test-root.svelte.ts";
+import { WithContext, act, createRoot, h, htmlSnippet, settle } from "@/lib/test-root.svelte.ts";
 import type { Part } from "@claude-ui/protocol";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import ForkCard from "./run-card-fork-card.svelte";
-import StopRunContext from "./run-card.svelte";
+import { StopRunContext } from "@/lib/context.ts";
 
 const el = document.createElement("div");
 document.body.append(el);
@@ -16,7 +16,7 @@ beforeEach(() => n++);
 
 type Sub = Extract<Part, { type: "subagent" }>;
 const sub = (status: Sub["status"], over: Partial<Sub> = {}): Sub => ({ type: "subagent", id: `toolu_${n}`, toolUseId: `toolu_${n}`, description: "count txt files", status, startedAt: 1_000, agentType: "fork", ...(status !== "running" && status !== "pending" && { endedAt: 4_500 }), ...over });
-const run = { steps: htmlSnippet("<div data-testid=\"step\">Read a.txt</div>") /* TODO(codemod): JSX <div> */, stepCount: 3, hasParts: true };
+const run = { steps: htmlSnippet("<div data-testid=\"step\">Read a.txt</div>"), stepCount: 3, hasParts: true };
 const q = (id: string) => el.querySelector<HTMLElement>(`[data-testid="${id}"]`);
 const click = (node: Element | null) => act(async () => (node as HTMLElement).click());
 
@@ -43,7 +43,7 @@ it("done: steps stay collapsed behind a step count, the result shows once, the m
 
 it("running: no result block, a Stop button that stops the run by its call id", async () => {
   const stop = vi.fn(async () => {});
-  root.render(StopRunContext, { value: stop, /* TODO(codemod): children of <StopRunContext>: <ForkCard part={sub("running")} run={run} text="partial" /> */ }); await settle();
+  root.render(WithContext, { setup: () => StopRunContext.set(stop), child: h(ForkCard, { part: sub("running"), run: run, text: "partial" }) }); await settle();
   expect(q("run-result")).toBeNull();
   await click(q("run-stop"));
   expect(stop).toHaveBeenCalledWith(`toolu_${n}`);

@@ -2,8 +2,9 @@
 // Ported from packages/web/src/markdown-toolbar.test.tsx by scripts/codemods/react-test-to-svelte.ts.
 import { act, createRoot, settle } from "@/lib/test-root.svelte.ts";
 import { type ComponentProps } from "svelte";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import SessionPane from "@/transcript/session-pane.svelte";
+import { clearDrafts } from "@web/drafts.ts";
 import { emptySession } from "@web/store.ts";
 
 Element.prototype.scrollIntoView ??= () => {};
@@ -11,6 +12,11 @@ Element.prototype.scrollIntoView ??= () => {};
 const noop = () => {};
 let unmount = noop;
 afterEach(() => unmount());
+// The box stores its draft per session id: a draft typed by an earlier case must not fill this case's box.
+beforeEach(() => {
+  localStorage.clear();
+  clearDrafts();
+});
 
 async function render(over: Partial<ComponentProps<typeof SessionPane>> = {}) {
   const el = document.createElement("div");

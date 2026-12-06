@@ -46,7 +46,12 @@
     /** Add to chat (GH-710): the selected output as a prompt block goes to the prompt box. Without it the menus have no such action. */
     onSend?: (text: string) => void;
   }
-  let { client, status, cwd, onEmpty, newTick = 0, shown = true, focusReq = 0, quiet = false, ensure = false, onEnsured, onTerminals, login = false, onLoginStarted, run, onRunStarted, onSend }: Props = $props();
+  let { client: clientProp, status: statusProp, cwd: cwdProp, onEmpty, newTick = 0, shown = true, focusReq = 0, quiet = false, ensure = false, onEnsured, onTerminals, login = false, onLoginStarted, run, onRunStarted, onSend }: Props = $props();
+
+  // A prop read through a spread (`{...p}` of the shell) tracks everything the spread reads: these deriveds notify only when the value changes (else every notice would list the shells again and re-attach every terminal).
+  const client = $derived(clientProp);
+  const status = $derived(statusProp);
+  const cwd = $derived(cwdProp);
 
   const specOf = keymap();
   let terminals = $state.raw<TerminalInfo[]>([]);

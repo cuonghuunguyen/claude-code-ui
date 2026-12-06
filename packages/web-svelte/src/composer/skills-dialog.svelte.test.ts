@@ -1,10 +1,10 @@
 // @module-tag user-visible
-import { flushSync, mount, unmount } from "svelte";
+import { mount, unmount } from "svelte";
 import { afterEach, expect, it, vi } from "vitest";
 import type { SkillRow, SlashCommand } from "@claude-ui/protocol";
 import type { Request } from "@web/client.ts";
 import SkillsDialog from "./skills-dialog.svelte";
-import { addPrompt, all, click, q, settle, type as typeIn } from "./dialog-test-utils.ts";
+import { addPrompt, all, click, closed, q, settle, type as typeIn } from "./dialog-test-utils.ts";
 
 const skill = (name: string, over: Partial<SkillRow> = {}): SkillRow => ({ name, displayName: name, description: `${name} desc`, source: "user", tokens: 100, state: "on", advertised: true, handles: {}, ...over });
 const SKILLS: SkillRow[] = [
@@ -146,7 +146,7 @@ it("clicking a command runs it as the picker does and closes the dialog; inert r
   const rows = all("skills-row");
   await click(rows.find((r) => r.textContent!.trim().startsWith("/review-pr"))!.querySelector("button"));
   expect(d.runs).toEqual([{ text: "/review-pr " }]);
-  await settle(20);
+  await closed();
   expect(q("skills-dialog")).toBeNull();
   d.props.open = true;
   await settle();
@@ -171,8 +171,7 @@ it("rows and state buttons are 44 px high on phone and buttons for the keyboard;
   expect(all("skills-row")[1]!.querySelector("button")!.className).toContain("min-h-11");
   expect(all("skills-state")[0]!.className).toContain("max-md:h-11");
   (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-  await settle();
-  flushSync();
+  await closed();
   expect(q("skills-dialog")).toBeNull();
 });
 

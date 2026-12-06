@@ -3,9 +3,8 @@
 // Ported from packages/web/src/cleanup-dialog-rerender.test.tsx by scripts/codemods/react-test-to-svelte.ts.
 import { act, createRoot, settle, type Root } from "@/lib/test-root.svelte.ts";
 import type { SessionListItem, Worktree, WorktreeStatusResult } from "@claude-ui/protocol";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it } from "vitest";
 import CleanupDialog from "./cleanup-dialog.svelte";
-import type { CleanupScope } from "@web/cleanup.ts";
 
 const NOW = Date.now();
 const item = (id: string, cwd: string, o: Partial<SessionListItem> = {}): SessionListItem => ({ id, cwd, title: id, lastActivity: NOW, archived: false, transcript: true, state: "idle", ...o }) as SessionListItem;
@@ -59,7 +58,7 @@ it("a re-render of App while Clean up is open keeps the rows resolvable (scan id
   const el = document.createElement("div");
   document.body.append(el);
   root = createRoot(el);
-  const render = () => root!.render(CleanupDialog, { scope: { kind: "all" }, list: list, worktrees: worktrees, state: (s) => s.state, request: ((m: never) => daemon(m)) as never, onClose: () => {}, onDone: () => {}, onRemoving: () => {} });
+  const render = () => root!.render(CleanupDialog, { scope: { kind: "all" }, list: list, worktrees: worktrees, state: (s: SessionListItem) => s.state, request: ((m: never) => daemon(m)) as never, onClose: () => {}, onDone: () => {}, onRemoving: () => {} });
   await render(); await settle();
   await act(async () => {});
   // Any App state change (a toast, sessions.changed, a list refresh) renders App again with a new request function.

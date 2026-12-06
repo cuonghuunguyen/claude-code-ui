@@ -1,11 +1,12 @@
 // @module-tag user-visible
 // Ported from packages/web/src/notifications.test.tsx by scripts/codemods/react-test-to-svelte.ts.
+import type { ComponentProps } from "svelte";
 import { act, createRoot, settle } from "@/lib/test-root.svelte.ts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Described, Card } from "@web/notify.ts";
 import NotificationStack from "./notifications.svelte";
-// TODO(codemod): useNotifications of ./notifications.tsx not found on the Svelte side
-const useNotifications: any = undefined;
+import NotificationsHost from "./notifications-test-host.svelte";
+import type { notifications } from "./notifications.svelte.ts";
 import { type CardItem } from "./notifications.types.ts";
 import { applyEvent, emptySession } from "@web/store.ts";
 
@@ -34,7 +35,7 @@ const item = (sessionId: string, kind: Card["kind"] = "permission", d: Partial<D
   };
 };
 const noop = () => {};
-type Handlers = Partial<Parameters<typeof NotificationStack>[0]>;
+type Handlers = Partial<ComponentProps<typeof NotificationStack>>;
 async function show(items: CardItem[], h: Handlers = {}) {
   const props = { items, now: 0, focusTick: 0, hidden: false, onRespond: vi.fn(async () => ({ settled: true })), onOpenFocus: vi.fn(), onOpenSession: vi.fn(), onDismiss: vi.fn(), onOpenAll: vi.fn(), restoreFocus: vi.fn(), ...h };
   root.render(NotificationStack, { ...props }); await settle();
@@ -48,17 +49,14 @@ const key = (target: Element, k: string, init: KeyboardEventInit = {}) => act(as
 it("a request whose render has not landed yet still makes its card: the hook waits for the view to hold the part", async () => {
   const part = { type: "permission_request", id: "r1", requestId: "r1", toolUseId: "t", tool: "Bash", input: { command: "npm test" }, suggestions: [], settled: false } as never;
   const list = [{ id: "b", cwd: "/p", state: "idle", title: "B", lastActivity: 0, archived: false, transcript: true }] as never;
-  let api!: ReturnType<typeof useNotifications>;
-  function Host({ views }: { views: Record<string, ReturnType<typeof emptySession>> }) {
-    api = useNotifications({ enabled: true, focused: true, focusPage: false, shown: () => false, list, views, workers: true });
-    return undefined /* TODO(codemod): JSX <p> with dynamic content */;
-  }
-  root.render(Host /* TODO(codemod): React component */, { views: { b: emptySession() } }); await settle();
+  let api!: ReturnType<typeof notifications>;
+  const host = (views: Record<string, ReturnType<typeof emptySession>>) => root.render(NotificationsHost, { views, list, onApi: (a: typeof api) => (api = a) });
+  host({ b: emptySession() }); await settle();
   await api.observe({ type: "event", sessionId: "b", seq: 1, part }, true); await settle();
   await vi.advanceTimersByTime(120); await settle();
   expect(q('[data-testid="n"]').textContent).toBe("0");
   const view = applyEvent(emptySession(), { type: "event", sessionId: "b", seq: 1, part });
-  root.render(Host /* TODO(codemod): React component */, { views: { b: view } }); await settle();
+  host({ b: view }); await settle();
   await vi.advanceTimersByTime(120); await settle();
   expect(q('[data-testid="n"]').textContent).toBe("1");
 });
@@ -126,14 +124,12 @@ it("a finished card that does not fit is not announced either: only what shows i
   async function run(waiting: string[]) {
     said.length = 0;
     const ids = [...waiting, "4"];
-    const list = ids.map((id) => ({ id, cwd: "/p", state: "idle", title: id, lastActivity: 0, archived: false, transcript: true })) as never;
-    const views = Object.fromEntries(ids.map((id) => [id, waiting.includes(id) ? applyEvent(emptySession(), { type: "event", sessionId: id, seq: 1, part: perm(`r${id}`) }) : emptySession()]));
-    let api!: ReturnType<typeof useNotifications>;
-    function Host() {
-      api = useNotifications({ enabled: true, focused: true, focusPage: false, shown: () => false, list, views, workers: true }, (c) => said.push(`${c.sessionId}:${c.kind}`));
-      return null;
-    }
-    root.render(Host /* TODO(codemod): React component */, {}); await settle();
+    const list = ids.map((id: string) => ({ id, cwd: "/p", state: "idle", title: id, lastActivity: 0, archived: false, transcript: true })) as never;
+    const views = Object.fromEntries(ids.map((id: string) => [id, waiting.includes(id) ? applyEvent(emptySession(), { type: "event", sessionId: id, seq: 1, part: perm(`r${id}`) }) : emptySession()]));
+    let api!: ReturnType<typeof notifications>;
+    // A fresh host per run (React keyed it by the waiting ids).
+    root.render(null);
+    root.render(NotificationsHost, { views, list, onCard: (c: Card) => said.push(`${c.sessionId}:${c.kind}`), onApi: (a: typeof api) => (api = a) }); await settle();
     for (const id of waiting) { await api.observe({ type: "event", sessionId: id, seq: 1, part: perm(`r${id}`) }, true); await settle(); }
     await vi.advanceTimersByTime(10); await settle();
     const state = (s: string) => ({ type: "session_state", id: "st", state: s }) as never;

@@ -12,7 +12,11 @@ Element.prototype.scrollIntoView ??= () => {};
 const models: ModelInfo[] = [{ value: "default", displayName: "Default (recommended)", description: "" }];
 const noop = () => {};
 let unmount = noop;
-afterEach(() => unmount());
+afterEach(() => {
+  unmount();
+  // The unmounted box saved its unsent text as a draft of session s1; the next test's box would start with it.
+  localStorage.clear();
+});
 
 async function render(over: Partial<ComponentProps<typeof SessionPane>> = {}, view: SessionView = emptySession()) {
   const el = document.createElement("div");

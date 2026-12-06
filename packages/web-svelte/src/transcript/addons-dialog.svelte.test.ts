@@ -218,6 +218,9 @@ it("an enabled addon has an Open preview button that goes to the preview page an
   const d = await render({ addons: [addon("example"), addon("off", { state: "disabled" })], picks: {} });
   expect(d.all("addons-preview")).toHaveLength(1);
   await d.click(d.q("addons-preview"));
+  // bits-ui removes a closed dialog's content on the next animation frame (presence exit), not within settle's macrotasks.
+  await new Promise<void>((r) => requestAnimationFrame(() => r()));
+  await settle();
   expect(location.hash).toBe("#/addon-preview");
   expect(d.q("addons-dialog")).toBeNull();
   location.hash = "";

@@ -1,6 +1,6 @@
 <script lang="ts">
   // Sidebar session list: one collapsible group per known project (per repository), its worktrees as collapsible rows; search by title, project name or branch.
-  import { untrack } from "svelte";
+  import { tick, untrack } from "svelte";
   import type { SessionListItem, SessionState, Worktree } from "@claude-ui/protocol";
   import { LOCAL_SIDE } from "@claude-ui/protocol";
   import ArchiveIcon from "@lucide/svelte/icons/archive";
@@ -156,8 +156,10 @@
     input?.setSelectionRange(next.length, next.length);
   };
   // Per request (seq), not per object: App may pass a new `search` object with the same seq.
+  // A $derived only notifies when the number changes; reading `search` in the effect would rerun it for every new object.
+  const searchSeq = $derived(search?.seq);
   $effect(() => {
-    void search?.seq;
+    void searchSeq;
     untrack(applySearch);
   });
   let archivedToggle = $state(false);
@@ -401,11 +403,17 @@
   $effect(() => {
     const r = pendingReveal;
     if (!r) return;
-    const row = listEl?.querySelector<HTMLElement>(`[data-session-id="${CSS.escape(r.id)}"]`);
-    if (!r.ring) row?.scrollIntoView?.({ block: "nearest" });
-    if (r.focus) row?.focus();
-    if (r.ring) ringLocate(row);
     pendingReveal = undefined;
+    const find = () => listEl?.querySelector<HTMLElement>(`[data-session-id="${CSS.escape(r.id)}"]`);
+    const run = (row: HTMLElement | null | undefined) => {
+      if (!r.ring) row?.scrollIntoView?.({ block: "nearest" });
+      if (r.focus) row?.focus();
+      if (r.ring) ringLocate(row);
+    };
+    const row = find();
+    if (row) return run(row);
+    // The reveal opened the groups that hid the row in this same pass (a list mounted with the reveal on): the row is in the DOM after the next update.
+    void tick().then(() => run(find()));
   });
   // Shake to locate: reveal the active row like Select active session (no focus move), then ring it.
   shakeToLocate(() => {

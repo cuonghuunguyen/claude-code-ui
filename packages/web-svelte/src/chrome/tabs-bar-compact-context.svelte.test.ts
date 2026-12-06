@@ -1,7 +1,7 @@
 // @module-tag user-visible
 // Ported from packages/web/src/tabs-bar-compact-context.test.tsx by scripts/codemods/react-test-to-svelte.ts.
 // GH-431: compact chips on md and up: the hover/click menu lists the group's tabs only; the group actions are in the right-click context menu. Below md the tap menu keeps them.
-import { act, createRoot, settle as settleDom } from "@/lib/test-root.svelte.ts";
+import { act, collapse, createRoot, settle as settleDom, squash } from "@/lib/test-root.svelte.ts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import TabsBar from "./tabs-bar.svelte";
 import { type TabInfo } from "./tabs-bar.ts";
@@ -22,16 +22,16 @@ afterEach(() => {
   window.matchMedia = realMatchMedia;
 });
 
-const mount = async (extra: Partial<React.ComponentProps<typeof TabsBar>> = {}) => {
+const mount = async (extra: Record<string, unknown> = {}) => {
   const el = document.createElement("div");
   document.body.append(el);
   root = createRoot(el);
-  root!.render(TabsBar, { ...noop, compact: true, tabs: ["a1", "a2", "b1"], activeId: "b1", info: (id) => INFO[id]!, onCloseOtherGroups: () => {}, ...cleanup(2), ...extra }); await settleDom();
+  root!.render(TabsBar, { ...noop, compact: true, tabs: ["a1", "a2", "b1"], activeId: "b1", info: (id: string) => INFO[id]!, onCloseOtherGroups: () => {}, ...cleanup(2), ...extra }); await settleDom();
   return el;
 };
 const chip = (el: HTMLElement) => el.querySelector<HTMLElement>(`[data-group-chip="${A}"]`)!;
 const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 30)); });
-const labels = () => [...document.querySelectorAll('[role="menuitem"]:not([data-menu-close]):not([data-menu-tab])')].map((i) => i.textContent);
+const labels = () => [...document.querySelectorAll('[role="menuitem"]:not([data-menu-close]):not([data-menu-tab])')].map((i) => collapse(i.textContent));
 const rows = () => [...document.querySelectorAll<HTMLElement>("[data-menu-tab]")].map((n) => n.dataset.menuTab);
 const byId = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
 const rightClick = (c: Element) => act(async () => void c.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: 5, clientY: 5 })));
@@ -66,10 +66,10 @@ it("AC2 a right click on a compact chip opens a context menu: Move left/right, s
   expect(byId("tab-group-menu")).toBeNull();
   const menu = byId("tab-group-context-menu")!;
   expect(menu).not.toBeNull();
-  expect(labels()).toEqual(["Move group left", "Move group right", "Clean up group2", "Close other groups", "Close group"]);
+  expect(labels()).toEqual(["Move group left", "Move group right", "Clean up group 2", "Close other groups", "Close group"]);
   expect(rows()).toEqual([]);
   const sep = menu.querySelector('[role="separator"]')!;
-  expect(sep.previousElementSibling?.textContent).toBe("Move group right");
+  expect(squash(sep.previousElementSibling?.textContent)).toBe(squash("Move group right"));
   expect(sep.nextElementSibling?.getAttribute("data-testid")).toBe("tab-group-cleanup");
 });
 

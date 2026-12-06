@@ -45,11 +45,11 @@ async function render(handlers: Record<string, Handler> = {}, props: { reloadFai
   const el = document.createElement("div");
   document.body.append(el);
   function Host() {
-    let open = $state(true); const set = (next: any | ((prev: any) => any)) => (open = typeof next === "function" ? (next as (prev: any) => any)(open) : next);
+    let open = $state(true); const set = (next: boolean) => (open = next);
     return hx(PluginsDialog, { get open() { return open; }, cwd: "/p", engine: props.engine, config: props.config, sessionId: props.sessionId, reloadFailed: props.reloadFailed, request: request as never, onRestarted: onRestarted, get onClose() { return () => (onClose(), set(false)); } });
   }
   root = createRoot(el);
-  root!.render(Host({})); await settle();
+  root!.render(Host()); await settle();
   const q = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
   const all = (id: string) => [...document.querySelectorAll<HTMLElement>(`[data-testid="${id}"]`)];
   const text = () => q("plugins-dialog")?.textContent ?? "";

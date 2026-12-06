@@ -10,6 +10,9 @@ import { createEditorStore } from "@web/editor-store.ts";
 import FilesPanel from "./files-panel.svelte";
 import { askPanel } from "@web/panel-ask.ts";
 
+// No layout in jsdom: CodeMirror measures text through ranges.
+Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
+Range.prototype.getBoundingClientRect ??= () => new DOMRect();
 window.matchMedia ??= ((q: string) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {} })) as never;
 
 const A = "a".repeat(40);

@@ -691,6 +691,7 @@
 
 {#snippet modeSelect()}
   <Select
+    repick
     value={mode}
     items={modeItems}
     onValueChange={(v) => {

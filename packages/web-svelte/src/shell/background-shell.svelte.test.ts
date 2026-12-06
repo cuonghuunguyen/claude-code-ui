@@ -12,12 +12,22 @@ const call = (over: Partial<ToolCall> = {}): ToolCall =>
 const el = document.createElement("div");
 document.body.append(el);
 const root = createRoot(el);
-afterEach(() => act(() => root.render(null)));
+let hadHandler: boolean | undefined;
+afterEach(() => {
+  hadHandler = undefined;
+  return act(() => root.render(null));
+});
 
-const render = (c: ToolCall, handler?: (id: string) => Promise<unknown>) =>
-  act(async () =>
-    root.render(WithContext, { setup: () => BackgroundShellContext.set(handler), child: hx(ToolCard, { call: c }) }),
+// A context value is set once per mount (not reactive): the handler is called through `current`; whether one exists needs a fresh mount.
+let current: ((id: string) => Promise<unknown>) | undefined;
+const render = async (c: ToolCall, handler?: (id: string) => Promise<unknown>) => {
+  current = handler;
+  if (hadHandler !== !!handler) await act(() => root.render(null));
+  hadHandler = !!handler;
+  await act(async () =>
+    root.render(WithContext, { setup: () => BackgroundShellContext.set(handler && ((id) => current!(id))), child: hx(ToolCard, { call: c }) }),
   );
+};
 const button = () => el.querySelector<HTMLButtonElement>('[data-testid="run-in-background"]');
 
 it("Run in background shows only on a running Bash call the CLI runs in the foreground", async () => {

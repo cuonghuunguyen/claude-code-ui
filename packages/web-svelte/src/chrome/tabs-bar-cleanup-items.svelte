@@ -11,7 +11,7 @@
 </script>
 
 {#each menu.items as i (i.rule)}
-  <ContextMenuItem class={ITEM} disabled={i.count === 0} data-testid={`tab-cleanup-${i.rule}`} aria-label={`${i.label} (${i.count})`} onclick={() => onRun(i.rule)}>
+  <ContextMenuItem class={ITEM} disabled={i.count === 0} data-testid={`tab-cleanup-${i.rule}`} aria-label={`${i.label} (${i.count})`} onSelect={() => onRun(i.rule)}>
     <span class="flex-1">{i.label}</span>
     <span class="ml-4 text-muted-foreground tabular-nums">{i.count}</span>
   </ContextMenuItem>

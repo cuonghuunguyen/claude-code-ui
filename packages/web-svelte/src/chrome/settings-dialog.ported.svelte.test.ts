@@ -1,12 +1,13 @@
 // @module-tag user-visible
 // Ported from packages/web/src/settings-dialog.test.tsx by scripts/codemods/react-test-to-svelte.ts.
-import { WithContext, act, constant, createRoot, h as hx, settle } from "@/lib/test-root.svelte.ts";
+import { WithContext, act, collapse, constant, createRoot, h as hx, settle, squash } from "@/lib/test-root.svelte.ts";
 import { afterEach, expect, it, vi } from "vitest";
 import type { AddonInfo, DockerState, Settings, SideInfo } from "@claude-ui/protocol";
 import { AddonsContext } from "@/lib/context.ts";
 import { applyAddonThemes } from "@web/theme.ts";
 import { addonThemes } from "@web/themes.ts";
 import type { Request } from "@web/client.ts";
+import { openSelect, pickItem } from "./settings-test-utils.svelte";
 import SettingsDialog from "./settings-dialog.svelte";
 import { saveGroup } from "./settings-dialog.svelte";
 import { loadSignalOnly, saveSignalOnly } from "@web/signal.ts";
@@ -71,25 +72,25 @@ async function render({ project, overrides, legacy = false, sides, docker, failG
   function Host() {
     let open = $state(true); const set = (next: any | ((prev: any) => any)) => (open = typeof next === "function" ? (next as (prev: any) => any)(open) : next);
     let changed = $state(0); const setChanged = (next: any | ((prev: any) => any)) => (changed = typeof next === "function" ? (next as (prev: any) => any)(changed) : next);
-    bump = () => setChanged((n) => n + 1);
+    bump = () => setChanged((n: any) => n + 1);
     let grouping = $state<TabGrouping>("project"); const setGrouping = (next: TabGrouping | ((prev: TabGrouping) => TabGrouping)) => (grouping = typeof next === "function" ? (next as (prev: TabGrouping) => TabGrouping)(grouping) : next);
     let compact = $state(false); const setCompact = (next: any | ((prev: any) => any)) => (compact = typeof next === "function" ? (next as (prev: any) => any)(compact) : next);
     let auto = $state<"off" | "1h" | "1d">("off"); const setAuto = (next: "off" | "1h" | "1d" | ((prev: "off" | "1h" | "1d") => "off" | "1h" | "1d")) => (auto = typeof next === "function" ? (next as (prev: "off" | "1h" | "1d") => "off" | "1h" | "1d")(auto) : next);
     return (
-      hx(SettingsDialog, { get open() { return open; }, project: project, get changed() { return changed; }, sides: sides, docker: docker, onShortcuts: onShortcuts, onAddons: onAddons, onProjectSettings: onProjectSettings, push: { ...push, toggle }, request: request as never, get onClose() { return () => set(false); }, get tabCompact() { return compact; }, get onTabCompact() { return (on) => {
+      hx(SettingsDialog, { get open() { return open; }, project: project, get changed() { return changed; }, sides: sides, docker: docker, onShortcuts: onShortcuts, onAddons: onAddons, onProjectSettings: onProjectSettings, push: { ...push, toggle }, request: request as never, get onClose() { return () => set(false); }, get tabCompact() { return compact; }, get onTabCompact() { return (on: boolean) => {
           onTabCompact(on);
           setCompact(on);
-        }; }, get tabAutoClose() { return auto; }, get onTabAutoClose() { return (v) => {
+        }; }, get tabAutoClose() { return auto; }, get onTabAutoClose() { return (v: any) => {
           onTabAutoClose(v);
           setAuto(v);
-        }; }, get tabGrouping() { return grouping; }, onRestartGuide: onRestartGuide, get onTabGrouping() { return (g) => {
+        }; }, get tabGrouping() { return grouping; }, onRestartGuide: onRestartGuide, get onTabGrouping() { return (g: any) => {
           onTabGrouping(g);
           setGrouping(g);
         }; } })
     );
   }
   root = createRoot(el);
-  root!.render(WithContext, { setup: () => AddonsContext.set(constant({ addons: testAddons, picks: {} })), child: Host({}) }); await settle();
+  root!.render(WithContext, { setup: () => AddonsContext.set(constant({ addons: testAddons, picks: {} })), child: Host() }); await settle();
   const q = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
   const pick = async (group: string) => void (await act(async () => q(`settings-group-${group}`)!.click()));
   return { bump: () => act(async () => bump()), refuse: (m: string) => void (refuse = m), calls, toggle, q, pick, prompt, onTabGrouping, onTabCompact, onTabAutoClose, onShortcuts, onAddons, onProjectSettings, onRestartGuide };
@@ -115,9 +116,9 @@ it("shows the Orchestration section with labelled controls, loaded from the daem
   // Worker mode shows the daemon's value; picking Auto sends a patch of that field only.
   expect(q("settings-orchestration-workerMode")?.textContent).toContain("Coordinator's mode");
   expect(desc("settings-orchestration-workerMode")).toContain("still asks you on the worker_start card");
-  q("settings-orchestration-workerMode")!.click(); await settle();
-  expect([...document.querySelectorAll("[role=option]")].map((o) => o.textContent)).toEqual(["Coordinator's mode", "Default", "Accept edits", "Plan", "Auto"]);
-  document.querySelectorAll<HTMLElement>("[role=option]")[4]!.click(); await settle();
+  await openSelect(q("settings-orchestration-workerMode")!);
+  expect([...document.querySelectorAll("[role=option]")].map((o) => collapse(o.textContent))).toEqual(["Coordinator's mode", "Default", "Accept edits", "Plan", "Auto"]);
+  await pickItem(document.querySelectorAll<HTMLElement>("[role=option]")[4]!);
   expect(calls.at(-1)).toEqual({ type: "settings.set", patch: { orchestration: { workerMode: "auto" } } });
   expect(q("settings-orchestration-workerMode")?.textContent).toContain("Auto");
   // An out-of-range cap shows the daemon's error in a Banner.
@@ -126,7 +127,7 @@ it("shows the Orchestration section with labelled controls, loaded from the daem
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "25");
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  input.dispatchEvent(new FocusEvent("focusout", { bubbles: true })); await settle();
+  input.dispatchEvent(new FocusEvent("blur")); await settle();
   expect(q("banner-error")?.textContent).toContain("Maximum workers per tree must be a whole number");
 });
 
@@ -200,10 +201,10 @@ it("two fields edited before the refetch of the first save both keep their edit 
   };
   const first = await type("settings-inlineTask-model", "sonnet");
   const second = await type("settings-inlineTask-openCodeModel", "p/m");
-  first.dispatchEvent(new FocusEvent("focusout", { bubbles: true })); await settle();
+  first.dispatchEvent(new FocusEvent("blur")); await settle();
   await bump(); // settings_changed of the first save arrives: the dialog refetches
   expect((q("settings-inlineTask-openCodeModel") as HTMLInputElement).value).toBe("p/m");
-  second.dispatchEvent(new FocusEvent("focusout", { bubbles: true })); await settle();
+  second.dispatchEvent(new FocusEvent("blur")); await settle();
   expect(calls.filter((c) => c.type === "settings.set").map((c) => (c as { patch: unknown }).patch)).toEqual([{ inlineTask: { model: "sonnet" } }, { inlineTask: { openCodeModel: "p/m" } }]);
 });
 
@@ -230,8 +231,8 @@ it("Compact tabs is a switch that applies at once, and is disabled with a hint w
   sw.click(); await settle();
   expect(onTabCompact).toHaveBeenCalledWith(true);
   expect(q("settings-tabs-compact")!.getAttribute("aria-checked")).toBe("true");
-  q("settings-tabs-grouping")!.click(); await settle();
-  document.querySelectorAll<HTMLElement>("[role=option]")[2]!.click(); await settle();
+  await openSelect(q("settings-tabs-grouping")!);
+  await pickItem(document.querySelectorAll<HTMLElement>("[role=option]")[2]!);
   expect(q("settings-tabs-compact")!.getAttribute("aria-disabled")).toBe("true");
   expect(document.getElementById("settings-tabs-compact-hint")?.textContent).toBe("Needs a tab grouping");
   onTabCompact.mockClear();
@@ -244,9 +245,9 @@ it("Tab grouping shows By project by default and picking By worktree applies at 
   const { q, calls, onTabGrouping, pick } = await render();
   await pick("layout");
   expect(q("settings-tabs-grouping")?.textContent).toContain("By project");
-  q("settings-tabs-grouping")!.click(); await settle();
-  expect([...document.querySelectorAll("[role=option]")].map((o) => o.textContent)).toEqual(["By project", "By worktree", "None"]);
-  document.querySelectorAll<HTMLElement>("[role=option]")[1]!.click(); await settle();
+  await openSelect(q("settings-tabs-grouping")!);
+  expect([...document.querySelectorAll("[role=option]")].map((o) => collapse(o.textContent))).toEqual(["By project", "By worktree", "None"]);
+  await pickItem(document.querySelectorAll<HTMLElement>("[role=option]")[1]!);
   expect(onTabGrouping).toHaveBeenCalledWith("worktree");
   expect(q("settings-tabs-grouping")?.textContent).toContain("By worktree");
   expect(calls.some((c) => c.type === "settings.set")).toBe(false);
@@ -283,7 +284,7 @@ it("shows Inline tasks under Sessions: switch, Claude model and OpenCode model, 
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    input.dispatchEvent(new FocusEvent("focusout", { bubbles: true })); await settle();
+    input.dispatchEvent(new FocusEvent("blur")); await settle();
   };
   q("settings-inlineTask-enabled")!.click(); await settle();
   expect(calls.at(-1)).toEqual({ type: "settings.set", patch: { inlineTask: { enabled: false } } });
@@ -305,8 +306,8 @@ it("Default diff view is a per-browser choice: picking Session changes saves it 
   const { q, calls, pick } = await render();
   await pick("layout");
   expect(q("settings-diff-mode")?.textContent).toContain("Uncommitted");
-  q("settings-diff-mode")!.click(); await settle();
-  document.querySelector<HTMLElement>("[data-testid=settings-diff-mode-session]")!.click(); await settle();
+  await openSelect(q("settings-diff-mode")!);
+  await pickItem(document.querySelector<HTMLElement>("[data-testid=settings-diff-mode-session]")!);
   expect(localStorage.getItem("claude-ui.diffMode")).toBe("session");
   expect(q("settings-diff-mode")?.textContent).toContain("Session changes");
   expect(calls.some((c) => c.type === "settings.set")).toBe(false);
@@ -333,8 +334,8 @@ it("Sidebar section: Merge sides of one repository mirrors the sidebar menu's op
   expect(JSON.parse(localStorage.getItem("claude-ui.sidebarView")!).needsAttention).toBe(false);
   expect(document.getElementById("settings-sidebar-layout-label")!.textContent).toBe("Group by");
   expect(q("settings-sidebar-layout")!.textContent).toContain("Worktree");
-  q("settings-sidebar-layout")!.click(); await settle();
-  document.querySelector<HTMLElement>("[data-testid=settings-sidebar-layout-classic]")!.click(); await settle();
+  await openSelect(q("settings-sidebar-layout")!);
+  await pickItem(document.querySelector<HTMLElement>("[data-testid=settings-sidebar-layout-classic]")!);
   expect(JSON.parse(localStorage.getItem("claude-ui.sidebarView")!).layout).toBe("classic");
   expect(q("settings-sidebar-layout")!.textContent).toContain("Project");
   await saveSidebarView({ ...loadSidebarView(), layout: "default" }); await settle();
@@ -431,7 +432,7 @@ it("Jira (GH-447): URL, email for Cloud only, template; the token is write-only 
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, v);
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    input.dispatchEvent(new FocusEvent("focusout", { bubbles: true })); await settle();
+    input.dispatchEvent(new FocusEvent("blur")); await settle();
   };
   expect(q("settings-jira-email")).toBeNull();
   expect((q("settings-jira-test") as HTMLButtonElement).disabled).toBe(true);
@@ -577,7 +578,7 @@ it("tapping a group moves the focus to the Back button of the drilled-in panel",
 it("the Back button shows on the drill-in panel and returns the focus to the group in the list", async () => {
   const { q, pick } = await render();
   await pick("layout");
-  expect(q("settings-back")?.textContent).toBe("Settings");
+  expect(collapse(q("settings-back")?.textContent)).toBe("Settings");
   expect(q("settings-groups")!.className).toContain("max-md:hidden");
   expect(q("settings-panel")!.className).not.toContain("max-md:hidden");
   q("settings-back")!.click(); await settle();
@@ -713,8 +714,8 @@ it("the Sending section leads General, before Timeline, and holds the per-browse
   expect(q("settings-sending")!.textContent).toContain("While Claude works, Enter");
   expect(q("settings-sending")!.textContent).toContain("Kept in this browser.");
   expect(q("settings-send-mode")?.textContent).toContain("Steers the turn");
-  q("settings-send-mode")!.click(); await settle();
-  document.querySelector<HTMLElement>("[data-testid=settings-send-mode-queue]")!.click(); await settle();
+  await openSelect(q("settings-send-mode")!);
+  await pickItem(document.querySelector<HTMLElement>("[data-testid=settings-send-mode-queue]")!);
   expect(localStorage.getItem("claude-ui.sendMode")).toBe("queue");
   expect(q("settings-send-mode")?.textContent).toContain("Queues the message");
   expect(calls.some((c) => c.type === "settings.set")).toBe(false);
@@ -726,8 +727,8 @@ it("Usage limits: Usage ring shows is a per-browser choice, Highest usage by def
   const { q, calls, pick } = await render();
   await pick("sessions");
   expect(q("settings-usage-ring")?.textContent).toContain("Highest usage");
-  q("settings-usage-ring")!.click(); await settle();
-  document.querySelector<HTMLElement>("[data-testid=settings-usage-ring-weekly]")!.click(); await settle();
+  await openSelect(q("settings-usage-ring")!);
+  await pickItem(document.querySelector<HTMLElement>("[data-testid=settings-usage-ring-weekly]")!);
   expect(localStorage.getItem("claude-ui.usageRing")).toBe("weekly");
   expect(q("settings-usage-ring")?.textContent).toContain("Weekly");
   expect(calls.some((c) => c.type === "settings.set")).toBe(false);
@@ -739,9 +740,9 @@ it("GH-378 Settings > Layout > Tabs has Auto-close idle tabs after (Off, 1 hour,
   await pick("layout");
   expect(document.getElementById("settings-tabs-autoclose-label")?.textContent).toBe("Auto-close idle tabs after");
   expect(q("settings-tabs-autoclose")?.textContent).toContain("Off");
-  q("settings-tabs-autoclose")!.click(); await settle();
-  expect([...document.querySelectorAll("[role=option]")].map((o) => o.textContent)).toEqual(["Off", "1 hour", "1 day"]);
-  document.querySelectorAll<HTMLElement>("[role=option]")[1]!.click(); await settle();
+  await openSelect(q("settings-tabs-autoclose")!);
+  expect([...document.querySelectorAll("[role=option]")].map((o) => collapse(o.textContent))).toEqual(["Off", "1 hour", "1 day"]);
+  await pickItem(document.querySelectorAll<HTMLElement>("[role=option]")[1]!);
   expect(onTabAutoClose).toHaveBeenCalledWith("1h");
   expect(q("settings-tabs-autoclose")?.textContent).toContain("1 hour");
   expect(calls.some((c) => c.type === "settings.set")).toBe(false);
@@ -882,8 +883,8 @@ it("Settings › Git: the commit message engine saves; OpenCode without a model 
   expect(q("settings-git-commitMessageEngine")?.textContent).toContain("Claude");
   expect((q("settings-git-commitMessageModel") as HTMLInputElement).placeholder).toBe("haiku");
   expect(q("settings-git-modelMissing")).toBeNull();
-  q("settings-git-commitMessageEngine")!.click(); await settle();
-  q("settings-git-commitMessageEngine-opencode")!.click(); await settle();
+  await openSelect(q("settings-git-commitMessageEngine")!);
+  await pickItem(q("settings-git-commitMessageEngine-opencode")!);
   expect(calls.filter((c) => c.type === "settings.set").at(-1)).toEqual({ type: "settings.set", patch: { git: { commitMessageEngine: "opencode" } } });
   expect(q("settings-git-modelMissing")?.textContent).toContain("Pick a model");
   expect(q("settings-git-commitMessageWarm")?.getAttribute("aria-disabled")).toBe("true");
@@ -896,8 +897,8 @@ it("Auto repository detection saves true/false as booleans and subFolders as a s
   const { q, pick, calls } = await render();
   await pick("files");
   const choose = async (v: string) => {
-    q("settings-git-autoRepositoryDetection")!.click(); await settle();
-    document.querySelector<HTMLElement>(`[data-testid="settings-git-autoRepositoryDetection-${v}"]`)!.click(); await settle();
+    await openSelect(q("settings-git-autoRepositoryDetection")!);
+    await pickItem(document.querySelector<HTMLElement>(`[data-testid="settings-git-autoRepositoryDetection-${v}"]`)!);
     return calls.filter((c) => c.type === "settings.set").at(-1);
   };
   expect(await choose("false")).toEqual({ type: "settings.set", patch: { git: { autoRepositoryDetection: false } } });
@@ -972,13 +973,13 @@ it("Appearance (GH-468): the theme list has 8 themes in order, each with a swatc
   expect(q("settings-appearance")!.querySelector("h3")?.textContent).toBe("Appearance");
   expect(q("settings-theme")!.querySelector('[data-testid="settings-theme-swatch"]')).not.toBeNull();
   expect(q("settings-theme")!.textContent).toContain("Default");
-  q("settings-theme")!.click(); await settle();
+  await openSelect(q("settings-theme")!);
   const items = [...document.querySelectorAll('[role=option]')];
-  expect(items.map((i) => i.textContent)).toEqual(["Default", "Catppuccin", "Tokyo Night", "Solarized", "Nord", "Dracula" + "dark only", "One", "Neon"]);
+  expect(items.map((i) => squash(i.textContent))).toEqual(["Default", "Catppuccin", "Tokyo Night", "Solarized", "Nord", "Dracula" + "dark only", "One", "Neon"].map(squash));
   for (const i of items) expect(i.querySelector('[data-testid="settings-theme-swatch"]')).not.toBeNull();
   expect(q("settings-theme-dracula")!.textContent).toContain("dark only");
   expect(q("settings-theme-nord")!.textContent).not.toContain("dark only");
-  q("settings-theme-catppuccin")!.click(); await settle();
+  await pickItem(q("settings-theme-catppuccin")!);
   expect(document.documentElement.getAttribute("data-theme")).toBe("catppuccin");
   expect(localStorage.getItem("claude-ui.colorTheme")).toBe("catppuccin");
   expect(q("settings-theme")!.textContent).toContain("Catppuccin");
@@ -991,8 +992,8 @@ it("Appearance: a theme with options shows one switch per option; toggling appli
   document.documentElement.removeAttribute("data-opt-rain-light");
   const { q } = await render();
   expect(q("settings-theme-option-rain")).toBeNull();
-  q("settings-theme")!.click(); await settle();
-  q("settings-theme-neon")!.click(); await settle();
+  await openSelect(q("settings-theme")!);
+  await pickItem(q("settings-theme-neon")!);
   const sw = q("settings-theme-option-rain")!;
   expect(sw.getAttribute("aria-checked")).toBe("true");
   expect(document.documentElement.getAttribute("data-opt-rain")).toBe("on");
@@ -1002,8 +1003,8 @@ it("Appearance: a theme with options shows one switch per option; toggling appli
   expect(q("settings-theme-option-rain")!.getAttribute("aria-checked")).toBe("false");
   expect(document.documentElement.getAttribute("data-opt-rain")).toBe("off");
   expect(JSON.parse(localStorage.getItem("claude-ui.theme-options")!)).toEqual({ neon: { rain: false } });
-  q("settings-theme")!.click(); await settle();
-  q("settings-theme-nord")!.click(); await settle();
+  await openSelect(q("settings-theme")!);
+  await pickItem(q("settings-theme-nord")!);
   expect(q("settings-theme-option-rain")).toBeNull();
   expect(document.documentElement.hasAttribute("data-opt-rain")).toBe(false);
   expect(document.documentElement.hasAttribute("data-opt-rain-light")).toBe(false);
@@ -1060,8 +1061,8 @@ it("Appearance (GH-868): an addon theme's typed options show a select, a slider 
     tint.dispatchEvent(new Event("input", { bubbles: true }));
   });
   expect(html.style.getPropertyValue("--opt-tint")).toBe("#00ff88");
-  q("settings-theme-option-mood")!.click(); await settle();
-  q("settings-theme-option-mood-storm")!.click(); await settle();
+  await openSelect(q("settings-theme-option-mood")!);
+  await pickItem(q("settings-theme-option-mood-storm")!);
   expect(html.getAttribute("data-opt-mood")).toBe("storm");
   expect(html.style.getPropertyValue("--opt-mood")).toBe("storm");
   expect(JSON.parse(localStorage.getItem("claude-ui.theme-options")!)).toEqual({ "addon:acme:void": { density: 0.8, tint: "#00ff88", mood: "storm" } });
@@ -1074,8 +1075,8 @@ it("Appearance (GH-468): Dracula in light mode shows the warning; dark mode does
   localStorage.clear();
   document.documentElement.classList.remove("dark");
   const { q } = await render();
-  q("settings-theme")!.click(); await settle();
-  q("settings-theme-dracula")!.click(); await settle();
+  await openSelect(q("settings-theme")!);
+  await pickItem(q("settings-theme-dracula")!);
   expect(q("settings-theme-dracula-warning")!.textContent).toBe("Dracula has no light colors: light mode shows Default.");
   await document.documentElement.classList.add("dark"); await settle();
   expect(q("settings-theme-dracula-warning")).toBeNull();
@@ -1161,9 +1162,9 @@ it("Appearance (GH-510): Language offers System, English, Tiếng Việt; a pick
   localStorage.clear();
   const { q } = await render();
   expect(q("settings-language")!.textContent).toContain("System");
-  q("settings-language")!.click(); await settle();
-  expect([...document.querySelectorAll('[data-testid^="settings-language-"][role=option]')].map((i) => i.textContent)).toEqual(["System", "English", "Tiếng Việt"]);
-  q("settings-language-vi")!.click(); await settle();
+  await openSelect(q("settings-language")!);
+  expect([...document.querySelectorAll('[data-testid^="settings-language-"][role=option]')].map((i) => collapse(i.textContent))).toEqual(["System", "English", "Tiếng Việt"]);
+  await pickItem(q("settings-language-vi")!);
   expect(document.documentElement.lang).toBe("vi");
   expect(localStorage.getItem("claude-ui.locale")).toBe("vi");
   expect(q("settings-language")!.textContent).toContain("Tiếng Việt");
@@ -1255,7 +1256,7 @@ it("a port change shows the new URL (GH-553)", async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "4999");
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  input.dispatchEvent(new FocusEvent("focusout", { bubbles: true })); await settle();
+  input.dispatchEvent(new FocusEvent("blur")); await settle();
   expect(q("settings-launcher-url")?.textContent).toBe("From the next start: http://127.0.0.1:4999/");
 });
 
@@ -1264,7 +1265,7 @@ const typeText = async (el: HTMLTextAreaElement, v: string) => {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(el, v);
     el.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  el.dispatchEvent(new FocusEvent("focusout", { bubbles: true })); await settle();
+  el.dispatchEvent(new FocusEvent("blur")); await settle();
 };
 
 it("Settings names the project and opens its Project settings; without a project there is no link", async () => {
@@ -1273,7 +1274,7 @@ it("Settings names the project and opens its Project settings; without a project
   root?.unmount(); await settle();
   document.body.innerHTML = "";
   const { q, onProjectSettings } = await render({ project: { cwd: "/p/app", name: "app" } });
-  expect(q("settings-project-settings")!.textContent).toBe("Project settings for app…");
+  expect(collapse(q("settings-project-settings")!.textContent)).toBe("Project settings for app…");
   q("settings-project-settings")!.click(); await settle();
   expect(onProjectSettings).toHaveBeenCalledTimes(1);
 });

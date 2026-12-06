@@ -1,7 +1,7 @@
 // @module-tag user-visible
 // Ported from packages/web/src/files-panel-tab.test.tsx by scripts/codemods/react-test-to-svelte.ts.
 // GH-399: a file as a main-area tab, its entry points in the Files panel, and the FileTab body.
-import { act, createRoot, settle } from "@/lib/test-root.svelte.ts";
+import { act, collapse, createRoot, settle } from "@/lib/test-root.svelte.ts";
 import { EditorView } from "@codemirror/view";
 import { afterEach, expect, it, vi } from "vitest";
 import type { connect } from "@web/client.ts";
@@ -91,7 +91,7 @@ it("the tree's file menu has Open in tab and a middle click on a file row opens 
   expect(onOpenTab).toHaveBeenCalledWith("/p/a.ts");
   row().dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: 5, clientY: 5 })); await settle();
   const item = document.querySelector<HTMLElement>('[data-testid="tree-menu-openTab"]')!;
-  expect(item.textContent).toBe("Open in tab");
+  expect(collapse(item.textContent)).toBe("Open in tab");
   item.click(); await settle();
   expect(onOpenTab).toHaveBeenCalledTimes(2);
 });

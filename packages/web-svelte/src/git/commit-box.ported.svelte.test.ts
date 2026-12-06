@@ -4,7 +4,6 @@
 import { act, createRoot, settle } from "@/lib/test-root.svelte.ts";
 import { afterEach, expect, it, vi } from "vitest";
 import type { connect } from "@web/client.ts";
-import { askCommitBox } from "@web/commit-ask.ts";
 import CommitBox from "./commit-box.svelte";
 import { commitPaths } from "@web/git-changes.ts";
 import { forgetRemoteOps, remoteOpOf } from "@web/git-remote-ops.ts";

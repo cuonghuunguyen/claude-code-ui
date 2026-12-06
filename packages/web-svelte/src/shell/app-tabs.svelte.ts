@@ -326,12 +326,14 @@ export function createTabs(app: App): TabsSlice {
   let autoRan: number | undefined;
   const autoRun = () => {
     if (autoClose === "off" || document.visibilityState !== "visible" || !autoCloseDue(Date.now(), autoRan)) return;
-    autoRan = Date.now();
-    const ids = autoCloseTargets(tabFacts(), cleanupCtx(), autoClose);
+    const facts = tabFacts();
+    // React ran this after a render that held the replies of the tabs' subscribes too. Here the list reply comes first: while a tab still loads, this pass does not use up the 15 minutes; the next view that arrives runs it again.
+    if (!facts.some((f) => f.loading)) autoRan = Date.now();
+    const ids = autoCloseTargets(facts, cleanupCtx(), autoClose);
     if (ids.length) closeSeveral(ids, (n, title) => (n === 1 ? t("app.main.autoClosedOne", { title: title ?? "" }) : t("app.main.autoClosedMany", { count: n })));
   };
   watch(
-    () => [autoClose, app.conn.status, app.conn.listLoaded, keysFinal],
+    () => [autoClose, app.conn.status, app.conn.listLoaded, keysFinal, Object.keys(app.conn.views).length],
     () => {
       if (autoClose === "off" || app.conn.status !== "connected" || !app.conn.listLoaded || !keysFinal) return;
       autoRun();

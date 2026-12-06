@@ -138,6 +138,8 @@ it("run sends one request at a time, then shows 'Removed 2, skipped 1' with the 
       return {};
     },
   });
+  // `remove` answers git.fetch too, after 5 ms; the statuses come after it, and a row's box is disabled while its status is checking.
+  await vi.waitFor(() => expect(check("wt:/x/ext").disabled).toBe(false), { timeout: 3000 });
   await click(check("wt:/x/ext"));
   await click(confirm());
   await vi.waitFor(() => expect(q("cleanup-summary")).not.toBeNull(), { timeout: 3000 });

@@ -1,6 +1,6 @@
 // @module-tag user-visible
 // Ported from packages/web/src/context-meter.test.tsx by scripts/codemods/react-test-to-svelte.ts.
-import { act, createRoot, settle } from "@/lib/test-root.svelte.ts";
+import { act, createRoot, settle, squash } from "@/lib/test-root.svelte.ts";
 import { afterEach, expect, it } from "vitest";
 import type { ContextUsage } from "@claude-ui/protocol";
 import ContextMeter from "./context-meter.svelte";
@@ -56,10 +56,10 @@ it("the breakdown shows OpenCode's Context tab stats (input, output, cache read/
   el.querySelector<HTMLElement>('[data-testid="context-meter"]')!.click(); await settle();
   const pop = document.querySelector<HTMLElement>('[data-testid="context-breakdown"]')!;
   const stat = [...pop.querySelectorAll('[data-testid="context-stats"] > div')].map((d) => d.textContent);
-  expect(stat).toEqual(["Input tokens1,200", "Output tokens300", "Cache tokens (read/write)5,000 / 50", "Total cost$0.12"]);
+  expect(stat.map(squash)).toEqual(["Input tokens1,200", "Output tokens300", "Cache tokens (read/write)5,000 / 50", "Total cost$0.12"].map(squash));
   // A sum that misses some turns' cost says it is a lower bound.
   root.render(ContextMeter, { usage: usage, stats: { ...stats, costPartial: true } }); await settle();
-  expect([...pop.querySelectorAll('[data-testid="context-stats"] > div')].at(-1)!.textContent).toBe("Total cost≥ $0.12");
+  expect([...pop.querySelectorAll('[data-testid="context-stats"] > div')].at(-1)!.textContent?.replace(/\s+/g, "")).toBe("Total cost≥ $0.12".replace(/\s+/g, ""));
 });
 
 it("hover or focus shows OpenCode's context tooltip: tokens used / max, usage, cost (the narrow toolbar shows only the ring and percent)", async () => {
@@ -71,7 +71,7 @@ it("hover or focus shows OpenCode's context tooltip: tokens used / max, usage, c
   const meter = el.querySelector<HTMLElement>('[data-testid="context-meter"]')!;
   const tip = document.getElementById(meter.getAttribute("aria-describedby")!)!;
   expect(tip.getAttribute("role")).toBe("tooltip");
-  expect([...tip.children].map((r) => r.textContent)).toEqual(["Tokens25,815 / 1,000,000", "Usage3%", "Cost$0.50"]);
+  expect([...tip.children].map((r) => squash(r.textContent))).toEqual(["Tokens25,815 / 1,000,000", "Usage3%", "Cost$0.50"].map(squash));
   // Shown on hover and keyboard focus, hidden while the breakdown is open; no native title on top of it.
   expect(tip.className).toMatch(/group-hover:/);
   expect(tip.className).toMatch(/group-has-focus-visible:/);

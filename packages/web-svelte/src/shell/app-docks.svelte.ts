@@ -82,6 +82,8 @@ export function createDocks(app: App): DocksSlice {
     if (to === "main") {
       // The main area: a tab of the current session (Changes never lives there).
       if (!canMain(p)) return;
+      // Read before the layout changes (React read its render's values): the move itself unmounts the dock terminal.
+      const carry = p === "terminal" && app.term.termMounted && pn().panelCwd === app.ws.cwdOfOwner(pn().paneOwner!) ? pn().panelCwd : undefined;
       saveLayout(movePane(layout, p, "main"));
       const ref = app.paneTab.mainTab(p);
       if (!ref) {
@@ -90,7 +92,7 @@ export function createDocks(app: App): DocksSlice {
         return;
       }
       // Carry: the dock terminal's xterm moves into the tab (no remount) when it is mounted for the tab's own folder; the instance is quiet: no termLoud.
-      if (p === "terminal") app.term.termCarry = app.term.termMounted && pn().panelCwd === app.ws.cwdOfOwner(pn().paneOwner!) ? pn().panelCwd : undefined;
+      if (p === "terminal") app.term.termCarry = carry;
       return app.paneTab.openPaneTab(ref, focus);
     }
     leaveMain(p);

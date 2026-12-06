@@ -3,7 +3,7 @@
 // Ported from packages/web/src/virtual-timeline.test.tsx by scripts/codemods/react-test-to-svelte.ts.
 import { act, createRoot, settle as settleDom } from "@/lib/test-root.svelte.ts";
 import type { Part } from "@claude-ui/protocol";
-import { type ComponentProps } from "svelte";
+import { createRawSnippet, type ComponentProps } from "svelte";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import SessionPane from "./session-pane.svelte";
 import VirtualTimeline from "./virtual-timeline.svelte";
@@ -78,6 +78,26 @@ const resize = (target: HTMLElement) =>
       if (o.targets.has(target)) o.cb([{ target, borderBoxSize: [{ blockSize: height(target), inlineSize: 800 }] }] as never, null as never);
   });
 
+/** The `<p>` of an item (React: `renderItem`); `log` collects the item each time its row renders. */
+const itemSnippet = (log?: string[]) =>
+  createRawSnippet<[string, number]>((item) => ({
+    render: () => {
+      log?.push(item());
+      return `<p>${item().replace(/&/g, "&amp;").replace(/</g, "&lt;")}</p>`;
+    },
+  }));
+
+// jsdom has no `inert`: Svelte sets the property, which a browser reflects as the attribute.
+Object.defineProperty(HTMLElement.prototype, "inert", {
+  configurable: true,
+  get() {
+    return this.hasAttribute("inert");
+  },
+  set(v: boolean) {
+    this.toggleAttribute("inert", !!v);
+  },
+});
+
 const noop = () => {};
 const user = (i: number): Part => ({ type: "user_text", id: `u${i}`, text: `message ${i}`, images: [] });
 const answer = (i: number, text = `answer ${i}`, streaming = false): Part => ({ type: "assistant_text", id: `a${i}`, text, streaming });
@@ -131,7 +151,8 @@ const open = async (v: SessionView) => {
 /** Lets the virtualizer finish its scroll (it re-aims on animation frames; scroll events are async): until the scroll position holds for 200 ms. */
 const settle = async () => {
   for (let i = 0, last = NaN; i < 40; i++) {
-    new Promise((r) => setTimeout(r, 50)); await settleDom();
+    await new Promise((r) => setTimeout(r, 50));
+    await settleDom();
     const top = el.querySelector('[role="log"]')?.scrollTop ?? 0;
     if (top === last && i > 3) return;
     last = top;
@@ -337,7 +358,7 @@ it("at the bottom, the timeline shrinking (a panel below grows: Edit content, a 
   // A tall last item (the pending tool card): the viewport still ends in it, the rendered range does not change.
   heights.set(99, 1000);
   const items = Array.from({ length: 100 }, (_, i) => `item ${i}`);
-  root.render(VirtualTimeline, { items: items, itemKey: (i) => i, renderItem: (item) => undefined /* TODO(codemod): JSX <p> with dynamic content */ }); await settleDom();
+  root.render(VirtualTimeline, { items: items, itemKey: (i: string) => i, renderItem: itemSnippet() }); await settleDom();
   await settle();
   await resize(lastItem());
   await settle();
@@ -411,8 +432,7 @@ it("a rewind that removes later items leaves the timeline at the bottom of what 
 it("the virtualizer's own re-renders (scroll start and end, a hidden tab shown again and scrolled back) render no item again (GH-51)", { tags: ["regression"] }, async () => {
   const items = Array.from({ length: 100 }, (_, i) => `item ${i}`);
   const rendered: string[] = [];
-  const renderItem = (item: string) => (rendered.push(item), undefined /* TODO(codemod): JSX <p> with dynamic content */);
-  root.render(VirtualTimeline, { items: items, itemKey: (i) => i, renderItem: renderItem }); await settleDom();
+  root.render(VirtualTimeline, { items: items, itemKey: (i: string) => i, renderItem: itemSnippet(rendered) }); await settleDom();
   await settle();
   expect(rendered).toContain("item 99");
   rendered.length = 0;
@@ -475,7 +495,7 @@ it("sticky user message: hidden while a text field has the focus on a touch scre
 it("a reveal on a pinned timeline leaves the bottom: output arriving with it does not pull it back (palette Messages)", async () => {
   const items = Array.from({ length: 100 }, (_, i) => `item ${i}`);
   const draw = (list: string[], reveal?: { key: string }) =>
-    act(async () => root.render(VirtualTimeline, { items: list, itemKey: (i) => i, renderItem: (item) => undefined /* TODO(codemod): JSX <p> with dynamic content */, reveal: reveal }));
+    act(async () => root.render(VirtualTimeline, { items: list, itemKey: (i: string) => i, renderItem: itemSnippet(), reveal: reveal }));
   await draw(items);
   await settle();
   expect(atBottom()).toBe(true);
@@ -494,7 +514,7 @@ it("a reveal puts the item at the top, or below the sticky bar (56px) when the t
   heights.clear();
   const items = Array.from({ length: 100 }, (_, i) => `item ${i}`);
   const draw = (reveal: { key: string }, withSticky: boolean) =>
-    act(async () => root.render(VirtualTimeline, { items: items, itemKey: (i) => i, renderItem: (item) => undefined /* TODO(codemod): JSX <p> with dynamic content */, reveal: reveal, sticky: withSticky ? () => undefined : undefined }));
+    act(async () => root.render(VirtualTimeline, { items: items, itemKey: (i: string) => i, renderItem: itemSnippet(), reveal: reveal, sticky: withSticky ? () => undefined : undefined }));
   await draw({ key: "item 30" }, false);
   await settle();
   const start = (key: string) => parseFloat(log().querySelector<HTMLElement>(`[data-key="${key}"]`)!.style.transform.replace(/translateY\(|px\)/g, ""));
@@ -507,7 +527,7 @@ it("a reveal puts the item at the top, or below the sticky bar (56px) when the t
 // Paging (GH-137): older pages load on scroll up and are prepended without moving the view.
 const names = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => `item ${from + i}`);
 const drawPaged = (list: string[], over: Partial<ComponentProps<typeof VirtualTimeline<string>>> = {}) =>
-  act(async () => root.render(VirtualTimeline, { items: list, itemKey: (i) => i, renderItem: (item) => undefined /* TODO(codemod): JSX <p> with dynamic content */, ...over }));
+  act(async () => root.render(VirtualTimeline, { items: list, itemKey: (i: string) => i, renderItem: itemSnippet(), ...over }));
 const startOf = (key: string) => parseFloat(log().querySelector<HTMLElement>(`[data-key="${key}"]`)!.style.transform.replace(/translateY\(|px\)/g, ""));
 
 it("scrolled within one viewport of the top, onReachTop is called; not at the bottom of a long list, and not without older pages", async () => {

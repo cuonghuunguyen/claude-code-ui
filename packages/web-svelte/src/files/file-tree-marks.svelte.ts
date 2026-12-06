@@ -1,6 +1,7 @@
 // The git marks of the file tree (React: the marks effect of file-tree.tsx). Read while the tree is on screen in a git work tree; a failed read or a plain directory shows none.
 // One `git.diff` per readable listed repository (at most 4 in flight over all runs); each reply draws at once, the previous marks of a repository stay until its reply.
 import type { GitDiffResult, GitRepo } from "@claude-ui/protocol";
+import { untrack } from "svelte";
 import { gitRows, createLimiter } from "@web/git-changes.ts";
 import { gitMarks, repoMarks, type RepoRead } from "@web/file-tree-model.ts";
 import { repoDir } from "@web/paths.ts";
@@ -19,10 +20,12 @@ export function treeMarks(o: { client: () => Client; cwd: () => string; visible:
       .join("\n"),
   );
 
+  // One derived value for every trigger: a prop that is set again to the same value (a parent's rerender) does not read the marks again.
+  const trigger = $derived(JSON.stringify([o.visible(), o.gitStamp(), o.cwd(), o.reloadKey(), o.gitNudge(), listKey]));
+
   $effect(() => {
-    const [visible, gitStamp, cwd] = [o.visible(), o.gitStamp(), o.cwd()];
-    // Triggers only.
-    void [o.reloadKey(), o.gitNudge(), listKey];
+    void trigger;
+    const [visible, gitStamp, cwd] = untrack(() => [o.visible(), o.gitStamp(), o.cwd()]);
     if (!visible || gitStamp === undefined) return void ((reads = new Map()), (marks = undefined));
     let live = true;
     let frame = 0;

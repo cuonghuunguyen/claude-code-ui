@@ -1,13 +1,11 @@
 // @module-tag user-visible
 // Ported from packages/web/src/dock-area.test.tsx by scripts/codemods/react-test-to-svelte.ts.
-// TODO(codemod): React API `createPortal` from "react-dom" has no Svelte equivalent here; rewrite the code that uses it.
-import { act, createRoot, settle } from "@/lib/test-root.svelte.ts";
+import type { ComponentProps } from "svelte";
+import { act, createRoot, settle, squash } from "@/lib/test-root.svelte.ts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import DockHeader from "./dock-area.svelte";
 import DropStrip from "./dock-area-drop-strip.svelte";
 import PaneSlot from "./dock-area-pane-slot.svelte";
-// TODO(codemod): usePaneHosts of ./dock-area.tsx not found on the Svelte side
-const usePaneHosts: any = undefined;
 import { DOCKED_DRAG_TYPE, PANE_DRAG_TYPE } from "./dock-area.ts";
 import type { DockArea, PaneId } from "@web/layout.ts";
 
@@ -19,7 +17,7 @@ beforeEach(() => {
 });
 afterEach(() => (act(() => root.unmount()), el.remove()));
 
-const h = (area: DockArea, over: Partial<Parameters<typeof DockHeader>[0]> = {}) => {
+const h = (area: DockArea, over: Partial<ComponentProps<typeof DockHeader>> = {}) => {
   const fns = { onSelect: vi.fn(), onMove: vi.fn(), onFlipSide: vi.fn(), onReset: vi.fn(), onDrag: vi.fn(), onDropAt: vi.fn() };
   const props = { area, panes: (area === "side" ? ["changes", "files", "graph"] : ["terminal"]) as PaneId[], active: (area === "side" ? "files" : "terminal") as PaneId, changes: 3, side: "right" as const, ...fns, ...over };
   return { fns, render: () => act(async () => root.render(DockHeader, { ...props })) };
@@ -31,7 +29,7 @@ it("renders a labelled tablist with the active pane selected; click selects; the
   await render();
   expect(el.querySelector('[role="tablist"]')!.getAttribute("aria-label")).toBe("Side panel");
   const tabs = [...el.querySelectorAll<HTMLElement>('[role="tab"]')];
-  expect(tabs.map((t) => t.textContent)).toEqual(["changes3", "files", "graph"]);
+  expect(tabs.map((t) => squash(t.textContent))).toEqual(["changes3", "files", "graph"]);
   expect(tabs.map((t) => t.getAttribute("aria-selected"))).toEqual(["false", "true", "false"]);
   tabs[0]!.click(); await settle();
   expect(fns.onSelect).toHaveBeenCalledWith("changes");
@@ -137,6 +135,7 @@ it("GH-395 GH-396 Plan, Files and Git graph tab menus offer Move to main area; t
     expect(doc("pane-move-main").textContent).toBe("Move to main area");
     doc("pane-move-main").click(); await settle();
     expect(fns.onMove).toHaveBeenLastCalledWith(p, "main");
+    await vi.waitFor(() => expect(document.querySelectorAll('[data-testid="pane-move-main"]').length).toBe(0));
   }
 });
 
@@ -156,7 +155,7 @@ it("GH-401 sessions render a tab each after the pane tabs; the active one is sel
   expect(tabs.map((t) => t.dataset.dockedTab ?? t.dataset.paneTab)).toEqual(["changes", "files", "graph", "s1", "s2", "s3"]);
   // The pane tab is not selected while a session tab is.
   expect(tabs.map((t) => t.getAttribute("aria-selected"))).toEqual(["false", "false", "false", "false", "true", "false"]);
-  expect(sessionTabs().map((t) => t.textContent)).toEqual(["Firstrunning", "BSecondunread", "Thirdneeds input"]);
+  expect(sessionTabs().map((t) => squash(t.textContent))).toEqual(["Firstrunning", "BSecondunread", "Thirdneedsinput"]);
   sessionTabs()[0]!.click(); await settle();
   expect(onSelectSession).toHaveBeenCalledWith("s1");
 });
@@ -188,7 +187,7 @@ it("GH-401 the bottom panel's session menu offers the side panel; without sessio
   expect(onSessionCommand).toHaveBeenCalledWith("s1", "moveSide");
   await h("bottom").render();
   expect(sessionTabs()).toHaveLength(0);
-  expect([...el.querySelectorAll('[role="tab"]')].map((t) => t.textContent)).toEqual(["terminal"]);
+  expect([...el.querySelectorAll('[role="tab"]')].map((t) => squash(t.textContent))).toEqual(["terminal"]);
 });
 
 const TAB = "application/x-claude-ui-tab";
@@ -207,7 +206,7 @@ it("GH-402 a docked session tab is draggable, carries its id and reports the dra
 });
 
 it("GH-402 `accepts` returning true fills the whole area (no insertion mark); \"before\" marks the tab", async () => {
-  const { fns, render } = h("side", { accepts: (e) => !!e.dataTransfer?.types.includes(TAB) });
+  const { fns, render } = h("side", { accepts: (e: { dataTransfer: DataTransfer | null }) => !!e.dataTransfer?.types.includes(TAB) });
   await render();
   fire(el.querySelector('[data-pane-tab="changes"]')!, "dragover", [TAB]);
   expect(fns.onDropAt).toHaveBeenLastCalledWith({ area: "side", before: undefined });
@@ -243,7 +242,7 @@ it("GH-402 without `accepts` a strip tab drag stays ignored on pane tabs and on 
 it("GH-402 DropStrip with `accepts` takes a strip tab drag", async () => {
   const onDropTab = vi.fn();
   const onOver = vi.fn();
-  root.render(DropStrip, { area: "bottom", over: false, onOver: onOver, onLeave: () => {}, onDrop: () => {}, accepts: (e) => !!e.dataTransfer?.types.includes(TAB), onDropTab: onDropTab }); await settle();
+  root.render(DropStrip, { area: "bottom", over: false, onOver: onOver, onLeave: () => {}, onDrop: () => {}, accepts: (e: { dataTransfer: DataTransfer | null }) => !!e.dataTransfer?.types.includes(TAB), onDropTab: onDropTab }); await settle();
   expect(fire(el.firstElementChild!, "dragover", [TAB]).defaultPrevented).toBe(true);
   expect(onOver).toHaveBeenCalled();
   await fire(el.firstElementChild!, "drop", [TAB]); await settle();

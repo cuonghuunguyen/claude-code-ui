@@ -1,6 +1,6 @@
 // @module-tag user-visible
 // Ported from packages/web/src/cleanup-dialog.test.tsx by scripts/codemods/react-test-to-svelte.ts.
-import { act, createRoot, settle, type Root } from "@/lib/test-root.svelte.ts";
+import { act, collapse, createRoot, settle, type Root } from "@/lib/test-root.svelte.ts";
 import type { SessionListItem, Worktree, WorktreeStatusResult } from "@claude-ui/protocol";
 import { afterEach, expect, it, vi } from "vitest";
 import CleanupDialog from "./cleanup-dialog.svelte";
@@ -54,16 +54,16 @@ async function open(o: { scope?: CleanupScope; status?: (path: string) => Promis
   const onClose = vi.fn();
   const onDone = vi.fn();
   const onRemoving = vi.fn();
-  root!.render(CleanupDialog, { scope: o.scope ?? { kind: "all" }, list: o.list ?? list, worktrees: worktrees, state: (s) => s.state, request: request as never, onClose: onClose, onDone: onDone, onRemoving: onRemoving }); await settle();
+  root!.render(CleanupDialog, { scope: o.scope ?? { kind: "all" }, list: o.list ?? list, worktrees: worktrees, state: (s: SessionListItem) => s.state, request: request as never, onClose: onClose, onDone: onDone, onRemoving: onRemoving }); await settle();
   await act(async () => {});
-  return { request, sent, onClose, onDone, onRemoving, rerender: (scope?: CleanupScope) => act(async () => root!.render(CleanupDialog, { scope: scope, list: o.list ?? list, worktrees: worktrees, state: (s) => s.state, request: request as never, onClose: onClose, onDone: onDone, onRemoving: onRemoving })) };
+  return { request, sent, onClose, onDone, onRemoving, rerender: (scope?: CleanupScope) => act(async () => root!.render(CleanupDialog, { scope: scope, list: o.list ?? list, worktrees: worktrees, state: (s: SessionListItem) => s.state, request: request as never, onClose: onClose, onDone: onDone, onRemoving: onRemoving })) };
 }
 const q = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector<T>(sel)!;
 const qa = (sel: string) => [...document.querySelectorAll<HTMLElement>(sel)];
 const row = (key: string) => q(`[data-key="${key}"]`);
 const check = (key: string) => row(key).querySelector<HTMLInputElement>('[data-testid="cleanup-check"]')!;
 const click = (e: HTMLElement) => act(async () => e.click());
-const fetchLines = () => qa('[data-testid="cleanup-fetch"]').map((e) => e.textContent);
+const fetchLines = () => qa('[data-testid="cleanup-fetch"]').map((e) => collapse(e.textContent));
 const confirm = () => q<HTMLButtonElement>('[data-testid="cleanup-confirm"]');
 
 it("lists worktrees with External tag and safety badges once statuses arrive; every status is requested at once (the daemon queues them); a Blocked checkbox is disabled and described by its reason; a Safe row counts its ignored files", async () => {

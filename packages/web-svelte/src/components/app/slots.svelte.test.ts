@@ -1,17 +1,13 @@
 // @module-tag user-visible
 // Ported from packages/web/src/slots.test.tsx by scripts/codemods/react-test-to-svelte.ts.
 // Theme slots (GH-870): the loader, done icon and send icon of an addon theme replace the built-in marks while the asset file exists; Thinking phrases replace the label.
-import { WithContext, act, constant, createRoot, h, settle, type Root } from "@/lib/test-root.svelte.ts";
+import { WithContext, createRoot, h, settle, type Root } from "@/lib/test-root.svelte.ts";
 import { type ComponentProps } from "svelte";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { ALL_CAPABILITIES, type AddonInfo } from "@claude-ui/protocol";
-import ToolStatusMark from "@/components/ai-elements/tool/tool-status-mark.svelte";
 import { AddonsContext } from "@/lib/context.ts";
 import { setLocalePref } from "@web/i18n.ts";
-// TODO(codemod): SlotsProvider of ./slots.tsx not found on the Svelte side
-const SlotsProvider: any = undefined;
-// TODO(codemod): useThinkingPhrase of ./slots.tsx not found on the Svelte side
-const useThinkingPhrase: any = undefined;
+import SlotsTestHost from "./slots-test-host.svelte";
 import { applyAddonThemes, applyColorTheme } from "@web/theme.ts";
 import { addonThemes } from "@web/themes.ts";
 import PromptToolbar from "@/composer/toolbar.svelte";
@@ -43,13 +39,24 @@ const addon = (present: Record<string, boolean>, slots: object = SLOTS): AddonIn
 
 let host: HTMLDivElement;
 let r: Root;
-const Phrase = ({ turn }: { turn?: string }) => undefined /* TODO(codemod): JSX <b> with dynamic content */;
-const toolbar = (over: Partial<ComponentProps<typeof PromptToolbar>> = {}) => (
-  h(PromptToolbar, { models: [{ value: "default", displayName: "Default", description: "" }], caps: ALL_CAPABILITIES, model: "default", onModel: () => {}, effort: "default", onEffort: () => {}, mode: "default", modes: ["default"], onMode: () => {}, onAttach: () => {}, state: "idle", hasInput: true, onSend: () => {}, onStop: () => {}, onFocusLost: () => {}, ...over })
+const toolbar = (over: Partial<ComponentProps<typeof PromptToolbar>> = {}): ComponentProps<typeof PromptToolbar> => (
+  { models: [{ value: "default", displayName: "Default", description: "" }], caps: ALL_CAPABILITIES, model: "default", onModel: () => {}, effort: "default", onEffort: () => {}, mode: "default", modes: ["default"], onMode: () => {}, onAttach: () => {}, state: "idle", hasInput: true, onSend: () => {}, onStop: () => {}, onFocusLost: () => {}, ...over }
 );
-const show = async (a: AddonInfo, ui: React.ReactNode = null) => {
+// A context value is set once: the changing addon list is a reactive Ref.
+const shown = $state<{ addon?: AddonInfo }>({});
+const show = async (a: AddonInfo, ui?: ComponentProps<typeof PromptToolbar>) => {
   applyAddonThemes(addonThemes([a]));
-  r.render(WithContext, { setup: () => AddonsContext.set(constant({ addons: [a], picks: {} })), child: h(SlotsProvider /* TODO(codemod): React component */, { /* TODO(codemod): children of <SlotsProvider>: <ToolStatusMark state="input-available" /><ToolStatusMark state="output-available" /><Phrase turn="prompt-1" />{ui} */ }) }); await settle();
+  shown.addon = a;
+  r.render(WithContext, {
+    setup: () =>
+      AddonsContext.set({
+        get current() {
+          return { addons: shown.addon ? [shown.addon] : [], picks: {} };
+        },
+      }),
+    child: h(SlotsTestHost, { toolbar: ui }),
+  });
+  await settle();
 };
 const imgs = (part: string) => [...host.querySelectorAll<HTMLImageElement>(`[data-part="${part}"] img`)];
 beforeEach(() => {

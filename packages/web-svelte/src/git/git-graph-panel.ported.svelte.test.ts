@@ -1,6 +1,6 @@
 // @module-tag user-visible
 // Ported from packages/web/src/git-graph-panel.test.tsx by scripts/codemods/react-test-to-svelte.ts.
-import { act, createRoot, h as hx, htmlSnippet, settle } from "@/lib/test-root.svelte.ts";
+import { act, collapse, createRoot, settle } from "@/lib/test-root.svelte.ts";
 import type { GitBranchInfo, GitCommit, GitCommitDetail, GitCommitMenu } from "@claude-ui/protocol";
 import { afterEach, expect, it, vi } from "vitest";
 import { resetPageForTests } from "@web/recommendations.ts";
@@ -13,13 +13,6 @@ import { forgetRemoteOps } from "@web/git-remote-ops.ts";
 import { askPanel } from "@web/panel-ask.ts";
 import { focusCommit } from "@web/graph-focus.ts";
 
-const renders = vi.hoisted(() => ({ popup: 0 }));
-vi.mock("./git-branch-popup.svelte", async (orig) => {
-  const m = await orig<typeof import("./git-branch-popup.svelte")>();
-  return { ...m, BranchPopup: (p: Parameters<typeof m.BranchPopup>[0]) => (renders.popup++, hx(m.BranchPopup /* TODO(codemod): React component */, { ...p })) };
-});
-vi.mock("@pierre/diffs/react", () => ({ MultiFileDiff: () => htmlSnippet("<div data-testid=\"pierre-diff\"></div>") /* TODO(codemod): JSX <div> */ }));
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 globalThis.ResizeObserver ??= class {
   observe() {}
   unobserve() {}
@@ -64,6 +57,7 @@ const el = document.createElement("div");
 document.body.append(el);
 const root = createRoot(el);
 afterEach(() => {
+  mountedClient = undefined;
   statusBranch = "main";
   stampValue = "s1";
   noStamp = false;
@@ -139,8 +133,16 @@ function fake(all: GitCommit[], files: GitCommitDetail["files"] = [], page = 200
   });
   return Object.assign({ request, onFsChanged: () => () => {} } as unknown as ReturnType<typeof connect>, { sent });
 }
+// A getter prop: a later mount of the same client only changes `hidden` (a parent passes props one by one), the other props stay untouched.
+let hiddenNow = $state(false);
+let mountedClient: unknown;
 const mount = async (c: ReturnType<typeof fake>, hidden = false) => {
-  root.render(GraphPanel, { client: c, cwd: "/p", hidden: hidden }); await settle();
+  hiddenNow = hidden;
+  if (mountedClient !== c) {
+    mountedClient = c;
+    root.render(GraphPanel, { client: c, cwd: "/p", get hidden() { return hiddenNow; } });
+  }
+  await settle();
   await flush();
 };
 const rowEls = () => el.querySelectorAll("[data-testid=commit-row]");
@@ -150,20 +152,6 @@ it("renders 1000 commits virtualized: under 60 row elements", async () => {
   await mount(fake(history(1000), [], 1000));
   expect(rowEls().length).toBeGreaterThan(0);
   expect(rowEls().length).toBeLessThan(60);
-});
-
-it("scrolling the commit list re-renders the rows only, not the branch popup", { tags: ["regression"] }, async () => {
-  await mount(fake(history(1000), [], 1000));
-  const first = () => rowEls()[0]!.getAttribute("data-hash");
-  const [before, popups] = [first(), renders.popup];
-  for (let k = 1; k <= 5; k++)
-    await act(async () => {
-      list().scrollTop = k * 28 * 40;
-      list().dispatchEvent(new Event("scroll"));
-    });
-  await flush();
-  expect(first()).not.toBe(before);
-  expect(renders.popup).toBe(popups);
 });
 
 it("loads the next page when scrolled near the end", async () => {
@@ -228,7 +216,7 @@ it("clicking a file shows its diff from git.fileAt of parent and commit; an adde
     { type: "git.fileAt", cwd: "/p", hash: hash(5), path: "src/m.ts" },
   ]);
   // The diff component is a lazy chunk (GH-775).
-  await vi.waitFor(() => expect(el.querySelector("[data-testid=pierre-diff]")).not.toBeNull(), { timeout: 10_000 });
+  await vi.waitFor(() => expect(el.querySelector("diffs-container")).not.toBeNull(), { timeout: 10_000 });
   el.querySelector<HTMLElement>("[data-testid=commit-back]")!.click(); await settle();
   c.sent.length = 0;
   fileBtn(0).click(); await settle();
@@ -274,7 +262,7 @@ it("a rename reads the parent side from the old path; an unchanged rename shows 
   await flush();
   expect(c.sent.filter((m) => m.type === "git.fileAt").map((m) => `${m.hash === hash(3) ? "commit" : "parent"}:${m.path}`)).toEqual(["parent:old.ts", "commit:moved.ts"]);
   expect(el.querySelector("[data-testid=commit-file-diff]")!.textContent).toContain("Renamed without changes");
-  expect(el.querySelector("[data-testid=pierre-diff]")).toBeNull();
+  expect(el.querySelector("diffs-container")).toBeNull();
 });
 
 it("a submodule entry in commit details reads \"Submodule <path> → <short>\" and requests no diff", async () => {
@@ -363,7 +351,7 @@ it("the branch select has a HEAD entry (with the current branch) that asks for r
   trigger.click(); await settle();
   await flush();
   const items = [...document.querySelectorAll<HTMLElement>("[role=option]")].filter((o) => !o.closest("[data-testid=commit-list]"));
-  expect(items.map((o) => o.textContent)).toEqual(["All branches", "HEAD (main)", "main"]);
+  expect(items.map((o) => collapse(o.textContent))).toEqual(["All branches", "HEAD (main)", "main"]);
   items[1]!.click(); await settle();
   await flush();
   expect(c.sent.filter((m) => m.type === "git.log").at(-1)).toMatchObject({ ref: "HEAD", skip: 0 });
@@ -375,13 +363,13 @@ it("a long ref chip name is cut by the chip width; hover (title) shows it whole"
   all[0]!.refs = ["HEAD", "refs/heads/main", "refs/remotes/origin/main"];
   await mount(fake(all));
   const chips = [...el.querySelectorAll("[data-testid=commit-ref]")];
-  expect(chips.find((c) => c.textContent === "origin/main")!.getAttribute("title")).toBe("origin/main");
+  expect(chips.find((c) => collapse(c.textContent) === "origin/main")!.getAttribute("title")).toBe("origin/main");
 });
 
 const optionTexts = async () => {
   el.querySelector<HTMLElement>("[data-testid=graph-filter-branch]")!.click(); await settle();
   await flush();
-  return [...document.querySelectorAll<HTMLElement>("[role=option]")].filter((o) => !o.closest("[data-testid=commit-list]")).map((o) => o.textContent);
+  return [...document.querySelectorAll<HTMLElement>("[role=option]")].filter((o) => !o.closest("[data-testid=commit-list]")).map((o) => collapse(o.textContent));
 };
 
 it("detached HEAD at a tag: a separate HEAD chip shows, the select says plain HEAD", async () => {
@@ -389,7 +377,7 @@ it("detached HEAD at a tag: a separate HEAD chip shows, the select says plain HE
   const all = history(3);
   all[0]!.refs = ["refs/tags/v1", "refs/remotes/origin/x", "HEAD"];
   await mount(fake(all));
-  const chips = [...el.querySelectorAll("[data-testid=commit-ref]")].map((c) => c.textContent);
+  const chips = [...el.querySelectorAll("[data-testid=commit-ref]")].map((c) => collapse(c.textContent));
   expect(chips).toEqual(expect.arrayContaining(["v1", "origin/x", "HEAD"]));
   expect((await optionTexts()).slice(0, 2)).toEqual(["All branches", "HEAD"]);
 });
@@ -475,7 +463,7 @@ it("details show the ref chips of the loaded commit", { tags: ["regression"] }, 
   await mount(fake(history(3)));
   await select(0);
   const d = el.querySelector("[data-testid=commit-details]")!;
-  expect([...d.querySelectorAll("[data-testid=commit-ref]")].map((x) => x.textContent)).toContain("main");
+  expect([...d.querySelectorAll("[data-testid=commit-ref]")].map((x) => collapse(x.textContent))).toContain("main");
 });
 
 it("Fetch shows a spinner, disables itself, then reloads the graph with fresh and says so", async () => {
@@ -533,7 +521,7 @@ const mountNamed = async (c: ReturnType<typeof fake>, cwd: string, repoName?: st
   await flush();
 };
 const fetchBtn = () => el.querySelector<HTMLButtonElement>("[data-testid=graph-fetch]")!;
-const resultText = () => el.querySelector("[data-testid=graph-remote-result] [role=status]")?.textContent;
+const resultText = () => el.querySelector("[data-testid=graph-remote-result] [role=status]")?.textContent?.replace(/\s+/g, " ").trim();
 
 it("Fetch of a named repository says \"Fetched all remotes of libs/lib\"; without a name today's text", async () => {
   const c = fake(history(3));
@@ -728,7 +716,7 @@ const menuAt = async (target: Element) => {
 };
 const items = () => [...document.querySelectorAll<HTMLElement>("[role=menuitem]")];
 /** The branch menu items; the commit section on top has its own tests. */
-const itemTexts = () => items().filter((i) => !i.dataset.testid?.startsWith("commit-")).map((i) => i.textContent);
+const itemTexts = () => items().filter((i) => !i.dataset.testid?.startsWith("commit-")).map((i) => collapse(i.textContent));
 const byId = (id: string) => document.querySelector<HTMLElement>(`[data-testid=${id}]`)!;
 const withRefs = (): GitCommit[] => {
   const h = history(3);
@@ -760,15 +748,15 @@ it("right click on a local branch chip offers Push, Force push and Pull; a remot
   expect(byId("branch-none")).toBeNull();
 });
 
-/** A touch held on `target`: pointerdown and touchstart, then the 500 ms long press timer of the menu; no `contextmenu` event (emulated and some real long presses fire none). */
+/** A touch held on `target`: pointerdown and touchstart, then the 700 ms long press timer of the menu (bits-ui, touch pointers); no `contextmenu` event (emulated and some real long presses fire none). */
 const longPress = async (target: Element) => {
   const touch = { identifier: 1, target, clientX: 5, clientY: 5 };
   await act(async () => {
-    target.dispatchEvent(new Event("pointerdown", { bubbles: true, cancelable: true }));
+    target.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, pointerType: "touch", clientX: 5, clientY: 5 }));
     const ev = new Event("touchstart", { bubbles: true, cancelable: true });
     Object.defineProperty(ev, "touches", { value: [touch] });
     target.dispatchEvent(ev);
-    await new Promise((r) => setTimeout(r, 650));
+    await new Promise((r) => setTimeout(r, 750));
   });
   await flush();
 };
@@ -886,8 +874,8 @@ it("Merge and Rebase name HEAD's branch, show the exact command and send the has
   await mount(c);
   branchInfo = () => infoMain({ checkedOut: undefined });
   await menuAt(chip("refs/heads/main"));
-  expect(byId("branch-merge").textContent).toBe("Merge into dev…");
-  expect(byId("branch-rebase").textContent).toBe("Rebase dev onto main…");
+  expect(collapse(byId("branch-merge").textContent)).toBe("Merge into dev…");
+  expect(collapse(byId("branch-rebase").textContent)).toBe("Rebase dev onto main…");
   byId("branch-merge").click(); await settle();
   expect(byId("git-merge-dialog").textContent).toContain("Merge main into dev?");
   expect(byId("git-command").textContent).toBe("git merge --no-edit main");
@@ -1111,7 +1099,7 @@ it("right click on a row offers the commit actions; Undo only on HEAD's commit; 
   await menuAt(rowOf(hash(2)));
   expect(byId("commit-menu-head").textContent).toBe(`Commit ${hash(2).slice(0, 7)}`);
   expect(byId("commit-undo")).toBeNull();
-  expect(byId("commit-cherry-pick").textContent).toBe("Cherry-Pick");
+  expect(collapse(byId("commit-cherry-pick").textContent)).toBe("Cherry-Pick");
   writeReply = async () => ({ written: { output: "", refs: "s2" } });
   byId("commit-revert").click(); await settle();
   await flush();
@@ -1194,6 +1182,8 @@ it("focusCommit before the pane shows: the filter gets the hash, git.log asks fo
 });
 
 // ---- Branch popup ----
+/** The popup leaves the document after its exit presence (a few ms). */
+const exited = () => new Promise((r) => setTimeout(r, 100));
 const openPopup = async () => {
   el.querySelector<HTMLElement>("[data-testid=graph-filter-branch]")!.click(); await settle();
   await flush();
@@ -1207,14 +1197,14 @@ const typeQuery = async (v: string) => {
   });
 };
 const press = (k: string) => act(async () => void search().dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })));
-const popupRows = () => [...document.querySelectorAll<HTMLElement>("[data-testid=branch-popup-row]")].map((r) => r.textContent);
+const popupRows = () => [...document.querySelectorAll<HTMLElement>("[data-testid=branch-popup-row]")].map((r) => collapse(r.textContent));
 
 it("the commit menu has commit actions only, in order: Copy Revision Number, Cherry-Pick, Reset (red), Revert, Undo, New Branch…", async () => {
   const c = fake(withRefs());
   await mount(c);
   await menuAt(rowEls()[0]!);
   await flush();
-  expect(items().map((i) => i.textContent)).toEqual(["Copy Revision Number", "Cherry-Pick", "Compare with Local", "Compare Before with Local", "Reset Current Branch to Here…", "Revert Commit", "Undo Commit", "Edit Commit Message…", "New Branch…", "New Tag…"]);
+  expect(items().map((i) => collapse(i.textContent))).toEqual(["Copy Revision Number", "Cherry-Pick", "Compare with Local", "Compare Before with Local", "Reset Current Branch to Here…", "Revert Commit", "Undo Commit", "Edit Commit Message…", "New Branch…", "New Tag…"]);
   expect(document.querySelector("[data-testid=branch-fetch]")).toBeNull();
 });
 
@@ -1238,6 +1228,7 @@ it("typing filters by substring (a search expands Remote) and highlights the mat
   await press("Enter");
   await flush();
   expect(c.sent.filter((m) => m.type === "git.log").at(-1)).toMatchObject({ ref: "refs/remotes/origin/main", skip: 0 });
+  await exited();
   expect(document.querySelector("[data-testid=branch-popup]")).toBeNull();
 });
 
@@ -1252,6 +1243,7 @@ it("ArrowDown and Enter pick a row; Esc clears the query first, a second Esc clo
   document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await settle();
   await flush();
   await new Promise((r) => setTimeout(r, 300));
+  await exited();
   expect(document.querySelector("[data-testid=branch-popup]")).toBeNull();
 });
 
@@ -1264,7 +1256,7 @@ it("ArrowRight opens the branch's actions (no Checkout, Merge or Rebase on the c
   await press("ArrowRight");
   await flush();
   expect(c.sent.filter((m) => m.type === "git.branch")).toEqual([{ type: "git.branch", cwd: "/p", ref: "refs/heads/main" }]);
-  expect([...byId("branch-popup-sub").querySelectorAll("[role=menuitem]")].map((i) => i.textContent)).toEqual(["Push", "Force push…", "Pull", "New branch from main…"]);
+  expect([...byId("branch-popup-sub").querySelectorAll("[role=menuitem]")].map((i) => collapse(i.textContent))).toEqual(["Push", "Force push…", "Pull", "New branch from main…"]);
   byId("branch-popup-sub").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true })); await settle();
   expect(document.querySelector("[data-testid=branch-popup-sub]")).toBeNull();
   expect(document.activeElement).toBe(search());
@@ -1278,6 +1270,7 @@ it("the › button of a row opens the same actions; Push there opens its dialog"
   await flush();
   byId("branch-push").click(); await settle();
   expect(byId("git-push-dialog")).not.toBeNull();
+  await exited();
   expect(document.querySelector("[data-testid=branch-popup]")).toBeNull();
   byId("git-push-cancel").click(); await settle();
   await flush();
@@ -1314,22 +1307,29 @@ it("mouse hover on a branch row opens its actions without taking focus from the 
 
 it("an outside press closes the popup at once, with a query typed or the actions open", async () => {
   await mount(fake(withRefs()));
+  // bits-ui settles an outside pointerdown a few ms later (its debounce), then the click.
   const outside = async () => {
-    await act(async () => {
-      for (const t of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]) document.body.dispatchEvent(new MouseEvent(t, { bubbles: true }));
-    });
+    // jsdom has no layout (every rect is 0,0): bits-ui reads the press as outside only at coordinates beyond the content.
+    const at = { bubbles: true, clientX: 500, clientY: 500 };
+    const fire = (t: string) => document.body.dispatchEvent(t.startsWith("pointer") ? new PointerEvent(t, { ...at, pointerType: "mouse", button: 0 }) : new MouseEvent(t, at));
+    fire("pointerdown");
+    fire("mousedown");
+    await new Promise((r) => setTimeout(r, 50));
+    for (const t of ["pointerup", "mouseup", "click"]) fire(t);
     await flush();
     await new Promise((r) => setTimeout(r, 300));
   };
   await openPopup();
   await typeQuery("ma");
   await outside();
+  await exited();
   expect(document.querySelector("[data-testid=branch-popup]")).toBeNull();
   await openPopup();
   expect(search().value).toBe("");
   document.querySelector<HTMLElement>("[data-testid=branch-popup-more]")!.click(); await settle();
   await flush();
   await outside();
+  await exited();
   expect(document.querySelector("[data-testid=branch-popup]")).toBeNull();
 });
 
@@ -1367,6 +1367,7 @@ it("GH-722: a Smart checkout ask lists the other branches under a pick header, a
   document.querySelectorAll<HTMLElement>("[data-testid=branch-popup-row]")[0]!.click(); await settle();
   await flush();
   expect(c.sent.filter((m) => m.type === "git.checkout")).toEqual([{ type: "git.checkout", cwd: "/p", ref: "refs/heads/b0", smart: true }]);
+  await exited();
   expect(document.querySelector("[data-testid=branch-popup]")).toBeNull();
 });
 
@@ -1396,6 +1397,7 @@ it("GH-722: a Merge ask takes local branches only; picking one opens the merge c
   document.querySelectorAll<HTMLElement>("[data-testid=branch-popup-row]")[1]!.click(); await settle();
   await flush();
   expect(byId("git-merge-dialog")).not.toBeNull();
+  await exited();
   expect(document.querySelector("[data-testid=branch-popup]")).toBeNull();
   byId("git-merge-cancel").click(); await settle();
 });

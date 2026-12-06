@@ -45,7 +45,7 @@
   <Chooser {label} {value} {items} {onChange} {testId} class={className} {footer} />
 {:else}
   <Combobox {open} onOpenChange={setOpen} {value} inputValue={search} onValueChange={(v) => v && v !== value && onChange(v)}>
-    <ComboboxTrigger aria-label={`${visible}, ${label}`} title={`${label}: ${current?.label ?? value}`} data-testid={testId} class="{GHOST} flex min-w-0 items-center justify-between {className}">
+    <ComboboxTrigger aria-expanded={open} aria-label={`${visible}, ${label}`} title={`${label}: ${current?.label ?? value}`} data-testid={testId} class="{GHOST} flex min-w-0 items-center justify-between {className}">
       <span class="truncate">
         {#if current?.trigger}
           <span><span class={current.trigger.shortClass}>{current.trigger.short}</span><span class={current.trigger.longClass}>{current.trigger.long}</span></span>
@@ -61,6 +61,7 @@
       sideOffset={4}
       collisionPadding={16}
       positionerClass="isolate z-50"
+      role="presentation"
       class="flex max-h-[min(24rem,var(--available-height))] w-72 max-w-[calc(100vw-16px)] origin-(--transform-origin) flex-col overflow-hidden rounded-2xl border bg-popover p-0.5 text-popover-foreground text-sm shadow-floating outline-none duration-100 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95"
     >
       <div class="flex shrink-0 items-center gap-2 border-b px-3">
@@ -78,7 +79,8 @@
       {#if empty}
         <ComboboxEmpty class="px-3 py-3 text-muted-foreground empty:hidden">{t("app.toolbar.modelSearchEmpty")}</ComboboxEmpty>
       {/if}
-      <ComboboxList class="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain">
+      <!-- The listbox is the list alone: the search field and the pinned footer are not options. -->
+      <ComboboxList role="listbox" aria-label={label} class="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain">
         {#each groups as [group, run] (`${group ?? ""}:${run[0]!.value}`)}
           <ComboboxGroup class="p-0">
             {#if group !== undefined}<ComboboxGroupLabel data-slot="select-label" class="px-3 py-1 text-xs text-muted-foreground">{group}</ComboboxGroupLabel>{/if}

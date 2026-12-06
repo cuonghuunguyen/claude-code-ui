@@ -2,7 +2,7 @@
 // Ported from packages/web/src/tabs-bar-phone-switcher.test.tsx by scripts/codemods/react-test-to-svelte.ts.
 // GH-417: the phone tab switcher switches tabs only on a pick of a row, never because the tab list changed.
 import { act, createRoot, settle } from "@/lib/test-root.svelte.ts";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import TabsBar from "./tabs-bar.svelte";
 import { type TabInfo } from "./tabs-bar.ts";
 import { NEW_TAB, replaceTab } from "@web/tabs.ts";
@@ -18,6 +18,12 @@ const INFO: Record<string, TabInfo> = {
 
 let root: ReturnType<typeof createRoot> | undefined;
 afterEach(() => (root?.unmount(), (root = undefined), document.body.replaceChildren(), localStorage.clear(), resetPageForTests(), setRecommendationHost(undefined), vi.unstubAllGlobals()));
+beforeEach(() => {
+  // jsdom has no pointer capture; the select's trigger reads it on pointerdown.
+  Element.prototype.hasPointerCapture ??= () => false;
+  Element.prototype.releasePointerCapture ??= () => {};
+  Element.prototype.setPointerCapture ??= () => {};
+});
 const wait = (ms: number) => act(async () => void (await new Promise((r) => setTimeout(r, ms))));
 const rows = () => [...document.querySelectorAll<HTMLElement>("[role=option]")];
 
@@ -28,18 +34,18 @@ function mount() {
   root = createRoot(el);
   const onSelect = vi.fn();
   const bar = (tabs: string[], activeId: string) =>
-    act(async () => root!.render(TabsBar, { tabs: tabs, activeId: activeId, info: (id) => INFO[id]!, onSelect: onSelect, onClose: () => {}, onMove: () => {}, onMoveGroup: () => {}, onMoveGroupTo: () => {}, onNew: () => {}, onAction: () => {}, onRenamed: () => {} }));
+    act(async () => root!.render(TabsBar, { tabs: tabs, activeId: activeId, info: (id: string) => INFO[id]!, onSelect: onSelect, onClose: () => {}, onMove: () => {}, onMoveGroup: () => {}, onMoveGroupTo: () => {}, onNew: () => {}, onAction: () => {}, onRenamed: () => {} }));
   const trigger = () => el.querySelector<HTMLElement>('[data-testid="tab-switcher"]')!;
-  // A tap ends with the compatibility mousedown, which is what opens base-ui's Select.
+  // The bits-ui Select opens on the left button's pointerdown.
   const openList = async () => {
-    trigger().dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 })); await settle();
+    trigger().dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, button: 0, pointerType: "mouse" })); await settle();
     await wait(60);
   };
   const closeList = async () => {
     document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await settle();
     await wait(60);
   };
-  return { onSelect, bar, openList, closeList };
+  return { onSelect, bar, openList, closeList, trigger };
 }
 
 it("phone: the New session tab turning into the session its first prompt created keeps that session shown", { tags: ["regression"] }, async () => {
@@ -79,19 +85,22 @@ it("phone: a tap on a row of the switcher still switches to its tab", { tags: ["
   await openList();
   const row = rows().find((r) => r.textContent?.includes("Gamma"))!;
   await act(async () => {
-    row.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch" }));
+    row.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, pointerType: "touch" }));
+    row.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, cancelable: true, pointerType: "touch" }));
     row.click();
   });
   expect(onSelect).toHaveBeenCalledExactlyOnceWith("c");
 });
 
 it("phone: Enter on a highlighted row of the switcher switches to its tab", { tags: ["regression"] }, async () => {
-  const { onSelect, bar, openList } = mount();
+  const { onSelect, bar, openList, trigger } = mount();
   await bar(["a", "b", "c"], "a");
   await openList();
   const row = rows().find((r) => r.textContent?.includes("Beta"))!;
-  row.focus(); await settle();
-  row.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); await settle();
+  // bits-ui highlights a row under the pointer (it keeps the focus on the list, rows are never focused); Enter picks the highlighted one.
+  row.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerType: "mouse" })); await settle();
+  // The focus stays on the trigger (rows are never focused): the key goes there.
+  trigger().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); await settle();
   await wait(20);
   expect(onSelect).toHaveBeenCalledExactlyOnceWith("b");
 });
@@ -106,7 +115,8 @@ it("phone: the third pick of a neighbour tab shows the swipe tip", async () => {
     await openList();
     const row = rows().find((r) => r.textContent?.includes(title))!;
     await act(async () => {
-      row.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch" }));
+      row.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, pointerType: "touch" }));
+      row.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, cancelable: true, pointerType: "touch" }));
       row.click();
     });
     await wait(60);
@@ -131,7 +141,7 @@ it.each([
   document.body.append(el);
   root = createRoot(el);
   root!.render(TabsBar, { tabs: ["a", "pane"], activeId: "a", info: info, onSelect: () => {}, onClose: () => {}, onMove: () => {}, onMoveGroup: () => {}, onMoveGroupTo: () => {}, onNew: () => {}, onAction: () => {}, onRenamed: () => {} }); await settle();
-  el.querySelector<HTMLElement>('[data-testid="tab-switcher"]')!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 })); await settle();
+  el.querySelector<HTMLElement>('[data-testid="tab-switcher"]')!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, button: 0, pointerType: "mouse" })); await settle();
   await wait(60);
   const row = rows().find((r) => r.textContent?.includes(title))!;
   expect(row).toBeTruthy();

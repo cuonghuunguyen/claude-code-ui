@@ -1,14 +1,13 @@
 // @module-tag user-visible
 // Ported from packages/web/src/markdown-plugins.test.tsx by scripts/codemods/react-test-to-svelte.ts.
-import { act, createElement, createRoot, settle } from "@/lib/test-root.svelte.ts";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { h, renderToStaticMarkup, settle } from "@/lib/test-root.svelte.ts";
+import MessageResponse from "@/markdown/message-response.svelte";
+import { markdownPlugins } from "@/markdown/markdown-plugins.svelte.ts";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { backslashMathToDollars, loadMarkdownPlugin, markdownNeeds, resetMarkdownPlugins, type MarkdownPlugins } from "@web/markdown-plugins.ts";
-// TODO(codemod): useMarkdownPlugins of ./markdown-plugins-react.ts not found on the Svelte side
-const useMarkdownPlugins: any = undefined;
 
 const sheet = vi.hoisted(() => ({ loaded: 0 }));
 
-beforeAll(() => void ((globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true));
 afterEach(resetMarkdownPlugins);
 
 // Time per call of fn in ms: the CPU time of this thread when the runtime has it (other test files run in parallel worker threads and a
@@ -42,13 +41,14 @@ describe("markdownNeeds", () => {
 });
 
 describe("useMarkdownPlugins", () => {
+  // A reader of the rune in an effect: it runs again after each plugin load, like a component reading it.
   const render = async (text: string) => {
     const seen: MarkdownPlugins[] = [];
-    const Probe = () => (seen.push(useMarkdownPlugins(text)), null);
-    const el = document.createElement("div");
-    const root = createRoot(el);
-    root.render(createElement(Probe)); await settle();
-    return { seen, root };
+    const stop = $effect.root(() => {
+      $effect(() => void seen.push(markdownPlugins(text)));
+    });
+    await settle();
+    return { seen, root: { unmount: stop } };
   };
 
   it("plain text never loads a plugin", async () => {
@@ -152,20 +152,11 @@ describe("backslash math delimiters (GH-798)", { tags: ["regression"] }, () => {
   });
 
   it("the loaded math plugin renders both forms as KaTeX, once, and code stays literal", async () => {
-    const { Streamdown } = await import("streamdown");
-    const { renderToStaticMarkup } = await import("react-dom/server");
     await loadMarkdownPlugin("math");
-    let plugins: MarkdownPlugins = { cjk: (await import("@streamdown/cjk")).cjk };
-    const Probe = () => (plugins = useMarkdownPlugins("$$"), null);
-    const root = createRoot(document.createElement("div"));
-    root.render(createElement(Probe)); await settle();
-    const html = renderToStaticMarkup(
-      createElement(Streamdown, { plugins }, "in \\(a+b\\) and\n\n\\[\nc^2\n\\]\n\nuse `\\(x\\)` and\n\n```\n\\[y\\]\n```"),
-    );
+    const html = renderToStaticMarkup(h(MessageResponse, { mode: "static", children: "in \\(a+b\\) and\n\n\\[\nc^2\n\\]\n\nuse `\\(x\\)` and\n\n```\n\\[y\\]\n```" }));
     expect((html.match(/class="katex"/g) ?? []).length).toBe(2);
     expect(html).toContain("katex-display");
     expect(html).toContain("\\(x\\)");
     expect(html).toContain("\\[y\\]");
-    root.unmount(); await settle();
   });
 });

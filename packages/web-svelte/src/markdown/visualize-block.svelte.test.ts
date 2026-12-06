@@ -1,15 +1,12 @@
 // @module-tag user-visible
 // Ported from packages/web/src/visualize-block.test.tsx by scripts/codemods/react-test-to-svelte.ts.
-import { WithContext, act, constant, createRoot, h, settle, textSnippet } from "@/lib/test-root.svelte.ts";
+import { WithContext, act, constant, createRoot, h, settle, type Element as El } from "@/lib/test-root.svelte.ts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import MessageResponse from "./message-response.svelte";
-import CwdContext from "@/transcript/tool-card.svelte";
 import VisualizeBlock from "./visualize-block.svelte";
 import VisualizeFence from "./visualize-fence.svelte";
 import { ANSWER_MAX } from "./index.ts";
-import { VisualizeAnswerContext, VisualizeContext, VisualizeReadContext } from "@/lib/context.ts";
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+import { CwdContext, VisualizeAnswerContext, VisualizeContext, VisualizeReadContext } from "@/lib/context.ts";
 
 // jsdom has no IntersectionObserver: every block is "near".
 beforeEach(() => {
@@ -24,7 +21,7 @@ beforeEach(() => {
 });
 let root: ReturnType<typeof createRoot> | undefined;
 afterEach(() => (act(() => root?.unmount()), (document.body.innerHTML = "")));
-async function mount(node: React.ReactNode) {
+async function mount(node: El) {
   const el = document.createElement("div");
   document.body.append(el);
   root = createRoot(el);
@@ -45,9 +42,10 @@ it("an incomplete fence is a placeholder: no frame, no highlighted code", async 
 it("a fence holding only an .html path draws the file's content read through the context", async () => {
   const read = vi.fn(async () => "<p>from file</p>");
   const el = await mount(
-    h(CwdContext, { value: "/home/u/proj", /* TODO(codemod): children of <CwdContext>: <VisualizeReadContext value={read}>
-        <VisualizeFence code={"/tmp/s/visualize/chart.html\n"} isIncomplete={false} language="visualize" />
-      </VisualizeReadContext> */ }),
+    h(WithContext, {
+      setup: () => (CwdContext.set(constant("/home/u/proj")), VisualizeReadContext.set(read)),
+      child: h(VisualizeFence, { code: "/tmp/s/visualize/chart.html\n", isIncomplete: false, language: "visualize" }),
+    }),
   );
   // The session cwd goes along: it picks the side holding the uploads folder (WSL with SSH or Docker also running).
   expect(read).toHaveBeenCalledWith("/tmp/s/visualize/chart.html", "/home/u/proj");
@@ -174,11 +172,11 @@ it("Expand opens a fullscreen frame that gets the code; Escape closes it; Downlo
 it("MessageResponse: the setting on draws the frame, off shows the fence as code", async () => {
   const md = "```visualize\n<p>chart</p>\n```";
   const on = await mount(
-    h(WithContext, { setup: () => VisualizeContext.set(constant(undefined)), child: h(MessageResponse, { mode: "static", children: textSnippet(md) }) }),
+    h(WithContext, { setup: () => VisualizeContext.set(constant(true)), child: h(MessageResponse, { mode: "static", children: md }) }),
   );
   expect(frameOf(on)).not.toBeNull();
   root?.unmount(); await settle();
-  const off = await mount(h(MessageResponse, { mode: "static", children: textSnippet(md) }));
+  const off = await mount(h(MessageResponse, { mode: "static", children: md }));
   expect(off.querySelector("iframe")).toBeNull();
   expect(off.textContent).toContain("chart");
 });

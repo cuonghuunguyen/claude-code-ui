@@ -1,15 +1,13 @@
 // @module-tag user-visible
 // Ported from packages/web/src/tool-card.test.tsx by scripts/codemods/react-test-to-svelte.ts.
-import { WithContext, h, renderToStaticMarkup, textSnippet } from "@/lib/test-root.svelte.ts";
+import { WithContext, constant, h, renderToStaticMarkup } from "@/lib/test-root.svelte.ts";
 import { describe, expect, it } from "vitest";
 import type { ToolCall } from "@web/store.ts";
-import { ArtifactPreviewContext, ArtifactTabContext } from "@/lib/context.ts";
+import { ArtifactPreviewContext, ArtifactTabContext, CwdContext, ViewerContext } from "@/lib/context.ts";
 import ContextGroup from "./tool-card-context-group.svelte";
-import CwdContext from "./tool-card.svelte";
 import SubagentGroup from "./tool-card-subagent-group.svelte";
 import ToolBody from "./tool-card-tool-body.svelte";
 import ToolCard from "./tool-card.svelte";
-import { ViewerContext } from "@/lib/context.ts";
 
 const call = (status: ToolCall["status"], tool = "Bash"): ToolCall => ({
   type: "tool_call",
@@ -119,7 +117,7 @@ describe("ToolCard edits", () => {
   it("Edit body is a diff instead of the JSON parameters", () => {
     const html = renderToStaticMarkup(h(ToolBody, { call: edit("Edit", { file_path: "/p/a.ts", old_string: "b = 2", new_string: "b = 3" }) }));
     // @pierre/diffs is a lazy chunk and renders client-side: the card holds a box of the diff's size (1 line each side: 2 rows of 20px, 16px padding, 36px header) meanwhile.
-    expect(html).toMatch(/data-testid="edit-diff"><div[^>]*data-testid="diff-skeleton"[^>]*style="height:92px"/);
+    expect(html).toMatch(/data-testid="edit-diff"><div[^>]*data-testid="diff-skeleton"[^>]*style="height:\s*92px/);
     expect(html).not.toContain("Parameters");
   });
 
@@ -168,7 +166,7 @@ describe("collapsed by default", () => {
 
   it("a context group holding the awaited call is expanded", () => {
     const html = renderToStaticMarkup(
-      h(ContextGroup, { calls: [call("running", "Read"), { ...call("running", "Read"), id: "t2", toolUseId: "t2" }], result: () => undefined, awaiting: (c) => c.id === "t2" }),
+      h(ContextGroup, { calls: [call("running", "Read"), { ...call("running", "Read"), id: "t2", toolUseId: "t2" }], result: () => undefined, awaiting: (c: ToolCall) => c.id === "t2" }),
     );
     expect(html).toMatch(/data-testid="context-group"/);
     expect(html.match(/aria-expanded="true"/g)).toHaveLength(2);
@@ -182,9 +180,9 @@ describe("Read of an image or PDF", () => {
 
   it("shows the image, with no base64 JSON", () => {
     const html = read([{ type: "image", source: { type: "base64", media_type: "image/png", data: b64 } }]);
-    expect(html).toContain(`<img src="data:image/png;base64,${b64}"`);
+    expect(html).toMatch(new RegExp(`<img [^>]*src="data:image/png;base64,${b64}"`));
     expect(html).toContain("image/png, 1.6 KB");
-    expect(html).not.toContain("&quot;data&quot;");
+    expect(html).not.toContain('"data"');
     expect(html).not.toContain("<pre");
   });
 
@@ -205,10 +203,10 @@ describe("MCP tool result images (GH-514)", () => {
 
   it("shows an MCP screenshot image in the generic card", () => {
     const html = card([text, { type: "image", source: { type: "base64", media_type: "image/png", data: b64 } }]);
-    expect(html.split(`<img src="data:image/png;base64,${b64}"`)).toHaveLength(2);
+    expect(html.split(`<img `).filter((x) => x.includes(`src="data:image/png;base64,${b64}"`))).toHaveLength(1);
     expect(html).toContain('data-testid="tool-media"');
     expect(html).toContain("image/png, 1.6 KB");
-    expect(html).not.toContain("&quot;data&quot;");
+    expect(html).not.toContain('"data"');
   });
 
   it("an omitted MCP image shows the load placeholder, not an img", () => {
@@ -308,7 +306,7 @@ Live subscription: arming in the background.`));
     const c = done("ArtifactData", { action: "set", url: URL, collection: "votes", doc_id: "d1", data: { n: 1 } });
     expect(renderToStaticMarkup(h(ToolCard, { call: c }))).toContain("Set votes/d1");
     const html = open(c, result('{"n":1,"version":2}'));
-    expect(html).toContain("&quot;n&quot;");
+    expect(html).toContain('"n"');
     expect(html).toContain("version");
   });
   it("data results are cut to 20 lines with a show-all button", () => {
@@ -321,12 +319,8 @@ Live subscription: arming in the background.`));
 
 describe("popup viewer button", () => {
   const make = (tool: string, input: unknown): ToolCall => ({ type: "tool_call", id: "t1", toolUseId: "t1", tool, input, status: "done" });
-  const html = (c: ToolCall, withViewer = true) => {
-    const card = (
-      h(CwdContext, { value: "/w", /* TODO(codemod): children of <CwdContext>: <ToolCard call={c} /> */ })
-    );
-    return renderToStaticMarkup(withViewer ? h(ViewerContext /* TODO(codemod): React component */, { value: () => {}, children: textSnippet(card) }) : card);
-  };
+  const html = (c: ToolCall, withViewer = true) =>
+    renderToStaticMarkup(h(WithContext, { setup: () => (CwdContext.set(constant("/w")), withViewer && ViewerContext.set(() => {})), child: h(ToolCard, { call: c }) }));
 
   
 

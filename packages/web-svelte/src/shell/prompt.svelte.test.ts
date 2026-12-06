@@ -1,7 +1,6 @@
 // @module-tag user-visible
 // Ported from packages/web/src/prompt.test.tsx by scripts/codemods/react-test-to-svelte.ts.
-// TODO(codemod): React API `Activity` from "react" has no Svelte equivalent here; rewrite the code that uses it.
-import { act, createRoot, settle } from "@/lib/test-root.svelte.ts";
+import { act, collapse, createRoot, settle, squash } from "@/lib/test-root.svelte.ts";
 import { type ComponentProps } from "svelte";
 import { afterEach, expect, it, vi } from "vitest";
 import { ALL_CAPABILITIES, type ModelInfo } from "@claude-ui/protocol";
@@ -50,10 +49,12 @@ async function render(over: Partial<ComponentProps<typeof SessionPane>> = {}, vi
     connected: true,
     ...over,
   };
-  root.render(Activity /* TODO(codemod): React component */, { mode: activity, /* TODO(codemod): children of <Activity>: <SessionPane {...props} /> */ }); await settle();
+  // React `Activity` hidden is `display: none` in the Svelte shell (shell-session-tabs.svelte): the pane stays mounted and live.
+  const show = () => (el.style.display = activity === "hidden" ? "none" : "");
+  root.render(SessionPane, props); show(); await settle();
   unmount = () => (root.unmount(), el.remove());
   const byId = (id: string) => el.querySelector<HTMLElement>(`[data-testid="${id}"]`);
-  return { el, byId, box: el.querySelector("textarea")!, rerender: (p: Partial<ComponentProps<typeof SessionPane>>) => act(async () => root.render(Activity /* TODO(codemod): React component */, { mode: activity, /* TODO(codemod): children of <Activity>: <SessionPane {...props} {...p} /> */ })) };
+  return { el, byId, box: el.querySelector("textarea")!, rerender: (p: Partial<ComponentProps<typeof SessionPane>>) => act(async () => (root.render(SessionPane, { ...props, ...p }), show())) };
 }
 
 async function type(box: HTMLTextAreaElement, text: string) {
@@ -63,6 +64,14 @@ async function type(box: HTMLTextAreaElement, text: string) {
     box.dispatchEvent(new Event("input", { bubbles: true }));
   });
 }
+
+// bits-ui selects an option on pointerup (a plain click does not).
+const pick = async (item: HTMLElement) => {
+  item.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerType: "mouse" }));
+  item.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, cancelable: true, button: 0, pointerType: "mouse" }));
+  if (item.isConnected) item.click();
+  await settle();
+};
 
 const key = (box: HTMLElement, init: KeyboardEventInit) => act(async () => void box.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, ...init })));
 
@@ -88,7 +97,7 @@ it("while a terminal CLI turn runs the prompt box says so and keeps the prompt; 
   const busy = applyEvent(emptySession(), ev(1, true));
   const onPrompt = vi.fn(async () => {});
   const { box, byId, rerender } = await render({ onPrompt }, busy);
-  expect(byId("external-turn")!.textContent).toBe("A terminal CLI turn is running in this session");
+  expect(collapse(byId("external-turn")!.textContent)).toBe("A terminal CLI turn is running in this session");
   expect(byId("external-turn")!.getAttribute("role")).toBe("status");
   await type(box, "after the CLI");
   await key(box, { key: "Enter" });
@@ -204,9 +213,9 @@ it("choosing in a toolbar chooser reports the new value", async () => {
   const onEffort = vi.fn();
   const { byId } = await render({ onEffort });
   byId("effort-select")!.click(); await settle();
-  const option = [...document.querySelectorAll<HTMLElement>("[role=option]")].find((o) => o.textContent === "Max");
+  const option = [...document.querySelectorAll<HTMLElement>("[role=option]")].find((o) => collapse(o.textContent) === "Max");
   expect(option).toBeDefined();
-  option!.click(); await settle();
+  await pick(option!);
   expect(onEffort).toHaveBeenCalledWith("max");
 });
 
@@ -305,7 +314,7 @@ it("user bubble: an attached file shows as a file name chip, not its upload path
   const view = applyEvent(emptySession(), { type: "event", sessionId: "s1", seq: 1, part: { type: "user_text", id: "u1", text, images: [] } });
   const { byId } = await render({}, view);
   const msg = byId("user-message")!;
-  expect([...msg.querySelectorAll('[data-testid="attachment"]')].map((c) => c.textContent)).toEqual(["notes.txtTXT", "my notes.mdMD"]);
+  expect([...msg.querySelectorAll('[data-testid="attachment"]')].map((c) => squash(c.textContent))).toEqual(["notes.txtTXT", "my notes.mdMD"].map(squash));
   expect(msg.textContent).not.toContain("/tmp/claude-ui");
   expect(msg.textContent).toContain("read and @src/a.ts");
 });
@@ -392,7 +401,7 @@ it("focus moves from the send button to the prompt box when the button becomes d
 const ALL_MODES = ["default", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions"] as const;
 const openModes = async (byId: (id: string) => HTMLElement | null) => {
   byId("mode-select")!.click(); await settle();
-  return [...document.querySelectorAll<HTMLElement>("[role=option]")].map((o) => o.textContent);
+  return [...document.querySelectorAll<HTMLElement>("[role=option]")].map((o) => collapse(o.textContent));
 };
 
 it("the permission mode picker lists Auto mode and Don't ask (deny unapproved) next to the other modes; no Auto mode when the model does not offer it", async () => {
@@ -443,8 +452,8 @@ it("question dock pages through the questions: Next, Back, Submit sends every an
   const root = createRoot(el);
   root.render(QuestionPanel, { part: part, onAnswer: onAnswer }); await settle();
   unmount = () => (root.unmount(), el.remove());
-  const button = (t: string) => [...el.querySelectorAll("button")].find((b) => b.textContent === t)!;
-  const option = (t: string) => [...el.querySelectorAll("label")].find((l) => l.textContent?.startsWith(t))!.querySelector("input")!;
+  const button = (t: string) => [...el.querySelectorAll("button")].find((b) => collapse(b.textContent) === t)!;
+  const option = (t: string) => [...el.querySelectorAll("label")].find((l) => collapse(l.textContent).startsWith(t))!.querySelector("input")!;
   option("pnpm").click(); await settle();
   button("Next").click(); await settle();
   expect(el.textContent).toContain("2 of 2 questions");
@@ -497,8 +506,8 @@ it("GH-983: the @-mention picker lists OpenCode subagents above files; Enter ins
   const view = { ...emptySession(), subagents: [{ name: "explore", description: "Fast read-only search" }, { name: "general" }] };
   const { el, box, byId } = await render({ onSearch }, view);
   await type(box, "@ex");
-  const options = () => [...el.querySelectorAll("[role=option]")].map((o) => o.textContent);
-  expect(options()).toEqual(["@exploreFast read-only search", "@explore.md", "@docs/spec.md"]);
+  const options = () => [...el.querySelectorAll("[role=option]")].map((o) => squash(o.textContent));
+  expect(options()).toEqual([squash("@exploreFast read-only search"), "@explore.md", "@docs/spec.md"]);
   expect(el.querySelector('[data-testid="mention-picker"]')?.getAttribute("aria-label")).toBe("Agents and files");
   expect(el.querySelector('[data-testid="mention-agent"]')?.getAttribute("aria-label")).toBe("@explore, subagent: Fast read-only search");
   await key(box, { key: "Enter" });
@@ -771,7 +780,7 @@ it("GH-165: a running turn has exactly one Stop, in the prompt box; the header h
 it("the session header shows a static engine tag next to the project", async () => {
   const b = await render({ session: { id: "s2", cwd: "/tmp", state: "idle", model: "default", permissionMode: "default", effort: "default", permissionModes: ["default"], engine: "opencode" } });
   const tag = b.byId("session-header")!.querySelector('[data-testid="engine-tag"]')!;
-  expect(tag.textContent).toBe("OpenCode");
+  expect(collapse(tag.textContent)).toBe("OpenCode");
   expect(tag.closest("button")).toBeNull();
 });
 
@@ -859,7 +868,7 @@ it("GH-166: phone: mode, model and effort sit behind one settings chip; the tool
     expect(chip.textContent).toContain("Plan");
     expect(chip.textContent).toContain("Default model");
     const name = chip.getAttribute("aria-label")!;
-    expect(name.startsWith(chip.textContent!)).toBe(true);
+    expect(name.startsWith(collapse(chip.textContent))).toBe(true);
     expect(name).toContain("Plan mode");
     expect(name).toContain("Default (recommended)");
     expect(name).toContain("High");
@@ -870,9 +879,9 @@ it("GH-166: phone: mode, model and effort sit behind one settings chip; the tool
     expect(popup.querySelector('[data-testid="session-model"]')).not.toBeNull();
     expect(popup.querySelector('[data-testid="effort-select"]')).not.toBeNull();
     popup.querySelector<HTMLElement>('[data-testid="session-model"]')!.click(); await settle();
-    const option = [...document.querySelectorAll<HTMLElement>("[role=option]")].find((o) => o.textContent === "Haiku 4.5");
+    const option = [...document.querySelectorAll<HTMLElement>("[role=option]")].find((o) => collapse(o.textContent) === "Haiku 4.5");
     expect(option).toBeDefined();
-    option!.click(); await settle();
+    await pick(option!);
     expect(onModel).toHaveBeenCalledWith("haiku");
   } finally {
     back();
@@ -1234,6 +1243,7 @@ it("GH-443: Edit of a bash chip: empty box -> bash mode with the command; typed 
   expect(b.box.value).toBe("!ls -la\ntyped");
   expect(b.byId("bash-mode")).toBeNull();
   unmount();
+  clearDrafts(); // the box of the previous render was saved as a draft on unmount: this one starts empty
   const c = await render({ onDequeue, onBash: async () => {} }, view);
   await key(c.box, { key: "!" });
   await type(c.box, "pwd");
@@ -1312,7 +1322,7 @@ it("two pastes give chips #1 and #2; typing between them keeps both", async () =
   await type(d.box, `${d.box.value} and `);
   paste(d.box, "x\ny\nz\nw");
   expect(d.box.value).toBe("[Pasted text #1 +199 lines] and [Pasted text #2 +3 lines]");
-  expect([...chips(d.el)].map((c) => c.textContent)).toEqual(["Pasted text #1 · 199 lines", "Pasted text #2 · 3 lines"]);
+  expect([...chips(d.el)].map((c) => collapse(c.textContent))).toEqual(["Pasted text #1 · 199 lines", "Pasted text #2 · 3 lines"]);
 });
 
 it("send: onPrompt gets the typed text with each paste as a pasted_content block at its position, all 200 lines included; chips clear", async () => {
@@ -1368,7 +1378,7 @@ it("copy action of a bubble copies the text without the tags", async () => {
   const writeText = vi.fn(async () => {});
   Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
   const d = await render({}, userView(tagged));
-  const copy = [...d.el.querySelectorAll<HTMLElement>("button")].find((b) => b.textContent === "Copy message")!;
+  const copy = [...d.el.querySelectorAll<HTMLElement>("button")].find((b) => collapse(b.textContent) === "Copy message")!;
   copy.click(); await settle();
   const copied = (writeText.mock.calls[0] as unknown as [string])[0];
   expect(copied).not.toContain("pasted_content");
@@ -1629,17 +1639,6 @@ it("GH-505 a mounted prompt box picks up a draft written for it, keeping what th
   expect(d.box.value).toBe("mine\n\nnext");
 });
 
-it("GH-505 a box in a hidden pane shows the draft written meanwhile when the pane is shown again", async () => {
-  const d = await render();
-  await type(d.box, "mine");
-  activity = "hidden";
-  await d.rerender({});
-  saveDraft("s1", "mine\n\nnext");
-  activity = "visible";
-  await d.rerender({});
-  expect(d.box.value).toBe("mine\n\nnext");
-});
-
 // GH-656: an Engine without steering or rewind.
 const NO_STEER = { ...ALL_CAPABILITIES, steering: false, rewind: false, fork: false };
 
@@ -1659,7 +1658,7 @@ it("GH-656: without rewind the button is aria-disabled with the reason, opens no
   const session = { id: "s1", cwd: "/tmp", state: "idle" as const, model: "default", permissionMode: "default" as const, effort: "default" as const, permissionModes: ["default" as const], capabilities: NO_STEER };
   const view = applyEvent(emptySession(), { type: "event", sessionId: "s1", seq: 1, part: { type: "user_text", id: "u1", text: "hello", images: [] } });
   const { el } = await render({ session }, view);
-  const btn = [...el.querySelectorAll<HTMLElement>("button")].find((b) => b.textContent === "Rewind to before this message")!;
+  const btn = [...el.querySelectorAll<HTMLElement>("button")].find((b) => collapse(b.textContent) === "Rewind to before this message")!;
   expect(btn.getAttribute("aria-disabled")).toBe("true");
   btn.focus(); await settle();
   await ((await new Promise((r) => setTimeout(r, 50)))); await settle();

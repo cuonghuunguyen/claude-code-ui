@@ -4,6 +4,7 @@ import { act, createRoot, settle } from "@/lib/test-root.svelte.ts";
 import { afterEach, expect, it, vi } from "vitest";
 import type { ConnectionStatus, TerminalMessage, connect } from "@web/client.ts";
 import TerminalPanel from "./terminal-panel.svelte";
+import Host from "./terminal-panel-test-host.svelte";
 import { TERMINAL_FONT, resetTerminalFont } from "@web/terminal-font.ts";
 import { MAX_TERMINAL_INPUT_BYTES } from "@claude-ui/protocol";
 import { bind, resetAll } from "@web/keymap.ts";
@@ -373,10 +374,7 @@ const twoFolders = [
   { id: "b2", title: "B2", cwd: "/p/b" },
 ];
 const renderBoth = (client: ReturnType<typeof fakeClient>) =>
-  act(async () =>
-    root.render(undefined /* TODO(codemod): JSX fragment <>
-        <section id="a"><TerminalPanel client={client} status="connected" cwd */),
-  );
+  act(async () => root.render(Host, { client }));
 
 it("after a reload, each project folder selects its own terminal again", { tags: ["regression"] }, async () => {
   localStorage.clear();

@@ -2,6 +2,7 @@
 // Ported from packages/web/src/overflow-tabs.test.tsx by scripts/codemods/react-test-to-svelte.ts.
 // GH-512: a tab row shows the tabs that fit; the rest are in a `…` menu; the selected tab stays a tab.
 import { act, createRoot, settle } from "@/lib/test-root.svelte.ts";
+import { createRawSnippet } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fitTabs } from "@web/overflow-tabs.ts";
 import OverflowTabs from "./overflow-tabs.svelte";
@@ -31,11 +32,11 @@ afterEach(() => {
 });
 
 const KEYS = ["changes", "files", "graph", "plan", "artifacts"];
+const tab = createRawSnippet((k: () => string) => ({ render: () => `<button role="tab" data-overflow-key="${k()}" data-testid="pane-${k()}">${k()}</button>` }));
+const menuLabel = createRawSnippet((k: () => string) => ({ render: () => `<span>${k()}</span>` }));
 function mount(selected: string | undefined, onSelect = vi.fn()) {
   act(() =>
-    root.render(OverflowTabs, { keys: KEYS, selected: selected, label: "Side panel", renderTab: (k) => (
-          undefined /* TODO(codemod): JSX <button> with dynamic content */
-        ), menuItem: (k) => ({ label: k, onSelect: () => onSelect(k), testId: `pane-${k}`, command: k === "files" ? "pane.files" : undefined }) }),
+    root.render(OverflowTabs, { keys: KEYS, selected, label: "Side panel", tab, menuLabel, menuItem: (k: string) => ({ onSelect: () => onSelect(k), testId: `pane-${k}`, command: k === "files" ? "pane.files" : undefined }) }),
   );
   return onSelect;
 }

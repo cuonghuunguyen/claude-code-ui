@@ -24,7 +24,7 @@
   <C.Content {side} {align} {sideOffset} {alignOffset} {collisionPadding} customAnchor={root?.trigger ?? null} {...rest}>
     {#snippet child({ wrapperProps, props, open })}
       {@const positioner = positionerAttrs(wrapperProps, props, positionerClass)}
-      {@const popup = { ...baseAttrs({ ...props, "data-state": open ? "open" : "closed" }, "popup"), ...(className ? { class: className } : {}) }}
+      {@const popup = { ...baseAttrs({ ...props, "data-state": open ? "open" : "closed" }, "popup"), ...(className ? { class: className } : {}), ...(rest.role ? { role: rest.role as string } : {}) }}
       <div {...positioner}>
         <div {...popup}>{@render children?.()}</div>
       </div>

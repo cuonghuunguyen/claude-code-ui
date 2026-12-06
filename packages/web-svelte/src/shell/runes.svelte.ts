@@ -14,6 +14,8 @@ export function watch(deps: () => unknown, fn: () => void | (() => void)) {
 export function sticky<T>(get: () => T | undefined): { readonly current: T | undefined } {
   let last: T | undefined;
   const d = $derived.by(() => (last = get() ?? last));
+  // A render-phase assignment runs every render: read it eagerly, or a value seen while nobody reads `current` is lost.
+  $effect.pre(() => void d);
   return {
     get current() {
       return d;

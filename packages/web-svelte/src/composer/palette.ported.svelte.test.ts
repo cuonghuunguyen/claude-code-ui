@@ -1,6 +1,6 @@
 // @module-tag user-visible
 // Ported from packages/web/src/palette.test.tsx by scripts/codemods/react-test-to-svelte.ts.
-import { act, createRoot, settle as settleDom } from "@/lib/test-root.svelte.ts";
+import { act, collapse, createRoot, settle as settleDom } from "@/lib/test-root.svelte.ts";
 import { type ComponentProps } from "svelte";
 import { afterEach, expect, it, vi } from "vitest";
 import CommandPalette from "./palette.svelte";
@@ -66,8 +66,8 @@ it("a session row shows the project avatar, the open-tab marker and the relative
   const row = rows()[0]!;
   expect(row.title).toBe(title);
   expect(row.querySelector('[data-testid="open-marker"]')).not.toBeNull();
-  expect(row.querySelector("[aria-hidden]")?.textContent).toBe("A");
-  expect(row.querySelector('[data-testid="palette-meta"]')?.textContent).toBe("2m");
+  expect(collapse(row.querySelector("[aria-hidden]")?.textContent)).toBe("A");
+  expect(collapse(row.querySelector('[data-testid="palette-meta"]')?.textContent)).toBe("2m");
 });
 
 it("closes cleanly where scrollIntoView returns a Promise (current Chromium): no effect returns it as its cleanup", async () => {

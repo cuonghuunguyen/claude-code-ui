@@ -89,6 +89,8 @@ afterEach(() => {
 const byId = (testId: string) => document.querySelector<HTMLElement>(`[data-testid="${testId}"]`);
 const allById = (testId: string) => [...document.querySelectorAll<HTMLElement>(`[data-testid="${testId}"]`)];
 const click = (e: HTMLElement) => act(async () => e.click());
+/** The map closes with an animation (jsdom: a timer); a row's session tab opens once it is closed. */
+const closed = () => new Promise((r) => setTimeout(r, 80));
 const key = (target: Element, k: string) => act(async () => void target.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })));
 const nodes = () => [...document.querySelectorAll<HTMLElement>('[role="treeitem"]')];
 
@@ -358,6 +360,7 @@ it("clicking a worker row opens its session tab and closes the map; Enter on a f
   await mountWorkers();
   await click(byId("agents-button")!);
   await click(allById("agent-worker")[1]!);
+  await closed(); await settle();
   expect(location.hash).toBe(`#${W2}`);
   expect(sent.some((m) => m.type === "session.subscribe" && m.sessionId === W2 && !m.background)).toBe(true);
   expect(byId("agent-map")?.hasAttribute("data-open") ?? false).toBe(false);
@@ -366,10 +369,12 @@ it("clicking a worker row opens its session tab and closes the map; Enter on a f
   // Back to the coordinator through the worker's map, then to the same worker again.
   await click(shownButton());
   await click(byId("agent-coordinator")!);
+  await closed(); await settle();
   expect(location.hash).toBe(`#${ID}`);
   await click(shownButton());
   allById("agent-worker")[1]!.focus(); await settle();
   await key(document.activeElement!, "Enter");
+  await closed(); await settle();
   expect(location.hash).toBe(`#${W2}`);
   expect(tabs()).toBe(count);
 });
@@ -401,6 +406,7 @@ it("a worker's map starts with Coordinator: <title>; clicking it opens the coord
   expect(nodes()[0]!.textContent).toContain("Coordinator: Demo");
   expect(nodes()[0]!.getAttribute("aria-label")).toBe("Coordinator: Demo");
   await click(nodes()[0]!);
+  await closed(); await settle();
   expect(location.hash).toBe(`#${ID}`);
 });
 

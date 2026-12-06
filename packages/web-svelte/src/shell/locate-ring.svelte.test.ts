@@ -17,7 +17,8 @@ const row = (id: string, title: string): SessionListItem => ({ id, cwd: "/p/alph
 const LIST = [row("a", "Fix login"), row("b", "Docs")];
 const noop = { onSelect: () => {}, onClose: () => {}, onMove: () => {}, onMoveGroup: () => {}, onMoveGroupTo: () => {}, onNew: () => {}, onAction: () => {}, onRenamed: () => {} };
 
-let root: ReturnType<typeof createRoot> | undefined;
+// The tab strip and the sidebar list each in their own root (the React test rendered both in one fragment).
+let roots: ReturnType<typeof createRoot>[] = [];
 const scroll = vi.fn();
 const mm = window.matchMedia;
 beforeEach(() => {
@@ -26,8 +27,8 @@ beforeEach(() => {
   Element.prototype.scrollIntoView = scroll;
 });
 afterEach(() => {
-  act(() => root?.unmount());
-  root = undefined;
+  act(() => roots.forEach((r) => r.unmount()));
+  roots = [];
   document.body.innerHTML = "";
   window.matchMedia = mm;
   scroll.mockClear();
@@ -35,13 +36,16 @@ afterEach(() => {
 });
 
 const mount = async (o: { activeId?: string; sessionId?: string; compact?: boolean } = {}) => {
-  if (!root) {
-    const el = document.createElement("div");
-    document.body.append(el);
-    root = createRoot(el);
+  if (!roots.length) {
+    for (let i = 0; i < 2; i++) {
+      const el = document.createElement("div");
+      document.body.append(el);
+      roots.push(createRoot(el));
+    }
   }
-  root!.render(undefined /* TODO(codemod): JSX fragment <>
-        <TabsBar {...noop} compact={o.compact} tabs={["a1", "a2", "b1"]} acti */); await settle();
+  roots[0]!.render(TabsBar, { ...noop, compact: o.compact, tabs: ["a1", "a2", "b1"], activeId: o.activeId ?? "a2", info: (id: string) => INFO[id]! });
+  roots[1]!.render(SessionList, { list: LIST, projects: ["/p/alpha"], state: (s: SessionListItem) => s.state, unread: new Set(), activeId: o.sessionId, onOpen: () => {}, onNew: () => {}, onRemove: () => {}, onOpenProject: () => {}, onAction: () => {}, onRenamed: () => {} });
+  await settle();
 };
 const shake = () =>
   act(() => {
@@ -55,7 +59,7 @@ const rung = () => [...document.querySelectorAll("[data-locate]")];
 
 it("shake rings the active tab and the active sidebar row, and the ring ends after 1.5 s", async () => {
   await mount({ sessionId: "a" });
-  shake();
+  await shake();
   expect(document.querySelector('[data-tab-id="a2"]')!.hasAttribute("data-locate")).toBe(true);
   expect(document.querySelector('[data-session-id="a"]')!.hasAttribute("data-locate")).toBe(true);
   expect(scroll).toHaveBeenCalledWith(expect.objectContaining({ block: "nearest" }));
@@ -65,7 +69,7 @@ it("shake rings the active tab and the active sidebar row, and the ring ends aft
 
 it("compact tabs: the group chip rings, not the tab", async () => {
   await mount({ compact: true, sessionId: "a" });
-  shake();
+  await shake();
   expect(document.querySelector('[data-group-chip="/p/alpha"]')!.hasAttribute("data-locate")).toBe(true);
   expect(document.querySelector('[data-tab-id="a2"]')!.hasAttribute("data-locate")).toBe(false);
 });
@@ -73,7 +77,7 @@ it("compact tabs: the group chip rings, not the tab", async () => {
 it("setting off: nothing rings", async () => {
   saveShakeLocate(false);
   await mount({ sessionId: "a" });
-  shake();
+  await shake();
   expect(rung()).toHaveLength(0);
   saveShakeLocate(true);
 });
@@ -81,7 +85,7 @@ it("setting off: nothing rings", async () => {
 it("phone: no listener", async () => {
   window.matchMedia = ((q: string) => ({ matches: q.includes("40rem"), media: q, addEventListener() {}, removeEventListener() {} })) as never;
   await mount({ sessionId: "a" });
-  shake();
+  await shake();
   expect(rung()).toHaveLength(0);
 });
 
@@ -89,17 +93,17 @@ it("an open confirm dialog blocks the shake", async () => {
   await mount({ sessionId: "a" });
   createRoot(document.body.appendChild(document.createElement("div"))).render(ConfirmDialog, { open: true, title: "Delete?", description: "Sure", confirm: "Delete", onConfirm: () => {}, onCancel: () => {}, testId: "x" }); await settle();
   expect(document.querySelector('[data-testid="x-dialog"]')?.getAttribute("aria-modal")).toBe("true");
-  shake();
+  await shake();
   expect(rung()).toHaveLength(0);
 });
 
 it("the shake follows the active tab right after it changed, and leaves no ring on the old one", async () => {
   await mount({ activeId: "a1" });
-  shake();
+  await shake();
   expect(document.querySelector('[data-tab-id="a1"]')!.hasAttribute("data-locate")).toBe(true);
   await mount({ activeId: "b1" });
   vi.advanceTimersByTime(2500); await settle(); // cooldown
-  shake();
+  await shake();
   expect(rung().map((e) => e.getAttribute("data-tab-id"))).toEqual(["b1"]);
 });
 
@@ -122,7 +126,7 @@ it("the shake reveals a row hidden by a collapsed group or the search, rings it 
   const input = document.createElement("input");
   document.body.append(input);
   input.focus();
-  shake();
+  await shake();
   await act(async () => {});
   expect(document.querySelector('[data-session-id="a"]')!.hasAttribute("data-locate")).toBe(true);
   expect(document.activeElement).toBe(input);
@@ -132,7 +136,7 @@ it("a closed drawer (sidebar off screen) stays as it is: no expand, no ring", as
   localStorage.setItem("claude-ui.collapsed", JSON.stringify(["/p/alpha"]));
   const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ width: 300, right: -20, left: -320, top: 0, bottom: 800, height: 800, x: -320, y: 0, toJSON() {} });
   await mount({ sessionId: "a" });
-  shake();
+  await shake();
   await act(async () => {});
   rect.mockRestore();
   expect(document.querySelector('[data-session-id="a"]')).toBeNull();

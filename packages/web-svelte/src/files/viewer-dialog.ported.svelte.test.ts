@@ -1,6 +1,6 @@
 // @module-tag user-visible
 // Ported from packages/web/src/viewer-dialog.test.tsx by scripts/codemods/react-test-to-svelte.ts.
-import { WithContext, act, createRoot, h, htmlSnippet, settle } from "@/lib/test-root.svelte.ts";
+import { WithContext, act, collapse, constant, createRoot, h, settle } from "@/lib/test-root.svelte.ts";
 import type { Part } from "@claude-ui/protocol";
 import { EditorView } from "@codemirror/view";
 import { openSearchPanel } from "@codemirror/search";
@@ -8,16 +8,11 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { connect } from "@web/client.ts";
 import { sessionDiffChoice } from "@web/diff-mode.ts";
 import { applyEvent, emptySession, type ToolCall } from "@web/store.ts";
-import CwdContext from "@/transcript/tool-card.svelte";
 import ToolCard from "@/transcript/tool-card.svelte";
 import { type ViewerTarget } from "@web/viewer.ts";
-import { ViewerContext } from "@/lib/context.ts";
+import { CwdContext, ViewerContext } from "@/lib/context.ts";
+import { openSelect, pickItem } from "../chrome/settings-test-utils.svelte.ts";
 import ViewerDialog from "./viewer-dialog.svelte";
-
-vi.mock("@pierre/diffs/react", () => ({
-  MultiFileDiff: () => htmlSnippet("<div data-testid=\"pierre-diff\"></div>") /* TODO(codemod): JSX <div> */,
-  FileDiff: () => htmlSnippet("<div data-testid=\"pierre-diff\"></div>") /* TODO(codemod): JSX <div> */,
-}));
 
 // jsdom has no layout: CodeMirror measures text through Range rects when it scrolls to the first line.
 Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
@@ -180,17 +175,17 @@ it("the changes target shows the Changes view without writing the side panel's m
   const client = fakeClient((m) => (m.type === "git.status" ? { status: { branch: "main", added: 0, removed: 0 } } : m.type === "git.diff" ? { diff: { prefix: "", base: "b".repeat(40), files: [] } } : m.type === "git.log" ? { log: { commits: [], more: false, branches: [] } } : { content: "b\n", mtime: 1 }));
   await open({ target: { kind: "changes" }, client, view, sessionId: "s1" });
   expect(q("[data-testid=diff-mode]")!.textContent).toContain("Uncommitted");
-  await click("[data-testid=diff-mode]");
-  await (q('[data-testid="diff-mode-session"]')!.click(), undefined); await settle();
+  await openSelect(q("[data-testid=diff-mode]")!);
+  await pickItem(q('[data-testid="diff-mode-session"]')!);
   await flush();
-  expect(q("[data-testid=diff-mode]")!.textContent).toContain("Session changes");
+  expect(collapse(q("[data-testid=diff-mode]")!.textContent)).toContain("Session changes");
   expect(sessionDiffChoice.get("s1")).toEqual({ mode: "uncommitted" });
 });
 
 it("clicking a card's open button calls the viewer with the card's target and does not expand the card", async () => {
   const c = call("Edit", { file_path: "/w/a.ts", old_string: "a", new_string: "b" });
   const open = vi.fn();
-  root.render(WithContext, { setup: () => ViewerContext.set(open), child: h(CwdContext, { value: "/w", /* TODO(codemod): children of <CwdContext>: <ToolCard call={c} /> */ }) }); await settle();
+  root.render(WithContext, { setup: () => (ViewerContext.set(open), CwdContext.set(constant("/w"))), child: h(ToolCard, { call: c }) }); await settle();
   await click("[data-testid=viewer-open]");
   // The clicked button is the opener: Safari and Firefox on macOS do not focus a button on click.
   expect(open).toHaveBeenCalledWith({ kind: "diff", call: c }, q("[data-testid=viewer-open]"));

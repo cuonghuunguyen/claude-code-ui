@@ -216,10 +216,15 @@
     refocus = { id };
     onMove(id, to);
   };
+  // The count, not the array: `tabs` is a new array on every render with equal props, and the effect below must not re-run for that.
+  const tabCount = $derived(tabs.length);
+  // Same for the collapsed set (a new Set whenever its derived is re-evaluated): its content as a string.
+  const collapsedSig = $derived([...collapsed].join("\n"));
+  const activeTab = $derived(activeId);
   $effect(() => {
-    void activeId;
-    void tabs.length;
-    void collapsed;
+    void activeTab;
+    void tabCount;
+    void collapsedSig;
     const el = strip;
     const reveal = () => el?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
     // The strip narrows on a window resize or sidebar toggle: keep the active tab in view. The observer's first callback (after layout,
@@ -395,6 +400,7 @@
     <div bind:this={switcher} class="flex h-7 min-w-0 flex-1 max-md:h-11 md:hidden">
       <!-- Only a picked row (tap, click, Enter/Space) switches tabs. A pick right after a swipe is undone; a value the select changes by itself (rows changing under the active tab) is no pick. -->
       <Select
+        repick
         bind:value={selected}
         bind:open={selectOpen}
         onValueChange={(v) => {

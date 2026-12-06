@@ -1,14 +1,13 @@
 // @module-tag user-visible
 // Ported from packages/web/src/new-session.test.tsx by scripts/codemods/react-test-to-svelte.ts.
-import { WithContext, act, createRoot, h, settle } from "@/lib/test-root.svelte.ts";
+import { WithContext, act, collapse, createRoot, h, settle, squash } from "@/lib/test-root.svelte.ts";
 import { type ComponentProps } from "svelte";
 import { afterEach, expect, it, vi } from "vitest";
 import type { ModelInfo } from "@claude-ui/protocol";
 import { FIRST_SEND_TIMEOUT_MS } from "@web/first-send.ts";
 import { SideLabel } from "@/lib/context.ts";
-// TODO(codemod): NewSession of ./App.tsx not found on the Svelte side
-const NewSession: any = undefined;
 import NewSessionTab from "@/composer/new-session-tab.svelte";
+import { clearDrafts } from "@web/drafts.ts";
 import { draftStartMode } from "@web/new-session.ts";
 import { startSession } from "@web/start-session.ts";
 import { type StartOptions } from "@/composer/new-session-tab.types.ts";
@@ -19,16 +18,16 @@ import type { EngineCapabilities } from "@claude-ui/protocol";
 const models: ModelInfo[] = [{ value: "default", displayName: "Default (recommended)", description: "", supportsEffort: true, supportedEffortLevels: ["low", "high"] }];
 let unmount = () => {};
 // App owns the draft's model, mode and effort; the harness holds them like App does.
-type Props = Omit<ComponentProps<typeof NewSession>, "draft" | "onDraft" | "modes"> & { engine?: StartOptions["engine"]; sideLabel?: (cwd: string) => { label: string; short: string } | undefined };
+type Props = Omit<ComponentProps<typeof NewSessionTab>, "active" | "draft" | "onDraft" | "modes"> & { engine?: StartOptions["engine"]; sideLabel?: (cwd: string) => { label: string; short: string } | undefined };
 // Like App: another engine's draft starts clean and takes that engine's flags.
 const OPENCODE_CAPS = { permissionModes: ["default", "plan"], effort: false, rewind: false, fork: false, steering: false, slashCommands: false, planMeter: false, account: false, contextUsage: false, shell: false, agents: true } as EngineCapabilities;
 function Draft({ engine, sideLabel = () => undefined, ...p }: Props) {
   let draft = $state<StartOptions>({ model: "default", mode: "default", effort: "default", engine }); const setDraft = (next: StartOptions | ((prev: StartOptions) => StartOptions)) => (draft = typeof next === "function" ? (next as (prev: StartOptions) => StartOptions)(draft) : next);
   return (
-    h(WithContext, { setup: () => SideLabel.set(sideLabel), child: h(NewSession /* TODO(codemod): React component */, { ...p, get draft() { return draft; }, get onDraft() { return (d) => setDraft(d.engine !== draft.engine ? { ...d, model: "default", effort: "default" } : d); }, modes: ["default", "acceptEdits", "plan"], get caps() { return draft.engine === "opencode" ? OPENCODE_CAPS : undefined; } }) })
+    h(WithContext, { setup: () => SideLabel.set(sideLabel), child: h(NewSessionTab, { ...p, active: true, get draft() { return draft; }, get onDraft() { return (d: StartOptions) => setDraft(d.engine !== draft.engine ? { ...d, model: "default", effort: "default" } : d); }, modes: ["default", "acceptEdits", "plan"], get caps() { return draft.engine === "opencode" ? OPENCODE_CAPS : undefined; } }) })
   );
 }
-afterEach(() => unmount());
+afterEach(() => (unmount(), clearDrafts()));
 
 async function render(over: Partial<Props> = {}) {
   const el = document.createElement("div");
@@ -60,6 +59,13 @@ async function type(box: HTMLTextAreaElement, text: string) {
     box.dispatchEvent(new Event("input", { bubbles: true }));
   });
 }
+// bits-ui selects on pointerup (the combobox of the project chip on click): both, like a mouse.
+const pick = async (item: HTMLElement) => {
+  item.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerType: "mouse" }));
+  item.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, cancelable: true, button: 0, pointerType: "mouse" }));
+  if (item.isConnected) item.click();
+  await settle();
+};
 const key = (box: HTMLElement, init: KeyboardEventInit) => act(async () => void box.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, ...init })));
 
 it("the new-session tab has the session prompt toolbar; the first prompt starts the session with the chosen mode", async () => {
@@ -219,8 +225,10 @@ it("switching to another tab and back keeps the new-session draft and the chosen
   document.body.append(el);
   const root = createRoot(el);
   unmount = () => (root.unmount(), el.remove());
+  // One draft state for every render of the tab, like the App that holds it.
+  let draft = $state<StartOptions>({ model: "default", mode: "default", effort: "default" });
+  const setDraft = (next: StartOptions | ((prev: StartOptions) => StartOptions)) => (draft = typeof next === "function" ? (next as (prev: StartOptions) => StartOptions)(draft) : next);
   function Tab({ active }: { active: boolean }) {
-    let draft = $state<StartOptions>({ model: "default", mode: "default", effort: "default" }); const setDraft = (next: StartOptions | ((prev: StartOptions) => StartOptions)) => (draft = typeof next === "function" ? (next as (prev: StartOptions) => StartOptions)(draft) : next);
     return h(NewSessionTab, { active: active, ...props, get draft() { return draft; }, get onDraft() { return setDraft; }, modes: ["default", "acceptEdits"] });
   }
   const show = (active: boolean) => act(async () => root.render(Tab({ active: active })));
@@ -289,8 +297,8 @@ it("the project chip is an app-styled popup: picking a project sets the draft cw
     return [...document.querySelectorAll<HTMLElement>("[role=option]")];
   };
   let options = await names();
-  expect(options.map((o) => o.textContent)).toEqual(["Aa/p/a", "Bb/p/b"]);
-  options[1]!.click(); await settle();
+  expect(options.map((o) => squash(o.textContent))).toEqual(["Aa/p/a", "Bb/p/b"]);
+  await pick(options[1]!);
   expect(onCwd).toHaveBeenCalledWith("/p/b");
   expect(onOpenProject).not.toHaveBeenCalled();
   await names();
@@ -396,7 +404,7 @@ it("GH-684: an OpenCode draft fetches the agents of its folder, shows build, and
   expect(onStart).toHaveBeenCalledWith("/p/a", expect.objectContaining({ engine: "opencode", agent: "plan", mode: "default" }), { text: "hi", images: [] });
   // The same list feeds the `@` picker: the subagent is a row, picking it inserts `@explore `.
   await type(box, "@ex");
-  expect([...el.querySelectorAll('[data-testid="mention-agent"]')].map((r) => r.textContent)).toEqual(["@exploreFast read-only search"]);
+  expect([...el.querySelectorAll('[data-testid="mention-agent"]')].map((r) => squash(r.textContent))).toEqual([squash("@exploreFast read-only search")]);
 });
 
 it("an OpenCode draft preselects the first agent of the list (OpenCode's default agent), not Build", async () => {
@@ -414,7 +422,7 @@ it("GH-684: an OpenCode draft shows the agent chooser with Build before the list
   // A project change asks again; that answer fails: the chooser stays and offers Retry.
   await rerender({ cwd: "/p/b" });
   expect(chooser().textContent).toContain("Build");
-  const rows = () => [...document.querySelectorAll<HTMLElement>("[role=option]")].map((o) => o.textContent);
+  const rows = () => [...document.querySelectorAll<HTMLElement>("[role=option]")].map((o) => collapse(o.textContent));
   const open = async () => {
     chooser().click(); await settle();
     return rows();
@@ -423,7 +431,7 @@ it("GH-684: an OpenCode draft shows the agent chooser with Build before the list
   await vi.waitFor(async () => {
     expect(await open()).toEqual(["Build", "Retry loading agents"]);
   });
-  [...document.querySelectorAll<HTMLElement>("[role=option]")][1]!.click(); await settle();
+  await pick([...document.querySelectorAll<HTMLElement>("[role=option]")][1]!);
   await vi.waitFor(async () => {
     expect(await open()).toEqual(["Build", "Plan"]);
   });
@@ -469,10 +477,10 @@ it("Run session in lists the chosen project's worktrees inside the roots; a pick
   expect(chip().getAttribute("aria-label")).toBe("Primary worktree, Run session in");
   expect(chip().textContent).toContain("Primary worktree");
   chip().click(); await settle();
-  expect(options().map((o) => o.textContent)).toEqual(["Primary worktree", "feature-x"]);
+  expect(options().map((o) => collapse(o.textContent))).toEqual(["Primary worktree", "feature-x"]);
   expect(options()[1]!.title).toBe("/p/a-wt");
   expect(document.querySelector('[data-slot="select-label"]')?.textContent).toBe("Run session in");
-  options()[1]!.click(); await settle();
+  await pick(options()[1]!);
   expect(onCwd).toHaveBeenCalledWith("/p/a-wt");
   await rerender({ cwd: "/p/a-wt" });
   expect(chip().textContent).toContain("feature-x");
@@ -480,7 +488,7 @@ it("Run session in lists the chosen project's worktrees inside the roots; a pick
   expect(box.placeholder).toBe("Ask Claude in a · feature-x…");
   el.querySelector<HTMLElement>('[data-testid="project-chip"]')!.click(); await settle();
   // The worktree popup may still be unmounting: the project popup's items are what counts.
-  const texts = options().map((o) => o.textContent);
+  const texts = options().map((o) => squash(o.textContent));
   expect(texts).toContain("Aa/p/a");
   expect(texts).not.toContain("a-wt");
   await type(box, "hi");
@@ -495,7 +503,7 @@ it("a project without linked worktrees inside the roots has no Run session in ch
   await rerender({ cwd: "/p/b" });
   expect(el.querySelector('[data-testid="worktree-chip"]')).toBeNull();
   el.querySelector<HTMLElement>('[data-testid="project-chip"]')!.click(); await settle();
-  expect(options().map((o) => o.textContent)).toEqual(["Aa/p/a", "Bb/p/b"]);
+  expect(options().map((o) => squash(o.textContent))).toEqual(["Aa/p/a", "Bb/p/b"]);
 });
 
 it("Run session in offers New worktree, also for a repository with only its main checkout; picking it calls onNewWorktree with the project", async () => {
@@ -505,8 +513,8 @@ it("Run session in offers New worktree, also for a repository with only its main
   const chip = el.querySelector<HTMLElement>('[data-testid="worktree-chip"]')!;
   expect(chip.textContent).toContain("Primary worktree");
   chip.click(); await settle();
-  expect(options().map((o) => o.textContent)).toEqual(["Primary worktree", "New worktree"]);
-  document.querySelector<HTMLElement>('[data-testid="new-worktree-item"]')!.click(); await settle();
+  expect(options().map((o) => collapse(o.textContent))).toEqual(["Primary worktree", "New worktree"]);
+  await pick(document.querySelector<HTMLElement>('[data-testid="new-worktree-item"]')!);
   expect(onNewWorktree).toHaveBeenCalledWith("/p/a");
   expect(onCwd).not.toHaveBeenCalled();
 });
@@ -515,7 +523,7 @@ it("while the worktree is being created the first prompt is held: 'Creating work
   const onStart = vi.fn(async () => {});
   const wts = { "/p/a": [{ path: "/p/a", branch: "main", main: true }, { path: "/p/a-wt", branch: "worktree-x", main: false }] };
   const { el, box, rerender } = await render({ projects: ["/p/a"], worktrees: wts, onNewWorktree: () => {}, worktreeJob: {}, onStart });
-  expect(el.querySelector('[data-testid="external-turn"]')?.textContent).toBe("Creating worktree…");
+  expect(collapse(el.querySelector('[data-testid="external-turn"]')?.textContent)).toBe("Creating worktree…");
   await type(box, "hi");
   await key(box, { key: "Enter" });
   expect(onStart).not.toHaveBeenCalled();
@@ -568,7 +576,7 @@ it("engine chip is first in the chip row, labelled, and starts at the given engi
   const { el } = await render({ engine: "opencode" });
   const chip = el.querySelector<HTMLElement>('[data-testid="engine-chip"]')!;
   expect(chip.getAttribute("aria-label")).toBe("Engine: OpenCode");
-  expect(chip.textContent).toMatch(/^EngineOpenCode/);
+  expect(squash(chip.textContent)).toMatch(/^EngineOpenCode/);
   expect(chip.compareDocumentPosition(el.querySelector('[data-testid="project-chip"]')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(chip.className).toContain("max-md:h-11!");
 });
@@ -582,8 +590,8 @@ it("keyboard opens the engine chip and picks OpenCode; effort picker hides, sess
   chip.focus(); await settle();
   await key(chip, { key: "ArrowDown" });
   const item = document.querySelector<HTMLElement>('[data-testid="engine-opencode"]')!;
-  expect(item.textContent).toBe("OpenCode");
-  item.click(); await settle();
+  expect(collapse(item.textContent)).toBe("OpenCode");
+  await pick(item);
   expect(chip.getAttribute("aria-label")).toBe("Engine: OpenCode");
   expect(el.querySelector('[data-testid="effort-select"]')).toBeNull();
   await type(box, "hi");

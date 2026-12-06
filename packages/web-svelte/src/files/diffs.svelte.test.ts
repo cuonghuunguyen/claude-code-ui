@@ -4,8 +4,6 @@ import { act, createRoot, settle } from "@/lib/test-root.svelte.ts";
 import { afterEach, expect, it, vi } from "vitest";
 import InputDiff from "@/transcript/tool-card-input-diff.svelte";
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const el = document.createElement("div");
 document.body.append(el);
 const root = createRoot(el);

@@ -1,6 +1,6 @@
 // @module-tag user-visible
 // Ported from packages/web/src/addon-render.test.tsx by scripts/codemods/react-test-to-svelte.ts.
-import { WithContext, act, constant, createRoot, h, settle, textSnippet } from "@/lib/test-root.svelte.ts";
+import { WithContext, act, constant, createRoot, h, settle, type Element as El } from "@/lib/test-root.svelte.ts";
 import { afterEach, expect, it } from "vitest";
 import type { AddonInfo, Part } from "@claude-ui/protocol";
 import MessageResponse from "./message-response.svelte";
@@ -19,13 +19,13 @@ const addon = {
 } as AddonInfo;
 const state = { addons: [addon], picks: {}, log: new Map() };
 
-// Every root is unmounted and its queued work flushed before the file ends: a React task left in the scheduler runs after jsdom is torn down ("window is not defined").
+// Every root is unmounted and its queued work flushed before the file ends: a task left in the scheduler runs after jsdom is torn down ("window is not defined").
 const roots: ReturnType<typeof createRoot>[] = [];
 afterEach(async () => {
   await roots.splice(0).forEach((r) => r.unmount()); await settle();
   document.body.innerHTML = "";
 });
-async function mount(node: React.ReactNode) {
+async function mount(node: El) {
   const el = document.createElement("div");
   document.body.append(el);
   const root = createRoot(el);
@@ -37,7 +37,7 @@ const click = (e: Element | null) => act(async () => void (e as HTMLElement).cli
 
 it("a fence claimed by an addon renders AddonBlock with a show-raw button; raw shows the code", async () => {
   const el = await mount(
-    h(WithContext, { setup: () => AddonsContext.set(constant(state)), child: h(MessageResponse, { mode: "static", children: textSnippet("```example\nhello addon\n```") }) }),
+    h(WithContext, { setup: () => AddonsContext.set(constant(state)), child: h(MessageResponse, { mode: "static", children: "```example\nhello addon\n```" }) }),
   );
   expect(el.querySelector('[data-testid="addon-block"]')?.getAttribute("data-addon")).toBe("example");
   // Not near the viewport here (no IntersectionObserver): no frame yet.
@@ -50,7 +50,7 @@ it("a fence claimed by an addon renders AddonBlock with a show-raw button; raw s
 
 it("a fence nobody claims stays the built-in block", async () => {
   const el = await mount(
-    h(WithContext, { setup: () => AddonsContext.set(constant(state)), child: h(MessageResponse, { mode: "static", children: textSnippet("```other\nplain text\n```") }) }),
+    h(WithContext, { setup: () => AddonsContext.set(constant(state)), child: h(MessageResponse, { mode: "static", children: "```other\nplain text\n```" }) }),
   );
   expect(el.querySelector('[data-testid="addon-block"]')).toBeNull();
 });

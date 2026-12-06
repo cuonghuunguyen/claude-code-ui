@@ -7,7 +7,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import RetryRow from "./retry-row.svelte";
 import { retryCountdown, retryTime } from "@web/retry-countdown.ts";
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 let el: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;

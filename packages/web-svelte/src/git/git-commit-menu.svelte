@@ -42,14 +42,14 @@
 </script>
 
 {#snippet row(label: string, argv: string[] | undefined, why: string | undefined, id: string, pick: () => void, danger = false)}
-  <ContextMenuItem class={cn(ITEM, ROW, danger && "text-destructive")} disabled={busy || !argv} onclick={pick} title={!argv ? why : undefined} data-testid={id}>
+  <ContextMenuItem class={cn(ITEM, ROW, danger && "text-destructive")} disabled={busy || !argv} onclick={() => !busy && argv && pick()} title={!argv ? why : undefined} data-testid={id}>
     <span>{label}</span>
     {#if !argv && why}<span class="text-muted-foreground text-xs">{why}</span>{/if}
   </ContextMenuItem>
 {/snippet}
 <!-- An item with no daemon request behind it: `off` disables it and shows `why`. -->
 {#snippet item(label: string, id: string, off: boolean, why: string | undefined, pick: () => void)}
-  <ContextMenuItem class={cn(ITEM, ROW)} disabled={busy || off} onclick={pick} title={off ? why : undefined} data-testid={id}>
+  <ContextMenuItem class={cn(ITEM, ROW)} disabled={busy || off} onclick={() => !busy && !off && pick()} title={off ? why : undefined} data-testid={id}>
     <span>{label}</span>
     {#if off && why}<span class="text-muted-foreground text-xs">{why}</span>{/if}
   </ContextMenuItem>

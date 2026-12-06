@@ -30,7 +30,7 @@ afterEach(async () => {
   narrow = false;
 });
 const flush = () => act(async () => void (await new Promise((r) => setTimeout(r, 0))));
-async function show(p: Partial<Parameters<typeof RepoSelector>[0]> = {}) {
+async function show(p: Record<string, unknown> = {}) {
   const onSelect = vi.fn();
   root.render(RepoSelector, { list: list, selected: sub, onSelect: onSelect, ...p }); await settle();
   return onSelect;

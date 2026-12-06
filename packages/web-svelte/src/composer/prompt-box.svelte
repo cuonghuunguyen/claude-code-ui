@@ -682,7 +682,7 @@
       onmouseup={syncCaret}
       oncompositionstart={() => (composing = true)}
       oncompositionend={() => (composing = false)}
-      onblur={() => (composing = false)}
+      onfocusout={() => (composing = false)}
       {onkeydown}
       {onpaste}
     ></textarea>

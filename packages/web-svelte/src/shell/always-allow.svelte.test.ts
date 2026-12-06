@@ -3,6 +3,7 @@
 import { WithContext, act, createRoot, h as hx, settle } from "@/lib/test-root.svelte.ts";
 import { afterEach, expect, it, vi } from "vitest";
 import ToolCard from "@/transcript/tool-card.svelte";
+import InlineWithStep from "./always-allow-test-inline.svelte";
 import { AllowDeniedContext, AlwaysAllowDeniedContext, LocalSettingsFileContext } from "@/lib/context.ts";
 import type { ToolCall } from "@web/store.ts";
 
@@ -22,12 +23,29 @@ const call = (over: Partial<ToolCall> = {}): ToolCall =>
 const el = document.createElement("div");
 document.body.append(el);
 const root = createRoot(el);
-afterEach(() => act(() => root.render(null)));
+let lastHas: { always: boolean } | undefined;
+afterEach(() => {
+  lastHas = undefined;
+  return act(() => root.render(null));
+});
 
-const render = (c: ToolCall, always?: Always, allow: (id: string) => Promise<unknown> = async () => {}, file?: () => Promise<string>) =>
-  act(async () =>
-    root.render(WithContext, { setup: () => AllowDeniedContext.set(allow), child: hx(WithContext, { setup: () => AlwaysAllowDeniedContext.set(always), child: hx(WithContext, { setup: () => LocalSettingsFileContext.set(file), child: hx(ToolCard, { call: c }) }) }) }),
+// A context value is set once per mount (not reactive). The handlers are called through `current`, so a new handler needs no new mount; only
+// whether a handler exists changes what the card shows, and that needs a fresh mount.
+const current: { always?: Always; allow: (id: string) => Promise<unknown>; file?: () => Promise<string> } = { allow: async () => {} };
+const render = async (c: ToolCall, always?: Always, allow: (id: string) => Promise<unknown> = async () => {}, file?: () => Promise<string>) => {
+  Object.assign(current, { always, allow, file });
+  if (!lastHas || lastHas.always !== !!always) await act(() => root.render(null));
+  lastHas = { always: !!always };
+  await act(async () =>
+    root.render(WithContext, {
+      setup: () => AllowDeniedContext.set((id) => current.allow(id)),
+      child: hx(WithContext, {
+        setup: () => AlwaysAllowDeniedContext.set(always && ((id, scope) => current.always!(id, scope))),
+        child: hx(WithContext, { setup: () => LocalSettingsFileContext.set(() => (current.file ?? (() => Promise.reject(new Error("no file"))))()), child: hx(ToolCard, { call: c }) }),
+      }),
+    }),
   );
+};
 const q = (id: string) => el.querySelector<HTMLElement>(`[data-testid="${id}"]`);
 const click = (id: string) => act(async () => void q(id)!.click());
 
@@ -49,7 +67,7 @@ it("a denied step inside an inline task shows the reason but no Allow and retry 
   const h = async () => {};
   const inlineCall = { type: "tool_call", id: "i1", toolUseId: "i1", tool: "mcp__claude-ui__inline_task", input: { text: "x" }, status: "running" } as ToolCall;
   const step = call({ id: "s1", toolUseId: "s1", parentId: "i1" });
-  root.render(WithContext, { setup: () => AllowDeniedContext.set(h), child: hx(WithContext, { setup: () => AlwaysAllowDeniedContext.set(async () => {}), child: hx(ToolCard, { call: inlineCall, awaiting: true, run: { steps: hx(ToolCard, { call: step }), stepCount: 1, hasParts: true } }) }) }); await settle();
+  root.render(WithContext, { setup: () => AllowDeniedContext.set(h), child: hx(WithContext, { setup: () => AlwaysAllowDeniedContext.set(async () => {}), child: hx(InlineWithStep, { inlineCall, step }) }) }); await settle();
   expect(el.textContent).toContain("[Git Destructive]");
   expect(q("allow-and-retry")).toBeNull();
   expect(q("always-allow")).toBeNull();

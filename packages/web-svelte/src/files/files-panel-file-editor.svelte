@@ -129,8 +129,12 @@
   const top = $derived(repo ? repoDir(cwd, repo.rel) : undefined);
   const rel = $derived(top ? relPath(path, top).replaceAll("\\", "/") : undefined);
   const text = $derived(!!active && !active.media);
+  // A value of its own: typing replaces `active` (the draft) but not the disk version, and must not run the blame again.
+  const mtime = $derived(active?.mtime);
+  // The `path` prop is an expression of the parent's state: reading it directly would rerun the effect for any change of that state.
+  const pathKey = $derived(path);
   $effect(() => {
-    const deps = [annotate, path, active?.mtime, top, rel, text];
+    const deps = [annotate, pathKey, mtime, top, rel, text];
     void deps;
     return untrack(() => {
       annotateNotice = undefined;

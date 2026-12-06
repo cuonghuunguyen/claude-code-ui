@@ -1,14 +1,13 @@
 // @module-tag user-visible
 // Ported from packages/web/src/toolbar-agents.test.tsx by scripts/codemods/react-test-to-svelte.ts.
 // GH-684: an OpenCode session offers its agents (build, plan, custom) in a chooser of their own, next to the permission chooser.
-import { act, createRoot, settle } from "@/lib/test-root.svelte.ts";
+import { act, collapse, createRoot, settle } from "@/lib/test-root.svelte.ts";
 import { type ComponentProps } from "svelte";
 import { afterEach, expect, it, vi } from "vitest";
 import { ALL_CAPABILITIES, type EngineCapabilities } from "@claude-ui/protocol";
 import PromptToolbar from "./toolbar.svelte";
 import { agentLabel, nextAgent } from "@web/toolbar-logic.ts";
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 globalThis.ResizeObserver ??= class {
   observe() {}
   unobserve() {}
@@ -64,13 +63,16 @@ it("GH-684: before the list arrives the chooser shows the current agent; after a
   const a = await render({ agentList: undefined, agent: "build", onAgent });
   expect(a.byId("agent-select")!.textContent).toContain("Build");
   a.byId("agent-select")!.click(); await settle();
-  expect(options().map((o) => o.textContent)).toEqual(["Build"]);
+  expect(options().map((o) => collapse(o.textContent))).toEqual(["Build"]);
   document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await settle();
   unmount();
   const b = await render({ agentList: [], agent: "plan", agentsFailed: true, onRetryAgents, onAgent });
   expect(b.byId("agent-select")!.textContent).toContain("Plan");
   b.byId("agent-select")!.click(); await settle();
-  expect(options().map((o) => o.textContent)).toEqual(["Plan", "Retry loading agents"]);
+  expect(options().map((o) => collapse(o.textContent))).toEqual(["Plan", "Retry loading agents"]);
+  // bits-ui selects an item on pointerup.
+  options()[1]!.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerType: "mouse" }));
+  options()[1]!.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, cancelable: true, button: 0, pointerType: "mouse" }));
   options()[1]!.click(); await settle();
   expect(onRetryAgents).toHaveBeenCalledTimes(1);
   expect(onAgent).not.toHaveBeenCalled();

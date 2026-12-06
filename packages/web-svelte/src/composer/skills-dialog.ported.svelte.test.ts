@@ -50,14 +50,14 @@ async function render(handlers: Record<string, Handler> = {}, commands = COMMAND
   let setOpen!: (o: boolean) => void;
   let setChanged!: (n: number) => void;
   function Host() {
-    let open = $state(true); const set = (next: any | ((prev: any) => any)) => (open = typeof next === "function" ? (next as (prev: any) => any)(open) : next);
-    let changed = $state(0); const setN = (next: any | ((prev: any) => any)) => (changed = typeof next === "function" ? (next as (prev: any) => any)(changed) : next);
+    let open = $state(true); const set = (next: boolean) => (open = next);
+    let changed = $state(0); const setN = (next: number) => (changed = next);
     setOpen = set;
     setChanged = setN;
-    return hx(SkillsDialog, { get open() { return open; }, cwd: "/p", sessionId: "s1", commands: commands, request: request as never, onRun: (r) => runs.push(r), get onClose() { return () => set(false); }, get changed() { return changed; }, ...props });
+    return hx(SkillsDialog, { get open() { return open; }, cwd: "/p", sessionId: "s1", commands: commands, request: request as never, onRun: (r: unknown) => runs.push(r), get onClose() { return () => set(false); }, get changed() { return changed; }, ...props });
   }
   root = createRoot(el);
-  root!.render(Host({})); await settle();
+  root!.render(Host()); await settle();
   const q = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
   const all = (id: string) => [...document.querySelectorAll<HTMLElement>(`[data-testid="${id}"]`)];
   const text = () => q("skills-dialog")?.textContent ?? "";

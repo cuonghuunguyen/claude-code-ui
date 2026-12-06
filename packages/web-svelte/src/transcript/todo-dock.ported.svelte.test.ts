@@ -1,6 +1,6 @@
 // @module-tag user-visible
 // Ported from packages/web/src/todo-dock.test.tsx by scripts/codemods/react-test-to-svelte.ts.
-import { act, createRoot, settle } from "@/lib/test-root.svelte.ts";
+import { act, collapse, createRoot, settle } from "@/lib/test-root.svelte.ts";
 import type { TodoItem } from "@claude-ui/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import TodoDock from "./todo-dock.svelte";
@@ -26,7 +26,7 @@ describe("TodoDock", () => {
     expect(toggle().getAttribute("aria-expanded")).toBe("true");
     const rows = [...el.querySelectorAll<HTMLElement>("[role=listitem]")];
     // Status is announced as text, not only by the aria-hidden mark and strikethrough.
-    expect(rows.map((r) => [r.dataset.status, r.textContent])).toEqual([
+    expect(rows.map((r) => [r.dataset.status, collapse(r.textContent)])).toEqual([
       ["completed", "Completed: Inspect"],
       ["in_progress", "In progress: Change b"],
       ["pending", "Pending: Test"],
@@ -39,6 +39,8 @@ describe("TodoDock", () => {
     expect(el.querySelector('[data-testid="todo-preview"]')).toBeNull();
     toggle().click(); await settle();
     expect(toggle().getAttribute("aria-expanded")).toBe("false");
+    // bits-ui keeps the content until its close animation is over (a timer in jsdom).
+    await new Promise((r) => setTimeout(r, 50));
     expect(el.querySelector("[role=listitem]")).toBeNull();
     expect(el.querySelector('[data-testid="todo-preview"]')?.textContent).toBe("Change b");
     // Chevron down while open, up while collapsed (OpenCode).

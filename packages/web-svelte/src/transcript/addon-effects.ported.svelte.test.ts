@@ -8,7 +8,6 @@ import { AddonApiContext, AddonsContext } from "@/lib/context.ts";
 import { capFrames, effectDpr, watchdog, whenMatches, type EffectSpec } from "@web/addon-effects.ts";
 import AddonEffects from "./addon-effects.svelte";
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const BASE = `/addon/${"a".repeat(32)}/fx/`;
 const addon = (effects: AddonEffect[], approved = ["ui.effect"]): AddonInfo =>
   ({ name: "fx", source: { kind: "local", path: "/x" }, approved, state: "enabled", base: BASE, manifest: { name: "fx", version: "1", description: "", capabilities: ["ui.effect"], themes: [], views: [], commands: [], renderers: [], effects } }) as AddonInfo;

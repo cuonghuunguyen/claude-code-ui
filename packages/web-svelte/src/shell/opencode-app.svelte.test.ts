@@ -106,8 +106,12 @@ it("an OpenCode session asks for its models once and again after a provider chan
   expect(el.querySelector('[data-testid="plan-meter"]')).not.toBeNull();
 });
 
+// A click on the trigger toggles the popup: it opens it only when it is closed.
 const pickerOpen = async () => {
-  document.querySelector<HTMLElement>('[data-testid="session-model"]')!.dispatchEvent(new MouseEvent("click", { bubbles: true })); await settleDom();
+  // The picker of the shown session: a visited tab stays mounted, hidden.
+  const trigger = [...document.querySelectorAll<HTMLElement>('[data-testid="session-model"]')].find((e) => !e.closest(".hidden, [hidden], [style*='display: none']"))!;
+  if (trigger.getAttribute("aria-expanded") !== "true") trigger.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  await settleDom();
   await settle();
 };
 

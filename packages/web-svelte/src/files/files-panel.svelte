@@ -212,8 +212,10 @@
     requestAnimationFrame(() => void tree?.reveal(dir, true, isDir));
   }
   // Reveal in Files (GH-399): the tree shows the file of a tab.
+  // Keyed on the number alone: the same request handed in again as a new object does not reveal twice.
+  const revealSeq = $derived(revealPath?.seq);
   $effect(() => {
-    void revealPath?.seq;
+    void revealSeq;
     untrack(() => {
       if (!revealPath) return;
       revealFolder(revealPath.path, !!revealPath.dir);

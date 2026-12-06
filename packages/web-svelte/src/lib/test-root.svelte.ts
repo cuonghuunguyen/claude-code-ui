@@ -11,7 +11,7 @@ type AnyComponent = Component<any>;
 export type Element = { component: AnyComponent; props: Record<string, unknown> };
 
 /** A component with its props, for a later `render` (the JSX element `<X {...props} />`). */
-export const h = (component: AnyComponent, props: Record<string, unknown> = {}): Element => ({ component, props });
+export const h = (component: AnyComponent, props: object = {}): Element => ({ component, props: props as Record<string, unknown> });
 /** React's createElement for a test: children become a text snippet. */
 export const createElement = (component: AnyComponent, props?: Record<string, unknown> | null, ...children: unknown[]): Element =>
   h(component, children.length ? { ...props, children: textSnippet(children.join("")) } : (props ?? {}));
@@ -36,7 +36,13 @@ export const settle = async () => {
 /** Runs `fn`, then flushes Svelte's effects: synchronously for a sync `fn`, after its promise and `settle()` for an async one. */
 export function act<T>(fn?: () => T): Promise<Awaited<T>> {
   const r = fn?.();
-  if (r instanceof Promise) return r.then(async (v: Awaited<T>) => (await settle(), v));
+  if (r instanceof Promise) {
+    const p = r as unknown as Promise<Awaited<T>>;
+    return p.then(async (v): Promise<Awaited<T>> => {
+      await settle();
+      return v;
+    });
+  }
   flushSync();
   return settle().then(() => r as Awaited<T>);
 }
@@ -70,7 +76,7 @@ function reactiveProps(initial: Record<string, unknown>) {
 }
 
 export type Root = {
-  render(component: AnyComponent | Element | null | undefined, props?: Record<string, unknown>): void;
+  render(component: AnyComponent | Element | null | undefined, props?: object): void;
   unmount(): void;
 };
 
@@ -86,7 +92,7 @@ export function createRoot(container: globalThis.Element): Root {
   };
   return {
     render(c, props) {
-      const el: Element | null = c == null ? null : "component" in c ? (c as Element) : { component: c as AnyComponent, props: props ?? {} };
+      const el: Element | null = c == null ? null : "component" in c ? (c as Element) : { component: c as AnyComponent, props: (props ?? {}) as Record<string, unknown> };
       if (!el) return stop();
       if (current?.component === el.component) {
         current.replace({ child: el });
@@ -104,7 +110,7 @@ export function createRoot(container: globalThis.Element): Root {
 }
 
 /** Mounts `el` into the document and returns its HTML (react-dom/server's renderToStaticMarkup for a test). */
-export function renderToStaticMarkup(el: Element | AnyComponent, props?: Record<string, unknown>): string {
+export function renderToStaticMarkup(el: Element | AnyComponent, props?: object): string {
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
   root.render(el, props);

@@ -1,12 +1,11 @@
 // @module-tag user-visible
 // Ported from packages/web/src/graph-tab.test.tsx by scripts/codemods/react-test-to-svelte.ts.
-import { act, createRoot, htmlSnippet, settle } from "@/lib/test-root.svelte.ts";
+import { act, createRoot, settle } from "@/lib/test-root.svelte.ts";
 import { afterEach, expect, it, vi } from "vitest";
 import type { connect } from "@web/client.ts";
 import GraphTab from "./graph-tab.svelte";
 import { forgetRepoChoices, getRepoChoice, setRepoChoice } from "@web/repo-choice.ts";
 
-vi.mock("@pierre/diffs/react", () => ({ MultiFileDiff: () => htmlSnippet("<div data-testid=\"pierre-diff\"></div>") /* TODO(codemod): JSX <div> */ }));
 window.matchMedia = ((query: string) => ({ matches: false, media: query, addEventListener() {}, removeEventListener() {} })) as never;
 Element.prototype.scrollTo = function (this: Element, o?: ScrollToOptions | number) {
   this.scrollTop = typeof o === "object" ? (o.top ?? 0) : 0;
@@ -25,7 +24,7 @@ Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: tru
 const el = document.createElement("div");
 document.body.append(el);
 const root = createRoot(el);
-afterEach(() => (forgetRepoChoices(), localStorage.clear(), act(() => root.render(null))));
+afterEach(() => (forgetRepoChoices(), localStorage.clear(), (shown = false), act(() => root.render(null))));
 const flush = () => act(async () => void (await new Promise((r) => setTimeout(r, 0))));
 const hash = (i: number) => i.toString(16).padStart(40, "0");
 type Req = { type: string; cwd?: string; [k: string]: unknown };
@@ -40,8 +39,29 @@ function fake(repos: object[] = [{ path: "/p/repo", rel: "repo", kind: "nested" 
   });
   return Object.assign({ request, onFsChanged: () => () => {} } as unknown as ReturnType<typeof connect>, { sent });
 }
+const noFiles: string[] = [];
+// Getter props: a later mount only changes what changed (as a parent passing props one by one does), it does not touch the other props.
+let theClient = $state.raw<ReturnType<typeof fake>>();
+let theHidden = $state(false);
+let theRepoKey = $state<string | undefined>();
+let shown = false;
 const mount = async (c: ReturnType<typeof fake>, hidden: boolean, repoKey: string | undefined = "/p") => {
-  root.render(GraphTab, { client: c, cwd: "/p", hidden: hidden, connected: true, openFiles: [], seq: 0, repoKey: repoKey }); await settle();
+  theClient = c;
+  theHidden = hidden;
+  theRepoKey = repoKey;
+  if (!shown) {
+    shown = true;
+    root.render(GraphTab, {
+      get client() { return theClient!; },
+      cwd: "/p",
+      get hidden() { return theHidden; },
+      connected: true,
+      openFiles: noFiles,
+      seq: 0,
+      get repoKey() { return theRepoKey; },
+    });
+  }
+  await settle();
   await flush();
 };
 

@@ -89,10 +89,13 @@
   /** xterm's own scrollbar: dragging it scrolls, the selection stays, so the menu stays (GH-762). */
   const onScrollbar = (el: Element) => !!el.closest(".xterm .scrollbar");
 
+  // Values of their own: `id` is the keyed row's field and `client` the shell's expression, which notify when the list is read again even if the value is the same (a reconnect must not open a new xterm).
+  const idKey = $derived(id);
+  const clientKey = $derived(client);
   $effect(() => {
     const el = box;
-    client;
-    id;
+    clientKey;
+    idKey;
     if (!el) return;
     return untrack(() => {
       // OpenCode terminal.tsx options.
