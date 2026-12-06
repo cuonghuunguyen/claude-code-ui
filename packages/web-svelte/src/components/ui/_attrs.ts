@@ -58,7 +58,8 @@ const VARS =
 
 /** Props for the Base UI "Positioner" element (bits-ui wrapper div): class, data-side/align and the Base UI CSS variables (`--transform-origin`, `--available-height`, `--anchor-width` ...). */
 export function positionerAttrs(wrapperProps: Attrs, popupProps: Attrs, className?: string): Attrs {
-  const style = typeof wrapperProps.style === "string" ? wrapperProps.style : "";
+  // bits-ui copies the popup's computed z-index into the wrapper's inline style (`auto` when the popup sets none); Base UI lets the Positioner class decide.
+  const style = typeof wrapperProps.style === "string" ? wrapperProps.style.replace(/(^|;)\s*z-index\s*:[^;]*/g, "$1") : "";
   return { ...wrapperProps, ...placement(popupProps), ...(className ? { class: className } : {}), style: `${style};${VARS}` };
 }
 

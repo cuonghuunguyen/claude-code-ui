@@ -20,7 +20,8 @@
       ),
     }}
     <div {...attrs}>
-      <span class="flex flex-1 shrink-0 gap-2 whitespace-nowrap">{@render children?.()}</span>
+      <!-- A div like React's ItemText: the `*:[span]:last:items-center` rule of the row must not match it. -->
+      <div class="flex flex-1 shrink-0 gap-2 whitespace-nowrap">{@render children?.()}</div>
       {#if selected}
         <span class="pointer-events-none absolute right-2 flex size-4 items-center justify-center" data-checked=""><Check class="pointer-events-none" /></span>
       {/if}

@@ -43,8 +43,7 @@
   <div class="flex flex-wrap items-center gap-2">
     <StatusIcon status={p.status} />
     <button type="button" class="min-w-0 flex-1 rounded-sm text-left text-[13px] {open ? '' : 'line-clamp-1'} {RING}" aria-expanded={open} onclick={() => (open = !open)} title={excerpt ?? t("app.discussion.wholeReply")}>
-      <span class="font-[530]">{n}. </span>
-      {excerpt ? `“${excerpt}”` : t("app.discussion.wholeReply")}
+      <span class="font-[530]">{`${n}. `}</span>{excerpt ? `“${excerpt}”` : t("app.discussion.wholeReply")}
     </button>
     <span class="text-[11px] text-muted-foreground">{t(`app.discussion.status.${p.status}`)}</span>
     {#if edited}<Badge variant="secondary">{t("app.discussion.edited")}</Badge>{/if}

@@ -594,6 +594,9 @@
   {/if}
   <ImageStrip {images} onRemove={(i: number) => (images = images.filter((_: string, j: number) => j !== i))} />
   <PasteChips {text} {pastes} onRemove={removeChip} onExpand={expandChip} />
+  <!-- React renders "@" and the name as two text nodes; one node shapes the glyphs at other sub-pixel offsets (parity). -->
+  {#snippet at()}@{/snippet}
+  {#snippet slash()}/{/snippet}
   {#if pickerOpen && !matches?.length}
     <ul id="command-picker" role="listbox" aria-label={tr(agentRows.length ? "app.prompt.agentsAndFiles" : "app.palette.groupFiles")} data-testid="mention-picker" class="absolute inset-x-0 bottom-full max-h-72 overflow-y-auto rounded-lg border bg-popover p-1 font-mono text-sm shadow-md">
       {#each agentRows as a, i (`agent:${a.name}`)}
@@ -610,7 +613,7 @@
           onclick={() => pick(i)}
         >
           <BrainIcon aria-hidden="true" class="size-4 shrink-0 text-muted-foreground" />
-          <span class="shrink-0">@{a.name}</span>
+          <span class="shrink-0">{@render at()}{a.name}</span>
           {#if a.description}<span class="truncate font-sans text-muted-foreground">{a.description}</span>{/if}
         </li>
       {/each}
@@ -626,7 +629,7 @@
           onmouseenter={() => (selected = i)}
           onclick={() => pick(i)}
         >
-          <span class="truncate">@{p}</span>
+          <span class="truncate">{@render at()}{p}</span>
         </li>
       {/each}
     </ul>
@@ -645,15 +648,15 @@
           onclick={() => pick(i)}
         >
           <span class="shrink-0 font-mono">
-            /{c.name}
-            {#if c.argumentHint}<span class="ml-1 text-muted-foreground">{c.argumentHint}</span>{/if}
+            {@render slash()}{c.name}{#if c.argumentHint}<span class="ml-1 text-muted-foreground">{c.argumentHint}</span>{/if}
           </span>
           <span class="truncate text-muted-foreground">{c.description}</span>
         </li>
       {/each}
     </ul>
   {/if}
-  <div class="relative flex flex-col rounded-xl border bg-card shadow-sm focus-within:ring-2 focus-within:ring-ring/50 {treeOver || treeRing ? 'ring-2 ring-ring' : ''} {lift ? '-mt-11' : ''}" data-testid="prompt-box" data-part="prompt-box">
+  <!-- React moves focus into an open select menu (no ring); bits-ui keeps it on the trigger inside the box, so an open trigger drops the ring. -->
+  <div class="relative flex flex-col rounded-xl border bg-card shadow-sm focus-within:ring-2 focus-within:ring-ring/50 has-[button[aria-expanded=true]]:focus-within:ring-0 {treeOver || treeRing ? 'ring-2 ring-ring' : ''} {lift ? '-mt-11' : ''}" data-testid="prompt-box" data-part="prompt-box">
     {#if !bash}<MarkdownToolbar bind:input {disabled} />{/if}
     {#if bash}
       <span data-testid="bash-mode" aria-hidden="true" class="pointer-events-none absolute top-4 left-4 font-mono text-sm text-muted-foreground pointer-coarse:text-base">!</span>
