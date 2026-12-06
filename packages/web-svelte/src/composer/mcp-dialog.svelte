@@ -31,11 +31,12 @@
   import Banner from "@/components/app/config-dialog-banner.svelte";
   import ConfigDialog from "@/components/app/config-dialog.svelte";
   import { Button } from "@/components/ui/button";
-  import { t } from "@/lib/runes/i18n.svelte";
+  import { locale as localeRune, t } from "@/lib/runes/i18n.svelte";
   import AddServer from "./mcp-dialog-add-server.svelte";
   import Remove from "./mcp-dialog-remove.svelte";
   import StatusBadge from "./mcp-dialog-status-badge.svelte";
 
+  const loc = localeRune(); // the @web/mcp.ts helpers read the language without a rune: the template re-runs them on a change
   const DOCS = "https://code.claude.com/docs/en/mcp";
 
   type Busy = { server: string; action: McpAction | "remove" };
@@ -298,7 +299,7 @@
       {#each groups as [scope, list] (scope)}
         <div class="flex flex-col gap-px">
           <p class="my-1.5 px-3 text-[13px] text-muted-foreground leading-4" data-testid="mcp-scope">
-            {scopeLabel(scope)} ({list.length})
+            {(loc.locale, scopeLabel(scope))} ({list.length})
           </p>
           {#each list as s (s.name)}
             <div
@@ -342,7 +343,7 @@
         {t("session.mcpDialog.back")}
       </Button>
       {@render banners()}
-      {#if !error && cur.error}<Banner kind="error">{errorLine(cur.error)}</Banner>{/if}
+      {#if !error && cur.error}<Banner kind="error">{(loc.locale, errorLine(cur.error))}</Banner>{/if}
       <div class="flex min-w-0 max-w-full items-center gap-2">
         <h3 class="min-w-0 truncate font-medium text-[15px]">{cur.name}</h3>
         <StatusBadge status={cur.status} />
@@ -356,7 +357,7 @@
             onclick={() => run[a](cur.name)}
             data-testid={`mcp-${a}`}
           >
-            {actionLabel(a, busy?.server === cur.name && busy.action === a)}
+            {(loc.locale, actionLabel(a, busy?.server === cur.name && busy.action === a))}
           </Button>
         {/each}
         {#if canRemove(cur, config)}
@@ -365,7 +366,7 @@
           {/key}
         {/if}
       </div>
-      {#if removeGap(cur, config)}<p class="text-muted-foreground text-sm" data-testid="mcp-remove-gap">{removeGap(cur, config)}</p>{/if}
+      {#if removeGap(cur, config)}<p class="text-muted-foreground text-sm" data-testid="mcp-remove-gap">{(loc.locale, removeGap(cur, config))}</p>{/if}
       {#if waiting === cur.name && cur.status !== "connected"}
         <div class="flex w-full flex-col gap-2 rounded-md bg-secondary/60 p-3 text-sm" data-testid="mcp-auth-wait">
           <div class="flex flex-wrap items-center gap-2">
@@ -402,7 +403,7 @@
           {/if}
         </div>
       {/if}
-      {#if authGap(cur, config)}<p class="text-muted-foreground text-sm" data-testid="mcp-auth-gap">{authGap(cur, config)}</p>{/if}
+      {#if authGap(cur, config)}<p class="text-muted-foreground text-sm" data-testid="mcp-auth-gap">{(loc.locale, authGap(cur, config))}</p>{/if}
       {#if cur.status === "connected" && config?.gaps.mcpTools && !cur.tools?.length}<p class="text-muted-foreground text-sm" data-testid="mcp-tools-gap">{config.gaps.mcpTools}</p>{/if}
       {#if cur.status === "connected" && !!cur.tools?.length}
         <button type="button" class="text-muted-foreground text-sm hover:text-foreground max-md:min-h-11" onclick={() => (showTools = !showTools)} aria-expanded={showTools} data-testid="mcp-tools-toggle">

@@ -2,7 +2,7 @@
 // Wire: `{...kb.trigger}` on the opener, `onOpenChange={kb.onOpenChange}` / `onOpenChangeComplete={kb.onOpenChangeComplete}` on the menu root, `bind:this={kb.popup}` on the popup.
 export function keyboardOpen() {
   let kb = false;
-  let popup: HTMLElement | null = null;
+  let popup = $state.raw<HTMLElement | null>(null);
   // Shift+F10 / the Menu key: browsers differ in the contextmenu event they send after it (button, coordinates), so the key itself is the sign.
   let hint = false;
   return {

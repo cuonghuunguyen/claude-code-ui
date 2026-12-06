@@ -1,3 +1,4 @@
+<!-- Port of React streamdown 2.7 (Apache-2.0, Copyright Vercel, Inc.). Modified: Svelte instead of React. See THIRD_PARTY_NOTICES.md. -->
 <script lang="ts">
   // React Streamdown's mermaid block: header, actions (download SVG/PNG/MMD, copy, fullscreen), the chart.
   import { portal } from "./portal";
@@ -6,7 +7,7 @@
   import SdMermaidChart from "./sd-mermaid-chart.svelte";
   import { buttonOn, downloadName, kindOn, lockScroll, MarkdownRenderContext, saveFile, SD_TEXT } from "./context";
   import { ACTION_BTN, ACTIONS, ACTIONS_POS, BLOCK, BLOCK_HEADER, BLOCK_LANG, MENU_ITEM } from "./elements";
-  import { renderMermaid, svgToPng } from "./mermaid-svg";
+  import { cleanSvg, renderMermaid, svgToPng } from "./mermaid-svg";
 
   let { chart }: { chart: string } = $props();
   const r = MarkdownRenderContext.get();
@@ -29,10 +30,15 @@
     if (format === "mmd") return saveFile(`${name}.mmd`, chart, "text/plain");
     const plugin = r.plugins.mermaid;
     if (!plugin) return;
-    const res = await renderMermaid(plugin, chart, r.mermaid?.config, true);
-    if (!res.ok) return;
-    if (format === "svg") saveFile(`${name}.svg`, res.svg, "image/svg+xml");
-    else saveFile(`${name}.png`, await svgToPng(res.svg), "image/png");
+    try {
+      const res = await renderMermaid(plugin, chart, r.mermaid?.config, true);
+      if (!res.ok) return;
+      const svg = cleanSvg(res.svg);
+      if (format === "svg") saveFile(`${name}.svg`, svg, "image/svg+xml");
+      else saveFile(`${name}.png`, await svgToPng(svg), "image/png");
+    } catch {
+      // React Streamdown reports a failed download through onError and shows nothing.
+    }
   }
 
   let full = $state(false);

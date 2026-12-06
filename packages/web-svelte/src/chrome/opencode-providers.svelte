@@ -5,6 +5,7 @@
   import { safeAuthUrl } from "@web/mcp.ts";
   import ConfirmDialog from "@/components/app/session-actions-confirm-dialog.svelte";
   import { Button } from "@/components/ui/button";
+  import { focusOnMount } from "@/lib/focus-on-mount";
   import { t } from "@/lib/runes/i18n.svelte";
   import { INPUT as input, initial, shown, split, type Fail, type Phase } from "./opencode-providers.ts";
 
@@ -332,8 +333,7 @@
             {:else}
               <label class="flex flex-col gap-1">
                 <span class="text-sm">{t("settings.opencode.providers.code")}</span>
-                <!-- svelte-ignore a11y_autofocus -->
-                <input autofocus bind:value={code} autocomplete="off" spellcheck={false} class={input} {...errProps("code", "opencode-code-error")} data-testid="settings-opencode-oauth-code" />
+                <input {@attach focusOnMount} bind:value={code} autocomplete="off" spellcheck={false} class={input} {...errProps("code", "opencode-code-error")} data-testid="settings-opencode-oauth-code" />
                 {#if err("code")}
                   <span id="opencode-code-error" role="alert" class="text-destructive text-xs">{err("code")}</span>
                 {/if}

@@ -18,6 +18,7 @@ import { brotliCompressSync, constants } from "node:zlib";
 // GH-1134: first load budget +9_000 B: the sidebar search with @ filters that the sidebar needs at load (search box, chips, tag parser, the groupByCwd filter matching, the English strings; first load 2,389,974 B). The suggestion list logic (names, values, narrowing) is the lazy chunk session-suggest, fetched on the first `@`.
 // GH-1153: first load budget +1_000 B: the hook/logic split for the Svelte port (`*-react.ts` hooks, `*-logic.ts` pure parts) adds about 640 B of chunk
 // import/export glue; the set of first-load modules is the old one plus the split files (no lazy module came back), first load 2,391,492 B.
+// The entry chunk itself: +2,817 B raw and +1,022 B brotli against the merge base (930,596 / 238,668 -> 933,413 / 239,690 B), inside the raw 940,000 and brotli 240,000 budgets (310 B brotli left).
 export const BUDGET = { raw: 940_000, br: 240_000, initial: 2_392_000 };
 
 export function entryOf(dist) {

@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { expect, test } from "@playwright/test";

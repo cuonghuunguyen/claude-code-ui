@@ -1,3 +1,4 @@
+<!-- Port of React streamdown 2.7 (Apache-2.0, Copyright Vercel, Inc.). Modified: Svelte instead of React. See THIRD_PARTY_NOTICES.md. -->
 <script lang="ts">
   // React Streamdown `MarkdownImg`: a wrapper with the image, a hover overlay and a download button; a pulse box while the URL streams.
   import type { Element } from "hast";

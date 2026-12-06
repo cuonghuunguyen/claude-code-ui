@@ -1,3 +1,4 @@
+<!-- Port of React streamdown 2.7 (Apache-2.0, Copyright Vercel, Inc.). Modified: Svelte instead of React. See THIRD_PARTY_NOTICES.md. -->
 <script lang="ts">
   // React Streamdown `CodeBlockCopyButton`: copies `code`, a check for 2 s, disabled while the text streams.
   import SdIcon from "./sd-icon.svelte";

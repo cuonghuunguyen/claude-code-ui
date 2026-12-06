@@ -28,7 +28,7 @@
   import ConfigDialog from "@/components/app/config-dialog.svelte";
   import Switch from "@/components/app/switch.svelte";
   import { Button } from "@/components/ui/button";
-  import { t } from "@/lib/runes/i18n.svelte";
+  import { locale as localeRune, t } from "@/lib/runes/i18n.svelte";
   import IconButton from "./plugins-dialog-icon-button.svelte";
   import Official from "./plugins-dialog-official.svelte";
   import Section from "./plugins-dialog-section.svelte";
@@ -188,6 +188,7 @@
   type Pending = { id: string; what: "enabling" | "disabling" | "uninstalling" };
   let pending = $state.raw<Pending[]>([]);
   const pendingOf = (id: string) => pending.find((x) => x.id === id)?.what;
+  const loc = localeRune(); // the @web/plugins.ts helpers read the language without a rune: the template re-runs them on a change
   const PENDING_TEXT = $derived({ enabling: t("session.pluginsDialog.enabling"), disabling: t("session.pluginsDialog.disabling"), uninstalling: t("session.pluginsDialog.uninstalling") });
   const pend = async (id: string, what: Pending["what"], msg: Request) => {
     if (busy.has(id)) return;
@@ -303,7 +304,7 @@
       ] as const
     ).filter(([id]) => id === "plugins" || !gaps.marketplaces),
   );
-  const failureView = $derived(failure && failureDialog(failure.kind, failure.plugin.id));
+  const failureView = $derived((loc.locale, failure && failureDialog(failure.kind, failure.plugin.id)));
 </script>
 
 {#snippet status(text: string)}
@@ -385,7 +386,7 @@
               {#if p.mcpServers?.length}
                 <div class="flex flex-wrap gap-1">
                   {#each p.mcpServers as s (s)}
-                    {@const c = chipOf(p.id, s, servers)}
+                    {@const c = (loc.locale, chipOf(p.id, s, servers))}
                     <span title={c.title} class="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-muted-foreground text-xs ring-1 ring-border" data-testid="plugin-mcp">
                       <span aria-hidden="true" class={cn("size-1.5 rounded-full", CHIP[c.status] ?? "bg-faint/50")}></span>
                       {s}
@@ -432,7 +433,7 @@
             <div class="flex min-w-0 flex-1 flex-col gap-1">
               <div class="flex flex-wrap items-baseline gap-x-2">
                 <span class="min-w-0 font-medium text-[13px] [overflow-wrap:anywhere]">{p.name}</span>
-                {#if p.installCount > 0}<span class="text-muted-foreground text-xs">{t("session.pluginsDialog.installs", { n: formatInstalls(p.installCount) })}</span>{/if}
+                {#if p.installCount > 0}<span class="text-muted-foreground text-xs">{t("session.pluginsDialog.installs", { n: (loc.locale, formatInstalls(p.installCount)) })}</span>{/if}
               </div>
               {#if p.description}<p class="text-muted-foreground text-xs leading-4">{p.description}</p>{/if}
               <p class="flex items-center gap-1 text-muted-foreground text-xs">
@@ -449,7 +450,7 @@
               {/if}
               {#if picking === p.pluginId}
                 <div class="mt-1 flex flex-col gap-1.5" data-testid="plugin-scopes">
-                  <p class="rounded-md bg-warning/10 px-3 py-2 text-xs leading-4">{trustWarning()}</p>
+                  <p class="rounded-md bg-warning/10 px-3 py-2 text-xs leading-4">{(loc.locale, trustWarning())}</p>
                   {#each INSTALL_SCOPES as s (s.scope)}
                     <button
                       type="button"
@@ -517,10 +518,10 @@
               <span class="min-w-0 break-all text-muted-foreground text-xs">
                 {#if link}
                   <a href={link} target="_blank" rel="noopener noreferrer" class="underline-offset-4 hover:text-foreground hover:underline">
-                    {marketplaceText(m)}
+                    {(loc.locale, marketplaceText(m))}
                   </a>
                 {:else}
-                  {marketplaceText(m)}
+                  {(loc.locale, marketplaceText(m))}
                 {/if}
               </span>
             </div>

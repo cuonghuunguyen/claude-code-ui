@@ -13,6 +13,7 @@
   import Banner from "@/components/app/config-dialog-banner.svelte";
   import Switch from "@/components/app/switch.svelte";
   import { Button } from "@/components/ui/button";
+  import { focusOnMount } from "@/lib/focus-on-mount";
   import { t } from "@/lib/runes/i18n.svelte";
   import Caps from "./addons-dialog-caps.svelte";
   import Description from "./addons-dialog-description.svelte";
@@ -313,7 +314,7 @@
     {#if confirmRemove === a.name}
       <div class="flex flex-wrap items-center gap-2" data-testid="addons-remove-confirm">
         <span class="text-sm">{t("addons.confirmUninstall", { name: a.name })}</span>
-        <Button variant="destructive" class="max-md:h-11" autofocus onclick={() => void uninstall(a.name)} data-testid="addons-remove">
+        <Button variant="destructive" class="max-md:h-11" {@attach focusOnMount} onclick={() => void uninstall(a.name)} data-testid="addons-remove">
           {t("addons.remove")}
         </Button>
         <Button variant="secondary" class="max-md:h-11" onclick={() => (confirmRemove = undefined)}>

@@ -88,3 +88,8 @@ it("an image that cannot be decoded shows the decode error", async () => {
     globalThis.Image = orig;
   }
 });
+
+it("opens with the name field focused", async () => {
+  const { q: find } = await setup();
+  expect(document.activeElement).toBe(find("label-name"));
+});

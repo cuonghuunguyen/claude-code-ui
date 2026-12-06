@@ -33,7 +33,7 @@ export function createSend(app: App): SendSlice {
   let rewindTo = $state.raw<string>();
   let revealHit = $state.raw<{ sessionId: string; hit: SearchHit; query: string }>();
   let revealRun = $state.raw<{ sessionId: string; callId: string }>();
-  let newPrompt: HTMLTextAreaElement | null = null;
+  let newPrompt = $state.raw<HTMLTextAreaElement | null>(null);
   /** A session whose first prompt failed: the retry from the new-session tab sends to it instead of creating another. */
   let unprompted: FirstSendState = {};
   /** GH-281: the new-session tab's uploads belong to this token until session.create claims them; the next draft gets a new one. */

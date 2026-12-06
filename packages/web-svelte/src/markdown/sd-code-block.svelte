@@ -1,3 +1,4 @@
+<!-- Port of React streamdown 2.7 (Apache-2.0, Copyright Vercel, Inc.). Modified: Svelte instead of React. See THIRD_PARTY_NOTICES.md. -->
 <script lang="ts">
   // React Streamdown `CodeBlock` (container, header, actions, body): plain lines at once, shiki tokens once the code plugin answers.
   import type { HighlightResult } from "@streamdown/code";

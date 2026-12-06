@@ -7,6 +7,7 @@
   import LabelIcon from "@/components/app/label-icon.svelte";
   import { Button } from "@/components/ui/button";
   import { DialogBackdrop, DialogPopup, DialogPortal, DialogTitle } from "@/components/ui/dialog";
+  import { focusOnMount } from "@/lib/focus-on-mount";
   import { t } from "@/lib/runes/i18n.svelte";
 
   type Props = {
@@ -128,8 +129,7 @@
     >
       <label class="flex flex-col gap-1 text-sm">
         {t("label.name")}
-        <!-- svelte-ignore a11y_autofocus -->
-        <input bind:value={name} placeholder={fallbackName} maxlength={LABEL_NAME_MAX} autofocus class={INPUT} data-testid="label-name" />
+        <input bind:value={name} placeholder={fallbackName} maxlength={LABEL_NAME_MAX} {@attach focusOnMount} class={INPUT} data-testid="label-name" />
       </label>
       <fieldset class="flex flex-col gap-2">
         <legend class="pb-1 text-sm">{t("label.icon")}</legend>

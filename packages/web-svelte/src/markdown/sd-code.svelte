@@ -1,3 +1,4 @@
+<!-- Port of React streamdown 2.7 (Apache-2.0, Copyright Vercel, Inc.). Modified: Svelte instead of React. See THIRD_PARTY_NOTICES.md. -->
 <script lang="ts">
   // A fenced code block (React Streamdown `MarkdownCode`, block branch): a fence renderer for its language first, then mermaid, else the code block.
   import type { Element } from "hast";

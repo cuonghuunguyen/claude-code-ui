@@ -31,6 +31,13 @@ export function fixedSize(svg: string): string {
   return svg.replace(open, tag);
 }
 
+/** The `<svg>` re-serialized as XML (React Streamdown's download step): mermaid emits HTML (`<br>`) that an SVG file or image decoder rejects. */
+export function cleanSvg(svg: string): string {
+  if (typeof DOMParser === "undefined" || typeof XMLSerializer === "undefined") return svg;
+  const el = new DOMParser().parseFromString(svg, "text/html").querySelector("svg");
+  return el ? new XMLSerializer().serializeToString(el) : svg;
+}
+
 /** Renders `chart`; the error message on failure. */
 export async function renderMermaid(plugin: DiagramPlugin, chart: string, config: MermaidConfig | undefined, fullscreen: boolean): Promise<{ ok: true; svg: string; size: ReturnType<typeof svgSize> } | { ok: false; error: string }> {
   try {

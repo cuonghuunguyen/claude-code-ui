@@ -1,8 +1,11 @@
+<!-- Port of React streamdown 2.7 (Apache-2.0, Copyright Vercel, Inc.). Modified: Svelte instead of React. See THIRD_PARTY_NOTICES.md. -->
 <script lang="ts">
   // React Streamdown `Mermaid` + `PanZoom`: renders when near the viewport, fits the width (height capped at min(70vh, 40rem)), wheel/drag/buttons zoom and pan.
   import { cn } from "@web/lib/utils";
   import SdIcon from "./sd-icon.svelte";
   import { MarkdownRenderContext } from "./context";
+  import type { DiagramPlugin } from "@streamdown/mermaid";
+  import type { MermaidConfig } from "mermaid";
   import { renderMermaid, type svgSize } from "./mermaid-svg";
 
   let { chart, fullscreen = false, showControls = true, class: className }: { chart: string; fullscreen?: boolean; showControls?: boolean; class?: string } = $props();
@@ -24,13 +27,13 @@
   });
 
   let busy = false;
-  let wanted: string | undefined;
+  let wanted: { chart: string; plugin: DiagramPlugin; config: MermaidConfig | undefined } | undefined;
   $effect(() => {
     const plugin = r.plugins.mermaid;
     const config = r.mermaid?.config;
     if (!near) return;
     if (!plugin) return void (error = "Mermaid plugin not available. Please add the mermaid plugin to enable diagram rendering.");
-    wanted = chart;
+    wanted = { chart, plugin, config };
     if (busy) return;
     void (async () => {
       busy = true;
@@ -38,9 +41,9 @@
       error = null;
       try {
         while (wanted !== undefined) {
-          const c = wanted;
+          const job = wanted;
           wanted = undefined;
-          const res = await renderMermaid(plugin, c, config, fullscreen);
+          const res = await renderMermaid(job.plugin, job.chart, job.config, fullscreen);
           if (res.ok) ((svg = res.svg), (size = res.size));
           else if (wanted === undefined) error = res.error;
         }

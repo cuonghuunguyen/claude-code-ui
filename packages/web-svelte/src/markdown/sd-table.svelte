@@ -1,3 +1,4 @@
+<!-- Port of React streamdown 2.7 (Apache-2.0, Copyright Vercel, Inc.). Modified: Svelte instead of React. See THIRD_PARTY_NOTICES.md. -->
 <script lang="ts">
   // React Streamdown `MarkdownTable`: the wrapper with copy (Markdown/CSV/TSV), download (CSV/Markdown) and fullscreen, the scrolling table.
   import type { Element } from "hast";
