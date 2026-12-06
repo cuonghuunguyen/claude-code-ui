@@ -27,7 +27,7 @@ Everything after `--` goes to `playwright test`. Environment:
 | `E2E_SCRATCH` | Where run folders go (default `<tmp>/claude-ui-e2e`) |
 | `E2E_EVIDENCE_DIR` | Where `Then I capture` screenshots go (default `<run>/evidence`) |
 | `E2E_PORT` | Daemon port (default: a free one; never 4280 or the port of your own daemon) |
-| `E2E_SKIP_BUILD=1` | Skip the `packages/web` build at the start (the daemon serves `packages/web/dist`) |
+| `E2E_SKIP_BUILD=1` | Skip the `packages/web-svelte` build at the start (the daemon serves `packages/web-svelte/dist`) |
 | `E2E_KEEP=1` | Keep the run folder after a passing run |
 
 ## What a run does
@@ -76,7 +76,7 @@ playwright-cli -s=tw-XXXXXX step-over                           # or: resume
 
 ## Reconnect burst harness (GH-760)
 
-Not part of `npm test` or the Cucumber suite: a phone reconnecting over a slow link to a daemon with hundreds of sessions. Needs `npm run build` first (the daemon serves `packages/web/dist`) and `npx playwright install chromium`.
+Not part of `npm test` or the Cucumber suite: a phone reconnecting over a slow link to a daemon with hundreds of sessions. Needs `npm run build` first (the daemon serves `packages/web-svelte/dist`) and `npx playwright install chromium`.
 
 ```sh
 npx tsx packages/e2e/perf/reconnect-burst.ts [--sessions 300 --live 40 --tabs 8 --cpu 6 --kbps 1000 --reconnects 10 --quiet 0 --reload 0 --stream --port 4321 --label run --report-dir <dir> --ping-ms 15000]

@@ -39,7 +39,7 @@
     "access": "public"
   },
   "scripts": {
-    "build": "npm run build -w @claude-ui/web && node scripts/build.mjs",
+    "build": "npm run build -w @claude-ui/web-svelte && node scripts/build.mjs",
     "prepack": "npm run build",
     "pack-check": "node scripts/pack-check.mjs"
   },

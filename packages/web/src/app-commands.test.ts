@@ -4,7 +4,7 @@ import { expect, it, vi } from "vitest";
 import { ALL_CAPABILITIES, type SessionListItem } from "@claude-ui/protocol";
 import { appCommands, shortcutFor, type CommandContext } from "./app-commands.ts";
 import { CLEANUP_RULES, RULE_LABEL, type CleanupMenu, type CleanupRule } from "./tab-cleanup.ts";
-import type { PaletteItem } from "./palette.tsx";
+import type { PaletteItem } from "./palette-types.ts";
 import { KEYS } from "./shortcuts.ts";
 import { bind, resetAll } from "./keymap.ts";
 

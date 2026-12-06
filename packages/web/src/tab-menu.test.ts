@@ -1,6 +1,5 @@
 // @module-tag user-visible
 // @vitest-environment jsdom
-import type { KeyboardEvent } from "react";
 import { expect, it, vi } from "vitest";
 import { openContextMenuFromKey, tabMenuSections } from "./tab-menu.ts";
 
@@ -52,7 +51,7 @@ it("GH-359 Shift+F10 and the ContextMenu key dispatch contextmenu at the bottom-
   el.getBoundingClientRect = () => ({ left: 10, bottom: 40 }) as DOMRect;
   const seen = vi.fn();
   el.addEventListener("contextmenu", (ev) => seen((ev as MouseEvent).clientX, (ev as MouseEvent).clientY));
-  const key = (init: Partial<KeyboardEvent>) => ({ key: "", shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, preventDefault: vi.fn(), stopPropagation: vi.fn(), ...init }) as unknown as KeyboardEvent<HTMLElement>;
+  const key = (init: Partial<KeyboardEvent>) => ({ key: "", shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, preventDefault: vi.fn(), stopPropagation: vi.fn(), ...init }) as unknown as Parameters<typeof openContextMenuFromKey>[0];
   expect(openContextMenuFromKey(key({ key: "F10", shiftKey: true }), el)).toBe(true);
   expect(openContextMenuFromKey(key({ key: "ContextMenu" }), el)).toBe(true);
   expect(seen.mock.calls).toEqual([[10, 40], [10, 40]]);

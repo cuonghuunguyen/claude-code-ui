@@ -7,14 +7,14 @@ import { relative } from "node:path";
 
 /** Changed file (path from the repo root) → test files that depend on it without importing it. Keep in step with tests that read repo files. */
 const COMPANIONS: { when: RegExp; tests: string[] }[] = [
-  // Scan the source text of every component.
-  { when: /^packages\/web\/src\/.*(?<!\.test)\.tsx$/, tests: ["packages/web/src/i18n-hardcoded.test.ts", "packages/web/src/addon-parts.test.ts"] },
+  // Scan the source text of every Svelte component.
+  { when: /^packages\/web-svelte\/src\/.*\.svelte$/, tests: ["packages/web/src/addon-parts.test.ts"] },
   // Read tokens.css (the theme and palette checks).
   {
     when: /^packages\/web\/src\/.*\.css$/,
-    tests: ["code-palette.test.ts", "code-theme.test.ts", "theme.test.ts", "addon-parts.test.ts", "retry-row.test.tsx", "tabs-bar.test.tsx"].map((f) => `packages/web/src/${f}`),
+    tests: ["code-palette.test.ts", "code-theme.test.ts", "theme.test.ts", "addon-parts.test.ts"].map((f) => `packages/web/src/${f}`),
   },
-  { when: /^packages\/web\/(index\.html|public\/)/, tests: ["packages/web/src/manifest.test.ts"] },
+  { when: /^packages\/(web-svelte\/index\.html|web\/public\/)/, tests: ["packages/web/src/manifest.test.ts"] },
   // Start the daemon's main.ts (daemon and protocol code) as a child process.
   { when: /^packages\/(daemon|protocol)\/src\//, tests: ["packages/daemon/test/ctl.test.ts", "packages/daemon/test/side-coexist.test.ts"] },
   // Runs exit-log.ts in a child process.

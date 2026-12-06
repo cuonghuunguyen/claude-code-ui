@@ -1,5 +1,7 @@
 # Porting the React app to Svelte 5
 
+> Historical (GH-1153): the React app and `packages/web-parity` are removed; Svelte is the only web app (docs/adr/0016). Read the React source at the commit before that change (`git show <commit>:packages/web/src/<file>.tsx`). The rules below describe how the port was done.
+
 Svelte target: `packages/web-svelte`. React source of truth: `packages/web`. Goal: same pixels, same behaviour, faster streaming. Alias `@web` = `packages/web/src`, `@` = `packages/web-svelte/src`.
 
 ## Rules

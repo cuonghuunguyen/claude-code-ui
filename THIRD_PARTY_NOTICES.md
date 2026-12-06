@@ -339,7 +339,7 @@ The Apache License 2.0 text of Tokyo Night (folke/tokyonight.nvim):
 
 ## shadcn/ui
 
-`packages/web/src/components/ui/*` and `packages/web-svelte/src/components/ui/*` (the Svelte port on bits-ui) are derived from shadcn/ui (https://github.com/shadcn-ui/ui), modified.
+`packages/web-svelte/src/components/ui/*` (on bits-ui) are derived from shadcn/ui (https://github.com/shadcn-ui/ui), modified.
 
 ```
 MIT License
@@ -491,7 +491,7 @@ limitations under the License.
 
 ## AI Elements
 
-`packages/web/src/components/ai-elements/*` and `packages/web-svelte/src/components/ai-elements/*` (the Svelte port) are derived from AI Elements (https://github.com/vercel/ai-elements), modified.
+`packages/web-svelte/src/components/ai-elements/*` (ported from the React components, which were removed in GH-1153) are derived from AI Elements (https://github.com/vercel/ai-elements), modified.
 
 ```
 Copyright 2023 Vercel, Inc.

@@ -6,17 +6,21 @@ import { PARTS } from "@claude-ui/protocol";
 import { expect, it } from "vitest";
 
 const dir = new URL(".", import.meta.url);
-const sources = readdirSync(dir, { recursive: true }).map(String).filter((f) => /\.tsx$/.test(f) && !/\.test\./.test(f));
+// The UI is the Svelte app: its components write `data-part="x"` `data-part={cond ? "x" : undefined}` or an attribute object entry.
+const uiDir = new URL("../../web-svelte/src/", import.meta.url);
+const sources = readdirSync(uiDir, { recursive: true }).map(String).filter((f) => /\.svelte$/.test(f));
 
-/** Every name a source writes as `data-part="x"` or `data-part={cond ? "x" : undefined}`. */
+/** Every name a source writes as `data-part="x"` `data-part={cond ? "x" : undefined}` or an attribute object entry. */
 function used(): Set<string> {
   const names = new Set<string>();
   for (const f of sources) {
-    const text = readFileSync(new URL(f, dir), "utf8");
+    const text = readFileSync(new URL(f, uiDir), "utf8");
     for (const m of text.matchAll(/data-part=(?:"([^"]+)"|\{([^}]*)\})/g)) {
       if (m[1]) names.add(m[1]);
       else for (const q of m[2]!.matchAll(/"([^"]+)"/g)) names.add(q[1]!);
     }
+    // A part set through an attribute object: `"data-part": cond ? "x" : undefined,`.
+    for (const m of text.matchAll(/"data-part":([^\n,]*)/g)) for (const q of m[1]!.matchAll(/"([^"]+)"/g)) names.add(q[1]!);
   }
   return names;
 }

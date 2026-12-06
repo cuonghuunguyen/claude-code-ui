@@ -1,8 +1,8 @@
-// Docs screenshots (npm run docs:shots): the web app's own Vite config (plugins, alias, define) with the shots folder as root, plus one
+// Docs screenshots (npm run docs:shots): the Svelte app's own Vite config (plugins, alias, define) with the shots folder as root, plus one
 // plugin that redirects every import of packages/web/src/client.ts to the fake daemon (packages/web/src/fake-client.ts).
 import { fileURLToPath } from "node:url";
 import { mergeConfig, type Plugin } from "vite";
-import web from "../../../packages/web/vite.config.ts";
+import web from "../../../packages/web-svelte/vite.config.ts";
 
 const here = (p: string) => fileURLToPath(new URL(p, import.meta.url)).replaceAll("\\", "/");
 const realClient = here("../../../packages/web/src/client.ts");
@@ -21,4 +21,4 @@ function fakeDaemon(): Plugin {
   };
 }
 
-export default mergeConfig(web, { root: here("./"), publicDir: here("../../../packages/web/public"), plugins: [fakeDaemon()], logLevel: "warn" });
+export default mergeConfig(web, { root: here("./"), plugins: [fakeDaemon()], logLevel: "warn" });

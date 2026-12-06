@@ -109,10 +109,10 @@ const { port, roots, lan, allowBypass, idleCloseMinutes, updateCheck, osNotify, 
 let hostname = cli.hostname;
 // ponytail: LAN addresses are read once at start; an address the network assigns later is refused until a restart.
 const lanIps = lan ? Object.values(networkInterfaces()).flat().filter((a) => a && a.family === "IPv4" && !a.internal && !a.address.startsWith("169.254.")).map((a) => a!.address) : [];
-// The installed package ships the web build as dist/web beside this file; a source checkout builds packages/web/dist.
+// The installed package ships the web build as dist/web beside this file; a source checkout builds packages/web-svelte/dist.
 const bundledWeb = new URL("./web", import.meta.url);
-// CLAUDE_UI_WEB_ROOT serves another build of the web app (the Svelte port in packages/web-svelte/dist) instead.
-const webRoot = process.env.CLAUDE_UI_WEB_ROOT ? resolve(process.env.CLAUDE_UI_WEB_ROOT) : fileURLToPath(existsSync(bundledWeb) ? bundledWeb : new URL("../../web/dist", import.meta.url));
+// CLAUDE_UI_WEB_ROOT serves another build of the web app instead.
+const webRoot = process.env.CLAUDE_UI_WEB_ROOT ? resolve(process.env.CLAUDE_UI_WEB_ROOT) : fileURLToPath(existsSync(bundledWeb) ? bundledWeb : new URL("../../web-svelte/dist", import.meta.url));
 const state = { uploadDir: defaultUploadsDir(), historyDir: join(configDir(), "history"), settingsFile: join(configDir(), "sessions.json"), opencodeAdaptersFile: join(configDir(), "opencode-adapters.json"), projects: createProjects({ file: join(configDir(), "projects.json") }), appSettings, secrets: createSecrets({ file: join(configDir(), "secrets.json") }) };
 
 // A Hub another computer's attach started here retires first (ADR 0009): a start of the user takes over, attached Hubs follow it. Ctrl-C while waiting

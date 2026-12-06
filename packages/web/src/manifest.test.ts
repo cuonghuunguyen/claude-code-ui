@@ -5,6 +5,8 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+// The page head lives in the Svelte app; the public assets stay in this package (the Svelte build serves them).
+const app = join(root, "..", "web-svelte");
 const pub = (name: string) => join(root, "public", name.replace(/^\//, ""));
 const read = (name: string) => readFileSync(pub(name), "utf8");
 const pngSize = (name: string) => {
@@ -18,7 +20,7 @@ const manifest = JSON.parse(read("manifest.webmanifest")) as Record<string, unkn
 
 describe("web app manifest", () => {
   it("matches the page's theme color", () => {
-    const html = readFileSync(join(root, "index.html"), "utf8");
+    const html = readFileSync(join(app, "index.html"), "utf8");
     const theme = /<meta name="theme-color" content="([^"]+)"/.exec(html)?.[1];
     expect(manifest.theme_color).toBe(theme);
     expect(manifest.background_color).toBe(theme);
@@ -44,7 +46,7 @@ describe("web app manifest", () => {
 });
 
 describe("page head", () => {
-  const html = readFileSync(join(root, "index.html"), "utf8");
+  const html = readFileSync(join(app, "index.html"), "utf8");
 
   it("has a 180x180 apple-touch-icon and the iOS standalone meta tags", () => {
     const href = /<link rel="apple-touch-icon" href="([^"]+)"/.exec(html)?.[1];
