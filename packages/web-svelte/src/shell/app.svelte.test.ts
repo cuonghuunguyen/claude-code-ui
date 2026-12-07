@@ -2880,6 +2880,18 @@ describe("GH-356 split view", () => {
     expect(stops.map((m) => m.sessionId)).toEqual([S2]);
   });
 
+  it("Esc stops only the shown tab's turn, not a running tab hidden behind it", { tags: ["regression"] }, async () => {
+    await remount(S2);
+    // Hidden tabs mount a frame later and stay mounted (display: none).
+    await act(async () => void (await new Promise((r) => requestAnimationFrame(r))));
+    expect(el.querySelector(`[data-session-id="${ID}"]`)).not.toBeNull();
+    for (const [i, id] of [ID, S2].entries()) { await emit({ type: "event", sessionId: id, seq: 1 + i, part: { type: "session_state", id: "session_state", state: "running" } }); await settleDom(); }
+    sent.length = 0;
+    await press({ key: "Escape" });
+    const stops = sent.filter((m) => m.type === "session.interrupt") as unknown as { sessionId: string }[];
+    expect(stops.map((m) => m.sessionId)).toEqual([S2]);
+  });
+
   it("Focus next split (Ctrl+Alt+ArrowUp) and the prefix key o move the focus between the splits' prompts", async () => {
     await remount(ID);
     await splitRight(S2);

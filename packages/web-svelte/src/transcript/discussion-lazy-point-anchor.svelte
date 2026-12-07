@@ -113,6 +113,7 @@
   {@render children()}
   {#if open && point && owner}
     <OutcomePopover
+      host={root}
       {point}
       rect={open.rect}
       discussion={owner}

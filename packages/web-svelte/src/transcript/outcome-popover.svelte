@@ -24,10 +24,12 @@
     onLeave?: () => void;
     /** Move focus into the card (a click or tap); a hover does not take the focus. */
     focusOnOpen?: boolean;
+    /** An element of the card's tab (the card itself is portaled to body): tells whether that tab is on screen. */
+    host?: Element;
   }
 
   /** The outcome of a Point over its highlight: status, outcome, Open discussion, Skip or Include. Esc closes. */
-  let { point: p, rect, discussion: d, request, onOpen, onClose, onNotice, keep, onLeave, focusOnOpen = true }: Props = $props();
+  let { point: p, rect, discussion: d, request, onOpen, onClose, onNotice, keep, onLeave, focusOnOpen = true, host }: Props = $props();
   let ref = $state<HTMLDivElement>();
   const coarse = !!window.matchMedia?.("(pointer: coarse)").matches;
 
@@ -38,6 +40,14 @@
     window.addEventListener("pointerdown", down, true);
     if (untrack(() => focusOnOpen)) ref?.focus();
     return () => (window.removeEventListener("keydown", key, true), window.removeEventListener("pointerdown", down, true));
+  });
+
+  // The card is portaled to body: when its tab is hidden (display: none, the tab stays mounted) the card would stay drawn over the shown tab, so it closes.
+  $effect(() => {
+    if (!host || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => host.checkVisibility?.() === false && onClose());
+    ro.observe(host);
+    return () => ro.disconnect();
   });
 
   const place = $derived(menuPosition(rect, { width: window.innerWidth, height: window.innerHeight }, true, 360));
