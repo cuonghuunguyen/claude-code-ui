@@ -32,3 +32,23 @@ ${code}
 };
 /** The download name: the file's own name for a file fence, else `visualization.html`. */
 export const fileName = (path: string) => path.split(/[\\/]/).pop() || "visualization.html";
+
+/** A map of at most 100 entries; the oldest goes first. */
+const bounded = <V>() => {
+  const m = new Map<string, V>();
+  return {
+    get: (k: string) => m.get(k),
+    set: (k: string, v: V) => {
+      m.delete(k);
+      m.set(k, v);
+      if (m.size > 100) m.delete(m.keys().next().value!);
+    },
+  };
+};
+/**
+ * Last height of a visualization by its HTML, and last text of a visualization file by folder and path. The timeline is virtualized: a block
+ * scrolled away is unmounted; remounted it opened at 48px (a file fence at its "drawing" line) and grew once drawn, moving the rows around it.
+ * With these it opens at its last size.
+ */
+export const lastHeight = bounded<number>();
+export const lastFile = bounded<string>();
