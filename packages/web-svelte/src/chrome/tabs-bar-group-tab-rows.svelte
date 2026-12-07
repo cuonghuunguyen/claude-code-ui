@@ -51,7 +51,7 @@
         rows.onClose(id);
       }}
     >
-      <TabLead {s} t={x} />
+      <TabLead {s} t={x} aligned />
       {#if x.titleLoading}<TitleSkeleton title={x.title} />{:else}<span class={cn("min-w-0 flex-1 truncate", id === rows.activeId && "font-medium")}>{x.title}</span>{/if}
       {#if label}<span class="text-muted-foreground text-xs leading-none">{label}</span>{/if}
     </Item>
