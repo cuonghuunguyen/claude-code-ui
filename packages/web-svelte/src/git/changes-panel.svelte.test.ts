@@ -278,6 +278,8 @@ it("a rewritten 20000-line file shows a large-diff notice at once; Load anyway d
   expect(q("large-diff")).toBeNull();
   // Virtualized: the loaded diff is drawn through the virtualizer (jsdom has no layout, so no row count to assert), not the plain renderer.
   expect(q("virtual-diff")).not.toBeNull();
+  // No wrapping: a wrapped row is taller than the virtualizer's estimate, and End / a scrollbar drag stop short of the last line.
+  await vi.waitFor(() => expect(document.querySelector("diffs-container")!.shadowRoot!.querySelector("pre")!.getAttribute("data-overflow")).toBe("scroll"));
 });
 
 it("a new tool result for file A reads A only, not every changed file", { tags: ["regression"] }, async () => {
