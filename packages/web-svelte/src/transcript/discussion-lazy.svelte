@@ -29,6 +29,7 @@
   const c = $derived(counts(d));
   // Whole-reply Points have no highlight: a chip each opens the same outcome card.
   const whole = $derived(d.points.filter((p) => !p.anchor));
+  let panel = $state<HTMLElement>();
   let pop = $state.raw<{ pointId: string; rect: DOMRect }>();
   const pointOpen = $derived(pop && d.points.find((p) => p.id === pop!.pointId));
   // One polite phrase per change: an outcome that became ready or failed.
@@ -50,7 +51,7 @@
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-<section role="group" aria-labelledby={head} tabindex={-1} data-discussion-panel={d.partId} class="my-2 flex scroll-mt-14 flex-col gap-2.5 rounded-[10px] border-[0.5px] border-border bg-muted p-3 outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-[2.5px] focus-visible:outline-ring">
+<section bind:this={panel} role="group" aria-labelledby={head} tabindex={-1} data-discussion-panel={d.partId} class="my-2 flex scroll-mt-14 flex-col gap-2.5 rounded-[10px] border-[0.5px] border-border bg-muted p-3 outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-[2.5px] focus-visible:outline-ring">
   <div class="flex flex-wrap items-center gap-2">
     <MessagesSquareIcon aria-hidden="true" class="size-4 shrink-0" />
     <span id={head} class="font-[530] text-[13px]">
@@ -91,6 +92,7 @@
   {/if}
   {#if pop && pointOpen}
     <OutcomePopover
+      host={panel}
       point={pointOpen}
       rect={pop.rect}
       discussion={d}

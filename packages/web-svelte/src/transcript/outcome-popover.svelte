@@ -24,16 +24,18 @@
     onLeave?: () => void;
     /** Move focus into the card (a click or tap); a hover does not take the focus. */
     focusOnOpen?: boolean;
+    /** An element of the card's tab (the card itself is portaled to body): tells whether that tab is on screen. */
+    host?: Element;
   }
 
   /** The outcome of a Point over its highlight: status, outcome, Open discussion, Skip or Include. Esc closes. */
-  let { point: p, rect, discussion: d, request, onOpen, onClose, onNotice, keep, onLeave, focusOnOpen = true }: Props = $props();
+  let { point: p, rect, discussion: d, request, onOpen, onClose, onNotice, keep, onLeave, focusOnOpen = true, host }: Props = $props();
   let ref = $state<HTMLDivElement>();
   const coarse = !!window.matchMedia?.("(pointer: coarse)").matches;
 
   $effect(() => {
     // In a hidden tab (display: none, the tab stays mounted) it closes without taking the Esc of the shown tab.
-    const key = (e: KeyboardEvent) => e.key === "Escape" && ((ref?.checkVisibility?.() ?? true) ? (e.stopPropagation(), onClose(true)) : onClose());
+    const key = (e: KeyboardEvent) => e.key === "Escape" && ((host?.checkVisibility?.() ?? true) ? (e.stopPropagation(), onClose(true)) : onClose());
     const down = (e: Event) => !ref?.contains(e.target as Node) && onClose();
     window.addEventListener("keydown", key, true);
     window.addEventListener("pointerdown", down, true);

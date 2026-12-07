@@ -99,13 +99,15 @@ it("a hover card closes on Escape and stays closed while the pointer rests on th
 it("a hover card left open in a hidden tab closes on Escape without taking the Escape from the shown tab", { tags: ["regression"] }, () => {
   vi.stubGlobal("matchMedia", (q: string) => ({ matches: /hover: hover|pointer: fine/.test(q), media: q, addEventListener() {}, removeEventListener() {} }));
   Range.prototype.getClientRects = () => [{ left: 0, top: 0, right: 200, bottom: 100, width: 200, height: 100 }] as unknown as DOMRectList;
+  // Spec-like checkVisibility: false when the element or an ancestor is display: none.
+  (Element.prototype as unknown as { checkVisibility: () => boolean }).checkVisibility = function (this: Element) { for (let n: Element | null = this; n; n = n.parentElement) if ((n as HTMLElement).style?.display === "none") return false; return true; };
   const el = render({ discussions: [disc(["option A"])] });
   el.querySelector("[data-discuss-part]")!.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 10, clientY: 10 }));
   advance(400);
   const card = () => document.querySelector<HTMLElement>('[data-testid="outcome-popover"]');
   expect(card()).not.toBeNull();
-  // The user switched tabs by keyboard: the card's tab is display: none.
-  card()!.checkVisibility = () => false;
+  // The user switched tabs by keyboard: the tab is display: none (the card is portaled to body, outside it).
+  el.style.display = "none";
   const shown = vi.fn();
   window.addEventListener("keydown", shown);
   document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
@@ -113,4 +115,5 @@ it("a hover card left open in a hidden tab closes on Escape without taking the E
   flushSync();
   expect(shown).toHaveBeenCalledTimes(1);
   expect(card()).toBeNull();
+  delete (Element.prototype as unknown as { checkVisibility?: unknown }).checkVisibility;
 });
