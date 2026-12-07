@@ -34,13 +34,20 @@
   const coarse = !!window.matchMedia?.("(pointer: coarse)").matches;
 
   $effect(() => {
-    // In a hidden tab (display: none, the tab stays mounted) it closes without taking the Esc of the shown tab.
-    const key = (e: KeyboardEvent) => e.key === "Escape" && ((host?.checkVisibility?.() ?? true) ? (e.stopPropagation(), onClose(true)) : onClose());
+    const key = (e: KeyboardEvent) => e.key === "Escape" && (e.stopPropagation(), onClose(true));
     const down = (e: Event) => !ref?.contains(e.target as Node) && onClose();
     window.addEventListener("keydown", key, true);
     window.addEventListener("pointerdown", down, true);
     if (untrack(() => focusOnOpen)) ref?.focus();
     return () => (window.removeEventListener("keydown", key, true), window.removeEventListener("pointerdown", down, true));
+  });
+
+  // The card is portaled to body: when its tab is hidden (display: none, the tab stays mounted) the card would stay drawn over the shown tab, so it closes.
+  $effect(() => {
+    if (!host || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => host.checkVisibility?.() === false && onClose());
+    ro.observe(host);
+    return () => ro.disconnect();
   });
 
   const place = $derived(menuPosition(rect, { width: window.innerWidth, height: window.innerHeight }, true, 360));
