@@ -280,6 +280,18 @@ it("a rewritten 20000-line file shows a large-diff notice at once; Load anyway d
   expect(q("virtual-diff")).not.toBeNull();
 });
 
+it("a loaded large diff assumes 24px rows below lg so its scroll height matches the rows", { tags: ["regression"], timeout: 20000 }, async () => {
+  const { VirtualizedFileDiff } = await import("@pierre/diffs");
+  const metrics = vi.spyOn(VirtualizedFileDiff.prototype, "setMetrics");
+  saveDiffMode("uncommitted");
+  const git = { status: REPO, diff: D([{ status: "M", path: "big.ts", added: 20000, removed: 20000 }]), at: { [`${BASE}:big.ts`]: lines(20000, "old") } };
+  await show(fakeClient({ "/p/big.ts": lines(20000, "new") }, git), []);
+  await click(q("load-large-diff"));
+  // The mocked matchMedia matches no min-width query: below lg.
+  await vi.waitFor(() => expect(metrics).toHaveBeenCalledWith(expect.objectContaining({ lineHeight: 24 })), { timeout: 10000 });
+  metrics.mockRestore();
+});
+
 it("a new tool result for file A reads A only, not every changed file", { tags: ["regression"] }, async () => {
   const disk: Record<string, string> = { "/p/a.ts": "a = 2\n", "/p/b.ts": "b = 2\n" };
   const client = fakeClient(disk);
