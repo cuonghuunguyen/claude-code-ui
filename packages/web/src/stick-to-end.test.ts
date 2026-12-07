@@ -4,7 +4,10 @@ import { afterEach, expect, it, vi } from "vitest";
 import { stickToEnd } from "./stick-to-end.ts";
 
 const callbacks: Array<() => void> = [];
+const offs: Array<() => void> = [];
 afterEach(() => {
+  for (const off of offs.splice(0)) off();
+  document.body.replaceChildren();
   callbacks.length = 0;
   vi.unstubAllGlobals();
 });
@@ -34,6 +37,7 @@ function box(scrollHeight: number, clientHeight: number) {
   Object.defineProperty(root, "scrollHeight", { get: () => size.scrollHeight });
   Object.defineProperty(root, "clientHeight", { get: () => size.clientHeight });
   const off = stickToEnd(root, document.createElement("div"));
+  offs.push(off);
   const scrollTo = (top: number) => {
     root.scrollTop = top;
     root.dispatchEvent(new Event("scroll"));
@@ -184,6 +188,18 @@ it("Cmd+Down is the End key and Cmd+Up the Home key on macOS", { tags: ["regress
   b.scrollTo(100000);
   b.grow(408000);
   expect(b.root.scrollTop).toBe(408000 - 800);
+});
+
+it("a text selection dragged down past the bottom edge (pointer moves while pressed) does not latch the end", { tags: ["regression"] }, () => {
+  const b = box(400000, 800);
+  document.body.append(b.root);
+  b.root.getBoundingClientRect = () => ({ bottom: 900 }) as DOMRect;
+  press(b.root, 100);
+  document.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientY: 500 }));
+  b.scrollTo(200000); // autoscroll
+  document.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, clientY: 899 }));
+  b.grow(450000);
+  expect(b.root.scrollTop).toBe(200000);
 });
 
 it("a click on the scrollbar arrow at the bottom is not a drag to the end", { tags: ["regression"] }, () => {

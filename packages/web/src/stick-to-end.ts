@@ -42,6 +42,10 @@ export function stickToEnd(root: HTMLElement, content: Element): () => void {
     leave();
     drag = undefined;
   };
+  // A native thumb drag sends no pointer move after its press (Chromium); a text selection drag, a pen or a touch does: those are not thumb drags.
+  const move = () => {
+    drag = undefined;
+  };
   const release = (e: PointerEvent) => {
     const d = drag;
     drag = undefined;
@@ -78,6 +82,7 @@ export function stickToEnd(root: HTMLElement, content: Element): () => void {
   const doc = root.ownerDocument;
   root.addEventListener("scroll", onScroll, { passive: true });
   doc.addEventListener("pointerdown", press, { capture: true, passive: true });
+  doc.addEventListener("pointermove", move, { capture: true, passive: true });
   doc.addEventListener("pointerup", release, { capture: true, passive: true });
   for (const type of ["wheel", "touchstart"]) doc.addEventListener(type, wheel, { capture: true, passive: true });
   doc.addEventListener("keydown", onKey, true);
@@ -85,6 +90,7 @@ export function stickToEnd(root: HTMLElement, content: Element): () => void {
   return () => {
     root.removeEventListener("scroll", onScroll);
     doc.removeEventListener("pointerdown", press, true);
+    doc.removeEventListener("pointermove", move, true);
     doc.removeEventListener("pointerup", release, true);
     for (const type of ["wheel", "touchstart"]) doc.removeEventListener(type, wheel, true);
     doc.removeEventListener("keydown", onKey, true);
