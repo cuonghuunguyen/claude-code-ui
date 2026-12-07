@@ -492,7 +492,7 @@ it("sticky user message: hidden while a text field has the focus on a touch scre
   }
 });
 
-it("a focused text field leaves with its row: no state_unsafe_mutation page error (touch screen)", async () => {
+it("a focused text field leaves with its row: no state_unsafe_mutation page error (touch screen)", { tags: ["regression"] }, async () => {
   const matchMedia = window.matchMedia;
   window.matchMedia = ((q: string) => ({ matches: q === "(pointer: coarse)" })) as never;
   // A browser fires focusout synchronously when the focused element is removed; jsdom does not.
