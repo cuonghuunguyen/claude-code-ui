@@ -15,7 +15,9 @@ export function diffWorkerPool(theme: DiffsThemeNames | ThemesType): Promise<Wor
       const [{ WorkerPoolManager }, url] = await Promise.all([import("@pierre/diffs/worker"), import("@pierre/diffs/worker/worker.js?worker&url").then((m) => m.default)]);
       const p = new WorkerPoolManager({ workerFactory: () => new Worker(url, { type: "module" }), poolSize: 2 }, { theme, lineDiffType: "word-alt" });
       await p.initialize();
-      return p.isWorkingPool() ? p : undefined;
+      if (p.isWorkingPool()) return p;
+      p.terminate();
+      return undefined;
     } catch {
       pool = undefined;
       return undefined;

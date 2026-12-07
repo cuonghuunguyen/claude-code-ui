@@ -303,7 +303,7 @@
   </div>
   {#if gate.shown && range}
     <SelectionMenu
-      anchor={() => selectedLinesRect(box ?? null, inline ? undefined : scroller)}
+      anchor={() => selectedLinesRect(box ?? null, inline ? (row.large && force ? bigBox : undefined) : scroller)}
       source={() => box ?? null}
       onDismiss={gate.dismiss}
       actions={[

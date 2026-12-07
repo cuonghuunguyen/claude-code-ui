@@ -16,11 +16,9 @@
     scrollRoot: HTMLElement;
     lineAnnotations?: DiffLineAnnotation<unknown>[];
     renderAnnotation?: Snippet<[DiffLineAnnotation<unknown>]>;
-    /** Row height in px (the app's diff lines: 20 from lg, 24 below). */
-    lineHeight?: number;
   }
 
-  let { fileDiff, options, scrollRoot, lineAnnotations, renderAnnotation, lineHeight = 20 }: Props = $props();
+  let { fileDiff, options, scrollRoot, lineAnnotations, renderAnnotation }: Props = $props();
   type Instance = FileDiff<any, any>;
   const lib = pierre();
   let host = $state<HTMLElement>();
@@ -29,6 +27,17 @@
   // undefined: not started; null: no pool (plain text)
   let pool = $state.raw<WorkerPoolManager | null>();
   let lastOptions: unknown;
+  let stop = () => {};
+  // The app's diff rows: 20px from lg, 24px below.
+  let lineHeight = $state(20);
+  $effect(() => {
+    const mq = window.matchMedia?.("(min-width: 1024px)");
+    if (!mq) return;
+    const sync = () => (lineHeight = mq.matches ? 20 : 24);
+    sync();
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  });
 
   $effect(() => {
     const theme = untrack(() => options.theme);
@@ -40,7 +49,7 @@
   // The pool owns the theme: a theme switch goes to it.
   $effect(() => {
     const theme = options.theme;
-    if (pool && theme) void pool.setRenderOptions({ theme });
+    if (pool && theme) void pool.setRenderOptions({ theme }).catch(() => undefined);
   });
 
   const lines = $derived(Math.max(fileDiff.additionLines.length, fileDiff.deletionLines.length));
@@ -53,11 +62,7 @@
       const virtualizer = new p.Virtualizer();
       virtualizer.setup(scrollRoot, content!);
       const i = new p.VirtualizedFileDiff(opts as never, virtualizer, { lineHeight, spacing: 0 } as never, pool ?? undefined) as Instance;
-      const clean = i.cleanUp.bind(i);
-      i.cleanUp = (recycle?: boolean) => {
-        clean(recycle);
-        virtualizer.cleanUp();
-      };
+      stop = () => virtualizer.cleanUp();
       lastOptions = opts;
       i.hydrate({ fileDiff, fileContainer: host!, lineAnnotations: lineAnnotations as never });
       return i;
@@ -65,8 +70,14 @@
     instance = inst;
     return () => {
       inst.cleanUp();
+      stop();
       instance = undefined;
     };
+  });
+
+  $effect(() => {
+    const h = lineHeight;
+    (instance as unknown as { setMetrics(m: unknown): void } | undefined)?.setMetrics({ lineHeight: h, spacing: 0 } as never);
   });
 
   $effect(() => {
