@@ -1,6 +1,7 @@
 // Rows, folder tree and row cache of the Changes tab. Pure: shared by the React and the Svelte panel.
 import type { GitRepo } from "@claude-ui/protocol";
 import { baseline, callStats, fileStats, type FileChange, type Stats } from "./changes.ts";
+import { isLargeStats } from "./diff-stats.ts";
 import { t } from "./i18n.ts";
 import { isWinPath } from "./paths.ts";
 import { filePath } from "./tools.ts";
@@ -23,6 +24,8 @@ export type Row = { path: string; /** Relative to the repository top, as git nam
   nested?: GitRepo;
   /** The listed, readable repository this row stands for (submodule or nested), `rel` relative to the session cwd: "Show changes in". */
   repoRel?: string;
+  /** A diff too large to draw without asking (see LARGE_DIFF_LINES): the panel shows a notice and "Load anyway" instead of parsing it. */
+  large?: boolean;
   /** A changed image (git modes): shown as images, not a text diff. */
   image?: { before?: ImagePane; after?: ImagePane };
 };
@@ -104,7 +107,9 @@ export function fileRows(change: FileChange, d: Disk | undefined): Row[] {
   if (old) return [{ change, path: change.path, error: old.text, notice: old.notice, kind }];
   // A deleted file with an unknown before has no net stats; the per-call sums would not count the deletion.
   if (before === undefined) return [{ change, path: change.path, after: d.content, stats: d.deleted ? undefined : callStats(change), kind }];
-  return [{ change, path: change.path, before, after: d.content, stats: fileStats(before, d.content, change.path), kind }];
+  const net = fileStats(before, d.content, change.path);
+  // No net stats: the diff is large. The session's per-call sums stand in for the header.
+  return [{ change, path: change.path, before, after: d.content, stats: net ?? callStats(change), large: net === undefined || isLargeStats(net) || undefined, kind }];
 }
 export const treeOrder = (f: Folder): Row[] => [...f.folders.flatMap(treeOrder), ...f.files];
 
@@ -125,4 +130,55 @@ export function selectedLinesRect(box: HTMLElement | null, clip: HTMLElement | n
     if (!last || r.bottom >= last.bottom) last = r;
   }
   return first && last && new DOMRect(last.left, first.top, last.width, last.bottom - first.top);
+}
+
+const sameStats = (a?: Stats, b?: Stats) => a === b || (!!a && !!b && a.added === b.added && a.removed === b.removed);
+const sameSub = (a?: Row["submodule"], b?: Row["submodule"]) => a === b || (!!a && !!b && a.from === b.from && a.to === b.to);
+/** Whether two rows draw the same: every field equal (stats, submodule and nested by value, the rest by reference). */
+export function sameRow(a: Row, b: Row): boolean {
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]) as Set<keyof Row>;
+  for (const k of keys) {
+    if (a[k] === b[k]) continue;
+    if (k === "stats" ? sameStats(a.stats, b.stats) : k === "submodule" ? sameSub(a.submodule, b.submodule) : k === "nested" ? a.nested?.path === b.nested?.path && !!a.nested === !!b.nested : false) continue;
+    return false;
+  }
+  return true;
+}
+/** `next` with every row replaced by the same-looking row of `prev` (by path), so unchanged rows keep their identity and the list does not redraw them. */
+export function stableRows(prev: Map<string, Row>, next: Row[]): Row[] {
+  const out = next.map((r) => {
+    const p = prev.get(r.path);
+    return p && sameRow(p, r) ? p : r;
+  });
+  prev.clear();
+  for (const r of out) prev.set(r.path, r);
+  return out;
+}
+
+/** One line of the file list: a folder row or a file row, at its nesting depth. */
+export type Item = { kind: "folder"; folder: Folder; depth: number } | { kind: "file"; row: Row; depth: number };
+/** The lines of the wide file list in order (folders before files, children of a closed folder left out); `flat`: the files alone. */
+export function listItems(tree: Folder, closed: Record<string, boolean>, flat: Row[] | undefined): Item[] {
+  if (flat) return flat.map((row) => ({ kind: "file", row, depth: 0 }));
+  const out: Item[] = [];
+  const walk = (f: Folder, depth: number) => {
+    for (const d of f.folders) {
+      out.push({ kind: "folder", folder: d, depth });
+      if (!closed[d.path]) walk(d, depth + 1);
+    }
+    for (const row of f.files) out.push({ kind: "file", row, depth });
+  };
+  walk(tree, 0);
+  return out;
+}
+/** The paths of the rows under each folder (by folder path) that `keep` accepts, one pass over the tree. */
+export function folderPaths(tree: Folder, keep: (r: Row) => boolean): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  const walk = (f: Folder): string[] => {
+    const paths = [...f.folders.flatMap(walk), ...f.files.filter(keep).map((r) => r.path)];
+    out.set(f.path, paths);
+    return paths;
+  };
+  walk(tree);
+  return out;
 }

@@ -21,7 +21,8 @@
   import { untrack, type Snippet } from "svelte";
   import { fileStats, sessionChanges, type Stats } from "@web/changes.ts";
   import { setChangesSelected } from "@web/changes-focus.ts";
-  import { badgeOf, cachedRows, fileTree, KIND_COLOR, KIND_KEY, MODE_KEY, OP_RESULT_IDS, slashed, SUB_PARALLEL, SUB_PROBES, treeOrder, type Disk, type Folder, type ImagePane, type Row } from "@web/changes-panel-model.ts";
+  import { isLargeStats } from "@web/diff-stats.ts";
+  import { badgeOf, cachedRows, fileTree, folderPaths, KIND_COLOR, KIND_KEY, listItems, MODE_KEY, OP_RESULT_IDS, slashed, stableRows, SUB_PARALLEL, SUB_PROBES, treeOrder, type Disk, type Folder, type ImagePane, type Row } from "@web/changes-panel-model.ts";
   import { loadListView, loadListWidth, loadStyle, saveListView, saveListWidth, saveStyle, type DiffStyle } from "@web/changes-panel-prefs.ts";
   import type { RequestError } from "@web/client.ts";
   import { DIFF_MODES, loadDiffMode, loadDiffScope, repoRoot, saveDiffMode, saveDiffScope, sessionDiffChoice, type DiffMode, type DiffScope } from "@web/diff-mode.ts";
@@ -51,6 +52,7 @@
   import { selectedRepo as selectedRepoRune } from "@/lib/runes/repo-choice.svelte";
   import type { ChildSnippet } from "@/components/ui/_attrs";
   import FileDiff from "./changes-panel-file-diff.svelte";
+  import ChangesRows from "./changes-panel-rows.svelte";
   import KindBadge from "./changes-panel-kind-badge.svelte";
   import ListResizer from "./changes-panel-list-resizer.svelte";
   import RepoBadge from "./changes-panel-repo-badge.svelte";
@@ -69,7 +71,7 @@
   const SCOPES = ["project", "all"] as const;
   const STYLES = ["unified", "split"] as const;
   type Choice = { mode: DiffMode; ref?: string; refRepo?: string };
-  type Side = { base?: string; before?: string; after?: string; error?: string; notice?: boolean; stats?: Stats; image?: { before?: ImagePane; after?: ImagePane } };
+  type Side = { base?: string; before?: string; after?: string; error?: string; notice?: boolean; stats?: Stats; large?: boolean; image?: { before?: ImagePane; after?: ImagePane } };
   type GitListRow = GitRow & { dirty?: number; dirtyOnly?: boolean; repoRel?: string };
 
   /** `hidden`: mounted behind another pane, only to report `onCount` (the listed files) for the pane tab. */
@@ -135,6 +137,11 @@
   let disk = $state.raw<Record<string, Disk>>({});
   let reload = $state(0);
   const bump = () => (reload += 1);
+  // Reload button and a finished git operation: the changed files are read again too (a file change alone reads that file only).
+  const bumpAll = () => {
+    bump();
+    reloadAll += 1;
+  };
   let selected = $state<string>();
   let chosen = $state(loadStyle());
   const style = $derived<DiffStyle>(narrow ? "unified" : chosen);
@@ -143,28 +150,76 @@
     saveStyle(s);
   };
 
+  // Reads of the changed files: one per file, when its calls or results changed (a new tool result of file A reads A only), when the file changed on disk, or on Reload.
+  const readAt = new Map<string, string>();
+  const stale = new Set<string>();
+  const readSeq = new Map<string, number>();
+  let readClient: unknown;
+  let readAllSeen = 0;
+  let readCount = 0;
+  let alive = true;
+  let reloadAll = $state(0);
+  let touched = $state(0);
+  // Replies that arrive together land in one update of `disk` (a timer tick): 3000 files do not redraw the list 3000 times.
+  let buffer: Record<string, Disk> = {};
+  let flushing = false;
+  const flush = () => {
+    flushing = false;
+    if (!alive) return;
+    disk = { ...disk, ...buffer };
+    buffer = {};
+  };
+  const land = (path: string, seq: number, d: Disk) => {
+    if (!alive || readSeq.get(path) !== seq) return;
+    buffer[path] = d;
+    if (flushing) return;
+    flushing = true;
+    setTimeout(flush, 0);
+  };
+  const readFile = (path: string) => {
+    const seq = ++readCount;
+    readSeq.set(path, seq);
+    client
+      .request<FsReadResult>({ type: "fs.read", path })
+      .then((r): Disk => ({ content: r.content }))
+      .catch((e: RequestError): Disk => {
+        if (e.code === "not_found") return { content: "", deleted: true };
+        const f = readFailure(e);
+        return { error: f.text, notice: f.notice };
+      })
+      .then((d) => land(path, seq, d));
+  };
   $effect(() => {
-    void [key, reload];
-    return untrack(() => {
-      let live = true;
-      for (const { path } of changes)
-        client
-          .request<FsReadResult>({ type: "fs.read", path })
-          .then((r): Disk => ({ content: r.content }))
-          .catch((e: RequestError): Disk => {
-            if (e.code === "not_found") return { content: "", deleted: true };
-            const f = readFailure(e);
-            return { error: f.text, notice: f.notice };
-          })
-          .then((d) => {
-            if (live) disk = { ...disk, [path]: d };
-          });
-      return () => void (live = false);
+    void [key, reloadAll, touched, client];
+    untrack(() => {
+      if (readClient !== client) {
+        readClient = client;
+        readAt.clear();
+        readSeq.clear();
+        buffer = {};
+      }
+      const all = reloadAll !== readAllSeen;
+      readAllSeen = reloadAll;
+      const listed = new Set(changes.map((c) => c.path));
+      for (const p of [...readAt.keys()]) if (!listed.has(p)) readAt.delete(p);
+      for (const c of changes) {
+        const k = `${c.calls.length}\n${c.results.filter(Boolean).length}`;
+        if (!all && readAt.get(c.path) === k && !stale.has(c.path)) continue;
+        readAt.set(c.path, k);
+        stale.delete(c.path);
+        readFile(c.path);
+      }
     });
   });
+  $effect(() => () => void (alive = false));
   $effect(() => {
     void [client, key];
-    return client.onFsChanged((m) => changes.some((c) => c.path === m.path) && bump());
+    const listed = new Set(changes.map((c) => c.path));
+    return client.onFsChanged((m) => {
+      if (!listed.has(m.path)) return;
+      stale.add(m.path);
+      touched += 1;
+    });
   });
 
   const sessionRows = $derived(changes.flatMap((change) => cachedRows(change, disk[change.path])));
@@ -352,9 +407,11 @@
     saveDiffScope(s);
   };
   const sessionShown = $derived(scope === "project" ? sessionRows.filter((r) => inDir(r.path, cwd)) : sessionRows);
+  // Rows of the previous result by path: a row that draws the same keeps its object, so a new git.diff or side does not redraw the other rows.
+  const prevRows = new Map<string, Row>();
   const gitFull = $derived.by<Row[]>(() => {
     const root = gitDiff ? repoRoot(dir, gitDiff.prefix) : dir;
-    return gitList.map((r) => {
+    return stableRows(prevRows, gitList.map((r): Row => {
       const s = sides[r.path];
       const ok = s && s.base === gitDiff?.base;
       return {
@@ -369,9 +426,10 @@
         ...(r.dirtyOnly && { dirtyOnly: true }),
         ...(r.repoRel !== undefined && { repoRel: r.repoRel }),
         stats: r.stats ?? (ok && !r.submodule && !r.nested ? s.stats : undefined),
+        ...((isLargeStats(r.stats) || (ok && s.large)) && { large: true }),
         ...(ok && !r.submodule && !r.nested && { before: s.before, after: s.after, error: s.error, notice: s.notice, image: s.image }),
       };
-    });
+    }));
   });
   const rows = $derived(gitMode ? gitFull : sessionShown);
   const outside = $derived(gitMode ? 0 : sessionRows.length - sessionShown.length);
@@ -383,7 +441,9 @@
   $effect(() => {
     const cr = commitRows;
     untrack(() => {
-      if (checked.size && [...checked].some((p) => !cr.some((r) => r.path === p))) checked = new Set([...checked].filter((p) => cr.some((r) => r.path === p)));
+      if (!checked.size) return;
+      const listed = new Set(cr.map((r) => r.path));
+      if ([...checked].some((p) => !listed.has(p))) checked = new Set([...checked].filter((p) => listed.has(p)));
     });
   });
   $effect(() => {
@@ -407,7 +467,7 @@
       const last = lastSettled;
       lastSettled = { cwd: c, settled };
       if (last.cwd !== c || last.settled === settled) return;
-      bump();
+      bumpAll();
     });
   });
   let filter = $state("");
@@ -420,7 +480,16 @@
   let listView = $state(loadListView());
   const flat = $derived(narrow || listView === "list");
   // The order on screen: the tree's, or by path in the list view and the narrow accordion (OpenCode's mobile review).
-  const shown = $derived(flat ? [...matched].sort((a, b) => slashed(relPath(a.path, cwd)).localeCompare(slashed(relPath(b.path, cwd)))) : treeOrder(tree));
+  const shown = $derived(
+    flat
+      ? matched
+          .map((r) => ({ r, k: slashed(relPath(r.path, cwd)) }))
+          .sort((a, b) => a.k.localeCompare(b.k))
+          .map((x) => x.r)
+      : treeOrder(tree),
+  );
+  // The commitable files under each folder, one pass per tree (a folder row reads its own list).
+  const folderFiles = $derived(commitMode ? folderPaths(tree, commitable) : new Map<string, string[]>());
   let closed = $state<Record<string, boolean>>({});
   let expanded = $state<Record<string, boolean>>({});
   // Show changes (file tree menu): Uncommitted mode, no filter hiding the file, its folders open, the file selected and scrolled to.
@@ -439,14 +508,22 @@
       scrollTo = reveal.path;
     });
   });
+  // The virtualized lists: only the lines near the viewport are mounted, so a revealed or cycled-to row is scrolled to by index.
+  let listScroll = $state<HTMLDivElement>();
+  let accordionScroll = $state<HTMLDivElement>();
+  let wideRows = $state<ChangesRows>();
+  let narrowRows = $state<ChangesRows>();
+  const wideItems = $derived(listItems(tree, closed, flat ? shown : undefined));
+  const scrollRow = (path: string) => {
+    const i = narrow ? shown.findIndex((r) => r.path === path) : wideItems.findIndex((it) => it.kind === "file" && it.row.path === path);
+    if (i >= 0) (narrow ? narrowRows : wideRows)?.scrollToIndex(i);
+    return i >= 0 && !!(narrow ? narrowRows : wideRows);
+  };
   $effect(() => {
-    // Re-runs while the revealed row is not rendered yet (the list and the open folders are read here).
+    // Re-runs while the revealed row is not in the list yet (the list and the open folders are read here).
     const p = scrollTo;
-    void [shown, closed, expanded];
-    const el = p && [...(panelEl?.querySelectorAll<HTMLElement>("[data-path]") ?? [])].find((x) => x.dataset.path === p);
-    if (!el) return;
-    untrack(() => (scrollTo = undefined));
-    el.scrollIntoView?.({ block: "nearest" });
+    void [wideItems, shown, closed, expanded, wideRows, narrowRows];
+    if (p && untrack(() => scrollRow(p))) untrack(() => (scrollTo = undefined));
   });
   const allExpanded = $derived(shown.length > 0 && shown.every((r) => expanded[r.path]));
   const active = $derived(shown.find((r) => r.path === selected) ?? shown[0]);
@@ -469,17 +546,29 @@
       rollbackPaths = list;
     },
   );
-  const wanted = $derived(narrow ? shown.filter((r) => expanded[r.path]).map((r) => r.path) : active ? [active.path] : []);
+  // Narrow: the open rows near the viewport only (Expand all on 3000 files must not read 3000 files).
+  let narrowWindow = $state.raw<[number, number]>([0, -1]);
+  const wanted = $derived(
+    narrow
+      ? shown
+          .slice(narrowWindow[0], narrowWindow[1] + 1)
+          .filter((r) => expanded[r.path])
+          .map((r) => r.path)
+      : active
+        ? [active.path]
+        : [],
+  );
   const wantedKey = $derived(wanted.join("\n"));
   $effect(() => {
     void [client, gitCwd, gitDiff, gitList, wantedKey, gen];
     untrack(() => {
       if (!gitDiff) return;
       const d = gitDiff;
+      const want = new Set(wantedKey ? wantedKey.split("\n") : []);
       for (const r of gitList) {
         if (r.submodule || r.nested) continue;
         const id = `${gen}\n${d.base}\n${r.path}`;
-        if (!wantedKey.split("\n").includes(r.path) || asked.has(id)) continue;
+        if (!want.has(r.path) || asked.has(id)) continue;
         asked.add(id);
         if (mediaKind(r.path) === "image") {
           const pane = (p: Promise<FsMediaResult>) =>
@@ -502,7 +591,9 @@
             // A change that is only the line endings (git counted lines, LF against CRLF) stays visible.
             const norm = gitEol(before, rawAfter);
             const after = norm === before && rawAfter !== before && r.stats && r.stats.added + r.stats.removed > 0 ? rawAfter : norm;
-            sides = { ...sides, [r.path]: { base: d.base, before, after, stats: r.stats ? undefined : fileStats(before, after, r.path) } };
+            // No numstat of the daemon (binary, untracked past the limit): the stats come from the sides, bounded; none means a large diff.
+            const stats = r.stats ? undefined : fileStats(before, after, r.path);
+            sides = { ...sides, [r.path]: { base: d.base, before, after, stats, ...(!r.stats && !stats && { large: true }) } };
           },
           (e: RequestError) => {
             const f = readFailure(e);
@@ -515,10 +606,16 @@
   // A listed file changed on disk (Bash, another tool): the list and the sides are read again.
   $effect(() => {
     void [client, gitMode, gitList];
-    return gitMode ? client.onFsChanged((m) => gitList.some((r) => r.path === m.path) && bump()) : undefined;
+    if (!gitMode) return;
+    const listed = new Set(gitList.map((r) => r.path));
+    return client.onFsChanged((m) => listed.has(m.path) && bump());
   });
   // Previous/next file like OpenCode's review toolbar: cycles the listed files, also on ←/→ while focus is not in a text field.
-  const cycle = (step: number) => shown.length && (selected = shown[(index + step + shown.length) % shown.length]!.path);
+  const cycle = (step: number) => {
+    if (!shown.length) return;
+    selected = shown[(index + step + shown.length) % shown.length]!.path;
+    scrollTo = selected;
+  };
   // Only while the file list is on screen: not behind another pane, a closed side panel or the new-session tab (display: none).
   let listEl = $state<HTMLDivElement | null>(null);
   $effect(() => {
@@ -612,7 +709,7 @@
 
 <!-- Folder checkbox (tree view): checks or clears every commitable file under it; a mixed folder shows indeterminate. -->
 {#snippet folderCheck(d: Folder)}
-  {@const paths = commitMode ? treeOrder(d).filter(commitable).map((r) => r.path) : []}
+  {@const paths = folderFiles.get(d.path) ?? []}
   {#if paths.length}
     {@const n = paths.filter((p) => checked.has(p)).length}
     {@const all = n === paths.length}
@@ -622,7 +719,10 @@
         class="size-4 accent-primary focus-visible:outline-2 focus-visible:outline-ring"
         checked={all}
         indeterminate={n > 0 && !all}
-        onchange={() => (checked = all ? new Set([...checked].filter((p) => !paths.includes(p))) : new Set([...checked, ...paths]))}
+        onchange={() => {
+          const own = new Set(paths);
+          checked = all ? new Set([...checked].filter((p) => !own.has(p))) : new Set([...checked, ...paths]);
+        }}
         aria-label={t("files.changes.checkFolder", { path: d.path })}
         data-testid="commit-check-folder"
         data-path={d.path}
@@ -641,9 +741,9 @@
   {/if}
 {/snippet}
 
-{#snippet fileItem(r: Row, depth: number)}
+{#snippet fileItem(r: Row, depth: number, start: number)}
   {#snippet inner({ props }: { props: Record<string, unknown> })}
-    <li {...props} class={commitMode ? "flex items-center" : undefined} style:padding-left={commitMode ? `${depth * 16}px` : undefined}>
+    <li {...props} class={cn("absolute top-0 left-0 h-7 w-full", commitMode && "flex items-center")} style:transform="translateY({start}px)" style:padding-left={commitMode ? `${depth * 16}px` : undefined}>
       {@render rowCheck(r, "-mr-1")}
       <button
         class={cn(treeRow, r === active && "bg-secondary text-foreground")}
@@ -670,23 +770,66 @@
   {@render rowMenu(r, inner)}
 {/snippet}
 
-<!-- OpenCode's FileTree: a folder row (chevron, open by default) above its files; a file row with its type icon and A/D. -->
-{#snippet branch(f: Folder, depth: number)}
-  {#each f.folders as d (d.path)}
-    <li>
-      <div class={commitMode ? "flex items-center" : undefined} style:padding-left={commitMode ? `${depth * 16}px` : undefined}>
-        {@render folderCheck(d)}
-        <button class={treeRow} style:padding-left={commitMode ? undefined : pad(depth)} aria-expanded={!closed[d.path]} onclick={() => (closed = { ...closed, [d.path]: !closed[d.path] })} data-testid="changed-folder">
-          {#if closed[d.path]}<ChevronRightIcon class="size-4 shrink-0 text-faint" aria-hidden="true" />{:else}<ChevronDownIcon class="size-4 shrink-0 text-faint" aria-hidden="true" />{/if}
-          <span class="min-w-0 flex-1 truncate">{d.name}</span>
-        </button>
-      </div>
-      {#if !closed[d.path]}<ul class="mt-0.5 flex flex-col gap-0.5">{@render branch(d, depth + 1)}</ul>{/if}
+<!-- OpenCode's FileTree: a folder row (chevron, open by default) above its files; a file row with its type icon and A/D. Every line is `start` px down the virtual list. -->
+{#snippet folderLine(d: Folder, depth: number, start: number)}
+  <li class="absolute top-0 left-0 h-7 w-full" style:transform="translateY({start}px)">
+    <div class={commitMode ? "flex items-center" : undefined} style:padding-left={commitMode ? `${depth * 16}px` : undefined}>
+      {@render folderCheck(d)}
+      <button class={treeRow} style:padding-left={commitMode ? undefined : pad(depth)} aria-expanded={!closed[d.path]} onclick={() => (closed = { ...closed, [d.path]: !closed[d.path] })} data-testid="changed-folder">
+        {#if closed[d.path]}<ChevronRightIcon class="size-4 shrink-0 text-faint" aria-hidden="true" />{:else}<ChevronDownIcon class="size-4 shrink-0 text-faint" aria-hidden="true" />{/if}
+        <span class="min-w-0 flex-1 truncate">{d.name}</span>
+      </button>
+    </div>
+  </li>
+{/snippet}
+
+{#snippet wideLine(i: number, start: number)}
+  {@const it = wideItems[i]}
+  {#if it?.kind === "folder"}
+    {@render folderLine(it.folder, it.depth, start)}
+  {:else if it}
+    {@render fileItem(it.row, it.depth, start)}
+  {/if}
+{/snippet}
+
+{#snippet narrowLine(i: number, start: number, measure: (node: Element) => { destroy(): void })}
+  {@const r = shown[i]}
+  {#if r}
+    {@const path = r.path}
+    {@const fp = filePath(path, cwd)}
+    {@const open = !!expanded[path]}
+    <li class="absolute top-0 left-0 w-full border-b" style:transform="translateY({start}px)" data-index={i} use:measure>
+      {#snippet accordionRow({ props }: { props: Record<string, unknown> })}
+        <div {...props} class="flex items-center">
+          {@render rowCheck(r, "ml-1")}
+          <button
+            class="flex min-h-11 w-full cursor-pointer items-center gap-2 px-3 text-left outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+            aria-expanded={open}
+            title={path}
+            aria-label={label(r)}
+            onclick={() => (expanded = { ...expanded, [path]: !expanded[path] })}
+            data-testid="changed-file"
+            data-part="changed-file"
+            data-path={path}
+          >
+            {@render rowIcon(r)}
+            <span class="min-w-0 flex-1 truncate">
+              {#if fp.dir}<span class="text-muted-foreground">{#key r.path}{slashed(fp.dir.replace(/[\\/]$/, ""))}{/key}/</span>{/if}{fp.name}
+            </span>
+            {#if r.submodule}<SubmoduleBadge />{/if}
+            {#if r.nested}<RepoBadge />{/if}
+            {#if r.kind !== "M" && !r.nested}<span class={cn("shrink-0 text-xs", KIND_COLOR[badgeOf(r)])}>{t(KIND_KEY[badgeOf(r)])}</span>{/if}
+            {#if r.stats}<StatsText stats={r.stats} />{/if}
+            {#if open}<ChevronDownIcon class="size-4 shrink-0 text-faint" aria-hidden="true" />{:else}<ChevronRightIcon class="size-4 shrink-0 text-faint" aria-hidden="true" />{/if}
+          </button>
+        </div>
+      {/snippet}
+      {@render rowMenu(r, accordionRow)}
+      {#if open}
+        <FileDiff row={r} {cwd} {style} {onOpen} inline git={gitMode} branchMode={effective === "branch"} onShowRepo={chooseRepo} {...hunkProps(r)} {onSend} />
+      {/if}
     </li>
-  {/each}
-  {#each f.files as r (r.path)}
-    {@render fileItem(r, depth)}
-  {/each}
+  {/if}
 {/snippet}
 
 {#snippet modeSelect()}
@@ -819,7 +962,7 @@
               variant="ghost"
               class="size-11"
               onclick={() => {
-                bump();
+                bumpAll();
                 onReload?.();
               }}
               title={t("files.reloadFromDisk")}
@@ -866,7 +1009,7 @@
             size="icon-sm"
             variant="ghost"
             onclick={() => {
-              bump();
+              bumpAll();
               onReload?.();
             }}
             title={t("files.reloadFromDisk")}
@@ -926,45 +1069,21 @@
       </div>
     {:else if narrow}
       <!-- OpenCode's mobile review: an accordion of the files, each diff under its row. -->
-      <div class="min-h-0 flex-1 overflow-auto p-3">
-        <ul class="overflow-hidden rounded-lg border" aria-label={t("files.changes.changedFiles")}>
-          {#each shown as r (r.path)}
-            {@const path = r.path}
-            {@const fp = filePath(path, cwd)}
-            {@const open = !!expanded[path]}
-            <li class="border-b last:border-b-0">
-              {#snippet accordionRow({ props }: { props: Record<string, unknown> })}
-                <div {...props} class="flex items-center">
-                  {@render rowCheck(r, "ml-1")}
-                  <button
-                    class="flex min-h-11 w-full cursor-pointer items-center gap-2 px-3 text-left outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-                    aria-expanded={open}
-                    title={path}
-                    aria-label={label(r)}
-                    onclick={() => (expanded = { ...expanded, [path]: !expanded[path] })}
-                    data-testid="changed-file"
-                    data-part="changed-file"
-                    data-path={path}
-                  >
-                    {@render rowIcon(r)}
-                    <span class="min-w-0 flex-1 truncate">
-                      {#if fp.dir}<span class="text-muted-foreground">{#key r.path}{slashed(fp.dir.replace(/[\\/]$/, ""))}{/key}/</span>{/if}{fp.name}
-                    </span>
-                    {#if r.submodule}<SubmoduleBadge />{/if}
-                    {#if r.nested}<RepoBadge />{/if}
-                    {#if r.kind !== "M" && !r.nested}<span class={cn("shrink-0 text-xs", KIND_COLOR[badgeOf(r)])}>{t(KIND_KEY[badgeOf(r)])}</span>{/if}
-                    {#if r.stats}<StatsText stats={r.stats} />{/if}
-                    {#if open}<ChevronDownIcon class="size-4 shrink-0 text-faint" aria-hidden="true" />{:else}<ChevronRightIcon class="size-4 shrink-0 text-faint" aria-hidden="true" />{/if}
-                  </button>
-                </div>
-              {/snippet}
-              {@render rowMenu(r, accordionRow)}
-              {#if open}
-                <FileDiff row={r} {cwd} {style} {onOpen} inline git={gitMode} branchMode={effective === "branch"} onShowRepo={chooseRepo} {...hunkProps(r)} {onSend} />
-              {/if}
-            </li>
-          {/each}
-        </ul>
+      <div bind:this={accordionScroll} class="min-h-0 flex-1 overflow-auto p-3">
+        <!-- Each line has a bottom border; the last one is hidden under the frame's. -->
+        <div class="overflow-hidden rounded-lg border [&>ul]:-mb-px">
+          <ChangesRows
+            bind:this={narrowRows}
+            scroller={() => accordionScroll}
+            count={shown.length}
+            size={44}
+            dynamic
+            keyOf={(i) => shown[i]?.path ?? String(i)}
+            line={narrowLine}
+            label={t("files.changes.changedFiles")}
+            onWindow={(first, last) => (narrowWindow = [first, last])}
+          />
+        </div>
         {#if gitDiff?.truncated}<p class="p-2 text-muted-foreground text-xs">{t("files.changes.listCut")}</p>{/if}
       </div>
     {:else}
@@ -1005,9 +1124,9 @@
             </div>
           {/if}
           {#if !shown.length}<p class="px-3 py-2 text-muted-foreground">{t("files.changes.noMatch")}</p>{/if}
-          <ul class="flex min-h-0 flex-1 flex-col gap-0.5 overflow-auto p-1" aria-label={t("files.changes.changedFiles")}>
-            {@render branch(flat ? { name: "", path: "", folders: [], files: shown } : tree, 0)}
-          </ul>
+          <div bind:this={listScroll} class="min-h-0 flex-1 overflow-auto p-1">
+            <ChangesRows bind:this={wideRows} scroller={() => listScroll} count={wideItems.length} size={30} keyOf={(i) => (wideItems[i]?.kind === "folder" ? `d:${wideItems[i].folder.path}` : `f:${wideItems[i]?.row.path ?? i}`)} line={wideLine} label={t("files.changes.changedFiles")} />
+          </div>
           {#if gitDiff?.truncated}<p class="border-t p-2 text-muted-foreground text-xs">{t("files.changes.listCut")}</p>{/if}
         </div>
         <ListResizer bind:list={listEl} width={listWidth} onResize={(w) => (listWidth = w)} />

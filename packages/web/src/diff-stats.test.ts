@@ -1,7 +1,8 @@
 // @module-tag user-visible
-import { parseDiffFromFile } from "@pierre/diffs";
+import { parseDiffFromFile, processFile } from "@pierre/diffs";
+import { createTwoFilesPatch } from "diff";
 import { expect, it } from "vitest";
-import { lineStats } from "./diff-stats.ts";
+import { boundedPatch, lineStats, wholeFilePatch } from "./diff-stats.ts";
 
 const pierre = (a: string, b: string) => {
   const { hunks } = parseDiffFromFile({ name: "f.ts", contents: a }, { name: "f.ts", contents: b });
@@ -18,4 +19,27 @@ it.each([
   ["+plus\n-minus\n", "-minus\n+plus\n"],
 ])("lineStats(%j, %j) equals the diffs library's counts", (a, b) => {
   expect(lineStats("f.ts", a, b)).toEqual(pierre(a, b));
+});
+
+const big = (n: number, tag: string) => Array.from({ length: n }, (_, i) => `${tag} ${i}\n`).join("");
+
+it("lineStats gives up on a 20000-line rewrite in well under a second, and counts a file added or removed whole without a diff", { tags: ["regression"] }, () => {
+  const t0 = performance.now();
+  expect(lineStats("f.ts", big(20000, "old"), big(20000, "new"))).toBeUndefined();
+  expect(performance.now() - t0).toBeLessThan(300);
+  expect(lineStats("f.ts", "", big(20000, "n"))).toEqual({ added: 20000, removed: 0 });
+  expect(lineStats("f.ts", big(5, "o"), "")).toEqual({ added: 0, removed: 5 });
+  expect(lineStats("f.ts", "a\nb", "")).toEqual({ added: 0, removed: 2 });
+  expect(lineStats("f.ts", "a\n", big(2500, "n"))).toBeUndefined();
+});
+
+it("boundedPatch is the library's patch for a rewrite it finishes, and parses as a whole-file replacement when it does not", { tags: ["regression"] }, () => {
+  for (const [a, b] of [["a\nb\nc\n", "x\ny\n"], ["a\nb", "x\ny"], ["a\n", "x"], ["", "x\n"], ["a\nb\n", ""]] as const) {
+    expect(boundedPatch("f.ts", "f.ts", a, b)).toBe(createTwoFilesPatch("f.ts", "f.ts", a, b));
+    expect(wholeFilePatch("f.ts", "f.ts", a, b)).toBe(createTwoFilesPatch("f.ts", "f.ts", a, b));
+  }
+  const old = big(3000, "old");
+  const next = big(2500, "new");
+  const file = processFile(wholeFilePatch("f.ts", "f.ts", old, next), { oldFile: { name: "f.ts", contents: old }, newFile: { name: "f.ts", contents: next } });
+  expect(file!.hunks.reduce((n, h) => [n[0] + h.additionLines, n[1] + h.deletionLines], [0, 0])).toEqual([2500, 3000]);
 });

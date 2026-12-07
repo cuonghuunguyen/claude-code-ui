@@ -60,7 +60,8 @@ export function baseline(after: string, c: FileChange): string | undefined {
 
 export type Stats = { added: number; removed: number };
 
-export function fileStats(before: string, after: string, name: string): Stats {
+/** Undefined when the diff is large (see lineStats): the caller shows the file without a diff until the user asks. */
+export function fileStats(before: string, after: string, name: string): Stats | undefined {
   return lineStats(name, before, after);
 }
 

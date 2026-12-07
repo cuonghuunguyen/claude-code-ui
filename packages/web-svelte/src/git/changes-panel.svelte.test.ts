@@ -262,3 +262,59 @@ it("a git default in a non-git cwd shows session changes and says why", async ()
   expect(q("changes-not-git")!.textContent!.trim()).toBe("Not a git repository: showing session changes.");
   expect(rows()).toEqual(["Modified a.ts, +1 -1"]);
 });
+
+const lines = (n: number, tag: string) => Array.from({ length: n }, (_, i) => `${tag} ${i}\n`).join("");
+
+it("a rewritten 20000-line file shows a large-diff notice at once; Load anyway draws the diff", { tags: ["regression"], timeout: 20000 }, async () => {
+  saveDiffMode("uncommitted");
+  const git = { status: REPO, diff: D([{ status: "M", path: "big.ts", added: 20000, removed: 20000 }]), at: { [`${BASE}:big.ts`]: lines(20000, "old") } };
+  const t0 = performance.now();
+  await show(fakeClient({ "/p/big.ts": lines(20000, "new") }, git), []);
+  expect(q("large-diff")!.textContent).toContain("20000 added and 20000 removed");
+  expect(document.querySelector("diffs-container")).toBeNull();
+  expect(performance.now() - t0).toBeLessThan(3000);
+  await click(q("load-large-diff"));
+  await vi.waitFor(() => expect(document.querySelector("diffs-container")).not.toBeNull(), { timeout: 10000 });
+  expect(q("large-diff")).toBeNull();
+});
+
+it("a new tool result for file A reads A only, not every changed file", { tags: ["regression"] }, async () => {
+  const disk: Record<string, string> = { "/p/a.ts": "a = 2\n", "/p/b.ts": "b = 2\n" };
+  const client = fakeClient(disk);
+  const first = [edit("e1", "/p/a.ts", "a = 1", "a = 2"), edit("e2", "/p/b.ts", "b = 1", "b = 2")];
+  const v = await show(client, first);
+  const reads = () => gitCalls(client, "fs.read").map((m) => m.path);
+  expect(reads().sort()).toEqual(["/p/a.ts", "/p/b.ts"]);
+  disk["/p/a.ts"] = "a = 3\n";
+  (v.props as { view: SessionView }).view = sessionView([...first, edit("e3", "/p/a.ts", "a = 2", "a = 3")]);
+  await settle();
+  expect(reads().sort()).toEqual(["/p/a.ts", "/p/a.ts", "/p/b.ts"]);
+});
+
+it("3000 changed files mount only the rows near the viewport; Show changes of a far file selects and renders it", { tags: ["regression"] }, async () => {
+  saveDiffMode("uncommitted");
+  const files = Array.from({ length: 3000 }, (_, i) => ({ status: "M" as const, path: `d${String(i % 100).padStart(2, "0")}/f${String(i).padStart(4, "0")}.ts`, added: 1, removed: 0 }));
+  const git = { status: REPO, diff: D(files) };
+  const client = fakeClient(Object.fromEntries(files.map((f) => [`/p/${f.path}`, "x\n"])), git);
+  const v = await show(client, []);
+  expect(document.querySelectorAll("[data-testid=changed-file]").length).toBeLessThan(100);
+  expect(q("changes-panel")!.textContent).toContain("3000");
+  // Not the very last row: jsdom has no scroll height, which the virtualizer needs to place the end.
+  const last = "/p/d50/f2150.ts";
+  // jsdom has no layout and no Element.scrollTo: the list gets a height, and scrolling moves scrollTop and tells the virtualizer.
+  const proto = HTMLElement.prototype as { scrollTo?: unknown };
+  const sizes = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(93000);
+  const clientH = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(768);
+  proto.scrollTo = function (this: HTMLElement, o?: ScrollToOptions) {
+    Object.defineProperty(this, "scrollTop", { value: o?.top ?? 0, configurable: true, writable: true });
+    this.dispatchEvent(new Event("scroll"));
+  };
+  (v.props as { reveal?: unknown }).reveal = { path: last, seq: 1 };
+  await settle();
+  await vi.waitFor(() => expect(document.querySelector(`[data-testid=changed-file][data-path='${last}']`)?.getAttribute("aria-current")).toBe("true"));
+  expect(document.querySelectorAll("[data-testid=changed-file]").length).toBeLessThan(100);
+  expect(q("file-diff")!.textContent).toContain("f2150.ts");
+  delete proto.scrollTo;
+  sizes.mockRestore();
+  clientH.mockRestore();
+});
