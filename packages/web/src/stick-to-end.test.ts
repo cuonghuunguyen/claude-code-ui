@@ -143,30 +143,73 @@ it("the Home key keeps the view at the start while rows measured above move it",
   expect(b.root.scrollTop).toBe(0);
 });
 
+function press(root: HTMLElement, y: number) {
+  const down = new MouseEvent("pointerdown", { bubbles: true, clientY: y }) as PointerEvent;
+  Object.defineProperty(down, "target", { value: root });
+  document.dispatchEvent(down);
+}
+
 it("a drag of the scrollbar thumb to the bottom edge asks for the end, and the end follows the growing range", { tags: ["regression"] }, () => {
   const b = box(400000, 800);
   document.body.append(b.root);
   b.root.getBoundingClientRect = () => ({ bottom: 900 }) as DOMRect;
-  const down = new MouseEvent("pointerdown", { bubbles: true, clientY: 100 }) as PointerEvent;
-  Object.defineProperty(down, "offsetX", { value: 1000 });
-  Object.defineProperty(down, "target", { value: b.root });
-  document.dispatchEvent(down);
+  press(b.root, 100);
   b.scrollTo(200000);
   document.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, clientY: 899 }));
   b.grow(450000); // the range grew under the thumb after the last mouse event
   expect(b.root.scrollTop).toBe(450000 - 800);
 });
 
+it("a short drag upward at the end, or a drag that does not reach the bottom edge, does not latch", { tags: ["regression"] }, () => {
+  const b = box(400000, 800);
+  document.body.append(b.root);
+  b.root.getBoundingClientRect = () => ({ bottom: 900 }) as DOMRect;
+  b.scrollTo(399200);
+  press(b.root, 500);
+  b.scrollTo(399000);
+  document.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, clientY: 450 }));
+  b.grow(450000);
+  expect(b.root.scrollTop).toBe(399000);
+  press(b.root, 100);
+  b.scrollTo(200000);
+  document.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, clientY: 500 }));
+  b.grow(460000);
+  expect(b.root.scrollTop).toBe(200000);
+});
+
+it("Cmd+Down is the End key and Cmd+Up the Home key on macOS", { tags: ["regression"] }, () => {
+  const b = box(400000, 800);
+  document.body.append(b.root);
+  b.root.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", metaKey: true, bubbles: true }));
+  b.scrollTo(100000);
+  b.grow(408000);
+  expect(b.root.scrollTop).toBe(408000 - 800);
+});
+
 it("a click on the scrollbar arrow at the bottom is not a drag to the end", { tags: ["regression"] }, () => {
   const b = box(400000, 800);
   document.body.append(b.root);
   b.root.getBoundingClientRect = () => ({ bottom: 900 }) as DOMRect;
-  const down = new MouseEvent("pointerdown", { bubbles: true, clientY: 890 }) as PointerEvent;
-  Object.defineProperty(down, "offsetX", { value: 1000 });
-  Object.defineProperty(down, "target", { value: b.root });
-  document.dispatchEvent(down);
+  press(b.root, 890);
   b.scrollTo(40);
   document.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, clientY: 890 }));
   b.grow(450000);
   expect(b.root.scrollTop).toBe(40);
+});
+
+it("End and Home work when the focus is on the element around the box (a click in the diff focuses its wrapper, which has nothing to scroll)", { tags: ["regression"] }, () => {
+  const b = box(400000, 800);
+  const wrapper = document.createElement("div");
+  wrapper.tabIndex = -1;
+  wrapper.append(b.root);
+  document.body.append(wrapper);
+  press(b.root, 100); // a click in the box
+  const end = new KeyboardEvent("keydown", { key: "End", bubbles: true, cancelable: true });
+  wrapper.dispatchEvent(end);
+  expect(end.defaultPrevented).toBe(true);
+  expect(b.root.scrollTop).toBe(400000 - 800);
+  b.grow(408000);
+  expect(b.root.scrollTop).toBe(408000 - 800);
+  wrapper.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true, cancelable: true }));
+  expect(b.root.scrollTop).toBe(0);
 });

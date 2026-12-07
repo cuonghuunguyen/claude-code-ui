@@ -16,8 +16,8 @@ export function stickToEnd(root: HTMLElement, content: Element): () => void {
   let lastTop = root.scrollTop;
   // The scroll event of our own scroll comes a frame later, when the height may have grown again: it must not end the following.
   let pinned = -1;
-  // A press on the scrollbar of this box (the thumb is dragged): where it began.
-  let drag: { y: number } | undefined;
+  // A press in this box: where it began (a drag of the scrollbar thumb is one; the scrollbar is overlaid on some platforms, so the press is not told apart by its place).
+  let drag: { y: number; top: number } | undefined;
   function leave() {
     goal = undefined;
     atEnd = false;
@@ -35,7 +35,7 @@ export function stickToEnd(root: HTMLElement, content: Element): () => void {
     active = root.contains(e.target as Node | null);
     leave();
     const p = e as PointerEvent;
-    drag = e.type === "pointerdown" && e.target === root && p.offsetX >= root.clientWidth ? { y: p.clientY } : undefined;
+    drag = e.type === "pointerdown" && active && p.button === 0 ? { y: p.clientY, top: root.scrollTop } : undefined;
   };
   const wheel = (e: Event) => {
     active = root.contains(e.target as Node | null);
@@ -45,20 +45,28 @@ export function stickToEnd(root: HTMLElement, content: Element): () => void {
   const release = (e: PointerEvent) => {
     const d = drag;
     drag = undefined;
-    // The thumb was dragged to the bottom edge of the box (or past it): the end is wanted, the range grows under the thumb.
-    // A native thumb drag sends no pointer move: the distance is from the press to the release.
-    if (d && Math.abs(e.clientY - d.y) > 3 && e.clientY >= root.getBoundingClientRect().bottom - 24) goal = "end";
+    // Dragged down to the bottom edge of the box (or past it) and the view moved by screens: the thumb went to the bottom of its track, so the
+    // end is wanted while the range grows under the thumb. A native thumb drag sends no pointer move: the distance is from the press to the release.
+    if (d && e.clientY - d.y > 3 && e.clientY >= root.getBoundingClientRect().bottom - 24 && root.scrollTop - d.top > 2 * root.clientHeight) goal = "end";
     if (goal) watchTick();
   };
   const onKey = (e: KeyboardEvent) => {
     const t = e.target as HTMLElement | null;
     if (t?.closest?.("input, textarea, select, [contenteditable]:not([contenteditable=false])")) return;
-    const here = root.contains(t) || (active && (t === root.ownerDocument.body || t === root.ownerDocument.documentElement));
-    if (!here) return;
+    // The focus is in the box, or on an element around it (the page body, the diff's own wrapper after a click in it) where the browser has nothing to scroll.
+    const inside = root.contains(t);
+    const around = !inside && active && !!t?.contains(root);
+    if (!inside && !around) return;
     const plain = !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey;
-    if (e.key === "End" && plain) goal = "end";
-    else if (e.key === "Home" && plain) goal = "start";
+    // Cmd+Down and Cmd+Up are macOS's End and Home.
+    const mac = e.metaKey && !e.altKey && !e.ctrlKey && !e.shiftKey;
+    const asked = (e.key === "End" && plain) || (e.key === "ArrowDown" && mac) ? "end" : (e.key === "Home" && plain) || (e.key === "ArrowUp" && mac) ? "start" : undefined;
+    if (asked) goal = asked;
     else if (["PageUp", "PageDown", "ArrowUp", "ArrowDown", " "].includes(e.key)) leave();
+    if (asked && around) {
+      e.preventDefault();
+      watchTick();
+    }
   };
   function watchTick() {
     root.scrollTo({ top: goal === "start" ? 0 : root.scrollHeight, behavior: "instant" });
