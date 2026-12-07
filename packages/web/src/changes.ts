@@ -1,7 +1,7 @@
 // Files changed in a session, for the changes tab (docs/spec.md "Layout"): built from its successful Edit/Write calls.
-import type { Part } from "@claude-ui/protocol";
+import type { Part, PosPart } from "@claude-ui/protocol";
 import { lineStats } from "./diff-stats.ts";
-import { partOf, wholeParts, type SessionView, type ToolCall } from "./store.ts";
+import { orderLineage, partOf, wholeParts, type SessionView, type ToolCall } from "./store.ts";
 import { diffStats } from "./tools.ts";
 
 const EDIT_TOOLS = new Set(["Edit", "Write"]);
@@ -9,14 +9,26 @@ const EDIT_TOOLS = new Set(["Edit", "Write"]);
 /** `original`: the file before the session's first change of it, when the daemon sent it (live queries only). */
 export type FileChange = { path: string; original?: string | null; calls: ToolCall[]; results: (Part | undefined)[] };
 
-/** Changed files in order of their first change, subagents included. */
-export function sessionChanges(s: SessionView): FileChange[] {
+type Entry = { id: string; rid: string };
+/** Per order lineage (store.ts `orderLineage`): what the last `sessionChanges` walk saw, so an appended part costs O(new parts + edit calls), not O(parts). */
+type Memo = { len: number; lastId: string | undefined; aux: PosPart[]; entries: Entry[]; seen: (Part | undefined)[]; res: (Part | undefined)[]; out: FileChange[] };
+const memo = new WeakMap<object, Memo>();
+
+const editEntry = (p: Part | undefined): Entry | undefined => (p?.type === "tool_call" && EDIT_TOOLS.has(p.tool) ? { id: p.id, rid: `${p.toolUseId}:result` } : undefined);
+
+/** The changed files of the Edit/Write calls `entries` (in whole-session order), by the rules of `sessionChanges`. */
+function build(s: SessionView, order: string[], entries: Entry[]): Memo {
   const byPath = new Map<string, FileChange>();
-  for (const p of wholeParts(s)) {
-    if (p.type !== "tool_call" || !EDIT_TOOLS.has(p.tool) || p.status !== "done") continue;
+  const seen: (Part | undefined)[] = [];
+  const res: (Part | undefined)[] = [];
+  for (const e of entries) {
+    const p = partOf(s, e.id);
+    const result = partOf(s, e.rid);
+    seen.push(p);
+    res.push(result);
+    if (p?.type !== "tool_call" || p.status !== "done") continue;
     const path = (p.input as { file_path?: unknown }).file_path;
     if (typeof path !== "string") continue;
-    const result = partOf(s, `${p.toolUseId}:result`);
     const c = byPath.get(path) ?? { path, calls: [], results: [] };
     if (!byPath.has(path)) byPath.set(path, c);
     // Only the first call's original is the file before the session: the daemon sends one per path per query, so after a restart a later call's
@@ -25,7 +37,54 @@ export function sessionChanges(s: SessionView): FileChange[] {
     c.calls.push(p);
     c.results.push(result);
   }
-  return [...byPath.values()];
+  return { len: order.length, lastId: order[order.length - 1], aux: s.aux, entries, seen, res, out: [...byPath.values()] };
+}
+
+/**
+ * Changed files in order of their first change, subagents included.
+ * Memoized along the append-only lineage of `s.order`: a streamed update that adds no Edit/Write call and changes none returns the same array.
+ */
+export function sessionChanges(s: SessionView): FileChange[] {
+  const token = orderLineage(s.order);
+  const m = memo.get(token);
+  let entries: Entry[];
+  if (m && m.aux === s.aux && s.order.length >= m.len && (m.len === 0 || s.order[m.len - 1] === m.lastId)) {
+    entries = m.entries;
+    let full = false;
+    let grown = false;
+    let known: Set<string> | undefined;
+    for (let i = m.len; i < s.order.length; i++) {
+      const id = s.order[i]!;
+      const e = editEntry(s.parts.get(id));
+      if (!e) continue;
+      known ??= new Set(m.entries.map((x) => x.id));
+      if (known.has(id)) {
+        full = true;
+        break;
+      }
+      if (!grown) (entries = entries.slice()), (grown = true);
+      entries.push(e);
+      known.add(id);
+    }
+    if (!full) {
+      const same = !grown && m.entries.every((e, i) => partOf(s, e.id) === m.seen[i] && partOf(s, e.rid) === m.res[i]);
+      if (same) {
+        if (m.len !== s.order.length) memo.set(token, { ...m, len: s.order.length, lastId: s.order[s.order.length - 1] });
+        return m.out;
+      }
+      const next = build(s, s.order, entries);
+      memo.set(token, next);
+      return next.out;
+    }
+  }
+  entries = [];
+  for (const p of wholeParts(s)) {
+    const e = editEntry(p);
+    if (e) entries.push(e);
+  }
+  const next = build(s, s.order, entries);
+  memo.set(token, next);
+  return next.out;
 }
 
 /** Whether `part` occurs exactly once in `text`, overlapping matches counted. */
