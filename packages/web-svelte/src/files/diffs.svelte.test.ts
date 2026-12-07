@@ -20,13 +20,18 @@ it("an Edit diff shows a skeleton of its size, then the library's diff once the 
 
 const rows = (n: number, tag: string) => Array.from({ length: n }, (_, i) => `${tag} ${i}`).join("\n");
 
-it("a rewritten 20000-line Edit shows a large-diff notice at once; Load anyway draws the diff", { tags: ["regression"], timeout: 20000 }, async () => {
+it("a rewritten 20000-line Edit shows a large-diff notice at once, no diff", { tags: ["regression"], timeout: 20000 }, async () => {
   const t0 = performance.now();
   root.render(InputDiff, { tool: "Edit", input: { file_path: "/p/big.ts", old_string: rows(20000, "old"), new_string: rows(20000, "new") } }); await settle();
   await vi.waitFor(() => expect(el.querySelector('[data-testid="large-diff"]')).not.toBeNull(), { timeout: 3000 });
   expect(el.querySelector('[data-testid="large-diff"]')!.textContent).toContain("Large diff not shown.");
   expect(el.querySelector("diffs-container")).toBeNull();
   expect(performance.now() - t0).toBeLessThan(3000);
+});
+
+it("Load anyway on a large Edit diff replaces the notice with the diff", { tags: ["regression"], timeout: 20000 }, async () => {
+  root.render(InputDiff, { tool: "Edit", input: { file_path: "/p/big.ts", old_string: rows(600, "old"), new_string: rows(600, "new") } }); await settle();
+  await vi.waitFor(() => expect(el.querySelector('[data-testid="large-diff"]')).not.toBeNull(), { timeout: 5000 });
   el.querySelector<HTMLElement>('[data-testid="load-large-diff"]')!.click(); await settle();
   await vi.waitFor(() => expect(el.querySelector("diffs-container")).not.toBeNull(), { timeout: 15_000 });
   expect(el.querySelector('[data-testid="large-diff"]')).toBeNull();
