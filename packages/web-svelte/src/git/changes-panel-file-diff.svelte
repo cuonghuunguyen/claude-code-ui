@@ -24,6 +24,7 @@
   import { Button } from "@/components/ui/button";
   import ImageDiff from "@/files/image-diff.svelte";
   import PierreFileDiff from "@/files/diffs-pierre-file-diff.svelte";
+  import VirtualDiff from "@/files/diffs-pierre-virtual-diff.svelte";
   import { panelAsk } from "@/lib/runes/panel-ask.svelte";
   import { t } from "@/lib/runes/i18n.svelte";
   import { colorTheme as colorThemeRune, dark as darkRune } from "@/lib/runes/theme.svelte";
@@ -63,6 +64,8 @@
   let selecting = false;
   let selSeq = $state(0);
   let scroller = $state<HTMLDivElement>();
+  // Under an accordion row (which is itself virtual) a loaded large diff scrolls in its own bounded box.
+  let bigBox = $state<HTMLDivElement>();
   const selectable = $derived(onSend !== undefined);
 
   const options = $derived({
@@ -156,6 +159,11 @@
 
 {#snippet addIcon()}<MessageSquarePlusIcon />{/snippet}
 {#snippet quoteIcon()}<TextQuoteIcon />{/snippet}
+{#snippet virtual(root: HTMLElement)}
+  {#if parsed}
+    <VirtualDiff fileDiff={parsed} {options} scrollRoot={root} lineAnnotations={anchors?.lines} renderAnnotation={annotation} />
+  {/if}
+{/snippet}
 {#snippet annotation(a: DiffLineAnnotation<unknown>)}
   {@const m = anchors?.at.get(`${a.side}:${a.lineNumber}`)}
   {#if m && parsed}
@@ -271,7 +279,18 @@
       <p class="p-2 text-muted-foreground">{git ? (row.kind === "R" ? t("files.changes.renamedOnly") : t("files.changes.noContent")) : t("files.changes.noAgainstBefore")}</p>
     {:else if files}
       {#if parsed}
-        <PierreFileDiff fileDiff={parsed} {options} lineAnnotations={anchors?.lines} renderAnnotation={annotation} />
+        {#if row.large}
+          <!-- Loaded large diff: only the lines near the view are drawn, coloured by a worker. -->
+          {#if inline}
+            <div bind:this={bigBox} class="max-h-[70dvh] overflow-auto">
+              {#if bigBox}{@render virtual(bigBox)}{/if}
+            </div>
+          {:else if scroller}
+            {@render virtual(scroller)}
+          {/if}
+        {:else}
+          <PierreFileDiff fileDiff={parsed} {options} lineAnnotations={anchors?.lines} renderAnnotation={annotation} />
+        {/if}
       {/if}
     {:else if !row.error && row.after !== undefined}
       <div class="flex flex-col gap-2">

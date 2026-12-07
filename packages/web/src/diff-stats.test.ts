@@ -43,3 +43,12 @@ it("boundedPatch is the library's patch for a rewrite it finishes, and parses as
   const file = processFile(wholeFilePatch("f.ts", "f.ts", old, next), { oldFile: { name: "f.ts", contents: old }, newFile: { name: "f.ts", contents: next } });
   expect(file!.hunks.reduce((n, h) => [n[0] + h.additionLines, n[1] + h.deletionLines], [0, 0])).toEqual([2500, 3000]);
 });
+
+it("boundedPatch does not search a rewrite that shares no line: a 20000-line one is the whole file replaced at once", { tags: ["regression"] }, () => {
+  const old = big(20000, "old");
+  const next = big(20000, "new");
+  const t0 = performance.now();
+  const patch = boundedPatch("f.ts", "f.ts", old, next);
+  expect(performance.now() - t0).toBeLessThan(200);
+  expect(patch).toBe(wholeFilePatch("f.ts", "f.ts", old, next));
+});

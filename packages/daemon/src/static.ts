@@ -18,7 +18,7 @@ export const APP_CSP = [
   "media-src 'self'", // audio/video from /media (the app plays no blob: media)
   "font-src 'self'", // bundled woff2 files (KaTeX, terminal font); the build inlines no font as data: (assets-inline.ts)
   "connect-src 'self'", // fetch + WebSocket to the own origin (ws/wss on the same host are covered by 'self')
-  "worker-src 'self'", // service worker (/sw.js); the app starts no Worker
+  "worker-src 'self'", // service worker (/sw.js) and the diff highlighter worker (a loaded large diff, same-origin module)
   "manifest-src 'self'", // /manifest.webmanifest
   "frame-src 'self'", // the Artifact preview iframe (/artifact, own sandbox CSP), the inline visualization frame (/visualize, own sandbox CSP) and addon frames (/addon, own sandbox CSP); also confines that frame's navigations to the own origin (GH-175)
   "object-src 'none'", // no plugins

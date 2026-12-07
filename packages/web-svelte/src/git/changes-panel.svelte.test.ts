@@ -276,6 +276,8 @@ it("a rewritten 20000-line file shows a large-diff notice at once; Load anyway d
   await click(q("load-large-diff"));
   await vi.waitFor(() => expect(document.querySelector("diffs-container")).not.toBeNull(), { timeout: 10000 });
   expect(q("large-diff")).toBeNull();
+  // Virtualized: the loaded diff is drawn through the virtualizer (jsdom has no layout, so no row count to assert), not the plain renderer.
+  expect(q("virtual-diff")).not.toBeNull();
 });
 
 it("a new tool result for file A reads A only, not every changed file", { tags: ["regression"] }, async () => {
