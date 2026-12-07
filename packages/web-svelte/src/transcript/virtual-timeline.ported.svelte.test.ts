@@ -492,6 +492,35 @@ it("sticky user message: hidden while a text field has the focus on a touch scre
   }
 });
 
+it("a focused text field leaves with its row: no state_unsafe_mutation page error (touch screen)", { tags: ["regression"] }, async () => {
+  const matchMedia = window.matchMedia;
+  window.matchMedia = ((q: string) => ({ matches: q === "(pointer: coarse)" })) as never;
+  // A browser fires focusout synchronously when the focused element is removed; jsdom does not.
+  const remove = Element.prototype.remove;
+  Element.prototype.remove = function (this: Element) {
+    if (this.contains(document.activeElement)) document.activeElement!.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    remove.call(this);
+  };
+  const errors: unknown[] = [];
+  const onError = (e: ErrorEvent) => errors.push(e.error ?? e.message);
+  window.addEventListener("error", onError);
+  const withField = createRawSnippet<[string, number]>((item) => ({ render: () => `<p>${item()}<textarea></textarea></p>` }));
+  const draw = (items: string[]) =>
+    act(async () => root.render(VirtualTimeline, { items, itemKey: (i: string) => i, renderItem: withField }));
+  try {
+    await draw(["a", "b"]);
+    await settle();
+    log().querySelector("textarea")!.focus();
+    await draw(["b"]);
+    await settle();
+    expect(errors).toEqual([]);
+  } finally {
+    window.removeEventListener("error", onError);
+    Element.prototype.remove = remove;
+    window.matchMedia = matchMedia;
+  }
+});
+
 it("a reveal on a pinned timeline leaves the bottom: output arriving with it does not pull it back (palette Messages)", async () => {
   const items = Array.from({ length: 100 }, (_, i) => `item ${i}`);
   const draw = (list: string[], reveal?: { key: string }) =>
