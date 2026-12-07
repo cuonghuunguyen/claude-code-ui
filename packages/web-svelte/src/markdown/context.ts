@@ -67,6 +67,7 @@ export const SD_TEXT = {
   downloadDiagram: "Download diagram",
   viewFullscreen: "View fullscreen",
   exitFullscreen: "Exit fullscreen",
+  pinchHint: "Use two fingers to zoom and move the diagram",
   copyTable: "Copy table",
   copyTableAsMarkdown: "Copy table as Markdown",
   copyTableAsCsv: "Copy table as CSV",
