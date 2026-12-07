@@ -728,7 +728,7 @@ export default {
   "app.main.primaryWorktree": "Primary worktree",
   "app.main.runSessionInLabel": "{name}, Run session in",
   "app.main.runSessionIn": "Run session in",
-  "app.main.newWorktree": "New worktree",
+  "app.main.newWorktree": "Create worktree",
   "app.main.worktreeNotCreated": "Worktree not created: {message}",
   "app.main.openProject": "Open project",
   "app.main.openPath": "Open file by path…",

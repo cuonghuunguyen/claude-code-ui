@@ -506,14 +506,14 @@ it("a project without linked worktrees inside the roots has no Run session in ch
   expect(options().map((o) => squash(o.textContent))).toEqual(["Aa/p/a", "Bb/p/b"]);
 });
 
-it("Run session in offers New worktree, also for a repository with only its main checkout; picking it calls onNewWorktree with the project", async () => {
+it("Run session in offers Create worktree, also for a repository with only its main checkout; picking it calls onNewWorktree with the project", async () => {
   const onNewWorktree = vi.fn();
   const onCwd = vi.fn();
   const { el } = await render({ projects: ["/p/a"], worktrees: { "/p/a": [{ path: "/p/a", branch: "main", main: true }] }, onNewWorktree, onCwd });
   const chip = el.querySelector<HTMLElement>('[data-testid="worktree-chip"]')!;
   expect(chip.textContent).toContain("Primary worktree");
   chip.click(); await settle();
-  expect(options().map((o) => collapse(o.textContent))).toEqual(["Primary worktree", "New worktree"]);
+  expect(options().map((o) => collapse(o.textContent))).toEqual(["Primary worktree", "Create worktree"]);
   await pick(document.querySelector<HTMLElement>('[data-testid="new-worktree-item"]')!);
   expect(onNewWorktree).toHaveBeenCalledWith("/p/a");
   expect(onCwd).not.toHaveBeenCalled();
