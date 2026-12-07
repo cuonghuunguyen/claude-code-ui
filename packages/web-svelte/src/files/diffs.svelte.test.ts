@@ -35,4 +35,9 @@ it("Load anyway on a large Edit diff replaces the notice with the diff", { tags:
   el.querySelector<HTMLElement>('[data-testid="load-large-diff"]')!.click(); await settle();
   await vi.waitFor(() => expect(el.querySelector("diffs-container")).not.toBeNull(), { timeout: 15_000 });
   expect(el.querySelector('[data-testid="large-diff"]')).toBeNull();
+  // A caller that rebuilds equal file objects (transcript re-render) keeps the diff drawn.
+  root.render(InputDiff, { tool: "Edit", input: { file_path: "/p/big.ts", old_string: rows(600, "old"), new_string: rows(600, "new") } }); await settle();
+  await settle();
+  expect(el.querySelector('[data-testid="large-diff"]')).toBeNull();
+  expect(el.querySelector("diffs-container")).not.toBeNull();
 });

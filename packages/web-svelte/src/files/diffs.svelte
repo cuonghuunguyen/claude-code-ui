@@ -22,9 +22,9 @@
   let { oldFile, newFile, options, class: className, stats, held = $bindable(false) }: Props = $props();
   const lib = pierre();
   const guard = $derived(diffGuard(newFile.name, oldFile.contents, newFile.contents, stats));
-  // Load anyway applies to one file object: a new file resets it.
-  let forced = $state.raw<FileContents>();
-  const isHeld = $derived(guard.large && forced !== newFile);
+  // Load anyway applies to one pair of texts (callers rebuild the file objects on every render): other texts reset it.
+  let forced = $state.raw<{ name: string; before: string; after: string }>();
+  const isHeld = $derived(guard.large && !(forced && forced.name === newFile.name && forced.before === oldFile.contents && forced.after === newFile.contents));
   $effect.pre(() => {
     held = isHeld;
   });
@@ -35,7 +35,7 @@
 {#if isHeld}
   <div class="flex flex-col items-start gap-2 p-2 text-muted-foreground" data-testid="large-diff">
     <p>{guard.stats ? t("files.changes.largeDiff", { added: guard.stats.added, removed: guard.stats.removed }) : t("files.changes.largeDiffNoStats")}</p>
-    <Button size="sm" variant="outline" class="max-md:h-11" onclick={() => (forced = newFile)} data-testid="load-large-diff">{t("files.changes.loadAnyway")}</Button>
+    <Button size="sm" variant="outline" class="max-md:h-11" onclick={() => (forced = { name: newFile.name, before: oldFile.contents, after: newFile.contents })} data-testid="load-large-diff">{t("files.changes.loadAnyway")}</Button>
   </div>
 {:else if fileDiff}
   <PierreFileDiff {fileDiff} {options} class={className} />
