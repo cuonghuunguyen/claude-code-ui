@@ -7,7 +7,7 @@
   import type { DiffLineAnnotation, FileDiff, FileDiffMetadata, FileDiffOptions } from "@pierre/diffs";
   import type { WorkerPoolManager } from "@pierre/diffs/worker";
   import { diffWorkerPool } from "@web/pierre-worker.ts";
-  import { stickToEnd } from "@web/stick-to-end.ts";
+  import { diffRows, measureRowHeights, rowGeometry, rowHeightWriter } from "@web/diff-row-heights.ts";
   import { pierre } from "./diffs-pierre.svelte.ts";
 
   interface Props {
@@ -39,11 +39,6 @@
     return () => (live = false);
   });
 
-  // Wrapped rows are measured only once drawn: the scroll range grows while the view is at its end, so the view follows it.
-  $effect(() => {
-    if (content) return stickToEnd(scrollRoot, content);
-  });
-
   // The pool owns the theme: a theme switch goes to it.
   $effect(() => {
     const theme = options.theme;
@@ -51,7 +46,76 @@
   });
 
   const lines = $derived(Math.max(fileDiff.additionLines.length, fileDiff.deletionLines.length));
-  const opts = $derived(pool === null ? { ...options, tokenizeMaxLength: Math.max(0, lines - 1) } : options);
+  // Wrapped rows: the library knows a row's height only once it has drawn it, so the scroll range would grow as the user scrolls and End or
+  // a scrollbar drag to the bottom would stop short. Every row is laid out off screen with a drawn row's style and width, and its height goes
+  // to the library (diff-row-heights.ts); again when that style or width changes. For that a row's width must not depend on which rows are
+  // drawn: the line number column fits the largest number (the library's own minimum) and the code columns share the rest.
+  const FIXED_COLUMNS = "[data-diff][data-overflow=wrap]{--diffs-grid-number-column-width:max-content;--diffs-code-grid:var(--diffs-grid-number-column-width) minmax(0,1fr)}";
+  let geometry = $state.raw<ReturnType<typeof rowGeometry>>();
+  const remeasure = () => {
+    const line = host?.shadowRoot?.querySelector("[data-content] > [data-line]");
+    if (!line) return;
+    const g = rowGeometry(line);
+    if (g.key !== geometry?.key) geometry = g;
+  };
+  const opts = $derived({
+    ...options,
+    unsafeCSS: `${options.unsafeCSS ?? ""}${FIXED_COLUMNS}`,
+    onPostRender: (...a: Parameters<NonNullable<FileDiffOptions<undefined, undefined>["onPostRender"]>>) => {
+      options.onPostRender?.(...a);
+      if (a[2] !== "unmount") remeasure();
+    },
+    ...(pool === null ? { tokenizeMaxLength: Math.max(0, lines - 1) } : {}),
+  });
+
+  // A width change of the scroll box re-lays the rows out (the library draws again on it, but the drawn row may keep its old width until then).
+  $effect(() => {
+    const ro = new ResizeObserver(() => remeasure());
+    ro.observe(scrollRoot);
+    return () => ro.disconnect();
+  });
+
+  $effect(() => {
+    const inst = instance;
+    const g = geometry;
+    const diff = fileDiff;
+    const split = options.diffStyle === "split";
+    const annotations = lineAnnotations;
+    const rendered = host?.shadowRoot;
+    if (!inst || !g || !rendered) return;
+    return untrack(() => {
+      const { rows, byAdd, byDel } = diffRows(diff, split);
+      // A line annotation (the hunk Rollback button) is drawn under its row: its slotted content, laid out once at the row's width.
+      const notes = new Map<number, HTMLElement>();
+      for (const a of annotations ?? []) {
+        const row = (a.side === "deletions" ? byDel : byAdd).get(a.lineNumber - 1);
+        const el = host?.querySelector(`:scope > [slot="${slotName(a)}"]`);
+        if (row !== undefined && el instanceof HTMLElement) notes.set(row, el);
+      }
+      const writer = rowHeightWriter({ instance: inst, root: scrollRoot, rendered, split });
+      const stopMeasure = measureRowHeights({
+        rows,
+        geometry: g,
+        lineHeight,
+        extra: (index, probe) => {
+          const el = notes.get(index);
+          if (!el) return 0;
+          const copy = el.cloneNode(true) as HTMLElement;
+          for (const n of [copy, ...copy.querySelectorAll("[data-testid],[id]")]) n.removeAttribute("data-testid"), n.removeAttribute("id");
+          copy.style.width = `${g.width}px`;
+          probe.append(copy);
+          const h = copy.getBoundingClientRect().height;
+          copy.remove();
+          return h;
+        },
+        onSlice: writer.write,
+      });
+      return () => {
+        stopMeasure();
+        writer.cancel();
+      };
+    });
+  });
 
   $effect(() => {
     const p = lib.current;
