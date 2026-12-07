@@ -1,9 +1,10 @@
 <!-- Port of React streamdown 2.7 (Apache-2.0, Copyright Vercel, Inc.). Modified: Svelte instead of React. See THIRD_PARTY_NOTICES.md. -->
 <script lang="ts">
   // React Streamdown `Mermaid` + `PanZoom`: renders when near the viewport, fits the width (height capped at min(70vh, 40rem)), wheel/drag/buttons zoom and pan.
+  // Modified: touch. Inline, one finger scrolls the page and two fingers pinch-zoom and pan; fullscreen, one finger pans, two pinch, double tap zooms.
   import { cn } from "@web/lib/utils";
   import SdIcon from "./sd-icon.svelte";
-  import { MarkdownRenderContext } from "./context";
+  import { MarkdownRenderContext, SD_TEXT } from "./context";
   import type { DiagramPlugin } from "@streamdown/mermaid";
   import type { MermaidConfig } from "mermaid";
   import { renderMermaid, type svgSize } from "./mermaid-svg";
@@ -113,15 +114,110 @@
     el.addEventListener("wheel", wheel, { passive: false });
     return () => el.removeEventListener("wheel", wheel);
   });
+  // Touch: pinch about the fingers' midpoint. `local` is the diagram point under the midpoint at gesture start; it stays under the fingers.
+  let gesture = $state(false);
+  let hint = $state(false);
+  let hintTimer: ReturnType<typeof setTimeout> | undefined;
+  let lastTap = { t: 0, x: 0, y: 0 };
+  const clampZoom = (z: number) => Math.max(minZoom, Math.min(MAX, z));
+  function zoomAt(z: number, mx: number, my: number, local: { x: number; y: number }) {
+    const b = frame!.getBoundingClientRect();
+    zoom = z;
+    pan = { x: mx - (b.left + b.width / 2) - z * local.x, y: my - (b.top + b.height / 2) - z * local.y };
+    touched = true;
+  }
+  const localAt = (mx: number, my: number) => {
+    const b = frame!.getBoundingClientRect();
+    return { x: (mx - (b.left + b.width / 2) - pan.x) / zoom, y: (my - (b.top + b.height / 2) - pan.y) / zoom };
+  };
+  $effect(() => {
+    const el = frame;
+    if (!el) return;
+    let start: { d: number; z: number; local: { x: number; y: number } } | null = null;
+    let one: { x: number; y: number; from: { x: number; y: number }; moved: boolean } | null = null;
+    const mid = (t: TouchList) => ({ x: (t[0]!.clientX + t[1]!.clientX) / 2, y: (t[0]!.clientY + t[1]!.clientY) / 2 });
+    const dist = (t: TouchList) => Math.hypot(t[0]!.clientX - t[1]!.clientX, t[0]!.clientY - t[1]!.clientY) || 1;
+    const begin = (e: TouchEvent) => {
+      if ((e.target as Element).closest?.("button")) return;
+      if (e.touches.length >= 2) {
+        e.preventDefault();
+        const m = mid(e.touches);
+        start = { d: dist(e.touches), z: zoom, local: localAt(m.x, m.y) };
+        one = null;
+        gesture = true;
+        hint = false;
+      } else if (e.touches.length === 1) {
+        const t = e.touches[0]!;
+        one = { x: t.clientX, y: t.clientY, from: pan, moved: false };
+        if (fullscreen) gesture = true;
+      }
+    };
+    const step = (e: TouchEvent) => {
+      if (start && e.touches.length >= 2) {
+        e.preventDefault();
+        const m = mid(e.touches);
+        zoomAt(clampZoom(start.z * (dist(e.touches) / start.d)), m.x, m.y, start.local);
+      } else if (one && e.touches.length === 1) {
+        const t = e.touches[0]!;
+        const dx = t.clientX - one.x;
+        const dy = t.clientY - one.y;
+        if (Math.hypot(dx, dy) > 8) one.moved = true;
+        if (fullscreen) {
+          e.preventDefault();
+          pan = { x: one.from.x + dx, y: one.from.y + dy };
+          touched = true;
+        } else if (one.moved && !hint) {
+          // One finger scrolls the page; say once how to move the diagram instead.
+          hint = true;
+          clearTimeout(hintTimer);
+          hintTimer = setTimeout(() => (hint = false), 1800);
+        }
+      }
+    };
+    const end = (e: TouchEvent) => {
+      if (e.touches.length >= 2) return;
+      if (start && e.touches.length === 1) {
+        // Pinch ended with one finger left: go on panning from here (fullscreen) instead of jumping.
+        const t = e.touches[0]!;
+        one = { x: t.clientX, y: t.clientY, from: pan, moved: true };
+        start = null;
+        if (!fullscreen) gesture = false;
+        return;
+      }
+      const tap = one && !one.moved && e.touches.length === 0 && e.changedTouches[0];
+      start = null;
+      one = null;
+      gesture = false;
+      if (!fullscreen || !tap) return;
+      const now = performance.now();
+      if (now - lastTap.t < 300 && Math.hypot(tap.clientX - lastTap.x, tap.clientY - lastTap.y) < 30) {
+        lastTap.t = 0;
+        if (zoom > fit * 1.05) reset();
+        else zoomAt(clampZoom(fit * 2), tap.clientX, tap.clientY, localAt(tap.clientX, tap.clientY));
+      } else lastTap = { t: now, x: tap.clientX, y: tap.clientY };
+    };
+    el.addEventListener("touchstart", begin, { passive: false });
+    el.addEventListener("touchmove", step, { passive: false });
+    el.addEventListener("touchend", end);
+    el.addEventListener("touchcancel", end);
+    return () => {
+      el.removeEventListener("touchstart", begin);
+      el.removeEventListener("touchmove", step);
+      el.removeEventListener("touchend", end);
+      el.removeEventListener("touchcancel", end);
+      clearTimeout(hintTimer);
+    };
+  });
   function down(e: PointerEvent) {
-    if (e.button !== 0 || e.isPrimary === false) return;
+    // Touch goes through the touch handlers above, so one finger can still scroll the page.
+    if (e.pointerType === "touch" || e.button !== 0 || e.isPrimary === false) return;
     touched = true;
     drag = { x: e.clientX, y: e.clientY, from: pan };
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
   }
   const move = (e: PointerEvent) => drag && (e.preventDefault(), (pan = { x: drag.from.x + e.clientX - drag.x, y: drag.from.y + e.clientY - drag.y }));
-  const up = (e: PointerEvent) => ((drag = null), (e.currentTarget as HTMLElement).releasePointerCapture?.(e.pointerId));
-  const ZBTN = "flex items-center justify-center rounded p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50";
+  const up = (e: PointerEvent) => drag && ((drag = null), (e.currentTarget as HTMLElement).releasePointerCapture?.(e.pointerId));
+  const ZBTN = "flex items-center justify-center rounded p-1.5 pointer-coarse:p-2.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50";
 </script>
 
 {#if !(near || svg)}
@@ -137,15 +233,18 @@
   </div>
 {:else}
   <div bind:this={box} class={cn(fullscreen ? "size-full" : "max-h-[min(70vh,40rem)] w-full", className)} data-streamdown="mermaid">
-    <div bind:this={frame} class={cn("relative flex flex-col", fullscreen ? "h-full w-full" : "min-h-28 w-full", fullscreen ? "size-full overflow-hidden" : "max-h-[min(70vh,40rem)] overflow-hidden", className)} style:cursor={drag ? "grabbing" : "grab"} style:height={!fullscreen && viewport != null ? `${viewport}px` : undefined}>
+    <div bind:this={frame} class={cn("relative flex flex-col", fullscreen ? "h-full w-full" : "min-h-28 w-full", fullscreen ? "size-full overflow-hidden" : "max-h-[min(70vh,40rem)] overflow-hidden", className)} style:cursor={drag ? "grabbing" : "grab"} style:touch-action={fullscreen ? "none" : "pan-x pan-y"} style:height={!fullscreen && viewport != null ? `${viewport}px` : undefined}>
+      {#if hint}
+        <div class="pointer-events-none absolute inset-x-2 top-2 z-10 rounded-md bg-foreground/80 px-3 py-1.5 text-center text-background text-xs" role="status">{SD_TEXT.pinchHint}</div>
+      {/if}
       {#if showControls}
         <div class={cn("absolute z-10 flex flex-col gap-1 rounded-md border border-border bg-background/80 p-1 supports-[backdrop-filter]:bg-background/70 supports-[backdrop-filter]:backdrop-blur-sm", fullscreen ? "bottom-4 left-4" : "bottom-2 left-2")}>
           <button aria-label="Zoom in" class={ZBTN} disabled={zoom >= MAX} onclick={() => by(STEP)} title="Zoom in" type="button"><SdIcon name="zoomIn" size={16} /></button>
           <button aria-label="Zoom out" class={ZBTN} disabled={zoom <= minZoom} onclick={() => by(-STEP)} title="Zoom out" type="button"><SdIcon name="zoomOut" size={16} /></button>
-          <button aria-label="Reset zoom and pan" class="flex items-center justify-center rounded p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground" onclick={reset} title="Reset zoom and pan" type="button"><SdIcon name="reset" size={16} /></button>
+          <button aria-label="Reset zoom and pan" class="flex items-center justify-center rounded p-1.5 pointer-coarse:p-2.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground" onclick={reset} title="Reset zoom and pan" type="button"><SdIcon name="reset" size={16} /></button>
         </div>
       {/if}
-      <div class="flex h-full w-full flex-1 origin-center items-center justify-center transition-transform duration-150 ease-out" onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up} role="application" style="transform:translate({pan.x}px, {pan.y}px) scale({zoom});transform-origin:center center;touch-action:none;will-change:transform">
+      <div class={cn("flex h-full w-full flex-1 origin-center items-center justify-center", !(drag || gesture) && "transition-transform duration-150 ease-out")} onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up} role="application" style="transform:translate({pan.x}px, {pan.y}px) scale({zoom});transform-origin:center center;touch-action:{fullscreen ? 'none' : 'pan-x pan-y'};will-change:transform">
         <div aria-label="Mermaid chart" class={cn("flex justify-center", fullscreen ? "size-full items-center" : null)} role="img">{@html svg}</div>
       </div>
     </div>
