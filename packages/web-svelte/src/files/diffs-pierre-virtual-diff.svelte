@@ -28,16 +28,8 @@
   let pool = $state.raw<WorkerPoolManager | null>();
   let lastOptions: unknown;
   let stop = () => {};
-  // The app's diff rows: 20px from lg, 24px below.
-  let lineHeight = $state(20);
-  $effect(() => {
-    const mq = window.matchMedia?.("(min-width: 1024px)");
-    if (!mq) return;
-    const sync = () => (lineHeight = mq.matches ? 20 : 24);
-    sync();
-    mq.addEventListener("change", sync);
-    return () => mq.removeEventListener("change", sync);
-  });
+  // The library's row height (20px); the app does not change it.
+  const lineHeight = 20;
 
   $effect(() => {
     const theme = untrack(() => options.theme);
@@ -53,7 +45,8 @@
   });
 
   const lines = $derived(Math.max(fileDiff.additionLines.length, fileDiff.deletionLines.length));
-  const opts = $derived(pool === null ? { ...options, tokenizeMaxLength: Math.max(0, lines - 1) } : options);
+  // Lines do not wrap: a wrapped row is taller than the estimate, so the scroll height of 20000 rows would grow while scrolling and End or a scrollbar drag would stop short.
+  const opts = $derived({ ...options, overflow: "scroll" as const, ...(pool === null && { tokenizeMaxLength: Math.max(0, lines - 1) }) });
 
   $effect(() => {
     const p = lib.current;
@@ -73,11 +66,6 @@
       stop();
       instance = undefined;
     };
-  });
-
-  $effect(() => {
-    const h = lineHeight;
-    (instance as unknown as { setMetrics(m: unknown): void } | undefined)?.setMetrics({ lineHeight: h, spacing: 0 } as never);
   });
 
   $effect(() => {
