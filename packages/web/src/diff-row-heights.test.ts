@@ -2,7 +2,7 @@
 // @vitest-environment jsdom
 import { parseDiffFromFile, VirtualizedFileDiff, Virtualizer } from "@pierre/diffs";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { canSetRowHeights, diffRows, keepAtEnd, rowHeightWriter, SCROLL_QUIET_MS, wrapRows } from "./diff-row-heights.ts";
+import { canSetRowHeights, diffRows, jumpKeys, keepAtEnd, rowHeightWriter, SCROLL_QUIET_MS, wrapRows } from "./diff-row-heights.ts";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -178,6 +178,43 @@ describe("keepAtEnd", () => {
     scroll(4800);
     scroll(4000);
     grow(300);
+    expect(root.scrollTo).not.toHaveBeenCalled();
+  });
+});
+
+describe("jumpKeys", () => {
+  const setup = () => {
+    const root = document.createElement("div");
+    root.innerHTML = `<div class="row"></div><input />`;
+    document.body.append(root);
+    Object.defineProperty(root, "clientHeight", { value: 500 });
+    Object.defineProperty(root, "scrollHeight", { value: 5000 });
+    root.scrollTo = vi.fn() as never;
+    jumpKeys(root);
+    const press = (target: Element, key: string, mods: KeyboardEventInit = {}) => {
+      const e = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...mods });
+      target.dispatchEvent(e);
+      return e.defaultPrevented;
+    };
+    return { root, press, row: root.querySelector(".row")!, input: root.querySelector("input")! };
+  };
+  it("End and Home in the box jump at once to the end and the start", () => {
+    const { root, press, row } = setup();
+    expect(press(row, "End")).toBe(true);
+    expect(root.scrollTo).toHaveBeenLastCalledWith({ top: 4500, behavior: "instant" });
+    expect(press(root, "Home")).toBe(true);
+    expect(root.scrollTo).toHaveBeenLastCalledWith({ top: 0, behavior: "instant" });
+    press(row, "ArrowDown", { metaKey: true });
+    expect(root.scrollTo).toHaveBeenLastCalledWith({ top: 4500, behavior: "instant" });
+    press(row, "Home", { ctrlKey: true });
+    expect(root.scrollTo).toHaveBeenLastCalledWith({ top: 0, behavior: "instant" });
+  });
+  it("leaves other keys, Shift+End (selection) and text fields to the browser", () => {
+    const { root, press, row, input } = setup();
+    expect(press(row, "PageDown")).toBe(false);
+    expect(press(row, "End", { shiftKey: true })).toBe(false);
+    expect(press(input, "End")).toBe(false);
+    expect(press(row, "ArrowDown")).toBe(false);
     expect(root.scrollTo).not.toHaveBeenCalled();
   });
 });

@@ -7,7 +7,7 @@
   import type { DiffLineAnnotation, FileDiff, FileDiffMetadata, FileDiffOptions } from "@pierre/diffs";
   import type { WorkerPoolManager } from "@pierre/diffs/worker";
   import { diffWorkerPool } from "@web/pierre-worker.ts";
-  import { diffRows, keepAtEnd, measureRowHeights, rowGeometry, rowHeightWriter } from "@web/diff-row-heights.ts";
+  import { diffRows, jumpKeys, keepAtEnd, measureRowHeights, rowGeometry, rowHeightWriter } from "@web/diff-row-heights.ts";
   import { pierre } from "./diffs-pierre.svelte.ts";
 
   interface Props {
@@ -59,11 +59,16 @@
     if (g.key !== geometry?.key) geometry = g;
   };
   // The library sometimes draws a pass of a fast scroll with buffers that add up to far less than the diff's height (a window of another
-  // scroll position): the box would shrink for a frame and the browser would cut the scroll position (End stopping short). The wrapper is
-  // never shorter than the height the library computed for the diff.
+  // scroll position): its file element would shrink for a frame, the browser would cut the scroll position and the library's own scroll
+  // fix would cancel the smooth scroll (End stopping short). The file element is never shorter than the diff: the height the library
+  // computed plus the padding of its code block (outside the library's metrics).
   const floor = () => {
     const h = (instance as { height?: number } | undefined)?.height;
-    if (content && typeof h === "number" && h > 0) content.style.minHeight = `${h}px`;
+    if (!host || typeof h !== "number" || h <= 0) return;
+    const pre = host.shadowRoot?.querySelector("pre");
+    const cs = pre ? getComputedStyle(pre) : undefined;
+    const pad = cs ? (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0) : 0;
+    host.style.minHeight = `${h + pad}px`;
   };
   const opts = $derived({
     ...options,
@@ -81,6 +86,7 @@
   $effect(() => {
     if (content) return keepAtEnd(scrollRoot, content);
   });
+  $effect(() => jumpKeys(scrollRoot));
 
   // A width change of the scroll box re-lays the rows out (the library draws again on it, but the drawn row may keep its old width until then).
   $effect(() => {
@@ -167,7 +173,7 @@
 </script>
 
 <div bind:this={content} data-testid="virtual-diff">
-  <diffs-container bind:this={host}>
+  <diffs-container bind:this={host} class="block">
     {#if renderAnnotation}
       {#each lineAnnotations ?? [] as annotation, i (i)}
         <div slot={slotName(annotation)}>{@render renderAnnotation(annotation)}</div>

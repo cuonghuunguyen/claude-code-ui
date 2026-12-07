@@ -398,3 +398,23 @@ export function keepAtEnd(root: HTMLElement, content: Element): () => void {
     ro.disconnect();
   };
 }
+
+/**
+ * End and Home (Cmd+Down and Cmd+Up on macOS, Ctrl+End and Ctrl+Home) on the focused diff box go to its end or start at once. The browser
+ * would scroll there smoothly toward the end it saw at the key press while the library measures the rows it passes, so the end could
+ * move during the scroll. Only keys whose target is the box or inside it, never in a text field. Returns the cleanup.
+ */
+export function jumpKeys(root: HTMLElement): () => void {
+  const onKey = (e: KeyboardEvent) => {
+    if (e.defaultPrevented || e.altKey || e.shiftKey) return;
+    const t = e.target as Element | null;
+    if (t?.closest?.("input, textarea, select, [contenteditable]:not([contenteditable=false])")) return;
+    const end = (e.key === "End" && !e.metaKey) || (e.key === "ArrowDown" && e.metaKey && !e.ctrlKey);
+    const start = (e.key === "Home" && !e.metaKey) || (e.key === "ArrowUp" && e.metaKey && !e.ctrlKey);
+    if (!end && !start) return;
+    e.preventDefault();
+    root.scrollTo({ top: end ? root.scrollHeight - root.clientHeight : 0, behavior: "instant" });
+  };
+  root.addEventListener("keydown", onKey);
+  return () => root.removeEventListener("keydown", onKey);
+}
