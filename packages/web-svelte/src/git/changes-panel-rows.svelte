@@ -35,9 +35,12 @@
     const n = count;
     const s = size;
     const k = keyOf;
+    // Reads the first key: `keyOf` reads the parent's list, so a changed list of the same length re-keys the lines (no stale size or state on a reused line).
+    void (n && k(0));
     const inst = get(v);
     inst.setOptions({ ...inst.options, count: n, estimateSize: () => s, getItemKey: (i) => k(i) });
-    inst.measure();
+    // Fixed lines are sized again on a new size; measured lines (dynamic) keep their sizes, `measure()` would drop them.
+    if (!dynamic) inst.measure();
   });
   export const scrollToIndex = (i: number) => get(v).scrollToIndex(i, { align: "auto" });
   const items = $derived($v.getVirtualItems());

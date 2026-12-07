@@ -1070,7 +1070,8 @@
     {:else if narrow}
       <!-- OpenCode's mobile review: an accordion of the files, each diff under its row. -->
       <div bind:this={accordionScroll} class="min-h-0 flex-1 overflow-auto p-3">
-        <div class="overflow-hidden rounded-lg border">
+        <!-- Each line has a bottom border; the last one is hidden under the frame's. -->
+        <div class="overflow-hidden rounded-lg border [&>ul]:-mb-px">
           <ChangesRows
             bind:this={narrowRows}
             scroller={() => accordionScroll}
