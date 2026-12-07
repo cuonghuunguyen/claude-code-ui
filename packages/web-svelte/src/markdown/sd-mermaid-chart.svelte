@@ -247,7 +247,7 @@
   <div bind:this={box} class={cn(fullscreen ? "size-full" : "max-h-[min(70vh,40rem)] w-full", className)} data-streamdown="mermaid">
     <div bind:this={frame} class={cn("relative flex flex-col", fullscreen ? "h-full w-full" : "min-h-28 w-full", fullscreen ? "size-full overflow-hidden" : "max-h-[min(70vh,40rem)] overflow-hidden", className)} style:cursor={drag ? "grabbing" : "grab"} style:touch-action={fullscreen ? "none" : "pan-x pan-y"} style:height={!fullscreen && viewport != null ? `${viewport}px` : undefined}>
       {#if hint}
-        <div style:top="{hintY}px" class="pointer-events-none absolute inset-x-2 z-10 rounded-md bg-foreground/80 px-3 py-1.5 text-center text-background text-xs" role="status">{SD_TEXT.pinchHint}</div>
+        <div style:top="{hintY}px" class="pointer-events-none absolute inset-x-2 z-20 rounded-md bg-foreground/80 px-3 py-1.5 text-center text-background text-xs" role="status">{SD_TEXT.pinchHint}</div>
       {/if}
       {#if showControls}
         <div class={cn("absolute z-10 flex flex-col gap-1 rounded-md border border-border bg-background/80 p-1 supports-[backdrop-filter]:bg-background/70 supports-[backdrop-filter]:backdrop-blur-sm", fullscreen ? "bottom-4 left-4" : "bottom-2 left-2")}>
