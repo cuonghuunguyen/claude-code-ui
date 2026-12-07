@@ -18,6 +18,7 @@
   import { loadedPierre, loadPierre, onPierreLoaded } from "@web/pierre-load.ts";
   import { highlight } from "@web/rec-highlight.ts";
   import { count, offer } from "@web/recommendations.ts";
+  import { boundedPatch } from "@web/diff-stats.ts";
   import { DIFF_OPTIONS } from "@web/tool-options.ts";
   import FileIcon from "@/components/app/file-icon.svelte";
   import { Button } from "@/components/ui/button";
@@ -94,7 +95,14 @@
     void loadPierre().catch(() => undefined);
     return off;
   });
-  const parsed = $derived(pierre && files && !same ? pierre.parseDiffFromFile(files.old, files.new) : undefined);
+  // A large diff (see LARGE_DIFF_LINES) is not parsed until the user asks: the library's diff search of a rewritten large file freezes the page. The component is keyed by file, so the choice resets with it.
+  let force = $state(false);
+  const held = $derived(!!row.large && !force);
+  const parsed = $derived.by(() => {
+    if (!pierre || !files || same || held) return undefined;
+    // The patch is the library's own when its search ends in time, else the whole file replaced; the library parses the patch as it does its own.
+    return pierre.processFile(boundedPatch(files.old.name, files.new.name, files.old.contents, files.new.contents), { oldFile: files.old, newFile: files.new });
+  });
   // The annotation carries no data (the options type is not generic): the hunk is found again by its line.
   const anchors = $derived.by(() => {
     if (!onHunk) return undefined;
@@ -247,7 +255,12 @@
     {#if !sub && !nested && row.error}
       <p role={row.notice ? "status" : undefined} class={cn("p-2", row.notice ? "text-muted-foreground" : "text-destructive")}>{row.error}</p>
     {/if}
-    {#if !sub && !nested && !row.error && !row.image && (row.after === undefined || (files && !same && !drawn))}
+    {#if !sub && !nested && !row.error && !row.image && held && files && !same}
+      <div class="flex flex-col items-start gap-2 p-2 text-muted-foreground" data-testid="large-diff">
+        <p>{row.stats ? t("files.changes.largeDiff", { added: row.stats.added, removed: row.stats.removed }) : t("files.changes.largeDiffNoStats")}</p>
+        <Button size="sm" variant="outline" class="max-md:h-11" onclick={() => (force = true)} data-testid="load-large-diff">{t("files.changes.loadAnyway")}</Button>
+      </div>
+    {:else if !sub && !nested && !row.error && !row.image && (row.after === undefined || (files && !same && !drawn))}
       <p class="p-2 text-muted-foreground" data-testid="diff-loading">
         {t("files.changes.loadingDiff")}
       </p>
