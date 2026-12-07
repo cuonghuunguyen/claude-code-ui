@@ -117,6 +117,7 @@
   // Touch: pinch about the fingers' midpoint. `local` is the diagram point under the midpoint at gesture start; it stays under the fingers.
   let gesture = $state(false);
   let hint = $state(false);
+  let hintY = $state(8);
   let hintTimer: ReturnType<typeof setTimeout> | undefined;
   let lastTap = { t: 0, x: 0, y: 0 };
   const clampZoom = (z: number) => Math.max(minZoom, Math.min(MAX, z));
@@ -134,7 +135,7 @@
     const el = frame;
     if (!el) return;
     let start: { d: number; z: number; local: { x: number; y: number } } | null = null;
-    let one: { x: number; y: number; from: { x: number; y: number }; moved: boolean } | null = null;
+    let one: { x: number; y: number; from: { x: number; y: number }; moved: boolean; pinched?: boolean } | null = null;
     const mid = (t: TouchList) => ({ x: (t[0]!.clientX + t[1]!.clientX) / 2, y: (t[0]!.clientY + t[1]!.clientY) / 2 });
     const dist = (t: TouchList) => Math.hypot(t[0]!.clientX - t[1]!.clientX, t[0]!.clientY - t[1]!.clientY) || 1;
     const begin = (e: TouchEvent) => {
@@ -166,11 +167,16 @@
           e.preventDefault();
           pan = { x: one.from.x + dx, y: one.from.y + dy };
           touched = true;
-        } else if (one.moved && !hint) {
-          // One finger scrolls the page; say once how to move the diagram instead.
+        } else if (one.moved && !one.pinched) {
+          // One finger scrolls the page; say once per touch how to move the diagram instead. The page scrolls under the finger,
+          // so the hint follows the finger inside the visible part of the frame (the frame top may be above the screen).
+          const b = el.getBoundingClientRect();
+          const lo = Math.max(0, -b.top) + 8;
+          const hi = Math.min(b.height, innerHeight - b.top) - 48;
+          hintY = Math.max(lo, Math.min(hi, t.clientY - b.top - 64));
           hint = true;
           clearTimeout(hintTimer);
-          hintTimer = setTimeout(() => (hint = false), 1800);
+          hintTimer = setTimeout(() => (hint = false), 1200);
         }
       }
     };
@@ -179,7 +185,7 @@
       if (start && e.touches.length === 1) {
         // Pinch ended with one finger left: go on panning from here (fullscreen) instead of jumping.
         const t = e.touches[0]!;
-        one = { x: t.clientX, y: t.clientY, from: pan, moved: true };
+        one = { x: t.clientX, y: t.clientY, from: pan, moved: true, pinched: true };
         start = null;
         if (!fullscreen) gesture = false;
         return;
@@ -196,15 +202,21 @@
         else zoomAt(clampZoom(fit * 2), tap.clientX, tap.clientY, localAt(tap.clientX, tap.clientY));
       } else lastTap = { t: now, x: tap.clientX, y: tap.clientY };
     };
+    // A cancelled touch (the browser took it over) is never a tap.
+    const cancel = () => {
+      start = null;
+      one = null;
+      gesture = false;
+    };
     el.addEventListener("touchstart", begin, { passive: false });
     el.addEventListener("touchmove", step, { passive: false });
     el.addEventListener("touchend", end);
-    el.addEventListener("touchcancel", end);
+    el.addEventListener("touchcancel", cancel);
     return () => {
       el.removeEventListener("touchstart", begin);
       el.removeEventListener("touchmove", step);
       el.removeEventListener("touchend", end);
-      el.removeEventListener("touchcancel", end);
+      el.removeEventListener("touchcancel", cancel);
       clearTimeout(hintTimer);
     };
   });
@@ -235,7 +247,7 @@
   <div bind:this={box} class={cn(fullscreen ? "size-full" : "max-h-[min(70vh,40rem)] w-full", className)} data-streamdown="mermaid">
     <div bind:this={frame} class={cn("relative flex flex-col", fullscreen ? "h-full w-full" : "min-h-28 w-full", fullscreen ? "size-full overflow-hidden" : "max-h-[min(70vh,40rem)] overflow-hidden", className)} style:cursor={drag ? "grabbing" : "grab"} style:touch-action={fullscreen ? "none" : "pan-x pan-y"} style:height={!fullscreen && viewport != null ? `${viewport}px` : undefined}>
       {#if hint}
-        <div class="pointer-events-none absolute inset-x-2 top-2 z-10 rounded-md bg-foreground/80 px-3 py-1.5 text-center text-background text-xs" role="status">{SD_TEXT.pinchHint}</div>
+        <div style:top="{hintY}px" class="pointer-events-none absolute inset-x-2 z-10 rounded-md bg-foreground/80 px-3 py-1.5 text-center text-background text-xs" role="status">{SD_TEXT.pinchHint}</div>
       {/if}
       {#if showControls}
         <div class={cn("absolute z-10 flex flex-col gap-1 rounded-md border border-border bg-background/80 p-1 supports-[backdrop-filter]:bg-background/70 supports-[backdrop-filter]:backdrop-blur-sm", fullscreen ? "bottom-4 left-4" : "bottom-2 left-2")}>

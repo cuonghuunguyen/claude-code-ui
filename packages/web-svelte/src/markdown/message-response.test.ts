@@ -47,10 +47,10 @@ describe("MessageResponse", () => {
     await vi.waitFor(() => expect(el.querySelector('[data-streamdown="mermaid"] svg')).not.toBeNull());
     const frame = el.querySelector<HTMLElement>('[data-streamdown="mermaid"] > div')!;
     const content = frame.querySelector<HTMLElement>('[role="application"]')!;
-    const touch = (type: string, pts: [number, number][]) => {
+    const touch = (type: string, pts: [number, number][], left: [number, number][] = []) => {
       const e = new Event(type, { bubbles: true, cancelable: true });
       const list = pts.map(([clientX, clientY]) => ({ clientX, clientY }));
-      Object.assign(e, { touches: type === "touchend" ? [] : list, changedTouches: list });
+      Object.assign(e, { touches: type === "touchend" || type === "touchcancel" ? left.map(([clientX, clientY]) => ({ clientX, clientY })) : list, changedTouches: list });
       frame.dispatchEvent(e);
       flushSync();
       return e;
@@ -65,6 +65,10 @@ describe("MessageResponse", () => {
     expect(touch("touchmove", [[80, 100], [160, 100]]).defaultPrevented).toBe(true);
     expect(content.style.transform).not.toBe(before);
     expect(content.style.transform).toMatch(/scale\(/);
+    // Pinch ends with one finger left: moving it must not show the "use two fingers" hint.
+    touch("touchend", [[160, 100]], [[80, 100]]);
+    touch("touchmove", [[80, 160]]);
+    expect(el.querySelector('[role="status"]')).toBeNull();
   });
 
   it("reserves the height of math and mermaid while their plugins load", () => {
