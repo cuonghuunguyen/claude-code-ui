@@ -17,7 +17,7 @@
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.43.13",
     "@lezer/highlight": "^1.2.5",
-    "@pierre/diffs": "^1.5.1",
+    "@pierre/diffs": "1.5.1",
     "@pierre/theme": "2.0.0",
     "@streamdown/cjk": "^1.0.4",
     "@streamdown/code": "^2.0.0",

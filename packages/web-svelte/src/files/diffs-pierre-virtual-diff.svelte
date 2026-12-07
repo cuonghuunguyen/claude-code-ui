@@ -7,7 +7,7 @@
   import type { DiffLineAnnotation, FileDiff, FileDiffMetadata, FileDiffOptions } from "@pierre/diffs";
   import type { WorkerPoolManager } from "@pierre/diffs/worker";
   import { diffWorkerPool } from "@web/pierre-worker.ts";
-  import { diffRows, measureRowHeights, rowGeometry, rowHeightWriter } from "@web/diff-row-heights.ts";
+  import { diffRows, keepAtEnd, measureRowHeights, rowGeometry, rowHeightWriter } from "@web/diff-row-heights.ts";
   import { pierre } from "./diffs-pierre.svelte.ts";
 
   interface Props {
@@ -58,14 +58,28 @@
     const g = rowGeometry(line);
     if (g.key !== geometry?.key) geometry = g;
   };
+  // The library sometimes draws a pass of a fast scroll with buffers that add up to far less than the diff's height (a window of another
+  // scroll position): the box would shrink for a frame and the browser would cut the scroll position (End stopping short). The wrapper is
+  // never shorter than the height the library computed for the diff.
+  const floor = () => {
+    const h = (instance as { height?: number } | undefined)?.height;
+    if (content && typeof h === "number" && h > 0) content.style.minHeight = `${h}px`;
+  };
   const opts = $derived({
     ...options,
     unsafeCSS: `${options.unsafeCSS ?? ""}${FIXED_COLUMNS}`,
     onPostRender: (...a: Parameters<NonNullable<FileDiffOptions<undefined, undefined>["onPostRender"]>>) => {
       options.onPostRender?.(...a);
-      if (a[2] !== "unmount") remeasure();
+      if (a[2] !== "unmount") {
+        floor();
+        remeasure();
+      }
     },
     ...(pool === null ? { tokenizeMaxLength: Math.max(0, lines - 1) } : {}),
+  });
+
+  $effect(() => {
+    if (content) return keepAtEnd(scrollRoot, content);
   });
 
   // A width change of the scroll box re-lays the rows out (the library draws again on it, but the drawn row may keep its old width until then).
@@ -108,7 +122,7 @@
           copy.remove();
           return h;
         },
-        onSlice: writer.write,
+        onSlice: (deltas) => writer.write(deltas, floor),
       });
       return () => {
         stopMeasure();

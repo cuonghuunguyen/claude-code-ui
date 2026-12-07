@@ -120,26 +120,22 @@ export interface MeasureOptions {
   chunk?: number;
 }
 
+// East Asian wide characters and emoji (a surrogate pair): two columns, and a row may break before and after each.
+const wide = (c: number) =>
+  (c >= 0x1100 && c <= 0x115f) || (c >= 0x2e80 && c <= 0xa4cf) || (c >= 0xac00 && c <= 0xd7a3) || (c >= 0xd800 && c <= 0xdbff) || (c >= 0xf900 && c <= 0xfaff) || (c >= 0xfe30 && c <= 0xfe4f) || (c >= 0xff00 && c <= 0xff60) || (c >= 0xffe0 && c <= 0xffe6);
+
 /**
- * Visual rows of a line wrapped at `cols` characters as the diff wraps it (`white-space: pre-wrap; word-break: break-word`): at spaces and
- * tabs (a tab to the next stop of `tab`), spaces at the end of a row hang, a word longer than a row is cut. Other break points of the
- * browser (after a hyphen, around some punctuation and wide characters) are not known here: the exact height comes from the layout.
+ * Visual rows of a line wrapped at `cols` columns as the diff wraps it (`white-space: pre-wrap; word-break: break-word`): at spaces and
+ * tabs (a tab to the next stop of `tab`) and around wide characters (two columns), spaces at the end of a row hang, a word longer than a
+ * row is cut. Other break points of the browser (after a hyphen, around some punctuation) are not known here: the exact height comes from
+ * the layout.
  */
 export function wrapRows(s: string | undefined, cols: number, tab: number): number {
   if (!s) return 1;
   const w = Math.max(1, cols);
   let rows = 1;
   let col = 0;
-  for (let i = 0; i < s.length; ) {
-    const c = s.charCodeAt(i);
-    if (c === 32 || c === 9) {
-      col += c === 9 ? tab - (col % tab) : 1;
-      i++;
-      continue;
-    }
-    let j = i + 1;
-    while (j < s.length && s.charCodeAt(j) !== 32 && s.charCodeAt(j) !== 9) j++;
-    let len = j - i;
+  const place = (len: number) => {
     if (col > 0 && col + len > w) {
       rows++;
       col = 0;
@@ -150,6 +146,22 @@ export function wrapRows(s: string | undefined, cols: number, tab: number): numb
       col = 0;
     }
     col += len;
+  };
+  for (let i = 0; i < s.length; ) {
+    const c = s.charCodeAt(i);
+    if (c === 32 || c === 9) {
+      col += c === 9 ? tab - (col % tab) : 1;
+      i++;
+      continue;
+    }
+    if (wide(c)) {
+      place(2);
+      i += c >= 0xd800 && c <= 0xdbff ? 2 : 1;
+      continue;
+    }
+    let j = i + 1;
+    while (j < s.length && s.charCodeAt(j) !== 32 && s.charCodeAt(j) !== 9 && !wide(s.charCodeAt(j))) j++;
+    place(j - i);
     i = j;
   }
   return rows;
@@ -232,7 +244,8 @@ export function measureRowHeights({ rows, geometry, lineHeight, extra, onSlice, 
     if (lo < hi) timer = setTimeout(step, 0);
     else probe.remove();
   };
-  timer = setTimeout(step, 0);
+  // The first slice at once: the rows at both ends are exact before a key or a drag can reach them.
+  step();
   return () => {
     if (timer !== undefined) clearTimeout(timer);
     probe.remove();
@@ -266,18 +279,32 @@ export interface RowHeightWriterOptions {
   split: boolean;
 }
 
+/** Quiet time after the last scroll event before heights are written: a write never cuts a smooth scroll (End, Home) or a thumb drag short. */
+export const SCROLL_QUIET_MS = 150;
+
 /**
- * Writes measured row heights (row index -> height minus one line) into the library's height cache, as its own measuring does, once per
- * frame, and lays the diff out again. The row at the top of the view stays in place: the scroll position moves by the height the rows above
- * it gained. (The library keeps a drawn line in place, but only while it is still drawn after the change: a large change above the view
- * would move the view to other lines.) A library without that cache is left alone: it keeps its own estimate.
+ * Writes measured row heights (row index -> height minus one line) into the library's height cache, as its own measuring does, and lays the
+ * diff out again; once per frame, and only when the box has not scrolled for SCROLL_QUIET_MS (the rows then drawn are those of the view).
+ * A view at the end stays at the end. Elsewhere the row at the top of the view stays in place: the scroll position moves by the height the
+ * rows above it gained. (The library keeps a drawn line in place, but only while it is still drawn after the change: a large change above
+ * the view would move the view to other lines.) A library without that cache is left alone: it keeps its own estimate.
  */
-export function rowHeightWriter({ instance, root, rendered, split }: RowHeightWriterOptions): { write(deltas: Map<number, number>): void; cancel(): void } {
+export function rowHeightWriter({ instance, root, rendered, split }: RowHeightWriterOptions): { write(deltas: Map<number, number>, after?: () => void): void; cancel(): void } {
   const i = heightCache(instance);
+  let afterFlush: (() => void) | undefined;
   const queued = new Map<number, number>();
   let frame = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   let scheduled = false;
-  // The first row whose bottom is in the view, and the scroll position.
+  let lastScroll = -Infinity;
+  // The scroll position this writer set: its own scroll event is not the user's.
+  let own = -1;
+  const onScroll = () => {
+    if (root.scrollTop !== own) lastScroll = performance.now();
+    own = -1;
+  };
+  root.addEventListener("scroll", onScroll, { passive: true });
+  // The first row whose bottom is in the view.
   const topRow = () => {
     const top = root.getBoundingClientRect().top;
     let best: number | undefined;
@@ -289,11 +316,21 @@ export function rowHeightWriter({ instance, root, rendered, split }: RowHeightWr
     }
     return best;
   };
+  const schedule = () => {
+    timer = undefined;
+    frame = requestAnimationFrame(flush);
+  };
   const flush = () => {
-    scheduled = false;
     if (!i) return;
+    const quiet = performance.now() - lastScroll;
+    if (quiet < SCROLL_QUIET_MS) {
+      timer = setTimeout(schedule, SCROLL_QUIET_MS - quiet);
+      return;
+    }
+    scheduled = false;
     const anchor = topRow();
     const before = root.scrollTop;
+    const atEnd = before + root.clientHeight >= root.scrollHeight - 2;
     const { cache } = i;
     let changed = false;
     let above = 0;
@@ -313,14 +350,18 @@ export function rowHeightWriter({ instance, root, rendered, split }: RowHeightWr
     // last scroll position it read, which may be long gone.) It sets the new height, so the scroll position below is not cut to the old one.
     i.virtualizer.markDOMDirty();
     i.virtualizer.computeRenderRangeAndEmit();
-    if (above === 0) return;
-    root.scrollTo({ top: before + above, behavior: "instant" });
+    afterFlush?.();
+    const top = atEnd ? root.scrollHeight - root.clientHeight : before + above;
+    if (Math.abs(root.scrollTop - top) < 1) return;
+    root.scrollTo({ top, behavior: "instant" });
+    own = root.scrollTop;
     // Draw the rows of the new position now, not a frame later.
     i.virtualizer.markDOMDirty();
     i.virtualizer.computeRenderRangeAndEmit();
   };
   return {
-    write(deltas) {
+    write(deltas, after) {
+      afterFlush = after;
       for (const [index, delta] of deltas) queued.set(index, delta);
       if (scheduled) return;
       scheduled = true;
@@ -328,8 +369,32 @@ export function rowHeightWriter({ instance, root, rendered, split }: RowHeightWr
     },
     cancel() {
       if (scheduled) cancelAnimationFrame(frame);
+      if (timer !== undefined) clearTimeout(timer);
       scheduled = false;
       queued.clear();
+      root.removeEventListener("scroll", onScroll);
     },
+  };
+}
+
+/**
+ * A view at the end stays at the end when the content grows (the library measures each row it draws; a drawn row may differ from the
+ * height it was given). Read from scroll positions only, no input events. Returns the cleanup.
+ */
+export function keepAtEnd(root: HTMLElement, content: Element): () => void {
+  const end = () => root.scrollTop + root.clientHeight >= root.scrollHeight - 2;
+  // Not at first: an empty box is at its end too, and the diff opens at its first line.
+  let atEnd = false;
+  const onScroll = () => {
+    atEnd = root.scrollTop > 0 && end();
+  };
+  const ro = new ResizeObserver(() => {
+    if (atEnd && !end()) root.scrollTo({ top: root.scrollHeight - root.clientHeight, behavior: "instant" });
+  });
+  root.addEventListener("scroll", onScroll, { passive: true });
+  ro.observe(content);
+  return () => {
+    root.removeEventListener("scroll", onScroll);
+    ro.disconnect();
   };
 }
