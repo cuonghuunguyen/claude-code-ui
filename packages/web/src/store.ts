@@ -98,6 +98,15 @@ export function quickCompactGate(s: SessionView | undefined, listState?: string,
 /** What tabs, sidebar and header show: `shownState`, but needs_input while a detached question waits (the state itself stays idle: the coordinator can take notices). Display only. */
 export const tabState = (s: SessionView | undefined) => (s && shownState(s) === "idle" && askingDetached(s) ? ("needs_input" as const) : shownState(s));
 
+const lineage = new WeakMap<string[], object>();
+const extended = new WeakSet<string[]>();
+/** Token shared by an `order` and the orders made from it by appending only (applyEvent); any other order has its own. Lets a memo over `order` extend instead of rebuild. */
+export function orderLineage(order: string[]): object {
+  let t = lineage.get(order);
+  if (!t) lineage.set(order, (t = {}));
+  return t;
+}
+
 export function applyEvent(s: SessionView, e: Event): SessionView {
   if (e.seq <= s.lastSeq) return s;
   const { part } = e;
@@ -149,7 +158,15 @@ export function applyEvent(s: SessionView, e: Event): SessionView {
     return { ...s, lastSeq: e.seq, aux };
   }
   const parts = new Map(s.parts).set(part.id, part);
-  const order = s.parts.has(part.id) ? s.order : [...s.order, part.id];
+  let order = s.order;
+  if (!s.parts.has(part.id)) {
+    order = [...s.order, part.id];
+    // Only the first append from an order continues its lineage: a second one (a view branching from the same base) gets its own token.
+    if (!extended.has(s.order)) {
+      extended.add(s.order);
+      lineage.set(order, orderLineage(s.order));
+    }
+  }
   return { ...s, lastSeq: e.seq, order, parts };
 }
 

@@ -1,7 +1,7 @@
 // @module-tag user-visible
 import { describe, expect, it } from "vitest";
 import type { Part, ToolStatus } from "@claude-ui/protocol";
-import { applyEvent, emptySession, type SessionView } from "./store.ts";
+import { applyEvent, emptySession, withEdits, withPage, withSubscribe, type SessionView } from "./store.ts";
 import { baseline, callStats, fileStats, sessionChanges } from "./changes.ts";
 
 function view(parts: Part[]): SessionView {
@@ -121,5 +121,93 @@ describe("sessionChanges with aux", () => {
     const changes = sessionChanges({ ...loaded, older: { before: "u", pos: 5 }, aux });
     expect(changes.map((c) => c.path)).toEqual(["/a.ts", "/b.ts"]);
     expect(changes[0]!.original).toBe("orig");
+  });
+});
+
+describe("sessionChanges incremental", () => {
+  let seq = 0;
+  const feed = (s: SessionView, part: Part, pos?: number) => applyEvent(s, { type: "event", sessionId: "s", seq: ++seq, part, ...(pos !== undefined ? { pos } : {}) });
+  // A copied order has a fresh lineage: the full walk.
+  const full = (s: SessionView) => sessionChanges({ ...s, order: [...s.order] });
+  const same = (s: SessionView) => expect(sessionChanges(s)).toEqual(full(s));
+  const text = (id: string, t = "x"): Part => ({ type: "assistant_text", id, text: t } as Part);
+
+  it("equals the full walk after every kind of store change", () => {
+    let s = emptySession();
+    const steps: ((s: SessionView) => SessionView)[] = [
+      (s) => feed(s, call("e1", "Edit", edit("/a", "x", "y"), "running")),
+      (s) => feed(s, call("e1", "Edit", edit("/a", "x", "y"))),
+      (s) => feed(s, text("t1")),
+      (s) => feed(s, result("e1", "ok", "x\n")),
+      (s) => feed(s, call("e2", "Edit", edit("/a", "y", "z"))),
+      (s) => feed(s, text("t1", "more")),
+      (s) => feed(s, call("w1", "Write", { file_path: "/b", content: "b" })),
+      (s) => feed(s, { type: "user_message", id: "u2", text: "next" } as unknown as Part),
+      (s) => feed(s, call("e3", "Edit", edit("/c", "x", "y"))),
+      (s) => feed(s, { type: "rewind", id: "rw", userMessageId: "u2" } as Part),
+      (s) => feed(s, call("e4", "Edit", edit("/d", "x", "y"))),
+      (s) => feed(s, { type: "retract", id: "rt", partIds: ["e4"] } as Part),
+    ];
+    for (const step of steps) {
+      s = step(s);
+      same(s);
+    }
+    // Skipped reads: several events between two calls.
+    sessionChanges(s);
+    for (let i = 0; i < 5; i++) s = feed(s, i === 3 ? call(`b${i}`, "Edit", edit("/e", "x", "y")) : text(`b${i}`));
+    same(s);
+    expect(sessionChanges(s).map((c) => c.path)).toContain("/e");
+  });
+
+  it("follows paging, aux merges and snapshots", () => {
+    let s = feed(emptySession(), call("e2", "Edit", edit("/b", "a", "b")));
+    s = { ...s, older: { before: "c1", pos: 5 } };
+    same(s);
+    s = withEdits(s, "c1", [{ part: call("e1", "Edit", edit("/a", "a", "b")), pos: 1 }]);
+    same(s);
+    expect(sessionChanges(s).map((c) => c.path)).toEqual(["/a", "/b"]);
+    // An aux edit loaded as a live part moves into the loaded order.
+    s = feed(s, call("e1", "Edit", edit("/a", "a", "b")));
+    same(s);
+    s = feed(s, text("t"));
+    same(s);
+    s = withPage(s, "c1", { parts: [call("e0", "Edit", edit("/z", "a", "b"))], older: undefined } as never);
+    same(s);
+    expect(sessionChanges(s)[0]!.path).toBe("/z");
+    const snap = withSubscribe(s, { logEpoch: "other", seq: 99, session: {}, snapshot: { heads: [], attentionSeq: 0, page: { parts: [call("n1", "Edit", edit("/n", "a", "b"))] }, aux: [] } } as never) as SessionView;
+    same(snap);
+    expect(sessionChanges(snap).map((c) => c.path)).toEqual(["/n"]);
+  });
+
+  it("views branching from one base give the full walk each", () => {
+    const base = feed(emptySession(), text("t0"));
+    const b1 = feed(feed(base, call("x", "Edit", edit("/x", "a", "b"))), text("y"));
+    const b2 = feed(feed(base, call("z", "Edit", edit("/z", "a", "b"))), text("y"));
+    expect(sessionChanges(b1).map((c) => c.path)).toEqual(["/x"]);
+    expect(sessionChanges(b2).map((c) => c.path)).toEqual(["/z"]);
+    expect(sessionChanges(b1).map((c) => c.path)).toEqual(["/x"]);
+  });
+
+  it("a streamed update of a non-edit part reads few parts and returns the same list", { tags: ["regression"] }, () => {
+    let s = emptySession();
+    for (let i = 0; i < 5000; i++) s = feed(s, i % 1700 === 0 ? call(`e${i}`, "Edit", edit(`/f${i}`, "a", "b")) : call(`r${i}`, "Read", { file_path: "/x" }));
+    s = feed(s, text("stream", "a"));
+    const before = sessionChanges(s);
+    expect(before).toHaveLength(3);
+    s = feed(s, text("stream", "ab"));
+    const get = Map.prototype.get;
+    let n = 0;
+    Map.prototype.get = function (this: Map<unknown, unknown>, k: unknown) {
+      n++;
+      return get.call(this, k);
+    };
+    let after: unknown;
+    try {
+      after = sessionChanges(s);
+    } finally {
+      Map.prototype.get = get;
+    }
+    expect(after).toBe(before);
+    expect(n).toBeLessThan(50);
   });
 });
