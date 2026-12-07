@@ -79,7 +79,7 @@ it("the End key keeps the view following while the smooth scroll to the end is s
   b.scrollTo(100000); // smooth scroll passes through the middle
   b.grow(408000);
   expect(b.root.scrollTop).toBe(408000 - 800);
-  b.root.dispatchEvent(new WheelEvent("wheel"));
+  b.root.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
   b.scrollTo(300000);
   b.grow(416000);
   expect(b.root.scrollTop).toBe(300000);
@@ -130,4 +130,43 @@ it("scrolling up from the end after the End key ends the following", { tags: ["r
   b.scrollTo(200000); // scrollbar arrow, programmatic: no wheel or pointer event
   b.grow(401000);
   expect(b.root.scrollTop).toBe(200000);
+});
+
+it("the Home key keeps the view at the start while rows measured above move it", { tags: ["regression"] }, () => {
+  const b = box(400000, 800);
+  document.body.append(b.root);
+  b.scrollTo(300000);
+  b.root.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true }));
+  b.scrollTo(150000); // smooth scroll up passes the middle
+  b.root.scrollTop = 14000; // a height correction above the view moved it off the start
+  b.grow(408000);
+  expect(b.root.scrollTop).toBe(0);
+});
+
+it("a drag of the scrollbar thumb to the bottom edge asks for the end, and the end follows the growing range", { tags: ["regression"] }, () => {
+  const b = box(400000, 800);
+  document.body.append(b.root);
+  b.root.getBoundingClientRect = () => ({ bottom: 900 }) as DOMRect;
+  const down = new MouseEvent("pointerdown", { bubbles: true, clientY: 100 }) as PointerEvent;
+  Object.defineProperty(down, "offsetX", { value: 1000 });
+  Object.defineProperty(down, "target", { value: b.root });
+  document.dispatchEvent(down);
+  b.scrollTo(200000);
+  document.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, clientY: 899 }));
+  b.grow(450000); // the range grew under the thumb after the last mouse event
+  expect(b.root.scrollTop).toBe(450000 - 800);
+});
+
+it("a click on the scrollbar arrow at the bottom is not a drag to the end", { tags: ["regression"] }, () => {
+  const b = box(400000, 800);
+  document.body.append(b.root);
+  b.root.getBoundingClientRect = () => ({ bottom: 900 }) as DOMRect;
+  const down = new MouseEvent("pointerdown", { bubbles: true, clientY: 890 }) as PointerEvent;
+  Object.defineProperty(down, "offsetX", { value: 1000 });
+  Object.defineProperty(down, "target", { value: b.root });
+  document.dispatchEvent(down);
+  b.scrollTo(40);
+  document.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, clientY: 890 }));
+  b.grow(450000);
+  expect(b.root.scrollTop).toBe(40);
 });
