@@ -265,6 +265,24 @@ it("a rename reads the parent side from the old path; an unchanged rename shows 
   expect(el.querySelector("diffs-container")).toBeNull();
 });
 
+it("a rewritten 20000-line commit file shows a large-diff notice and no Loading diff line", { tags: ["regression"], timeout: 20000 }, async () => {
+  const big = (tag: string) => Array.from({ length: 20000 }, (_, i) => `${tag} ${i}\n`).join("");
+  const c = fake(history(3), [{ status: "M", path: "big.txt", added: 20000, removed: 20000 }]);
+  vi.mocked(c.request).mockImplementation(async (m: Req) => {
+    c.sent.push(m);
+    return m.type === "git.fileAt" ? { content: m.hash === hash(3) ? big("new") : big("old") } : m.type === "git.commit" ? { commit: detail(history(3)[0]!, [{ status: "M", path: "big.txt", added: 20000, removed: 20000 }]) } : { log: { commits: history(3), more: false, branches: [] } };
+  });
+  await mount(c);
+  await select(0);
+  fileBtn(0).click(); await settle();
+  await flush();
+  const view = el.querySelector("[data-testid=commit-file-diff]")!;
+  await vi.waitFor(() => expect(view.querySelector("[data-testid=large-diff]")).not.toBeNull(), { timeout: 3000 });
+  expect(view.querySelector("[data-testid=large-diff]")!.textContent).toContain("20000 added and 20000 removed");
+  expect(view.textContent).not.toContain("Loading diff");
+  expect(el.querySelector("diffs-container")).toBeNull();
+});
+
 it("a submodule entry in commit details reads \"Submodule <path> → <short>\" and requests no diff", async () => {
   const c = fake(history(3), [{ status: "M", path: "libs/lib", submodule: { from: hash(1), to: hash(2) } }, { status: "M", path: "src/m.ts", added: 1, removed: 1 }]);
   await mount(c);

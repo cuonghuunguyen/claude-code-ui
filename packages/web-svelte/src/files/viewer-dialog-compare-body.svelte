@@ -14,6 +14,7 @@
   const dark = darkRune();
   const narrow = narrowRune();
   let drawn = $state(false);
+  let held = $state(false);
   // Stable file objects: @pierre/diffs re-parses and re-highlights the whole file on a new object.
   const oldContent = $derived(old.content);
   const newContent = $derived(next.content);
@@ -41,8 +42,8 @@
     {#if same}
       <p class="p-2 text-muted-foreground">{t("files.timeline.noDifference")}</p>
     {:else}
-      {#if !drawn}<p class="p-2 text-muted-foreground">{t("files.changes.loadingDiff")}</p>{/if}
-      <MultiFileDiff oldFile={files.old} newFile={files.new} {options} />
+      {#if !drawn && !held}<p class="p-2 text-muted-foreground">{t("files.changes.loadingDiff")}</p>{/if}
+      <MultiFileDiff oldFile={files.old} newFile={files.new} {options} bind:held />
     {/if}
   </div>
 </div>

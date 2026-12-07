@@ -23,6 +23,7 @@
   let sides = $state.raw<Sides>();
   let err = $state.raw<{ text: string; notice: boolean }>();
   let drawn = $state(false);
+  let held = $state(false);
   $effect(() => {
     void loadKey;
     void f.path;
@@ -53,14 +54,14 @@
     {#if err}
       <p role={err.notice ? "status" : undefined} class={cn("p-2", err.notice ? "text-muted-foreground" : "text-destructive")}>{err.text}</p>
     {/if}
-    {#if !err && (!sides || (sides.before !== sides.after && !drawn))}
+    {#if !err && (!sides || (sides.before !== sides.after && !drawn && !held))}
       <p class="p-2 text-muted-foreground">{t("files.changes.loadingDiff")}</p>
     {/if}
     {#if sides && sides.before === sides.after}
       <p class="p-2 text-muted-foreground">{f.status === "R" ? t("files.changes.renamedOnly") : t("files.changes.noContent")}</p>
     {/if}
     {#if sides && sides.before !== sides.after && files}
-      <MultiFileDiff oldFile={files.old} newFile={files.new} {options} />
+      <MultiFileDiff oldFile={files.old} newFile={files.new} {options} stats={f.added !== undefined ? { added: f.added, removed: f.removed ?? 0 } : undefined} bind:held />
     {/if}
   </div>
 </div>

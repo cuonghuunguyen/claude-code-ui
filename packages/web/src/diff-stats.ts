@@ -85,3 +85,10 @@ export function wholeFilePatch(oldName: string, newName: string, before: string,
 export function boundedPatch(oldName: string, newName: string, before: string, after: string): string {
   return createTwoFilesPatch(oldName, newName, before, after, undefined, undefined, { timeout: LOAD_TIMEOUT_MS }) ?? wholeFilePatch(oldName, newName, before, after);
 }
+
+/** Whether a diff is drawn only on request, and the stats for its notice. `known`: stats from elsewhere (git numstat), skips the line diff. */
+export function diffGuard(name: string, before: string, after: string, known?: LineStats): { large: boolean; stats?: LineStats } {
+  if (before === after) return { large: false, stats: { added: 0, removed: 0 } };
+  const stats = known ?? lineStats(name, before, after);
+  return { large: !stats || isLargeStats(stats), stats };
+}
