@@ -7,6 +7,7 @@
   import type { DiffLineAnnotation, FileDiff, FileDiffMetadata, FileDiffOptions } from "@pierre/diffs";
   import type { WorkerPoolManager } from "@pierre/diffs/worker";
   import { diffWorkerPool } from "@web/pierre-worker.ts";
+  import { stickToEnd } from "@web/stick-to-end.ts";
   import { pierre } from "./diffs-pierre.svelte.ts";
 
   interface Props {
@@ -38,6 +39,11 @@
     return () => (live = false);
   });
 
+  // Wrapped rows are measured only once drawn: the scroll range grows while the view is at its end, so the view follows it.
+  $effect(() => {
+    if (content) return stickToEnd(scrollRoot, content);
+  });
+
   // The pool owns the theme: a theme switch goes to it.
   $effect(() => {
     const theme = options.theme;
@@ -45,8 +51,7 @@
   });
 
   const lines = $derived(Math.max(fileDiff.additionLines.length, fileDiff.deletionLines.length));
-  // Lines do not wrap: a wrapped row is taller than the estimate, so the scroll height of 20000 rows would grow while scrolling and End or a scrollbar drag would stop short.
-  const opts = $derived({ ...options, overflow: "scroll" as const, ...(pool === null && { tokenizeMaxLength: Math.max(0, lines - 1) }) });
+  const opts = $derived(pool === null ? { ...options, tokenizeMaxLength: Math.max(0, lines - 1) } : options);
 
   $effect(() => {
     const p = lib.current;
