@@ -99,6 +99,7 @@ export function quickCompactGate(s: SessionView | undefined, listState?: string,
 export const tabState = (s: SessionView | undefined) => (s && shownState(s) === "idle" && askingDetached(s) ? ("needs_input" as const) : shownState(s));
 
 const lineage = new WeakMap<string[], object>();
+const extended = new WeakSet<string[]>();
 /** Token shared by an `order` and the orders made from it by appending only (applyEvent); any other order has its own. Lets a memo over `order` extend instead of rebuild. */
 export function orderLineage(order: string[]): object {
   let t = lineage.get(order);
@@ -160,7 +161,11 @@ export function applyEvent(s: SessionView, e: Event): SessionView {
   let order = s.order;
   if (!s.parts.has(part.id)) {
     order = [...s.order, part.id];
-    lineage.set(order, orderLineage(s.order));
+    // Only the first append from an order continues its lineage: a second one (a view branching from the same base) gets its own token.
+    if (!extended.has(s.order)) {
+      extended.add(s.order);
+      lineage.set(order, orderLineage(s.order));
+    }
   }
   return { ...s, lastSeq: e.seq, order, parts };
 }

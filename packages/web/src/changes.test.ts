@@ -179,6 +179,15 @@ describe("sessionChanges incremental", () => {
     expect(sessionChanges(snap).map((c) => c.path)).toEqual(["/n"]);
   });
 
+  it("views branching from one base give the full walk each", () => {
+    const base = feed(emptySession(), text("t0"));
+    const b1 = feed(feed(base, call("x", "Edit", edit("/x", "a", "b"))), text("y"));
+    const b2 = feed(feed(base, call("z", "Edit", edit("/z", "a", "b"))), text("y"));
+    expect(sessionChanges(b1).map((c) => c.path)).toEqual(["/x"]);
+    expect(sessionChanges(b2).map((c) => c.path)).toEqual(["/z"]);
+    expect(sessionChanges(b1).map((c) => c.path)).toEqual(["/x"]);
+  });
+
   it("a streamed update of a non-edit part reads few parts and returns the same list", { tags: ["regression"] }, () => {
     let s = emptySession();
     for (let i = 0; i < 5000; i++) s = feed(s, i % 1700 === 0 ? call(`e${i}`, "Edit", edit(`/f${i}`, "a", "b")) : call(`r${i}`, "Read", { file_path: "/x" }));

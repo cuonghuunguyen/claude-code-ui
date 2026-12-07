@@ -62,7 +62,10 @@ export function sessionChanges(s: SessionView): FileChange[] {
         full = true;
         break;
       }
-      if (!grown) (entries = entries.slice()), (grown = true);
+      if (!grown) {
+        entries = entries.slice();
+        grown = true;
+      }
       entries.push(e);
       known.add(id);
     }
