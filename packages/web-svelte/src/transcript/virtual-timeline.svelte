@@ -199,8 +199,22 @@
   });
   $effect(() => {
     const touch = () => window.matchMedia?.("(pointer: coarse)").matches ?? false;
-    const onIn = (e: FocusEvent) => (keyboard = touch() && typesText(e.target));
-    const onOut = (e: FocusEvent) => (keyboard = touch() && typesText(e.relatedTarget));
+    // Deferred: focus can move while Svelte evaluates a template or derived (a mount autofocus), where a state write throws state_unsafe_mutation.
+    let seq = 0;
+    const set = (next: () => boolean) => {
+      const mine = ++seq;
+      queueMicrotask(() => {
+        if (mine === seq) keyboard = next();
+      });
+    };
+    const onIn = (e: FocusEvent) => {
+      const on = touch() && typesText(e.target);
+      set(() => on);
+    };
+    const onOut = (e: FocusEvent) => {
+      const on = touch() && typesText(e.relatedTarget);
+      set(() => on);
+    };
     document.addEventListener("focusin", onIn);
     document.addEventListener("focusout", onOut);
     return () => {
