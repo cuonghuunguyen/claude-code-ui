@@ -730,7 +730,7 @@ export default {
   "app.main.primaryWorktree": "Worktree chính",
   "app.main.runSessionInLabel": "{name}, Chạy phiên trong",
   "app.main.runSessionIn": "Chạy phiên trong",
-  "app.main.newWorktree": "Worktree mới",
+  "app.main.newWorktree": "Tạo worktree",
   "app.main.worktreeNotCreated": "Chưa tạo được worktree: {message}",
   "app.main.openProject": "Mở dự án",
   "app.main.openPath": "Mở tệp theo đường dẫn…",
