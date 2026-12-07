@@ -1,7 +1,7 @@
 // @module-tag user-visible
 // @vitest-environment jsdom
 import { expect, it } from "vitest";
-import { announcement, faviconHref, setAppleTouchIcon } from "./attention.ts";
+import { announcement, faviconHref, setAppleTouchIcon, setFavicon } from "./attention.ts";
 import { tabTitle } from "./unread.ts";
 
 it("the title carries the number of sessions that need input, none at 0", () => {
@@ -56,4 +56,20 @@ it("setAppleTouchIcon points at /app-icon for a custom icon and back at the buil
   expect(document.querySelector("link[rel=apple-touch-icon]")!.getAttribute("href")).toBe("/app-icon");
   setAppleTouchIcon("");
   expect(document.querySelector("link[rel=apple-touch-icon]")!.getAttribute("href")).toBe("/apple-touch-icon.png");
+});
+
+it("setFavicon sets a custom icon on every icon link without their type and sizes, and puts the built-in ones back", () => {
+  document.head.innerHTML =
+    '<link rel="icon" href="/icon.svg" type="image/svg+xml" /><link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png" />';
+  const links = () => [...document.querySelectorAll("link[rel=icon]")].map((l) => [l.getAttribute("href"), l.getAttribute("type"), l.getAttribute("sizes")]);
+  setFavicon(faviconHref(0, WEBP));
+  expect(links()).toEqual([
+    [WEBP, null, null],
+    [WEBP, null, null],
+  ]);
+  setFavicon(faviconHref(0, ""));
+  expect(links()).toEqual([
+    ["/icon.svg", "image/svg+xml", null],
+    ["/favicon-32.png", "image/png", "32x32"],
+  ]);
 });

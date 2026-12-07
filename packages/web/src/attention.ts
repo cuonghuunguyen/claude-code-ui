@@ -25,10 +25,21 @@ const emojiText = (e: string) => `<text x="256" y="256" font-size="400" text-anc
 /** What the single status region says: a full phrase, and nothing until the count was above 0 once (a page load with nothing waiting stays silent). */
 export const announcement = (waiting: number, wasWaiting: boolean) => (waiting > 0 || wasWaiting ? waitingStatus(waiting) : "");
 
-/** Sets the favicon of the page. */
+const ICON_ATTRS = ["href", "type", "sizes"] as const;
+
+/**
+ * Sets the favicon of the page on every `rel=icon` link: the browser may pick any of them (index.html also has a 32 px PNG), and a
+ * kept `type` or `sizes` would not match a custom image. The built-in icon puts back each link's own attributes from index.html.
+ */
 export function setFavicon(href: string) {
-  const link = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
-  if (link && link.getAttribute("href") !== href) link.setAttribute("href", href);
+  for (const link of document.querySelectorAll<HTMLLinkElement>('link[rel="icon"]')) {
+    for (const a of ICON_ATTRS) if (link.dataset[a] === undefined) link.dataset[a] = link.getAttribute(a) ?? "";
+    for (const a of ICON_ATTRS) {
+      const v = href === ICON ? link.dataset[a]! : a === "href" ? href : "";
+      if (v === "") link.removeAttribute(a);
+      else if (link.getAttribute(a) !== v) link.setAttribute(a, v);
+    }
+  }
 }
 
 /** The iOS home-screen icon: the daemon's /app-icon when a custom icon is set, else the built-in one. */
