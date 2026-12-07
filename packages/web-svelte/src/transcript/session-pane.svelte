@@ -60,7 +60,7 @@
   import StatusBar from "../composer/status-bar.svelte";
 
   interface Props {
-    /** Split view: only the active split stops its turn on Esc. */
+    /** The shown tab (split view: the active split): only it stops its turn on Esc; a hidden tab stays mounted. */
     active?: boolean;
     scrollKey: number;
     /** Signal only: runs of tool cards fold into one line (GH-159). The browser-wide setting. */

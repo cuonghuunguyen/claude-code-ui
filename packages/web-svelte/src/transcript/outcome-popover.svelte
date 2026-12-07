@@ -32,7 +32,8 @@
   const coarse = !!window.matchMedia?.("(pointer: coarse)").matches;
 
   $effect(() => {
-    const key = (e: KeyboardEvent) => e.key === "Escape" && (e.stopPropagation(), onClose(true));
+    // In a hidden tab (display: none, the tab stays mounted) it closes without taking the Esc of the shown tab.
+    const key = (e: KeyboardEvent) => e.key === "Escape" && ((ref?.checkVisibility?.() ?? true) ? (e.stopPropagation(), onClose(true)) : onClose());
     const down = (e: Event) => !ref?.contains(e.target as Node) && onClose();
     window.addEventListener("keydown", key, true);
     window.addEventListener("pointerdown", down, true);

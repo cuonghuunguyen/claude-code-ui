@@ -95,3 +95,22 @@ it("a hover card closes on Escape and stays closed while the pointer rests on th
   advance(200);
   expect(card()).toBeNull();
 });
+
+it("a hover card left open in a hidden tab closes on Escape without taking the Escape from the shown tab", { tags: ["regression"] }, () => {
+  vi.stubGlobal("matchMedia", (q: string) => ({ matches: /hover: hover|pointer: fine/.test(q), media: q, addEventListener() {}, removeEventListener() {} }));
+  Range.prototype.getClientRects = () => [{ left: 0, top: 0, right: 200, bottom: 100, width: 200, height: 100 }] as unknown as DOMRectList;
+  const el = render({ discussions: [disc(["option A"])] });
+  el.querySelector("[data-discuss-part]")!.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 10, clientY: 10 }));
+  advance(400);
+  const card = () => document.querySelector<HTMLElement>('[data-testid="outcome-popover"]');
+  expect(card()).not.toBeNull();
+  // The user switched tabs by keyboard: the card's tab is display: none.
+  card()!.checkVisibility = () => false;
+  const shown = vi.fn();
+  window.addEventListener("keydown", shown);
+  document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  window.removeEventListener("keydown", shown);
+  flushSync();
+  expect(shown).toHaveBeenCalledTimes(1);
+  expect(card()).toBeNull();
+});
