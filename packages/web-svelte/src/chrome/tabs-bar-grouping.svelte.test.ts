@@ -315,7 +315,7 @@ it("a merged project across Sides (GH-1051): one chip with the summed count; eve
   expect(head.textContent).not.toContain("/r/acme");
 });
 
-it("GH-1179 compact: a Side without an icon keeps its full text badge in the chip menu row; the lead grows instead of clipping it on the left", async () => {
+it("GH-1179 compact: a Side without an icon keeps its full text badge in the chip menu row; the lead grows instead of clipping it on the left", { tags: ["regression"] }, async () => {
   const side = () => ({ label: "remote-host1", short: "remote-host1" });
   const key = "repo:github.com/o/acme";
   const T = (title: string): TabInfo => ({ title, cwd: "/srv/acme", group: key, groupLabel: "acme", groupColor: "/r/acme", groupSides: true, state: "idle", unread: false });
