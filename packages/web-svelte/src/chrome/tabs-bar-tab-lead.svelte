@@ -7,7 +7,7 @@
   /**
    * The icon slot of a session tab (strip and chip popover). In a merged project that spans several Sides (`groupSides`) the Side badge
    * replaces the project avatar (its icon only); a running or needs-input tab keeps its status icon before the badge, an unread one its dot on the badge.
-   * `aligned` (menu rows): a fixed-width lead, icons right-aligned, so titles line up whether a status icon shows or not.
+   * `aligned` (menu rows): a lead of minimum width, icons right-aligned, so titles line up whether a status icon shows or not; a text badge (Side without icon) widens it instead of being clipped.
    */
   let { s, t, aligned = false }: { s: TabStatus; t: TabInfo; aligned?: boolean } = $props();
   const badge = SideLabel.get();
@@ -27,7 +27,7 @@
 {/snippet}
 
 {#if aligned && t.groupSides}
-  <span class="inline-flex w-9 shrink-0 items-center justify-end gap-1">{@render lead()}</span>
+  <span data-part="tab-lead" class="inline-flex min-w-9 shrink-0 items-center justify-end gap-1">{@render lead()}</span>
 {:else}
   {@render lead()}
 {/if}
