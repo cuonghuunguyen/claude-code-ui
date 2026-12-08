@@ -172,11 +172,12 @@ export function createSend(app: App): SendSlice {
     const wait = cold === "check" || cold === "compact" ? { toast: cold === "compact" } : undefined;
     if (wait) coldPending.set(id, wait);
     if (wait?.toast) app.ui.setToast(t("app.quickCompact.opening"));
+    let written = false;
     const settle = () => {
       if (wait && coldPending.get(id) === wait) coldPending.delete(id);
     };
     return client()
-      .request<PromptResult | undefined>({ type: "session.prompt", sessionId: id, text, images, ...(cold && { cold }) })
+      .request<PromptResult | undefined>({ type: "session.prompt", sessionId: id, text, images, ...(cold && { cold }) }, { onSent: () => (written = true) })
       .then(
         (r) => {
           // The Engine ran the text as its own command (OpenCode /undo): nothing echoes it, the bubble goes.
@@ -191,13 +192,15 @@ export function createSend(app: App): SendSlice {
         },
         (e) => {
           // The link dropped while the daemon digests: it still sends the prompt after the compact. The bubble stays (its echo replaces it) and the text is not given back, a resend would send it twice.
+          const compacting = !!wait?.toast;
           settle();
-          if (cold && cold !== "send" && !(e as { code?: string }).code && (e as Error).message === "disconnected") {
+          // Only when the daemon got the prompt and is compacting for it: it sends after the compact. Else (an offer not shown yet, a request never written) the prompt is not sent: the text goes back.
+          if (written && compacting && !(e as { code?: string }).code && (e as Error).message === "disconnected") {
             app.ui.setToast(t("app.coldCache.lost"));
             return undefined;
           }
           optimistic = dropPending(optimistic, id, key);
-          if (wait?.toast) app.ui.closeToast();
+          if (compacting) app.ui.closeToast();
           throw e;
         },
       );

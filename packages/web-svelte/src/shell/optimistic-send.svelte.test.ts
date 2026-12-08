@@ -289,8 +289,12 @@ describe("later prompts", () => {
     expect(box().value).toBe("again");
   });
 
-  it("cold-cache check: the link drops while the daemon compacts: the bubble stays, the text is not given back, nothing is sent twice", { tags: ["regression"] }, async () => {
-    replies["session.prompt"] = () => Promise.reject(new Error("disconnected"));
+  it("cold-cache: the link drops while the daemon compacts for the prompt: the bubble stays, the text is not given back, nothing is sent twice", { tags: ["regression"] }, async () => {
+    replies["session.prompt"] = async () => {
+      emit({ type: "event", sessionId: OLD, seq: 1, part: { type: "quick_compact", id: "quick_compact", running: true } });
+      await settle();
+      throw new Error("disconnected");
+    };
     await open();
     await type("after the pause");
     await enter();
@@ -299,7 +303,16 @@ describe("later prompts", () => {
     expect(box().value).toBe("");
     expect(one('[data-testid="prompt-error"]')).toBeUndefined();
     expect(sent.filter((m) => m.type === "session.prompt")).toHaveLength(1);
-    expect(sent.find((m) => m.type === "session.prompt")).toMatchObject({ cold: "check" });
+  });
+
+  it("cold-cache check: the link drops with no compact running: the bubble goes and the text is back, as for any prompt", { tags: ["regression"] }, async () => {
+    replies["session.prompt"] = () => Promise.reject(new Error("disconnected"));
+    await open();
+    await type("after the pause");
+    await enter();
+    await settle();
+    expect(visible('[data-testid="user-message"]')).toHaveLength(0);
+    expect(box().value).toBe("after the pause");
   });
 
   it("the same text sent twice shows two bubbles until both echoes arrive", async () => {
