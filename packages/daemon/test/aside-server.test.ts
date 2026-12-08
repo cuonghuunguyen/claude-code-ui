@@ -169,6 +169,80 @@ describe("aside.open", () => {
   });
 });
 
+describe("session.prompt cold cache (docs/spec.md \"Quick compact\" › \"Cold cache\")", () => {
+  /** A session that ran a turn (it has a context usage) and whose cache has expired by the test's lifetime override. */
+  async function coldSession(extra: Record<string, unknown> = {}, lifetimeMs = "30") {
+    process.env.CLAUDE_UI_CACHE_LIFETIME_MS = lifetimeMs;
+    process.env.CLAUDE_UI_COLD_COMPACT_PERCENT = "1";
+    const projectsDir = mkdtempSync(join(tmpdir(), "as-proj-"));
+    const file = ownerTranscript(projectsDir);
+    const t = await start({ projectsDir, extra: { uploadDir: mkdtempSync(join(tmpdir(), "qc-up-")), ...extra } });
+    await t.request({ type: "session.subscribe", sessionId: OWNER, sinceSeq: 0 });
+    await t.request({ type: "session.prompt", sessionId: OWNER, text: "hello" });
+    await until(() => t.inbox.some((m) => m.type === "event" && m.sessionId === OWNER && m.part.type === "context_usage"));
+    await until(() => t.inbox.some((m) => m.type === "event" && m.sessionId === OWNER && m.part.type === "turn_result"));
+    await new Promise((r) => setTimeout(r, 60));
+    return { t, file };
+  }
+  const sent = (text: string) => inputs.some((i) => i.message.content === text);
+  afterEach(() => {
+    delete process.env.CLAUDE_UI_CACHE_LIFETIME_MS;
+    delete process.env.CLAUDE_UI_COLD_COMPACT_PERCENT;
+  });
+
+  it("Ask: the check holds the prompt back and replies the offer; Compact and send compacts in place, then the prompt goes out on the same id", async () => {
+    const { t, file } = await coldSession();
+    const before = await t.ids();
+    const r = await t.request({ type: "session.prompt", sessionId: OWNER, text: "after the pause", cold: "check" });
+    expect(r).toMatchObject({ type: "reply", result: { cold: { tokens: expect.any(Number), cap: expect.any(Number) } } });
+    expect(sent("after the pause")).toBe(false);
+    expect(rowsOf(file).some((x) => x.isCompactSummary)).toBe(false);
+    const done = await t.request({ type: "session.prompt", sessionId: OWNER, text: "after the pause", cold: "compact" });
+    expect(done).toMatchObject({ type: "reply", result: { compacted: { tokens: expect.any(Number) } } });
+    expect(rowsOf(file).some((x) => x.isCompactSummary)).toBe(true);
+    await until(() => sent("after the pause"));
+    expect(calls.at(-1)!.resume).toBe(OWNER);
+    // Same session: no new one was made.
+    expect(await t.ids()).toEqual(before);
+  });
+
+  it("Send: the prompt goes out unchanged, nothing is compacted", async () => {
+    const { t, file } = await coldSession();
+    expect(await t.request({ type: "session.prompt", sessionId: OWNER, text: "just send", cold: "send" })).toMatchObject({ type: "reply" });
+    await until(() => sent("just send"));
+    expect(rowsOf(file).some((x) => x.isCompactSummary)).toBe(false);
+  });
+
+  it("a warm session, and a request without the field, are sent at once", async () => {
+    const { t } = await coldSession({}, "3600000");
+    expect(await t.request({ type: "session.prompt", sessionId: OWNER, text: "warm", cold: "check" })).toMatchObject({ type: "reply", result: {} });
+    await until(() => sent("warm"));
+    await new Promise((r) => setTimeout(r, 60));
+    process.env.CLAUDE_UI_CACHE_LIFETIME_MS = "30";
+    const plain = await t.request({ type: "session.prompt", sessionId: OWNER, text: "old client" });
+    expect(plain).toMatchObject({ type: "reply" });
+    expect((plain as { result: object }).result).not.toHaveProperty("cold");
+  });
+
+  it("Compact and send refused before it starts (nothing to compact) still sends and says why", async () => {
+    const t = await start({ extra: { uploadDir: mkdtempSync(join(tmpdir(), "qc-up-")) } });
+    await t.request({ type: "session.subscribe", sessionId: OWNER, sinceSeq: 0 });
+    const r = await t.request({ type: "session.prompt", sessionId: OWNER, text: "no usage yet", cold: "compact" });
+    expect(r).toMatchObject({ type: "reply", result: { compacted: { skipped: expect.any(String) } } });
+    await until(() => sent("no usage yet"));
+  });
+
+  it("a refused compact still sends the prompt and says why", async () => {
+    const claudeDir = mkdtempSync(join(tmpdir(), "qc-claude-"));
+    mkdirSync(join(claudeDir, "sessions"));
+    const { t } = await coldSession({ claudeDir });
+    writeFileSync(join(claudeDir, "sessions", `${process.pid}.json`), JSON.stringify({ pid: process.pid, sessionId: OWNER, status: "idle", entrypoint: "cli" }));
+    const r = await t.request({ type: "session.prompt", sessionId: OWNER, text: "still goes", cold: "compact" });
+    expect(r).toMatchObject({ type: "reply", result: { compacted: { skipped: "Open in a terminal CLI" } } });
+    await until(() => sent("still goes"));
+  });
+});
+
 /** The owner's transcript file under `projectsDir`, with two old rows, as the CLI left it. */
 function ownerTranscript(projectsDir: string) {
   const file = transcriptFile(projectsDir, webRoot, OWNER);

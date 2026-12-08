@@ -10,6 +10,7 @@ import type { DaemonContext } from "./daemon-context.ts";
 import type { Area, Connection, Handlers, Msg, Respond } from "./dispatch.ts";
 import type { ArtifactAsset } from "./artifact-preview.ts";
 import { checkCarry, checkPoint, newPoint, openOf, pointFrame, total as discussionsTotal } from "./discussions.ts";
+import { coldOffer, lifetimeOverride, type ColdFacts, type ColdOffer } from "./cold-cache.ts";
 import { checkSet, find as findMark, total as marksTotal, upsert as upsertMark } from "./back-marks.ts";
 import { transcriptFile } from "./claude-catalogue.ts";
 import { searchTranscripts } from "./content-search.ts";
@@ -255,19 +256,63 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     unsubscribes.delete(msg.sessionId);
     return r.reply({});
   };
+  /** The facts `coldOffer` reads, of one session (docs/spec.md "Quick compact" › "Cold cache"). */
+  const coldFacts = async (s: Session): Promise<ColdFacts> => {
+    const engine = await catalogues.ownerOf(s.id, s)?.coldCache?.(s).catch(() => undefined);
+    const usage = s.contextUsage();
+    return {
+      inPlace: !!engine && !!s.info().capabilities?.quickCompactInPlace,
+      block: s.compactBlock() ?? (queue.items(s.id).length ? "Queued input" : undefined),
+      idleSince: s.idleSince(),
+      lifetimeMs: lifetimeOverride() ?? engine?.lifetimeMs,
+      ...(usage && { usage }),
+      window: engine?.window ?? 200_000,
+      boundary: s.compactedSincePrompt(),
+      coordinator: orchestration.waitingOnWorkers(s.id),
+    };
+  };
+  /** Quick compact in place, then the held prompt: every outcome ends in the send, the prompt is never lost. */
+  const compactThenSend = async (s: Session, text: string, images: string[], out: PromptResult) => {
+    let skipped: string | undefined;
+    const catalogue = catalogues.ownerOf(s.id, s);
+    try {
+      const res = catalogue ? await catalogue.quickCompact(s, { inPlaceOnly: true }) : { unavailable: "no engine for the session" };
+      if ("unavailable" in res) skipped = res.unavailable;
+      else out.compacted = { tokens: res.tokens, summarised: res.summarised };
+    } catch (e) {
+      skipped = (e as Error).message;
+    }
+    if (skipped !== undefined) out.compacted = { skipped };
+    return sendPrompt(s, text, images, undefined, out);
+  };
   const prompt = async (msg: Msg<"session.prompt">, r: Respond) => {
     const s = await find(r, msg.sessionId);
     if (!s) return;
-    autoContinue.cancel(s.id);
     const images = msg.images ?? [];
     if (!Array.isArray(images) || !images.every((i) => imageBlock(i)))
       return r.fail("bad_images", "images must be base64 data URLs of type png, jpeg, gif or webp");
     if (typeof msg.text !== "string" || (!msg.text.trim() && !images.length)) return r.fail("bad_prompt", "empty prompt");
+    const cold = msg.cold === "check" || msg.cold === "compact" || msg.cold === "send" ? msg.cold : undefined;
+    // Before anything is cancelled: an offered prompt is not sent yet, the user may still decide.
+    let compact = false;
+    let refused: string | undefined;
+    let offer: ColdOffer | undefined;
+    if (cold === "compact" || (cold === "check" && appSettings.get().sessions.coldCacheCompact !== "never")) {
+      const d = coldOffer(await coldFacts(s), clock(), cold === "compact");
+      // The user asked for the compact but it cannot run now: the prompt goes out and says why.
+      if ("no" in d) refused = cold === "compact" ? d.no : undefined;
+      else {
+        if (cold === "check" && appSettings.get().sessions.coldCacheCompact === "ask") offer = d;
+        else compact = true;
+      }
+    }
+    if (offer) return r.reply({ cold: offer } satisfies PromptResult);
+    autoContinue.cancel(s.id);
     // The user went on working in a compacted source: archiving it later would surprise.
     compactArchive.cancel(s.id);
     const { err, reply } = await sendOnce(firstSend, s.id, msg.once, async () => {
-      const out: PromptResult = {};
-      const e = await sendPrompt(s, msg.text, images, undefined, out);
+      const out: PromptResult = refused !== undefined ? { compacted: { skipped: refused } } : {};
+      const e = compact ? await compactThenSend(s, msg.text, images, out) : await sendPrompt(s, msg.text, images, undefined, out);
       // A refused prompt keeps a usage-limit pause.
       if (!e) queue.release(s.id);
       return { err: e, reply: out };

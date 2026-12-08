@@ -1,4 +1,5 @@
 // The OpenCode Engine catalogue (docs/spec.md "OpenCode engine"): OpenCode's server, its stored sessions and its provider state, moved out of server.ts.
+import { API_KEY_CACHE_MS, SUBSCRIPTION_CACHE_MS } from "./cold-cache.ts";
 import { randomUUID } from "node:crypto";
 import { existsSync, rmSync } from "node:fs";
 import type { DatabaseSync } from "node:sqlite";
@@ -368,7 +369,7 @@ export function createOpenCodeCatalogue(ctx: CatalogueContext, o: OpenCodeCatalo
     const permissionMode = OPENCODE_MODES.includes(saved?.permissionMode as never) ? (saved!.permissionMode as SessionSettings["permissionMode"]) : undefined;
     const effort = EFFORTS.includes(saved?.effort as never) ? (saved!.effort as SessionSettings["effort"]) : undefined;
     const model = isModel(saved?.model) ? saved.model : undefined;
-    return ctx.track(Session.restore(id, cwd, history as never, sessionOpts({ model, permissionMode, effort })));
+    return ctx.track(Session.restore(id, cwd, history as never, { ...sessionOpts({ model, permissionMode, effort }), ...(row.time?.updated && { idleSince: row.time.updated }) }));
   }
 
   const requests: Partial<Record<ClientMessage["type"], EngineRequest>> = {};
@@ -494,11 +495,20 @@ export function createOpenCodeCatalogue(ctx: CatalogueContext, o: OpenCodeCatalo
       await Promise.all(forks.map((forkId) => openCode.request(`/session/${forkId}`, { method: "DELETE", directory: at.cwd }).catch(() => undefined)));
       if (forks.length) ctx.saveSettings(() => settings.delete(forks));
     },
-    quickCompact: async (source) => {
+    // The prompt cache of OpenCode 1 is only known for Anthropic (docs/spec.md "Quick compact" › "Cold cache"): its lifetime follows how the provider is connected.
+    coldCache: async (source) => {
+      const [provider, modelID] = source.info().model.split("/");
+      if (provider !== "anthropic" || !modelID) return undefined;
+      const row = (await listProviders(openCode).catch(() => [])).find((p) => p.id === provider);
+      const window = (await openCodeEngine.contextLimit(provider, modelID, source.cwd)) || OPENCODE_WINDOW;
+      return { lifetimeMs: row?.source === "api" || row?.source === "env" ? API_KEY_CACHE_MS : SUBSCRIPTION_CACHE_MS, window };
+    },
+    quickCompact: async (source, opts) => {
       const block = source.compactBlock();
       if (block) throw busy(block);
       const target = await inPlaceDb(source);
       if ("db" in target) return compactInPlace(source, target.db);
+      if (opts?.inPlaceOnly) throw busy(`In place not possible: ${target.reason}`);
       // The menu offered no confirm (in place keeps background tasks): a new session would leave the task reporting to this one unasked.
       if (source.working()) throw busy(`Background task running (in place is not possible here: ${target.reason})`);
       console.error(`quick compact ${source.id}: in place not possible (${target.reason}); a new session is made`);

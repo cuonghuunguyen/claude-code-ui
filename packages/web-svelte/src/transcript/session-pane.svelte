@@ -127,7 +127,9 @@
     /** Stores a non-image attachment in the daemon; resolves to its absolute path. */
     onUpload: (file: File) => Promise<string>;
     /** Rejects when the prompt was not taken; the prompt box then gets the text back. */
-    onPrompt: (text: string, images: string[]) => Promise<unknown>;
+    onPrompt: (text: string, images: string[], cold?: "compact" | "send") => Promise<unknown>;
+    /** "Don't ask again" of the cold-cache dock. */
+    onColdSetting?: (mode: "always" | "never") => void;
     /** Queues a message for when the session is idle (Alt+Enter, send menu); rejects when it was not queued. */
     onQueue?: (text: string, images: string[]) => Promise<unknown>;
     /** Removes a queued message and resolves to its text and images (Edit, Delete); rejects with code unknown_item when it was already sent. */
@@ -222,6 +224,7 @@
     onEffort,
     onUpload,
     onPrompt,
+    onColdSetting,
     onQueue,
     onDequeue,
     onSendQueued,
@@ -598,8 +601,9 @@
         agentsFailed={view.agentsFailed}
         {onRetryAgents}
         {onUpload}
-        onPrompt={(text, images) =>
-          (endsDiscussion(text) ? carryToDiscussion(text, images) : onPrompt(text, images)).then((r) => {
+        {onColdSetting}
+        onPrompt={(text, images, cold) =>
+          (endsDiscussion(text) ? carryToDiscussion(text, images) : cold ? onPrompt(text, images, cold) : onPrompt(text, images)).then((r) => {
             // /undo (OpenCode): the reply carries the undone prompt; it goes back into the box as the rewind panel's does.
             const d = (r as PromptResult | undefined)?.draft;
             if (d) draft = d;
