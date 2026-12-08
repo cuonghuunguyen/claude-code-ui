@@ -27,7 +27,7 @@
 {/snippet}
 
 {#if aligned && t.groupSides}
-  <span data-part="tab-lead" class="inline-flex min-w-9 shrink-0 items-center justify-end gap-1">{@render lead()}</span>
+  <span data-testid="tab-lead" class="inline-flex min-w-9 shrink-0 items-center justify-end gap-1">{@render lead()}</span>
 {:else}
   {@render lead()}
 {/if}
