@@ -108,6 +108,7 @@ The terminal is a tab like Files and Git graph: move it with its tab menu. See [
 
 | Setting | Does |
 | --- | --- |
+| Quick compact on a cold cache | What happens when you send a prompt to a session that has been idle longer than its prompt cache lasts (1 hour on a subscription, 5 minutes with an API key) and whose context is over 70 %. **Ask** (default) shows a choice above the prompt box: **Compact and send** or **Send**. **Always** compacts in place, then sends, and a toast says so. **Never** sends as is. |
 | Default permission mode | The [permission mode](../features/permissions) of a new Claude session when the Claude settings (`permissions.defaultMode`) set none. Default: **Auto**, which runs as Default on a model without auto mode. OpenCode sessions start in **Use OpenCode config**. |
 
 A project's last choice of Engine, model and effort is kept by the daemon and used by its next new session ([Projects](../features/projects#last-choice-of-a-project)); it has no row.

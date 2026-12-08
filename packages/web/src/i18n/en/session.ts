@@ -18,6 +18,12 @@ export default {
   "session.continueDock.text": "Continuing at {time} after the usage limit resets",
   "session.continueDock.cancelLabel": "Cancel automatic continue",
   "session.continueDock.cancel": "Cancel",
+  // cold-cache-dock.svelte
+  "session.coldCache.label": "Quick compact before sending",
+  "session.coldCache.text": "Cache expired. Quick compact first? ~{from} → ~{to} tokens",
+  "session.coldCache.compact": "Compact and send",
+  "session.coldCache.send": "Send",
+  "session.coldCache.remember": "Don't ask again",
   // config-dialog.tsx
   "session.configDialog.close": "Close dialog",
   // markdown-toolbar.tsx

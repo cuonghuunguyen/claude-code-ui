@@ -126,8 +126,8 @@ export interface SendSlice { // S1, app-send.svelte.ts
   optimistic: Record<string, Pending[]>; readonly prompted: ReadonlySet<string>;
   /** Prompts sent while a session's /clear runs (1.5 note: 857), by the session they were typed in. */
   readonly clearQueue: Record<string, { key: string; text: string; images: string[] }[]>;
-  sendPrompt(id: string, text: string, images: string[]): Promise<unknown>; queueRequest<T = unknown>(m: Request): Promise<T>;
-  promptOf(s: SessionInfo, v: SessionView, pend: Pending[] | undefined): (text: string, images: string[]) => Promise<unknown>; // 2438-2450
+  sendPrompt(id: string, text: string, images: string[], cold?: "check" | "compact" | "send"): Promise<unknown>; queueRequest<T = unknown>(m: Request): Promise<T>;
+  promptOf(s: SessionInfo, v: SessionView, pend: Pending[] | undefined): (text: string, images: string[], cold?: "compact" | "send") => Promise<unknown>; // 2438-2450
   flushClearQueue(from: string, to: string): void;
   configure(msg: ConfigureMsg): Promise<void>; respond(requestId: string, answer: PermissionAnswer): Promise<void>;
   answer(requestId: string, answers: Record<string, string>, choices?: Record<string, string[]>): Promise<void>;

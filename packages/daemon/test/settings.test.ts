@@ -10,7 +10,7 @@ const GIT = { autoRepositoryDetection: true, repositoryScanIgnoredFolders: ["nod
 const file = () => join(mkdtempSync(join(tmpdir(), "settings-")), "settings.json");
 
 it("defaults with no file: orchestration off, cap 4, coordinator does not answer permissions (the user opts in)", () => {
-  expect(createSettings({ file: file() }).get()).toEqual({ orchestration: { enabled: false, workerCap: 4, workerMode: "coordinator", workerNotifications: true, closeFinished: true }, sessions: { defaultMode: "auto", engine: "claude" }, opencode: { path: "" }, usageLimit: { autoContinue: true }, focus: { nextForYou: false }, notifications: { desktop: true }, power: { keepAwake: false }, performance: { monitor: true }, chrome: { enabled: false }, chat: { visualize: true }, terminalAccess: { enabled: true }, inlineTask: { enabled: true, model: "haiku", openCodeModel: "" }, fork: { enabled: true }, claude: { account: "" }, history: { enabled: true, exclude: ["**/node_modules/**", "**/.git/**"] }, jira: { url: "", email: "", template: "{type}/{key}-{summary}", jql: "" }, git: GIT, launcher: DEFAULTS.launcher, labels: { projects: {}, sides: {} }, projects: { overrides: {}, lastUsed: {} }, editor: { command: "", name: "" }, back: { marks: {} }, discussion: { byOwner: {} }, app: { icon: "", name: "" } });
+  expect(createSettings({ file: file() }).get()).toEqual({ orchestration: { enabled: false, workerCap: 4, workerMode: "coordinator", workerNotifications: true, closeFinished: true }, sessions: { defaultMode: "auto", engine: "claude", coldCacheCompact: "ask" }, opencode: { path: "" }, usageLimit: { autoContinue: true }, focus: { nextForYou: false }, notifications: { desktop: true }, power: { keepAwake: false }, performance: { monitor: true }, chrome: { enabled: false }, chat: { visualize: true }, terminalAccess: { enabled: true }, inlineTask: { enabled: true, model: "haiku", openCodeModel: "" }, fork: { enabled: true }, claude: { account: "" }, history: { enabled: true, exclude: ["**/node_modules/**", "**/.git/**"] }, jira: { url: "", email: "", template: "{type}/{key}-{summary}", jql: "" }, git: GIT, launcher: DEFAULTS.launcher, labels: { projects: {}, sides: {} }, projects: { overrides: {}, lastUsed: {} }, editor: { command: "", name: "" }, back: { marks: {} }, discussion: { byOwner: {} }, app: { icon: "", name: "" } });
 });
 
 it("set persists; a new store (daemon process) reads the same values", () => {
@@ -108,6 +108,13 @@ it("an old file with removed tuning settings loads, drops them and never writes 
   for (const k of ["maxDepth", "maxChildren", "stallMinutes", "keepWarmMinutes", "workerCapTotal", "maxTurns", "repositoryScanMaxDepth", "detectSubmodulesLimit", "openRepositoryInParentFolders"]) expect(disk, k).not.toContain(k);
   expect(JSON.parse(disk)).toMatchObject({ orchestration: { enabled: true }, inlineTask: { model: "sonnet" }, app: { name: "Home" } });
   expect(checkPatch({ orchestration: { maxDepth: 3 } } as never)).toBeUndefined();
+});
+
+it("sessions.coldCacheCompact defaults to ask, accepts always and never, refuses others", () => {
+  const s = createSettings({ file: file() });
+  expect(s.get().sessions.coldCacheCompact).toBe("ask");
+  for (const m of ["always", "never", "ask"] as const) expect(s.set({ sessions: { coldCacheCompact: m } }).sessions.coldCacheCompact).toBe(m);
+  for (const bad of ["sometimes", "", 1, null]) expect(() => s.set({ sessions: { coldCacheCompact: bad as never } })).toThrow(/one of ask, always, never/);
 });
 
 it("workerMode defaults to coordinator, accepts the five values, refuses others with 'Worker mode must be one of ...'", { tags: ["regression"] }, () => {

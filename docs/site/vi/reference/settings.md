@@ -107,6 +107,7 @@ Terminal là một tab như Tệp và Đồ thị git: chuyển nó bằng menu 
 
 | Cài đặt | Chức năng |
 | --- | --- |
+| Nén nhanh khi cache nguội | Điều xảy ra khi bạn gửi prompt vào phiên đã nghỉ lâu hơn thời gian prompt cache còn hiệu lực (1 giờ với gói thuê bao, 5 phút với API key) và context trên 70 %. **Hỏi** (mặc định) hiện lựa chọn phía trên ô nhập: **Nén rồi gửi** hoặc **Gửi**. **Luôn luôn** nén tại chỗ rồi gửi, kèm toast. **Không bao giờ** gửi như cũ. |
 | Chế độ quyền mặc định | [Chế độ quyền](../features/permissions) của phiên Claude mới khi Claude settings (`permissions.defaultMode`) không đặt. Mặc định: **Tự động**, chạy như Mặc định trên model không hỗ trợ chế độ tự động. Phiên OpenCode bắt đầu ở **Theo cấu hình OpenCode**. |
 
 Lựa chọn Engine, model và effort gần nhất của một dự án do daemon giữ và dùng cho phiên mới kế tiếp của dự án ([Dự án](../features/projects#lua-chon-gan-nhat-cua-du-an)); không có dòng cài đặt cho nó.

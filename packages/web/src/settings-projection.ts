@@ -16,6 +16,7 @@ export type SettingsView = {
   /** Settings projects.lastUsed: the last Engine, model and effort per Project, by Side id, then cwd; none on an older daemon. */
   projectLastUsed?: Settings["projects"]["lastUsed"];
   sessionsMode?: PermissionMode;
+  coldCacheCompact?: Settings["sessions"]["coldCacheCompact"];
   workerNotices: boolean;
   ignoreSubmodules: boolean;
   chromeOn?: boolean;
@@ -49,6 +50,7 @@ function project(s: Settings, accounts: ClaudeAccountInfo[] | undefined, f: Fact
     projectOverrides: s.projects?.overrides,
     projectLastUsed: s.projects?.lastUsed,
     sessionsMode: s.sessions?.defaultMode,
+    coldCacheCompact: s.sessions?.coldCacheCompact,
     workerNotices: s.orchestration.workerNotifications !== false,
     ignoreSubmodules: s.git?.ignoreSubmodules === true,
     chromeOn: s.chrome?.enabled,

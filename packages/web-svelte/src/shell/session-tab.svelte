@@ -75,6 +75,7 @@
   onEffort={(effort) => app.send.configure({ type: "session.setEffort", sessionId: s.id, effort })}
   onUpload={app.send.upload(() => ({ sessionId: s.id }), s.cwd)}
   onPrompt={app.send.promptOf(s, v, pend)}
+  onColdSetting={(mode) => void request({ type: "settings.set", patch: { sessions: { coldCacheCompact: mode } } }).catch((e) => (app.conn.error = (e as Error).message))}
   onBash={(command) => (app.conn.connected ? (tipCommitInChanges(command, v), request({ type: "session.bash", sessionId: s.id, command })) : Promise.reject(down()))}
   onQueue={(text, images) => app.send.queueRequest({ type: "session.enqueue", sessionId: s.id, text, images })}
   onDequeue={(itemId) => app.send.queueRequest<{ text: string; images: string[]; bash?: boolean }>({ type: "session.dequeue", sessionId: s.id, itemId })}

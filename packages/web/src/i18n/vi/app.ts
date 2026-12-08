@@ -817,6 +817,8 @@ export default {
   "app.prompt.blockedCompacting": "Đang nén nhanh… tin nhắn sẽ gửi khi xong",
   "app.quickCompact.confirm.title": "Nén nhanh sang phiên mới?",
   "app.quickCompact.confirm.body": "Worker chuyển sang phiên mới. Tác vụ nền vẫn chạy ở phiên này và báo kết quả tại đây. Phiên này mở cạnh phiên mới và được lưu trữ khi tác vụ kết thúc.",
+  "app.coldCache.compacted": "Cache đã hết hạn: đã nén tại chỗ trước (~{tokens} token).",
+  "app.coldCache.skipped": "Chưa nén: {reason}. Đã gửi tin nhắn.",
   "app.quickCompact.opening": "Nén nhanh: đang tạo bản tóm tắt…",
   "app.prompt.quickCompactFailed": "Nén nhanh thất bại: {message}",
   "app.slash.btw": "Hỏi câu hỏi bên lề: cuộc trò chuyện phụ chỉ đọc, tách ra từ phiên này",

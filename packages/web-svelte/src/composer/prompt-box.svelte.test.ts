@@ -66,6 +66,37 @@ describe("prompt box", () => {
     expect(byId("prompt-error")!.textContent).toContain("no session s1");
   });
 
+  it("cold cache: the held prompt comes back with the dock; Compact and send resends it with cold compact, Don't ask again sets the setting, Esc is Send", async () => {
+    const onPrompt = vi.fn(async (_t: string, _i: string[], cold?: string) => (cold ? {} : { cold: { tokens: 150_000, cap: 60_000 } }));
+    const onColdSetting = vi.fn();
+    const { box, byId } = render({ onPrompt, onColdSetting });
+    type(box, "after the pause");
+    key(box, { key: "Enter" });
+    await tick();
+    flushSync();
+    expect(box.value).toBe("after the pause");
+    expect(byId("cold-cache")!.textContent).toContain("Cache expired. Quick compact first? ~150k → ~60k tokens");
+    byId("cold-cache-remember")!.click();
+    flushSync();
+    byId("cold-cache-compact")!.click();
+    flushSync();
+    expect(onColdSetting).toHaveBeenCalledWith("always");
+    expect(onPrompt).toHaveBeenLastCalledWith("after the pause", [], "compact");
+    await tick();
+    flushSync();
+    expect(byId("cold-cache")).toBeNull();
+    expect(box.value).toBe("");
+    // Esc in the box = Send.
+    onPrompt.mockImplementationOnce(async () => ({ cold: { tokens: 1, cap: 1 } }));
+    type(box, "second");
+    key(box, { key: "Enter" });
+    await tick();
+    flushSync();
+    key(box, { key: "Escape" });
+    expect(onPrompt).toHaveBeenLastCalledWith("second", [], "send");
+    expect(onColdSetting).toHaveBeenCalledTimes(1);
+  });
+
   it("while blocked the box says so, keeps the prompt and sends nothing", () => {
     const onPrompt = vi.fn(async () => {});
     const { box, byId } = render({ onPrompt, blocked: "A terminal CLI turn is running in this session" });

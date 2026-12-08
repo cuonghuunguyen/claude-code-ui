@@ -815,6 +815,8 @@ export default {
   "app.prompt.blockedCompacting": "Quick compact running… your message sends when it is done",
   "app.quickCompact.confirm.title": "Quick compact into a new session?",
   "app.quickCompact.confirm.body": "Workers move to the new session. Background tasks keep running in this session and report here. This session opens beside the new one and is archived when they end.",
+  "app.coldCache.compacted": "Cache expired: compacted in place first (~{tokens} tokens).",
+  "app.coldCache.skipped": "Not compacted: {reason}. Message sent.",
   "app.quickCompact.opening": "Quick compact: building the digest…",
   "app.prompt.quickCompactFailed": "Quick compact failed: {message}",
   "app.slash.btw": "Ask an aside: a read-only side conversation forked from this session",

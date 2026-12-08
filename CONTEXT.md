@@ -327,8 +327,12 @@ A browser-wide timeline setting (Settings > General > Timeline, palette, Ctrl+Al
 _Avoid_: compact mode
 
 **Quick compact**:
-Shrinking a Session into a new Session on the same Engine whose first message is a digest the Daemon builds from the transcript with code: user and assistant text and tool inputs kept, tool outputs in files, the recent tail verbatim; a small model condenses only the oldest part, and only over the cap (30 % of the model's context window). The source Session stays untouched. Not the Engine's own `/compact` (a model rewrite), not **Signal only** (a display setting).
+Shrinking a Session in place (Claude Code, OpenCode 1; the Session keeps its id) or into a new Session (OpenCode 2) whose first message is a digest the Daemon builds from the transcript with code: user and assistant text and tool inputs kept, tool outputs in files, the recent tail verbatim; a small model condenses only the oldest part, and only over the cap (30 % of the model's context window). A new source Session stays untouched. Not the Engine's own `/compact` (a model rewrite), not **Signal only** (a display setting).
 _Avoid_: compact mode, fast compact, digest session
+
+**Cold cache**:
+A Session whose last turn ended longer ago than its account's prompt-cache lifetime (1 hour on a subscription, 5 minutes with an API key): the next prompt rewrites the whole context into the cache. With a large context (over 70 %) the app offers a **Quick compact** in place first (setting Quick compact on a cold cache: Ask, Always, Never).
+_Avoid_: stale session, expired session
 
 **Permission tier**:
 `low` or `high`, assigned by the daemon to a permission request (`risk-tier.ts`): for the Focus page (Always allow) and the notification card (inline Allow once and Deny), also for a worker's request (the tier at arrival, taken back if a later read says otherwise). It is no coordinator boundary: no coordinator answers a request. Unknown = `high`. Low covers reads in the worker folder and its repository's agent docs and main checkout, and, in a **plain repository** (nothing a worker can write decides what git runs: no hooks or programs in the cwd, no includes into it, no submodules or nested repositories), file edits in the worker folder and read-only git there.

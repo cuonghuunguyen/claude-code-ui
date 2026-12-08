@@ -2,7 +2,7 @@
   import { focusOnMount } from "@/lib/focus-on-mount";
   // The prompt box: text with / commands and @ mentions, images, attach and the toolbar. Session view and new-session tab.
   import { untrack, type Snippet } from "svelte";
-  import { isPromptImage, MAX_UPLOAD_BYTES, type SlashCommand, type ModelInfo, type Effort, type PermissionMode, type EngineCapabilities, type AgentInfo, type ContextUsage, type TodoItem } from "@claude-ui/protocol";
+  import { isPromptImage, MAX_UPLOAD_BYTES, type SlashCommand, type ModelInfo, type Effort, type PermissionMode, type EngineCapabilities, type AgentInfo, type ContextUsage, type TodoItem, type PromptResult } from "@claude-ui/protocol";
   import { activeCommand, asideOf, choose, isQuickCompact, dialogArg, dialogOf, insertSlash, matchCommands, withDialogCommands, type DialogName } from "@web/commands.ts";
   import { activeMention, insertAtCaret, matchAgents, insertCommand, insertMention, mentionPath } from "@web/mentions.ts";
   import { addonCommandOf, commandRows, enabledAddons } from "@web/addons.ts";
@@ -30,6 +30,7 @@
   import ImageStrip from "../transcript/images.svelte";
   import TodoDock from "../transcript/todo-dock.svelte";
   import MarkdownToolbar from "./markdown-toolbar.svelte";
+  import ColdCacheDock from "./cold-cache-dock.svelte";
   import PasteChips from "./pasted-text-paste-chips.svelte";
   import PromptToolbar from "./toolbar.svelte";
   import { formatShortcut } from "./prompt-box-format.ts";
@@ -67,7 +68,9 @@
     /** Stores a non-image attachment in the daemon; resolves to its absolute path. */
     onUpload: (file: File) => Promise<string>;
     /** Rejects when the prompt was not taken; the prompt box then gets the text back. */
-    onPrompt: (text: string, images: string[]) => Promise<unknown>;
+    onPrompt: (text: string, images: string[], cold?: "compact" | "send") => Promise<unknown>;
+    /** "Don't ask again" of the cold-cache dock: the pick becomes the setting (`always` = Compact and send, `never` = Send). */
+    onColdSetting?: (mode: "always" | "never") => void;
     /** Given (session view): Alt+Enter and the send menu queue the message instead of steering; rejects when it was not queued. */
     onQueue?: (text: string, images: string[]) => Promise<unknown>;
     /** A queued message taken back: its text goes before the typed text, its images in front; `error` only shows. Handled once per `key`. */
@@ -110,7 +113,7 @@
     inputRef?: HTMLTextAreaElement | null /* bindable: ref -> $bindable element */;
   }
 
-  let { cwd, commands, models, modelFooter, model, onModel, effort, onEffort, mode, modes, caps, onMode, agent, agentList, subagents, onAgent, agentsFailed, onRetryAgents, onUpload, onPrompt, onQueue, takeBack, onTaken, onBash, onSearch, insert, onInserted, treeRing, draft, draftKey, pasteTag, state: sendState = "idle", onInterrupt, usage, stats, todos, agents, label, placeholder, autoFocus, disabled, blocked, blockedIcon, queueing, inputRef = $bindable(null), onDialog, onAside, onQuickCompact }: Props = $props();
+  let { cwd, commands, models, modelFooter, model, onModel, effort, onEffort, mode, modes, caps, onMode, agent, agentList, subagents, onAgent, agentsFailed, onRetryAgents, onUpload, onPrompt, onColdSetting, onQueue, takeBack, onTaken, onBash, onSearch, insert, onInserted, treeRing, draft, draftKey, pasteTag, state: sendState = "idle", onInterrupt, usage, stats, todos, agents, label, placeholder, autoFocus, disabled, blocked, blockedIcon, queueing, inputRef = $bindable(null), onDialog, onAside, onQuickCompact }: Props = $props();
 
   /** An error whose message the screen already shows elsewhere (the prompt box adds no line for it). */
   type ShownError = Error & { shown?: boolean };
@@ -385,7 +388,20 @@
     const sent = images;
     sendError = undefined;
     launchFlight(body, input?.getBoundingClientRect());
-    onPrompt(body, sent).catch((e: Error) => {
+    const cold = coldPick;
+    coldPick = undefined;
+    coldOffer = undefined;
+    (cold ? onPrompt(body, sent, cold) : onPrompt(body, sent))
+      .then((r) => {
+        // The daemon held the prompt back (cache expired, context large): it goes back into the box and the dock asks.
+        const offer = (r as PromptResult | undefined)?.cold;
+        if (!offer) return;
+        cancelFlight(body);
+        restore(body);
+        images = [...sent, ...images];
+        coldOffer = offer;
+      })
+      .catch((e: Error) => {
       cancelFlight(body);
       // Back into the prompt box, before anything typed since.
       restore(body);
@@ -397,6 +413,18 @@
     pastes = {};
     images = [];
   };
+  /** The daemon asked whether to compact first (`PromptResult.cold`); the prompt is back in the box. */
+  let coldOffer = $state<{ tokens: number; cap: number }>();
+  let coldPick: "compact" | "send" | undefined;
+  const answerCold = (choice: "compact" | "send", always: boolean) => {
+    if (always) onColdSetting?.(choice === "compact" ? "always" : "never");
+    coldPick = choice;
+    send();
+  };
+  // The session left idle (a turn runs, a compact started): the offer is void; the next send checks again.
+  $effect(() => {
+    if (sendState !== "idle") coldOffer = undefined;
+  });
   const pick = (i: number) => {
     if (!matches?.length) {
       const r = insertMention(text, mention!, i < agentRows.length ? agentRows[i]!.name : paths[i - agentRows.length]!);
@@ -486,6 +514,11 @@
     if (onBash && !bash && !pasteRefs(text).length && e.key === "!" && !e.ctrlKey && !e.metaKey && e.currentTarget.selectionStart === 0 && e.currentTarget.selectionEnd === 0) {
       e.preventDefault();
       return void (bash = true);
+    }
+    // Esc answers the cold-cache dock like its Send.
+    if (coldOffer && e.key === "Escape") {
+      e.preventDefault();
+      return void answerCold("send", false);
     }
     if (bash && ((e.key === "Escape" && sendState === "idle") || (e.key === "Backspace" && !text && caret === 0))) {
       e.preventDefault();
@@ -590,6 +623,7 @@
       {blocked}
     </p>
   {/if}
+  {#if coldOffer}<ColdCacheDock tokens={coldOffer.tokens} cap={coldOffer.cap} onPick={answerCold} />{/if}
   {#if sendError}
     <p class="text-destructive text-sm" role="alert" data-testid="prompt-error">{sendError}</p>
   {/if}
