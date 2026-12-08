@@ -37,7 +37,8 @@ export function coldOffer(f: ColdFacts, now: number, force = false): ColdOffer |
     if (now - f.idleSince <= f.lifetimeMs) return { no: "cache warm" };
     if (f.usage.percentage <= coldPercent()) return { no: "context small" };
   }
-  return { tokens: f.usage.totalTokens, cap: capOf(f.window) };
+  // The digest is at most the cap; a context already under it cannot grow.
+  return { tokens: f.usage.totalTokens, cap: Math.min(f.usage.totalTokens, capOf(f.window)) };
 }
 
 /** Test-only: `CLAUDE_UI_COLD_COMPACT_PERCENT` replaces the 70 % threshold. */

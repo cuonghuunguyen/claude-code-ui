@@ -420,6 +420,8 @@
     if (always) onColdSetting?.(choice === "compact" ? "always" : "never");
     coldPick = choice;
     send();
+    // A send that returned early (a command, a queue) leaves no pick behind for the next one.
+    coldPick = undefined;
   };
   // The session left idle (a turn runs, a compact started): the offer is void; the next send checks again.
   $effect(() => {

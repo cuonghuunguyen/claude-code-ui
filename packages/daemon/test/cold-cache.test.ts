@@ -22,6 +22,9 @@ describe("coldOffer", () => {
   ] as [string, Partial<ColdFacts>][])("no offer: %s", (_n, patch) => {
     expect(coldOffer({ ...cold, ...patch }, now)).toHaveProperty("no");
   });
+  it("the estimate never exceeds the context now", () => {
+    expect(coldOffer({ ...cold, usage: { totalTokens: 20_000, maxTokens: 200_000, percentage: 75 } }, now)).toEqual({ tokens: 20_000, cap: 20_000 });
+  });
   it("a 5-minute account is cold after 5 minutes", () => {
     const f = { ...cold, lifetimeMs: 300_000, idleSince: now - 300_001 };
     expect(coldOffer(f, now)).toHaveProperty("tokens");

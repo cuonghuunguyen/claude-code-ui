@@ -171,6 +171,11 @@ export function createSend(app: App): SendSlice {
           return r;
         },
         (e) => {
+          // The link dropped while the daemon digests: it still sends the prompt after the compact. The bubble stays (its echo replaces it) and the text is not given back, a resend would send it twice.
+          if (cold && cold !== "send" && !(e as { code?: string }).code && (e as Error).message === "disconnected") {
+            app.ui.setToast(t("app.coldCache.lost"));
+            return undefined;
+          }
           optimistic = dropPending(optimistic, id, key);
           if (cold === "compact") app.ui.closeToast();
           throw e;

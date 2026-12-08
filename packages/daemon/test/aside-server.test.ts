@@ -224,6 +224,14 @@ describe("session.prompt cold cache (docs/spec.md \"Quick compact\" › \"Cold c
     expect((plain as { result: object }).result).not.toHaveProperty("cold");
   });
 
+  it("Compact and send refused before it starts (nothing to compact) still sends and says why", async () => {
+    const t = await start({ extra: { uploadDir: mkdtempSync(join(tmpdir(), "qc-up-")) } });
+    await t.request({ type: "session.subscribe", sessionId: OWNER, sinceSeq: 0 });
+    const r = await t.request({ type: "session.prompt", sessionId: OWNER, text: "no usage yet", cold: "compact" });
+    expect(r).toMatchObject({ type: "reply", result: { compacted: { skipped: expect.any(String) } } });
+    await until(() => sent("no usage yet"));
+  });
+
   it("a refused compact still sends the prompt and says why", async () => {
     const claudeDir = mkdtempSync(join(tmpdir(), "qc-claude-"));
     mkdirSync(join(claudeDir, "sessions"));

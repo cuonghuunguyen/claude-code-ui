@@ -295,10 +295,13 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     const cold = msg.cold === "check" || msg.cold === "compact" || msg.cold === "send" ? msg.cold : undefined;
     // Before anything is cancelled: an offered prompt is not sent yet, the user may still decide.
     let compact = false;
+    let refused: string | undefined;
     let offer: ColdOffer | undefined;
     if (cold === "compact" || (cold === "check" && appSettings.get().sessions.coldCacheCompact !== "never")) {
       const d = coldOffer(await coldFacts(s), clock(), cold === "compact");
-      if (!("no" in d)) {
+      // The user asked for the compact but it cannot run now: the prompt goes out and says why.
+      if ("no" in d) refused = cold === "compact" ? d.no : undefined;
+      else {
         if (cold === "check" && appSettings.get().sessions.coldCacheCompact === "ask") offer = d;
         else compact = true;
       }
@@ -308,7 +311,7 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     // The user went on working in a compacted source: archiving it later would surprise.
     compactArchive.cancel(s.id);
     const { err, reply } = await sendOnce(firstSend, s.id, msg.once, async () => {
-      const out: PromptResult = {};
+      const out: PromptResult = refused !== undefined ? { compacted: { skipped: refused } } : {};
       const e = compact ? await compactThenSend(s, msg.text, images, out) : await sendPrompt(s, msg.text, images, undefined, out);
       // A refused prompt keeps a usage-limit pause.
       if (!e) queue.release(s.id);
