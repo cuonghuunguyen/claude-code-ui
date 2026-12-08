@@ -315,6 +315,19 @@ it("a merged project across Sides (GH-1051): one chip with the summed count; eve
   expect(head.textContent).not.toContain("/r/acme");
 });
 
+it("GH-1179 compact: a Side without an icon keeps its full text badge in the chip menu row; the lead grows instead of clipping it on the left", { tags: ["regression"] }, async () => {
+  const side = () => ({ label: "remote-host1", short: "remote-host1" });
+  const key = "repo:github.com/o/acme";
+  const T = (title: string): TabInfo => ({ title, cwd: "/srv/acme", group: key, groupLabel: "acme", groupColor: "/r/acme", groupSides: true, state: "idle", unread: false });
+  const el = await mount(h(WithContext, { setup: () => SideLabel.set(side), child: h(TabsBar, { ...noop, tabs: ["x"], activeId: "x", info: () => T("A very long session title that has to truncate with an ellipsis"), compact: true }) }));
+  chips(el)[0]!.click(); await settleDom();
+  const item = document.querySelector<HTMLElement>("[data-menu-tab]")!;
+  expect(collapse(item.querySelector('[data-testid="side-badge"]')?.textContent)).toBe("remote-host1");
+  const lead = item.querySelector('[data-testid="side-badge"]')!.parentElement!.parentElement!;
+  expect(lead.classList.contains("min-w-9")).toBe(true);
+  expect(lead.classList.contains("w-9")).toBe(false);
+});
+
 it("a merged project across Sides (GH-1051): strip tabs show the Side badge, not the avatar, and name Side and Engine; a running tab keeps its status icon", async () => {
   const side = (cwd: string) => (cwd.startsWith("/srv") ? { label: "SSH box", short: "SSH" } : { label: "This machine", short: "Local" });
   const T = (title: string, cwd: string, groupSides: boolean, state: TabInfo["state"] = "idle"): TabInfo => ({ title, cwd, group: "repo:o/acme", groupLabel: "acme", groupSides, engine: "claude", state, unread: false });
