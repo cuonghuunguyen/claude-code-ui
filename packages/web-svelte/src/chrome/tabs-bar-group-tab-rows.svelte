@@ -8,7 +8,7 @@
   import { SideLabel } from "@/lib/context";
   import { t } from "@/lib/runes/i18n.svelte";
   import TabLead from "./tabs-bar-tab-lead.svelte";
-  import { ITEM, STATUS_LABEL, rowStatusText, sideNote, status, type TabInfo } from "./tabs-bar";
+  import { ITEM, rowStatusText, sideNote, srStatus, status, type TabInfo } from "./tabs-bar";
 
   type TabRowsProps = { activeId?: string; onSelect: (id: string) => void; onClose: (id: string) => void };
   /** `kind`: the menu the rows sit in (the compact dropdown is a menu, the chip's right-click menu a context menu). */
@@ -35,7 +35,7 @@
   {@const x = info(id)}
   {@const s = status(id, x)}
   {@const label = rowStatusText(s, stateNote(x))}
-  {@const hidden = !label && s !== "new" ? STATUS_LABEL[s] : ""}
+  {@const hidden = srStatus(s, stateNote(x))}
   {@const name = [x.title, ...(x.groupSides ? sideNote(x, sideLabel(x.cwd)) : []), hidden].filter(Boolean)}
   <div role="none" class="flex items-center gap-0.5">
     <Item

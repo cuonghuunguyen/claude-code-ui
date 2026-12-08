@@ -31,7 +31,7 @@
   import TabIcon from "./tabs-bar-tab-icon.svelte";
   import Tab from "./tabs-bar-tab.svelte";
   import { createTriggerSwipe } from "./tabs-bar-trigger-swipe";
-  import { GHOST, NO_PINS, QUIET_PRESSED, ROW, STATUS_LABEL, TAB_DRAG_TYPE, justSwiped, rowStatusText, status, type TabInfo } from "./tabs-bar";
+  import { GHOST, NO_PINS, QUIET_PRESSED, ROW, STATUS_LABEL, TAB_DRAG_TYPE, justSwiped, rowStatusText, srStatus, status, type TabInfo } from "./tabs-bar";
 
   interface Props {
     /** GH-402: a strip tab starts (id) or ends (undefined) a drag; App shows what the tab can be dropped on. */
@@ -439,8 +439,8 @@
             {@const x = info(id)}
             {@const s = status(id, x)}
             {@const label = rowStatusText(s, stateNote(x))}
-            {@const hidden = !label && s !== "new" ? STATUS_LABEL[s] : ""}
-            <SwipeRow {id} {swiped} label={hidden ? [x.title, place(x), hidden].filter(Boolean).join(", ") : undefined} onClose={onSwipeClose ?? onClose}>
+            {@const srName = srStatus(s, stateNote(x))}
+            <SwipeRow {id} {swiped} label={srName ? [x.title, place(x), srName].filter(Boolean).join(", ") : undefined} onClose={onSwipeClose ?? onClose}>
               <TabIcon {s} cwd={x.cwd} kind={x.kind} path={x.path} />
               <span class="flex min-w-0 flex-1 flex-col">
                 {#if x.titleLoading}<TitleSkeleton title={x.title} />{:else}<span class="truncate">{x.title}</span>{/if}

@@ -26,6 +26,9 @@ export const sideNote = (t: TabInfo, side?: string) => (t.groupSides && !t.kind 
 /** The status text a menu row shows: none for a status its icon already shows (running: spinner, needs input: alert); a state note wins. */
 export const rowStatusText = (s: TabStatus, note: string) => note || (s === "running" || s === "needs_input" ? "" : STATUS_LABEL[s]);
 
+/** The status a row's icon shows without text: kept in the row's accessible name. */
+export const srStatus = (s: TabStatus, note: string) => (!rowStatusText(s, note) && s !== "new" ? STATUS_LABEL[s] : "");
+
 const SWIPE_CLICK_MS = 400;
 /** The time of the last swipe on the switcher: the click that follows it must not select a row (the select commits a selection on click). */
 export type Swiped = { at: number };
