@@ -289,6 +289,19 @@ describe("later prompts", () => {
     expect(box().value).toBe("again");
   });
 
+  it("cold-cache check: the link drops while the daemon compacts: the bubble stays, the text is not given back, nothing is sent twice", { tags: ["regression"] }, async () => {
+    replies["session.prompt"] = () => Promise.reject(new Error("disconnected"));
+    await open();
+    await type("after the pause");
+    await enter();
+    await settle();
+    expect(visible('[data-testid="user-message"][data-pending]')).toHaveLength(1);
+    expect(box().value).toBe("");
+    expect(one('[data-testid="prompt-error"]')).toBeUndefined();
+    expect(sent.filter((m) => m.type === "session.prompt")).toHaveLength(1);
+    expect(sent.find((m) => m.type === "session.prompt")).toMatchObject({ cold: "check" });
+  });
+
   it("the same text sent twice shows two bubbles until both echoes arrive", async () => {
     replies["session.prompt"] = () => new Promise(() => {});
     await open();

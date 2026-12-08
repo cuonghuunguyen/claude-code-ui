@@ -97,6 +97,22 @@ describe("prompt box", () => {
     expect(onColdSetting).toHaveBeenCalledTimes(1);
   });
 
+  it("cold cache: Esc closes an open slash menu first; the dock takes it only with no menu open", async () => {
+    const onPrompt = vi.fn(async (_t: string, _i: string[], cold?: string) => (cold ? {} : { cold: { tokens: 10, cap: 5 } }));
+    const { box, byId } = render({ onPrompt, commands: [{ name: "help", description: "Help" }] });
+    type(box, "hello");
+    key(box, { key: "Enter" });
+    await tick();
+    flushSync();
+    expect(byId("cold-cache")).not.toBeNull();
+    type(box, "/he");
+    expect(document.querySelector("#command-picker, [role=listbox]")).not.toBeNull();
+    key(box, { key: "Escape" });
+    expect(onPrompt).toHaveBeenCalledTimes(1);
+    key(box, { key: "Escape" });
+    expect(onPrompt).toHaveBeenLastCalledWith("/he", [], "send");
+  });
+
   it("while blocked the box says so, keeps the prompt and sends nothing", () => {
     const onPrompt = vi.fn(async () => {});
     const { box, byId } = render({ onPrompt, blocked: "A terminal CLI turn is running in this session" });

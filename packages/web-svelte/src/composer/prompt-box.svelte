@@ -517,8 +517,8 @@
       e.preventDefault();
       return void (bash = true);
     }
-    // Esc answers the cold-cache dock like its Send.
-    if (coldOffer && e.key === "Escape") {
+    // Esc answers the cold-cache dock like its Send, unless the slash or mention menu is open: the menu takes it first.
+    if (coldOffer && e.key === "Escape" && !pickerOpen) {
       e.preventDefault();
       return void answerCold("send", false);
     }
