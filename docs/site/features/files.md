@@ -44,7 +44,7 @@ Right-click (long press, or <kbd>Shift</kbd>+<kbd>F10</kbd>) a file or folder:
 | **Open with Default App** | Opens a file with the app your system picked for its type. Not for folders. |
 | **Open in tab** | Moves the file into its own tab next to its session (also middle click on the row). See [Panes & layout](panes#one-file-or-one-artifact-as-a-tab). |
 | **Add to prompt** | Inserts the file into the prompt box as an @mention. |
-| **Download** | Saves the file in your browser's downloads. Only for a file of an SSH or container [side](wsl-docker). A file of this computer or a WSL distro is already on this computer. Limit: 512 MiB; the browser reads it 1 MiB at a time. |
+| **Download** | Saves the file, or a folder as `<name>.zip` (the folder is the top entry; a link is stored as a link, never followed), in your browser's downloads. Only for a file or folder of an SSH or container [side](wsl-docker). Anything of this computer or a WSL distro is already on this computer. Limit: 512 MiB of files and 10,000 entries; nothing is saved when a limit is hit or a read fails. The browser reads 1 MiB at a time. |
 
 ### Open in the file manager, an editor or the default app
 
