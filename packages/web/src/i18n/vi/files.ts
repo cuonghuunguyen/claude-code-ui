@@ -76,6 +76,8 @@ export default {
   "files.menu.copyPath": "Sao chép đường dẫn",
   "files.menu.copyRel": "Sao chép đường dẫn tương đối",
   "files.menu.download": "Tải xuống",
+  "files.download.tooLarge": "Quá lớn để tải xuống (trên 512 MB): chưa lưu gì cả.",
+  "files.download.tooMany": "Hơn 10.000 tệp và thư mục: chưa lưu gì cả.",
   "files.menu.revealMac": "Hiện trong Finder",
   "files.menu.revealWin": "Hiện trong File Explorer",
   "files.menu.revealOther": "Mở thư mục chứa tệp",

@@ -1,7 +1,8 @@
 // @module-tag user-visible
 import { describe, expect, it } from "vitest";
 import { CHUNK_BYTES } from "@claude-ui/protocol";
-import { planPaste, readFileBlob, runTransfer, type Item, type Send } from "./transfer.ts";
+import { unzipSync } from "fflate";
+import { planPaste, readFileBlob, readFolderZip, runTransfer, type Item, type Send } from "./transfer.ts";
 
 type Node = { kind: "file"; data: string } | { kind: "dir" } | { kind: "link"; target: string };
 const dirOf = (p: string) => p.slice(0, p.lastIndexOf("/")) || "/";
@@ -325,5 +326,27 @@ describe("readFileBlob", () => {
     const text = "x".repeat(CHUNK_BYTES + 5);
     const send = (async (m: { path: string; offset: number; length: number }) => ({ data: btoa(text.slice(m.offset, m.offset + m.length)), size: text.length })) as unknown as Send;
     expect(await (await readFileBlob(send, "ssh:box", "/a.txt")).text()).toBe(text);
+  });
+});
+
+describe("readFolderZip (GH-1180)", () => {
+  it("zips the folder as its top entry: folders, files over several chunks, a link stored as a link and never read, UTF-8 names", async () => {
+    const big = "y".repeat(CHUNK_BYTES + 7);
+    const w = world({ a: { "/p/d": { kind: "dir" }, "/p/d/a.txt": file("aa"), "/p/d/sub": { kind: "dir" }, "/p/d/sub/big.bin": file(big), "/p/d/l": { kind: "link", target: "a.txt" }, "/p/d/é ü.txt": file("u") } });
+    const blob = await readFolderZip(w.send, "a", "/p/d", "d");
+    expect(blob.type).toBe("application/zip");
+    const files = unzipSync(new Uint8Array(await blob.arrayBuffer()));
+    expect(Object.keys(files).sort()).toEqual(["d/", "d/a.txt", "d/l", "d/sub/", "d/sub/big.bin", "d/é ü.txt"]);
+    expect(Buffer.from(files["d/a.txt"]!).toString()).toBe("aa");
+    expect(Buffer.from(files["d/sub/big.bin"]!).toString()).toBe(big);
+    expect(Buffer.from(files["d/l"]!).toString()).toBe("a.txt");
+    expect(w.types("fs.readChunk").some((m) => m.path === "/p/d/l")).toBe(false);
+  });
+
+  it("a walk refusal rejects with its code before any read", async () => {
+    const w = world({ a: { "/p/d": { kind: "dir" } } });
+    const send: Send = async (m) => (m.type === "fs.walk" ? Promise.reject(err("too_large")) : w.send(m));
+    await expect(readFolderZip(send, "a", "/p/d", "d")).rejects.toMatchObject({ code: "too_large" });
+    expect(w.types("fs.readChunk")).toHaveLength(0);
   });
 });
