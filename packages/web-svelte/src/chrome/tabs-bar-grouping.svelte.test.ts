@@ -323,7 +323,7 @@ it("GH-1179 compact: a Side without an icon keeps its full text badge in the chi
   chips(el)[0]!.click(); await settleDom();
   const item = document.querySelector<HTMLElement>("[data-menu-tab]")!;
   expect(collapse(item.querySelector('[data-testid="side-badge"]')?.textContent)).toBe("remote-host1");
-  const lead = item.querySelector<HTMLElement>('[data-part="tab-lead"]')!;
+  const lead = item.querySelector<HTMLElement>('[data-testid="tab-lead"]')!;
   expect(lead.classList.contains("min-w-9")).toBe(true);
   expect(lead.classList.contains("w-9")).toBe(false);
 });
