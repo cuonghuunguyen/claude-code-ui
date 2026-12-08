@@ -4,6 +4,7 @@
 // 2-4 chunks in flight, or a Hub-side job, when users copy big trees between Sides over a slow link.
 // shortcut: closing the tab mid-copy leaves the hidden staging name `.<name>.partial-<hex>` in the target folder; delete it by hand (docs/spec.md).
 import { CHUNK_BYTES, copyName, TRANSFER_MAX_BYTES, TRANSFER_MAX_ENTRIES, type FsChunkResult, type FsPathResult, type FsWalkEntry, type FsWalkResult } from "@claude-ui/protocol";
+import { Zip, ZipPassThrough } from "fflate";
 import { isWinPath, joinPath, sepOf } from "./paths.ts";
 
 /** One request to the Daemon named by `msg.side`. */
@@ -289,18 +290,65 @@ export async function browserItems(raw: Raw[], folders: boolean): Promise<{ item
   return { items, osFolders };
 }
 
-/** The whole file `path` of `side` as a Blob, read CHUNK_BYTES at a time. Fails `too_large` over TRANSFER_MAX_BYTES. */
-export async function readFileBlob(send: Send, side: string, path: string): Promise<Blob> {
-  const parts: Uint8Array<ArrayBuffer>[] = [];
+/** The chunks of the file `path` of `side`, CHUNK_BYTES at a time. Fails `too_large` when the file is over TRANSFER_MAX_BYTES. */
+async function* readChunks(send: Send, side: string, path: string): AsyncGenerator<Uint8Array<ArrayBuffer>> {
   for (let at = 0; ; ) {
     const c = await send<FsChunkResult>({ type: "fs.readChunk", side, path, offset: at, length: CHUNK_BYTES });
     if (c.size > TRANSFER_MAX_BYTES) throw Object.assign(new Error("too large"), { code: "too_large" });
     const bin = atob(c.data);
     const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    parts.push(bytes);
+    yield bytes;
     at += bytes.length;
-    if (bytes.length === 0 || at >= c.size) break;
+    if (bytes.length === 0 || at >= c.size) return;
   }
+}
+
+/** The whole file `path` of `side` as a Blob, read CHUNK_BYTES at a time. Fails `too_large` over TRANSFER_MAX_BYTES. */
+export async function readFileBlob(send: Send, side: string, path: string): Promise<Blob> {
+  const parts: Uint8Array<ArrayBuffer>[] = [];
+  for await (const bytes of readChunks(send, side, path)) parts.push(bytes);
   return new Blob(parts);
+}
+
+/**
+ * GH-1180: the folder `path` of `side` as a zip Blob with `name/` as its top entry. Stored (not compressed), Unix modes kept, a link stored as a link
+ * (never entered or read). Nothing is returned before every file is read; a refusal of fs.walk (too_many, too_large) or a failed read rejects.
+ */
+export async function readFolderZip(send: Send, side: string, path: string, name: string): Promise<Blob> {
+  const { entries } = await send<FsWalkResult>({ type: "fs.walk", side, path });
+  const parts: Uint8Array<ArrayBuffer>[] = [];
+  let failure: unknown;
+  const zip = new Zip((err, chunk) => {
+    if (err) failure = err;
+    else parts.push(new Uint8Array(chunk));
+  });
+  let total = 0;
+  // os 3: Unix. The high 16 bits of the external attributes carry the Unix type and mode; 0x10 is the MS-DOS directory bit.
+  const add = (zname: string, type: number, mode: number, dos = 0) => {
+    const f = new ZipPassThrough(zname);
+    f.os = 3;
+    f.attrs = (((type | mode) << 16) >>> 0) | dos;
+    zip.add(f);
+    return f;
+  };
+  for (const e of entries) {
+    const zname = `${name}/${e.rel}`;
+    if (e.kind === "dir") add(e.rel ? `${zname}/` : zname, 0o040000, e.mode, 0x10).push(new Uint8Array(0), true);
+    else if (e.kind === "link") add(zname, 0o120000, 0o777).push(new TextEncoder().encode(e.target ?? ""), true);
+    else {
+      const f = add(zname, 0o100000, e.mode);
+      for await (const bytes of readChunks(send, side, below(path, e.rel))) {
+        // The file may have grown since fs.walk: the limit counts what is read.
+        total += bytes.length;
+        if (total > TRANSFER_MAX_BYTES) throw Object.assign(new Error("too large"), { code: "too_large" });
+        f.push(bytes);
+      }
+      f.push(new Uint8Array(0), true);
+    }
+    if (failure) throw failure;
+  }
+  zip.end();
+  if (failure) throw failure;
+  return new Blob(parts, { type: "application/zip" });
 }
