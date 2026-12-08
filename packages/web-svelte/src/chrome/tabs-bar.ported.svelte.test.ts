@@ -82,7 +82,7 @@ it("+ opens a new-session tab; the narrow switcher lists the tabs with their sta
   expect(sw.getAttribute("aria-label")).toBe("Switch tab");
   await openSwitcher(sw);
   const options = [...document.querySelectorAll<HTMLElement>("[role=option]")];
-  expect(options.map((o) => squash(o.textContent))).toEqual(["Fix loginwebrunning", "Docsdocsneeds input", "ARefactorapiunread", "AOldapiclosed", "New session"].map((x) => squash(x as string)));
+  expect(options.map((o) => squash(o.textContent))).toEqual(["Fix loginweb", "Docsdocs", "ARefactorapiunread", "AOldapiclosed", "New session"].map((x) => squash(x as string)));
   expect(options[2]!.getAttribute("aria-selected")).toBe("true");
   await pickItem(options[1]!);
   expect(onSelect).toHaveBeenCalledWith("b");
@@ -103,9 +103,9 @@ it("phone: the switcher shows '<project or project · branch> · <side>' under t
   expect(squash(sw.querySelector('[data-slot="tab-switcher-place"]')!.textContent)).toBe(squash("web · feature-x · WSL: Ubuntu"));
   sw.click(); await settle();
   const rows = [...document.querySelectorAll<HTMLElement>("[role=option]")];
-  expect(squash(rows[0]!.textContent)).toBe(squash("Fix loginweb · feature-x · WSL: Ubunturunning"));
+  expect(squash(rows[0]!.textContent)).toBe(squash("Fix loginweb · feature-x · WSL: Ubuntu"));
   // One side: no side label; a project without a worktree shows its name; the new-session tab has no line.
-  expect(squash(rows[1]!.textContent)).toBe(squash("Docsdocsneeds input"));
+  expect(squash(rows[1]!.textContent)).toBe(squash("Docsdocs"));
   expect(squash(rows[4]!.textContent)).toBe(squash("New session"));
 });
 
@@ -563,7 +563,7 @@ it("phone: the list stays open when a close changes the active tab", async () =>
   for (const row of swipeRows()) row.getBoundingClientRect = () => ({ width: 300, height: 44, left: 0, top: 0, right: 300, bottom: 44, x: 0, y: 0, toJSON() {} });
   await swipeBy(swipeRows()[2]!, -200);
   await wait(500);
-  expect(swipeRows().map((r) => squash(r.textContent))).toEqual(["Fix loginwebrunning", "Docsdocsneeds input", "AOldapiclosed"].map((x) => squash(x as string)));
+  expect(swipeRows().map((r) => squash(r.textContent))).toEqual(["Fix loginweb", "Docsdocs", "AOldapiclosed"].map((x) => squash(x as string)));
   expect(squash(el.querySelector('[data-testid="tab-switcher"] .truncate')!.textContent)).toBe(squash("Old"));
 });
 

@@ -8,7 +8,7 @@
   import { SideLabel } from "@/lib/context";
   import { t } from "@/lib/runes/i18n.svelte";
   import TabLead from "./tabs-bar-tab-lead.svelte";
-  import { ITEM, STATUS_LABEL, sideNote, status, type TabInfo } from "./tabs-bar";
+  import { ITEM, rowStatusText, sideNote, srStatus, status, type TabInfo } from "./tabs-bar";
 
   type TabRowsProps = { activeId?: string; onSelect: (id: string) => void; onClose: (id: string) => void };
   /** `kind`: the menu the rows sit in (the compact dropdown is a menu, the chip's right-click menu a context menu). */
@@ -34,13 +34,15 @@
 {#each ids as id (id)}
   {@const x = info(id)}
   {@const s = status(id, x)}
-  {@const label = stateNote(x) || STATUS_LABEL[s]}
+  {@const label = rowStatusText(s, stateNote(x))}
+  {@const hidden = srStatus(s, stateNote(x))}
+  {@const name = [x.title, ...(x.groupSides ? sideNote(x, sideLabel(x.cwd)) : []), hidden].filter(Boolean)}
   <div role="none" class="flex items-center gap-0.5">
     <Item
       class={cn(ITEM, "min-w-0 flex-1 gap-2")}
       aria-current={id === rows.activeId ? "true" : undefined}
       data-menu-tab={id}
-      aria-label={x.groupSides ? [x.title, ...sideNote(x, sideLabel(x.cwd))].join(", ") : undefined}
+      aria-label={x.groupSides || hidden ? name.join(", ") : undefined}
       title={x.groupSides ? [x.title, ...sideNote(x, sideLabel(x.cwd)), x.cwd].filter(Boolean).join("\n") : undefined}
       onclick={() => rows.onSelect(id)}
       onmousedown={(e: MouseEvent) => e.button === 1 && e.preventDefault()}
