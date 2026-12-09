@@ -13,7 +13,7 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypt
 import { WebSocketServer, type RawData, type WebSocket } from "ws";
 import { DISCUSSION_CARRY_MAX, DISCUSSION_OUTCOME_MAX, OUTCOME_TAG, type Discussion, type DiscussionPoint, DEFAULT_ENGINE, EFFORTS, type Effort, createAdapter, type Settings, editorLabel, type Engine as EngineName, type PromptResult, type EditorId, imageBlock, LOCAL_SIDE, MAX_UPLOAD_BYTES, TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type ArtifactPreviewResult, type BackMark, BACK_BRIEF_MAX, BACK_TAG, type ClientMessage, type ListResult, type MediaReadResult, type ModelInfo, type ServerMessage, type SessionListItem, type SlashCommand, type Worktree } from "@claude-ui/protocol";
 import { deleteSession, forkSession, getSessionInfo, getSessionMessages, getSubagentMessages, listSessions, listSubagents, renameSession, tagSession, type query as sdkQuery, type SessionMessage } from "@anthropic-ai/claude-agent-sdk";
-import { ARTIFACT_ASSET_HEADERS, ARTIFACT_PREVIEW_MAX, artifactHeaders, assetKey, assetRequestAllowed, assetType, scratchpadOf, sideArtifactUrl } from "./artifact-preview.ts";
+import { ARTIFACT_ASSET_HEADERS, ARTIFACT_PREVIEW_MAX, artifactHeaders, assetKey, assetRequestAllowed, assetType, scratchpadBases, scratchpadOf, sideArtifactUrl } from "./artifact-preview.ts";
 import { configDir } from "./token.ts";
 import { createLocalHistory} from "./local-history.ts";
 import { createSleepWatch, SLEEP_CHECK_MS, SLEEP_KEEP_MS, type Slept } from "./sleep-watch.ts";
@@ -2113,22 +2113,37 @@ export function createDaemon(opts: {
   /** The uploads folder (docs/spec.md "Uploads") may lie inside the config dir (POSIX): it is exempt from the config-dir deny, and nothing else in the config dir is. */
   /** This session's scratchpad as the CLI names it (scratchpadOf), when that folder exists as a plain directory inside <tmp>/claude: its real path. Anything else (the CLI changed its convention, a link) gives undefined: the preview then confines to the cwd only, never wider. */
   const scratchpadRoot = (cwd: string, sessionId: string) => {
-    const d = scratchpadOf(cwd, sessionId, tmpdir());
-    if (!d) return undefined;
-    try {
-      const l = lstatSync(d);
-      if (l.isSymbolicLink() || !l.isDirectory()) return undefined;
-    } catch {
-      return undefined;
+    for (const b of scratchpadBases(process.platform, tmpdir(), process.getuid?.())) {
+      const d = scratchpadOf(cwd, sessionId, b);
+      if (!d) return undefined;
+      try {
+        const l = lstatSync(d);
+        if (l.isSymbolicLink() || !l.isDirectory()) continue;
+      } catch {
+        continue;
+      }
+      const r = real(d);
+      const base = real(b);
+      if (r && base && within(r, base)) return r;
     }
-    const r = real(d);
-    const base = real(join(tmpdir(), "claude"));
-    return r && base && within(r, base) ? r : undefined;
+    return undefined;
   };
   const uploadsReal = (() => {
     const u = real(uploads.parent);
     return u && privateDir && u !== privateDir && within(u, privateDir) ? u : undefined;
   })();
+  /** A media file of session `sessionId` outside the roots (markdown `![](/abs/path)`): its canonical path when it lies in the session's uploads folder or its Claude scratchpad, with that folder as `root`. */
+  const sessionMediaFile = (path: unknown, sessionId: unknown): { path: string; root: string } | undefined => {
+    if (typeof path !== "string" || !isAbsolute(path) || typeof sessionId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(sessionId) || refused(path)) return undefined;
+    const file = real(path);
+    if (!file || !mediaType(file)) return undefined;
+    const s = sessions.get(sessionId);
+    const up = real(join(uploads.parent, sessionId));
+    const upBase = real(uploads.parent);
+    const roots = [up && upBase && up !== upBase && within(up, upBase) ? up : undefined, s ? scratchpadRoot(s.cwd, sessionId) : undefined];
+    const root = roots.find((r): r is string => r !== undefined && within(file, r));
+    return root ? { path: file, root } : undefined;
+  };
   /** The canonical file of a named Artifact page, or why not (GH-175): no UNC/device path, the named file itself no symlink, a regular file within the cap. */
   const checkArtifact = (named: string, kind: "page" | "asset" = "page", confine: string[] = []): { path: string; size: number; mtime: number } | { code: string; message: string } => {
     if (refused(named)) return { code: "path_not_allowed", message: `refused path: ${named}` };
@@ -2333,7 +2348,7 @@ export function createDaemon(opts: {
     }
     const path = entry.src.path;
     const type = mediaType(path);
-    if (!type || allowed(path) !== path) return void res.writeHead(404).end();
+    if (!type || (allowed(path) !== path && !(entry.src.root && real(path) === path && within(path, entry.src.root)))) return void res.writeHead(404).end();
     let fd: number;
     let size: number;
     try {
@@ -2530,6 +2545,7 @@ export function createDaemon(opts: {
     checkArtifact,
     readArtifactPiece,
     scratchpadRoot,
+    sessionMediaFile,
     within,
     transcripts,
     transcriptCwd,
@@ -2653,7 +2669,7 @@ export function createDaemon(opts: {
     };
     /** fs.media of a side's file or commit: the side checks it (media.read, length 0); the hub issues its own URL and reads the bytes from the side per GET. */
     const sideMedia = async (id: string, msg: Extract<ClientMessage, { type: "fs.media" }>, call: (m: ClientMessage) => Promise<ServerMessage>): Promise<ServerMessage> => {
-      const args = { path: msg.path, ...(msg.hash !== undefined && { cwd: msg.cwd, hash: msg.hash, ...(msg.exact === true && { exact: true }) }) };
+      const args = { path: msg.path, ...(typeof msg.sessionId === "string" && { sessionId: msg.sessionId }), ...(msg.hash !== undefined && { cwd: msg.cwd, hash: msg.hash, ...(msg.exact === true && { exact: true }) }) };
       const ask = (offset: number, length: number) => call({ type: "media.read", reqId: "", ...args, offset, length } as ClientMessage);
       const head = await ask(0, 0);
       if (head.type !== "reply") return { ...head, reqId: msg.reqId } as ServerMessage;

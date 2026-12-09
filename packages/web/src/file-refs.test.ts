@@ -1,6 +1,6 @@
 // @module-tag user-visible
 import { expect, it } from "vitest";
-import { fileRef, linkRef, resolveIn } from "./file-refs.ts";
+import { fileRef, imagePaths, linkRef, resolveIn } from "./file-refs.ts";
 
 it("fileRef accepts relative and absolute paths inside the base, with a line from :N, :N:M, :N-M, #LN and #LN-M", () => {
   expect(fileRef("src/a.ts", "/w")).toEqual({ path: "/w/src/a.ts" });
@@ -38,6 +38,16 @@ it("resolveIn resolves ./ and .. against the base and refuses what leaves the ro
   expect(resolveIn("/docs/a.png", "/w/sub", "/w")).toBe("/w/docs/a.png");
   expect(resolveIn("/etc/../../a.png", "/w/docs", "/w")).toBeUndefined();
   expect(resolveIn("..\\a.png", "C:\\w\\docs", "C:\\w")).toBe("C:\\w\\a.png");
+});
+
+it("imagePaths tries an absolute image outside the root as it is first (scratchpad, uploads), then root-relative", () => {
+  const shot = "/private/tmp/claude-1/-w/0b1c/scratchpad/shot.png";
+  expect(imagePaths(shot, "/w", "/w")).toEqual([shot, "/w" + shot]);
+  expect(imagePaths("/docs/a%20b.png", "/w/sub", "/w")).toEqual(["/docs/a b.png", "/w/docs/a b.png"]);
+  expect(imagePaths("/w/x/a.png", "/w/docs", "/w")).toEqual(["/w/x/a.png"]);
+  expect(imagePaths("img/a.png", "/w/docs", "/w")).toEqual(["/w/docs/img/a.png"]);
+  expect(imagePaths("../../a.png", "/w/docs", "/w")).toEqual([]);
+  expect(imagePaths("/etc/../../a.png", "/w/docs", "/w")).toEqual([]);
 });
 
 it("linkRef takes an explicit target as it is: .., a bare name, any extension, #heading, %20, a #LN line", () => {

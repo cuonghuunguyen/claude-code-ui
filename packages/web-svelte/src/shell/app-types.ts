@@ -98,7 +98,7 @@ export interface ConnSlice { // S1, app-connection.svelte.ts
   forget(sessionId: string, deleted?: boolean): void;
   perform(effects: Effect[]): void;            // 2723-2731: clearMoved and refresh here, notify/offerPush/offerContextBreakdown → app.alerts.effect
   checkUpdate(): Promise<UpdateCheckResult>;   // 2092-2101
-  visualizeRead(path: string, cwd: string): Promise<string>; fileImage(path: string, cwd: string): Promise<string>;
+  visualizeRead(path: string, cwd: string): Promise<string>; fileImage(path: string, cwd: string, sessionId?: string): Promise<string>;
   linksOf(id: string): AgentLinks;             // 2234-2239
   globalKey(): string;                         // accountScopeOf of the global account (3429)
   start(): () => void;                         // 1620-1636 + connectApp 1648-1740; called in app-root $effect
