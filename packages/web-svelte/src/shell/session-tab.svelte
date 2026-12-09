@@ -85,7 +85,7 @@
   onRewindPreview={(userMessageId) => request<RewindPreview>({ type: "session.rewindPreview", sessionId: s.id, userMessageId })}
   onRewind={(userMessageId, mode) => request({ type: "session.rewind", sessionId: s.id, userMessageId, mode })}
   onMedia={(partId, index) => request<MediaResult>({ type: "session.media", sessionId: s.id, partId, index }).then((r) => r.dataUrl)}
-  onFileImage={(path, cwd) => app.conn.fileImage(path, cwd)}
+  onFileImage={(path, cwd) => app.conn.fileImage(path, cwd, s.id)}
   onArtifactPreview={(partId) => request<ArtifactPreviewResult>({ type: "artifact.preview", sessionId: s.id, partId })}
   onArtifactTab={(partId) => (app.paneTab.openArtifactTab(s.id, partId), offer("artifactsPane", { artifacts: sessionArtifacts(app.conn.follows.views()[s.id] ?? v).length, paneSeen: recSeen("artifactsPane") > 0 }, () => app.panels.showArtifacts(s.id)))}
   onRespond={(requestId, answer) => app.send.respond(requestId, answer)}

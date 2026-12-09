@@ -548,7 +548,8 @@ export function createConn(app: App): ConnSlice {
     },
     // The session's side reads the file: an uploads path is no project cwd, so the path alone picks a side only when one side runs.
     visualizeRead: (path, cwd) => (client?.request<FsReadResult>({ type: "fs.read", path, ...(Object.hasOwn(cwdSides, cwd) ? { side: cwdSides[cwd]! } : {}) }) ?? Promise.reject(new Error("not connected"))).then((r) => r.content),
-    fileImage: (path, cwd) => client!.request<FsMediaResult>({ type: "fs.media", path, ...(Object.hasOwn(cwdSides, cwd) ? { side: cwdSides[cwd]! } : {}) }).then((m) => m.url),
+    // `sessionId`: the daemon also serves a file of that session's uploads folder or Claude scratchpad (outside the roots).
+    fileImage: (path, cwd, sessionId) => client!.request<FsMediaResult>({ type: "fs.media", path, ...(sessionId && { sessionId }), ...(Object.hasOwn(cwdSides, cwd) ? { side: cwdSides[cwd]! } : {}) }).then((m) => m.url),
     /** Orchestration links per session, the previous object while equal: panes do not re-render on every event. */
     linksOf(id) {
       const l = sameLinks(linksCache.get(id), agentLinks(list, views, id));
