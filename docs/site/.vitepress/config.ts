@@ -140,7 +140,7 @@ function llmsToc(): string {
 
 export default defineConfig({
   title: "claude-code-ui",
-  description: "Run, watch and steer Claude Code sessions from your browser or phone.",
+  description: "A local-first workbench for coding agents: run Claude Code and OpenCode side by side, orchestrate workers and review every change, from your browser or phone.",
   base: "/",
   // English at /, Vietnamese at /vi/ (same relative paths); the navbar language menu links to the same page in the other one.
   locales: {
@@ -148,7 +148,7 @@ export default defineConfig({
     vi: {
       label: "Tiếng Việt",
       lang: "vi-VN",
-      description: "Chạy, theo dõi và điều khiển các phiên Claude Code từ trình duyệt hoặc điện thoại.",
+      description: "Workbench ưu tiên cục bộ cho các agent lập trình: chạy Claude Code và OpenCode song song, điều phối worker và xem lại mọi thay đổi, từ trình duyệt hoặc điện thoại.",
       themeConfig: {
         nav: nav("/vi", VI),
         sidebar: sidebar("/vi", VI),

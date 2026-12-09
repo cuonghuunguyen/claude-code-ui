@@ -1,5 +1,5 @@
 ---
-description: So sánh claude-code-ui với Claude Code CLI, các ứng dụng của chính Anthropic và các giao diện cộng đồng khác cho Claude Code (CloudCLI / claudecodeui, opcode, claude-code-webui), và khi nào nên chọn cái nào.
+description: So sánh claude-code-ui, một workbench ưu tiên cục bộ cho Claude Code và OpenCode, với Claude Code CLI, các ứng dụng của chính Anthropic và các giao diện cộng đồng khác cho Claude Code (CloudCLI / claudecodeui, opcode, claude-code-webui), và khi nào nên chọn cái nào.
 ---
 
 # So sánh với công cụ khác
@@ -8,7 +8,7 @@ claude-code-ui là một trong nhiều cách dùng Claude Code ngoài terminal t
 
 ## Tóm tắt một câu {#in-one-sentence}
 
-claude-code-ui là **một daemon cục bộ cộng với một ứng dụng web**: Claude Code chạy trên máy của bạn, còn bạn theo dõi và điều khiển nhiều phiên từ trình duyệt bất kỳ, kể cả điện thoại, không qua dịch vụ đám mây nào.
+claude-code-ui là **một workbench ưu tiên cục bộ cho các agent lập trình**: một daemon cộng với một ứng dụng web chạy các phiên Claude Code và OpenCode trên máy của bạn, để bạn điều phối worker và xem lại mọi thay đổi từ trình duyệt bất kỳ, kể cả điện thoại, không qua dịch vụ đám mây nào.
 
 ## So với Claude Code CLI {#compared-with-the-claude-code-cli}
 
@@ -31,7 +31,7 @@ Anthropic phát hành Claude Code dưới dạng CLI, extension cho IDE, ứng d
 
 | Dự án | Là gì | Giấy phép | Gói / lệnh |
 | --- | --- | --- | --- |
-| **claude-code-ui** (dự án này) | Daemon cục bộ + ứng dụng web; nhiều phiên, điện thoại, worktree, điều phối, môi trường WSL và Docker | MIT | npm `claude-code-ui`, lệnh `claude-ui` |
+| **claude-code-ui** (dự án này) | Daemon cục bộ + ứng dụng web cho Claude Code và OpenCode; nhiều phiên, điện thoại, worktree, điều phối, môi trường WSL và Docker | MIT | npm `claude-code-ui`, lệnh `claude-ui` |
 | [CloudCLI](https://github.com/siteboon/claudecodeui) (còn gọi là "Claude Code UI", repo `claudecodeui`) | Giao diện web và di động cho Claude Code và các CLI lập trình khác (OpenCode, Cursor CLI, Codex) | AGPL-3.0 | xem README của dự án |
 | [opcode](https://github.com/winfunc/opcode) (trước đây là Claudia) | Ứng dụng desktop và bộ công cụ cho Claude Code | AGPL-3.0 | ứng dụng desktop |
 | [claude-code-webui](https://github.com/sugyan/claude-code-webui) | Giao diện chat trên web cho Claude CLI | MIT | xem README của dự án |

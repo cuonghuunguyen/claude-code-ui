@@ -1,7 +1,7 @@
 {
   "name": "claude-code-ui",
   "version": "1.9.0",
-  "description": "A web UI for Claude Code: run and steer many sessions from your browser or phone. Local daemon, no cloud.",
+  "description": "Local-first workbench for coding agents. Run Claude Code and OpenCode side by side, orchestrate workers, review every change, from your browser or phone. No cloud.",
   "type": "module",
   "bin": {
     "claude-ui": "dist/launcher.js"

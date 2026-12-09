@@ -1,13 +1,13 @@
 ---
 layout: home
-title: claude-code-ui · Giao diện web và GUI cho Claude Code
+title: claude-code-ui · Workbench cục bộ cho Claude Code và OpenCode
 titleTemplate: false
-description: Giao diện web và GUI mã nguồn mở cho Claude Code. Chạy, theo dõi và điều khiển nhiều phiên Claude Code từ trình duyệt hoặc điện thoại. Chạy cục bộ, không đám mây, không telemetry.
+description: Giao diện web, GUI và web IDE mã nguồn mở cho Claude Code và OpenCode. Một workbench ưu tiên cục bộ để chạy cả hai song song, điều phối worker, xem lại mọi thay đổi, từ trình duyệt hoặc điện thoại. Không đám mây, không telemetry.
 
 hero:
   name: claude-code-ui
-  text: Claude Code trong trình duyệt của bạn
-  tagline: Chạy, theo dõi và điều khiển nhiều phiên Claude Code từ trình duyệt hoặc điện thoại. Mọi thứ chạy trên máy của bạn.
+  text: Một workbench cho các agent lập trình của bạn
+  tagline: Claude Code và OpenCode trong một giao diện, cùng prompt, quyền, Rewind và điều phối. Mọi thứ chạy trên máy của bạn, và bạn truy cập từ trình duyệt hoặc điện thoại.
   actions:
     - theme: brand
       text: Cài đặt trong 30 giây
@@ -20,18 +20,24 @@ hero:
       link: https://github.com/cuonghuunguyen/claude-code-ui
 
 features:
-  - title: Nhiều phiên, một màn hình
-    details: Các phiên nằm trong tab, nhóm theo dự án. Chúng vẫn chạy khi bạn đóng trình duyệt.
-  - title: Cùng quy tắc với Claude Code
-    details: Cùng yêu cầu quyền, chế độ, model, lệnh slash, skill và /rewind.
+  - title: Hai engine, một giao diện
+    details: Chọn Claude Code hoặc OpenCode cho từng phiên. Cùng dòng thời gian, quyền và Rewind.
+    link: /vi/features/opencode
+  - title: Một đội, không chỉ một cuộc chat
+    details: Một coordinator chạy các worker song song; engine nào cũng có thể điều phối hoặc làm worker. Còn có inline task và fork.
+    link: /vi/features/orchestration
   - title: Trả lời từ mọi nơi
-    details: Trang Focus và thông báo đẩy cho thấy việc nào cần bạn, trên mọi dự án.
-  - title: Một IDE nhỏ xung quanh
-    details: Cây tệp và trình soạn thảo, diff, đồ thị git và terminal thật nằm cạnh khung chat.
-  - title: Cả trên điện thoại
-    details: Mở qua Tailscale và cài như một ứng dụng trên Android hoặc iOS.
-  - title: Riêng tư
-    details: Không đám mây, không relay, không telemetry. Mã và cuộc trò chuyện của bạn nằm trên máy bạn.
+    details: Trang Focus, thông báo đẩy và ứng dụng trên điện thoại cho thấy việc đang chờ bạn.
+    link: /vi/features/focus
+  - title: Xem lại mọi thay đổi
+    details: Diff, lịch sử cục bộ, đồ thị git, tệp và terminal nằm cạnh khung chat.
+    link: /vi/features/changes
+  - title: Agent biết minh họa
+    details: Biểu đồ, sơ đồ và widget hiện ngay trong câu trả lời.
+    link: /vi/features/visualize
+  - title: Của bạn, và riêng tư
+    details: Addon cài từ git. Không đám mây, không relay, không telemetry.
+    link: /vi/features/addons
 ---
 
 ## Cài đặt trong 30 giây {#30-second-install}
