@@ -46,6 +46,7 @@ In **Uncommitted** mode a commit box sits above the list: check files, write or 
 - **Uncommitted** and **Against branch** need a git repository.
 - **Files shown: Project / All:** only the session's folder, or the whole repository.
 - Switch between **Split diff** and **Unified diff**. Narrow screens always use unified.
+- A diff over 1,000 changed lines shows a **Large diff** notice with **Load anyway** instead of drawing at once. The list stays responsive with thousands of changed files.
 - Drag the edge of the file list to resize it, or focus it and press <kbd>←</kbd> / <kbd>→</kbd>. Double click the edge to restore the width. It is kept per browser.
 - **Filter files** narrows the list by name.
 - A folder with a single child folder shows as one row (`src/components`). **View as list** shows the files flat, each by its path; **View as tree** goes back. The choice is kept per browser.

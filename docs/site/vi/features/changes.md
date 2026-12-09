@@ -46,6 +46,7 @@ Mỗi hàng có một nhãn chữ cái: **M** đã sửa, **A** đã thêm, **D*
 - **Chưa commit** và **So với nhánh** cần một kho git.
 - **Tệp hiển thị: Dự án / Tất cả:** chỉ thư mục của phiên, hoặc toàn bộ kho mã.
 - Chuyển giữa **Diff chia đôi** và **Diff gộp**. Màn hình hẹp luôn dùng diff gộp.
+- Diff trên 1.000 dòng thay đổi hiện thông báo **Diff lớn** với **Vẫn tải** thay vì vẽ ngay. Danh sách vẫn phản hồi nhanh với hàng nghìn tệp đã đổi.
 - Kéo cạnh của danh sách tệp để đổi kích thước, hoặc chọn nó rồi nhấn <kbd>←</kbd> / <kbd>→</kbd>. Nhấp đúp vào cạnh để khôi phục độ rộng. Độ rộng được lưu theo trình duyệt.
 - **Lọc tệp** thu hẹp danh sách theo tên.
 - Thư mục chỉ có một thư mục con hiện thành một dòng (`src/components`). **Xem dạng danh sách** hiện các tệp phẳng, mỗi tệp theo đường dẫn của nó; **Xem dạng cây** quay lại. Lựa chọn được lưu theo trình duyệt.

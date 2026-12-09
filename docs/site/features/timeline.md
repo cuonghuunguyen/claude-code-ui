@@ -8,13 +8,15 @@ The middle of the screen is the **timeline**: your prompts, Claude's answers and
 
 - **Tool cards:** one card per thing Claude did. Click a card to open it.
   - Bash: the command and its output.
-  - Edit and Write: a diff of the change.
+  - Edit and Write: a diff of the change. Over 1,000 changed lines it shows a **Large diff** notice with **Load anyway**.
   - Read, Grep, Glob: the file or pattern.
   - TodoWrite: Claude's todo list. While Claude works, the list also sits above the prompt box.
   - Agent: a subagent run. Open it to see the subagent's own timeline.
   - Bash that runs in the background: see [Background shells](background-shells).
   - Artifact: a page Claude published. The card previews it, also for a session on a WSL, Docker or SSH [side](wsl-docker). **Open in tab** shows it in its own tab, and the Artifacts pane lists all of the session (see [Panes & layout](panes)).
 - **Markdown answers** with code highlighting, tables, math and Mermaid diagrams. A `<details>` section shows as a collapsible card: a row with a chevron, closed unless it has `open`. Claude and OpenCode put depth in such sections and the answer first, by default. A section still being written stays closed and shows a spinner.
+- **Images** in an answer: a relative path, a path from the project root, or an absolute path. A file outside the project loads when it is in the session's uploads folder or Claude's scratchpad.
+- **Mermaid on a touch screen:** one finger scrolls the page; two fingers move and zoom the diagram. In fullscreen, one finger moves it, two fingers zoom, and a double tap zooms to 2x and back.
 - **Sticky prompt:** when you scroll up, the prompt of the turn you are reading stays at the top. Click it to jump there.
 
 ## How to use

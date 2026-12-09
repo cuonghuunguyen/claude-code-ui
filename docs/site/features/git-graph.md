@@ -10,7 +10,7 @@ The **Graph** pane shows the project's commit history as a graph, like `git log 
 2. In a folder with several repositories, pick the repository first (see [Changes](changes#repositories)). The choice is shared with Changes.
 3. Pick which branch to show: **HEAD** (the default) or **All branches**, or one branch.
 4. Search with **Text or hash**, or filter by **Author**.
-5. Click a commit to see its details and the diff of each file.
+5. Click a commit to see its details and the diff of each file. A diff over 1,000 changed lines shows a **Large diff** notice with **Load anyway**.
 
 ## Good to know
 

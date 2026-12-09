@@ -2,6 +2,33 @@
 
 All notable changes to `claude-code-ui` (npm). Versions follow [Semantic Versioning](https://semver.org/).
 
+## 1.9.0 - 2026-12-09
+
+### Added
+
+- Quick compact on a cold cache: a prompt to an idle session whose prompt cache has likely expired (1 hour on a subscription, 5 minutes with an API key), with context over 70 %, can compact in place first. Setting **Quick compact on a cold cache**; on **Ask**, a choice "Cache expired. Quick compact first?" with **Compact and send** and **Send** shows above the prompt box. The prompt is always sent, also when the compact is refused or fails. Claude Code, and OpenCode 1 with an Anthropic model ([#1178](https://github.com/cuonghuunguyen/claude-code-ui/issues/1178)).
+- Files: **Download** in the file tree menu saves a folder of an SSH or container Side as `<folder>.zip` (limit 512 MiB, 10,000 entries) ([#1180](https://github.com/cuonghuunguyen/claude-code-ui/issues/1180)).
+- Mermaid diagrams on a touch screen: one finger scrolls the page, two fingers move and zoom the diagram; in fullscreen one finger moves it, two fingers zoom, a double tap zooms to 2x and back ([#1164](https://github.com/cuonghuunguyen/claude-code-ui/issues/1164)).
+
+### Changed
+
+- The web UI is a Svelte 5 app; the React app is removed. Same screens and features, fewer long tasks while streaming and a faster cached reload ([#1153](https://github.com/cuonghuunguyen/claude-code-ui/issues/1153)).
+- Graph commit files, the Timeline compare viewer and Edit / Write tool cards show a **Large diff** notice with **Load anyway** for a diff over 1,000 changed lines, as the Changes tab does ([#1158](https://github.com/cuonghuunguyen/claude-code-ui/issues/1158)).
+- The **Run session in** picker of a new session reads **Create worktree** ([#1173](https://github.com/cuonghuunguyen/claude-code-ui/issues/1173)).
+- Tab menus (group chip menu, phone tab select) show the status icon without the word running ([#1181](https://github.com/cuonghuunguyen/claude-code-ui/issues/1181)).
+- Endless animations run at 25 fps; the sidebar search keeps keys responsive.
+
+### Fixed
+
+- The Changes tab stays responsive with thousands of changed files and large rewritten files; a diff over 1,000 changed lines shows **Large diff** ([#1157](https://github.com/cuonghuunguyen/claude-code-ui/issues/1157)).
+- Long sessions stay fast while a reply streams: the Changes list is no longer rebuilt from the whole session on every update ([#1159](https://github.com/cuonghuunguyen/claude-code-ui/issues/1159)).
+- With several session tabs, Esc stops only the shown tab's turn; a hover card closes when its tab is hidden ([#1163](https://github.com/cuonghuunguyen/claude-code-ui/issues/1163)).
+- A focused text field leaving the timeline no longer throws a page error ([#1162](https://github.com/cuonghuunguyen/claude-code-ui/issues/1162)).
+- The group chip menu shows the full host badge of a Side instead of clipping it ([#1179](https://github.com/cuonghuunguyen/claude-code-ui/issues/1179)).
+- Markdown images with an absolute path outside the project load, from the session's uploads folder or Claude's scratchpad.
+- A custom app icon shows in the browser tab.
+- A file visualization no longer reloads on every session event.
+
 ## 1.8.0 - 2026-12-03
 
 ### Added
