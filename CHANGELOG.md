@@ -29,6 +29,10 @@ All notable changes to `claude-code-ui` (npm). Versions follow [Semantic Version
 - A custom app icon shows in the browser tab.
 - A file visualization no longer reloads on every session event.
 
+### Security
+
+- Dependencies updated to patched versions: cross-spawn, undici, ws, @modelcontextprotocol/sdk, dompurify, zod, body-parser, hono, @hono/node-server, qs, ip-address, systeminformation, vite (8.3.8), esbuild, minimatch.
+
 ## 1.8.0 - 2026-12-03
 
 ### Added
