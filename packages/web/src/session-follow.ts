@@ -125,7 +125,6 @@ export function createSessionFollow(host: FollowHost) {
   async function subscribe(id: string, o: Subscribe = {}): Promise<void> {
     const { addProject = false, fresh = false, background = false, startAt } = o;
     const view = views[id];
-    // A new subscribe starts over from the view's seq: the buffer of the unfinished replay is dropped, nothing of it was applied.
     // A resubscribe while catching: the buffer stays until the new reply (the old feed goes on until the daemon replaces it, and the request may fail).
     const catchingNow = catching.get(id);
     if (catchingNow) catchingNow.waiting = true;
@@ -181,9 +180,14 @@ export function createSessionFollow(host: FollowHost) {
       // A replay reply: the current state first, the replayed events (without the superseded state events) apply at once when the last one arrived.
       const { catchUp } = r;
       if (catchUp && !r.snapshot) {
-        // A turn that ran and ended while offline has no attention event any more: a higher unread seq counts as one (hidden-page push).
-        const state = catchUp.attentionSeq > (views[id]?.attentionSeq ?? 0) ? "running" : views[id]?.state;
-        pendingEffects.push(...effects.classify(catchUp.heads, () => state));
+        const state = views[id]?.state;
+        const fx = effects.classify(catchUp.heads, () => state);
+        // The replay no longer carries the state events of a turn that ended or asked while offline: the unread seq decides alone (hidden-page push), whatever state the session is in now.
+        if (catchUp.attentionSeq > (views[id]?.attentionSeq ?? 0)) {
+          const missed = effects.missedAttention();
+          fx.push(...missed.filter((m) => !fx.some((x) => x.type === m.type)));
+        }
+        pendingEffects.push(...fx);
         next = withHeads(next, catchUp.heads, catchUp.attentionSeq);
         // Events of the old feed collected meanwhile stay: the new replay starts at the view's seq and repeats them (deduped at the flush).
         const kept = catching.get(id)?.buffer ?? [];

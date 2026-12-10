@@ -401,6 +401,28 @@ describe("catch-up after a reconnect (GH-1192)", () => {
     expect(v().order).toEqual(["t6"]);
   });
 
+  it("a turn that ended offline still notifies a hidden page when the next turn is already running at the reconnect", async () => {
+    const t = setup({ pageVisible: () => false });
+    t.follow.seed("a", view({ logEpoch: "e1", lastSeq: 5, state: "running", attentionSeq: 1 }));
+    t.shown.set("a", "tab");
+    void t.follow.resync();
+    await flush();
+    t.fake.subs()[0]!.ok(caught(5, 20, [state(19, "running")]));
+    await flush();
+    expect(t.follow.takeHiddenNeed()).toBe(true);
+  });
+
+  it("no hidden-page need when nothing unread happened offline", async () => {
+    const t = setup({ pageVisible: () => false });
+    t.follow.seed("a", view({ logEpoch: "e1", lastSeq: 5, state: "running", attentionSeq: 3 }));
+    t.shown.set("a", "tab");
+    void t.follow.resync();
+    await flush();
+    t.fake.subs()[0]!.ok(caught(5, 20, [state(19, "running")])); // attentionSeq 3 = the view's
+    await flush();
+    expect(t.follow.takeHiddenNeed()).toBe(false);
+  });
+
   it("nothing to wait for when the replay ends at the view's seq: heads applied, not syncing", async () => {
     const { t, v } = await reconnected(caught(5));
     expect(v().state).toBe("running");
