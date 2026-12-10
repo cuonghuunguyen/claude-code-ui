@@ -14,6 +14,7 @@ Feature: Reconnect after the page was offline
     Then the app is connected
     And I see a reply from Claude
     And the turn has finished
+    And the session shows no syncing indicator
     And the shown reply has its last word
     And the page has no horizontal scroll
     And I capture "<name>"

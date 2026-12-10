@@ -727,7 +727,9 @@ export type QuickCompactResult = { session: SessionInfo; tokens: number; summari
  */
 /** `title`: as `session.list` titles the session, for a tab opened before (or without) the list. */
 /** `planDirs`: the folders the session's CLI keeps plan files in (absolute), to find the plan of an ExitPlanMode call written there. */
-export type SubscribeResult = { logEpoch: string; seq: number; session: SessionInfo; title: string; snapshot?: SnapshotWire; planDirs?: string[] };
+/** `catchUp` (replay reply, no snapshot; absent from an older daemon): the latest head events (state, commands, todos, ...) as of `seq`, the unread `attentionSeq`, and `replayTo`, the seq of the last event the replay will send up to `seq` (`sinceSeq` when none). The replay skips the head events that `heads` supersedes, so the client applies the current state first, then the buffered replay at once at `replayTo` (GH-1192). */
+export type CatchUp = { heads: Event[]; attentionSeq: number; replayTo: number };
+export type SubscribeResult = { logEpoch: string; seq: number; session: SessionInfo; title: string; snapshot?: SnapshotWire; catchUp?: CatchUp; planDirs?: string[] };
 /** session.setModel, session.setPermissionMode, session.setEffort, session.setAgent. */
 export type SetModelResult = { session: SessionInfo };
 /** opencode.status: `missing` no binary, `old` below OPENCODE_MIN (major 1) or OPENCODE2_MIN (major 2), `failed` the last start failed, `stopped` found and not started, `running`. `major`: the OpenCode major version of the binary (absent when none was read). */

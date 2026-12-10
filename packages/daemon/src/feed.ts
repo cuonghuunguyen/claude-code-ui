@@ -1,3 +1,4 @@
+import { HEAD_PART_TYPES } from "@claude-ui/protocol";
 import type { Event } from "@claude-ui/protocol";
 
 /**
@@ -41,6 +42,8 @@ interface Feed {
   held: boolean;
   /** Smaller goes first among the shown feeds: the order the page asked in (the daemon handles subscribes concurrently, they finish in any order). */
   order: number;
+  /** Head events (state, todos, ...) with seq <= this are not sent: the subscribe reply carried the latest of each (GH-1192). 0: none skipped. */
+  skipHeadsThrough: number;
   stop: () => void;
 }
 
@@ -59,8 +62,9 @@ export function createFeeds(conn: FeedConn, send: (e: Event) => void, o: FeedOpt
       if (conn.readyState !== conn.OPEN) return false;
       if (conn.bufferedAmount > high) return pause(f);
       if (sent >= max) return false;
-      send(e);
       f.sentSeq = e.seq;
+      if (e.seq <= f.skipHeadsThrough && HEAD_PART_TYPES.has(e.part.type)) continue;
+      send(e);
       sent++;
     }
     f.paused = false;
@@ -103,9 +107,9 @@ export function createFeeds(conn: FeedConn, send: (e: Event) => void, o: FeedOpt
   }
 
   return {
-    /** `order`: the place of the request among this connection's subscribes (feed order of the shown tabs); absent: the call order. Sends the events of `source` after `since` as the buffer allows, then follows it. Returns the stop: ends the feed, the subscription and the timer when no feed is paused. */
-    follow(source: FeedSource, since: number, held: boolean, order = ++count): () => void {
-      const f: Feed = { source, sentSeq: since, paused: false, held, order, stop: () => {} };
+    /** `skipHeadsThrough`: seq up to which head events are not replayed (the reply's `catchUp.heads` supersede them). `order`: the place of the request among this connection's subscribes (feed order of the shown tabs); absent: the call order. Sends the events of `source` after `since` as the buffer allows, then follows it. Returns the stop: ends the feed, the subscription and the timer when no feed is paused. */
+    follow(source: FeedSource, since: number, held: boolean, order = ++count, skipHeadsThrough = 0): () => void {
+      const f: Feed = { source, sentSeq: since, paused: false, held, order, skipHeadsThrough, stop: () => {} };
       feeds.add(f);
       // The replay goes through the feed, not the subscription: a long gap is written in pieces.
       const unsubscribe = source.subscribe(since, (e) => {

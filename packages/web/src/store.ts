@@ -248,6 +248,16 @@ export function withSubscribe(s: SessionView, { logEpoch, seq, session, snapshot
   return { ...view, model: session.model, permissionMode: session.permissionMode, effort: session.effort, agent: session.agent, settingsSeq: seq, planDirs: planDirs ?? view.planDirs };
 }
 
+/**
+ * The latest heads (state, commands, todos, ...) of a replay reply (`catchUp`, GH-1192): applied at once, so the view shows the current state before the buffered replay lands.
+ * `lastSeq` does not move (the replay's events have seq above it and must still apply); `attentionSeq` is the daemon's, the superseded `session_state` events that computed it are not sent.
+ */
+export function withHeads(s: SessionView, heads: readonly Event[], attentionSeq: number): SessionView {
+  let v: SessionView = { ...s, lastSeq: -1 };
+  for (const h of heads) v = applyEvent(v, h);
+  return { ...v, lastSeq: s.lastSeq, attentionSeq: Math.max(s.attentionSeq, attentionSeq) };
+}
+
 /** The page before `before` arrived: prepends it. Ignored when the view's cursor moved on (reset, double request). Aux entries the page now holds are dropped. */
 export function withPage(s: SessionView, before: string, page: TimelinePage): SessionView {
   if (s.older?.before !== before) return s;

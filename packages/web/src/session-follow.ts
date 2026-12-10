@@ -5,7 +5,7 @@ import type { DaemonHello, Request, RequestError } from "./client.ts";
 import { createEventEffects, type Effect } from "./event-effects.ts";
 import { FINISHED_MAX_AGE_MS } from "./focus.ts";
 import { followed } from "./follow.ts";
-import { applyEvent, emptySession, knownOf, MISSING_REFS, partOf, withArtifacts, withEdits, withPage, withSubscribe, type SessionView } from "./store.ts";
+import { applyEvent, emptySession, knownOf, MISSING_REFS, partOf, withArtifacts, withEdits, withPage, withHeads, withSubscribe, type SessionView } from "./store.ts";
 
 export type { Effect } from "./event-effects.ts";
 
@@ -43,6 +43,9 @@ export type FollowHost = {
   now?(): number;
 };
 
+/** A replay in progress (GH-1192): its events wait here until the one at `to`, then they apply in one commit. `seq`: the reply's seq (events above it are live). */
+type CatchUp = { to: number; seq: number; heads: Event[]; attentionSeq: number; buffer: Event[] };
+
 type Intent = "hold" | "background";
 type Subscribe = { addProject?: boolean; fresh?: boolean; background?: boolean; startAt?: string };
 
@@ -63,6 +66,7 @@ export function createSessionFollow(host: FollowHost) {
 
   let views: Record<string, SessionView> = {};
   let olderMap: Record<string, boolean> = {};
+  let syncMap: Record<string, boolean> = {};
   let synced = false;
   let gen = 0;
   let listFresh = false;
@@ -77,6 +81,12 @@ export function createSessionFollow(host: FollowHost) {
   const replayedTo = new Map<string, number>();
   /** Subscribes in flight while the Session has a view (a reconnect resubscribe): the view may be of an earlier daemon run. */
   const resubscribing = new Set<string>();
+  /** Sessions whose replay is buffered until its last event arrives (the reply carried `catchUp`). */
+  const catching = new Map<string, CatchUp>();
+  /** Sessions resubscribed while catching: events of the old feed that arrive before the new reply are dropped (the new replay starts from the view's seq). */
+  const discard = new Set<string>();
+  /** Effects of the heads a reply carried, returned by the next `apply`. */
+  const pendingEffects: Effect[] = [];
   /** Follows that failed with side_not_ready: kept in `requested` so a list change does not ask again. */
   const failedFollow = new Set<string>();
   let readySides = new Set<string>();
@@ -117,7 +127,9 @@ export function createSessionFollow(host: FollowHost) {
   async function subscribe(id: string, o: Subscribe = {}): Promise<void> {
     const { addProject = false, fresh = false, background = false, startAt } = o;
     const view = views[id];
-    if (view) resubscribing.add(id);
+    // A new subscribe starts over from the view's seq: the buffer of the unfinished replay is dropped, nothing of it was applied.
+    if (catching.delete(id)) discard.add(id);
+    if (view) (resubscribing.add(id), notify());
     // A subscribe of a Session without a view is its follow: the list must not ask a second time while it is in flight.
     else requested.add(id);
     // After a daemon restart the snapshot starts at the oldest turn this view holds (transcript uuids are stable), so the scroll position survives.
@@ -165,7 +177,17 @@ export function createSessionFollow(host: FollowHost) {
         clearAsks(runRequested, id);
       }
       fromCache.delete(id);
-      commit({ ...views, [id]: merged ?? (withSubscribe(views[id] ?? emptySession(), r) as SessionView) });
+      let next = merged ?? (withSubscribe(views[id] ?? emptySession(), r) as SessionView);
+      // A replay reply: the current state first, the replayed events (without the superseded state events) apply at once when the last one arrived.
+      const { catchUp } = r;
+      if (catchUp && !r.snapshot) {
+        const state = views[id]?.state;
+        pendingEffects.push(...effects.classify(catchUp.heads, () => state));
+        next = withHeads(next, catchUp.heads, catchUp.attentionSeq);
+        if (catchUp.replayTo > next.lastSeq) catching.set(id, { to: catchUp.replayTo, seq: r.seq, heads: catchUp.heads, attentionSeq: catchUp.attentionSeq, buffer: [] });
+      }
+      discard.delete(id);
+      commit({ ...views, [id]: next });
       host.replied(id, r);
     } catch (e) {
       // The request did not take: the next command asks again.
@@ -189,7 +211,9 @@ export function createSessionFollow(host: FollowHost) {
         }
       } else if (!views[id]) requested.delete(id); // a dropped request: the next follow asks again; a view is resubscribed on reconnect
     } finally {
-      resubscribing.delete(id);
+      const waited = resubscribing.delete(id);
+      discard.delete(id);
+      if (waited) notify();
     }
   }
   function retryFailedFollows() {
@@ -221,7 +245,16 @@ export function createSessionFollow(host: FollowHost) {
     olderLoadingMap: () => olderMap,
     /** The resync of this connection settled (list and shown Sessions replied): what is not needed at once (repos, background views) waits for it. */
     synced: () => synced,
-    resyncing: (id: string) => resubscribing.has(id),
+    /** The reply of a (re)subscribe is pending, or its replay is not complete yet (state is current, the missed events are on their way). */
+    resyncing: (id: string) => resubscribing.has(id) || catching.has(id),
+    /** Same as `resyncing`: for the "Syncing" indicator. */
+    syncing: (id: string) => resubscribing.has(id) || catching.has(id),
+    /** The Sessions that are syncing, as a map; the same object until the set changes (for state). */
+    syncingMap(): Record<string, boolean> {
+      const ids = [...new Set([...resubscribing, ...catching.keys()])];
+      if (ids.length === Object.keys(syncMap).length && ids.every((i) => syncMap[i])) return syncMap;
+      return (syncMap = Object.fromEntries(ids.map((i) => [i, true])));
+    },
     /** A session.list reply requested on the current connection arrived: before it the list (state, lastActivity) may be of before a daemon restart. */
     listFresh: () => listFresh,
     connection: () => gen,
@@ -249,6 +282,8 @@ export function createSessionFollow(host: FollowHost) {
     drop(id: string, { unsubscribe = true }: { unsubscribe?: boolean } = {}) {
       intent.delete(id);
       intentToken.delete(id); // a subscribe still in flight must not bring the intent back when it fails
+      catching.delete(id);
+      discard.delete(id);
       requested.delete(id);
       fromCache.delete(id);
       if (id in views) {
@@ -357,6 +392,8 @@ export function createSessionFollow(host: FollowHost) {
       effects.opened(gen);
       failedPage.clear();
       retryFailedFollows();
+      catching.clear(); // the resync asks again from each view's seq
+      discard.clear();
       synced = false; // the resync may wait for the daemon check: repos must not load meanwhile
       notify();
       return gen;
@@ -402,14 +439,44 @@ export function createSessionFollow(host: FollowHost) {
     /** The cache was of another daemon: views and requests are cleared. */
     reset() {
       fromCache.clear();
+      catching.clear();
+      discard.clear();
       requested.clear(); // a follow that drew a view of the other daemon must be asked again
       commit({});
     },
     /** One drained batch of events: applied to the views, classified; the caller performs the effects. */
     apply(events: Event[]): Effect[] {
+      const out = pendingEffects.splice(0);
+      // Events of a session that is catching up wait in its buffer; the one at `to` (the end of the replay) releases them all at once.
+      const pass: Event[] = [];
+      const ready: string[] = [];
+      for (const e of events) {
+        const id = e.sessionId;
+        if (discard.has(id)) continue;
+        const c = catching.get(id);
+        if (!c) pass.push(e);
+        else {
+          c.buffer.push(e);
+          if (e.seq >= c.to && !ready.includes(id)) ready.push(id);
+        }
+      }
+      if (pass.length === 0 && ready.length === 0) return out; // all buffered: nothing to render yet
       const next = { ...views };
-      const out = effects.classify(events, (id) => views[id]?.state);
-      for (const e of events) next[e.sessionId] = applyEvent(next[e.sessionId] ?? emptySession(), e);
+      out.push(...effects.classify(pass, (id) => views[id]?.state));
+      for (const e of pass) next[e.sessionId] = applyEvent(next[e.sessionId] ?? emptySession(), e);
+      for (const id of ready) {
+        const c = catching.get(id)!;
+        catching.delete(id);
+        // Seq order, once each (an event of the old feed may sit in the buffer beside the replay).
+        const buffered = [...new Map(c.buffer.map((e) => [e.seq, e])).values()].sort((a, b) => a.seq - b.seq);
+        let v = next[id] ?? emptySession();
+        for (const e of buffered) if (e.seq <= c.seq) v = applyEvent(v, e);
+        // A replayed rewind clears the todos the heads set: the heads go on again, then what happened after the reply (a newer head wins).
+        v = withHeads(v, c.heads, c.attentionSeq);
+        for (const e of buffered) if (e.seq > c.seq) v = applyEvent(v, e);
+        next[id] = v;
+        out.push(...effects.classify(buffered, (sid) => views[sid]?.state));
+      }
       commit(next);
       return out;
     },

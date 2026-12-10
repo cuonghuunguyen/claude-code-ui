@@ -37,6 +37,8 @@ export function createConn(app: App): ConnSlice {
   let views = $state.raw<Record<string, SessionView>>({});
   let olderLoading = $state.raw<Record<string, boolean>>({});
   let synced = $state.raw(false);
+  /** Sessions whose reconnect catch-up is on its way (the "Syncing" indicator, GH-1192). */
+  let syncing = $state.raw<Record<string, boolean>>({});
   let infos = $state.raw<Record<string, SessionInfo>>({});
   let titles = $state.raw<Record<string, string>>({});
   let failedTabs = $state.raw<ReadonlySet<string>>(new Set());
@@ -122,6 +124,7 @@ export function createConn(app: App): ConnSlice {
     views = follows.views();
     olderLoading = follows.olderLoadingMap();
     synced = follows.synced();
+    syncing = follows.syncingMap();
   });
   $effect(() => offFollows);
 
@@ -348,6 +351,9 @@ export function createConn(app: App): ConnSlice {
     },
     get olderLoading() {
       return olderLoading;
+    },
+    get syncing() {
+      return syncing;
     },
     get synced() {
       return synced;

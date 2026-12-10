@@ -1,5 +1,5 @@
 // @module-tag user-visible
-import type { SessionListItem, SubscribeResult } from "@claude-ui/protocol";
+import type { Event, Part, SessionListItem, SubscribeResult } from "@claude-ui/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSessionFollow, type FollowHost } from "./session-follow.ts";
 import { emptySession, type SessionView } from "./store.ts";
@@ -304,5 +304,81 @@ describe("close then Undo", () => {
     void t.follow.show("a");
     await flush();
     expect(t.fake.subs()).toHaveLength(2);
+  });
+});
+
+describe("catch-up after a reconnect (GH-1192)", () => {
+  const ev = (seq: number, part?: Partial<Part>): Event => ({ type: "event", sessionId: "a", seq, part: { type: "assistant_text", id: `t${seq}`, text: `w${seq}`, ...part } as never });
+  const state = (seq: number, s: string) => ev(seq, { type: "session_state", id: "session_state", state: s } as never);
+  const caught = (replayTo: number, seq = 20, heads: Event[] = [state(19, "running")]): SubscribeResult => ({ ...reply("a"), seq, catchUp: { heads, attentionSeq: 3, replayTo } });
+  /** A shown Session at seq 5 whose resubscribe was answered with `r`. */
+  async function reconnected(r: SubscribeResult | undefined = caught(17)) {
+    const t = setup();
+    t.follow.seed("a", view({ logEpoch: "e1", lastSeq: 5, state: "idle" }));
+    t.shown.set("a", "tab");
+    const changed = vi.fn();
+    t.follow.onChange(changed);
+    void t.follow.resync();
+    await flush();
+    t.fake.subs()[0]!.ok(r);
+    await flush();
+    changed.mockClear();
+    return { t, changed, v: () => t.follow.views().a! };
+  }
+
+  it("shows the current state at the reply, buffers the replay and applies it in one render when its last event arrived", async () => {
+    const { t, changed, v } = await reconnected();
+    expect(v().state).toBe("running");
+    expect(v().attentionSeq).toBe(3);
+    expect(v().lastSeq).toBe(5);
+    expect(t.follow.syncing("a")).toBe(true);
+    t.follow.apply([ev(6), ev(7)]);
+    t.follow.apply([ev(8)]);
+    expect(v().order).toEqual([]);
+    expect(changed).not.toHaveBeenCalled();
+    t.follow.apply([ev(17)]);
+    expect(v().order).toEqual(["t6", "t7", "t8", "t17"]);
+    expect(v().lastSeq).toBe(17);
+    expect(changed).toHaveBeenCalledTimes(1);
+    expect(t.follow.syncing("a")).toBe(false);
+    // Live after the catch-up: applied as always, a newer state wins.
+    t.follow.apply([ev(21), state(22, "idle")]);
+    expect(v().order.at(-1)).toBe("t21");
+    expect(v().state).toBe("idle");
+  });
+
+  it("a state event after the reply wins over the heads", async () => {
+    const { t, v } = await reconnected(caught(10));
+    t.follow.apply([ev(6), ev(10), state(21, "idle")]);
+    expect(v().state).toBe("idle");
+    expect(v().order).toEqual(["t6", "t10"]);
+  });
+
+  it("a resubscribe during the catch-up drops the buffer and the old feed's events; the new replay starts from the view's seq, each event once", async () => {
+    const { t, v } = await reconnected();
+    t.follow.apply([ev(6), ev(7)]);
+    void t.follow.resync();
+    await flush();
+    expect(t.fake.subs()[1]!.msg.sinceSeq).toBe(5);
+    t.follow.apply([ev(8), ev(9)]); // the old feed, before the new reply
+    t.fake.subs()[1]!.ok(caught(8, 20, []));
+    await flush();
+    expect(t.follow.syncing("a")).toBe(true);
+    t.follow.apply([ev(6), ev(7), ev(8)]);
+    expect(v().order).toEqual(["t6", "t7", "t8"]);
+    expect(t.follow.syncing("a")).toBe(false);
+  });
+
+  it("a reply without catchUp (an older daemon) applies the events as they arrive", async () => {
+    const { t, v } = await reconnected(reply("a"));
+    expect(t.follow.syncing("a")).toBe(false);
+    t.follow.apply([ev(6)]);
+    expect(v().order).toEqual(["t6"]);
+  });
+
+  it("nothing to wait for when the replay ends at the view's seq: heads applied, not syncing", async () => {
+    const { t, v } = await reconnected(caught(5));
+    expect(v().state).toBe("running");
+    expect(t.follow.syncing("a")).toBe(false);
   });
 });

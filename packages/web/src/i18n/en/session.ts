@@ -485,4 +485,6 @@ export default {
   "session.point.queueChip": "Writing outcome",
   "session.point.outcomeRow": "Outcome written",
   "session.point.footerLabel": "Point outcome",
+  // session-syncing.svelte (GH-1192)
+  "session.syncing": "Syncing…",
 } as const;
