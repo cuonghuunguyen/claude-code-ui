@@ -487,4 +487,6 @@ export default {
   "session.point.queueChip": "Đang viết kết quả",
   "session.point.outcomeRow": "Kết quả đã viết",
   "session.point.footerLabel": "Kết quả của điểm",
+  // session-syncing.svelte (GH-1192)
+  "session.syncing": "Đang đồng bộ…",
 } satisfies Partial<Messages>;

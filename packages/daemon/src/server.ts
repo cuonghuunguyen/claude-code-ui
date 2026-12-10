@@ -102,7 +102,6 @@ export interface Conn {
 // Compile-time check: a real ws socket satisfies Conn (wss.on/emit are loosely typed, so nothing else would notice a new Conn member it lacks).
 void ((w: WebSocket): Conn => w);
 
-export { REPLAY_MAX_EVENTS } from "./area-sessions.ts";
 
 /** ws maxPayload (default 100 MiB): a prompt with two images at MAX_UPLOAD_BYTES as base64, plus the JSON around them. */
 export const MAX_FRAME_BYTES = 64 * 1024 * 1024;
@@ -324,8 +323,6 @@ export function createDaemon(opts: {
   stopWaitMs?: number;
   /** GH-553: the OS launcher shortcut (shortcut.ts); none: launcher.shortcut fails (a side, another OS). */
   shortcut?: { installed(): boolean; set(on: boolean): Promise<boolean> };
-  /** A background resubscribe behind by more events than this gets the snapshot (default REPLAY_MAX_EVENTS). */
-  replayMaxEvents?: number;
   /** Update checks and installs (update.ts); none: no update_available, update.* fail. Checks start with the daemon. */
   update?: Omit<Parameters<typeof createUpdater>[0], "busy" | "broadcast">;
 }) {

@@ -54,6 +54,7 @@
   onOpenSession={(sid) => app.ws.open(sid)}
   onLoadOlder={(opts) => app.conn.follows.loadOlder(s.id, opts)}
   loadingOlder={!!app.conn.olderLoading[s.id]}
+  syncing={!!app.conn.syncing[s.id]}
   onStopRun={(subagentId) => request({ type: "session.stopSubagent", sessionId: s.id, subagentId })}
   onBackgroundShell={(toolUseId) => request({ type: "session.backgroundShell", sessionId: s.id, toolUseId })}
   canMoveInline={engineOf(s) === "claude"}

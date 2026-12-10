@@ -78,6 +78,16 @@ export function createEventEffects(host: EffectsHost, now: () => number = Date.n
       if (refresh) out.push({ type: "refreshList" });
       return out;
     },
+    /**
+     * An unread change the page missed (a reply's `attentionSeq` above the view's: a turn ended or asked while offline, whatever state the session is in now): the same push need and offer
+     * as the replayed attention event gave before the replay skipped the superseded state events (GH-1192).
+     */
+    missedAttention(): Effect[] {
+      const replayWindow = now() < replayUntil;
+      if (host.pageVisible() && !replayWindow) return [];
+      hiddenNeed = true;
+      return replayWindow ? [{ type: "offerPush", afterMs: PUSH_DELAY_MS }] : [];
+    },
     /** A connection opened (`gen` counts them): a replay after a hidden page is awaited for a while. Not on the page's first connection. */
     opened(gen: number) {
       if (gen > 1 && wasHidden) (wasHidden = false), (replayUntil = now() + REPLAY_WINDOW_MS);

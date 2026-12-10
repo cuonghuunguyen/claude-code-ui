@@ -69,7 +69,7 @@ export interface ConnSlice { // S1, app-connection.svelte.ts
   readonly status: ConnectionStatus; readonly connected: boolean;
   error: string | undefined;
   readonly follows: Follows;
-  readonly views: Record<string, SessionView>; readonly olderLoading: Record<string, boolean>; readonly synced: boolean;
+  readonly views: Record<string, SessionView>; readonly olderLoading: Record<string, boolean>; readonly synced: boolean; readonly syncing: Record<string, boolean>;
   infos: Record<string, SessionInfo>; titles: Record<string, string>; failedTabs: ReadonlySet<string>;
   list: SessionListItem[]; readonly listLoaded: boolean; readonly listCached: boolean; readonly listShown: boolean;
   projects: string[]; readonly recentProjects: RecentProject[];

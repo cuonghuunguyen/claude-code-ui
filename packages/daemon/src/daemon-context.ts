@@ -189,5 +189,5 @@ export type DaemonContext = {
   /** Requests only one Engine answers (its provider login, its server restart), by message type. */
   engineRequests: ReadonlyMap<string, EngineRequest>;
   /** The options createDaemon was given that handlers read. */
-  opts: Pick<DaemonOptions, "keepAwake" | "attached" | "replayMaxEvents" | "push" | "shortcut" | "query" | "openExternal" | "claudeBin">;
+  opts: Pick<DaemonOptions, "keepAwake" | "attached" | "push" | "shortcut" | "query" | "openExternal" | "claudeBin">;
 };

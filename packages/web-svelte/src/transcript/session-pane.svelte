@@ -40,6 +40,7 @@
   import { discussionParts } from "./discussion-parts.svelte";
   import RetryRow from "./retry-row.svelte";
   import SessionPaneHeader from "./session-pane-header.svelte";
+  import SessionSyncing from "./session-syncing.svelte";
   import SessionPaneRow from "./session-pane-row.svelte";
   import { escapeStops, openRun, revealEffects } from "./session-pane.svelte.ts";
   import { modesOf, noticeMarker } from "./session-pane.ts";
@@ -107,6 +108,8 @@
     /** Loads the page before the view's cursor; `until`: back to the turn holding that part or message id. */
     onLoadOlder?: (opts?: { until?: string; user?: boolean }) => void;
     loadingOlder?: boolean;
+    /** A reconnect's catch-up of this session is still on its way: the "Syncing" indicator (GH-1192). */
+    syncing?: boolean;
     session: SessionInfo;
     /** "<project> · <branch>" of a linked worktree session. */
     place?: string;
@@ -210,6 +213,7 @@
     onNotice,
     onLoadOlder,
     loadingOlder,
+    syncing = false,
     session,
     view,
     pending,
@@ -477,7 +481,11 @@
   {#if current}
     <SubagentBar {view} run={current} onOpen={onOpenRun} />
   {:else if !isPhone.current}
-    <SessionPaneHeader {session} {view} {place} />
+    <SessionPaneHeader {session} {view} {place} {syncing} />
+  {/if}
+  <!-- Phone: the header is hidden, the indicator is a row of its own above the conversation (an empty flex row has no height while not syncing). -->
+  {#if isPhone.current && !current}
+    <SessionSyncing {syncing} class="flex shrink-0 justify-center" />
   {/if}
   {#if current}
     {#key `${scrollKey}:${current.id}`}

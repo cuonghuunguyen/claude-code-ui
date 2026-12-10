@@ -7,6 +7,7 @@ import {
   ORCHESTRATION_NOTICE,
   QUESTION_ANSWER,
   omitMedia,
+  HEAD_PART_TYPES,
   quickCompactOf,
   partHash,
   type Effort,
@@ -336,6 +337,27 @@ export class Session {
   /** The events a `subscribe(seq)` replays, in order, without copying the log. The log must not change while it is iterated. */
   *eventsAfter(seq: number): Generator<Event> {
     for (let i = this.after(seq); i < this.log.length; i++) yield this.log[i]!;
+  }
+
+  /** Latest head events (state, commands, todos, ...) and the unread seq, as of now: the catch-up of a replay reply (GH-1192). */
+  heads(): { heads: Event[]; attentionSeq: number } {
+    return { heads: this.index.heads(), attentionSeq: this.index.attentionSeq };
+  }
+
+  /** Start pos of the latest page, and whether older parts exist: a gap that begins before it holds more than a page (GH-1192). */
+  latestPageStart(): { older: boolean; pos: number } {
+    const page = this.index.lastPage();
+    return { older: !!page.older, pos: this.index.startPos(page) };
+  }
+
+  /** Seq of the last event a replay after `since` sends up to `through`, with head events skipped: the last non-head log event with seq <= `through`, else `since`. */
+  replayEnd(since: number, through: number): number {
+    for (let i = this.after(through) - 1; i >= 0; i--) {
+      const e = this.log[i]!;
+      if (e.seq <= since) break;
+      if (!HEAD_PART_TYPES.has(e.part.type)) return e.seq;
+    }
+    return since;
   }
 
   /** How many events `eventsAfter(seq)` yields. */
