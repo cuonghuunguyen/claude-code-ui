@@ -354,19 +354,44 @@ describe("catch-up after a reconnect (GH-1192)", () => {
     expect(v().order).toEqual(["t6", "t10"]);
   });
 
-  it("a resubscribe during the catch-up drops the buffer and the old feed's events; the new replay starts from the view's seq, each event once", async () => {
+  it("a resubscribe during the catch-up keeps the buffer; the new replay starts from the view's seq and each event applies once", async () => {
     const { t, v } = await reconnected();
     t.follow.apply([ev(6), ev(7)]);
     void t.follow.resync();
     await flush();
     expect(t.fake.subs()[1]!.msg.sinceSeq).toBe(5);
-    t.follow.apply([ev(8), ev(9)]); // the old feed, before the new reply
-    t.fake.subs()[1]!.ok(caught(8, 20, []));
+    t.follow.apply([ev(8), ev(17)]); // the old feed, before the new reply: nothing flushes yet
+    expect(v().order).toEqual([]);
+    t.fake.subs()[1]!.ok(caught(9, 20, []));
     await flush();
     expect(t.follow.syncing("a")).toBe(true);
-    t.follow.apply([ev(6), ev(7), ev(8)]);
-    expect(v().order).toEqual(["t6", "t7", "t8"]);
+    t.follow.apply([ev(6), ev(7), ev(8), ev(9)]);
+    expect(v().order).toEqual(["t6", "t7", "t8", "t9", "t17"]);
     expect(t.follow.syncing("a")).toBe(false);
+  });
+
+  it("a resubscribe that fails during the catch-up loses nothing: the old feed's events still apply", async () => {
+    const { t, v } = await reconnected();
+    t.follow.apply([ev(6), ev(7)]);
+    void t.follow.resync();
+    await flush();
+    t.follow.apply([ev(8)]);
+    t.fake.subs()[1]!.fail("boom");
+    await flush();
+    t.follow.apply([ev(17)]);
+    expect(v().order).toEqual(["t6", "t7", "t8", "t17"]);
+    expect(t.follow.syncing("a")).toBe(false);
+  });
+
+  it("an unread seq above the view's counts as attention for the hidden-page push even when the state ends as it began", async () => {
+    const t = setup({ pageVisible: () => false });
+    t.follow.seed("a", view({ logEpoch: "e1", lastSeq: 5, state: "idle", attentionSeq: 1 }));
+    t.shown.set("a", "tab");
+    void t.follow.resync();
+    await flush();
+    t.fake.subs()[0]!.ok(caught(5, 20, [state(19, "idle")]));
+    await flush();
+    expect(t.follow.takeHiddenNeed()).toBe(true);
   });
 
   it("a reply without catchUp (an older daemon) applies the events as they arrive", async () => {
