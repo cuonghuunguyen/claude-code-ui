@@ -1,13 +1,13 @@
 ---
 layout: home
-title: claude-code-ui · A web UI and GUI for Claude Code
+title: claude-code-ui · A local workbench for Claude Code and OpenCode
 titleTemplate: false
-description: Open-source web UI and GUI for Claude Code. Run, watch and steer many Claude Code sessions from your browser or phone. Local, no cloud, no telemetry.
+description: Open-source web UI, GUI and web IDE for Claude Code and OpenCode. A local-first workbench to run both side by side, orchestrate workers, review every change, from your browser or phone. No cloud, no telemetry.
 
 hero:
   name: claude-code-ui
-  text: Claude Code in your browser
-  tagline: Run, watch and steer many Claude Code sessions from your browser or phone. Everything runs on your own machine.
+  text: One workbench for your coding agents
+  tagline: Claude Code and OpenCode in one UI, with the same prompts, permissions, Rewind and orchestration. Everything runs on your machine, and you reach it from your browser or phone.
   actions:
     - theme: brand
       text: Install in 30 seconds
@@ -20,18 +20,24 @@ hero:
       link: https://github.com/cuonghuunguyen/claude-code-ui
 
 features:
-  - title: Many sessions, one screen
-    details: Sessions in tabs, grouped by project. They keep running when you close the browser.
-  - title: Same rules as Claude Code
-    details: Same permission prompts, modes, models, slash commands, skills and /rewind.
+  - title: Two engines, one UI
+    details: Pick Claude Code or OpenCode per session. Same timeline, permissions and Rewind.
+    link: /features/opencode
+  - title: A team, not a chat
+    details: A coordinator runs workers in parallel; either engine can coordinate or work. It also has inline tasks and forks.
+    link: /features/orchestration
   - title: Answer from anywhere
-    details: The Focus page and push notifications show what needs you, across all projects.
-  - title: A small IDE around it
-    details: File tree and editor, diffs, a git graph and a real terminal next to the chat.
-  - title: Your phone too
-    details: Open it over Tailscale and install it as an app on Android or iOS.
-  - title: Private
-    details: No cloud, no relay, no telemetry. Your code and chats stay on your machine.
+    details: The Focus page, push notifications and the phone app show what waits for you.
+    link: /features/focus
+  - title: Review every change
+    details: Diffs, local history, a git graph, files and a terminal next to the chat.
+    link: /features/changes
+  - title: Agents that show
+    details: Charts, diagrams and widgets render inside replies.
+    link: /features/visualize
+  - title: Yours, and private
+    details: Addons from git. No cloud, no relay, no telemetry.
+    link: /features/addons
 ---
 
 ## 30-second install

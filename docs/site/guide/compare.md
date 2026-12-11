@@ -1,5 +1,5 @@
 ---
-description: How claude-code-ui compares with the Claude Code CLI, Anthropic's own apps and other community UIs for Claude Code (CloudCLI / claudecodeui, opcode, claude-code-webui), and when to pick which.
+description: How claude-code-ui, a local-first workbench for Claude Code and OpenCode, compares with the Claude Code CLI, Anthropic's own apps and other community UIs for Claude Code (CloudCLI / claudecodeui, opcode, claude-code-webui), and when to pick which.
 ---
 
 # How it compares
@@ -8,7 +8,7 @@ claude-code-ui is one of several ways to use Claude Code outside a plain termina
 
 ## In one sentence
 
-claude-code-ui is a **local daemon plus a web app**: Claude Code runs on your own computer, and you watch and steer many sessions from any browser, including your phone, with no cloud service in between.
+claude-code-ui is a **local-first workbench for coding agents**: a daemon plus a web app that runs Claude Code and OpenCode sessions on your own computer, so you can orchestrate workers and review every change from any browser, including your phone, with no cloud service in between.
 
 ## Compared with the Claude Code CLI
 
@@ -31,7 +31,7 @@ Anthropic ships Claude Code as a CLI, IDE extensions, a desktop app and Claude C
 
 | Project | What it is | License | Package / command |
 | --- | --- | --- | --- |
-| **claude-code-ui** (this one) | Local daemon + web app; many sessions, phone, worktrees, orchestration, WSL and Docker sides | MIT | npm `claude-code-ui`, command `claude-ui` |
+| **claude-code-ui** (this one) | Local daemon + web app for Claude Code and OpenCode; many sessions, phone, worktrees, orchestration, WSL and Docker sides | MIT | npm `claude-code-ui`, command `claude-ui` |
 | [CloudCLI](https://github.com/siteboon/claudecodeui) (also called "Claude Code UI", repo `claudecodeui`) | Web and mobile UI for Claude Code and other coding CLIs (OpenCode, Cursor CLI, Codex) | AGPL-3.0 | see its README |
 | [opcode](https://github.com/winfunc/opcode) (formerly Claudia) | Desktop GUI app and toolkit for Claude Code | AGPL-3.0 | desktop app |
 | [claude-code-webui](https://github.com/sugyan/claude-code-webui) | Web chat interface for the Claude CLI | MIT | see its README |

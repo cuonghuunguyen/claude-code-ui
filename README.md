@@ -4,7 +4,7 @@
 [![license](https://img.shields.io/npm/l/claude-code-ui)](https://github.com/cuonghuunguyen/claude-code-ui/blob/main/LICENSE)
 [![docs](https://img.shields.io/badge/docs-claudecodeui.cuonghuunguyen.app-blue)](https://claudecodeui.cuonghuunguyen.app/)
 
-A web UI for Claude Code. Run, watch and steer many sessions from your browser or phone. A small local daemon runs everything on your own machine: no cloud, no relay, no telemetry. Unofficial; not affiliated with Anthropic.
+A local-first workbench for coding agents. Run Claude Code and OpenCode sessions side by side, steer a team of workers, and review every change, from your browser or phone. A small daemon runs everything on your own machine. Unofficial; not affiliated with Anthropic.
 
 **Docs: https://claudecodeui.cuonghuunguyen.app/**
 
@@ -36,14 +36,17 @@ With the daemon running, other terminals can ask it: `claude-ui status`, `claude
 
 ## What you get
 
+- Two engines, one UI: pick Claude Code or [OpenCode](https://claudecodeui.cuonghuunguyen.app/features/opencode) per session, with the same timeline, permissions and Rewind.
+- [Orchestration](https://claudecodeui.cuonghuunguyen.app/features/orchestration): a coordinator session starts and steers worker sessions in parallel. Off by default.
 - Sessions in tabs, grouped by project. They keep running when the browser closes.
-- Same behavior as Claude Code: permission prompts, modes, models, slash commands, skills, `/rewind`. Sessions from the `claude` CLI show up too.
+- Same behavior as Claude Code on Claude sessions: permission prompts, modes, models, slash commands, skills, `/rewind`. Sessions from the `claude` CLI show up too.
 - A Focus page and notifications for everything that waits for you.
 - File tree and editor, diffs, a git graph and a terminal next to the chat.
 - Works on a phone and installs as an app (over HTTPS).
 - [Addons](https://claudecodeui.cuonghuunguyen.app/features/addons): themes, panes, a band, slash commands and drawings for code blocks, installed from git.
 - [Inline visualizations](https://claudecodeui.cuonghuunguyen.app/features/visualize): Claude draws charts, diagrams and small widgets in its replies, in a sandboxed frame.
 - Windows with WSL, and Docker containers, from one install.
+- No cloud, no relay, no telemetry.
 
 Read more:
 [Install & first run](https://claudecodeui.cuonghuunguyen.app/guide/install) ·
@@ -59,7 +62,7 @@ For AI assistants: [install.md](https://claudecodeui.cuonghuunguyen.app/install.
 
 ## FAQ
 
-**Is this a GUI for Claude Code?** Yes: a free, open-source web UI. `npm install -g claude-code-ui`, run `claude-ui`, open the printed link, and use Claude Code in the browser.
+**Is this a GUI for Claude Code and OpenCode?** Yes: a free, open-source web UI and workbench for both. `npm install -g claude-code-ui`, run `claude-ui`, open the printed link, and use Claude Code in the browser.
 
 **Can I use Claude Code from my phone?** Yes. `claude-ui --tailscale` prints an HTTPS link and QR code that only your devices can open; the app installs on the Home Screen and sends push notifications.
 
