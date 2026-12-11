@@ -171,9 +171,13 @@ describe("aside.open", () => {
 
 describe("session.prompt cold cache (docs/spec.md \"Quick compact\" › \"Cold cache\")", () => {
   /** A session that ran a turn (it has a context usage) and whose cache has expired by the test's lifetime override. */
-  async function coldSession(extra: Record<string, unknown> = {}, lifetimeMs = "30") {
+  async function coldSession(extra: Record<string, unknown> = {}, lifetimeMs = "30", mode?: "ask" | "never") {
     process.env.CLAUDE_UI_CACHE_LIFETIME_MS = lifetimeMs;
-    process.env.CLAUDE_UI_COLD_COMPACT_PERCENT = "1";
+    if (mode) {
+      const appSettings = createSettings({ file: join(mkdtempSync(join(tmpdir(), "as-set-")), "settings.json") });
+      appSettings.set({ sessions: { coldCacheCompact: mode } });
+      extra = { appSettings, ...extra };
+    }
     const projectsDir = mkdtempSync(join(tmpdir(), "as-proj-"));
     const file = ownerTranscript(projectsDir);
     const t = await start({ projectsDir, extra: { uploadDir: mkdtempSync(join(tmpdir(), "qc-up-")), ...extra } });
@@ -187,11 +191,20 @@ describe("session.prompt cold cache (docs/spec.md \"Quick compact\" › \"Cold c
   const sent = (text: string) => inputs.some((i) => i.message.content === text);
   afterEach(() => {
     delete process.env.CLAUDE_UI_CACHE_LIFETIME_MS;
-    delete process.env.CLAUDE_UI_COLD_COMPACT_PERCENT;
+  });
+
+  it("default (Always): the check compacts in place, then the prompt goes out on the same id, whatever the context size", async () => {
+    const { t, file } = await coldSession();
+    const before = await t.ids();
+    const r = await t.request({ type: "session.prompt", sessionId: OWNER, text: "default always", cold: "check" });
+    expect(r).toMatchObject({ type: "reply", result: { compacted: { tokens: expect.any(Number) } } });
+    expect(rowsOf(file).some((x) => x.isCompactSummary)).toBe(true);
+    await until(() => sent("default always"));
+    expect(await t.ids()).toEqual(before);
   });
 
   it("Ask: the check holds the prompt back and replies the offer; Compact and send compacts in place, then the prompt goes out on the same id", async () => {
-    const { t, file } = await coldSession();
+    const { t, file } = await coldSession({}, "30", "ask");
     const before = await t.ids();
     const r = await t.request({ type: "session.prompt", sessionId: OWNER, text: "after the pause", cold: "check" });
     expect(r).toMatchObject({ type: "reply", result: { cold: { tokens: expect.any(Number), cap: expect.any(Number) } } });

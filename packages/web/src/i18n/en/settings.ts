@@ -174,7 +174,7 @@ export default {
   "settings.coldCache.always": "Always",
   "settings.coldCache.never": "Never",
   "settings.row.sessions.coldCacheCompact.label": "Quick compact on a cold cache",
-  "settings.row.sessions.coldCacheCompact.hint": "A prompt to a session idle past its prompt cache lifetime (1 hour on a subscription, 5 minutes with an API key) with a context over 70 % rewrites the whole context into the cache. Ask: offer a Quick compact in place first. Always: compact, then send. Never: send as is.",
+  "settings.row.sessions.coldCacheCompact.hint": "A prompt to a session idle past its prompt cache lifetime (1 hour on a subscription, 5 minutes with an API key) rewrites the whole context into the cache. Ask: offer a Quick compact in place first. Always: compact, then send. Never: send as is. Default: Always.",
   "settings.row.sessions.defaultMode.label": "Default permission mode",
   "settings.row.sessions.defaultMode.hint": "Permission mode of a new Claude session when the Claude settings (permissions.defaultMode) set none. Auto runs as Default on a model without auto mode. OpenCode sessions start in Use OpenCode config.",
   "settings.section.usageLimit": "Usage",

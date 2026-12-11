@@ -370,14 +370,14 @@ A prompt to a session idle past its prompt-cache lifetime rewrites the whole con
 - The Engine has `quickCompactInPlace` (Claude Code, OpenCode 1). Never a new session: the catalogue's `quickCompact(source, { inPlaceOnly: true })` refuses (`quick_compact_busy`, "In place not possible: <reason>") where OpenCode 1 would fall back to one.
 - `compactBlock()` is empty (idle, no background task, no pending input, no terminal CLI turn, no shell command, no pending undo), no queued daemon input.
 - Time since the last turn ended is over the cache lifetime of the account: 1 hour on a subscription (Claude: the daemon strips API keys, so always), OpenCode 1 only when the model's provider is `anthropic` (300 000 ms when the provider is connected by `api` or `env`, else 1 hour); unknown = no offer. `Session.idleSince()`: the end of the last turn, after a restore the transcript's last write (Claude file mtime, OpenCode session `time.updated`).
-- Context usage over `QUICK_COMPACT_OFFER_PERCENT` (70 %, shared with the Quick compact recommendation).
+- Any context size: no threshold (the Quick compact recommendation keeps its own 70 % `QUICK_COMPACT_OFFER_PERCENT`).
 - No compact boundary (`compaction` part, native or quick) since the last user prompt (orchestration notices are not prompts).
 - Not a coordinator with live workers (keep-warm covers it).
-Setting `sessions.coldCacheCompact`: `ask` (default), `always`, `never` (Settings › Sessions › Quick compact on a cold cache).
+Setting `sessions.coldCacheCompact`: `always` (default), `ask`, `never` (Settings › Sessions › Quick compact on a cold cache).
 - `check` + `never`, or not eligible: sent as before.
 - `check` + `ask` and eligible: NOT sent; reply `{ cold: { tokens, cap } }` (`tokens` the context now, `cap` the digest cap estimate, no model call). The prompt box restores the text and shows a dock above the input: "Cache expired. Quick compact first? ~X → ~Y tokens", **Compact and send** (primary, focused), **Send** (Esc is Send), checkbox "Don't ask again" (sets the setting to `always` / `never` by the pick). The dock goes when a turn starts. **Compact and send** sends `cold: "compact"`, **Send** `cold: "send"`.
 - `check` + `always`, and `compact`: Quick compact in place, then the prompt goes into the same session. `compact` re-checks the busy conditions only (the user asked). The reply carries `compacted: { tokens, summarised }`, or `compacted: { skipped: <reason> }` when the compact was busy, refused or failed: every branch ends in the send, the prompt is never lost. The web app toasts "Cache expired: compacted in place first (~N tokens)" or "Not compacted: <reason>. Message sent.". The request has no timeout. A message arriving during the digest waits in the queue (the compact holds the queue lock); it may go out before the held prompt, which then joins that turn. A link drop during a compact the daemon runs for the prompt (the request was written and the session shows `compacting`) keeps the bubble and gives nothing back (the daemon still sends); a drop at any other point gives the text back as for any prompt; `compact` refused before it starts replies `compacted: { skipped }` too. `cap` is `min(tokens, digest cap)`.
-Test-only env: `CLAUDE_UI_CACHE_LIFETIME_MS` replaces the lifetime, `CLAUDE_UI_COLD_COMPACT_PERCENT` the 70 % threshold.
+Test-only env: `CLAUDE_UI_CACHE_LIFETIME_MS` replaces the lifetime.
 
 ### Event log and sequence numbers
 

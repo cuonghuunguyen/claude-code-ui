@@ -176,7 +176,7 @@ export default {
   "settings.coldCache.always": "Luôn luôn",
   "settings.coldCache.never": "Không bao giờ",
   "settings.row.sessions.coldCacheCompact.label": "Nén nhanh khi cache nguội",
-  "settings.row.sessions.coldCacheCompact.hint": "Prompt gửi vào phiên đã nghỉ quá thời hạn prompt cache (1 giờ với gói thuê bao, 5 phút với API key) và context trên 70 % sẽ ghi lại toàn bộ context vào cache. Hỏi: đề nghị Nén nhanh tại chỗ trước. Luôn luôn: nén rồi gửi. Không bao giờ: gửi như cũ.",
+  "settings.row.sessions.coldCacheCompact.hint": "Prompt gửi vào phiên đã nghỉ quá thời hạn prompt cache (1 giờ với gói thuê bao, 5 phút với API key) sẽ ghi lại toàn bộ context vào cache. Hỏi: đề nghị Nén nhanh tại chỗ trước. Luôn luôn: nén rồi gửi. Không bao giờ: gửi như cũ. Mặc định: Luôn luôn.",
   "settings.row.sessions.defaultMode.label": "Chế độ quyền mặc định",
   "settings.row.sessions.defaultMode.hint": "Chế độ quyền của phiên Claude mới khi Claude settings (permissions.defaultMode) không đặt. Auto chạy như Mặc định trên model không hỗ trợ auto. Phiên OpenCode bắt đầu ở Theo cấu hình OpenCode.",
   "settings.section.usageLimit": "Mức dùng",

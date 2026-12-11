@@ -1,5 +1,4 @@
 // Quick compact before a prompt to a cold session (docs/spec.md "Quick compact" › "Cold cache"): the decision as a pure table.
-import { QUICK_COMPACT_OFFER_PERCENT } from "@claude-ui/protocol";
 import { capOf } from "./quick-compact.ts";
 
 /** Everything the decision reads, gathered by the daemon from one session. */
@@ -35,14 +34,11 @@ export function coldOffer(f: ColdFacts, now: number, force = false): ColdOffer |
     if (f.lifetimeMs === undefined) return { no: "no cache lifetime" };
     if (f.idleSince === undefined) return { no: "idle time unknown" };
     if (now - f.idleSince <= f.lifetimeMs) return { no: "cache warm" };
-    if (f.usage.percentage <= coldPercent()) return { no: "context small" };
   }
   // The digest is at most the cap; a context already under it cannot grow.
   return { tokens: f.usage.totalTokens, cap: Math.min(f.usage.totalTokens, capOf(f.window)) };
 }
 
-/** Test-only: `CLAUDE_UI_COLD_COMPACT_PERCENT` replaces the 70 % threshold. */
-export const coldPercent = () => Number(process.env.CLAUDE_UI_COLD_COMPACT_PERCENT) || QUICK_COMPACT_OFFER_PERCENT;
 /** Test-only: `CLAUDE_UI_CACHE_LIFETIME_MS` replaces the lifetime of every account. */
 export const lifetimeOverride = () => Number(process.env.CLAUDE_UI_CACHE_LIFETIME_MS) || undefined;
 export const SUBSCRIPTION_CACHE_MS = 3_600_000;

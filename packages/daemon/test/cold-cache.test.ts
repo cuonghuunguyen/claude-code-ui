@@ -16,11 +16,13 @@ describe("coldOffer", () => {
     ["warm cache", { idleSince: now - HOUR }],
     ["unknown idle time", { idleSince: undefined }],
     ["unknown lifetime", { lifetimeMs: undefined }],
-    ["small context", { usage: { totalTokens: 1000, maxTokens: 200_000, percentage: 70 } }],
     ["a boundary since the last prompt", { boundary: true }],
     ["a coordinator with workers", { coordinator: true }],
   ] as [string, Partial<ColdFacts>][])("no offer: %s", (_n, patch) => {
     expect(coldOffer({ ...cold, ...patch }, now)).toHaveProperty("no");
+  });
+  it("a context under 70 % is offered too", () => {
+    expect(coldOffer({ ...cold, usage: { totalTokens: 10_000, maxTokens: 200_000, percentage: 5 } }, now)).toEqual({ tokens: 10_000, cap: 10_000 });
   });
   it("the estimate never exceeds the context now", () => {
     expect(coldOffer({ ...cold, usage: { totalTokens: 20_000, maxTokens: 200_000, percentage: 75 } }, now)).toEqual({ tokens: 20_000, cap: 20_000 });
