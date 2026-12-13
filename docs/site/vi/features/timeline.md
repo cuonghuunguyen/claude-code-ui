@@ -8,13 +8,15 @@ Phần giữa màn hình là **dòng thời gian**: các prompt của bạn, câ
 
 - **Thẻ công cụ:** một thẻ cho mỗi việc Claude đã làm. Bấm vào thẻ để mở.
   - Bash: lệnh và kết quả của nó.
-  - Edit và Write: diff của thay đổi.
+  - Edit và Write: diff của thay đổi. Trên 1.000 dòng thay đổi, thẻ hiện thông báo **Diff lớn** với **Vẫn tải**.
   - Read, Grep, Glob: tệp hoặc mẫu tìm kiếm.
   - TodoWrite: danh sách việc cần làm của Claude. Khi Claude làm việc, danh sách cũng nằm phía trên ô nhập prompt.
   - Agent: một lần chạy subagent. Mở ra để xem dòng thời gian riêng của subagent.
   - Bash chạy nền: xem [Shell nền](background-shells).
   - Artifact: một trang Claude đã xuất bản. Thẻ hiển thị bản xem trước, cả với phiên trên [môi trường](/vi/features/wsl-docker) WSL, Docker hoặc SSH. **Mở trong tab** hiển thị nó trong tab riêng, và khung Artifacts liệt kê toàn bộ artifact của phiên (xem [Khung & bố cục](panes)).
 - **Câu trả lời Markdown** với tô sáng mã, bảng, công thức toán và sơ đồ Mermaid. Một phần `<details>` hiện dưới dạng thẻ có thể thu gọn: một dòng có mũi tên, đóng trừ khi có `open`. Claude và OpenCode mặc định đặt phần chi tiết trong các phần như vậy và đưa câu trả lời lên trước. Phần đang được viết dở giữ trạng thái đóng và hiện vòng quay.
+- **Ảnh** trong câu trả lời: đường dẫn tương đối, đường dẫn từ gốc dự án, hoặc đường dẫn tuyệt đối. Tệp ngoài dự án được tải khi nằm trong thư mục uploads của phiên hoặc thư mục scratchpad của Claude.
+- **Mermaid trên màn hình cảm ứng:** một ngón cuộn trang; hai ngón di chuyển và phóng to sơ đồ. Ở chế độ toàn màn hình, một ngón di chuyển, hai ngón phóng to, chạm đúp phóng to 2x và trở lại.
 - **Prompt dính:** khi bạn cuộn lên, prompt của lượt bạn đang đọc nằm cố định ở đầu. Bấm vào nó để nhảy tới đó.
 
 ## Cách dùng {#how-to-use}

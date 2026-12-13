@@ -1,10 +1,9 @@
 // Materialized view of a session's event log (docs/spec.md "Event log and sequence numbers", paged subscribe): the same fold the
 // client's applyEvent does, kept so the daemon can send whole-turn pages instead of replaying every delta.
-import { isArtifactPublish, isAttention, isBackgroundShell, isEditOf, isPlanFileWrite, planOfCall, PAGE_PARTS, PAGE_TURNS, TIMELINE_EXCLUDED } from "@claude-ui/protocol";
+import { HEAD_PART_TYPES, isArtifactPublish, isAttention, isBackgroundShell, isEditOf, isPlanFileWrite, planOfCall, PAGE_PARTS, PAGE_TURNS, TIMELINE_EXCLUDED } from "@claude-ui/protocol";
 import type { Event, Part, PosPart, SessionState, TimelinePage } from "@claude-ui/protocol";
 
 type Entry = { part: Part; pos: number; seq: number };
-const HEAD_TYPES = new Set<Part["type"]>(["session_state", "commands", "agents", "context_usage", "external_turn", "quick_compact", "auto_continue", "limit_stop", "model_retry", "prompt_suggestion", "prompt_queue", "todo_update"]);
 const EDIT_TOOLS = new Set(["Edit", "Write"]);
 
 const isPlanCall = (p: Part): boolean => p.type === "tool_call" && p.tool === "ExitPlanMode";
@@ -25,7 +24,7 @@ export class PartIndex {
   /** Folds one event (seq set); returns the existing pos for an update of a timeline part, else undefined. */
   apply(e: Event): number | undefined {
     const { part } = e;
-    if (HEAD_TYPES.has(part.type)) {
+    if (HEAD_PART_TYPES.has(part.type)) {
       if (part.type === "session_state") {
         if (isAttention(this.state, part)) this.attentionSeq = e.seq;
         this.state = part.state;
@@ -98,6 +97,12 @@ export class PartIndex {
 
   lastPage(): TimelinePage {
     return this.pageEnding(this.order.length);
+  }
+
+  /** First seq of the first part of `page` (a page of this index); 0 for an empty page. */
+  startPos(page: TimelinePage): number {
+    const first = page.parts[0];
+    return first ? (this.byId.get(first.id)?.pos ?? 0) : 0;
   }
 
   /** The turn of `id` to the end; undefined when `id` is unknown or that is more than `cap` parts. */

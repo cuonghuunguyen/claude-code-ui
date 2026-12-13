@@ -5348,6 +5348,28 @@ describe("fs.media and /media", () => {
     c.ws.close();
   });
 
+  it("fs.media with sessionId serves an image of that session's uploads folder outside the roots (markdown ![](/abs/path)); without it, for another session or through a symlink out: path_not_allowed", async () => {
+    const c = await client();
+    const sid = "0b1c2d3e-4f50-4617-8899-aabbccddeeff";
+    const shots = join(uploadParent, sid, "shots");
+    mkdirSync(shots, { recursive: true });
+    const shot = join(shots, "s.png");
+    writeFileSync(shot, png);
+    expect(await c.request({ type: "fs.media", path: shot })).toMatchObject({ code: "path_not_allowed" });
+    expect(await c.request({ type: "fs.media", path: shot, sessionId: "11111111-2222-4333-8444-555555555555" })).toMatchObject({ code: "path_not_allowed" });
+    const r = (await c.request({ type: "fs.media", path: shot, sessionId: sid })) as { result: { url: string; mime: string } };
+    expect(r.result.mime).toBe("image/png");
+    const got = await get(r.result.url);
+    expect(got.status).toBe(200);
+    expect(got.body.equals(png)).toBe(true);
+    if (posix) {
+      const outside = join(mkdtempSync(join(tmpdir(), "outside-")), "o.png");
+      writeFileSync(outside, png);
+      symlinkSync(outside, join(shots, "link.png"));
+      expect(await c.request({ type: "fs.media", path: join(shots, "link.png"), sessionId: sid })).toMatchObject({ code: "path_not_allowed" });
+    }
+  });
+
   it("GET returns the bytes with type, length and the security headers; HEAD has headers and no body", async () => {
     const c = await client();
     const { url, mime } = (await media(c, join(dir, "a.png"))).result;

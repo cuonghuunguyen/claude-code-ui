@@ -146,3 +146,13 @@ it.each([
   const row = rows().find((r) => r.textContent?.includes(title))!;
   expect(row).toBeTruthy();
 });
+
+it("phone: a running row shows the spinner and no running text; its accessible name keeps running", { tags: ["regression"] }, async () => {
+  const { bar, openList } = mount();
+  await bar(["a", "x"], "a");
+  await openList();
+  const row = rows().find((r) => r.textContent?.includes("Untitled"))!;
+  expect(row.textContent).not.toContain("running");
+  expect(row.querySelector("svg.animate-spin")).not.toBeNull();
+  expect(row.getAttribute("aria-label")).toMatch(/^Untitled.*, running$/);
+});

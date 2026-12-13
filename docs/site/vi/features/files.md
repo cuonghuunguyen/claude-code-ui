@@ -44,7 +44,7 @@ Bấm chuột phải (nhấn giữ, hoặc <kbd>Shift</kbd>+<kbd>F10</kbd>) vào
 | **Mở bằng ứng dụng mặc định** | Mở tệp bằng ứng dụng mà hệ thống chọn cho loại tệp đó. Không dùng cho thư mục. |
 | **Mở trong tab** | Chuyển tệp thành tab riêng cạnh phiên của nó (cũng có thể bấm chuột giữa vào dòng). Xem [Khung & bố cục](/vi/features/panes#one-file-or-one-artifact-as-a-tab). |
 | **Thêm vào prompt** | Chèn tệp vào hộp prompt dưới dạng @mention. |
-| **Tải xuống** | Lưu tệp vào thư mục tải xuống của trình duyệt. Chỉ cho tệp của [môi trường](/vi/features/wsl-docker) SSH hoặc container. Tệp của máy này hoặc của distro WSL đã nằm sẵn trên máy này. Giới hạn: 512 MiB; trình duyệt đọc từng phần 1 MiB. |
+| **Tải xuống** | Lưu tệp, hoặc một thư mục thành `<tên>.zip` (thư mục là mục trên cùng; liên kết được lưu thành liên kết, không bao giờ đi theo), vào thư mục tải xuống của trình duyệt. Chỉ cho tệp hoặc thư mục của [môi trường](/vi/features/wsl-docker) SSH hoặc container. Mọi thứ của máy này hoặc của distro WSL đã nằm sẵn trên máy này. Giới hạn: 512 MiB tệp và 10.000 mục; không lưu gì khi vượt giới hạn hoặc đọc lỗi. Trình duyệt đọc từng phần 1 MiB. |
 
 ### Mở trong trình quản lý tệp, trình soạn thảo hoặc ứng dụng mặc định {#open-in-the-file-manager-an-editor-or-the-default-app}
 

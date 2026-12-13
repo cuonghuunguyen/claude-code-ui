@@ -74,6 +74,8 @@ export default {
   "files.menu.copyPath": "Copy path",
   "files.menu.copyRel": "Copy relative path",
   "files.menu.download": "Download",
+  "files.download.tooLarge": "Too large to download (over 512 MB): nothing was saved.",
+  "files.download.tooMany": "More than 10,000 files and folders: nothing was saved.",
   "files.menu.revealMac": "Reveal in Finder",
   "files.menu.revealWin": "Reveal in File Explorer",
   "files.menu.revealOther": "Open Containing Folder",

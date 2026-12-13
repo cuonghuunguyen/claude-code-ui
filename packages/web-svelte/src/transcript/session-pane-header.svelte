@@ -4,6 +4,7 @@
   import { projectName } from "@web/tabs.ts";
   import EngineTag from "@/components/app/engine-tag.svelte";
   import SideBadge from "@/components/app/sides.svelte";
+  import SessionSyncing from "./session-syncing.svelte";
   import ProjectAvatar from "../chrome/tabs-bar-project-avatar.svelte";
 
   interface Props {
@@ -11,9 +12,11 @@
     view: SessionView;
     /** "<project> · <branch>" of a linked worktree session. */
     place?: string;
+    /** A reconnect's catch-up is still on its way. */
+    syncing?: boolean;
   }
 
-  let { session, view, place }: Props = $props();
+  let { session, view, place, syncing = false }: Props = $props();
   const state = $derived(shownState(view));
 </script>
 
@@ -28,6 +31,7 @@
   <span class="min-w-0 truncate text-muted-foreground" title={session.cwd}>
     {session.cwd}
   </span>
+  <SessionSyncing {syncing} class="ml-auto shrink-0" />
   <!-- Idle, running and needs input show in the tab and the send button. Only error and closed have no other place. -->
   {#if state === "error" || state === "closed"}
     <span class="rounded bg-muted px-2 py-0.5 text-xs" data-testid="session-state">

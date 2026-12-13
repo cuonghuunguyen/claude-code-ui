@@ -90,5 +90,5 @@ Khi Claude UI trên host và Claude UI của bạn không dùng chung được, 
 - Đường dẫn gõ vào quyết định môi trường: `C:\...` là Windows, `/home/...` là WSL, `\\wsl.localhost\<distro>\...` là distro đó.
 - Các distro WSL riêng của Docker và Rancher Desktop bị bỏ qua.
 - Trong container, bạn duyệt được thư mục home và thư mục làm việc của image. Đặt `CLAUDE_UI_ROOTS` trong container để thay đổi.
-- Trên một môi trường, xem trước artifact, xem trước tệp HTML và **Tải xuống** ở cây tệp hoạt động với tệp của môi trường. **Tải xuống** dành cho môi trường SSH và container và có giới hạn 512 MiB. Một trang HTML hoặc artifact tối đa 16 MiB.
+- Trên một môi trường, xem trước artifact, xem trước tệp HTML và **Tải xuống** ở cây tệp hoạt động với tệp của môi trường. **Tải xuống** (tệp và thư mục) dành cho môi trường SSH và container và có giới hạn 512 MiB. Một trang HTML hoặc artifact tối đa 16 MiB.
 - Không có Docker, hoặc khi engine của nó đang dừng, không có gì thay đổi. Tab Docker hiện gợi ý.

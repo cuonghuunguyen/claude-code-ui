@@ -73,7 +73,7 @@ Một kho mở trên nhiều Side hiện thành một nhóm trong thanh bên. D�
 - Với **Nhóm theo › Dự án** các phiên được liệt kê phẳng. Phiên không nằm trên máy này hiện huy hiệu Side sau tiêu đề và nhánh; tooltip nêu Side.
 - Thanh tab nhóm tương tự: với nhóm tab **Theo dự án**, một nhóm chứa các tab của kho trên mọi Side, và mỗi tab hiện huy hiệu Side thay cho biểu tượng (xem [Phiên và tab](sessions#tabs)). **Gộp các phía của một kho** trong tùy chọn thanh bên tắt việc này cho cả thanh bên và thanh tab.
 
-Chip **Chạy phiên trong** của phiên mới gọi bản checkout chính là **Worktree chính**.
+Chip **Chạy phiên trong** của phiên mới gọi bản checkout chính là **Worktree chính**. Mục cuối, **Tạo worktree**, tạo worktree ngay với tên tự tạo.
 
 Để xóa nhiều worktree cùng lúc, xem [Dọn dẹp](/vi/features/clean-up). Để xóa một worktree, bấm biểu tượng thùng rác của nó (trên điện thoại: menu của nó › **Xóa worktree…**). Hộp thoại mở ngay với **Đang kiểm tra…**. Sau khi bạn xác nhận, dòng hiện **Đang gỡ…** trong khi việc gỡ chạy nền.
 

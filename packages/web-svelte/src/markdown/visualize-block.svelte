@@ -1,6 +1,7 @@
 <script lang="ts">
   // Inline visualizations (GH-690, docs/spec.md "Inline visualizations"): the HTML drawn in a sandboxed frame of the daemon's /visualize shell page.
   // The frame mounts only while the block is near the viewport (its last height stays as the placeholder); "Show code" returns the source.
+  import { untrack } from "svelte";
   import DownloadIcon from "@lucide/svelte/icons/download";
   import Maximize2Icon from "@lucide/svelte/icons/maximize-2";
   import XIcon from "@lucide/svelte/icons/x";
@@ -12,7 +13,7 @@
   import { clampHeight } from "@web/addons.ts";
   import { downloadText } from "@web/download.ts";
   import { portal } from "./portal";
-  import { ANSWER_MAX, standaloneHtml, themeVars } from "./visualize";
+  import { ANSWER_MAX, lastHeight, standaloneHtml, themeVars } from "./visualize";
 
   let { code, name = "visualization.html" }: { code: string; name?: string } = $props();
   let box = $state<HTMLDivElement>();
@@ -22,7 +23,7 @@
   const near = nearRune(() => box);
   let showCode = $state(false);
   let expanded = $state(false);
-  let height = $state(48);
+  let height = $state(untrack(() => lastHeight.get(code)) ?? 48);
   const live = $derived((near.current && !showCode) || expanded);
   const isDark = dark();
   const theme = colorTheme();
@@ -40,7 +41,7 @@
       if (!w || d?.v !== 1) return;
       if (d.type === "ready") w.postMessage({ v: 1, type: "render", html: code, vars: themeVars() }, "*");
       // The expanded frame fills the window and scrolls inside: only the inline frame sizes the block.
-      else if (d.type === "height" && w === inline && typeof d.height === "number" && Number.isFinite(d.height)) height = clampHeight(d.height, 800);
+      else if (d.type === "height" && w === inline && typeof d.height === "number" && Number.isFinite(d.height)) lastHeight.set(code, (height = clampHeight(d.height, 800)));
       else if (d.type === "answer" && typeof d.text === "string" && d.text.length <= ANSWER_MAX) onAnswer?.(d.text);
     };
     window.addEventListener("message", on);

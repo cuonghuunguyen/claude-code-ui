@@ -25,6 +25,18 @@ export function resolveIn(target: string, base: string, root: string): string | 
   return inDir(path, root) && path.length > root.replace(/[\\/]$/, "").length ? path : undefined;
 }
 
+/**
+ * The files a markdown image `target` may name, in the order to try: an absolute path outside `root` first as it is
+ * (a screenshot in Claude's scratchpad or the session's uploads folder; the daemon decides whether it may be served),
+ * then as relative to `root` (GitHub style, `/docs/logo.png`). Any other target: resolveIn's one path.
+ */
+export function imagePaths(target: string, base: string, root: string): string[] {
+  const t = percentDecoded(target.split(/[?#]/)[0]!);
+  const inRoot = resolveIn(target, base, root);
+  if (!t.startsWith("/") || isWinPath(root) || inDir(t, root) || t.split("/").includes("..")) return inRoot ? [inRoot] : [];
+  return inRoot ? [t, inRoot] : [t];
+}
+
 export const percentDecoded = (s: string) => {
   try {
     return decodeURIComponent(s);

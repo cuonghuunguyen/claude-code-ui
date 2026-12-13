@@ -22,8 +22,13 @@ const SESSION_MODE_OPTIONS: { value: string; label: Key }[] = [
   { value: "plan", label: "settings.workerMode.plan" },
   { value: "auto", label: "settings.workerMode.auto" },
 ];
+const COLD_CACHE_OPTIONS: { value: string; label: Key }[] = [
+  { value: "ask", label: "settings.coldCache.ask" },
+  { value: "always", label: "settings.coldCache.always" },
+  { value: "never", label: "settings.coldCache.never" },
+];
 export const SECTIONS = {
-  sessions: { id: "sessions", title: "settings.section.sessions", rows: [{ sec: "sessions", key: "defaultMode", kind: "select", options: SESSION_MODE_OPTIONS }] },
+  sessions: { id: "sessions", title: "settings.section.sessions", rows: [{ sec: "sessions", key: "defaultMode", kind: "select", options: SESSION_MODE_OPTIONS }, { sec: "sessions", key: "coldCacheCompact", kind: "select", options: COLD_CACHE_OPTIONS }] },
   features: {
     id: "features",
     title: "settings.section.features",

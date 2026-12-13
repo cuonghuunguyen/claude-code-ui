@@ -3,7 +3,12 @@ import { randomUUID } from "node:crypto";
 import { artifactFileOf, type ArtifactFile } from "./artifact-preview.ts";
 import {
   MAX_FROM_PARTS,
+  ORCHESTRATION_KEEPWARM,
+  ORCHESTRATION_NOTICE,
+  QUESTION_ANSWER,
   omitMedia,
+  HEAD_PART_TYPES,
+  quickCompactOf,
   partHash,
   type Effort,
   type Event,
@@ -66,6 +71,8 @@ export type SessionSettings = Pick<SessionInfo, "model" | "permissionMode" | "ef
 export type SessionOpts = Partial<Omit<SessionSettings, "agent">> & {
   /** The Engine the session runs on; default: the Claude Engine. */
   engine?: Engine;
+  /** A restored session: when its transcript was last written (ms). */
+  idleSince?: number;
   allowBypass?: boolean;
   /** Whether a model value (`ModelInfo.value`) supports auto mode (`supportsAutoMode`); none = no model does. */
   supportsAuto?: (model: string, cwd?: string) => boolean;
@@ -151,6 +158,8 @@ const hashOf = (p: Part): string => {
   return h;
 };
 
+const isNotice = (text: string) => [ORCHESTRATION_NOTICE, ORCHESTRATION_KEEPWARM, QUESTION_ANSWER].some((p) => text.startsWith(p));
+
 export class Session {
   readonly id: string;
   readonly createdAt = Date.now();
@@ -194,6 +203,8 @@ export class Session {
    */
   uploadOwner: string;
 
+  /** When the last turn ended (ms); the transcript's last write for a restored session; undefined = unknown (docs/spec.md "Quick compact" › "Cold cache"). */
+  private idleAt?: number;
   /** The Engine runtime of this session (engine use). */
   readonly run: EngineSession;
   private readonly engine: Engine;
@@ -210,6 +221,7 @@ export class Session {
   ) {
     this.id = restored?.id ?? randomUUID();
     this.uploadOwner = this.id;
+    this.idleAt = opts.idleSince;
     this.engine = opts.engine ?? claudeEngine;
     this.run = this.engine.open(this, opts, restored);
     this.run.begin();
@@ -325,6 +337,27 @@ export class Session {
   /** The events a `subscribe(seq)` replays, in order, without copying the log. The log must not change while it is iterated. */
   *eventsAfter(seq: number): Generator<Event> {
     for (let i = this.after(seq); i < this.log.length; i++) yield this.log[i]!;
+  }
+
+  /** Latest head events (state, commands, todos, ...) and the unread seq, as of now: the catch-up of a replay reply (GH-1192). */
+  heads(): { heads: Event[]; attentionSeq: number } {
+    return { heads: this.index.heads(), attentionSeq: this.index.attentionSeq };
+  }
+
+  /** Start pos of the latest page, and whether older parts exist: a gap that begins before it holds more than a page (GH-1192). */
+  latestPageStart(): { older: boolean; pos: number } {
+    const page = this.index.lastPage();
+    return { older: !!page.older, pos: this.index.startPos(page) };
+  }
+
+  /** Seq of the last event a replay after `since` sends up to `through`, with head events skipped: the last non-head log event with seq <= `through`, else `since`. */
+  replayEnd(since: number, through: number): number {
+    for (let i = this.after(through) - 1; i >= 0; i--) {
+      const e = this.log[i]!;
+      if (e.seq <= since) break;
+      if (!HEAD_PART_TYPES.has(e.part.type)) return e.seq;
+    }
+    return since;
   }
 
   /** How many events `eventsAfter(seq)` yields. */
@@ -696,8 +729,27 @@ export class Session {
   }
 
 
+  /** When the last turn ended; undefined = unknown. */
+  idleSince() {
+    return this.state === "idle" ? this.idleAt : Date.now();
+  }
+
+  /**
+   * A compact boundary (a `compaction` part, native or quick) lies after the last user prompt: a compact now would compact a compact.
+   * Notices of the orchestration are not prompts.
+   */
+  compactedSincePrompt() {
+    for (let i = this.log.length - 1; i >= 0; i--) {
+      const p = this.log[i]!.part;
+      if (p.type === "compaction") return true;
+      if (p.type === "user_text" && !quickCompactOf(p.text) && !isNotice(p.text)) return false;
+    }
+    return false;
+  }
+
   /** Engine use. */
   setState(state: SessionState) {
+    if (state === "idle" && this.state !== "idle") this.idleAt = Date.now();
     this.state = state;
     if (state !== "needs_input") this.askedIdle = false; // the ask from idle is over (a turn or an end settled the state)
     if (state === "running" && this.limitStopped) {

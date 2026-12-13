@@ -32,10 +32,10 @@ import { visualizeReadable } from "./visualize-write.ts";
 // ponytail: stat polling, robust to atomic rename-writes and WSL; fs.watch per directory if many tabs make polling costly.
 export const WATCH_INTERVAL_MS = 1000;
 
-export type FilesAreaContext = Pick<DaemonContext, "git" | "allowed" | "outsideGrants" | "inside" | "roots" | "missingInRoots" | "localHistory" | "replaceUndo" | "reposOf" | "lastOpen" | "appSettings" | "media" | "fsOps" | "uploads" | "checkArtifact" | "within"> & { opts: Pick<DaemonContext["opts"], "openExternal"> };
+export type FilesAreaContext = Pick<DaemonContext, "git" | "allowed" | "outsideGrants" | "inside" | "roots" | "missingInRoots" | "localHistory" | "replaceUndo" | "reposOf" | "lastOpen" | "appSettings" | "media" | "fsOps" | "uploads" | "checkArtifact" | "within" | "sessionMediaFile"> & { opts: Pick<DaemonContext["opts"], "openExternal"> };
 
 export function createFilesArea(ctx: FilesAreaContext, conn: Connection): Area<FilesTypes> {
-  const { git, allowed, outsideGrants, inside, roots, missingInRoots, localHistory, replaceUndo, reposOf, lastOpen, appSettings, media, fsOps, uploads, checkArtifact, within, opts } = ctx;
+  const { git, allowed, outsideGrants, inside, roots, missingInRoots, localHistory, replaceUndo, reposOf, lastOpen, appSettings, media, fsOps, uploads, checkArtifact, within, sessionMediaFile, opts } = ctx;
   // fs.watch: watched path as the client gave it → canonical path and its stat listener.
   const watched = new Map<string, { real: string; listener: (curr: Stats, prev: Stats) => void }>();
   /** The running `fs.grep` of this connection: stopped by a newer one and the close. */
@@ -66,7 +66,7 @@ export function createFilesArea(ctx: FilesAreaContext, conn: Connection): Area<F
   };
   type MediaFail = { code: string; message: string; size?: number };
   /** media.read and fs.media {hash}: a piece of a media file or of a file at a commit, with the roots and extension checks. */
-  const readMedia = async (m: { path: unknown; cwd?: unknown; hash?: unknown; exact?: unknown; offset: number; length: number }): Promise<MediaReadResult | MediaFail> => {
+  const readMedia = async (m: { path: unknown; cwd?: unknown; hash?: unknown; exact?: unknown; sessionId?: unknown; offset: number; length: number }): Promise<MediaReadResult | MediaFail> => {
     if (typeof m.path !== "string") return { code: "bad_request", message: "path must be a string" };
     const path = m.path;
     const mime = mediaType(path);
@@ -85,7 +85,7 @@ export function createFilesArea(ctx: FilesAreaContext, conn: Connection): Area<F
       }));
       return "error" in o ? o.error : (o.result as MediaReadResult);
     }
-    const file = allowed(m.path);
+    const file = allowed(m.path) ?? sessionMediaFile(m.path, m.sessionId)?.path;
     if (!file) return missingInRoots(m.path) ? { code: "not_found", message: `no such file: ${m.path}` } : { code: "path_not_allowed", message: `outside the allowlisted roots: ${m.path}` };
     const fileMime = mediaType(file);
     if (!fileMime) return { code: "unsupported_type", message: `not an image, video or audio file: ${m.path}` };
@@ -280,7 +280,8 @@ export function createFilesArea(ctx: FilesAreaContext, conn: Connection): Area<F
       media.set(nonce, { src: { kind: "bytes", read, mime: r.mime, name }, ws: conn.ws, used: Date.now() });
       return res.reply({ url: `/media/${nonce}/${encodeURIComponent(name)}?v=${msg.hash}`, mime: r.mime, size: r.size, mtime: 0 });
     }
-    const file = allowed(msg.path);
+    const own = allowed(msg.path) ? undefined : sessionMediaFile(msg.path, msg.sessionId);
+    const file = own?.path ?? allowed(msg.path);
     if (!file && missingInRoots(msg.path)) return res.fail("not_found", `no such file: ${msg.path}`);
     if (!file) return res.fail("path_not_allowed", `outside the allowlisted roots: ${msg.path}`);
     try {
@@ -289,7 +290,7 @@ export function createFilesArea(ctx: FilesAreaContext, conn: Connection): Area<F
       const mime = mediaType(file);
       if (!mime) return res.fail("unsupported_type", `not an image, video or audio file: ${msg.path}`);
       const nonce = conn.nonceFor(file);
-      media.set(nonce, { src: { kind: "file", path: file }, ws: conn.ws, used: Date.now() });
+      media.set(nonce, { src: { kind: "file", path: file, ...(own && { root: own.root }) }, ws: conn.ws, used: Date.now() });
       return res.reply({ url: `/media/${nonce}/${encodeURIComponent(basename(file))}?v=${st.mtimeMs}`, mime, size: st.size, mtime: st.mtimeMs });
     } catch (err) {
       return res.fail("fs_error", String(err));

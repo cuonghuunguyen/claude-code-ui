@@ -79,7 +79,10 @@ it("compact: a chip click lists the group's tabs; picking one selects it and the
   expect(items()[0]!.textContent).toContain("First");
   expect(items()[0]!.getAttribute("aria-current")).toBe("true");
   expect(items()[1]!.textContent).toContain("Second");
-  expect(items()[1]!.textContent).toContain("running");
+  // The spinner shows running: no text, but the row's accessible name keeps it.
+  expect(items()[1]!.textContent).not.toContain("running");
+  expect(items()[1]!.querySelector("svg.animate-spin")).not.toBeNull();
+  expect(items()[1]!.getAttribute("aria-label")).toMatch(/Second, running$/);
   // The click opened the menu; it did not touch the collapse set.
   expect(localStorage.getItem("claude-ui.tab-groups-collapsed")).toBeNull();
   items()[1]!.click(); await settleDom();

@@ -56,6 +56,24 @@ it("a fence holding only an .html path draws the file's content read through the
   expect(post).toHaveBeenCalledWith(expect.objectContaining({ type: "render", html: "<p>from file</p>" }), "*");
 });
 
+it("a file visualization keeps its frame when the session or the connection updates: no new read, no reload", { tags: ["regression"] }, async () => {
+  // The app's reader reads the connection's state (client, sides) and the folder comes from the session object; both change on every session event.
+  let session = $state({ cwd: "/home/u/proj", state: "idle" });
+  let sides = $state.raw<Record<string, string>>({});
+  const read = vi.fn(async (_path: string, cwd: string) => (void Object.hasOwn(sides, cwd), "<p>from file</p>"));
+  const el = await mount(
+    h(WithContext, {
+      setup: () => (CwdContext.set({ get current() { return session.cwd; } }), VisualizeReadContext.set(read)),
+      child: h(VisualizeFence, { code: "/tmp/s/visualize/chart.html\n", isIncomplete: false, language: "visualize" }),
+    }),
+  );
+  const frame = frameOf(el);
+  await act(() => ((session = { cwd: "/home/u/proj", state: "running" }), (sides = {})));
+  await settle();
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(frameOf(el)).toBe(frame);
+});
+
 it("an unreadable visualization file shows the path and error, no frame", async () => {
   const el = await mount(
     h(WithContext, { setup: () => VisualizeReadContext.set(async () => Promise.reject(new Error("not_found"))), child: h(VisualizeFence, { code: "C:\\s\\v.html", isIncomplete: false, language: "visualize" }) }),

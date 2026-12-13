@@ -1,7 +1,8 @@
 // The Claude Engine catalogue (ADR 0001: the SDK transcript is the store): listing, restoring, locating, renaming, archiving, deleting and forking Claude sessions, moved out of server.ts.
+import { SUBSCRIPTION_CACHE_MS } from "./cold-cache.ts";
 import { randomUUID } from "node:crypto";
 import { existsSync, rmSync } from "node:fs";
-import { appendFile, open } from "node:fs/promises";
+import { appendFile, open, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { createAdapter, EFFORTS, permissionModesFor, type ModelInfo, type PermissionMode, type SessionListItem, type SlashCommand } from "@claude-ui/protocol";
 import { deleteSession, forkSession, getSessionInfo, listSessions, renameSession, tagSession, type SDKMessage } from "@anthropic-ai/claude-agent-sdk";
@@ -277,7 +278,9 @@ export function createClaudeCatalogue(ctx: CatalogueContext, d: ClaudeDeps): Eng
         // A run whose call was compacted away renders nowhere: only its edits are kept (for the changes tab). Every message read stays known,
         // so the first sync does not log the pruned ones after all.
         const read = [...messages, ...runs.flat()].map((m) => m.uuid);
-        return ctx.track(Session.restore(id, d.sessionCwd(info.cwd), interleaveRuns(messages, runs, { pruneOrphans: true }), ctx.sessionOpts({ model, permissionMode, effort }), read));
+        // The cache has been cold since the transcript was last written.
+        const stamp = await stat(transcriptFile(d.projectsDir, info.cwd, id)).then((st) => st.mtimeMs, () => undefined);
+        return ctx.track(Session.restore(id, d.sessionCwd(info.cwd), interleaveRuns(messages, runs, { pruneOrphans: true }), { ...ctx.sessionOpts({ model, permissionMode, effort }), ...(stamp && { idleSince: stamp }) }, read));
       }),
     locate: async (id, live) => {
       const info = await history.getSessionInfo(id).catch(() => undefined);
@@ -350,6 +353,8 @@ export function createClaudeCatalogue(ctx: CatalogueContext, d: ClaudeDeps): Eng
         throw e;
       }
     },
+    // The daemon strips API keys (claude-env.ts withoutApiKeys): every Claude account here is a subscription (ADR 0002).
+    coldCache: async (source) => ({ lifetimeMs: SUBSCRIPTION_CACHE_MS, window: source.contextUsage()?.maxTokens ?? (/\[1m\]/i.test(source.info().model) ? 1_000_000 : 200_000) }),
     commands: (cwd) => d.commandsOf(cwd),
     agents: async () => ({ agents: [] }),
     models: (cwd) => d.modelList(cwd),

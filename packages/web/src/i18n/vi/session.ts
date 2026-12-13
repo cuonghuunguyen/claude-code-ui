@@ -20,6 +20,12 @@ export default {
   "session.continueDock.text": "Tiếp tục lúc {time} sau khi giới hạn mức dùng được đặt lại",
   "session.continueDock.cancelLabel": "Hủy tự động tiếp tục",
   "session.continueDock.cancel": "Hủy",
+  // cold-cache-dock.svelte
+  "session.coldCache.label": "Nén nhanh trước khi gửi",
+  "session.coldCache.text": "Cache đã hết hạn. Nén nhanh trước? ~{from} → ~{to} token",
+  "session.coldCache.compact": "Nén rồi gửi",
+  "session.coldCache.send": "Gửi",
+  "session.coldCache.remember": "Không hỏi lại",
   // config-dialog.tsx
   "session.configDialog.close": "Đóng hộp thoại",
   // markdown-toolbar.tsx
@@ -481,4 +487,6 @@ export default {
   "session.point.queueChip": "Đang viết kết quả",
   "session.point.outcomeRow": "Kết quả đã viết",
   "session.point.footerLabel": "Kết quả của điểm",
+  // session-syncing.svelte (GH-1192)
+  "session.syncing": "Đang đồng bộ…",
 } satisfies Partial<Messages>;

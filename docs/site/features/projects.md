@@ -73,7 +73,7 @@ A repository that is open on several Sides shows as one group in the sidebar. A 
 - With **Group by › Project** the sessions are listed flat. A session that is not on this computer shows a Side badge after its title and branch; the tooltip names the Side.
 - The tab strip groups the same way: with tab grouping **By project**, one group holds the tabs of the repository on every Side, and each of its tabs shows a Side badge in place of its icon (see [Sessions & tabs](sessions#tabs)). **Merge sides of one repository** in the sidebar options turns this off for the sidebar and the tab strip.
 
-The **Run session in** chip of a new session calls the main checkout **Primary worktree**.
+The **Run session in** chip of a new session calls the main checkout **Primary worktree**. Its last item, **Create worktree**, creates a worktree at once with a generated name.
 
 To remove many at once, see [Clean up](clean-up). To remove one, click its trash icon (on a phone: its menu › **Delete worktree…**). The dialog opens at once with **Checking…**. After you confirm, the row shows **Removing…** while the removal runs in the background.
 

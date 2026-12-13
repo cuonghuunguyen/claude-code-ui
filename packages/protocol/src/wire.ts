@@ -81,6 +81,8 @@ export const engineCapabilities = (e: { engine: Engine; capabilities: EngineCapa
 export const permissionModesFor = ({ allowBypass, supportsAuto, modes = PERMISSION_MODES }: { allowBypass?: boolean; supportsAuto?: boolean; modes?: PermissionMode[] }) =>
   modes.filter((m) => (m === "bypassPermissions" ? allowBypass : m === "auto" ? supportsAuto : true));
 export const EFFORTS: Effort[] = ["default", "low", "medium", "high", "xhigh", "max"];
+/** Context usage (percent of the window) above which Quick compact is recommended and offered before a prompt to a cold session. */
+export const QUICK_COMPACT_OFFER_PERCENT = 70;
 /** Prefix of the user message the daemon sends a coordinator on worker events; the web app shows it as a chip. */
 export const ORCHESTRATION_NOTICE = "[claude-ui orchestration notice]";
 /** First line prefix of the first message of a quick-compacted session (docs/spec.md "Quick compact"): `[claude-ui quick compact] source=<id>[ summarised]`. */
@@ -172,7 +174,8 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "fs.htmlPreview"; path: string; cwd: string }
   // images: data URLs (`data:image/png;base64,...`); png, jpeg, gif, webp. Reply `{}`; `{ local: true }` (PromptResult) when the Engine ran the text as its own command (OpenCode `/compact`, `/undo`, `/redo`, `/clear`): no `user_text` echo follows, the client drops its pending bubble. `/undo` also sets `draft`: the undone prompt, which the client puts back into the prompt box.
   // once: a repeat with the same key on the same session is not sent again; it gets the first one's reply or error (a retry after a lost reply). Ignored by an older daemon.
-  | { type: "session.prompt"; sessionId: string; text: string; images?: string[]; once?: string }
+  // cold (docs/spec.md "Quick compact" › "Cold cache"): absent = no check. "check" (the prompt box): by the setting `sessions.coldCacheCompact` an eligible prompt is held back and the reply carries `cold` (Ask), compacts in place first (Always) or goes as is (Never, not eligible). "compact": the user picked Compact and send. "send": the user picked Send. The reply of "check"/"compact" carries `compacted` when a compact ran or was refused; a refused or failed compact never loses the prompt.
+  | { type: "session.prompt"; sessionId: string; text: string; images?: string[]; once?: string; cold?: "check" | "compact" | "send" }
   /** Bash mode: runs `command` with the user's shell in the session cwd; output streams as a `bash` part; Claude sees it with the next prompt. `session.interrupt` kills it. Idle: runs, reply `{}`. Busy (turn, pending input, rewind, shell command, terminal CLI turn): queued as a bash item (`prompt_queue`), reply `{ itemId }`; error `queue_full`. */
   | { type: "session.bash"; sessionId: string; command: string; once?: string }
   | { type: "session.setModel"; sessionId: string; model: string }
@@ -354,10 +357,10 @@ export type ClientMessage = { reqId: string; side?: string } & (
   /** A file or folder outside the allowlisted roots (docs/spec.md "Security", GH-1112). Without `grant`: what it is (`inside`: no grant needed; `granted`; `ask`: needs the user's confirm). With `grant` (files only): grants read-only access (`fs.read`, `fs.watch`) for the daemon's lifetime, to browsers on the daemon machine. Errors: `bad_request`, `path_not_allowed` (UNC or device path), `not_local` (browser not on the daemon machine, for any path outside the roots), `not_found`, `not_a_file`. Reply FsOutsideResult. */
   | { type: "fs.outside"; path: string; grant?: true }
   /** Image, SVG, video or audio file (extension allowlist): a URL that serves its bytes to this connection (docs/spec.md "Security"). */
-  /** Image, SVG, video or audio file (extension allowlist): a URL that serves its bytes to this connection (docs/spec.md "Security"). With `hash` (and `cwd`): the file at that commit, `path` relative to the repository top as in git.fileAt, at most 32 MiB (a gitlink path: `bad_request` "Submodule: open its repository"; `exact` applies with `hash` only). A side's file or commit is served by the hub (bytes read with media.read). */
-  | { type: "fs.media"; path: string; cwd?: string; hash?: string; exact?: true }
+  /** Image, SVG, video or audio file (extension allowlist): a URL that serves its bytes to this connection (docs/spec.md "Security"). With `hash` (and `cwd`): the file at that commit, `path` relative to the repository top as in git.fileAt, at most 32 MiB (a gitlink path: `bad_request` "Submodule: open its repository"; `exact` applies with `hash` only). A side's file or commit is served by the hub (bytes read with media.read). `sessionId`: a file outside the roots is served too when it lies in that session's uploads folder or Claude scratchpad (markdown images). */
+  | { type: "fs.media"; path: string; cwd?: string; hash?: string; exact?: true; sessionId?: string }
   /** Bytes of a media file, or of the file at a commit (`cwd` + `hash`, as fs.media): `length` at most 1 MiB, 0 for only size, mtime and type. The hub reads a side's media with it for GET /media. Reply MediaReadResult. */
-  | { type: "media.read"; path: string; cwd?: string; hash?: string; offset: number; length: number; exact?: true }
+  | { type: "media.read"; path: string; cwd?: string; hash?: string; offset: number; length: number; exact?: true; sessionId?: string }
   /** Bytes of a preview file (the page or a supporting file `key`) of a nonce this connection got from artifact.preview; `length` at most 1 MiB, 0 for only size and mtime. Hub to side only: from a browser, `bad_request`. The side checks the file with the rules of /artifact on every piece. Reply MediaReadResult; errors `unknown_nonce`, `not_found`. */
   | { type: "preview.read"; nonce: string; key: string; offset: number; length: number }
   /** Overwrites an existing file. Fails with `conflict` when `baseMtime` is given and the disk version differs. */
@@ -703,7 +706,14 @@ export type CreateResult = { session: SessionInfo };
 /** `from`: the Aside question's user_text part id: the popup subscribes from it (only the Aside's own messages). */
 /** Reply of `session.prompt`: `local` = the Engine ran the text as one of its own commands and echoes nothing. */
 /** `draft`: the prompt `/undo` took back (its shown text and image URLs); only the client that sent `/undo` gets it. */
-export type PromptResult = { local?: true; draft?: { text: string; images: string[] } };
+export type PromptResult = {
+  local?: true;
+  draft?: { text: string; images: string[] };
+  /** The prompt was NOT sent: the session's cache is cold and its context large (`tokens` now, `cap` the digest estimate); the user picks Compact and send or Send. */
+  cold?: { tokens: number; cap: number };
+  /** The prompt was sent after a Quick compact in place (`tokens` of the digest), or after the compact was refused (`skipped`: the reason). */
+  compacted?: { tokens: number; summarised: boolean } | { skipped: string };
+};
 export type AsideOpenResult = { session: SessionInfo; title: string; from: string };
 /** discussion.point reply: the Discussion and Point as stored, the Point's Aside session and `from` (the id of its first `user_text`, as `AsideOpenResult`). */
 export type DiscussionPointResult = { discussion: Discussion; point: DiscussionPoint; session: SessionInfo; from: string };
@@ -717,7 +727,9 @@ export type QuickCompactResult = { session: SessionInfo; tokens: number; summari
  */
 /** `title`: as `session.list` titles the session, for a tab opened before (or without) the list. */
 /** `planDirs`: the folders the session's CLI keeps plan files in (absolute), to find the plan of an ExitPlanMode call written there. */
-export type SubscribeResult = { logEpoch: string; seq: number; session: SessionInfo; title: string; snapshot?: SnapshotWire; planDirs?: string[] };
+/** `catchUp` (replay reply, no snapshot; absent from an older daemon): the latest head events (state, commands, todos, ...) as of `seq`, the unread `attentionSeq`, and `replayTo`, the seq of the last event the replay will send up to `seq` (`sinceSeq` when none). The replay skips the head events that `heads` supersedes, so the client applies the current state first, then the buffered replay at once at `replayTo` (GH-1192). */
+export type CatchUp = { heads: Event[]; attentionSeq: number; replayTo: number };
+export type SubscribeResult = { logEpoch: string; seq: number; session: SessionInfo; title: string; snapshot?: SnapshotWire; catchUp?: CatchUp; planDirs?: string[] };
 /** session.setModel, session.setPermissionMode, session.setEffort, session.setAgent. */
 export type SetModelResult = { session: SessionInfo };
 /** opencode.status: `missing` no binary, `old` below OPENCODE_MIN (major 1) or OPENCODE2_MIN (major 2), `failed` the last start failed, `stopped` found and not started, `running`. `major`: the OpenCode major version of the binary (absent when none was read). */
@@ -1120,6 +1132,8 @@ export const WORKER_MODES = ["coordinator", "default", "acceptEdits", "plan", "a
 export type WorkerModeSetting = (typeof WORKER_MODES)[number];
 /** `sessions.defaultMode` values: the mode of a new session when Claude settings set no `permissions.defaultMode`. */
 export const SESSION_MODES = ["default", "acceptEdits", "plan", "auto"] as const;
+/** `sessions.coldCacheCompact` values: what a prompt to a session with a cold prompt cache and a large context does (docs/spec.md "Quick compact" › "Cold cache"). */
+export const COLD_CACHE_COMPACT_MODES = ["ask", "always", "never"] as const;
 /** `git.autoRepositoryDetection` values (VS Code's git extension). */
 export const AUTO_REPOSITORY_DETECTION = [true, false, "subFolders", "openEditors"] as const;
 /** Custom name and icon of a project or a side (GH-515). `icon`: emoji text, or a png/webp/jpeg data URL (no svg). */
@@ -1243,7 +1257,7 @@ export type ProjectRef = { side: string; cwd: string };
 export type LastUsed = { engine: Engine; model?: string; effort?: Effort };
 /** Most Side ids in `projects.overrides` (and in `projects.lastUsed`). */
 export const PROJECT_OVERRIDES_SIDES_MAX = 20;
-export type Settings = { orchestration: { enabled: boolean; /** Live workers of one root coordinator's tree, every depth, plus its worker_start calls in flight. */ workerCap: number; workerMode: WorkerModeSetting; /** Off: a worker's finished and error notify nobody but its coordinator; a worker's permission request or question still notifies the user. */ workerNotifications: boolean; /** GH-574: a worker whose turn ends settled loses its CLI (worker_send resumes it). */ closeFinished: boolean }; /** New session mode when Claude settings set none; `auto` on a model without auto support runs in `default`. */ sessions: { defaultMode: (typeof SESSION_MODES)[number]; /** The Engine of the last session created: the new-session tab starts with it. */ engine: Engine }; /** OpenCode engine (docs/spec.md "OpenCode engine"): `path` of its binary, "" = look it up on PATH. */ opencode: { path: string }; usageLimit: { autoContinue: boolean }; focus: { /** Claude predicts the next prompt after a turn (SDK promptSuggestions); applies to sessions started or resumed after the change. */ nextForYou: boolean }; notifications: { desktop: boolean };
+export type Settings = { orchestration: { enabled: boolean; /** Live workers of one root coordinator's tree, every depth, plus its worker_start calls in flight. */ workerCap: number; workerMode: WorkerModeSetting; /** Off: a worker's finished and error notify nobody but its coordinator; a worker's permission request or question still notifies the user. */ workerNotifications: boolean; /** GH-574: a worker whose turn ends settled loses its CLI (worker_send resumes it). */ closeFinished: boolean }; /** New session mode when Claude settings set none; `auto` on a model without auto support runs in `default`. */ sessions: { defaultMode: (typeof SESSION_MODES)[number]; /** The Engine of the last session created: the new-session tab starts with it. */ engine: Engine; /** A prompt to a session whose cache has expired and whose context is large: Ask (offer Quick compact), Always (compact, then send), Never. */ coldCacheCompact: (typeof COLD_CACHE_COMPACT_MODES)[number] }; /** OpenCode engine (docs/spec.md "OpenCode engine"): `path` of its binary, "" = look it up on PATH. */ opencode: { path: string }; usageLimit: { autoContinue: boolean }; focus: { /** Claude predicts the next prompt after a turn (SDK promptSuggestions); applies to sessions started or resumed after the change. */ nextForYou: boolean }; notifications: { desktop: boolean };
   /** Keep computer awake (GH-523): the Hub holds an OS sleep inhibitor while a session runs. */
   power: { keepAwake: boolean };
   /** Performance monitor (GH-272): measures the daemon; off stops every observer and the sampling. */

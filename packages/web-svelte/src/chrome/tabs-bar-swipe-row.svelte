@@ -11,7 +11,7 @@
 
   type RowView = { stage: "idle" | "drag" | "settle" | "out" | "collapse"; offset: number; width: number; height: number; sign: -1 | 1 };
 
-  let { id, swiped, onClose, children }: { id: string; swiped: Swiped; onClose: (id: string) => void; children: Snippet } = $props();
+  let { id, swiped, onClose, label, children }: { id: string; swiped: Swiped; onClose: (id: string) => void; label?: string; children: Snippet } = $props();
 
   let view = $state<RowView>({ stage: "idle", offset: 0, width: 0, height: 0, sign: -1 });
   let gesture: SwipeState = { phase: "idle" };
@@ -87,6 +87,7 @@
     value={id}
     class={cn(ROW, "touch-pan-y [-webkit-touch-callout:none]")}
     aria-keyshortcuts="Delete"
+    aria-label={label}
     style={rowStyle}
     onpointerdown={(e: PointerEvent) => {
       if (e.pointerType === "mouse" || !e.isPrimary || view.stage === "out" || view.stage === "collapse") return;

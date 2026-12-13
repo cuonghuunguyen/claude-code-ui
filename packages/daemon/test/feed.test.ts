@@ -50,6 +50,25 @@ describe("send feeds", () => {
     expect(feeds.paused()).toBe(0);
   });
 
+  it("skips head events up to the reply seq in the replay (also after a pause); live heads and other parts pass (GH-1192)", () => {
+    const s = new FakeSource();
+    const head = (seq: number): Event => ({ type: "event", sessionId: "s", seq, part: { type: "session_state", id: "session_state", state: "idle" } as never });
+    for (let i = 1; i <= 6; i++) s.log.push(i % 2 ? ev(i) : head(i));
+    s.seq = 6;
+    const { c, sent, send } = conn(FEED_HIGH / 2 + 1);
+    const feeds = createFeeds(c, send);
+    feeds.follow(s, 0, true, 1, 6);
+    // 1 and 3 sent (buffer above HIGH after two events), the feed pauses
+    expect(sent.map((e) => e.seq)).toEqual([1, 3]);
+    c.bufferedAmount = 0;
+    vi.advanceTimersByTime(100);
+    expect(sent.map((e) => e.seq)).toEqual([1, 3, 5]);
+    const live = head(7);
+    s.log.push(live);
+    for (const l of s.listeners) l(live);
+    expect(sent.map((e) => e.seq)).toEqual([1, 3, 5, 7]);
+  });
+
   it("stops above HIGH and resumes below LOW in seq order without a duplicate", () => {
     const s = new FakeSource();
     const { c, sent, send } = conn();

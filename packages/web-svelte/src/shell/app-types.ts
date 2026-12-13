@@ -69,7 +69,7 @@ export interface ConnSlice { // S1, app-connection.svelte.ts
   readonly status: ConnectionStatus; readonly connected: boolean;
   error: string | undefined;
   readonly follows: Follows;
-  readonly views: Record<string, SessionView>; readonly olderLoading: Record<string, boolean>; readonly synced: boolean;
+  readonly views: Record<string, SessionView>; readonly olderLoading: Record<string, boolean>; readonly synced: boolean; readonly syncing: Record<string, boolean>;
   infos: Record<string, SessionInfo>; titles: Record<string, string>; failedTabs: ReadonlySet<string>;
   list: SessionListItem[]; readonly listLoaded: boolean; readonly listCached: boolean; readonly listShown: boolean;
   projects: string[]; readonly recentProjects: RecentProject[];
@@ -98,7 +98,7 @@ export interface ConnSlice { // S1, app-connection.svelte.ts
   forget(sessionId: string, deleted?: boolean): void;
   perform(effects: Effect[]): void;            // 2723-2731: clearMoved and refresh here, notify/offerPush/offerContextBreakdown → app.alerts.effect
   checkUpdate(): Promise<UpdateCheckResult>;   // 2092-2101
-  visualizeRead(path: string, cwd: string): Promise<string>; fileImage(path: string, cwd: string): Promise<string>;
+  visualizeRead(path: string, cwd: string): Promise<string>; fileImage(path: string, cwd: string, sessionId?: string): Promise<string>;
   linksOf(id: string): AgentLinks;             // 2234-2239
   globalKey(): string;                         // accountScopeOf of the global account (3429)
   start(): () => void;                         // 1620-1636 + connectApp 1648-1740; called in app-root $effect
@@ -126,8 +126,8 @@ export interface SendSlice { // S1, app-send.svelte.ts
   optimistic: Record<string, Pending[]>; readonly prompted: ReadonlySet<string>;
   /** Prompts sent while a session's /clear runs (1.5 note: 857), by the session they were typed in. */
   readonly clearQueue: Record<string, { key: string; text: string; images: string[] }[]>;
-  sendPrompt(id: string, text: string, images: string[]): Promise<unknown>; queueRequest<T = unknown>(m: Request): Promise<T>;
-  promptOf(s: SessionInfo, v: SessionView, pend: Pending[] | undefined): (text: string, images: string[]) => Promise<unknown>; // 2438-2450
+  sendPrompt(id: string, text: string, images: string[], cold?: "check" | "compact" | "send"): Promise<unknown>; queueRequest<T = unknown>(m: Request): Promise<T>;
+  promptOf(s: SessionInfo, v: SessionView, pend: Pending[] | undefined): (text: string, images: string[], cold?: "compact" | "send") => Promise<unknown>; // 2438-2450
   flushClearQueue(from: string, to: string): void;
   configure(msg: ConfigureMsg): Promise<void>; respond(requestId: string, answer: PermissionAnswer): Promise<void>;
   answer(requestId: string, answers: Record<string, string>, choices?: Record<string, string[]>): Promise<void>;

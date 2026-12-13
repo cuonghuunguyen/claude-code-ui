@@ -8,7 +8,7 @@
   import { LOCAL_SIDE, type FsDeleteResult, type FsEntry, type FsListResult, type FsPathResult, type FsSearchResult, type GitRepo } from "@claude-ui/protocol";
   import { downloadBlob } from "@web/download.ts";
   import { ancestors, dropPaths, moveFocus, movePaths, pathKey, repoFolders, repoIconText, repoOfPath, searchRows, sortEntries, typeAhead, visibleRows, type DirState, type Editing, type Row, type TreeModel } from "@web/file-tree-model.ts";
-  import { nameSelection, opErrorText, treeMenuSections, type TreeCommand, type TreeMenuEntry, type TreeTarget } from "@web/file-tree-menu.ts";
+  import { downloadErrorText, nameSelection, opErrorText, treeMenuSections, type TreeCommand, type TreeMenuEntry, type TreeTarget } from "@web/file-tree-menu.ts";
   import type { Key } from "@web/i18n.ts";
   import { cn } from "@web/lib/utils";
   import { canOpenSide, externalEntries, externalHow, isExternalId } from "@web/open-external-menu.ts";
@@ -21,7 +21,7 @@
   import { openContextMenuFromKey } from "@web/tab-menu.ts";
   import { dragEntries, ENTRIES_DRAG_TYPE, readTreeDrag, TREE_DRAG_TYPE as DRAG_TYPE } from "@web/tree-drag.ts";
   import { treeClipboard } from "@web/tree-clipboard.ts";
-  import { browserItems, planPaste, rawItems, readFileBlob, runTransfer, type Item, type Progress, type TransferResult } from "@web/transfer.ts";
+  import { browserItems, planPaste, rawItems, readFileBlob, readFolderZip, runTransfer, type Item, type Send, type Progress, type TransferResult } from "@web/transfer.ts";
   import type { RequestError } from "@web/client.ts";
   import FileIcon from "@/components/app/file-icon.svelte";
   import ConfirmDialog from "@/components/app/session-actions-confirm-dialog.svelte";
@@ -368,12 +368,13 @@
     await reveal(r.result.path, true);
   }
 
-  /** Saves a file of an SSH or container Side on this computer. */
+  /** Saves a file of an SSH or container Side on this computer; a folder as `<name>.zip`. */
   async function download(entry: FsEntry) {
     setOpError(undefined);
     busyPath = entry.path;
-    const r = await settle(readFileBlob((m) => client.request(m as never), side, entry.path).then((blob) => downloadBlob(entry.name, blob)));
-    if (!r.ok) setOpError(opErrorText(r.err.code ?? "", r.err.message, entry.name));
+    const send: Send = (m) => client.request(m as never);
+    const r = await settle(entry.isDir ? readFolderZip(send, side, entry.path, entry.name).then((blob) => downloadBlob(`${entry.name}.zip`, blob)) : readFileBlob(send, side, entry.path).then((blob) => downloadBlob(entry.name, blob)));
+    if (!r.ok) setOpError(downloadErrorText(r.err.code ?? "", r.err.message, entry.name));
     busyPath = undefined;
   }
 

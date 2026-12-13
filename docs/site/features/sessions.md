@@ -48,6 +48,8 @@ Shrinks a long session without asking a model to rewrite it (the Engine's own `/
 - In a new session workers of the session move to it and report there. While a turn runs the item is disabled ("Turn running"). In place (Claude Code, OpenCode 1) a running background task disables it too ("Background task running"). For a new session a dialog asks first: the task keeps running in the old session and reports there; the old session opens beside the new one and is archived when the task ends.
 - A progress toast shows while the digest is built and ends with the run, also for a project in a deep folder path. A failure shows **Quick compact failed** with the reason, and no half-made session stays.
 
+**On a cold cache.** A prompt to a session that has been idle past its prompt cache (1 hour on a subscription, 5 minutes with an API key) rewrites the whole context into the cache. When the context is also over 70 %, and the session is idle and has not been compacted since your last prompt, the prompt box can compact in place first (Claude Code, and OpenCode 1 with an Anthropic model). With the setting **Quick compact on a cold cache** on **Ask**, a choice shows above the box: "Cache expired. Quick compact first?" with **Compact and send** and **Send** (Esc sends). Tick **Don't ask again** to turn the pick into the setting. If the compact is busy or fails, the prompt is still sent and the toast gives the reason.
+
 ## Tabs
 
 Right-click a tab for **Close others**, **Pin tab**, **Reveal in sidebar** and more: [Context menus](context-menus). To show two sessions at once, see [Split view](split-view). To close many tabs by rule, see [Clean up](clean-up).

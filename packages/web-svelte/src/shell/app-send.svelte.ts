@@ -41,6 +41,8 @@ export function createSend(app: App): SendSlice {
   /** Prompts sent while a session's /clear runs: they go to the session the tab follows to (or back to this one when the /clear ends without), keyed by the session they were typed in. */
   const clearQueue: Record<string, { key: string; text: string; images: string[] }[]> = {};
   const signalOnly = signalOnlyRune();
+  /** Cold-cache prompts in flight by session: `toast` = the Quick compact progress toast is shown for it. */
+  const coldPending = new Map<string, { toast: boolean }>();
 
   const status = () => app.conn.status;
   const client = () => app.conn.client!;
@@ -80,6 +82,17 @@ export function createSend(app: App): SendSlice {
   watch(
     () => app.conn.views,
     () => void (optimistic = pruneEchoed(optimistic, app.conn.views)),
+  );
+  // A prompt with the cold-cache check turned into a compact (Always): the progress toast shows once the session is compacting.
+  watch(
+    () => app.conn.views,
+    () => {
+      for (const [id, p] of coldPending) {
+        if (p.toast || !app.conn.views[id]?.compacting) continue;
+        p.toast = true;
+        app.ui.setToast(t("app.quickCompact.opening"));
+      }
+    },
   );
   // A closed or replaced new-session tab starts with the defaults next time.
   watch(
@@ -149,22 +162,45 @@ export function createSend(app: App): SendSlice {
   }
 
   /** A prompt of the user to session `id`: the bubble shows at once (GH-133); the daemon's user_text replaces it. */
-  function sendPrompt(id: string, text: string, images: string[]): Promise<unknown> {
+  function sendPrompt(id: string, text: string, images: string[], cold?: "check" | "compact" | "send"): Promise<unknown> {
     // Offline, a request would wait for the reconnect with no feedback; the prompt box keeps the text instead.
     if (status() !== "connected") return Promise.reject(new Error(`the daemon is ${status()}`));
     const key = pendingKey();
     app.conn.follows.sent(id);
     optimistic = { ...optimistic, [id]: addPending(optimistic[id], app.conn.follows.views()[id], { key, text, images }) };
+    // The digest takes a while (a request has no timeout): the Quick compact progress toast shows from the pick, or, for a check that turns into a compact (Always), from the moment the session shows `compacting`.
+    const wait = cold === "check" || cold === "compact" ? { toast: cold === "compact" } : undefined;
+    if (wait) coldPending.set(id, wait);
+    if (wait?.toast) app.ui.setToast(t("app.quickCompact.opening"));
+    let written = false;
+    const settle = () => {
+      if (wait && coldPending.get(id) === wait) coldPending.delete(id);
+    };
     return client()
-      .request<PromptResult | undefined>({ type: "session.prompt", sessionId: id, text, images })
+      .request<PromptResult | undefined>({ type: "session.prompt", sessionId: id, text, images, ...(cold && { cold }) }, { onSent: () => (written = true) })
       .then(
         (r) => {
           // The Engine ran the text as its own command (OpenCode /undo): nothing echoes it, the bubble goes.
-          if (r?.local) optimistic = dropPending(optimistic, id, key);
+          // The daemon held the prompt back (cold cache, Ask): not sent, the prompt box shows the choice.
+          if (r?.local || r?.cold) optimistic = dropPending(optimistic, id, key);
+          // A Quick compact in place ran first, or was refused: the prompt went out either way.
+          const c = r?.compacted;
+          if (c) app.ui.setToast("skipped" in c ? t("app.coldCache.skipped", { reason: c.skipped }) : t("app.coldCache.compacted", { tokens: c.tokens }));
+          else if (wait?.toast) app.ui.closeToast();
+          settle();
           return r;
         },
         (e) => {
+          // The link dropped while the daemon digests: it still sends the prompt after the compact. The bubble stays (its echo replaces it) and the text is not given back, a resend would send it twice.
+          const compacting = !!wait?.toast;
+          settle();
+          // Only when the daemon got the prompt and is compacting for it: it sends after the compact. Else (an offer not shown yet, a request never written) the prompt is not sent: the text goes back.
+          if (written && compacting && !(e as { code?: string }).code && (e as Error).message === "disconnected") {
+            app.ui.setToast(t("app.coldCache.lost"));
+            return undefined;
+          }
           optimistic = dropPending(optimistic, id, key);
+          if (compacting) app.ui.closeToast();
           throw e;
         },
       );
@@ -178,7 +214,7 @@ export function createSend(app: App): SendSlice {
 
   /** The prompt handler of a session pane (App.tsx 2438-2450). */
   function promptOf(s: SessionInfo, v: SessionView, pend: Pending[] | undefined) {
-    return (text: string, images: string[]): Promise<unknown> => {
+    return (text: string, images: string[], cold?: "compact" | "send"): Promise<unknown> => {
       // A quick compact in place runs: the message waits in the daemon's queue and is sent when it ends.
       if (app.asides.compactingIds.has(s.id) || v.compacting) return queueRequest({ type: "session.enqueue", sessionId: s.id, text, images });
       // While the /clear runs the message waits: its bubble shows now, it is sent once the tab follows (or the /clear ends without).
@@ -189,7 +225,8 @@ export function createSend(app: App): SendSlice {
         (clearQueue[s.id] ??= []).push({ key, text, images });
         return Promise.resolve();
       }
-      return sendPrompt(s.id, text, images);
+      // The prompt box asks the daemon to check the cache (it answers with `cold` when Quick compact is worth offering).
+      return sendPrompt(s.id, text, images, cold ?? "check");
     };
   }
 

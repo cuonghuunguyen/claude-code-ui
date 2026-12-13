@@ -1,6 +1,6 @@
 // @module-tag user-visible
 import { describe, expect, it } from "vitest";
-import { nameSelection, opErrorText, treeMenuSections } from "./file-tree-menu.ts";
+import { downloadErrorText, nameSelection, opErrorText, treeMenuSections } from "./file-tree-menu.ts";
 
 const file = { name: "a.ts", path: "/p/a.ts", isDir: false };
 const dir = { name: "src", path: "/p/src", isDir: true };
@@ -36,7 +36,11 @@ describe("treeMenuSections (GH-360)", () => {
     const f = { kind: "file", entry: file, changed: false } as const;
     expect(ids(treeMenuSections(f, false, true, false, true, false, [], true))[3]).toEqual(["download"]);
     expect(ids(treeMenuSections(f, false)).flat()).not.toContain("download");
-    expect(ids(treeMenuSections({ kind: "dir", entry: dir, expanded: false }, false, true, false, true, false, [], true)).flat()).not.toContain("download");
+    const d = ids(treeMenuSections({ kind: "dir", entry: dir, expanded: false }, false, true, false, true, false, [], true));
+    const rn = d.findIndex((s) => s.includes("rename"));
+    expect(d[rn - 1]).toEqual(["download"]);
+    expect(ids(treeMenuSections({ kind: "dir", entry: dir, expanded: false }, false)).flat()).not.toContain("download");
+    expect(ids(treeMenuSections({ kind: "root" }, false, true, false, true, false, [], true)).flat()).not.toContain("download");
   });
 });
 
@@ -58,6 +62,15 @@ describe("cut, copy, paste (GH-555)", () => {
     expect(opErrorText("too_many", "m", "a")).toContain("10,000");
     expect(opErrorText("into_itself", "m", "a")).toContain("itself");
     expect(opErrorText("conflict", "m", "a")).toContain("changed");
+  });
+});
+
+describe("downloadErrorText (GH-1180)", () => {
+  it("too large and too many say nothing was saved; other codes keep their text", () => {
+    expect(downloadErrorText("too_large", "m", "a")).toContain("download");
+    expect(downloadErrorText("too_large", "m", "a")).not.toContain("duplicate");
+    expect(downloadErrorText("too_many", "m", "a")).toContain("nothing was saved");
+    expect(downloadErrorText("not_found", "m", "a.ts")).toBe("“a.ts” no longer exists.");
   });
 });
 

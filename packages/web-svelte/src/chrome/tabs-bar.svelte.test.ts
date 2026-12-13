@@ -335,7 +335,7 @@ describe("phone switcher", () => {
     expect(sw.querySelector(".truncate")!.textContent!.trim()).toBe("Refactor");
     expect(sw.querySelector(".ml-auto")!.textContent).toBe("5");
     await open();
-    expect(rows().map((r) => r.textContent!.replace(/\s+/g, " ").trim())).toEqual(["Fix login web running", "Docs docs needs input", "A Refactor api unread", "A Old api closed", "New session"]);
+    expect(rows().map((r) => r.textContent!.replace(/\s+/g, " ").trim())).toEqual(["Fix login web", "Docs docs", "A Refactor api unread", "A Old api closed", "New session"]);
     // The select commits a pick on the pointer release.
     rows()[1]!.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, cancelable: true, button: 0, pointerType: "mouse" }));
     await wait();

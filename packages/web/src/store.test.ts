@@ -1,7 +1,7 @@
 // @module-tag user-visible
 import { describe, expect, it } from "vitest";
 import { partHash, type Event, type Part } from "@claude-ui/protocol";
-import { applyEvent, emptySession, hitKey, quickCompactGate, partOf, shownState, tabState, wholeParts, withoutResultText, lastTextOf, stepCountOf, withArtifacts, withEdits, withPage, withSubscribe, knownOf, MISSING_REFS, type SessionView } from "./store.ts";
+import { applyEvent, emptySession, hitKey, quickCompactGate, partOf, shownState, tabState, wholeParts, withoutResultText, lastTextOf, stepCountOf, withArtifacts, withEdits, withPage, withSubscribe, withHeads, knownOf, MISSING_REFS, type SessionView } from "./store.ts";
 import type { SessionInfo, Snapshot } from "@claude-ui/protocol";
 
 const ev = (seq: number, part: Part): Event => ({ type: "event", sessionId: "s", seq, part });
@@ -565,5 +565,22 @@ describe("knownOf (GH-771)", () => {
   it("an empty view gives no entries; an aux part also loaded is listed once", () => {
     expect(knownOf(emptySession())).toEqual([]);
     expect(knownOf(viewOf(["a"], ["a"]))).toHaveLength(1);
+  });
+});
+
+describe("withHeads (GH-1192)", () => {
+  const todos: Part = { type: "todo_update", id: "todo_update", items: [{ content: "one", status: "pending" }] };
+  it("applies the heads without moving lastSeq, so the replay after it still applies; a replayed rewind does not drop the todos the heads set again", () => {
+    let s = { ...emptySession(), lastSeq: 5 };
+    const heads = [ev(18, todos), ev(19, { type: "session_state", id: "st", state: "running" })];
+    s = withHeads(s, heads, 3);
+    expect([s.state, s.lastSeq, s.attentionSeq, s.todos.length]).toEqual(["running", 5, 3, 1]);
+    s = applyEvent(s, ev(6, text("a", "x", false)));
+    s = applyEvent(s, ev(7, { type: "rewind", id: "r", userMessageId: "nope" }));
+    expect(s.todos).toEqual([]);
+    s = withHeads(s, heads, 3);
+    expect(s.todos).toHaveLength(1);
+    expect(s.lastSeq).toBe(7);
+    expect(s.order).toEqual(["a"]);
   });
 });

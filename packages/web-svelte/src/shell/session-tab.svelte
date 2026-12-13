@@ -54,6 +54,7 @@
   onOpenSession={(sid) => app.ws.open(sid)}
   onLoadOlder={(opts) => app.conn.follows.loadOlder(s.id, opts)}
   loadingOlder={!!app.conn.olderLoading[s.id]}
+  syncing={!!app.conn.syncing[s.id]}
   onStopRun={(subagentId) => request({ type: "session.stopSubagent", sessionId: s.id, subagentId })}
   onBackgroundShell={(toolUseId) => request({ type: "session.backgroundShell", sessionId: s.id, toolUseId })}
   canMoveInline={engineOf(s) === "claude"}
@@ -75,6 +76,7 @@
   onEffort={(effort) => app.send.configure({ type: "session.setEffort", sessionId: s.id, effort })}
   onUpload={app.send.upload(() => ({ sessionId: s.id }), s.cwd)}
   onPrompt={app.send.promptOf(s, v, pend)}
+  onColdSetting={(mode) => void request({ type: "settings.set", patch: { sessions: { coldCacheCompact: mode } } }).catch((e) => (app.conn.error = (e as Error).message))}
   onBash={(command) => (app.conn.connected ? (tipCommitInChanges(command, v), request({ type: "session.bash", sessionId: s.id, command })) : Promise.reject(down()))}
   onQueue={(text, images) => app.send.queueRequest({ type: "session.enqueue", sessionId: s.id, text, images })}
   onDequeue={(itemId) => app.send.queueRequest<{ text: string; images: string[]; bash?: boolean }>({ type: "session.dequeue", sessionId: s.id, itemId })}
@@ -84,7 +86,7 @@
   onRewindPreview={(userMessageId) => request<RewindPreview>({ type: "session.rewindPreview", sessionId: s.id, userMessageId })}
   onRewind={(userMessageId, mode) => request({ type: "session.rewind", sessionId: s.id, userMessageId, mode })}
   onMedia={(partId, index) => request<MediaResult>({ type: "session.media", sessionId: s.id, partId, index }).then((r) => r.dataUrl)}
-  onFileImage={(path, cwd) => app.conn.fileImage(path, cwd)}
+  onFileImage={(path, cwd) => app.conn.fileImage(path, cwd, s.id)}
   onArtifactPreview={(partId) => request<ArtifactPreviewResult>({ type: "artifact.preview", sessionId: s.id, partId })}
   onArtifactTab={(partId) => (app.paneTab.openArtifactTab(s.id, partId), offer("artifactsPane", { artifacts: sessionArtifacts(app.conn.follows.views()[s.id] ?? v).length, paneSeen: recSeen("artifactsPane") > 0 }, () => app.panels.showArtifacts(s.id)))}
   onRespond={(requestId, answer) => app.send.respond(requestId, answer)}

@@ -48,6 +48,8 @@ Thu gọn một phiên dài mà không nhờ model viết lại (`/compact` củ
 - Ở phiên mới, worker của phiên chuyển sang đó và báo cáo ở đó. Khi một lượt đang chạy, mục bị tắt ("Lượt đang chạy"). Tại chỗ (Claude Code, OpenCode 1), một tác vụ nền đang chạy cũng tắt nó ("Tác vụ nền đang chạy"). Với phiên mới, một hộp thoại hỏi trước: tác vụ tiếp tục chạy ở phiên cũ và báo cáo ở đó; phiên cũ mở cạnh phiên mới và được lưu trữ khi tác vụ kết thúc.
 - Toast tiến trình hiện khi digest đang được tạo và kết thúc cùng lúc với tác vụ, cả với dự án nằm trong đường dẫn thư mục sâu. Khi lỗi, hiện **Nén nhanh thất bại** kèm lý do, và không để lại phiên tạo dở.
 
+**Khi cache nguội.** Prompt gửi vào phiên đã nghỉ quá thời gian prompt cache (1 giờ với gói thuê bao, 5 phút với API key) sẽ ghi lại toàn bộ context vào cache. Khi context cũng trên 70 %, phiên đang rảnh và chưa được nén kể từ prompt trước của bạn, ô nhập có thể nén tại chỗ trước (Claude Code, và OpenCode 1 với model Anthropic). Với cài đặt **Nén nhanh khi cache nguội** ở **Hỏi**, một lựa chọn hiện phía trên ô: "Cache đã hết hạn. Nén nhanh trước?" với **Nén rồi gửi** và **Gửi** (Esc là Gửi). Chọn **Không hỏi lại** để biến lựa chọn thành cài đặt. Nếu việc nén bận hoặc lỗi, prompt vẫn được gửi và toast nêu lý do.
+
 ## Tab {#tabs}
 
 Bấm chuột phải vào tab để có **Đóng các tab khác**, **Ghim tab**, **Hiện trong thanh bên** và nhiều mục khác: [Menu ngữ cảnh](/vi/features/context-menus). Để hiện hai phiên cùng lúc, xem [Chia màn hình](/vi/features/split-view). Để đóng nhiều tab theo quy tắc, xem [Dọn dẹp](/vi/features/clean-up).

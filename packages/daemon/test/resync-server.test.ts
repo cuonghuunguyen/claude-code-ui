@@ -1,5 +1,5 @@
 // @module-tag user-visible
-// GH-767: incremental resync on a real daemon: session.list versions, the send feed with backpressure, the background gap snapshot.
+// GH-767: incremental resync on a real daemon: session.list versions, the send feed with backpressure, the long-gap snapshot and the catch-up replay (GH-1192).
 import { EventEmitter } from "node:events";
 import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
@@ -10,17 +10,14 @@ import WebSocket from "ws";
 import type { Event, ServerMessage } from "@claude-ui/protocol";
 import { TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL } from "@claude-ui/protocol";
 import { FEED_HIGH } from "../src/feed.ts";
-import { createDaemon, REPLAY_MAX_EVENTS } from "../src/server.ts";
-
-expect(REPLAY_MAX_EVENTS).toBe(500);
-/** The test daemon's limit: a few turns pass it. */
-const GAP = 12;
+import { HEAD_PART_TYPES, PAGE_TURNS } from "@claude-ui/protocol";
+import { createDaemon } from "../src/server.ts";
 import { fakeQuery } from "./fake-query.ts";
 
 const webRoot = realpathSync(mkdtempSync(join(tmpdir(), "resync-")));
 writeFileSync(join(webRoot, "index.html"), "<h1>app</h1>");
 const token = "t0ken-for-tests_abcdefghijklmnopqrstuvwxyz0";
-const daemon = createDaemon({ webRoot, roots: [webRoot], query: fakeQuery as never, token, replayMaxEvents: GAP, modelListWaitMs: 0, opencode: { listWaitMs: 200 }, history: { listSessions: (async () => []) as never, getSessionInfo: (async () => undefined) as never, getSessionMessages: (async () => []) as never }, uploadDir: join(mkdtempSync(join(tmpdir(), "resync-up-")), "uploads") });
+const daemon = createDaemon({ webRoot, roots: [webRoot], query: fakeQuery as never, token, modelListWaitMs: 0, opencode: { listWaitMs: 200 }, history: { listSessions: (async () => []) as never, getSessionInfo: (async () => undefined) as never, getSessionMessages: (async () => []) as never }, uploadDir: join(mkdtempSync(join(tmpdir(), "resync-up-")), "uploads") });
 await new Promise<void>((r) => daemon.listen(0, "127.0.0.1", r));
 const { port } = daemon.address() as AddressInfo;
 afterAll(() => void daemon.close());
@@ -138,50 +135,63 @@ describe("send feed", () => {
   });
 });
 
-describe("background resubscribe with a large gap", () => {
-  /** A session with more than GAP logged events, and the client that drove it. */
+describe("resubscribe after a gap (GH-1192)", () => {
+  /** A session with more turns than a page holds, and the client that drove it. */
   async function longSession() {
     const c = await client();
     const id = (await c.request({ type: "session.create", cwd: webRoot })).result.session.id as string;
     const sub = await c.request({ type: "session.subscribe", sessionId: id, sinceSeq: 0 });
     const epoch = sub.result.logEpoch as string;
     const events = () => c.inbox.filter((m) => m.type === "event" && (m as Event).sessionId === id) as Event[];
-    // The log holds fewer events than were sent (a streamed part keeps its first and latest): ask the daemon whether the gap from seq 1 passed the limit.
-    const probe = virtual();
-    const longGap = async () => {
-      const r = await probe.request({ type: "session.subscribe", sessionId: id, sinceSeq: 1, logEpoch: epoch, paged: true, background: true });
-      await probe.request({ type: "session.unsubscribe", sessionId: id });
-      return !!r.result.snapshot;
-    };
-    for (let n = 1; !(events().length > GAP && (await longGap())); n++) {
+    for (let n = 1; n <= PAGE_TURNS + 2; n++) {
       await c.request({ type: "session.prompt", sessionId: id, text: `turn ${n}` });
       await idle(events, n);
     }
-    return { c, id, epoch, last: events().at(-1)!.seq };
+    return { c, id, epoch, events, last: events().at(-1)!.seq };
   }
 
-  it("a background resubscribe more than the limit behind gets the snapshot and no replay; a shown one or a short gap keeps the replay", async () => {
-    const { c, id, epoch, last } = await longSession();
+  it("a gap of more than a page gets the latest page and no replay, shown or background; a gap inside the page replays with the current heads", async () => {
+    const { c, id, epoch, events, last } = await longSession();
     const v = virtual();
     const sub = (extra: object, since = 1) => v.request({ type: "session.subscribe", sessionId: id, sinceSeq: since, logEpoch: epoch, paged: true, ...extra });
-    const bg = await sub({ background: true });
-    expect(bg.result.snapshot).toBeDefined();
-    expect(bg.result.seq).toBe(last);
-    await new Promise((r) => setTimeout(r, 100));
-    expect(v.events(id)).toHaveLength(0);
-    await v.request({ type: "session.unsubscribe", sessionId: id });
-    const shown = await sub({});
-    expect(shown.result.snapshot).toBeUndefined();
-    await vi.waitFor(() => expect(v.events(id).length).toBeGreaterThan(GAP));
-    expect(v.events(id)[0]!.seq).toBeGreaterThan(1);
-    await v.request({ type: "session.unsubscribe", sessionId: id });
-    v.sent.length = 0;
-    const near = await sub({ background: true }, last - 5);
+    for (const extra of [{ background: true }, {}]) {
+      const long = await sub(extra);
+      expect(long.result.snapshot).toBeDefined();
+      expect(long.result.catchUp).toBeUndefined();
+      expect(long.result.seq).toBe(last);
+      await new Promise((r) => setTimeout(r, 100));
+      expect(v.events(id)).toHaveLength(0);
+      await v.request({ type: "session.unsubscribe", sessionId: id });
+    }
+    // A gap inside the latest page: the replay, with the latest heads in the reply and the superseded ones left out.
+    const since = events().at(-8)!.seq;
+    const near = await sub({}, since);
     expect(near.result.snapshot).toBeUndefined();
-    // At most 5 (a replaced streamed event leaves a gap in the seqs), all after the cursor.
-    await vi.waitFor(() => expect(v.events(id).length).toBeGreaterThan(0));
-    expect(v.events(id).length).toBeLessThanOrEqual(5);
-    expect(v.events(id).every((e) => e.seq > last - 5)).toBe(true);
+    const { heads, attentionSeq, replayTo } = near.result.catchUp;
+    expect(heads.some((h: Event) => h.part.type === "session_state" && (h.part as { state: string }).state === "idle")).toBe(true);
+    expect(attentionSeq).toBeGreaterThan(0);
+    await vi.waitFor(() => expect(v.events(id).some((e) => e.seq === replayTo)).toBe(true));
+    const replayed = v.events(id);
+    expect(replayed.every((e) => e.seq > since && !HEAD_PART_TYPES.has(e.part.type))).toBe(true);
+    expect(replayTo).toBe(replayed.at(-1)!.seq);
+    expect(replayTo).toBeLessThanOrEqual(near.result.seq);
+    // Nothing to replay: the end is the client's own seq.
+    await v.request({ type: "session.unsubscribe", sessionId: id });
+    const none = await sub({}, last);
+    expect(none.result.catchUp.replayTo).toBe(last);
+    // A client that does not ask for pages keeps the plain replay (no catch-up).
+    await v.request({ type: "session.unsubscribe", sessionId: id });
+    expect((await sub({ paged: false }, since)).result.catchUp).toBeUndefined();
+    c.ws.close();
+  });
+
+  it("live events after the reply are sent, head events included", async () => {
+    const { c, id, epoch, last } = await longSession();
+    const v = virtual();
+    const r = await v.request({ type: "session.subscribe", sessionId: id, sinceSeq: last - 3, logEpoch: epoch, paged: true });
+    expect(r.result.catchUp).toBeDefined();
+    await c.request({ type: "session.prompt", sessionId: id, text: "live" });
+    await vi.waitFor(() => expect(v.events(id).some((e) => e.seq > r.result.seq && e.part.type === "session_state")).toBe(true), { timeout: 10_000 });
     c.ws.close();
   });
 });

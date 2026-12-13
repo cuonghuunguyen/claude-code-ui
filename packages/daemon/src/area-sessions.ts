@@ -10,6 +10,7 @@ import type { DaemonContext } from "./daemon-context.ts";
 import type { Area, Connection, Handlers, Msg, Respond } from "./dispatch.ts";
 import type { ArtifactAsset } from "./artifact-preview.ts";
 import { checkCarry, checkPoint, newPoint, openOf, pointFrame, total as discussionsTotal } from "./discussions.ts";
+import { coldOffer, lifetimeOverride, type ColdFacts, type ColdOffer } from "./cold-cache.ts";
 import { checkSet, find as findMark, total as marksTotal, upsert as upsertMark } from "./back-marks.ts";
 import { transcriptFile } from "./claude-catalogue.ts";
 import { searchTranscripts } from "./content-search.ts";
@@ -30,9 +31,6 @@ import { MEDIA_CHUNK, MEDIA_TTL_MS } from "./media.ts";
 type DiscussionType = `discussion.${"point" | "done" | "outcome" | "skip" | "deletePoint" | "end" | "cancelSend" | "cancel" | "update"}`;
 const REWIND_MODES: RewindMode[] = ["code", "conversation", "both"];
 
-/** A background resubscribe that is behind by more events than this gets the snapshot (last page) instead of the replay (GH-767). */
-export const REPLAY_MAX_EVENTS = 500;
-
 /** The reply field with the folders of the session's plan files (a side's own reply carries its own). */
 const planDirsOf = (s: object) => {
   const dirs = (s as { planDirs?: () => string[] | undefined }).planDirs?.();
@@ -51,7 +49,7 @@ function parseKnown(v: unknown): Map<string, string> | undefined | null {
   return out;
 }
 
-export type SessionsAreaContext = Pick<DaemonContext, "sessions" | "findSession" | "restoreRefusal" | "locate" | "titleOf" | "list" | "listVersions" | "sessionIds" | "catalogues" | "rememberEngine" | "rememberLastUsed" | "addProject" | "projects" | "allowed" | "inside" | "refused" | "isRemoving" | "deleting" | "uploads" | "firstSend" | "localFiles" | "localFilesCache" | "mirror" | "holds" | "unhold" | "queue" | "sendPrompt" | "runBash" | "autoContinue" | "compactArchive" | "briefDropped" | "briefFailed" | "updateDiscussion" | "endDiscussion" | "cancelDiscussionSend" | "discussionSendTaken" | "dropDiscussionItem" | "outcomeDropped" | "startOutcome" | "startBrief" | "dropQueuedBrief" | "asideOf" | "settings" | "saveSettings" | "orchestration" | "deleteSessionById" | "appSettings" | "broadcast" | "broadcastSettings" | "clock" | "perfMon" | "logEpoch" | "media" | "checkArtifact" | "readArtifactPiece" | "scratchpadRoot" | "within" | "transcripts" | "transcriptCwd" | "sessionCwd" | "projectsDir" | "port"> & { opts: Pick<DaemonContext["opts"], "attached" | "replayMaxEvents"> };
+export type SessionsAreaContext = Pick<DaemonContext, "sessions" | "findSession" | "restoreRefusal" | "locate" | "titleOf" | "list" | "listVersions" | "sessionIds" | "catalogues" | "rememberEngine" | "rememberLastUsed" | "addProject" | "projects" | "allowed" | "inside" | "refused" | "isRemoving" | "deleting" | "uploads" | "firstSend" | "localFiles" | "localFilesCache" | "mirror" | "holds" | "unhold" | "queue" | "sendPrompt" | "runBash" | "autoContinue" | "compactArchive" | "briefDropped" | "briefFailed" | "updateDiscussion" | "endDiscussion" | "cancelDiscussionSend" | "discussionSendTaken" | "dropDiscussionItem" | "outcomeDropped" | "startOutcome" | "startBrief" | "dropQueuedBrief" | "asideOf" | "settings" | "saveSettings" | "orchestration" | "deleteSessionById" | "appSettings" | "broadcast" | "broadcastSettings" | "clock" | "perfMon" | "logEpoch" | "media" | "checkArtifact" | "readArtifactPiece" | "scratchpadRoot" | "within" | "transcripts" | "transcriptCwd" | "sessionCwd" | "projectsDir" | "port"> & { opts: Pick<DaemonContext["opts"], "attached"> };
 
 export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): Area<SessionsTypes> {
   const { sessions, findSession, restoreRefusal, locate, titleOf, list, listVersions, sessionIds, catalogues, rememberEngine, rememberLastUsed, addProject, projects, allowed, inside, refused, isRemoving, deleting, uploads, firstSend, localFiles, localFilesCache, mirror, holds, unhold, queue, sendPrompt, runBash, autoContinue, compactArchive, briefDropped, briefFailed, updateDiscussion, endDiscussion, cancelDiscussionSend, discussionSendTaken, dropDiscussionItem, outcomeDropped, startOutcome, startBrief, dropQueuedBrief, asideOf, settings, saveSettings, orchestration, deleteSessionById, appSettings, broadcast, broadcastSettings, clock, perfMon, logEpoch, media, checkArtifact, readArtifactPiece, scratchpadRoot, within, transcripts, transcriptCwd, sessionCwd, projectsDir, port, opts } = ctx;
@@ -172,22 +170,22 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
       // `known` (part hashes the page holds) only shrinks a snapshot reply: refs for the parts it already has (GH-771).
       const snapshotOf = (f: string | undefined) => (known ? s.snapshot(f, known) : s.snapshot(f));
       let snap = msg.paged === true && since === 0 ? snapshotOf(from) : undefined;
-      // A background view far behind (a reconnect after a long gap) takes the snapshot too when the page is clearly smaller than the gap (GH-767; a page is at
-      // most PAGE_PARTS parts, but one giant turn comes whole, where the replay is the cheaper one). A shown tab keeps the replay (its scroll position).
-      if (!snap && msg.paged === true && !shown && since > 0) {
-        const gap = s.countAfter(since);
-        if (gap > (opts.replayMaxEvents ?? REPLAY_MAX_EVENTS)) {
-          const page = snapshotOf(from);
-          if (page.snapshot.page.parts.length * 2 < gap) snap = page;
-        }
+      // A paged view far behind (a reconnect after a long gap), shown or background, gets the latest page instead of the replay when that page does not
+      // reach back to the client's last seq: the gap holds more than a page of turns (GH-1192). A giant current turn (the page starts before `since`) replays.
+      if (!snap && msg.paged === true && since > 0 && s.countAfter(since) > 0) {
+        const latest = s.latestPageStart();
+        if (latest.older && latest.pos > since) snap = snapshotOf(undefined);
       }
       if (snap) {
         r.reply({ logEpoch, seq: snap.seq, session: s.info(), title: title!, snapshot: snap.snapshot, ...planDirsOf(s) });
         const stop = feeds.follow(s, snap.seq, shown, order);
         return keep(stop, mirror(s));
       }
-      r.reply({ logEpoch, seq: s.seq(), session: s.info(), title: title!, ...planDirsOf(s) });
-      const stop = feeds.follow(s, since, shown, order);
+      // A replay of a paged resubscribe: the latest heads go in the reply and the replay skips the superseded ones (GH-1192).
+      const seq = s.seq();
+      const catchUp = msg.paged === true && since > 0 ? { ...s.heads(), replayTo: s.replayEnd(since, seq) } : undefined;
+      r.reply({ logEpoch, seq, session: s.info(), title: title!, ...(catchUp && { catchUp }), ...planDirsOf(s) });
+      const stop = feeds.follow(s, since, shown, order, catchUp ? seq : 0);
       return keep(stop, mirror(s));
     } finally {
       span.end();
@@ -255,19 +253,63 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     unsubscribes.delete(msg.sessionId);
     return r.reply({});
   };
+  /** The facts `coldOffer` reads, of one session (docs/spec.md "Quick compact" › "Cold cache"). */
+  const coldFacts = async (s: Session): Promise<ColdFacts> => {
+    const engine = await catalogues.ownerOf(s.id, s)?.coldCache?.(s).catch(() => undefined);
+    const usage = s.contextUsage();
+    return {
+      inPlace: !!engine && !!s.info().capabilities?.quickCompactInPlace,
+      block: s.compactBlock() ?? (queue.items(s.id).length ? "Queued input" : undefined),
+      idleSince: s.idleSince(),
+      lifetimeMs: lifetimeOverride() ?? engine?.lifetimeMs,
+      ...(usage && { usage }),
+      window: engine?.window ?? 200_000,
+      boundary: s.compactedSincePrompt(),
+      coordinator: orchestration.waitingOnWorkers(s.id),
+    };
+  };
+  /** Quick compact in place, then the held prompt: every outcome ends in the send, the prompt is never lost. */
+  const compactThenSend = async (s: Session, text: string, images: string[], out: PromptResult) => {
+    let skipped: string | undefined;
+    const catalogue = catalogues.ownerOf(s.id, s);
+    try {
+      const res = catalogue ? await catalogue.quickCompact(s, { inPlaceOnly: true }) : { unavailable: "no engine for the session" };
+      if ("unavailable" in res) skipped = res.unavailable;
+      else out.compacted = { tokens: res.tokens, summarised: res.summarised };
+    } catch (e) {
+      skipped = (e as Error).message;
+    }
+    if (skipped !== undefined) out.compacted = { skipped };
+    return sendPrompt(s, text, images, undefined, out);
+  };
   const prompt = async (msg: Msg<"session.prompt">, r: Respond) => {
     const s = await find(r, msg.sessionId);
     if (!s) return;
-    autoContinue.cancel(s.id);
     const images = msg.images ?? [];
     if (!Array.isArray(images) || !images.every((i) => imageBlock(i)))
       return r.fail("bad_images", "images must be base64 data URLs of type png, jpeg, gif or webp");
     if (typeof msg.text !== "string" || (!msg.text.trim() && !images.length)) return r.fail("bad_prompt", "empty prompt");
+    const cold = msg.cold === "check" || msg.cold === "compact" || msg.cold === "send" ? msg.cold : undefined;
+    // Before anything is cancelled: an offered prompt is not sent yet, the user may still decide.
+    let compact = false;
+    let refused: string | undefined;
+    let offer: ColdOffer | undefined;
+    if (cold === "compact" || (cold === "check" && appSettings.get().sessions.coldCacheCompact !== "never")) {
+      const d = coldOffer(await coldFacts(s), clock(), cold === "compact");
+      // The user asked for the compact but it cannot run now: the prompt goes out and says why.
+      if ("no" in d) refused = cold === "compact" ? d.no : undefined;
+      else {
+        if (cold === "check" && appSettings.get().sessions.coldCacheCompact === "ask") offer = d;
+        else compact = true;
+      }
+    }
+    if (offer) return r.reply({ cold: offer } satisfies PromptResult);
+    autoContinue.cancel(s.id);
     // The user went on working in a compacted source: archiving it later would surprise.
     compactArchive.cancel(s.id);
     const { err, reply } = await sendOnce(firstSend, s.id, msg.once, async () => {
-      const out: PromptResult = {};
-      const e = await sendPrompt(s, msg.text, images, undefined, out);
+      const out: PromptResult = refused !== undefined ? { compacted: { skipped: refused } } : {};
+      const e = compact ? await compactThenSend(s, msg.text, images, out) : await sendPrompt(s, msg.text, images, undefined, out);
       // A refused prompt keeps a usage-limit pause.
       if (!e) queue.release(s.id);
       return { err: e, reply: out };

@@ -98,4 +98,24 @@ describe("SessionPane", () => {
     expect(bubble.textContent).toContain("typed");
     expect(q('[data-testid="thinking"]')).toBeTruthy();
   });
+
+  it("shows the Syncing status after 300 ms of catch-up and removes it when the catch-up ended (GH-1192)", async () => {
+    vi.useFakeTimers();
+    try {
+      await show({ view: view(turn), syncing: true });
+      expect(q('[role="status"]')).toBeTruthy(); // the live region is always there
+      expect(q('[data-testid="session-syncing"]')).toBeNull(); // a short catch-up shows nothing
+      vi.advanceTimersByTime(300);
+      flushSync();
+      expect(q('[data-testid="session-syncing"]')!.textContent).toContain("Syncing");
+      unmount(app!);
+      app = undefined;
+      await show({ view: view(turn), syncing: false });
+      vi.advanceTimersByTime(1000);
+      flushSync();
+      expect(q('[data-testid="session-syncing"]')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

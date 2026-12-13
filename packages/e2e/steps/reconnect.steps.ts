@@ -35,3 +35,8 @@ When("the connection to the daemon is back", async ({ page }) => {
 Then("the shown reply has its last word", async ({ page }) => {
   await expect(page.locator('[data-testid="assistant-text"]:visible').last()).toContainText(/done/i, { timeout: 15_000 });
 });
+
+// GH-1192: the "Syncing" status shows while the missed events are on their way and is gone once they were applied.
+Then("the session shows no syncing indicator", async ({ page }) => {
+  await expect(page.locator('[data-testid="session-syncing"]')).toHaveCount(0, { timeout: 15_000 });
+});
