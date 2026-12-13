@@ -1,4 +1,4 @@
-// The transcript and the action the auto mode classifier reads (GH-1195), as JSONL it treats as data. One JSON.stringify'd record per line: an embedded newline is
+// The transcript and the action the auto mode classifier reads (GH-1195), as JSONL it treats as data. One JSON.stringify'd record per line (a user text is `{"user": …}`, a tool call `{"tool": name, "input": …}`: a tool named `user` cannot look like a user record): an embedded newline is
 // escaped, so a user text or a command can never forge a second record. Only user text and the *inputs* of the main agent's tool calls go in: never assistant text,
 // tool output or a subagent's steps. Built from the session's parts (the daemon's own part index), so both OpenCode adapters share it.
 import { ORCHESTRATION_KEEPWARM, ORCHESTRATION_NOTICE, type Part } from "@claude-ui/protocol";
@@ -87,7 +87,7 @@ export function encodeTranscript(parts: readonly TranscriptPart[], o: { budget?:
   for (const p of parts.slice(-MAX_RECORDS)) {
     if (p.type === "user_text") {
       if (!p.parentId && !isDaemonText(p.text)) records.push(JSON.stringify({ user: truncate(p.text, RECORD_CHARS) }));
-    } else if (!p.parentId) records.push(JSON.stringify({ [p.tool]: projectCall(p.tool, p.input) }));
+    } else if (!p.parentId) records.push(JSON.stringify({ tool: p.tool, input: projectCall(p.tool, p.input) }));
   }
   return truncateRecords(records, o.budget).join("\n");
 }

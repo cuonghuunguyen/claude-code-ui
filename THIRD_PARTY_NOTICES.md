@@ -40,7 +40,20 @@ For a Docker container, claude-code-ui downloads these on the user's computer, c
 - google-gemini/gemini-cli @ aeb6c04b093eb00c33585ba587c4889ae4c5e957 (https://github.com/google-gemini/gemini-cli)
 - openai/codex @ c0cc9fc820f62e4dbdde68214dd6d792d6c8a7ee (https://github.com/openai/codex)
 
-The text is changed from the originals (categories regrouped, examples reworded and extended), as the header of the file says. Apache License 2.0: https://www.apache.org/licenses/LICENSE-2.0
+Copyright holders: Google LLC (gemini-cli) and OpenAI (codex). The text is changed from the originals (categories regrouped, examples reworded and extended), as the header of the file says.
+
+Notices (Apache License 2.0 §4(d)): google-gemini/gemini-cli has no NOTICE file at that commit. openai/codex has this NOTICE file at that commit, reproduced here verbatim (its Ratatui lines concern code of codex that is not used here):
+
+```
+OpenAI Codex
+Copyright 2025 OpenAI
+
+This project includes code derived from [Ratatui](https://github.com/ratatui/ratatui), licensed under the MIT license.
+Copyright (c) 2016-2022 Florian Dehau
+Copyright (c) 2023-2025 The Ratatui Developers
+```
+
+Both projects are licensed under the Apache License 2.0; its text is the one given under "The Apache License 2.0 text of Tokyo Night" below (the license text is the same for every Apache-2.0 work).
 
 ## OpenCode
 

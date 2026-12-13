@@ -16,6 +16,7 @@ import { createProjects } from "../src/projects.ts";
 import { createSettings } from "../src/settings.ts";
 import { createDaemon } from "../src/server.ts";
 import { mcpName, type Rule } from "../src/opencode-engine.ts";
+import { classifierDir } from "../src/opencode-auto-mode.ts";
 import { markdownStylePluginDir, markdownStyleSystem } from "../src/markdown-style.ts";
 import { visualizePluginDir, visualizeSystem } from "../src/visualize.ts";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -23,7 +24,7 @@ import { calls, fakeQuery } from "./fake-query.ts";
 import { DETACHED_RESULT } from "../src/coordinator-question.ts";
 
 // Auto mode's classifier call (oneShot1) is faked here (the e2e scenario covers the real call, GH-1195).
-const classifier = vi.hoisted(() => ({ reply: undefined as undefined | (() => string), calls: [] as { text: string; system: string; title?: string; model: string }[] }));
+const classifier = vi.hoisted(() => ({ reply: undefined as undefined | (() => string | Promise<string>), calls: [] as { text: string; system: string; title?: string; model: string; cwd: string }[] }));
 vi.mock("../src/opencode-oneshot.ts", async (orig) => {
   const actual = await orig<typeof import("../src/opencode-oneshot.ts")>();
   return { ...actual, oneShot1: (...a: Parameters<typeof actual.oneShot1>) => (classifier.reply ? (classifier.calls.push(a[1]), Promise.resolve(classifier.reply())) : actual.oneShot1(...a)) };
@@ -385,6 +386,8 @@ describe("OpenCode prompting", { timeout: TEST_MS }, () => {
     }
     expect(classifier.calls).toHaveLength(1);
     expect(classifier.calls[0]).toMatchObject({ model: "deepseek/flash", title: "Auto mode", system: expect.stringContaining("# Default block") });
+    expect(classifier.calls[0]!.cwd).toBe(classifierDir());
+    expect(classifier.calls[0]!.cwd).not.toBe(d.project);
     expect(classifier.calls[0]!.text).toContain('{"user":"run ls"}');
   });
 
@@ -1631,6 +1634,23 @@ describe("OpenCode orchestration", { timeout: TEST_MS }, () => {
     await until(() => !!s.find("permission_request"));
     expect(s.last("call_ws")).toMatchObject({ type: "tool_call", tool: "mcp__orchestration__worker_start" });
     expect(s.find("permission_request")).toMatchObject({ tool: "mcp__orchestration__worker_start", suggestions: [], title: expect.stringMatching(/^Start OpenCode worker w2 in config mode/) });
+  });
+
+  it("Auto mode on OpenCode 1: leaving Auto mode while the classifier runs shows the card; an allow verdict then answers nothing (GH-1195)", async () => {
+    let release!: (v: string) => void;
+    classifier.reply = () => new Promise<string>((r) => (release = r));
+    classifier.calls.length = 0;
+    cleanups.push(() => (classifier.reply = undefined));
+    const d = await boot({ script: ["bash"] });
+    await d.ok({ type: "settings.set", patch: { opencode: { autoModel: "deepseek/flash" } } });
+    const s = await d.open();
+    await d.ok({ type: "session.setPermissionMode", sessionId: s.id, mode: "auto" });
+    await s.prompt("run ls");
+    await until(() => classifier.calls.length === 1);
+    await d.ok({ type: "session.setPermissionMode", sessionId: s.id, mode: "default" });
+    release("<block>no</block><reason>fine</reason>");
+    await until(() => !!s.find("permission_request"));
+    expect(d.requests("POST", /\/permission\/.*\/reply/)).toEqual([]);
   });
 
   it("in Auto mode worker_start keeps the user's card (the classifier is never asked) and an OpenCode worker of an auto session starts in auto (GH-1195)", async () => {

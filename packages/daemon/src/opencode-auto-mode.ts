@@ -1,6 +1,9 @@
 // OpenCode auto mode (GH-1195, docs/spec.md "OpenCode engine" › Auto mode): the daemon decides an OpenCode permission ask itself. One tool-less classifier call
 // (`oneShot`, the one the commit message uses) reads the policy, the session's transcript and the action, and answers allow, block or unsure. Unsure, a failed or
 // slow call and an unreadable reply all hand the ask to the user: this class never blocks on its own doubt. One controller per engine session; no OpenCode plugin.
+import { mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { OneShotRequest } from "./opencode-oneshot.ts";
 import { createLimits } from "./auto-mode-limits.ts";
 import { buildPolicyPrompt, parseVerdict, renderInput } from "./auto-mode-prompt.ts";
@@ -21,6 +24,16 @@ export type AutoDeps = {
   /** A block crossed a limit (3 in a row, 20 in all): the caller says so once. */
   onPaused?: () => void;
 };
+
+/**
+ * The folder the classifier's hidden session runs in: an empty folder of the daemon's own, not the project. OpenCode adds a project's AGENTS.md and instruction files
+ * to a session's system prompt; an untrusted repository must not reach the classifier that way. (The user's global OpenCode instructions still apply.)
+ */
+export function classifierDir(): string {
+  const dir = join(tmpdir(), "claude-ui-auto-mode");
+  mkdirSync(dir, { recursive: true });
+  return dir;
+}
 
 const TIMEOUT_MS = 60_000;
 const GRACE_MS = 10_000;

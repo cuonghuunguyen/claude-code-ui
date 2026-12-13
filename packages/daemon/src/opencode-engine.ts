@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { inlineNoticeText, inlineOrphan, agentMentions, capabilitiesFromSupport, gapReason, permissionModesFor, type ConfigCapabilities, type Effort, type EffortLevel, type EngineCapabilities, type ModelInfo, type Part, type PermissionMode, type PermissionUpdate, type Question, type RewindMode, type RewindPreview, type SlashCommand, type SupportTable } from "@claude-ui/protocol";
 import { ASIDE_NO_EDIT } from "./aside.ts";
-import { AutoMode } from "./opencode-auto-mode.ts";
+import { AutoMode, classifierDir } from "./opencode-auto-mode.ts";
 import type { OneShotRequest } from "./opencode-oneshot.ts";
 import { DeniedRetryError, NO_AUTO_MODE } from "./denied-retry.ts";
 import { type CompactPlan, type Engine, type EngineSession, type Reply, type Restored } from "./engine.ts";
@@ -311,7 +311,7 @@ class OpenCodeSession implements EngineSession {
     transcript: () => this.session.transcript(),
     model: () => this.engine.autoModel?.() || this.ownModel(),
     oneShot: (r) => (this.engine.oneShot ? this.engine.oneShot(r) : Promise.reject(new Error("no classifier call on this OpenCode"))),
-    cwd: () => this.cwd,
+    cwd: classifierDir,
     onPaused: () => this.occurrence("auto_paused", "Auto mode stopped deciding for this session after too many blocks. Asks go to you until you pick Auto mode again."),
   });
   /** Auto mode's classifier runs in flight by ask id: aborted when the ask is settled elsewhere or the turn stops. */
@@ -1575,6 +1575,8 @@ class OpenCodeSession implements EngineSession {
     const verdict = await this.auto.decide({ requestId: e.id, ocSession: e.sessionID, permission: e.permission, patterns: e.patterns ?? [], tool: c.tool, input: c.input }, run.signal);
     if (this.autoRuns.get(e.id) !== run) return; // settled elsewhere (OpenCode's own app, Stop, a resync)
     this.autoRuns.delete(e.id);
+    // The user left Auto mode while the classifier ran: the verdict is no longer theirs to act on, the card decides.
+    if (this.permissionMode !== "auto") return this.showCard(e.id, part, c.tool, c.input);
     const note = (n: Pick<Extract<Part, { type: "tool_call" }>, "approval" | "denial">) => {
       const card = c.callId && this.mapper.annotate(c.callId, n);
       if (card) this.session.emit(card);

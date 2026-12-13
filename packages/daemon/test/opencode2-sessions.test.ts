@@ -18,15 +18,16 @@ import { createSettings } from "../src/settings.ts";
 import { createDaemon } from "../src/server.ts";
 import { createOpenCode2Engine, denialsOf2, mcpRules, modeOfRules, modeRules, rulesOf, OPENCODE2_CAPABILITIES } from "../src/opencode2-engine.ts";
 import { mcpName } from "../src/opencode-shared.ts";
+import { classifierDir } from "../src/opencode-auto-mode.ts";
 import { markdownStylePluginDir, markdownStyleSystem } from "../src/markdown-style.ts";
 import { visualizePluginDir, visualizeSystem } from "../src/visualize.ts";
 import { fakeQuery } from "./fake-query.ts";
 
 // Auto mode's classifier call (oneShot2) is faked here: the fake binary stores no assistant messages (the real call is covered by the e2e scenario, GH-1195).
-const classifier = vi.hoisted(() => ({ reply: undefined as undefined | ((text: string) => string), calls: [] as { text: string; system: string; title?: string; model: string }[] }));
+const classifier = vi.hoisted(() => ({ reply: undefined as undefined | ((text: string) => string | Promise<string>), calls: [] as { text: string; system: string; title?: string; model: string; cwd: string }[] }));
 vi.mock("../src/opencode2-oneshot.ts", async (orig) => {
   const actual = await orig<typeof import("../src/opencode2-oneshot.ts")>();
-  return { ...actual, oneShot2: (c: never, r: { text: string; system: string; title?: string; model: string }) => (classifier.reply ? (classifier.calls.push(r), Promise.resolve(classifier.reply(r.text))) : actual.oneShot2(c, r as never)) };
+  return { ...actual, oneShot2: (c: never, r: { text: string; system: string; title?: string; model: string; cwd: string }) => (classifier.reply ? (classifier.calls.push(r), Promise.resolve(classifier.reply(r.text))) : actual.oneShot2(c, r as never)) };
 });
 
 const BIN2 = fileURLToPath(new URL("./fixtures/opencode2/fake-opencode2-bin.mjs", import.meta.url));
@@ -541,8 +542,29 @@ describe("OpenCode 2 sessions: list and restore", { timeout: TEST_MS }, () => {
     // The classifier got the policy, the session's transcript, the action and the setting's model.
     expect(classifier.calls).toHaveLength(1);
     expect(classifier.calls[0]).toMatchObject({ model: "deepseek/flash", title: "Auto mode", system: expect.stringContaining("# Default block") });
+    // Not in the project: its AGENTS.md and instruction files must not reach the classifier.
+    expect(classifier.calls[0]!.cwd).toBe(classifierDir());
+    expect(classifier.calls[0]!.cwd).not.toBe(d.project);
     expect(classifier.calls[0]!.text).toContain('{"user":"make b.txt"}');
     expect(classifier.calls[0]!.text).toContain('"input":"echo hi > b.txt"');
+  });
+
+  it("Auto mode on OpenCode 2: leaving Auto mode while the classifier runs shows the card; an allow verdict then answers nothing (GH-1195)", async () => {
+    let release!: (v: string) => void;
+    classifier.reply = () => new Promise<string>((r) => (release = r));
+    classifier.calls.length = 0;
+    cleanups.push(() => (classifier.reply = undefined));
+    const d = await boot({ script: ["shell"] });
+    await d.ok({ type: "settings.set", patch: { opencode: { autoModel: "deepseek/flash" } } });
+    const s = await d.open();
+    await d.ok({ type: "session.setPermissionMode", sessionId: s.id, mode: "auto" });
+    await s.prompt("make b.txt");
+    await until(() => classifier.calls.length === 1);
+    await d.ok({ type: "session.setPermissionMode", sessionId: s.id, mode: "default" });
+    release("<block>no</block><reason>fine</reason>");
+    await until(() => !!s.find("permission_request"));
+    expect(d.requests("POST", new RegExp(`/api/session/${s.id}/permission/.+/reply`))).toEqual([]);
+    expect(s.last("call_1")).not.toMatchObject({ approval: expect.anything() });
   });
 
   it("a question of a subagent's session shows in the session and is answered under the subagent's id", async () => {
