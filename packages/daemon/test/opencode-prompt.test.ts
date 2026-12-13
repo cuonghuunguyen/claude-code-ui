@@ -16,11 +16,25 @@ import { createProjects } from "../src/projects.ts";
 import { createSettings } from "../src/settings.ts";
 import { createDaemon } from "../src/server.ts";
 import { mcpName, type Rule } from "../src/opencode-engine.ts";
+import { classifierDir } from "../src/opencode-auto-mode.ts";
 import { markdownStylePluginDir, markdownStyleSystem } from "../src/markdown-style.ts";
 import { visualizePluginDir, visualizeSystem } from "../src/visualize.ts";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { calls, fakeQuery } from "./fake-query.ts";
 import { DETACHED_RESULT } from "../src/coordinator-question.ts";
+
+// Auto mode's classifier call (oneShot1) is faked here (the e2e scenario covers the real call, GH-1195).
+const classifier = vi.hoisted(() => ({ reply: undefined as undefined | (() => string | Promise<string>), calls: [] as { text: string; system: string; title?: string; model: string; cwd: string }[] }));
+vi.mock("../src/opencode-oneshot.ts", async (orig) => {
+  const actual = await orig<typeof import("../src/opencode-oneshot.ts")>();
+  return { ...actual, oneShot1: (...a: Parameters<typeof actual.oneShot1>) => (classifier.reply ? (classifier.calls.push(a[1]), Promise.resolve(classifier.reply())) : actual.oneShot1(...a)) };
+});
+
+// Auto mode's classifier folder lives in the config dir: never the real one.
+const isolateConfig = () => {
+  vi.stubEnv("XDG_CONFIG_HOME", mkdtempSync(join(tmpdir(), "auto-cfg-")));
+  cleanups.push(() => vi.unstubAllEnvs());
+};
 
 const BIN = fileURLToPath(new URL("./fixtures/opencode/fake-opencode-bin.mjs", import.meta.url));
 const turn = (name: string) => fileURLToPath(new URL(`./fixtures/opencode/turn-${name}.json`, import.meta.url));
@@ -338,6 +352,52 @@ describe("OpenCode prompting", { timeout: TEST_MS }, () => {
     expect(s.parts().filter((p) => p.type === "tool_call").at(-1)).toMatchObject({ status: "denied" });
   });
 
+  it.each([
+    ["allow", "bash", "<block>no</block><reason>read-only listing</reason>"],
+    ["block", "bash-reject", "<block>yes</block><reason>not asked for</reason>"],
+    ["unsure", "bash", "<block>ask</block><reason>both plausible</reason>"],
+  ])("Auto mode on OpenCode 1 (%s): the block has the marker and Accept edits' rules and the classifier's verdict answers the ask (GH-1195)", async (kind, script, verdict) => {
+    classifier.reply = () => verdict;
+    classifier.calls.length = 0;
+    cleanups.push(() => (classifier.reply = undefined));
+    isolateConfig();
+    const d = await boot({ script: [script] });
+    await d.ok({ type: "settings.set", patch: { opencode: { autoModel: "deepseek/flash" } } });
+    const s = await d.open();
+    await d.ok({ type: "session.setPermissionMode", sessionId: s.id, mode: "auto" });
+    expect(s.find("session_permission_mode")?.mode).toBe("auto");
+    const block = d.requests("PATCH", `/session/${s.id}`).at(-1)!.body.permission as { permission: string; pattern: string; action: string }[];
+    expect(block[0]).toEqual({ permission: "claude-ui", pattern: "mode:auto", action: "allow" });
+    expect(block.filter((r) => ["bash", "edit"].includes(r.permission))).toEqual([{ permission: "bash", pattern: "*", action: "ask" }, { permission: "edit", pattern: "*", action: "allow" }]);
+    await s.prompt("run ls");
+    const replies = () => d.requests("POST", /\/permission\/.*\/reply/);
+    if (kind === "unsure") {
+      await until(() => !!s.find("permission_request"));
+      expect(s.find("permission_request")).toMatchObject({ title: "Auto mode is unsure: both plausible", tool: "Bash" });
+      expect(replies()).toEqual([]);
+      await d.ok({ type: "permission.respond", requestId: s.find("permission_request")!.requestId, decision: "allow" });
+      await until(() => s.states().at(-1) === "idle" && !!s.find("turn_result"));
+    } else {
+      await until(() => replies().length === 1);
+      expect(s.find("permission_request")).toBeUndefined();
+      expect(s.states()).not.toContain("needs_input");
+      await until(() => s.states().at(-1) === "idle" && !!s.find("turn_result"));
+      const call = s.parts().filter((p) => p.type === "tool_call").at(-1);
+      if (kind === "allow") {
+        expect(replies()[0]!.body).toEqual({ reply: "once" });
+        expect(call).toMatchObject({ status: "done", approval: { by: "classifier", reason: "read-only listing" } });
+      } else {
+        expect(replies()[0]!.body).toEqual({ reply: "reject", message: "Blocked by claude-ui auto mode: not asked for" });
+        expect(call).toMatchObject({ status: "denied", denial: { by: "classifier", reason: "not asked for" } });
+      }
+    }
+    expect(classifier.calls).toHaveLength(1);
+    expect(classifier.calls[0]).toMatchObject({ model: "deepseek/flash", title: "Auto mode", system: expect.stringContaining("# Default block") });
+    expect(classifier.calls[0]!.cwd).toBe(classifierDir());
+    expect(classifier.calls[0]!.cwd).not.toBe(d.project);
+    expect(classifier.calls[0]!.text).toContain('{"user":"run ls"}');
+  });
+
   it("Deny with a message rejects with it, the card stays denied and the turn goes on; Deny without a message rejects and the turn ends", async () => {
     const d = await boot({ script: ["question", "bash-reject"] });
     const s = await d.open();
@@ -478,8 +538,8 @@ describe("OpenCode prompting", { timeout: TEST_MS }, () => {
   it("models.list for OpenCode groups the models by provider; a chosen model reaches the prompt as providerID and modelID", async () => {
     const d = await boot({ script: ["text"] });
     const models = (await d.ok({ type: "models.list", engine: "opencode" })).models;
-    expect(models[0]).toEqual({ value: "default", displayName: "Default (OpenCode Big Pickle)", description: "" });
-    expect(models).toContainEqual({ value: "acme/x/y", displayName: "Model X", description: "", group: "Acme" });
+    expect(models[0]).toEqual({ value: "default", displayName: "Default (OpenCode Big Pickle)", description: "", supportsAutoMode: true });
+    expect(models).toContainEqual({ value: "acme/x/y", displayName: "Model X", description: "", group: "Acme", supportsAutoMode: true });
     const s = await d.open();
     await d.ok({ type: "session.setModel", sessionId: s.id, model: "acme/x/y" });
     expect(s.find("session_model")).toMatchObject({ model: "acme/x/y" });
@@ -620,13 +680,13 @@ describe("OpenCode prompting", { timeout: TEST_MS }, () => {
     await until(() => s.parts().some((p) => p.type === "notice" && p.id.startsWith(`${s.id}:shell_failed:`)) && s.states().at(-1) === "idle");
   });
 
-  it("modes: the plan mode is the plan agent; auto and (without the flag) bypass are refused; leaving plan through OpenCode returns to build", async () => {
+  it("modes: the plan mode is the plan agent; (without the flag) bypass is refused; leaving plan through OpenCode returns to build", async () => {
     const d = await boot({ script: ["text"] });
     const s = await d.open();
     const flat = (rules: { permission: string; pattern: string; action: string }[]) => rules.map((r) => `${r.permission}:${r.pattern}:${r.action}`);
     expect(flat(d.requests("POST", "/session")[0]!.body.permission)).toEqual(["claude-ui:mode:config:allow", "claude-ui:agent:build:allow", "claude-ui-*:*:deny", "orchestration-*:*:deny", "claude-ui:always:allow"]);
-    expect((await d.ok({ type: "session.subscribe", sessionId: s.id, sinceSeq: 0 })).session).toMatchObject({ permissionMode: "config", permissionModes: ["config", "default", "acceptEdits", "dontAsk"] });
-    for (const mode of ["auto", "bypassPermissions"]) expect(await d.request({ type: "session.setPermissionMode", sessionId: s.id, mode })).toMatchObject({ type: "error" });
+    expect((await d.ok({ type: "session.subscribe", sessionId: s.id, sinceSeq: 0 })).session).toMatchObject({ permissionMode: "config", permissionModes: ["config", "default", "acceptEdits", "auto", "dontAsk"] });
+    for (const mode of ["bypassPermissions"]) expect(await d.request({ type: "session.setPermissionMode", sessionId: s.id, mode })).toMatchObject({ type: "error" });
     const switchedAt = Date.now();
     const reply = await d.ok({ type: "session.setPermissionMode", sessionId: s.id, mode: "plan" });
     expect(reply.session).toMatchObject({ permissionMode: "config", agent: "plan" });
@@ -1581,6 +1641,67 @@ describe("OpenCode orchestration", { timeout: TEST_MS }, () => {
     await until(() => !!s.find("permission_request"));
     expect(s.last("call_ws")).toMatchObject({ type: "tool_call", tool: "mcp__orchestration__worker_start" });
     expect(s.find("permission_request")).toMatchObject({ tool: "mcp__orchestration__worker_start", suggestions: [], title: expect.stringMatching(/^Start OpenCode worker w2 in config mode/) });
+  });
+
+  it("Auto mode on OpenCode 1: leaving Auto mode while the classifier runs shows the card; an allow verdict then answers nothing (GH-1195)", async () => {
+    let release!: (v: string) => void;
+    classifier.reply = () => new Promise<string>((r) => (release = r));
+    classifier.calls.length = 0;
+    cleanups.push(() => (classifier.reply = undefined));
+    isolateConfig();
+    const d = await boot({ script: ["bash"] });
+    await d.ok({ type: "settings.set", patch: { opencode: { autoModel: "deepseek/flash" } } });
+    const s = await d.open();
+    await d.ok({ type: "session.setPermissionMode", sessionId: s.id, mode: "auto" });
+    await s.prompt("run ls");
+    await until(() => classifier.calls.length === 1);
+    await d.ok({ type: "session.setPermissionMode", sessionId: s.id, mode: "default" });
+    release("<block>no</block><reason>fine</reason>");
+    await until(() => !!s.find("permission_request"));
+    expect(d.requests("POST", /\/permission\/.*\/reply/)).toEqual([]);
+  });
+
+  it("Auto mode on OpenCode 1: after 3 blocks in a row the mode shows Edit automatically with a notice, asks show cards, and picking Auto mode resumes (GH-1195)", async () => {
+    classifier.reply = () => "<block>yes</block><reason>no</reason>";
+    classifier.calls.length = 0;
+    cleanups.push(() => (classifier.reply = undefined));
+    isolateConfig();
+    const d = await boot({ script: ["bash-reject", "bash-reject", "bash-reject", "bash", "bash"] });
+    await d.ok({ type: "settings.set", patch: { opencode: { autoModel: "deepseek/flash" } } });
+    const s = await d.open();
+    await d.ok({ type: "session.setPermissionMode", sessionId: s.id, mode: "auto" });
+    for (let i = 1; i <= 3; i++) {
+      await s.prompt(`run ${i}`);
+      await until(() => d.requests("POST", /\/permission\/.*\/reply/).length === i);
+      await until(() => s.states().at(-1) === "idle" && s.parts().filter((p) => p.type === "turn_result").length === i);
+    }
+    await until(() => s.find("session_permission_mode")?.mode === "acceptEdits");
+    expect(s.find("notice", (n) => n.id.includes("auto_paused"))).toMatchObject({ level: "warning", text: expect.stringContaining("pick Auto mode to resume") });
+    await s.prompt("run 4");
+    await until(() => !!s.find("permission_request"));
+    expect(classifier.calls).toHaveLength(3);
+    await d.ok({ type: "permission.respond", requestId: s.find("permission_request")!.requestId, decision: "allow" });
+    await until(() => s.states().at(-1) === "idle" && s.parts().filter((p) => p.type === "turn_result").length === 4);
+    await d.ok({ type: "session.setPermissionMode", sessionId: s.id, mode: "auto" });
+    await s.prompt("run 5");
+    await until(() => classifier.calls.length === 4);
+  });
+
+  it("in Auto mode worker_start keeps the user's card (the classifier is never asked) and an OpenCode worker of an auto session starts in auto (GH-1195)", async () => {
+    classifier.reply = () => "<block>no</block><reason>x</reason>";
+    classifier.calls.length = 0;
+    cleanups.push(() => (classifier.reply = undefined));
+    isolateConfig();
+    const d = await boot({ script: ["text"] });
+    await on(d);
+    const s = await d.open();
+    await d.ok({ type: "session.setPermissionMode", sessionId: s.id, mode: "auto" });
+    const name = mcpName(s.id);
+    const call = { id: "prt_ws", sessionID: s.id, messageID: "msg_ws", type: "tool", callID: "call_ws", tool: `${name}_worker_start`, state: { status: "pending", input: { name: "w2", cwd: d.project, prompt: "p", engine: "opencode" } } };
+    await d.fake("/__emit", { directory: d.project, events: [{ type: "message.part.updated", properties: { part: call } }, { type: "permission.asked", properties: { id: "per_ws", sessionID: s.id, permission: call.tool, patterns: ["*"], always: ["*"], metadata: {}, tool: { messageID: "msg_ws", callID: "call_ws" } } }] });
+    await until(() => !!s.find("permission_request"));
+    expect(s.find("permission_request")).toMatchObject({ tool: "mcp__orchestration__worker_start", title: expect.stringMatching(/^Start OpenCode worker w2 in auto mode/) });
+    expect(classifier.calls).toEqual([]);
   });
 
   it("no attach while orchestration is off; the session's close disconnects it", async () => {

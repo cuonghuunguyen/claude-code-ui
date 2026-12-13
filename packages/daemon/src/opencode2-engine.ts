@@ -7,14 +7,16 @@ import { randomUUID } from "node:crypto";
 import type { OpenCodeClient } from "@opencode/client";
 import { agentMentions, capabilitiesFromSupport, inlineNoticeText, inlineOrphan, gapReason, checkAnswer, permissionModesFor, type ConfigCapabilities, type Effort, type EffortLevel, type EngineCapabilities, type ModelInfo, type Part, type PermissionMode, type PermissionUpdate, type Question, type QuestionInput, type RewindMode, type RewindPreview, type SlashCommand, type SupportTable } from "@claude-ui/protocol";
 import { ASIDE_NO_EDIT } from "./aside.ts";
+import { AutoMode, classifierDir } from "./opencode-auto-mode.ts";
 import { DAEMON_SERVER } from "./daemon-mcp.ts";
 import { DeniedRetryError, NO_AUTO_MODE } from "./denied-retry.ts";
 import { gap, type Engine, type EngineSession, type Reply, type Restored } from "./engine.ts";
 import { INLINE_BACKGROUND_TIMEOUT_MS, INLINE_ENDED_KEEP, INLINE_ENDED_KEEP_MS, INLINE_TIMEOUT_MS, withDenials, type ForkResult, type ForkSpec, type InlineHooks, type InlineResult, type InlineSpec, type InlineTaskOutput } from "./inline-types.ts";
 import { ascending } from "./opencode-id.ts";
 import { INLINE_SYSTEM, clip } from "./opencode-inline.ts";
+import { oneShot2 } from "./opencode2-oneshot.ts";
 import { CLEAR_ALIASES, clearSession, DONT_ASK, LOCAL_COMMANDS, OPENCODE_CONFIG, OPENCODE_PERMISSION_MODES, splitLabels, withVisualize, type CreateHeir, type ForkLink, type InlineLink, type OpenCodeMcpRoute } from "./opencode-engine.ts";
-import { findCall, mcpKeys, mcpName, mcpTimeoutMs, showDaemonCard, WORKER_START, wild, type McpServerKey } from "./opencode-shared.ts";
+import { findCall, isDaemonCardTool, mcpKeys, mcpName, mcpTimeoutMs, showDaemonCard, WORKER_START, wild, type McpServerKey } from "./opencode-shared.ts";
 import { FORK_PREAMBLE } from "./opencode-fork.ts";
 import { FORK_META, forkCut } from "./opencode2-fork.ts";
 import { mapLimit } from "./session-scan.ts";
@@ -38,7 +40,9 @@ export const OPENCODE2_SUPPORT: SupportTable = {
  */
 export const OPENCODE2_CONFIG: ConfigCapabilities = (({ pluginStatus: _status, pluginUpdate: _update, mcpAuth: _auth, ...gaps }) => ({ ...OPENCODE_CONFIG, gaps }))(OPENCODE_CONFIG.gaps as Record<string, string>);
 /** What the OpenCode 2 adapter has (`/compact`, `/undo`, `/redo` are the daemon's commands, the others OpenCode's; `aside` is the `fork` flag). Nothing is taken from OpenCode 1's flags. */
-export const OPENCODE2_CAPABILITIES: EngineCapabilities = capabilitiesFromSupport(OPENCODE2_SUPPORT, { permissionModes: OPENCODE_PERMISSION_MODES, config: OPENCODE2_CONFIG });
+/** The permission modes of OpenCode 2: the same as OpenCode 1's (Auto mode, GH-1195: a classifier model decides each ask, opencode-auto-mode.ts). */
+export const OPENCODE2_PERMISSION_MODES: PermissionMode[] = OPENCODE_PERMISSION_MODES;
+export const OPENCODE2_CAPABILITIES: EngineCapabilities = capabilitiesFromSupport(OPENCODE2_SUPPORT, { permissionModes: OPENCODE2_PERMISSION_MODES, config: OPENCODE2_CONFIG });
 
 /** A permission rule of OpenCode 2. */
 export type Rule2 = { action: string; resource: string; effect: "allow" | "deny" | "ask" };
@@ -52,10 +56,14 @@ export function modeRules(mode: PermissionMode): Rule2[] {
   if (mode === "bypassPermissions") return [rule("*", "allow")];
   // Don't ask: the `default` asks plus a marker that matches no tool; the engine answers every ask with a reject (a deny rule would hide the tool and beat the project's saved approvals).
   if (mode === "dontAsk") return [MARK_DONT_ASK, ...modeRules("default")];
+  // Auto mode: Accept edits' rules (an edit runs, shell and web asks come to the engine) plus a marker; the engine has the classifier answer each ask.
+  if (mode === "auto") return [MARK_AUTO, ...modeRules("acceptEdits")];
   return [rule("shell", "ask"), rule("edit", mode === "acceptEdits" ? "allow" : "ask"), rule("webfetch", "ask"), rule("websearch", "ask")];
 }
 /** Marks Don't ask in the session's rules (`modeOfRules` tells it from `default`); its action matches no tool. */
 const MARK_DONT_ASK: Rule2 = { action: "claude-ui-mode", resource: "dontAsk", effect: "deny" };
+/** Marks Auto mode likewise. */
+const MARK_AUTO: Rule2 = { action: "claude-ui-mode", resource: "auto", effect: "deny" };
 /** Last, so it wins (OpenCode 2 applies the last matching rule): a read-only Aside changes no file. `edit` is also the action of the `write` tool (checked on 2.3.0). */
 const READ_ONLY: Rule2 = rule("edit", "deny");
 /** The session's own daemon MCP servers in OpenCode, when attached: `orchestration` = its orchestration server's name, `daemon` = its claude-ui server's tool rules. */
@@ -81,6 +89,7 @@ export const rulesOf = (mode: PermissionMode, readOnly: boolean, denials: readon
 /** The mode whose rules a session has (its rules start with them; `config`: none or only the read-only denial, besides the MCP servers' rules), undefined for rules of another origin. */
 export const modeOfRules = (rules: readonly Rule2[] | undefined): PermissionMode | undefined => {
   if ((rules ?? []).some((x) => x.action === MARK_DONT_ASK.action && x.resource === MARK_DONT_ASK.resource)) return "dontAsk";
+  if ((rules ?? []).some((x) => x.action === MARK_AUTO.action && x.resource === MARK_AUTO.resource)) return "auto";
   const r = JSON.stringify((rules ?? []).filter((x) => !isDaemonMcp(x)));
   const starts = (m: PermissionMode) => r.startsWith(JSON.stringify(modeRules(m)).slice(0, -1));
   return (["bypassPermissions", "acceptEdits", "default"] as const).find(starts) ?? ([JSON.stringify([]), JSON.stringify([READ_ONLY])].includes(r) ? "config" : undefined);
@@ -162,10 +171,13 @@ const refOf = (model: string) => {
   const [providerID, ...rest] = model.split("/");
   return model !== "default" && rest.length ? { providerID: providerID!, id: rest.join("/") } : undefined;
 };
-/** Default, then every connected provider's models under the provider id; a model with reasoning variants offers them as effort levels. */
+/**
+ * Default, then every connected provider's models under the provider id; a model with reasoning variants offers them as effort levels. `supportsAutoMode` on every row:
+ * Auto mode (GH-1195) is the daemon's classifier, not a feature of the model (the web offers the mode by this flag).
+ */
 export const modelsFrom = ({ list, def }: Models): ModelInfo[] => [
-  { value: "default", displayName: def ? `Default (${def.providerID} ${def.name})` : "Default", description: "", ...effortInfo(def) },
-  ...list.filter((m) => m.enabled !== false).map((m) => ({ value: `${m.providerID}/${m.id}`, displayName: m.name, description: "", group: m.providerID, ...effortInfo(m) })),
+  { value: "default", displayName: def ? `Default (${def.providerID} ${def.name})` : "Default", description: "", supportsAutoMode: true, ...effortInfo(def) },
+  ...list.filter((m) => m.enabled !== false).map((m) => ({ value: `${m.providerID}/${m.id}`, displayName: m.name, description: "", group: m.providerID, supportsAutoMode: true, ...effortInfo(m) })),
 ];
 
 /** What `begin()` and `resync()` read of a session: its stored messages (before a revert's cut), whether a turn runs, the permission requests and question forms of its folder. */
@@ -280,6 +292,24 @@ class OpenCode2Session implements EngineSession {
   private modelDirty: boolean;
   /** The pending permission requests and questions by id: the session each belongs to (a subagent's session answers under its own id). */
   private readonly reqs = new Map<string, Req>();
+  /** OpenCode auto mode's classifier (GH-1195). */
+  private readonly auto = new AutoMode({
+    transcript: () => this.session.transcript(),
+    model: () => this.engine.autoModel?.() || this.ownModel(),
+    oneShot: async (r) => oneShot2(await this.server.client(), r),
+    cwd: classifierDir,
+    // The picker shows what is true: the mode becomes Edit automatically (the same rules, every ask a card); picking Auto mode again resumes. If the switch fails, the asks still show cards (the classifier is stopped).
+    onPaused: () =>
+      void this.setPermissionMode("acceptEdits").then(
+        () => this.notice(`auto_paused:${ascending("msg")}`, "Auto mode stopped deciding for this session after too many blocks. The mode is now Edit automatically and every ask shows its card; pick Auto mode to resume."),
+        (err) => {
+          console.error("auto mode: could not switch to Edit automatically:", (err as Error).message);
+          this.notice(`auto_paused:${ascending("msg")}`, "Auto mode stopped deciding for this session after too many blocks. Every ask shows its card; pick Auto mode again to resume.");
+        },
+      ),
+  });
+  /** Auto mode's classifier runs in flight by ask id: aborted when the ask is settled elsewhere or the turn stops. */
+  private readonly autoRuns = new Map<string, AbortController>();
   /** Forms OpenCode asks that claude-ui cannot show: their notice was shown. */
   private readonly unshown = new Set<string>();
   /** The message OpenCode's staged revert cuts the conversation at, undefined when none (a prompt commits it: OpenCode removes the cut messages then). */
@@ -514,7 +544,7 @@ class OpenCode2Session implements EngineSession {
       case "permission.replied":
       case "form.replied":
       case "form.cancelled":
-        return this.session.pendingRequest(d.requestID ?? d.id) ? this.session.cancel(d.requestID ?? d.id, ANSWERED) : undefined;
+        return this.session.pendingRequest(d.requestID ?? d.id) ? this.session.cancel(d.requestID ?? d.id, ANSWERED) : void this.dropAuto(d.requestID ?? d.id);
       case "form.created":
         return this.askForm(d.form);
       case "session.step.started":
@@ -574,7 +604,7 @@ class OpenCode2Session implements EngineSession {
     for (const f of h.globalForms ?? []) {
       if (this.reqs.has(f.id) || this.engine.globalFormOwner(this.cwd, f) === this) (live.add(f.id), this.askForm({ ...f, location: { directory: this.cwd } }));
     }
-    for (const id of [...this.reqs.keys()]) if (!live.has(id) && this.session.pendingRequest(id)) this.session.cancel(id, ANSWERED);
+    for (const id of [...this.reqs.keys()]) if (!live.has(id)) this.session.pendingRequest(id) ? this.session.cancel(id, ANSWERED) : this.dropAuto(id);
   }
 
   /** After a reconnect: an inline run OpenCode no longer runs lost its end event; it ends as OpenCode stored it (its newest `idle` row; its text from the stored messages). */
@@ -643,6 +673,15 @@ class OpenCode2Session implements EngineSession {
   private changed(...fields: (keyof SessionSettings)[]) {
     this.opts.onSettings?.(this.settings(), this.id, fields);
   }
+  /** Ask `id` was settled elsewhere or its turn stopped: a classifier run in flight for it is dropped. */
+  private dropAuto(id: string) {
+    const run = this.autoRuns.get(id);
+    if (!run) return false;
+    run.abort();
+    this.autoRuns.delete(id);
+    this.reqs.delete(id);
+    return true;
+  }
   private notice(id: string, text: string) {
     this.session.emit({ type: "notice", id: `${this.id}:${id}`, level: "warning", text });
   }
@@ -667,10 +706,16 @@ class OpenCode2Session implements EngineSession {
     this.session.emit({ type: "session_effort", id: "session_effort", effort });
     this.changed("effort");
   }
+  /** The model the session runs on, as `provider/model`: its own, else the running step's, else OpenCode's default; undefined when none is known. */
+  private async ownModel(): Promise<string | undefined> {
+    const ref = refOf(this.model) ?? (this.stepModel ? { providerID: this.stepModel.providerID, id: this.stepModel.id } : await this.engine.defaultModel(this.cwd));
+    return ref && `${ref.providerID}/${ref.id}`;
+  }
   async setPermissionMode(mode: PermissionMode) {
     if (mode === "plan") return this.setAgent("plan");
     if (!this.session.info().permissionModes.includes(mode)) throw new Error(`permission mode ${mode} is not enabled`);
     await this.writeRules(mode);
+    if (mode === "auto") this.auto.reset();
     this.permissionMode = mode;
     this.session.emit({ type: "session_permission_mode", id: "session_permission_mode", mode });
     this.changed("permissionMode");
@@ -1168,6 +1213,7 @@ class OpenCode2Session implements EngineSession {
     this.stops++;
     this.setRetry(undefined);
     this.session.interruptPending();
+    for (const id of [...this.autoRuns.keys()]) this.dropAuto(id);
     if (!this.turnPosted) return this.endStopped();
     if (this.posting.size) await Promise.race([Promise.allSettled([...this.posting]), new Promise((r) => setTimeout(r, POSTING_WAIT_MS))]);
     const client = await this.server.client();
@@ -1234,7 +1280,7 @@ class OpenCode2Session implements EngineSession {
         return this.askPermission(d);
       case "permission.replied":
         // Settled in OpenCode's own UI: our reply was settled before this event.
-        return this.session.pendingRequest(d.requestID) ? this.session.cancel(d.requestID, ANSWERED) : undefined;
+        return this.session.pendingRequest(d.requestID) ? this.session.cancel(d.requestID, ANSWERED) : void this.dropAuto(d.requestID);
       case "session.revert.staged": {
         // Reverted elsewhere (OpenCode's own app): cut like our own rewind.
         const at: string | undefined = d.revert?.messageID;
@@ -1325,18 +1371,52 @@ class OpenCode2Session implements EngineSession {
     const suggestions: PermissionUpdate[] = e.save?.length && tool !== WORKER_START ? [{ type: "addRules", rules: (e.save as string[]).map((ruleContent) => ({ toolName: tool, ruleContent })), behavior: "allow", destination: "session" }] : [];
     this.reqs.set(e.id, { kind: "permission", callId, sessionID: e.sessionID, mapper, ...(parentId && { parentId }) });
     const part = { type: "permission_request" as const, id: e.id, requestId: e.id, toolUseId: callId ?? e.id, tool, input, ...(background !== undefined ? { title: `Background inline task "${background}" asks to use ${tool}` } : !mapped && { title: `OpenCode asks to use ${e.action}: ${resources.join(", ")}` }), noEdit: true as const, suggestions, settled: false, at: Date.now() };
-    const reply = (r: Reply) => this.answer(e.id, r);
-    // The claude-ui tools that ask (terminal_run) and worker_start get their own cards.
+    // Auto mode (GH-1195): a classifier model decides; worker_start and the claude-ui tools that ask keep their cards (the user's gate, their side effects).
+    if (this.permissionMode === "auto" && !isDaemonCardTool(tool) && !this.auto.stopped()) return void this.autoDecide(e, part, { tool, input, resources, mapper, parentId, callId });
+    this.showCard(e.id, part, tool, input);
+  }
+
+  /** The card of a permission request: the claude-ui tools that ask (terminal_run) and worker_start get their own cards. */
+  private showCard(id: string, part: Part & { type: "permission_request" }, tool: string, input: Record<string, unknown>, title?: string) {
+    const reply = (r: Reply) => this.answer(id, r);
     const daemonCard = showDaemonCard({
       opts: this.opts,
       id: this.id,
       tool,
       input,
-      pending: () => this.reqs.has(e.id),
-      show: (title, onAllow) => this.session.request({ part: { ...part, ...(title !== undefined && { title }) }, onAllow, reply }),
-      allowOnce: () => this.answer(e.id, { kind: "allow", decision: "allow" }),
+      pending: () => this.reqs.has(id),
+      show: (cardTitle, onAllow) => this.session.request({ part: { ...part, ...(cardTitle !== undefined && { title: cardTitle }) }, onAllow, reply }),
+      allowOnce: () => this.answer(id, { kind: "allow", decision: "allow" }),
     });
-    if (!daemonCard) this.session.request({ part, reply });
+    if (!daemonCard) this.session.request({ part: { ...part, ...(title !== undefined && { title }) }, reply });
+  }
+
+  /** Asks the classifier; its verdict answers OpenCode, or the card shows (unsure, failed, a block that would cancel another ask). */
+  private async autoDecide(e: Json, part: Part & { type: "permission_request" }, c: { tool: string; input: Record<string, unknown>; resources: string[]; mapper: OpenCode2Mapper; parentId?: string; callId?: string }) {
+    const run = new AbortController();
+    this.autoRuns.set(e.id, run);
+    const verdict = await this.auto.decide({ requestId: e.id, ocSession: e.sessionID, permission: e.action, patterns: c.resources, tool: c.tool, input: c.input }, run.signal);
+    if (this.autoRuns.get(e.id) !== run) return; // settled elsewhere (OpenCode's own app, Stop, a resync)
+    this.autoRuns.delete(e.id);
+    // The user left Auto mode while the classifier ran: the verdict is no longer theirs to act on, the card decides.
+    if (this.permissionMode !== "auto") return this.showCard(e.id, part, c.tool, c.input);
+    const note = (n: Pick<Extract<Part, { type: "tool_call" }>, "approval" | "denial">) => {
+      const card = c.callId && c.mapper.annotate(c.callId, n);
+      if (card) this.session.emit({ ...card, ...(c.parentId && { parentId: c.parentId }) });
+    };
+    if (verdict.kind === "allow") {
+      note({ approval: { by: "classifier", ...(verdict.reason && { reason: verdict.reason }) } });
+      return this.answer(e.id, { kind: "allow", decision: "allow" });
+    }
+    // OpenCode 1 rejects every pending ask of a session with one reject; the same may hold here: a block waits for the user while another ask of that session is pending.
+    const others = [...this.reqs].some(([id, r]) => id !== e.id && r.sessionID === e.sessionID);
+    if (verdict.kind === "block" && !others) {
+      note({ denial: { by: "classifier", reason: verdict.reason } });
+      this.auto.blocked();
+      return this.answer(e.id, { kind: "deny", message: `Blocked by claude-ui auto mode: ${verdict.reason}` });
+    }
+    const why = verdict.kind === "ask" ? verdict.title : `Auto mode blocks this: ${verdict.reason}`;
+    this.showCard(e.id, part, c.tool, c.input, part.title && part.title.startsWith("Background") ? `${part.title}. ${why}` : why);
   }
 
   private answer(id: string, r: Reply) {
@@ -1581,7 +1661,7 @@ class OpenCode2Session implements EngineSession {
     if (type === "session.step.started") this.stepStart(childId, d);
     else if (type === "session.step.ended") this.stepPatch(childId, d);
     if (type === "permission.asked") return this.askPermission(d, run.mapper, run.callId, run.background);
-    if (type === "permission.replied") return this.session.pendingRequest(d.requestID) ? this.session.cancel(d.requestID, ANSWERED) : undefined;
+    if (type === "permission.replied") return this.session.pendingRequest(d.requestID) ? this.session.cancel(d.requestID, ANSWERED) : void this.dropAuto(d.requestID);
     for (const part of run.mapper.event(type, d)) {
       if (run.callId) this.session.emit({ ...part, parentId: run.callId });
       else if (run.early) {
@@ -1960,6 +2040,7 @@ class OpenCode2Session implements EngineSession {
   sync = async () => {};
   close = async () => {
     this.stopInlineSilently();
+    for (const id of [...this.autoRuns.keys()]) this.dropAuto(id);
     clearInterval(this.shellRun?.timer);
     this.engine.remove(this);
     // The session's MCP servers leave its folder in OpenCode (until a later open attaches them again); their bearer tokens are dropped.
@@ -2013,6 +2094,8 @@ class OpenCode2EngineImpl implements Engine {
     /** An inline task matched its call: its link is saved (sessions.json `inlineOf`). */
     readonly onInline?: (inlineId: string, link: { sessionId: string; callId: string; denied?: string[] }) => void,
     readonly inlinesOf?: (id: string) => InlineLink[],
+    /** Setting `opencode.autoModel`: the Auto mode classifier's `provider/model`, "" = the session's own. */
+    readonly autoModel?: () => string,
   ) {}
 
   /** OpenCode's snapshot store (same layout as OpenCode 1): the data folder; `projectID` of the session row and the project's `canonical` folder as the worktree (cached; a failed read is not). */
@@ -2039,7 +2122,7 @@ class OpenCode2EngineImpl implements Engine {
     };
   })();
 
-  permissionModes = (o: { allowBypass?: boolean; supportsAuto?: boolean }) => permissionModesFor({ ...o, modes: OPENCODE_PERMISSION_MODES });
+  permissionModes = (o: { allowBypass?: boolean; supportsAuto?: boolean }) => permissionModesFor({ ...o, supportsAuto: true, modes: OPENCODE2_PERMISSION_MODES });
 
   open(session: Session, opts: SessionOpts, restored?: Restored) {
     return new OpenCode2Session(this, session, opts, restored?.history as OpenCode2History | undefined);
@@ -2325,4 +2408,4 @@ class OpenCode2EngineImpl implements Engine {
 }
 
 export type OpenCode2Engine = OpenCode2EngineImpl;
-export const createOpenCode2Engine = (server: OpenCodeServer, o: { onTitle?: (id: string, title: string) => void; record?: (id: string) => void; mcp?: OpenCodeMcpRoute; visualizeOn?: () => boolean; onFork?: (forkId: string, link: { sessionId: string; callId: string; prefix: number }) => void; forksOf?: (id: string) => ForkLink[]; onInline?: (inlineId: string, link: { sessionId: string; callId: string; denied?: string[] }) => void; inlinesOf?: (id: string) => InlineLink[] } = {}): OpenCode2Engine => new OpenCode2EngineImpl(server, o.onTitle, o.record, o.mcp, o.visualizeOn, o.onFork, o.forksOf, o.onInline, o.inlinesOf);
+export const createOpenCode2Engine = (server: OpenCodeServer, o: { onTitle?: (id: string, title: string) => void; record?: (id: string) => void; mcp?: OpenCodeMcpRoute; visualizeOn?: () => boolean; onFork?: (forkId: string, link: { sessionId: string; callId: string; prefix: number }) => void; forksOf?: (id: string) => ForkLink[]; onInline?: (inlineId: string, link: { sessionId: string; callId: string; denied?: string[] }) => void; inlinesOf?: (id: string) => InlineLink[]; autoModel?: () => string } = {}): OpenCode2Engine => new OpenCode2EngineImpl(server, o.onTitle, o.record, o.mcp, o.visualizeOn, o.onFork, o.forksOf, o.onInline, o.inlinesOf, o.autoModel);

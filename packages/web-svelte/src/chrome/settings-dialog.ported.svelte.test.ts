@@ -37,7 +37,7 @@ async function render({ project, overrides, legacy = false, sides, docker, failG
   const onShortcuts = vi.fn();
   const onAddons = vi.fn();
   const onProjectSettings = vi.fn();
-  let settings: Settings = { orchestration: { enabled: false, workerCap: 4, workerMode: "coordinator", workerNotifications: true, closeFinished: true }, sessions: { defaultMode: "auto", engine: "claude", coldCacheCompact: "ask" }, opencode: { path: "" }, usageLimit: { autoContinue: true }, focus: { nextForYou: false }, notifications: { desktop: true }, power: { keepAwake: false }, performance: { monitor: true }, chrome: { enabled: false }, chat: { visualize: true }, terminalAccess: { enabled: true }, inlineTask: { enabled: true, model: "haiku", openCodeModel: "" }, fork: { enabled: true }, claude: { account: "" }, history: { enabled: true, exclude: ["**/node_modules/**", "**/.git/**"] }, jira: { url: "", email: "", template: "{type}/{key}-{summary}", jql: "" }, git: { autoRepositoryDetection: true, repositoryScanIgnoredFolders: ["node_modules"], scanRepositories: [], ignoredRepositories: [], detectSubmodules: true, ignoreSubmodules: false, commitMessageInstruction: "", commitMessageInstructions: {}, commitMessageWarm: false, commitMessageEngine: "claude", commitMessageModel: "haiku", commitMessageOpenCodeModel: "" }, launcher: { port: 4280, roots: [], tailscale: false, lan: false, allowBypass: false, updateCheck: true, osNotify: true, open: true }, labels: { projects: {}, sides: {} }, projects: { overrides: overrides ?? {} }, editor: { command: "", name: "" }, back: { marks: {} }, discussion: { byOwner: {} }, app: { icon: "", name: "" } };
+  let settings: Settings = { orchestration: { enabled: false, workerCap: 4, workerMode: "coordinator", workerNotifications: true, closeFinished: true }, sessions: { defaultMode: "auto", engine: "claude", coldCacheCompact: "ask" }, opencode: { path: "", autoModel: "" }, usageLimit: { autoContinue: true }, focus: { nextForYou: false }, notifications: { desktop: true }, power: { keepAwake: false }, performance: { monitor: true }, chrome: { enabled: false }, chat: { visualize: true }, terminalAccess: { enabled: true }, inlineTask: { enabled: true, model: "haiku", openCodeModel: "" }, fork: { enabled: true }, claude: { account: "" }, history: { enabled: true, exclude: ["**/node_modules/**", "**/.git/**"] }, jira: { url: "", email: "", template: "{type}/{key}-{summary}", jql: "" }, git: { autoRepositoryDetection: true, repositoryScanIgnoredFolders: ["node_modules"], scanRepositories: [], ignoredRepositories: [], detectSubmodules: true, ignoreSubmodules: false, commitMessageInstruction: "", commitMessageInstructions: {}, commitMessageWarm: false, commitMessageEngine: "claude", commitMessageModel: "haiku", commitMessageOpenCodeModel: "" }, launcher: { port: 4280, roots: [], tailscale: false, lan: false, allowBypass: false, updateCheck: true, osNotify: true, open: true }, labels: { projects: {}, sides: {} }, projects: { overrides: overrides ?? {} }, editor: { command: "", name: "" }, back: { marks: {} }, discussion: { byOwner: {} }, app: { icon: "", name: "" } };
   if (legacy) (delete (settings as Partial<Settings>).power, delete (settings as Partial<Settings>).app, delete (settings as Partial<Settings>).launcher);
   let refuse: string | undefined;
   const calls: Request[] = [];
@@ -1362,6 +1362,30 @@ it("Settings › OpenCode: the daemon judges the path (a Windows-style path is s
   await type("");
   expect(q("settings-opencode-path-error")).toBeNull();
   expect(sets().at(-1)).toEqual({ type: "settings.set", patch: { opencode: { path: "" } } });
+});
+
+it("Settings › OpenCode: the Auto mode classifier model is saved on blur and the daemon's refusal shows under the field (GH-1195)", async () => {
+  const { q, calls, pick, refuse } = await render();
+  await pick("engines");
+  expect(q("settings-opencode-auto-model")!.closest("label")?.textContent).toContain("Auto mode classifier model");
+  const input = q("settings-opencode-auto-model") as HTMLInputElement;
+  const type = async (v: string) => {
+    await act(async () => {
+      input.focus();
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, v);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    input.blur(); await settle();
+  };
+  refuse("Auto mode classifier model must be empty or provider/model of at most 200 characters");
+  await type("nope");
+  expect(calls.filter((c) => c.type === "settings.set").at(-1)).toEqual({ type: "settings.set", patch: { opencode: { autoModel: "nope" } } });
+  expect(q("settings-opencode-auto-model-error")?.textContent).toContain("must be empty or provider/model");
+  expect(input.getAttribute("aria-invalid")).toBe("true");
+  refuse("");
+  await type("deepseek/flash");
+  expect(q("settings-opencode-auto-model-error")).toBeNull();
+  expect(calls.filter((c) => c.type === "settings.set").at(-1)).toEqual({ type: "settings.set", patch: { opencode: { autoModel: "deepseek/flash" } } });
 });
 
 it("Open in app section (Files & Git) shows only when the daemon lists editors (GH-646)", async () => {

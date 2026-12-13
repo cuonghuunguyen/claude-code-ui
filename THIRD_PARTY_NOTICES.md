@@ -33,6 +33,28 @@ For a Docker container, claude-code-ui downloads these on the user's computer, c
 - **node-pty** (https://github.com/microsoft/node-pty), the npm package with its Linux prebuilds, MIT License: the text under "node-pty" below; the package's `LICENSE` is copied into the container with it.
 - **Claude Agent SDK and Claude Code** (`@anthropic-ai/claude-agent-sdk`, `@anthropic-ai/claude-agent-sdk-linux-<arch>`): © Anthropic PBC, under Anthropic's terms (https://code.claude.com/docs/en/legal-and-compliance). Fetched from the npm registry by the user's computer; not redistributed by this project.
 
+## Auto mode policy prompt
+
+`packages/daemon/src/auto-mode-prompt.ts` (the default allow and block rules of OpenCode's Auto mode, GH-1195): the categories and command examples are adapted, reworded, from two projects under the Apache License 2.0:
+
+- google-gemini/gemini-cli @ aeb6c04b093eb00c33585ba587c4889ae4c5e957 (https://github.com/google-gemini/gemini-cli)
+- openai/codex @ c0cc9fc820f62e4dbdde68214dd6d792d6c8a7ee (https://github.com/openai/codex)
+
+Copyright holders: Google LLC (gemini-cli) and OpenAI (codex). The text is changed from the originals (categories regrouped, examples reworded and extended), as the header of the file says.
+
+Notices (Apache License 2.0 §4(d)): google-gemini/gemini-cli has no NOTICE file at that commit. openai/codex has this NOTICE file at that commit, reproduced here verbatim (its Ratatui lines concern code of codex that is not used here):
+
+```
+OpenAI Codex
+Copyright 2025 OpenAI
+
+This project includes code derived from [Ratatui](https://github.com/ratatui/ratatui), licensed under the MIT license.
+Copyright (c) 2016-2022 Florian Dehau
+Copyright (c) 2023-2025 The Ratatui Developers
+```
+
+Both projects are licensed under the Apache License 2.0; its text is the one given under "The Apache License 2.0 text of Tokyo Night" below (the license text is the same for every Apache-2.0 work).
+
 ## OpenCode
 
 `packages/web/public/file-icons.svg` and `packages/web/src/file-icons.json` are derived from OpenCode (https://github.com/sst/opencode).

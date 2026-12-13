@@ -35,6 +35,8 @@ export default {
   "settings.advanced": "Advanced ({n})",
   "settings.opencode.path.label": "OpenCode binary path",
   "settings.opencode.path.hint": "Empty: find `opencode` on PATH",
+  "settings.opencode.autoModel.label": "Auto mode classifier model",
+  "settings.opencode.autoModel.hint": "Model that decides OpenCode permission asks in Auto mode. Empty: the session's own model.",
   "settings.opencode.checking": "Checking OpenCode…",
   "settings.opencode.running": "OpenCode {version} · running",
   "settings.opencode.stopped": "OpenCode {version} · not running",

@@ -18,9 +18,23 @@ import { createSettings } from "../src/settings.ts";
 import { createDaemon } from "../src/server.ts";
 import { createOpenCode2Engine, denialsOf2, mcpRules, modeOfRules, modeRules, rulesOf, OPENCODE2_CAPABILITIES } from "../src/opencode2-engine.ts";
 import { mcpName } from "../src/opencode-shared.ts";
+import { classifierDir } from "../src/opencode-auto-mode.ts";
 import { markdownStylePluginDir, markdownStyleSystem } from "../src/markdown-style.ts";
 import { visualizePluginDir, visualizeSystem } from "../src/visualize.ts";
 import { fakeQuery } from "./fake-query.ts";
+
+// Auto mode's classifier call (oneShot2) is faked here: the fake binary stores no assistant messages (the real call is covered by the e2e scenario, GH-1195).
+const classifier = vi.hoisted(() => ({ reply: undefined as undefined | ((text: string) => string | Promise<string>), calls: [] as { text: string; system: string; title?: string; model: string; cwd: string }[] }));
+vi.mock("../src/opencode2-oneshot.ts", async (orig) => {
+  const actual = await orig<typeof import("../src/opencode2-oneshot.ts")>();
+  return { ...actual, oneShot2: (c: never, r: { text: string; system: string; title?: string; model: string; cwd: string }) => (classifier.reply ? (classifier.calls.push(r), Promise.resolve(classifier.reply(r.text))) : actual.oneShot2(c, r as never)) };
+});
+
+// Auto mode's classifier folder lives in the config dir: never the real one.
+const isolateConfig = () => {
+  vi.stubEnv("XDG_CONFIG_HOME", mkdtempSync(join(tmpdir(), "auto-cfg-")));
+  cleanups.push(() => vi.unstubAllEnvs());
+};
 
 const BIN2 = fileURLToPath(new URL("./fixtures/opencode2/fake-opencode2-bin.mjs", import.meta.url));
 const BIN1 = fileURLToPath(new URL("./fixtures/opencode/fake-opencode-bin.mjs", import.meta.url));
@@ -491,6 +505,100 @@ describe("OpenCode 2 sessions: list and restore", { timeout: TEST_MS }, () => {
     expect(c.requests("POST", /^\/api\/session\/ses_child\/permission\/.+\/reply$/)[0]!.body).toMatchObject({ decision: "reject" });
     expect(k.find("permission_request")).toBeUndefined();
     expect(k.states()).not.toContain("needs_input");
+  });
+
+  it.each([
+    ["allow", "<block>no</block><reason>writes inside the project</reason>"],
+    ["block", "<block>yes</block><reason>writes outside the task</reason>"],
+    ["unsure", "<block>ask</block><reason>both plausible</reason>"],
+  ])("Auto mode on OpenCode 2 (%s): the rules carry the auto marker and the classifier's verdict answers the ask (GH-1195)", async (kind, verdict) => {
+    classifier.reply = () => verdict;
+    classifier.calls.length = 0;
+    cleanups.push(() => (classifier.reply = undefined));
+    isolateConfig();
+    const d = await boot({ script: ["shell"] });
+    await d.ok({ type: "settings.set", patch: { opencode: { autoModel: "deepseek/flash" } } });
+    const s = await d.open();
+    await d.ok({ type: "session.setPermissionMode", sessionId: s.id, mode: "auto" });
+    expect(d.requests("PATCH", `/api/session/${s.id}`).at(-1)!.body.permissions.slice(0, 2)).toEqual([{ action: "claude-ui-mode", resource: "auto", effect: "deny" }, ...modeRules("acceptEdits").slice(0, 1)]);
+    expect(modeOfRules(rulesOf("auto", false))).toBe("auto");
+    // The web offers Allow and retry by this flag: OpenCode's auto mode denies calls but has no retry.
+    expect(OPENCODE2_CAPABILITIES).toMatchObject({ deniedRetry: false, permissionModes: expect.arrayContaining(["auto"]) });
+    expect(modeOfRules(rulesOf("acceptEdits", false))).toBe("acceptEdits");
+    await s.prompt("make b.txt");
+    const replies = () => d.requests("POST", new RegExp(`/api/session/${s.id}/permission/.+/reply`));
+    if (kind === "unsure") {
+      await until(() => !!s.find("permission_request"));
+      expect(s.find("permission_request")).toMatchObject({ title: "Auto mode is unsure: both plausible", tool: "Bash" });
+      expect(replies()).toEqual([]);
+      await d.ok({ type: "permission.respond", requestId: s.find("permission_request")!.requestId, decision: "allow" });
+    } else {
+      await until(() => replies().length === 1);
+      expect(s.find("permission_request")).toBeUndefined();
+      expect(s.states()).not.toContain("needs_input");
+      if (kind === "allow") {
+        expect(replies()[0]!.body).toEqual({ decision: "once" });
+        await until(() => s.states().at(-1) === "idle" && !!s.find("turn_result"));
+        expect(s.last("call_1")).toMatchObject({ status: "done", approval: { by: "classifier", reason: "writes inside the project" } });
+      } else {
+        expect(replies()[0]!.body).toEqual({ decision: "reject", message: "Blocked by claude-ui auto mode: writes outside the task" });
+        await until(() => s.states().at(-1) === "idle" && !!s.find("turn_result"));
+        expect(s.last("call_1")).toMatchObject({ status: "denied", denial: { by: "classifier", reason: "writes outside the task" } });
+      }
+    }
+    // The classifier got the policy, the session's transcript, the action and the setting's model.
+    expect(classifier.calls).toHaveLength(1);
+    expect(classifier.calls[0]).toMatchObject({ model: "deepseek/flash", title: "Auto mode", system: expect.stringContaining("# Default block") });
+    // Not in the project: its AGENTS.md and instruction files must not reach the classifier.
+    expect(classifier.calls[0]!.cwd).toBe(classifierDir());
+    expect(classifier.calls[0]!.cwd).not.toBe(d.project);
+    expect(classifier.calls[0]!.text).toContain('{"user":"make b.txt"}');
+    expect(classifier.calls[0]!.text).toContain('"input":"echo hi > b.txt"');
+  });
+
+  it("Auto mode on OpenCode 2: leaving Auto mode while the classifier runs shows the card; an allow verdict then answers nothing (GH-1195)", async () => {
+    let release!: (v: string) => void;
+    classifier.reply = () => new Promise<string>((r) => (release = r));
+    classifier.calls.length = 0;
+    cleanups.push(() => (classifier.reply = undefined));
+    isolateConfig();
+    const d = await boot({ script: ["shell"] });
+    await d.ok({ type: "settings.set", patch: { opencode: { autoModel: "deepseek/flash" } } });
+    const s = await d.open();
+    await d.ok({ type: "session.setPermissionMode", sessionId: s.id, mode: "auto" });
+    await s.prompt("make b.txt");
+    await until(() => classifier.calls.length === 1);
+    await d.ok({ type: "session.setPermissionMode", sessionId: s.id, mode: "default" });
+    release("<block>no</block><reason>fine</reason>");
+    await until(() => !!s.find("permission_request"));
+    expect(d.requests("POST", new RegExp(`/api/session/${s.id}/permission/.+/reply`))).toEqual([]);
+    expect(s.last("call_1")).not.toMatchObject({ approval: expect.anything() });
+  });
+
+  it("Auto mode on OpenCode 2: after 3 blocks in a row the mode shows Edit automatically with a notice, asks show cards, and picking Auto mode resumes (GH-1195)", async () => {
+    classifier.reply = () => "<block>yes</block><reason>no</reason>";
+    classifier.calls.length = 0;
+    cleanups.push(() => (classifier.reply = undefined));
+    isolateConfig();
+    const d = await boot({ script: ["shell", "shell", "shell", "shell", "shell"] });
+    await d.ok({ type: "settings.set", patch: { opencode: { autoModel: "deepseek/flash" } } });
+    const s = await d.open();
+    await d.ok({ type: "session.setPermissionMode", sessionId: s.id, mode: "auto" });
+    for (let i = 1; i <= 3; i++) {
+      await s.prompt(`run ${i}`);
+      await until(() => d.requests("POST", new RegExp(`/api/session/${s.id}/permission/.+/reply`)).length === i);
+      await until(() => s.states().at(-1) === "idle" && s.parts().filter((p) => p.type === "turn_result").length === i);
+    }
+    await until(() => s.find("session_permission_mode")?.mode === "acceptEdits");
+    expect(s.find("notice", (n) => n.id.startsWith(`${s.id}:auto_paused:`))).toMatchObject({ level: "warning", text: expect.stringContaining("pick Auto mode to resume") });
+    await s.prompt("run 4");
+    await until(() => !!s.find("permission_request"));
+    expect(classifier.calls).toHaveLength(3);
+    await d.ok({ type: "permission.respond", requestId: s.find("permission_request")!.requestId, decision: "allow" });
+    await until(() => s.states().at(-1) === "idle" && s.parts().filter((p) => p.type === "turn_result").length === 4);
+    await d.ok({ type: "session.setPermissionMode", sessionId: s.id, mode: "auto" });
+    await s.prompt("run 5");
+    await until(() => classifier.calls.length === 4);
   });
 
   it("a question of a subagent's session shows in the session and is answered under the subagent's id", async () => {

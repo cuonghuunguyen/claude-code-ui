@@ -76,3 +76,14 @@ it("the button is at least 44px high below md (touch class) and visibly focusabl
   expect(button()!.className).toContain("max-md:min-h-11");
   expect(button()!.className).toContain("focus-visible:outline-2");
 });
+
+it("an OpenCode call auto mode allowed shows the note with the reason; a denied one without a handler has no Allow and retry (GH-1195)", async () => {
+  await render(call({ status: "done", denial: undefined, approval: { by: "classifier", reason: "reads a project file" } }));
+  expect(el.querySelector('[data-testid="auto-mode-approval"]')?.textContent).toBe("Allowed by auto mode: reads a project file");
+  await render(call({ status: "done", denial: undefined, approval: { by: "classifier" } }));
+  expect(el.querySelector('[data-testid="auto-mode-approval"]')?.textContent).toBe("Allowed by auto mode");
+  await render(call({ approval: { by: "classifier", reason: "x" } }));
+  expect(el.querySelector('[data-testid="auto-mode-approval"]')).toBeNull();
+  expect(el.querySelector('[data-testid="auto-mode-denial"]')?.textContent).toBe("Denied by auto mode: [Git Destructive]");
+  expect(button()).toBeNull();
+});

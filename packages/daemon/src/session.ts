@@ -28,6 +28,7 @@ import {
 } from "@claude-ui/protocol";
 import type { PlanTracker } from "./plan-usage.ts";
 import type { runBash } from "./bash.ts";
+import type { TranscriptPart } from "./auto-mode-transcript.ts";
 import { PartIndex } from "./part-index.ts";
 import type { TranscriptEnd } from "./transcript.ts";
 import { tierAsync, type Tier, type TierContext } from "./risk-tier.ts";
@@ -259,6 +260,11 @@ export class Session {
   /** Seq of the last logged event. */
   seq() {
     return this.lastSeq;
+  }
+
+  /** The user texts and tool calls of the session so far, in order (what OpenCode's auto mode classifier reads, auto-mode-transcript.ts). */
+  transcript(): TranscriptPart[] {
+    return this.index.timeline((p) => p.type === "user_text" || p.type === "tool_call") as TranscriptPart[];
   }
 
   /**

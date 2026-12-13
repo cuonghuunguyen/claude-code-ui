@@ -33,9 +33,9 @@ export async function oneShot2(client: OpenCodeClient, o: OneShotRequest): Promi
   if (o.signal.aborted) throw new Error("cancelled");
   let id: string | undefined;
   try {
-    const row = await client.session.create({ location: { directory: o.cwd }, title: "Commit message", model: { providerID, id: modelID }, permissions: [{ action: "*", resource: "*", effect: "deny" }], metadata: { [INLINE_META]: "commit-message" } });
+    const row = await client.session.create({ location: { directory: o.cwd }, title: o.title ?? "Commit message", model: { providerID, id: modelID }, permissions: [{ action: "*", resource: "*", effect: "deny" }], metadata: { [INLINE_META]: o.tag ?? "commit-message" } });
     id = row.id;
-    await client.experimental.session.instructions.entry.put({ sessionID: id, key: ENTRY, value: o.system });
+    await client.experimental.session.instructions.entry.put({ sessionID: id, key: o.tag ? `claude-ui-${o.tag}` : ENTRY, value: o.system });
     if (o.signal.aborted) throw new Error("cancelled");
     await client.session.prompt({ sessionID: id, id: ascending("msg"), text: o.text });
     while (!o.signal.aborted) {

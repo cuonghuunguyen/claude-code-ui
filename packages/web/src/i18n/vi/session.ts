@@ -169,6 +169,8 @@ export default {
   "session.toolCard.allowedOnce": "Đã cho phép một lần",
   "session.toolCard.deniedByAutoMode": "Chế độ tự động đã từ chối",
   "session.toolCard.deniedByAutoModeReason": "Chế độ tự động đã từ chối: {reason}",
+  "session.toolCard.allowedByAutoMode": "Chế độ tự động đã cho phép",
+  "session.toolCard.allowedByAutoModeReason": "Chế độ tự động đã cho phép: {reason}",
   "session.toolCard.allowAndRetryFailed": "Không thể cho phép: {error}",
   "session.toolCard.alwaysAllow": "Luôn cho phép",
   "session.toolCard.alwaysAllowRule": "Quy tắc:",

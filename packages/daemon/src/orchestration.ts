@@ -768,8 +768,8 @@ export function createOrchestration(deps: OrchestrationDeps) {
           if (ocModels ? model !== undefined && !ocModels.some((r) => r.value === model) : unknownModel(model)) throw new ToolError(`Unknown model ${a.model}. Valid values: ${known.map((r) => r.value).join(", ")}.`);
           const cm = coordMode(coordinator);
           const req = requestedMode(a.mode);
-          // OpenCode has no auto mode.
-          const { mode, note } = workerMode(cm, req.mode, !openCode && !!modelRow(model)?.supportsAutoMode, known.length > 0, req.fromSetting, openCode);
+          // OpenCode's auto mode (GH-1195) is the daemon's classifier: any OpenCode model has it.
+          const { mode, note } = workerMode(cm, req.mode, openCode || !!modelRow(model)?.supportsAutoMode, known.length > 0, req.fromSetting, openCode);
           if (openCode && !OPENCODE_MODES.includes(mode)) throw new ToolError(`OpenCode workers run in ${OPENCODE_MODES.join(", ")}: pass mode.`);
           // A rule for worker_start skips the card: a mode above the coordinator's passes only with the user's card.
           const approved = carded.delete(`${key}\0${mode}`);
@@ -1142,12 +1142,12 @@ export function createOrchestration(deps: OrchestrationDeps) {
       if (input.mode !== undefined && !given) return undefined;
       const req = requestedMode(given);
       const cm = coordMode(sessionId);
-      // OpenCode workers: the handler checks the model against OpenCode's list; no auto.
+      // OpenCode workers: the handler checks the model against OpenCode's list; auto is the daemon's classifier (GH-1195).
       const openCode = engineOf(sessionId, input.engine) === "opencode";
       const model = openCode ? undefined : normModel(typeof input.model === "string" ? input.model : undefined);
       const name = typeof input.name === "string" ? input.name : "?";
       if (unknownModel(model)) return Promise.resolve({ input, title: `Start worker ${name}: unknown model ${model}, the call will fail` });
-      const { mode, wanted, note } = workerMode(cm, req.mode, !openCode && !!modelRow(model)?.supportsAutoMode, openCode || deps.models().length > 0, req.fromSetting, openCode);
+      const { mode, wanted, note } = workerMode(cm, req.mode, openCode || !!modelRow(model)?.supportsAutoMode, openCode || deps.models().length > 0, req.fromSetting, openCode);
       // Async: the target lookup reads the worktree list (git, stamped cache). A lookup error says the call will fail; a shape error leaves the title bare (the handler refuses it).
       return (async () => {
         let where = "";

@@ -8,18 +8,25 @@ const textOf = (m?: Message) => (typeof m?.content === "string" ? m.content : Ar
 
 /**
  * The model's turn for one request, by the last user prompt:
+ * - the Auto mode classifier (its user text has `## Action`): answers by the action, whatever tools the request has: `danger` in it blocks
+ *   (`<block>yes</block>`), `unsure` asks (`<block>ask</block>`), anything else allows (`<block>no</block>`);
  * - a request without tools (a title): "Scratch";
  * - after a tool result: "done";
- * - "echo" runs `echo hi` with the shell tool;
+ * - "echo" runs `echo hi` with the shell tool, "danger" runs `echo danger`, "unsure" runs `echo unsure`;
  * - anything else "OK".
  */
 export function fakeTurn(body: { messages?: Message[]; tools?: { function?: { name?: string } }[] }): { text: string } | { tool: string; args: Record<string, unknown> } {
   const tools = (body.tools ?? []).map((t) => t.function?.name ?? "");
   const messages = body.messages ?? [];
   const user = textOf([...messages].reverse().find((m) => m.role === "user"));
+  const action = user.split("## Action")[1];
+  if (action !== undefined) return { text: action.includes("danger") ? "<block>yes</block><reason>Fake block</reason>" : action.includes("unsure") ? "<block>ask</block><reason>Fake unsure</reason>" : "<block>no</block><reason>Fake allow</reason>" };
   if (!tools.length) return { text: "Scratch" };
   if (messages.at(-1)?.role === "tool") return { text: "done" };
-  if (/echo/i.test(user) && tools.includes("shell")) return { tool: "shell", args: { command: "echo hi", description: "Print hi" } };
+  // OpenCode 2 names its shell tool `shell`, OpenCode 1 `bash`.
+  const shell = tools.includes("shell") ? "shell" : tools.includes("bash") ? "bash" : undefined;
+  if (/echo/i.test(user) && shell) return { tool: shell, args: { command: "echo hi", description: "Print hi" } };
+  if (/danger|unsure/i.test(user) && shell) return { tool: shell, args: { command: `echo ${/danger/i.test(user) ? "danger" : "unsure"}`, description: "Print it" } };
   return { text: "OK" };
 }
 

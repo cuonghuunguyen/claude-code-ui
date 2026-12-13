@@ -81,6 +81,13 @@ describe("OpenCode 2 one-shot", () => {
     expect(c.seen.put).toMatchObject({ sessionID: "ses_2", value: "SYS" });
     expect(c.seen.prompt).toMatchObject({ sessionID: "ses_2", text: "TEXT" });
   });
+  it("a request with a title and a tag (Auto mode, GH-1195) names the session, hides it by the tag and keys the instruction entry by it", async () => {
+    oneShotPoll.ms = 5;
+    const c = client2(() => [{ id: "m1", type: "user" }, reply("<block>no</block>"), idle("succeeded")]);
+    await oneShot2(c.client, { ...req(), title: "Auto mode", tag: "auto-mode" });
+    expect(c.seen.create).toMatchObject({ title: "Auto mode", metadata: { "claude-ui.inlineOf": "auto-mode" } });
+    expect(c.seen.put).toMatchObject({ key: "claude-ui-auto-mode" });
+  });
   it("a failed turn rejects with its error; an abort interrupts and removes the session", async () => {
     oneShotPoll.ms = 5;
     const failed = client2(() => [{ id: "m1", type: "user" }, idle("failed", { error: { message: "no credit" } })]);
