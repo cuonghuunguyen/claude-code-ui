@@ -2,7 +2,7 @@
 // @vitest-environment jsdom
 import { parseDiffFromFile, VirtualizedFileDiff, Virtualizer } from "@pierre/diffs";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { canSetRowHeights, diffRows, jumpKeys, keepAtEnd, rowHeightWriter, SCROLL_QUIET_MS, wrapRows } from "./diff-row-heights.ts";
+import { canSetRowHeights, diffRows, heightFloor, holdHeightWhilePressed, jumpKeys, keepAtEnd, measureRowHeights, rowHeightWriter, SCROLL_QUIET_MS, wrapRows } from "./diff-row-heights.ts";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -148,6 +148,128 @@ describe("rowHeightWriter", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+  it("waits while a button is held in the box (a thumb held still sends no scroll event) and after its release", () => {
+    vi.useFakeTimers();
+    try {
+      const { cache, root, writer } = setup();
+      root.dispatchEvent(new Event("pointerdown"));
+      writer.write(new Map([[5, 40]]));
+      vi.advanceTimersByTime(SCROLL_QUIET_MS * 10);
+      expect(cache.heightDeltas.has(5)).toBe(false);
+      window.dispatchEvent(new Event("pointerup"));
+      vi.advanceTimersByTime(SCROLL_QUIET_MS - 1);
+      expect(cache.heightDeltas.has(5)).toBe(false);
+      vi.advanceTimersByTime(SCROLL_QUIET_MS);
+      expect(cache.heightDeltas.get(5)).toBe(40);
+      writer.cancel();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("measureRowHeights", () => {
+  // jsdom has no layout: a cell is as tall as its text wraps at 10 px per character in its own width; the ruler is 10 px per character.
+  const fakeLayout = () => {
+    const rect = HTMLElement.prototype.getBoundingClientRect;
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      const len = this.textContent?.length ?? 0;
+      if (this.tagName === "SPAN") return { width: len * 10, height: 20 } as DOMRect;
+      const width = parseFloat(this.style.width) || 0;
+      return { width, height: Math.max(1, Math.ceil((len * 10) / width)) * 20 } as DOMRect;
+    };
+    return () => (HTMLElement.prototype.getBoundingClientRect = rect);
+  };
+  const g = (width: number) => ({ css: "font-family:monospace", width, textWidth: width });
+
+  it("split: each side is laid out at its own column's width, the row as tall as its taller side", () => {
+    const restore = fakeLayout();
+    try {
+      const slices: Map<number, number>[] = [];
+      // Deletion column 100 px (10 characters), addition column 150 px (15 characters).
+      measureRowHeights({
+        rows: [
+          { index: 0, del: "a".repeat(12), add: "b".repeat(12) },
+          { index: 1, add: "b".repeat(15) },
+          { index: 2, del: "a".repeat(15), add: "x" },
+        ],
+        geometry: g(100),
+        addGeometry: g(150),
+        lineHeight: 20,
+        onSlice: (d) => slices.push(new Map(d)),
+      });
+      // The estimate, then the layout (synchronous first slice: three rows fit in one).
+      expect(slices.length).toBe(2);
+      expect(Object.fromEntries(slices[1]!)).toEqual({ 0: 20, 1: 0, 2: 20 });
+      expect(Object.fromEntries(slices[0]!)).toEqual({ 0: 20, 1: 0, 2: 20 });
+    } finally {
+      restore();
+    }
+  });
+
+  it("lays out from both ends toward the middle, a slice per task, and stops on cancel", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    // Each clock read 0.6 ms later, a 1 ms budget: one chunk of two rows per slice.
+    let now = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => (now += 0.6));
+    const restore = fakeLayout();
+    try {
+      const rows = Array.from({ length: 10 }, (_, index) => ({ index, add: "y".repeat(index + 1) }));
+      const order: number[][] = [];
+      const cancel = measureRowHeights({ rows, geometry: g(50), lineHeight: 20, chunk: 2, budget: 1, onSlice: (d) => order.push([...d.keys()]) });
+      // Estimate of all rows, then the last two rows at once.
+      expect(order.map((o) => o.sort((a, b) => a - b))).toEqual([[0, 1, 2, 3, 4, 5, 6, 7, 8, 9], [8, 9]]);
+      vi.advanceTimersToNextTimer();
+      expect(order[2]!.sort()).toEqual([0, 1]);
+      vi.advanceTimersToNextTimer();
+      expect(order[3]!.sort()).toEqual([6, 7]);
+      cancel();
+      vi.runAllTimers();
+      expect(order.length).toBe(4);
+      expect(document.body.childElementCount).toBe(0);
+    } finally {
+      restore();
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("holdHeightWhilePressed", () => {
+  it("the diff keeps its height while a button is held in the box (a thumb drag is not dropped), and is let go on release", () => {
+    const root = document.createElement("div");
+    const el = document.createElement("div");
+    root.append(el);
+    document.body.append(root);
+    el.getBoundingClientRect = () => ({ height: 5000 }) as DOMRect;
+    const release = vi.fn();
+    const hold = holdHeightWhilePressed(root, el, release);
+    root.dispatchEvent(new Event("pointerdown"));
+    expect(hold.held()).toBe(true);
+    expect([el.style.height, el.style.maxHeight, el.style.minHeight, el.style.overflow]).toEqual(["5000px", "5000px", "5000px", "clip"]);
+    window.dispatchEvent(new Event("pointerup"));
+    expect(hold.held()).toBe(false);
+    expect([el.style.height, el.style.maxHeight, el.style.overflow]).toEqual(["", "", ""]);
+    expect(release).toHaveBeenCalledTimes(1);
+    hold.cancel();
+    root.dispatchEvent(new Event("pointerdown"));
+    expect(hold.held()).toBe(false);
+  });
+});
+
+describe("heightFloor", () => {
+  it("the diff element is never shorter than the library's height plus its code block's padding", () => {
+    const host = document.createElement("div");
+    const pre = document.createElement("pre");
+    pre.style.paddingTop = "8px";
+    pre.style.paddingBottom = "8px";
+    host.attachShadow({ mode: "open" }).append(pre);
+    heightFloor(host, { height: 1000 });
+    expect(host.style.minHeight).toBe("1016px");
+    heightFloor(host, { height: 0 });
+    heightFloor(host, undefined);
+    expect(host.style.minHeight).toBe("1016px");
   });
 });
 

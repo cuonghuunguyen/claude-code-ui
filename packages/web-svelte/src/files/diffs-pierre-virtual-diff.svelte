@@ -7,7 +7,7 @@
   import type { DiffLineAnnotation, FileDiff, FileDiffMetadata, FileDiffOptions } from "@pierre/diffs";
   import type { WorkerPoolManager } from "@pierre/diffs/worker";
   import { diffWorkerPool } from "@web/pierre-worker.ts";
-  import { diffRows, jumpKeys, keepAtEnd, measureRowHeights, rowGeometry, rowHeightWriter } from "@web/diff-row-heights.ts";
+  import { diffRows, heightFloor, holdHeightWhilePressed, jumpKeys, keepAtEnd, measureRowHeights, rowGeometry, rowHeightWriter, type RowGeometry } from "@web/diff-row-heights.ts";
   import { pierre } from "./diffs-pierre.svelte.ts";
 
   interface Props {
@@ -51,25 +51,20 @@
   // to the library (diff-row-heights.ts); again when that style or width changes. For that a row's width must not depend on which rows are
   // drawn: the line number column fits the largest number (the library's own minimum) and the code columns share the rest.
   const FIXED_COLUMNS = "[data-diff][data-overflow=wrap]{--diffs-grid-number-column-width:max-content;--diffs-code-grid:var(--diffs-grid-number-column-width) minmax(0,1fr)}";
-  let geometry = $state.raw<ReturnType<typeof rowGeometry>>();
+  // Split: each code column has its own width (the addition column has a border), so a drawn row of each side gives its side's geometry.
+  let geometry = $state.raw<{ key: string; del: RowGeometry; add: RowGeometry }>();
   const remeasure = () => {
-    const line = host?.shadowRoot?.querySelector("[data-content] > [data-line]");
-    if (!line) return;
-    const g = rowGeometry(line);
-    if (g.key !== geometry?.key) geometry = g;
+    const root = host?.shadowRoot;
+    const line = (code: string) => root?.querySelector(`${code} [data-content] > [data-line]`);
+    const any = line("");
+    if (!any) return;
+    const del = rowGeometry(line("[data-code][data-deletions]") ?? any);
+    const add = rowGeometry(line("[data-code][data-additions]") ?? any);
+    const key = `${del.key}||${add.key}`;
+    if (key !== geometry?.key) geometry = { key, del, add };
   };
-  // The library sometimes draws a pass of a fast scroll with buffers that add up to far less than the diff's height (a window of another
-  // scroll position): its file element would shrink for a frame, the browser would cut the scroll position and the library's own scroll
-  // fix would cancel the smooth scroll (End stopping short). The file element is never shorter than the diff: the height the library
-  // computed plus the padding of its code block (outside the library's metrics).
-  const floor = () => {
-    const h = (instance as { height?: number } | undefined)?.height;
-    if (!host || typeof h !== "number" || h <= 0) return;
-    const pre = host.shadowRoot?.querySelector("pre");
-    const cs = pre ? getComputedStyle(pre) : undefined;
-    const pad = cs ? (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0) : 0;
-    host.style.minHeight = `${h + pad}px`;
-  };
+  let pressed: ReturnType<typeof holdHeightWhilePressed> | undefined;
+  const floor = () => host && !pressed?.held() && heightFloor(host, instance);
   const opts = $derived({
     ...options,
     unsafeCSS: `${options.unsafeCSS ?? ""}${FIXED_COLUMNS}`,
@@ -87,6 +82,14 @@
     if (content) return keepAtEnd(scrollRoot, content);
   });
   $effect(() => jumpKeys(scrollRoot));
+  $effect(() => {
+    if (!host) return;
+    const p = (pressed = holdHeightWhilePressed(scrollRoot, host, floor));
+    return () => {
+      p.cancel();
+      pressed = undefined;
+    };
+  });
 
   // A width change of the scroll box re-lays the rows out (the library draws again on it, but the drawn row may keep its old width until then).
   $effect(() => {
@@ -106,23 +109,24 @@
     return untrack(() => {
       const { rows, byAdd, byDel } = diffRows(diff, split);
       // A line annotation (the hunk Rollback button) is drawn under its row: its slotted content, laid out once at the row's width.
-      const notes = new Map<number, HTMLElement>();
+      const notes = new Map<number, { el: HTMLElement; width: number }>();
       for (const a of annotations ?? []) {
         const row = (a.side === "deletions" ? byDel : byAdd).get(a.lineNumber - 1);
         const el = host?.querySelector(`:scope > [slot="${slotName(a)}"]`);
-        if (row !== undefined && el instanceof HTMLElement) notes.set(row, el);
+        if (row !== undefined && el instanceof HTMLElement) notes.set(row, { el, width: (a.side === "deletions" ? g.del : g.add).width });
       }
       const writer = rowHeightWriter({ instance: inst, root: scrollRoot, rendered, split });
       const stopMeasure = measureRowHeights({
         rows,
-        geometry: g,
+        geometry: g.del,
+        addGeometry: split ? g.add : g.del,
         lineHeight,
         extra: (index, probe) => {
-          const el = notes.get(index);
-          if (!el) return 0;
-          const copy = el.cloneNode(true) as HTMLElement;
+          const note = notes.get(index);
+          if (!note) return 0;
+          const copy = note.el.cloneNode(true) as HTMLElement;
           for (const n of [copy, ...copy.querySelectorAll("[data-testid],[id]")]) n.removeAttribute("data-testid"), n.removeAttribute("id");
-          copy.style.width = `${g.width}px`;
+          copy.style.width = `${note.width}px`;
           probe.append(copy);
           const h = copy.getBoundingClientRect().height;
           copy.remove();

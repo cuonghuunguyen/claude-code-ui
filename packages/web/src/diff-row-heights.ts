@@ -106,8 +106,10 @@ export function rowGeometry(line: Element): RowGeometry {
 
 export interface MeasureOptions {
   rows: DiffRow[];
-  /** Style and width of a drawn row (rowGeometry). */
+  /** Style and width of a drawn row (rowGeometry): unified rows, and the deletion side of split rows. */
   geometry: Omit<RowGeometry, "key">;
+  /** Split: style and width of a drawn addition row. Its column may be wider than the deletion column (a border): default `geometry`. */
+  addGeometry?: Omit<RowGeometry, "key">;
   /** Height the library gives a row it has not measured. */
   lineHeight: number;
   /** Extra height under a row (a line annotation), measured once per row. */
@@ -170,34 +172,40 @@ export function wrapRows(s: string | undefined, cols: number, tab: number): numb
 /**
  * Gives every row a height at once from its length (characters per row from the drawn row's font and width), then lays out every row off
  * screen, a slice per task, from both ends toward the middle (the end of the diff is where End and a scrollbar drag go), and gives the exact
- * heights. The first estimate puts End and a scrollbar drag near the end before the exact heights are in; a later change above the view
- * keeps the view on its line (the library anchors it). Returns the cancel.
+ * heights. Each side of a split row is laid out at its own column's width. The first estimate puts End and a scrollbar drag near the end
+ * before the exact heights are in; a later change above the view keeps the view on its line (the library anchors it). Returns the cancel.
  */
-export function measureRowHeights({ rows, geometry, lineHeight, extra, onSlice, budget = 8, chunk = 200 }: MeasureOptions): () => void {
+export function measureRowHeights({ rows, geometry, addGeometry = geometry, lineHeight, extra, onSlice, budget = 8, chunk = 200 }: MeasureOptions): () => void {
   const doc = document;
   const probe = doc.createElement("div");
   probe.setAttribute("aria-hidden", "true");
   probe.inert = true;
-  probe.style.cssText = `position:fixed;left:-100000px;top:0;visibility:hidden;pointer-events:none;contain:layout style paint;width:${geometry.width}px`;
-  const cells: HTMLDivElement[] = [];
-  for (let k = 0; k < chunk * 2; k++) {
-    const d = doc.createElement("div");
-    d.style.cssText = `${geometry.css};display:block;width:${geometry.width}px;margin:0;border:0`;
-    cells.push(d);
-  }
+  probe.style.cssText = `position:fixed;left:-100000px;top:0;visibility:hidden;pointer-events:none;contain:layout style paint;width:${Math.max(geometry.width, addGeometry.width)}px`;
   doc.body.append(probe);
-  // Characters per row: a run of 100 characters in the row's font, and the row's width less its padding.
-  const ruler = doc.createElement("span");
-  ruler.style.cssText = `${geometry.css};display:inline;padding:0;white-space:pre`;
-  ruler.textContent = "0".repeat(100);
-  probe.append(ruler);
-  const charWidth = ruler.getBoundingClientRect().width / 100;
-  const cols = charWidth > 0 ? Math.floor((geometry.textWidth + 0.01) / charWidth) : 0;
-  const tab = parseInt(getComputedStyle(ruler).tabSize, 10) || 2;
-  ruler.remove();
-  if (cols > 0) {
+  // One side: its layout cells and, for the estimate, its characters per row (a run of 100 characters in the row's font, and the row's
+  // width less its padding).
+  const side = (g: Omit<RowGeometry, "key">) => {
+    const cells: HTMLDivElement[] = [];
+    for (let k = 0; k < chunk; k++) {
+      const d = doc.createElement("div");
+      d.style.cssText = `${g.css};display:block;width:${g.width}px;margin:0;border:0`;
+      cells.push(d);
+    }
+    const ruler = doc.createElement("span");
+    ruler.style.cssText = `${g.css};display:inline;padding:0;white-space:pre`;
+    ruler.textContent = "0".repeat(100);
+    probe.append(ruler);
+    const charWidth = ruler.getBoundingClientRect().width / 100;
+    const cols = charWidth > 0 ? Math.floor((g.textWidth + 0.01) / charWidth) : 0;
+    const tab = parseInt(getComputedStyle(ruler).tabSize, 10) || 2;
+    ruler.remove();
+    return { cells, cols, tab };
+  };
+  const del = side(geometry);
+  const add = addGeometry === geometry ? del : side(addGeometry);
+  if (del.cols > 0 && add.cols > 0) {
     const first = new Map<number, number>();
-    for (const r of rows) first.set(r.index, (Math.max(wrapRows(r.del, cols, tab), r.add === undefined ? 1 : wrapRows(r.add, cols, tab)) - 1) * lineHeight);
+    for (const r of rows) first.set(r.index, (Math.max(wrapRows(r.del, del.cols, del.tab), r.add === undefined ? 1 : wrapRows(r.add, add.cols, add.tab)) - 1) * lineHeight);
     onSlice(first);
   }
   let lo = 0;
@@ -211,15 +219,22 @@ export function measureRowHeights({ rows, geometry, lineHeight, extra, onSlice, 
   };
   const layout = (from: number, to: number, out: Map<number, number>) => {
     const used: [DiffRow, HTMLDivElement | undefined, HTMLDivElement | undefined][] = [];
-    let c = 0;
+    const placed: HTMLDivElement[] = [];
+    // Unified: one pool (del === add); a row has one side, so `from..to` (at most `chunk` rows) needs at most `chunk` cells.
+    let d = 0;
+    let a = 0;
     for (let i = from; i < to; i++) {
       const r = rows[i]!;
-      used.push([r, r.del !== undefined || r.add === undefined ? fill(cells[c++]!, r.del) : undefined, r.add !== undefined ? fill(cells[c++]!, r.add) : undefined]);
+      const delCell = r.del !== undefined || r.add === undefined ? fill(del.cells[d++]!, r.del) : undefined;
+      const addCell = r.add !== undefined ? fill((add === del ? del.cells[d++] : add.cells[a++])!, r.add) : undefined;
+      if (delCell) placed.push(delCell);
+      if (addCell) placed.push(addCell);
+      used.push([r, delCell, addCell]);
     }
-    probe.replaceChildren(...cells.slice(0, c));
-    for (const [r, a, b] of used) {
+    probe.replaceChildren(...placed);
+    for (const [r, x, y] of used) {
       // Split: the row is as tall as its taller side.
-      const h = Math.max(a?.getBoundingClientRect().height ?? 0, b?.getBoundingClientRect().height ?? 0, lineHeight);
+      const h = Math.max(x?.getBoundingClientRect().height ?? 0, y?.getBoundingClientRect().height ?? 0, lineHeight);
       out.set(r.index, h + (extra?.(r.index, probe) ?? 0) - lineHeight);
     }
   };
@@ -279,7 +294,7 @@ export interface RowHeightWriterOptions {
   split: boolean;
 }
 
-/** Quiet time after the last scroll event before heights are written: a write never cuts a smooth scroll (End, Home) or a thumb drag short. */
+/** Quiet time after the last scroll event (or the release of a button held in the box) before heights are written: a write never cuts a smooth scroll (End, Home) or a thumb drag short. */
 export const SCROLL_QUIET_MS = 150;
 
 /**
@@ -304,6 +319,25 @@ export function rowHeightWriter({ instance, root, rendered, split }: RowHeightWr
     own = -1;
   };
   root.addEventListener("scroll", onScroll, { passive: true });
+  // A button held down in the box (a thumb held still before or between moves sends no scroll event): a write would change the range and
+  // the browser would drop the drag. Released on the button's release anywhere, then the quiet wait starts again.
+  let held = false;
+  const onDown = () => {
+    held = true;
+  };
+  const onUp = () => {
+    if (!held) return;
+    held = false;
+    lastScroll = performance.now();
+  };
+  // A release the window did not see (outside the page): the next move without a button.
+  const onMove = (e: PointerEvent) => {
+    if (e.buttons === 0) onUp();
+  };
+  root.addEventListener("pointerdown", onDown, { passive: true });
+  window.addEventListener("pointerup", onUp, { passive: true });
+  window.addEventListener("pointercancel", onUp, { passive: true });
+  window.addEventListener("pointermove", onMove, { passive: true });
   // The first row whose bottom is in the view.
   const topRow = () => {
     const top = root.getBoundingClientRect().top;
@@ -323,6 +357,10 @@ export function rowHeightWriter({ instance, root, rendered, split }: RowHeightWr
   const flush = () => {
     if (!i) return;
     const quiet = performance.now() - lastScroll;
+    if (held) {
+      timer = setTimeout(schedule, SCROLL_QUIET_MS);
+      return;
+    }
     if (quiet < SCROLL_QUIET_MS) {
       timer = setTimeout(schedule, SCROLL_QUIET_MS - quiet);
       return;
@@ -373,8 +411,75 @@ export function rowHeightWriter({ instance, root, rendered, split }: RowHeightWr
       scheduled = false;
       queued.clear();
       root.removeEventListener("scroll", onScroll);
+      root.removeEventListener("pointerdown", onDown);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      window.removeEventListener("pointermove", onMove);
     },
   };
+}
+
+/**
+ * While a button is held down in the scroll box, the diff element keeps its height: the library still corrects each row it draws whose
+ * height is not yet laid out (in the first second after Load anyway), and a range that changes under a held scrollbar thumb makes the
+ * browser drop the drag. The element is clipped at that height meanwhile; on release it is let go and `release` runs (the floor). A view at
+ * the end then follows the diff (keepAtEnd). Returns the cleanup and whether a button is held.
+ */
+export function holdHeightWhilePressed(root: HTMLElement, el: HTMLElement, release: () => void): { held: () => boolean; cancel: () => void } {
+  let held = false;
+  const prev = { height: "", maxHeight: "", overflow: "" };
+  const onDown = () => {
+    if (held) return;
+    held = true;
+    const h = `${el.getBoundingClientRect().height}px`;
+    prev.height = el.style.height;
+    prev.maxHeight = el.style.maxHeight;
+    prev.overflow = el.style.overflow;
+    el.style.minHeight = h;
+    el.style.height = h;
+    el.style.maxHeight = h;
+    el.style.overflow = "clip";
+  };
+  const onUp = () => {
+    if (!held) return;
+    held = false;
+    el.style.height = prev.height;
+    el.style.maxHeight = prev.maxHeight;
+    el.style.overflow = prev.overflow;
+    release();
+  };
+  const onMove = (e: PointerEvent) => {
+    if (e.buttons === 0) onUp();
+  };
+  root.addEventListener("pointerdown", onDown, { passive: true });
+  window.addEventListener("pointerup", onUp, { passive: true });
+  window.addEventListener("pointercancel", onUp, { passive: true });
+  window.addEventListener("pointermove", onMove, { passive: true });
+  return {
+    held: () => held,
+    cancel: () => {
+      onUp();
+      root.removeEventListener("pointerdown", onDown);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      window.removeEventListener("pointermove", onMove);
+    },
+  };
+}
+
+/**
+ * The library sometimes draws a pass of a fast scroll with buffers that add up to far less than the diff's height (a window of another
+ * scroll position): its file element would shrink for a frame, the browser would cut the scroll position and the library's own scroll fix
+ * would cancel the smooth scroll (End stopping short). The file element is never shorter than the diff: the height the library computed
+ * (`instance.height`) plus the padding of its code block (outside the library's metrics).
+ */
+export function heightFloor(host: HTMLElement, instance: unknown): void {
+  const h = (instance as { height?: unknown } | undefined)?.height;
+  if (typeof h !== "number" || h <= 0) return;
+  const pre = host.shadowRoot?.querySelector("pre");
+  const cs = pre ? getComputedStyle(pre) : undefined;
+  const pad = cs ? (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0) : 0;
+  host.style.minHeight = `${h + pad}px`;
 }
 
 /**
