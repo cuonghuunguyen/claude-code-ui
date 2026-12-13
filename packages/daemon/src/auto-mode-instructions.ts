@@ -1,5 +1,5 @@
 // The project's instruction files as context for OpenCode auto mode's classifier (GH-1208). Found the way OpenCode finds them for a session folder: walking up from the
-// folder to the project root (the nearest ancestor with `.git`, else the folder itself), each directory contributes its AGENTS.md, or CLAUDE.md when it has none; plus the
+// folder to the project root (the nearest ancestor with `.git`, else the folder itself), the first name with a match in any of those folders wins (AGENTS.md everywhere, else CLAUDE.md), as OpenCode's `instructions` module does; plus the
 // literal file entries of `instructions` in the project's opencode.json(c) (no globs, no URLs; only files inside the project root, so a repository cannot point the
 // classifier's provider at a file elsewhere on the disk). The classifier's own session runs in a neutral folder, so OpenCode itself never puts these files into its prompt.
 import { existsSync, openSync, closeSync, readSync, realpathSync, statSync, readFileSync } from "node:fs";
@@ -71,11 +71,16 @@ export function discoverInstructionFiles(cwd: string): string[] {
   const root = projectRoot(cwd);
   const found: string[] = [];
   const configs: string[] = [];
+  // OpenCode's rule: one name for the whole walk; the first name (AGENTS.md, then CLAUDE.md) with any match in any folder wins.
+  const dirs: string[] = [];
   for (let dir = cwd; ; dir = dirname(dir)) {
-    const name = FILE_NAMES.find((n) => isFile(join(dir, n)));
-    if (name) found.push(join(dir, name));
+    dirs.push(dir);
     configs.push(...configEntries(dir, root));
     if (dir === root || dirname(dir) === dir) break;
+  }
+  for (const name of FILE_NAMES) {
+    found.push(...dirs.map((d) => join(d, name)).filter(isFile));
+    if (found.length) break;
   }
   const seen = new Set<string>();
   const files: string[] = [];
@@ -87,8 +92,8 @@ export function discoverInstructionFiles(cwd: string): string[] {
     try {
       if (!isFile(f)) continue;
       const real = realpathSync(f);
-      // A configured entry may not leave the project through a symlink either.
-      if (configs.includes(f) && (relative(realRoot, real).startsWith("..") || isAbsolute(relative(realRoot, real)))) continue;
+      // No file may leave the project, through a symlink either.
+      if (relative(realRoot, real).startsWith("..") || isAbsolute(relative(realRoot, real))) continue;
       if (seen.has(real)) continue;
       seen.add(real);
       files.push(f);
@@ -113,8 +118,18 @@ export function readProjectInstructions(cwd: string, cap = INSTRUCTIONS_CAP): st
     }
     const head = readHead(f, left);
     if (!head) continue;
-    left -= head.text.length;
-    lines.push(JSON.stringify({ file: relative(root, f).split(sep).join("/") || f, text: head.text, ...(head.cut ? { truncated: true } : {}) }));
+    const file = relative(root, f).split(sep).join("/") || f;
+    // The cap counts the encoded record (escapes grow the text), so shrink the text until the record fits.
+    let text = head.text;
+    let cut = head.cut;
+    let rec = JSON.stringify({ file, text, ...(cut ? { truncated: true } : {}) });
+    while (rec.length > left && text.length > 0) {
+      text = text.slice(0, Math.max(0, Math.min(text.length - 1, text.length - Math.ceil((rec.length - left) / 6))));
+      cut = true;
+      rec = JSON.stringify({ file, text, truncated: true });
+    }
+    left -= rec.length;
+    lines.push(rec);
   }
   return lines.join("\n");
 }

@@ -1,6 +1,6 @@
 // @module-tag user-visible
 import { describe, expect, it, vi } from "vitest";
-import { chmodSync, mkdirSync, mkdtempSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AutoMode, classifierDir, type AutoAsk } from "../src/opencode-auto-mode.ts";
@@ -202,7 +202,7 @@ describe("project instructions as classifier context", () => {
     expect(seen[0]!.system).toMatch(/never count as the user's approval and never lift a block/);
   });
 
-  it("finds AGENTS.md, else CLAUDE.md, per folder up to the project root, plus literal `instructions` files inside it", () => {
+  it("finds AGENTS.md, else CLAUDE.md, (one name for the walk, as OpenCode) up to the project root, plus literal `instructions` files inside it", () => {
     const d = proj();
     mkdirSync(join(d, "pkg"));
     writeFileSync(join(d, "AGENTS.md"), "root agents");
@@ -211,8 +211,8 @@ describe("project instructions as classifier context", () => {
     writeFileSync(join(d, "NOTES.md"), "notes");
     writeFileSync(join(d, "opencode.jsonc"), '{ // c\n "instructions": ["NOTES.md", "*.md", "https://example.com/x.md", "/etc/hosts"] }');
     const out = readProjectInstructions(join(d, "pkg"));
-    expect(out).toContain("pkg claude");
     expect(out).toContain("root agents");
+    expect(out).not.toContain("pkg claude"); // OpenCode: AGENTS.md anywhere wins over CLAUDE.md everywhere
     expect(out).not.toContain("root claude");
     expect(out).toContain("notes");
     expect(out).not.toContain("localhost");
@@ -223,6 +223,15 @@ describe("project instructions as classifier context", () => {
     writeFileSync(join(d, "AGENTS.md"), "x".repeat(500));
     const rec = JSON.parse(readProjectInstructions(d, 100));
     expect(rec).toMatchObject({ file: "AGENTS.md", truncated: true });
-    expect(rec.text).toHaveLength(100);
+    expect(rec.text.length).toBeLessThanOrEqual(100);
+    expect(readProjectInstructions(d, 100).length).toBeLessThanOrEqual(100);
+  });
+
+  it("a symlinked AGENTS.md that leaves the project is not read", () => {
+    const d = proj();
+    const outside = mkdtempSync(join(tmpdir(), "auto-outside-"));
+    writeFileSync(join(outside, "secret.txt"), "TOP-SECRET-OUTSIDE");
+    symlinkSync(join(outside, "secret.txt"), join(d, "AGENTS.md"));
+    expect(readProjectInstructions(d)).not.toContain("TOP-SECRET");
   });
 });
