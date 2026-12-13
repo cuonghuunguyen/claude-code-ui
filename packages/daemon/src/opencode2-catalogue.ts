@@ -66,6 +66,8 @@ export function createOpenCode2Catalogue(ctx: CatalogueContext, o: OpenCode2Cata
     // OpenCode 2 reads credentials per request (checked on 2.3.0): no reload, the model lists are read again.
     changed: () => (engine.dropLimits(), ctx.broadcast({ type: "opencode.providersChanged" })),
   });
+  // The shared server ended on its own: its model lists are gone with it. The broadcast is the OpenCode 1 catalogue's (opencode-catalogue.ts), one per loss.
+  server.onLost(() => engine.dropLimits());
   const sessionOpts = (initial: Partial<SessionSettings>) => ({ ...ctx.sessionOpts(initial), engine });
   const failure = (err: unknown) => (err instanceof OpenCodeError ? new EngineError(err.code, err.message) : new EngineError("opencode_failed", (err as Error).message));
   const notFound = async () => (await import("@opencode/client")).isSessionNotFoundError;

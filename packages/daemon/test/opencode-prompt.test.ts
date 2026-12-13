@@ -2376,6 +2376,8 @@ describe("OpenCode model list: provider reads are never cut off and a broken pro
     expect(values(await models(d, d.project)).map((m) => m.value)).toContain("opencode/big-pickle");
     expect(starts(d)).toBe(2);
     expect(d.requests("POST", "/instance/dispose")).toHaveLength(1);
+    // Other folders and clients hold lists of the old server.
+    expect(d.inbox.filter((m) => m.type === "opencode.providersChanged")).toHaveLength(1);
   });
 
   it("a server-wide broken provider state with a busy OpenCode session does not restart the server", async () => {
