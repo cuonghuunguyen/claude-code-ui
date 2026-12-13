@@ -350,6 +350,12 @@ describe("a Side that goes away and comes back", () => {
     await hub.start("wsl:Ubuntu");
     await vi.waitFor(async () => expect((await call("worker_list", {})).workers[0].unreachable).toBeUndefined(), { timeout: 8000 });
     expect((await call("worker_wait", { names: ["gone"], timeoutMs: 1000 })).events).toEqual([]);
+    // worker_send resumes the ended worker: it is live again, so a later drop is reported.
+    await call("worker_send", { name: "gone", text: "again" });
+    expect((await call("worker_wait", { names: ["gone"], types: ["turn_end"], timeoutMs: 8000 })).events).toHaveLength(1);
+    await dropPipe();
+    expect((await call("worker_wait", { names: ["gone"], types: ["unreachable"], timeoutMs: 8000 })).events).toEqual([expect.objectContaining({ type: "unreachable" })]);
+    expect((await call("worker_wait", { names: ["gone"], types: ["ended"], timeoutMs: 8000 })).events).toHaveLength(1);
     expect(await call("worker_remove", { name: "gone" })).toEqual({ name: "gone", removed: true });
     g.close();
   }, 40000);

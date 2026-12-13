@@ -397,6 +397,8 @@ export function createOrchestration(deps: OrchestrationDeps) {
     if (!isRemote(s)) return deps.prompt(s as Session, text);
     try {
       await deps.remote!.workers.call(s.side, { type: "session.prompt", sessionId: s.id, text });
+      // A prompt resumes a worker that was reported ended: it is live again, so a later drop of its Side is reported.
+      s.endedForGood = false;
       return undefined;
     } catch (e) {
       if (e instanceof RemoteError) return e.message;
