@@ -217,7 +217,7 @@ describe("a Hub coordinator drives workers on a Side", () => {
 });
 
 /** A Side driven by hand: its hello (with or without caps), its list, and what the Hub sent it. */
-function handSide(caps?: string[], epoch = "e") {
+function handSide(caps?: string[], epoch = "e", failOn?: string) {
   const stdin = new PassThrough();
   const stdout = new PassThrough();
   const got: { type: string }[] = [];
@@ -231,7 +231,11 @@ function handSide(caps?: string[], epoch = "e") {
       if (f.o) stdout.write(JSON.stringify({ c: f.c, m: { type: "daemon_hello", daemonId: "d", logEpoch: epoch, ...(caps && { caps }) } }) + "\n");
       if (!f.m) continue;
       got.push(f.m);
-      const result = f.m.type === "session.list" ? { sessions: [], projects: ["/side/p"], recentProjects: [] } : f.m.type === "session.subscribe" ? { logEpoch: epoch, seq: 0, session: { state: "idle" } } : {};
+      if (f.m.type === failOn) {
+        stdout.write(JSON.stringify({ c: f.c, m: { type: "error", reqId: f.m.reqId, code: "boom", message: "refused by the test Side" } }) + "\n");
+        continue;
+      }
+      const result = f.m.type === "session.create" ? { session: { id: "sid-fail", cwd: f.m.cwd } } : f.m.type === "session.list" ? { sessions: [], projects: ["/side/p"], recentProjects: [] } : f.m.type === "session.subscribe" ? { logEpoch: epoch, seq: 0, session: { state: "idle" } } : {};
       stdout.write(JSON.stringify({ c: f.c, m: { type: "reply", reqId: f.m.reqId, result } }) + "\n");
     }
   });
@@ -336,10 +340,31 @@ describe("a Side that goes away and comes back", () => {
     expect([...r.events, ...r2.events].filter((e: { type: string }) => e.type !== "turn_end").map((e: { type: string; reason?: string }) => `${e.type}${e.reason ? `:${e.reason}` : ""}`)).toEqual(["unreachable", "ended:side_unreachable"]);
     // An ended worker no longer holds a cap slot, and its Hub link can be removed while the Side is away.
     expect((await call("worker_list", {})).workers[0]).toMatchObject({ name: "gone", live: false, state: "closed" });
+    // The Side returns: ended was the terminal event, no second `back` or `ended` follows.
+    await hub.start("wsl:Ubuntu");
+    await vi.waitFor(async () => expect((await call("worker_list", {})).workers[0].unreachable).toBeUndefined(), { timeout: 8000 });
+    expect((await call("worker_wait", { names: ["gone"], timeoutMs: 1000 })).events).toEqual([]);
     expect(await call("worker_remove", { name: "gone" })).toEqual({ name: "gone", removed: true });
     g.close();
-    await hub.start("wsl:Ubuntu");
   }, 40000);
+});
+
+describe("a remote worker_start that fails before its first prompt", () => {
+  it("leaves nothing behind: the Side's session is deleted, and the Hub keeps no link and no routing entry for it", async () => {
+    const side = handSide(["remoteWorkers"], "e", "session.subscribe");
+    const failHub = createSides({ targets: [wslSide("Fail")], spawn: () => side.proc, posixLocal: true });
+    const d = createDaemon({ webRoot, token, roots: [hubRoot], appSettings: hubSettings, query: workerQuery as never, projects: createProjects(), settingsFile: join(cfg, "fail-sessions.json"), history, listCache: false, modelListWaitMs: 0, sides: failHub });
+    await failHub.start("wsl:Fail");
+    const t = d.orchestration.tools(randomUUID());
+    const call = async (name: string, input: object) => (await t.find((x) => x.name === name)!.handler(input as never, {})) as { content: { text: string }[]; isError?: boolean };
+    const r = await call("worker_start", { name: "w", cwd: "/side/p", prompt: "hi", side: wslSide("Fail").label });
+    expect(r.isError).toBe(true);
+    expect(side.got.map((m) => m.type)).toEqual(expect.arrayContaining(["session.create", "session.delete"]));
+    expect(failHub.sessionSide.has("sid-fail")).toBe(false);
+    expect(JSON.parse((await call("worker_list", {})).content[0]!.text).workers).toEqual([]);
+    d.close();
+    failHub.close();
+  }, 30000);
 });
 
 describe("a Side runtime that is not the one a worker was seen on", () => {

@@ -89,6 +89,8 @@ export class RemoteWorker {
   giveUp() {
     this.state = "closed";
     this.liveFlag = false;
+    // `ended` was the terminal event: a later reattach does not report `back` or `ended` again.
+    this.reportedDown = false;
   }
 
   /** One event of the Side's stream. Returns whether it is news (a worker event may follow from it). */
@@ -262,6 +264,13 @@ export function createSideWorkers(deps: SideWorkersDeps) {
     sides.sessionSide.set(id, side);
   }
 
+  /** The worker's tracking and the route to its Side go: a failed start leaves no routing entry behind. */
+  function forget(id: string) {
+    const w = workers.get(id);
+    workers.delete(id);
+    if (w && sides.sessionSide.get(id) === w.side) sides.sessionSide.delete(id);
+  }
+
   const interrupt = async (w: RemoteWorker) => void (await call(w.side, { type: "session.interrupt", sessionId: w.id }));
 
   /** A worker the Hub just created on `side`: tracked and subscribed before its first prompt, so every event is news. */
@@ -272,7 +281,7 @@ export function createSideWorkers(deps: SideWorkersDeps) {
     try {
       await subscribe(w, 0, true);
     } catch (e) {
-      workers.delete(id);
+      forget(id);
       throw e;
     }
     return w;
@@ -351,7 +360,7 @@ export function createSideWorkers(deps: SideWorkersDeps) {
     hello: (side: string) => conns.get(side)?.hello ?? Promise.resolve(),
     get: (id: string) => workers.get(id),
     sideOfWorker,
-    forget: (id: string) => void workers.delete(id),
+    forget,
     /** Every Side the Hub knows, ready or not, with whether it can run workers for this Hub (`daemon_hello.caps`). */
     sides: (): RemoteSideInfo[] =>
       sides.list().map((s) => ({ id: s.id, label: s.label, ready: conns.has(s.id), remoteWorkers: !!conns.get(s.id)?.caps?.includes("remoteWorkers") })),
