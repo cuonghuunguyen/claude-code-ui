@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { expect, it } from "vitest";
 import { LEADER_MS, leaderStep, prefixCommand } from "./leader.ts";
 

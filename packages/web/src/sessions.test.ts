@@ -1,8 +1,9 @@
+// @module-tag user-visible
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from "vitest";
 import { setLocalePref } from "./i18n.ts";
 import type { SessionListItem } from "@claude-ui/protocol";
-import { activeOnly, isWorkerKey, loadExpandedWorkers, saveExpandedWorkers, collapseKeys, loadSidebarView, revealKeys, saveSidebarView, sortGroups, byDay, groupByCwd, inProject, nestWorkers, parseSessionQuery, patchSession, resumeSearchText, projectOf, removableWorktree, externalWorktree, keepsBranch, removeWorktreeText, repoOf, timeAgo, worktreeName, displayTitle, projectIs } from "./sessions.ts";
+import { attentionOnly, needsAttention, classicGroup, groupKey, isWorkerKey, loadExpandedWorkers, saveExpandedWorkers, collapseKeys, loadSidebarView, revealKeys, saveSidebarView, sortGroups, byDay, groupByCwd, inProject, nestWorkers, parseSessionQuery, patchSession, resumeSearchText, projectOf, removableWorktree, externalWorktree, keepsBranch, removeWorktreeText, repoOf, timeAgo, worktreeName, displayTitle, projectIs, type MergeContext } from "./sessions.ts";
 import { setLabels } from "./labels.ts";
 
 const item = (id: string, cwd: string, lastActivity: number, title = id, archived = false): SessionListItem => ({
@@ -76,16 +77,33 @@ describe("groupByCwd with projects", () => {
 
 describe("parseSessionQuery", () => {
   it("takes @project=<name> from anywhere; quotes allow spaces; the rest is the text", () => {
-    expect(parseSessionQuery("@project=foo bar")).toEqual({ project: "foo", text: "bar" });
-    expect(parseSessionQuery("bar @project=foo baz")).toEqual({ project: "foo", text: "bar baz" });
-    expect(parseSessionQuery('@project="my app" x')).toEqual({ project: "my app", text: "x" });
-    expect(parseSessionQuery("@project=foo ")).toEqual({ project: "foo", text: "" });
-    expect(parseSessionQuery("plain")).toEqual({ text: "plain" });
+    expect(parseSessionQuery("@project=foo bar")).toEqual({ tags: [{ key: "project", value: "foo" }], text: "bar" });
+    expect(parseSessionQuery("bar @project=foo baz")).toEqual({ tags: [{ key: "project", value: "foo" }], text: "bar baz" });
+    expect(parseSessionQuery('@project="my app" x')).toEqual({ tags: [{ key: "project", value: "my app" }], text: "x" });
+    expect(parseSessionQuery("@project=foo ")).toEqual({ tags: [{ key: "project", value: "foo" }], text: "" });
+    expect(parseSessionQuery("plain")).toEqual({ tags: [], text: "plain" });
   });
-  it("ignores an empty value and a token inside a word", () => {
-    expect(parseSessionQuery("@project= x")).toEqual({ text: "@project= x" });
-    expect(parseSessionQuery('@project="" x')).toEqual({ text: '@project="" x' });
-    expect(parseSessionQuery("a@project=foo")).toEqual({ text: "a@project=foo" });
+  it("ignores an empty value, an unknown key and a token inside a word", () => {
+    expect(parseSessionQuery("@project= x")).toEqual({ tags: [], text: "@project= x" });
+    expect(parseSessionQuery('@project="" x')).toEqual({ tags: [], text: '@project="" x' });
+    expect(parseSessionQuery("a@project=foo")).toEqual({ tags: [], text: "a@project=foo" });
+    expect(parseSessionQuery("@foo=x")).toEqual({ tags: [], text: "@foo=x" });
+  });
+  it("reads every filter; engine and status values become their ids", () => {
+    expect(parseSessionQuery('@side="SSH: box" @branch=feat/x @engine=OpenCode @status="needs attention"').tags).toEqual([
+      { key: "side", value: "SSH: box" },
+      { key: "branch", value: "feat/x" },
+      { key: "engine", value: "opencode" },
+      { key: "status", value: "attention" },
+    ]);
+    expect(parseSessionQuery("@status=archived").tags).toEqual([{ key: "status", value: "archived" }]);
+  });
+  it("two tokens of one filter are two tags", () => {
+    expect(parseSessionQuery("@project=foo @project=bar")).toEqual({ tags: [{ key: "project", value: "foo" }, { key: "project", value: "bar" }], text: "" });
+  });
+  it("while typing, a token at the very end stays text until whitespace follows", () => {
+    expect(parseSessionQuery("@project=fo", false)).toEqual({ tags: [], text: "@project=fo" });
+    expect(parseSessionQuery("@project=foo ", false).tags).toEqual([{ key: "project", value: "foo" }]);
   });
 });
 
@@ -94,12 +112,12 @@ describe("resumeSearchText", () => {
     expect(resumeSearchText("foo")).toBe("@project=foo ");
     expect(resumeSearchText("my app")).toBe('@project="my app" ');
     expect(resumeSearchText("my app", "login")).toBe('@project="my app" login');
-    expect(parseSessionQuery(resumeSearchText("my app", "login"))).toEqual({ project: "my app", text: "login" });
-    expect(parseSessionQuery(resumeSearchText('a"b'))).toEqual({ project: 'a"b', text: "" });
+    expect(parseSessionQuery(resumeSearchText("my app", "login"))).toEqual({ tags: [{ key: "project", value: "my app" }], text: "login" });
+    expect(parseSessionQuery(resumeSearchText('a"b'))).toEqual({ tags: [{ key: "project", value: 'a"b' }], text: "" });
   });
   it("falls back to plain text for a name the syntax cannot write, and gives only the text for an empty name", () => {
     expect(resumeSearchText('"odd', "x")).toBe("odd x");
-    expect(parseSessionQuery(resumeSearchText('"odd')).project).toBeUndefined();
+    expect(parseSessionQuery(resumeSearchText('"odd')).tags).toEqual([]);
     expect(resumeSearchText('my "x" app')).toBe("my x app ");
     expect(resumeSearchText("", "login")).toBe("login");
     expect(resumeSearchText("")).toBe("");
@@ -126,12 +144,60 @@ describe("groupByCwd with @project=", () => {
     expect(g.map((x) => x.cwd)).toEqual(["/p/foo"]);
     expect(g[0]!.sessions.length + g[0]!.worktrees.flatMap((r) => r.sessions).length).toBe(2);
   });
-  it("with two tokens the first one counts, the second stays plain text", () => {
-    expect(parseSessionQuery("@project=foo @project=bar")).toEqual({ project: "foo", text: "@project=bar" });
+  it("two @project= tokens keep both projects (OR)", () => {
+    expect(ids("@project=foo @project=bar").sort()).toEqual(["a", "b", "c", "d"]);
   });
   it("an unknown project gives no group; archived still shows only archived", () => {
     expect(groupByCwd(list, "@project=nope", ["/p/foo", "/p/bar"], false, worktrees)).toEqual([]);
     expect(ids("@project=foo", true)).toEqual(["e"]);
+  });
+});
+
+describe("groupByCwd with @side, @branch, @engine, @status", () => {
+  const sess = (id: string, cwd: string, extra: Partial<SessionListItem> = {}) => ({ ...item(id, cwd, 10, id), ...extra });
+  const list = [sess("a", "/p/foo", { state: "running", engine: "opencode" }), sess("b", "/p/foo", {}), sess("c", "/p/foo-wt", { state: "needs_input", engine: "opencode" }), sess("d", "/p/bar", { engine: "claude" }), sess("e", "/srv/box", {})];
+  const worktrees = { "/p/foo": [{ path: "/p/foo", branch: "main", main: true }, { path: "/p/foo-wt", branch: "feat/x", main: false }], "/p/bar": [{ path: "/p/bar", branch: "dev", main: true }] } as never;
+  const projects = ["/p/foo", "/p/bar", "/srv/box"];
+  const filters = { sideName: (cwd: string) => (cwd === "/srv/box" ? "SSH: box" : "This machine"), stateOf: (s: SessionListItem) => s.state, attention: (s: SessionListItem) => s.id === "b" };
+  const ids = (q: string, merge?: MergeContext) => groupByCwd(list, q, projects, false, worktrees, undefined, merge, filters).flatMap((g) => [...g.sessions, ...g.worktrees.flatMap((r) => r.sessions)].map((s) => s.id).sort());
+  const cwds = (q: string) => groupByCwd(list, q, projects, false, worktrees, undefined, undefined, filters).map((g) => g.cwd);
+
+  it("@side keeps a project that exists only on that Side", () => {
+    expect(cwds('@side="SSH: box"')).toEqual(["/srv/box"]);
+    expect(ids('@side="SSH: box"')).toEqual(["e"]);
+    expect(cwds('@side="this machine"')).toEqual(["/p/foo", "/p/bar"]);
+  });
+  it("@side in a merged group keeps only the rows of that Side", () => {
+    const KEY = "example.com/acme/app";
+    const ctx: MergeContext = { origins: { "/p/foo": KEY, "/srv/box": KEY }, sideOf: (cwd) => (cwd === "/srv/box" ? "ssh:box" : "local"), sideOrder: ["local", "ssh:box"], worktrees: worktrees as never, sideLabel: filters.sideName };
+    const g = groupByCwd(list, '@side="SSH: box"', projects, false, worktrees, undefined, ctx, filters);
+    expect(g.map((x) => [x.cwd, x.repo ? x.worktrees.map((r) => r.project) : []])).toEqual([["/p/foo", ["/srv/box"]]]);
+  });
+  it("@branch keeps the sessions of that worktree, or of the main checkout's branch", () => {
+    expect(ids("@branch=feat/x")).toEqual(["c"]);
+    expect(ids("@branch=DEV")).toEqual(["d"]);
+    expect(ids("@branch=main")).toEqual(["a", "b"]);
+  });
+  it("@engine keeps the sessions of that engine; an absent engine is claude", () => {
+    expect(ids("@engine=opencode")).toEqual(["a", "c"]);
+    expect(ids("@engine=claude")).toEqual(["b", "d", "e"]);
+  });
+  it("@status=running and @status=attention use the sidebar's lookups", () => {
+    expect(ids("@status=running")).toEqual(["a"]);
+    expect(ids("@status=attention")).toEqual(["b"]);
+    expect(ids("@status=running @status=attention")).toEqual(["a", "b"]);
+  });
+  it("different filters AND, one filter ORs, with the text", () => {
+    expect(ids("@engine=opencode @status=running")).toEqual(["a"]);
+    expect(ids("@engine=opencode @branch=main")).toEqual(["a"]);
+    expect(ids("@branch=feat/x @branch=dev")).toEqual(["c", "d"]);
+    expect(ids("@engine=opencode c")).toEqual(["c"]);
+  });
+  it("a session-level tag hides empty groups and rows; a project or side tag alone keeps them", () => {
+    expect(cwds("@engine=opencode")).toEqual(["/p/foo"]);
+    expect(groupByCwd(list, "@engine=opencode", projects, false, worktrees, undefined, undefined, filters)[0]!.worktrees.map((r) => r.branch)).toEqual(["feat/x", "main"].sort((x, y) => (x === "main" ? -1 : y === "main" ? 1 : 0)));
+    expect(cwds("@project=bar")).toEqual(["/p/bar"]);
+    expect(groupByCwd([], "@project=bar", projects, false, worktrees).map((g) => g.cwd)).toEqual(["/p/bar"]);
   });
 });
 
@@ -325,21 +391,39 @@ describe("sidebar actions (GH-152)", () => {
     expect(groups[0]!.cwd).toBe("/b/zed");
   });
 
-  it("activeOnly: keeps sessions that hold or have a worker that holds, drops the rest and the projects and rows with none, counts what it hides", () => {
+  it("attentionOnly: keeps sessions that hold or have a worker that holds, drops the rest and the worktree rows with none, keeps every project, counts what it hides", () => {
     const { groups, workers } = view();
-    const out = activeOnly(groups, workers, (s) => s.id === "w1");
+    const out = attentionOnly(groups, workers, (s) => s.id === "w1");
     expect(out.groups.flatMap((g) => [...g.sessions, ...g.worktrees.flatMap((r) => r.sessions)]).map((s) => s.id)).toEqual(["c1"]);
-    // /zeta has nothing active: hidden. s2 (idle, in the worktree row) is the one idle session of /r; the row of w1's worktree is gone.
-    expect(out.groups.map((g) => g.cwd)).toEqual(["/r"]);
+    // /zeta has nothing active: listed, empty. s2 (idle, in the worktree row) is the one idle session of /r; the row of w1's worktree is gone.
+    expect(out.groups.map((g) => g.cwd)).toEqual(["/r", "/zeta"]);
+    expect(out.groups[1]!.sessions).toEqual([]);
     // The wt row (only s2, idle) is gone; the main row keeps c1.
     expect(out.groups[0]!.worktrees.map((r) => r.path)).toEqual(["/r"]);
-    expect(out.groups[0]!.idle).toBe(1);
-    expect(out.idleTotal).toBe(2);
+    expect(out.groups[0]!.hidden).toBe(1);
+    expect(out.hiddenTotal).toBe(2);
+  });
+
+  describe("needsAttention predicate", () => {
+    const item = (id: string) => ({ id }) as SessionListItem;
+    it.each([
+      ["running", "running", false, true],
+      ["needs input", "needs_input", false, true],
+      ["unread idle", "idle", true, true],
+      ["unread error", "error", true, true],
+      ["the open one", "idle", false, true],
+      ["seen idle", "idle", false, false],
+      ["seen error", "error", false, false],
+      ["seen closed", "closed", false, false],
+    ] as const)("%s", (name, st, unread, want) => {
+      const open = name === "the open one" ? "x" : "other";
+      expect(needsAttention(item("x"), { activeId: open, state: () => st, unread: new Set(unread ? ["x"] : []) })).toBe(want);
+    });
   });
 
   describe("sidebar view settings", () => {
     afterEach(() => localStorage.clear());
-    const def = { alwaysSelect: false, dayHeaders: true, layout: "default", onlyActive: false, sort: "recent" };
+    const def = { alwaysSelect: false, dayHeaders: true, layout: "default", merge: true, needsAttention: false, sort: "recent" };
     it("defaults when missing, corrupt or of the wrong type", () => {
       expect(loadSidebarView()).toEqual(def);
       localStorage.setItem("claude-ui.sidebarView", "{nope");
@@ -349,11 +433,144 @@ describe("sidebar actions (GH-152)", () => {
       localStorage.setItem("claude-ui.sidebarView", JSON.stringify({ sort: "name" }));
       expect(loadSidebarView().layout).toBe("default");
     });
+    it("a view saved before merging existed merges; an explicit off stays off", () => {
+      localStorage.setItem("claude-ui.sidebarView", JSON.stringify({ sort: "name", layout: "classic" }));
+      expect(loadSidebarView().merge).toBe(true);
+      localStorage.setItem("claude-ui.sidebarView", JSON.stringify({ merge: false }));
+      expect(loadSidebarView().merge).toBe(false);
+    });
+    it("a view saved as onlyActive loads as needsAttention; the new key wins", () => {
+      localStorage.setItem("claude-ui.sidebarView", JSON.stringify({ onlyActive: true }));
+      expect(loadSidebarView().needsAttention).toBe(true);
+      localStorage.setItem("claude-ui.sidebarView", JSON.stringify({ onlyActive: true, needsAttention: false }));
+      expect(loadSidebarView().needsAttention).toBe(false);
+    });
     it("round-trips", () => {
-      const v = { alwaysSelect: true, dayHeaders: false, layout: "classic" as const, onlyActive: true, sort: "name" as const };
+      const v = { alwaysSelect: true, dayHeaders: false, layout: "classic" as const, merge: false, needsAttention: true, sort: "name" as const };
       saveSidebarView(v);
       expect(loadSidebarView()).toEqual(v);
     });
+  });
+});
+
+describe("merging the projects of one repository (mergeRepositories)", () => {
+  const KEY = "example.com/acme/app";
+  const mainWts = [
+    { path: "/Users/me/app", branch: "main", main: true },
+    { path: "/Users/me/app/.claude/worktrees/feat", branch: "feat", main: false },
+  ];
+  const worktrees = {
+    "/Users/me/app": mainWts,
+    "/Users/me/app-2": [{ path: "/Users/me/app-2", branch: "main", main: true }],
+    "/home/me/app": [{ path: "/home/me/app", branch: "main", main: true }],
+    "/srv/app": [{ path: "/srv/app", branch: "release", main: true }],
+    "/p/other": [{ path: "/p/other", branch: "main", main: true }],
+  };
+  const sideIds: Record<string, string> = { "/home/me/app": "wsl:Ubuntu", "/srv/app": "ssh:dev" };
+  const labels: Record<string, string> = { "wsl:Ubuntu": "WSL: Ubuntu", "ssh:dev": "SSH: dev" };
+  const ctx: MergeContext = {
+    origins: { "/Users/me/app": KEY, "/Users/me/app-2": KEY, "/home/me/app": KEY, "/srv/app": KEY },
+    sideOf: (cwd) => sideIds[cwd] ?? "local",
+    sideOrder: ["local", "wsl:Ubuntu", "ssh:dev"],
+    worktrees,
+    sideLabel: (cwd) => (sideIds[cwd] ? labels[sideIds[cwd]!] : "macOS"),
+  };
+  // The first listed project of the repository is the WSL one: the merged group takes its place, the primary is still the local clone.
+  const projects = ["/p/other", "/home/me/app", "/Users/me/app-2", "/srv/app", "/Users/me/app"];
+  const list = [
+    item("m", "/Users/me/app", 50, "Fix search"),
+    item("f", "/Users/me/app/.claude/worktrees/feat", 40, "Feature work"),
+    item("c2", "/Users/me/app-2", 30, "Second clone"),
+    item("w", "/home/me/app", 20, "Linux run"),
+    item("s", "/srv/app", 10, "Release"),
+    item("o", "/p/other", 5, "Other"),
+  ];
+  const group = (query = "", archived = false, c: MergeContext | null = ctx) => groupByCwd(list, query, projects, archived, worktrees, undefined, c ?? undefined);
+  const rows = (g: ReturnType<typeof group>[number]) => g.worktrees.map((r) => [r.side, r.branch, r.clone, r.project, r.sessions.map((s) => s.id)]);
+
+  it("one group at the place of its first project, named after the primary (local, shortest path); rows this machine first, then Sides in order, main checkouts before linked worktrees", () => {
+    const groups = group();
+    expect(groups.map((g) => g.cwd)).toEqual(["/p/other", "/Users/me/app"]);
+    const g = groups[1]!;
+    expect(g).toMatchObject({ repo: KEY, sides: ["local", "wsl:Ubuntu", "ssh:dev"], sessions: [] });
+    expect([...g.members].sort()).toEqual(["/Users/me/app", "/Users/me/app-2", "/home/me/app", "/srv/app"].sort());
+    expect(rows(g)).toEqual([
+      ["local", "main", undefined, "/Users/me/app", ["m"]],
+      ["local", "main", "app-2", "/Users/me/app-2", ["c2"]],
+      ["wsl:Ubuntu", "main", undefined, "/home/me/app", ["w"]],
+      ["ssh:dev", "release", undefined, "/srv/app", ["s"]],
+      ["local", "feat", undefined, "/Users/me/app", ["f"]],
+    ]);
+    expect(groupKey(g)).toBe(`repo:${KEY}`);
+  });
+
+  it("a project without origin, an origin held by one project, and an older Side without origins stay as they are", () => {
+    const only = group("", false, { ...ctx, origins: { "/Users/me/app": KEY, "/p/other": "example.com/acme/other" } });
+    expect(only.map((g) => [g.cwd, g.repo])).toEqual([["/p/other", undefined], ["/home/me/app", undefined], ["/Users/me/app-2", undefined], ["/srv/app", undefined], ["/Users/me/app", undefined]]);
+    expect(only.find((g) => g.cwd === "/Users/me/app")!.worktrees.map((r) => r.side)).toEqual([undefined, undefined]);
+    // The three other projects have no key (an older Side sends no origins): they do not merge with the one that has.
+    const older = group("", false, { ...ctx, origins: { "/Users/me/app": KEY, "/Users/me/app-2": KEY } });
+    expect(older.map((g) => g.cwd)).toEqual(["/p/other", "/home/me/app", "/Users/me/app", "/srv/app"]);
+    expect(older[2]!.members.sort()).toEqual(["/Users/me/app", "/Users/me/app-2"]);
+  });
+
+  it("no known projects: nothing merges (merging needs the project list)", () => {
+    expect(groupByCwd(list, "", undefined, false, worktrees, undefined, ctx).every((g) => !g.repo)).toBe(true);
+  });
+
+  it("with no local clone the primary is on the first Side in order", () => {
+    const g = groupByCwd(list.filter((s) => s.cwd !== "/Users/me/app" && !s.cwd.startsWith("/Users/me")), "", ["/srv/app", "/home/me/app"], false, worktrees, undefined, ctx)[0]!;
+    expect([g.cwd, g.sides]).toEqual(["/home/me/app", ["wsl:Ubuntu", "ssh:dev"]]);
+  });
+
+  it("@project=<name> of any project keeps the whole merged group; another name drops it", () => {
+    expect(group("@project=app-2").map((g) => [g.cwd, g.worktrees.length])).toEqual([["/Users/me/app", 5]]);
+    expect(group("@project=other").map((g) => g.cwd)).toEqual(["/p/other"]);
+  });
+
+  it("a text keeps the matching sessions' rows; the Side's label also finds that Side's row, in a repository with several projects", () => {
+    expect(group("release").map((g) => rows(g))).toEqual([[["ssh:dev", "release", undefined, "/srv/app", ["s"]]]]);
+    expect(group("wsl").map((g) => rows(g))).toEqual([[["wsl:Ubuntu", "main", undefined, "/home/me/app", ["w"]]]]);
+    // A Side's label means nothing for a repository held by one project.
+    expect(group("wsl", false, { ...ctx, origins: { "/home/me/app": KEY } }).map((g) => g.cwd)).toEqual([]);
+  });
+
+  it("archived shows only the rows with archived sessions", () => {
+    const archived = [...list, item("old", "/srv/app", 1, "old", true)];
+    const g = groupByCwd(archived, "", projects, true, worktrees, undefined, ctx);
+    expect(g.map((x) => rows(x))).toEqual([[["ssh:dev", "release", undefined, "/srv/app", ["old"]]]]);
+  });
+
+  it("sort by name uses the primary's name; collapse and reveal keys use the repository key and the rows' keys", () => {
+    const groups = group();
+    expect(sortGroups(groups, "name").map((g) => g.cwd)).toEqual(["/Users/me/app", "/p/other"]);
+    expect(collapseKeys(groups, new Map(), false)).toEqual([
+      "/p/other",
+      `repo:${KEY}`,
+      "worktree:/Users/me/app",
+      "worktree:/Users/me/app-2",
+      "worktree:/home/me/app",
+      "worktree:/srv/app",
+      "worktree:/Users/me/app/.claude/worktrees/feat",
+    ]);
+    expect(revealKeys("s", groups, new Map(), false)).toEqual([`repo:${KEY}`, "worktree:/srv/app"]);
+    expect(revealKeys("o", groups, new Map(), false)).toEqual(["/p/other"]);
+  });
+
+  it("Needs attention keeps the rows with a session that needs attention and counts the hidden ones of the merged group", () => {
+    const { groups: kept, hiddenTotal } = attentionOnly(group(), new Map(), (x) => x.id === "w");
+    // /p/other has nothing to look at: still listed, with no rows.
+    expect(kept.map((g) => rows(g))).toEqual([[], [["wsl:Ubuntu", "main", undefined, "/home/me/app", ["w"]]]]);
+    expect(hiddenTotal).toBe(5);
+  });
+
+  it("classic: the flat list names the branch of a linked worktree and the clone folder, and gives the project of a session not on this machine (its Side badge)", () => {
+    const c = classicGroup(group()[1]!);
+    expect(c.group.sessions.map((x) => x.id)).toEqual(["m", "f", "c2", "w", "s"]);
+    expect([...c.branch]).toEqual([["c2", "app-2"], ["f", "feat"]]);
+    expect([...c.side]).toEqual([["w", "/home/me/app"], ["s", "/srv/app"]]);
+    // Today's rule without merging: the branch of linked rows only.
+    expect([...classicGroup(group("", false, null).find((g) => g.cwd === "/Users/me/app")!).branch]).toEqual([["f", "feat"]]);
   });
 });
 
@@ -394,7 +611,7 @@ it("removeWorktreeText adds 'Branch <b> stays.' for a kept branch; keepsBranch t
   expect(keepsBranch(l, "/a", { createdBranch: true })).toBe(false);
 });
 
-it("keepsBranch: a detached row and a worktree-* branch with createdBranch false", () => {
+it("keepsBranch: a detached row and a worktree-* branch with createdBranch false", { tags: ["regression"] }, () => {
   const l = [{ path: "/d", branch: "abc1234", main: false, detached: true as const }, { path: "/w", branch: "worktree-x", main: false }];
   expect(keepsBranch(l, "/d", {})).toBe(false);
   expect(keepsBranch(l, "/w", {})).toBe(true);

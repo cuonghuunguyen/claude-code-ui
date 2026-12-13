@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { describe, expect, it } from "vitest";
 import type { McpServerInfo } from "@claude-ui/protocol";
 import { actionsFor, buildAdd, canRemove, errorLine, groupServers, paletteOrder, safeAuthUrl, scopeLabel, type AddForm } from "./mcp.ts";

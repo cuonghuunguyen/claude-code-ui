@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { describe, expect, it } from "vitest";
 import type { Part } from "@claude-ui/protocol";
 import { applyEvent, emptySession, timeline } from "./store.ts";
@@ -252,6 +253,13 @@ describe("inline task helpers (GH-734)", () => {
     expect(inlineTaskResult([{ type: "text", text: JSON.stringify(ok) }])).toEqual(ok);
   });
 
+  it("inlineTaskResult keeps the denied status with its denied steps and last steps", { tags: ["regression"] }, async () => {
+    const { inlineTaskResult } = await import("./tools.ts");
+    const r = inlineTaskResult(JSON.stringify({ status: "denied", error: "The user denied Bash: rm.", denied: ["Bash: rm", 3], steps: ["Bash: ls (failed)"], text: "", filesChanged: [] }))!;
+    expect(r).toMatchObject({ status: "denied", denied: ["Bash: rm"], steps: ["Bash: ls (failed)"] });
+    expect(inlineTaskResult(JSON.stringify({ status: "done", denied: [], text: "x" }))!.denied).toBeUndefined();
+  });
+
   it("inlineTaskResult drops what is not a result: error text, no status, bad fields", async () => {
     const { inlineTaskResult } = await import("./tools.ts");
     expect(inlineTaskResult("Inline task files must be inside the project")).toBeUndefined();
@@ -269,10 +277,5 @@ describe("inline task helpers (GH-734)", () => {
     expect(inlineTaskSummary({ prompt: "Find the caller of foo\nmore detail", tools: ["Read"] })).toBe("Find the caller of foo");
     expect(inlineTaskSummary({})).toBe("");
     expect(inlineTaskSummary(undefined)).toBe("");
-  });
-
-  it("inlineTokens adds input, output and cache tokens", async () => {
-    const { inlineTokens } = await import("./tools.ts");
-    expect(inlineTokens({ input: 1200, output: 300, cacheRead: 500, cacheWrite: 0 })).toBe(2000);
   });
 });

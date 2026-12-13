@@ -1,9 +1,10 @@
+// @module-tag user-visible
 // @vitest-environment jsdom
 import { expect, it, vi } from "vitest";
 import { ALL_CAPABILITIES, type SessionListItem } from "@claude-ui/protocol";
 import { appCommands, shortcutFor, type CommandContext } from "./app-commands.ts";
 import { CLEANUP_RULES, RULE_LABEL, type CleanupMenu, type CleanupRule } from "./tab-cleanup.ts";
-import type { PaletteItem } from "./palette.tsx";
+import type { PaletteItem } from "./palette-types.ts";
 import { KEYS } from "./shortcuts.ts";
 import { bind, resetAll } from "./keymap.ts";
 
@@ -23,6 +24,7 @@ const ctx = (over: Partial<CommandContext> = {}): CommandContext => ({
   selectTab: vi.fn(),
   closeTab: vi.fn(),
   quickOpen: vi.fn(),
+  openPath: vi.fn(),
   findInFiles: vi.fn(),
   replaceInFiles: vi.fn(),
   toggleSidebar: vi.fn(),
@@ -63,6 +65,7 @@ it("lists the issue's commands with shortcuts, then the sessions", () => {
   expect(items.map((i) => [i.id, i.keys])).toEqual([
     ["session.new", "mod+shift+s"],
     ["file.open", "mod+p"],
+    ["file.openPath", undefined],
     ["find.files", "mod+shift+f"],
     ["replace.files", undefined],
     ["tab.next", "mod+alt+arrowright"],
@@ -165,7 +168,7 @@ it("rewind lists prompts newest first; hidden while a turn runs, when Stop shows
 
 it("without a shown session only the app-level commands remain", () => {
   const items = appCommands(ctx({ session: undefined, panels: false, canQuickOpen: false, tabs: ["new"], activeId: "new", sessions: [] }));
-  expect(items.map((i) => i.id)).toEqual(["session.new", "tab.close", "tab.goto1", "tab.gotoLast", "shortcuts.open", "settings.open", "guide.start", "tips.reset", "sidebar.toggle", "signal.toggle", "layout.reset"]);
+  expect(items.map((i) => i.id)).toEqual(["session.new", "file.openPath", "tab.close", "tab.goto1", "tab.gotoLast", "shortcuts.open", "settings.open", "guide.start", "tips.reset", "sidebar.toggle", "signal.toggle", "layout.reset"]);
 });
 
 it("find.files needs canQuickOpen and runs findInFiles", () => {
@@ -214,11 +217,11 @@ it.each([
   expect(open).toHaveBeenCalled();
 });
 
-it("lists Background shells while a session shows", () => {
+it("lists Background tasks while a session shows", () => {
   expect(appCommands(ctx()).find((i) => i.id === "shells.open")).toBeUndefined();
   const openShells = vi.fn();
   const item = run(ctx({ openShells }), "shells.open");
-  expect(item).toMatchObject({ title: "Background shells" });
+  expect(item).toMatchObject({ title: "Background tasks" });
   expect(openShells).toHaveBeenCalled();
 });
 
@@ -577,7 +580,7 @@ it("GH-503 a docked session's palette row is marked open: it is no strip tab but
   expect(rows.map((r) => [r.id, !!r.open])).toEqual([["session:a", true], ["session:d", true]]);
 });
 
-it("in Vietnamese the Background shells command and the session rows are different groups", async () => {
+it("in Vietnamese the Background tasks command and the session rows are different groups", async () => {
   const { setLocalePref } = await import("./i18n.ts");
   setLocalePref("vi");
   try {
@@ -652,4 +655,15 @@ it("GH-722: Switch Claude account is a page only with 2 or more choices and chec
   expect(items.map((i) => [i.title, i.checked])).toEqual([["Claude Code login", false], ["Work", true]]);
   items[0]!.run();
   expect(switchTo).toHaveBeenCalledWith("cli");
+});
+
+it("GH-900: in a Project that overrides the account the row is named for the Project and its pick is the Project's", () => {
+  const switchTo = vi.fn();
+  const c = ctx({ accounts: { choices: [{ id: "g", title: "Global (Personal)" }, { id: "cli", title: "Claude Code login" }], active: "cli", project: true, switchTo } });
+  const row = appCommands(c).find((i) => i.id === "account.switch")! as PaletteItem & { page: { items: (PaletteItem & { run: () => void })[] } };
+  expect(row.title).toBe("Switch account for this Project…");
+  row.page.items[0]!.run();
+  expect(switchTo).toHaveBeenCalledWith("g");
+  const plain = appCommands(ctx({ accounts: { choices: [{ id: "cli", title: "x" }, { id: "w", title: "W" }], switchTo } })).find((i) => i.id === "account.switch")!;
+  expect(plain.title).toBe("Switch Claude account…");
 });

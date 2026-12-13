@@ -1,11 +1,14 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+// @module-tag user-visible
+import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { monitorEventLoopDelay } from "node:perf_hooks";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getSessionInfo, listSessions } from "@anthropic-ai/claude-agent-sdk";
 import { afterEach, describe, expect, it } from "vitest";
-import { FIRST_TAIL_BYTES, lastEntryTime, listSessionsOffThread, mapLimit, patchScan, scanThreadConfig, transcriptStamp } from "../src/session-scan.ts";
+import { FIRST_TAIL_BYTES, lastEntryTime, listSessionsOffThread, patchScan, scanThreadConfig, transcriptStamp } from "../src/session-scan.ts";
 
+const N_HEAVY = 400;
+const HEAP_CAP_MB = 48;
 const realScript = scanThreadConfig.script;
 const realEnv = process.env.CLAUDE_CONFIG_DIR;
 const dirs: string[] = [];
@@ -14,6 +17,7 @@ afterEach(() => {
   else process.env.CLAUDE_CONFIG_DIR = realEnv;
   scanThreadConfig.reset();
   scanThreadConfig.script = realScript;
+  scanThreadConfig.resourceLimits = undefined;
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
@@ -41,7 +45,7 @@ const file = (text: string) => {
 };
 
 describe("session-scan", () => {
-  it("lists the same sessions as the SDK's listSessions(), from a worker thread", async () => {
+  it("lists the same sessions as the SDK's listSessions(), from a worker thread", { tags: ["regression"] }, async () => {
     config();
     const sessions = await listSessionsOffThread();
     expect(sessions).toEqual(await listSessions());
@@ -49,14 +53,43 @@ describe("session-scan", () => {
     expect(scanThreadConfig.broken).toBe(false);
   });
 
-  it("runs the scan in a worker thread", async () => {
-    scanThreadConfig.reset();
-    scanThreadConfig.script = `require("node:worker_threads").parentPort.on("message", ({ id }) => require("node:worker_threads").parentPort.postMessage({ id, sessions: [{ sessionId: String(require("node:worker_threads").threadId) }] }));`;
-    const [s] = await listSessionsOffThread();
-    expect(s!.sessionId).not.toBe("0");
+  it("lists the same sessions as the SDK's plain listSessions() for paged reads and copied slices (many files, duplicates, escapes, non-ASCII)", async () => {
+    const root = config(0);
+    const base = Date.parse("2026-03-01T00:00:00Z") / 1000;
+    const folders = ["-tmp-a", "-tmp-b", "-tmp-c"].map((n) => join(root, "projects", n));
+    for (const f of folders) mkdirSync(f, { recursive: true });
+    const id = (n: number) => `5c2c3d4e-5f60-4718-8a9b-${String(n).padStart(12, "0")}`;
+    const put = (folder: number, name: string, lines: string[], mtime: number) => {
+      const f = join(folders[folder]!, name);
+      writeFileSync(f, lines.join("\n") + (lines.length ? "\n" : ""));
+      utimesSync(f, mtime, mtime);
+    };
+    const line = (o: object) => JSON.stringify({ type: "user", cwd: "/Users/someone/work/project", sessionId: "s", timestamp: "2026-01-01T00:00:00.000Z", message: { role: "user", content: "a prompt longer than thirteen characters" }, ...o });
+    const pad = (n: number) => Array.from({ length: n }, () => line({ type: "assistant", message: { role: "assistant", content: "ü".repeat(1000) } }));
+    // 70 plain transcripts over two folders cross the 32-file page twice; every 5th has an equal mtime to its neighbour.
+    for (let i = 0; i < 70; i++) put(i % 2, `${id(i)}.jsonl`, [line({ gitBranch: `feature/branch-number-${i}` }), ...pad(i % 3 === 0 ? 150 : 1)], base + Math.floor(i / 5) * 60);
+    // The same id in two folders with different mtimes: the SDK keeps the newer file.
+    put(0, `${id(100)}.jsonl`, [line({ message: { role: "user", content: "older copy of the session" } })], base + 5000);
+    put(2, `${id(100)}.jsonl`, [line({ message: { role: "user", content: "newer copy of the session" } })], base + 6000);
+    put(1, `${id(101)}.jsonl`, [], base + 7000); // empty
+    put(1, `${id(102)}.jsonl`, [line({ isSidechain: true })], base + 7100); // sidechain first line
+    put(1, "not-a-uuid.jsonl", [line({})], base + 7200);
+    // A continued session: A ends with continued-in B, B starts a new chain.
+    put(2, `${id(103)}.jsonl`, [line({}), JSON.stringify({ type: "continued-in", continuedInSessionId: id(104) })], base + 7300);
+    put(2, `${id(104)}.jsonl`, [line({ parentUuid: null })], base + 7400);
+    put(2, `${id(105)}.jsonl`, [line({ message: { role: "user", content: "pröмpt in Tiếng Việt, más texto non-ASCII, ü ü ü" } })], base + 7500);
+    put(2, `${id(106)}.jsonl`, [line({ message: { role: "user", content: "long prompt ".repeat(40) } })], base + 7600);
+    put(2, `${id(107)}.jsonl`, [line({ cwd: '/Users/some "one"/work\\project', message: { role: "user", content: 'say "hi"\nthen\\go' } })], base + 7700);
+    put(2, `${id(108)}.jsonl`, [line({}), ...pad(150), JSON.stringify({ type: "custom-title", customTitle: "A custom title for the session" }), JSON.stringify({ type: "tag", tag: "some-tag-value" })], base + 7800);
+    const sessions = await listSessionsOffThread();
+    expect(sessions).toEqual(await listSessions());
+    // 70 plain + the duplicate id once + 104 and 105-108; not listed: empty, sidechain, not-a-uuid, and 103 (hidden while its successor exists).
+    expect(sessions).toHaveLength(76);
+    expect(sessions.find((x) => x.sessionId === id(100))?.summary).toBe("newer copy of the session");
+    expect(scanThreadConfig.broken).toBe(false);
   });
 
-  it("scans on the main thread when the thread cannot start or fails", async () => {
+  it("scans on the main thread when the thread cannot start or fails", { tags: ["regression"] }, async () => {
     config();
     scanThreadConfig.script = `throw new Error("boom");`;
     expect(await listSessionsOffThread()).toEqual(await listSessions());
@@ -64,7 +97,7 @@ describe("session-scan", () => {
     expect(await listSessionsOffThread()).toHaveLength(1);
   });
 
-  it("starts a new thread after the thread exited", async () => {
+  it("starts a new thread after the thread exited", { tags: ["regression"] }, async () => {
     config();
     scanThreadConfig.script = `require("node:worker_threads").parentPort.on("message", () => process.exit(1));`;
     expect(await listSessionsOffThread()).toEqual(await listSessions());
@@ -74,7 +107,7 @@ describe("session-scan", () => {
     expect(scanThreadConfig.broken).toBe(false);
   });
 
-  it("scans on the main thread from then on when the SDK cannot be imported in the thread", async () => {
+  it("scans on the main thread from then on when the SDK cannot be imported in the thread", { tags: ["regression"] }, async () => {
     config();
     const realUrl = scanThreadConfig.sdkUrl;
     scanThreadConfig.sdkUrl = "file:///no/such/sdk.mjs";
@@ -89,7 +122,7 @@ describe("session-scan", () => {
     }
   });
 
-  it("drops a thread that does not answer in time, answers on the main thread and starts a new thread next", async () => {
+  it("drops a thread that does not answer in time, answers on the main thread and starts a new thread next", { tags: ["regression"] }, async () => {
     config();
     const realTimeout = scanThreadConfig.timeoutMs;
     scanThreadConfig.timeoutMs = 200;
@@ -106,24 +139,27 @@ describe("session-scan", () => {
     }
   });
 
-  it("server.ts reads the stamp and last-message times async (no sync tail read)", () => {
-    const src = readFileSync(join(import.meta.dirname, "../src/server.ts"), "utf8");
-    // The last-message read moved with the Claude catalogue.
-    const claude = readFileSync(join(import.meta.dirname, "../src/claude-catalogue.ts"), "utf8");
-    expect(claude).toMatch(/import \{[^}]*\blastEntryTime\b[^}]*\} from "\.\/session-scan\.ts"/);
-    expect(src).toMatch(/import \{[^}]*\btranscriptStamp\b[^}]*\} from "\.\/session-scan\.ts"/);
-    expect(src).not.toMatch(/\breadSync\b/);
-    expect(claude).not.toMatch(/\breadSync\b/);
-    expect(src).not.toMatch(/function transcriptStamp/);
-  });
-
-  it("rejects with the SDK's error when listSessions() throws in the thread", async () => {
+  it("rejects with the SDK's error when listSessions() throws in the thread", { tags: ["regression"] }, async () => {
     scanThreadConfig.reset();
     scanThreadConfig.script = `require("node:worker_threads").parentPort.on("message", ({ id }) => require("node:worker_threads").parentPort.postMessage({ id, error: "bad dir" }));`;
     await expect(listSessionsOffThread()).rejects.toThrow(/bad dir/);
   });
 
-  it("keeps the main event loop free while it scans many transcripts", { timeout: 60_000 }, async () => {
+  it("scans many transcripts in a scan thread with a small heap (entries do not hold their file's head and tail)", { timeout: 60_000 }, async () => {
+    const root = config(0);
+    const dir = join(root, "projects", "-tmp-p");
+    // Two-byte text, 140 KB per transcript: on base every listed entry kept its 64 KB head and tail (~256 KB) alive.
+    // V8 slices only strings of 13+ characters, so cwd, branch and prompt are long like real ones.
+    const line = (type: string, text: string) => JSON.stringify({ type, cwd: "/Users/someone/work/project", gitBranch: "feature/some-long-branch-name", sessionId: "s", timestamp: "2026-01-01T00:00:00.000Z", message: { role: type, content: text } });
+    const body = () => [line("user", "a prompt that is longer than thirteen characters ü"), ...Array.from({ length: 140 }, () => line("assistant", "ü".repeat(1000)))].join("\n") + "\n";
+    for (let i = 0; i < N_HEAVY; i++) writeFileSync(join(dir, `4b2c3d4e-5f60-4718-8a9b-${String(i).padStart(12, "0")}.jsonl`), body());
+    scanThreadConfig.resourceLimits = { maxOldGenerationSizeMb: HEAP_CAP_MB };
+    const sessions = await listSessionsOffThread();
+    expect(scanThreadConfig.broken).toBe(false); // an out-of-memory thread is retired as broken, and the main thread answers instead
+    expect(sessions).toHaveLength(N_HEAVY);
+  });
+
+  it("keeps the main event loop free while it scans many transcripts", { tags: ["regression"], timeout: 60_000 }, async () => {
     config(600, 120);
     const h = monitorEventLoopDelay({ resolution: 10 });
     await listSessionsOffThread(); // starts the thread, loads the SDK
@@ -135,7 +171,7 @@ describe("session-scan", () => {
     expect(h.max / 1e6).toBeLessThan(100);
   });
 
-  it("transcriptStamp changes when a transcript is added, grows or is touched; undefined without the folder", async () => {
+  it("transcriptStamp changes when a transcript is added, grows or is touched; undefined without the folder", { tags: ["regression"] }, async () => {
     const root = config();
     const dir = join(root, "projects");
     const stamp = async (d: string) => {
@@ -157,7 +193,7 @@ describe("session-scan", () => {
     expect(await transcriptStamp(join(root, "none"))).toBeUndefined();
   });
 
-  it("lastEntryTime finds the last user or assistant entry in the last 32 KB", async () => {
+  it("lastEntryTime finds the last user or assistant entry in the last 32 KB", { tags: ["regression"] }, async () => {
     const f = file(
       [entry("user", "2026-01-01T00:00:00.000Z"), entry("assistant", "2026-01-01T00:05:00.000Z"), '{"type":"last-prompt"}', '{"type":"cost-state"}', entry("attachment", "2026-01-02T00:00:00.000Z")].join("\n") + "\n",
     );
@@ -167,7 +203,7 @@ describe("session-scan", () => {
     expect(r?.version).toBe(`${st.mtimeMs}:${st.size}`);
   });
 
-  it("lastEntryTime reads the full tail only when the last 32 KB hold no entry", async () => {
+  it("lastEntryTime reads the full tail only when the last 32 KB hold no entry", { tags: ["regression"] }, async () => {
     const filler = '{"type":"progress","n":1}\n';
     const user = entry("user", "2026-01-01T00:00:00.000Z") + "\n";
     const near = file(user + filler.repeat(Math.ceil((64 * 1024) / filler.length)));
@@ -176,19 +212,6 @@ describe("session-scan", () => {
     const far = file(user + filler.repeat(Math.ceil((300 * 1024) / filler.length)));
     expect((await lastEntryTime(far, 256 * 1024))?.at).toBeUndefined();
     expect(await lastEntryTime(join(tmpdir(), "no-such-transcript.jsonl"), 256 * 1024)).toBeUndefined();
-  });
-
-  it("mapLimit keeps order and runs at most limit at once", async () => {
-    let running = 0;
-    let max = 0;
-    const out = await mapLimit(Array.from({ length: 20 }, (_, i) => i), 3, async (i) => {
-      max = Math.max(max, ++running);
-      await new Promise((r) => setTimeout(r, 5 + (i % 3)));
-      running--;
-      return i * 2;
-    });
-    expect(out).toEqual(Array.from({ length: 20 }, (_, i) => i * 2));
-    expect(max).toBe(3);
   });
 
   describe("patchScan", () => {

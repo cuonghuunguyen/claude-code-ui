@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import type { SessionListItem, SessionState, Worktree, WorktreeStatusResult } from "@claude-ui/protocol";
 import { describe, expect, it } from "vitest";
 import { cleanupCandidates, cleanupItems, confirmLabel, defaultSelection, filterRows, rowSafety, runCleanup, summaryText, type Row } from "./cleanup.ts";
@@ -32,6 +33,17 @@ describe("cleanup", () => {
     expect(co.worktrees.map((w) => w.path)).toEqual(["/r/.claude/worktrees/a"]);
   });
 
+  it("cleanupCandidates: the repository scope lists the worktrees and workers of every project of a merged group (every Side), not of other projects", () => {
+    const remote: Worktree = { path: "/srv/app/.claude/worktrees/b", branch: "b", main: false };
+    const worktrees = { "/r": [main, managed], "/srv/app": [{ path: "/srv/app", main: true }, remote], "/o": [{ path: "/o", main: true }, { path: "/o/w", main: false }] };
+    const list = [s("w1", "/r/.claude/worktrees/a", { coordinatorId: "c1" }), s("w2", "/srv/app/.claude/worktrees/b", { coordinatorId: "c1" }), s("w3", "/o/w", { coordinatorId: "c1" })];
+    const repo = cleanupCandidates({ kind: "repository", cwds: ["/r", "/srv/app"], name: "app" }, list, worktrees, state);
+    expect(repo.worktrees.map((w) => [w.project, w.path])).toEqual([["/r", managed.path], ["/srv/app", remote.path]]);
+    expect(repo.workers.map((w) => w.id)).toEqual(["w1", "w2"]);
+    // A project scope stays on its own Side.
+    expect(cleanupCandidates({ kind: "project", cwd: "/srv/app" }, list, worktrees, state).worktrees.map((w) => w.path)).toEqual([remote.path]);
+  });
+
   it("rowSafety: outside roots, locked, status blocked reasons, has_work text with singular/plural, worker running / needs input blocked", () => {
     expect(rowSafety(wt("/a", { outsideRoots: true }))).toEqual({ safety: "blocked", reason: "Outside the allowed roots" });
     expect(rowSafety(wt("/a", { locked: true }))).toEqual({ safety: "blocked", reason: "Locked (git worktree lock)" });
@@ -63,6 +75,19 @@ describe("cleanup", () => {
       wk("run", "running"),
     ];
     expect([...defaultSelection(rows)].sort()).toEqual(["wk:closed", "wt:/m"]);
+  });
+
+  it("GH-663: a worker of a busy coordinator tree is blocked and nothing of an open tree is pre-ticked", { tags: ["regression"] }, () => {
+    const worktrees = { "/r": [main, managed] };
+    const list = [s("c", "/r", { coordinator: true, state: "running", title: "Coord" }), s("w", "/r/.claude/worktrees/a", { coordinatorId: "c", state: "closed", live: false })];
+    const [w] = cleanupCandidates({ kind: "all" }, list, worktrees, state).workers;
+    expect(w).toMatchObject({ treeBusy: true, rootOpen: true, rootTitle: "Coord" });
+    expect(rowSafety({ kind: "worker", ...w! })).toMatchObject({ safety: "blocked", reason: expect.stringContaining("Coord") });
+    const worktree = wt(managed.path, { status: st() });
+    const idle = { ...w!, treeBusy: false };
+    expect([...defaultSelection([{ kind: "worker", ...idle }, worktree])]).toEqual([]);
+    expect([...defaultSelection([{ kind: "worker", ...idle, rootOpen: false }, worktree])].sort()).toEqual([`wk:w`, `wt:${managed.path}`]);
+    expect(rowSafety(wt(managed.path, { status: st({ safety: "blocked", blocked: "workers_running", heldBy: "impl" }) }))).toMatchObject({ safety: "blocked", reason: expect.stringContaining("impl") });
   });
 
   it("filterRows: Older than uses max(session activity, headTime); Only safe; unknown activity counts as old", () => {

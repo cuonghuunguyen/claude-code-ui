@@ -1,15 +1,17 @@
+// @module-tag user-visible
+// @module-tag slow
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterAll, describe, expect, it, vi } from "vitest";
+import { afterAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import WebSocket from "ws";
 import type { Options, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type PermissionMode, type PushPayload, type ServerMessage } from "@claude-ui/protocol";
+import { ORCHESTRATION_NOTICE, QUESTION_ANSWER, TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type PermissionMode, type PushPayload, type ServerMessage } from "@claude-ui/protocol";
 import { INSTRUCTIONS, MAX_WAIT_MS, workerMode } from "../src/orchestration.ts";
 import { createDaemon } from "../src/server.ts";
 import { Session } from "../src/session.ts";
@@ -33,6 +35,8 @@ const clears: { from: string; to: string }[] = [];
  * auto-mode classifier denies; "/clear" resets the conversation under a new session ID (no turn, as the CLI); any other prompt
  * replies "done: <text>". Each turn ends with a result.
  */
+/** Pushes a message into the live fake query of a session outside a turn (set by the "bg" prompt): a notice the CLI sends while idle. */
+const pushTo = new Map<string, (m: unknown) => void>();
 const AGENTS = ["claude", "Explore", "orchestration:implementer", "orchestration:reviewer"];
 function orchQuery({ prompt, options = {} }: { prompt: AsyncIterable<SDKUserMessage>; options?: Options }) {
   const run: Run = { options, texts: [] };
@@ -84,6 +88,7 @@ function orchQuery({ prompt, options = {} }: { prompt: AsyncIterable<SDKUserMess
       reply(`perm: ${JSON.stringify(r)}`);
     } else if (text === "bg") {
       // A background task no turn end stops (a subagent / shell still running).
+      pushTo.set(sid, emit);
       emit({ type: "system", subtype: "task_started", uuid: randomUUID(), session_id: sid, task_id: "bg1", tool_use_id: "bgcall", description: "bg" });
       reply("bg");
     } else if (text === "limit") {
@@ -147,7 +152,8 @@ function orchQuery({ prompt, options = {} }: { prompt: AsyncIterable<SDKUserMess
       h?.("interrupt");
       return { still_queued: [] };
     },
-    close: () => void ((run.closed = true), q.return(undefined as never)),
+    // Like the CLI, close ends the message loop at once: q.return() alone is queued behind the generator's pending wait, and the daemon's close() would run into its 5 s cap.
+    close: () => void ((run.closed = true), (exited = true), wake(), q.return(undefined as never)),
   });
 }
 
@@ -181,9 +187,13 @@ const history = { listSessions: async () => [], getSessionInfo: async () => unde
 const ownLinks = () => join(mkdtempSync(join(tmpdir(), "orch-own-")), "sessions.json");
 const pushes: PushPayload[] = [];
 function start(h: object = history, idleCloseMs?: number, stopWaitMs?: number, extra: object = {}) {
-  const http = createDaemon({ idleCloseMs, stopWaitMs, push: { send: async (p: PushPayload) => void pushes.push(p) } as never, webRoot, roots: [root], query: orchQuery as never, token, settingsFile, claudeDir, appSettings, history: h as never, listCache: false, modelListWaitMs: 0, allowBypass: true, ...extra });
+  const http = createDaemon({ idleCloseMs, stopWaitMs, push: { send: async (p: PushPayload) => void pushes.push(p) } as never, webRoot, roots: [root], query: orchQuery as never, token, settingsFile, claudeDir, appSettings, history: h as never, listCache: false, modelListWaitMs: 0, allowBypass: true, orchestrationLimits: limits, ...extra });
   return new Promise<typeof http>((r) => http.listen(0, "127.0.0.1", () => r(http)));
 }
+// The stall interval is raised so the simulated sweeps of the keep-warm tests (<= 90 min) raise no stall; the stall tests sweep past it.
+const STALL_MIN = 600;
+/** The daemon's orchestration limits (read at each use); a test that changes one restores it. */
+const limits: { stallMinutes?: number } = { stallMinutes: STALL_MIN };
 const daemon = await start();
 const port = (daemon.address() as AddressInfo).port;
 afterAll(() => void daemon.close());
@@ -222,7 +232,7 @@ const waitingOf = async (coord: string, name: string) => {
   }
   throw new Error("timed out");
 };
-const enable = (patch: object = {}) => appSettings.set({ orchestration: { enabled: true, workerCap: 20, closeFinished: false, keepWarmMinutes: 0, ...patch } });
+const enable = (patch: object = {}) => appSettings.set({ orchestration: { enabled: true, workerCap: 20, closeFinished: false, ...patch } });
 
 async function coordinator(cwd = dirA, model?: string) {
   const r = await c.request({ type: "session.create", cwd, model });
@@ -380,7 +390,7 @@ describe("orchestration", () => {
   };
   const workerRun = async (w: { sessionId: string }) => (await until(() => runsOf(w.sessionId)[0]), runsOf(w.sessionId)[0]!.options);
 
-  it("worker_start without mode: coordinator in auto or bypassPermissions gives an auto worker; default stays default", async () => {
+  it("worker_start without mode: coordinator in auto or bypassPermissions gives an auto worker; acceptEdits (set by the user) gives an acceptEdits worker; default stays default", async () => {
     enable();
     const coord = await coordinator(dirA, "sonnet");
     const d = await call(coord, "worker_start", { name: "m0", cwd: dirB, prompt: "p", model: "sonnet" });
@@ -394,12 +404,16 @@ describe("orchestration", () => {
     const b = await call(coord, "worker_start", { name: "m2", cwd: dirB, prompt: "p", model: "sonnet" });
     expect(b.mode).toBe("auto");
     expect((await workerRun(b)).permissionMode).toBe("auto");
+    await c.request({ type: "session.setPermissionMode", sessionId: coord, mode: "acceptEdits" });
+    const ae = await call(coord, "worker_start", { name: "ae", cwd: dirB, prompt: "p" });
+    expect(ae.mode).toBe("acceptEdits");
+    expect((await workerRun(ae)).permissionMode).toBe("acceptEdits");
   });
 
   const sdk = { name: "orchestration", source: "sdk" };
   const startCard = (coord: string, input: object) => daemon.orchestration.permissionCard(coord, "mcp__orchestration__worker_start", input as never, sdk);
 
-  it("worker_start without mode uses Settings workerMode auto: a coordinator in default gets a card titled 'Start worker x in auto mode' and the worker runs in auto", async () => {
+  it("worker_start without mode uses Settings workerMode auto: a coordinator in default gets a card titled 'Start worker x in auto mode' and the worker runs in auto", { tags: ["regression"] }, async () => {
     enable({ workerMode: "auto" });
     try {
       const coord = await coordinator(dirA, "sonnet");
@@ -419,7 +433,7 @@ describe("orchestration", () => {
     }
   });
 
-  it("a mode from the tool wins over the setting; workerMode coordinator keeps today's inheritance", async () => {
+  it("a mode from the tool wins over the setting; workerMode coordinator keeps today's inheritance", { tags: ["regression"] }, async () => {
     enable({ workerMode: "auto" });
     try {
       const coord = await coordinator(dirA, "sonnet");
@@ -438,7 +452,7 @@ describe("orchestration", () => {
     }
   });
 
-  it("workerMode plan or acceptEdits applies the same way; a coordinator in auto needs no card", async () => {
+  it("workerMode plan or acceptEdits applies the same way; a coordinator in auto needs no card", { tags: ["regression"] }, async () => {
     enable({ workerMode: "acceptEdits" });
     try {
       const coord = await coordinator(dirA, "sonnet");
@@ -451,7 +465,7 @@ describe("orchestration", () => {
     }
   });
 
-  it("workerMode auto on a model without auto mode: default with a modeNote naming the setting", async () => {
+  it("workerMode auto on a model without auto mode: default with a modeNote naming the setting", { tags: ["regression"] }, async () => {
     enable({ workerMode: "auto" });
     try {
       const coord = await coordinator(dirA, "sonnet");
@@ -465,7 +479,7 @@ describe("orchestration", () => {
     }
   });
 
-  it("worker_start and worker_list carry daemonNote when the build is stale, none otherwise", async () => {
+  it("worker_start and worker_list carry daemonNote when the build is stale, none otherwise", { tags: ["regression"] }, async () => {
     let note: string | undefined;
     const stale = await start(history, undefined, undefined, { buildInfo: { stale: () => note }, settingsFile: ownLinks() });
     const sp = (stale.address() as AddressInfo).port;
@@ -491,15 +505,6 @@ describe("orchestration", () => {
       sc.ws.close();
       stale.close();
     }
-  });
-
-  it("coordinator in acceptEdits (set by the user) gives an acceptEdits worker", async () => {
-    enable();
-    const coord = await coordinator(dirA, "sonnet");
-    await c.request({ type: "session.setPermissionMode", sessionId: coord, mode: "acceptEdits" });
-    const w = await call(coord, "worker_start", { name: "ae", cwd: dirB, prompt: "p" });
-    expect(w.mode).toBe("acceptEdits");
-    expect((await workerRun(w)).permissionMode).toBe("acceptEdits");
   });
 
   it("auto falls back to default on a model without auto, and the reply says so", async () => {
@@ -575,21 +580,20 @@ describe("orchestration", () => {
       await c.request({ type: "permission.respond", requestId: e.requestId, decision: "deny" });
     });
     it("a worker_start over a limit shows no card: the call runs and the tool refuses it", async () => {
-      enable({ maxChildren: 1 });
+      enable();
       try {
         const coord = await coordinator();
-        await call(coord, "worker_start", { name: "lim1", cwd: dirB, prompt: "x" });
+        for (const n of ["lim1", "lim3", "lim4", "lim5"]) await call(coord, "worker_start", { name: n, cwd: dirB, prompt: "x" });
         await c.request({ type: "session.subscribe", sessionId: coord, sinceSeq: 1e9 });
         await c.request({ type: "session.prompt", sessionId: coord, text: start({ name: "lim2", cwd: dirC, prompt: "p" }) });
         await new Promise((r) => setTimeout(r, 300));
         const reply = await until(() => c.inbox.map((m) => (m.type === "event" && m.sessionId === coord && m.part.type === "assistant_text" ? m.part.text : "")).find((t) => t.startsWith("perm: {") && t.includes("updatedInput")));
         expect(JSON.parse(reply.slice(6)).behavior).toBe("allow");
         expect(c.inbox.some((m) => m.type === "event" && m.sessionId === coord && m.part.type === "permission_request" && (m.part.input as { name?: string }).name === "lim2")).toBe(false);
-        expect((await call(coord, "worker_start", { name: "lim2", cwd: dirC, prompt: "p" })).error).toMatch(/Maximum workers per coordinator/);
+        expect((await call(coord, "worker_start", { name: "lim2", cwd: dirC, prompt: "p" })).error).toMatch(/Children limit reached/);
       } finally {
-        enable({ maxChildren: 4 });
         const links = JSON.parse(readFileSync(settingsFile, "utf8")) as Record<string, { coordinatorId?: string; name?: string }>;
-        for (const l of Object.values(links)) if (l.name === "lim1") await call(l.coordinatorId!, "worker_close", { name: "lim1" }).catch(() => 0);
+        for (const l of Object.values(links)) if (l.name?.startsWith("lim")) await call(l.coordinatorId!, "worker_close", { name: l.name }).catch(() => 0);
       }
     });
     it("shows the resulting mode, and the user's approval fixes it", async () => {
@@ -999,7 +1003,7 @@ describe("orchestration", () => {
     expect(sends.filter((r) => /Worker cap reached: 1/.test(r.error))).toHaveLength(1);
   });
 
-  it("worker_close stops a running worker first, then closes it", async () => {
+  it("worker_close stops a running worker first, then closes it", { tags: ["regression"] }, async () => {
     enable();
     const coord = await coordinator();
     const w = await call(coord, "worker_start", { name: "h", cwd: dirB, prompt: "hold" });
@@ -1040,13 +1044,17 @@ describe("orchestration", () => {
     }
   });
 
-  it("worker_remove refuses a running worker and tells the coordinator to close it first", async () => {
+  it("worker_remove refuses a running worker and a worker waiting for input, and tells the coordinator to close it first", async () => {
     enable();
     const coord = await coordinator();
     const w = await call(coord, "worker_start", { name: "rm2", cwd: dirB, prompt: "hold" });
     await until(() => runsOf(w.sessionId)[0]?.texts.length);
     expect((await call(coord, "worker_remove", { name: "rm2" })).error).toMatch(/still running.*worker_close/s);
     expect((await call(coord, "worker_list")).workers.find((x: { name: string }) => x.name === "rm2")).toBeDefined();
+    const q = await call(coord, "worker_start", { name: "rm5", cwd: dirC, prompt: "ask" });
+    await pendingQ(q.sessionId);
+    expect((await call(coord, "worker_remove", { name: "rm5" })).error).toMatch(/still running or waiting.*worker_close/s);
+    expect((await call(coord, "worker_list")).workers.map((x: { name: string }) => x.name)).toContain("rm5");
   });
 
   it("worker_remove is a tool error for an unknown name or a worker of another coordinator", async () => {
@@ -1070,15 +1078,6 @@ describe("orchestration", () => {
     await until(() => c.inbox.slice(seen).some((m: any) => m.type === "sessions.changed" && m.deleted === w.sessionId));
     expect(JSON.parse(readFileSync(settingsFile, "utf8"))[w.sessionId]).toBeUndefined();
     expect((await call(coord, "worker_start", { name: "rm4", cwd: dirB, prompt: "again" })).name).toBe("rm4");
-  });
-
-  it("worker_remove refuses a worker waiting for input", async () => {
-    enable();
-    const coord = await coordinator();
-    const w = await call(coord, "worker_start", { name: "rm5", cwd: dirB, prompt: "ask" });
-    await pendingQ(w.sessionId);
-    expect((await call(coord, "worker_remove", { name: "rm5" })).error).toMatch(/still running or waiting.*worker_close/s);
-    expect((await call(coord, "worker_list")).workers.map((x: { name: string }) => x.name)).toContain("rm5");
   });
 
   it("worker_remove deletes the transcript, and a worktree worker keeps its worktree and branch", async () => {
@@ -1179,7 +1178,7 @@ describe("orchestration", () => {
     });
   });
 
-  it("worker_close is a tool error when the worker does not stop in time", async () => {
+  it("worker_close is a tool error when the worker does not stop in time", { tags: ["regression"] }, async () => {
     const slow = await start(history, undefined, 50, { settingsFile: ownLinks() });
     const sp = (slow.address() as AddressInfo).port;
     const sc = await client(sp);
@@ -1267,6 +1266,64 @@ describe("orchestration", () => {
     expect(after).not.toHaveProperty("waitingForUser");
   });
 
+  it("a coordinator's own question does not block its turn: the turn ends, a worker's turn_end notice wakes it while the card is open, the answer arrives as a new turn; a plain session's question still blocks", async () => {
+    enable();
+    await closeAll();
+    const coord = await coordinator();
+    await call(coord, "worker_start", { name: "held", cwd: dirB, prompt: "hold" });
+    await c.request({ type: "session.subscribe", sessionId: coord, sinceSeq: 0 });
+    const evs = () => c.inbox.filter((m) => m.type === "event" && m.sessionId === coord) as Extract<ServerMessage, { type: "event" }>[];
+    const texts = (prefix: string) => evs().filter((m) => m.part.type === "user_text" && m.part.text.startsWith(prefix));
+    await c.request({ type: "session.prompt", sessionId: coord, text: "ask" });
+    const q = await pendingQ(coord);
+    expect(q).toMatchObject({ detached: true, settled: false });
+    await vi.waitFor(async () => expect(await state(coord)).toBe("idle"));
+    const notices = texts(ORCHESTRATION_NOTICE).length;
+    await call(coord, "worker_send", { name: "held", text: "end" });
+    await until(() => texts(ORCHESTRATION_NOTICE).length > notices);
+    expect(evs().some((m) => m.part.type === "question" && m.part.id === q.id && m.part.settled)).toBe(false);
+    expect((await ans(q.requestId)).result).toEqual({ settled: true });
+    expect((await settledQ(coord, q.id)).part).toMatchObject({ settled: true, detached: true });
+    await until(() => texts(QUESTION_ANSWER).length);
+    expect(texts(QUESTION_ANSWER)[0]!.part).toMatchObject({ text: expect.stringContaining('"Which package manager?"="npm"') });
+    // No workers: the question blocks as before.
+    const plain = await coordinator();
+    await c.request({ type: "session.prompt", sessionId: plain, text: "ask" });
+    const pq = await pendingQ(plain);
+    expect(pq.detached).toBeUndefined();
+    expect(await state(plain)).toBe("needs_input");
+    await ans(pq.requestId);
+  });
+
+  it("a daemon restart keeps a coordinator's open question answerable: the card shows again, the answer reaches the coordinator as a new turn, the stored question is dropped", async () => {
+    enable();
+    await closeAll();
+    const coord = await coordinator();
+    await call(coord, "worker_start", { name: "held2", cwd: dirB, prompt: "hold" });
+    await c.request({ type: "session.prompt", sessionId: coord, text: "ask" });
+    const q = await pendingQ(coord);
+    expect(q).toMatchObject({ detached: true, settled: false });
+    await vi.waitFor(async () => expect(await state(coord)).toBe("idle"));
+    const info = { sessionId: coord, cwd: dirA, summary: "c", lastModified: Date.now() };
+    const other = await start({ ...history, getSessionInfo: async (id: string) => (id === coord ? info : undefined) });
+    try {
+      const o = await client((other.address() as AddressInfo).port);
+      await o.request({ type: "session.subscribe", sessionId: coord, sinceSeq: 0 });
+      const ev = (f: (p: any) => boolean) => o.inbox.find((m) => m.type === "event" && m.sessionId === coord && f(m.part)) as any;
+      const card = await until(() => ev((p) => p.type === "question" && p.requestId === q.requestId && !p.settled));
+      expect(card.part).toMatchObject({ id: q.id, detached: true, questions: q.questions });
+      const before = runsOf(coord).length;
+      expect((await o.request({ type: "question.respond", requestId: q.requestId, answers: { "Which package manager?": "pnpm" } })).result).toEqual({ settled: true });
+      await until(() => ev((p) => p.type === "user_text" && p.text.startsWith(QUESTION_ANSWER)));
+      expect(ev((p) => p.type === "user_text" && p.text.startsWith(QUESTION_ANSWER)).part.text).toContain('"Which package manager?"="pnpm"');
+      await until(() => runsOf(coord).length > before);
+      await vi.waitFor(() => expect(JSON.parse(readFileSync(settingsFile, "utf8"))[coord].questions).toBeUndefined());
+      o.ws.close();
+    } finally {
+      other.close();
+    }
+  });
+
   it("a worker's permission request goes to the user the same way; worker_list shows tool and command; no worker_wait event, also for the old types", async () => {
     enable();
     await closeAll();
@@ -1351,6 +1408,7 @@ describe("orchestration", () => {
       A worker's permission request or question goes to the user, never to you: you get no event and no tool answers it. worker_list shows it as \`waitingForUser\` (kind, tool, summary). Check worker_list when a worker stays quiet for long. Do not ask the user in this chat to answer for the worker: the user sees the request in the worker's own session, in Focus and in a notification.
       A message starting with [claude-ui keep-warm] is not a worker event: reply "ok", call no tool, no worker_wait.
       A worker on a Side raises unreachable when the Side's connection drops, back when it returns, and ended when the Side restarted or stayed away too long: worker_list shows \`unreachable\`, and worker_send resumes an ended worker once the Side is back.
+      Your own AskUserQuestion does not block: the tool returns at once, the user's answer arrives later as a message starting with [claude-ui question answer]. Until then continue only work that does not depend on it.
       If you are a worker, the same rules hold for your workers; report to your coordinator with your RESULT block. A daemonNote in a result: the daemon runs older code; tell the user."
     `);
     const names = daemon.orchestration.tools("x").map((t) => t.name);
@@ -1375,7 +1433,7 @@ describe("orchestration", () => {
   };
   const lastEvent = (sid: string, id: string) => [...c.inbox].reverse().find((m) => m.type === "event" && m.sessionId === sid && m.part.id === id) as any;
 
-  it("a worker's query starts with CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR=1; a coordinator's does not", async () => {
+  it("a worker's query starts with CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR=1; a coordinator's does not", { tags: ["regression"] }, async () => {
     enable();
     const coord = await coordinator();
     const w = await call(coord, "worker_start", { name: "pin", cwd: dirB, prompt: "p" });
@@ -1794,7 +1852,7 @@ describe("Close finished workers (GH-574)", () => {
   const live = async (coord: string, n: string) => (await call(coord, "worker_list")).workers.find((w: { name: string }) => w.name === n)?.live;
   const turnEnd = async (coord: string, name: string) => (await call(coord, "worker_wait", { names: [name], types: ["turn_end"], timeoutMs: POLL_MS })).events[0];
 
-  it("cap 1: a worker that ends its turn closes its CLI; the next worker_start passes without worker_close; turn_end says closed", async () => {
+  it("cap 1: a worker that ends its turn closes its CLI; the next worker_start passes without worker_close; turn_end says closed; worker_send to an auto-closed worker resumes it in a new CLI and starts a new turn", async () => {
     enable({ workerCap: 1, closeFinished: true });
     const coord = await coordinator();
     const a = await call(coord, "worker_start", { name: "a", cwd: dirB, prompt: "x" });
@@ -1802,13 +1860,7 @@ describe("Close finished workers (GH-574)", () => {
     expect(await live(coord, "a")).toBe(false);
     expect(runsOf(a.sessionId)[0]!.closed).toBe(true);
     expect((await call(coord, "worker_start", { name: "b", cwd: dirC, prompt: "x" })).name).toBe("b");
-  });
-
-  it("worker_send to an auto-closed worker resumes it in a new CLI and starts a new turn", async () => {
-    enable({ closeFinished: true });
-    const coord = await coordinator();
-    const a = await call(coord, "worker_start", { name: "a", cwd: dirB, prompt: "x" });
-    expect(await turnEnd(coord, "a")).toMatchObject({ closed: true });
+    expect(await turnEnd(coord, "b")).toMatchObject({ closed: true });
     expect(await call(coord, "worker_send", { name: "a", text: "more" })).toMatchObject({ delivered: "new turn" });
     await until(() => runsOf(a.sessionId).length === 2);
     expect(runsOf(a.sessionId)[1]!.options.resume).toBe(a.sessionId);
@@ -1878,7 +1930,7 @@ describe("Close finished workers (GH-574)", () => {
   });
 });
 
-describe("orchestration /clear (GH-334)", () => {
+describe("orchestration /clear (GH-334)", { tags: ["regression"] }, () => {
   const sdk = { mcpServer: { name: "orchestration", source: "sdk" } };
   const perm = (tool: string, input: object, extra: object = {}) => `perm ${JSON.stringify({ tool, input, ...extra })}`;
   const link = (id: string) => JSON.parse(readFileSync(settingsFile, "utf8"))[id] ?? {};
@@ -1922,6 +1974,41 @@ describe("orchestration /clear (GH-334)", () => {
     await until(() => runsOf(coord)[0]!.texts.some((t) => t.includes("Worker p: turn end")));
     expect(runs.filter((r) => r.options.resume === coord)).toEqual([]);
     expect((await call(heir, "worker_wait", { timeoutMs: 1000 })).events).toEqual([expect.objectContaining({ name: "p", type: "turn_end" })]);
+  });
+
+  it("/clear moves a coordinator's open question to the new session; after a daemon restart its answer reaches the new session, the old one does not resume; a second daemon sharing sessions.json does not deliver it twice", async () => {
+    enable();
+    const coord = await coordinator();
+    await call(coord, "worker_start", { name: "cq", cwd: dirB, prompt: "hold" });
+    await c.request({ type: "session.subscribe", sessionId: coord, sinceSeq: 0 });
+    await c.request({ type: "session.prompt", sessionId: coord, text: "ask" });
+    const q = await until(() => (c.inbox.find((m: any) => m.type === "event" && m.sessionId === coord && m.part.type === "question" && !m.part.settled) as any)?.part);
+    await settle(coord);
+    const heir = await clear(coord);
+    expect(link(heir).questions).toEqual([expect.objectContaining({ requestId: q.requestId, detached: true })]);
+    expect(link(coord).questions).toBeUndefined();
+    const t = (sessionId: string) => ({ sessionId, cwd: dirA, summary: sessionId, lastModified: 1 });
+    const other = await start({ ...history, listSessions: async () => [t(coord), t(heir)], getSessionInfo: async (id: string) => (id === coord || id === heir ? t(id) : undefined) });
+    try {
+      const o = await client((other.address() as AddressInfo).port);
+      await o.request({ type: "session.subscribe", sessionId: heir, sinceSeq: 0 });
+      await until(() => o.inbox.find((m: any) => m.type === "event" && m.sessionId === heir && m.part.type === "question" && m.part.requestId === q.requestId && !m.part.settled));
+      const before = runs.filter((r) => r.options.resume === coord).length;
+      expect((await o.request({ type: "question.respond", requestId: q.requestId, answers: { "Which package manager?": "pnpm" } })).result).toEqual({ settled: true });
+      await until(() => runs.some((r) => r.options.resume === heir));
+      expect(runs.filter((r) => r.options.resume === coord).length - before).toBe(0);
+      // GH-1077: the first daemon still shows the card (it moved there with /clear); its answer is not delivered a second time.
+      await until(() => link(heir).questions === undefined);
+      const heirRuns = runs.filter((r) => r.options.resume === heir || r.options.sessionId === heir).length;
+      const turns = runs.reduce((n, r) => n + r.texts.length, 0);
+      expect((await c.request({ type: "question.respond", requestId: q.requestId, answers: { "Which package manager?": "npm" } })).result).toEqual({ settled: false });
+      await new Promise((r) => setTimeout(r, 100));
+      expect(runs.filter((r) => r.options.resume === heir || r.options.sessionId === heir).length).toBe(heirRuns);
+      expect(runs.reduce((n, r) => n + r.texts.length, 0)).toBe(turns);
+      o.ws.close();
+    } finally {
+      other.close();
+    }
   });
 
   it("after /clear, worker_start through the query's own server links the new worker to the new session", async () => {
@@ -2017,7 +2104,7 @@ describe("orchestration /clear (GH-334)", () => {
 });
 
 describe("stall watchdog", () => {
-  const SILENT = 21 * 60_000;
+  const SILENT = (STALL_MIN + 1) * 60_000;
   const settle = async (id: string) => {
     for (let i = 0; i < 400 && (await state(id)) !== "idle"; i++) await new Promise((r) => setTimeout(r, 10));
     expect(await state(id)).toBe("idle");
@@ -2025,6 +2112,50 @@ describe("stall watchdog", () => {
   const stalls = async (coord: string, names?: string[]) => (await call(coord, "worker_wait", { names, types: ["stalled"], timeoutMs: 0 })).events as { name: string; reason: string; lastActivity: string }[];
   const row = async (coord: string, n: string) => (await call(coord, "worker_list")).workers.find((w: { name: string }) => w.name === n);
   const later = (ms: number) => daemon.orchestration.sweep(Date.now() + ms);
+  const turnEnd = async (coord: string, name: string) => (await call(coord, "worker_wait", { names: [name], types: ["turn_end"], timeoutMs: POLL_MS })).events[0];
+
+  it("an idle worker whose background task ends with no CLI turn raises one stalled idle_waiting (GH-852); not while it runs, not before the stall interval", async () => {
+    enable();
+    const coord = await coordinator();
+    const w = await call(coord, "worker_start", { name: "iw1", cwd: dirB, prompt: "bg" });
+    await settle(w.sessionId);
+    expect((await turnEnd(coord, "iw1"))?.type).toBe("turn_end");
+    // The task runs: no stall, however long (the sweep records that it was busy).
+    later(SILENT);
+    expect(await stalls(coord)).toEqual([]);
+    const sid = w.sessionId;
+    pushTo.get(sid)!({ type: "system", subtype: "background_tasks_changed", uuid: randomUUID(), session_id: sid, tasks: [] });
+    pushTo.get(sid)!({ type: "system", subtype: "task_notification", uuid: randomUUID(), session_id: sid, task_id: "bg1", tool_use_id: "bgcall", status: "stopped", output_file: "", summary: "" });
+    await new Promise((r) => setTimeout(r, 50));
+    later(SILENT + 60_000);
+    expect(await stalls(coord)).toEqual([]);
+    later(SILENT * 2);
+    expect(await stalls(coord)).toEqual([expect.objectContaining({ name: "iw1", reason: "idle_waiting" })]);
+    later(SILENT * 3);
+    expect(await stalls(coord)).toEqual([]);
+    expect(await row(coord, "iw1")).toMatchObject({ stalled: "idle_waiting" });
+    await call(coord, "worker_send", { name: "iw1", text: "go on" });
+    await settle(sid);
+    expect(await row(coord, "iw1")).not.toHaveProperty("stalled");
+  });
+
+  it("a daemon drop of a waiting worker's CLI raises stalled closed_idle with the last reply; worker_close raises none (GH-852)", async () => {
+    enable();
+    const coord = await coordinator();
+    const w = await call(coord, "worker_start", { name: "cw1", cwd: dirB, prompt: "bg" });
+    await settle(w.sessionId);
+    await turnEnd(coord, "cw1");
+    // A silent daemon drop of the CLI (plugins restart).
+    await c.request({ type: "plugins.restart", cwd: dirB, sessionId: w.sessionId });
+    const [e] = await stalls(coord);
+    expect(e).toMatchObject({ name: "cw1", reason: "closed_idle", result: "bg" });
+    expect(await row(coord, "cw1")).toMatchObject({ live: false, stalled: "closed_idle" });
+    const w2 = await call(coord, "worker_start", { name: "cw2", cwd: dirB, prompt: "bg" });
+    await settle(w2.sessionId);
+    await turnEnd(coord, "cw2");
+    await call(coord, "worker_close", { name: "cw2" });
+    expect(await stalls(coord)).toEqual([]);
+  });
 
   it("a CLI that ends in the middle of a turn raises one stalled ended_without_result and a notice", async () => {
     enable();
@@ -2114,13 +2245,13 @@ describe("stall watchdog", () => {
     await call(coord, "worker_close", { name: "ns2" });
   });
 
-  it("a running worker that sends nothing for stallMinutes raises one silent; the next CLI message clears it and re-arms", async () => {
+  it("a running worker that sends nothing for the stall interval raises one silent; the next CLI message clears it and re-arms", async () => {
     enable();
     const coord = await coordinator();
     const w = await call(coord, "worker_start", { name: "sl1", cwd: dirB, prompt: "hold" });
     await until(() => runsOf(w.sessionId)[0]?.texts.length);
     await new Promise((r) => setTimeout(r, 50));
-    later(19 * 60_000);
+    later((STALL_MIN - 1) * 60_000);
     expect(await stalls(coord)).toEqual([]);
     later(SILENT);
     expect(await stalls(coord)).toEqual([expect.objectContaining({ name: "sl1", reason: "silent" })]);
@@ -2138,16 +2269,9 @@ describe("stall watchdog", () => {
     await call(coord, "worker_close", { name: "sl1" });
   });
 
-  it("stallMinutes 0 turns silent off; a worker that needs input is not silent", async () => {
-    enable({ stallMinutes: 0 });
+  it("a worker that needs input is not silent", async () => {
+    enable();
     const coord = await coordinator();
-    await call(coord, "worker_start", { name: "off1", cwd: dirB, prompt: "hold" });
-    await until(() => runsIn(dirB).length);
-    await new Promise((r) => setTimeout(r, 50));
-    later(240 * 60_000);
-    expect(await stalls(coord)).toEqual([]);
-    await call(coord, "worker_close", { name: "off1" });
-    enable({ stallMinutes: 20 });
     const w = await call(coord, "worker_start", { name: "ni1", cwd: dirB, prompt: "ask" });
     for (let i = 0; i < 400 && (await state(w.sessionId)) !== "needs_input"; i++) await new Promise((r) => setTimeout(r, 10));
     expect(await state(w.sessionId)).toBe("needs_input");
@@ -2175,7 +2299,7 @@ describe("keep the coordinator's cache warm", () => {
     return ticksOf(id).length;
   };
   const withWorker = async (prompt = "hold", name = "w") => {
-    enable({ keepWarmMinutes: 55, stallMinutes: 0 });
+    enable();
     const coord = await coordinator();
     await settle(coord);
     const w = await call(coord, "worker_start", { name, cwd: dirB, prompt });
@@ -2185,7 +2309,33 @@ describe("keep the coordinator's cache warm", () => {
     return { coord, w };
   };
 
-  it("an idle coordinator with a running worker gets one keep-warm prompt after keepWarmMinutes, not before", async () => {
+  it("a keep-warm tick keeps a worker-coordinator's waiting mark: idle_waiting after its work ends (GH-852)", async () => {
+    enable();
+    limits.stallMinutes = 20;
+    onTestFinished(() => void (limits.stallMinutes = STALL_MIN));
+    const root = await coordinator();
+    const mid = await call(root, "worker_start", { name: "mid", cwd: dirB, prompt: "bg" });
+    await until(() => runsOf(mid.sessionId)[0]?.texts.length);
+    await settle(mid.sessionId);
+    await call(mid.sessionId, "worker_start", { name: "kid", cwd: dirC, prompt: "ok" });
+    await pause();
+    await settle(mid.sessionId);
+    await call(root, "worker_wait", { timeoutMs: 0 });
+    await until(async () => (await call(mid.sessionId, "worker_wait", { timeoutMs: 0 })).events.length > 0);
+    await pause();
+    await settle(mid.sessionId);
+    expect(await sweepAt(mid.sessionId, 56 * MIN, true)).toBe(1);
+    const sid = mid.sessionId;
+    pushTo.get(sid)!({ type: "system", subtype: "background_tasks_changed", uuid: randomUUID(), session_id: sid, tasks: [] });
+    pushTo.get(sid)!({ type: "system", subtype: "task_notification", uuid: randomUUID(), session_id: sid, task_id: "bg1", tool_use_id: "bgcall", status: "stopped", output_file: "", summary: "" });
+    await new Promise((r) => setTimeout(r, 50));
+    daemon.orchestration.sweep(Date.now() + 60 * MIN);
+    daemon.orchestration.sweep(Date.now() + 90 * MIN);
+    const ev = (await call(root, "worker_wait", { types: ["stalled"], timeoutMs: 0 })).events;
+    expect(ev).toEqual([expect.objectContaining({ name: "mid", reason: "idle_waiting" })]);
+  });
+
+  it("an idle coordinator with a running worker gets one keep-warm prompt after the keep-warm interval, not before", async () => {
     const { coord } = await withWorker();
     expect(await sweepAt(coord, 54 * MIN)).toBe(0);
     expect(await sweepAt(coord, 56 * MIN, true)).toBe(1);
@@ -2194,8 +2344,8 @@ describe("keep the coordinator's cache warm", () => {
     expect(await sweepAt(coord, 20 * MIN)).toBe(1);
   });
 
-  it("no tick without a running worker, with keepWarmMinutes 0, or while a notice is outstanding or the coordinator runs", async () => {
-    enable({ keepWarmMinutes: 55, stallMinutes: 0 });
+  it("no tick without a running worker, or while a notice is outstanding or the coordinator runs", async () => {
+    enable();
     const none = await coordinator();
     await settle(none);
     expect(await sweepAt(none, 70 * MIN)).toBe(0);
@@ -2205,9 +2355,6 @@ describe("keep the coordinator's cache warm", () => {
     // The worker finished: nothing runs (the notice of its turn end is outstanding too).
     expect(await sweepAt(coord, 70 * MIN)).toBe(0);
     const off = await withWorker("hold", "off");
-    enable({ keepWarmMinutes: 0 });
-    expect(await sweepAt(off.coord, 70 * MIN)).toBe(0);
-    enable({ keepWarmMinutes: 55, stallMinutes: 0 });
     // A worker event queued a notice (the coordinator took it as a turn); a held turn of the coordinator itself is running.
     await call(off.coord, "worker_wait", { timeoutMs: 0 });
     await c.request({ type: "session.prompt", sessionId: off.coord, text: "hold" });
@@ -2244,7 +2391,7 @@ describe("keep the coordinator's cache warm", () => {
   });
 
   it("a worker coordinator's keep-warm turn end is not a turn_end event of its parent", async () => {
-    enable({ keepWarmMinutes: 55, stallMinutes: 0 });
+    enable();
     const root = await coordinator();
     const mid = await call(root, "worker_start", { name: "mid", cwd: dirB, prompt: "ok" });
     await call(mid.sessionId, "worker_start", { name: "kid", cwd: dirC, prompt: "hold" });
@@ -2268,7 +2415,7 @@ describe("keep the coordinator's cache warm", () => {
   });
 
   it("a background command of the coordinator itself counts as waiting, with only an idle worker link", async () => {
-    enable({ keepWarmMinutes: 55, stallMinutes: 0 });
+    enable();
     const coord = await coordinator();
     const w = await call(coord, "worker_start", { name: "idle", cwd: dirB, prompt: "ok" });
     await until(async () => (await state(w.sessionId)) === "idle" && (await call(coord, "worker_wait", { timeoutMs: 0 })).events.length > 0);
@@ -2280,7 +2427,7 @@ describe("keep the coordinator's cache warm", () => {
   });
 
   it("a plain session with no worker link gets no tick, whatever runs in its background", async () => {
-    enable({ keepWarmMinutes: 55, stallMinutes: 0 });
+    enable();
     const plain = await coordinator();
     await c.request({ type: "session.prompt", sessionId: plain, text: "bg" });
     await until(() => runsOf(plain).at(-1)?.texts.includes("bg"));

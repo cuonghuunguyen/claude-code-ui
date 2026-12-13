@@ -19,5 +19,5 @@ limitState.repeatEvent = process.env.LIMIT_REPEAT_EVENT !== "0";
 limitState.continueHits = process.env.LIMIT_CONTINUE_HITS === "1"; // the continue turn hits the limit again (server not rolled over)
 const claudeDir = join(root, "..", "claude-dir");
 mkdirSync(claudeDir, { recursive: true });
-const http = createDaemon({ claudeDir, projects: createProjects(), webRoot: fileURLToPath(new URL("../../web/dist", import.meta.url)), token, roots: [root], query: limitQuery as never, idleCloseMs: 0 });
+const http = createDaemon({ claudeDir, projects: createProjects(), webRoot: fileURLToPath(new URL("../../web-svelte/dist", import.meta.url)), token, roots: [root], query: limitQuery as never, idleCloseMs: 0 });
 http.listen(port, "127.0.0.1", () => console.log(`limit daemon on ${pairingUrl(`http://127.0.0.1:${port}`, token)}`));

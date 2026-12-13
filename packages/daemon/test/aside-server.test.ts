@@ -1,14 +1,16 @@
+// @module-tag user-visible
 // Aside (docs/spec.md "Aside"): daemon side of /btw, Keep as session and the cleanup of leftovers.
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import WebSocket from "ws";
 import { TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type ServerMessage } from "@claude-ui/protocol";
+import { transcriptFile } from "../src/claude-catalogue.ts";
 import { createDaemon } from "../src/server.ts";
-import { calls, fakeQuery, history as chain, inputs, permissionQuery } from "./fake-query.ts";
+import { aborts, calls, closedQueries, fakeQuery, history as chain, inputs, permissionQuery } from "./fake-query.ts";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { vi } from "vitest";
@@ -34,14 +36,27 @@ function closableQuery({ prompt, options }: Parameters<typeof fakeQuery>[0]) {
   return q;
 }
 
+/**
+ * permissionQuery whose close() also aborts the open permission wait, as the real SDK does. Without it the query sits in canUseTool
+ * and Session.close() waits its 5 s cap for it to end.
+ */
+function closablePermissionQuery(a: Parameters<typeof permissionQuery>[0]) {
+  const q = permissionQuery(a);
+  const close = q.close;
+  q.close = () => (aborts.forEach((c) => c.abort()), close());
+  return q;
+}
+
 type Fork = { id: string; upTo?: string; title?: string; dir?: string };
 let open: { close(): void }[] = [];
 afterEach(() => (open.forEach((o) => o.close()), (open = [])));
 
 /** A daemon over a fake SDK history: `owner` has a transcript (`messages`); forkSession adds a transcript copy. */
-async function start({ messages = chain, settingsFile = join(mkdtempSync(join(tmpdir(), "as-cfg-")), "sessions.json"), idleCloseMs = 0, asideSweepMs = undefined as number | undefined, listen = true, seed = {} as Record<string, object>, extra = {} as Record<string, unknown> } = {}) {
+async function start({ messages = chain, projectsDir = mkdtempSync(join(tmpdir(), "as-proj-")), settingsFile = join(mkdtempSync(join(tmpdir(), "as-cfg-")), "sessions.json"), idleCloseMs = 0, asideSweepMs = undefined as number | undefined, listen = true, seed = {} as Record<string, object>, extra = {} as Record<string, unknown> } = {}) {
   const forks: Fork[] = [];
   const deleted: string[] = [];
+  /** Holds the owner's transcript read: a test keeps a quick compact in its digest phase. */
+  const gate: { p?: Promise<void> } = {};
   const transcripts = new Map<string, { messages: unknown[]; summary: string }>([[OWNER, { messages: messages as never[], summary: "owner" }]]);
   if (Object.keys(seed).length) writeFileSync(settingsFile, JSON.stringify(seed));
   for (const id of Object.keys(seed)) transcripts.set(id, { messages: messages as never[], summary: "leftover" });
@@ -51,7 +66,7 @@ async function start({ messages = chain, settingsFile = join(mkdtempSync(join(tm
     roots: [webRoot],
     query: closableQuery as never,
     settingsFile,
-    projectsDir: mkdtempSync(join(tmpdir(), "as-proj-")),
+    projectsDir,
     idleCloseMs,
     asideSweepMs,
     listCache: false,
@@ -59,7 +74,7 @@ async function start({ messages = chain, settingsFile = join(mkdtempSync(join(tm
     history: {
       listSessions: (async () => [...transcripts].map(([sessionId, t]) => ({ sessionId, cwd: webRoot, summary: t.summary, lastModified: 1 }))) as never,
       getSessionInfo: (async (sid: string) => (transcripts.has(sid) ? { sessionId: sid, cwd: webRoot, summary: transcripts.get(sid)!.summary } : undefined)) as never,
-      getSessionMessages: (async (sid: string) => transcripts.get(sid)?.messages ?? []) as never,
+      getSessionMessages: (async (sid: string) => (sid === OWNER && gate.p && (await gate.p), transcripts.get(sid)?.messages ?? [])) as never,
       forkSession: (async (id: string, o: { upToMessageId?: string; title?: string; dir?: string }) => {
         const sessionId = randomUUID();
         forks.push({ id, upTo: o.upToMessageId, title: o.title, dir: o.dir });
@@ -67,6 +82,8 @@ async function start({ messages = chain, settingsFile = join(mkdtempSync(join(tm
         return { sessionId };
       }) as never,
       deleteSession: (async (sid: string) => void (deleted.push(sid), transcripts.delete(sid))) as never,
+      // Quick compact writes the new transcript itself, then names it: the fake store learns it here.
+      renameSession: (async (sid: string, title: string) => void transcripts.set(sid, { messages: messages as never[], summary: title })) as never,
     },
     ...extra,
   });
@@ -90,7 +107,7 @@ async function start({ messages = chain, settingsFile = join(mkdtempSync(join(tm
     }
   };
   const ids = async () => ((await request({ type: "session.list" })).result.sessions as { id: string }[]).map((s) => s.id);
-  return { d, port, settingsFile, forks, deleted, transcripts, inbox, request, ids };
+  return { d, port, settingsFile, forks, deleted, transcripts, inbox, request, ids, gate };
 }
 const until = async (ok: () => boolean) => {
   for (let i = 0; i < 300 && !ok(); i++) await new Promise((r) => setTimeout(r, 10));
@@ -149,6 +166,229 @@ describe("aside.open", () => {
     const t = await start();
     t.transcripts.delete(OWNER);
     expect((await t.request({ type: "aside.open", sessionId: OWNER, text: "q" })).code).toBe("unknown_session");
+  });
+});
+
+describe("session.prompt cold cache (docs/spec.md \"Quick compact\" › \"Cold cache\")", () => {
+  /** A session that ran a turn (it has a context usage) and whose cache has expired by the test's lifetime override. */
+  async function coldSession(extra: Record<string, unknown> = {}, lifetimeMs = "30", mode?: "ask" | "never") {
+    process.env.CLAUDE_UI_CACHE_LIFETIME_MS = lifetimeMs;
+    if (mode) {
+      const appSettings = createSettings({ file: join(mkdtempSync(join(tmpdir(), "as-set-")), "settings.json") });
+      appSettings.set({ sessions: { coldCacheCompact: mode } });
+      extra = { appSettings, ...extra };
+    }
+    const projectsDir = mkdtempSync(join(tmpdir(), "as-proj-"));
+    const file = ownerTranscript(projectsDir);
+    const t = await start({ projectsDir, extra: { uploadDir: mkdtempSync(join(tmpdir(), "qc-up-")), ...extra } });
+    await t.request({ type: "session.subscribe", sessionId: OWNER, sinceSeq: 0 });
+    await t.request({ type: "session.prompt", sessionId: OWNER, text: "hello" });
+    await until(() => t.inbox.some((m) => m.type === "event" && m.sessionId === OWNER && m.part.type === "context_usage"));
+    await until(() => t.inbox.some((m) => m.type === "event" && m.sessionId === OWNER && m.part.type === "turn_result"));
+    await new Promise((r) => setTimeout(r, 60));
+    return { t, file };
+  }
+  const sent = (text: string) => inputs.some((i) => i.message.content === text);
+  afterEach(() => {
+    delete process.env.CLAUDE_UI_CACHE_LIFETIME_MS;
+  });
+
+  it("default (Always): the check compacts in place, then the prompt goes out on the same id, whatever the context size", async () => {
+    const { t, file } = await coldSession();
+    const before = await t.ids();
+    const r = await t.request({ type: "session.prompt", sessionId: OWNER, text: "default always", cold: "check" });
+    expect(r).toMatchObject({ type: "reply", result: { compacted: { tokens: expect.any(Number) } } });
+    expect(rowsOf(file).some((x) => x.isCompactSummary)).toBe(true);
+    await until(() => sent("default always"));
+    expect(await t.ids()).toEqual(before);
+  });
+
+  it("Ask: the check holds the prompt back and replies the offer; Compact and send compacts in place, then the prompt goes out on the same id", async () => {
+    const { t, file } = await coldSession({}, "30", "ask");
+    const before = await t.ids();
+    const r = await t.request({ type: "session.prompt", sessionId: OWNER, text: "after the pause", cold: "check" });
+    expect(r).toMatchObject({ type: "reply", result: { cold: { tokens: expect.any(Number), cap: expect.any(Number) } } });
+    expect(sent("after the pause")).toBe(false);
+    expect(rowsOf(file).some((x) => x.isCompactSummary)).toBe(false);
+    const done = await t.request({ type: "session.prompt", sessionId: OWNER, text: "after the pause", cold: "compact" });
+    expect(done).toMatchObject({ type: "reply", result: { compacted: { tokens: expect.any(Number) } } });
+    expect(rowsOf(file).some((x) => x.isCompactSummary)).toBe(true);
+    await until(() => sent("after the pause"));
+    expect(calls.at(-1)!.resume).toBe(OWNER);
+    // Same session: no new one was made.
+    expect(await t.ids()).toEqual(before);
+  });
+
+  it("Send: the prompt goes out unchanged, nothing is compacted", async () => {
+    const { t, file } = await coldSession();
+    expect(await t.request({ type: "session.prompt", sessionId: OWNER, text: "just send", cold: "send" })).toMatchObject({ type: "reply" });
+    await until(() => sent("just send"));
+    expect(rowsOf(file).some((x) => x.isCompactSummary)).toBe(false);
+  });
+
+  it("a warm session, and a request without the field, are sent at once", async () => {
+    const { t } = await coldSession({}, "3600000");
+    expect(await t.request({ type: "session.prompt", sessionId: OWNER, text: "warm", cold: "check" })).toMatchObject({ type: "reply", result: {} });
+    await until(() => sent("warm"));
+    await new Promise((r) => setTimeout(r, 60));
+    process.env.CLAUDE_UI_CACHE_LIFETIME_MS = "30";
+    const plain = await t.request({ type: "session.prompt", sessionId: OWNER, text: "old client" });
+    expect(plain).toMatchObject({ type: "reply" });
+    expect((plain as { result: object }).result).not.toHaveProperty("cold");
+  });
+
+  it("Compact and send refused before it starts (nothing to compact) still sends and says why", async () => {
+    const t = await start({ extra: { uploadDir: mkdtempSync(join(tmpdir(), "qc-up-")) } });
+    await t.request({ type: "session.subscribe", sessionId: OWNER, sinceSeq: 0 });
+    const r = await t.request({ type: "session.prompt", sessionId: OWNER, text: "no usage yet", cold: "compact" });
+    expect(r).toMatchObject({ type: "reply", result: { compacted: { skipped: expect.any(String) } } });
+    await until(() => sent("no usage yet"));
+  });
+
+  it("a refused compact still sends the prompt and says why", async () => {
+    const claudeDir = mkdtempSync(join(tmpdir(), "qc-claude-"));
+    mkdirSync(join(claudeDir, "sessions"));
+    const { t } = await coldSession({ claudeDir });
+    writeFileSync(join(claudeDir, "sessions", `${process.pid}.json`), JSON.stringify({ pid: process.pid, sessionId: OWNER, status: "idle", entrypoint: "cli" }));
+    const r = await t.request({ type: "session.prompt", sessionId: OWNER, text: "still goes", cold: "compact" });
+    expect(r).toMatchObject({ type: "reply", result: { compacted: { skipped: "Open in a terminal CLI" } } });
+    await until(() => sent("still goes"));
+  });
+});
+
+/** The owner's transcript file under `projectsDir`, with two old rows, as the CLI left it. */
+function ownerTranscript(projectsDir: string) {
+  const file = transcriptFile(projectsDir, webRoot, OWNER);
+  mkdirSync(dirname(file), { recursive: true });
+  const base = { isSidechain: false, userType: "external", cwd: webRoot, sessionId: OWNER };
+  writeFileSync(file, [{ parentUuid: null, ...base, type: "user", uuid: "old-u", message: { role: "user", content: "OLD PROMPT" } }, { parentUuid: "old-u", ...base, type: "assistant", uuid: "old-a", message: { role: "assistant", content: [{ type: "text", text: "OLD" }] } }].map((r) => `${JSON.stringify(r)}\n`).join(""));
+  return file;
+}
+const rowsOf = (file: string) => readFileSync(file, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+
+describe("session.quickCompact", () => {
+  it("compacts in place: same session id, three rows after the old ones, a compaction part, the next prompt resumes the same id", async () => {
+    const projectsDir = mkdtempSync(join(tmpdir(), "as-proj-"));
+    const file = ownerTranscript(projectsDir);
+    const WORKER = "00000000-0000-4000-8000-0000000000b1";
+    const t = await start({ projectsDir, seed: { [WORKER]: { coordinatorId: OWNER } }, extra: { uploadDir: mkdtempSync(join(tmpdir(), "qc-up-")) } });
+    await t.request({ type: "session.subscribe", sessionId: OWNER, sinceSeq: 0 });
+    await t.request({ type: "session.setModel", sessionId: OWNER, model: "haiku" });
+    const before = await t.ids();
+    const r = await t.request({ type: "session.quickCompact", sessionId: OWNER });
+    expect(r.type).toBe("reply");
+    expect(r.result.session.id).toBe(OWNER);
+    expect(r.result.tokens).toBeGreaterThan(0);
+    expect(await t.ids()).toEqual(before);
+    expect(linkOf(t.settingsFile, WORKER)?.coordinatorId).toBe(OWNER);
+    const rows = rowsOf(file);
+    expect(rows.slice(0, 2).map((x) => x.uuid)).toEqual(["old-u", "old-a"]);
+    expect(rows.slice(2).map((x) => x.subtype ?? x.type)).toEqual(["compact_boundary", "user", "assistant"]);
+    expect(rows[2]).toMatchObject({ parentUuid: null, logicalParentUuid: "old-a", sessionId: OWNER });
+    expect(rows[3]).toMatchObject({ isCompactSummary: true, parentUuid: rows[2].uuid });
+    expect(rows[3].message.content).toMatch(/^\[claude-ui quick compact\] source=00000000-0000-4000-8000-0000000000a1/);
+    const part = t.inbox.find((m) => m.type === "event" && m.sessionId === OWNER && m.part.type === "compaction") as { part: { id: string; summary: string } };
+    expect(part.part).toMatchObject({ id: rows[3].uuid, summary: rows[3].message.content });
+    // The next prompt starts a CLI on the same id.
+    const calls0 = calls.length;
+    await t.request({ type: "session.prompt", sessionId: OWNER, text: "go on" });
+    await until(() => calls.length > calls0);
+    expect(calls.at(-1)!.resume).toBe(OWNER);
+  });
+
+  it("stops the live CLI before it writes, so the CLI's exit metadata does not land after the rows", async () => {
+    const projectsDir = mkdtempSync(join(tmpdir(), "as-proj-"));
+    const file = ownerTranscript(projectsDir);
+    const t = await start({ projectsDir, extra: { uploadDir: mkdtempSync(join(tmpdir(), "qc-up-")) } });
+    await t.request({ type: "session.subscribe", sessionId: OWNER, sinceSeq: 0 });
+    await t.request({ type: "session.prompt", sessionId: OWNER, text: "hello" });
+    await until(() => t.inbox.some((m) => m.type === "event" && m.sessionId === OWNER && m.part.type === "session_state" && m.part.state === "idle"));
+    const closedBefore = closedQueries.length;
+    const size = statSync(file).size;
+    expect((await t.request({ type: "session.quickCompact", sessionId: OWNER })).type).toBe("reply");
+    expect(closedQueries.length).toBeGreaterThan(closedBefore);
+    expect(statSync(file).size).toBeGreaterThan(size);
+  });
+
+  it("a prompt sent while the digest is built waits in the queue and runs on the same id after the compact", async () => {
+    const projectsDir = mkdtempSync(join(tmpdir(), "as-proj-"));
+    const file = ownerTranscript(projectsDir);
+    const t = await start({ projectsDir, extra: { uploadDir: mkdtempSync(join(tmpdir(), "qc-up-")) } });
+    await t.request({ type: "session.subscribe", sessionId: OWNER, sinceSeq: 0 });
+    let release!: () => void;
+    t.gate.p = new Promise<void>((r) => (release = r));
+    const compact = t.request({ type: "session.quickCompact", sessionId: OWNER });
+    await new Promise((r) => setTimeout(r, 50));
+    const before = calls.length;
+    expect(await t.request({ type: "session.prompt", sessionId: OWNER, text: "direct" })).toMatchObject({ type: "error", code: "session_busy" });
+    // Every tab learns of the lock (a second tab queues its message instead of failing the send).
+    const locks = () => t.inbox.filter((m) => m.type === "event" && m.sessionId === OWNER && m.part.type === "quick_compact").map((m) => (m as { part: { running: boolean } }).part.running);
+    expect(locks()).toEqual([true]);
+    expect((await t.request({ type: "session.enqueue", sessionId: OWNER, text: "queued" })).type).toBe("reply");
+    expect(calls.length).toBe(before);
+    release();
+    expect((await compact).type).toBe("reply");
+    await until(() => calls.length > before);
+    expect(calls.at(-1)!.resume).toBe(OWNER);
+    expect(rowsOf(file).some((x) => x.isCompactSummary)).toBe(true);
+    await until(() => inputs.some((i) => i.message.content === "queued"));
+    expect(locks()).toEqual([true, false]);
+  });
+
+  it("refuses while a terminal CLI has the session open, before it builds the digest: quick_compact_busy, the transcript is unchanged", async () => {
+    const projectsDir = mkdtempSync(join(tmpdir(), "as-proj-"));
+    const file = ownerTranscript(projectsDir);
+    const claudeDir = mkdtempSync(join(tmpdir(), "qc-claude-"));
+    mkdirSync(join(claudeDir, "sessions"));
+    writeFileSync(join(claudeDir, "sessions", `${process.pid}.json`), JSON.stringify({ pid: process.pid, sessionId: OWNER, status: "idle", entrypoint: "cli" }));
+    const uploadDir = mkdtempSync(join(tmpdir(), "qc-up-"));
+    const t = await start({ projectsDir, extra: { claudeDir, uploadDir } });
+    await t.request({ type: "session.subscribe", sessionId: OWNER, sinceSeq: 0 });
+    const size = statSync(file).size;
+    // The transcript read of the digest never ends: only a refusal before it answers.
+    t.gate.p = new Promise<void>(() => {});
+    expect(await t.request({ type: "session.quickCompact", sessionId: OWNER })).toMatchObject({ type: "error", code: "quick_compact_busy", message: "Open in a terminal CLI" });
+    expect(statSync(file).size).toBe(size);
+    expect(existsSync(join(uploadDir, OWNER, "quick-compact"))).toBe(false);
+  });
+
+  it("an own CLI that takes longer than 5 s to exit refuses with 'try again', not as a terminal CLI", { timeout: 20_000 }, async () => {
+    const projectsDir = mkdtempSync(join(tmpdir(), "as-proj-"));
+    const file = ownerTranscript(projectsDir);
+    // A CLI whose process does not end after close: the query's stream stays open.
+    const slowExit = (args: Parameters<typeof fakeQuery>[0]) => {
+      const inner = fakeQuery(args);
+      const q = (async function* () {
+        yield* inner;
+        await new Promise(() => {});
+      })();
+      return Object.assign(q, { ...inner, close: () => inner.close() });
+    };
+    const t = await start({ projectsDir, extra: { query: slowExit, uploadDir: mkdtempSync(join(tmpdir(), "qc-up-")) } });
+    await t.request({ type: "session.subscribe", sessionId: OWNER, sinceSeq: 0 });
+    await t.request({ type: "session.prompt", sessionId: OWNER, text: "hello" });
+    await until(() => t.inbox.some((m) => m.type === "event" && m.sessionId === OWNER && m.part.type === "session_state" && m.part.state === "idle"));
+    const size = statSync(file).size;
+    expect(await t.request({ type: "session.quickCompact", sessionId: OWNER })).toMatchObject({ type: "error", code: "quick_compact_busy", message: "Claude Code did not stop in time; try again" });
+    expect(statSync(file).size).toBe(size);
+  });
+
+  it("refuses while a turn runs: quick_compact_busy, no new session, workers stay", async () => {
+    const WORKER = "00000000-0000-4000-8000-0000000000b1";
+    const t = await start({ seed: { [WORKER]: { coordinatorId: OWNER } }, extra: { query: permissionQuery, uploadDir: mkdtempSync(join(tmpdir(), "qc-up-")) } });
+    await t.request({ type: "session.subscribe", sessionId: OWNER, sinceSeq: 0 });
+    await t.request({ type: "session.prompt", sessionId: OWNER, text: "run it" });
+    await until(() => t.inbox.some((m) => m.type === "event" && m.sessionId === OWNER && m.part.type === "permission_request"));
+    const before = await t.ids();
+    expect(await t.request({ type: "session.quickCompact", sessionId: OWNER })).toMatchObject({ type: "error", code: "quick_compact_busy" });
+    expect(await t.ids()).toEqual(before);
+    expect(linkOf(t.settingsFile, WORKER)?.coordinatorId).toBe(OWNER);
+  });
+
+  it("replies quick_compact_unavailable for a session with no messages", async () => {
+    const t = await start({ messages: [], extra: { uploadDir: mkdtempSync(join(tmpdir(), "qc-up-")) } });
+    expect(await t.request({ type: "session.quickCompact", sessionId: OWNER })).toMatchObject({ type: "error", code: "quick_compact_unavailable" });
+    expect(await t.request({ type: "session.quickCompact", sessionId: "00000000-0000-4000-8000-0000000000ff" })).toMatchObject({ type: "error", code: "unknown_session" });
   });
 });
 
@@ -223,7 +463,7 @@ describe("leftovers", () => {
     return f.port;
   };
 
-  it("startup removes leftover Asides of this port, of no port and of a port where nothing listens, not of a live port", async () => {
+  it("startup removes leftover Asides of this port, of no port and of a port where nothing listens, not of a live port", { tags: ["regression"] }, async () => {
     const b = "00000000-0000-4000-8000-0000000000b2";
     const c = "00000000-0000-4000-8000-0000000000b3";
     const e = "00000000-0000-4000-8000-0000000000b5";
@@ -233,14 +473,14 @@ describe("leftovers", () => {
     expect(t.deleted).not.toContain(e);
   });
 
-  it("a kept Session (no owner) of a dead port is not deleted", async () => {
+  it("a kept Session (no owner) of a dead port is not deleted", { tags: ["regression"] }, async () => {
     const k = "00000000-0000-4000-8000-0000000000b4";
     const t = await start({ seed: { [k]: { port: await deadPort() } } });
     await new Promise((r) => setTimeout(r, 300));
     expect(t.deleted).not.toContain(k);
   });
 
-  it("the periodic pass deletes the Aside of a daemon that stopped while this one runs, also with idle close off", async () => {
+  it("the periodic pass deletes the Aside of a daemon that stopped while this one runs, also with idle close off", { tags: ["regression"] }, async () => {
     const e = "00000000-0000-4000-8000-0000000000b6";
     const live = await foreign();
     const t = await start({ asideSweepMs: 50, seed: { [e]: { ownerId: OWNER, readOnly: true, port: live.port } } });
@@ -251,7 +491,7 @@ describe("leftovers", () => {
     await until(() => linkOf(t.settingsFile, e) === undefined);
   });
 
-  it("the periodic pass leaves a link of its own port", async () => {
+  it("the periodic pass leaves a link of its own port", { tags: ["regression"] }, async () => {
     const own = "00000000-0000-4000-8000-0000000000b7";
     const t = await start({ asideSweepMs: 50 });
     writeFileSync(t.settingsFile, JSON.stringify({ [own]: { ownerId: OWNER, readOnly: true, port: t.port } }));
@@ -260,7 +500,7 @@ describe("leftovers", () => {
     expect(t.deleted).not.toContain(own);
   });
 
-  it("a daemon without a port of its own (--side) deletes no link of another port", async () => {
+  it("a daemon without a port of its own (--side) deletes no link of another port", { tags: ["regression"] }, async () => {
     const e = "00000000-0000-4000-8000-0000000000b8";
     const t = await start({ listen: false, asideSweepMs: 50, seed: { [e]: { ownerId: OWNER, readOnly: true, port: await deadPort() } } });
     await new Promise((r) => setTimeout(r, 300));
@@ -276,11 +516,23 @@ describe("leftovers", () => {
   });
 
   it("an Aside followed only by a background subscription (popup open after a reconnect) is not deleted by idle close", async () => {
-    const t = await start({ idleCloseMs: 50 });
-    const { session } = (await t.request({ type: "aside.open", sessionId: OWNER, text: "q" })).result;
-    await t.request({ type: "session.subscribe", sessionId: session.id, sinceSeq: 0, paged: true, background: true });
-    await new Promise((r) => setTimeout(r, 400));
-    expect(t.deleted).not.toContain(session.id);
+    // The idle close scan runs only when the test advances it: under load the Aside's turn ended more than idleCloseMs before the subscribe held it,
+    // and a real scan in that gap deleted it (GH-1034).
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const t = await start({ idleCloseMs: 50 });
+      const { session } = (await t.request({ type: "aside.open", sessionId: OWNER, text: "q" })).result;
+      const sub = await t.request({ type: "session.subscribe", sessionId: session.id, sinceSeq: 0, paged: true, background: true });
+      // The turn is over (a running Aside is never deleted) and its last event is older than idleCloseMs.
+      await until(() => sub.result.session.state === "idle" || t.inbox.some((m) => m.type === "event" && m.sessionId === session.id && m.part.type === "turn_result"));
+      await new Promise((r) => setTimeout(r, 100));
+      vi.advanceTimersByTime(50);
+      // The delete is async: a late one under load must still fail the test, so it waits up to 1 s for it.
+      for (let i = 0; i < 50 && !t.deleted.includes(session.id); i++) await new Promise((r) => setTimeout(r, 20));
+      expect(t.deleted).not.toContain(session.id);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("a kept Session restores after a daemon restart and keeps readOnly", async () => {
@@ -303,7 +555,7 @@ describe("Aside and keep computer awake (GH-523)", () => {
     const keepAwake = createKeepAwake({ inhibitor: { cmd: "inh", args: [] }, spawn: (() => (spawned++, child)) as never });
     const appSettings = createSettings({ file: join(mkdtempSync(join(tmpdir(), "as-set-")), "settings.json") });
     appSettings.set({ power: { keepAwake: true } });
-    const t = await start({ extra: { query: permissionQuery, keepAwake, appSettings } });
+    const t = await start({ extra: { query: closablePermissionQuery, keepAwake, appSettings } });
     await t.request({ type: "session.create", cwd: webRoot });
     const { session } = (await t.request({ type: "aside.open", sessionId: OWNER, text: "q" })).result;
     // The Aside's turn waits for permission: running state holds the inhibitor.
@@ -311,5 +563,100 @@ describe("Aside and keep computer awake (GH-523)", () => {
     expect(child.kill).not.toHaveBeenCalled();
     expect((await t.request({ type: "aside.close", sessionId: session.id })).type).toBe("reply");
     await until(() => child.kill.mock.calls.length === 1);
+  });
+});
+
+describe("discussion points (docs/spec.md Discussion mode)", () => {
+  const settingsOf = () => createSettings({ file: join(mkdtempSync(join(tmpdir(), "dp-cfg-")), "settings.json") });
+  const point = (extra: object = {}) => ({ type: "discussion.point", sessionId: OWNER, partId: "msg_1:0", title: "Reply", text: "why this?\nmore", ...extra });
+
+  it("the first Point creates the Discussion and an Aside Point session; the question is framed with the excerpt; a second Point joins; another reply is refused", async () => {
+    const appSettings = settingsOf();
+    const t = await start({ extra: { appSettings } });
+    const before = inputs.length;
+    const r = await t.request(point({ anchor: { quote: "the quote", prefix: "a", suffix: "b" } }));
+    expect(r.type).toBe("reply");
+    const { discussion, point: p, session, from } = r.result;
+    expect(discussion).toMatchObject({ partId: "msg_1:0", state: "active", points: [{ id: p.id, sessionId: session.id, status: "open", title: "why this?" }] });
+    expect(linkOf(t.settingsFile, session.id)).toMatchObject({ ownerId: OWNER, readOnly: true, pointOf: p.id });
+    expect(t.forks).toHaveLength(1);
+    const text = String(inputs.at(-1)!.message.content);
+    expect(inputs.length - before).toBe(1);
+    expect(text.split("\n")[0]).toBe(`<claude-ui-point id="${p.id}"/>`);
+    expect(text).toContain("the quote");
+    expect(text).toContain("why this?\nmore");
+    expect(inputs.at(-1)!.uuid).toBe(from);
+    expect(appSettings.get().discussion.byOwner[OWNER]).toHaveLength(1);
+    const r2 = await t.request(point({ text: "second" }));
+    expect(r2.result.discussion.id).toBe(discussion.id);
+    expect(r2.result.discussion.points).toHaveLength(2);
+    const r3 = await t.request(point({ partId: "msg_9:0" }));
+    expect(r3).toMatchObject({ type: "error", code: "discussion_active" });
+    expect((await t.request(point({ text: " " }))).code).toBe("bad_request");
+    expect((await t.request({ ...point(), sessionId: "nope" })).code).toBe("unknown_session");
+  });
+
+  it("a Discussion that is ending (waiting for its send) does not block a new one on another reply", { tags: ["regression"] }, async () => {
+    const t = await start({ extra: { appSettings: settingsOf() } });
+    const a = (await t.request(point())).result;
+    expect((await t.request({ type: "discussion.end", sessionId: OWNER, id: a.discussion.id })).type).toBe("reply");
+    const r = await t.request(point({ partId: "msg_9:0" }));
+    expect(r.type).toBe("reply");
+    expect(r.result.discussion.id).not.toBe(a.discussion.id);
+  });
+
+  it("without a reply to fork at it fails and stores nothing", async () => {
+    const appSettings = settingsOf();
+    const t = await start({ messages: [chain[0]!], extra: { appSettings } });
+    expect((await t.request(point())).code).toBe("aside_unavailable");
+    expect(appSettings.get().discussion.byOwner).toEqual({});
+  });
+
+  it("skip, edit the outcome and delete Points; the last Point of an active Discussion removes it and its session", async () => {
+    const appSettings = settingsOf();
+    const t = await start({ extra: { appSettings } });
+    const a = (await t.request(point())).result;
+    const b = (await t.request(point({ text: "two" }))).result;
+    const key = { sessionId: OWNER, id: a.discussion.id };
+    const pts = () => appSettings.get().discussion.byOwner[OWNER]![0]!.points;
+    await t.request({ type: "discussion.skip", ...key, pointId: a.point.id, skipped: true });
+    expect(pts()[0]!.status).toBe("skipped");
+    await t.request({ type: "discussion.skip", ...key, pointId: a.point.id, skipped: false });
+    expect(pts()[0]!.status).toBe("open");
+    await t.request({ type: "discussion.outcome", ...key, pointId: a.point.id, outcome: "  Use A.  " });
+    expect(pts()[0]).toMatchObject({ status: "done", outcome: "Use A." });
+    expect((await t.request({ type: "discussion.outcome", ...key, pointId: a.point.id, outcome: "x".repeat(1001) })).code).toBe("bad_request");
+    expect((await t.request({ type: "discussion.skip", ...key, pointId: "zzz", skipped: true })).code).toBe("unknown_point");
+    expect((await t.request({ type: "discussion.skip", ...key, id: "zzz", pointId: a.point.id, skipped: true })).code).toBe("unknown_discussion");
+    await t.request({ type: "discussion.deletePoint", ...key, pointId: b.point.id });
+    await until(() => t.deleted.includes(b.session.id));
+    expect(pts()).toHaveLength(1);
+    await t.request({ type: "discussion.deletePoint", ...key, pointId: a.point.id });
+    await until(() => t.deleted.includes(a.session.id));
+    expect(appSettings.get().discussion.byOwner).toEqual({});
+  });
+
+  it("cancel and deleting the owner remove every Point session", async () => {
+    const appSettings = settingsOf();
+    const t = await start({ extra: { appSettings } });
+    const a = (await t.request(point())).result;
+    const b = (await t.request(point({ text: "two" }))).result;
+    await t.request({ type: "discussion.cancel", sessionId: OWNER, id: a.discussion.id });
+    await until(() => t.deleted.includes(a.session.id) && t.deleted.includes(b.session.id));
+    expect(appSettings.get().discussion.byOwner).toEqual({});
+    const c = (await t.request(point())).result;
+    expect((await t.request({ type: "session.delete", sessionId: OWNER })).type).toBe("reply");
+    await until(() => t.deleted.includes(c.session.id));
+    expect(appSettings.get().discussion.byOwner).toEqual({});
+  });
+
+  it("the startup sweep keeps a Point session with a record and deletes one without", { tags: ["regression"] }, async () => {
+    const kept = "00000000-0000-4000-8000-0000000000c1";
+    const orphan = "00000000-0000-4000-8000-0000000000c2";
+    const appSettings = settingsOf();
+    appSettings.changeDiscussions((all) => void (all[OWNER] = [{ id: "d1", partId: "m:0", at: 1, title: "t", state: "active", points: [{ id: "p1", at: 1, sessionId: kept, title: "q", status: "open" }] }]));
+    const t = await start({ extra: { appSettings }, seed: { [kept]: { ownerId: OWNER, readOnly: true, pointOf: "p1" }, [orphan]: { ownerId: OWNER, readOnly: true, pointOf: "p2" } } });
+    await until(() => t.deleted.includes(orphan));
+    expect(t.deleted).not.toContain(kept);
   });
 });

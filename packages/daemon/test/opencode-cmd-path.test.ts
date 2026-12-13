@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // A Windows `opencode.cmd` in a folder with spaces (npm's global bin under C:\Program Files) runs through cmd.exe quoted as one line.
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

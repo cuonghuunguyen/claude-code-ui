@@ -1,7 +1,6 @@
 // Shared editor tab state (docs/spec.md "Editor"): the Files tab and the file dialog are two views of one store, so open tabs, unsaved
 // drafts, cursor and undo history survive Pop out and the way back. App creates one store; pure tab transitions stay in files.ts.
 // Reuse: #399 (a file as a main-area tab) renders one path against this store. #366: the tab list and drafts persist (editor-persist.ts) and restore() reads them back once connected.
-import { useEffect, useRef, useSyncExternalStore } from "react";
 import type { EditorState } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import type { FsMediaResult, FsReadResult, FsWriteResult } from "@claude-ui/protocol";
@@ -42,6 +41,8 @@ export type OpenOptions = {
   outside?: boolean;
   /** A file tab (GH-399): the new tab is an item, pinned, and does not take Files' preview slot. */
   item?: boolean;
+  /** A file granted read-only outside the allowed folders (GH-1112): the editor is read-only and nothing saves. */
+  readOnly?: boolean;
 };
 
 const WRITE_DELAY_MS = 300;
@@ -118,7 +119,7 @@ export function createEditorStore(getClient: () => Client | undefined, storage: 
   /** A saved entry read back: the tab, "keep" (disconnected: try again), or undefined (dropped). */
   async function readSaved(p: Pending): Promise<Tab | "keep" | undefined> {
     const { path } = p.tab;
-    const flags = (t: Tab): Tab => ({ ...t, ...(p.tab.preview ? { preview: true } : {}), ...(p.tab.item ? { item: true } : {}), ...(p.tab.outside ? { outside: true } : {}) });
+    const flags = (t: Tab): Tab => ({ ...t, ...(p.tab.preview ? { preview: true } : {}), ...(p.tab.item ? { item: true } : {}), ...(p.tab.outside ? { outside: true } : {}), ...(p.tab.htmlView ? { htmlView: p.tab.htmlView } : {}) });
     try {
       return flags(await readTab(path, p.draft));
     } catch (e) {
@@ -204,7 +205,7 @@ export function createEditorStore(getClient: () => Client | undefined, storage: 
     set((s) => ({ ...s, error: undefined, sourceOnly: !o.line && s.sourceOnly === path ? undefined : s.sourceOnly }));
     // Answers come back in any order: only the latest open may take the preview slot and the focus.
     const seq = ++openSeq;
-    const make = (tab: Tab): Tab => ({ ...tab, ...(o.outside ? { outside: true } : {}), ...(o.item ? { item: true } : {}) });
+    const make = (tab: Tab): Tab => ({ ...tab, ...(o.outside ? { outside: true } : {}), ...(o.item ? { item: true } : {}), ...(o.readOnly ? { readOnly: true } : {}) });
     // An open tab (say, from another project's Files tab) a Read card now opens from outside this folder is listed by the file dialog.
     if (state.tabs[path]) setTabs((ts) => (ts[path] ? placeTab(o.outside ? { ...ts, [path]: { ...ts[path]!, outside: true } } : ts, o.outside ? { ...ts[path]!, outside: true } : ts[path]!, preview, scope) : ts));
     else {
@@ -250,7 +251,7 @@ export function createEditorStore(getClient: () => Client | undefined, storage: 
   async function save(path: string, overwrite = false) {
     const t = state.tabs[path];
     // A draft in conflict is never written plainly: its base mtime may equal the newer disk version.
-    if (!t || (t.conflict && !overwrite)) return;
+    if (!t || t.readOnly || (t.conflict && !overwrite)) return;
     const content = t.draft;
     try {
       // A deleted file (restored draft): create it, then write without a base version. If it came back meanwhile, its content meets the draft as a conflict.
@@ -327,6 +328,9 @@ export function createEditorStore(getClient: () => Client | undefined, storage: 
     },
     setActive: (path: string) => set((s) => (s.activePath === path ? s : { ...s, activePath: path })),
     pin: (path: string) => update(path, pin),
+    /** GH-1020: the HTML view of a file tab: the rendered page, or the source (the default, not stored). */
+    setHtmlView: (path: string, v: "preview" | "source") =>
+      update(path, ({ htmlView: _, ...t }) => (v === "preview" ? { ...t, htmlView: "preview" } : t)),
     nudge: () => set((s) => ({ ...s, gitNudge: s.gitNudge + 1 })),
     setSourceOnly: (path: string | undefined) => set((s) => (s.sourceOnly === path ? s : { ...s, sourceOnly: path })),
     moved(from: string, to: string) {
@@ -356,44 +360,3 @@ export function createEditorStore(getClient: () => Client | undefined, storage: 
 }
 
 export type EditorStore = ReturnType<typeof createEditorStore>;
-
-export const useEditorStore = (store: EditorStore): EditorSnapshot => useSyncExternalStore(store.subscribe, store.get);
-
-/** The fs.watch list, fs.changed re-reads and the unsaved-edits unload warning; called by one mounted view (the Files tab). */
-export function useEditorSync(store: EditorStore, client: Client, status: ConnectionStatus, watch: string[], enabled = true) {
-  const { tabs } = useEditorStore(store);
-  const paths = Object.keys(tabs);
-  const watchPaths = [...new Set([...paths, ...watch])];
-  const watchKey = watchPaths.join("\n");
-  const watched = useRef(new Set<string>());
-  const dirty = Object.values(tabs).some(isDirty);
-  // Like an editor: leaving or reloading the page with unsaved edits asks first.
-  useEffect(() => {
-    if (!enabled || !dirty) return;
-    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty, enabled]);
-  useEffect(() => {
-    if (!enabled) return;
-    if (status !== "connected") return void watched.current.clear();
-    // Re-read each newly watched path once the watch is armed: a change between the opening read (or while offline) and the watch baseline is not reported.
-    const added = paths.filter((p) => !watched.current.has(p));
-    watched.current = new Set(paths);
-    client
-      .request({ type: "fs.watch", paths: watchPaths })
-      .then(() => added.forEach((p) => void store.refresh(p)))
-      .catch(() => {});
-  }, [status, watchKey, enabled]);
-  useEffect(
-    () =>
-      enabled
-        ? client.onFsChanged((m) => {
-            if (!store.get().tabs[m.path]) return;
-            void store.refresh(m.path);
-            store.nudge();
-          })
-        : undefined,
-    [client, enabled],
-  );
-}

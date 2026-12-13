@@ -1,3 +1,4 @@
+// @module-tag contract
 // OpenCode error texts (GH-683): cut from the recorded events of OpenCode 1.19.5 (rate limit, model not found, provider 404).
 import { describe, expect, it } from "vitest";
 import { errorKey, errorText } from "../src/opencode-errors.ts";
@@ -19,7 +20,7 @@ describe("OpenCode error text (GH-683)", () => {
     const b = errorText(missingWithStack, {});
     expect(a).toBe(b);
     expect(a).toContain("stub/nope");
-    expect(a).toContain("Settings › OpenCode");
+    expect(a).toContain("Settings › Engines › OpenCode");
     expect(a).not.toContain("\n");
     expect(a).not.toContain("ProviderModelNotFoundError");
     expect(errorKey(missing)).toBe(errorKey(missingWithStack));

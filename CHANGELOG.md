@@ -2,6 +2,209 @@
 
 All notable changes to `claude-code-ui` (npm). Versions follow [Semantic Versioning](https://semver.org/).
 
+## 1.9.0 - 2026-12-09
+
+### Added
+
+- Quick compact on a cold cache: a prompt to an idle session whose prompt cache has likely expired (1 hour on a subscription, 5 minutes with an API key), with context over 70 %, can compact in place first. Setting **Quick compact on a cold cache**; on **Ask**, a choice "Cache expired. Quick compact first?" with **Compact and send** and **Send** shows above the prompt box. The prompt is always sent, also when the compact is refused or fails. Claude Code, and OpenCode 1 with an Anthropic model ([#1178](https://github.com/cuonghuunguyen/claude-code-ui/issues/1178)).
+- Files: **Download** in the file tree menu saves a folder of an SSH or container Side as `<folder>.zip` (limit 512 MiB, 10,000 entries) ([#1180](https://github.com/cuonghuunguyen/claude-code-ui/issues/1180)).
+- Mermaid diagrams on a touch screen: one finger scrolls the page, two fingers move and zoom the diagram; in fullscreen one finger moves it, two fingers zoom, a double tap zooms to 2x and back ([#1164](https://github.com/cuonghuunguyen/claude-code-ui/issues/1164)).
+
+### Changed
+
+- The web UI is a Svelte 5 app; the React app is removed. Same screens and features, fewer long tasks while streaming and a faster cached reload ([#1153](https://github.com/cuonghuunguyen/claude-code-ui/issues/1153)).
+- Graph commit files, the Timeline compare viewer and Edit / Write tool cards show a **Large diff** notice with **Load anyway** for a diff over 1,000 changed lines, as the Changes tab does ([#1158](https://github.com/cuonghuunguyen/claude-code-ui/issues/1158)).
+- The **Run session in** picker of a new session reads **Create worktree** ([#1173](https://github.com/cuonghuunguyen/claude-code-ui/issues/1173)).
+- Tab menus (group chip menu, phone tab select) show the status icon without the word running ([#1181](https://github.com/cuonghuunguyen/claude-code-ui/issues/1181)).
+- Endless animations run at 25 fps; the sidebar search keeps keys responsive.
+
+### Fixed
+
+- The Changes tab stays responsive with thousands of changed files and large rewritten files; a diff over 1,000 changed lines shows **Large diff** ([#1157](https://github.com/cuonghuunguyen/claude-code-ui/issues/1157)).
+- Long sessions stay fast while a reply streams: the Changes list is no longer rebuilt from the whole session on every update ([#1159](https://github.com/cuonghuunguyen/claude-code-ui/issues/1159)).
+- With several session tabs, Esc stops only the shown tab's turn; a hover card closes when its tab is hidden ([#1163](https://github.com/cuonghuunguyen/claude-code-ui/issues/1163)).
+- A focused text field leaving the timeline no longer throws a page error ([#1162](https://github.com/cuonghuunguyen/claude-code-ui/issues/1162)).
+- The group chip menu shows the full host badge of a Side instead of clipping it ([#1179](https://github.com/cuonghuunguyen/claude-code-ui/issues/1179)).
+- Markdown images with an absolute path outside the project load, from the session's uploads folder or Claude's scratchpad.
+- A custom app icon shows in the browser tab.
+- A file visualization no longer reloads on every session event.
+
+### Security
+
+- Dependencies updated to patched versions: cross-spawn, undici, ws, @modelcontextprotocol/sdk, dompurify, zod, body-parser, hono, @hono/node-server, qs, ip-address, systeminformation, vite (8.3.8), esbuild, minimatch.
+
+## 1.8.0 - 2026-12-03
+
+### Added
+
+- Discussion mode: **Discuss** on a reply (chip) or on a selected text opens a Point, a side Aside that quotes it. **Done** writes an editable outcome. **End discussion** sends the outcomes of all Points to the agent as one turn (queued while the agent is busy; a normal message in the main chat also ends it); **Cancel discussion** removes all Points. **Edit outcome** after the send, then **Send update**, changes an outcome later. Open Discussions are listed in the reply panel and on the **Focus** page ([#1117](https://github.com/cuonghuunguyen/claude-code-ui/issues/1117), [#1138](https://github.com/cuonghuunguyen/claude-code-ui/issues/1138)).
+- Inline tasks run in the background: a `run_in_background` task returns at once and its result arrives as a notice; the agent reads progress and stops a run with `inline_task_output` and `inline_task_stop`. Background tasks are listed under **Inline tasks** in the status bar list. Works on Claude, OpenCode 1 and OpenCode 2. On Claude, a running foreground task moves to the background with **Run in background** or Ctrl+Shift+B, or after 10 minutes ([#1075](https://github.com/cuonghuunguyen/claude-code-ui/issues/1075)).
+- **Open file by path…** (command palette, New session tab) opens any absolute path in a file tab, also outside the project: a file outside the allowed folders opens read-only after a confirm, until claude-ui restarts, in a browser on the computer that runs claude-ui. `claude-ui open <file|folder>` opens a file in the running app, or asks to add a folder as a project ([#1112](https://github.com/cuonghuunguyen/claude-code-ui/issues/1112)).
+- Project picker: **New project** (creates a folder, optional git init) and **Clone repository** (URL, parent folder, progress, **Cancel**), on this computer and on Sides ([#1018](https://github.com/cuonghuunguyen/claude-code-ui/issues/1018)).
+- Files: an `.html` file has a **Source** and **Preview** toggle, per tab, also on Sides ([#1020](https://github.com/cuonghuunguyen/claude-code-ui/issues/1020)).
+- Files: **Download** in the file tree menu for a file of an SSH or container Side.
+- Markdown: `<details>` renders as a collapsible card in replies and in the Markdown preview; Claude and OpenCode now answer first by default ([#1052](https://github.com/cuonghuunguyen/claude-code-ui/issues/1052)).
+- New session: the project chip popup has a search field (name, path, Side) ([#1017](https://github.com/cuonghuunguyen/claude-code-ui/issues/1017)).
+- Artifact preview works for sessions on WSL, Docker and SSH Sides ([#336](https://github.com/cuonghuunguyen/claude-code-ui/issues/336)).
+- OpenCode 1: subagents can run in the background ([#1014](https://github.com/cuonghuunguyen/claude-code-ui/issues/1014)).
+- Recommendations: **Quick compact** after a long context, and **Run in terminal** after copying from a second shell block ([#1015](https://github.com/cuonghuunguyen/claude-code-ui/issues/1015)).
+- Launcher opens the installed app (PWA) instead of a browser tab when claude-ui is installed as an app ([#1016](https://github.com/cuonghuunguyen/claude-code-ui/issues/1016)).
+- Open in app, Reveal and Open with Default App show in every paired browser ([#1021](https://github.com/cuonghuunguyen/claude-code-ui/issues/1021)).
+- Visualize: a `visualize` block can use a built-in component kit: cards, callout, badge, list, table, matrix, stat, progress, steps, bar, line and donut charts (tooltip on hover, tap and keyboard focus) and diff. The kit follows the theme; bad JSON in a component shows an error box with the reason; **Download** keeps the kit. Works on Claude and OpenCode ([#1146](https://github.com/cuonghuunguyen/claude-code-ui/issues/1146)).
+- Session search: `@` in **Search sessions** lists the filters project, side, branch, engine and status, then their values; a picked value becomes a chip. Different filters combine with AND, values of one filter with OR; `@project=my-app` typed by hand still works. `/resume` fills a project chip ([#1134](https://github.com/cuonghuunguyen/claude-code-ui/issues/1134)).
+
+### Changed
+
+- Settings: 11 groups under 4 headings (App, Sessions, Integrations, System). Tuning settings are removed and fixed: terminal position, inline task max turns, orchestration limits, git scan limits, Sides keep-running time. A few rarely used options sit under **Advanced**. An old remembered group opens the group that holds it now ([#1078](https://github.com/cuonghuunguyen/claude-code-ui/issues/1078)).
+- Quick compact keeps the session id on Claude Code and on OpenCode 1. With OpenCode 2 (and OpenCode 1 when in place is not possible) the source session is archived beside the new one, after a running background task ends; Quick compact is refused while a turn runs ([#1019](https://github.com/cuonghuunguyen/claude-code-ui/issues/1019), [#1116](https://github.com/cuonghuunguyen/claude-code-ui/issues/1116)).
+- Sidebar filter **Needs attention** also lists unread finished and failed sessions, and keeps every project listed ([#1115](https://github.com/cuonghuunguyen/claude-code-ui/issues/1115)).
+- Focus: recent context shows the last two call descriptions, a turn summary and the last paragraph, and never the waiting question ([#1118](https://github.com/cuonghuunguyen/claude-code-ui/issues/1118)).
+- Tab strip: one group per merged project across Sides, with a Side badge in place of each tab icon; the classic sidebar layout shows the Side as a badge ([#1051](https://github.com/cuonghuunguyen/claude-code-ui/issues/1051)).
+- Shake to locate also reveals the active session row in the sidebar.
+- A coordinator's question no longer blocks its turn; the answer reaches it later as a new prompt ([#851](https://github.com/cuonghuunguyen/claude-code-ui/issues/851), [#1077](https://github.com/cuonghuunguyen/claude-code-ui/issues/1077)).
+- **Clean up** keeps a worktree and worker while its worker tree is busy ([#663](https://github.com/cuonghuunguyen/claude-code-ui/issues/663)).
+- Opening a session on a folder starts fewer git processes; the Changes panel reads `git.diff` once when you switch repository; scrolling the Graph commit list and session events re-render less ([#1114](https://github.com/cuonghuunguyen/claude-code-ui/issues/1114), [#1121](https://github.com/cuonghuunguyen/claude-code-ui/issues/1121), [#1132](https://github.com/cuonghuunguyen/claude-code-ui/issues/1132), [#1131](https://github.com/cuonghuunguyen/claude-code-ui/issues/1131)).
+
+### Fixed
+
+- Quick compact in place keeps the session listed when the digest is over 64 KB; focus stays in the prompt box after Quick compact, so the next prompt does not rename the session ([#1129](https://github.com/cuonghuunguyen/claude-code-ui/issues/1129), [#1071](https://github.com/cuonghuunguyen/claude-code-ui/issues/1071)).
+- OpenCode: an agent's ask rule after its deny no longer overrides **Always allow**; exceptions after a deny on `*` or a wildcard keep their order; **Always allow** sends only its own new rule ([#713](https://github.com/cuonghuunguyen/claude-code-ui/issues/713), [#714](https://github.com/cuonghuunguyen/claude-code-ui/issues/714), [#1057](https://github.com/cuonghuunguyen/claude-code-ui/issues/1057), [#1063](https://github.com/cuonghuunguyen/claude-code-ui/issues/1063)).
+- OpenCode 2: a late `/redo` or `/undo` event of your own is not taken for an external revert ([#1108](https://github.com/cuonghuunguyen/claude-code-ui/issues/1108)); a wake of the event stream while it connects is no longer lost.
+- OpenCode 1: an inline task asks before a granted `Bash` or edit step in **Ask before edits** ([#1098](https://github.com/cuonghuunguyen/claude-code-ui/issues/1098)).
+- OpenCode: the permission card, the Stop label and the working placeholder name OpenCode on OpenCode sessions ([#1102](https://github.com/cuonghuunguyen/claude-code-ui/issues/1102)).
+- Edit Commit Message: a refused reword names the leftover `amend!` commit and how to drop it, and names `rebase --abort` when a rebase stays open ([#1065](https://github.com/cuonghuunguyen/claude-code-ui/issues/1065), [#1067](https://github.com/cuonghuunguyen/claude-code-ui/issues/1067)).
+- Run in terminal starts one shell, not two.
+- Windows: Reveal and Open with Default App show the Explorer window; inline visualization files with a drive path are written correctly ([#807](https://github.com/cuonghuunguyen/claude-code-ui/issues/807)).
+
+## 1.7.0 - 2026-11-26
+
+### Added
+
+- Quick compact: **Quick compact** in the session menu, or `/quick-compact` alone in the prompt box, digests a session into a new one without a model call (Claude Code, OpenCode 1 and OpenCode 2). The new session keeps the Engine, model and effort; its first message is a folded digest card that links to the source. A small model condenses the oldest part only when the digest is over 30 % of the context window ([#987](https://github.com/cuonghuunguyen/claude-code-ui/issues/987)).
+- Addons: capability `ui.effect` draws an addon page in a sandboxed frame over a part of the app that does not scroll, or over the window; it gets the size, state and public attributes, never content. The approval card lists it as **Draws on** ([#1009](https://github.com/cuonghuunguyen/claude-code-ui/issues/1009)).
+- A project remembers the Engine, model and effort of its last session for the next new session. Order: your pick, the Project override, the project's last choice, the global last Engine.
+
+### Changed
+
+- Addons dialog: the **Enabled** and **Dev mode** switches have text labels, and a long description shows two lines with **Show more**.
+
+### Fixed
+
+- Quick compact works for projects in a deep folder path, and its progress toast ends with the run ([#987](https://github.com/cuonghuunguyen/claude-code-ui/issues/987)).
+
+## 1.6.0 - 2026-11-25
+
+### Added
+
+- OpenCode: `/clear`, `/new` and `/reset` start a new session with the model, agent, permission mode and effort of the old one; the old session stays in the list ([#972](https://github.com/cuonghuunguyen/claude-code-ui/issues/972)).
+- OpenCode 2: a subagent card shows the steps of the subagent, including its permission asks, stays running until OpenCode ends it, and **Stop agent** interrupts it; its background commands show in **Shells** ([#975](https://github.com/cuonghuunguyen/claude-code-ui/issues/975), [#977](https://github.com/cuonghuunguyen/claude-code-ui/issues/977)).
+- OpenCode: inline task steps and the **Denied** mark stay after a reload ([#980](https://github.com/cuonghuunguyen/claude-code-ui/issues/980)).
+- OpenCode 2: the todo list shows in the todo dock, live and in history ([#974](https://github.com/cuonghuunguyen/claude-code-ui/issues/974)).
+- OpenCode 2: question forms have typed fields (date, date and time, email, URL, number, range and more) with an error line and a blocked **Submit** until valid; a form from an MCP server reaches the right session ([#976](https://github.com/cuonghuunguyen/claude-code-ui/issues/976)).
+- OpenCode: a retry line shows the link that OpenCode gives with the reason (OpenCode 1) ([#982](https://github.com/cuonghuunguyen/claude-code-ui/issues/982)).
+- OpenCode: after a provider usage or rate limit, the session continues when the limit resets, at most 3 tries ([#973](https://github.com/cuonghuunguyen/claude-code-ui/issues/973)).
+- OpenCode: `@` in the prompt box lists the subagents; a mentioned subagent gets the task ([#983](https://github.com/cuonghuunguyen/claude-code-ui/issues/983)).
+- OpenCode: the MCP dialog adds and removes servers of the user config next to the Project ones; Plugins uninstalls plugins of the user config ([#978](https://github.com/cuonghuunguyen/claude-code-ui/issues/978)).
+- Commit message generator: **Settings › Git** picks Claude or OpenCode and the model of each; a Project can override them. When Claude is not logged in, OpenCode writes the message if its model is set ([#984](https://github.com/cuonghuunguyen/claude-code-ui/issues/984)).
+- Sidebar: **Create worktree** for any Side of a merged repository group, from the group menu and from the main row of each Side ([#991](https://github.com/cuonghuunguyen/claude-code-ui/issues/991)).
+
+### Changed
+
+- Sidebar: rows show the branch only; the kind (main checkout or worktree) and the Side are icons, with the details in the tooltip. Main checkouts come first, and worktrees without sessions take one line ([#986](https://github.com/cuonghuunguyen/claude-code-ui/issues/986)).
+- Sidebar: **Clean up** of a merged repository group covers the worktrees and workers of every Side, and the group menu has **Project settings** for each Side ([#986](https://github.com/cuonghuunguyen/claude-code-ui/issues/986)).
+- The web app opens faster: **Find in files** loads when first opened, and the first load is about 30 KB smaller.
+
+### Fixed
+
+- OpenCode: **Stop** no longer leaves a question or permission card that nobody can answer and that blocks an OpenCode restart.
+
+## 1.5.0 - 2026-11-23
+
+### Added
+
+- OpenCode 2: sessions run on the OpenCode 2 binary; the adapter follows the binary's version. They can be created, renamed, archived, deleted, rewound and asked an Aside; `/compact`, `/undo`, `/redo`, OpenCode commands, bash mode and questions work ([#863](https://github.com/cuonghuunguyen/claude-code-ui/issues/863), [#862](https://github.com/cuonghuunguyen/claude-code-ui/issues/862)).
+- OpenCode: **MCP servers**, **Skills** and **Plugins** dialogs edit the project's `opencode.json`; a change saved while a session is busy applies when the folder is idle ([#864](https://github.com/cuonghuunguyen/claude-code-ui/issues/864), [#891](https://github.com/cuonghuunguyen/claude-code-ui/issues/891)).
+- OpenCode: **Don't ask** mode, the configured default agent, and `/undo` puts the text back in the prompt box ([#865](https://github.com/cuonghuunguyen/claude-code-ui/issues/865)).
+- OpenCode: the agent can start a **Fork** card; Local history keeps the content before the agent's edit ([#866](https://github.com/cuonghuunguyen/claude-code-ui/issues/866), [#885](https://github.com/cuonghuunguyen/claude-code-ui/issues/885)).
+- OpenCode 2: provider login, **Shells** for background commands, forms with any field type, and the same inline tasks and claude-ui tools as OpenCode 1 ([#879](https://github.com/cuonghuunguyen/claude-code-ui/issues/879), [#922](https://github.com/cuonghuunguyen/claude-code-ui/issues/922), [#923](https://github.com/cuonghuunguyen/claude-code-ui/issues/923), [#863](https://github.com/cuonghuunguyen/claude-code-ui/issues/863)).
+- OpenCode: inline visualizations draw, and `/visualize` is in the `/` popup ([#867](https://github.com/cuonghuunguyen/claude-code-ui/issues/867), [#930](https://github.com/cuonghuunguyen/claude-code-ui/issues/930)).
+- Project settings: a Project sets its own Engine, model, effort, Permission mode, Claude account, inline task model, local history, Jira URL, email, ticket filter and branch template. The Label editor and the commit message instruction moved there; a Settings row that the current Project overrides is marked ([#894](https://github.com/cuonghuunguyen/claude-code-ui/issues/894), [#901](https://github.com/cuonghuunguyen/claude-code-ui/issues/901), [#902](https://github.com/cuonghuunguyen/claude-code-ui/issues/902)).
+- Usage ring: shows the Project's own Claude account, with a chip and a Project switcher ([#900](https://github.com/cuonghuunguyen/claude-code-ui/issues/900)).
+- Sidebar: one group per repository across Sides and clones, with a row per Side and worktree ([#591](https://github.com/cuonghuunguyen/claude-code-ui/issues/591)).
+- Add-on themes: stable `data-part` elements to style, a per-mode background image with veil and panel alpha, select, slider and colour options, custom CSS variables, lifecycle attributes (`data-phase`, `data-just-finished`, `data-motion` …) ([#868](https://github.com/cuonghuunguyen/claude-code-ui/issues/868), [#870](https://github.com/cuonghuunguyen/claude-code-ui/issues/870)).
+- Add-on themes: replace the loader, done icon, send icon and Thinking phrases; build on another theme; an add-on that needs a newer Claude UI shows why it is off ([#870](https://github.com/cuonghuunguyen/claude-code-ui/issues/870)).
+- Add-on authoring: `claude-ui addon dev <path>` installs a local folder in Dev mode and reloads it on change; a preview page at `#/addon-preview` shows every part in every state; lint warnings for contrast, unknown parts, missing files and files over 256 KB ([#871](https://github.com/cuonghuunguyen/claude-code-ui/issues/871), [#957](https://github.com/cuonghuunguyen/claude-code-ui/issues/957), [#949](https://github.com/cuonghuunguyen/claude-code-ui/issues/949)).
+- Orchestration: the coordinator hears when a waiting worker goes quiet or its CLI closes ([#852](https://github.com/cuonghuunguyen/claude-code-ui/issues/852)).
+
+### Changed
+
+- Add-on theme CSS applies only while its theme is picked, in a cascade layer after the app styles, so it wins without `!important` ([#868](https://github.com/cuonghuunguyen/claude-code-ui/issues/868)).
+- Add-on theme CSS that is broken or over the size cap is ignored instead of leaking into other themes; keyframe, counter-style and palette names are renamed per theme ([#938](https://github.com/cuonghuunguyen/claude-code-ui/issues/938), [#939](https://github.com/cuonghuunguyen/claude-code-ui/issues/939)).
+- Project settings save only the edited Project ([#903](https://github.com/cuonghuunguyen/claude-code-ui/issues/903)).
+- Jira tokens are saved per site and shared by the Projects on it ([#894](https://github.com/cuonghuunguyen/claude-code-ui/issues/894), [#915](https://github.com/cuonghuunguyen/claude-code-ui/issues/915)).
+- Inline task: runs no hooks when the session turned hooks off; a Bash deny hook of the parent also denies inside it; steps stay after a daemon restart; a denied step shows **Denied** ([#857](https://github.com/cuonghuunguyen/claude-code-ui/issues/857)).
+- OpenCode 1 on a database that OpenCode 2 created says so and how to recover ([#874](https://github.com/cuonghuunguyen/claude-code-ui/issues/874)).
+
+### Fixed
+
+- OpenCode: an undone and redone prompt is shown once and not sent again at a reconnect ([#920](https://github.com/cuonghuunguyen/claude-code-ui/issues/920)).
+- OpenCode: a late update of an earlier message no longer switches the agent back after a switch to Plan ([#905](https://github.com/cuonghuunguyen/claude-code-ui/issues/905)).
+- OpenCode: sessions show in the list after a restart when the last session was Claude ([#862](https://github.com/cuonghuunguyen/claude-code-ui/issues/862)).
+- OpenCode: changing the binary path refreshes the session list and the status ([#880](https://github.com/cuonghuunguyen/claude-code-ui/issues/880)).
+- OpenCode: an Aside left open by a stopped daemon is deleted at the next start; errors keep their code when the server is down ([#944](https://github.com/cuonghuunguyen/claude-code-ui/issues/944), [#907](https://github.com/cuonghuunguyen/claude-code-ui/issues/907), [#945](https://github.com/cuonghuunguyen/claude-code-ui/issues/945)).
+- Aside: a refused `/btw` no longer leaves its text in the message box ([#908](https://github.com/cuonghuunguyen/claude-code-ui/issues/908)).
+- Project settings (Jira): a refused URL keeps the input and gives its own reason; clearing a shared token asks first ([#912](https://github.com/cuonghuunguyen/claude-code-ui/issues/912), [#913](https://github.com/cuonghuunguyen/claude-code-ui/issues/913), [#914](https://github.com/cuonghuunguyen/claude-code-ui/issues/914)).
+- A Project's own Claude account no longer writes the global plan meter; its CLIs, models and commit message use that account ([#900](https://github.com/cuonghuunguyen/claude-code-ui/issues/900)).
+- Visualize images and files load from the session's Side.
+- claude-ui starts again with the bundled JSON-with-comments parser.
+- Worker waiting on a Monitor is no longer closed by the daemon when the Monitor expires ([#852](https://github.com/cuonghuunguyen/claude-code-ui/issues/852)).
+
+## 1.4.0 - 2026-11-19
+
+### Added
+
+- Agent terminal access: the session agent can list, read and run commands in the project's open terminals. Secrets in the output are hidden ([#709](https://github.com/cuonghuunguyen/claude-code-ui/issues/709)).
+- Terminal: selected output goes to the chat from a floating menu and the context menu **Add to chat** ([#710](https://github.com/cuonghuunguyen/claude-code-ui/issues/710)).
+- Diff and editor: selected text shows an **Add to chat** / **Quote** menu ([#706](https://github.com/cuonghuunguyen/claude-code-ui/issues/706)).
+- Files: drag files and folders from the Files tree into a prompt box; multi-select rows; folders get **Add to prompt** ([#707](https://github.com/cuonghuunguyen/claude-code-ui/issues/707)). Several selected rows move or copy onto a folder after one confirm ([#757](https://github.com/cuonghuunguyen/claude-code-ui/issues/757)).
+- Inline task: the agent runs a mid-size task as one call on a small model, shown as a collapsible card ([#734](https://github.com/cuonghuunguyen/claude-code-ui/issues/734)). A denied step shows its reason; Stop ends a waiting inline task ([#791](https://github.com/cuonghuunguyen/claude-code-ui/issues/791)).
+- Fork subagents: a fork shows as a **Fork** card with collapsed steps. Settings can turn forking off ([#718](https://github.com/cuonghuunguyen/claude-code-ui/issues/718)).
+- Math: `\( \)` and `\[ \]` formulas render in chat ([#798](https://github.com/cuonghuunguyen/claude-code-ui/issues/798)).
+- Always allow: on a tool call that auto mode denied, **Allow and retry** and **Always allow** save the rule for the session or project ([#711](https://github.com/cuonghuunguyen/claude-code-ui/issues/711), [#756](https://github.com/cuonghuunguyen/claude-code-ui/issues/756)).
+- Git graph: **New Tag…** (with signing) and **Remove Tag…** (opt-in remote delete) ([#666](https://github.com/cuonghuunguyen/claude-code-ui/issues/666)). **Compare with Local**, **Compare Before with Local** and **Edit Commit Message** (amend or rebase) ([#667](https://github.com/cuonghuunguyen/claude-code-ui/issues/667)).
+- Git graph: the commit list width is resizable.
+- Session: **Run in terminal** button on shell code blocks.
+- Inline visualizations: fullscreen view and standalone download.
+- Add-ons: install from git subfolders with a picker.
+- Aside popup: resizes from every edge and corner, opens larger.
+- Neon: cyberpunk colour theme with a **Rain** switch and a **Light rain** option.
+- Settings › About: export and clear this browser's logs.
+
+### Changed
+
+- Changes: **Generate commit message** answers in about 5 s instead of 20 s, with an optional warm process ([#668](https://github.com/cuonghuunguyen/claude-code-ui/issues/668), [#758](https://github.com/cuonghuunguyen/claude-code-ui/issues/758)).
+- Opening a session shows a skeleton of the session layout until it loads ([#774](https://github.com/cuonghuunguyen/claude-code-ui/issues/774)).
+- A reloaded page shows the cached session at once and resumes incrementally ([#771](https://github.com/cuonghuunguyen/claude-code-ui/issues/771)).
+- The entry chunk is 69% smaller: dialogs, panels, diffs and markdown plugins load on first use ([#775](https://github.com/cuonghuunguyen/claude-code-ui/issues/775)).
+- Reconnect: the visible tab catches up first, only changed session rows are fetched, and a phone stays connected with hundreds of sessions ([#767](https://github.com/cuonghuunguyen/claude-code-ui/issues/767), [#760](https://github.com/cuonghuunguyen/claude-code-ui/issues/760)).
+- Workers: permission requests and questions go straight to you, not to the coordinator ([#835](https://github.com/cuonghuunguyen/claude-code-ui/issues/835)). Auto-mode workers write their scratch folder without a prompt ([#755](https://github.com/cuonghuunguyen/claude-code-ui/issues/755)).
+- Default mode, plan folders and skill overrides use the local settings file Claude Code reads, also in a linked worktree ([#763](https://github.com/cuonghuunguyen/claude-code-ui/issues/763)).
+
+### Fixed
+
+- Chat replies show markdown images, not only their alt text.
+- Chat math renders once, with KaTeX fonts; math and mermaid keep their height while loading ([#790](https://github.com/cuonghuunguyen/claude-code-ui/issues/790)).
+- Inline visualizations: in Ask and Plan mode a visualization draws without a Write permission prompt ([#807](https://github.com/cuonghuunguyen/claude-code-ui/issues/807)).
+- Inline visualizations stay inside a narrow (phone) frame.
+- A first send repeated after a lost reply no longer creates a second session or message ([#838](https://github.com/cuonghuunguyen/claude-code-ui/issues/838)).
+- A subagent hand-back no longer blocks the prompt ([#130](https://github.com/cuonghuunguyen/claude-code-ui/issues/130)).
+- Stop generating and Clean up cancel on the Side that runs the job ([#818](https://github.com/cuonghuunguyen/claude-code-ui/issues/818)).
+- A full transcript scan no longer blocks the daemon ([#837](https://github.com/cuonghuunguyen/claude-code-ui/issues/837), [#836](https://github.com/cuonghuunguyen/claude-code-ui/issues/836)).
+- A Session opened while the reconnect queue waited keeps its hold ([#819](https://github.com/cuonghuunguyen/claude-code-ui/issues/819)).
+- Git graph branch popup works in WebKit; Escape on a phone returns to the list ([#777](https://github.com/cuonghuunguyen/claude-code-ui/issues/777), [#787](https://github.com/cuonghuunguyen/claude-code-ui/issues/787)).
+- No CSP error for the KaTeX font on page load ([#799](https://github.com/cuonghuunguyen/claude-code-ui/issues/799)).
+- Changes: the file list fills the panel height.
+
 ## 1.3.0 - 2026-11-14
 
 ### Added

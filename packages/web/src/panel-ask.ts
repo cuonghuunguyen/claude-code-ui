@@ -1,7 +1,6 @@
 // GH-722: palette and shortcut commands that act inside a panel (Rollback, branch picks, Stash, Annotate, Add selection to chat).
 // The app reveals the panel and files an ask; the panel that owns the action takes it. Kept out of the panels so App.tsx does not load their code.
 // Like commit-ask.ts, an ask is held 2 s so a panel that mounts right after the reveal still takes it.
-import { useEffect, useRef } from "react";
 
 export type BranchAskAction = "checkout" | "checkoutSmart" | "merge" | "rebase" | "new";
 export type PanelAsk =
@@ -12,7 +11,7 @@ export type PanelAsk =
   | { kind: "stash" };
 export type PanelAskKind = PanelAsk["kind"];
 type Of<K extends PanelAskKind> = Extract<PanelAsk, { kind: K }>;
-type Handler<K extends PanelAskKind> = (ask: Of<K>) => boolean | void;
+export type Handler<K extends PanelAskKind> = (ask: Of<K>) => boolean | void;
 
 const HOLD_MS = 2000;
 let pending: { ask: PanelAsk; at: number } | undefined;
@@ -52,11 +51,4 @@ export function onPanelAsk<K extends PanelAskKind>(kind: K, fn: Handler<K>): () 
   listeners.add(l);
   deliver();
   return () => void listeners.delete(l);
-}
-
-/** `onPanelAsk` for a component: the latest `fn` runs, the subscription lasts as long as the component. */
-export function usePanelAsk<K extends PanelAskKind>(kind: K, fn: Handler<K>) {
-  const latest = useRef(fn);
-  latest.current = fn;
-  useEffect(() => onPanelAsk(kind, (a) => latest.current(a)), [kind]);
 }

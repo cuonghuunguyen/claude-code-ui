@@ -73,7 +73,7 @@ Nhiều Claude UI có thể gắn vào cùng một host, giống nhiều trình 
 
 - Kết nối ssh bị đứt không làm dừng lượt chạy, terminal hay prompt trên host. Môi trường hiện **Đang kết nối lại…** và tự gắn lại.
 - Sau khi bạn khởi động lại Claude UI, nó gắn lại vào các host đã gắn trước đó. Lượt chạy và terminal vẫn như cũ.
-- Hub mà Claude UI của bạn đã khởi động trên host sẽ kết thúc khi không có Claude UI nào gắn vào, không có trình duyệt nào kết nối và không có lượt chạy nào trong thời gian chờ (**Grace period**). Đặt theo từng môi trường trong **Cài đặt › Môi trường** (**Giữ chạy khi không có Claude UI (phút)**, mặc định 30).
+- Hub mà Claude UI của bạn đã khởi động trên host sẽ kết thúc khi không có Claude UI nào gắn vào, không có trình duyệt nào kết nối và không có lượt chạy nào trong 30 phút (cố định; không có cài đặt).
 - Nếu việc gắn thất bại hẳn, dòng hiện lý do và **Thử lại**, kèm kết quả phía sau **Chi tiết** (xem [Khi cài đặt thất bại](#when-an-install-fails)).
 
 ### Phiên bản {#versions}
@@ -90,4 +90,5 @@ Khi Claude UI trên host và Claude UI của bạn không dùng chung được, 
 - Đường dẫn gõ vào quyết định môi trường: `C:\...` là Windows, `/home/...` là WSL, `\\wsl.localhost\<distro>\...` là distro đó.
 - Các distro WSL riêng của Docker và Rancher Desktop bị bỏ qua.
 - Trong container, bạn duyệt được thư mục home và thư mục làm việc của image. Đặt `CLAUDE_UI_ROOTS` trong container để thay đổi.
+- Trên một môi trường, xem trước artifact, xem trước tệp HTML và **Tải xuống** ở cây tệp hoạt động với tệp của môi trường. **Tải xuống** (tệp và thư mục) dành cho môi trường SSH và container và có giới hạn 512 MiB. Một trang HTML hoặc artifact tối đa 16 MiB.
 - Không có Docker, hoặc khi engine của nó đang dừng, không có gì thay đổi. Tab Docker hiện gợi ý.

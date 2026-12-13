@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // GH-716: a WSL side uses the distro's OpenCode, never the Windows one found on the appended Windows PATH.
 import { describe, expect, it } from "vitest";
 import { createOpenCodeServer, lookup } from "../src/opencode-server.ts";
@@ -24,6 +25,6 @@ describe("OpenCode lookup (GH-716)", () => {
     const s = await server.status();
     expect(s.state).toBe("missing");
     expect(s.message).toContain(WIN_SHIM);
-    expect(s.message).toMatch(/Install OpenCode inside the distro.*Settings › OpenCode/);
+    expect(s.message).toMatch(/Install OpenCode inside the distro.*Settings › Engines › OpenCode/);
   });
 });

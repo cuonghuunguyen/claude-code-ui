@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { describe, expect, it } from "vitest";
 import { DEFAULT_LAYOUT, type Layout, movePane } from "./layout.ts";
 import { type Drag, type DropCtx, dockDrop, mainDrop } from "./pane-drop.ts";

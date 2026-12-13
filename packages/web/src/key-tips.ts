@@ -1,5 +1,4 @@
 // Key promoter (docs/spec.md "Keyboard shortcuts" › Shortcut tips): per-browser click counters and the tips switch. Nothing reaches the daemon.
-import { useSyncExternalStore } from "react";
 
 export const KEY_TIPS_KEY = "claude-ui.key-tips";
 /** Click counts that show a tip. */
@@ -94,5 +93,3 @@ export function subscribeKeyTips(l: () => void) {
     window.removeEventListener("storage", onStorage);
   };
 }
-/** On/off; re-renders on a change here or in another tab. The snapshot is a primitive so useSyncExternalStore stays stable. */
-export const useKeyTipsOn = () => useSyncExternalStore(subscribeKeyTips, () => !loadKeyTips().off, () => false);

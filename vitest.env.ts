@@ -8,19 +8,29 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import type * as ChildProcess from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { hermeticGit, TEST_GITCONFIG } from "./vitest.global.ts";
 
 // Normally set by vitest.global.ts (inside the run's temp root, removed at the end). A file run without it (an IDE runner) makes its own and removes it on exit.
 if (process.env.GIT_CONFIG_GLOBAL === undefined) {
   const dir = mkdtempSync(join(tmpdir(), "vitest-gitcfg-"));
   const file = join(dir, "gitconfig");
-  writeFileSync(file, "[core]\n\tautocrlf = false\n");
+  writeFileSync(file, TEST_GITCONFIG);
   process.env.GIT_CONFIG_GLOBAL = file;
   process.on("exit", () => rmSync(dir, { recursive: true, force: true }));
 }
+hermeticGit();
 
 // The Claude CLI exports this in its own shells (and so in an agent's): the daemon passes it on to a worker's query only, and a test that
 // compares a coordinator's env with a worker's must not inherit it from the shell that runs the suite.
 delete process.env.CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR;
+
+// A daemon of a test without its own projectsDir or claudeDir reads $CLAUDE_CONFIG_DIR, else the user's real ~/.claude: an empty folder of this file instead.
+// With the real one (thousands of transcripts) one session.list took 5 s alone and over the 15 s test timeout under a full suite (GH-1034), and its settings decided test results.
+// A test that sets the variable itself still wins (setup files run first).
+const claudeConfig = mkdtempSync(join(tmpdir(), "vitest-claude-config-"));
+process.env.CLAUDE_CONFIG_DIR = claudeConfig;
+// A file run without vitest.global.ts (an IDE runner) has no run root that goes at the end.
+if (process.env.VITEST_REAL_TMPDIR === undefined) process.on("exit", () => rmSync(claudeConfig, { recursive: true, force: true }));
 
 // The read-only git checks behind the permission tiers fail closed after 5 s per git process (a failed check is "unsafe"/"high"). On Windows in a full suite one git call
 // stalled past that twice (tests that took 6.3 and 6.7 s and got the closed answer), so the tests give it 30 s there; the product default is untouched.

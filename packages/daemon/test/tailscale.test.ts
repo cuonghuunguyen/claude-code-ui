@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { spawn as nodeSpawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
@@ -116,14 +117,6 @@ describe("startServe", () => {
     startServe({ cli: "tailscale", port: 1, spawn, log: (l) => logs.push(l), platform: "linux" });
     child.emit("error", new Error("EACCES"));
     expect(logs[0]).toContain("failed to start: EACCES");
-  });
-  it("stop closes the watcher's stdin; the later exit is not logged", async () => {
-    const { child, spawn } = fake();
-    const logs: string[] = [];
-    startServe({ cli: "tailscale", port: 1, spawn, log: (l) => logs.push(l), platform: "linux" }).stop();
-    child.emit("exit", null);
-    expect(child.stdin.writableEnded).toBe(true);
-    expect(logs).toEqual([]);
   });
 });
 

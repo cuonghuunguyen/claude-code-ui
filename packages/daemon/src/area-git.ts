@@ -6,15 +6,16 @@ import type { GitTypes } from "./areas.ts";
 import type { DaemonContext } from "./daemon-context.ts";
 import type { Area, Msg, Respond } from "./dispatch.ts";
 import { GitRequestError, NOT_TOP, answer, gitRequest, read as gitRead, write as gitWrite } from "./git-request.ts";
-import { gitBlame, gitDiff, gitFileAt, gitLog, gitOperationOf, gitRefs, gitShow, isHash } from "./git.ts";
+import { WorktreeError, gitBlame, gitDiff, gitFileAt, gitLog, gitOperationOf, gitRefs, gitShow, isHash } from "./git.ts";
 import { gitBranch, gitFetch, gitPull, gitPush, gitTagDelete, gitTagRemote } from "./git-remote.ts";
-import { generateCommitMessage, instructionFor, promptFor } from "./commit-message.ts";
+import { COMMIT_SYSTEM, DEFAULT_COMMIT_MODEL, generateCommitMessage, generateConfig, instructionFor, promptFor, unfence, warmWanted } from "./commit-message.ts";
+import { commitMessageSettings } from "./project-overrides.ts";
 import { gitAbort, gitBranchCreate, gitCheckout, gitCommitAction, gitCommitDiff, gitCommitFiles, gitCommitMenu, gitContinue, gitMergeRebase, gitReword, gitRollback, gitRollbackHunk, gitRollbackPreview, gitStash, gitStashList, gitStashPush, gitTag, gitTagCreate, gitTagSigning } from "./git-write.ts";
 
-export type GitAreaContext = Pick<DaemonContext, "git" | "refused" | "statusOf" | "reposOf" | "lastOpen" | "localHistory" | "netSlot" | "appSettings" | "warmCommit"> & { opts: Pick<DaemonContext["opts"], "query"> };
+export type GitAreaContext = Pick<DaemonContext, "git" | "refused" | "statusOf" | "reposOf" | "lastOpen" | "localHistory" | "netSlot" | "appSettings" | "warmCommit" | "accountOf" | "catalogues"> & { opts: Pick<DaemonContext["opts"], "query"> };
 
 export function createGitArea(ctx: GitAreaContext): Area<GitTypes> {
-  const { git, refused, statusOf, reposOf, lastOpen, localHistory, netSlot, appSettings, warmCommit, opts } = ctx;
+  const { git, refused, statusOf, reposOf, lastOpen, localHistory, netSlot, appSettings, warmCommit, accountOf, catalogues, opts } = ctx;
   /** The running `git.commitMessage` of this connection: stopped by `git.commitMessageCancel`, a newer one, and the close. */
   let generating: AbortController | undefined;
   /** The signed `git.tagCreate` of this connection, aborted by `git.tagCancel` and when the connection closes. */
@@ -23,9 +24,9 @@ export function createGitArea(ctx: GitAreaContext): Area<GitTypes> {
   let rewording: AbortController | undefined;
 
   const status = async (msg: Msg<"git.status">, r: Respond) =>
-    answer(r, await gitRequest(git, msg, gitRead(async (cwd) => ({ status: await statusOf(cwd) }))));
+    answer(r, await gitRequest(git, msg, gitRead(async (cwd) => ({ status: await statusOf(cwd) }), JSON.stringify([appSettings.get().git.ignoreSubmodules]))));
   const refs = async (msg: Msg<"git.refs">, r: Respond) =>
-    answer(r, await gitRequest(git, msg, gitRead(async (cwd, inside) => ({ refs: await gitRefs(cwd, inside) }))));
+    answer(r, await gitRequest(git, msg, gitRead(async (cwd, inside) => ({ refs: await gitRefs(cwd, inside) }), "")));
   const repos = async (msg: Msg<"git.repos">, r: Respond) =>
     answer(r, await gitRequest(git, msg, gitRead(async (cwd) => {
       const files = msg.openFiles;
@@ -35,6 +36,15 @@ export function createGitArea(ctx: GitAreaContext): Area<GitTypes> {
       lastOpen.set(cwd, open);
       return await reposOf(cwd, open, msg.fresh === true);
     })));
+  /** The arguments of a log, diff, commit, blame or fileAt request that change its result (the share key; `exact` and the connection are not part of it). */
+  const shareKey = (msg: Msg<"git.log" | "git.diff" | "git.commit" | "git.blame" | "git.fileAt">) =>
+    JSON.stringify(
+      msg.type === "git.log" ? [msg.skip, msg.limit, msg.ref, msg.author, msg.text, msg.fresh === true, msg.path]
+      : msg.type === "git.diff" ? [msg.base, msg.ref, appSettings.get().git.ignoreSubmodules]
+      : msg.type === "git.commit" ? [msg.hash]
+      : msg.type === "git.blame" ? [msg.path]
+      : [msg.hash, msg.path],
+    );
   const logDiffCommitBlameFileAt = async (msg: Msg<"git.log" | "git.diff" | "git.commit" | "git.blame" | "git.fileAt">, r: Respond) =>
     // No filter text in the log (it may hold a secret).
     answer(r, await gitRequest(git, msg, gitRead(async (cwd, inside) => {
@@ -50,7 +60,7 @@ export function createGitArea(ctx: GitAreaContext): Area<GitTypes> {
       const t = decodeText(buf);
       if ("code" in t) throw new GitRequestError(t.code, `${t.code === "binary" ? "binary file" : "not UTF-8 text"}: ${msg.path}`, buf.length);
       return { content: t.content };
-    })));
+    }, shareKey(msg))));
   const fetch = async (msg: Msg<"git.fetch">, r: Respond) =>
     // Output and URLs are never logged.
     answer(r, await gitRequest(git, msg, gitWrite(async (cwd, inside) => {
@@ -122,7 +132,7 @@ export function createGitArea(ctx: GitAreaContext): Area<GitTypes> {
       return { remoteTag: await netSlot(() => gitTagRemote(cwd, { name: msg.name, remote: msg.remote, allowed: inside })) };
     })));
   const operation = async (msg: Msg<"git.operation">, r: Respond) =>
-    answer(r, await gitRequest(git, msg, gitRead(async (cwd, inside) => ({ operation: await gitOperationOf(cwd, inside) }))));
+    answer(r, await gitRequest(git, msg, gitRead(async (cwd, inside) => ({ operation: await gitOperationOf(cwd, inside) }), "")));
   const stashList = async (msg: Msg<"git.stashList">, r: Respond) =>
     answer(r, await gitRequest(git, msg, gitRead(async (cwd, inside) => ({ stashes: await gitStashList(cwd, { allowed: inside }) }))));
   const stash = async (msg: Msg<"git.stashPush" | "git.stashApply" | "git.stashPop" | "git.stashDrop">, r: Respond) => {
@@ -150,8 +160,50 @@ export function createGitArea(ctx: GitAreaContext): Area<GitTypes> {
         const d = await gitCommitDiff(cwd, { paths: msg.paths, allowed: inside });
         if (!d) throw new GitRequestError("not_git", NOT_TOP);
         const prompt = promptFor(instructionFor(appSettings.get().git, msg.project), d);
-        const message = await generateCommitMessage({ cwd, prompt, signal: ctl.signal, query: opts.query, ...(appSettings.get().git.commitMessageWarm && { warm: warmCommit }) });
-        return { message, ...(d.cut && { truncated: true }) };
+        // The Project's Claude account: a diff of a Project with its own account does not go out on the global one. The warm process runs on the global account only.
+        const account = accountOf(cwd);
+        const settings = appSettings.get();
+        const eff = commitMessageSettings(settings, msg.project ?? cwd);
+        const cut = d.cut ? { truncated: true as const } : {};
+        // OpenCode: one temporary tool-less session. It never falls back to Claude.
+        const viaOpenCode = async (model: string): Promise<string> => {
+          const oneShot = catalogues.byName("opencode")?.oneShot;
+          if (!oneShot) throw new WorktreeError("generate_failed", "OpenCode is not available");
+          const run = new AbortController();
+          let timedOut = false;
+          const timer = setTimeout(() => ((timedOut = true), run.abort()), generateConfig.timeout);
+          const stop = () => run.abort();
+          ctl.signal.addEventListener("abort", stop, { once: true });
+          if (ctl.signal.aborted) run.abort();
+          try {
+            const text = unfence(await oneShot({ cwd, system: COMMIT_SYSTEM, text: prompt, model, signal: run.signal }));
+            if (!text) throw new WorktreeError("generate_failed", "OpenCode returned no message");
+            return text;
+          } catch (e) {
+            if (e instanceof WorktreeError) throw e;
+            if (timedOut) throw new WorktreeError("timeout", "OpenCode did not answer in time");
+            if (ctl.signal.aborted) throw new WorktreeError("cancelled", "cancelled");
+            throw new WorktreeError("generate_failed", (e as Error).message);
+          } finally {
+            clearTimeout(timer);
+            ctl.signal.removeEventListener("abort", stop);
+          }
+        };
+        if (eff.engine === "opencode") {
+          if (!eff.openCodeModel) throw new GitRequestError("commit_model_missing", "Pick an OpenCode model in Settings › Files & Git › Commit message");
+          return { message: await viaOpenCode(eff.openCodeModel), engine: "opencode", ...cut };
+        }
+        // The warm process runs on the global account, engine and model only.
+        const warm = account.global && warmWanted(settings) && eff.model === (settings.git.commitMessageModel || DEFAULT_COMMIT_MODEL);
+        try {
+          const message = await generateCommitMessage({ cwd, prompt, signal: ctl.signal, query: opts.query, env: account.env, model: eff.model, ...(warm && { warm: warmCommit }) });
+          return { message, engine: "claude", ...cut };
+        } catch (e) {
+          if (!(e instanceof WorktreeError) || e.code !== "generate_auth") throw e;
+          // Claude is not logged in: the one case that falls back, and only to a set OpenCode model.
+          if (!eff.openCodeModel) throw new WorktreeError("generate_failed", e.message);
+          return { message: await viaOpenCode(eff.openCodeModel), engine: "opencode", fellBack: true, ...cut };
+        }
       })));
     } finally {
       if (generating === ctl) generating = undefined;

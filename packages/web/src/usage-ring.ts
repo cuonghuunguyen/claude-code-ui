@@ -1,5 +1,4 @@
 // Which plan usage window the titlebar ring shows (docs/spec.md "Plan usage meter"): per browser, like the other Settings.
-import { useSyncExternalStore } from "react";
 import type { PlanWindow } from "@claude-ui/protocol";
 import { t } from "./i18n.ts";
 
@@ -36,7 +35,7 @@ export function saveUsageRing(r: UsageRing) {
   listeners.forEach((l) => l());
 }
 
-function subscribe(l: () => void) {
+export function subscribeUsageRing(l: () => void) {
   listeners.add(l);
   const onStorage = (e: StorageEvent) => (e.key === KEY || e.key === null) && l();
   window.addEventListener("storage", onStorage);
@@ -45,8 +44,5 @@ function subscribe(l: () => void) {
     window.removeEventListener("storage", onStorage);
   };
 }
-/** The setting; re-renders when it is saved here or in another tab. */
-export const useUsageRing = (): UsageRing => useSyncExternalStore(subscribe, loadUsageRing, () => "highest");
-
 /** The window the choice names, or undefined (highest, or the window is missing: the caller falls back to the highest). */
 export const ringWindow = (windows: PlanWindow[], ring: UsageRing): PlanWindow | undefined => (ring === "highest" ? undefined : windows.find((w) => w.kind === KIND[ring]));

@@ -11,7 +11,7 @@ Trả lời ngắn cho những câu hỏi hay gặp nhất về claude-code-ui. 
 
 ### Có giao diện web hay GUI nào cho Claude Code không? {#is-there-a-web-ui-or-gui-for-claude-code}
 
-Có. claude-code-ui là giao diện web miễn phí, mã nguồn mở (MIT) cho Claude Code. Chạy `npx claude-code-ui`, mở đường link nó in ra, và bạn dùng Claude Code ngay trong trình duyệt: phiên trong các tab, yêu cầu cấp quyền thành nút bấm, cây tệp, diff, đồ thị git và terminal cạnh khung chat. Mọi thứ chạy trên máy của bạn. Đây là dự án không chính thức, không liên kết với Anthropic.
+Có. claude-code-ui là giao diện web miễn phí, mã nguồn mở (MIT) cho Claude Code. Chạy `npm install -g claude-code-ui`, khởi động `claude-ui`, mở đường link nó in ra, và bạn dùng Claude Code ngay trong trình duyệt: phiên trong các tab, yêu cầu cấp quyền thành nút bấm, cây tệp, diff, đồ thị git và terminal cạnh khung chat. Mọi thứ chạy trên máy của bạn. Đây là dự án không chính thức, không liên kết với Anthropic.
 
 ### claude-code-ui chính xác là gì? {#what-exactly-is-claude-code-ui}
 
@@ -29,7 +29,7 @@ Có. claude-code-ui dùng giấy phép MIT và không có gói trả phí. Claud
 
 ### Cần gì để chạy? {#what-do-i-need-to-run-it}
 
-Node.js 22 trở lên và Claude Code đã đăng nhập (`claude login`). Trên Linux và WSL cần thêm bộ công cụ C++ cho bảng terminal (`sudo apt install build-essential python3`). Sau đó chạy `npx claude-code-ui`. Xem [Cài đặt và chạy lần đầu](install).
+Node.js 22 trở lên và Claude Code đã đăng nhập (`claude login`). Trên Linux và WSL cần thêm bộ công cụ C++ cho bảng terminal (`sudo apt install build-essential python3`). Sau đó chạy `npm install -g claude-code-ui` và `claude-ui`. Xem [Cài đặt và chạy lần đầu](install).
 
 ### Có cần khóa API của Anthropic không? {#does-it-need-an-anthropic-api-key}
 

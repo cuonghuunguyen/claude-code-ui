@@ -61,6 +61,35 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+The daemon depends on these npm packages to talk to OpenCode 2 (`packages/daemon/package.json`, `@opencode/client` pinned to 2.3.0):
+
+- **@opencode/client**, **@opencode/protocol**, **@opencode/schema** 2.3.0: https://github.com/anomalyco/opencode, MIT License. The packages ship no LICENSE file; the license text above (Copyright (c) 2025 opencode) is the one of that repository.
+- **effect** 4.1.0 (a dependency of the three packages): https://github.com/Effect-TS/effect, MIT License, with its own copyright line:
+
+```
+MIT License
+
+Copyright (c) 2023 Effectful Technologies Inc
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## Colour palettes
 
 `packages/web/src/themes.ts` holds colour values (hex codes only, no theme files) taken from the palettes below, for the theme picker (Settings › Appearance). Some values were moved in lightness (OKLCH, hue and chroma kept) so that text reaches the contrast the app needs; the upstream value is in a comment next to each one.
@@ -310,7 +339,7 @@ The Apache License 2.0 text of Tokyo Night (folke/tokyonight.nvim):
 
 ## shadcn/ui
 
-`packages/web/src/components/ui/*` are derived from shadcn/ui (https://github.com/shadcn-ui/ui), modified.
+`packages/web-svelte/src/components/ui/*` (on bits-ui) are derived from shadcn/ui (https://github.com/shadcn-ui/ui), modified.
 
 ```
 MIT License
@@ -462,7 +491,7 @@ limitations under the License.
 
 ## AI Elements
 
-`packages/web/src/components/ai-elements/*` are derived from AI Elements (https://github.com/vercel/ai-elements), modified.
+`packages/web-svelte/src/components/ai-elements/*` (ported from the React components, which were removed in GH-1153) are derived from AI Elements (https://github.com/vercel/ai-elements), modified.
 
 ```
 Copyright 2023 Vercel, Inc.
@@ -585,3 +614,35 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## jsonc-parser
+
+- **jsonc-parser** 3.3.1 (https://github.com/microsoft/node-jsonc-parser), MIT License, Copyright (c) Microsoft. The daemon uses it to edit OpenCode's `opencode.json` without losing comments. Its license text:
+
+  ```
+  The MIT License (MIT)
+  
+  Copyright (c) Microsoft
+  
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+  
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+  
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+  ```
+
+## Svelte markdown renderer (packages/web-svelte/src/markdown)
+
+- **Streamdown** 2.7 (https://github.com/vercel/streamdown), Apache License 2.0, Copyright Vercel, Inc. The files `blocks.ts`, `pipeline.ts`, `elements.ts`, `icons.ts`, `extensions.ts`, `table-export.ts`, `mermaid-svg.ts` and the `sd-*.svelte` components are a port of its block splitting, remark/rehype pipeline, element classes, icons and toolbars from React to Svelte. Changes: rendering of the hast tree by recursive Svelte components instead of React elements. The package ships no NOTICE file; its Apache License 2.0 text is the one printed above for Tokyo Night and in `node_modules/streamdown/LICENSE`.

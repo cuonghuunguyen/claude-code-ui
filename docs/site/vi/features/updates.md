@@ -13,7 +13,7 @@ claude-code-ui kiểm tra npm để tìm phiên bản mới khi khởi động v
 
 ## Tự kiểm tra cập nhật {#check-for-updates-yourself}
 
-Mở **Cài đặt › Giới thiệu** (Trợ giúp & giới thiệu). Dòng **Cập nhật** hiện phiên bản bạn có thể cài, kể cả sau khi bấm **Chưa**. Bấm **Kiểm tra cập nhật** để hỏi npm ngay, rồi **Cập nhật và khởi động lại**.
+Mở **Cài đặt › Trợ giúp & chẩn đoán › Giới thiệu**. Dòng **Cập nhật** hiện phiên bản bạn có thể cài, kể cả sau khi bấm **Chưa**. Bấm **Kiểm tra cập nhật** để hỏi npm ngay, rồi **Cập nhật và khởi động lại**.
 
 Từ bảng lệnh, chạy **Kiểm tra cập nhật**. Nếu có phiên bản mới, thông báo hiện lại. Nếu không, một thông báo cho biết bạn đang dùng bản mới nhất.
 

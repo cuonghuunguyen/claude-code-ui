@@ -1,3 +1,4 @@
+// @module-tag contract
 // The server ↔ Engine catalogue contract: server.ts lists, restores and deletes through whichever catalogue owns an id.
 // Fake catalogues (ServerOptions.catalogues): no OpenCode process, no transcript store.
 import { EventEmitter } from "node:events";
@@ -54,8 +55,9 @@ function fake(ctx: CatalogueContext, o: { name: EngineName; id: RegExp; scope: "
     archive: async (id) => void calls.push(`archive ${id}`),
     delete: async (id) => void calls.push(`delete ${id}`),
     forkForAside: async () => ({ unavailable: "no fork" }),
+    quickCompact: async () => ({ unavailable: "no quick compact" }),
     commands: async () => [],
-    agents: async () => [],
+    agents: async () => ({ agents: [] }),
     models: async () => [],
     close: async () => {},
   };

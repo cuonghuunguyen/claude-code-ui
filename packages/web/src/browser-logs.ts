@@ -1,7 +1,6 @@
 // Browser logs (docs/spec.md "Client state" > "Browser logs"): console.error/warn/info/log, window `error` and `unhandledrejection` of this
 // browser are kept in IndexedDB (newest 5000 entries, 7 days) so a bug report can include them. Nothing leaves the device unless the user
 // exports the file. The logger must never break the app and never log about itself: every storage failure is swallowed silently.
-import { useSyncExternalStore } from "react";
 import { storedToken } from "./pairing.ts";
 import { WEB_VERSION } from "./version.ts";
 
@@ -422,7 +421,7 @@ export function saveKeepLogs(on: boolean, logger: BrowserLogger = browserLogs) {
   listeners.forEach((l) => l());
 }
 
-function subscribe(l: () => void) {
+export function subscribe(l: () => void) {
   listeners.add(l);
   const onStorage = (e: StorageEvent) => (e.key === KEY || e.key === null) && l();
   window.addEventListener("storage", onStorage);
@@ -431,7 +430,6 @@ function subscribe(l: () => void) {
     window.removeEventListener("storage", onStorage);
   };
 }
-export const useKeepLogs = (): boolean => useSyncExternalStore(subscribe, loadKeepLogs, () => true);
 
 /** First thing in main.tsx. Still installs where IndexedDB is blocked: the section then says so. */
 export const startBrowserLogs = () => installBrowserLogs(browserLogs);

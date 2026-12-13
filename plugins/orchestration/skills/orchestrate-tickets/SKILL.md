@@ -63,7 +63,7 @@ Jenkins job here, it belongs in an adapter or a playbook.
    `orchestration:ui-tester` and `orchestration:reviewer`. `worker_start` with an `agent` that is
    not installed is refused with the list of agent types: if it is, tell the user to install the
    plugin (`claude plugin install orchestration@claude-ui`) or use the hub flow (below). The tree
-   flow needs Settings → Orchestration → Maximum tree depth ≥ 2 (default 2).
+   flow uses two levels of workers (claude-ui's fixed depth limit).
 5. **Every tool the playbook needs is present.** The playbook's Profile names one adapter per
    role; each adapter file has a "Gate" line with a cheap read-only check. Run every check.
    Plus the skills the stages name: `pr-review` (review), `playwright-cli` or the playwright
@@ -257,7 +257,7 @@ prompt cache warm. It is not a worker notice: reply "ok", call no tool, no `work
 | (no `question` or `permission` event) | A worker's question or permission request goes to the user, never to you. It is not an event and no tool answers it. `worker_list` shows it as `waitingForUser` (kind, tool, summary). When a worker stays quiet for long, check `worker_list`; tell the user what waits on them. | Ask the user in your chat to answer for the worker, or answer on its behalf. |
 | `denied` | A rule, the classifier or the user refused a call. `worker_read`; change the prompt if the denial is right, tell the user if it blocks the stage. | Try to get around it. |
 | `error` | A failed attempt for that stage. `worker_read`, then retry or report blocked. | |
-| `stalled` | `worker_read` first. `ended_without_result` or `no_start`: `worker_send` the task again (not an attempt). `silent`: if the worker is inside a long command (build, e2e), leave it; else `worker_send` the task again or report blocked. | Close or stop it on `stalled` alone. |
+| `stalled` | `worker_read` first. `ended_without_result` or `no_start`: `worker_send` the task again (not an attempt). `silent`: if the worker is inside a long command (build, e2e), leave it; else `worker_send` the task again or report blocked. `idle_waiting`: its wait ended with no notification; `worker_send` "your wait ended with no notification: check your background run and continue" (not an attempt). `closed_idle`: its CLI closed while it waited; judge from `result`, then `worker_send` the task again (resumes the CLI; a background run may still be alive, the worker checks it; not an attempt). | Close or stop it on `stalled` alone. |
 
 Questions are pending for the user at the same moment they reach you; the first answer wins.
 The user may already have answered in the web app.
@@ -356,7 +356,7 @@ Grilling skills are human-in-the-loop by design. They belong to planning with th
 
 ## Hub flow (without agent types)
 
-For a session that does not have the plugin's agent types (or Maximum tree depth 1): the root
+For a session that does not have the plugin's agent types: the root
 coordinator starts every stage itself, with no `agent`, using the full templates in
 `references/worker-specs.md`. Stages, models, the loop in §5 and the review rules above hold
 unchanged; the table's "Started by" column reads "root" for every row, the ui-tester and

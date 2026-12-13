@@ -7,6 +7,7 @@ import { basename, delimiter, dirname, isAbsolute, join, normalize, relative, re
 import { BRANCH_MAX, branchFolder, checkoutFolder, GIT_LOG_MAX_LIMIT, worktreeNameError, type BranchRow, type WorktreeBranchesResult, wslHostPath, wslPathOf, type GitCommit, type GitCommitDetail, type GitBlame, type GitDiff, type GitOperation, type GitOperationKind, type GitRepo, type GitReposResult, type Settings, type GitFileChange, type GitLog, type GitStatus, type Worktree, type WorktreeRemoveResult, type WorktreeStatusResult, isRemoteOf, pullRequestOf, remoteRepoOf, type PullRequestBranchesResult } from "@claude-ui/protocol";
 import ignore from "ignore";
 import { runGit } from "./git-runner.ts";
+import { dropShares } from "./git-share.ts";
 import { foreignPointer } from "./remote-path.ts";
 
 // Read-only calls on a repository's own config: no fsmonitor hook (a program from .git/config), no transport (a partial clone's lazy fetch runs core.sshCommand), on any git version.
@@ -427,7 +428,7 @@ async function worktreeList(cwd: string): Promise<Worktree[] | null> {
 
 // ---- Worktree create / remove (docs/spec.md "Worktrees") ----
 
-export type WorktreeErrorCode = "not_git" | "cwd_not_allowed" | "bad_name" | "bad_base" | "exists" | "not_worktree" | "not_removable" | "has_sessions_running" | "git_failed" | "local_changes" | "bad_request" | "not_found" | "too_large" | "busy" | "stale" | "remote_not_allowed" | "pr_other_repo" | "pr_not_found" | "pr_unsupported" | "cancelled" | "not_a_file" | "timeout" | "generate_failed";
+export type WorktreeErrorCode = "not_git" | "cwd_not_allowed" | "bad_name" | "bad_base" | "exists" | "not_worktree" | "not_removable" | "has_sessions_running" | "git_failed" | "local_changes" | "bad_request" | "not_found" | "too_large" | "busy" | "stale" | "remote_not_allowed" | "pr_other_repo" | "pr_not_found" | "pr_unsupported" | "cancelled" | "not_a_file" | "timeout" | "generate_failed" | "generate_auth";
 export class WorktreeError extends Error {
   constructor(readonly code: WorktreeErrorCode, message: string, readonly size?: number) {
     super(message);
@@ -976,6 +977,19 @@ async function branchesIn(cwd: string, o: ListBranchesOptions): Promise<Worktree
 }
 
 /**
+ * The repository key of `cwd`'s `origin` (`<host>/<path>`, see `remoteRepoOf`); undefined without an origin or with an unreadable URL.
+ * One read-only git call. Rejects when git could not answer (timeout, spawn error): only exit code 1 means "no such key".
+ */
+export async function originKeyOf(cwd: string): Promise<string | undefined> {
+  const url = await git(cwd, "config", "--get", "remote.origin.url").catch((e: { code?: unknown }) => {
+    if (e?.code === 1) return "";
+    throw e;
+  });
+  const r = url ? remoteRepoOf(url) : undefined;
+  return r && `${r.host}/${r.path}`;
+}
+
+/**
  * A pasted pull request link: the branches of `origin` whose head is the pull request's head commit. One `git ls-remote origin`
  * (30 s, git's own credentials, no prompt) reads the host's pull request ref (GitHub `refs/pull/<n>/head`, GitLab
  * `refs/merge-requests/<n>/head`, Bitbucket Server `refs/pull-requests/<n>/from`) and every branch head. The link must name
@@ -1249,11 +1263,15 @@ const same = (a: Fp | undefined, b: Fp | undefined) => !!a && !!b && a.rest === 
 export function markWorktreeStale(cwd: string) {
   marks++;
   const c = real(cwd);
+  // Running reads of this folder's repository (git.status, git.diff, ...) must not serve a request that arrives after the turn.
+  // Both directions: a repository under the session folder (multi-repo workspace) changes with the turn too.
+  dropShares((top) => top === null || c === top || c.startsWith(top.endsWith(sep) ? top : top + sep) || top.startsWith(c.endsWith(sep) ? c : c + sep));
   for (const [k, v] of previews.entries()) if (c === k || c.startsWith(k.endsWith(sep) ? k : k + sep)) v.stale = true;
 }
 /** The daemon changed the repository of `cwd` (create, remove, fetch, push, pull): every worktree of it is checked again. */
 export function markRepoStale(cwd: string) {
   marks++;
+  dropShares();
   const common = gitDirsOf(cwd)?.common;
   for (const [, v] of previews.entries()) if (!common || v.common === common) v.stale = true;
 }
@@ -1692,14 +1710,35 @@ const MAX_CONFLICTED = 3000;
  * marker of the origin). Undefined when nothing is unfinished.
  */
 export async function gitOperation(top: string): Promise<GitOperation | undefined> {
-  const marks = ["rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"];
-  const [paths, unmerged] = await Promise.all([g(top, ["rev-parse", ...marks.flatMap((m) => ["--git-path", m])]), g(top, ["ls-files", "-u", "-z"])]);
-  const [rebaseMerge, rebaseApply, mergeHead, pickHead, revertHead] = paths.split("\n").map((p) => hostOf(top, p)) as [string, string, string, string, string];
+  const [paths, unmerged] = await Promise.all([g(top, ["rev-parse", ...OPERATION_MARKS.flatMap((m) => ["--git-path", m])]), g(top, ["ls-files", "-u", "-z"])]);
+  return operationFrom(paths.split("\n").map((p) => hostOf(top, p)), unmerged);
+}
+const OPERATION_MARKS = ["rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"];
+/** `gitOperation` from its two git answers: the host paths of `OPERATION_MARKS` and the `ls-files -u -z` output. */
+function operationFrom(paths: string[], unmerged: string): GitOperation | undefined {
+  const [rebaseMerge, rebaseApply, mergeHead, pickHead, revertHead] = paths as [string, string, string, string, string];
   const there = (p: string) => existsSync(p);
   const kind: GitOperationKind | undefined = there(rebaseMerge) ? "rebase" : there(rebaseApply) ? (there(join(rebaseApply, "applying")) ? "am" : "rebase") : there(mergeHead) ? "merge" : there(pickHead) ? "cherry-pick" : there(revertHead) ? "revert" : undefined;
   const conflicted = [...new Set(unmerged.split("\0").filter(Boolean).map((r) => r.slice(r.indexOf("\t") + 1)))].slice(0, MAX_CONFLICTED);
   if (kind) return { kind, conflicted };
   return conflicted.length ? { kind: "conflict", conflicted } : undefined;
+}
+
+const EMPTY_TREE = { sha1: "4b825dc642cb6eb9a060e54bf8d69288fbee4904", sha256: "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321" };
+/** One `rev-parse` in `cwd` for what `gitDiff` needs before its diff: object format, prefix, the operation marks' paths and HEAD ("" while unborn). */
+async function diffHeadFacts(cwd: string) {
+  // The prefix (a folder name may hold a newline) comes last before HEAD, so every other line keeps its place.
+  const facts = ["--show-object-format", ...OPERATION_MARKS.flatMap((m) => ["--git-path", m]), "--show-prefix"];
+  const n = OPERATION_MARKS.length;
+  const parse = (lines: string[], head: string, prefix: string[]) => ({ format: lines[0] === "sha256" ? ("sha256" as const) : ("sha1" as const), prefix: prefix.join("\n"), paths: lines.slice(1, 1 + n).map((p) => hostOf(cwd, p)), head });
+  try {
+    const lines = (await g(cwd, ["rev-parse", ...facts, "--verify", "-q", "HEAD^{commit}"])).split("\n");
+    return parse(lines, lines[lines.length - 1]!.trim(), lines.slice(1 + n, -1));
+  } catch {
+    // Unborn HEAD fails `--verify` (the run discards its output): one more call without it. Any other failure throws again here.
+    const lines = (await g(cwd, ["rev-parse", ...facts])).split("\n");
+    return parse(lines, "", lines.slice(1 + n));
+  }
 }
 
 /** `gitOperation` of the repository of `cwd`; null outside a work tree (the Session mode banner, wire `git.operation`). */
@@ -1718,8 +1757,7 @@ export async function gitDiff(cwd: string, o: GitDiffOptions): Promise<GitDiff |
   if (o.base === "commit" && !isHash(o.ref)) throw bad("Invalid commit hash");
   const top = await topIn(cwd, o.allowed);
   if (!top) return null;
-  const prefix = await g(cwd, ["rev-parse", "--show-prefix"]);
-  const head = await g(top, ["rev-parse", "--verify", "-q", "HEAD^{commit}"]).catch(() => "");
+  const { format, prefix, paths, head } = await diffHeadFacts(cwd);
   let base: string | undefined;
   let ref: string | undefined;
   let branches: string[] | undefined;
@@ -1741,11 +1779,12 @@ export async function gitDiff(cwd: string, o: GitDiffOptions): Promise<GitDiff |
     });
     branches = await branchList(top);
   }
-  const target = base ?? (await g(top, ["hash-object", "-t", "tree", "/dev/null"]));
+  const target = base ?? EMPTY_TREE[format];
   const pre = ["diff", "-M", "-z", "--no-ext-diff", "--no-textconv", "--no-color"];
-  const [tracked, others] = await Promise.all([
+  const [tracked, others, unmerged] = await Promise.all([
     g(top, [...pre, submoduleFlag(o.ignoreSubmodules), "--no-abbrev", "--raw", "--numstat", target, "--"]),
     g(top, ["ls-files", "--others", "--exclude-standard", "-z", "--full-name"]),
+    g(top, ["ls-files", "-u", "-z"]),
   ]);
   const parsed = parseRawNumstat(tracked);
   const files = withStats(parsed.files, parsed.stats);
@@ -1763,7 +1802,7 @@ export async function gitDiff(cwd: string, o: GitDiffOptions): Promise<GitDiff |
     batch.forEach((path, j) => files.push({ status: "A", path, untracked: true, ...(counts[j] !== undefined && { added: counts[j], removed: 0 }) }));
   }
   files.sort(byPath);
-  const operation = await gitOperation(top);
+  const operation = operationFrom(paths, unmerged);
   return { prefix, ...(base && { base }), ...(ref && { ref }), files: files.slice(0, MAX_COMMIT_FILES), ...(branches && { branches }), ...(cut && { truncated: true }), ...(operation && { operation }) };
 }
 
@@ -1903,7 +1942,9 @@ export function configRedirects(text: string): ConfigRedirect[] {
 }
 
 export const REPO_CAPS = { entries: 20_000, ms: 2_000, count: 50 };
-export type ListReposOptions = { settings: Settings["git"]; openFiles?: string[]; allowed: (p: string) => boolean; refused?: (p: string) => boolean; caps?: { entries: number; ms: number; count: number }; now?: () => number };
+/** VS Code's defaults of `git.repositoryScanMaxDepth` (-1 = no limit) and `git.detectSubmodulesLimit`; constants since GH-1078. A repository in a parent folder always opens. */
+export const REPO_SCAN = { depth: 1, submodules: 10 };
+export type ListReposOptions = { settings: Settings["git"]; /** Tests: other scan limits than REPO_SCAN. */ scan?: Partial<typeof REPO_SCAN>; openFiles?: string[]; allowed: (p: string) => boolean; refused?: (p: string) => boolean; caps?: { entries: number; ms: number; count: number }; now?: () => number };
 const sameName: (a: string, b: string) => boolean = process.platform === "win32" || process.platform === "darwin" ? (a, b) => a.toLowerCase() === b.toLowerCase() : (a, b) => a === b;
 const byBytes = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const submodulePath = (p: string) => !p.includes("\0") && !isAbsolute(p) && !/^([\\/]|[A-Za-z]:)/.test(p) && p.split(/[\\/]/).every((seg) => seg !== ".." && seg.toLowerCase() !== ".git");
@@ -1917,6 +1958,7 @@ export async function listRepos(cwd: string, o: ListReposOptions): Promise<GitRe
   const caps = o.caps ?? REPO_CAPS;
   const now = o.now ?? Date.now;
   const cfg = o.settings;
+  const scan = { ...REPO_SCAN, ...o.scan };
   const found = new Map<string, RepoEntry>();
   const truncated: NonNullable<GitReposResult["truncated"]> = {};
   const ignored = await Promise.all(cfg.ignoredRepositories.map((e) => resolve(cwd, e)).filter((p) => !o.refused?.(p)).map(realAsync));
@@ -1947,14 +1989,14 @@ export async function listRepos(cwd: string, o: ListReposOptions): Promise<GitRe
   };
 
   const own = await gitTopOf(cwd);
-  if (own && (own === cwd || cfg.openRepositoryInParentFolders !== "never")) await add(own, "main");
+  if (own) await add(own, "main");
 
   const auto = cfg.autoRepositoryDetection;
   if (auto === true || auto === "subFolders") {
     const start = now();
     let timedOut = false;
     let seen = 0;
-    const max = cfg.repositoryScanMaxDepth;
+    const max = scan.depth;
     const queue = [{ dir: cwd, depth: 0 }];
     for (let i = 0; i < queue.length; i++) {
       const { dir, depth } = queue[i]!;
@@ -2006,8 +2048,8 @@ export async function listRepos(cwd: string, o: ListReposOptions): Promise<GitRe
       const st = await stat(file).catch(() => undefined);
       if (!st?.isFile() || st.size > GITMODULES_MAX || !inside(next.path, await realAsync(file))) continue;
       const subs = parseGitmodules(await readFile(file, "utf8").catch(() => ""));
-      if (subs.length > cfg.detectSubmodulesLimit) (truncated.submodules ??= []).push({ repo: next.path, count: subs.length });
-      for (const sub of subs.slice(0, cfg.detectSubmodulesLimit)) {
+      if (subs.length > scan.submodules) (truncated.submodules ??= []).push({ repo: next.path, count: subs.length });
+      for (const sub of subs.slice(0, scan.submodules)) {
         if (!submodulePath(sub.path)) continue;
         const abs = resolve(next.path, sub.path);
         if (!inside(next.path, abs) || !inside(next.path, await realAsync(abs))) continue;

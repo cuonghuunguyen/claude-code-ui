@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { EventEmitter } from "node:events";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";

@@ -8,7 +8,7 @@ Claude có thể vẽ biểu đồ, sơ đồ hoặc widget tương tác nhỏ n
 2. Claude ghi hình vào một tệp trong thư mục uploads của phiên và hiện nó trong cuộc trò chuyện. Khi đang viết bạn thấy "Đang vẽ…"; hình hiện khi khối hoàn chỉnh. Xóa phiên thì tệp bị xóa theo: các câu trả lời cũ báo không đọc được tệp.
 3. **Show code** phía trên hình đổi hình thành mã nguồn của nó.
 
-Tắt trong [Cài đặt › Sessions › Chat](../reference/settings#chat). Áp dụng cho phiên bắt đầu hoặc tiếp tục sau khi đổi. Tắt: hình hiện dưới dạng mã.
+Tắt trong [Cài đặt › Phiên › Tính năng](../reference/settings#features). Áp dụng cho phiên bắt đầu hoặc tiếp tục sau khi đổi. Tắt: hình hiện dưới dạng mã.
 
 ## Cần biết {#good-to-know}
 
@@ -17,3 +17,4 @@ Tắt trong [Cài đặt › Sessions › Chat](../reference/settings#chat). Áp
 - Hình theo giao diện sáng/tối và giao diện màu: màu, bảng màu chuỗi dữ liệu và font lấy từ ứng dụng, đổi ngay khi bạn đổi giao diện.
 - Trong câu hỏi của Claude, hình có thể hiện trong câu hỏi và cạnh từng lựa chọn, đặt cạnh nhau để so sánh. Hình tương tác ở đó (thanh trượt, xếp hạng) có thể điền vào ô câu trả lời riêng; bạn vẫn bấm Submit.
 - Hoạt động trên môi trường Docker, WSL và SSH (sau khi môi trường cập nhật lên bản này) và với engine OpenCode. OpenCode nhận hướng dẫn kèm mỗi prompt, nên đổi cài đặt áp dụng từ prompt tiếp theo.
+- Thành phần dựng sẵn: Claude có thể dùng thẻ, hộp ghi chú, huy hiệu, danh sách việc, bảng, ma trận lựa chọn, ô số liệu, thanh tiến độ, các bước, biểu đồ cột, đường, tròn và diff mã. Biểu đồ hiện tooltip khi rê chuột, chạm và khi focus bằng bàn phím, và theo giao diện. Trang tải về vẫn giữ chúng. Thành phần có JSON sai hiện khung lỗi kèm lý do.

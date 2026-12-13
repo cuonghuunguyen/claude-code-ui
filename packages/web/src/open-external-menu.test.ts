@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { describe, expect, it } from "vitest";
 import { canOpenSide, externalEntries, externalHow, isExternalId } from "./open-external-menu.ts";
 import { treeMenuSections } from "./file-tree-menu.ts";

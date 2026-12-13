@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPromptQueue, MAX_QUEUED } from "../src/prompt-queue.ts";
 
@@ -21,7 +22,7 @@ beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 
 describe("prompt queue", () => {
-  it("sending() is true while a send or a Send now is in flight", async () => {
+  it("sending() is true while a send or a Send now is in flight", { tags: ["regression"] }, async () => {
     let done!: () => void;
     const q = createPromptQueue({ ready: () => true, send: () => new Promise((r) => (done = () => r(undefined))), show: () => {} });
     expect(q.sending("s")).toBe(false);
@@ -33,7 +34,7 @@ describe("prompt queue", () => {
     expect(q.sending("s")).toBe(false);
   });
 
-  it("a failed bash item carries the reason as item.error; a retryable refusal does not", async () => {
+  it("a failed bash item carries the reason as item.error; a retryable refusal does not", { tags: ["regression"] }, async () => {
     const { q, st, shown } = setup();
     st.result = { code: "cwd_not_allowed", message: "outside the allowlisted roots: /x" };
     q.enqueue("s", { text: "ls", images: [], bash: true });
@@ -47,7 +48,7 @@ describe("prompt queue", () => {
     expect(q2.items("s")[0]!.error).toBeUndefined();
   });
 
-  it("a bash item keeps its flag through enqueue, show, take and send", async () => {
+  it("a bash item keeps its flag through enqueue, show, take and send", { tags: ["regression"] }, async () => {
     const { q, st, sent, shown } = setup();
     st.ready = false;
     q.enqueue("s", { text: "ls", images: [], bash: true });
@@ -192,5 +193,25 @@ describe("prompt queue", () => {
     q.kick("s");
     await flush();
     expect(sent).toEqual(["a", "b"]);
+  });
+});
+
+describe("held item (Discussion announce)", () => {
+  it("a head item that is not ready holds the queue until refresh; order is kept", { tags: ["contract"] }, async () => {
+    const gate = { open: false };
+    const sent: string[] = [];
+    const q = createPromptQueue({ ready: () => true, itemReady: (_id, i) => !i.discussion || gate.open, send: async (_id, i) => (sent.push(i.text || `discussion:${i.discussion}`), undefined), show: () => {} });
+    q.enqueue("s", { text: "", images: [], discussion: "d1" });
+    q.enqueue("s", { text: "after", images: [] });
+    await flush();
+    expect(sent).toEqual([]);
+    gate.open = true;
+    q.refresh("s");
+    await flush();
+    // One item per turn: the next goes when the session is idle again.
+    expect(sent).toEqual(["discussion:d1"]);
+    q.kick("s");
+    await flush();
+    expect(sent).toEqual(["discussion:d1", "after"]);
   });
 });

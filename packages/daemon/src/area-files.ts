@@ -4,6 +4,7 @@
 import { closeSync, existsSync, fstatSync, ftruncateSync, statSync, unwatchFile, watchFile, type Stats } from "node:fs";
 import { open } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
+import { pageKeyOf, pageUrl, publishedKey } from "./artifact-preview.ts";
 import { CHUNK_BYTES, MAX_SEARCH_CHARS, parseEditorCommand, type FsEntry, type FsGrepResult, type MediaReadResult } from "@claude-ui/protocol";
 import type { FilesTypes } from "./areas.ts";
 import type { DaemonContext, MediaRead } from "./daemon-context.ts";
@@ -17,17 +18,24 @@ import { HistoryError } from "./local-history.ts";
 import { MEDIA_BLOB_CACHE_MAX, MEDIA_BLOB_MAX, MEDIA_CHUNK, mediaType } from "./media.ts";
 import { customCommand, EDITORS, findOnPath, isOpenWith, openCommand } from "./open-external.ts";
 import { replaceInFiles, ReplaceError, undoReplace } from "./replace.ts";
-import { clearSearchCache, searchFiles } from "./search.ts";
+import { clearSearchCache as clearSearch, searchFiles } from "./search.ts";
+import { dropShares } from "./git-share.ts";
+
+/** A file of the work tree changed: the search cache is outdated and a running git read (status, diff, ...) must not serve a request that arrives after the change. */
+const clearSearchCache = () => {
+  clearSearch();
+  dropShares();
+};
 import { MAX_FILE_BYTES, decodeText } from "./text-file.ts";
 import { visualizeReadable } from "./visualize-write.ts";
 
 // ponytail: stat polling, robust to atomic rename-writes and WSL; fs.watch per directory if many tabs make polling costly.
 export const WATCH_INTERVAL_MS = 1000;
 
-export type FilesAreaContext = Pick<DaemonContext, "git" | "allowed" | "inside" | "roots" | "missingInRoots" | "localHistory" | "replaceUndo" | "reposOf" | "lastOpen" | "appSettings" | "media" | "fsOps" | "uploads"> & { opts: Pick<DaemonContext["opts"], "openExternal"> };
+export type FilesAreaContext = Pick<DaemonContext, "git" | "allowed" | "outsideGrants" | "inside" | "roots" | "missingInRoots" | "localHistory" | "replaceUndo" | "reposOf" | "lastOpen" | "appSettings" | "media" | "fsOps" | "uploads" | "checkArtifact" | "within" | "sessionMediaFile"> & { opts: Pick<DaemonContext["opts"], "openExternal"> };
 
 export function createFilesArea(ctx: FilesAreaContext, conn: Connection): Area<FilesTypes> {
-  const { git, allowed, inside, roots, missingInRoots, localHistory, replaceUndo, reposOf, lastOpen, appSettings, media, fsOps, uploads, opts } = ctx;
+  const { git, allowed, outsideGrants, inside, roots, missingInRoots, localHistory, replaceUndo, reposOf, lastOpen, appSettings, media, fsOps, uploads, checkArtifact, within, sessionMediaFile, opts } = ctx;
   // fs.watch: watched path as the client gave it → canonical path and its stat listener.
   const watched = new Map<string, { real: string; listener: (curr: Stats, prev: Stats) => void }>();
   /** The running `fs.grep` of this connection: stopped by a newer one and the close. */
@@ -58,7 +66,7 @@ export function createFilesArea(ctx: FilesAreaContext, conn: Connection): Area<F
   };
   type MediaFail = { code: string; message: string; size?: number };
   /** media.read and fs.media {hash}: a piece of a media file or of a file at a commit, with the roots and extension checks. */
-  const readMedia = async (m: { path: unknown; cwd?: unknown; hash?: unknown; exact?: unknown; offset: number; length: number }): Promise<MediaReadResult | MediaFail> => {
+  const readMedia = async (m: { path: unknown; cwd?: unknown; hash?: unknown; exact?: unknown; sessionId?: unknown; offset: number; length: number }): Promise<MediaReadResult | MediaFail> => {
     if (typeof m.path !== "string") return { code: "bad_request", message: "path must be a string" };
     const path = m.path;
     const mime = mediaType(path);
@@ -77,7 +85,7 @@ export function createFilesArea(ctx: FilesAreaContext, conn: Connection): Area<F
       }));
       return "error" in o ? o.error : (o.result as MediaReadResult);
     }
-    const file = allowed(m.path);
+    const file = allowed(m.path) ?? sessionMediaFile(m.path, m.sessionId)?.path;
     if (!file) return missingInRoots(m.path) ? { code: "not_found", message: `no such file: ${m.path}` } : { code: "path_not_allowed", message: `outside the allowlisted roots: ${m.path}` };
     const fileMime = mediaType(file);
     if (!fileMime) return { code: "unsupported_type", message: `not an image, video or audio file: ${m.path}` };
@@ -227,9 +235,14 @@ export function createFilesArea(ctx: FilesAreaContext, conn: Connection): Area<F
     }
   };
 
+  const outside = async (msg: Msg<"fs.outside">, r: Respond) => {
+    const x = msg.grant ? outsideGrants.grant(msg.path, conn.sameBrowser) : outsideGrants.check(msg.path, conn.sameBrowser);
+    return "code" in x ? r.fail(x.code, x.message) : r.reply(x);
+  };
+
   const read = async (msg: Msg<"fs.read">, r: Respond) => {
     // GH-807: a visualize file of a session's upload folder is readable without a root covering that folder.
-    const file = allowed(msg.path) ?? visualizeReadable(msg.path, uploads.parent);
+    const file = allowed(msg.path) ?? (conn.sameBrowser ? outsideGrants.readable(msg.path) : undefined) ?? visualizeReadable(msg.path, uploads.parent);
     // A missing file whose nearest existing ancestor is allowed (deleted after an Edit, also with its directory): the changes tab shows it deleted.
     if (!file && missingInRoots(msg.path)) return r.fail("not_found", `no such file: ${msg.path}`);
     if (!file) return r.fail("path_not_allowed", `outside the allowlisted roots: ${msg.path}`);
@@ -267,7 +280,8 @@ export function createFilesArea(ctx: FilesAreaContext, conn: Connection): Area<F
       media.set(nonce, { src: { kind: "bytes", read, mime: r.mime, name }, ws: conn.ws, used: Date.now() });
       return res.reply({ url: `/media/${nonce}/${encodeURIComponent(name)}?v=${msg.hash}`, mime: r.mime, size: r.size, mtime: 0 });
     }
-    const file = allowed(msg.path);
+    const own = allowed(msg.path) ? undefined : sessionMediaFile(msg.path, msg.sessionId);
+    const file = own?.path ?? allowed(msg.path);
     if (!file && missingInRoots(msg.path)) return res.fail("not_found", `no such file: ${msg.path}`);
     if (!file) return res.fail("path_not_allowed", `outside the allowlisted roots: ${msg.path}`);
     try {
@@ -276,16 +290,36 @@ export function createFilesArea(ctx: FilesAreaContext, conn: Connection): Area<F
       const mime = mediaType(file);
       if (!mime) return res.fail("unsupported_type", `not an image, video or audio file: ${msg.path}`);
       const nonce = conn.nonceFor(file);
-      media.set(nonce, { src: { kind: "file", path: file }, ws: conn.ws, used: Date.now() });
+      media.set(nonce, { src: { kind: "file", path: file, ...(own && { root: own.root }) }, ws: conn.ws, used: Date.now() });
       return res.reply({ url: `/media/${nonce}/${encodeURIComponent(basename(file))}?v=${st.mtimeMs}`, mime, size: st.size, mtime: st.mtimeMs });
     } catch (err) {
       return res.fail("fs_error", String(err));
     }
   };
 
+  /** fs.htmlPreview (GH-1020): the page of a file tab. Supporting files are looked up per request below the project folder (`cwd`), never from a list; a page outside it is served alone. */
+  const htmlPreview = async (msg: Msg<"fs.htmlPreview">, r: Respond) => {
+    const str = (v: unknown) => typeof v === "string" && v !== "" && v.length <= 4096 && !v.includes("\0");
+    if (!str(msg.path) || !str(msg.cwd)) return r.fail("bad_request", "path and cwd must be strings of at most 4096 characters");
+    const root = allowed(msg.cwd);
+    if (!root) return r.fail("path_not_allowed", `outside the allowlisted roots: ${msg.cwd}`);
+    const file = allowed(msg.path);
+    if (!file && missingInRoots(msg.path)) return r.fail("not_found", `file is gone: ${msg.path}`);
+    if (!file) return r.fail("path_not_allowed", `outside the allowlisted roots: ${msg.path}`);
+    const c = checkArtifact(file);
+    if ("code" in c) return r.fail(c.code, c.message);
+    const rel = pageKeyOf(c.path, root);
+    if (!rel && within(c.path, root)) return r.fail("path_not_allowed", `the path cannot be served: ${msg.path}`);
+    const key = rel ?? publishedKey(basename(c.path));
+    if (!key) return r.fail("path_not_allowed", `the name cannot be served: ${msg.path}`);
+    const dir = rel ? root : undefined;
+    const nonce = conn.nonceFor(`page\0${dir ?? ""}\0${c.path}`);
+    media.set(nonce, { src: { kind: "page", named: file, path: c.path, key, ...(dir && { root: dir }) }, ws: conn.ws, used: Date.now() });
+    return r.reply({ url: pageUrl(nonce, key, c.mtime), size: c.size, mtime: c.mtime, ...(!rel && { outside: true }), ...(conn.fromHub && { assets: dir ? 1 : 0 }) });
+  };
+
   const openExternal = async (msg: Msg<"fs.openExternal">, r: Respond) => {
     if (!opts.openExternal) return r.fail("unknown_type", "fs.openExternal is not available here");
-    if (!conn.sameHost) return r.fail("not_local", "Open in an app only works from a browser on the daemon machine");
     if (!isOpenWith(msg.with)) return r.fail("bad_request", `unknown with: ${String(msg.with)}`);
     const root = allowed(msg.cwd);
     if (!root) return r.fail("cwd_not_allowed", `outside the allowlisted roots: ${String(msg.cwd)}`);
@@ -381,7 +415,7 @@ export function createFilesArea(ctx: FilesAreaContext, conn: Connection): Area<F
     if (!Number.isSafeInteger(msg.offset) || msg.offset < 0 || typeof msg.data !== "string" || msg.data.length > Math.ceil(CHUNK_BYTES / 3) * 4 + 4) return res.fail("bad_request", "offset must be an integer, data a base64 string of at most CHUNK_BYTES");
     if (msg.mode !== undefined && !Number.isSafeInteger(msg.mode)) return res.fail("bad_request", "mode must be an integer");
     const r = await writeFileChunk(fsOps, msg.path, msg.offset, Buffer.from(msg.data, "base64"), msg.mode);
-    if (!("code" in r) && msg.offset === 0) clearSearchCache();
+    if (!("code" in r)) clearSearchCache();
     return "code" in r ? res.fail(r.code, r.message) : res.reply(r);
   };
 
@@ -400,7 +434,7 @@ export function createFilesArea(ctx: FilesAreaContext, conn: Connection): Area<F
         watched.delete(path);
       }
     for (const path of msg.paths) {
-      const canon = allowed(path);
+      const canon = allowed(path) ?? (conn.sameBrowser ? outsideGrants.readable(path) : undefined);
       if (!canon || watched.has(path)) continue;
       // Parent folder dev/ino (not the file's: an atomic rename-write changes the file's inode).
       const dir = dirname(canon);
@@ -417,7 +451,11 @@ export function createFilesArea(ctx: FilesAreaContext, conn: Connection): Area<F
         if ((r !== undefined && r !== canon) || !now || now.dev !== id.dev || now.ino !== id.ino) {
           unwatchFile(canon, listener);
           watched.delete(path);
-        } else if (curr.mtimeMs !== prev.mtimeMs) conn.send({ type: "fs.changed", path, mtime: curr.mtimeMs });
+        } else if (curr.mtimeMs !== prev.mtimeMs) {
+          // The editor and the Changes panel read git again on this event: they must not join a read that started before the change.
+          dropShares();
+          conn.send({ type: "fs.changed", path, mtime: curr.mtimeMs });
+        }
       };
       watchFile(canon, { interval: WATCH_INTERVAL_MS }, listener);
       watched.set(path, { real: canon, listener });
@@ -432,8 +470,10 @@ export function createFilesArea(ctx: FilesAreaContext, conn: Connection): Area<F
     "fs.replace": replace,
     "fs.replaceUndo": replace,
     "fs.read": read,
+    "fs.outside": outside,
     "media.read": mediaRead,
     "fs.media": fsMedia,
+    "fs.htmlPreview": htmlPreview,
     "fs.openExternal": openExternal,
     "fs.write": write,
     "history.list": historyRequest,

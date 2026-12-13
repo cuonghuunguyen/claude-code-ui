@@ -73,6 +73,7 @@ Worker events arrive as a notice in this conversation. After worker_start or wor
 A worker's permission request or question goes to the user, never to you: you get no event and no tool answers it. worker_list shows it as \`waitingForUser\` (kind, tool, summary). Check worker_list when a worker stays quiet for long. Do not ask the user in this chat to answer for the worker: the user sees the request in the worker's own session, in Focus and in a notification.
 A message starting with [claude-ui keep-warm] is not a worker event: reply "ok", call no tool, no worker_wait.
 A worker on a Side raises unreachable when the Side's connection drops, back when it returns, and ended when the Side restarted or stayed away too long: worker_list shows \`unreachable\`, and worker_send resumes an ended worker once the Side is back.
+Your own AskUserQuestion does not block: the tool returns at once, the user's answer arrives later as a message starting with [claude-ui question answer]. Until then continue only work that does not depend on it.
 If you are a worker, the same rules hold for your workers; report to your coordinator with your RESULT block. A daemonNote in a result: the daemon runs older code; tell the user.`;
 
 /** What orchestration reads of a worker session: a local Session, or a RemoteWorker (the Hub's view of a worker on a Side). */
@@ -102,14 +103,19 @@ export type WorkerEvent = {
   /** denied: the worker's tool call that was denied (auto-mode classifier, a rule, the user). */
   toolUseId?: string;
   input?: string;
-  /** turn_end: the worker's last reply text of the turn. */
+  /** turn_end, stalled closed_idle: the worker's last reply text. */
   result?: string;
   isError?: boolean;
   interrupted?: boolean;
   /** turn_end: the daemon closed the worker's CLI after the turn (Close finished workers); worker_send resumes it. */
   closed?: true;
-  /** stalled: ended_without_result (the CLI ended in the middle of a turn), no_start (a new turn got no CLI message), silent (running, no CLI message for the stall time). Report only: the worker is not stopped. */
-  reason?: "ended_without_result" | "no_start" | "silent" | "side_restarted" | "side_unreachable";
+  /**
+   * stalled: ended_without_result (the CLI ended in the middle of a turn), no_start (a new turn got no CLI message), silent (running, no CLI message for the stall time),
+   * idle_waiting (idle, its last turn ended while work of its own ran, that work ended and no turn followed for the stall time), closed_idle (the CLI of such a waiting worker closed without the coordinator asking; `result` is its last reply text).
+   * side_restarted, side_unreachable: only on `ended` (a worker on a Side that restarted or stayed away too long).
+   * Report only: the worker is not stopped.
+   */
+  reason?: "ended_without_result" | "no_start" | "silent" | "idle_waiting" | "closed_idle" | "side_restarted" | "side_unreachable";
   /** stalled: ISO time of the last CLI message. */
   lastActivity?: string;
 };
@@ -138,9 +144,19 @@ const name = z.string().regex(NAME, "name must be 1 to 40 characters: a-z, 0-9 a
 const text = (what: string) => z.string().trim().min(1, `${what} must not be empty`).max(100_000);
 const requestId = z.string().min(1).max(100);
 
+/**
+ * Limits that were settings before GH-1078. `maxDepth`: coordinatorId hops from the root coordinator; a worker at this depth may not start
+ * workers. `maxChildren`: live direct workers of one coordinator. `stallMinutes`: a running worker silent this long raises `stalled`.
+ * `keepWarmMinutes`: an idle coordinator that waits gets a keep-warm message this long after its last turn (under the 1 hour cache lifetime).
+ * `workerCapTotal`: live workers of this daemon, all trees; 0 = no limit.
+ */
+export const ORCHESTRATION_LIMITS = { maxDepth: 2, maxChildren: 4, stallMinutes: 55, keepWarmMinutes: 55, workerCapTotal: 0 };
+
 export type OrchestrationDeps = {
   links: SessionSettingsStore;
   settings: () => Settings["orchestration"];
+  /** Tests: other limits than ORCHESTRATION_LIMITS, read at each use (a test may change the object). */
+  limits?: Partial<typeof ORCHESTRATION_LIMITS>;
   /** Whether a client shows the session in a tab (a holding subscription): the auto-close keeps its CLI, as the idle close does. */
   held?: (id: string) => boolean;
   /** Sessions of this daemon run. */
@@ -209,6 +225,7 @@ function settled(s: Handle, ms: number): Promise<boolean> {
 type Waiter = { coordinator: string; match: (e: WorkerEvent) => boolean; done: (r: { events: WorkerEvent[] } | Error) => void };
 
 export function createOrchestration(deps: OrchestrationDeps) {
+  const lim = () => ({ ...ORCHESTRATION_LIMITS, ...deps.limits });
   const stopWait = deps.stopWaitMs ?? STOP_WAIT_MS;
   /** The tool's `mode`, else Settings `workerMode` unless it is `coordinator` (then the coordinator's own mode applies). */
   const requestedMode = (m: PermissionMode | undefined): { mode: PermissionMode | undefined; fromSetting: boolean } => {
@@ -327,6 +344,10 @@ export function createOrchestration(deps: OrchestrationDeps) {
   const noStart = new Map<string, { at: number; progress: number }>();
   /** Workers reported as stalled, with the CLI message count then: the next CLI message ends the stall and re-arms the watchdog. */
   const stalled = new Map<string, { reason: NonNullable<WorkerEvent["reason"]>; received: number }>();
+  /** GH-852: workers whose last turn ended while work of their own still ran (background command, Monitor, subagent, workers below): turn end time and the last sweep that saw that work. */
+  const waiting = new Map<string, { turnEnd: number; busyAt: number }>();
+  /** Workers their coordinator is closing (worker_close, the web app's Close worker): that close is not news. */
+  const closing = new Set<string>();
   const stallOf = (id: string) => {
     const st = stalled.get(id);
     if (st && handle(id)?.activity().received !== st.received) stalled.delete(id);
@@ -426,15 +447,15 @@ export function createOrchestration(deps: OrchestrationDeps) {
   const liveChildren = (c: string) =>
     workers(c).filter((w) => starting.has(w.id) || handle(w.id)?.live()).length + [...reserved].filter((k) => k.startsWith(`${c}\0`)).length;
   const checkDepth = (c: string) => {
-    const max = deps.settings().maxDepth;
+    const max = lim().maxDepth;
     const d = depthOf(c);
     if (d >= max)
-      throw new ToolError(`Worker tree depth limit reached: you are a worker at depth ${d} and the limit is ${max} (Settings > Orchestration > Maximum tree depth). Do the work yourself or report to your coordinator.`);
+      throw new ToolError(`Worker tree depth limit reached: you are a worker at depth ${d} and the limit is ${max}. Do the work yourself or report to your coordinator.`);
   };
   const checkChildren = (c: string) => {
-    const max = deps.settings().maxChildren;
+    const max = lim().maxChildren;
     const n = liveChildren(c);
-    if (n >= max) throw new ToolError(`Children limit reached: ${n} of your workers run (Settings > Orchestration > Maximum workers per coordinator). Close one with worker_close first.`);
+    if (n >= max) throw new ToolError(`Children limit reached: ${n} of your workers run, the most one coordinator may run. Close one with worker_close first.`);
   };
   /** The agent type as the CLI knows it: exact name, else the one `*:name` plugin agent. Tool errors for lookup failure, unknown, ambiguous. */
   const resolveAgent = async (given: string, cwd: string, openCode = false, side?: string) => {
@@ -480,16 +501,33 @@ export function createOrchestration(deps: OrchestrationDeps) {
   };
   /** A coordinator with a worker that is starting, running or waiting for input: the idle close keeps its CLI. */
   const waitingOnWorkers = (id: string) => workers(id).some((w) => starting.has(w.id) || !!handle(w.id)?.working());
+  /** GH-663: a session that is starting, running, needs input, or still works (subagent, background command). */
+  const ownBusy = (id: string) => starting.has(id) || ["running", "needs_input"].includes(handle(id)?.info().state ?? "") || !!handle(id)?.working();
+  /** GH-663: the root coordinator or any worker below it is busy. */
+  const treeBusy = (root: string) => ownBusy(root) || descendants(root).some((d) => ownBusy(d.id));
+  /**
+   * GH-663: the first session or worker located in `path` whose tree is busy. Candidates: loaded sessions and worker links with a cwd in `path`.
+   * `name` is the worker's chain path, "" for a plain session (a session that still works in the background).
+   */
+  const holdIn = (path: string, inDir: (cwd: string, p: string) => boolean): { id: string; name: string } | undefined => {
+    const ids = new Set<string>();
+    for (const s of deps.sessions.values()) if (inDir(s.cwd, path)) ids.add(s.id);
+    for (const [id, l] of deps.links.entries()) if (l.coordinatorId && l.cwd && inDir(l.cwd, path)) ids.add(id);
+    for (const id of ids) if (treeBusy(rootOf(id))) return { id, name: linkOf(id)?.coordinatorId ? chainOf(id).join("/") : "" };
+    return undefined;
+  };
   /** A coordinator that waits: on workers (see above), or on its own running subagent or background command (an idle session that still `working()`). */
+  const busyOwn = (s: Session) => s.working() || waitingOnWorkers(s.id);
   const stillWaiting = (id: string) => waitingOnWorkers(id) || !!deps.sessions.get(id)?.working();
   /** GH-574: a worker whose turn ended closes its CLI unless the setting is off, it is kept open, a tab shows it, or it still works or waits on workers or events of its own. */
   const finishable = (s: Session) =>
     deps.settings().closeFinished && !linkOf(s.id)?.keepOpen && !deps.held?.(s.id) && !starting.has(s.id) && !s.working() && !waitingOnWorkers(s.id) && !(queues.get(s.id) ?? []).length;
   /** The cap a new CLI process under coordinator `c` would pass: its root's tree cap, then the total maximum (0 = off). The message, or undefined. */
   const capHit = (c: string) => {
-    const { workerCap, workerCapTotal } = deps.settings();
+    const { workerCap } = deps.settings();
+    const { workerCapTotal } = lim();
     if (running(rootOf(c)) >= workerCap) return `Worker cap reached: ${workerCap} workers run in your coordinator tree (Settings > Orchestration > Maximum workers per tree). Close one with worker_close first.`;
-    if (workerCapTotal > 0 && running() >= workerCapTotal) return `Total worker limit reached: ${workerCapTotal} workers run on this daemon (Settings > Orchestration > Maximum workers in total). Close one with worker_close first.`;
+    if (workerCapTotal > 0 && running() >= workerCapTotal) return `Total worker limit reached: ${workerCapTotal} workers run on this daemon. Close one with worker_close first.`;
   };
   const checkCap = (c: string) => {
     const m = capHit(c);
@@ -595,9 +633,13 @@ export function createOrchestration(deps: OrchestrationDeps) {
     if (p.type === "session_state" && (p.state === "closed" || p.state === "error")) (warming.delete(s.id), wake(s.id));
     // Each move into running (also after needs_input) restarts the silence clock: a long wait for the user is not silence.
     if (p.type === "session_state" && p.state === "running") open.set(s.id, Date.now());
+    // A keep-warm tick is the daemon's own turn: the wait it interrupts goes on.
+    if (p.type === "session_state" && (p.state === "running" || p.state === "needs_input") && !warming.has(s.id)) waiting.delete(s.id);
     if (p.type === "turn_result" || p.type === "turn_interrupted" || (p.type === "session_state" && p.state !== "running" && p.state !== "needs_input")) {
       // A CLI that ended in the middle of a turn: no result will come.
       if (p.type === "session_state" && p.state === "closed" && open.has(s.id) && !quiet.has(s.id) && !stallOf(s.id)) stall(s, "ended_without_result");
+      // The CLI of a waiting worker ended by itself.
+      if (p.type === "session_state" && p.state === "closed" && isLocal(s)) dropped(s);
       open.delete(s.id);
       noStart.delete(s.id);
     }
@@ -665,11 +707,26 @@ export function createOrchestration(deps: OrchestrationDeps) {
           e.closed = true;
           console.log(`session ${s.id}: worker turn ended, CLI closed (Close finished workers)`);
           wake(s.id);
-        }
+        } else if (isLocal(s)) markWaiting(s);
         // Already inside the ordered step: route would queue the event behind this worker's later ones.
         deliver(resolve(linkOf(s.id)?.coordinatorId ?? captured), e);
       });
+    if (e.type === "turn_end" && isLocal(s)) setImmediate(() => markWaiting(s));
     route(s.id, captured, e);
+  }
+
+  /** GH-852: a worker that went idle while work of its own runs waits for it: the sweep reports it when no turn follows. */
+  function markWaiting(s: Session) {
+    if (quiet.has(s.id) || s.keepWarmTurn || s.info().state !== "idle" || !busyOwn(s)) return;
+    waiting.set(s.id, { turnEnd: Date.now(), busyAt: Date.now() });
+  }
+
+  /** GH-852: the CLI of a worker that waited on work of its own ended without the coordinator asking (any daemon drop, or the CLI process exit). */
+  function dropped(s: Session) {
+    if (!waiting.delete(s.id) || quiet.has(s.id) || closing.has(s.id) || stallOf(s.id)) return;
+    const l = linkOf(s.id);
+    const t = lastText.get(s.id);
+    stall(s, "closed_idle", { result: cut(t?.text ?? "", MAX_TEXT, t && l?.name && readMore(l.name, t.id)) });
   }
 
   function route(id: string, coordinator: string, e: WorkerEvent) {
@@ -678,12 +735,12 @@ export function createOrchestration(deps: OrchestrationDeps) {
   }
 
   /** One stalled event per stall; the worker is not touched. */
-  function stall(s: Handle, reason: NonNullable<WorkerEvent["reason"]>) {
+  function stall(s: Handle, reason: NonNullable<WorkerEvent["reason"]>, extra?: Partial<WorkerEvent>) {
     const l = linkOf(s.id);
     if (!l?.coordinatorId || !l.name || l.remote) return;
     const { received, at } = s.activity();
     stalled.set(s.id, { reason, received });
-    route(s.id, l.coordinatorId, { name: l.name, sessionId: s.id, type: "stalled", at: Date.now(), reason, lastActivity: new Date(at).toISOString() });
+    route(s.id, l.coordinatorId, { name: l.name, sessionId: s.id, type: "stalled", at: Date.now(), reason, lastActivity: new Date(at).toISOString(), ...extra });
   }
 
   /** Arms no_start for a new turn sent to `s` (`progress` taken before the prompt). */
@@ -692,7 +749,7 @@ export function createOrchestration(deps: OrchestrationDeps) {
   /** Looks for stalls: a new turn the CLI never started, a running worker that sends nothing for `stallMinutes`. */
   function sweep(now = Date.now()) {
     keepWarm(now);
-    const minutes = deps.settings().stallMinutes;
+    const minutes = lim().stallMinutes;
     for (const [id, since] of open) {
       const s = handle(id);
       if (!s || stallOf(id) || (isRemote(s) && !s.reachable)) continue;
@@ -703,10 +760,23 @@ export function createOrchestration(deps: OrchestrationDeps) {
         if (now - n.at >= NO_START_MS) stall(s, "no_start");
       } else if (minutes > 0 && s.info().state === "running" && now - Math.max(at, since) >= minutes * 60_000) stall(s, "silent");
     }
+    // GH-852: NO_START_MS is the grace for the CLI's own turn after the work ends.
+    for (const [id, w] of waiting) {
+      const s = deps.sessions.get(id);
+      if (!s || !s.live() || s.info().state !== "idle") {
+        waiting.delete(id);
+        continue;
+      }
+      if (busyOwn(s)) {
+        w.busyAt = now;
+        continue;
+      }
+      if (minutes > 0 && !stallOf(id) && now - w.turnEnd >= minutes * 60_000 && now - w.busyAt >= NO_START_MS) (waiting.delete(id), stall(s, "idle_waiting"));
+    }
   }
-  /** Wakes idle coordinators that wait (workers, subagents, background commands) with a one-line message, so their prompt cache outlives its lifetime (Settings keepWarmMinutes). */
+  /** Wakes idle coordinators that wait (workers, subagents, background commands) with a one-line message, so their prompt cache outlives its lifetime (`keepWarmMinutes`). */
   function keepWarm(now: number) {
-    const minutes = deps.settings().keepWarmMinutes;
+    const minutes = lim().keepWarmMinutes;
     if (!(minutes > 0) || !deps.settings().enabled) return;
     for (const id of served) {
       // Only an orchestrator: a plain session never gets a tick, whatever it runs in the background.
@@ -795,7 +865,7 @@ export function createOrchestration(deps: OrchestrationDeps) {
   function forgetState(id: string) {
     clearTimeout(reachTimers.get(id));
     reachTimers.delete(id);
-    for (const m of [bindings, queues, aliases, epochs, lastText, lastActivity, open, noStart, stalled, lastTurnEnd, ticks] as Map<string, unknown>[]) m.delete(id);
+    for (const m of [bindings, queues, aliases, epochs, lastText, lastActivity, open, noStart, stalled, waiting, lastTurnEnd, ticks] as Map<string, unknown>[]) m.delete(id);
     for (const set of [served, notified, renoticed, warming]) set.delete(id);
   }
 
@@ -837,7 +907,13 @@ export function createOrchestration(deps: OrchestrationDeps) {
         quiet.delete(s.id);
       }
     }
-    if (s.live()) s.restartQuery();
+    waiting.delete(s.id);
+    closing.add(s.id);
+    try {
+      if (s.live()) s.restartQuery();
+    } finally {
+      closing.delete(s.id);
+    }
     wake(s.id);
   }
 
@@ -847,7 +923,7 @@ export function createOrchestration(deps: OrchestrationDeps) {
     if (!w) throw new ToolError(`No worker named ${n}. worker_list lists them.`, "unknown_worker");
     if (!w.side) refuseHeldElsewhere(w, n);
     const busy = `Worker ${n} is still running or waiting for input. Close it with worker_close first, then call worker_remove.`;
-    if (["running", "needs_input"].includes(handle(w.id)?.info().state ?? "")) throw new ToolError(busy, "session_running");
+    if (ownBusy(w.id)) throw new ToolError(busy, "session_running");
     // Any worker below, live or not: removing the parent would leave their links pointing at a deleted session, out of every tool's reach.
     const below = descendants(w.id);
     if (below.length) throw new ToolError(`Worker ${n} has workers below it: ${below.map((d) => d.path).join(", ")}. Remove them first (worker_remove from the worker that started them, or in the web app).`, "has_workers");
@@ -1104,7 +1180,7 @@ export function createOrchestration(deps: OrchestrationDeps) {
       ),
       def(
         "worker_wait",
-        `Wait for worker events: denied (cannot be undone), turn_end (\`result\`: first ${MAX_TEXT} characters, \`closed: true\`: the daemon closed the CLI), error, stalled (\`reason\`; a report only, the worker is not stopped), and for a worker on a Side: unreachable (the Side's connection dropped; the worker may still run), back (it returned, missed events follow), ended (\`reason\`: side_restarted or side_unreachable; worker_send resumes it once the Side is back). Returns unread events at once, else waits up to timeoutMs (default ${DEFAULT_WAIT_MS}, max ${MAX_WAIT_MS}); an empty list on timeout.`,
+        `Wait for worker events: denied (cannot be undone), turn_end (\`result\`: first ${MAX_TEXT} characters, \`closed: true\`: the daemon closed the CLI), error, stalled (\`reason\`; \`result\` for closed_idle; a report only, the worker is not stopped), and for a worker on a Side: unreachable (the Side's connection dropped; the worker may still run), back (it returned, missed events follow), ended (\`reason\`: side_restarted or side_unreachable; worker_send resumes it once the Side is back). Returns unread events at once, else waits up to timeoutMs (default ${DEFAULT_WAIT_MS}, max ${MAX_WAIT_MS}); an empty list on timeout.`,
         {
           names: z.array(name).max(50).optional(),
           types: z.array(z.enum(EVENT_TYPES)).max(EVENT_TYPES.length).optional(),
@@ -1300,13 +1376,31 @@ export function createOrchestration(deps: OrchestrationDeps) {
 
   return {
     observe,
+    /** Whether a question of session `id` is detached: orchestration is on and the session has workers (any link state). */
+    detachesQuestion: (id: string) => deps.settings().enabled && workers(id).length > 0,
+    /** Sends the user's answer of a detached question to its coordinator like a notice; the error text when it cannot. */
+    async questionAnswered(id: string, text: string): Promise<string | undefined> {
+      const c = deps.sessions.get(resolve(id));
+      if (!c) return "session not found";
+      // As notify: a worker coordinator without a CLI at its tree's cap would start one past it; the card opens again.
+      if (linkOf(c.id)?.coordinatorId && !c.live() && capHit(c.id)) return "worker cap reached: close a worker, then answer again";
+      return deps.prompt(c, text);
+    },
     waitingOnWorkers,
+    holdIn,
+    treeBusy,
     /** The idle close dropped the CLI of session `id`: see wake. */
     released: wake,
+    /** `live` of session `id` changed (GH-852): a CLI that closed while its worker waited is reported. */
+    liveChanged(id: string) {
+      const s = deps.sessions.get(id);
+      if (s && !s.live()) dropped(s);
+    },
     /** Web app worker.close / worker.remove: the worker's link names its coordinator; same checks as the tools. The error to report, or undefined. */
     async userOp(op: "close" | "remove", id: string): Promise<{ code: string; message: string } | undefined> {
       const l = linkOf(id);
       if (!l?.coordinatorId || !l.name) return { code: "not_worker", message: "This session is not a worker" };
+      if (op === "remove" && treeBusy(rootOf(id))) return { code: "coordinator_busy", message: "Its coordinator or a worker of its tree is still running or waiting on workers: wait, then remove it" };
       try {
         await (op === "close" ? closeWorker : removeWorker)(l.coordinatorId, l.name);
       } catch (e) {
@@ -1337,8 +1431,9 @@ export function createOrchestration(deps: OrchestrationDeps) {
      * A /clear handed the live query of session `from` to the new session `to` (docs/spec.md Orchestration "/clear"). The
      * coordinator role moves: workers' links (persisted), the server's binding, queued events, waiters, notices and the user's
      * worker_start cards. A worker keeps its link and name under the new ID; `from` becomes a plain session.
+     * `keepSource`: a quick compact into a new session: `from` keeps its live query, so its server binding stays with it.
      */
-    handOver(from: string, to: string) {
+    handOver(from: string, to: string, keepSource = false) {
       // A failed save keeps the change in memory (session-settings.ts) and must not end the live query: log it, go on.
       const save = (change: () => void) => {
         try {
@@ -1347,17 +1442,18 @@ export function createOrchestration(deps: OrchestrationDeps) {
           console.error("orchestration: saving the /clear link move failed:", err);
         }
       };
-      aliases.set(from, to);
+      if (!keepSource) aliases.set(from, to);
       if (aliases.size > 1000) aliases.delete(aliases.keys().next().value!);
       epochs.set(from, (epochs.get(from) ?? 0) + 1);
       for (const [id, l] of deps.links.entries()) if (l.coordinatorId === from) save(() => deps.links.set(id, { coordinatorId: to }, ["coordinatorId"]));
-      const binding = bindings.get(from);
+      // keepSource (quick compact): the source keeps its live query, so its server stays bound to it; the new session binds on its first start.
+      const binding = keepSource ? undefined : bindings.get(from);
       if (binding) {
         binding.id = to;
         bindings.delete(from);
         bindings.set(to, binding);
       }
-      if (served.delete(from)) served.add(to);
+      if (!keepSource && served.delete(from)) served.add(to);
       const q = queues.get(from);
       if (q) {
         queues.delete(from);
@@ -1387,7 +1483,7 @@ export function createOrchestration(deps: OrchestrationDeps) {
         for (const m of [lastText, lastActivity] as Map<string, unknown>[]) {
           if (m.has(from)) m.set(to, m.get(from));
         }
-        for (const m of [open, noStart, stalled] as Map<string, unknown>[]) m.delete(from);
+        for (const m of [open, noStart, stalled, waiting] as Map<string, unknown>[]) m.delete(from);
       }
     },
     /**

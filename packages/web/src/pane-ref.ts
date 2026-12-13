@@ -9,7 +9,7 @@ export type PaneRef = { kind: PaneKind; owner: string; /** Kind "file". */ path?
 // Lowercase only, like the session ids the daemon makes: tabs compare ids as exact strings, so one session has one ref.
 const REF = /^(plan|files|graph|terminal|artifacts|addon:[a-z0-9]+(?:-[a-z0-9]+)*:[a-z0-9]+(?:-[a-z0-9]+)*):([0-9a-f-]{36})$/;
 // The path may hold colons (`C:\\a`), so it is everything after the owner.
-const FILE_REF = /^file:([0-9a-f-]{36}):([\s\S]+)$/;
+const FILE_REF = /^file:([0-9a-f-]{36}|@[^:]+):([\s\S]+)$/;
 const ARTIFACT_REF = /^artifact:([0-9a-f-]{36}):([\s\S]+)$/;
 
 /** undefined for sessions, the new-session and focus tabs, and junk. */
@@ -24,6 +24,10 @@ export function parseRef(id: string | undefined): PaneRef | undefined {
 export const refOf = (r: PaneRef): string => (r.kind === "file" ? fileRef(r.owner, r.path ?? "") : r.kind === "artifact" ? artifactRef(r.owner, r.part ?? "") : `${r.kind}:${r.owner}`);
 export const artifactRef = (owner: string, part: string): string => `artifact:${owner}:${part}`;
 export const partIdOf = (id: string): string | undefined => parseRef(id)?.part;
+/** A standalone file tab (GH-1112): no session behind it, keyed by side + path; `file:@<encoded side>:<path>`. */
+export const standaloneOwner = (side: string): string => `@${encodeURIComponent(side)}`;
+export const isStandaloneOwner = (owner: string): boolean => owner.startsWith("@");
+export const sideOfOwner = (owner: string): string => decodeURIComponent(owner.slice(1));
 export const fileRef = (owner: string, path: string): string => `file:${owner}:${path}`;
 export const pathOf = (id: string): string | undefined => parseRef(id)?.path;
 /** An item: a tab of its own that has no kind home in a dock (a file, an artifact). */
@@ -32,6 +36,8 @@ export const isPaneRef = (id: unknown): id is string => typeof id === "string" &
 /** The owner session of a ref; the id itself for anything else. */
 export const ownerOf = (id: string): string => parseRef(id)?.owner ?? id;
 export const kindOf = (id: string): PaneKind | undefined => parseRef(id)?.kind;
+/** A file tab opened by path, owned by no session (GH-1112). */
+export const isStandalone = (id: string): boolean => kindOf(id) === "file" && isStandaloneOwner(ownerOf(id));
 export const KIND_LABEL: Record<BuiltinKind, string> = {
   get plan() {
     return t("app.layout.pane.plan");

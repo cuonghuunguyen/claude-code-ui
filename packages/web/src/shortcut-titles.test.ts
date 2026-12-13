@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { afterEach, expect, it } from "vitest";
 import en from "./i18n/en/index.ts";
 import { setLocalePref } from "./i18n.ts";

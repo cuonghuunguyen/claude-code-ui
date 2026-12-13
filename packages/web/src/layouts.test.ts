@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // The recorder (keymap.ts specFromEvent) and the matcher (shortcuts.ts matchesKey) agree on every keyboard layout:
 // a key press the recorder accepts fires the stored binding on the very same press. `key` is what Chrome reports for that press.
 import { describe, expect, it } from "vitest";

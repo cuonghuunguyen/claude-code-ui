@@ -1,3 +1,4 @@
+// @module-tag contract
 import { describe, expect, it } from "vitest";
 import { isRemoteOf, jiraKeyInBranch, pullRequestOf, remoteRepoOf } from "../src/pull-request.ts";
 

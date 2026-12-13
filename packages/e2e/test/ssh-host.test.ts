@@ -1,3 +1,4 @@
+// @module-tag contract
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { SSH_ALIASES, sshConfigText } from "../support/ssh-host.ts";

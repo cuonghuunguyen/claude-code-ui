@@ -1,48 +1,67 @@
 // The OpenCode Engine (ADR 0012, docs/spec.md "OpenCode engine"): sessions run on the daemon's OpenCode server (opencode-server.ts). One event
 // stream of the server feeds every open session; prompts, permissions and questions go back as HTTP calls.
+import { limitOfApiError, type LimitStop } from "./opencode-limit.ts";
 import { randomUUID } from "node:crypto";
-import { permissionModesFor, type Effort, type EffortLevel, type EngineCapabilities, type ModelInfo, type PermissionMode, type PermissionUpdate, type Question, type RewindMode, type RewindPreview, type SlashCommand } from "@claude-ui/protocol";
-import { ASIDE_NO_EDIT, ASIDE_NO_WORKERS } from "./aside.ts";
-import { DeniedRetryError } from "./denied-retry.ts";
-import type { Engine, EngineSession, Reply, Restored } from "./engine.ts";
-import { MAX_WAIT_MS } from "./orchestration.ts";
-import { DAEMON_SERVER } from "./daemon-mcp.ts";
+import { join } from "node:path";
+import { inlineNoticeText, inlineOrphan, agentMentions, capabilitiesFromSupport, gapReason, permissionModesFor, type ConfigCapabilities, type Effort, type EffortLevel, type EngineCapabilities, type ModelInfo, type PermissionMode, type PermissionUpdate, type Question, type RewindMode, type RewindPreview, type SlashCommand, type SupportTable } from "@claude-ui/protocol";
+import { ASIDE_NO_EDIT } from "./aside.ts";
+import { DeniedRetryError, NO_AUTO_MODE } from "./denied-retry.ts";
+import { type CompactPlan, type Engine, type EngineSession, type Reply, type Restored } from "./engine.ts";
+import { DAEMON_SERVER, ToolError } from "./daemon-mcp.ts";
+import { findCall, MCP_KEYS, mcpKeys, mcpName, mcpTimeoutMs, showDaemonCard, WORKER_START, wild, type McpServerKey } from "./opencode-shared.ts";
 import { errorKey, errorText, firstLine } from "./opencode-errors.ts";
 import { ascending } from "./opencode-id.ts";
-import { INLINE_SYSTEM, InlineCollector, clip, inlineTools, lastAssistantText } from "./opencode-inline.ts";
-import { INLINE_TIMEOUT_MS, type InlineHooks, type InlineResult, type InlineSpec } from "./inline-types.ts";
+import { INLINE_SYSTEM, InlineCollector, clip, inlinePermission, lastAssistantText } from "./opencode-inline.ts";
+import { INLINE_BACKGROUND_TIMEOUT_MS, INLINE_ENDED_KEEP, INLINE_ENDED_KEEP_MS, INLINE_TIMEOUT_MS, withDenials, type ForkResult, type ForkSpec, type InlineHooks, type InlineResult, type InlineSpec, type InlineTaskOutput } from "./inline-types.ts";
+import { FORK_PREAMBLE, forkAt } from "./opencode-fork.ts";
 import { mapTool, openCodeParts, OpenCodeMapper, type OpenCodeMessage, type OpenCodeTodo } from "./opencode-parts.ts";
 import { OpenCodeHttpError, type OpenCodeServer } from "./opencode-server.ts";
+import { contentBefore, type PatchPart, type SnapshotSource } from "./opencode-snapshot.ts";
 import { StopControl } from "./opencode-stop.ts";
 import { mapLimit } from "./session-scan.ts";
+import { configDir } from "./token.ts";
+import { markdownStyleSystem } from "./markdown-style.ts";
 import { visualizeSystem } from "./visualize.ts";
 import type { Session, SessionOpts, SessionSettings } from "./session.ts";
 
-/** Modes OpenCode sessions accept; no `auto` or `dontAsk`. `plan` is the `plan` agent (GH-684): accepted as input, never offered. */
-export const OPENCODE_MODES: PermissionMode[] = ["config", "default", "acceptEdits", "plan", "bypassPermissions"];
+/** Modes OpenCode sessions accept; no `auto`. `plan` is the `plan` agent (GH-684): accepted as input, never offered. */
+export const OPENCODE_MODES: PermissionMode[] = ["config", "default", "acceptEdits", "dontAsk", "plan", "bypassPermissions"];
 /** Modes offered: config first (the default, GH-705); plan is the plan agent (GH-684). */
-export const OPENCODE_PERMISSION_MODES: PermissionMode[] = ["config", "default", "acceptEdits", "bypassPermissions"];
-export const OPENCODE_CAPABILITIES: EngineCapabilities = { permissionModes: OPENCODE_PERMISSION_MODES, agents: true, providers: true, effort: true, rewind: true, fork: true, steering: true, slashCommands: true, planMeter: false, account: false, contextUsage: true, shell: true };
+export const OPENCODE_PERMISSION_MODES: PermissionMode[] = ["config", "default", "acceptEdits", "dontAsk", "bypassPermissions"];
+/** What OpenCode 1 has: every feature of the table except the Claude account features. */
+export const OPENCODE_SUPPORT: SupportTable = {
+  shell: "supported", permissions: "supported", questions: "supported", interrupt: "supported", deniedRetry: { gap: NO_AUTO_MODE }, subagents: "supported", backgroundSubagents: "supported", inlineTask: "supported", forkRun: "supported", rewind: "supported", fileRewind: "supported", steering: "supported",
+  effort: "supported", aside: "supported", agents: "supported", contextUsage: "supported", planMeter: { gap: "OpenCode reports no plan usage." }, account: { gap: "OpenCode has no Claude account switch; providers sign in instead." }, providers: "supported", slashCommands: "supported", quickCompactInPlace: "supported", quickCompactKeepsTasks: "supported",
+};
+/** What the config dialogs (MCP servers, skills, plugins) can do on OpenCode 1. */
+export const OPENCODE_CONFIG: ConfigCapabilities = { mcpScopes: ["project", "user"], pluginRemoveScopes: ["project", "user"], mcpTransports: ["stdio", "http"], skillStates: ["on", "ask", "off"], gaps: { mcpTools: "OpenCode does not list the tools of a server.", skillTokens: "OpenCode does not report a token count.", pluginSwitch: "OpenCode has no switch for a plugin. Uninstall removes it from opencode.json.", pluginUpdate: "OpenCode has no update for a plugin.", pluginCatalog: "OpenCode has no plugin catalog. Type an npm package or a path.", pluginRemoveScope: "A plugin found in a plugins folder (.opencode/plugins or ~/.config/opencode/plugins) is removed by deleting its file.", pluginStatus: "OpenCode reports no load result or error for a plugin.", marketplaces: "OpenCode has no marketplaces." } };
+export const OPENCODE_CAPABILITIES: EngineCapabilities = capabilitiesFromSupport(OPENCODE_SUPPORT, { permissionModes: OPENCODE_PERMISSION_MODES, config: OPENCODE_CONFIG });
 
 export type Rule = { permission: string; pattern: string; action: "allow" | "ask" | "deny" };
 /** An entry of `GET /agent`. */
 export type OpenCodeAgent = { name: string; description?: string; mode?: string; hidden?: boolean | null; permission: Rule[] };
 /** The agents a user chooses from (OpenCode's own filter): primary or all, not hidden. */
 export const primaryAgents = (list: OpenCodeAgent[]) => list.filter((a) => !a.hidden && a.mode !== "subagent");
+/** The agents a prompt can `@`-mention: not hidden, not primary-only (mode subagent or all). */
+export const subagents = (list: OpenCodeAgent[]) => list.filter((a) => !a.hidden && (a.mode === "subagent" || a.mode === "all"));
 /**
- * The rules of `permission` that must win over the permission mode: for each key, its deny rules and the rules that follow its first deny (the
+ * The rules of `permission` that must win over the permission mode: each deny rule and the rules that follow a deny covering their permission (the
  * exceptions to it: plan's plan-file `edit` allow). An agent's allow rules before that (`bash * allow`) are not appended: they would turn
  * Ask before edits into allow, while the deny still wins.
  */
 export const denialsOf = (permission: readonly Rule[]): Rule[] => {
-  const first = new Map<string, number>();
-  permission.forEach((r, i) => r.action === "deny" && !first.has(r.permission) && first.set(r.permission, i));
-  return permission.filter((r, i) => i >= (first.get(r.permission) ?? Infinity));
+  const denies: string[] = [];
+  return permission.filter((r) => {
+    if (r.action === "deny") denies.push(r.permission);
+    // A deny on a wildcard permission (`*`) covers the permissions its pattern matches: their later rules are its exceptions too.
+    return denies.some((d) => wild(d, r.permission));
+  });
 };
 const MARK = "claude-ui";
 const marker = (pattern: string): Rule => ({ permission: MARK, pattern, action: "allow" });
 const star = (permission: string, action: Rule["action"]): Rule => ({ permission, pattern: "*", action });
 const ANSWERED = "Answered in OpenCode";
+const ENDED_SUBAGENT = "The background subagent ended";
 /**
  * OpenCode answers 499 to every read of lazy state whose first load a client cut off: MCP (GH-682) and providers (GH-679). 1.19.5 keeps the interruption
  * until the folder's instance is disposed (providers: for the whole server, until a restart); every turn in a broken MCP folder then aborts before the
@@ -61,14 +80,10 @@ const SELF_ABORT = "OpenCode ended this turn on its own before the model answere
 const MCP_RELOADED = "OpenCode's MCP servers for this folder had failed to load, so claude-ui reloaded the folder in OpenCode. Send the prompt again.";
 const MCP_HEALTHY = "OpenCode's MCP servers for this folder work again. Send the prompt again.";
 const MCP_BROKEN_BUSY = "OpenCode's MCP servers for this folder failed to load; claude-ui reloads the folder when the turn running in it ends. Send the prompt again then.";
-/** The daemon's MCP servers a session attaches to OpenCode: orchestration, and `claude-ui` (daemon-mcp.ts). */
-export type McpServerKey = "orchestration" | typeof DAEMON_SERVER;
-const MCP_KEYS: McpServerKey[] = ["orchestration", DAEMON_SERVER];
 const sameKeys = (a: Set<string>, b: Set<string>) => a.size === b.size && [...a].every((k) => b.has(k));
-/** The name of a session's MCP server in OpenCode; its tool keys are `<name>_<tool>` (fit OpenCode's tool name limit). */
-export const mcpName = (id: string, server: McpServerKey = "orchestration") => `${server}-${id.slice(-10)}`;
-const WORKER_START = "mcp__orchestration__worker_start";
-const ORCHESTRATION = { name: "orchestration", source: "sdk" };
+export { mcpName, type McpServerKey };
+/** The message of a request refused in Don't ask mode: the model reads it as the user's feedback. */
+export const DONT_ASK = "Don't ask mode: this call is not pre-approved";
 
 /**
  * The rules a permission mode appends to a session (OpenCode evaluates last match wins; rules cannot be removed through the API, so a mode
@@ -78,32 +93,47 @@ const ORCHESTRATION = { name: "orchestration", source: "sdk" };
  * `config` has no tool rules of its own: OpenCode's config and the agent decide (GH-705).
  * shortcut: every mode change appends one block; fine for hundreds of switches.
  */
-export function modeBlock(mode: PermissionMode, always: Rule[], agentRules: Rule[], { readOnly = false, mcp, daemon, agent, config }: { /** The session's own claude-ui server's rules (`DaemonMcp.openCodeRules`), when attached. */ daemon?: Rule[]; /** `config` mode: the agent's whole ruleset, re-applied to undo an earlier block's tool rules; absent on create. */ config?: Rule[]; readOnly?: boolean; /** The session's own orchestration MCP server name, when attached. */ mcp?: string; /** The agent the block was written for. */ agent?: string } = {}): Rule[] {
+export function modeBlock(mode: PermissionMode, always: Rule[], agentRules: Rule[], { readOnly = false, mcp, daemon, agent, config, agentAsks = [] }: { /** `dontAsk` mode: the agent's own `ask` rules, which become denials. */ agentAsks?: Rule[]; /** The session's own claude-ui server's rules (`DaemonMcp.openCodeRules`), when attached. */ daemon?: Rule[]; /** `config` mode: the agent's whole ruleset, re-applied to undo an earlier block's tool rules; absent on create. */ config?: Rule[]; readOnly?: boolean; /** The session's own orchestration MCP server name, when attached. */ mcp?: string; /** The agent the block was written for. */ agent?: string } = {}): Rule[] {
   const asks = [star("webfetch", "ask"), star("websearch", "ask")];
   const rules =
     mode === "config" ? (config ?? [])
     : mode === "bypassPermissions" ? ["bash", "edit", "webfetch", "websearch", "external_directory", "doom_loop"].map((p) => star(p, "allow"))
     : mode === "acceptEdits" ? [star("bash", "ask"), star("edit", "allow"), ...asks]
+    // Don't ask: whatever would ask is denied; the always-allow rules (after the block's denies) are the pre-approved calls.
+    : mode === "dontAsk" ? [...["bash", "edit", "webfetch", "websearch", "external_directory", "doom_loop"].map((p) => star(p, "deny")), ...agentAsks.map((a): Rule => ({ ...a, action: "deny" }))]
     : [star("bash", "ask"), star("edit", "ask"), ...asks];
   // Orchestration MCP servers are attached per folder: hide every session's tools but the own ones; worker_start asks (the user's gate on new workers).
   // The claude-ui servers are per session too: every session's tools are hidden but the own ones.
-  const orchestration = [star(`${DAEMON_SERVER}-*`, "deny"), ...(daemon ?? []), star("orchestration-*", "deny"), ...(mcp ? [star(`${mcp}_*`, "allow"), ...(mode === "bypassPermissions" ? [] : [star(`${mcp}_worker_start`, "ask")])] : [])];
+  const orchestration = [star(`${DAEMON_SERVER}-*`, "deny"), ...(daemon ?? []), star("orchestration-*", "deny"), ...(mcp ? [star(`${mcp}_*`, "allow"), ...(mode === "bypassPermissions" ? [] : [star(`${mcp}_worker_start`, mode === "dontAsk" ? "deny" : "ask")])] : [])];
   // A read-only Aside: the last matching rule hides edit, write and apply_patch, whatever the mode allows.
   return [marker(`mode:${mode}`), ...(agent ? [marker(`agent:${agent}`)] : []), ...rules, ...agentRules, ...orchestration, ...(readOnly ? [star("edit", "deny")] : []), marker("always"), ...always, ...denialTail(always, agentRules, readOnly)];
 }
-/** The agent's and the Aside's denials again after the always rules (last match wins), so an always-allow rule never beats them (GH-705). */
+/**
+ * The agent's and the Aside's denials again after the always rules (last match wins), so an always-allow rule never beats them (GH-705). The repeated
+ * denials include the agent's `ask` rules after its deny; an always rule that the denials answer with `ask` (not `deny`) is appended once more, so
+ * Always allow holds there (GH-713).
+ */
 export const denialTail = (always: readonly Rule[], agentRules: Rule[], readOnly: boolean): Rule[] => {
   const denials = [...agentRules, ...(readOnly ? [star("edit", "deny")] : [])];
-  return always.length && denials.length ? [marker("denials"), ...denials] : [];
+  if (!always.length || !denials.length) return [];
+  // An always rule answered with `ask` comes again, followed by the denials after that ask: they may overlap its wildcard (`git push *` vs `git push --force*`).
+  // Ordered by the position of the ask, so a later group's denials never re-ask an earlier always rule.
+  const again = always
+    .map((a) => ({ a, k: denials.map((d) => wild(d.permission, a.permission) && wild(d.pattern, a.pattern)).lastIndexOf(true) }))
+    .filter(({ k }) => k >= 0 && denials[k]!.action === "ask")
+    .sort((x, y) => x.k - y.k);
+  return [marker("denials"), ...denials, ...again.flatMap(({ a, k }) => [a, ...denials.slice(k + 1)])];
 };
 const lastMarker = (rules: readonly Rule[], test: (pattern: string) => boolean) => rules.map((r) => r.permission === MARK && test(r.pattern)).lastIndexOf(true);
-/** The "always allow" rules of a session: the ones after the last `always` marker, up to the next marker (`denials`). */
+/** The "always allow" rules of a session: every `always` section after the last mode marker (a block's and each later save's), up to the next marker, without duplicates. */
 export const alwaysOf = (rules: readonly Rule[]): Rule[] => {
-  const i = lastMarker(rules, (p) => p === "always");
-  if (i < 0) return [];
-  const rest = rules.slice(i + 1);
-  const end = rest.findIndex((r) => r.permission === MARK);
-  return end < 0 ? rest : rest.slice(0, end);
+  const out: Rule[] = [];
+  let inAlways = false;
+  for (const r of rules.slice(lastMarker(rules, (p) => p.startsWith("mode:")) + 1)) {
+    if (r.permission === MARK) inAlways = r.pattern === "always";
+    else if (inAlways && !out.some((o) => o.permission === r.permission && o.pattern === r.pattern && o.action === r.action)) out.push(r);
+  }
+  return out;
 };
 /** The rules of the last block (all rules when there is none). */
 const lastBlock = (rules: readonly Rule[]) => rules.slice(Math.max(lastMarker(rules, (p) => p.startsWith("mode:")), 0));
@@ -119,20 +149,44 @@ export const modeOf = (rules: readonly Rule[]): PermissionMode | undefined => {
   return i < 0 ? undefined : (rules[i]!.pattern.slice(5) as PermissionMode);
 };
 
+/** A running inline task (or Fork run): the child session's events feed `notify`. */
+type InlineRun1 = { notify: (e: Payload) => void; ui: boolean; /** Call `callId` of the run was denied. */ deny?: (callId: string) => void; /** An inline task's input: a call that comes later is matched by it. */ input?: Record<string, unknown>; /** A background run's task id: its call is the one whose placeholder result names it. */ taskId?: string; /** Events seen while the run has no call (newest kept). */ early?: Payload[]; /** Takes the call `callId` as the run's own (late match). */ attach?: (callId: string) => void };
+/** The newest events an inline run keeps while it has no call (the call's event may come after the run started). */
+const EARLY_EVENTS = 500;
+const INLINE_TOOL = `mcp__${DAEMON_SERVER}__inline_task`;
+/** A running background inline run (GH-1075). */
+type BgInline1 = { title: string; startedAt: number; model: string; ac: AbortController; callId?: string; /** Its child session: asks of the run name it. */ childId?: string; col?: InlineCollector; silent?: true; /** A stop (card, model, list) came: a run that ends `done` after it still ends stopped. */ stopRequested?: true };
 type PermissionAsked = { id: string; sessionID: string; permission: string; patterns?: string[]; metadata?: Record<string, unknown>; always?: string[]; tool?: { callID?: string } };
 type QuestionAsked = { id: string; sessionID: string; questions: { question: string; header: string; options: { label: string; description: string }[]; multiple?: boolean }[]; tool?: { callID?: string } };
-type Status = { type: "idle" | "busy" | "retry"; attempt?: number; message?: string; /** `retry`: when the next attempt starts (epoch ms of OpenCode's clock). */ next?: number };
+type Status = { type: "idle" | "busy" | "retry"; attempt?: number; message?: string; /** `retry`: when the next attempt starts (epoch ms of OpenCode's clock). */ next?: number; /** `retry`: OpenCode's action for the failure (upsell link). */ action?: { title?: string; label?: string; link?: string } };
 /** What the `model_retry` part carries. */
-type Retry = { attempt: number; message: string; next?: number };
+type Retry = { attempt: number; message: string; next?: number; action?: { label: string; link: string; title?: string } };
 type Payload = { type: string; properties: Record<string, any> };
 
 /** What `begin()` and `resync()` read of a session: stored messages (and those of its subagents), busy state, pending requests of the folder. */
-export type OpenCodeHistory = { messages: OpenCodeMessage[]; children: Record<string, OpenCodeMessage[]>; busy: boolean; /** OpenCode is waiting to retry the model call (its status `retry`: counts as busy). */ retry?: Retry; /** The message OpenCode's `revert` cuts the conversation at (it and everything after are hidden). */ revert?: string; permission: Rule[]; permissions: PermissionAsked[]; questions: QuestionAsked[] };
+/** A Fork run's fork session (sessions.json `forkOf`): its messages after `prefix` show under the call `callId`. */
+export type ForkLink = { forkId: string; callId: string; prefix: number };
+/** An inline task's session (sessions.json `inlineOf`): its messages show under the call `callId`. */
+export type InlineLink = { inlineId: string; callId: string; /** The inline session's call ids the user denied (its stored states carry no denial). */ denied?: string[] };
+export type OpenCodeHistory = { messages: OpenCodeMessage[]; children: Record<string, OpenCodeMessage[]>; /** The fork sessions of the Fork runs of this session with their messages. */ forks: (ForkLink & { messages: OpenCodeMessage[] })[]; /** The inline task sessions of this session with their messages. */ inlines: (InlineLink & { messages: OpenCodeMessage[] })[]; busy: boolean; /** OpenCode is waiting to retry the model call (its status `retry`: counts as busy). */ retry?: Retry; /** The message OpenCode's `revert` cuts the conversation at (it and everything after are hidden). */ revert?: string; permission: Rule[]; permissions: PermissionAsked[]; questions: QuestionAsked[] };
 
 /** The `model_retry` state of a `retry` status: the first line of the reason (OpenCode may append more). */
-const retryOf = (s: Status): Retry => ({ attempt: s.attempt ?? 1, message: firstLine(s.message ?? ""), ...(typeof s.next === "number" && { next: s.next }) });
+export const retryOf = (s: Status): Retry => {
+  let message = firstLine(s.message ?? "");
+  const a = s.action;
+  let link: string | undefined;
+  try {
+    // Only an https link with a label is actionable.
+    if (a && typeof a.link === "string" && new URL(a.link).protocol === "https:") link = a.link;
+  } catch {}
+  const label = typeof a?.label === "string" ? a.label.trim() : "";
+  const action = link && label ? { label, link, ...(typeof a?.title === "string" && a.title && { title: a.title }) } : undefined;
+  // The link shows as the action: cut the trailing " - <link>" of the reason.
+  if (action && message.endsWith(` - ${action.link}`)) message = message.slice(0, -` - ${action.link}`.length);
+  return { attempt: s.attempt ?? 1, message, ...(typeof s.next === "number" && { next: s.next }), ...(action && { action }) };
+};
 
-export async function loadOpenCodeHistory(server: OpenCodeServer, id: string, cwd: string): Promise<OpenCodeHistory> {
+export async function loadOpenCodeHistory(server: OpenCodeServer, id: string, cwd: string, forkLinks: ForkLink[] = [], inlineLinks: InlineLink[] = []): Promise<OpenCodeHistory> {
   // No timeout: reopening a session after a restart reads a cold folder, whose first answer takes more than 3 s; giving up would lose the session.
   const at = { directory: cwd, timeoutMs: 0 };
   const [all, row, status, permissions, questions] = await Promise.all([
@@ -147,8 +201,13 @@ export async function loadOpenCodeHistory(server: OpenCodeServer, id: string, cw
   const messages = cut < 0 ? all : all.slice(0, cut);
   const childIds = messages.flatMap((m) => m.parts.map((p) => p.state?.metadata?.sessionId).filter((c): c is string => typeof c === "string"));
   const children = Object.fromEntries(await mapLimit(childIds, 4, async (c) => [c, await server.request<OpenCodeMessage[]>(`/session/${c}/message`, at).catch(() => [])] as const));
+  // A fork whose session is gone (deleted in OpenCode) shows as its call only.
+  const calls = new Set(messages.flatMap((m) => m.parts.flatMap((p) => (p.callID ? [p.callID] : []))));
+  const forks = (await mapLimit(forkLinks.filter((f) => calls.has(f.callId)), 4, async (f) => ({ ...f, messages: await server.request<OpenCodeMessage[]>(`/session/${f.forkId}/message`, at).catch(() => undefined) }))).flatMap((f) => (f.messages ? [{ ...f, messages: f.messages }] : []));
+  // An inline task whose session is gone shows as its call only.
+  const inlines = (await mapLimit(inlineLinks.filter((l) => calls.has(l.callId)), 4, async (l) => ({ ...l, messages: await server.request<OpenCodeMessage[]>(`/session/${l.inlineId}/message`, at).catch(() => undefined) }))).flatMap((l) => (l.messages ? [{ ...l, messages: l.messages }] : []));
   const st = status[id];
-  return { messages, children, busy: st?.type === "busy" || st?.type === "retry", ...(st?.type === "retry" && { retry: retryOf(st) }), revert, permission: row.permission ?? [], permissions, questions };
+  return { messages, children, forks, inlines, busy: st?.type === "busy" || st?.type === "retry", ...(st?.type === "retry" && { retry: retryOf(st) }), revert, permission: row.permission ?? [], permissions, questions };
 }
 
 /** `GET /config/providers`: the connected providers with their models (`variants`: the model's reasoning variants by name) and the default model per provider. */
@@ -199,12 +258,39 @@ const STALE_WATCH_MS = 1000;
 const ABORT_WAIT_MS = 3000;
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 /** Commands the daemon itself runs for an OpenCode session (OpenCode's web app has them as session commands, not server commands). */
-const LOCAL_COMMANDS: SlashCommand[] = [
+export const LOCAL_COMMANDS: SlashCommand[] = [
   { name: "compact", description: "Summarize the conversation to free context", argumentHint: "" },
   { name: "undo", description: "Undo the last message and its file changes", argumentHint: "" },
   { name: "redo", description: "Redo the last undone message", argumentHint: "" },
+  { name: "clear", description: "Start a new session; this one stays in the history (also /new, /reset)", argumentHint: "" },
 ];
-const LOCAL_NAMES = LOCAL_COMMANDS.map((c) => c.name);
+/** `/new` and `/reset` are `/clear` (as in Claude's list); a server command of any of these names is shadowed. */
+export const CLEAR_ALIASES = ["clear", "new", "reset"];
+const LOCAL_NAMES = [...LOCAL_COMMANDS.map((c) => c.name), ...CLEAR_ALIASES];
+/** Makes the new OpenCode session of a /clear in the folder with the settings of the old one (not tracked: `onCleared` tracks it); undefined when the folder is being removed. */
+export type CreateHeir = (cwd: string, settings: SessionSettings) => Promise<Session | undefined>;
+/**
+ * OpenCode `/clear`: a new OpenCode session takes over the chat view (the same `onCleared` + `session_cleared` hand-over as Claude's); the old one stays untouched and idle.
+ * Refused while a turn runs. A failure is a notice on the old session (no `session_cleared`).
+ */
+export async function clearSession(session: Session, opts: SessionOpts, settings: SessionSettings, createHeir: CreateHeir | undefined, notice: (text: string) => void, handedOver: () => void): Promise<void> {
+  if (session.currentState() !== "idle" || session.pendingCount()) return notice("Stop the turn first");
+  try {
+    if (!createHeir) throw new Error("not supported");
+    const heir = await createHeir(session.cwd, settings);
+    if (!heir) throw new Error("the folder is gone");
+    opts.onCleared?.(heir, session);
+    session.emit({ type: "session_cleared", id: randomUUID(), sessionId: heir.id });
+    // The prompts the server moved to the heir on `session_cleared` start on its idle state.
+    heir.setState("idle");
+    handedOver();
+  } catch (err) {
+    notice(`/clear failed: ${(err as Error).message}`);
+  }
+}
+/** `/visualize [what]`: the daemon's own command, listed while the setting is on and OpenCode has no `visualize` of its own (docs/spec.md "Inline visualizations"). */
+const VISUALIZE_COMMAND: SlashCommand = { name: "visualize", description: "Draw the answer as an inline visualization", argumentHint: "[what to draw]" };
+export const withVisualize = (list: SlashCommand[], on: boolean) => (on && !list.some((c) => c.name === "visualize") ? [...list.slice(0, LOCAL_COMMANDS.length), VISUALIZE_COMMAND, ...list.slice(LOCAL_COMMANDS.length)] : list);
 const dataUrlMime = (url: string) => /^data:([^;,]+)/.exec(url)?.[1] ?? "image/png";
 
 class OpenCodeSession implements EngineSession {
@@ -217,10 +303,12 @@ class OpenCodeSession implements EngineSession {
   private always: Rule[] = [];
   /** The mode of the block last written to OpenCode, undefined when the session has none. */
   private written: PermissionMode | undefined;
-  private readonly reqs = new Map<string, { kind: "permission" | "question"; permission?: string; always?: string[]; callId?: string; questions?: Question[] }>();
+  private readonly reqs = new Map<string, { kind: "permission" | "question"; permission?: string; always?: string[]; callId?: string; /** The session that asked (a background subagent's own). */ sessionId?: string; questions?: Question[] }>();
   private turnAt = 0;
   private aborted = false;
   private failed = false;
+  /** The turn ended on a provider usage / rate limit (GH-973): `finish()` tells the auto-continue scheduler. */
+  private limit: LimitStop | undefined;
   private resyncing: Promise<void> | undefined;
   /** Stop was pressed since the last prompt: a prompt still waiting for the stream is not sent. */
   private stopped = false;
@@ -228,6 +316,8 @@ class OpenCodeSession implements EngineSession {
   private sentAt = 0;
   /** The agent chosen with `setAgent`, the plan alias, or followed from OpenCode's own UI; else the worker link's agent, else build. */
   private chosen: string | undefined;
+  /** When `chosen` was last set (ms): a user message OpenCode created before it does not switch the agent back (GH-905). */
+  private chosenAt = 0;
   /** The agent of the last block written (the block holds its denials). */
   private writtenAgent: string | undefined;
   /** A followed agent switch is being written (one block per switch, however many `message.updated` events). */
@@ -277,11 +367,21 @@ class OpenCodeSession implements EngineSession {
   /** The errors the turn showed (`errorKey`): OpenCode 1.19.5 sends a model-not-found error twice. */
   private errorKeys = new Set<string>();
   /** Running inline tasks (GH-734) by child session id: `ui` = the child's parts show under the parent's call. */
-  private readonly inlines = new Map<string, { notify: (e: Payload) => void; ui: boolean }>();
+  private readonly inlines = new Map<string, InlineRun1>();
   /** The `inline_task` calls an inline run already took. */
   private readonly inlineClaimed = new Set<string>();
+  /** Inline runs that have no call yet (looking for it, or waiting for its event): a lone one may take any running call, else only an equal-input one. */
+  private readonly inlineWaiting = new Set<symbol>();
   /** Stop per running inline call id (the card's Stop agent): ends the run as stopped. */
   private readonly inlineStops = new Map<string, () => void>();
+  /** Running background inline runs (GH-1075) by task id. */
+  private readonly bgInline = new Map<string, BgInline1>();
+  /** Background runs that ended (the last INLINE_ENDED_KEEP, for `inline_task_output`). */
+  private readonly endedInline = new Map<string, { title: string; result: InlineResult; steps: string[]; at: number }>();
+  /** End notices waiting for the turn to end (a stopped one: `turn` false, held for the next prompt). */
+  private notices: { turn: boolean; content: string }[] = [];
+  /** Stopped notices (and orphans after a restore) that go with the next prompt as hidden parts: the model learns them without a turn of their own. */
+  private held: string[] = [];
 
   constructor(
     private readonly engine: OpenCodeEngineImpl,
@@ -295,11 +395,14 @@ class OpenCodeSession implements EngineSession {
     const mode = opts.permissionMode ?? (!marked ? "config" : OPENCODE_MODES.includes(marked) && (marked !== "bypassPermissions" || opts.allowBypass) ? marked : "default");
     // Plan is the plan agent (GH-684): a saved, restored or requested plan mode opens as agent `plan` with the default permission mode.
     this.permissionMode = mode === "plan" ? "default" : mode;
-    if (mode === "plan") this.chosen = "plan";
+    if (mode === "plan") {
+      this.chosen = "plan";
+      this.chosenAt = Date.now();
+    }
     this.effort = opts.effort ?? "default";
     // A new session got its block with `POST /session` (the plan agent for a plan start, else build); a legacy plan block has no agent marker.
     this.written = history ? modeOf(history.permission) : this.permissionMode;
-    this.writtenAgent = history ? agentOf(history.permission) : (this.chosen ?? "build");
+    this.writtenAgent = history ? agentOf(history.permission) : (engine.createdAs(session.id) ?? this.chosen ?? "build");
     this.always = history ? alwaysOf(history.permission) : [];
     this.revertAt = history?.revert;
     this.writtenMcp = new Set(
@@ -327,6 +430,7 @@ class OpenCodeSession implements EngineSession {
     void this.attach();
     if (!this.history) return;
     this.apply(this.history);
+    this.endOrphans();
     this.session.setState(this.history.busy ? "running" : "idle");
     if (this.history.busy) (this.turnAt = Date.now(), this.turnKey = ascending("msg"), this.openTurnEnd(), this.noteLastUser(this.history.messages));
     this.setRetry(this.history.retry);
@@ -339,24 +443,25 @@ class OpenCodeSession implements EngineSession {
   private apply(h: OpenCodeHistory) {
     // A revert or unrevert missed as an event (stream drop): parts of an unrevert are re-emitted below, a revert drops them.
     if (h.revert !== this.revertAt && (this.revertAt = h.revert)) this.session.emit({ type: "rewind", id: randomUUID(), userMessageId: h.revert! });
-    for (const part of openCodeParts(h.messages, h.children, this.mapper)) this.session.emit(part);
+    for (const part of openCodeParts(h.messages, h.children, this.mapper, h.forks, h.inlines)) this.session.emit(part);
     for (const m of h.messages) this.noteUsage(m.info);
     void this.emitUsage();
   }
 
   private async emitCommands() {
-    const commands = await this.engine.commands(this.cwd).catch(() => undefined);
-    if (!commands) return;
-    // /compact, /undo and /redo are ours: with arguments they are a plain prompt, never a server command.
-    this.commandNames = new Set(commands.map((c) => c.name).filter((n) => !LOCAL_NAMES.includes(n)));
-    this.session.emit({ type: "commands", id: "commands", commands });
+    const raw = await this.engine.serverCommands(this.cwd).catch(() => undefined);
+    if (!raw) return;
+    // /compact, /undo and /redo are ours: with arguments they are a plain prompt, never a server command. /visualize is ours too unless the server lists one.
+    this.commandNames = new Set(raw.map((c) => c.name).filter((n) => !LOCAL_NAMES.includes(n)));
+    this.session.emit({ type: "commands", id: "commands", commands: withVisualize(raw, !!this.engine.visualizeOn?.()) });
   }
 
   /** The `agents` part; `failed: true` when OpenCode did not answer (the web offers a retry, which calls this again). Never waits for the caller. */
   refreshAgents = async () => {
-    const list = await this.engine.agents(this.cwd).catch(() => undefined);
-    if (!list) return void this.session.emit({ type: "agents", id: "agents", agents: [], failed: true });
-    this.session.emit({ type: "agents", id: "agents", agents: primaryAgents(list).map(({ name, description }) => ({ name, ...(description && { description }) })) });
+    const both = await this.engine.agentSets(this.cwd).catch(() => undefined);
+    if (!both) return void this.session.emit({ type: "agents", id: "agents", agents: [], failed: true });
+    const info = ({ name, description }: OpenCodeAgent) => ({ name, ...(description && { description }) });
+    this.session.emit({ type: "agents", id: "agents", agents: both.primary.map(info), subagents: both.subagents.map(info) });
   };
   private emitAgents = () => this.refreshAgents();
 
@@ -383,7 +488,7 @@ class OpenCodeSession implements EngineSession {
 
   resync(): Promise<void> {
     const seen = this.statusEvents;
-    return (this.resyncing ??= loadOpenCodeHistory(this.server, this.id, this.cwd)
+    return (this.resyncing ??= loadOpenCodeHistory(this.server, this.id, this.cwd, this.engine.forksOf?.(this.id), this.engine.inlinesOf?.(this.id))
       .then((h) => {
         this.apply(h);
         // A status event that came while the read ran is newer than the read.
@@ -401,7 +506,7 @@ class OpenCodeSession implements EngineSession {
   }
 
   settings(): SessionSettings {
-    return { model: this.model, permissionMode: this.permissionMode, effort: this.effort, agent: this.agentName() };
+    return { model: this.model, permissionMode: this.permissionMode, effort: this.effort, agent: this.agentNow() };
   }
   private changed(...fields: (keyof SessionSettings)[]) {
     this.opts.onSettings?.(this.settings(), this.id, fields);
@@ -418,7 +523,7 @@ class OpenCodeSession implements EngineSession {
   private setRetry(r: Retry | undefined) {
     const was = this.retrying;
     if (!r && !was) return;
-    if (r && was && r.attempt === was.attempt && r.message === was.message && r.next === was.next) return;
+    if (r && was && r.attempt === was.attempt && r.message === was.message && r.next === was.next && r.action?.link === was.action?.link && r.action?.label === was.action?.label) return;
     this.retrying = r;
     if (r) this.lastAttempt = r.attempt;
     this.session.emit({ type: "model_retry", id: "model_retry", retry: r ?? null });
@@ -439,10 +544,10 @@ class OpenCodeSession implements EngineSession {
   }
   /** Auto mode is Claude's (EngineCapabilities.permissionModes has no auto). */
   allowDenied(_toolUseId: string): string | undefined {
-    throw new DeniedRetryError("unsupported", "this session's engine has no auto mode");
+    throw new DeniedRetryError("unsupported", gapReason(OPENCODE_SUPPORT.deniedRetry)!);
   }
   alwaysAllowDenied(_toolUseId: string, _scope: "session" | "local"): Promise<string | undefined> {
-    throw new DeniedRetryError("unsupported", "this session's engine has no auto mode");
+    throw new DeniedRetryError("unsupported", gapReason(OPENCODE_SUPPORT.deniedRetry)!);
   }
 
   async setEffort(effort: Effort) {
@@ -457,6 +562,7 @@ class OpenCodeSession implements EngineSession {
     if (!list.some((a) => a.name === agent)) throw new Error(`unknown agent ${agent}. OpenCode agents here: ${list.map((a) => a.name).join(", ")}`);
     await this.writeBlock(this.permissionMode, agent);
     this.chosen = agent;
+    this.chosenAt = Date.now();
     this.session.emit({ type: "session_agent", id: "session_agent", agent });
     this.changed("agent", "permissionMode"); // a saved legacy `plan` mode must not win over the agent at the next restore
   }
@@ -467,16 +573,19 @@ class OpenCodeSession implements EngineSession {
   private readOnly = () => !!this.opts.disallowedTools?.(this.id)?.some((t) => ASIDE_NO_EDIT.includes(t));
 
   /** The agent prompts run as. `opts.agent` (the worker link) is read lazily: orchestration writes it after the session is created. */
-  private agentName = () => this.chosen ?? this.opts.agent?.(this.id) ?? "build";
+  private agentName = async () => this.chosen ?? this.opts.agent?.(this.id) ?? (await this.engine.defaultAgent(this.cwd));
+  /** `agentName` without waiting: the default agent as last read (`build` before the first read). */
+  private agentNow = () => this.chosen ?? this.opts.agent?.(this.id) ?? this.engine.defaultAgentKnown(this.cwd);
 
   /** Writes a block for `mode` and `agent` (the agent's denials come from `GET /agent`). */
-  private async writeBlock(mode: PermissionMode, agent = this.agentName()) {
+  private async writeBlock(mode: PermissionMode, agent?: string) {
+    agent ??= await this.agentName();
     const mcp = new Set(this.mcpOn);
     const own = await this.agentPermission(agent);
     // The claude-ui tools that ask follow the mode's bash action (`config` too: OpenCode would allow an MCP tool by default).
-    const daemon = mcp.has(DAEMON_SERVER) ? this.opts.daemonMcp?.openCodeRules(mcpName(this.id, DAEMON_SERVER), mode === "bypassPermissions" ? "allow" : "ask") : undefined;
+    const daemon = mcp.has(DAEMON_SERVER) ? this.opts.daemonMcp?.openCodeRules(mcpName(this.id, DAEMON_SERVER), mode === "bypassPermissions" ? "allow" : mode === "dontAsk" ? "deny" : "ask") : undefined;
     // shortcut: a config block copies the agent's rules as GET /agent gave them (cached 60 s), so later opencode.json edits reach this session after the next block write; upgrade: track whether the session ruleset has anything to undo.
-    const permission = modeBlock(mode, this.always, denialsOf(own), { agent, readOnly: this.readOnly(), ...(mcp.has("orchestration") && { mcp: mcpName(this.id) }), ...(daemon && { daemon }), ...(mode === "config" && { config: own }) });
+    const permission = modeBlock(mode, this.always, denialsOf(own), { agent, readOnly: this.readOnly(), ...(mcp.has("orchestration") && { mcp: mcpName(this.id) }), ...(daemon && { daemon }), ...(mode === "config" && { config: own }), ...(mode === "dontAsk" && { agentAsks: own.filter((a) => a.action === "ask") }) });
     await this.server.request(`/session/${this.id}`, { method: "PATCH", directory: this.cwd, body: { permission } });
     this.written = mode;
     this.writtenAgent = agent;
@@ -491,11 +600,10 @@ class OpenCodeSession implements EngineSession {
   private attach(): Promise<void> {
     let attaching: McpServerKey = "orchestration";
     return (this.attaching ??= (async () => {
+      await this.released;
       const route = this.engine.mcp;
       const url = route?.url();
-      // `mcpServers` binds the tools to this session; its keys say which servers apply. An unkept Aside gets no orchestration.
-      const noWorkers = !!this.opts.disallowedTools?.(this.id)?.some((t) => ASIDE_NO_WORKERS.includes(t));
-      const keys = url ? Object.keys(this.opts.mcpServers?.(this.id, "opencode") ?? {}).filter((k): k is McpServerKey => (MCP_KEYS as string[]).includes(k) && !(k === "orchestration" && noWorkers)) : [];
+      const keys = url ? mcpKeys(this.opts, this.id) : [];
       this.mcpOn = new Set(keys);
       if (!keys.length) return;
       // These wait for OpenCode's MCP load of the folder: never cut off (see brokenState); a folder whose load was cut off earlier is reloaded.
@@ -504,8 +612,9 @@ class OpenCodeSession implements EngineSession {
       for (const key of keys) {
         attaching = key;
         const name = mcpName(this.id, key);
+        this.engine.attached.add(name);
         if (status[name]?.status === "connected") continue;
-        const timeout = key === "orchestration" ? MAX_WAIT_MS + 60_000 : (this.opts.daemonMcp?.timeoutMs() ?? 120_000);
+        const timeout = mcpTimeoutMs(key, this.opts);
         const config = { type: "remote", url, headers: { authorization: `Bearer ${route!.token(this.id, key)}` }, oauth: false, timeout };
         await this.server.request("/mcp", { method: "POST", directory: this.cwd, timeoutMs: 0, body: { name, config } });
       }
@@ -515,9 +624,19 @@ class OpenCodeSession implements EngineSession {
   }
 
   prompt(text: string, images: string[] = []): string | undefined {
+    if (!images.length && /^\/(clear|new|reset)$/.test(text.trim())) {
+      // Nothing is posted to OpenCode; the reply waits for the hand-over (the spinner of the web client).
+      this.localRun = this.clearing ??= this.startOver().finally(() => (this.clearing = undefined));
+      return undefined;
+    }
+    // The heir is being made: a turn here would run on a session the tabs are about to leave.
+    if (this.clearing) return void ((this.localRun = undefined), this.notice(`local:${ascending("msg")}`, "Starting a new session; send again in a moment"));
     const local = !images.length && /^\/(compact|undo|redo)$/.exec(text.trim())?.[1];
     if (local) {
-      void this.runLocal(local as "compact" | "undo" | "redo");
+      // Only /undo is awaited by its reply (the undone prompt goes back to the box); /compact and /redo run on their own.
+      const run = this.runLocal(local as "compact" | "undo" | "redo");
+      this.localRun = local === "undo" ? run : undefined;
+      void run;
       return undefined;
     }
     // Stop was pressed and the aborted turn still runs: a joining prompt would be lost with the loop, so it starts the next turn when this one has ended.
@@ -532,22 +651,45 @@ class OpenCodeSession implements EngineSession {
     return messageID;
   }
 
-  /** `/compact`, `/undo` and `/redo` (nothing is echoed): only while idle; a running turn is not steered with them. */
-  private async runLocal(cmd: "compact" | "undo" | "redo") {
+  private localRun?: Promise<{ text: string; images: string[] } | undefined>;
+  private clearing?: Promise<undefined>;
+  private startOver = (): Promise<undefined> => (this.stopBackground(), clearSession(this.session, this.opts, this.settings(), this.engine.createHeir, (text) => this.notice(`local:${ascending("msg")}`, text), () => this.releaseTools())).then(() => undefined);
+  /** The disconnect of the tools after a /clear: the next attach waits for it. */
+  private released: Promise<unknown> | undefined;
+  /**
+   * After a /clear the orchestration binding of this session's live tools server went to the heir. The connection leaves OpenCode and its route is dropped:
+   * the next attach connects again with a token and a binding of this session's own (else its tools would act for the heir).
+   */
+  private releaseTools() {
+    this.engine.mcp?.drop(this.id);
+    const keys = [...this.mcpOn];
+    this.mcpOn = new Set();
+    if (!keys.length || !this.server.running()) return;
+    this.released = Promise.all(keys.map((key) => this.server.request(`/mcp/${mcpName(this.id, key)}/disconnect`, { method: "POST", directory: this.cwd, timeoutMs: 0 }).catch(() => {}))).finally(() => (this.released = undefined));
+  }
+  /** The run of the `/undo` just taken by prompt(): its undone prompt (no draft when nothing was undone). */
+  localDraft = () => this.localRun ?? Promise.resolve(undefined);
+
+  /** `/compact`, `/undo` and `/redo` (nothing is echoed): only while idle; a running turn is not steered with them. `/undo` returns the prompt it took back. */
+  private async runLocal(cmd: "compact" | "undo" | "redo"): Promise<{ text: string; images: string[] } | undefined> {
     const say = (text: string) => this.notice(`local:${ascending("msg")}`, text);
-    if (this.session.currentState() !== "idle" || this.session.pendingCount()) return say("Stop the turn first");
+    if (this.session.currentState() !== "idle" || this.session.pendingCount()) return void say("Stop the turn first");
     try {
-      if (cmd === "compact") return await this.compact(say);
+      if (cmd === "compact") return void (await this.compact(say));
       // User messages that show in the timeline (not a shell run's or a compaction's).
       const all = await this.server.request<OpenCodeMessage[]>(`/session/${this.id}/message`, { directory: this.cwd });
       const shown = (m: OpenCodeMessage) => m.info.role === "user" && m.parts.some((p) => (p.type === "text" && !p.synthetic && !p.ignored) || (p.type === "file" && p.mime?.startsWith("image/")));
       const at = this.revertAt ? all.findIndex((m) => m.info.id === this.revertAt) : -1;
       if (cmd === "undo") {
         const target = all.slice(0, at < 0 ? all.length : at).filter(shown).at(-1);
-        if (!target) return say("Nothing to undo");
-        return await this.rewind(target.info.id, (await this.previewRewind(target.info.id)).modes![0]!);
+        if (!target) return void say("Nothing to undo");
+        await this.rewind(target.info.id, (await this.previewRewind(target.info.id)).modes![0]!);
+        // The same join as the user_text part of this message (opencode-parts.ts).
+        const text = target.parts.filter((p) => p.type === "text" && !p.synthetic && !p.ignored).map((p) => p.text ?? "").join("\n");
+        const images = target.parts.filter((p) => p.type === "file" && p.mime?.startsWith("image/") && p.url).map((p) => p.url!);
+        return { text, images };
       }
-      if (at < 0) return say("Nothing to redo");
+      if (at < 0) return void say("Nothing to redo");
       const next = all.slice(at + 1).find(shown);
       // The newest undone message is redone: the revert point goes away; else it moves to the next undone one.
       if (!next) return void (await this.server.request(`/session/${this.id}/unrevert`, { method: "POST", directory: this.cwd }));
@@ -598,7 +740,8 @@ class OpenCodeSession implements EngineSession {
 
   /** Sends a prompt: it joins the running turn (steering: the model sees it at the next step; the turn still ends at one session.idle) or starts one. */
   private start(messageID: string, text: string, images: string[]) {
-    const steer = this.session.currentState() !== "idle";
+    // A prompt that waited TURN_END_WAIT_MS for a stopped turn OpenCode has not ended yet: its own turn (as opencode2-engine.ts), never the stopped one's (afterStop() would reject its asks).
+    const steer = this.session.currentState() !== "idle" && this.turnStop >= this.stops.count;
     this.stopped = false;
     if (!steer) {
       this.sentAt = Infinity;
@@ -614,7 +757,7 @@ class OpenCodeSession implements EngineSession {
     });
   }
 
-  private async send(messageID: string, text: string, images: string[], command?: { name: string; args: string }) {
+  private async send(messageID: string, text: string, images: string[], command?: { name: string; args: string }, synthetic = false) {
     const run = this.stops.begin();
     // Whatever the outcome (POST failure, Stop, command), the turn-end check of a resync may run 3 s later.
     try {
@@ -623,14 +766,15 @@ class OpenCodeSession implements EngineSession {
       // prompts an earlier Stop left on their way must not start a turn this prompt would join.
       if (!(await run.prepare(Promise.all([this.server.streamReady(), this.attach(), this.stale])))) return;
       // A block of a mode or agent the session was restored with (or the first one) goes in before the turn.
-      let agent = this.agentName();
+      let agent = await this.agentName();
       if ((this.written !== this.permissionMode || this.writtenAgent !== agent || !sameKeys(this.writtenMcp, this.mcpOn)) && !(await run.prepare(this.writeBlock(this.permissionMode)))) return;
       // An agent the config no longer has: this prompt runs as build (the chosen agent stays, it may come back). The list is cached per folder.
       const known = this.engine.agents(this.cwd);
       if (!(await run.prepare(known))) return;
+      const chosen = agent;
       if (!primaryAgents(await known).some((a) => a.name === agent)) {
-        this.notice("agent_missing", `OpenCode has no agent ${agent} here any more; this prompt runs as build`);
-        agent = "build";
+        agent = await this.engine.defaultAgent(this.cwd);
+        this.notice("agent_missing", `OpenCode has no agent ${chosen} here any more; this prompt runs as ${agent}`);
       }
       const levels = this.effort !== "default" ? this.engine.effortLevels(this.model, this.cwd) : Promise.resolve([] as EffortLevel[]);
       if (!(await run.prepare(levels))) return;
@@ -655,13 +799,22 @@ class OpenCodeSession implements EngineSession {
           .catch(unlessStopped);
         return;
       }
-      const parts = [
-        ...(text ? [{ id: ascending("prt"), type: "text", text }] : []),
+      // `@<subagent>` tokens of a plain prompt (not a `/visualize` directive): an agent part each, after the text; the session's agent stays.
+      const mentioned = synthetic || text.trimStart().startsWith("/") ? [] : agentMentions(text, subagents(await known).map((a) => a.name));
+      const parts: Record<string, unknown>[] = [
+        // Held end notices of background inline runs (GH-1075): hidden parts before the prompt; the model learns them with it.
+        ...this.held.splice(0).map((t) => ({ id: ascending("prt"), type: "text", text: t, synthetic: true })),
+        ...(text ? [{ id: ascending("prt"), type: "text", text, ...(synthetic && { synthetic: true }) }] : []),
+        ...mentioned.map((m) => ({ id: ascending("prt"), type: "agent", name: m.name, source: { value: m.value, start: m.start, end: m.end } })),
         ...images.map((url) => ({ type: "file", mime: dataUrlMime(url), url, filename: "image" })),
       ];
       // No caller timeout: a slow answer (a cold folder) is not a failed prompt; the turn runs whatever the answer's delay.
       // A Stop meanwhile leaves this wait as it is: OpenCode may run the turn already (interrupt() tells by its status).
-      const system = visualizeSystem(this.opts.visualizePlugin?.()); // per prompt: the setting applies from the next one
+      const viz0 = visualizeSystem(this.opts.visualizePlugin?.(), "opencode"); // per prompt: the setting applies from the next one
+      const system = [markdownStyleSystem(this.opts.markdownStylePlugin?.()), viz0].filter(Boolean).join("\n\n") || undefined;
+      // `/visualize [what]` while on (and no server command of that name): the typed text plus a hidden directive part (synthetic: the history shows the typed text only).
+      const viz = viz0 && !this.commandNames.has("visualize") ? /^\/visualize(?:\s+([\s\S]*))?$/.exec(text.trim()) : null;
+      if (viz && !synthetic) parts.push({ id: ascending("prt"), type: "text", text: viz[1]?.trim() ? `Answer this with a visualize fence: ${viz[1].trim()}` : "Draw your last answer, or the current topic, as a visualize fence.", synthetic: true });
       await run
         .post(
           this.server.request(`/session/${this.id}/prompt_async`, {
@@ -694,6 +847,7 @@ class OpenCodeSession implements EngineSession {
     this.turnAt = Date.now();
     this.aborted = false;
     this.failed = false;
+    this.limit = undefined;
     this.selfAbort = undefined;
     this.turnKey = ascending("msg");
     this.turnAssistant = undefined;
@@ -724,9 +878,16 @@ class OpenCodeSession implements EngineSession {
     if (this.turnStop < this.stops.count && !this.aborted) (this.aborted = true, this.session.emit({ type: "turn_interrupted", id: `interrupted:${ascending("msg")}` }));
     if (!this.aborted && !shell) this.session.emit({ type: "turn_result", id: `turn:${ascending("msg")}`, durationMs: Date.now() - this.turnAt, ...(cost > 0 && { costUsd: cost }), usage, isError: this.failed });
     this.toIdle();
+    const limit = this.limit;
+    this.limit = undefined;
+    // After idle, like claude-engine: the queue hold of onLimitStop lands before the queue's deferred kick. Never for a stopped turn.
+    if (limit && !this.aborted) this.opts.onLimitStop?.(this.id, limit.resetsAt, true);
+    else this.opts.onTurnEnded?.(this.id);
     void this.emitUsage();
     if (this.selfAbort) void this.explainAbort(this.selfAbort);
     void this.engine.folderIdle(this.cwd);
+    // End notices of background inline runs that came during the turn (GH-1075).
+    this.flushNotices();
   }
 
   /** After a turn OpenCode aborted on its own: a broken MCP state of the folder (499) is repaired and the notice says so. */
@@ -760,7 +921,116 @@ class OpenCodeSession implements EngineSession {
    * Inline task (GH-734): a child session of this one runs the prompt on a small model with only the granted tools. Its parts show under the running
    * `inline_task` call; permission asks go to this session's UI (`owns`). Ends at the child's idle, error, a cap (turns, output tokens, time) or `hooks.signal`.
    */
-  inlineTask = async (spec: InlineSpec, hooks: InlineHooks): Promise<InlineResult> => {
+  readonly inlineBackground = true;
+  inlineTask = (spec: InlineSpec, hooks: InlineHooks): Promise<InlineResult> => {
+    if (!hooks.background) return this.runInline(spec, hooks);
+    // Background (GH-1075): the call already returned its placeholder; the end updates the card and sends the notice.
+    const taskId = hooks.taskId;
+    if (!taskId) return Promise.reject(new ToolError("A background inline task needs its task id."));
+    const t0 = Date.now();
+    const model = spec.model ?? hooks.settings?.openCodeModel ?? (this.model !== "default" ? this.model : "default");
+    const entry: BgInline1 = { title: spec.title, startedAt: t0, model, ac: new AbortController() };
+    this.bgInline.set(taskId, entry);
+    return this.runInline(spec, { ...hooks, signal: entry.ac.signal }, taskId, entry)
+      .catch((e: unknown): InlineResult => ({ status: "error", error: (e as Error).message || String(e), text: "", model, turns: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, filesChanged: [], durationMs: Date.now() - t0 }))
+      .then((r) => (this.inlineEnded(taskId, entry, r), r));
+  };
+
+  /** A background inline run ended (GH-1075): the card gets the final result at once; the notice waits for the turn unless close or /clear stopped it. */
+  private inlineEnded(taskId: string, entry: BgInline1, r: InlineResult) {
+    if (entry.stopRequested && r.status !== "stopped" && r.status !== "limit") r = { ...r, status: "stopped" };
+    this.bgInline.delete(taskId);
+    // Its pending asks are void: nobody runs the call any more.
+    if (entry.childId) for (const [id, q] of [...this.reqs]) if (q.sessionId === entry.childId && this.session.pendingRequest(id)) (this.reqs.delete(id), this.session.cancel(id, "The inline task ended"));
+    const output = JSON.stringify({ ...r, background: true });
+    this.endedInline.set(taskId, { title: entry.title, result: r, steps: entry.col?.stepLines() ?? r.steps ?? [], at: Date.now() });
+    while (this.endedInline.size > INLINE_ENDED_KEEP) this.endedInline.delete(this.endedInline.keys().next().value!);
+    // A placeholder seen only after the run ended still names its call.
+    const callId = entry.callId ?? this.mapper.inlineTaskCall(taskId);
+    if (callId) {
+      this.mapper.inlineFinal(callId, output);
+      this.session.emit({ type: "tool_result", id: `${callId}:result`, toolUseId: callId, output, isError: false });
+    }
+    if (entry.silent || !this.session.isLive()) return;
+    this.notices.push({ turn: r.status !== "stopped", content: inlineNoticeText({ id: taskId, toolUseId: callId ?? taskId, title: entry.title, result: r }) });
+    this.flushNotices();
+    // Nothing started a turn: clients drop `working`.
+    if (this.session.currentState() === "idle") this.session.setState("idle");
+  }
+
+  /**
+   * Delivers the queued end notices (GH-1075): while a turn runs they wait (finish() calls this again); a stopped one is held for the next prompt; the first other one
+   * starts a turn of its own, the next waits for that turn's end.
+   */
+  private flushNotices() {
+    while (this.notices.length && this.takesQueued()) {
+      const n = this.notices.shift()!;
+      if (!n.turn) this.held.push(n.content);
+      else return this.startNotice(n.content);
+    }
+  }
+
+  /** A turn that answers an end notice: a prompt of hidden parts only (OpenCode runs a turn for it; the web shows no prompt). */
+  private startNotice(text: string) {
+    const messageID = ascending("msg");
+    this.stopped = false;
+    this.sentAt = Infinity;
+    this.beginTurn();
+    this.turnPosted = false;
+    this.session.setState("running");
+    this.turnUsers.add(messageID);
+    void this.send(messageID, text, [], undefined, true).catch((err) => {
+      this.occurrence("prompt_failed", `Could not send the end notice of a background inline task: ${(err as Error).message}`, messageID);
+      this.toIdle();
+    });
+  }
+
+  /** `inline_task_output` (GH-1075): the progress of a running background run, or the result of one that ended less than an hour ago. */
+  inlineOutput(id: string): InlineTaskOutput | undefined {
+    const b = this.bgInline.get(id);
+    if (b) {
+      const c = b.col;
+      return { status: "running", title: b.title, model: c?.modelName(b.model) ?? b.model, turns: c?.turns ?? 0, tokens: c?.tokens() ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, durationMs: Date.now() - b.startedAt, steps: c?.stepLines() ?? [] };
+    }
+    const e = this.endedInline.get(id);
+    if (!e) return undefined;
+    if (Date.now() - e.at > INLINE_ENDED_KEEP_MS) return this.endedInline.delete(id), undefined;
+    const r = e.result;
+    return { status: r.status, title: e.title, model: r.model, turns: r.turns, tokens: r.tokens, durationMs: r.durationMs, steps: e.steps, result: r };
+  }
+
+  /** `inline_task_stop` (GH-1075): stops a running background run; its stopped notice goes with the next prompt. An ended one reports its status. */
+  inlineStop(id: string): { status: string; ended?: true } | undefined {
+    const b = this.bgInline.get(id);
+    if (b) {
+      b.stopRequested = true;
+      b.ac.abort();
+      return { status: "stopped" };
+    }
+    const e = this.inlineOutput(id);
+    return e && { status: e.status, ended: true };
+  }
+
+  /** Close and /clear: every background run stops and its end sends no notice. */
+  private stopBackground() {
+    this.notices = [];
+    for (const b of this.bgInline.values()) {
+      b.silent = true;
+      b.ac.abort();
+    }
+  }
+
+  /** Restore: background calls whose placeholder has no end ended with the daemon. Each card ends stopped; the model learns on the next prompt. */
+  private endOrphans() {
+    for (const o of this.mapper.inlineOrphans((id) => this.bgInline.has(id))) {
+      const result = inlineOrphan();
+      this.mapper.inlineFinal(o.callId, JSON.stringify(result));
+      this.session.emit({ type: "tool_result", id: `${o.callId}:result`, toolUseId: o.callId, output: JSON.stringify(result), isError: false });
+      this.held.push(inlineNoticeText({ id: o.taskId, toolUseId: o.callId, title: o.title, result }));
+    }
+  }
+
+  private runInline = async (spec: InlineSpec, hooks: InlineHooks, taskId?: string, bg?: BgInline1): Promise<InlineResult> => {
     const t0 = Date.now();
     const fallback = this.model !== "default" ? this.model : "default";
     const result = (r: Partial<InlineResult> & Pick<InlineResult, "status">, col?: InlineCollector): InlineResult => ({
@@ -778,22 +1048,30 @@ class OpenCodeSession implements EngineSession {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let onAbort: (() => void) | undefined;
     let callId: string | undefined;
+    const waiting = Symbol("inline");
     let messageID: string | undefined;
     try {
-      callId = await this.findInlineCall(hooks);
-      if (callId) this.inlineClaimed.add(callId);
+      this.inlineWaiting.add(waiting);
+      // A background run's call has completed with the placeholder that names the task id: matched by it only (two calls with equal input never swap).
+      callId = await findCall(() => (taskId ? this.mapper.inlineTaskCall(taskId) : this.mapper.runningCall(INLINE_TOOL, hooks.input, this.inlineClaimed, this.inlineWaiting.size === 1)));
+      if (callId) (this.inlineClaimed.add(callId), this.inlineWaiting.delete(waiting));
+      if (bg) bg.callId = callId;
       const model = await this.inlineModel(spec, hooks);
-      const agent = this.agentName();
+      const agent = await this.agentName();
       const own = await this.agentPermission(agent).catch(() => [] as Rule[]);
-      // The parent's mode, agent denials and "always" rules; no claude-ui or orchestration tools (modeBlock hides both without own rules): no recursion.
-      const permission = modeBlock(this.permissionMode, this.always, denialsOf(own), { agent, readOnly: this.readOnly(), ...(this.permissionMode === "config" && { config: own }) });
+      // The agent's rules, then the parent's mode, agent denials and "always" rules, applied to the granted tools only: no other tool, so no claude-ui or
+      // orchestration tool (no recursion).
+      const block = modeBlock(this.permissionMode, this.always, denialsOf(own), { agent, readOnly: this.readOnly(), ...(this.permissionMode === "config" && { config: own }), ...(this.permissionMode === "dontAsk" && { agentAsks: own.filter((a) => a.action === "ask") }) });
+      const permission = inlinePermission(spec, [...own, ...block]);
       const row = await this.server.request<{ id: string }>("/session", { method: "POST", directory: this.cwd, timeoutMs: 0, body: { parentID: this.id, title: `Inline: ${spec.title}`.slice(0, 80), permission } });
       childId = row.id;
       const collector = (col = new InlineCollector(childId));
-      if (callId) this.mapper.adopt(childId, callId);
+      if (bg) (bg.col = collector, (bg.childId = childId));
+      if (callId) (this.mapper.adopt(childId, callId), this.engine.onInline?.(childId, { sessionId: this.id, callId }));
       const outcome = new Promise<{ status: InlineResult["status"]; limit?: InlineResult["limit"]; error?: string }>((resolve) => {
         const end = (o: Parameters<typeof resolve>[0]) => resolve(o);
-        this.inlines.set(childId!, {
+        const cid = childId!;
+        const run: InlineRun1 = {
           ui: !!callId,
           notify: (e) => {
             collector.feed(e);
@@ -802,8 +1080,24 @@ class OpenCodeSession implements EngineSession {
             else if (collector.error) end({ status: "error", error: collector.error });
             else if (collector.idle) end({ status: "done" });
           },
-        });
-        timer = setTimeout(() => end({ status: "limit", limit: "time" }), INLINE_TIMEOUT_MS);
+          deny: (c) => collector.deny(c),
+          ...(hooks.input && { input: hooks.input }),
+          ...(taskId && { taskId }),
+          early: [],
+          attach: (c) => {
+            callId = c;
+            if (bg) bg.callId = c;
+            this.inlineWaiting.delete(waiting);
+            run.ui = true;
+            this.inlineClaimed.add(c);
+            this.mapper.adopt(cid, c);
+            if (onAbort) this.inlineStops.set(c, onAbort);
+            this.engine.onInline?.(cid, { sessionId: this.id, callId: c });
+            for (const e of run.early!.splice(0)) this.replay(e);
+          },
+        };
+        this.inlines.set(cid, run);
+        timer = setTimeout(() => end({ status: "limit", limit: "time" }), bg ? INLINE_BACKGROUND_TIMEOUT_MS : INLINE_TIMEOUT_MS);
         onAbort = () => end({ status: "stopped" });
         if (callId) this.inlineStops.set(callId, onAbort);
         if (hooks.signal.aborted) onAbort();
@@ -816,16 +1110,17 @@ class OpenCodeSession implements EngineSession {
         method: "POST",
         directory: this.cwd,
         timeoutMs: 0,
-        body: { messageID, ...(model && { model }), system: INLINE_SYSTEM, tools: inlineTools(spec), parts: [{ id: ascending("prt"), type: "text", text: spec.text }] },
+        body: { messageID, ...(model && { model }), system: INLINE_SYSTEM, parts: [{ id: ascending("prt"), type: "text", text: spec.text }] },
       });
       const end = await outcome;
       if (end.status !== "done" && end.status !== "error") await this.server.request(`/session/${childId}/abort`, { method: "POST", directory: this.cwd }).catch(() => undefined);
       let text = collector.text();
       if (!text && end.status === "done") text = lastAssistantText(await this.server.request<OpenCodeMessage[]>(`/session/${childId}/message`, { directory: this.cwd }).catch(() => []));
-      return result({ ...end, ...clip(text) }, collector);
+      return withDenials(result({ ...end, ...clip(text) }, collector), collector.denials.list());
     } catch (err) {
-      return result({ status: "error", error: (err as Error).message, ...(col && clip(col.text())) }, col);
+      return withDenials(result({ status: "error", error: (err as Error).message, ...(col && clip(col.text())) }, col), col?.denials.list() ?? []);
     } finally {
+      this.inlineWaiting.delete(waiting);
       if (timer) clearTimeout(timer);
       if (onAbort) hooks.signal.removeEventListener("abort", onAbort);
       if (childId) {
@@ -839,14 +1134,86 @@ class OpenCodeSession implements EngineSession {
     }
   };
 
-  /** The running `inline_task` call this run belongs to: the newest one with an equal input that no run took. Its event may come after the tool request, so it is awaited a moment. */
-  private async findInlineCall(hooks: InlineHooks) {
-    for (let i = 0; i < 20; i++) {
-      const id = this.mapper.runningCall(`mcp__${DAEMON_SERVER}__inline_task`, hooks.input, this.inlineClaimed);
-      if (id || i === 19) return id;
-      await new Promise((r) => setTimeout(r, 50));
+  /**
+   * Fork run (docs/spec.md "Fork runs"): a fork of this session (OpenCode's own fork route, cut at the running step: `forkAt`) runs the prompt with the
+   * history, foreground: the tool call returns when the fork's turn ended. Its parts show under the running `fork` call; permission asks go to this
+   * session's UI (`owns`). Ends at the fork's idle or error, a time limit or `hooks.signal`; no turn or token cap (the parent decided to fork).
+   */
+  forkRun = async (spec: ForkSpec, hooks: InlineHooks): Promise<ForkResult> => {
+    const t0 = Date.now();
+    const result = (r: Partial<ForkResult> & Pick<ForkResult, "status">, col?: InlineCollector): ForkResult => ({ text: "", filesChanged: col?.filesChanged() ?? [], durationMs: Date.now() - t0, ...r });
+    let forkId: string | undefined;
+    let col: InlineCollector | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let onAbort: (() => void) | undefined;
+    let callId: string | undefined;
+    let messageID: string | undefined;
+    let linked = false;
+    try {
+      callId = await findCall(() => this.mapper.runningFork(hooks.input, this.inlineClaimed));
+      if (callId) this.inlineClaimed.add(callId);
+      const agent = await this.agentName();
+      const own = await this.agentPermission(agent).catch(() => [] as Rule[]);
+      // The parent's mode, agent denials and "always" rules; no `task`, and the claude-ui and orchestration tools denied last (an "always" rule of the parent must not allow them again): a fork does not nest.
+      const permission = [...modeBlock(this.permissionMode, this.always, denialsOf(own), { agent, readOnly: this.readOnly(), ...(this.permissionMode === "config" && { config: own }), ...(this.permissionMode === "dontAsk" && { agentAsks: own.filter((a) => a.action === "ask") }) }), { permission: "task", pattern: "*", action: "deny" as const }, ...["claude-ui-*", "orchestration-*"].map((permission) => ({ permission, pattern: "*", action: "deny" as const }))];
+      const levels = this.effort !== "default" ? await this.engine.effortLevels(this.model, this.cwd) : [];
+      const point = await forkAt(this.server, { id: this.id, cwd: this.cwd }, "A fork");
+      if ("unavailable" in point) return result({ status: "error", error: point.unavailable });
+      forkId = point.id;
+      await this.server.request(`/session/${forkId}`, { method: "PATCH", directory: this.cwd, body: { title: `Fork: ${spec.description}`.slice(0, 80), permission } });
+      // Without a call to hang under (or when the PATCH failed) the fork is deleted below instead of kept: it has no link, so it would list as a session without rules.
+      if (callId) {
+        this.engine.onFork?.(forkId, { sessionId: this.id, callId, prefix: point.prefix });
+        linked = true;
+        this.mapper.adopt(forkId, callId);
+      }
+      const collector = (col = new InlineCollector(forkId));
+      const outcome = new Promise<{ status: ForkResult["status"]; limit?: ForkResult["limit"]; error?: string }>((resolve) => {
+        this.inlines.set(forkId!, {
+          ui: !!callId,
+          notify: (e) => {
+            collector.feed(e);
+            if (collector.error) resolve({ status: "error", error: collector.error });
+            else if (collector.idle) resolve({ status: "done" });
+          },
+        });
+        timer = setTimeout(() => resolve({ status: "limit", limit: "time" }), INLINE_TIMEOUT_MS);
+        onAbort = () => resolve({ status: "stopped" });
+        if (callId) this.inlineStops.set(callId, onAbort);
+        if (hooks.signal.aborted) onAbort();
+        else hooks.signal.addEventListener("abort", onAbort, { once: true });
+      });
+      messageID = ascending("msg");
+      this.mapper.own.add(messageID);
+      await this.server.streamReady();
+      const [providerID, ...rest] = this.model.split("/");
+      // A Stop that came while the fork was made sends no prompt.
+      if (!hooks.signal.aborted) await this.server.request(`/session/${forkId}/prompt_async`, {
+        method: "POST",
+        directory: this.cwd,
+        timeoutMs: 0,
+        body: { messageID, agent, ...(this.effort !== "default" && levels.includes(this.effort as EffortLevel) && { variant: this.effort }), ...(this.model !== "default" && rest.length && { model: { providerID, modelID: rest.join("/") } }), parts: [{ id: ascending("prt"), type: "text", text: `${FORK_PREAMBLE}\n\n${spec.prompt}` }] },
+      });
+      const end = await outcome;
+      if (end.status !== "done" && end.status !== "error") await this.server.request(`/session/${forkId}/abort`, { method: "POST", directory: this.cwd }).catch(() => undefined);
+      let text = collector.text();
+      if (!text && end.status === "done") text = lastAssistantText(await this.server.request<OpenCodeMessage[]>(`/session/${forkId}/message`, { directory: this.cwd }).catch(() => []));
+      return result({ ...end, ...clip(text) }, collector);
+    } catch (err) {
+      return result({ status: "error", error: (err as Error).message, ...(col && clip(col.text())) }, col);
+    } finally {
+      if (timer) clearTimeout(timer);
+      if (onAbort) hooks.signal.removeEventListener("abort", onAbort);
+      if (forkId) {
+        this.inlines.delete(forkId);
+        this.mapper.release(forkId);
+        if (!linked) await this.server.request(`/session/${forkId}`, { method: "DELETE", directory: this.cwd }).catch(() => undefined);
+      }
+      if (callId) this.inlineStops.delete(callId);
+      for (const id of this.inlineClaimed) if (!this.mapper.isRunning(id)) this.inlineClaimed.delete(id);
+      if (messageID) this.mapper.own.delete(messageID);
     }
-  }
+  };
 
   /** Model of the child: the input, else setting `openCodeModel`, else OpenCode's `small_model`, else the parent's (none: OpenCode's default). */
   private async inlineModel(spec: InlineSpec, hooks: InlineHooks) {
@@ -858,7 +1225,11 @@ class OpenCodeSession implements EngineSession {
   }
 
   async interrupt() {
-    if (this.session.currentState() === "idle") return;
+    if (this.session.currentState() === "idle") {
+      // Only background subagents run (GH-1014): OpenCode aborts them with the idle parent; their cards end as stopped with their events.
+      if (this.mapper.backgroundRunning()) await this.abort();
+      return;
+    }
     this.stopped = true;
     this.setRetry(undefined); // OpenCode waits no more for the retry once the abort reaches it; the line goes at once
     const ways = this.stops.stop();
@@ -891,6 +1262,14 @@ class OpenCodeSession implements EngineSession {
   /** The turn a Stop hit still runs here. */
   private stoppedShows() {
     return this.session.currentState() !== "idle" && this.turnStop < this.stops.count;
+  }
+
+  /**
+   * An ask of a stopped turn (OpenCode's loop unwinds after the abort answered) or of a stopped prompt that reached OpenCode late: rejected at once like the asks
+   * the Stop found (interrupt()). A card would stay pending after the turn ended, nobody could answer it, and it would hold every restart of OpenCode (openCodeHeld()).
+   */
+  private afterStop() {
+    return this.stoppedShows() || this.hiding();
   }
 
   /** OpenCode's events of the session are a stopped prompt's (quiet), not a turn shown here. */
@@ -951,7 +1330,7 @@ class OpenCodeSession implements EngineSession {
   private async followAgent(agent: unknown) {
     if (typeof agent !== "string") return;
     const list = await this.engine.agents(this.cwd).catch(() => []);
-    if (primaryAgents(list).some((a) => a.name === agent) && agent !== this.agentName()) await this.setAgent(agent).catch(() => {});
+    if (primaryAgents(list).some((a) => a.name === agent) && agent !== this.agentNow()) await this.setAgent(agent).catch(() => {});
   }
 
   /** One event of the server for this session or one of its subagent sessions. */
@@ -959,17 +1338,34 @@ class OpenCodeSession implements EngineSession {
     const p = payload.properties;
     const sid = p.sessionID ?? p.part?.sessionID ?? p.info?.sessionID ?? p.info?.id;
     const root = sid === this.id;
+    // Before the filters below: a step's files changed on disk whatever the card shows (a stopped prompt that reached OpenCode late, an inline run without a call).
+    if (payload.type === "message.part.updated" && p.part?.type === "patch") this.recordPatch(p.part as PatchPart);
     const inline = sid && sid !== this.id ? this.inlines.get(sid) : undefined;
     if (inline) {
       inline.notify(payload);
-      // A run without a call to hang under shows nothing; its permission asks still reach the user.
-      if (!inline.ui && ["message.updated", "message.part.updated", "message.part.delta", "todo.updated"].includes(payload.type)) return;
+      // A run without a call to hang under shows nothing yet (its newest events wait for the call); its permission asks still reach the user.
+      if (!inline.ui && ["message.updated", "message.part.updated", "message.part.delta", "todo.updated"].includes(payload.type)) {
+        if (inline.early) (inline.early.push(payload), inline.early.length > EARLY_EVENTS && inline.early.shift());
+        return;
+      }
+    }
+    // A background task's child ended (GH-1014): its card ends, and the session stops showing as working once nothing else runs.
+    if (!root && sid && (payload.type === "session.idle" || payload.type === "session.error")) {
+      const aborted = payload.type === "session.error" && p.error?.name === "MessageAbortedError";
+      const card = this.mapper.childEnded(sid, payload.type === "session.idle" ? "done" : aborted ? "stopped" : "error", Date.now());
+      this.emitAll(card);
+      // Its pending asks are void: nobody runs the call any more.
+      if (this.mapper.backgroundEnded(sid)) for (const [id, r] of [...this.reqs]) if (r.sessionId === sid && this.session.pendingRequest(id)) (this.reqs.delete(id), this.session.cancel(id, ENDED_SUBAGENT));
+      if (card.length && this.session.currentState() === "idle") this.session.setState("idle");
+      return;
     }
     switch (payload.type) {
       case "message.updated": {
         const info = p.info;
         // plan_exit "Yes" (agent build), or another agent chosen in OpenCode's own UI: follow it. Hidden agents (compaction, title) never match.
-        if (root && info.role === "user" && !this.mapper.own.has(info.id) && info.agent !== this.agentName() && !this.following) {
+        // Only a message created after the last agent choice: a late update of an earlier one (its summary after the turn) is no new choice (GH-905).
+        // Both clocks are this machine's (OpenCode runs beside the daemon); a message without a time is followed.
+        if (root && info.role === "user" && !this.mapper.own.has(info.id) && info.agent !== this.agentNow() && !this.following && (info.time?.created ?? Infinity) > this.chosenAt) {
           this.following = true;
           void this.followAgent(info.agent).finally(() => (this.following = false));
         }
@@ -1024,6 +1420,7 @@ class OpenCodeSession implements EngineSession {
           return this.session.emit({ type: "turn_interrupted", id: `interrupted:${ascending("msg")}` });
         }
         this.failed = true;
+        this.limit = limitOfApiError(p.error, Date.now());
         // One warning per turn, in its own place: the id is the turn's assistant message (the history shows the same one after a restore), else the turn's.
         const key = errorKey(p.error);
         if (this.errorKeys.has(key)) return;
@@ -1041,13 +1438,50 @@ class OpenCodeSession implements EngineSession {
       }
     }
   }
+  /** The `patch` parts already read (part events repeat). */
+  private readonly patched = new Set<string>();
+  /** A step of the agent changed files: the content they had before goes to Local history (opencode-snapshot.ts). Async, never blocks the event pump. */
+  private recordPatch(part: PatchPart) {
+    const onEdit = this.opts.onFileEdit;
+    if (!onEdit || !part.id || this.patched.has(part.id)) return;
+    if (this.patched.size >= 5000) this.patched.clear();
+    this.patched.add(part.id);
+    void contentBefore(this.engine.snapshots, this.cwd, this.id, part).then((list) => list.forEach(([path, before]) => onEdit(path, before)), () => {});
+  }
   private emitAll(parts: ReturnType<OpenCodeMapper["part"]>) {
     for (const part of parts) this.session.emit(part);
+    if (parts.some((p) => p.type === "tool_call" && p.tool === INLINE_TOOL)) this.lateClaims();
+  }
+  /** A new `inline_task` call: a run that found none yet takes it. */
+  private lateClaims() {
+    for (const run of this.inlines.values()) {
+      if (run.ui || !run.attach) continue;
+      const id = run.taskId ? this.mapper.inlineTaskCall(run.taskId) : this.mapper.runningCall(INLINE_TOOL, run.input, this.inlineClaimed, this.inlineWaiting.size === 1);
+      if (id) run.attach(id);
+    }
+  }
+  /** An event of an inline run that waited for its call, shown now (the run's collector read it already). */
+  private replay(e: Payload) {
+    const p = e.properties;
+    if (e.type === "message.updated") this.emitAll(this.mapper.message(p.info));
+    else if (e.type === "message.part.updated") this.emitAll(this.mapper.part(p.part));
+    else if (e.type === "message.part.delta" && p.field === "text") this.emitAll(this.mapper.delta(p.partID, p.delta));
+    else if (e.type === "todo.updated") this.session.emit(this.mapper.todos(p.sessionID, p.todos as OpenCodeTodo[]));
   }
 
   private askPermission(e: PermissionAsked) {
     // `reqs` without a pending request: the worker_start card is being made.
     if (this.session.pendingRequest(e.id) || this.reqs.has(e.id)) return;
+    // A stopped background subagent's ask stays listed in OpenCode: nobody waits for it (GH-1014).
+    if (this.mapper.backgroundEnded(e.sessionID)) return;
+    if (this.afterStop()) return (this.reqs.set(e.id, { kind: "permission", permission: e.permission, callId: e.tool?.callID }), this.answerPermission(e.id, { kind: "interrupt" }));
+    // Don't ask: the block has no ask rule, so a request is one the rules missed (a tool OpenCode asks for by default, a subagent's session): refused at once, no card.
+    if (this.permissionMode === "dontAsk") {
+      const card = e.tool?.callID && this.mapper.deny(e.tool.callID);
+      if (card) this.session.emit(card);
+      if (e.tool?.callID) this.denyInline(e.tool.callID);
+      return this.post(`/permission/${e.id}/reply`, { reply: "reject", message: DONT_ASK });
+    }
     const call = e.tool?.callID ? this.mapper.call(e.tool.callID) : undefined;
     const mapped = call?.type === "tool_call" ? call : undefined;
     // The ask can come before the call has its input (the call is still pending): the permission's own metadata then names it (bash: the command).
@@ -1062,7 +1496,11 @@ class OpenCodeSession implements EngineSession {
       : e.always?.length && !start
         ? [{ type: "addRules", rules: e.always.map((ruleContent) => ({ toolName: tool, ruleContent })), behavior: "allow", destination: "session" }]
         : [];
-    this.reqs.set(e.id, { kind: "permission", permission: e.permission, always: edit || start ? undefined : e.always, callId: e.tool?.callID });
+    this.reqs.set(e.id, { kind: "permission", permission: e.permission, always: edit || start ? undefined : e.always, callId: e.tool?.callID, sessionId: e.sessionID });
+    // A background subagent asks while the main agent is idle: the card names it.
+    const background = this.mapper.backgroundOf(e.sessionID);
+    // The same for a background inline run (GH-1075).
+    const bgRun = [...this.bgInline.values()].find((b) => b.childId === e.sessionID);
     const input: Record<string, unknown> = mapped && Object.keys(mapped.input as object).length ? (mapped.input as Record<string, unknown>) : { ...(!mapped && { patterns: e.patterns ?? [] }), ...fallback.input };
     const part = {
       type: "permission_request" as const,
@@ -1071,34 +1509,38 @@ class OpenCodeSession implements EngineSession {
       toolUseId: e.tool?.callID ?? e.id,
       tool,
       input,
-      ...(!mapped && { title: `OpenCode asks to use ${e.permission}: ${(e.patterns ?? []).join(", ")}` }),
+      ...(background ? { title: `Background subagent "${background.description}" asks to use ${tool}` } : bgRun ? { title: `Background inline task "${bgRun.title}" asks to use ${tool}` } : !mapped && { title: `OpenCode asks to use ${e.permission}: ${(e.patterns ?? []).join(", ")}` }),
       noEdit: true as const,
       suggestions,
       settled: false,
       at: Date.now(),
     };
     const reply = (r: Reply) => this.answerPermission(e.id, r);
-    // The claude-ui tools that ask (terminal_run): the card title names the terminal and the command; "always" suggestions stay.
-    if (tool.startsWith(`mcp__${DAEMON_SERVER}__`)) {
-      void Promise.resolve(this.opts.permissionCard?.(this.id, tool, input, { name: DAEMON_SERVER, source: "sdk" }))
-        .catch(() => undefined)
-        .then((card) => this.reqs.has(e.id) && this.session.request({ part: { ...part, ...(card && { title: card.title }) }, reply }));
-      return;
-    }
-    if (!start) return this.session.request({ part, reply });
-    // Over a limit: no card, the call runs and the tool repeats the refusal (orchestration.ts preflight).
-    if (this.opts.preflight?.(this.id, tool, input, ORCHESTRATION) !== undefined) return (this.reqs.delete(e.id), this.post(`/permission/${e.id}/reply`, { reply: "once" }));
-    // shortcut: noEdit, so the card's input (the inherited mode pinned) is not sent; the handler reads the coordinator's mode when it runs.
-    void Promise.resolve(this.opts.permissionCard?.(this.id, tool, input, ORCHESTRATION))
-      .catch(() => undefined)
-      .then((card) => this.reqs.has(e.id) && this.session.request({ part: { ...part, ...(card && { title: card.title }) }, onAllow: card?.onAllow, reply }));
+    // The claude-ui tools that ask (terminal_run) and worker_start: their cards ("always" suggestions stay for the claude-ui ones).
+    // shortcut: noEdit, so the worker card's input (the inherited mode pinned) is not sent; the handler reads the coordinator's mode when it runs.
+    const daemonCard = showDaemonCard({
+      opts: this.opts,
+      id: this.id,
+      tool,
+      input,
+      pending: () => this.reqs.has(e.id),
+      show: (title, onAllow) => this.session.request({ part: { ...part, ...(title !== undefined && { title }) }, onAllow, reply }),
+      allowOnce: () => (this.reqs.delete(e.id), this.post(`/permission/${e.id}/reply`, { reply: "once" })),
+    });
+    if (!daemonCard) this.session.request({ part, reply });
   }
 
   private askQuestion(e: QuestionAsked) {
-    if (this.session.pendingRequest(e.id)) return;
+    if (this.session.pendingRequest(e.id) || this.session.detachedQuestion(e.id)) return;
     const questions: Question[] = e.questions.map((q) => ({ question: q.question, header: q.header, options: q.options.map((o) => ({ label: o.label, description: o.description })), multiSelect: q.multiple ?? false }));
     this.reqs.set(e.id, { kind: "question", questions });
+    if (this.afterStop()) return this.answerQuestion(e.id, { kind: "interrupt" });
     this.session.request({ part: { type: "question", id: e.id, requestId: e.id, toolUseId: e.tool?.callID ?? e.id, questions, settled: false, at: Date.now() }, reply: (r) => this.answerQuestion(e.id, r) });
+  }
+
+  /** Call `callId` was denied: the inline run it belongs to lists it (the others do not know the call). */
+  private denyInline(callId: string) {
+    for (const run of this.inlines.values()) run.deny?.(callId);
   }
 
   private post(path: string, body: unknown) {
@@ -1110,7 +1552,10 @@ class OpenCodeSession implements EngineSession {
     this.reqs.delete(id);
     if (!req) return;
     const path = `/permission/${id}/reply`;
-    const denied = () => req.callId && this.mapper.deny(req.callId);
+    const denied = () => {
+      if (req.callId) this.denyInline(req.callId);
+      return req.callId && this.mapper.deny(req.callId);
+    };
     switch (r.kind) {
       case "allow":
         if (r.decision === "allow") return this.post(path, { reply: "once" });
@@ -1140,20 +1585,28 @@ class OpenCodeSession implements EngineSession {
       const answers = req.questions!.map((q) => (r.answers[q.question] === undefined ? [] : (r.choices?.[q.question] ?? (q.multiSelect ? splitLabels(r.answers[q.question]!, q.options.map((o) => o.label)) : [r.answers[q.question]!]))));
       return this.post(`/question/${id}/reply`, { answers });
     }
+    // A coordinator question: OpenCode gets the detached text as the answer (a reject would stop its loop); the user answers the card later.
+    if (r.kind === "detach") return this.post(`/question/${id}/reply`, { answers: req.questions!.map(() => [r.message]) });
     if (r.kind !== "cancel" || r.message !== ANSWERED) this.post(`/question/${id}/reject`, {});
   }
 
+  private saving: Promise<void> = Promise.resolve();
   /** "Always allow" of a permission other than edit: the patterns join the session ruleset (and survive restarts). */
   private persist(permission: string, patterns: string[]) {
-    const rules = patterns.map((pattern): Rule => ({ permission, pattern, action: "allow" }));
+    const rules = patterns.map((pattern): Rule => ({ permission, pattern, action: "allow" })).filter((r, i, all) => all.findIndex((o) => o.pattern === r.pattern) === i && !this.always.some((a) => a.permission === r.permission && a.pattern === r.pattern && a.action === r.action));
+    if (!rules.length) return;
     this.always.push(...rules);
-    // A fresh always section with every rule, then the denials again: the new rule must not beat them (GH-705).
+    const always = [...this.always];
+    // OpenCode appends: only the new rules go in a fresh always section (the earlier ones stay in the session), then the denials again over every always rule: the new rule must not beat them (GH-705). Saves are sent one after another.
     const write = async () => {
-      const always = [...this.always];
-      const permission = [marker("always"), ...always, ...denialTail(always, denialsOf(await this.agentPermission(this.agentName())), this.readOnly())];
+      const permission = [marker("always"), ...rules, ...denialTail(always, denialsOf(await this.agentPermission(await this.agentName())), this.readOnly())];
       await this.server.request(`/session/${this.id}`, { method: "PATCH", directory: this.cwd, body: { permission } });
     };
-    void write().catch((err) => this.occurrence("persist_failed", `Could not save the rule: ${(err as Error).message}`));
+    this.saving = this.saving.then(write).catch((err) => {
+      // Not saved: forget the rules, so the next Always allow of the same call saves it again.
+      this.always = this.always.filter((a) => !rules.includes(a));
+      this.occurrence("persist_failed", `Could not save the rule: ${(err as Error).message}`);
+    });
   }
 
   /**
@@ -1177,7 +1630,7 @@ class OpenCodeSession implements EngineSession {
     void this.afterStale().then((go) => {
       if (!go) return void done();
       this.server
-        .request(`/session/${this.id}/shell`, { method: "POST", directory: this.cwd, timeoutMs: 0, body: { messageID, command, agent: this.agentName(), ...(this.model !== "default" && model.length > 1 && { model: { providerID: model[0], modelID: model.slice(1).join("/") } }) } })
+        .request(`/session/${this.id}/shell`, { method: "POST", directory: this.cwd, timeoutMs: 0, body: { messageID, command, agent: this.agentNow(), ...(this.model !== "default" && model.length > 1 && { model: { providerID: model[0], modelID: model.slice(1).join("/") } }) } })
         .then(done, (err) => {
           done();
           this.occurrence("shell_failed", `Could not run the command in OpenCode: ${(err as Error).message}`);
@@ -1188,11 +1641,18 @@ class OpenCodeSession implements EngineSession {
   }
   subscribed() {}
   beforeStateEvent() {}
-  idle() {}
+  /**
+   * The session went idle (a request was answered, a turn ended): end notices that waited for it go now. Deferred: Session calls this inside
+   * setState("idle"), i.e. inside toIdle(), and a notice turn begun there would reset the ending turn's limit, abort and turnEnd before finish() reads them.
+   */
+  idle() {
+    queueMicrotask(() => this.flushNotices());
+  }
   bashCwdPinned = () => false;
   /** Stop agent: aborts the child session of the task call. */
   stopSubagent = async (callId: string) => {
     const inline = this.inlineStops.get(callId);
+    for (const b of this.bgInline.values()) if (b.callId === callId) b.stopRequested = true;
     if (inline) return inline(), true; // the run aborts its child and ends as stopped
     const child = this.mapper.childOf(callId);
     if (!child) return false;
@@ -1211,7 +1671,7 @@ class OpenCodeSession implements EngineSession {
     const all = cut < 0 ? stored : stored.slice(0, cut);
     const at = all.findIndex((m) => m.info.id === id && m.info.role === "user");
     if (at < 0) throw new Error("unknown message");
-    const diffs = all.slice(at).flatMap((m) => (m.info.role === "user" ? (m.info.summary?.diffs ?? []) : []));
+    const diffs = all.slice(at).flatMap((m) => (m.info.role === "user" && typeof m.info.summary === "object" ? (m.info.summary.diffs ?? []) : []));
     const filesChanged = [...new Set(diffs.map((d) => d.file))];
     // The revert restores files and conversation together (no variant of either), so only `both`, or `conversation` when no file changed.
     const preview: RewindPreview = { filesChanged, insertions: diffs.reduce((n, d) => n + d.additions, 0), deletions: diffs.reduce((n, d) => n + d.deletions, 0), conversation: true, modes: filesChanged.length ? ["both"] : ["conversation"] };
@@ -1221,6 +1681,8 @@ class OpenCodeSession implements EngineSession {
   /** OpenCode revert to before the user message `id`; the messages stay stored, the mark hides them until the next prompt removes them. */
   rewind = async (id: string, mode: RewindMode) => {
     if (this.session.currentState() !== "idle") throw new Error("Stop the turn first");
+    // A background inline run writes files and reports into this conversation: a rewind under it would restore files it then changes (as the Claude engine).
+    if (this.bgInline.size) throw new Error("A background inline task is running: stop it first (Stop on its card), then rewind.");
     const { all, at, preview } = await this.rewindPlan(id);
     if (!preview.modes!.includes(mode)) throw new Error(`OpenCode rewinds ${preview.modes![0] === "both" ? "code and conversation together" : "the conversation only"}`);
     const before = this.revertAt;
@@ -1233,6 +1695,7 @@ class OpenCodeSession implements EngineSession {
   };
   sync = async () => {};
   close = async () => {
+    this.stopBackground();
     this.engine.remove(this);
     this.engine.mcp?.drop(this.id);
     // The disconnect reads the folder's MCP state too: never cut off, and close does not wait for it.
@@ -1246,22 +1709,100 @@ class OpenCodeSession implements EngineSession {
   externalTurnRunning = () => false;
   untitled = () => false;
   bashRunning = () => this.shellRun;
-  working = () => false;
-  takesQueued = () => this.session.currentState() === "idle" && this.session.pendingCount() === 0;
+  /** A background subagent (task with `background`) still runs: the session shows as working while it is idle. */
+  working = () => this.mapper.backgroundRunning() || this.bgInline.size > 0;
+  takesQueued = () => this.session.currentState() === "idle" && this.session.pendingCount() === 0 && !this.compactingInPlace;
+
+  /** A quick compact in place runs (`compactInPlace`): prompts wait in the queue. */
+  private compactingInPlace = false;
+  quickCompacting = () => this.compactingInPlace;
+  /** A background subagent does not block it: the server runs on and the subagent reports to the same session (`quickCompactKeepsTasks`). */
+  compactBlock = () => (this.compactingInPlace ? "Quick compact running" : this.idleBlock());
+  private idleBlock = () => (this.session.currentState() !== "idle" || this.session.pendingCount() || this.shellRun ? "Turn running" : undefined);
+  /**
+   * Quick compact in place (docs/spec.md "Quick compact"): the queue is locked while `prepare` builds the digest; `append` writes it into OpenCode's database
+   * (quick-compact-opencode-db.ts; the server keeps running and sends no event for it), then the `compaction` part is emitted here. The digest's files get an
+   * always-allow rule, as a new-session quick compact's do.
+   */
+  async compactInPlace(prepare: () => Promise<CompactPlan | undefined>): Promise<boolean> {
+    const busy = (reason: string) => Object.assign(new Error(reason), { code: "quick_compact_busy" });
+    const block = this.compactBlock();
+    if (block) throw busy(block);
+    this.setCompacting(true);
+    try {
+      const plan = await prepare();
+      if (!plan) return false;
+      const late = this.idleBlock();
+      if (late) throw busy(late);
+      const rows = await plan.append();
+      this.revertAt = undefined;
+      this.session.emit({ type: "compaction", id: rows.summary, trigger: "manual", summary: plan.digest });
+      if (this.usage && plan.tokens !== undefined) {
+        const input = Math.round(plan.tokens);
+        this.usage = { ...this.usage, tokens: { input, output: 0, reasoning: 0, cache: { read: 0, write: 0 } } };
+        void this.emitUsage();
+      }
+      const digestFiles = join(configDir(), "quick-compact", "*");
+      if (!this.always.some((r) => r.permission === "external_directory" && r.pattern === digestFiles)) this.persist("external_directory", [digestFiles]);
+      return true;
+    } finally {
+      this.setCompacting(false);
+      // Queued prompts and worker notices start now: the state event kicks the queue.
+      this.session.setState(this.session.currentState());
+    }
+  }
+  private setCompacting(on: boolean) {
+    this.compactingInPlace = on;
+    this.session.emit({ type: "quick_compact", id: "quick_compact", running: on });
+  }
 }
 
 class OpenCodeEngineImpl implements Engine {
   readonly name = "opencode" as const;
+  readonly support = OPENCODE_SUPPORT;
   readonly capabilities = OPENCODE_CAPABILITIES;
   private readonly sessions = new Set<OpenCodeSession>();
   private unsubscribe: (() => void) | undefined;
   private readonly providerLists = new Map<string, Promise<ProviderList>>();
+  /** Names of the daemon's own MCP servers attached to OpenCode (`mcpName()`): the MCP servers dialog leaves them out. */
+  readonly attached = new Set<string>();
+  /** Set by the catalogue: makes the session a /clear hands over to. */
+  createHeir?: CreateHeir;
 
   constructor(
     readonly server: OpenCodeServer,
     readonly onTitle?: (id: string, title: string) => void,
     readonly mcp?: OpenCodeMcpRoute,
+    readonly visualizeOn?: () => boolean,
+    /** A Fork run made its fork session: the link is saved (hidden from the list, deleted with the parent, restored under the call). */
+    readonly onFork?: (forkId: string, link: { sessionId: string; callId: string; prefix: number }) => void,
+    readonly forksOf?: (id: string) => ForkLink[],
+    /** An inline task matched its call: its link is saved (sessions.json `inlineOf`). */
+    readonly onInline?: (inlineId: string, link: { sessionId: string; callId: string; denied?: string[] }) => void,
+    readonly inlinesOf?: (id: string) => InlineLink[],
   ) {}
+
+  /** OpenCode's snapshot store: the data folder, and `projectID` and `worktree` per folder (cached; a failed read is not). */
+  readonly snapshots: SnapshotSource = (() => {
+    const projects = new Map<string, Promise<{ projectID: string; worktree: string }>>();
+    return {
+      data: () => this.server.dataDir(),
+      project: (cwd, sessionId) => {
+        const key = `${sessionId}\0${cwd}`;
+        let hit = projects.get(key);
+        if (!hit) {
+          hit = (async () => {
+            const [row, path] = await Promise.all([this.server.request<{ projectID: string }>(`/session/${sessionId}`, { directory: cwd }), this.server.request<{ worktree: string }>("/path", { directory: cwd })]);
+            if (!row?.projectID || !path?.worktree) throw new Error("no project id or worktree");
+            return { projectID: row.projectID, worktree: path.worktree };
+          })();
+          projects.set(key, hit);
+          hit.catch(() => projects.delete(key));
+        }
+        return hit.then((v) => v, () => undefined);
+      },
+    };
+  })();
 
   permissionModes = (o: { allowBypass?: boolean; supportsAuto?: boolean }) => permissionModesFor({ ...o, modes: OPENCODE_PERMISSION_MODES });
 
@@ -1277,7 +1818,7 @@ class OpenCodeEngineImpl implements Engine {
         const sid: string | undefined = p.sessionID ?? p.part?.sessionID ?? p.info?.sessionID ?? p.info?.id;
         if (sid) for (const o of this.sessions) if (o.owns(sid)) o.event(payload);
       },
-      resync: () => (this.commandLists.clear(), this.agentLists.clear(), this.sessions.forEach((o) => void o.resync())),
+      resync: () => (this.commandLists.clear(), this.agentLists.clear(), this.defaults.clear(), this.sessions.forEach((o) => void o.resync())),
     });
   }
   remove(s: OpenCodeSession) {
@@ -1286,6 +1827,39 @@ class OpenCodeEngineImpl implements Engine {
   }
 
   private agentLists = new Map<string, { at: number; list: Promise<OpenCodeAgent[]> }>();
+  private defaults = new Map<string, { at: number; name: Promise<string> }>();
+  /** The last known default agent per folder: the synchronous reads (session info) use it until the first `defaultAgent` answers. */
+  private defaultKnown = new Map<string, string>();
+  defaultAgentKnown = (cwd: string) => this.defaultKnown.get(cwd) ?? "build";
+  /**
+   * The agent OpenCode runs a prompt as when none is chosen: the config's `default_agent` when it is a visible primary agent, else `build`, else the
+   * first primary agent, else `build`. Cached with the agent list (60 s); a failed `GET /config` or `GET /agent` falls back without a notice.
+   */
+  defaultAgent(cwd: string): Promise<string> {
+    const hit = this.defaults.get(cwd);
+    if (hit && Date.now() - hit.at < 60_000) return hit.name;
+    const name = (async () => {
+      let failed = false;
+      const primary = primaryAgents(await this.agents(cwd).catch(() => ((failed = true), [])));
+      const configured = (await this.server.request<{ default_agent?: string }>("/config", { directory: cwd }).catch(() => undefined))?.default_agent;
+      const pick = primary.find((a) => a.name === configured)?.name ?? primary.find((a) => a.name === "build")?.name ?? primary[0]?.name ?? "build";
+      if (failed) this.defaults.delete(cwd);
+      else this.defaultKnown.set(cwd, pick);
+      return pick;
+    })();
+    this.defaults.set(cwd, { at: Date.now(), name });
+    return name;
+  }
+  /** The primary agents of a folder, the default agent first (the chooser preselects the first). */
+  async primaryFirst(cwd: string): Promise<OpenCodeAgent[]> {
+    const [list, first] = [primaryAgents(await this.agents(cwd)), await this.defaultAgent(cwd)];
+    return [...list.filter((a) => a.name === first), ...list.filter((a) => a.name !== first)];
+  }
+  /** The primary agents (default first) and the subagents of a folder, from the one cached `GET /agent`. */
+  async agentSets(cwd: string): Promise<{ primary: OpenCodeAgent[]; subagents: OpenCodeAgent[] }> {
+    const primary = await this.primaryFirst(cwd);
+    return { primary, subagents: subagents(await this.agents(cwd)) };
+  }
   /** `GET /agent` of a folder (project agents differ per folder), cached 60 s; dropped when the server restarts. */
   agents(cwd: string): Promise<OpenCodeAgent[]> {
     const hit = this.agentLists.get(cwd);
@@ -1374,6 +1948,10 @@ class OpenCodeEngineImpl implements Engine {
   private commandLists = new Map<string, { at: number; list: Promise<SlashCommand[]> }>();
   /** `GET /command` of a folder (built-ins, project and user commands, MCP prompts, skills), cached 60 s; dropped when the server restarts. */
   commands(cwd: string): Promise<SlashCommand[]> {
+    return this.serverCommands(cwd).then((l) => withVisualize(l, !!this.visualizeOn?.()));
+  }
+  /** The list of `commands` without the daemon's `/visualize` (it follows the setting per call, this list is cached). */
+  serverCommands(cwd: string): Promise<SlashCommand[]> {
     const hit = this.commandLists.get(cwd);
     if (hit && Date.now() - hit.at < 60_000) return hit.list;
     // Waits for OpenCode's MCP load of the folder: never cut off (see brokenState); a broken folder is reloaded and read once more.
@@ -1387,15 +1965,28 @@ class OpenCodeEngineImpl implements Engine {
   }
   dropLimits = () => this.providerLists.clear();
 
-  /** The rules `POST /session` gets for a new session in `mode` (`plan` = agent plan, mode default), else as agent `agent`. */
-  block = async (mode: PermissionMode, cwd: string, agent = "build"): Promise<Rule[]> => {
-    const as = mode === "plan" ? "plan" : agent;
+  /** The agent each new session's create block was written for, until its OpenCodeSession takes it. */
+  private created = new Map<string, string>();
+  createdAs = (id: string) => {
+    const agent = this.created.get(id);
+    this.created.delete(id);
+    return agent;
+  };
+  noteCreated = (id: string, rules: readonly Rule[]) => {
+    const agent = agentOf(rules);
+    if (agent) this.created.set(id, agent);
+  };
+  /** The rules `POST /session` gets for a new session in `mode` (`plan` = agent plan, mode default), else as agent `agent` (none: OpenCode's default agent). */
+  block = async (mode: PermissionMode, cwd: string, agent?: string, always: Rule[] = []): Promise<Rule[]> => {
+    // The list first: a folder whose agents cannot be read fails the create (the rules cannot be known), the default agent then reuses the list.
     const known = await this.agents(cwd);
-    return modeBlock(mode === "plan" ? "default" : mode, [], denialsOf(known.find((a) => a.name === as)?.permission ?? []), { agent: as });
+    const as = mode === "plan" ? "plan" : (agent ?? (await this.defaultAgent(cwd)));
+    const own = known.find((a) => a.name === as)?.permission ?? [];
+    return modeBlock(mode === "plan" ? "default" : mode, always, denialsOf(own), { agent: as, ...(mode === "dontAsk" && { agentAsks: own.filter((a) => a.action === "ask") }) });
   };
 }
 
 /** The daemon's `/opencode-mcp` route (server.ts): its URL (undefined while the daemon does not listen), the bearer token of a session (made on first use), dropped at close. */
 export type OpenCodeMcpRoute = { url: () => string | undefined; token: (id: string, server: McpServerKey) => string; drop: (id: string) => void };
 export type OpenCodeEngine = OpenCodeEngineImpl;
-export const createOpenCodeEngine = (server: OpenCodeServer, o: { onTitle?: (id: string, title: string) => void; mcp?: OpenCodeMcpRoute } = {}): OpenCodeEngine => new OpenCodeEngineImpl(server, o.onTitle, o.mcp);
+export const createOpenCodeEngine = (server: OpenCodeServer, o: { onTitle?: (id: string, title: string) => void; mcp?: OpenCodeMcpRoute; visualizeOn?: () => boolean; onFork?: (forkId: string, link: { sessionId: string; callId: string; prefix: number }) => void; forksOf?: (id: string) => ForkLink[]; onInline?: (inlineId: string, link: { sessionId: string; callId: string; denied?: string[] }) => void; inlinesOf?: (id: string) => InlineLink[] } = {}): OpenCodeEngine => new OpenCodeEngineImpl(server, o.onTitle, o.mcp, o.visualizeOn, o.onFork, o.forksOf, o.onInline, o.inlinesOf);

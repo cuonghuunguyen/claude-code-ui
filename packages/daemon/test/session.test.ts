@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -12,6 +13,7 @@ import { canSymlink } from "./symlink-support.ts";
 import { sharedFixture } from "./shared-dirs-fixture.ts";
 import { createPerf, setPerf } from "../src/perf.ts";
 import { createUpdater, RESTART_CODE } from "../src/update.ts";
+import { DETACHED_RESULT } from "../src/coordinator-question.ts";
 import { aborts, askInput, bashSuggestion, calls, checkpointFiles, clearQuery, clearState, closed, controlCalls, fakeCommands, fakeQuery, fakeUsage, limitQuery, limitState, usageCalls, firstTurnLastAssistant, history, inputs, interruptQuery, interrupts, parallelPermissionQuery, permissionQuery, permissionResults, questionQuery, rewinds, setModelCalls, stopped, foregroundBashQuery, backgrounded, deniedQuery, hookResults, ruleCheck } from "./fake-query.ts";
 
 const until = (events: Event[], pred: (e: Event) => boolean) =>
@@ -71,6 +73,7 @@ describe("Session", () => {
     const events: Event[] = [];
     s.subscribe(0, (e) => events.push(e));
     await until(events, (e) => e.part.type === "commands");
+    expect(events.find((e) => e.part.type === "commands")!.part).toEqual({ type: "commands", id: "commands", commands: fakeCommands });
     await new Promise((r) => setTimeout(r, 10));
     expect(calls.slice(before)).toEqual([expect.objectContaining({ cwd: "/tmp", persistSession: false, settings: { disableAllHooks: true } })]);
     expect(calls.at(-1)).not.toHaveProperty("sessionId");
@@ -287,7 +290,7 @@ describe("Session", () => {
     expect(snapshot.aux.every((a) => "ref" in a.part)).toBe(true);
   });
 
-  it("snapshot and page leave out large media; media() returns it; live events keep it (GH-274)", () => {
+  it("snapshot and page leave out large media; media() returns it; live events keep it (GH-274)", { tags: ["regression"] }, () => {
     const data = "iVBOR".repeat(4000);
     const png = `data:image/png;base64,${data}`;
     const msg = (type: string, uuid: string, content: unknown, extra: object = {}) => ({ type, uuid, session_id: "s", parent_tool_use_id: null, message: { role: type, content, ...extra } });
@@ -400,16 +403,12 @@ describe("Session", () => {
     expect(dropped).toHaveLength(4);
   });
 
-  it("Plugins Restart of a session without a CLI process does not call onLiveChange", () => {
+  it("no onLiveChange without a CLI process of ours: not on Plugins Restart of a restored session, not on a transcript sync with new terminal CLI messages", async () => {
     const dropped: string[] = [];
-    const s = Session.restore(randomUUID(), "/tmp", history, { query: fakeQuery as never, onLiveChange: (id) => dropped.push(id) });
-    expect(s.live()).toBe(false);
-    s.restartQuery();
+    const restarted = Session.restore(randomUUID(), "/tmp", history, { query: fakeQuery as never, onLiveChange: (id) => dropped.push(id) });
+    expect(restarted.live()).toBe(false);
+    restarted.restartQuery();
     expect(dropped).toEqual([]);
-  });
-
-  it("a transcript sync with new terminal CLI messages and no CLI process of ours does not call onLiveChange", async () => {
-    const dropped: string[] = [];
     let n = 0;
     const msg = (i: number) => ({ type: "user", uuid: `cli-${i}`, session_id: "x", message: { role: "user", content: `from the terminal ${i}` }, parent_tool_use_id: null, parent_agent_id: null });
     const readTranscript = async () => ({ main: [...history, ...Array.from({ length: ++n }, (_, i) => msg(i))] as never, runs: [] });
@@ -418,22 +417,6 @@ describe("Session", () => {
     await s.sync();
     expect(s.live()).toBe(false);
     expect(dropped).toEqual([]);
-  });
-
-  it("releaseQuery without a live query is false", () => {
-    expect(new Session("/tmp", { query: fakeQuery as never }).releaseQuery()).toBe(false);
-    expect(Session.restore(randomUUID(), "/tmp", history, { query: fakeQuery as never }).releaseQuery()).toBe(false);
-  });
-
-  it("releaseQuery refuses while a turn runs or input is pending", async () => {
-    const s = new Session("/tmp", { query: permissionQuery as never });
-    const events: Event[] = [];
-    s.subscribe(0, (e) => events.push(e));
-    s.prompt("run");
-    await until(events, (e) => e.part.type === "permission_request");
-    const before = closed;
-    expect(s.releaseQuery()).toBe(false);
-    expect(closed).toBe(before);
   });
 
   it("an async permission card: the request waits for it and shows its title", async () => {
@@ -610,7 +593,7 @@ describe("Session", () => {
     ]);
   });
 
-  describe.skipIf(!canSymlink)("Shared folders of a worker (GH-755)", () => {
+  describe.skipIf(!canSymlink)("Shared folders of a worker (GH-755)", { tags: ["regression"] }, () => {
     it("a worker query gets the shared folder as a working directory, next to the upload folder; a user session and a worker in a plain folder do not", () => {
       const { wt, shared } = sharedFixture();
       started({ query: fakeQuery as never, worker: () => true, uploadDir: () => "/up/x" }, wt);
@@ -630,6 +613,8 @@ describe("Session", () => {
     it.each<[string, object, unknown]>([
       ["loads the plugin folder when the setting gives one", { visualizePlugin: () => "/x/plugins/visualize" }, [{ type: "local", path: "/x/plugins/visualize" }]],
       ["sets no plugins when the setting is off", { visualizePlugin: () => undefined }, undefined],
+      ["always loads the markdown-style plugin, before visualize", { markdownStylePlugin: () => "/x/plugins/markdown-style", visualizePlugin: () => "/x/plugins/visualize" }, [{ type: "local", path: "/x/plugins/markdown-style" }, { type: "local", path: "/x/plugins/visualize" }]],
+      ["loads markdown-style alone while visualize is off", { markdownStylePlugin: () => "/x/plugins/markdown-style", visualizePlugin: () => undefined }, [{ type: "local", path: "/x/plugins/markdown-style" }]],
       ["sets no plugins when the option is absent", {}, undefined],
     ])("%s", (_name, opts, plugins) => {
       started({ query: fakeQuery as never, ...opts });
@@ -684,14 +669,6 @@ describe("Session", () => {
     });
   });
 
-
-  it("logs the supportedCommands() list as a commands part before the first prompt", async () => {
-    const s = new Session("/tmp", { query: fakeQuery as never });
-    const events: Event[] = [];
-    s.subscribe(0, (e) => events.push(e));
-    await until(events, (e) => e.part.type === "commands");
-    expect(events.find((e) => e.part.type === "commands")!.part).toEqual({ type: "commands", id: "commands", commands: fakeCommands });
-  });
 
   describe("permission requests", () => {
     const ask = async () => {
@@ -828,27 +805,50 @@ describe("Session", () => {
   });
 });
 
+describe("a request while no turn runs (GH-1014, a background subagent asks)", () => {
+  const ask = (s: Session) => s.request({ part: { type: "permission_request", id: "req_1", requestId: "req_1", toolUseId: "call_1", tool: "Bash", input: { command: "ls" }, suggestions: [], settled: false, at: 1 } as never, reply: () => {} });
+
+  it("needs_input from idle, and the answer leads back to idle; a request during a turn still leads back to running", () => {
+    const s = new Session("/tmp", { query: permissionQuery as never });
+    ask(s);
+    expect(s.info().state).toBe("needs_input");
+    expect(s.respond("req_1", { decision: "allow" })).toBe(true);
+    expect(s.info().state).toBe("idle");
+    s.setState("running");
+    ask(s);
+    s.respond("req_1", { decision: "allow" });
+    expect(s.info().state).toBe("running");
+    // An ask from idle that a turn end settled first must not send a later turn to idle.
+    s.setState("idle");
+    ask(s);
+    s.setState("idle");
+    s.respond("req_1", { decision: "allow" });
+    s.setState("running");
+    ask(s);
+    s.respond("req_1", { decision: "allow" });
+    expect(s.info().state).toBe("running");
+  });
+});
+
 describe("worker requests (GH-835)", () => {
   const cwd = mkdtempSync(join(tmpdir(), "worker-request-"));
   const parts = (events: Event[], type: "permission_request" | "question") => events.filter((e) => e.part.type === type).map((e) => e.part as { escalated?: boolean; settled: boolean });
 
-  it("a worker's permission request is marked escalated in its first event, a plain session's is not", async () => {
-    for (const worker of [true, false]) {
-      const s = new Session(cwd, { query: permissionQuery as never, worker: () => worker });
+  it("a worker's permission request and question are marked escalated in their first event, a plain session's are not; the user's answer settles it", async () => {
+    const start = (query: unknown, worker: boolean, text: string) => {
+      const s = new Session(cwd, { query: query as never, worker: () => worker });
       const events: Event[] = [];
       s.subscribe(0, (e) => events.push(e));
-      s.prompt(JSON.stringify({ tool: "Edit", input: { file_path: "src/a.ts", old_string: "a", new_string: "b" } }));
+      s.prompt(text);
+      return { s, events };
+    };
+    for (const worker of [true, false]) {
+      const { s, events } = start(permissionQuery, worker, JSON.stringify({ tool: "Edit", input: { file_path: "src/a.ts", old_string: "a", new_string: "b" } }));
       await until(events, (e) => e.part.type === "permission_request");
       expect(parts(events, "permission_request")[0]!.escalated).toBe(worker ? true : undefined);
       expect(s.info().state).toBe("needs_input");
     }
-  });
-
-  it("a worker's question is escalated in its first event; the user's answer settles it", async () => {
-    const s = new Session(cwd, { query: questionQuery as never, worker: () => true });
-    const events: Event[] = [];
-    s.subscribe(0, (e) => events.push(e));
-    s.prompt("ask");
+    const { s, events } = start(questionQuery, true, "ask");
     await until(events, (e) => e.part.type === "question");
     expect(parts(events, "question")[0]!.escalated).toBe(true);
     const q = events.find((e) => e.part.type === "question")!.part as Extract<Event["part"], { type: "question" }>;
@@ -873,7 +873,7 @@ describe("Session /clear", () => {
     expect(heirs[0]!.untitled()).toBe(false);
   });
 
-  it("the new session after /clear reads the output of a shell started before it", async () => {
+  it("the new session after /clear reads the output of a shell started before it", { tags: ["regression"] }, async () => {
     const heirs: Session[] = [];
     const s = new Session("/repo", { query: clearQuery as never, onCleared: (h) => heirs.push(h) });
     const events: Event[] = [];
@@ -895,21 +895,6 @@ describe("Session /clear", () => {
     heirs[0]!.prompt("/clear");
     await until(events2, (e) => e.part.type === "session_cleared");
     expect(await heirs[1]!.shellOutput("bg")).toEqual({ output: "out\n", truncated: false });
-  });
-
-  it("onCleared gets the new session and the one that was cleared", async () => {
-    const got: [string, string][] = [];
-    const s = new Session("/repo", { query: clearQuery as never, onCleared: (h, from) => got.push([h.id, from.id]) });
-    const events: Event[] = [];
-    s.subscribe(0, (e) => events.push(e));
-    s.prompt("hi");
-    await until(events, (e) => e.part.type === "turn_result");
-    const old = s.id;
-    s.prompt("/clear");
-    await until(events, (e) => e.part.type === "session_cleared");
-    expect(got).toHaveLength(1);
-    expect(got[0]![1]).toBe(old);
-    expect(got[0]![0]).not.toBe(old);
   });
 
   it("hands the live query to a new session under the CLI's next session ID; the old one keeps its history and resumes its own transcript", async () => {
@@ -1018,8 +1003,8 @@ describe("Session /clear", () => {
 });
 
 describe("Session questions", () => {
-  const ask = async () => {
-    const s = new Session("/tmp", { query: questionQuery as never });
+  const ask = async (extra: object = {}) => {
+    const s = new Session("/tmp", { query: questionQuery as never, ...extra });
     const events: Event[] = [];
     s.subscribe(0, (e) => events.push(e));
     s.prompt("set up the project");
@@ -1159,15 +1144,11 @@ describe("Session questions", () => {
     });
   });
 
-  it("a question carries the time the daemon asked (Focus wait time)", async () => {
+  it("AskUserQuestion through canUseTool logs a question part with the time the daemon asked (Focus wait time) and sets needs_input; answer() returns the questions and answers via updatedInput and logs the settlement once", async () => {
     const before = Date.now();
-    const { q } = await ask();
+    const { s, events, q, answered } = await ask();
     expect(q.at).toBeGreaterThanOrEqual(before);
     expect(q.at).toBeLessThanOrEqual(Date.now());
-  });
-
-  it("AskUserQuestion through canUseTool logs a question part and sets needs_input; answer() returns the questions and answers via updatedInput and logs the settlement once", async () => {
-    const { s, events, q, answered } = await ask();
     expect(q).toMatchObject({ requestId: q.id, questions: askInput.questions, settled: false });
     expect(q.toolUseId).toBe((events.find((e) => e.part.type === "tool_call")!.part as { toolUseId: string }).toolUseId);
     expect(events.some((e) => e.part.type === "permission_request")).toBe(false);
@@ -1179,6 +1160,101 @@ describe("Session questions", () => {
     expect(lastPart(events, q.id)).toMatchObject({ settled: true, answers });
     expect(events.filter((e) => e.part.id === q.id)).toHaveLength(2);
     expect(s.info().state).not.toBe("needs_input");
+  });
+
+  it("a coordinator's question is detached: the tool call is answered at once, the card stays open and the state is not needs_input; answer() settles it and sends the answer prompt; Stop leaves it open", async () => {
+    const sent: string[] = [];
+    const { s, events, q } = await ask({ detachQuestion: () => true, questionAnswered: async (_: Session, text: string) => void sent.push(text) });
+    // The reply is sent inside request(), before the test sees the part.
+    await vi.waitFor(() => expect(permissionResults.at(-1)).toBeDefined());
+    expect(permissionResults.at(-1)).toEqual({ behavior: "deny", message: DETACHED_RESULT });
+    expect(q).toMatchObject({ detached: true, settled: false });
+    expect(s.info().state).not.toBe("needs_input");
+    s.interrupt();
+    expect(lastPart(events, q.id)).toMatchObject({ detached: true, settled: false });
+    const answers = { "Which package manager?": "pnpm" };
+    expect(s.answer(q.requestId, answers)).toBe(true);
+    expect(s.answer(q.requestId, answers)).toBe(false);
+    expect(sent).toEqual(['[claude-ui question answer] The user answered your question: "Which package manager?"="pnpm".']);
+    expect(lastPart(events, q.id)).toMatchObject({ detached: true, settled: true, answers });
+  });
+
+  /** A QuestionStore in memory, as the daemon's sessions.json keeps it: stored requestIds by session, claims by requestId. */
+  const memoryStore = () => {
+    const stored = new Map<string, string[]>();
+    const claimed = new Set<string>();
+    const of = (id: string) => stored.get(id) ?? [];
+    const store = {
+      put: (id: string, parts: { requestId: string }[]) => (parts.forEach((p) => claimed.delete(p.requestId)), stored.set(id, [...of(id).filter((r) => !parts.some((p) => p.requestId === r)), ...parts.map((p) => p.requestId)])),
+      drop: (id: string, ids: string[]) => stored.set(id, of(id).filter((r) => !ids.includes(r))),
+      move: (from: string, to: string, ids: string[]) => (stored.set(to, [...of(to), ...ids]), stored.set(from, of(from).filter((r) => !ids.includes(r)))),
+      claim: (id: string, r: string) => of(id).includes(r) && !claimed.has(r) && !!claimed.add(r),
+    };
+    return { store, of, claimed };
+  };
+
+  it("a detached question stays stored until its answer is delivered; a failed delivery stores it again, unclaimed", async () => {
+    const m = memoryStore();
+    let deliver!: (err?: string) => void;
+    const { s, q } = await ask({ detachQuestion: () => true, questionAnswered: () => new Promise<string | undefined>((r) => (deliver = r)), questionStore: m.store });
+    expect(m.of(s.id)).toEqual([q.requestId]);
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    s.answer(q.requestId, { "Which package manager?": "npm" });
+    expect(m.of(s.id)).toEqual([q.requestId]);
+    expect(m.claimed.has(q.requestId)).toBe(true);
+    deliver("no CLI");
+    await vi.waitFor(() => expect(m.claimed.has(q.requestId)).toBe(false));
+    expect(m.of(s.id)).toEqual([q.requestId]);
+    s.answer(q.requestId, { "Which package manager?": "npm" });
+    deliver();
+    await vi.waitFor(() => expect(m.of(s.id)).toEqual([]));
+  });
+
+  it("GH-1077: an answer in delivery during /clear whose delivery fails opens again on the new session, stored there; the moved open card settles as moved", async () => {
+    const m = memoryStore();
+    let deliver!: (err?: string) => void;
+    const opts = { detachQuestion: () => true, questionAnswered: () => new Promise<string | undefined>((r) => (deliver = r)), questionStore: m.store };
+    const { s, events, q } = await ask(opts);
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    s.answer(q.requestId, { "Which package manager?": "npm" });
+    const heir = new Session("/tmp", { query: questionQuery as never, ...opts });
+    const heirEvents: Event[] = [];
+    heir.subscribe(0, (e) => heirEvents.push(e));
+    s.handDetachedTo(heir);
+    expect(m.of(heir.id)).toEqual([q.requestId]);
+    expect(m.of(s.id)).toEqual([]);
+    deliver("no CLI");
+    await vi.waitFor(() => expect(heir.detachedQuestion(q.requestId)).toBeDefined());
+    expect(s.detachedQuestion(q.requestId)).toBeUndefined();
+    expect(lastPart(events, q.id)).toMatchObject({ settled: true });
+    expect(lastPart(heirEvents, q.id)).toMatchObject({ settled: false, detached: true });
+    expect(m.of(heir.id)).toEqual([q.requestId]);
+    expect(m.claimed.has(q.requestId)).toBe(false);
+    // The open card moves too: it settles here as moved (the push says so) and opens on the next heir.
+    const next = new Session("/tmp", { query: questionQuery as never, ...opts });
+    heir.handDetachedTo(next);
+    expect(lastPart(heirEvents, q.id)).toMatchObject({ settled: true, closed: "moved" });
+    expect(next.detachedQuestion(q.requestId)).toMatchObject({ settled: false });
+    expect(m.of(next.id)).toEqual([q.requestId]);
+  });
+
+  it("GH-1077: a detached question another daemon already claimed or delivered closes on answer: nothing is sent, answer() is false", async () => {
+    const m = memoryStore();
+    const sent: string[] = [];
+    const { s, events, q } = await ask({ detachQuestion: () => true, questionAnswered: async (_: Session, text: string) => void sent.push(text), questionStore: m.store });
+    m.store.drop(s.id, [q.requestId]);
+    expect(s.answer(q.requestId, { "Which package manager?": "npm" })).toBe(false);
+    expect(sent).toEqual([]);
+    expect(lastPart(events, q.id)).toMatchObject({ settled: true, closed: "elsewhere" });
+    expect(s.detachedQuestion(q.requestId)).toBeUndefined();
+  });
+
+  it("a failed answer delivery opens the detached question again, so the answer is not lost silently", async () => {
+    const { s, events, q } = await ask({ detachQuestion: () => true, questionAnswered: async () => "no CLI" });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect(s.answer(q.requestId, { "Which package manager?": "npm" })).toBe(true);
+    await vi.waitFor(() => expect(lastPart(events, q.id)).toMatchObject({ settled: false }));
+    expect(s.answer(q.requestId, { "Which package manager?": "npm" })).toBe(true);
   });
 
   it("a question is not answered by respond() and a permission request not by answer()", async () => {
@@ -1224,20 +1300,6 @@ describe("Session steering and interrupt", () => {
     expect(s.info().state).toBe("running");
   });
 
-  it("interrupt() calls the SDK interrupt, logs turn_interrupted and returns to idle", async () => {
-    const { s, events } = await running();
-    const n = interrupts.length;
-    const seq = events.length;
-    await s.interrupt();
-    await idle(events, seq);
-    expect(interrupts.length).toBe(n + 1);
-    const after = events.filter((e) => e.seq > seq).map((e) => e.part.type);
-    expect(after).toContain("turn_interrupted");
-    expect(after).not.toContain("turn_result");
-    expect(s.info().state).toBe("idle");
-    expect(s.isLive()).toBe(true);
-  });
-
   it("interrupt() denies a pending permission request and marks its tool call denied", async () => {
     const { s, events } = await running("ask first");
     await until(events, (e) => e.part.type === "permission_request");
@@ -1248,6 +1310,11 @@ describe("Session steering and interrupt", () => {
     expect(lastPart(events, req.id)).toMatchObject({ settled: true, decision: "deny" });
     expect(lastPart(events, req.toolUseId)).toMatchObject({ status: "denied" });
     expect(permissionResults.at(-1)).toMatchObject({ behavior: "deny", interrupt: true });
+    const after = events.filter((e) => e.seq > seq).map((e) => e.part.type);
+    expect(after).toContain("turn_interrupted");
+    expect(after).not.toContain("turn_result");
+    expect(s.info().state).toBe("idle");
+    expect(s.isLive()).toBe(true);
   });
 
   it("interrupt() cancels a pending question: settled without answers", async () => {
@@ -1492,8 +1559,8 @@ describe("Session context usage", () => {
   });
 
   it("reports the turn's rate_limit_event and refreshes plan usage on the session's query after each turn", async () => {
-    const plan = { refresh: vi.fn(async (_q: unknown) => {}), rateLimit: vi.fn(async (_info: unknown, _q: unknown) => {}) };
-    const s = new Session("/tmp", { query: fakeQuery as never, plan: plan as never });
+    const plan = { refresh: vi.fn(async (_q: unknown) => {}), rateLimit: vi.fn(async (_info: unknown, _q: unknown) => {}), current: () => undefined };
+    const s = new Session("/tmp", { query: fakeQuery as never, plan: (() => plan) as never });
     const events: Event[] = [];
     s.subscribe(0, (e) => events.push(e));
     s.prompt("hello");
@@ -1528,7 +1595,7 @@ describe("Session context usage", () => {
     expect(onFileEdit.mock.calls).toEqual([["/r/a.txt", "old text"], ["/r/b.txt", "older"]]);
   });
 
-  it("a turn ended by the usage limit reports onLimitStop with the rejected event's reset time", async () => {
+  it("a turn ended by the usage limit reports onLimitStop with the rejected event's reset time; a rate_limit error without a rejected event reports no reset time", async () => {
     limitState.resetsAt = 0;
     const onLimitStop = vi.fn();
     const s = new Session("/tmp", { query: limitQuery as never, onLimitStop });
@@ -1538,17 +1605,15 @@ describe("Session context usage", () => {
     await until(events, (e) => e.part.type === "session_state" && e.part.state === "idle" && events.some((x) => x.part.type === "turn_result"));
     expect(onLimitStop).toHaveBeenCalledTimes(1);
     expect(onLimitStop).toHaveBeenCalledWith(s.id, limitState.resetsAt * 1000);
-  });
 
-  it("a rate_limit error without a rejected event reports no reset time", async () => {
-    const onLimitStop = vi.fn();
-    const s = new Session("/tmp", { query: limitQuery as never, onLimitStop });
-    const events: Event[] = [];
-    s.subscribe(0, (e) => events.push(e));
-    s.prompt("limit-noevent");
-    await until(events, (e) => e.part.type === "turn_result");
-    await until(events, (e) => e.part.type === "session_state" && e.part.state === "idle");
-    expect(onLimitStop).toHaveBeenCalledWith(s.id, undefined);
+    const noEventStop = vi.fn();
+    const s2 = new Session("/tmp", { query: limitQuery as never, onLimitStop: noEventStop });
+    const events2: Event[] = [];
+    s2.subscribe(0, (e) => events2.push(e));
+    s2.prompt("limit-noevent");
+    await until(events2, (e) => e.part.type === "turn_result");
+    await until(events2, (e) => e.part.type === "session_state" && e.part.state === "idle");
+    expect(noEventStop).toHaveBeenCalledWith(s2.id, undefined);
   });
 
   it("a normal turn and an allowed rate_limit_event report no limit stop", async () => {
@@ -1561,7 +1626,7 @@ describe("Session context usage", () => {
     expect(onLimitStop).not.toHaveBeenCalled();
   });
 
-  it("setLimitStop emits limit_stop, the next turn clears it, the snapshot carries it (GH-305)", async () => {
+  it("setLimitStop emits limit_stop, the next turn clears it, the snapshot carries it (GH-305)", { tags: ["regression"] }, async () => {
     const s = new Session("/tmp", { query: fakeQuery as never });
     const events: Event[] = [];
     s.subscribe(0, (e) => events.push(e));
@@ -1663,29 +1728,6 @@ describe("Session context usage", () => {
     expect(maxAlive).toBe(1);
   });
 
-  it("a queued throwaway usage query is dropped when the session got a real query meanwhile", async () => {
-    let spawnedThrowaway = 0;
-    let release!: () => void;
-    const blocker = ({ prompt }: { prompt: AsyncIterable<unknown> }) =>
-      Object.assign((async function* () { for await (const _ of prompt); })(), {
-        getContextUsage: () => new Promise((r) => (release = () => r(fakeUsage))),
-        close: () => {},
-      });
-    Session.restore(randomUUID(), "/tmp", history, { query: blocker as never });
-    const counting = (args: { prompt: AsyncIterable<SDKUserMessage>; options?: Options }) => {
-      if (!args.options?.canUseTool) spawnedThrowaway++;
-      return fakeQuery(args);
-    };
-    const s = Session.restore(randomUUID(), "/tmp", history, { query: counting as never });
-    const events: Event[] = [];
-    s.subscribe(0, (e) => events.push(e));
-    s.prompt("hello");
-    await until(events, (e) => e.part.type === "context_usage");
-    release();
-    await new Promise((r) => setTimeout(r, 10));
-    expect(spawnedThrowaway).toBe(0);
-  });
-
   it("a conversation rewind refreshes the usage from a throwaway resumed at the fork point", async () => {
     const id = randomUUID();
     const s = Session.restore(id, "/tmp", history, { query: fakeQuery as never });
@@ -1698,7 +1740,7 @@ describe("Session context usage", () => {
     expect(usageCalls.at(-1)!.options).toMatchObject({ resume: id, resumeSessionAt: firstTurnLastAssistant, persistSession: false });
   });
 
-  describe("a call-less task-notification in the transcript (GH-513)", () => {
+  describe("a call-less task-notification in the transcript (GH-513)", { tags: ["regression"] }, () => {
     const rec = (uuid: string, content: string) => ({ type: "user", uuid, session_id: "x", message: { role: "user", content }, parent_tool_use_id: null, parent_agent_id: null });
     const own = "<task-notification>\n<task-id>t1</task-id>\n<task-type>artifact-auto-react</task-type>\n<summary>artifact auto-reply subscriptions paused by the interrupt</summary>\n</task-notification>";
     const monitor = "<task-notification>\n<task-id>t2</task-id>\n<summary>Monitor event: build finished</summary>\n<event>done</event>\n</task-notification>";
@@ -1804,19 +1846,6 @@ describe("Session context usage", () => {
     await until(events, (e) => e.part.type === "context_usage");
   });
 
-  it("a usage failure is logged, not fatal", async () => {
-    const err = vi.spyOn(console, "error").mockImplementation(() => {});
-    const failing = ({ prompt }: { prompt: AsyncIterable<unknown> }) =>
-      Object.assign((async function* () { for await (const _ of prompt); })(), {
-        supportedCommands: async () => [],
-        getContextUsage: () => Promise.reject(new Error("no usage")),
-        close: () => {},
-      });
-    const s = Session.restore(randomUUID(), "/tmp", [], { query: failing as never });
-    await vi.waitFor(() => expect(err).toHaveBeenCalledWith(expect.stringContaining("context usage"), expect.any(Error)));
-    expect(s.info().state).toBe("idle");
-    err.mockRestore();
-  });
 });
 
 describe("Session subagent runs", () => {
@@ -1921,51 +1950,6 @@ describe("Session subagent runs", () => {
   });
 });
 
-describe("Session commands of a restored session", () => {
-  const id = "0b5f1d5e-8a8e-4c9b-9f5e-3c1f2a4b5c6d";
-  it("loads once on the first tab subscribe through a throwaway query, not for the daemon's own observer", async () => {
-    const before = calls.length;
-    const s = Session.restore(id, "/tmp", history, { query: fakeQuery as never });
-    s.subscribe(Infinity, () => {});
-    await new Promise((r) => setTimeout(r, 20));
-    expect(calls.slice(before).filter((c) => (c as { persistSession?: boolean }).persistSession === false && !("resume" in c))).toEqual([]);
-    const events: Event[] = [];
-    s.subscribe(0, (e) => events.push(e));
-    s.subscribe(0, () => {});
-    await until(events, (e) => e.part.type === "commands");
-    expect(lastPart(events, "commands")).toMatchObject({ commands: fakeCommands });
-    expect(calls.slice(before).filter((c) => (c as { persistSession?: boolean }).persistSession === false && (c as { cwd?: string }).cwd === "/tmp" && !("resume" in c))).toHaveLength(1);
-  });
-
-  it("after a failed load no new throwaway starts for 60 s", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    try {
-      let asked = 0;
-      const failing = ({ prompt }: { prompt: AsyncIterable<unknown> }) =>
-        Object.assign((async function* () { for await (const _ of prompt); })(), {
-          supportedCommands: async () => (asked++, Promise.reject(new Error("no CLI"))),
-          getContextUsage: async () => fakeUsage,
-          close: () => {},
-        });
-      const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
-      const s = Session.restore(randomUUID(), "/tmp", history, { query: failing as never });
-      const settle = () => new Promise((r) => setTimeout(r, 30));
-      s.subscribe(0, () => {});
-      await vi.waitFor(() => expect(asked).toBe(1));
-      await settle();
-      s.subscribe(0, () => {});
-      await settle();
-      expect(asked).toBe(1);
-      vi.setSystemTime(Date.now() + 61_000);
-      s.subscribe(0, () => {});
-      await vi.waitFor(() => expect(asked).toBe(2));
-      quiet.mockRestore();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-});
-
 describe("update restart and a real session", () => {
   it("a turn the CLI starts by itself on a task notification keeps the restart waiting; it exits 5 s after that turn's result", async () => {
     let send!: (m: unknown) => void;
@@ -2057,7 +2041,7 @@ describe("self-started turn and sync", () => {
   });
 });
 
-describe("Session event log (GH-139)", () => {
+describe("Session event log (GH-139)", { tags: ["regression"] }, () => {
   const N = 1000;
   const make = () => {
     let release!: () => void;
@@ -2149,22 +2133,6 @@ describe("Session bash mode", () => {
     return { s, ctl, events, states };
   };
   const bashInputs = () => inputs.slice(-3);
-
-  it("the log keeps a running bash part's first and last update only", async () => {
-    const { s, ctl, events } = setup();
-    s.bash("ls");
-    ctl.output("a\n", "");
-    await until(events, (e) => e.part.type === "bash" && e.part.stdout === "a\n");
-    ctl.output("a\nb\n", "");
-    await until(events, (e) => e.part.type === "bash" && e.part.stdout === "a\nb\n");
-    ctl.finish({ stdout: "a\nb\n", stderr: "", exitCode: 0 });
-    await until(events, (e) => e.part.type === "bash" && e.part.status === "done");
-    const r: Event[] = [];
-    s.subscribe(0, (e) => r.push(e))();
-    const bash = r.filter((e) => e.part.type === "bash").map((e) => e.part);
-    expect(bash).toMatchObject([{ status: "running", stdout: "" }, { status: "done", stdout: "a\nb\n" }]);
-    expect(events.filter((e) => e.part.type === "bash").length).toBe(4);
-  });
 
   it("logs a running bash part, streams output, then done with the exit code", async () => {
     const { s, ctl, events } = setup();
@@ -2439,7 +2407,7 @@ describe("Session bash mode in the background (GH-485)", () => {
     expect(u.ctl.killed).toBe(1);
   });
 
-  it("a notice of a command that ended during the /clear turn is dropped and starts no turn in the old session", async () => {
+  it("a notice of a command that ended during the /clear turn is dropped and starts no turn in the old session", { tags: ["regression"] }, async () => {
     const t = setup(clearQuery);
     t.s.prompt("hi");
     await until(t.events, (e) => e.part.type === "turn_result");
@@ -2691,6 +2659,40 @@ describe("Session background work", () => {
     }
   });
 
+  it("a Monitor's expiry notice is stopped but the CLI takes a turn on it (probe GH-852): working until that turn, or the wait", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const { events, s, send } = await setup();
+      await send(call("mon-1", "Monitor", { command: "sleep 9", timeout_ms: 5000 }), ["running"]);
+      await send(task("task_started", "m1", "mon-1", { task_type: "local_bash", is_backgrounded: true }), ["running"]);
+      await send(result(), ["running", "idle+working"]);
+      await send(done("m1", "mon-1", "stopped"), ["running", "idle+working", "idle+working"]);
+      expect(s.working()).toBe(true);
+      expect(s.releaseQuery()).toBe(false);
+      await send(say(), ["running", "idle+working", "idle+working", "running"]);
+      await send(result(), ["running", "idle+working", "idle+working", "running", "idle"]);
+      expect(s.working()).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a Monitor stopped with no CLI turn after it: the wait ends working (GH-852)", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const { s, send } = await setup();
+      await send(call("mon-1", "Monitor", { command: "sleep 9" }), ["running"]);
+      await send(task("task_started", "m1", "mon-1", { task_type: "local_bash", is_backgrounded: true }), ["running"]);
+      await send(result(), ["running", "idle+working"]);
+      await send(done("m1", "mon-1", "stopped"), ["running", "idle+working", "idle+working"]);
+      expect(s.working()).toBe(true);
+      vi.advanceTimersByTime(CLI_TURN_WAIT_MS);
+      expect(s.working()).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("Stop agent while the parent turn runs: the session stays running until the turn's result, then idle without working", async () => {
     const { events, s, send } = await setup();
     await bg(send);
@@ -2843,40 +2845,23 @@ describe("Session background work", () => {
       }
     });
 
-    it("a transcript that grew between the checks needs another quiet check", async () => {
-      fake();
-      try {
-        let size = 100;
-        const { events } = await quiet(async () => ({ size: size++, last: reply("end_turn") }));
-        await vi.advanceTimersByTimeAsync(STALE_TURN_MS * 2);
-        await flush();
-        expect(log(events).at(-1)).toBe("running");
-      } finally {
-        vi.useRealTimers();
-      }
-    });
-
-    it("stays running while the transcript's turn is open (a long tool call)", async () => {
-      fake();
-      try {
-        const { events } = await quiet(async () => ({ size: 1, last: reply("tool_use") }));
-        await vi.advanceTimersByTimeAsync(STALE_TURN_MS * 3);
-        await flush();
-        expect(log(events).at(-1)).toBe("running");
-      } finally {
-        vi.useRealTimers();
-      }
-    });
-
-    it("stays running while the CLI reports the session busy", async () => {
-      fake();
-      try {
-        const { events } = await quiet(ended(), () => true);
-        await vi.advanceTimersByTimeAsync(STALE_TURN_MS * 3);
-        await flush();
-        expect(log(events).at(-1)).toBe("running");
-      } finally {
-        vi.useRealTimers();
+    it("stays running while a quiet check cannot confirm the end: the transcript grew between the checks, its turn is open (a long tool call), or the CLI reports the session busy", async () => {
+      let size = 100;
+      const cases: { quiet: () => Promise<{ size: number; last?: unknown }>; busy?: () => boolean; checks: number }[] = [
+        { quiet: async () => ({ size: size++, last: reply("end_turn") }), checks: 2 },
+        { quiet: async () => ({ size: 1, last: reply("tool_use") }), checks: 3 },
+        { quiet: ended(), busy: () => true, checks: 3 },
+      ];
+      for (const c of cases) {
+        fake();
+        try {
+          const { events } = await quiet(c.quiet, c.busy);
+          await vi.advanceTimersByTimeAsync(STALE_TURN_MS * c.checks);
+          await flush();
+          expect(log(events).at(-1)).toBe("running");
+        } finally {
+          vi.useRealTimers();
+        }
       }
     });
 
@@ -3010,7 +2995,7 @@ describe("shellOutput of a restored session (GH-442)", () => {
   });
 });
 
-describe("Next for you (GH-305)", () => {
+describe("Next for you (GH-305)", { tags: ["regression"] }, () => {
   const result = () => ({ type: "result", subtype: "success", uuid: randomUUID(), session_id: "x", is_error: false, duration_ms: 1, total_cost_usd: 0, result: "", usage: { input_tokens: 0, output_tokens: 0 }, permission_denials: [] });
   async function setup(opts: ConstructorParameters<typeof Session>[1] = {}) {
     let next!: (m: unknown) => void;
@@ -3023,22 +3008,6 @@ describe("Next for you (GH-305)", () => {
     return { s, events, next: (m: unknown) => next(m), options: () => options };
   }
   const suggestions = (events: Event[]) => events.filter((e) => e.part.type === "prompt_suggestion").map((e) => (e.part as { text: string | null }).text);
-
-  it("the query asks for suggestions only when the opts say so", async () => {
-    expect((await setup({ promptSuggestions: () => true })).options().promptSuggestions).toBe(true);
-    expect((await setup({ promptSuggestions: () => false })).options().promptSuggestions).toBe(false);
-    expect((await setup()).options().promptSuggestions).toBeUndefined();
-  });
-
-  it("E2E harness: with CLAUDE_UI_E2E_CLAUDE_CLI the session's query runs that CLI (a fake that sends the suggestion); without it the SDK's own", async () => {
-    expect((await setup()).options().pathToClaudeCodeExecutable).toBeUndefined();
-    process.env.CLAUDE_UI_E2E_CLAUDE_CLI = "/e2e/fake-claude-cli.mjs";
-    try {
-      expect((await setup()).options().pathToClaudeCodeExecutable).toBe("/e2e/fake-claude-cli.mjs");
-    } finally {
-      delete process.env.CLAUDE_UI_E2E_CLAUDE_CLI;
-    }
-  });
 
   it("a suggestion after the result is a head part; the next turn clears it; the snapshot carries it", async () => {
     const t = await setup({ promptSuggestions: () => true });

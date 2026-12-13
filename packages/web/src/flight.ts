@@ -1,5 +1,4 @@
 // Composer → bubble flight (GH-133): a ghost of the new user bubble flies from the prompt box to the bubble (FLIP, Web Animations API).
-import { useLayoutEffect, type RefObject } from "react";
 
 /** `rows`: the bubbles hidden for this flight (the first one it lands on, and copies that mount while it flies). */
 type Flight = { text: string; from: DOMRect; at: number; anim?: Animation; rows: HTMLElement[] };
@@ -70,10 +69,4 @@ export function land(el: HTMLElement | null, text: string) {
       release(f);
     });
   });
-}
-
-/** In a user message row: the row a just-sent prompt lands in. */
-export function useLanding(ref: RefObject<HTMLElement | null>, text: string) {
-  // biome-ignore lint/correctness/useExhaustiveDependencies: on mount only
-  useLayoutEffect(() => land(ref.current, text), []);
 }

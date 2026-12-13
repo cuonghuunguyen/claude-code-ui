@@ -8,13 +8,15 @@ The middle of the screen is the **timeline**: your prompts, Claude's answers and
 
 - **Tool cards:** one card per thing Claude did. Click a card to open it.
   - Bash: the command and its output.
-  - Edit and Write: a diff of the change.
+  - Edit and Write: a diff of the change. Over 1,000 changed lines it shows a **Large diff** notice with **Load anyway**.
   - Read, Grep, Glob: the file or pattern.
   - TodoWrite: Claude's todo list. While Claude works, the list also sits above the prompt box.
   - Agent: a subagent run. Open it to see the subagent's own timeline.
   - Bash that runs in the background: see [Background shells](background-shells).
-  - Artifact: a page Claude published. The card previews it. **Open in tab** shows it in its own tab, and the Artifacts pane lists all of the session (see [Panes & layout](panes)).
-- **Markdown answers** with code highlighting, tables, math and Mermaid diagrams.
+  - Artifact: a page Claude published. The card previews it, also for a session on a WSL, Docker or SSH [side](wsl-docker). **Open in tab** shows it in its own tab, and the Artifacts pane lists all of the session (see [Panes & layout](panes)).
+- **Markdown answers** with code highlighting, tables, math and Mermaid diagrams. A `<details>` section shows as a collapsible card: a row with a chevron, closed unless it has `open`. Claude and OpenCode put depth in such sections and the answer first, by default. A section still being written stays closed and shows a spinner.
+- **Images** in an answer: a relative path, a path from the project root, or an absolute path. A file outside the project loads when it is in the session's uploads folder or Claude's scratchpad.
+- **Mermaid on a touch screen:** one finger scrolls the page; two fingers move and zoom the diagram. In fullscreen, one finger moves it, two fingers zoom, and a double tap zooms to 2x and back.
 - **Sticky prompt:** when you scroll up, the prompt of the turn you are reading stays at the top. Click it to jump there.
 
 ## How to use
@@ -56,7 +58,7 @@ Not to be confused with the session timeline above: the **Timeline** section und
 - Each entry has a reason: "File saved", "Agent edit", "Before rollback", "Before checkout", "Before reset", "Before stash drop", "Before abort", "Before restore", "Before paste" or "Named entry". Reset hard, Smart checkout, stash drop, Abort and [Rollback](git#roll-back-changes) save the replaced text first, so none of them loses work.
 - **Create named entry** keeps the file as it is on disk now, under a name you give.
 - A row menu offers **Compare with current**, **Compare with previous**, and for Local history rows **Restore**, **Rename** and **Delete**. **Restore** first asks you to save or discard your edits.
-- Up to 50 entries and 256 KB per file are kept, in the daemon's config folder. **Settings › Local history** turns it off and lists **Excluded paths** (glob patterns, for example `**/dist/**`). See [Settings](../reference/settings#local-history).
+- Up to 50 entries and 256 KB per file are kept, in the daemon's config folder. **Settings › Files & Git › Local history** turns it off and lists **Excluded paths** (glob patterns, for example `**/dist/**`). See [Settings](../reference/settings#local-history).
 
 ## Good to know
 

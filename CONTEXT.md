@@ -33,7 +33,7 @@ The strip at the top of the Changes tab while the repository has an unfinished m
 _Avoid_: merge bar, conflict panel
 
 **Claude account**:
-The Claude credential the Daemon's CLI processes use: Default (the Daemon's environment), the CLI login, or a named token from `claude setup-token`. Local to the Hub; picked in Settings or in the usage ring's popover.
+The Claude credential the Daemon's CLI processes use: Default (the Daemon's environment), the CLI login, or a named token from `claude setup-token`. Local to the Hub; picked in Settings, in Project settings (a Project's own), or in the usage ring's popover (for the shown Session's Project when it overrides the account).
 _Avoid_: profile, user
 
 **Label**:
@@ -56,6 +56,9 @@ _Avoid_: chat, conversation, thread
 The agent runtime that runs a Session: Claude (Claude Agent SDK) or OpenCode. Chosen per Session when it is created, fixed afterwards, and shown as a tag on the Session in the sidebar. The UI is the same for every Engine; a control the Engine cannot support is hidden or disabled for its Sessions. Coordinators and Workers each pick their own Engine.
 _Avoid_: provider (OpenCode's word for a model vendor), backend, agent
 
+**Support table**:
+One per Engine adapter (ADR 0012): for every feature, `supported` or a gap with its reason. The Engine's capability flags derive from it, and the conformance suite proves each `supported` feature.
+
 **Engine catalogue**:
 The part of the Daemon that owns everything about one Engine's stored Sessions outside a live run: which Session IDs are the Engine's, listing, restoring, renaming, archiving, deleting, forking an Aside, slash commands, agents and models. One per Engine; the Daemon asks the catalogue that owns an ID and never tests for an Engine by name. The Engine (the live run) is reached through it.
 
@@ -65,6 +68,10 @@ A group of client message types whose handlers live in one daemon module (`packa
 **OpenCode server**:
 The one `opencode serve` process a Daemon starts on the first OpenCode Session. It holds OpenCode Session history and provider credentials; the Daemon keeps neither.
 _Avoid_: OpenCode daemon
+
+**OpenCode adapter**:
+The part of the OpenCode Engine that speaks to one major version of OpenCode (1 or 2). The Daemon picks it from the version of the installed `opencode` binary; the user sees one Engine. Both versions use `ses_` Session IDs, so the Daemon records the adapter of each Session it creates under version 2 (and of an older Session at its first version 2 turn); a Session with no record belongs to version 1 unless the installed version 2 has it. A Session recorded as version 2 does not open under a version 1 binary.
+_Avoid_: OpenCode 2 Engine, backend
 
 **Docked session**:
 A session tab shown in the side or bottom panel instead of the tabs bar (wide screens). It keeps its place in the stored tab list but is never the current session.
@@ -89,15 +96,19 @@ A working directory the user added in claude-ui: opened with "Open project" (als
 _Avoid_: workspace, folder (folder = any directory in the folder browser)
 
 **Project settings**:
-Values that apply to one Project only: its Label, commit message instruction, skill overrides and overrides of some global settings (new-Session model, Permission mode, effort, Claude account; local history; Jira branch template). An unset value inherits the global setting; overrides apply when a Session is created. Its Worktrees use the Project's values; a Project on a Side keeps them on that Side. Private to the machine and never committed; kept when the Project is removed. Browser view state (selected repository, selected terminal) is not Project settings.
+Values that apply to one Project only: its Label, commit message instruction, skill overrides and overrides of some global settings (Engine, new-Session model, effort and Permission mode, Claude account, inline task model, local history, Jira URL, email, ticket filter and branch template). An unset value inherits the global setting; overrides apply when a Session is created or a request is made. The Jira token is not an override: it is kept per Jira site (scheme, host, port) and shared by the global settings and every Project on that site. Keyed by Side and cwd. Its Worktrees use the Project's values; a Project on a Side keeps them on that Side (the Claude account stays on the Hub). Private to the machine and never committed; kept when the Project is removed. Browser view state (selected repository, selected terminal) is not Project settings.
 _Avoid_: workspace settings, repo settings, local settings (Claude Code's settings.local.json is a different thing)
+
+**Repository**:
+The Projects whose main checkouts have the same `origin` (normalized: host and path, no scheme, user, port or `.git`), on any Side. The sidebar shows one group per Repository. A Project without `origin` is its own Repository. Not the git repository selector of the Graph tab, which picks among a Project's own and Nested repositories.
+_Avoid_: repo group, remote
 
 **Worktree**:
 A linked git worktree of a project's repository, identified by its directory. The repository's own checkout is the main worktree. Its sessions show under the project without adding it.
 _Avoid_: workspace, sandbox
 
 **Nested repository**:
-A git repository below a project's folder that is not the project's own repository: a submodule (listed in its parent's `.gitmodules` and checked out) or an independent repository with its own `.git`. Found as VS Code finds them (Settings › Git); shown in the repository selector and the file tree marks. Not a Project, not a Worktree.
+A git repository below a project's folder that is not the project's own repository: a submodule (listed in its parent's `.gitmodules` and checked out) or an independent repository with its own `.git`. Found as VS Code finds them (Settings › Files & Git › Git repositories); shown in the repository selector and the file tree marks. Not a Project, not a Worktree.
 _Avoid_: subrepo, child repo, workspace repo
 
 **Selected repository**:
@@ -186,11 +197,11 @@ A `> `-prefixed passage of an earlier message, inserted into the prompt as markd
 _Avoid_: reply, thread
 
 **Guided tour**:
-The first-use walkthrough: a dimmed page, a spotlight on one real control and a popover with Back, Next and Skip, in two chapters (Basics, Your session). Per browser; restarted from Settings › Help & about or the palette ("Show guide").
+The first-use walkthrough: a dimmed page, a spotlight on one real control and a popover with Back, Next and Skip, in two chapters (Basics, Your session). Per browser; restarted from Settings › Help & diagnostics › Guide or the palette ("Show guide").
 _Avoid_: onboarding, walkthrough, wizard
 
 **Subagent run**:
-One Agent/Task call: a child agent with its own timeline, inside one turn of the parent session. Stored in the parent's transcript, not as a separate session.
+One Agent/Task call: a child agent with its own timeline, inside one turn of the parent session. Stored in the parent's transcript, not as a separate session. A background Subagent run returns to the parent at once and ends later: its card runs until it ends, also after the parent's turn ended, and its end starts a new turn of the parent.
 _Avoid_: child session, subtask
 
 **External turn**:
@@ -202,7 +213,7 @@ The session setting that decides what happens before a tool runs: ask (default),
 _Avoid_: approval mode, auto-approve
 
 **Agent** (OpenCode only):
-The primary agent a session's prompts run as (build, plan, or a custom one from the OpenCode config). Chosen separately from the Permission mode; for OpenCode, plan is the `plan` agent, not a Permission mode. Claude's subagents are a different thing.
+The primary agent a session's prompts run as (build, plan, or a custom one from the OpenCode config). Chosen separately from the Permission mode; for OpenCode, plan is the `plan` agent, not a Permission mode. Claude's subagents are a different thing. An OpenCode subagent (mode subagent or all) is mentioned in a prompt with `@name`; the mention does not change the Agent.
 _Avoid_: persona, mode (for the agent)
 
 **Coordinator**:
@@ -218,12 +229,26 @@ A named role (system prompt, model, tool limits) a session runs as: a project, u
 _Avoid_: persona, role session. Not a Subagent run.
 
 **Worker tree**:
-A root coordinator, its workers, their workers, linked by `coordinatorId`; depth = hops to the root coordinator. Limited by Settings Maximum tree depth, Maximum workers per coordinator and Maximum workers per tree (the live workers of the whole tree).
+A root coordinator, its workers, their workers, linked by `coordinatorId`; depth = hops to the root coordinator. Limited to two levels deep and 4 live workers per coordinator (constants), and by the setting Maximum workers per tree (the live workers of the whole tree).
 _Avoid_: hierarchy, manager chain
 
 **Aside**:
 A Session forked from an owner session with `/btw` (or palette Ask aside), shown in a floating popup over the owner. Read-only by default (no Edit, Write, NotebookEdit until the user changes its permission mode) and without the orchestration tools. Linked to its owner by `ownerId` in `sessions.json`; never listed; thrown away when the popup closes, unless kept with Keep as session (then an ordinary Session). Forked at the owner's last complete main-thread message, so it works while the owner's turn runs.
 _Avoid_: side question (Claude Code's tool-less `/btw`), side chat, branch, fork session. Not a Subagent run, not a Worker.
+
+**Discussion**:
+A mode on one assistant reply: the user talks about parts of it in **Points** and the decisions go back to the reply's Session as one **Announce turn**. One per Session that is not yet sent. Stored in Hub settings (`discussion.byOwner`).
+_Avoid_: thread, side chat, review.
+
+**Point**:
+One part of a Discussion: an optional excerpt of the reply (absent = the whole reply) and its own Aside Session (`pointOf` link). Created at its first message. Has an **Outcome**.
+_Avoid_: comment, annotation.
+
+**Outcome turn**:
+The tagged turn sent to a Point's Session when the user is done with it; the last assistant text becomes the Point's editable **Outcome** (at most 3 short lines).
+
+**Announce turn**:
+The one tagged turn sent to the owner Session when a Discussion ends (or later as an update turn): the Outcome of each included Point, plus the user's message when a normal message ended the Discussion. It goes through the prompt queue.
 
 **Escalation**:
 A worker's pending question or permission request goes straight to the user: the daemon marks it `escalated` when it arrives, and the coordinator gets no event and has no tool to answer it (`worker_list` shows it as `waitingForUser`). Only the user answers it. The coordinator can still stop or close the worker, which cancels it.
@@ -294,12 +319,20 @@ The session area showing a session and one more pane (another session, or one of
 _Avoid_: group, editor group
 
 **In-app notification**:
-A notice card in the open page about another session that needs input or finished; one per session, acted on in place (Allow once or Deny for a low-tier read) or in Focus. Per browser, on by default (Settings › Notifications).
+A notice card in the open page about another session that needs input or finished; one per session, acted on in place (Allow once or Deny for a low-tier read) or in Focus. Per browser, on by default (Settings › General › Notifications).
 _Avoid_: toast (the component), alert, banner
 
 **Signal only**:
 A browser-wide timeline setting (Settings > General > Timeline, palette, Ctrl+Alt+S; one value for every session) that folds each run of tool cards into one line ("4 tool calls · Read 3 · Grep 1"); prompts, text, errors and pending requests stay expanded.
 _Avoid_: compact mode
+
+**Quick compact**:
+Shrinking a Session in place (Claude Code, OpenCode 1; the Session keeps its id) or into a new Session (OpenCode 2) whose first message is a digest the Daemon builds from the transcript with code: user and assistant text and tool inputs kept, tool outputs in files, the recent tail verbatim; a small model condenses only the oldest part, and only over the cap (30 % of the model's context window). A new source Session stays untouched. Not the Engine's own `/compact` (a model rewrite), not **Signal only** (a display setting).
+_Avoid_: compact mode, fast compact, digest session
+
+**Cold cache**:
+A Session whose last turn ended longer ago than its account's prompt-cache lifetime (1 hour on a subscription, 5 minutes with an API key): the next prompt rewrites the whole context into the cache. With a large context (over 70 %) the app offers a **Quick compact** in place first (setting Quick compact on a cold cache: Ask, Always, Never).
+_Avoid_: stale session, expired session
 
 **Permission tier**:
 `low` or `high`, assigned by the daemon to a permission request (`risk-tier.ts`): for the Focus page (Always allow) and the notification card (inline Allow once and Deny), also for a worker's request (the tier at arrival, taken back if a later read says otherwise). It is no coordinator boundary: no coordinator answers a request. Unknown = `high`. Low covers reads in the worker folder and its repository's agent docs and main checkout, and, in a **plain repository** (nothing a worker can write decides what git runs: no hooks or programs in the cwd, no includes into it, no submodules or nested repositories), file edits in the worker folder and read-only git there.
@@ -341,9 +374,9 @@ The turn claude-ui sends to a marked session when the mark is made (or refreshed
 _Avoid_: summary turn, recap
 
 **Inline task**:
-A mid-size task run as one `inline_task` call by a small model with minimized context (no CLAUDE.md, memory or skills; only the prompt, files and granted tools). Only its result enters the parent context. Not a session: no entry in the session list, no transcript of its own.
-_Avoid_: mini agent, sub-session. Not a Fork run.
+A mid-size task run as one `inline_task` call by a small model with minimized context (no CLAUDE.md, memory or skills; only the prompt, files and granted tools). Only its result enters the parent context. Not a session: no entry in the session list, no transcript of its own. Started with `run_in_background`, it is a background inline task: the call returns at once, the run goes on, owned by the daemon session of the parent, and its result returns later as a notice. The agent reads its progress with `inline_task_output` and stops it with `inline_task_stop`.
+_Avoid_: mini agent, sub-session, background agent (for a background inline task). Not a Fork run.
 
 **Fork run**:
-A Subagent run started with `subagent_type: "fork"` (Claude Code only): it inherits the parent conversation, runs on the parent's model in its own context and only its result returns to the parent. Shown as a run card labelled Fork. OpenCode has none: its subagents always start fresh.
+A Subagent run started with `subagent_type: "fork"` (Claude Code, background) or the daemon `fork` tool (OpenCode 1 and 2, foreground): it inherits the parent conversation, runs on the parent's model in its own context and only its result returns to the parent. Shown as a run card labelled Fork. OpenCode's own `task` subagents always start fresh.
 _Avoid_: fork session (that is `forkSession`: Aside, the git graph), forked session. Not an Aside, not an Inline task.

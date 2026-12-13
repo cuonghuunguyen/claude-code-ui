@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // GH-254: a CLI that starts in a session without one (e.g. worker_send on a worker restored after a restart) is announced: sessions.changed.
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";

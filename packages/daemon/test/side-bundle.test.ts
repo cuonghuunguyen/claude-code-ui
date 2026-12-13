@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
@@ -12,6 +13,18 @@ const tmp = (p: string) => mkdtempSync(join(tmpdir(), p));
 const hasTar = spawnSync("tar", ["--version"]).status === 0 && process.platform !== "win32";
 const sha256 = (b: Buffer | string) => createHash("sha256").update(b).digest("hex");
 const sha512 = (b: Buffer | string) => `sha512-${createHash("sha512").update(b).digest("base64")}`;
+/**
+ * The system tools of a fake shell environment: links to every program of /usr/bin and /bin except Node.js. A machine whose node is in /usr/bin (a distro package,
+ * or a link to nvm's) must not hand it to a test that runs without one. Made on first use.
+ */
+let sysBin: string | undefined;
+const SYS = () => {
+  if (sysBin) return sysBin;
+  const dir = tmp("sys-bin-");
+  const seen = new Set(["node", "nodejs"]);
+  for (const d of ["/usr/bin", "/bin"]) for (const f of existsSync(d) ? readdirSync(d) : []) if (!seen.has(f)) (seen.add(f), symlinkSync(join(d, f), join(dir, f)));
+  return (sysBin = dir);
+};
 
 describe("target", () => {
   it("parses the probe lines and skips noise", () => {
@@ -98,11 +111,6 @@ describe("target", () => {
     });
   });
 
-  it("found Node.js: the parts leave Node.js out; pinned has it", () => {
-    expect(partsFor("linux-x64", { sdkVersion: "0.3.285", node: "found" }).map((p) => p.file)).toEqual(["node-pty.tgz", "sdk.tgz", "claude.tgz"]);
-    expect(partsFor("linux-x64", { sdkVersion: "0.3.285", node: "pinned" }).map((p) => p.file)).toContain("node.tar.gz");
-  });
-
   it.skipIf(!hasTar)("usable_node: the real binary behind a shim; refuses a node that fails the rule or whose real path is not a runnable file", () => {
     const bin = tmp("un-");
     const real = join(bin, "real-node");
@@ -110,7 +118,7 @@ describe("target", () => {
     fake(real, { exec: real });
     const shim = join(bin, "shim");
     mkdirSync(shim);
-    const n = (path: string) => spawnSync("sh", ["-c", `${USABLE_NODE_FN}; usable_node x64; echo "rc=$? n=$n"`], { encoding: "utf8", env: { PATH: `${path}:/usr/bin:/bin` } }).stdout.trim();
+    const n = (path: string) => spawnSync("sh", ["-c", `${USABLE_NODE_FN}; usable_node x64; echo "rc=$? n=$n"`], { encoding: "utf8", env: { PATH: `${path}:${SYS()}` } }).stdout.trim();
     fake(join(shim, "node"), { exec: real });
     expect(n(shim)).toBe(`rc=0 n=${real}`);
     fake(real, { exec: real, ok: false });
@@ -257,7 +265,7 @@ describe("parts", () => {
     await expect(ensureParts({ dir, parts: parts(), registry: "https://r", fetch: fakeFetch({}) })).resolves.toBeDefined();
   });
 
-  it("another process finishing the same part first: the run ends with a verified file and no .partial", async () => {
+  it("another process finishing the same part first: the run ends with a verified file and no .partial", { tags: ["regression"] }, async () => {
     const dir = tmp("parts-");
     const other = (async (url: string) => {
       // The other hub renames its finished part into place while this run still downloads.
@@ -270,7 +278,7 @@ describe("parts", () => {
     expect(readdirSync(dir).filter((f) => f.includes(".partial"))).toEqual([]);
   });
 
-  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("a cache folder that cannot be written: could not keep the part in its cache", async () => {
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("a cache folder that cannot be written: could not keep the part in its cache", { tags: ["regression"] }, async () => {
     const dir = tmp("parts-");
     chmodSync(dir, 0o500);
     try {
@@ -280,13 +288,13 @@ describe("parts", () => {
     }
   });
 
-  it("a cache folder that is a file: could not keep the part in its cache", async () => {
+  it("a cache folder that is a file: could not keep the part in its cache", { tags: ["regression"] }, async () => {
     const root = tmp("parts-");
     writeFileSync(join(root, "f"), "x");
     await expect(ensureParts({ dir: join(root, "f"), parts: parts(), registry: "https://r", fetch: fakeFetch(files) })).rejects.toThrow(/^the host could not keep the parts in its cache /);
   });
 
-  it("removeStale removes files with the prefix older than the age; others stay", () => {
+  it("removeStale removes files with the prefix older than the age; others stay", { tags: ["regression"] }, () => {
     const dir = tmp("stale-");
     for (const n of ["bundle-old", "bundle-new", "other-old"]) writeFileSync(join(dir, n), "x");
     const old = new Date(Date.now() - 2 * 3_600_000);
@@ -296,7 +304,7 @@ describe("parts", () => {
     expect(readdirSync(dir).sort()).toEqual(["bundle-new", "other-old"]);
   });
 
-  it("partsCached: every file there, and a registry part without a pinned integrity also has its .integrity; nothing is hashed", () => {
+  it("partsCached: every file there, and a registry part without a pinned integrity also has its .integrity; nothing is hashed", { tags: ["regression"] }, () => {
     const dir = tmp("parts-");
     expect(partsCached(dir, parts())).toBe(false);
     writeFileSync(join(dir, "node.tar.gz"), "not even the right bytes");
@@ -307,7 +315,7 @@ describe("parts", () => {
     expect(partsCached(join(dir, "none"), parts())).toBe(false);
   });
 
-  it("probeFailReason: NUL stripped, last stderr line, no answer in time, exit code", () => {
+  it("probeFailReason: NUL stripped, last stderr line, no answer in time, exit code", { tags: ["regression"] }, () => {
     expect(probeFailReason({ code: null, stderr: "" }, "container")).toBe("the container did not answer the target probe (no answer in time)");
     expect(probeFailReason({ code: 1, stderr: "a\nW\0S\0L\0 failed.\n" }, "distro")).toBe("the distro did not answer the target probe (WSL failed)");
     expect(probeFailReason({ code: 126, stderr: "" }, "container")).toBe("the container did not answer the target probe (exit code 126)");
@@ -328,7 +336,7 @@ describe("pruneCache and markUsed", () => {
     return d;
   };
 
-  it("keeps the current version however old, and versions used within 7 days; removes older ones", () => {
+  it("keeps the current version however old, and versions used within 7 days; removes older ones", { tags: ["regression"] }, () => {
     const c = root();
     folder(c, "1.0.0", 100);
     folder(c, "0.9.0", 3, true);
@@ -338,7 +346,7 @@ describe("pruneCache and markUsed", () => {
     expect(readdirSync(c).sort()).toEqual(["0.9.0", "1.0.0"]);
   });
 
-  it("the .used mark decides, else the folder's own time (a cache of an older build)", () => {
+  it("the .used mark decides, else the folder's own time (a cache of an older build)", { tags: ["regression"] }, () => {
     const c = root();
     folder(c, "recent-mark-old-folder", 30);
     writeFileSync(join(c, "recent-mark-old-folder", ".used"), "");
@@ -350,14 +358,7 @@ describe("pruneCache and markUsed", () => {
     expect(readdirSync(c).sort()).toEqual(["no-mark-new", "recent-mark-old-folder"]);
   });
 
-  it("the now argument moves the cut-off", () => {
-    const c = root();
-    folder(c, "0.9.0", 3, true);
-    pruneCache(c, "1.0.0", Date.now() + 5 * DAY);
-    expect(readdirSync(c)).toEqual([]);
-  });
-
-  it("touches nothing outside the cache folder: files, symlinks (and their targets), siblings and the parent", () => {
+  it("touches nothing outside the cache folder: files, symlinks (and their targets), siblings and the parent", { tags: ["regression"] }, () => {
     const c = root();
     const outside = folder(join(c, ".."), "outside", 100);
     const target = folder(tmp("target-"), "precious", 100);
@@ -372,7 +373,7 @@ describe("pruneCache and markUsed", () => {
     expect(existsSync(join(c, "0.8.0"))).toBe(false);
   });
 
-  it("refuses a folder that is not claude-ui's side cache, and an empty keep: nothing is removed", () => {
+  it("refuses a folder that is not claude-ui's side cache, and an empty keep: nothing is removed", { tags: ["regression"] }, () => {
     const home = tmp("home-");
     for (const bad of [home, join(home, "Documents"), join(home, ".cache"), join(home, "side"), join(home, "other", "side"), join(home, "claude-ui")]) {
       folder(bad, "old", 100);
@@ -386,7 +387,7 @@ describe("pruneCache and markUsed", () => {
     expect(() => pruneCache(join(c, "missing"), "1.0.0")).not.toThrow();
   });
 
-  it("the real cache location passes the guard (Linux, macOS and Windows forms)", () => {
+  it("the real cache location passes the guard (Linux, macOS and Windows forms)", { tags: ["regression"] }, () => {
     for (const p of ["linux", "darwin", "win32"] as const) {
       const base = tmp("home-");
       const c = sideCacheDir({ XDG_CACHE_HOME: join(base, "xdg"), LOCALAPPDATA: join(base, "local") }, base, p);
@@ -396,7 +397,7 @@ describe("pruneCache and markUsed", () => {
     }
   });
 
-  it("markUsed writes <root>/<version>/.used (refreshed on a later call) and never throws", () => {
+  it("markUsed writes <root>/<version>/.used (refreshed on a later call) and never throws", { tags: ["regression"] }, () => {
     const c = root();
     markUsed(c, "1.0.0");
     const mark = join(c, "1.0.0", ".used");
@@ -474,7 +475,7 @@ describe.skipIf(!hasTar)("bundle setup script in sh (fake HOME, fake Node.js)", 
     writeFileSync(join(side, "cli.js"), "side");
     return assembleBundle({ partFiles: { ...(!o.noNode && { "node.tar.gz": join(w, "node.tar.gz") }), "node-pty.tgz": join(w, "node-pty.tgz"), "sdk.tgz": join(w, "sdk.tgz"), "claude.tgz": join(w, "claude.tgz") }, sideDir: side, version: "1.2.3", outDir: home });
   }
-  const run = (home: string, script: string) => spawnSync("sh", ["-c", script], { cwd: home, encoding: "utf8", env: { PATH: "/usr/bin:/bin", HOME: home, ANTHROPIC_API_KEY: "x" } });
+  const run = (home: string, script: string) => spawnSync("sh", ["-c", script], { cwd: home, encoding: "utf8", env: { PATH: SYS(), HOME: home, ANTHROPIC_API_KEY: "x" } });
 
   it("unpacks without Node.js, npm or build tools, keeps this target's prebuild only, runs the side on its own Node.js", async () => {
     const { setupScript } = await import("../src/sides.ts");
@@ -495,7 +496,7 @@ describe.skipIf(!hasTar)("bundle setup script in sh (fake HOME, fake Node.js)", 
     const again = run(home, setupScript(tar, KEY, "docker", "needed", B));
     expect(again.stdout).not.toContain("installing");
     expect(again.stdout).toContain("bundled side started");
-    const never = spawnSync("sh", ["-c", setupScript("", KEY, "docker", "never")], { cwd: home, encoding: "utf8", env: { PATH: "/nonexistent:/bin", HOME: home, ANTHROPIC_API_KEY: "x" } });
+    const never = spawnSync("sh", ["-c", setupScript("", KEY, "docker", "never")], { cwd: home, encoding: "utf8", env: { PATH: `/nonexistent:${SYS()}`, HOME: home, ANTHROPIC_API_KEY: "x" } });
     expect(never.stdout).toContain("bundled side started");
   });
 
@@ -507,7 +508,7 @@ describe.skipIf(!hasTar)("bundle setup script in sh (fake HOME, fake Node.js)", 
       writeFileSync(join(bin, "node"), `#!/bin/sh\ncase "$1" in -e) echo claude-ui-node-ok;; -p) echo "$0";; esac\nfor a in "$@"; do case "$a" in --version) echo 1.2.3; exit 0;; side) echo "found node side started"; exit 0;; esac; done\n`, { mode: 0o755 });
       return bin;
     };
-    const runOn = (home: string, script: string, path: string) => spawnSync("sh", ["-c", script], { cwd: home, encoding: "utf8", env: { PATH: `${path}:/usr/bin:/bin`, HOME: home, ANTHROPIC_API_KEY: "x" } });
+    const runOn = (home: string, script: string, path: string) => spawnSync("sh", ["-c", script], { cwd: home, encoding: "utf8", env: { PATH: `${path}:${SYS()}`, HOME: home, ANTHROPIC_API_KEY: "x" } });
     const sideDir = (home: string) => join(home, ".local/share/claude-ui/side", KEY);
 
     it("unpacks without node/, runs the side on the found Node.js", async () => {

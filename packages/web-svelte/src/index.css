@@ -1,0 +1,11 @@
+/* Same cascade, imports and tokens as packages/web/src/index.css; only the `@source` globs differ (Svelte files, the markdown renderer's class strings (src/markdown/elements.ts), class strings in the shared packages/web .ts logic). */
+@layer theme, base, components, utilities, host, addon;
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@import "@fontsource-variable/inter";
+@import "@web/tokens.css";
+
+@source "./**/*.svelte";
+@source "../../web/src/**/*.ts";
+@source "./**/*.ts";

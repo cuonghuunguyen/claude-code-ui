@@ -1,5 +1,4 @@
 // Latest refs stamp per folder (docs/spec.md "Layout", Graph tab): fed by git.status replies, read by the Graph tab.
-import { useSyncExternalStore } from "react";
 
 const stamps = new Map<string, string>();
 const subs = new Set<() => void>();
@@ -15,4 +14,3 @@ export const subscribeRefs = (cb: () => void) => {
   subs.add(cb);
   return () => void subs.delete(cb);
 };
-export const useRefsStamp = (cwd: string): string | undefined => useSyncExternalStore(subscribeRefs, () => stamps.get(cwd));

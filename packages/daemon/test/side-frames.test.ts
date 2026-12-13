@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // GH-278: a side is another process; a bad stdout line must not crash the hub.
 import { EventEmitter } from "node:events";
 import { mkdtempSync } from "node:fs";
@@ -40,7 +41,7 @@ async function setup(o: { before?: string; maxLineChars?: number } = {}) {
   return { sides, feed, got, shown, proves, conn, stdout };
 }
 
-describe("side frames (GH-278)", () => {
+describe("side frames (GH-278)", { tags: ["regression"] }, () => {
   let err: ReturnType<typeof vi.spyOn>;
   const rejections: unknown[] = [];
   const onRejection = (e: unknown) => rejections.push(e);

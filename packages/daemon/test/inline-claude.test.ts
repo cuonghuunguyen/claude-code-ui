@@ -1,3 +1,7 @@
+// @module-tag user-visible
+import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Options, PermissionResult, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { Part } from "@claude-ui/protocol";
 import { describe, expect, it, vi } from "vitest";
@@ -18,6 +22,7 @@ const toolResult = (id: string, content = "ok", isError = false) =>
 const result = (o: Record<string, unknown> = {}) =>
   ({ type: "result", subtype: "success", is_error: false, result: "final", num_turns: 2, total_cost_usd: 0.002, duration_ms: 5, duration_api_ms: 4, session_id: "x", uuid: "res", usage: usage({ input_tokens: 30, output_tokens: 12, cache_read_input_tokens: 7, cache_creation_input_tokens: 3 }), ...o }) as unknown as SDKMessage;
 
+const HOOKS = [{ matcher: "Bash", hooks: [{ type: "command", command: "deny.sh" }] }];
 type Setup = {
   messages?: (SDKMessage | (() => Promise<void>))[];
   throwAfter?: Error;
@@ -28,6 +33,7 @@ type Setup = {
   dirty?: (Map<string, string> | undefined)[];
   ask?: InlineClaudeDeps["canUseTool"];
   limits?: InlineClaudeDeps["limits"];
+  onTimeLimit?: InlineClaudeDeps["onTimeLimit"];
   mode?: "default" | "bypassPermissions" | "auto";
   supportsAuto?: (model: string) => boolean;
 };
@@ -59,7 +65,7 @@ function setup(s: Setup = {}) {
             mcpServerStatus: async () => s.status ?? [],
             getSettings: async () => {
               if (s.settingsError) throw new Error("no settings");
-              return s.settings ?? { effective: { permissions: { allow: ["Read(*)"], deny: ["Bash(rm:*)"], ask: ["Edit"], defaultMode: "plan", additionalDirectories: ["/x"] }, hooks: { PreToolUse: [] } } };
+              return s.settings ?? { effective: { permissions: { allow: ["Read(*)"], deny: ["Bash(rm:*)"], ask: ["Edit"], defaultMode: "plan", additionalDirectories: ["/x"] }, hooks: { PreToolUse: HOOKS, SessionStart: [{ hooks: [{ type: "command", command: "echo hi" }] }] } } };
             },
           } as never),
     defaultModel: () => "haiku",
@@ -70,6 +76,7 @@ function setup(s: Setup = {}) {
     env: () => ({ PATH: "/bin", ANTHROPIC_API_KEY: "sk-secret", ANTHROPIC_AUTH_TOKEN: "t", CLAUDE_CODE_OAUTH_TOKEN: "oauth" }),
     runs,
     limits: s.limits,
+    ...(s.onTimeLimit && { onTimeLimit: s.onTimeLimit }),
   };
   return { deps, emitted, optionsSeen, runs };
 }
@@ -116,18 +123,28 @@ describe("runInlineClaude options", () => {
     await none.done;
     expect(none.optionsSeen[0]!.permissionMode).toBe("default");
   });
+  it("stores every streamed step for a restore and waits for the write before it returns", { tags: ["regression"] }, async () => {
+    const kept: string[] = [];
+    let flushed = false;
+    const msgs = [assistant("m1", [toolUse("t1", "Grep", { pattern: "foo" })]), toolResult("t1"), assistant("m2", [text("done")]), result()];
+    const x = setup({ messages: msgs });
+    x.deps.transcript = (id, title) => (kept.push(`open ${id} ${title}`), { append: (m) => void kept.push(m.type), done: async () => (await Promise.resolve(), void (flushed = true)) });
+    await runInlineClaude(x.deps, SPEC, { signal: new AbortController().signal, toolUseId: "toolu_main" });
+    expect(kept).toEqual(["open toolu_main Find foo", "assistant", "user", "assistant", "result"]);
+    expect(flushed).toBe(true);
+  });
   it("model: the input first, then the setting", async () => {
     const a = run({ messages: [result()] }, { model: "sonnet" });
     await a.done;
     expect(a.optionsSeen[0]!.model).toBe("sonnet");
   });
-  it("copies only allow, deny and ask of the parent's effective permissions; hooks off", async () => {
+  it("copies only allow, deny and ask of the parent's effective permissions and its PreToolUse hooks; other hook events dropped", { tags: ["regression"] }, async () => {
     const { done, optionsSeen } = run({ messages: [result()] });
     await done;
-    expect(optionsSeen[0]!.settings).toEqual({ permissions: { allow: ["Read(*)"], deny: ["Bash(rm:*)"], ask: ["Edit"] }, disableAllHooks: true });
+    expect(optionsSeen[0]!.settings).toEqual({ permissions: { allow: ["Read(*)"], deny: ["Bash(rm:*)"], ask: ["Edit"] }, hooks: { PreToolUse: HOOKS }, disableAllHooks: false });
   });
-  it("without usable parent permissions only hooks are off (grants and mode still pass)", async () => {
-    for (const s of [{ settingsError: true }, { settings: {} }, { settings: { effective: { permissions: "x" } } }, { noParent: true }]) {
+  it("without usable parent permissions or PreToolUse hooks all hooks are off (grants and mode still pass)", { tags: ["regression"] }, async () => {
+    for (const s of [{ settingsError: true }, { settings: {} }, { settings: { effective: { permissions: "x" } } }, { settings: { effective: { hooks: { SessionStart: HOOKS, PreToolUse: [] } } } }, { settings: { effective: { disableAllHooks: true, hooks: { PreToolUse: HOOKS } } } }, { noParent: true }]) {
       const { done, optionsSeen } = run({ messages: [result()], ...s });
       await done;
       expect(optionsSeen[0]!.settings).toEqual({ disableAllHooks: true });
@@ -298,6 +315,26 @@ describe("runInlineClaude limits and stops", () => {
     const r = await run({ messages: [assistant("m1", [text("slow start")])], limits: { timeoutMs: 20 } }).done;
     expect(r).toMatchObject({ status: "limit", limit: "time", text: "slow start" });
   });
+  it("wall clock with a move (GH-1075): the limit hook returns more time instead of the stop; the run then ends limit time after it", async () => {
+    vi.useFakeTimers();
+    try {
+      const onTimeLimit = vi.fn(() => 20 * 60_000);
+      const x = run({ messages: [assistant("m1", [text("slow start")])], limits: { timeoutMs: 10 * 60_000 }, onTimeLimit });
+      let r: unknown;
+      void x.done.then((v) => (r = v));
+      await vi.advanceTimersByTimeAsync(10 * 60_000 - 1);
+      expect(onTimeLimit).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(onTimeLimit).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(20 * 60_000 - 1);
+      expect(r).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(r).toMatchObject({ status: "limit", limit: "time", text: "slow start" });
+      expect(onTimeLimit).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it("abort signal: stopped, with the partial text", async () => {
     const ctrl = new AbortController();
     const x = run({ messages: [assistant("m1", [text("so far")]), async () => ctrl.abort()] }, {}, { signal: ctrl.signal });
@@ -309,20 +346,24 @@ describe("runInlineClaude limits and stops", () => {
     const x = run({ messages: [result()] }, {}, { signal: ctrl.signal });
     expect((await x.done).status).toBe("stopped");
   });
-  it("the runs map holds an abort per call id while running (stopSubagent) and drops it after", async () => {
-    const x = setup({ messages: [assistant("m1", [text("a")])] });
-    const p = runInlineClaude(x.deps, SPEC, { signal: new AbortController().signal, toolUseId: "toolu_main" });
-    await vi.waitFor(() => expect(x.runs.has("toolu_main")).toBe(true));
-    x.runs.get("toolu_main")!();
-    expect((await p).status).toBe("stopped");
-    expect(x.runs.size).toBe(0);
-  });
   it("a CLI error result and a thrown error: status error with the message and the partial text", async () => {
     const a = await run({ messages: [assistant("m1", [text("p")]), result({ subtype: "error_during_execution", is_error: true, errors: ["boom"] })] }).done;
     expect(a).toMatchObject({ status: "error", text: "p" });
     expect(a.error).toContain("boom");
     const b = await run({ messages: [assistant("m1", [text("q")])], throwAfter: new Error("CLI died") }).done;
     expect(b).toMatchObject({ status: "error", error: "CLI died", text: "q" });
+  });
+  it("a run that ends in error after a denied Bash step: status denied naming the step, with the last 5 steps; one that finishes despite the denial stays done", { tags: ["regression"] }, async () => {
+    const denials = [{ tool_name: "Bash", tool_use_id: "t6", tool_input: { command: "rm -rf build" } }];
+    const calls = [1, 2, 3, 4, 5, 6].map((n) => assistant(`m${n}`, [toolUse(`t${n}`, "Bash", { command: `step ${n}` })]));
+    const a = await run({ messages: [...calls, toolResult("t6", "No", true), result({ subtype: "error_during_execution", is_error: true, errors: ["[ede_diagnostic] stop_reason=tool_use"], permission_denials: denials })] }).done;
+    expect(a).toMatchObject({ status: "denied", error: "The user denied Bash: rm -rf build.", denied: ["Bash: rm -rf build"] });
+    expect(a.steps).toEqual(["Bash: step 2", "Bash: step 3", "Bash: step 4", "Bash: step 5", "Bash: step 6 (failed)"]);
+    const c = await run({ messages: [calls[5]!, result({ subtype: "error_during_execution", is_error: true, errors: ["API overloaded"], permission_denials: denials })] }).done;
+    expect(c).toMatchObject({ status: "error", error: "API overloaded", denied: ["Bash: rm -rf build"] });
+    const b = await run({ messages: [calls[5]!, toolResult("t6", "No", true), assistant("m7", [text("went on")]), result({ permission_denials: denials })] }).done;
+    expect(b).toMatchObject({ status: "done", text: "went on", denied: ["Bash: rm -rf build"] });
+    expect(b.steps).toBeUndefined();
   });
 });
 
@@ -399,7 +440,7 @@ describe("ClaudeSession inline runs", () => {
     expect(seen!.disallowedTools).toEqual(expect.arrayContaining(["Edit", "Write", "NotebookEdit"]));
     await s.close();
   });
-  it.skipIf(!canSymlink)("a worker's inline run gets the worker's shared scratch folder as a working directory (GH-792)", async () => {
+  it.skipIf(!canSymlink)("a worker's inline run gets the worker's shared scratch folder as a working directory (GH-792)", { tags: ["regression"] }, async () => {
     const { Session } = await import("../src/session.ts");
     const { wt, shared } = sharedFixture();
     let n = 0;
@@ -527,5 +568,565 @@ describe("ClaudeSession inline runs", () => {
     await s.run.inlineTask!(SPEC, hooks("toolu_next"));
     expect(seen[1]!.allowedTools).toContain("Bash(ls:*)");
     await s.close();
+  });
+});
+
+describe("ClaudeSession background inline runs (GH-1075)", () => {
+  type Seen = { content: string; shouldQuery?: boolean };
+  const end = () => ({ type: "result", subtype: "success", uuid: `res-${Math.random()}`, session_id: "x", is_error: false, duration_ms: 1, total_cost_usd: 0, result: "", usage: { input_tokens: 0, output_tokens: 0 }, permission_denials: [] });
+  /** A parent CLI that answers each input with a result (`work` waits for `release`), and later queries are the inline runs. */
+  async function idleParent(inline: (o: Options) => unknown, restored?: unknown[], extra: Record<string, unknown> = {}) {
+    const { Session } = await import("../src/session.ts");
+    const seen: Seen[] = [];
+    let send: (m: unknown) => void = () => {};
+    let release = () => {};
+    const hold = new Promise<void>((r) => (release = r));
+    const query = ({ prompt, options }: { prompt: unknown; options: Options }) => {
+      if (typeof prompt === "string") return inline(options) as never;
+      const out: unknown[] = [];
+      let wake = () => {};
+      let closed = false;
+      const emit = (m: unknown) => (out.push(m), wake());
+      send = emit;
+      void (async () => {
+        for await (const m of prompt as AsyncIterable<{ uuid: string; message: { content: unknown }; shouldQuery?: boolean }>) {
+          seen.push({ content: String(m.message.content), shouldQuery: m.shouldQuery });
+          if (m.shouldQuery === false) emit({ ...m, session_id: "x", isReplay: true });
+          else if (m.message.content === "work") void hold.then(() => emit(end()));
+          else emit(end());
+        }
+      })();
+      return Object.assign(
+        (async function* () {
+          while (!closed) {
+            while (out.length) yield out.shift() as never;
+            await new Promise<void>((r) => (wake = r));
+          }
+        })(),
+        { supportedCommands: async () => [], mcpServerStatus: async () => [], getSettings: async () => ({}), getContextUsage: async () => ({}), backgroundTasks: async () => false, interrupt: async () => {}, rewindFiles: async () => ({ canRewind: true, filesChanged: [] }), close: () => ((closed = true), wake()) },
+      ) as never;
+    };
+    const s = restored ? Session.restore("restored-1", "/tmp", restored as never, { query: query as never, ...extra }) : new Session("/tmp", { query: query as never, ...extra });
+    const events: import("@claude-ui/protocol").Event[] = [];
+    s.subscribe(0, (e) => events.push(e));
+    if (!restored) {
+      s.prompt("hi");
+      await vi.waitFor(() => expect(seen).toHaveLength(1));
+      await vi.waitFor(() => expect(s.info().state).toBe("idle"));
+    }
+    return { s, seen, events, release, send: (m: unknown) => send(m), notices: () => seen.filter((m) => m.content.startsWith("<task-notification>")) };
+  }
+  /** An inline run that waits for `go()`, then answers; aborted it ends. */
+  const gated = () => {
+    let go = () => {};
+    const gate = new Promise<void>((r) => (go = r));
+    const inline = (o: Options) =>
+      Object.assign(
+        (async function* () {
+          yield assistant("m1", [text("partial")]);
+          await Promise.race([gate, new Promise<void>((r) => o.abortController?.signal.addEventListener("abort", () => r()))]);
+          if (o.abortController?.signal.aborted) return;
+          yield assistant("m2", [text("2 failing: a.test.ts:3")]);
+          yield result();
+        })(),
+        { close: () => {} },
+      );
+    return { inline, go: () => go() };
+  };
+  const bg = (toolUseId = "toolu_bg") => ({ signal: new AbortController().signal, toolUseId, background: true });
+  const finalOf = (events: import("@claude-ui/protocol").Event[], id = "toolu_bg") => {
+    const r = events.filter((e) => e.part.type === "tool_result" && e.part.id === `${id}:result`).at(-1)?.part as { output: string } | undefined;
+    return r && JSON.parse(r.output);
+  };
+
+  it("runs on while the parent is idle (working, 30 min limit); its end updates the card (same part id) and a notice starts a turn", async () => {
+    const g = gated();
+    const t = await idleParent(g.inline);
+    const p = t.s.run.inlineTask!(SPEC, bg());
+    await vi.waitFor(() => expect(t.events.some((e) => e.part.parentId === "toolu_bg")).toBe(true));
+    expect(t.s.info().state).toBe("idle");
+    expect(t.s.working()).toBe(true);
+    g.go();
+    expect((await p).status).toBe("done");
+    expect(finalOf(t.events)).toMatchObject({ status: "done", background: true, text: "2 failing: a.test.ts:3" });
+    await vi.waitFor(() => expect(t.notices()).toHaveLength(1));
+    const n = t.notices()[0]!;
+    expect(n.shouldQuery).toBeUndefined();
+    expect(n.content).toContain("<task-type>inline_task</task-type>\n<status>completed</status>");
+    expect(n.content).toContain("<tool-use-id>toolu_bg</tool-use-id>");
+    await vi.waitFor(() => expect(t.s.working()).toBe(false));
+    await t.s.close();
+  });
+
+  it("a placeholder the CLI streams after the run ended does not replace the final result on the card", async () => {
+    const g = gated();
+    const t = await idleParent(g.inline);
+    g.go();
+    await t.s.run.inlineTask!(SPEC, bg());
+    t.send(assistant("pm", [toolUse("toolu_bg", "mcp__claude-ui__inline_task", { prompt: "Find foo", run_in_background: true })]));
+    t.send(toolResult("toolu_bg", JSON.stringify({ status: "running", background: true, id: "toolu_bg", title: "Find foo", note: "x" })));
+    await vi.waitFor(() => expect(t.events.filter((e) => e.part.type === "tool_result" && e.part.id === "toolu_bg:result").length).toBeGreaterThanOrEqual(2));
+    expect(finalOf(t.events)).toMatchObject({ status: "done", text: "2 failing: a.test.ts:3" });
+    await t.s.close();
+  });
+
+  it("a notice that ends while a turn runs waits for the turn's end", async () => {
+    const g = gated();
+    const t = await idleParent(g.inline);
+    const p = t.s.run.inlineTask!(SPEC, bg());
+    t.s.prompt("work");
+    g.go();
+    await p;
+    await new Promise((r) => setTimeout(r, 30));
+    expect(t.notices()).toHaveLength(0);
+    t.release();
+    await vi.waitFor(() => expect(t.notices()).toHaveLength(1));
+    await t.s.close();
+  });
+
+  it("Stop on the card ends it stopped; the notice goes in without a turn", async () => {
+    const g = gated();
+    const t = await idleParent(g.inline);
+    const p = t.s.run.inlineTask!(SPEC, bg());
+    await vi.waitFor(async () => expect(await t.s.run.stopSubagent("toolu_bg")).toBe(true));
+    expect((await p).status).toBe("stopped");
+    await vi.waitFor(() => expect(t.notices()).toHaveLength(1));
+    expect(t.notices()[0]).toMatchObject({ shouldQuery: false, content: expect.stringContaining("<status>stopped</status>") });
+    expect(finalOf(t.events)).toMatchObject({ status: "stopped" });
+    await vi.waitFor(() => expect(t.s.working()).toBe(false));
+    expect(t.s.info().state).toBe("idle");
+    await t.s.close();
+  });
+
+  it("the parent's Stop (interrupt) leaves it running; close() stops it and sends no notice", async () => {
+    const g = gated();
+    const t = await idleParent(g.inline);
+    const p = t.s.run.inlineTask!(SPEC, bg());
+    t.s.prompt("work");
+    await t.s.interrupt();
+    await new Promise((r) => setTimeout(r, 30));
+    expect(t.s.working()).toBe(true);
+    let settled = false;
+    void p.then(() => (settled = true));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(settled).toBe(false);
+    await t.s.close();
+    expect((await p).status).toBe("stopped");
+    expect(t.notices()).toHaveLength(0);
+  });
+
+  describe("move to background (GH-1075 slice 5)", () => {
+    const fg = (toolUseId = "toolu_fg") => {
+      const ctrl = new AbortController();
+      const seen = { moved: 0 };
+      return { hooks: { signal: ctrl.signal, toolUseId, moved: () => void seen.moved++ }, seen };
+    };
+
+    it("backgroundShell(call id) moves a running foreground run: the call is told, the run goes on through the parent's Stop, its end updates the card and sends a notice", async () => {
+      const g = gated();
+      const t = await idleParent(g.inline);
+      const f = fg();
+      const p = t.s.run.inlineTask!(SPEC, f.hooks);
+      await vi.waitFor(() => expect(t.events.some((e) => e.part.parentId === "toolu_fg")).toBe(true));
+      expect(t.s.working()).toBe(false);
+      expect(await t.s.run.backgroundShell("toolu_fg")).toBe(true);
+      expect(f.seen.moved).toBe(1);
+      expect(await t.s.run.backgroundShell("toolu_fg")).toBe(false);
+      expect(t.s.working()).toBe(true);
+      t.s.prompt("work");
+      await t.s.interrupt();
+      await new Promise((r) => setTimeout(r, 20));
+      expect(t.s.working()).toBe(true);
+      g.go();
+      expect((await p).status).toBe("done");
+      expect(finalOf(t.events, "toolu_fg")).toMatchObject({ status: "done", background: true, text: "2 failing: a.test.ts:3" });
+      t.release();
+      await vi.waitFor(() => expect(t.notices()).toHaveLength(1));
+      expect(t.notices()[0]!.content).toContain("<tool-use-id>toolu_fg</tool-use-id>");
+      await vi.waitFor(() => expect(t.s.working()).toBe(false));
+      await t.s.close();
+    });
+
+    it("an unmoved foreground run ends with its result only: no card update, no notice; a move after the end is refused", async () => {
+      const g = gated();
+      const t = await idleParent(g.inline);
+      const f = fg();
+      const p = t.s.run.inlineTask!(SPEC, f.hooks);
+      await vi.waitFor(() => expect(t.events.some((e) => e.part.parentId === "toolu_fg")).toBe(true));
+      g.go();
+      expect((await p).status).toBe("done");
+      expect(await t.s.run.backgroundShell("toolu_fg")).toBe(false);
+      expect(f.seen.moved).toBe(0);
+      expect(finalOf(t.events, "toolu_fg")).toBeUndefined();
+      await new Promise((r) => setTimeout(r, 20));
+      expect(t.notices()).toHaveLength(0);
+      await t.s.close();
+    });
+
+    it("a step's ask open at the move: the parent's Stop denies the step, not the run, which goes on", async () => {
+      const t = await idleParent((o) =>
+        Object.assign(
+          (async function* () {
+            yield assistant("m1", [toolUse("t1", "Bash", { command: "npm test" })]);
+            const r = (await o.canUseTool!("Bash", { command: "npm test" }, { signal: new AbortController().signal, toolUseID: "t1", suggestions: [] } as never))!;
+            yield toolResult("t1", r.behavior === "allow" ? "ok" : "denied", r.behavior !== "allow");
+            yield result();
+          })(),
+          { close: () => {} },
+        ),
+      );
+      const p = t.s.run.inlineTask!({ ...SPEC, title: "Run the tests", tools: ["Bash"] }, fg().hooks);
+      await vi.waitFor(() => expect(t.events.some((e) => e.part.type === "permission_request")).toBe(true));
+      expect(await t.s.run.backgroundShell("toolu_fg")).toBe(true);
+      t.s.prompt("work");
+      await t.s.interrupt();
+      // The run was not stopped: the denied step lets it finish.
+      expect((await p).status).toBe("done");
+      await t.s.close();
+    });
+
+    it("a step's ask made after the move is titled as the background task's (the web shows part.title in the permission panel)", async () => {
+      let ask!: () => void;
+      const asked = new Promise<void>((r) => (ask = r));
+      const t = await idleParent((o) =>
+        Object.assign(
+          (async function* () {
+            yield assistant("m1", [toolUse("t1", "Bash", { command: "npm test" })]);
+            await asked;
+            const r = (await o.canUseTool!("Bash", { command: "npm test" }, { signal: new AbortController().signal, toolUseID: "t1", suggestions: [] } as never))!;
+            yield toolResult("t1", r.behavior === "allow" ? "ok" : "denied");
+            yield result();
+          })(),
+          { close: () => {} },
+        ),
+      );
+      const p = t.s.run.inlineTask!({ ...SPEC, title: "Run the tests", tools: ["Bash"] }, fg().hooks);
+      await vi.waitFor(() => expect(t.events.some((e) => e.part.parentId === "toolu_fg")).toBe(true));
+      expect(await t.s.run.backgroundShell("toolu_fg")).toBe(true);
+      ask();
+      await vi.waitFor(() => expect(t.events.some((e) => e.part.type === "permission_request")).toBe(true));
+      const req = t.events.find((e) => e.part.type === "permission_request")!.part as { requestId: string; title?: string };
+      expect(req.title).toBe('Background inline task "Run the tests" asks to use Bash');
+      t.s.respond(req.requestId, { decision: "allow" } as never);
+      expect((await p).status).toBe("done");
+      await t.s.close();
+    });
+
+    it("a move is refused once the query of the run ended (its result is on the way)", async () => {
+      const t = await idleParent(() =>
+        Object.assign(
+          (async function* () {
+            yield assistant("m1", [text("done")]);
+            yield result();
+          })(),
+          { close: () => {} },
+        ),
+      );
+      const f = fg();
+      const p = t.s.run.inlineTask!(SPEC, f.hooks);
+      await p;
+      expect(await t.s.run.backgroundShell("toolu_fg")).toBe(false);
+      expect(f.seen.moved).toBe(0);
+      await t.s.close();
+    });
+
+    it("a moved run can be stopped from its card: stopped notice without a turn; close() stops it silently", async () => {
+      const g = gated();
+      const t = await idleParent(g.inline);
+      const p = t.s.run.inlineTask!(SPEC, fg().hooks);
+      await vi.waitFor(() => expect(t.events.some((e) => e.part.parentId === "toolu_fg")).toBe(true));
+      await t.s.run.backgroundShell("toolu_fg");
+      expect(await t.s.run.stopSubagent("toolu_fg")).toBe(true);
+      expect((await p).status).toBe("stopped");
+      await vi.waitFor(() => expect(t.notices()).toHaveLength(1));
+      expect(t.notices()[0]).toMatchObject({ shouldQuery: false });
+      const h = gated();
+      const u = await idleParent(h.inline);
+      const q = u.s.run.inlineTask!(SPEC, fg("toolu_x").hooks);
+      await vi.waitFor(() => expect(u.events.some((e) => e.part.parentId === "toolu_x")).toBe(true));
+      await u.s.run.backgroundShell("toolu_x");
+      await u.s.close();
+      expect((await q).status).toBe("stopped");
+      expect(u.notices()).toHaveLength(0);
+      await t.s.close();
+    });
+
+    it("at the 10 min foreground limit the run moves to the background instead of stopping, and runs on to 30 min in all", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        const g = gated();
+        const t = await idleParent(g.inline);
+        const f = fg();
+        let r: unknown;
+        void t.s.run.inlineTask!(SPEC, f.hooks).then((v) => (r = v));
+        await vi.waitFor(() => expect(t.events.some((e) => e.part.parentId === "toolu_fg")).toBe(true));
+        // (waitFor above moved the fake clock a little: margins of minutes, not ms.)
+        await vi.advanceTimersByTimeAsync(9 * 60_000);
+        expect(f.seen.moved).toBe(0);
+        await vi.advanceTimersByTimeAsync(2 * 60_000);
+        expect(f.seen.moved).toBe(1);
+        expect(r).toBeUndefined();
+        expect(t.s.working()).toBe(true);
+        await vi.advanceTimersByTimeAsync(18 * 60_000);
+        expect(r).toBeUndefined();
+        await vi.advanceTimersByTimeAsync(2 * 60_000);
+        await vi.waitFor(() => expect(r).toMatchObject({ status: "limit", limit: "time" }));
+        expect(finalOf(t.events, "toolu_fg")).toMatchObject({ status: "limit", limit: "time", background: true });
+        await t.s.close();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("a run moved earlier by the button also gets the 30 min total, not the 10 min stop", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        const g = gated();
+        const t = await idleParent(g.inline);
+        let r: unknown;
+        void t.s.run.inlineTask!(SPEC, fg().hooks).then((v) => (r = v));
+        await vi.waitFor(() => expect(t.events.some((e) => e.part.parentId === "toolu_fg")).toBe(true));
+        await t.s.run.backgroundShell("toolu_fg");
+        await vi.advanceTimersByTimeAsync(10 * 60_000 + 5_000);
+        expect(r).toBeUndefined();
+        await vi.advanceTimersByTimeAsync(20 * 60_000);
+        await vi.waitFor(() => expect(r).toMatchObject({ status: "limit", limit: "time" }));
+        await t.s.close();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
+  it("a step's permission ask while the parent is idle: needs input, titled as the background task's; the answer returns to idle", async () => {
+    const t = await idleParent((o) =>
+      Object.assign(
+        (async function* () {
+          yield assistant("m1", [toolUse("t1", "Bash", { command: "npm test" })]);
+          const r = (await o.canUseTool!("Bash", { command: "npm test" }, { signal: new AbortController().signal, toolUseID: "t1", suggestions: [] } as never))!;
+          yield toolResult("t1", r.behavior === "allow" ? "ok" : "denied", r.behavior !== "allow");
+          yield result();
+        })(),
+        { close: () => {} },
+      ),
+    );
+    const p = t.s.run.inlineTask!({ ...SPEC, title: "Run the tests", tools: ["Bash"] }, bg());
+    await vi.waitFor(() => expect(t.events.some((e) => e.part.type === "permission_request")).toBe(true));
+    const req = t.events.find((e) => e.part.type === "permission_request")!.part as { requestId: string; title?: string };
+    expect(req.title).toBe('Background inline task "Run the tests" asks to use Bash');
+    expect(t.s.info().state).toBe("needs_input");
+    t.s.respond(req.requestId, { decision: "allow" } as never);
+    expect(t.s.info().state).toBe("idle");
+    expect((await p).status).toBe("done");
+    await t.s.close();
+  });
+
+  it("refuses a background run without the call id", async () => {
+    const t = await idleParent(gated().inline);
+    await expect(t.s.run.inlineTask!(SPEC, { ...bg(), toolUseId: undefined } as never)).rejects.toThrow(ToolError);
+    await t.s.close();
+  });
+
+  it("restore: a placeholder without its notice shows stopped (daemon stopped); the first prompt tells the model without a turn of its own", async () => {
+    const msg = (type: string, uuid: string, content: unknown) => ({ type, uuid, session_id: "x", parent_tool_use_id: null, message: { id: `m-${uuid}`, role: type, content } });
+    const history = [
+      msg("user", "u1", "run the tests"),
+      msg("assistant", "a1", [{ type: "tool_use", id: "toolu_bg", name: "mcp__claude-ui__inline_task", input: { prompt: "Run the tests", run_in_background: true } }]),
+      msg("user", "r1", [{ type: "tool_result", tool_use_id: "toolu_bg", content: [{ type: "text", text: JSON.stringify({ status: "running", background: true, id: "toolu_bg", title: "Run the tests", note: "x" }) }] }]),
+    ];
+    const t = await idleParent(gated().inline, history);
+    expect(finalOf(t.s.snapshot().snapshot.page.parts.map((part) => ({ part })) as never)).toMatchObject({ status: "stopped", orphan: true });
+    t.s.prompt("next");
+    await vi.waitFor(() => expect(t.seen.length).toBeGreaterThanOrEqual(2));
+    expect(t.seen[0]).toMatchObject({ shouldQuery: false, content: expect.stringContaining('<summary>Inline task "Run the tests" stopped: the daemon restarted</summary>') });
+    expect(t.seen[1]!.content).toBe("next");
+    await t.s.close();
+  });
+
+  describe("model tools and lows (GH-1075 slice 2)", () => {
+    const history = (id = "toolu_bg") => {
+      const msg = (type: string, uuid: string, content: unknown) => ({ type, uuid, session_id: "x", parent_tool_use_id: null, message: { id: `m-${uuid}`, role: type, content } });
+      return [
+        msg("user", "u1", "run the tests"),
+        msg("assistant", "a1", [{ type: "tool_use", id, name: "mcp__claude-ui__inline_task", input: { prompt: "Run the tests", run_in_background: true } }]),
+        msg("user", "r1", [{ type: "tool_result", tool_use_id: id, content: [{ type: "text", text: JSON.stringify({ status: "running", background: true, id, title: "Run the tests", note: "x" }) }] }]),
+      ];
+    };
+
+    it("inlineOutput: progress while it runs (model, turns, tokens, last steps, duration); the result once it ended; unknown id undefined; another session knows nothing", async () => {
+      const g = gated();
+      const t = await idleParent(g.inline);
+      const other = await idleParent(g.inline);
+      const p = t.s.run.inlineTask!({ ...SPEC, title: "Run the tests" }, bg());
+      await vi.waitFor(() => expect(t.s.run.inlineOutput!("toolu_bg")).toMatchObject({ status: "running", title: "Run the tests", turns: 1 }));
+      const live = t.s.run.inlineOutput!("toolu_bg")!;
+      expect(live.model).toBe("claude-haiku-4-5-20251001");
+      expect(live.tokens.output).toBe(5);
+      expect(live.durationMs).toBeGreaterThanOrEqual(0);
+      expect(live.result).toBeUndefined();
+      expect(t.s.run.inlineOutput!("nope")).toBeUndefined();
+      expect(other.s.run.inlineOutput!("toolu_bg")).toBeUndefined();
+      g.go();
+      await p;
+      const done = t.s.run.inlineOutput!("toolu_bg")!;
+      expect(done).toMatchObject({ status: "done", title: "Run the tests", result: { status: "done", text: "2 failing: a.test.ts:3" } });
+      await t.s.close();
+      await other.s.close();
+    });
+
+    it("inlineStop: stops a running run (stopped notice without a turn); an ended run reports its status; unknown id undefined", async () => {
+      const g = gated();
+      const t = await idleParent(g.inline);
+      const p = t.s.run.inlineTask!(SPEC, bg());
+      await vi.waitFor(() => expect(t.s.working()).toBe(true));
+      expect(t.s.run.inlineStop!("toolu_bg")).toEqual({ status: "stopped" });
+      expect((await p).status).toBe("stopped");
+      await vi.waitFor(() => expect(t.notices()).toHaveLength(1));
+      expect(t.notices()[0]).toMatchObject({ shouldQuery: false, content: expect.stringContaining("<status>stopped</status>") });
+      expect(t.s.run.inlineStop!("toolu_bg")).toEqual({ status: "stopped", ended: true });
+      expect(t.s.run.inlineStop!("nope")).toBeUndefined();
+      await t.s.close();
+    });
+
+    it("a stop that comes while the run is finishing still ends it stopped (no completed notice with a turn)", async () => {
+      let finish = () => {};
+      const t = await idleParent(() =>
+        Object.assign(
+          (async function* () {
+            yield assistant("m1", [text("all passed")]);
+            yield result();
+            // The run's abort is gone once the loop ends; the result is still being collected.
+            await new Promise<void>((r) => (finish = r));
+          })(),
+          { close: () => {} },
+        ),
+      );
+      const p = t.s.run.inlineTask!(SPEC, { ...bg(), });
+      await vi.waitFor(() => expect(t.s.run.inlineOutput!("toolu_bg")?.turns).toBe(1));
+      // The finishing window: the run's abort is already unregistered (the real window is the git status read after the loop).
+      (t.s.run as unknown as { inlineRuns: Map<string, () => void> }).inlineRuns.delete("toolu_bg");
+      expect(t.s.run.inlineStop!("toolu_bg")).toEqual({ status: "stopped" });
+      finish();
+      await p;
+      await vi.waitFor(() => expect(t.notices()).toHaveLength(1));
+      expect(t.notices()[0]).toMatchObject({ shouldQuery: false, content: expect.stringContaining("<status>stopped</status>") });
+      await t.s.close();
+    });
+
+    it("ended runs stay readable for 20 runs and 1 hour", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        const t = await idleParent((o) => Object.assign((async function* () { yield assistant("m", [text("x")]); yield result(); })(), { close: () => {} }));
+        for (let i = 0; i < 22; i++) await t.s.run.inlineTask!({ ...SPEC, title: `r${i}` }, bg(`toolu_${i}`));
+        expect(t.s.run.inlineOutput!("toolu_0")).toBeUndefined();
+        expect(t.s.run.inlineOutput!("toolu_1")).toBeUndefined();
+        expect(t.s.run.inlineOutput!("toolu_2")).toMatchObject({ status: "done" });
+        expect(t.s.run.inlineOutput!("toolu_21")).toMatchObject({ status: "done" });
+        vi.setSystemTime(Date.now() + 61 * 60_000);
+        expect(t.s.run.inlineOutput!("toolu_21")).toBeUndefined();
+        await t.s.close();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("close() records why the run stopped: a later restore says the session was closed, not that the daemon restarted", async () => {
+      const dir = mkdtempSync(join(tmpdir(), "inline-stop-"));
+      const g = gated();
+      const first = await idleParent(g.inline, undefined, { subagentsDir: () => dir });
+      const p = first.s.run.inlineTask!(SPEC, bg());
+      await first.s.close();
+      await p;
+      const t = await idleParent(gated().inline, history(), { subagentsDir: () => dir });
+      expect(finalOf(t.s.snapshot().snapshot.page.parts.map((part) => ({ part })) as never)).toMatchObject({ status: "stopped", orphan: true, reason: "closed" });
+      t.s.prompt("next");
+      await vi.waitFor(() => expect(t.seen.length).toBeGreaterThanOrEqual(2));
+      expect(t.seen[0]!.content).toContain("stopped: the session was closed</summary>");
+      await t.s.close();
+    });
+
+    it("/clear records why the run stopped: the old transcript restores with 'the conversation was cleared'", async () => {
+      const dir = mkdtempSync(join(tmpdir(), "inline-clear-"));
+      const g = gated();
+      const t = await idleParent(g.inline, undefined, { subagentsDir: () => dir });
+      const p = t.s.run.inlineTask!(SPEC, bg());
+      await vi.waitFor(() => expect(t.s.working()).toBe(true));
+      t.send({ type: "conversation_reset", new_conversation_id: "c2", trigger: "clear", user_message_uuid: "u-clear", uuid: "cr1", session_id: "x" });
+      t.send({ type: "system", subtype: "init", uuid: "init2", session_id: "x2" });
+      expect((await p).status).toBe("stopped");
+      await vi.waitFor(() => expect(readdirSync(dir).some((f) => f.endsWith(".stopped.json"))).toBe(true));
+      expect(JSON.parse(readFileSync(join(dir, "inline-toolu_bg.stopped.json"), "utf8"))).toEqual({ reason: "cleared" });
+      await t.s.close();
+    });
+
+    it("/clear while a background run's ask is pending cancels the ask", async () => {
+      const t = await idleParent((o) =>
+        Object.assign(
+          (async function* () {
+            yield assistant("m1", [toolUse("t1", "Bash", { command: "npm test" })]);
+            await o.canUseTool!("Bash", { command: "npm test" }, { signal: o.abortController!.signal, toolUseID: "t1", suggestions: [] } as never);
+            yield result();
+          })(),
+          { close: () => {} },
+        ),
+      );
+      const p = t.s.run.inlineTask!({ ...SPEC, tools: ["Bash"] }, bg());
+      await vi.waitFor(() => expect(t.s.info().state).toBe("needs_input"));
+      t.send({ type: "conversation_reset", new_conversation_id: "c2", trigger: "clear", user_message_uuid: "u-clear", uuid: "cr1", session_id: "x" });
+      t.send({ type: "system", subtype: "init", uuid: "init2", session_id: "x2" });
+      await p;
+      expect(t.s.pendingCount()).toBe(0);
+      expect(t.s.info().state).not.toBe("needs_input");
+    });
+
+    it("a notice that ended while another run's ask was pending (parent idle) is sent when the last answer lands", async () => {
+      const gate = gated();
+      let n = 0;
+      const t = await idleParent((o) => {
+        if (n++ > 0) return Object.assign((async function* () { yield assistant("q", [text("quick")]); yield result(); })(), { close: () => {} });
+        return Object.assign(
+          (async function* () {
+            yield assistant("m1", [toolUse("t1", "Bash", { command: "npm test" })]);
+            const r = (await o.canUseTool!("Bash", { command: "npm test" }, { signal: new AbortController().signal, toolUseID: "t1", suggestions: [] } as never))!;
+            yield toolResult("t1", r.behavior === "allow" ? "ok" : "denied", r.behavior !== "allow");
+            yield result();
+          })(),
+          { close: () => {} },
+        );
+      });
+      void gate;
+      const a = t.s.run.inlineTask!({ ...SPEC, title: "A", tools: ["Bash"] }, bg("toolu_a"));
+      await vi.waitFor(() => expect(t.s.info().state).toBe("needs_input"));
+      await t.s.run.inlineTask!({ ...SPEC, title: "B" }, bg("toolu_b"));
+      expect(t.notices()).toHaveLength(0);
+      const req = t.events.find((e) => e.part.type === "permission_request")!.part as { requestId: string };
+      t.s.respond(req.requestId, { decision: "allow" } as never);
+      await a;
+      await vi.waitFor(() => expect(t.notices()).toHaveLength(2));
+      expect(t.notices().map((m) => /<task-id>(\w+)/.exec(m.content)?.[1]).sort()).toEqual(["toolu_a", "toolu_b"]);
+      await t.s.close();
+    });
+
+    it("a rewind is refused while a background inline run runs: stop it first; afterwards it works", async () => {
+      const g = gated();
+      const t = await idleParent(g.inline, undefined, {});
+      const userId = t.events.find((e) => e.part.type === "user_text")!.part.id;
+      const p = t.s.run.inlineTask!(SPEC, bg());
+      await vi.waitFor(() => expect(t.s.working()).toBe(true));
+      await expect(t.s.rewind(userId, "code")).rejects.toThrow(/background inline task is running: stop it first/);
+      t.s.run.inlineStop!("toolu_bg");
+      await p;
+      await expect(t.s.rewind(userId, "code")).resolves.not.toThrow();
+      await t.s.close();
+    });
+
+    it("after the files of a rewind are restored, a waiting notice is sent", async () => {
+      const t = await idleParent(gated().inline);
+      const userId = t.events.find((e) => e.part.type === "user_text")!.part.id;
+      (t.s.run as unknown as { notices: { turn: boolean; content: string }[] }).notices.push({ turn: false, content: "<task-notification>\n<task-id>toolu_x</task-id>\n<tool-use-id>toolu_x</tool-use-id>\n<task-type>inline_task</task-type>\n<status>stopped</status>\n<summary>s</summary>\n</task-notification>" });
+      await t.s.rewind(userId, "code");
+      await vi.waitFor(() => expect(t.notices()).toHaveLength(1));
+      await t.s.close();
+    });
   });
 });

@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { describe, expect, it } from "vitest";
 import { emptyGraph, layoutPage } from "./git-graph.ts";
 
@@ -81,7 +82,7 @@ describe("layoutPage", () => {
     expect(s).toEqual(copy);
   });
 
-  it("through[i] is the output index of input lane i, -1 when the lane ends at the node", () => {
+  it("through[i] is the output index of input lane i, -1 when the lane ends at the node", { tags: ["regression"] }, () => {
     const fixtures = [
       [c("m", "x", "f"), c("f", "r"), c("x", "r"), c("r")],
       [c("o", "a", "b", "d"), c("a"), c("b"), c("d")],

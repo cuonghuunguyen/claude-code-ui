@@ -24,7 +24,7 @@ export function errorText(err: OpenCodeError | undefined, ctx: { model?: string;
   const message = cleaned(err);
   const missing = missingModel(err);
   if (missing || err?.name === "ProviderModelNotFoundError")
-    return `The model ${missing ?? ctx.model ?? "you picked"} is not available in OpenCode. Pick another model, or connect its provider in Settings › OpenCode.`;
+    return `The model ${missing ?? ctx.model ?? "you picked"} is not available in OpenCode. Pick another model, or connect its provider in Settings › Engines › OpenCode.`;
   const status = err?.data?.statusCode;
   if (err?.name === "APIError" && (status === 404 || err.data?.responseBody?.includes("model_not_found")))
     return `The model ${ctx.model ?? "you picked"} is not available: ${message || "not found"} (HTTP ${status ?? 404}). Pick another model.`;

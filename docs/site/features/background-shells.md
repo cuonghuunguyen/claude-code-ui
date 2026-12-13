@@ -10,10 +10,11 @@ A shell command can run in the background: the turn goes on, the command keeps r
 
 ## The shells list
 
-1. Click **N shells** in the status bar under the prompt box, run **Background shells** in the [command palette](palette), or type `/tasks` (or `/bashes`) in the prompt box.
+1. Click **N shells** (or **N tasks**) in the status bar under the prompt box, run **Background tasks** in the [command palette](palette), or type `/tasks` (or `/bashes`) in the prompt box.
 2. The list shows every shell of the session, running ones first, with command, description, status (running, completed, failed or killed) and run time.
 3. Open a shell to read its output. It updates live while the shell runs. A shell started before `/clear` still shows its output.
 4. **Kill** stops a running shell after you confirm.
+5. Background [inline tasks](inline-tasks) are listed below the shells under **Inline tasks**, with status, model, turns and tokens. Click one to jump to its card in the conversation. **Stop** ends a running one after you confirm; Claude learns of it with your next message.
 
 ## Good to know
 

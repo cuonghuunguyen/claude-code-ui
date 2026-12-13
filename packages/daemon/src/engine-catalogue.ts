@@ -5,6 +5,7 @@ import type { Engine } from "./engine.ts";
 import type { Session, SessionSettings } from "./session.ts";
 import type { Link, SessionSettingsStore } from "./session-settings.ts";
 import type { AppSettings } from "./settings.ts";
+import type { OneShotRequest } from "./opencode-oneshot.ts";
 
 /** The value of the app settings. */
 export type Settings = ReturnType<AppSettings["get"]>;
@@ -35,7 +36,18 @@ export type CatalogueList = { items: SessionListItem[]; keep(id: string): boolea
 export type EngineEntry = { engine: EngineName; capabilities: EngineCapabilities; permissionModes: PermissionMode[] };
 export type EngineRequest = (msg: ClientMessage, reply: (result: unknown) => void, fail: (code: string, message: string) => void) => Promise<void>;
 
+/** The config dialogs of a non-Claude Engine (ADR 0012). `mcp` replies McpListResult, McpAuthResult or {} and takes every `mcp.*` request, `skills` every `skills.*` request; a missing control is a capability gap, never an emulation. Throws EngineError for a failure the user must see. */
+export type EngineConfig = {
+  mcp(msg: Extract<ClientMessage, { type: `mcp.${string}` }>, cwd: string, ctx: { /** The request comes from a browser on the daemon machine (ADR 0011). */ local: boolean }): Promise<unknown>;
+  /** `skills.list` replies SkillsResult, `skills.setState` SkillsSetStateResult. */
+  skills(msg: Extract<ClientMessage, { type: `skills.${string}` }>, cwd: string): Promise<unknown>;
+  /** Takes every `plugins.*` and `marketplace.*` request; replies PluginsListResult or PluginWriteResult. */
+  plugins(msg: Extract<ClientMessage, { type: `plugins.${string}` | `marketplace.${string}` }>, cwd: string): Promise<unknown>;
+};
+
 export interface EngineCatalogue {
+  /** The config dialogs of this Engine; absent = none (the request is refused with `config_unsupported`). */
+  readonly config?: EngineConfig;
   /** The live run of this Engine's sessions. */
   readonly engine: Engine;
   /**
@@ -66,13 +78,23 @@ export interface EngineCatalogue {
   delete(id: string, at: { cwd: string; transcript: boolean }): Promise<void>;
   /** A fork of the session for an Aside, or the reason there is none. Throws when the fork failed. */
   forkForAside(owner: Session, title: string): Promise<{ id: string } | { unavailable: string }>;
+  /** Quick compact (docs/spec.md "Quick compact"): a new session whose first message is the digest of `source`, or, when the Engine has `quickCompactInPlace`, the digest written into `source` itself (the returned `id` is `source.id`; OpenCode 1 makes a new session with `fallback` when its database does not match); the reason there is none otherwise. Throws when it failed; `code: "quick_compact_busy"` for a refusal with a reason. */
+  quickCompact(source: Session, opts?: { inPlaceOnly?: boolean }): Promise<{ id: string; tokens: number; summarised: boolean; /** In place was not possible on this install: why (a new session was made). */ fallback?: string } | { unavailable: string }>;
+  /** Cold cache (docs/spec.md "Quick compact" › "Cold cache"): the prompt cache lifetime of the session's account (ms) and the window its quick compact digests for; undefined = no offer for this session (no in-place compact, or a provider whose cache is not known). */
+  coldCache?(source: Session): Promise<{ lifetimeMs: number; window: number } | undefined>;
   commands(cwd: string): Promise<SlashCommand[]>;
-  agents(cwd: string): Promise<{ name: string; description?: string }[]>;
+  agents(cwd: string): Promise<{ agents: { name: string; description?: string }[]; subagents?: { name: string; description?: string }[] }>;
   models(cwd?: string): Promise<ModelInfo[]>;
+  /** One tool-less prompt in a temporary session of `cwd` that is deleted afterwards (GH-984, the commit message generator). Resolves with the reply text; rejects on a failure; `signal` aborts it. */
+  oneShot?(o: OneShotRequest): Promise<string>;
   /** One of the Engine's sessions went idle, was closed by a worktree remove, or was deleted. */
   settled?(): void;
   /** The session left the daemon without a delete (its stored data was deleted outside). */
   forget?(id: string): void;
+  /** The Aside link of `id` is left alone at startup for now: looking at it would start the Engine's server (lazy cleanup; `onServerUp` runs it later). */
+  deferCleanup?(id: string): boolean;
+  /** `cb` runs each time the Engine's server came up. */
+  onServerUp?(cb: () => void): void;
   /** The app settings changed (`settings.set`). */
   settingsChanged?(before: Settings, after: Settings): void;
   /** Requests only this Engine answers (its provider login, its server restart). */
@@ -85,7 +107,9 @@ export type CatalogueContext = {
   track(s: Session): Session;
   sessionOpts(initial: Partial<SessionSettings>): Record<string, unknown>;
   /** Link store (sessions.json). */
-  settings: Pick<SessionSettingsStore, "get">;
+  settings: Pick<SessionSettingsStore, "get" | "entries" | "set" | "delete">;
+  /** Runs a change of `settings`: a failed save is logged and the change holds in memory (server.ts). */
+  saveSettings(change: () => void): void;
   appSettings: Pick<AppSettings, "get">;
   /** The canonical path when inside the roots. */
   allowed(path: unknown): string | undefined;

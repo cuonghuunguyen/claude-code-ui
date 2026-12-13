@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { expect, it } from "vitest";
 import type { FsEntry } from "@claude-ui/protocol";
 import type { GitRow } from "./git-changes.ts";

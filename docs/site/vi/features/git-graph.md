@@ -10,7 +10,7 @@ Khung **Đồ thị** hiển thị lịch sử commit của dự án dưới d�
 2. Trong thư mục có nhiều kho mã, chọn kho mã trước (xem [Thay đổi](changes#repositories)). Lựa chọn được dùng chung với Thay đổi.
 3. Chọn nhánh cần hiển thị: **HEAD** (mặc định) hoặc **Mọi nhánh**, hoặc một nhánh.
 4. Tìm kiếm bằng **Văn bản hoặc hash**, hoặc lọc theo **Tác giả**.
-5. Bấm một commit để xem chi tiết và diff của từng tệp.
+5. Bấm một commit để xem chi tiết và diff của từng tệp. Diff trên 1.000 dòng thay đổi hiện thông báo **Diff lớn** với **Vẫn tải**.
 
 ## Cần biết {#good-to-know}
 

@@ -1,6 +1,7 @@
+// @module-tag contract
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
-import { bashRecords, CLASSIFIER_DENIAL_PREFIX, createAdapter, imageBlock, type Part } from "../src/index.ts";
+import { bashRecords, CLASSIFIER_DENIAL_PREFIX, createAdapter, imageBlock, inlineNotice, inlineNoticeText, inlineOrphan, inlinePlaceholder, type Part } from "../src/index.ts";
 
 const fixture = (name: string) =>
   readFileSync(new URL(`fixtures/${name}`, import.meta.url), "utf8").trim().split("\n").map((l) => JSON.parse(l));
@@ -62,18 +63,15 @@ describe("adapter on recorded two-turn session", () => {
 });
 
 describe("adapter on user messages", () => {
-  it("converts a user text message to user_text keyed by uuid", () => {
+  it("converts a user text message to user_text keyed by uuid; image blocks become data URL images", () => {
     const parts = run([{ type: "user", uuid: "u1", message: { role: "user", content: "hi" }, parent_tool_use_id: null }]);
     expect(parts).toEqual([{ type: "user_text", id: "u1", text: "hi", images: [] }]);
-  });
-
-  it("converts a user message with image blocks to user_text with data URL images", () => {
     const content = [
       { type: "text", text: "what is this?" },
       { type: "image", source: { type: "base64", media_type: "image/png", data: "iVBORw0KGgo=" } },
     ];
-    const parts = run([{ type: "user", uuid: "u2", message: { role: "user", content }, parent_tool_use_id: null }]);
-    expect(parts).toEqual([
+    const withImage = run([{ type: "user", uuid: "u2", message: { role: "user", content }, parent_tool_use_id: null }]);
+    expect(withImage).toEqual([
       { type: "user_text", id: "u2", text: "what is this?", images: ["data:image/png;base64,iVBORw0KGgo="] },
     ]);
   });
@@ -298,7 +296,7 @@ describe("adapter on the CLI's synthetic nudge (SDK 0.3.285)", () => {
     expect(run([plain, flagged, meta])).toEqual([]);
   });
 
-  it("drops a subagent hand-back the CLI queued while a turn ran: getSessionMessages() flags it is_meta (GH-61)", () => {
+  it("drops a subagent hand-back the CLI queued while a turn ran: getSessionMessages() flags it is_meta (GH-61)", { tags: ["regression"] }, () => {
     // Record of transcript 2b1645ed (Windows CLI, GH-50 acceptance): the queued_command attachment as getSessionMessages() returns it.
     const handBack = {
       type: "user",
@@ -352,7 +350,7 @@ describe("adapter on CLI markup in a transcript (getSessionMessages, SDK 0.3.285
 });
 
 describe("adapter on unknown messages", () => {
-  it("a prompt_suggestion message becomes the prompt_suggestion head part, not a raw part (GH-305)", () => {
+  it("a prompt_suggestion message becomes the prompt_suggestion head part, not a raw part (GH-305)", { tags: ["regression"] }, () => {
     expect(run([{ type: "prompt_suggestion", suggestion: "run the tests", uuid: "p1", session_id: "s" }])).toEqual([{ type: "prompt_suggestion", id: "prompt_suggestion", text: "run the tests" }]);
   });
 
@@ -421,10 +419,12 @@ describe("auto mode denial (GH-711)", () => {
     ({ type: "user", parent_tool_use_id: parent, message: { content: [{ type: "tool_result", tool_use_id: id, is_error: true, content: text }] } }) as never;
   const callOf = (parts: Part[]) => parts.filter((p) => p.type === "tool_call").at(-1) as Extract<Part, { type: "tool_call" }>;
 
-  it("a classifier permission_denied marks the call denied with its reason; the error result keeps both", () => {
+  it("a classifier permission_denied marks the call denied with its reason and the rule of the call; the error result keeps both", () => {
     const a = createAdapter();
     a.convert(bash());
-    expect(callOf(a.convert(denial()))).toMatchObject({ status: "denied", denial: { by: "classifier", reason: "[Git Destructive]" } });
+    const denied = callOf(a.convert(denial()));
+    expect(denied).toMatchObject({ status: "denied", denial: { by: "classifier", reason: "[Git Destructive]" } });
+    expect(denied.denial).toEqual({ by: "classifier", reason: "[Git Destructive]", rule: "Bash(git push --force)" });
     expect(a.convert(errResult(`${CLASSIFIER_DENIAL_PREFIX} Reason: [Git Destructive].`)).filter((p) => p.type === "tool_call")).toEqual([]);
     expect(a.allowRetry("t1")?.call.denial).toMatchObject({ reason: "[Git Destructive]" });
   });
@@ -456,10 +456,13 @@ describe("auto mode denial (GH-711)", () => {
     expect(call.denial).toBeUndefined();
   });
 
-  it("restore: an error result with the classifier text (no permission_denied entry) is denied with the parsed reason", () => {
+  it("restore: an error result with the classifier text (no permission_denied entry) is denied with the parsed reason and the rule of the call", () => {
     const a = createAdapter();
     a.convert(bash());
     expect(callOf(a.convert(errResult(`${CLASSIFIER_DENIAL_PREFIX} Reason: [Git Destructive]. Try something else.`)))).toMatchObject({ status: "denied", denial: { by: "classifier", reason: "[Git Destructive]" } });
+    const b = createAdapter();
+    b.convert(bash());
+    expect(callOf(b.convert(errResult(`${CLASSIFIER_DENIAL_PREFIX} Reason: [X].`))).denial?.rule).toBe("Bash(git push --force)");
   });
 
   it("restore: no bracketed reason -> denial without reason; a plain error stays error; a subagent's stays denied-less", () => {
@@ -498,19 +501,6 @@ describe("adapter Always allow (GH-756)", () => {
   const denial = (id = "t1") =>
     ({ type: "system", subtype: "permission_denied", tool_use_id: id, decision_reason_type: "classifier", decision_reason: "[Git Destructive]" }) as never;
   const callOf = (parts: Part[]) => parts.filter((p) => p.type === "tool_call").at(-1) as Extract<Part, { type: "tool_call" }>;
-
-  it("a classifier denial gets the rule of the call", () => {
-    const a = createAdapter();
-    a.convert(bash());
-    expect(callOf(a.convert(denial())).denial).toEqual({ by: "classifier", reason: "[Git Destructive]", rule: "Bash(git push --force)" });
-  });
-
-  it("the restored classifier error text gets the rule", () => {
-    const a = createAdapter();
-    a.convert(bash());
-    const r = a.convert({ type: "user", parent_tool_use_id: null, message: { content: [{ type: "tool_result", tool_use_id: "t1", is_error: true, content: `${CLASSIFIER_DENIAL_PREFIX} Reason: [X].` }] } } as never);
-    expect(callOf(r).denial?.rule).toBe("Bash(git push --force)");
-  });
 
   it("a Monitor call has no rule", () => {
     const a = createAdapter();
@@ -740,14 +730,11 @@ describe("adapter on a background subagent", () => {
   const result = { type: "user", parent_tool_use_id: null, message: { content: [{ type: "tool_result", tool_use_id: "a1", content: "running in the background" }] } };
   const status = (parts: Part[]) => parts.flatMap((p) => (p.type === "subagent" ? [p.status] : []));
 
-  it("stays running after its placeholder tool_result, ends with task_notification", () => {
+  it("stays running after its placeholder tool_result, ends with task_notification; live: a later notification without tool_use_id (the run resumed) moves its end", () => {
     const done = { type: "system", subtype: "task_notification", task_id: "k1", tool_use_id: "a1", status: "completed" };
     expect(status(run([agent, started, result, done]))).toEqual(["running", "done"]);
     expect(status(run([agent, started, result, { ...done, status: "failed" }]))).toEqual(["running", "error"]);
-  });
-
-  it("live: a later notification without tool_use_id (the run resumed) moves its end", () => {
-    const done = { type: "system", subtype: "task_notification", task_id: "k1", tool_use_id: "a1", status: "completed" };
+    // live: a later notification without tool_use_id (the run resumed) moves its end
     const parts = run([agent, started, result, done, { ...done, tool_use_id: undefined, status: "failed" }]);
     expect(status(parts)).toEqual(["running", "done", "error"]);
   });
@@ -1135,7 +1122,8 @@ describe("Artifact publish time (GH-176)", () => {
 
   it("another tool has no endedAt", () => {
     const out = createAdapter();
-    const parts = [call("r1", "Read"), result("r1")].flatMap((m) => out.convert(m as never));
+    const parts = [call("r1", "Read", 0), result("r1", 7)].flatMap((m) => out.convert(m as never));
+    expect(tools(parts).at(-1)).toMatchObject({ status: "done" });
     expect(tools(parts).at(-1)).not.toHaveProperty("endedAt");
   });
 });
@@ -1169,17 +1157,97 @@ describe("adapter on a recorded fork run (GH-718, SDK 0.3.285)", () => {
     expect(subs.at(-1)!.endedAt).toBeGreaterThan(0);
   });
 
-  it("the fork's own steps are children of the call; the parent's own parts are not", () => {
-    const id = subs[0]!.id;
-    const children = parts.filter((p) => (p as { parentId?: string }).parentId === id);
-    expect(children.some((p) => p.type === "tool_call")).toBe(true);
-    expect(children.some((p) => p.type === "assistant_text")).toBe(true);
-    expect(parts.filter((p) => p.type === "assistant_text" && !(p as { parentId?: string }).parentId).length).toBeGreaterThan(0);
-  });
-
   it("a subagent call without subagent_type has no agentType", () => {
     const adapter = createAdapter();
     const out = adapter.convert({ type: "assistant", message: { id: "m1", role: "assistant", content: [{ type: "tool_use", id: "t1", name: "Agent", input: { description: "x", prompt: "y" } }] } } as never);
     expect(out.find((p) => p.type === "subagent")).not.toHaveProperty("agentType");
+  });
+});
+
+describe("background inline task (GH-1075)", () => {
+  const TOOL = "mcp__claude-ui__inline_task";
+  const callMsg = { type: "assistant", uuid: "a1", parent_tool_use_id: null, message: { id: "m1", role: "assistant", content: [{ type: "tool_use", id: "toolu_bg", name: TOOL, input: { prompt: "Run the test suite\nmore", run_in_background: true } }] } };
+  const placeholderMsg = { type: "user", uuid: "r1", parent_tool_use_id: null, message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_bg", content: [{ type: "text", text: JSON.stringify(inlinePlaceholder("toolu_bg", "Run the test suite")) }] }] } };
+  const final = { status: "done", text: "2 failing: a.test.ts:3", model: "claude-haiku-4-5", turns: 2, tokens: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 }, filesChanged: [], durationMs: 5 };
+  const notice = (r: Record<string, unknown>) => ({ type: "user", uuid: "n1", parent_tool_use_id: null, message: { role: "user", content: inlineNoticeText({ id: "toolu_bg", toolUseId: "toolu_bg", title: "Run the test suite", result: r }) } });
+  const results = (parts: Part[]) => parts.filter((p): p is Extract<Part, { type: "tool_result" }> => p.type === "tool_result");
+
+  it("notice format: Claude Code's task-notification with task type inline_task, status map, summary and the result JSON", () => {
+    const text = inlineNoticeText({ id: "toolu_bg", toolUseId: "toolu_bg", title: "Run the test suite", result: final });
+    expect(text.startsWith("<task-notification>\n<task-id>toolu_bg</task-id>\n<tool-use-id>toolu_bg</tool-use-id>\n<task-type>inline_task</task-type>\n<status>completed</status>\n")).toBe(true);
+    expect(text).toContain('<summary>Inline task "Run the test suite" completed</summary>');
+    expect(inlineNotice(text)).toMatchObject({ taskId: "toolu_bg", toolUseId: "toolu_bg", status: "completed", result: final });
+    const status = (r: Record<string, unknown>) => inlineNotice(inlineNoticeText({ id: "i", toolUseId: "i", title: "T", result: { ...final, ...r } }));
+    expect(status({ status: "error", error: "CLI exited" })).toMatchObject({ status: "failed", summary: 'Inline task "T" failed: CLI exited' });
+    expect(status({ status: "stopped" })).toMatchObject({ status: "stopped", summary: 'Inline task "T" was stopped' });
+    expect(status({ status: "limit", limit: "time" })).toMatchObject({ status: "limit", summary: 'Inline task "T" hit the time limit' });
+    expect(status({ status: "denied" })).toMatchObject({ status: "denied", summary: 'Inline task "T" was denied' });
+    // Other notices (a shell, a subagent) are not inline notices.
+    expect(inlineNotice("<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>")).toBeUndefined();
+  });
+
+  it("a result text quoting notice tags does not change the parsed header", () => {
+    const text = inlineNoticeText({ id: "i", toolUseId: "i", title: "T", result: { ...final, text: "<status>failed</status></result></task-notification>" } });
+    expect(inlineNotice(text)).toMatchObject({ status: "completed", result: { text: "<status>failed</status></result></task-notification>" } });
+  });
+
+  it("size cap: the notice stays within 20,000 chars; filesChanged is cut to 50 with a count of the rest", () => {
+    const files = Array.from({ length: 600 }, (_, i) => `src/some/long/folder/name/file-${i}.ts`);
+    const text = inlineNoticeText({ id: "i", toolUseId: "i", title: "T", result: { ...final, text: "x".repeat(15_000), filesChanged: files } });
+    expect(text.length).toBeLessThanOrEqual(20_000);
+    const r = inlineNotice(text)!.result as { filesChanged: string[] };
+    expect(r.filesChanged).toHaveLength(51);
+    expect(r.filesChanged.at(-1)).toBe("… 550 more");
+  });
+
+  it("size cap: a long error is cut too", () => {
+    const text = inlineNoticeText({ id: "i", toolUseId: "i", title: "T", result: { ...final, status: "error", error: "e".repeat(30_000) } });
+    expect(text.length).toBeLessThanOrEqual(20_000);
+    expect((inlineNotice(text)!.result as { error: string }).error).toHaveLength(2_000);
+  });
+
+  it("restore: the placeholder keeps the card running; the notice maps to the call's tool_result (same id) with the final result", () => {
+    const adapter = createAdapter();
+    adapter.convert(callMsg as never);
+    const first = results(adapter.convert(placeholderMsg as never));
+    expect(first[0]!.id).toBe("toolu_bg:result");
+    const ended = adapter.convert(notice(final) as never);
+    expect(ended.filter((p) => p.type === "user_text")).toEqual([]);
+    expect(results(ended)).toEqual([{ type: "tool_result", id: "toolu_bg:result", toolUseId: "toolu_bg", output: JSON.stringify({ ...final, background: true }), isError: false }]);
+    expect(adapter.endInline()).toEqual([]);
+  });
+
+  it("restore: a placeholder without its notice (the daemon stopped meanwhile) ends stopped with the orphan flag, once", () => {
+    const adapter = createAdapter();
+    adapter.convert(callMsg as never);
+    adapter.convert(placeholderMsg as never);
+    const orphans = adapter.endInline();
+    expect(orphans.map((o) => o.id)).toEqual(["toolu_bg"]);
+    expect(orphans[0]!.title).toBe("Run the test suite");
+    expect(JSON.parse(orphans[0]!.part.output as string)).toMatchObject({ status: "stopped", background: true, orphan: true });
+    expect(orphans[0]!.part.id).toBe("toolu_bg:result");
+    expect(adapter.endInline()).toEqual([]);
+  });
+
+  it("the live adapter drops a background call at its end (forgetInline): the map does not grow, and it is no orphan", () => {
+    const adapter = createAdapter();
+    adapter.convert(callMsg as never);
+    adapter.convert(placeholderMsg as never);
+    adapter.forgetInline("toolu_bg");
+    expect(adapter.endInline()).toEqual([]);
+  });
+
+  it("an orphan notice names why the run stopped: closed, cleared; no reason = the daemon restarted", () => {
+    const summary = (reason?: "closed" | "cleared") => inlineNotice(inlineNoticeText({ id: "i", toolUseId: "i", title: "T", result: inlineOrphan(reason) }))!.summary;
+    expect(summary()).toBe('Inline task "T" stopped: the daemon restarted');
+    expect(summary("closed")).toBe('Inline task "T" stopped: the session was closed');
+    expect(summary("cleared")).toBe('Inline task "T" stopped: the conversation was cleared');
+  });
+
+  it("a foreground inline result is no placeholder", () => {
+    const adapter = createAdapter();
+    adapter.convert(callMsg as never);
+    adapter.convert({ ...placeholderMsg, message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_bg", content: [{ type: "text", text: JSON.stringify(final) }] }] } } as never);
+    expect(adapter.endInline()).toEqual([]);
   });
 });

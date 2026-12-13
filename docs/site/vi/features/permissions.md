@@ -47,3 +47,4 @@ Khi Claude lập xong kế hoạch, thẻ hiển thị kế hoạch với ba nú
 
 - Quy tắc bạn lưu bằng **Luôn cho phép** là quy tắc riêng của Claude Code. CLI `claude` cũng dùng chúng.
 - Các model và chế độ được cung cấp phụ thuộc vào tài khoản Claude của bạn.
+- Trong phiên OpenCode, thẻ quyền, nhãn Dừng và chỗ giữ chỗ khi đang làm việc nêu tên OpenCode. Tác vụ nội tuyến của phiên OpenCode 1 cũng hỏi ở **Ask before edits** (xem [Tác vụ nội tuyến](inline-tasks#opencode-sessions)).

@@ -1,5 +1,7 @@
+// @module-tag user-visible
 // Create worktree modal over the wire (GH-447): worktree.create per Branch source, worktree.branches, Jira settings, token and search.
 import { execFileSync } from "node:child_process";
+import { EventEmitter } from "node:events";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -81,7 +83,20 @@ async function daemon(o: { root: string; repo?: string; secretsFile?: string; se
   });
   await new Promise<void>((r) => d.listen(0, "127.0.0.1", r));
   closers.push(() => d.close());
+  last = d;
   return (d.address() as AddressInfo).port;
+}
+let last: ReturnType<typeof createDaemon> | undefined;
+/** An attached Hub's virtual connection (sides.ts runSide) to the last daemon: the way another computer's Hub syncs its settings here. */
+function hubConnection() {
+  const sent: { type: string; reqId?: string; code?: string; result?: any }[] = [];
+  const ws = Object.assign(new EventEmitter(), { OPEN: 1, readyState: 1, bufferedAmount: 0, send: (x: string) => void sent.push(JSON.parse(x)), close() {}, ping() {}, terminate() {} });
+  last!.accept(ws as never);
+  return async (msg: object) => {
+    const reqId = Math.random().toString(36);
+    ws.emit("message", Buffer.from(JSON.stringify({ ...msg, reqId })));
+    return vi.waitFor(() => sent.find((m) => m.reqId === reqId && (m.type === "reply" || m.type === "error")) ?? Promise.reject(new Error("no reply")), { timeout: 5000 });
+  };
 }
 
 describe("worktree.create per Branch source", () => {
@@ -188,7 +203,7 @@ describe("Jira over the wire", () => {
     }
   });
 
-  it("a new Jira origin clears the token, a path change keeps it, an http address is refused (GH-451)", async () => {
+  it("a new Jira origin clears the token, a path change keeps it, an http address is refused (GH-451)", { tags: ["regression"] }, async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "wtj-")));
     mkdirSync(join(root, "cfg"));
     const secretsFile = join(root, "cfg", "secrets.json");
@@ -225,7 +240,98 @@ describe("Jira over the wire", () => {
     for (const text of [...c.raw, ...other.raw, ...logs]) expect(text).not.toContain(JIRA_TOKEN);
   });
 
-  it("a stored non-local http Jira URL stays, is never sent the token and says why (GH-451)", async () => {
+  it("Jira per Project: a Project's URL and token, one token per origin shared by Projects, unused tokens dropped, no token in any frame, log or settings file (GH-894)", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "wtj-")));
+    mkdirSync(join(root, "cfg"));
+    const secretsFile = join(root, "cfg", "secrets.json");
+    const settingsFile = join(root, "cfg", "settings.json");
+    const logs: string[] = [];
+    const spies = (["log", "warn", "error", "info", "debug"] as const).map((k) => vi.spyOn(console, k).mockImplementation((...a: unknown[]) => void logs.push(a.map(String).join(" "))));
+    closers.push(() => spies.forEach((s) => s.mockRestore()));
+    const PROJECT_TOKEN = "jira-PAT-project-do-not-leak-987654";
+    const global = await fakeJira({ auth: `Bearer ${JIRA_TOKEN}`, user: "Global User", issues: [{ key: "GLB-1", type: "Bug", summary: "Global ticket", status: "Open", mine: true }] });
+    const site = await fakeJira({ auth: `Bearer ${PROJECT_TOKEN}`, user: "Project User", issues: [{ key: "PRJ-5", type: "Task", summary: "Project ticket", status: "Open", mine: true }] });
+    closers.push(() => Promise.all([global.close(), site.close()]));
+    const c = await client(await daemon({ root, secretsFile, settingsFile }));
+    const a = { side: "local", cwd: "/work/a" };
+    const b = { side: "ssh:box", cwd: "/work/b" };
+    const noUrl = { side: "local", cwd: "/work/none" };
+    await c.request({ type: "settings.set", patch: { jira: { url: global.url } } });
+    await c.request({ type: "jira.token", token: JIRA_TOKEN });
+    const set = (overrides: object) => c.request({ type: "settings.set", patch: { projects: { overrides } } as never });
+    expect(await set({ local: { "/work/a": { jira: { url: site.url, jql: "project = PRJ" } } }, "ssh:box": { "/work/b": { jira: { url: site.url } } } })).toMatchObject({ result: { jiraTokens: [new URL(global.url).origin] } });
+    // The Project has no token yet: never the global one.
+    expect(await c.request({ type: "jira.search", project: a })).toMatchObject({ code: "jira_not_configured" });
+    expect(site.requests).toEqual([]);
+    // Saving for the Project stores the token of its origin; the global one stays.
+    expect(await c.request({ type: "jira.token", token: PROJECT_TOKEN, project: a })).toMatchObject({ result: { jiraToken: true, jiraTokens: expect.arrayContaining([new URL(global.url).origin, new URL(site.url).origin]) } });
+    expect(await c.request({ type: "jira.test", project: a })).toMatchObject({ result: { user: "Project User" } });
+    expect(await c.request({ type: "jira.search", project: a })).toMatchObject({ result: { tickets: [{ key: "PRJ-5" }] } });
+    // The Project of another Side with the same URL shares the token; a Project without its own URL and no project use the global connection.
+    expect(await c.request({ type: "jira.search", project: b })).toMatchObject({ result: { tickets: [{ key: "PRJ-5" }] } });
+    expect(await c.request({ type: "jira.search", project: noUrl })).toMatchObject({ result: { tickets: [{ key: "GLB-1" }] } });
+    expect(await c.request({ type: "jira.search" })).toMatchObject({ result: { tickets: [{ key: "GLB-1" }] } });
+    expect(site.requests.every((r) => r.auth === `Bearer ${PROJECT_TOKEN}`)).toBe(true);
+    expect(global.requests.every((r) => r.auth === `Bearer ${JIRA_TOKEN}`)).toBe(true);
+    // The old format keeps the global token for an older daemon sharing the file.
+    expect(JSON.parse(readFileSync(secretsFile, "utf8"))).toMatchObject({ jiraToken: JIRA_TOKEN, jiraOrigin: new URL(global.url).origin, jiraTokens: { [new URL(site.url).origin]: PROJECT_TOKEN } });
+    // Clearing the token of a Project clears it for every Project of that origin.
+    expect(await c.request({ type: "jira.token", token: null, project: b })).toMatchObject({ result: { jiraToken: true } });
+    expect(await c.request({ type: "jira.search", project: a })).toMatchObject({ code: "jira_not_configured" });
+    await c.request({ type: "jira.token", token: PROJECT_TOKEN, project: a });
+    // One Project stops using the URL: the token stays for the other; the last one: the token is dropped.
+    await set({ "ssh:box": { "/work/b": { jira: { url: site.url } } } });
+    expect(readFileSync(secretsFile, "utf8")).toContain(PROJECT_TOKEN);
+    expect(await set({})).toMatchObject({ result: { jiraTokens: [new URL(global.url).origin] } });
+    expect(readFileSync(secretsFile, "utf8")).not.toContain(PROJECT_TOKEN);
+    expect(readFileSync(secretsFile, "utf8")).toContain(JIRA_TOKEN);
+    // A malformed project is refused.
+    for (const project of [{ side: "local" }, { side: 1, cwd: "/x" }, "x", null, { side: "", cwd: "/x" }]) {
+      expect(await c.request({ type: "jira.search", project } as never)).toMatchObject({ code: "bad_request" });
+      expect(await c.request({ type: "jira.token", token: "t", project } as never)).toMatchObject({ code: "bad_settings" });
+    }
+    expect(readFileSync(settingsFile, "utf8")).not.toMatch(new RegExp(`${JIRA_TOKEN}|${PROJECT_TOKEN}`));
+    for (const text of [...c.raw, ...logs]) {
+      expect(text).not.toContain(JIRA_TOKEN);
+      expect(text).not.toContain(PROJECT_TOKEN);
+    }
+  });
+
+  it("a Hub's settings sync never drops or binds this machine's Jira tokens; its own settings change does (GH-915)", { tags: ["regression"] }, async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "wtj-")));
+    mkdirSync(join(root, "cfg"));
+    const secretsFile = join(root, "cfg", "secrets.json");
+    const OWN = "https://own.example.com";
+    const PROJECT_TOKEN = "jira-PAT-project-do-not-leak-987654";
+    const c = await client(await daemon({ root, secretsFile, settingsFile: join(root, "cfg", "settings.json") }));
+    const hub = hubConnection();
+    // This machine, used as its own Hub: no global URL, a token typed without URL, and a Project of its own site with a token.
+    await c.request({ type: "settings.set", patch: { projects: { overrides: { local: { "/work/a": { jira: { url: OWN } } } } } } });
+    await c.request({ type: "jira.token", token: PROJECT_TOKEN, project: { side: "local", cwd: "/work/a" } });
+    await c.request({ type: "jira.token", token: JIRA_TOKEN });
+    // Another computer's Hub syncs its settings (global URL of its own, this Side's Project entries of its own: none).
+    expect(await hub({ type: "settings.set", patch: { jira: { url: "https://acme.atlassian.net" }, projects: { overrides: {} } } })).toMatchObject({ type: "reply" });
+    expect(JSON.parse(readFileSync(secretsFile, "utf8")).jiraTokens).toEqual({ [OWN]: PROJECT_TOKEN, "": JIRA_TOKEN });
+    // A later own change keeps the token of a URL the sync replaced; the token typed without URL goes, as the global URL is set now (never bound to the Hub's site).
+    await c.request({ type: "settings.set", patch: { labels: { projects: {}, sides: {} } } });
+    expect(JSON.parse(readFileSync(secretsFile, "utf8")).jiraTokens).toEqual({ [OWN]: PROJECT_TOKEN });
+  });
+
+  it("a token for a Project without its own Jira URL is refused and the global token stays (GH-915)", { tags: ["regression"] }, async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "wtj-")));
+    mkdirSync(join(root, "cfg"));
+    const secretsFile = join(root, "cfg", "secrets.json");
+    const c = await client(await daemon({ root, secretsFile, settingsFile: join(root, "cfg", "settings.json") }));
+    await c.request({ type: "settings.set", patch: { jira: { url: "https://acme.atlassian.net" }, projects: { overrides: { local: { "/work/a": { jira: { jql: "project = A" } } } } } } });
+    await c.request({ type: "jira.token", token: JIRA_TOKEN });
+    for (const token of ["other-token-1234", null]) {
+      expect(await c.request({ type: "jira.token", token, project: { side: "local", cwd: "/work/a" } })).toMatchObject({ code: "bad_settings", message: expect.stringContaining("own Jira URL") });
+      expect(await c.request({ type: "jira.token", token, project: { side: "local", cwd: "/work/none" } })).toMatchObject({ code: "bad_settings" });
+    }
+    expect(JSON.parse(readFileSync(secretsFile, "utf8"))).toMatchObject({ jiraToken: JIRA_TOKEN, jiraTokens: { "https://acme.atlassian.net": JIRA_TOKEN } });
+  });
+
+  it("a stored non-local http Jira URL stays, is never sent the token and says why (GH-451)", { tags: ["regression"] }, async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "wtj-")));
     mkdirSync(join(root, "cfg"));
     const settingsFile = join(root, "cfg", "settings.json");
@@ -236,7 +342,7 @@ describe("Jira over the wire", () => {
     for (const req of [{ type: "jira.test" }, { type: "jira.search" }] as const) expect(await c.request(req)).toMatchObject({ code: "jira_not_configured", message: expect.stringContaining("https") });
     expect(jiraFetch).not.toHaveBeenCalled();
   });
-  it("a hand edit of settings.json to another host never sends the token (GH-487)", async () => {
+  it("a hand edit of settings.json to another host never sends the token (GH-487)", { tags: ["regression"] }, async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "wtj-")));
     mkdirSync(join(root, "cfg"));
     const settingsFile = join(root, "cfg", "settings.json");
@@ -262,11 +368,20 @@ describe("Jira over the wire", () => {
     writeFileSync(settingsFile, JSON.stringify({ jira: { url: fakeB.url } }));
     expect(await c.request({ type: "jira.test" })).toMatchObject({ code: "jira_not_configured" });
     expect(await c.request({ type: "settings.set", patch: { notifications: { desktop: false } } })).toMatchObject({ result: { jiraToken: false } });
+    // A later save of a URL of the hand-edited host does not bind it either (GH-915).
+    expect(await setUrl(`${fakeB.url}/jira`)).toMatchObject({ result: { jiraToken: false } });
+    expect(await c.request({ type: "jira.test" })).toMatchObject({ code: "jira_not_configured" });
+    // Part 3: a token saved without URL, a hand edit, then at once a save of that host's URL: the edited URL was no empty one, so no bind (GH-915).
+    await setUrl("");
+    await c.request({ type: "jira.token", token: JIRA_TOKEN });
+    writeFileSync(settingsFile, JSON.stringify({ jira: { url: fakeB.url } }));
+    expect(await setUrl(`${fakeB.url}/jira`)).toMatchObject({ result: { jiraToken: false } });
+    expect(await c.request({ type: "jira.test" })).toMatchObject({ code: "jira_not_configured" });
     expect(fakeB.requests).toEqual([]);
     for (const text of [...c.raw, ...logs]) expect(text).not.toContain(JIRA_TOKEN);
   });
 
-  it("a crash between the URL write and the token clear leaves a token that is never sent (GH-487)", async () => {
+  it("a crash between the URL write and the token clear leaves a token that is never sent (GH-487)", { tags: ["regression"] }, async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "wtj-")));
     mkdirSync(join(root, "cfg"));
     fake = await fakeJira({ auth: `Bearer ${JIRA_TOKEN}`, issues: [] });
@@ -280,7 +395,7 @@ describe("Jira over the wire", () => {
     expect(fakeB.requests).toEqual([]);
   });
 
-  it("an old-format secrets.json token is not sent, is reported as reset and must be entered again (GH-487)", async () => {
+  it("an old-format secrets.json token is not sent, is reported as reset and must be entered again (GH-487)", { tags: ["regression"] }, async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "wtj-")));
     mkdirSync(join(root, "cfg"));
     const secretsFile = join(root, "cfg", "secrets.json");
@@ -302,6 +417,6 @@ describe("Jira over the wire", () => {
     expect(saved.result.jiraToken).toBe(true);
     expect(saved.result.jiraTokenReset).toBeUndefined();
     expect(await c.request({ type: "jira.test" })).toMatchObject({ result: { user: "Dana Center" } });
-    expect(JSON.parse(readFileSync(secretsFile, "utf8"))).toEqual({ jiraToken: JIRA_TOKEN, jiraOrigin: new URL(fake.url).origin });
+    expect(JSON.parse(readFileSync(secretsFile, "utf8"))).toEqual({ jiraToken: JIRA_TOKEN, jiraOrigin: new URL(fake.url).origin, jiraTokens: { [new URL(fake.url).origin]: JIRA_TOKEN } });
   });
 });

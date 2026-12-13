@@ -1,6 +1,6 @@
 // The app's commands: palette rows and the shortcuts that run them. Only commands that apply right now are listed.
 import type { Effort, EngineCapabilities, ModelInfo, PermissionMode, SessionListItem } from "@claude-ui/protocol";
-import { grp, type PaletteItem } from "./palette.tsx";
+import { grp, type PaletteItem } from "./palette-types.ts";
 import { type Area, type DockArea } from "./layout.ts";
 import { matchesKey, shortcutById } from "./shortcuts.ts";
 import { specOf } from "./keymap.ts";
@@ -8,7 +8,7 @@ import type { CleanupMenu, CleanupRule } from "./tab-cleanup.ts";
 import { displayTitle, timeAgo } from "./sessions.ts";
 import { t } from "./i18n.ts";
 import { projectName } from "./tabs.ts";
-import { EFFORT_LABEL, MODE_LABEL, effortOptions } from "./toolbar.tsx";
+import { EFFORT_LABEL, MODE_KEYS, effortOptions } from "./toolbar-options.ts";
 
 export type CommandContext = {
   tabs: string[];
@@ -69,6 +69,8 @@ export type CommandContext = {
   splitPrev?: () => void;
   joinSplits?: () => void;
   quickOpen: () => void;
+  /** Asks for an absolute path and opens that file in a standalone tab (GH-1112). */
+  openPath: () => void;
   /** Opens Find in files (Ctrl+Shift+F), prefilled from the selection. */
   findInFiles: () => void;
   replaceInFiles: () => void;
@@ -144,6 +146,9 @@ export type CommandContext = {
   /** Opens the Manage Plugins dialog of the shown project; none without a project. */
   openPlugins?: () => void;
   openAddons?: () => void;
+  /** Opens the New project / Clone repository dialog (the same as the project chip's popup rows). */
+  newProject?: () => void;
+  cloneRepo?: () => void;
   /** GH-722: git commands of the Changes and Git graph panels; each is set only while it applies (a git repository with panels). They have no default key. */
   rollback?: () => void;
   newBranch?: () => void;
@@ -160,8 +165,8 @@ export type CommandContext = {
   addToPrompt?: () => void;
   /** Sends the selected diff lines of the Changes tab; none without a line selection. */
   sendSelection?: () => void;
-  /** Claude accounts: the choices the plan meter's switcher lists (Default, Claude Code login, the named accounts). The row shows with 2 or more. */
-  accounts?: { choices: { id: string; title: string }[]; active?: string; switchTo: (id: string) => void };
+  /** Claude accounts: the choices the plan meter's switcher lists (Default, Claude Code login, the named accounts). The row shows with 2 or more. `project`: the shown Session's Project overrides the account, the pick is the Project's (GH-900). */
+  accounts?: { choices: { id: string; title: string }[]; active?: string; project?: boolean; switchTo: (id: string) => void };
 };
 
 const RECENT_SESSIONS = 5;
@@ -183,6 +188,7 @@ export function appCommands(c: CommandContext): PaletteItem[] {
     c.newWorktree && cmd("worktree.new", t("app.cmd.worktreeNew"), c.newWorktree),
     c.cleanUp && cmd("cleanup.open", t("app.cmd.cleanupOpen"), c.cleanUp),
     c.canQuickOpen && cmd("file.open", t("app.cmd.fileOpen"), c.quickOpen),
+    cmd("file.openPath", t("app.cmd.fileOpenPath"), c.openPath),
     c.canQuickOpen && cmd("find.files", t("app.cmd.findFiles"), c.findInFiles),
     c.canQuickOpen && cmd("replace.files", t("app.cmd.replaceFiles"), c.replaceInFiles),
     c.tabs.length > 1 && cmd("tab.next", t("app.cmd.tabNext"), () => go(step(1))),
@@ -245,7 +251,7 @@ export function appCommands(c: CommandContext): PaletteItem[] {
       c.accounts.choices.length > 1 &&
       page(
         "account.switch",
-        t("app.cmd.accountSwitch"),
+        c.accounts.project ? t("app.cmd.accountSwitchProject") : t("app.cmd.accountSwitch"),
         t("app.cmd.accountChoose"),
         c.accounts.choices.map((a) => ({ id: `account:${a.id || "default"}`, ...grp("app.cmd.groupAccounts"), title: a.title, checked: a.id === c.accounts!.active, run: () => c.accounts!.switchTo(a.id) })),
       ),
@@ -288,7 +294,7 @@ export function appCommands(c: CommandContext): PaletteItem[] {
         "mode.choose",
         t("app.cmd.changeMode"),
         t("app.cmd.chooseMode"),
-        s.modes.map((m) => ({ id: `mode:${m}`, ...grp("app.cmd.groupMode"), title: t(MODE_LABEL[m].label), checked: m === s.mode, run: () => c.setMode(m) })),
+        s.modes.map((m) => ({ id: `mode:${m}`, ...grp("app.cmd.groupMode"), title: t(MODE_KEYS[m].label), checked: m === s.mode, run: () => c.setMode(m) })),
         // Shown only: Shift+Tab in the prompt box cycles the mode (SessionPane).
         "shift+tab",
       ),
@@ -308,6 +314,8 @@ export function appCommands(c: CommandContext): PaletteItem[] {
     // The extension's command menu section "Customize".
     c.openMcp && { id: "mcp.open", ...grp("app.cmd.groupCustomize"), keys: specOf("mcp.open"), title: t("app.cmd.mcp"), description: t("app.cmd.mcpDesc"), run: c.openMcp },
     c.openSkills && { id: "skills.open", ...grp("app.cmd.groupCustomize"), keys: specOf("skills.open"), title: t("app.cmd.skills"), description: t("app.cmd.skillsDesc"), run: c.openSkills },
+    c.newProject && cmd("project.new", t("app.cmd.newProject"), c.newProject),
+    c.cloneRepo && cmd("project.clone", t("app.cmd.cloneRepo"), c.cloneRepo),
     c.openAddons && { id: "addons.open", ...grp("app.cmd.groupCustomize"), keys: specOf("addons.open"), title: t("app.cmd.addons"), description: t("app.cmd.addonsDesc"), run: c.openAddons },
     c.openPlugins && { id: "plugins.open", ...grp("app.cmd.groupCustomize"), keys: specOf("plugins.open"), title: t("app.cmd.plugins"), description: t("app.cmd.pluginsDesc"), run: c.openPlugins },
     // Newest first; the recent ones also show before anything is typed (OpenCode lists recent items there, not all).

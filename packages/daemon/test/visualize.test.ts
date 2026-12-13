@@ -1,10 +1,13 @@
+// @module-tag user-visible
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { expect, it } from "vitest";
-import { VISUALIZE_CSP, VISUALIZE_SHELL, visualizePluginDir, visualizeSystem } from "../src/visualize.ts";
+import { markdownStylePluginDir, markdownStyleSystem } from "../src/markdown-style.ts";
+import { VISUALIZE_KIT_CSS, VISUALIZE_KIT_JS, VISUALIZE_KIT_NAMES } from "@claude-ui/protocol/visualize-kit";
+import { VISUALIZE_CSP, VISUALIZE_FIT, VISUALIZE_SHELL, visualizePluginDir, visualizeSystem } from "../src/visualize.ts";
 
 it("the CSP is exactly the documented policy", () => {
   expect(VISUALIZE_CSP).toBe(
@@ -51,6 +54,19 @@ it("the shipped skill has a description and yields a non-empty system text", () 
   expect(visualizeSystem(dir)).toEqual(expect.stringMatching(/\S/));
 });
 
+it("visualizeSystem for OpenCode puts the HTML in the fence (no uploads folder, no file write); the Claude text is unchanged; a drifted SKILL.md falls back untransformed", { tags: ["regression"] }, () => {
+  const dir = visualizePluginDir()!;
+  const oc = visualizeSystem(dir, "opencode")!;
+  expect(oc).not.toMatch(/Write tool|<session id>|additional working directory|uploads\//);
+  expect(oc).toContain("directly in the fence");
+  expect(oc).toContain("Example fragment (the fence content):");
+  expect(oc).toContain("Draw one whenever the reply covers");
+  expect(visualizeSystem(dir, "claude")).toBe(visualizeSystem(dir));
+  expect(visualizeSystem(dir)).toContain("uploads");
+  const drift = pluginWith("---\nname: visualize\ndescription: D\n---\nBODY with uploads\n");
+  expect(visualizeSystem(drift, "opencode")).toBe("D\n\nBODY with uploads");
+});
+
 it("the shell script is valid and renders only a render message from the parent", () => {
   const script = /<script>([\s\S]*)<\/script>/.exec(VISUALIZE_SHELL)![1]!;
   const written: string[] = [];
@@ -83,11 +99,19 @@ it("the written prefix paints the page with the host colours and color-scheme be
   const doc = written[0]!;
   expect(doc).toContain(":root{--background:#111;--scheme:dark;}");
   expect(doc).toContain("html{color-scheme:var(--scheme,light)}");
-  expect(doc).toContain("html,body{margin:0;background:var(--background);color:var(--foreground);font:13px var(--font-sans,ui-sans-serif,system-ui,sans-serif)}");
-  expect(doc).not.toContain("background:transparent");
+  expect(doc).toContain("html,body{margin:0;background:var(--background);color:var(--foreground);font:13px var(--font-sans,ui-sans-serif,system-ui,sans-serif)}body{padding:12px}");
+  expect(doc.split(VISUALIZE_KIT_CSS)[0]).not.toContain("background:transparent"); // the page itself; the kit has its own transparent tracks
+  // Narrow-frame fallbacks at specificity 0, before the fence HTML so its own CSS wins.
+  expect(VISUALIZE_FIT).toContain(":where(*,*::before,*::after){box-sizing:border-box;min-width:0}");
   expect(doc.indexOf("<style>")).toBeLessThan(doc.indexOf("<p>x</p>"));
   // The theme listener of the written document sets the same variables, --scheme included, and refuses unsafe ones.
-  const inner = /<script>([\s\S]*)<\/script>/.exec(doc)![1]!;
+  // Component kit (GH-1146): its CSS follows the narrow-frame fallbacks in the same style tag, its JS is a second script after the theme script, both before the fence HTML.
+  expect(doc).toContain(`${VISUALIZE_FIT}${VISUALIZE_KIT_CSS}</style>`);
+  const scripts = [...doc.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]!);
+  expect(scripts).toHaveLength(2);
+  expect(scripts[1]).toBe(VISUALIZE_KIT_JS);
+  expect(doc.indexOf(VISUALIZE_KIT_JS)).toBeLessThan(doc.indexOf("<p>x</p>"));
+  const inner = scripts[0]!;
   const style: Record<string, string> = {};
   const listeners: ((e: unknown) => void)[] = [];
   const p2 = { postMessage() {} };
@@ -110,4 +134,59 @@ it("the plugin's SessionStart hook hands the model the same text as OpenCode's s
   for (const source of ["startup", "clear", "compact"])
     expect(JSON.parse(hook(source))).toEqual({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: visualizeSystem(visualizePluginDir()) } });
   for (const source of ["resume", "fork"]) expect(hook(source)).toBe("");
+});
+
+it("the markdown-style hook hands the model the rule OpenCode gets as system (answer first, <details> form), except on resume and fork", () => {
+  const dir = markdownStylePluginDir()!;
+  const hook = (source: string) => execFileSync(process.execPath, [join(dir, "hooks/session-start.mjs")], { input: JSON.stringify({ source }), encoding: "utf8" });
+  expect(markdownStyleSystem(dir)).toContain("Rule: answer first, depth folded.");
+  expect(markdownStyleSystem(dir)).toContain("<summary>Why this works</summary>");
+  for (const source of ["startup", "clear", "compact"])
+    expect(JSON.parse(hook(source))).toEqual({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: markdownStyleSystem(dir) } });
+  for (const source of ["resume", "fork"]) expect(hook(source)).toBe("");
+  expect(markdownStyleSystem(undefined)).toBeUndefined();
+});
+
+// The kit is a public contract (GH-1146): old transcripts re-render with the current kit, so names are add-only.
+const BATCH_1 = {
+  classes: ["v-cards", "v-card", "v-callout", "v-badge", "v-list", "v-table", "v-matrix", "v-stat", "v-progress", "v-steps"],
+  elements: ["v-bars", "v-line", "v-donut", "v-diff"],
+  attributes: ["unit", "horizontal", "sort", "colors", "label", "file"],
+  variants: ["ok", "warn", "bad", "info"],
+  states: ["done", "open", "blocked", "run", "fail", "skip", "yes", "no", "part", "n"],
+};
+
+it("the kit is the public contract: every batch 1 name is still there, and every v- name of the skill's Components section exists in the kit", { tags: ["contract"] }, () => {
+  for (const [group, names] of Object.entries(BATCH_1)) for (const n of names) expect(VISUALIZE_KIT_NAMES[group as keyof typeof BATCH_1], `${group}: ${n}`).toContain(n);
+  const skill = readFileSync(join(visualizePluginDir()!, "skills/visualize/SKILL.md"), "utf8");
+  const section = /\nComponents:[\s\S]*?\n\n/.exec(skill)?.[0] ?? "";
+  expect(section).toContain("v-bars");
+  const used = new Set(section.match(/\bv-[a-z]+\b/g));
+  for (const n of used) {
+    const known = VISUALIZE_KIT_CSS.includes(`.${n}`) || VISUALIZE_KIT_JS.includes(`"${n}"`);
+    expect(known, `skill names ${n}, the kit has none`).toBe(true);
+  }
+  // The shell embeds both strings in its own script and style: a closing tag inside would end them early. No eval: the frame CSP forbids it.
+  for (const s of [VISUALIZE_KIT_CSS, VISUALIZE_KIT_JS]) expect(s).not.toMatch(/<\/(script|style)/i);
+  expect(VISUALIZE_KIT_JS).not.toMatch(/\beval\(|new Function/);
+});
+
+it("every kit CSS rule is at specificity 0 under :where(), so the fence's own CSS wins", { tags: ["contract"] }, () => {
+  // Selector of each rule: text before `{` that is not inside a declaration block; @media/@keyframes wrappers and keyframe stops are skipped.
+  const bare = [...VISUALIZE_KIT_CSS.matchAll(/(?:^|[}\n])([^{}\n@]+)\{/g)].map((m) => m[1]!.trim()).filter((s) => s !== "from" && s !== "to" && !s.startsWith(":where("));
+  expect(bare).toEqual([]);
+});
+
+it("the OpenCode system text also carries the Components section", { tags: ["contract"] }, () => {
+  const oc = visualizeSystem(visualizePluginDir()!, "opencode")!;
+  expect(oc).toContain("Components:");
+  expect(oc).toContain("<v-bars");
+});
+
+it("status variants come after every component default of --v, or the default wins by source order (callout warn, badge ok, progress bad)", { tags: ["regression"] }, () => {
+  const last = (re: RegExp) => Math.max(...[...VISUALIZE_KIT_CSS.matchAll(re)].map((m) => m.index!));
+  const defaults = last(/:where\(\.v-(?:callout|badge|progress)\)\{--v:/g);
+  const variants = [...VISUALIZE_KIT_CSS.matchAll(/\)\.(ok|warn|bad|info)\)?\{--v:/g)].map((m) => m.index!);
+  expect(variants).toHaveLength(4);
+  for (const v of variants) expect(v).toBeGreaterThan(defaults);
 });

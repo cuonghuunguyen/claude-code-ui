@@ -6,14 +6,18 @@
     "start": "tsx src/main.ts",
     "dev": "tsx watch src/main.ts --no-open",
     "record-fixture": "tsx scripts/record-fixture.ts",
+    "record-opencode": "tsx scripts/record-opencode.ts",
+    "cut-turn": "tsx scripts/cut-turn.ts",
     "typecheck": "tsc -p ."
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.285",
     "@claude-ui/protocol": "*",
     "@modelcontextprotocol/sdk": "^1.31.0",
+    "@opencode/client": "2.3.0",
     "fuzzysort": "^3.1.0",
     "ignore": "^5.3.2",
+    "jsonc-parser": "3.3.1",
     "node-pty": "^1.1.0",
     "qrcode": "^1.5.4",
     "web-push": "^3.6.7",

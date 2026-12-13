@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // ADR 0009: a real Hub started by an attach (CLAUDE_UI_STARTED_BY=attach) accepts a Hub on its attach socket, says ready (schema, startedBy), and
 // exits after its Grace period once the Hub is gone. daemon.json is written while it runs and removed at exit.
 import { spawn } from "node:child_process";

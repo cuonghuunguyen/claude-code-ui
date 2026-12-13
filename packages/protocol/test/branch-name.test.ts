@@ -1,3 +1,4 @@
+// @module-tag contract
 import { describe, expect, it } from "vitest";
 import { branchFolder, checkoutFolder, checkoutFolderError, branchNameError, DEFAULT_BRANCH_TEMPLATE, jiraIsCloud, jiraKeyOf, normalizeBranchName, ticketBranchName } from "../src/branch-name.ts";
 
@@ -102,7 +103,7 @@ describe("jiraIsCloud", () => {
   });
 });
 
-describe("GH-452 long names", () => {
+describe("GH-452 long names", { tags: ["regression"] }, () => {
   const ok = (r: string) => {
     expect(branchNameError(r)).toBeUndefined();
     expect(r.endsWith("-")).toBe(false);

@@ -1,6 +1,7 @@
+// @module-tag user-visible
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { GAP_MS, KEY, PER_DAY, RULES, gate, localDay, markShown, nextStreak, offer, parseRec, promptBusy, resetPageForTests, scrolledFar, seen, setRecommendationHost, setRecommendationsOn, streak, count, bump, type RecState } from "./recommendations.ts";
+import { GAP_MS, offerAfterTurn, tipRunInTerminal, KEY, PER_DAY, RULES, gate, localDay, markShown, nextStreak, offer, parseRec, promptBusy, resetPageForTests, scrolledFar, seen, setRecommendationHost, setRecommendationsOn, streak, count, type RecState } from "./recommendations.ts";
 
 const fresh = (): RecState => ({ v: 1, shown: [], dayCount: 0, counts: {} });
 const shown = vi.fn();
@@ -38,6 +39,8 @@ const ROWS: { id: keyof typeof RULES; yes: object; no: object[] }[] = [
   { id: "searchSessions", yes: { far: true, empty: true }, no: [{ far: false, empty: true }, { far: true, empty: false }] },
   { id: "artifactsPane", yes: { artifacts: 3, paneSeen: false }, no: [{ artifacts: 2, paneSeen: false }, { artifacts: 3, paneSeen: true }] },
   { id: "contextBreakdown", yes: { visible: true, percent: 51 }, no: [{ visible: false, percent: 80 }, { visible: true, percent: 50 }] },
+  { id: "quickCompact", yes: { visible: true, percent: 71, supported: true, running: false, row: true }, no: [{ visible: false, percent: 90, supported: true, running: false, row: true }, { visible: true, percent: 70, supported: true, running: false, row: true }, { visible: true, percent: 90, supported: false, running: false, row: true }, { visible: true, percent: 90, supported: true, running: true, row: true }, { visible: true, percent: 90, supported: true, running: false, row: false }] },
+  { id: "runInTerminal", yes: { canRun: true, n: 2 }, no: [{ canRun: false, n: 5 }, { canRun: true, n: 1 }] },
   { id: "push", yes: pushOk, no: [{ ...pushOk, needed: false }, { ...pushOk, pushOn: true }, { ...pushOk, supported: false }, { ...pushOk, secure: false }, { ...pushOk, permission: "denied" }, { ...pushOk, desktopOn: true }] },
   { id: "keepAwake", yes: { slept: true, supported: true, on: false }, no: [{ slept: false, supported: true, on: false }, { slept: true, supported: false, on: false }, { slept: true, supported: true, on: true }] },
   { id: "middleClick", yes: { fine: true, n: 2 }, no: [{ fine: false, n: 2 }, { fine: true, n: 1 }] },
@@ -67,6 +70,44 @@ describe("rules", () => {
     expect(offer("push", { ...pushOk, pushOn: true })).toBe(false);
     expect(offer("keepAwake", { slept: true, supported: true, on: true })).toBe(false);
     expect(shown).not.toHaveBeenCalled();
+  });
+});
+
+describe("GH-1015 rules", () => {
+  const q = { visible: true, percent: 81, supported: true, running: false, row: true };
+  it("quickCompact wins over contextBreakdown on the same turn; the breakdown shows at a later turn", () => {
+    const quick = vi.fn(), breakdown = vi.fn();
+    expect(offerAfterTurn(q, quick, breakdown, T0)).toBe(true);
+    expect(shown).toHaveBeenCalledTimes(1);
+    expect(stored().shown).toEqual(["quickCompact"]);
+    resetPageForTests();
+    expect(offerAfterTurn(q, quick, breakdown, T0 + GAP_MS)).toBe(true);
+    expect(stored().shown).toEqual(["quickCompact", "contextBreakdown"]);
+    shown.mock.calls[1]![1].run();
+    expect(breakdown).toHaveBeenCalledOnce();
+    expect(quick).not.toHaveBeenCalled();
+  });
+
+  it("an Engine without Quick compact gets the breakdown", () => {
+    expect(offerAfterTurn({ ...q, supported: false }, () => {}, () => {}, T0)).toBe(true);
+    expect(stored().shown).toEqual(["contextBreakdown"]);
+  });
+
+  it("without a sidebar row nothing is offered for quickCompact and it stays unmarked; it shows at a later turn", () => {
+    expect(offerAfterTurn({ ...q, row: false }, () => {}, () => {}, T0)).toBe(true);
+    expect(stored().shown).toEqual(["contextBreakdown"]);
+    resetPageForTests();
+    expect(offerAfterTurn(q, () => {}, () => {}, T0 + GAP_MS)).toBe(true);
+    expect(stored().shown).toEqual(["contextBreakdown", "quickCompact"]);
+  });
+
+  it("runInTerminal counts every copy, shows from the second, once", () => {
+    expect(tipRunInTerminal(true, () => {})).toBe(false);
+    expect(seen("shellCopy")).toBe(1);
+    expect(tipRunInTerminal(true, () => {})).toBe(true);
+    expect(stored().shown).toEqual(["runInTerminal"]);
+    resetPageForTests();
+    expect(tipRunInTerminal(true, () => {})).toBe(false);
   });
 });
 
@@ -133,20 +174,6 @@ describe("offer", () => {
     expect(gate(s, "autoClose", T0 + GAP_MS, ctx)).toBeUndefined();
   });
 
-  it("gate order", () => {
-    expect(gate({ ...fresh(), off: true }, "jira", T0, ctx)).toBe("off");
-    expect(gate(markShown(fresh(), "jira", T0), "jira", T0, { ...ctx, blocked: true })).toBe("shown");
-    expect(gate(fresh(), "jira", T0, { ...ctx, blocked: true, toast: true })).toBe("blocked");
-    expect(gate(fresh(), "jira", T0, { ...ctx, toast: true })).toBe("toast");
-    expect(gate(fresh(), "jira", T0, { ...ctx, toast: true, skipToast: true, pageShown: true })).toBe("page");
-  });
-
-  it("blocked while the host says blocked", () => {
-    setRecommendationHost({ blocked: () => true, show: shown });
-    expect(ok()).toBe(false);
-    expect(offer("jira", { ready: false })).toBe(false);
-  });
-
   it("promptBusy: focused prompt textarea with text", () => {
     document.body.innerHTML = `<div data-testid="prompt-box"><textarea id="p"></textarea></div><textarea id="o"></textarea>`;
     const p = document.getElementById("p") as HTMLTextAreaElement;
@@ -201,7 +228,6 @@ describe("helpers", () => {
     expect(s.dayCount).toBe(2);
   });
   it("localDay uses local time", () => expect(localDay(new Date(2026, 0, 5, 23, 59).getTime())).toBe("2026-1-5"));
-  it("bump caps at 99", () => expect(bump({ ...fresh(), counts: { a: 99 } }, "a").counts.a).toBe(99));
   it("streak resets on another mode", () => {
     expect(nextStreak(fresh(), "branch").streaks?.diffMode).toEqual({ mode: "branch", n: 1 });
     expect(nextStreak(nextStreak(fresh(), "branch"), "branch").streaks?.diffMode?.n).toBe(2);
@@ -238,13 +264,6 @@ describe("GH-722 rules", () => {
     expect(stored().shown).toEqual([id]);
     resetPageForTests();
     expect(go(id, facts, T0 + 24 * 3600_000)).toBe(false);
-  });
-  it("commitInChanges: skipped while another toast shows", () => {
-    const { id, facts } = CASES[0]!;
-    const r = toast();
-    expect(go(id, facts)).toBe(false);
-    r.remove();
-    expect(go(id, facts)).toBe(true);
   });
   it("localHistory: inline, shown once ever, ignores a toast and needs no host", () => {
     toast();

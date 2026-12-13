@@ -1,7 +1,11 @@
 export * from "./parts.ts";
+export * from "./addon-compat.ts";
+export * from "./addon-parts.ts";
+export * from "./addon-theme.ts";
 export { partHash } from "./part-hash.ts";
 export * from "./always-rule.ts";
 export * from "./wire.ts";
+export * from "./support.ts";
 export { CLASSIFIER_DENIAL_PREFIX, createAdapter, bashRecords, escapeBash } from "./adapter.ts";
 export { imageBlock, isPromptImage, MEDIA_INLINE_MAX, omitMedia, omittedImage, parseOmitted, type ImageBlock, type OmittedSource } from "./images.ts";
 export * from "./wsl-path.ts";
@@ -15,3 +19,6 @@ export * from "./node-min.ts";
 export * from "./ssh-command.ts";
 export * from "./editor-command.ts";
 export * from "./git-argv.ts";
+export * from "./question-input.ts";
+export * from "./mentions.ts";
+export * from "./inline-notice.ts";

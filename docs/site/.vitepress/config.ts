@@ -58,11 +58,11 @@ const nav = (prefix: string, l: Labels): DefaultTheme.NavItem[] => [
 ];
 const SIDEBAR: [string, [string, string][]][] = [
   ["Getting started", [["Install & first run", "/guide/install"], ["A quick tour", "/guide/tour"], ["Video demo", "/demo"], ["FAQ", "/guide/faq"], ["How it compares", "/guide/compare"]]],
-  ["Working in a session", [["The prompt box", "/features/prompt-box"], ["Permissions & modes", "/features/permissions"], ["Reading a session", "/features/timeline"], ["Usage & context", "/features/usage"], ["Ask an aside (/btw)", "/features/aside"], ["Background shells", "/features/background-shells"], ["Inline tasks", "/features/inline-tasks"], ["Fork subagents", "/features/fork-subagents"]]],
+  ["Working in a session", [["The prompt box", "/features/prompt-box"], ["Permissions & modes", "/features/permissions"], ["Reading a session", "/features/timeline"], ["Usage & context", "/features/usage"], ["Ask an aside (/btw)", "/features/aside"], ["Discussion mode", "/features/discussion"], ["Background shells", "/features/background-shells"], ["Inline tasks", "/features/inline-tasks"], ["Fork subagents", "/features/fork-subagents"]]],
   ["Many sessions", [["Projects & worktrees", "/features/projects"], ["Focus page", "/features/focus"], ["Notifications", "/features/notifications"], ["Orchestration (workers)", "/features/orchestration"]]],
   ["Workspace & layout", [["Sessions & tabs", "/features/sessions"], ["Panes & layout", "/features/panes"], ["Split view", "/features/split-view"], ["Context menus", "/features/context-menus"], ["Clean up", "/features/clean-up"], ["Command palette", "/features/palette"], ["Keep screen awake", "/features/keep-awake"]]],
   ["Code & git", [["Files", "/features/files"], ["Changes & diffs", "/features/changes"], ["Git operations", "/features/git"], ["Git graph", "/features/git-graph"], ["Terminal", "/features/terminal"]]],
-  ["Setup & access", [["Phone & remote access", "/features/remote-access"], ["WSL, Docker & SSH", "/features/wsl-docker"], ["MCP, skills & plugins", "/features/config-dialogs"], ["Addons", "/features/addons"], ["OpenCode engine", "/features/opencode"], ["Inline visualizations", "/features/visualize"], ["Updates", "/features/updates"]]],
+  ["Setup & access", [["Phone & remote access", "/features/remote-access"], ["WSL, Docker & SSH", "/features/wsl-docker"], ["MCP, skills & plugins", "/features/config-dialogs"], ["Addons", "/features/addons"], ["Addon parts", "/features/addon-parts"], ["OpenCode engine", "/features/opencode"], ["Inline visualizations", "/features/visualize"], ["Updates", "/features/updates"]]],
   ["Reference", [["Keyboard shortcuts", "/reference/shortcuts"], ["Settings", "/reference/settings"], ["CLI flags", "/reference/cli"], ["Troubleshooting & FAQ", "/reference/troubleshooting"], ["Privacy", "/reference/privacy"]]],
 ];
 const sidebar = (prefix: string, l: Labels): DefaultTheme.SidebarItem[] =>
@@ -84,6 +84,7 @@ const VI: Labels = {
   "Reading a session": "Đọc một phiên",
   "Usage & context": "Mức dùng và ngữ cảnh",
   "Ask an aside (/btw)": "Hỏi bên lề (/btw)",
+  "Discussion mode": "Chế độ thảo luận",
   "Background shells": "Shell nền",
   "Inline tasks": "Tác vụ nội tuyến",
   "Fork subagents": "Subagent dạng fork",
@@ -111,6 +112,7 @@ const VI: Labels = {
   "WSL, Docker & SSH": "WSL, Docker và SSH",
   "MCP, skills & plugins": "MCP, skill và plugin",
   Addons: "Addon",
+  "Addon parts": "Phần giao diện của addon",
   "OpenCode engine": "Engine OpenCode",
   "Inline visualizations": "Hình minh họa trong trò chuyện",
   Updates: "Cập nhật",
@@ -177,7 +179,7 @@ export default defineConfig({
           description:
             "claude-code-ui is a free, open-source (MIT) web UI and GUI for Claude Code. A small local daemon runs Claude Code sessions on your own machine; you run, watch and steer many of them from any browser, including your phone. No cloud, no relay, no telemetry. Unofficial; not affiliated with Anthropic.",
           details: [
-            "- Run: `npx claude-code-ui` (or `npm i -g claude-code-ui`; the command is `claude-ui`). Needs Node.js 22+ and Claude Code logged in (`claude login`); uses the Claude subscription, no API key.",
+            "- Install: `npm install -g claude-code-ui`, then run `claude-ui` (or try it without installing: `npx claude-code-ui`). Step-by-step install for an agent: https://claudecodeui.cuonghuunguyen.app/install.md. Needs Node.js 22+ and Claude Code logged in (`claude login`); uses the Claude subscription, no API key.",
             `- Source: ${repo} (npm package \`claude-code-ui\`).`,
             "- Not the same project as CloudCLI (also called \"Claude Code UI\", repo siteboon/claudecodeui), opcode or claude-code-webui.",
           ].join("\n"),

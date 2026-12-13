@@ -1,11 +1,9 @@
 // Base64 payloads a snapshot or page left out (GH-274): loaded with session.media when shown, cached per session part.
 import { parseOmitted } from "@claude-ui/protocol";
-import { createContext, useContext, useEffect, useState } from "react";
 import { t } from "./i18n.ts";
 
 /** Loads the data URL of payload `index` of a part (session.media). */
 export type MediaLoader = (partId: string, index: number) => Promise<string>;
-export const MediaContext = createContext<MediaLoader | undefined>(undefined);
 
 /** The cache holds at most this many characters of data URLs (about as many bytes); the least recently used go first. */
 export const MEDIA_CACHE_CHARS = 32 * 1024 * 1024;
@@ -61,27 +59,3 @@ export async function restoreImages(images: string[], partId: string, loader: Me
 }
 
 export type MediaState = { src?: string; failed: boolean; retry: () => void };
-
-/**
- * `src`: `inline` as is when the payload is inline; for an omitted one the loaded data URL (undefined while loading, on error or without a loader).
- * `failed`: the load was rejected; `retry` requests it again.
- */
-export function useMediaSrc(partId: string, index: number, omitted: boolean, inline?: string): MediaState {
-  const loader = useContext(MediaContext);
-  const [loaded, setLoaded] = useState<string>();
-  const [failed, setFailed] = useState(false);
-  const [attempt, setAttempt] = useState(0);
-  useEffect(() => {
-    if (!omitted || !loader) return;
-    let live = true;
-    setFailed(false);
-    loadMedia(loader, partId, index).then(
-      (url) => live && setLoaded(url),
-      () => live && setFailed(true),
-    );
-    return () => {
-      live = false;
-    };
-  }, [partId, index, omitted, loader, attempt]);
-  return { src: omitted ? loaded : inline, failed: omitted && failed, retry: () => setAttempt((n) => n + 1) };
-}

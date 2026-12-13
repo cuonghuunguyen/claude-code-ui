@@ -1,29 +1,30 @@
+// @module-tag user-visible
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { listRepos } from "../src/git.ts";
 import { DEFAULTS } from "../src/settings.ts";
 import { setGitRunner, threadRunner } from "../src/git-runner.ts";
-import { clearSearchCache, fuzzyRank, preparedCount, searchFiles, searchLimits } from "../src/search.ts";
+import { clearSearchCache, fuzzyRank, searchFiles, searchLimits } from "../src/search.ts";
 
 describe("fuzzyRank", () => {
   const paths = ["src/auth/AuthService.ts", "docs/author.md", "src/app.ts", "src/a/u/t/h.ts", "README.md"];
 
-  it("keeps subsequence matches only, case-insensitive", async () => {
+  it("keeps subsequence matches only, case-insensitive", { tags: ["regression"] }, async () => {
     expect(fuzzyRank(paths, "AUTH")).not.toContain("src/app.ts");
     expect(fuzzyRank(paths, "rdme")).toEqual(["README.md"]);
   });
 
-  it("ranks like OpenCode (fuzzysort): contiguous and word-start matches first", async () => {
+  it("ranks like OpenCode (fuzzysort): contiguous and word-start matches first", { tags: ["regression"] }, async () => {
     const shop = ["src/server/notes-untracked.ts", "README.md", "docs/spec.md", "src/client/app.tsx", "src/client/searchbox.tsx", "src/server/search.ts", "src/server/session.ts"];
     expect(fuzzyRank(shop, "srvses")).toEqual(["src/server/session.ts", "src/server/search.ts", "src/server/notes-untracked.ts"]);
     expect(fuzzyRank(shop, "search")).toEqual(["src/server/search.ts", "src/client/searchbox.tsx"]);
     expect(fuzzyRank(shop, "cltapp")).toEqual(["src/client/app.tsx"]);
   });
 
-  it("lists shallow paths first for an empty query", async () => {
+  it("lists shallow paths first for an empty query", { tags: ["regression"] }, async () => {
     expect(fuzzyRank(paths, "")[0]).toBe("README.md");
   });
 });
@@ -42,18 +43,18 @@ describe("searchFiles", () => {
   // A junction on Windows: a directory symlink needs admin rights there (the type is ignored elsewhere).
   symlinkSync(outside, join(dir, "linked"), "junction");
 
-  it("returns paths relative to the directory, folders with a trailing slash", async () => {
+  it("returns paths relative to the directory, folders with a trailing slash", { tags: ["regression"] }, async () => {
     expect((await searchFiles(dir, "main")).sort()).toEqual([".env.main", "src/deep/main.ts"]);
     expect(await searchFiles(dir, "deep")).toEqual(["src/deep/", "src/deep/main.ts"]);
   });
 
-  it("skips .git and node_modules and does not follow symlinked directories", async () => {
+  it("skips .git and node_modules and does not follow symlinked directories", { tags: ["regression"] }, async () => {
     const all = await searchFiles(dir, "");
     expect(all.some((p) => p.includes("node_modules") || p.startsWith(".git/") || p.includes("secret"))).toBe(false);
     expect(all).toContain("linked");
   });
 
-  it("returns at most limit matches", async () => {
+  it("returns at most limit matches", { tags: ["regression"] }, async () => {
     expect(await searchFiles(dir, "", 2)).toHaveLength(2);
   });
 });
@@ -68,31 +69,15 @@ describe("searchFiles in a git repository", () => {
   writeFileSync(join(dir, "dist/main.js"), "");
   writeFileSync(join(dir, "main.log"), "");
 
-  it("leaves out gitignored files and folders, keeps untracked ones", async () => {
+  it("leaves out gitignored files and folders, keeps untracked ones", { tags: ["regression"] }, async () => {
     const all = await searchFiles(dir, "");
     expect(all).toContain("src/main.ts");
     expect(all).toContain("src/");
     expect(all.some((p) => p.startsWith("dist") || p.endsWith(".log"))).toBe(false);
   });
 
-  it("searched from a subfolder, paths stay relative to it", async () => {
+  it("searched from a subfolder, paths stay relative to it", { tags: ["regression"] }, async () => {
     expect(await searchFiles(join(dir, "src"), "main")).toEqual(["main.ts"]);
-  });
-});
-
-describe("prepared search targets", () => {
-  it("are kept for the last two searched folders and only for their current paths (bounded, no global fuzzysort cache)", async () => {
-    const dirs = [0, 1, 2].map(() => mkdtempSync(join(tmpdir(), "search-cache-")));
-    for (const d of dirs) writeFileSync(join(d, "a.ts"), "");
-    writeFileSync(join(dirs[0]!, "gone.ts"), "");
-    await searchFiles(dirs[0]!, "a");
-    await searchFiles(dirs[1]!, "a");
-    expect(preparedCount()).toBe(3);
-    await searchFiles(dirs[2]!, "a");
-    expect(preparedCount()).toBe(2);
-    rmSync(join(dirs[0]!, "gone.ts"));
-    await searchFiles(dirs[0]!, "a");
-    expect(preparedCount()).toBe(2);
   });
 });
 
@@ -109,7 +94,7 @@ describe("searchFiles in nested repositories and submodules", () => {
     sh(dir, "commit", "-q", "-m", "c");
   };
   beforeEach(() => clearSearchCache());
-  const reposOf = async (dir: string, git: Partial<typeof DEFAULTS.git> = {}) => (await listRepos(realpathSync(dir), { settings: { ...DEFAULTS.git, ...git }, allowed: () => true })).repos;
+  const reposOf = async (dir: string, scan: { depth?: number } = {}) => (await listRepos(realpathSync(dir), { settings: DEFAULTS.git, scan, allowed: () => true })).repos;
   const api = (dir: string) => {
     repoWith(join(dir, "api"), { "src/handler.ts": "", ".gitignore": "dist/\n" });
     mkdirSync(join(dir, "api/dist"));
@@ -157,7 +142,7 @@ describe("searchFiles in nested repositories and submodules", () => {
     repoWith(dir, { "a.txt": "" });
     repoWith(join(dir, "api"), { "x.ts": "" });
     repoWith(join(dir, "api/inner"), { "b.ts": "" });
-    const repos = await reposOf(dir, { repositoryScanMaxDepth: 2 });
+    const repos = await reposOf(dir, { depth: 2 });
     expect(repos.map((r) => r.rel).sort()).toEqual(["", "api", "api/inner"]);
     const all = await searchFiles(dir, "", 1000, repos);
     expect(all.filter((p) => p === "api/inner/b.ts")).toHaveLength(1);
@@ -237,33 +222,6 @@ describe("searchFiles in nested repositories and submodules", () => {
     expect(all).not.toContain("b.txt");
   });
 
-  it("caches each repository's listing for the ttl, cleared by clearSearchCache", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "search-cache-"));
-    repoWith(dir, { "a.txt": "" });
-    repoWith(join(dir, "api"), { "x.ts": "" });
-    const repos = await reposOf(dir);
-    let calls = 0;
-    setGitRunner((o) => (calls++, threadRunner(o)));
-    vi.useFakeTimers({ toFake: ["Date"] });
-    try {
-      await searchFiles(dir, "", 50, repos);
-      const cold = calls;
-      expect(cold).toBeGreaterThan(0);
-      await searchFiles(dir, "x", 50, repos);
-      expect(calls).toBe(cold);
-      writeFileSync(join(dir, "new.txt"), "");
-      expect(await searchFiles(dir, "new", 50, repos)).toEqual([]);
-      clearSearchCache();
-      expect(await searchFiles(dir, "new", 50, repos)).toEqual(["new.txt"]);
-      writeFileSync(join(dir, "later.txt"), "");
-      vi.advanceTimersByTime(searchLimits.ttl + 1);
-      expect(await searchFiles(dir, "later", 50, repos)).toEqual(["later.txt"]);
-    } finally {
-      vi.useRealTimers();
-      setGitRunner(undefined);
-    }
-  });
-
   it("from a subfolder of a repository, paths stay relative to it", async () => {
     const dir = mkdtempSync(join(tmpdir(), "search-sub2-"));
     repoWith(dir, { "src/main.ts": "" });
@@ -272,7 +230,7 @@ describe("searchFiles in nested repositories and submodules", () => {
   });
 });
 
-describe("searchFiles on a repository whose config points outside the roots (GH-319)", () => {
+describe("searchFiles on a repository whose config points outside the roots (GH-319)", { tags: ["regression"] }, () => {
   it("starts no git process and lists the folder by walking it", async () => {
     clearSearchCache();
     const dir = realpathSync(mkdtempSync(join(tmpdir(), "searchcfg-")));

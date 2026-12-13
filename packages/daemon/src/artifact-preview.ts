@@ -1,5 +1,5 @@
 // Artifact publish preview (GH-175): which session part names a previewable file, and the headers of GET /artifact/<nonce>/<name>.
-import { basename, extname, isAbsolute, resolve } from "node:path";
+import { basename, extname, isAbsolute, relative, resolve, sep } from "node:path";
 import type { Part } from "@claude-ui/protocol";
 import { MEDIA_TYPES } from "./media.ts";
 
@@ -71,6 +71,21 @@ export function assetKey(raw: string): string | undefined {
   }
   return out.join("/");
 }
+/** A side's artifact URL (`/artifact/<32 hex>/<page key>?v=<n>`), which the hub does not trust: the nonce and the page key (one or more segments, each through assetKey, the last one `.html`/`.htm`); undefined for anything else. */
+export function sideArtifactUrl(url: unknown): { nonce: string; page: string } | undefined {
+  if (typeof url !== "string") return undefined;
+  const m = /^\/artifact\/([0-9a-f]{32})\/([^?]+)\?v=/.exec(url);
+  const page = m && assetKey(m[2]!);
+  return m && page && /\.html?$/i.test(page) ? { nonce: m[1]!, page } : undefined;
+}
+/** The page key of a project file (GH-1020): its path below `root` joined with "/", as the browser resolves relative URLs against it; undefined when it is not below `root` or a segment cannot be served. Pure: no fs. */
+export function pageKeyOf(path: string, root: string): string | undefined {
+  const rel = relative(root, path);
+  if (rel === "" || rel === ".." || rel.startsWith(".." + sep) || isAbsolute(rel)) return undefined;
+  return publishedKey(rel.split(sep).join("/"));
+}
+/** The URL of a project page: each key segment percent-encoded, `v` the mtime (the cache key of a reload). */
+export const pageUrl = (nonce: string, key: string, mtime: number) => `/artifact/${nonce}/${key.split("/").map(encodeURIComponent).join("/")}?v=${mtime}`;
 /** The key of a published path of the tool input, as the browser resolves it: "." segments dropped; absolute, "..", backslash, NUL or empty segments refused. */
 export function publishedKey(p: string): string | undefined {
   const out: string[] = [];
@@ -114,11 +129,17 @@ export function artifactAssetsOf(input: { files?: unknown; root?: unknown }, cwd
   return { assets, unavailable };
 }
 
-/** The folder the Claude CLI names as a session's scratchpad: <tmp>/claude/<cwd slug>/<session id>/scratchpad. The slug is the cwd with every non-alphanumeric replaced by "-" (the CLI's own rule, verified against the folders under %TEMP%\\claude and the SDK's slug function); the CLI adds a hash to a slug over 200 characters, which is not reproduced: undefined then. Pure: the caller checks that the folder exists. */
-export function scratchpadOf(cwd: string, sessionId: string, tmp: string): string | undefined {
+/** The folders the Claude CLI may put its scratchpads under: <tmp>/claude on Windows (verified under %TEMP%\\claude); /tmp/claude-<uid> elsewhere (verified on macOS, where os.tmpdir() is a different folder), then <tmp>/claude. */
+export function scratchpadBases(platform: string, tmp: string, uid: number | undefined): string[] {
+  const own = resolve(tmp, "claude");
+  return platform === "win32" || uid === undefined ? [own] : [`/tmp/claude-${uid}`, own];
+}
+
+/** The folder the Claude CLI names as a session's scratchpad: <base>/<cwd slug>/<session id>/scratchpad, `base` one of scratchpadBases. The slug is the cwd with every non-alphanumeric replaced by "-" (the CLI's own rule, verified against the folders it makes and the SDK's slug function); the CLI adds a hash to a slug over 200 characters, which is not reproduced: undefined then. Pure: the caller checks that the folder exists. */
+export function scratchpadOf(cwd: string, sessionId: string, base: string): string | undefined {
   const slug = cwd.replace(/[^a-zA-Z0-9]/g, "-");
   if (slug.length > 200 || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(sessionId)) return undefined;
-  return resolve(tmp, "claude", slug, sessionId, "scratchpad");
+  return resolve(base, slug, sessionId, "scratchpad");
 }
 
 /** The page CSP of a multi-file publish: `assetBase` (http://<host>/artifact/<nonce>/, never 'self') joins the sources of the resource types a page links, plus connect-src for fetch of named files. Without it: ARTIFACT_CSP. */

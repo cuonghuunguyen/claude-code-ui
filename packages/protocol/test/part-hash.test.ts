@@ -1,3 +1,4 @@
+// @module-tag contract
 import { describe, expect, it } from "vitest";
 import { omitMedia, partHash, type Part } from "../src/index.ts";
 

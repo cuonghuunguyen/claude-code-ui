@@ -3,7 +3,7 @@
 import type { ClientMessage } from "@claude-ui/protocol";
 
 /** What the router does when the destination is a Side (the Hub's own daemon always runs the message as is). */
-export type OnSide = "forward" | "unsupported" | "media" | "wslApp";
+export type OnSide = "forward" | "unsupported" | "media" | "page" | "wslApp";
 
 /**
  * `by` = how the destination is found; each class reads only its own field(s):
@@ -24,9 +24,12 @@ const HUB: Route = { by: "hub" };
 const REQUEST: Route = { by: "request" };
 const FAN_OUT: Route = { by: "fanOut" };
 const SESSION: Route = { by: "session" };
-const SESSION_UNSUPPORTED: Route = { by: "session", onSide: "unsupported" };
+/** `artifact.preview`: the side builds the preview, the hub issues its own URL and streams the bytes (`opts.page`). */
+const SESSION_PAGE: Route = { by: "session", onSide: "page" };
 const SESSION_OR_PATH: Route = { by: "sessionOrPath" };
 const PATH: Route = { by: "path" };
+/** `fs.htmlPreview`: as `artifact.preview`, the side builds the preview and the hub streams the bytes. */
+const PATH_PAGE: Route = { by: "path", onSide: "page" };
 /** `fs.media`: a file on a Side is proxied in pieces (`opts.media`). */
 const PATH_MEDIA: Route = { by: "path", onSide: "media" };
 /** `fs.openExternal`: only a WSL Side on this machine opens a file in an app; the custom editor command is the Hub's own. */
@@ -52,7 +55,7 @@ export const ROUTES: { readonly [T in ClientMessage["type"]]: Route } = {
   "session.edits": SESSION,
   "session.artifacts": SESSION,
   "session.media": SESSION,
-  "artifact.preview": SESSION_UNSUPPORTED,
+  "artifact.preview": SESSION_PAGE,
   "session.prompt": SESSION,
   "session.bash": SESSION,
   "session.setModel": SESSION,
@@ -79,12 +82,25 @@ export const ROUTES: { readonly [T in ClientMessage["type"]]: Route } = {
   "session.ids": HUB,
   "project.open": PATH,
   "project.remove": PATH,
+  "project.create": PATH,
+  "project.clone": PATH,
+  "project.cloneCancel": PATH,
   // Named, not Hub: a Side's settings are readable with `side` (the sync result of the Hub's settings, sides.test.ts).
   "settings.get": NAMED,
   "settings.set": HUB,
+  "settings.project": HUB,
   "back.set": SESSION,
   "back.done": SESSION,
   "back.brief": SESSION,
+  "discussion.point": SESSION,
+  "discussion.done": SESSION,
+  "discussion.outcome": SESSION,
+  "discussion.skip": SESSION,
+  "discussion.deletePoint": SESSION,
+  "discussion.end": SESSION,
+  "discussion.cancelSend": SESSION,
+  "discussion.cancel": SESSION,
+  "discussion.update": SESSION,
   "jira.token": HUB,
   "claude.account.add": HUB,
   "claude.account.remove": HUB,
@@ -99,6 +115,7 @@ export const ROUTES: { readonly [T in ClientMessage["type"]]: Route } = {
   "session.delete": SESSION,
   "worker.close": SESSION,
   "aside.open": SESSION,
+  "session.quickCompact": SESSION,
   "aside.close": SESSION,
   "aside.keep": SESSION,
   "worker.remove": SESSION,
@@ -122,8 +139,13 @@ export const ROUTES: { readonly [T in ClientMessage["type"]]: Route } = {
   "push.focus": FAN_OUT,
   "fs.openExternal": PATH_WSL_APP,
   "fs.read": PATH,
+  // This machine only (GH-1112): a hub-forwarded request must not look local to a side daemon.
+  "fs.outside": HUB,
   "fs.media": PATH_MEDIA,
+  "fs.htmlPreview": PATH_PAGE,
   "media.read": PATH,
+  // Hub to side only (the hub calls the side directly); a browser on the hub gets bad_request.
+  "preview.read": HUB,
   "fs.write": PATH,
   "history.list": PATH,
   "history.read": PATH,
@@ -220,10 +242,12 @@ export const ROUTES: { readonly [T in ClientMessage["type"]]: Route } = {
   "marketplace.update": PATH,
   "addons.list": HUB,
   "addons.install": HUB,
+  "addons.discover": HUB,
   "addons.checkUpdate": HUB,
   "addons.update": HUB,
   "addons.approve": HUB,
   "addons.setEnabled": HUB,
+  "addons.setDev": HUB,
   "addons.uninstall": HUB,
   "addons.pickRenderer": HUB,
   "update.check": HUB,

@@ -3,10 +3,16 @@ import { randomUUID } from "node:crypto";
 import { artifactFileOf, type ArtifactFile } from "./artifact-preview.ts";
 import {
   MAX_FROM_PARTS,
+  ORCHESTRATION_KEEPWARM,
+  ORCHESTRATION_NOTICE,
+  QUESTION_ANSWER,
   omitMedia,
+  HEAD_PART_TYPES,
+  quickCompactOf,
   partHash,
   type Effort,
   type Event,
+  type ContextUsage,
   type Part,
   type PermissionMode,
   type PermissionDecision,
@@ -28,6 +34,7 @@ import { tierAsync, type Tier, type TierContext } from "./risk-tier.ts";
 import { claudeEngine, ClaudeSession, type Options, type Query, type QueryFn, type SessionMessage, type Transcript } from "./claude-engine.ts";
 import type { Engine, EngineSession, Reply, Restored } from "./engine.ts";
 import { DeniedRetryError } from "./denied-retry.ts";
+import { answerPrompt, DETACHED_RESULT } from "./coordinator-question.ts";
 
 // The SDK-facing code lives in claude-engine.ts; these names stay importable from here.
 export { withQuery, openQuery, queuedQuery, listModels, transcriptModel, THROWAWAY_TIMEOUT_MS, CLI_TURN_WAIT_MS, EXTERNAL_TURN_QUIET_MS, STALE_TURN_MS, INTERRUPT_GRACE_MS, BASH_BACKGROUND_WAIT_MS, type Transcript } from "./claude-engine.ts";
@@ -36,6 +43,21 @@ type Listener = (e: Event) => void;
 type PermissionCard = { input: Record<string, unknown>; title?: string; onAllow?: () => void };
 type PermissionPart = Extract<Part, { type: "permission_request" }>;
 type QuestionPart = Extract<Part, { type: "question" }>;
+
+/**
+ * sessions.json's copy of a coordinator's open detached questions (server.ts, docs/spec.md "Coordinator questions"). Every call changes the latest file:
+ * daemons that share it never undo each other's change. A restart restores the stored questions as open cards (`restoreDetached`).
+ */
+export type QuestionStore = {
+  /** Stores `parts` under session `id`; one with the same requestId is replaced and loses its claim. */
+  put(id: string, parts: QuestionPart[]): void;
+  /** Removes these questions of session `id` (the answer was delivered). */
+  drop(id: string, requestIds: string[]): void;
+  /** /clear: moves these questions, claims kept, from session `from` to session `to`. */
+  move(from: string, to: string, requestIds: string[]): void;
+  /** Before an answer is delivered: marks the stored question as delivered by this daemon. False when it is gone (another daemon delivered it) or a running daemon claimed it. */
+  claim(id: string, requestId: string): boolean;
+};
 type Answer = { decision: "allow" | "allow_always" | "deny"; ruleIndex?: number; message?: string; updatedInput?: Record<string, unknown> };
 
 /** `allowBypass`: daemon config enables bypassPermissions (docs/spec.md "Security"). */
@@ -49,10 +71,14 @@ export type SessionSettings = Pick<SessionInfo, "model" | "permissionMode" | "ef
 export type SessionOpts = Partial<Omit<SessionSettings, "agent">> & {
   /** The Engine the session runs on; default: the Claude Engine. */
   engine?: Engine;
+  /** A restored session: when its transcript was last written (ms). */
+  idleSince?: number;
   allowBypass?: boolean;
   /** Whether a model value (`ModelInfo.value`) supports auto mode (`supportsAutoMode`); none = no model does. */
-  supportsAuto?: (model: string) => boolean;
+  supportsAuto?: (model: string, cwd?: string) => boolean;
   uploadDir?: (id: string) => string | undefined;
+  /** The `subagents` folder of the session's transcript (`<projects>/<cwd key>/<id>/subagents`): where an inline run's steps are stored (inline-transcript.ts). Absent: not stored. */
+  subagentsDir?: (id: string, cwd: string) => string | undefined;
   query?: QueryFn;
   onSettings?: (s: SessionSettings, id: string, fields: (keyof SessionSettings)[]) => void;
   onCleared?: (heir: Session, from: Session) => void;
@@ -61,21 +87,33 @@ export type SessionOpts = Partial<Omit<SessionSettings, "agent">> & {
   /** An Edit or Write of the agent replaced an existing file: `original` is the text it had before (Local history, GH-565). A new file (originalFile null) calls nothing. */
   onFileEdit?: (path: string, original: string) => void;
   /** The turn just ended because the plan usage limit was hit (assistant error rate_limit); `resetsAt` ms from its rejected rate_limit_event. */
-  onLimitStop?: (id: string, resetsAt: number | undefined) => void;
+  /** `relative`: `resetsAt` is computed from the hit (OpenCode), so it differs at every hit of one limit. */
+  onLimitStop?: (id: string, resetsAt: number | undefined, relative?: boolean) => void;
+  /** A turn ended without a limit stop (OpenCode engines): ends the count of automatic continues after a relative limit stop. */
+  onTurnEnded?: (id: string) => void;
   /** Asks the CLI for a predicted next prompt after each turn (Settings › Focus › Next for you); read when the CLI starts. */
   promptSuggestions?: () => boolean;
   /** Claude in Chrome setting (GH-514); read at every query start. Workers never get it. */
   chrome?: () => boolean;
+  /** The env of the session's Claude CLI processes (Project Claude account, GH-894); read at every CLI start and inline run. Absent: the daemon's account. */
+  claudeEnv?: (cwd: string) => NodeJS.ProcessEnv;
   /** Fork subagents setting (GH-718); read at every query start. Absent = off. */
   fork?: () => boolean;
   /** The visualize plugin folder to load into the CLI (GH-690), or undefined while the setting is off; read at every query start. */
   visualizePlugin?: () => string | undefined;
-  /** Account plan usage: told of each rate_limit_event, refreshed after each turn. */
-  plan?: Pick<PlanTracker, "refresh" | "rateLimit">;
+  /** The markdown-style plugin folder (GH-1052): always on, so the server gives it unconditionally; the Claude CLI loads it, OpenCode gets its text as `system`. */
+  markdownStylePlugin?: () => string | undefined;
+  /**
+   * The plan usage tracker of the Claude account the CLI of a session in `cwd` runs on (GH-900): told of each rate_limit_event, refreshed after each turn.
+   * Read together with `claudeEnv` at every CLI start, so a CLI reports into the account it bills.
+   */
+  plan?: (cwd: string) => Pick<PlanTracker, "refresh" | "rateLimit" | "current">;
   /** Reads the session's SDK transcript: its main chain and each subagent run's messages (sync()). */
   readTranscript?: (id: string, cwd: string) => Promise<Transcript>;
   /** Whether a terminal CLI process still runs a turn of this session (its own report): the quiet time then ends no external turn. */
   cliTurnRunning?: (id: string) => boolean;
+  /** The live Claude Code processes with the session open, idle too (transcript.ts cliHolders): `sdk` = an SDK started it (ours or another daemon's), else a terminal CLI. A quick compact in place refuses while another holds it. */
+  cliHolders?: (id: string) => { pid: number; sdk: boolean }[];
   /** The folders the CLI keeps plan files in for a session in `cwd` (plan-dirs.ts); absent: `.claude/plans`. */
   planDirs?: (cwd: string) => string[];
   /** The transcript's size and last main-chain record, read cheaply for the stale-turn check (GH-239). */
@@ -84,7 +122,7 @@ export type SessionOpts = Partial<Omit<SessionSettings, "agent">> & {
   /** `engine`: the OpenCode engine asks which servers its route attaches (a tool group may be Claude-only); default Claude. */
   mcpServers?: (id: string, engine?: "claude" | "opencode") => Options["mcpServers"];
   /** The claude-ui MCP server's OpenCode side (daemon-mcp.ts): rules of the session's own server in a mode block, and the MCP client timeout. */
-  daemonMcp?: { openCodeRules: (name: string, ask: "ask" | "allow") => { permission: string; pattern: string; action: "allow" | "ask" | "deny" }[]; timeoutMs: () => number };
+  daemonMcp?: { openCodeRules: (name: string, ask: "ask" | "allow" | "deny") => { permission: string; pattern: string; action: "allow" | "ask" | "deny" }[]; timeoutMs: () => number };
   /** Tools removed from session `id`'s CLI (Aside: no edits while read-only, no orchestration tools); read at every query start. */
   disallowedTools?: (id: string) => string[] | undefined;
   /** Agent type the main thread of session `id` runs as (from the worker link); read at every query start. */
@@ -103,6 +141,12 @@ export type SessionOpts = Partial<Omit<SessionSettings, "agent">> & {
   worker?: (id: string) => boolean;
   /** The message when a tool call is refused before any card (orchestration.ts preflight); the call then runs and the tool returns its own error. */
   preflight?: (id: string, tool: string, input: Record<string, unknown>, mcpServer?: { name: string; source: string }) => string | undefined;
+  /** Whether a question of session `id` is detached: answered to the engine at once, the user's answer comes later as a prompt (orchestration.ts: a coordinator). */
+  detachQuestion?: (id: string) => boolean;
+  /** Sends the answer prompt of a detached question to the session; resolves to an error text when it cannot. */
+  questionAnswered?: (s: Session, text: string) => Promise<string | undefined>;
+  /** Where the open detached questions are stored for a restart and claimed before delivery; none: in memory only (tests). */
+  questionStore?: QuestionStore;
   permissionCard?: (id: string, tool: string, input: Record<string, unknown>, mcpServer?: { name: string; source: string }) => PermissionCard | Promise<PermissionCard | undefined> | undefined;
 };
 
@@ -113,6 +157,8 @@ const hashOf = (p: Part): string => {
   if (h === undefined) hashes.set(p, (h = partHash(p)));
   return h;
 };
+
+const isNotice = (text: string) => [ORCHESTRATION_NOTICE, ORCHESTRATION_KEEPWARM, QUESTION_ANSWER].some((p) => text.startsWith(p));
 
 export class Session {
   readonly id: string;
@@ -134,6 +180,12 @@ export class Session {
     string,
     { part: PermissionPart | QuestionPart; reply: (r: Reply) => void; ctx?: Omit<TierContext, "cwd">; onAllow?: () => void; tier?: { epoch: number; value: Promise<Tier> } }
   >();
+  /** Detached questions by requestId: open for the user, not part of a turn. Stop, abort and a CLI end (`interruptPending`, `cancel`, `cancelAll`) read `pending` only and leave them. */
+  private readonly detached = new Map<string, QuestionPart>();
+  /** Detached questions the user answered whose answer prompt is not delivered yet: still stored (claimed), so a restart before delivery shows them again. */
+  private readonly delivering = new Map<string, QuestionPart>();
+  /** /clear moved this session's detached questions here (`handDetachedTo`): an answer still in delivery then settles on the heir. */
+  private detachedHeir?: Session;
   /**
    * Bumped by whatever may change files in the cwd: an allowed request, a tool call or bash command that ended. A request's tier
    * read before the last bump is stale and read again (permissionTier).
@@ -151,9 +203,15 @@ export class Session {
    */
   uploadOwner: string;
 
+  /** When the last turn ended (ms); the transcript's last write for a restored session; undefined = unknown (docs/spec.md "Quick compact" › "Cold cache"). */
+  private idleAt?: number;
   /** The Engine runtime of this session (engine use). */
   readonly run: EngineSession;
   private readonly engine: Engine;
+  /** What this session's Engine has and lacks (ADR 0012). */
+  get support() {
+    return this.engine.support;
+  }
 
   constructor(
     readonly cwd: string,
@@ -163,6 +221,7 @@ export class Session {
   ) {
     this.id = restored?.id ?? randomUUID();
     this.uploadOwner = this.id;
+    this.idleAt = opts.idleSince;
     this.engine = opts.engine ?? claudeEngine;
     this.run = this.engine.open(this, opts, restored);
     this.run.begin();
@@ -191,7 +250,7 @@ export class Session {
       permissionMode,
       effort,
       ...(agent !== undefined && { agent }),
-      permissionModes: this.engine.permissionModes({ allowBypass: this.opts.allowBypass, supportsAuto: this.opts.supportsAuto?.(model) }),
+      permissionModes: this.engine.permissionModes({ allowBypass: this.opts.allowBypass, supportsAuto: this.opts.supportsAuto?.(model, this.cwd) }),
       capabilities: this.engine.capabilities,
       engine: this.engine.name,
     };
@@ -280,6 +339,27 @@ export class Session {
     for (let i = this.after(seq); i < this.log.length; i++) yield this.log[i]!;
   }
 
+  /** Latest head events (state, commands, todos, ...) and the unread seq, as of now: the catch-up of a replay reply (GH-1192). */
+  heads(): { heads: Event[]; attentionSeq: number } {
+    return { heads: this.index.heads(), attentionSeq: this.index.attentionSeq };
+  }
+
+  /** Start pos of the latest page, and whether older parts exist: a gap that begins before it holds more than a page (GH-1192). */
+  latestPageStart(): { older: boolean; pos: number } {
+    const page = this.index.lastPage();
+    return { older: !!page.older, pos: this.index.startPos(page) };
+  }
+
+  /** Seq of the last event a replay after `since` sends up to `through`, with head events skipped: the last non-head log event with seq <= `through`, else `since`. */
+  replayEnd(since: number, through: number): number {
+    for (let i = this.after(through) - 1; i >= 0; i--) {
+      const e = this.log[i]!;
+      if (e.seq <= since) break;
+      if (!HEAD_PART_TYPES.has(e.part.type)) return e.seq;
+    }
+    return since;
+  }
+
   /** How many events `eventsAfter(seq)` yields. */
   countAfter(seq: number): number {
     return this.log.length - this.after(seq);
@@ -313,6 +393,11 @@ export class Session {
   externalTurnRunning() {
     return this.run.externalTurnRunning();
   }
+  /** The window of the latest `/context` numbers of this session (Claude); undefined before its first turn here. */
+  contextUsage(): ContextUsage | undefined {
+    for (const e of this.index.heads().reverse()) if (e.part.type === "context_usage") return e.part.usage;
+    return undefined;
+  }
   untitled() {
     return this.run.untitled();
   }
@@ -324,6 +409,9 @@ export class Session {
   }
   prompt(text: string, images: string[] = []) {
     return this.run.prompt(text, images);
+  }
+  localDraft() {
+    return this.run.localDraft();
   }
   setModel(model: string) {
     return this.run.setModel(model);
@@ -380,6 +468,15 @@ export class Session {
   takesQueued() {
     return this.run.takesQueued();
   }
+  compactBlock() {
+    return this.run.compactBlock();
+  }
+  quickCompacting() {
+    return this.run.quickCompacting();
+  }
+  compactInPlace(prepare: Parameters<EngineSession["compactInPlace"]>[0]) {
+    return this.run.compactInPlace(prepare);
+  }
   /** The Claude login or account changed: the live CLI is replaced at the end of the running turn. */
   get staleLogin() {
     return this.run.staleLogin;
@@ -420,8 +517,8 @@ export class Session {
   }
 
   /** Shows the queued messages and why they are paused (prompt-queue.ts). */
-  setQueue(items: { id: string; text: string; images: string[]; bash?: true; brief?: string; error?: string }[], held: { reason: "usage_limit" | "not_live"; until?: number } | undefined) {
-    const next = { items: items.map((i) => ({ id: i.id, text: i.text, imageCount: i.images.length, ...(i.bash && { bash: true as const }), ...(i.brief && { brief: true as const }), ...(i.error && { error: i.error }) })), ...(held && { held }) };
+  setQueue(items: { id: string; text: string; images: string[]; bash?: true; brief?: string; outcome?: string; discussionChip?: { id: string; points: number; waiting: boolean; pending: number }; error?: string }[], held: { reason: "usage_limit" | "not_live"; until?: number } | undefined) {
+    const next = { items: items.map((i) => ({ id: i.id, text: i.text, imageCount: i.images.length, ...(i.bash && { bash: true as const }), ...(i.brief && { brief: true as const }), ...(i.outcome && { outcome: true as const }), ...(i.discussionChip && { discussion: i.discussionChip }), ...(i.error && { error: i.error }) })), ...(held && { held }) };
     if (JSON.stringify(next) === JSON.stringify(this.queueShown)) return;
     this.queueShown = next;
     this.emit({ type: "prompt_queue", id: "prompt_queue", ...next });
@@ -448,11 +545,23 @@ export class Session {
    */
   request(e: { part: PermissionPart | QuestionPart; ctx?: Omit<TierContext, "cwd">; onAllow?: () => void; reply: (r: Reply) => void }) {
     const part = this.opts.worker?.(this.id) ? { ...e.part, escalated: true as const } : e.part;
+    if (part.type === "question" && this.opts.detachQuestion?.(this.id)) {
+      const shown = { ...part, detached: true as const };
+      this.detached.set(shown.requestId, shown);
+      this.emit(shown);
+      this.opts.questionStore?.put(this.id, [shown]);
+      e.reply({ kind: "detach", message: DETACHED_RESULT });
+      return;
+    }
     this.pending.set(part.requestId, { part, reply: e.reply, ctx: e.ctx, onAllow: e.onAllow });
     this.emit(part);
+    // An ask while no turn runs (a background subagent, GH-1014): the answer leads back to idle, not to a turn that does not exist.
+    if (this.state === "idle") this.askedIdle = true;
     this.setState("needs_input");
     if (part.type === "permission_request") this.markLowTier(part.requestId);
   }
+
+  private askedIdle = false;
 
   /** Stop (Esc): denies pending permission requests and cancels pending questions. */
   interruptPending() {
@@ -538,10 +647,70 @@ export class Session {
 
   /** Answers a pending question (answers: question text -> answer). False when already settled or unknown: the first answer wins. */
   answer(requestId: string, answers: Record<string, string>, choices?: Record<string, string[]>): boolean {
+    const d = this.detached.get(requestId);
+    if (d) return this.answerDetached(d, answers);
     const req = this.pending.get(requestId);
     if (req?.part.type !== "question") return false;
     req.reply({ kind: "answer", answers, ...(choices && { choices }) });
     return this.settle(requestId, { answers }, true);
+  }
+
+  /**
+   * The user answered a detached question (an empty `answers` = dismissed): claim it in the store, settle the card, send the answer as a prompt; a failed delivery
+   * opens the card again. Claimed already (another daemon that shares sessions.json delivers or delivered it): the card closes here, nothing is sent, false.
+   */
+  private answerDetached(d: QuestionPart, answers: Record<string, string>) {
+    this.detached.delete(d.requestId);
+    if (this.opts.questionStore && !this.opts.questionStore.claim(this.id, d.requestId)) {
+      this.emit({ ...d, settled: true, closed: "elsewhere" });
+      return false;
+    }
+    this.delivering.set(d.requestId, d);
+    const given = Object.keys(answers).length ? answers : undefined;
+    this.emit({ ...d, settled: true, ...(given && { answers: given }) });
+    void Promise.resolve(this.opts.questionAnswered?.(this, answerPrompt(d.questions, given))).then((err) => {
+      // A /clear during the delivery moved the question on (handDetachedTo): it settles, or opens again, on the session that holds it now.
+      let owner: Session = this;
+      while (!owner.delivering.has(d.requestId) && owner.detachedHeir) owner = owner.detachedHeir;
+      owner.delivering.delete(d.requestId);
+      if (err) {
+        console.warn(`session ${owner.id}: question answer not delivered: ${err}`);
+        owner.detached.set(d.requestId, d);
+        owner.emit(d);
+        owner.opts.questionStore?.put(owner.id, [d]);
+      } else owner.opts.questionStore?.drop(owner.id, [d.requestId]);
+    });
+    return true;
+  }
+
+  /** /clear: the detached questions, open and in delivery, leave this session for `heir` (open cards settle here as `moved` and open there; the store moves them). */
+  handDetachedTo(heir: Session) {
+    const open = [...this.detached.values()];
+    const inFlight = [...this.delivering.values()];
+    if (!open.length && !inFlight.length) return;
+    this.detachedHeir = heir;
+    this.detached.clear();
+    this.delivering.clear();
+    for (const p of open) this.emit({ ...p, settled: true, closed: "moved" });
+    for (const p of inFlight) heir.delivering.set(p.requestId, p);
+    this.opts.questionStore?.move(this.id, heir.id, [...open, ...inFlight].map((p) => p.requestId));
+    heir.restoreDetached(open);
+  }
+
+  /** After a daemon restart (or a /clear hand-over): the open detached questions show here as open cards; answering them sends the answer prompt as before. */
+  restoreDetached(parts: QuestionPart[]) {
+    for (const p of parts) {
+      if (p.type !== "question" || !p.requestId || this.detached.has(p.requestId) || this.delivering.has(p.requestId) || this.pending.has(p.requestId)) continue;
+      const { closed: _, ...rest } = p;
+      const shown: QuestionPart = { ...rest, detached: true, settled: false };
+      this.detached.set(shown.requestId, shown);
+      this.emit(shown);
+    }
+  }
+
+  /** The open detached question with this ID; undefined once answered or unknown. */
+  detachedQuestion(requestId: string): QuestionPart | undefined {
+    return this.detached.get(requestId);
   }
 
   /** `allowed`: the answer lets the tool run (a file may change: the tier epoch moves). The Engine's reply was sent before. */
@@ -551,14 +720,38 @@ export class Session {
     this.pending.delete(requestId);
     if (allowed) this.bump();
     this.emit({ ...req.part, ...done, settled: true } as Part);
-    if (!this.pending.size && this.state === "needs_input") this.setState("running");
+    if (!this.pending.size && this.state === "needs_input") {
+      const idle = this.askedIdle;
+      this.askedIdle = false;
+      this.setState(idle ? "idle" : "running");
+    }
     return true;
   }
 
 
+  /** When the last turn ended; undefined = unknown. */
+  idleSince() {
+    return this.state === "idle" ? this.idleAt : Date.now();
+  }
+
+  /**
+   * A compact boundary (a `compaction` part, native or quick) lies after the last user prompt: a compact now would compact a compact.
+   * Notices of the orchestration are not prompts.
+   */
+  compactedSincePrompt() {
+    for (let i = this.log.length - 1; i >= 0; i--) {
+      const p = this.log[i]!.part;
+      if (p.type === "compaction") return true;
+      if (p.type === "user_text" && !quickCompactOf(p.text) && !isNotice(p.text)) return false;
+    }
+    return false;
+  }
+
   /** Engine use. */
   setState(state: SessionState) {
+    if (state === "idle" && this.state !== "idle") this.idleAt = Date.now();
     this.state = state;
+    if (state !== "needs_input") this.askedIdle = false; // the ask from idle is over (a turn or an end settled the state)
     if (state === "running" && this.limitStopped) {
       this.limitStopped = false;
       this.emit({ type: "limit_stop", id: "limit_stop", stopped: false });

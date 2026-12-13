@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { parseDiffFromFile } from "@pierre/diffs";
 import { describe, expect, it } from "vitest";
 import { diffQuote, diffSelectedRows, diffSelection, hunkAnchor, wireHunk } from "./hunk.ts";

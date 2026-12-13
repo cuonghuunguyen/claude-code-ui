@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import { expect, type Locator, type Page } from "@playwright/test";
 import { Given, Then, When } from "./fixtures.ts";
 import { endsWithPath } from "../support/css.ts";
+import { runDir } from "../support/paths.ts";
 
 const tab = (page: Page, name: string): Locator => page.locator('[data-testid="tab"][data-tab-id^="file:"]').filter({ hasText: name });
 const strip = (page: Page, name: string): Locator => tab(page, name).locator('[role="tab"]');
@@ -71,4 +72,34 @@ Then("there is no file tab {string}", async ({ page }, name: string) => {
 
 Then("the tab switcher lists the file row {string}", async ({ page }, name: string) => {
   await expect(page.getByRole("option").filter({ hasText: name })).toHaveCount(1);
+});
+
+Given("the run has the file {string} with the text {string}", async ({}, rel: string, text: string) => {
+  const file = join(runDir(), rel);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, text);
+});
+
+When("I open the file by path {string}", async ({ page }, rel: string) => {
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("ControlOrMeta+k");
+  const palette = page.getByTestId("palette");
+  await expect(palette).toBeVisible();
+  await palette.locator("input").first().fill("Open file by path");
+  await palette.getByRole("option", { name: /Open file by path/i }).first().click();
+  const input = page.getByTestId("open-path-input");
+  await expect(input).toBeVisible();
+  await input.fill(join(runDir(), rel));
+  await input.press("Enter");
+  await expect(page.getByTestId("open-path-dialog")).toHaveCount(0);
+});
+
+Then("the file tab {string} has no session tab and no session actions", async ({ page }, name: string) => {
+  await expect(tab(page, name)).toHaveCount(1);
+  const ids = await page.locator('[data-testid="tab-strip"] [data-testid="tab"]').evaluateAll((els) => els.map((e) => e.getAttribute("data-tab-id") ?? ""));
+  expect(ids.filter((i) => !i.startsWith("file:"))).toEqual([]);
+  const editor = body(page, name).locator(".cm-content");
+  await editor.click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await expect(page.getByText(/Add to chat/i)).toHaveCount(0);
 });

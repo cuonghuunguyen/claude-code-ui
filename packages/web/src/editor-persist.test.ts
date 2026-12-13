@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
 import { clearSaved, loadSaved, parseSaved, toSaved, writeSaved } from "./editor-persist.ts";
@@ -17,6 +18,14 @@ it("toSaved keeps order, active, recent and the preview/item/outside flags; clos
   expect(s.tabs).toEqual([{ path: "/p/b", preview: true }, { path: "/p/a", item: true }, { path: "/o/c", outside: true }]);
   expect(s.active).toBe("/p/a");
   expect(s.recent).toEqual(["/p/a", "/p/b"]);
+});
+
+it("the HTML view of a tab is saved and read back (GH-1020); Source, the default, is not stored", () => {
+  const tabs = { "/p/a.html": clean("/p/a.html", { htmlView: "preview" }), "/p/b.html": clean("/p/b.html") };
+  const s = toSaved({ tabs, recent: [] });
+  expect(s.tabs).toEqual([{ path: "/p/a.html", htmlView: "preview" }, { path: "/p/b.html" }]);
+  writeSaved(s);
+  expect(loadSaved().tabs).toEqual(s.tabs);
 });
 
 it("toSaved stores drafts of dirty text tabs only, with the real base mtime and a conflict flag", () => {

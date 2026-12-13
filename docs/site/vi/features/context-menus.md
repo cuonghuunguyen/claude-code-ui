@@ -8,11 +8,13 @@ Nhấp chuột phải (hoặc nhấn giữ, hoặc <kbd>Shift</kbd>+<kbd>F10</kb
 
 | Hàng | Mục |
 | --- | --- |
-| Dự án | Phiên mới, Worktree mới (tạo ngay, tên tự sinh), Tạo worktree…, Ẩn các phiên không hoạt động, Lưu trữ các phiên rảnh quá 1, 7 hoặc 30 ngày, Dọn dẹp…, Gỡ khỏi danh sách (tệp vẫn còn) |
-| Worktree | Phiên mới, Ẩn các phiên không hoạt động, các mục lưu trữ tương tự, Xóa worktree… |
+| Dự án | Phiên mới, Worktree mới (tạo ngay, tên tự sinh), Tạo worktree…, Chỉ phiên cần chú ý, Lưu trữ các phiên rảnh quá 1, 7 hoặc 30 ngày, Dọn dẹp…, Gỡ khỏi danh sách (tệp vẫn còn) |
+| Worktree | Phiên mới, Chỉ phiên cần chú ý, các mục lưu trữ tương tự, Xóa worktree… |
 | Phiên | Đổi tên, Lưu trữ, Sao chép ID phiên, Đóng tab, Xóa… |
 | Worker | Đóng worker, Gỡ worker… (có tùy chọn gỡ luôn worktree của nó) |
 | Coordinator, hoặc hàng "N worker" của nó | Đóng các worker đã xong, Gỡ các worker đã đóng…, Dọn dẹp worker… |
+
+**Chỉ phiên cần chú ý** liệt kê các phiên đang chạy, cần phản hồi, chưa đọc (đã xong hoặc lỗi từ lần bạn xem trước) hoặc đang mở. Mọi dự án vẫn được liệt kê. Một chip dưới ô tìm kiếm cho biết có bao nhiêu phiên bị ẩn, kèm **Hiện tất cả**.
 
 Trên màn hình hẹp, nút **⋯** của hàng dự án hoặc worktree liệt kê các mục tương tự.
 

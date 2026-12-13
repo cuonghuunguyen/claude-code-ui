@@ -26,3 +26,8 @@ html:not(.dark) .only-dark {
   border-radius: 12px;
   background: var(--vp-c-bg-soft);
 }
+
+/* LangSwitch.vue replaces the navbar language menu (it still sits in the "…" menu and the mobile screen). */
+.VPNavBar .translations {
+  display: none !important;
+}

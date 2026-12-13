@@ -4,13 +4,13 @@ import { t as tr } from "./i18n.ts";
 import type { ExternalEntry, ExternalId } from "./open-external-menu.ts";
 
 export type TreeTarget = { kind: "file"; entry: FsEntry; changed: boolean } | { kind: "dir"; entry: FsEntry; expanded: boolean; /** A listed, readable repository whose folder this is. */ repo?: GitRepo } | { kind: "root" };
-export type TreeCommand = "open" | "openTab" | "viewer" | "changes" | "repoChanges" | "repoGraph" | "mention" | "copyPath" | "copyRel" | "cut" | "copy" | "paste" | "rename" | "duplicate" | "delete" | "newFile" | "newFolder" | "collapse" | "refresh";
+export type TreeCommand = "open" | "openTab" | "viewer" | "changes" | "repoChanges" | "repoGraph" | "mention" | "copyPath" | "copyRel" | "cut" | "copy" | "paste" | "rename" | "duplicate" | "delete" | "newFile" | "newFolder" | "collapse" | "refresh" | "download";
 export type TreeMenuEntry = { id: TreeCommand | ExternalId; label: string; title?: string; disabled?: boolean; destructive?: boolean; /** Shown right-aligned. */ shortcut?: string; /** `aria-keyshortcuts`. */ keys?: string; testId: string };
 
 const item = (id: TreeCommand, label: string, extra: Partial<TreeMenuEntry> = {}): TreeMenuEntry => ({ id, label, testId: `tree-menu-${id}`, ...extra });
 
 /** Sections of the menu, a separator between sections (VS Code's explorer order). "Open to the side" slots in after Open once the split view (#356) exists. */
-export function treeMenuSections(t: TreeTarget, mac: boolean, viewer = true, graph = false, tab = true, canPaste = false, /** GH-612: the open-in-app section (open-external-menu.ts); none: not offered. */ external: ExternalEntry[] = []): TreeMenuEntry[][] {
+export function treeMenuSections(t: TreeTarget, mac: boolean, viewer = true, graph = false, tab = true, canPaste = false, /** GH-612: the open-in-app section (open-external-menu.ts); none: not offered. */ external: ExternalEntry[] = [], /** Files of an SSH or container Side, not on this machine. */ download = false): TreeMenuEntry[][] {
   const ext = external.length ? [external] : [];
   const mod = mac ? "⌘" : "Ctrl+";
   const key = (k: string) => (mac ? `Meta+${k}` : `Control+${k}`);
@@ -26,10 +26,11 @@ export function treeMenuSections(t: TreeTarget, mac: boolean, viewer = true, gra
       [cut, copyIt],
       [item("mention", tr("files.menu.mention")), ...copy],
       ...ext,
+      ...(download ? [[item("download", tr("files.menu.download"))]] : []),
       [rename, item("duplicate", tr("files.menu.duplicate")), del],
     ];
   if (t.kind === "dir") {
-    const sections = [[item("newFile", tr("files.menu.newFile")), item("newFolder", tr("files.menu.newFolder"))], [cut, copyIt, paste], [item("mention", tr("files.menu.mention")), ...copy], ...ext, [rename, del], [item("collapse", tr("files.menu.collapse"), { disabled: !t.expanded })]];
+    const sections = [[item("newFile", tr("files.menu.newFile")), item("newFolder", tr("files.menu.newFolder"))], [cut, copyIt, paste], [item("mention", tr("files.menu.mention")), ...copy], ...ext, ...(download ? [[item("download", tr("files.menu.download"))]] : []), [rename, del], [item("collapse", tr("files.menu.collapse"), { disabled: !t.expanded })]];
     return t.repo ? [[item("repoChanges", tr("files.menu.showChanges")), ...(graph ? [item("repoGraph", tr("files.menu.showGraph"))] : [])], ...sections] : sections;
   }
   return [[item("newFile", tr("files.menu.newFile")), item("newFolder", tr("files.menu.newFolder"))], [paste], ...ext, [item("refresh", tr("files.menu.refresh"))]];
@@ -61,6 +62,13 @@ export function opErrorText(code: string, message: string, name: string): string
     default:
       return message;
   }
+}
+
+/** GH-1180: the inline message of a failed Download; the limits say "download", not "duplicate" or "paste". */
+export function downloadErrorText(code: string, message: string, name: string): string {
+  if (code === "too_large") return tr("files.download.tooLarge");
+  if (code === "too_many") return tr("files.download.tooMany");
+  return opErrorText(code, message, name);
 }
 
 /** The part of a name the rename input selects: a file without its last extension (a dotfile all), a folder all (VS Code). */

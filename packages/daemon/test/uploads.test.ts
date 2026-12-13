@@ -1,3 +1,5 @@
+// @module-tag user-visible
+// @module-tag regression
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, win32 } from "node:path";
@@ -42,14 +44,6 @@ describe("uploads", () => {
     expect(lstatSync(join(dir, ID_A)).mode & 0o777).toBe(0o700);
   });
 
-  it("a claimed draft token is refused for uploads", () => {
-    const up = createUploads({ dir: tmp() });
-    up.ownerOfDraft(T);
-    up.claim(T);
-    expect(up.ownerOfDraft(T)).toBeUndefined();
-    expect(up.draftClaimed(T)).toBe(true);
-  });
-
   it("rejects a session id that is not a lowercase UUID", () => {
     const dir = join(tmp(), "p");
     const up = createUploads({ dir });
@@ -79,6 +73,7 @@ describe("uploads", () => {
     expect(up.claim(T)).toBe(id);
     expect(up.claim(T)).toBeUndefined();
     expect(up.ownerOfDraft(T)).toBeUndefined();
+    expect(up.draftClaimed(T)).toBe(true);
     for (const bad of ["x", "a".repeat(63), "A".repeat(64)]) {
       expect(up.ownerOfDraft(bad)).toBeUndefined();
       expect(up.claim(bad)).toBeUndefined();

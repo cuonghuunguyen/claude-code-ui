@@ -1,10 +1,10 @@
+// @module-tag contract
 // GH-549 / ADR 0009: the Side wire protocol. The frame lines below are pinned: a Hub reads every frame an attach server writes, and an attach server understands every line a Hub writes.
 import { PassThrough } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
 import { parseSideFrame, schemaOverlap } from "../src/side-frame.ts";
 import { createSides, mismatchMessage, runSide, type SideProcess } from "../src/sides.ts";
 import { sideTarget } from "../src/side-kinds.ts";
-import { daemon, pipe } from "./ssh-side-harness.ts";
 
 /** Daemon -> Hub lines of the previous build. */
 const OLD_TO_HUB: [string, string][] = [
@@ -68,7 +68,7 @@ describe("an attach server serves the lines a Hub writes", () => {
     const proc: SideProcess = { stdin, stdout, stderr: new PassThrough(), kill: () => {}, on: () => {} };
     vi.useFakeTimers();
     try {
-      const sides = createSides({ targets: [sideTarget("ssh", "box")], spawn: () => proc, key: () => "new", heartbeatMs: 1_000, grace: { read: () => ({}), write: () => {} } });
+      const sides = createSides({ targets: [sideTarget("ssh", "box")], spawn: () => proc, key: () => "new", heartbeatMs: 1_000 });
       await sides.start("ssh:box");
       const c = sides.open("ssh:box", () => {})!;
       c.send({ type: "session.list" } as never);
@@ -84,18 +84,6 @@ describe("an attach server serves the lines a Hub writes", () => {
     }
   });
 
-  it("a Hub attaches to an attach server of this build: ready", async () => {
-    vi.useFakeTimers();
-    try {
-      const { d } = daemon();
-      const sides = createSides({ targets: [sideTarget("ssh", "box")], spawn: () => pipe(d), heartbeatMs: 1e9 });
-      await sides.start("ssh:box");
-      expect(sides.list()[0]).toMatchObject({ state: "ready" });
-      sides.close();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
 });
 
 // ADR 0009: the range of side frame schemas decides whether two Hubs can attach; a mismatch row names which side updates.

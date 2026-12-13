@@ -1,11 +1,12 @@
+// @module-tag contract
 import { delimiter, join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { daemonEnv, freePort, killCommand, ownerPorts, realConfigDirs, TOKEN_RE } from "../support/daemon.ts";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { daemonEnv, forgetEngine, freePort, killCommand, ownerPorts, realConfigDirs, TOKEN_RE } from "../support/daemon.ts";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { assertUploadsIsolated, isolationBreaches, leakedUploads, sessionIds } from "../support/isolation.ts";
 import { commandLineMentions, stopRun } from "../support/stop.ts";
-import { runDir, slug } from "../support/paths.ts";
+import { daemonConfigDir, runDir, slug } from "../support/paths.ts";
 
 describe("freePort", () => {
   it("skips excluded ports", async () => {
@@ -44,7 +45,7 @@ describe("realConfigDirs", () => {
     expect(realConfigDirs({ XDG_CONFIG_HOME: join("/r", "ui-config"), E2E_RUN_DIR: "/r" }, "/home/u", "linux")).toEqual([join("/home/u", ".config", "claude-ui"), SIDE]);
     expect(realConfigDirs({ XDG_CONFIG_HOME: join("/home/u", ".config") }, "/home/u", "linux")).toEqual([join("/home/u", ".config", "claude-ui"), SIDE]);
   });
-  it("lists the owner's side part cache (XDG_CACHE_HOME or ~/.cache; Windows LOCALAPPDATA), unless it is the run's", () => {
+  it("lists the owner's side part cache (XDG_CACHE_HOME or ~/.cache; Windows LOCALAPPDATA), unless it is the run's", { tags: ["regression"] }, () => {
     expect(realConfigDirs({ XDG_CACHE_HOME: "/xc" }, "/home/u", "linux")).toContain(join("/xc", "claude-ui", "side"));
     expect(realConfigDirs({ XDG_CACHE_HOME: join("/r", "cache"), E2E_RUN_DIR: "/r" }, "/home/u", "linux")).not.toContain(join("/r", "cache", "claude-ui", "side"));
     expect(realConfigDirs({ LOCALAPPDATA: "/la" }, "/home/u", "win32")).toContain(join("/la", "claude-ui", "cache", "side"));
@@ -77,11 +78,11 @@ describe("daemonEnv", () => {
     expect(daemonEnv({ LOCALAPPDATA: "C:\\real" }, "/run", 5555, "win32").LOCALAPPDATA).toBe(join("/run", "localappdata"));
     expect(daemonEnv({ LOCALAPPDATA: "/real" }, "/run", 5555, "linux").LOCALAPPDATA).toBe("/real");
   });
-  it("gives the daemon its own cache dir: the side parts never land in the owner's ~/.cache", () => {
+  it("gives the daemon its own cache dir: the side parts never land in the owner's ~/.cache", { tags: ["regression"] }, () => {
     expect(daemonEnv({ XDG_CACHE_HOME: "/real-cache" }, "/run", 5555).XDG_CACHE_HOME).toBe(join("/run", "cache"));
     expect(daemonEnv({}, "/run", 5555).XDG_CACHE_HOME).toBe(join("/run", "cache"));
   });
-  it("a path prefix goes first on PATH (a fake docker), else PATH is unchanged", () => {
+  it("a path prefix goes first on PATH (a fake docker), else PATH is unchanged", { tags: ["regression"] }, () => {
     expect(daemonEnv({ PATH: "/usr/bin" }, "/run", 5555, "linux", "/run/bin").PATH).toBe(`/run/bin${delimiter}/usr/bin`);
     expect(daemonEnv({ PATH: "/usr/bin" }, "/run", 5555).PATH).toBe("/usr/bin");
   });
@@ -100,7 +101,7 @@ describe("TOKEN_RE", () => {
 });
 
 describe("paths", () => {
-  it("runDir is stable once computed and resolves a symlinked scratch", () => {
+  it("runDir is stable once computed and resolves a symlinked scratch", { tags: ["regression"] }, () => {
     const real = realpathSync(mkdtempSync(join(tmpdir(), "e2e-paths-")));
     const link = `${real}-link`;
     symlinkSync(real, link, "junction");
@@ -207,6 +208,22 @@ describe("stop", () => {
       expect(() => stopRun(join(base, "nope"), () => {}, () => "")).toThrow(/no such run/);
     } finally {
       rmSync(base, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("forgetEngine", () => {
+  it("drops the remembered engine, keeps the other settings, and ignores a run without settings", { tags: ["regression"] }, () => {
+    const run = mkdtempSync(join(tmpdir(), "e2e-engine-"));
+    try {
+      expect(() => forgetEngine(run)).not.toThrow();
+      const file = join(daemonConfigDir(run), "settings.json");
+      mkdirSync(daemonConfigDir(run), { recursive: true });
+      writeFileSync(file, JSON.stringify({ sessions: { engine: "opencode", defaultMode: "plan" }, chat: { visualize: false } }));
+      forgetEngine(run);
+      expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ sessions: { defaultMode: "plan" }, chat: { visualize: false } });
+    } finally {
+      rmSync(run, { recursive: true, force: true });
     }
   });
 });

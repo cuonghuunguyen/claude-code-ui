@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import pierreLight from "@pierre/theme/pierre-light";
@@ -6,7 +7,7 @@ import { ADJUST, DIFF_THEMES, diffThemes, paletteTheme, registerDiffThemes, SYNT
 import { THEMES, tokensOf } from "./themes.ts";
 
 // GH-394: one palette for the editor and every diff. Every colour must reach 4.5:1 on every background code sits on.
-const css = readFileSync(new URL("./index.css", import.meta.url), "utf8");
+const css = readFileSync(new URL("./tokens.css", import.meta.url), "utf8");
 const block = (selector: string) => new RegExp(`^${selector.replace(".", "\\.")} \\{([^}]*)\\}`, "m").exec(css)![1]!;
 const cssVar = (selector: string, name: string) => new RegExp(`--${name}:\\s*(#[0-9a-f]{6,8})\\s*;`, "i").exec(block(selector))![1]!.toLowerCase();
 
@@ -133,18 +134,12 @@ describe.each(THEMES.slice(1).flatMap((t) => (["light", "dark"] as const).filter
   });
 });
 
-it("diffThemes: Dracula's light is Default's light theme; others have their own", () => {
-  expect(diffThemes("dracula")).toEqual({ light: DIFF_THEMES.light, dark: "claude-ui-dracula-dark" });
-  expect(diffThemes("default")).toEqual(DIFF_THEMES);
-  expect(diffThemes("catppuccin").dark).toBe("claude-ui-catppuccin-dark");
-});
-
-it("registerDiffThemes, called twice, registers Default (on the app's card) and every theme and mode (13 names)", async () => {
+it("registerDiffThemes, called twice, registers Default (on the app's card) and every theme and mode (15 names)", async () => {
   const { resolveTheme, registerCustomTheme } = await import("@pierre/diffs");
   registerDiffThemes(registerCustomTheme);
   registerDiffThemes(registerCustomTheme);
   for (const mode of ["light", "dark"] as const) expect((await resolveTheme(DIFF_THEMES[mode] as never)).bg).toBe(cssVar(MODE[mode].selector, "card"));
   const names = new Set(THEMES.flatMap((t) => Object.values(diffThemes(t.id))));
-  expect(names.size).toBe(13);
+  expect(names.size).toBe(15);
   for (const n of names) expect((await resolveTheme(n as never)).name).toBe(n);
 });

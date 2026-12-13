@@ -30,7 +30,29 @@ export type Question = {
   header: string;
   options: { label: string; description: string; preview?: string }[];
   multiSelect: boolean;
+  /** A typed free answer (OpenCode 2 form field): the answer box is this input, checked before Next/Submit. */
+  input?: QuestionInput;
+  /** Shown only while every condition holds (OpenCode 2 `when`). */
+  when?: QuestionCondition[];
+  /** May be left empty (OpenCode 2 field with `required: false`). */
+  optional?: boolean;
+  /** Pre-filled answer (OpenCode 2 field `default`, as an option label or text). */
+  default?: string;
 };
+
+/** The kind of a typed free answer; `pattern` is an ECMAScript regex, unanchored (JSON Schema). */
+export type QuestionInput = {
+  type: "text" | "number" | "integer" | "date" | "date-time" | "email" | "uri";
+  minLength?: number;
+  maxLength?: number;
+  pattern?: string;
+  minimum?: number;
+  maximum?: number;
+  placeholder?: string;
+};
+
+/** `question` = another question's text, `value` = an answer of it (an option label, Yes/No, or text). */
+export type QuestionCondition = { question: string; op: "eq" | "neq"; value: string };
 
 export type TokenUsage = {
   inputTokens: number;
@@ -138,6 +160,10 @@ export type Part = { parentId?: string } & (
       escalated?: boolean;
       /** Same as on `permission_request`. */
       at?: number;
+      /** Orchestration: a coordinator's question. The daemon already answered the tool call and the session is not `needs_input`; the user's answer goes to the session as a new prompt starting with `QUESTION_ANSWER`. */
+      detached?: true;
+      /** A detached question settled without an answer here: `moved` = a /clear moved it to the new session; `elsewhere` = another daemon that shares sessions.json handled it (delivered its answer or moved it). */
+      closed?: "moved" | "elsewhere";
     }
   /** `working`: only with `idle`; a background task (subagent run, background shell) of the session's own query still runs (Session.working()). */
   | { type: "session_state"; id: string; state: SessionState; working?: true; /** The idle that ends a keep-warm tick turn (the daemon's own): it makes no session unread and no finished notification. */ keepWarm?: true }
@@ -150,7 +176,7 @@ export type Part = { parentId?: string } & (
   /** The agent prompts run as changed (Engines with `agents`): session.setAgent, or the user's choice in the Engine's own UI. */
   | { type: "session_agent"; id: "session_agent"; agent: string }
   /** The primary agents to choose from (Engines with `agents`), read at begin and every resync. */
-  | { type: "agents"; id: "agents"; agents: AgentInfo[]; /** OpenCode did not answer: the list is empty for now; the web offers a retry. */ failed?: true }
+  | { type: "agents"; id: "agents"; agents: AgentInfo[]; /** Subagents (mode subagent or all, not hidden) the prompt box offers for an `@` mention (OpenCode); the chooser does not list them. */ subagents?: AgentInfo[]; /** OpenCode did not answer: the list is empty for now; the web offers a retry. */ failed?: true }
   | { type: "commands"; id: "commands"; commands: SlashCommand[] }
   /** `costUsd`: this turn's cost; absent when unknown (first turn after a daemon restart). */
   | { type: "turn_result"; id: string; durationMs: number; costUsd?: number; usage: TokenUsage; isError: boolean }
@@ -189,12 +215,14 @@ export type Part = { parentId?: string } & (
    * the web app sends no prompt until `running` is false.
    */
   | { type: "external_turn"; id: "external_turn"; running: boolean }
+  /** A quick compact in place runs in this session (docs/spec.md "Quick compact"): every tab blocks the prompt box and queues messages until `running` is false. A head. */
+  | { type: "quick_compact"; id: "quick_compact"; running: boolean }
   /** A continue prompt is scheduled at `at` (ms) after a usage limit (docs/spec.md "Continue after a usage limit"); null = none. */
   | { type: "auto_continue"; id: "auto_continue"; at: number | null }
   /** The last turn ended at the plan usage limit (docs/spec.md "Focus"), whether or not a continue is scheduled; the next turn clears it. `resetsAt` ms when known. */
   | { type: "limit_stop"; id: "limit_stop"; stopped: boolean; resetsAt?: number }
   /** OpenCode is retrying the model call (`session.status retry`, docs/spec.md "OpenCode engine"): the attempt, why the last one failed and when the next starts (`next`: epoch ms of the daemon host); null = not retrying. A head, not persisted. */
-  | { type: "model_retry"; id: "model_retry"; retry: { attempt: number; message: string; next?: number } | null }
+  | { type: "model_retry"; id: "model_retry"; retry: { attempt: number; message: string; next?: number; /** OpenCode's retry action (upsell link, https only). */ action?: { label: string; link: string; title?: string } } | null }
   /** "Next for you" (docs/spec.md "Focus"): the CLI's prediction of the user's next prompt after a turn (SDK `promptSuggestions`); null when the next turn starts. Not in the transcript, so not restored. */
   | { type: "prompt_suggestion"; id: "prompt_suggestion"; text: string | null }
   /** The session's queued messages (docs/spec.md "Queued messages"), sent one per turn when it is idle; `held`: sending is paused (usage limit until `until` ms, or the session cannot take prompts). */
@@ -202,12 +230,15 @@ export type Part = { parentId?: string } & (
 );
 
 /** A queued message as the clients see it: images are counted, not sent. */
-export type QueuedPrompt = { id: string; text: string; imageCount: number; /** Bash mode command (text = command, no `!`); runs like session.bash. */ bash?: true; /** A bash item that failed to run and stays at the head: the reason. */ error?: string; /** GH-622: the brief turn of a Back mark (the chip reads "Brief for your mark", no Edit). */ brief?: true };
+export type QueuedPrompt = { id: string; text: string; imageCount: number; /** Bash mode command (text = command, no `!`); runs like session.bash. */ bash?: true; /** A bash item that failed to run and stays at the head: the reason. */ error?: string; /** GH-622: the brief turn of a Back mark (the chip reads "Brief for your mark", no Edit). */ brief?: true; /** GH-1117: the outcome turn of a Point (the chip reads "Writing outcome", no Edit). */ outcome?: true; /** GH-1117: the announce turn of a Discussion (the chip reads "Discussion: N points", or "Waiting for N outcomes"; no Edit, Delete = Cancel send). */ discussion?: { id: string; points: number; waiting: boolean; /** Outcomes still to come. */ pending: number } };
 
 /** Part types that are not timeline entries: they set session state or edit the order (never in `order`). The daemon's PartIndex skips them; the web store handles each one explicitly in applyEvent. */
 export const TIMELINE_EXCLUDED: ReadonlySet<Part["type"]> = new Set<Part["type"]>([
-  "session_state", "session_model", "session_permission_mode", "session_effort", "session_agent", "agents", "commands", "context_usage", "todo_update", "external_turn", "auto_continue", "limit_stop", "model_retry", "prompt_suggestion", "prompt_queue", "session_cleared", "rewind", "retract",
+  "session_state", "session_model", "session_permission_mode", "session_effort", "session_agent", "agents", "commands", "context_usage", "todo_update", "external_turn", "quick_compact", "auto_continue", "limit_stop", "model_retry", "prompt_suggestion", "prompt_queue", "session_cleared", "rewind", "retract",
 ]);
+
+/** Part types of which only the latest event matters ("heads": session state, commands, context usage, todos, ...). The daemon's PartIndex keeps the latest of each; a reconnect replay skips the superseded ones (GH-1192). */
+export const HEAD_PART_TYPES: ReadonlySet<Part["type"]> = new Set<Part["type"]>(["session_state", "commands", "agents", "context_usage", "external_turn", "quick_compact", "auto_continue", "limit_stop", "model_retry", "prompt_suggestion", "prompt_queue", "todo_update"]);
 
 /** A session_state that makes the session unread: needs input, or finished (idle without background work, or error) after being busy. */
 export function isAttention(prev: SessionState, part: { state: SessionState; working?: true; keepWarm?: true }): boolean {

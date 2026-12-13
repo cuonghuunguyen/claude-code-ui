@@ -1,3 +1,4 @@
+// @module-tag contract
 // GH-454: the orchestration plugin's manifests and agent files.
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -25,7 +26,7 @@ describe("orchestration plugin", () => {
     const m = json(join(root, ".claude-plugin/marketplace.json"));
     const p = json(join(plugin, ".claude-plugin/plugin.json"));
     expect(m.name).toBe("claude-ui");
-    expect(m.plugins.map((e: { name: string }) => e.name)).toEqual(["orchestration", "addons", "visualize"]);
+    expect(m.plugins.map((e: { name: string }) => e.name)).toEqual(["orchestration", "addons", "visualize", "markdown-style"]);
     expect(m.plugins[0]).toMatchObject({ name: "orchestration", source: "./plugins/orchestration" });
     expect(p).toMatchObject({ name: "orchestration", license: "MIT", homepage: "https://github.com/cuonghuunguyen/claude-code-ui" });
     // GH-541: every listed plugin's manifest has its name and version.

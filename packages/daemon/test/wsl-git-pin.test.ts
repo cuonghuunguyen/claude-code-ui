@@ -1,3 +1,5 @@
+// @module-tag user-visible
+// @module-tag regression
 // GH-275 x #317: the repository pin (GIT_DIR, GIT_COMMON_DIR, GIT_WORK_TREE) must reach git in the distro.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -5,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { runGit, type GitRunOptions } from "../src/git-runner.ts";
-import { wslEnv, wslExeEnv, wslGitRunner, wslGitScript } from "../src/wsl-git.ts";
+import { wslEnv, wslExeEnv, wslGitRunner } from "../src/wsl-git.ts";
 
 const out = { stdout: Buffer.from("ok"), stderr: "" };
 const decode = (b64arg: string) => Buffer.from(/echo (\S+) \|/.exec(b64arg)![1]!, "base64").toString();
@@ -70,10 +72,6 @@ describe("wsl-git keeps the #317 pin", () => {
     const r = await wslGitRunner({ local: async () => out, side: ready, sideRun })({ cwd: unc(wt), args: ["log", "-1", "--format=%s"], env: env });
     expect(r.stdout.toString().trim()).toBe("main");
   });
-});
-
-it("wslGitScript is unchanged for an env without a pin", () => {
-  expect(wslGitScript("/t", ["status"], {})).toBe("cd -- '/t' || exit 128\nexec git 'status'");
 });
 
 it("wsl.exe gets no GIT_* variable through WSLENV, other entries stay", async () => {

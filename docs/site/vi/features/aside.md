@@ -19,3 +19,4 @@
 - Trên điện thoại, cửa sổ nổi chiếm toàn màn hình.
 - `/btw` và `/clear` không dùng được bên trong câu hỏi bên lề. Ảnh trong câu hỏi không được gửi.
 - Câu hỏi bên lề không được giữ sẽ không được liệt kê và bị xóa khi không còn cần nữa, kể cả sau khi đóng trình duyệt hoặc khởi động lại, nên nó không hiện trong `claude --resume`.
+- Để thảo luận các phần của một câu trả lời trong nhiều câu hỏi bên lề rồi gửi quyết định về phiên, dùng [Chế độ thảo luận](discussion).

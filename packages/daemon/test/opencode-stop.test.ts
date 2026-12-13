@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // Where each send() of an OpenCode prompt is when Stop comes, and what Stop does there (GH-682): the state machine of opencode-stop.ts.
 import { expect, it } from "vitest";
 import { StopControl } from "../src/opencode-stop.ts";

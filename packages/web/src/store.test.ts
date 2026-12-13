@@ -1,6 +1,7 @@
+// @module-tag user-visible
 import { describe, expect, it } from "vitest";
 import { partHash, type Event, type Part } from "@claude-ui/protocol";
-import { applyEvent, emptySession, hitKey, partOf, shownState, wholeParts, withoutResultText, lastTextOf, stepCountOf, withArtifacts, withEdits, withPage, withSubscribe, knownOf, MISSING_REFS, type SessionView } from "./store.ts";
+import { applyEvent, emptySession, hitKey, quickCompactGate, partOf, shownState, tabState, wholeParts, withoutResultText, lastTextOf, stepCountOf, withArtifacts, withEdits, withPage, withSubscribe, withHeads, knownOf, MISSING_REFS, type SessionView } from "./store.ts";
 import type { SessionInfo, Snapshot } from "@claude-ui/protocol";
 
 const ev = (seq: number, part: Part): Event => ({ type: "event", sessionId: "s", seq, part });
@@ -44,12 +45,21 @@ describe("applyEvent", () => {
     expect([...s.parts.keys()]).toEqual(["u1", "b"]);
   });
 
-  it("limit_stop sets and clears limitStop and adds no timeline item (GH-305)", () => {
+  it("limit_stop sets and clears limitStop and adds no timeline item (GH-305)", { tags: ["regression"] }, () => {
     const s = applyEvent(emptySession(), ev(1, { type: "limit_stop", id: "limit_stop", stopped: true, resetsAt: 5000 }));
     expect(s.limitStop).toEqual({ resetsAt: 5000 });
     expect(s.order).toEqual([]);
     expect(applyEvent(s, ev(2, { type: "limit_stop", id: "limit_stop", stopped: true })).limitStop).toEqual({});
     expect(applyEvent(s, ev(2, { type: "limit_stop", id: "limit_stop", stopped: false })).limitStop).toBeUndefined();
+  });
+
+  it("tabState shows needs_input for an idle session with an open detached question; shownState stays idle", () => {
+    const q: Part = { type: "question", id: "q", requestId: "q", toolUseId: "t", questions: [], settled: false, detached: true };
+    let s = applyEvent(emptySession(), ev(1, { type: "session_state", id: "st", state: "idle" }));
+    s = applyEvent(s, ev(2, q));
+    expect(shownState(s)).toBe("idle");
+    expect(tabState(s)).toBe("needs_input");
+    expect(tabState(applyEvent(s, ev(3, { ...q, settled: true } as Part)))).toBe("idle");
   });
 
   it("model_retry sets and clears the view's retry and adds nothing to the order (GH-683)", () => {
@@ -61,7 +71,7 @@ describe("applyEvent", () => {
     expect(applyEvent(s, ev(2, { type: "model_retry", id: "model_retry", retry: null })).retry).toBeUndefined();
   });
 
-  it("prompt_suggestion sets and clears the suggestion and adds no timeline item (GH-305)", () => {
+  it("prompt_suggestion sets and clears the suggestion and adds no timeline item (GH-305)", { tags: ["regression"] }, () => {
     const s = applyEvent(emptySession(), ev(1, { type: "prompt_suggestion", id: "prompt_suggestion", text: "run the tests" }));
     expect(s.suggestion).toBe("run the tests");
     expect(s.order).toEqual([]);
@@ -92,6 +102,21 @@ describe("applyEvent", () => {
     expect(shownState({ ...s, state: "error" })).toBe("error");
     expect(shownState(applyEvent(s, ev(2, { type: "external_turn", id: "external_turn", running: false })))).toBe("idle");
     expect(shownState(undefined)).toBeUndefined();
+  });
+
+  it("a quick_compact part (from any tab's compact) marks the session compacting: the prompt box queues until it ends", () => {
+    const s = applyEvent(emptySession(), ev(1, { type: "quick_compact", id: "quick_compact", running: true }));
+    expect(s.compacting).toBe(true);
+    expect(s.order).toEqual([]);
+    expect(applyEvent(s, ev(2, { type: "quick_compact", id: "quick_compact", running: false })).compacting).toBe(false);
+  });
+
+  it("quick compact gate with a background task: disabled where the in-place compact ends it, allowed where it keeps running, confirmed for a new session", () => {
+    const working = { ...emptySession(), state: "idle" as const, working: true };
+    expect(quickCompactGate(working, undefined, true, false)).toBe("task");
+    expect(quickCompactGate(working, undefined, true, true)).toBeUndefined();
+    expect(quickCompactGate(working, undefined, false, false)).toBe("background");
+    expect(quickCompactGate({ ...working, state: "running" }, undefined, true, true)).toBe("turn");
   });
 
   it("a session_cleared part adds no timeline item", () => {
@@ -540,5 +565,22 @@ describe("knownOf (GH-771)", () => {
   it("an empty view gives no entries; an aux part also loaded is listed once", () => {
     expect(knownOf(emptySession())).toEqual([]);
     expect(knownOf(viewOf(["a"], ["a"]))).toHaveLength(1);
+  });
+});
+
+describe("withHeads (GH-1192)", () => {
+  const todos: Part = { type: "todo_update", id: "todo_update", items: [{ content: "one", status: "pending" }] };
+  it("applies the heads without moving lastSeq, so the replay after it still applies; a replayed rewind does not drop the todos the heads set again", () => {
+    let s = { ...emptySession(), lastSeq: 5 };
+    const heads = [ev(18, todos), ev(19, { type: "session_state", id: "st", state: "running" })];
+    s = withHeads(s, heads, 3);
+    expect([s.state, s.lastSeq, s.attentionSeq, s.todos.length]).toEqual(["running", 5, 3, 1]);
+    s = applyEvent(s, ev(6, text("a", "x", false)));
+    s = applyEvent(s, ev(7, { type: "rewind", id: "r", userMessageId: "nope" }));
+    expect(s.todos).toEqual([]);
+    s = withHeads(s, heads, 3);
+    expect(s.todos).toHaveLength(1);
+    expect(s.lastSeq).toBe(7);
+    expect(s.order).toEqual(["a"]);
   });
 });

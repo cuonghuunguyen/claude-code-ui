@@ -1,5 +1,4 @@
 // Pane layout per browser (docs/spec.md "Layout"): which dock area holds each pane on wide screens, their order and the side panel's side; plus the pane last selected per dock area (GH-381).
-import { useCallback, useMemo, useSyncExternalStore } from "react";
 import { t } from "./i18n.ts";
 
 export type BuiltinPaneId = "changes" | "files" | "graph" | "terminal" | "plan" | "artifacts";
@@ -66,11 +65,6 @@ export const DEFAULT_LAYOUT: Layout = { side: "right", areas: { side: ["changes"
 /** Panes that may have the main area as their home (Changes never). */
 export const MAIN_KINDS: BuiltinPaneId[] = ["plan", "artifacts", "files", "graph", "terminal"];
 export const canMain = (p: PaneId): boolean => isAddonPane(p) || MAIN_KINDS.includes(p as BuiltinPaneId);
-export const TERMINAL_DOCKS: { value: Area; label: string }[] = [
-  { value: "bottom", get label() { return t("app.layout.dockBottom"); } },
-  { value: "side", get label() { return t("app.layout.area.side"); } },
-  { value: "main", get label() { return t("app.layout.area.main"); } },
-];
 
 const LAYOUT_KEY = "claude-ui.layout";
 const DOCK_KEY = "claude-ui.terminalDock"; // GH-354, read once as a migration
@@ -217,7 +211,7 @@ export function rememberPane(p: PaneId | "session") {
 /** Also forgets the remembered tabs. */
 export const resetLayout = () => (savePaneTabs(NO_TABS), saveLayout(DEFAULT_LAYOUT));
 
-function subscribe(l: () => void) {
+export function subscribeLayout(l: () => void) {
   listeners.add(l);
   // Another tab of this browser moved a pane.
   const onStorage = (e: StorageEvent) => (e.key === LAYOUT_KEY || e.key === DOCK_KEY || e.key === null) && l();
@@ -228,27 +222,4 @@ function subscribe(l: () => void) {
   };
 }
 
-export const useLayout = (): Layout => useSyncExternalStore(subscribe, loadLayout, () => DEFAULT_LAYOUT);
-
 // Terminal position (Settings › Layout › Terminal) = the dock area of the terminal pane.
-export const loadTerminalDock = (): Area => areaOf(loadLayout(), "terminal");
-export const saveTerminalDock = (d: Area) => saveLayout(movePane(loadLayout(), "terminal", d));
-export const useTerminalDock = (): Area => areaOf(useLayout(), "terminal");
-
-/** True while the viewport is at least `px` wide; follows resizes. */
-export function useMinWidth(px: number): boolean {
-  const query = `(min-width: ${px}px)`;
-  // One MediaQueryList per query, not one per render (`subscribe` is stable while `query` is).
-  const mql = useMemo(() => (typeof matchMedia === "function" ? matchMedia(query) : undefined), [query]);
-  return useSyncExternalStore(
-    useCallback(
-      (l: () => void) => {
-        mql?.addEventListener("change", l);
-        return () => mql?.removeEventListener("change", l);
-      },
-      [mql],
-    ),
-    () => mql?.matches ?? false,
-    () => false,
-  );
-}

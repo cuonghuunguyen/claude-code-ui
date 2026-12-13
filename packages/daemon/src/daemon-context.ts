@@ -1,5 +1,6 @@
 // What the areas (area-*.ts) may reach of the daemon: one object, built once in createDaemon, named after the closures it replaces.
 // Type only. Each area narrows it with `Pick<DaemonContext, ...>`, so a test fakes only what its area reads.
+import type { OutsideGrants } from "./outside-grants.ts";
 import type { Session } from "./session.ts";
 import type { Conn, DaemonOptions } from "./server.ts";
 import type { ServerMessage, Settings } from "@claude-ui/protocol";
@@ -9,6 +10,7 @@ import type { createJira } from "./jira.ts";
 import type { createWarmCommitMessage } from "./commit-message.ts";
 import type { Catalogues, EngineRequest } from "./engine-catalogue.ts";
 import type { createAutoContinue } from "./auto-continue.ts";
+import type { createCompactArchive } from "./compact-archive.ts";
 import type { PerfMonitor } from "./perf.ts";
 import type { createAddons } from "./addons.ts";
 import type { Updater } from "./update.ts";
@@ -36,12 +38,14 @@ import type { listSessions } from "@anthropic-ai/claude-agent-sdk";
 /** Piece of a media file: undefined when it can no longer be read (gone, outside the roots, side stopped). */
 export type MediaRead = (offset: number, length: number) => Promise<MediaReadResult | undefined>;
 /** fs.media capabilities: nonce -> a hub file (canonical path, streamed from disk) or bytes read in pieces (a file at a commit, a side's file), issuing connection, last use. */
-export type MediaEntry = { src: { kind: "file"; path: string } | { kind: "artifact"; named: string; path: string; page: string; confine: string[]; assets: Map<string, { named: string; path: string; type: string }> } | { kind: "bytes"; read: MediaRead; mime: string; name: string }; ws: Conn; used: number; live?: Set<ServerResponse> };
+export type MediaEntry = { src: { kind: "file"; path: string; /** Set for a session folder file outside the roots (sessionMediaFile): GET checks it against this folder. */ root?: string } | { kind: "artifact"; named: string; path: string; page: string; confine: string[]; assets: Map<string, { named: string; path: string; type: string }> } | { kind: "page"; named: string; path: string; key: string; root?: string } | { kind: "bytes"; read: MediaRead; mime: string; name: string } | { kind: "sidePage"; page: string; assets: boolean; read: (key: string, offset: number, length: number) => Promise<MediaReadResult | undefined> }; ws: Conn; used: number; live?: Set<ServerResponse> };
 
 export type DaemonContext = {
   // Roots and paths
   /** The canonical path when it is an existing path inside a root. */
   allowed(path: unknown): string | undefined;
+  /** Read-only grants of single files outside the roots (GH-1112). */
+  outsideGrants: OutsideGrants;
   /** Path callback of git.ts, git-write.ts and git-remote.ts: inside a root, symlinks resolved. */
   inside(p: string): boolean;
   /** A path a request must not reach (UNC outside the roots). */
@@ -70,6 +74,8 @@ export type DaemonContext = {
   /** A session or terminal may not start in a worktree being removed. */
   isRemoving(cwd: string): boolean;
   inDir(cwd: string, p: string): boolean;
+  /** GH-663: the session or worker located in worktree `p` whose worker tree is busy (`name` = worker chain path, "" for a plain session); undefined when none. */
+  workerHold(p: string): { id: string; name: string } | undefined;
   // Files, terminals and configuration
   /** Capabilities of fs.media: nonce -> source. */
   media: Map<string, MediaEntry>;
@@ -88,7 +94,7 @@ export type DaemonContext = {
   appSettings: ReturnType<typeof createSettings>;
   secrets: ReturnType<typeof createSecrets>;
   jira: ReturnType<typeof createJira>;
-  /** The `settings.get` reply: the settings, the daemon, whether a Jira token is saved (never the token). */
+  /** The `settings.get` reply: the settings, the daemon, which Jira origins have a saved token (never a token). */
   settingsReply(settings?: Settings): object;
   broadcastSettings(settings?: Settings): void;
   /** `claude.account.test`: one CLI run per account at a time. */
@@ -97,9 +103,14 @@ export type DaemonContext = {
   applyAccountToken(): void;
   /** The Claude login or account changed: models, plan usage and live CLIs are read again. */
   claudeLoginChanged(): void;
+  /** An account a Project overrides changed (not the global one): trackers follow, the live CLI of each Session whose account changed is replaced. `before`: the settings before the change. */
+  projectAccountsChanged(before: Settings): void;
+  /** The Claude account of the CLI processes started for `cwd`: their env, and whether it is the global account. */
+  accountOf(cwd: string): { env: NodeJS.ProcessEnv; global: boolean };
   warmCommit: ReturnType<typeof createWarmCommitMessage>;
   catalogues: Catalogues;
   autoContinue: ReturnType<typeof createAutoContinue>;
+  compactArchive: ReturnType<typeof createCompactArchive>;
   sessions: ReadonlyMap<string, Session>;
   perfMon: PerfMonitor;
   syncRunning(): void;
@@ -112,6 +123,8 @@ export type DaemonContext = {
   // Sessions
   /** The live session, else restored from disk (`background`: a reconnect resubscribe, not a user's open). */
   findSession(id: string, background?: boolean): Promise<Session | undefined>;
+  /** After `findSession` answered undefined: the refusal that explains it (the session needs an OpenCode binary of the other version), else undefined (no such session). */
+  restoreRefusal(id: string): { code: string; message: string } | undefined;
   /** Where a session is: its folder and whether it is live (undefined: no such session). */
   locate(id: string): Promise<{ cwd: string; live: Session | undefined } | undefined>;
   titleOf(s: Session): Promise<string>;
@@ -119,7 +132,9 @@ export type DaemonContext = {
   listVersions: ReturnType<typeof createListVersions>;
   sessionIds(): Promise<string[]>;
   /** Remembers the Engine of the last new session. */
-  rememberEngine(engine: EngineName): void;
+  rememberEngine(engine: EngineName, cwd: string): void;
+  /** Records Engine, model and effort of a new session as its Project's last choice (Settings `projects.lastUsed`); `side` LOCAL_SIDE: a folder of this daemon. */
+  rememberLastUsed(side: string, cwd: string, engine: EngineName, model: unknown, effort: unknown): void;
   addProject(cwd: string): void;
   projects: Projects;
   /** Sessions being deleted. */
@@ -136,6 +151,15 @@ export type DaemonContext = {
   runBash(s: Session, command: string): Promise<{ code: string; message: string } | undefined>;
   briefDropped(sessionId: string, item: { brief?: string } | undefined): unknown;
   briefFailed(sessionId: string, partId: string, why: string, at?: number): unknown;
+  outcomeDropped(item: { outcome?: string } | undefined): unknown;
+  /** Done on a Point: its outcome turn in the Point session `s`. */
+  startOutcome(s: Session, pointId: string): Promise<unknown>;
+  /** discussion.end: the failure, or undefined. */
+  endDiscussion(owner: Session, id: string, carry?: { text: string; images?: string[] }): Promise<{ code: string; message: string } | undefined>;
+  updateDiscussion(owner: Session, id: string): { code: string; message: string } | undefined;
+  cancelDiscussionSend(ownerId: string, id: string): { ok: true; carry?: string } | { code: string; message: string };
+  discussionSendTaken(ownerId: string, id: string): string | undefined;
+  dropDiscussionItem(ownerId: string, id: string): void;
   startBrief(s: Session, partId: string, refresh: boolean): Promise<unknown>;
   dropQueuedBrief(sessionId: string, partId: string): void;
   /** The owner of an Aside, undefined for any other session. */
@@ -149,7 +173,11 @@ export type DaemonContext = {
   clock: () => number;
   logEpoch: string;
   checkArtifact(named: string, kind?: "page" | "asset", confine?: string[]): { path: string; size: number; mtime: number } | { code: string; message: string };
+  /** One piece (`length` at most MEDIA_CHUNK, 0 for size and mtime only) of the page or a supporting file `key` of an artifact entry, checked again with the rules of /artifact; `not_found` for any mismatch. */
+  readArtifactPiece(src: Extract<MediaEntry["src"], { kind: "artifact" | "page" }>, key: string, offset: number, length: number): MediaReadResult | { code: string; message: string };
   scratchpadRoot(cwd: string, sessionId: string): string | undefined;
+  /** A media file in session `sessionId`'s uploads folder or Claude scratchpad (outside the roots): canonical path and that folder. */
+  sessionMediaFile(path: unknown, sessionId: unknown): { path: string; root: string } | undefined;
   within(path: string, dir: string): boolean;
   transcripts(): ReturnType<typeof listSessions>;
   transcriptCwd(id: string, cwd: string): string;
@@ -161,5 +189,5 @@ export type DaemonContext = {
   /** Requests only one Engine answers (its provider login, its server restart), by message type. */
   engineRequests: ReadonlyMap<string, EngineRequest>;
   /** The options createDaemon was given that handlers read. */
-  opts: Pick<DaemonOptions, "keepAwake" | "attached" | "replayMaxEvents" | "push" | "shortcut" | "query" | "openExternal" | "claudeBin">;
+  opts: Pick<DaemonOptions, "keepAwake" | "attached" | "push" | "shortcut" | "query" | "openExternal" | "claudeBin">;
 };

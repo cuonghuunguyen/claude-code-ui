@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { describe, expect, it } from "vitest";
 import { clearDrafts, draftKeys, loadDraft, loadDraftImages, MAX_DRAFTS, saveDraft, saveDraftImages } from "./drafts.ts";
 

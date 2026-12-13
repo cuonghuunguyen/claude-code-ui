@@ -2,7 +2,7 @@
 // repository's hooks run like in a terminal; they never prompt. Later Git ops (rollback, checkout) extend this module.
 import { createHash, randomUUID } from "node:crypto";
 import { chmodSync, closeSync, existsSync, fstatSync, lstatSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { lstat, open, rm } from "node:fs/promises";
+import { lstat, open, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { rewordArgv, tagCreateArgv } from "@claude-ui/protocol";
 import type { GitCommitMenu, GitTagInfo, GitTagSigning, GitCommitted, GitOperation, GitOperationKind, GitRollbackFile, GitRollbackPreview, GitStash, HistoryReason } from "@claude-ui/protocol";
@@ -821,23 +821,67 @@ export async function gitReword(cwd: string, o: { hash: unknown; message: unknow
         // A killed signing commit (timeout, cancel) leaves its index lock behind: the exclusive lock means no write of this daemon holds it.
         // Accepted risk: another git process (terminal, IDE) that took the lock in the instant after the kill loses it.
         if (signs && (o.signal?.aborted || (e instanceof WorktreeError && e.message === head))) await rm(hostOf(top, (await run(top, ["rev-parse", "--git-path", "index.lock"], env).catch(() => ({ out: "" }))).out || join(top, ".git", "index.lock")), { force: true }).catch(() => undefined);
-        if (temporary) await undoReword(top, env, temporary, headHash);
-        if (signs && e instanceof WorktreeError && e.code === "git_failed" && e.message !== head && /gpg|sign|pinentry|passphrase|ssh-keygen/i.test(e.message)) throw new WorktreeError("git_failed", `${head}\n${e.message}`);
-        throw e;
+        const kept = temporary ? await undoReword(top, env, temporary, headHash, headRef) : undefined;
+        const failed = signs && e instanceof WorktreeError && e.code === "git_failed" && e.message !== head && /gpg|sign|pinentry|passphrase|ssh-keygen/i.test(e.message) ? new WorktreeError("git_failed", `${head}\n${e.message}`) : e;
+        throw kept && failed instanceof WorktreeError ? new WorktreeError(failed.code, `${failed.message}\n${kept}`) : failed;
       }
     });
   });
 }
 
-/** After a failed reword rebase: drops what it left (an operation without a conflict stop, then the temporary `amend!` commit) so the branch is as before. Best effort. */
-async function undoReword(top: string, env: NodeJS.ProcessEnv, temporary: string, headHash: string): Promise<void> {
+/** The autostash of a rebase that never started: `rebase-merge/` with an `autostash` and no `head-name`. Undefined otherwise. Removes nothing. */
+async function refusedAutostash(top: string, env: NodeJS.ProcessEnv): Promise<{ dir: string; hash: string } | undefined> {
+  const dir = hostOf(top, (await run(top, ["rev-parse", "--git-path", "rebase-merge"], env, { raw: true })).out.trim());
+  if (existsSync(join(dir, "head-name"))) return undefined;
+  const hash = (await readFile(join(dir, "autostash"), "utf8").catch(() => "")).trim();
+  return isHash(hash) ? { dir, hash } : undefined;
+}
+
+/**
+ * After a failed reword rebase: drops what it left (an operation without a conflict stop, then the temporary `amend!` commit) so the branch is as before. Best effort.
+ * A rebase refused before it started (git 2.43 leaves `rebase-merge/` holding only the autostash, where `rebase --abort` fails): the autostash goes to the stash list
+ * first, and only then is the folder removed, so the local changes always stay reachable. Newer git (2.50 tested) applies the autostash itself on a refusal: nothing to store, the changes are in the work tree.
+ * Returns what the user must know: where the local changes are when they could not be put back, and the temporary commit when it is still on the branch (with the command that drops it).
+ */
+async function undoReword(top: string, env: NodeJS.ProcessEnv, temporary: string, headHash: string, headRef: string): Promise<string | undefined> {
+  let stashed: { dir: string; hash: string } | undefined;
+  let stored = false;
+  const notes: string[] = [];
   try {
-    if (await gitOperation(top)) await run(top, ["rebase", "--abort"], env);
+    stashed = await refusedAutostash(top, env);
+    if (stashed) {
+      await run(top, ["stash", "store", "-m", "autostash", stashed.hash], env);
+      stored = true;
+      await rm(stashed.dir, { recursive: true, force: true });
+    } else if (await gitOperation(top)) await run(top, ["rebase", "--abort"], env);
     const now = (await run(top, ["rev-parse", "HEAD"], env)).out;
-    if (now === temporary) await run(top, ["reset", "--soft", headHash], env);
+    // A failed reset (the branch is locked by another process) must not keep the local changes from coming back: the check below names the commit.
+    if (now === temporary) await run(top, ["reset", "--soft", headHash], env).catch(() => undefined);
+    if (stashed) {
+      // As they were: staged stays staged. Then the stash entry goes (found by its commit: another stash may have come in between).
+      await run(top, ["stash", "apply", "--index", stashed.hash], env);
+      stored = false;
+      const n = (await run(top, ["stash", "list", "--format=%H"], env, { raw: true })).out.split("\n").indexOf(stashed.hash);
+      if (n >= 0) await run(top, ["stash", "drop", `stash@{${n}}`], env).catch(() => undefined);
+    }
   } catch {
-    // The original failure is the answer.
+    // The original failure is the answer; the local changes are named when they are not back.
+    if (stashed) {
+      notes.push(
+        stored
+          ? `Your local changes are in the stash list (autostash ${stashed.hash.slice(0, 12)}): git stash apply --index ${stashed.hash}`
+          : `Your local changes are in the autostash commit ${stashed.hash} (${join(stashed.dir, "autostash")}): git stash apply --index ${stashed.hash}`,
+      );
+    }
   }
+  // The temporary commit still on top of the branch (reset refused, or the clean-up stopped before it) would be published by a push and makes the next edit refused.
+  // The branch ref is read, not HEAD: in a rebase that stays open (the abort failed) HEAD is detached and the branch still holds the commit.
+  const tip = headRef.startsWith("refs/") ? headRef : "HEAD";
+  if ((await run(top, ["rev-parse", "--verify", "-q", tip], env).catch(() => ({ out: "" }))).out === temporary) {
+    const open = await gitOperation(top).catch(() => undefined);
+    notes.push(`The temporary "amend!" commit ${temporary.slice(0, 12)} is still on the branch: ${open?.kind === "rebase" ? "git rebase --abort, then " : ""}git reset --soft ${headHash}`);
+  }
+  return notes.length ? notes.join("\n") : undefined;
 }
 
 /** The local tag and the configured remotes (no network), for the Remove Tag dialog. Null outside a work tree. */

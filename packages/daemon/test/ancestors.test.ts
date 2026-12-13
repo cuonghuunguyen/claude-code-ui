@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
 import { parseProcessTable, watchChain, wrapperChain } from "../src/ancestors.ts";

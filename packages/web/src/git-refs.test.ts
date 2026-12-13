@@ -1,3 +1,5 @@
+// @module-tag user-visible
+// @module-tag regression
 import { describe, expect, it } from "vitest";
 import { noteRefs, refsOf, subscribeRefs } from "./git-refs.ts";
 

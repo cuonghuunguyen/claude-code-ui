@@ -1,0 +1,39 @@
+import type { EngineCapabilities } from "./wire.ts";
+
+/**
+ * A feature an Engine adapter has or lacks (ADR 0012). Each feature the conformance suite covers is one name. Every feature in `FLAG_OF` sets the capability flag it maps to;
+ * `permissions`, `questions`, `interrupt`, `subagents`, `backgroundSubagents`, `inlineTask`, `forkRun`, `fileRewind` and `deniedRetry` have no flag: the web shows the first six on every adapter,
+ * the daemon offers its `fork` tool by Engine, a rewind that restores files is offered when the preview says so, and the web shows Allow and retry on a call auto mode denied, which only Claude produces.
+ * `aside` names the wire flag `fork` (the Aside, a forked Session; not a Fork run).
+ */
+export type Feature =
+  | "shell" | "permissions" | "questions" | "interrupt" | "deniedRetry" | "subagents" | "backgroundSubagents" | "inlineTask" | "forkRun" | "rewind" | "fileRewind" | "steering"
+  | "effort" | "aside" | "agents" | "contextUsage" | "planMeter" | "account" | "providers" | "slashCommands" | "quickCompactInPlace" | "quickCompactKeepsTasks";
+
+/** `supported`: the adapter has it and the conformance suite proves it. `gap`: it does not, with the reason it does not. */
+export type Support = "supported" | { gap: string };
+
+/** What one adapter supports. Every adapter has an entry for every Feature: a missing entry is a type error, not a silent gap. */
+export type SupportTable = Record<Feature, Support>;
+
+export const isSupported = (s: Support): s is "supported" => s === "supported";
+
+/** The gap's reason; undefined when supported. */
+export const gapReason = (s: Support): string | undefined => (isSupported(s) ? undefined : s.gap);
+
+/** The wire flag a feature sets; a feature without one is table-only. Every boolean flag of `EngineCapabilities` is the value of one entry. */
+export const FLAG_OF = {
+  shell: "shell", rewind: "rewind", steering: "steering", effort: "effort", aside: "fork", agents: "agents", contextUsage: "contextUsage", planMeter: "planMeter", account: "account", providers: "providers", slashCommands: "slashCommands", quickCompactInPlace: "quickCompactInPlace", quickCompactKeepsTasks: "quickCompactKeepsTasks",
+} as const satisfies Partial<Record<Feature, keyof EngineCapabilities>>;
+type DerivedFlag = (typeof FLAG_OF)[keyof typeof FLAG_OF];
+
+/** The boolean fields of `EngineCapabilities` that no feature sets: none, or this file does not compile. */
+type UnmappedFlags = Exclude<{ [K in keyof EngineCapabilities]-?: NonNullable<EngineCapabilities[K]> extends boolean ? K : never }[keyof EngineCapabilities], DerivedFlag>;
+const _everyFlagHasAFeature: [UnmappedFlags] extends [never] ? true : never = true;
+void _everyFlagHasAFeature;
+
+/** The capabilities of an adapter: every boolean flag derives from the table (`FLAG_OF`); the adapter writes only data. */
+export const capabilitiesFromSupport = (table: SupportTable, rest: Pick<EngineCapabilities, "permissionModes" | "config">): EngineCapabilities => {
+  const flags = Object.fromEntries(Object.entries(FLAG_OF).map(([f, flag]) => [flag, isSupported(table[f as Feature])]));
+  return { ...rest, ...flags } as EngineCapabilities;
+};

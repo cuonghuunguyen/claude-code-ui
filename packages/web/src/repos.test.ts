@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { expect, it } from "vitest";
 import type { GitRepo } from "@claude-ui/protocol";
 import { defaultRepo, repoDir } from "./repos.ts";

@@ -10,19 +10,25 @@
  *   One Light / One Dark              https://github.com/atom/atom (one-{light,dark}-syntax)  MIT    Copyright (c) 2011-2022 GitHub Inc.
  */
 
-import type { AddonInfo } from "@claude-ui/protocol";
+import { ADDON_CONTEXT_SIZE, ADDON_GRAPH_SIZE, extendsChain, MAX_THEME_OPTIONS, numberOk, phrasesError, varNameError, varValueError, type AddonInfo, type AddonPalette, type AddonTheme, type AddonThemeOption } from "@claude-ui/protocol";
 
 export type Mode = "light" | "dark";
 export const KEYS = ["bg", "card", "side", "fg", "muted", "border", "primary", "pfg", "kw", "str", "fn", "type", "num", "cmt", "varc", "err", "warn", "ok", "info"] as const;
 export type Key = (typeof KEYS)[number];
-/** `x`: extra tokens (`--graph-*`, `--context-*`) moved in lightness from Default so they reach 3:1 on this palette's surfaces. */
+/** `x`: extra tokens (`--graph-*`, `--context-*`) moved in lightness from Default so they reach 3:1 on this palette's surfaces (Neon: its own hues, also 3:1). */
 export type Palette = Record<Key, string> & { x?: Record<string, string> };
-export type BuiltinThemeId = "default" | "catppuccin" | "tokyonight" | "solarized" | "nord" | "dracula" | "one";
+export type BuiltinThemeId = "default" | "catppuccin" | "tokyonight" | "solarized" | "nord" | "dracula" | "one" | "neon";
 /** `addon:<addon name>:<theme id>` (GH-516): a theme an addon declares. */
 export type ThemeId = BuiltinThemeId | `addon:${string}:${string}`;
 export const ADDON_THEME_ID = /^addon:[a-z0-9]+(?:-[a-z0-9]+)*:[a-z0-9]+(?:-[a-z0-9]+)*$/;
 /** Default has no palette: it is the `:root` / `.dark` blocks of index.css. Dracula has no light. */
-export type Theme = { id: ThemeId; name: string; light?: Palette; dark?: Palette };
+/** A control of a theme (boolean, select, range, color): `data-opt-<id>` and `--opt-<id>` on <html> while the theme is current (theme.ts); boolean `default` absent = on. The built-in Neon options are booleans. */
+export type ThemeOption = AddonThemeOption;
+/** `background` (addon themes): the image URLs of the modes whose file exists now (same-origin addon file URLs), shown as `<div data-part="backdrop">` (backdrop.tsx). The tokens it needs (`--backdrop-image`, `--backdrop-image-mobile`, `--backdrop-veil`, `--panel-alpha`) are in the mode's palette `x`. */
+export type ThemeBackground = { light?: { image: string; mobile?: string }; dark?: { image: string; mobile?: string } };
+/** `slots` (addon themes): the image URLs of the image slots whose asset file exists now (same-origin addon file URLs, checked again here) and the Thinking phrases per language (slots.tsx shows them). */
+export type ThemeSlots = { loader?: string; "done-icon"?: string; "send-icon"?: string; phrases?: Record<string, string[]> };
+export type Theme = { id: ThemeId; name: string; light?: Palette; dark?: Palette; options?: ThemeOption[]; background?: ThemeBackground; slots?: ThemeSlots };
 
 /** The Default `--card` and `--foreground` (index.css): the editor, diff and terminal surface. */
 export const SURFACE = { light: { bg: "#ffffff", fg: "#161616" }, dark: { bg: "#161616", fg: "#fafafa" } } as const;
@@ -86,6 +92,16 @@ export const THEMES: readonly Theme[] = [
     light: P(["#eaeaeb", "#fafafa", "#dfdfe0", "#383a42", "#53555d", "#dbdbdc", "#366be2", "#ffffff", "#8c028a", "#217523", "#295ed6", "#935800", "#8c5c00", "#65666b", "#be3128", "#b82f26", "#7c4200", "#065f0d", "#00689e"], { "--context-4": "#eb3e00", "--context-6": "#008aa0" }),
     // dark values the issue lists, moved again for the active line, diff lines, keybind chip and graph chips: fg #abb2bf -> #d7dae0, muted #9da5b4 -> #adb5c4, kw #c678dd -> #f2a4ff, fn #61afef -> #6dbbfb, num #d19a66 -> #e1aa76, cmt #8e939d -> #b0b5bf, varc #e36f78 -> #ff969f, err #e36f78 -> #ff969f, ok #98c379 -> #a2cd83, info #56b6c2 -> #62c2ce
     dark: P(["#21252b", "#282c34", "#323842", "#d7dae0", "#adb5c4", "#3e4451", "#61afef", "#21252b", "#f2adff", "#98c379", "#71bdfb", "#e5c07b", "#e1aa76", "#b0b5bf", "#ff99a2", "#ff99a2", "#e5c07b", "#abd18e", "#67c4cf"]),
+  },
+  {
+    id: "neon",
+    name: "Neon",
+    options: [{ id: "rain", label: "Rain" }, { id: "rain-light", label: "Light rain", default: false }],
+    // Cyberpunk HUD: navy-black / pale blue-white surfaces, electric cyan primary, hot magenta keywords, yellow / lime / purple accents.
+    // Moved in lightness for contrast (ref chips, diff lines, text over the scene): light primary #007a8f -> #006577, kw #b8146f -> #9c0d5c, warn #7a5200 -> #6a4600, ok #2b6a00 -> #225a00;
+    // dark kw #ff3ea5 -> #ff6ebc, cmt #7f95b8 -> #98aed1, err #ff4d7d -> #ff7898. `x`: graph lanes and context colours in the same hues (cyan, magenta, yellow, lime, purple).
+    light: P(["#eef4fb", "#f8fbff", "#dde8f5", "#0a1a2f", "#3b5373", "#b9cde4", "#006577", "#ffffff", "#9c0d5c", "#3d6600", "#0058b0", "#7a5800", "#6a2fc0", "#52668a", "#a3420b", "#c2183f", "#6a4600", "#225a00", "#0058b0"], { "--graph-1": "#007a8f", "--graph-2": "#c2187a", "--graph-3": "#7a5800", "--graph-4": "#2b6a00", "--graph-5": "#6a2fc0", "--graph-6": "#b84a00", "--graph-7": "#c2183f", "--graph-8": "#0058b0", "--context-1": "#007a8f", "--context-2": "#c2187a", "--context-3": "#2b6a00", "--context-4": "#ea3a00", "--context-5": "#7a5800", "--context-6": "#6a2fc0" }),
+    dark: P(["#05070d", "#0a0f1c", "#0e1526", "#e4f6ff", "#8fa9c8", "#1c2a44", "#00e5ff", "#05070d", "#ff6ebc", "#b6ff5c", "#5cc8ff", "#ffe34d", "#c38bff", "#98aed1", "#ff9e64", "#ff7898", "#ffe34d", "#a8ff3e", "#5cc8ff"], { "--graph-1": "#00e5ff", "--graph-2": "#ff3ea5", "--graph-3": "#ffe34d", "--graph-4": "#a8ff3e", "--graph-5": "#c38bff", "--graph-6": "#ff9e64", "--graph-7": "#ff4d7d", "--graph-8": "#5cc8ff", "--context-1": "#00e5ff", "--context-2": "#ff3ea5", "--context-3": "#a8ff3e", "--context-4": "#ff9e64", "--context-5": "#ffe34d", "--context-6": "#c38bff" }),
   },
 ];
 
@@ -163,8 +179,9 @@ export const swatchOf = (id: ThemeId, list: readonly Theme[] = THEMES): [string,
 };
 
 const HEX6 = /^#[0-9a-f]{6}$/i;
-/** A palette an addon declares: all 19 keys as `#rrggbb` (tokensOf mixes and adds alpha to hex), unknown keys ignored; else undefined (that mode is left out, like Dracula light). */
-function addonPalette(raw: Record<string, string> | undefined): Palette | undefined {
+/** A palette an addon declares: all 19 keys as `#rrggbb` (tokensOf mixes and adds alpha to hex), unknown keys ignored; else undefined (that mode is left out, like Dracula light).
+ * `graph` (8 colours) sets `--graph-1..8` and the first 6 `--context-1..6`; `vars` (custom properties, checked again here: they go into a <style> text) come last and may replace `--context-*`. */
+function addonPalette(raw: AddonPalette | undefined, vars: Record<string, string> | undefined, extra?: Record<string, string>): Palette | undefined {
   if (!raw) return undefined;
   const out: Record<string, string> = {};
   for (const k of KEYS) {
@@ -172,17 +189,119 @@ function addonPalette(raw: Record<string, string> | undefined): Palette | undefi
     if (typeof v !== "string" || !HEX6.test(v)) return undefined;
     out[k] = v;
   }
-  return out as Palette;
+  const x: Record<string, string> = {};
+  const g = raw.graph;
+  if (Array.isArray(g) && g.length === ADDON_GRAPH_SIZE && g.every((c) => typeof c === "string" && HEX6.test(c))) {
+    g.forEach((c, i) => (x[`--graph-${i + 1}`] = c));
+    g.slice(0, ADDON_CONTEXT_SIZE).forEach((c, i) => (x[`--context-${i + 1}`] = c));
+  }
+  for (const [name, value] of Object.entries(vars ?? {})) if (varNameError(name) === undefined && typeof value === "string" && varValueError(value) === undefined) x[name] = value;
+  Object.assign(x, extra); // built by this module from checked values (addonBackground)
+  return (Object.keys(x).length ? { ...out, x } : out) as Palette;
 }
 
-/** The themes of these addons (pass the enabled ones), as `addon:<name>:<id>`; a theme without a complete palette in either mode is left out. */
+/** A same-origin addon file URL: `/addon/<nonce>/<name>/<encoded path>` with nothing but unreserved characters and `%XX` after it (it goes into `url("...")` of a <style> text, so it is checked again here). */
+const FILE_URL = /^\/addon\/[0-9a-f]{1,64}\/[a-z0-9]+(?:-[a-z0-9]+)*\/[A-Za-z0-9._~%/-]+(?:\?v=\d{1,16})?$/;
+const encodePath = (p: string) => p.split("/").map((s) => encodeURIComponent(s).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)).join("/");
+
+/** The URL of an asset of `a` when its file exists now (same origin, checked again: it goes into a `url("...")` or an `<img src>`), else undefined. */
+function assetUrl(a: AddonInfo, id: string | undefined): string | undefined {
+  const as = id === undefined || !a.base ? undefined : a.manifest?.assets?.[id];
+  if (!as || !a.assets?.[id!]?.present) return undefined;
+  const u = a.base! + encodePath(as.path) + (a.dev && a.rev !== undefined ? `?v=${a.rev}` : "");
+  return FILE_URL.test(u) ? u : undefined;
+}
+
+type Mode2<T> = { light: T; dark: T };
+type Resolved = { background: ThemeBackground; x: Mode2<Record<string, string>> };
+
+/** The background of one addon theme as the web app shows it: per mode the image (and `mobile`) URL, only when the file of the image asset exists now; the veil and panel alpha tokens. Undefined when no mode has a background. */
+function addonBackground(a: AddonInfo, th: AddonTheme): Resolved | undefined {
+  const bg = th.background;
+  if (!bg || !a.base || !a.manifest?.assets) return undefined;
+  const background: ThemeBackground = {};
+  const x = { light: {} as Record<string, string>, dark: {} as Record<string, string> };
+  for (const mode of ["light", "dark"] as const) {
+    const m = bg[mode];
+    const image = assetUrl(a, m?.image);
+    if (!m || !image) continue;
+    const mobile = assetUrl(a, m.mobile);
+    background[mode] = { image, ...(mobile && { mobile }) };
+    x[mode]["--backdrop-image"] = `url("${image}")`;
+    if (mobile) x[mode]["--backdrop-image-mobile"] = `url("${mobile}")`;
+    if (numberOk(bg.veil) && bg.veil >= 0 && bg.veil <= 1) x[mode]["--backdrop-veil"] = String(bg.veil);
+    if (numberOk(bg.panelAlpha) && bg.panelAlpha >= 0 && bg.panelAlpha <= 1) x[mode]["--panel-alpha"] = String(bg.panelAlpha);
+  }
+  return background.light || background.dark ? { background, x } : undefined;
+}
+
+/** The slots of one addon theme: image URLs of the slots whose file exists, phrases that pass the protocol check again. Undefined when none. */
+function addonSlots(a: AddonInfo, th: AddonTheme): ThemeSlots | undefined {
+  const sl = th.slots;
+  if (!sl) return undefined;
+  const out: ThemeSlots = {};
+  for (const k of ["loader", "done-icon", "send-icon"] as const) {
+    const u = assetUrl(a, sl[k]);
+    if (u) out[k] = u;
+  }
+  const ph = sl["thinking-phrases"];
+  if (ph && phrasesError(ph) === undefined) out.phrases = ph;
+  return Object.keys(out).length ? out : undefined;
+}
+
+/** The background of `theme` in `mode`, when it shows one. */
+export const backgroundOf = (theme: Theme | undefined, mode: Mode) => theme?.background?.[mode];
+
+const paletteOk = (raw: AddonPalette | undefined): raw is AddonPalette => !!raw && KEYS.every((k) => typeof raw[k] === "string" && HEX6.test(raw[k] as string));
+
+/** Where `extends` looks a theme up: the addons that run. */
+export const themeFinder = (addons: readonly AddonInfo[]) => (addon: string, id: string): AddonTheme | undefined => addons.find((a) => a.name === addon)?.manifest?.themes.find((t) => t.id === id);
+
+/** The themes `th` of `a` extends, farthest first (the order they apply in, under the theme itself), each with the addon that holds it; empty when the chain cannot be followed. */
+export function baseThemes(addons: readonly AddonInfo[], a: AddonInfo, th: AddonTheme): { addon: AddonInfo; theme: AddonTheme }[] {
+  return extendsChain(a.name, th, themeFinder(addons))
+    .chain.map((c) => ({ addon: addons.find((x) => x.name === c.addon)!, theme: c.theme }))
+    .reverse();
+}
+
+/** The themes of these addons (pass the enabled ones), as `addon:<name>:<id>`. A theme with `extends` takes the css (see applyAddonCss), vars, background, slots and options of the themes it extends under its own, and the palette of its nearest base for a mode it has none for; a theme without a complete palette in either mode is left out. */
 export function addonThemes(addons: readonly AddonInfo[]): Theme[] {
   return addons.flatMap((a) =>
     (a.manifest?.themes ?? []).flatMap((th) => {
       const id = `addon:${a.name}:${th.id}`;
-      const light = addonPalette(th.light);
-      const dark = addonPalette(th.dark);
-      return ADDON_THEME_ID.test(id) && (light || dark) ? [{ id: id as ThemeId, name: th.name, ...(light && { light }), ...(dark && { dark }) }] : [];
+      if (!ADDON_THEME_ID.test(id)) return [];
+      const bases = baseThemes(addons, a, th);
+      const layers = [...bases, { addon: a, theme: th }]; // farthest first, own last: a later layer wins
+      const near = [...layers].reverse();
+      const bg = Object.fromEntries(layers.map((l) => [l.addon.name + "\0" + l.theme.id, addonBackground(l.addon, l.theme)]));
+      const mix = <T,>(f: (l: (typeof layers)[number]) => T | undefined) => layers.map(f).filter((v): v is T => v !== undefined);
+      const modes = (mode: "light" | "dark") => {
+        const raw = near.find((l) => paletteOk(l.theme[mode]))?.theme[mode];
+        const vars = Object.assign({}, ...mix((l) => l.theme.vars?.[mode]));
+        const extra = Object.assign({}, ...mix((l) => bg[l.addon.name + "\0" + l.theme.id]?.x[mode]));
+        const background = mix((l) => bg[l.addon.name + "\0" + l.theme.id]?.background[mode]).at(-1);
+        const palette = addonPalette(raw, vars, extra);
+        return { palette, background: palette ? background : undefined };
+      };
+      const light = modes("light");
+      const dark = modes("dark");
+      if (!light.palette && !dark.palette) return [];
+      const background: ThemeBackground = { ...(light.background && { light: light.background }), ...(dark.background && { dark: dark.background }) };
+      const slotLayers = mix((l) => addonSlots(l.addon, l.theme));
+      const phrases = Object.assign({}, ...slotLayers.map((s) => s.phrases));
+      const slots: ThemeSlots = { ...Object.assign({}, ...slotLayers.map(({ phrases: _p, ...rest }) => rest)), ...(Object.keys(phrases).length && { phrases }) };
+      const options = [...new Map(near.flatMap((l) => l.theme.options ?? []).map((o) => [o.id, o] as const).reverse()).values()].reverse().slice(0, MAX_THEME_OPTIONS);
+      return [
+        {
+          id: id as ThemeId,
+          name: th.name,
+          ...(light.palette && { light: light.palette }),
+          ...(dark.palette && { dark: dark.palette }),
+          ...(options.length && { options }),
+          ...((background.light || background.dark) && { background }),
+          ...(Object.keys(slots).length && { slots }),
+        },
+      ];
     }),
   );
 }

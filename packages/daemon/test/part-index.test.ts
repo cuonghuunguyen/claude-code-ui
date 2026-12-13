@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { describe, expect, it } from "vitest";
 import type { Event, Part, TimelinePage } from "@claude-ui/protocol";
 import { isAttention, PAGE_PARTS, PAGE_TURNS, TIMELINE_EXCLUDED } from "@claude-ui/protocol";
@@ -138,7 +139,7 @@ describe("PartIndex", () => {
     expect(index.pageBefore("nope")).toBeUndefined();
   });
 
-  it("get returns the latest version of a part and undefined after a rewind or retract", () => {
+  it("get returns the latest version of a part and undefined after a rewind or retract", { tags: ["regression"] }, () => {
     const { index } = build([...turns(3), { type: "rewind", id: "rw", userMessageId: "u3" } as Part]);
     expect(index.get("a1")).toMatchObject({ text: "hello" });
     expect(index.get("u2")).toBeDefined();
@@ -156,7 +157,7 @@ describe("PartIndex", () => {
     expect(index.pageBefore(cursor.before, "zzz")!.parts.filter((p) => p.type === "user_text")).toHaveLength(PAGE_TURNS);
   });
 
-  it("limit_stop is a head: the snapshot carries the latest (GH-305)", () => {
+  it("limit_stop is a head: the snapshot carries the latest (GH-305)", { tags: ["regression"] }, () => {
     const { index } = build([
       { type: "limit_stop", id: "limit_stop", stopped: true, resetsAt: 5 },
       { type: "limit_stop", id: "limit_stop", stopped: false },

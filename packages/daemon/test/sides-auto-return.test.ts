@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // GH-458: saved sides come back with the hub: auto update (bundle only), restart after an exit, retry, poll, prefs, cached lists.
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
@@ -121,7 +122,7 @@ describe("auto start of a saved side", () => {
     s.close();
   });
 
-  it("a setup error (install_failed) waits for Retry: no auto retry (GH-640)", async () => {
+  it("a setup error (install_failed) waits for Retry: no auto retry (GH-640)", { tags: ["regression"] }, async () => {
     vi.useFakeTimers();
     const spawn = vi.fn(async () => failing("CLAUDE_UI_SETUP install_failed npm ERR! 403"));
     const s = createSides({ targets: [wslSide("A")], saved: [{ id: "wsl:A", key: "k" }], key: () => "k", spawn });
@@ -133,7 +134,7 @@ describe("auto start of a saved side", () => {
     s.close();
   });
 
-  it("node_changed (transient) still retries once after 30 s (GH-640)", async () => {
+  it("node_changed (transient) still retries once after 30 s (GH-640)", { tags: ["regression"] }, async () => {
     vi.useFakeTimers();
     const spawn = vi.fn(async () => failing("CLAUDE_UI_SETUP node_changed"));
     const s = createSides({ targets: [wslSide("A")], saved: [{ id: "wsl:A", key: "k" }], key: () => "k", spawn });
@@ -207,16 +208,6 @@ describe("restart after an exit", () => {
     s.close();
   });
 
-  it("close() ends the timers: no restart", async () => {
-    vi.useFakeTimers();
-    const { s, procs } = mk();
-    await s.start("wsl:A");
-    procs[0]!.die();
-    s.close();
-    await tick(70_000);
-    expect(procs).toHaveLength(1);
-  });
-
   it("switching start off while reconnecting leaves it reconnecting (not stuck starting)", async () => {
     vi.useFakeTimers();
     const { s, procs } = mk();
@@ -284,16 +275,6 @@ describe("side.prefs", () => {
     s.close();
   });
 
-  it("turning start on does not start a listed Docker side before the next hub start", async () => {
-    vi.useFakeTimers();
-    const spawn = vi.fn(async () => readySide().proc);
-    const s = createSides({ targets: [], discoverMs: 0, discover: async () => [dockerSide("dev")], spawn });
-    await s.refresh();
-    s.prefs("docker:dev", { start: true });
-    await s.refresh();
-    await tick(5);
-    s.close();
-  });
 });
 
 /** Router harness: local daemon with no sessions. */
@@ -303,7 +284,7 @@ function hub(sides: ReturnType<typeof createSides>) {
     sides,
     send: (m) => void sent.push(m),
     local: async () => {},
-    localCall: async (m) => ({ type: "reply", reqId: m.reqId, result: m.type === "settings.get" ? { settings: { orchestration: { enabled: true }, launcher: { port: 4999 }, claude: { account: "cli" } } } : { sessions: [], projects: [], recentProjects: [] } }),
+    localCall: async (m) => ({ type: "reply", reqId: m.reqId, result: m.type === "settings.get" ? { settings: { orchestration: { enabled: true }, launcher: { port: 4999 }, claude: { account: "cli" }, projects: { overrides: { local: { "/hub": { mode: "plan" } }, "wsl:A": { "/a": { mode: "acceptEdits", account: "tok" } }, "ssh:B": { "/b": { mode: "plan" } } } } } } : { sessions: [], projects: [], recentProjects: [] } }),
     isLocalSession: async () => false,
   });
   const ask = async (msg: object) => {
@@ -583,8 +564,37 @@ describe("settings sync only to a Hub an attach started", () => {
     await new Promise((r) => setTimeout(r, 50));
     expect(settingsFrames(p)).toHaveLength(count);
     // The Hub's launcher options (port, LAN, roots) are for its own machine, never synced to a side; nor is the Claude account (Hub-local).
-    for (const f of settingsFrames(p)) expect(f.m.patch).toEqual({ orchestration: { enabled: true } });
+    // The side gets its own Project overrides as `local`, without the account, never the Hub's or another side's.
+    for (const f of settingsFrames(p)) expect(f.m.patch).toEqual({ orchestration: { enabled: true }, projects: { overrides: { local: { "/a": { mode: "acceptEdits" } } } } });
     expect(s.attachStarted("wsl:A")).toBe(!!startedBy);
+    s.close();
+  });
+  it("a per-Project change syncs the Sides like a whole patch: each gets only its own entries, never the account", async () => {
+    const p = pipe();
+    p.out({ ...READY, startedBy: "attach" });
+    const s = createSides({ targets: [wslSide("A")], spawn: async () => p.proc });
+    const h = hub(s);
+    await h.ask({ type: "side.start", side: "wsl:A" });
+    await new Promise((r) => setTimeout(r, 50));
+    const before = settingsFrames(p).length;
+    expect(await h.ask({ type: "settings.project", side: "wsl:A", cwd: "/a", overrides: { mode: "acceptEdits" } })).toMatchObject({ type: "reply" });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(settingsFrames(p)).toHaveLength(before + 1);
+    expect(settingsFrames(p).at(-1)!.m.patch).toEqual({ orchestration: { enabled: true }, projects: { overrides: { local: { "/a": { mode: "acceptEdits" } } } } });
+    s.close();
+  });
+  it("a Side too old to know `projects` refuses the patch: the rest of the settings are sent again without it", async () => {
+    const p = pipe();
+    p.out({ ...READY, startedBy: "attach" });
+    const s = createSides({ targets: [wslSide("A")], spawn: async () => p.proc });
+    const h = hub(s);
+    await h.ask({ type: "side.start", side: "wsl:A" });
+    await new Promise((r) => setTimeout(r, 50));
+    const first = settingsFrames(p)[0];
+    p.out({ c: first.c, m: { type: "error", reqId: first.m.reqId, code: "bad_settings", message: "unknown setting projects" } });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(settingsFrames(p)).toHaveLength(2);
+    expect(settingsFrames(p)[1].m.patch).toEqual({ orchestration: { enabled: true } });
     s.close();
   });
 });

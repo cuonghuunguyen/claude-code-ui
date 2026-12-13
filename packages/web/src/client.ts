@@ -9,6 +9,9 @@ export type Request = ClientMessage extends infer M ? (M extends ClientMessage ?
 
 type FsChanged = Extract<ServerMessage, { type: "fs.changed" }>;
 type SearchResultMessage = Extract<ServerMessage, { type: "sessions.search.result" }>;
+/** The server messages that stream before the reply of their request, tagged with its `reqId`. */
+type StreamMessage = Extract<ServerMessage, { type: "sessions.search.result" | "project.clone.progress" }>;
+export type CloneProgressMessage = Extract<ServerMessage, { type: "project.clone.progress" }>;
 export type TerminalMessage = Extract<ServerMessage, { type: "terminal.output" | "terminal.exit" }>;
 
 /** "unauthorized": the daemon rejected this browser's token (or it has none); no redial until it is paired. */
@@ -42,6 +45,8 @@ export function connect(opts: {
   onSessionsChanged?: (m: Extract<ServerMessage, { type: "sessions.changed" }>) => void;
   /** Account plan usage, on connect and on each change; null = no plan limits. */
   onPlanUsage?: (u: PlanUsage | null) => void;
+  /** Plan usage of one Claude account (`key`: `""` Default, `"cli"`, a token account id), on connect and on each change; the meter of a Project that overrides the account reads it (GH-900). */
+  onAccountUsage?: (key: string, u: PlanUsage | null) => void;
   /** A config write (e.g. an MCP server added) in a project: an open config dialog of it refreshes. */
   onConfigChanged?: (m: Extract<ServerMessage, { type: "config.changed" }>) => void;
   /** OpenCode read a changed provider set (login, logout): its model list is stale. */
@@ -69,7 +74,7 @@ export function connect(opts: {
   const url = opts.url ?? `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`;
   const fsListeners = new Set<(m: FsChanged) => void>();
   const terminalListeners = new Set<(m: TerminalMessage) => void>();
-  const streams = new Map<string, (m: SearchResultMessage) => void>();
+  const streams = new Map<string, (m: StreamMessage) => void>();
   const pending = new Map<string, { resolve: (r: unknown) => void; reject: (e: Error) => void }>();
   let ws: WebSocket | undefined;
   let isOpen = false;
@@ -79,6 +84,8 @@ export function connect(opts: {
   let probing = false;
   /** The current socket reported error or close; its readyState can lag behind (a browser fires error first). */
   let sockDown = false;
+  /** A wake came while a dial was in flight: if that dial fails, redial at once instead of sitting out the backoff. */
+  let wokeWhileDialing = false;
   let failures = 0;
   /** Why the last socket went down: logged in the console now, sent to the daemon log once the next socket opens. */
   let lastDrop: string | undefined;
@@ -151,13 +158,14 @@ export function connect(opts: {
     if (m.type === "terminal.output" || m.type === "terminal.exit") return terminalListeners.forEach((l) => l(m)), false;
     if (m.type === "sessions.changed") return opts.onSessionsChanged?.(m), false;
     if (m.type === "plan_usage") return opts.onPlanUsage?.(m.usage), false;
+    if (m.type === "account_usage") return opts.onAccountUsage?.(m.key, m.usage), false;
     if (m.type === "config.changed") return opts.onConfigChanged?.(m), false;
     if (m.type === "settings_changed") return opts.onSettingsChanged?.(m), false;
     if (m.type === "opencode.providersChanged") return opts.onProvidersChanged?.("opencode"), false;
     if (m.type === "update_available" || m.type === "update_state") return opts.onUpdate?.(m), false;
     if (m.type === "daemon_stale") return opts.onStale?.(m.note), false;
     if (m.type === "daemon_slept") return opts.onSlept?.(m), false;
-    if (m.type === "sessions.search.result") return streams.get(m.reqId)?.(m), false;
+    if (m.type === "sessions.search.result" || m.type === "project.clone.progress") return streams.get(m.reqId)?.(m), false;
     const p = m.reqId ? pending.get(m.reqId) : undefined;
     // A reply that arrives after its socket went down: markDown already rejected the request.
     if (!p) return sockDown || console.error("daemon error", m), false;
@@ -224,6 +232,7 @@ export function connect(opts: {
       if (!current()) return;
       isOpen = true;
       failures = 0;
+      wokeWhileDialing = false;
       openedAt = Date.now();
       since = { msgs: 0, bytes: 0, parseMs: 0 };
       markOpen();
@@ -264,6 +273,12 @@ export function connect(opts: {
       }
       // A wake may have dialed again while the probe above was in flight.
       if (closed || !current()) return;
+      if (wokeWhileDialing) {
+        wokeWhileDialing = false;
+        failures = 0;
+        opts.onStatus?.("reconnecting");
+        return dial();
+      }
       opts.onStatus?.(failures >= OFFLINE_AFTER ? "offline" : "reconnecting");
       timer = setTimeout(dial, backoffMs(failures++));
     };
@@ -280,8 +295,10 @@ export function connect(opts: {
     const sock = ws;
     if (!sock || sockDown || sock.readyState === WebSocket.CLOSED || sock.readyState === WebSocket.CLOSING) {
       failures = 0;
+      wokeWhileDialing = false;
       return dial();
     }
+    if (sock.readyState === WebSocket.CONNECTING) wokeWhileDialing = true;
     if (sock.readyState !== WebSocket.OPEN || probing || !(force || hidFor >= (opts.probeAfterMs ?? PROBE_AFTER_MS))) return;
     probing = true;
     request({ type: "ping" }, { timeoutMs: opts.probeTimeoutMs ?? PROBE_TIMEOUT_MS })
@@ -322,17 +339,23 @@ export function connect(opts: {
     return Promise.race([send<T>(msg, reqId, () => expired, onSent), timeout]).finally(() => clearTimeout(t));
   }
 
+  function stream<T, M extends StreamMessage = StreamMessage>(msg: Request, onMessage: (m: M) => void) {
+    const reqId = String(++lastReqId);
+    streams.set(reqId, onMessage as (m: StreamMessage) => void);
+    return send<T>(msg, reqId).finally(() => streams.delete(reqId));
+  }
+
   return {
     request,
     /** Checks the socket now: a silent one is dropped and redialed, a live one is left alone. */
     probe() {
       wake(true);
     },
-    /** `request` whose stream messages (sessions.search.result with its reqId) go to `onResult` until the reply. */
+    /** A request whose stream messages (those with its reqId: sessions.search.result, project.clone.progress) go to `onMessage` until the reply. No timeout: a clone runs as long as it needs. */
+    stream,
+    /** `stream` of a `sessions.search`. */
     search(msg: Extract<Request, { type: "sessions.search" }>, onResult: (m: SearchResultMessage) => void) {
-      const reqId = String(++lastReqId);
-      streams.set(reqId, onResult);
-      return send<SessionsSearchResult>(msg, reqId).finally(() => streams.delete(reqId));
+      return stream<SessionsSearchResult, SearchResultMessage>(msg, onResult);
     },
     /** Listens for `fs.changed` of the files this connection watches (`fs.watch`); returns the unsubscribe. */
     onFsChanged(l: (m: FsChanged) => void) {

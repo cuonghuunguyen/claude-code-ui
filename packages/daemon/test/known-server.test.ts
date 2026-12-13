@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // GH-771: daemon_hello on connect, session.subscribe `known` -> snapshot refs, the same-epoch seq guard, on a real daemon.
 import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";

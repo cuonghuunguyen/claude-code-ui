@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { describe, expect, it } from "vitest";
 import type { FsEntry } from "@claude-ui/protocol";
 import { browse, matchFolders } from "./folders.ts";

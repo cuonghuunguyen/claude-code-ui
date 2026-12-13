@@ -75,7 +75,7 @@ Several Claude UIs can attach to one host at once, like several browsers to one 
 
 - A dropped ssh connection does not stop the host's turns, terminals or prompts. The side shows **Reconnecting…** and attaches again by itself.
 - After you restart your Claude UI, it attaches again to the hosts it had attached. Turns and terminals are as they were.
-- A Hub that your Claude UI started on the host ends when no Claude UI is attached, no browser is connected and no turn runs for the **Grace period**. Set it per side in **Settings › Sides** (**Keep running without Claude UI (minutes)**, default 30).
+- A Hub that your Claude UI started on the host ends when no Claude UI is attached, no browser is connected and no turn runs for 30 minutes (fixed; no setting).
 - If attaching fails for good, the row shows the reason and **Retry**, with the output behind **Details** (see [When an install fails](#when-an-install-fails)).
 
 ### Versions
@@ -92,4 +92,5 @@ When the Claude UI on the host and yours cannot work together, the row names bot
 - A typed path picks its side: `C:\...` is Windows, `/home/...` is WSL, `\\wsl.localhost\<distro>\...` is that distro.
 - Docker and Rancher Desktop's own WSL distros are skipped.
 - In a container you can browse its home folder and the image's working directory. Set `CLAUDE_UI_ROOTS` in the container to change that.
+- On a side, the artifact preview, the HTML file preview and the file tree **Download** work for the files of a side. **Download** (files and folders) is for SSH and container sides and has a 512 MiB limit. An HTML or artifact page is at most 16 MiB.
 - Without Docker, or while its engine is stopped, nothing changes. The Docker tab shows a hint.

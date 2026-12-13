@@ -1,3 +1,5 @@
+// @module-tag user-visible
+// @module-tag regression
 // GH-334 regression tests (from the PR #348 review). Unit level: createOrchestration with fake deps.
 import { describe, expect, it } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -202,6 +204,21 @@ describe("orchestration /clear hand-over (GH-334 review)", () => {
     card.onAllow!();
     const r = (await cs.callTool({ name: "worker_start", arguments: input })) as any;
     expect(r.isError).toBeFalsy();
+    expect(links.get(JSON.parse(r.content[0].text).sessionId)?.coordinatorId).toBe("C");
+    await cs.close();
+  });
+
+  it("a quick compact (keepSource): workers move to the new session, the source's live server stays bound to the source", async () => {
+    const { o, sessions, links } = setup();
+    ["C", "H", "W"].forEach((id) => sessions.set(id, fakeSession(id)));
+    links.set("W", { coordinatorId: "C", name: "w" });
+    const cs = await mcp(o.mcpServers("C"));
+    o.handOver("C", "H", true);
+    expect(links.get("W")?.coordinatorId).toBe("H");
+    const sdk = { name: "orchestration", source: "sdk" };
+    const input = { name: "own", cwd: "/", prompt: "p", mode: "acceptEdits" };
+    (await o.permissionCard("C", "mcp__orchestration__worker_start", input, sdk))!.onAllow!();
+    const r = (await cs.callTool({ name: "worker_start", arguments: input })) as any;
     expect(links.get(JSON.parse(r.content[0].text).sessionId)?.coordinatorId).toBe("C");
     await cs.close();
   });

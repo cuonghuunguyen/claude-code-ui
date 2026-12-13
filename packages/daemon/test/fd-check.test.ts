@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -64,11 +65,11 @@ describe("sameFile", () => {
 });
 
 describe("readdirChecked", () => {
-  it("returns the entries of a canonical in-root folder", () => {
+  it("returns the entries of a canonical in-root folder", { tags: ["regression"] }, () => {
     expect(readdirChecked(join(root, "d")).map((e) => e.name)).toEqual(["a.txt"]);
   });
 
-  it.skipIf(process.platform === "win32")("throws ECHANGED when the folder is a link", () => {
+  it.skipIf(process.platform === "win32")("throws ECHANGED when the folder is a link", { tags: ["regression"] }, () => {
     const canonical = join(root, "d");
     renameSync(canonical, join(root, "d0"));
     symlinkSync(join(outside, "d"), canonical);

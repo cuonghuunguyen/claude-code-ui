@@ -15,8 +15,8 @@ export default function globalSetup() {
   console.log(`e2e run folder: ${run}`);
   console.log(`e2e evidence:   ${evidenceDir(run)}`);
   if (process.env.E2E_SKIP_BUILD === "1") return;
-  // The daemon serves packages/web/dist; build it once per run.
-  const res = spawnSync("npm run build -w @claude-ui/web", { cwd: REPO_ROOT, shell: true, encoding: "utf8" });
+  // The daemon serves packages/web-svelte/dist; build it once per run.
+  const res = spawnSync("npm run build -w @claude-ui/web-svelte", { cwd: REPO_ROOT, shell: true, encoding: "utf8" });
   if (res.status !== 0) throw new Error(`web build failed:\n${res.stdout}\n${res.stderr}`);
   // The Side features (SSH, Docker, WSL) install the claude-ui package into a host: without packages/claude-ui/dist (cli.js, side/) the hub reports "no complete build" and offers no Install.
   // shortcut: only a missing dist is built; a stale one is the owner's to rebuild (npm run build), as for npm start.

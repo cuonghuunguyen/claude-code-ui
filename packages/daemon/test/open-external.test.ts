@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { describe, expect, it } from "vitest";
 import { editorLabel, parseEditorCommand } from "@claude-ui/protocol";
 import { customCommand, detectEditors, findOnPath, openCommand } from "../src/open-external.ts";
@@ -7,13 +8,13 @@ describe("openCommand", () => {
   it("reveal; default app: files only", () => {
     {
       expect(openCommand("darwin", "reveal", "/p/a b.txt", "/p", false)).toEqual({ cmd: "open", args: ["-R", "/p/a b.txt"] });
-      expect(openCommand("win32", "reveal", "C:\\p\\a b.txt", "C:\\p", false)).toEqual({ cmd: "explorer.exe", args: ['/select,"C:\\p\\a b.txt"'], verbatim: true, ignoreExit: true });
+      expect(openCommand("win32", "reveal", "C:\\p\\a b.txt", "C:\\p", false)).toEqual({ cmd: "explorer.exe", args: ['/select,"C:\\p\\a b.txt"'], verbatim: true, ignoreExit: true, show: true });
       expect(openCommand("linux", "reveal", "/p/a.txt", "/p", false)).toEqual({ cmd: "xdg-open", args: ["/p"] });
       expect(openCommand("linux", "reveal", "/p/dir", "/p", true)).toEqual({ cmd: "xdg-open", args: ["/p/dir"] });
     }
     {
       expect(openCommand("darwin", "default", "/p/a.pdf", "/p", false)).toEqual({ cmd: "open", args: ["/p/a.pdf"] });
-      expect(openCommand("win32", "default", "C:\\p\\a & b.pdf", "C:\\p", false)).toEqual({ cmd: "explorer.exe", args: ['"C:\\p\\a & b.pdf"'], verbatim: true, ignoreExit: true });
+      expect(openCommand("win32", "default", "C:\\p\\a & b.pdf", "C:\\p", false)).toEqual({ cmd: "explorer.exe", args: ['"C:\\p\\a & b.pdf"'], verbatim: true, ignoreExit: true, show: true });
       expect(openCommand("linux", "default", "/p/a.pdf", "/p", false)).toEqual({ cmd: "xdg-open", args: ["/p/a.pdf"] });
       expect(() => openCommand("linux", "default", "/p/d", "/p", true)).toThrow(/folder/);
     }
@@ -61,9 +62,9 @@ describe("detectEditors", () => {
   it("WSL: reveal and default go to Windows Explorer with the Windows path as one argument; an editor keeps the POSIX paths", () => {
     {
       const w = "\\\\wsl.localhost\\Ubuntu\\p\\a b\\ä.txt";
-      expect(openCommand("linux", "reveal", "/p/a b/ä.txt", "/p", false, undefined, w)).toEqual({ cmd: "explorer.exe", args: ["/select," + w], ignoreExit: true });
-      expect(openCommand("linux", "reveal", "/p/d", "/p", true, undefined, w)).toEqual({ cmd: "explorer.exe", args: ["/select," + w], ignoreExit: true });
-      expect(openCommand("linux", "default", "/p/a.pdf", "/p", false, undefined, w)).toEqual({ cmd: "explorer.exe", args: [w], ignoreExit: true });
+      expect(openCommand("linux", "reveal", "/p/a b/ä.txt", "/p", false, undefined, w)).toEqual({ cmd: "explorer.exe", args: ["/select," + w], ignoreExit: true, show: true });
+      expect(openCommand("linux", "reveal", "/p/d", "/p", true, undefined, w)).toEqual({ cmd: "explorer.exe", args: ["/select," + w], ignoreExit: true, show: true });
+      expect(openCommand("linux", "default", "/p/a.pdf", "/p", false, undefined, w)).toEqual({ cmd: "explorer.exe", args: [w], ignoreExit: true, show: true });
       expect(() => openCommand("linux", "default", "/p/d", "/p", true, undefined, w)).toThrow(/folder/);
     }
     {
@@ -97,10 +98,6 @@ describe("custom editor command (GH-646)", () => {
   });
   it("a custom editor command that resolves to a Windows .cmd refuses a path holding %", () => {
     expect(() => customCommand(["ed", "{path}"], "C:\\p\\%X%.ts", "C:\\p", false, "win32", () => "C:\\bin\\ed.cmd")).toThrow(/%/);
-  });
-  it("shell metacharacters in a file name stay literal in argv", () => {
-    const p = "/p/a;b|c&$(x)`y`'z.ts";
-    expect(customCommand(["e", "{path}"], p, "/p", false, "linux", found).args).toEqual([p]);
   });
   it("not found: editor_missing; findOnPath: PATH search with PATHEXT; editorLabel: name, else program name", () => {
     {

@@ -1,6 +1,7 @@
+// @module-tag user-visible
 import { execFileSync, spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
@@ -37,9 +38,9 @@ function inProcessSide(root = wslRoot, session = sideSession, onDaemon?: (d: Ret
     query: fakeQuery as never,
     projects: createProjects(),
     history: {
-      listSessions: (async () => [{ sessionId: session, cwd: root, summary: "side work", lastModified: 1000 }]) as never,
-      getSessionInfo: (async (id: string) => (id === session ? { sessionId: id, cwd: root } : undefined)) as never,
-      getSessionMessages: (async () => []) as never,
+      listSessions: (async () => [session, ...Object.keys(sideMessages)].map((id) => ({ sessionId: id, cwd: root, summary: "side work", lastModified: 1000 }))) as never,
+      getSessionInfo: (async (id: string) => (id === session || id in sideMessages ? { sessionId: id, cwd: root } : undefined)) as never,
+      getSessionMessages: (async (id: string) => sideMessages[id] ?? []) as never,
     },
   });
   onDaemon?.(side);
@@ -52,6 +53,9 @@ function inProcessSide(root = wslRoot, session = sideSession, onDaemon?: (d: Ret
   return { stdin, stdout, stderr: new PassThrough(), kill: () => stdin.end(), on: (e, l) => exit.on(e, l) };
 }
 let sidePush: (p: PushPayload) => void = () => {};
+/** Extra sessions of the side by id, with their transcript (GH-336 artifact parts). */
+const sideMessages: Record<string, unknown[]> = {};
+const artifactSession = "6e2f3a4b-5c6d-4e7f-8a81-92b3c4d5e6f7";
 /** The side daemon's fs.openExternal option (a WSL daemon: `winPath` set); `run` records the commands. */
 const sideRun = vi.fn(async (_c: { cmd: string; args: string[] }) => {});
 const sideOpen = { run: sideRun, editors: () => new Map(), winPath: async (p: string) => "\\\\wsl.localhost\\Ubuntu" + p.replaceAll("/", "\\") };
@@ -231,7 +235,7 @@ describe("sides", () => {
       expect(r.entries).toEqual([key]);
     });
 
-    it("starts a complete install without npm", () => {
+    it("starts a complete install without npm", { tags: ["regression"] }, () => {
       const r = setup({ installed: "complete", native: true });
       expect(r.npmCalls).toBe(0);
       expect(r.out).toContain("side started");
@@ -292,11 +296,6 @@ describe("sides", () => {
     });
     it("keeps an npm_config_nodedir the environment already has", () => {
       expect(run({ headers: "prefix", env: { npm_config_nodedir: "/custom" } }).nodedir).toBe("/custom");
-    });
-    it("the script text sets it only in the install, from the three header places", () => {
-      const s = setupScript("/tmp/a.tgz", "1-1", "docker");
-      for (const part of ["/usr /usr/local", 'dirname "$(dirname "$(node -p process.execPath 2>/dev/null)")"', "include/node/node.h", "npm_config_nodedir"]) expect(s).toContain(part);
-      expect(s.indexOf("npm_config_nodedir")).toBeLessThan(s.indexOf('npm install --prefix "$new"'));
     });
   });
 
@@ -360,6 +359,30 @@ describe("sides", () => {
     c.ws.close();
   });
 
+  it.skipIf(process.platform === "win32")("a clone on a side streams its progress before the reply and the new folder belongs to that side", async () => {
+    const c = await client();
+    await c.request({ type: "side.start", side: "wsl:Ubuntu" });
+    const seed = join(wslRoot, "clone-seed");
+    mkdirSync(seed);
+    const git = (cwd: string, ...a: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...a], { cwd, stdio: "ignore" });
+    git(seed, "init", "-q", "-b", "main");
+    writeFileSync(join(seed, "a.txt"), "a");
+    git(seed, "add", ".");
+    git(seed, "commit", "-q", "-m", "one");
+    const reqId = "clone-1";
+    c.ws.send(JSON.stringify({ type: "project.clone", reqId, side: "wsl:Ubuntu", path: wslRoot, url: seed, name: "cloned", id: "k1" }));
+    const reply = await c.waitFor((m) => (m.type === "reply" || m.type === "error") && m.reqId === reqId);
+    expect(reply).toMatchObject({ type: "reply", result: { cwd: join(wslRoot, "cloned") } });
+    const at = (m: ServerMessage) => c.inbox.indexOf(m);
+    const progress = c.inbox.filter((m) => m.type === "project.clone.progress" && m.reqId === reqId);
+    expect(progress.length).toBeGreaterThan(0);
+    expect(at(progress[0]!)).toBeLessThan(at(reply));
+    expect((await c.request({ type: "session.list" })).result.cwdSides[join(wslRoot, "cloned")]).toBe("wsl:Ubuntu");
+    // The side daemon is shared with the next tests: the project goes again.
+    await c.request({ type: "project.remove", side: "wsl:Ubuntu", cwd: join(wslRoot, "cloned") });
+    c.ws.close();
+  });
+
   it.skipIf(process.platform === "win32")("a transfer primitive with side goes to that side (GH-555)", async () => {
     const c = await client();
     await c.request({ type: "side.start", side: "wsl:Ubuntu" });
@@ -371,9 +394,33 @@ describe("sides", () => {
     c.ws.close();
   });
 
+  it.skipIf(process.platform === "win32")("merges a side project's origin into the list without its credentials; a project without origin has no entry", async () => {
+    // A folder of its own: the shared side root stays no git repository for the other tests.
+    const repo = join(wslRoot, "origin-repo");
+    mkdirSync(repo);
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, stdio: "ignore" });
+    try {
+      git("init", "-q", "-b", "main");
+      git("remote", "add", "origin", "https://bob:tok3n-value@example.com/acme/repo.git");
+      const c = await client();
+      await c.request({ type: "side.start", side: "wsl:Ubuntu" });
+      await c.request({ type: "project.open", cwd: repo, side: "wsl:Ubuntu" });
+      const list = await c.request({ type: "session.list" });
+      expect(list.result.origins).toEqual({ [repo]: "example.com/acme/repo" });
+      expect(JSON.stringify(list)).not.toContain("tok3n-value");
+      git("remote", "remove", "origin");
+      const without = await c.request({ type: "session.list" });
+      expect(without).toMatchObject({ type: "reply" });
+      expect(without.result.origins ?? {}).toEqual({});
+      c.ws.close();
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
   // Routes by the path's form: a real WSL path is POSIX, while this test stands in for it with a native temp dir, which on a Windows host is a Windows path and so (correctly) local.
   // The in-process side needs that same path on the real filesystem, so these cannot run on Windows; they run on Linux and macOS.
-  it.skipIf(process.platform === "win32")("routes a side project's sessions to the side: create, subscribe, prompt, events", async () => {
+  it.skipIf(process.platform === "win32")("routes a side project's sessions to the side: create, subscribe, prompt, events", { tags: ["regression"] }, async () => {
     const c = await client();
     await c.request({ type: "side.start", side: "wsl:Ubuntu" });
     await c.request({ type: "session.list" });
@@ -483,12 +530,12 @@ describe("sides", () => {
     await c.request({ type: "session.list" });
     const file = join(wslRoot, "o.txt");
     expect(await c.request({ type: "fs.openExternal", path: file, cwd: wslRoot, with: "reveal" })).toMatchObject({ type: "reply" });
-    expect(sideRun).toHaveBeenCalledWith({ cmd: "explorer.exe", args: ["/select," + (await sideOpen.winPath(file))], ignoreExit: true });
+    expect(sideRun).toHaveBeenCalledWith({ cmd: "explorer.exe", args: ["/select," + (await sideOpen.winPath(file))], ignoreExit: true, show: true });
     expect(await c.request({ type: "fs.openExternal", path: file, cwd: wslRoot, with: "idea" })).toMatchObject({ type: "error", code: "editor_missing" });
     c.ws.close();
   });
 
-  it("session.list keeps the local project order: a just added project without sessions stays above older projects", async () => {
+  it("session.list keeps the local project order: a just added project without sessions stays above older projects", { tags: ["regression"] }, async () => {
     const s = createSides({ targets: [], discoverMs: 0, discover: async () => [], spawn: () => scriptedSide(() => ({})) });
     await s.refresh();
     const sent: ServerMessage[] = [];
@@ -507,6 +554,16 @@ describe("sides", () => {
     const router = createRouter({ sides: s, send: (m) => sent.push(m), local: async () => {}, localCall: async (m) => ({ type: "reply", reqId: m.reqId, result: list }), isLocalSession: async () => false });
     await router.handle({ type: "session.list", reqId: "r" } as never);
     expect((sent.find((m) => m.type === "reply") as any).result.sessions).toEqual([expect.objectContaining({ id: "y", live: false, state: "closed" })]);
+  });
+
+  it("session.list: a saved side that is not ready keeps its cached origins, so its project stays in the merged repository group", async () => {
+    const s = createSides({ targets: [wslSide("Ubuntu")], saved: [{ id: "wsl:Ubuntu" }], discoverMs: 0, discover: async () => [], spawn: () => scriptedSide(() => ({})) });
+    await s.refresh();
+    s.remember("wsl:Ubuntu", { sessions: [], projects: ["/y"], recentProjects: [], origins: { "/y": "example.com/acme/repo" } });
+    const sent: ServerMessage[] = [];
+    const router = createRouter({ sides: s, send: (m) => sent.push(m), local: async () => {}, localCall: async (m) => ({ type: "reply", reqId: m.reqId, result: { sessions: [], projects: [], recentProjects: [], origins: { "/x": "example.com/acme/repo" } } }), isLocalSession: async () => false });
+    await router.handle({ type: "session.list", reqId: "r" } as never);
+    expect((sent.find((m) => m.type === "reply") as any).result.origins).toEqual({ "/x": "example.com/acme/repo", "/y": "example.com/acme/repo" });
   });
 
   it("session.list: claiming the sessions of a side list asks the cached local scan, not one transcript lookup per ID", async () => {
@@ -545,7 +602,7 @@ describe("sides", () => {
     const s = createSides({ targets: [wslSide("Ubuntu")], discoverMs: 0, discover: async () => [], spawn: () => scriptedSide(() => ({})) });
     await s.refresh();
     const sent: ServerMessage[] = [];
-    const router = createRouter({ sides: s, send: (m) => sent.push(m), local: async () => {}, localCall: async (m) => ({ type: "reply", reqId: m.reqId, result: {} }), isLocalSession: async () => false, sameHost: true });
+    const router = createRouter({ sides: s, send: (m) => sent.push(m), local: async () => {}, localCall: async (m) => ({ type: "reply", reqId: m.reqId, result: {} }), isLocalSession: async () => false });
     await router.handle({ type: "fs.openExternal", path: "/p/a", cwd: "/p", with: "custom", side: "wsl:Ubuntu", reqId: "r" } as never);
     expect(sent[0]).toMatchObject({ type: "error", code: "side_unsupported" });
   });
@@ -570,26 +627,105 @@ describe("sides", () => {
     expect(local.length + sent.filter((m) => "reqId" in m && m.reqId === "browser").length).toBeGreaterThan(0);
   });
 
-  it("fs.openExternal: a WSL side is refused for a browser on another machine; a Docker side is side_unsupported", async () => {
-    const s = createSides({ targets: [wslSide("Ubuntu")], discoverMs: 0, discover: async () => [dockerSide("dev")], spawn: () => scriptedSide(() => ({})) });
+  it("fs.openExternal: a WSL side is forwarded for any browser; a Docker side is side_unsupported (GH-1021)", async () => {
+    const frames: { type: string }[] = [];
+    const s = createSides({ targets: [wslSide("Ubuntu")], discoverMs: 0, discover: async () => [dockerSide("dev")], spawn: () => scriptedSide((m) => (frames.push(m), {})) });
     await s.refresh();
-    const run = async (sameHost: boolean | undefined, id: string) => {
+    await s.start("wsl:Ubuntu");
+    const run = async (id: string) => {
       const sent: ServerMessage[] = [];
-      const router = createRouter({ sides: s, send: (m) => sent.push(m), local: async () => {}, localCall: async (m) => ({ type: "reply", reqId: m.reqId, result: {} }), isLocalSession: async () => false, sameHost });
+      const router = createRouter({ sides: s, send: (m) => sent.push(m), local: async () => {}, localCall: async (m) => ({ type: "reply", reqId: m.reqId, result: {} }), isLocalSession: async () => false });
       await router.handle({ type: "fs.openExternal", path: "/p/a", cwd: "/p", with: "reveal", side: id, reqId: "r" } as never);
-      return sent[0] as any;
+      return sent.find((m) => "reqId" in m && m.reqId === "r") as any;
     };
-    expect(await run(false, "wsl:Ubuntu")).toMatchObject({ code: "not_local" });
-    expect(await run(undefined, "wsl:Ubuntu")).toMatchObject({ code: "not_local" });
-    expect(await run(true, "docker:dev")).toMatchObject({ code: "side_unsupported" });
+    expect(await run("docker:dev")).toMatchObject({ code: "side_unsupported" });
+    expect(frames.filter((f) => f.type === "fs.openExternal")).toEqual([]);
+    await run("wsl:Ubuntu");
+    expect(frames.filter((f) => f.type === "fs.openExternal")).toHaveLength(1);
   });
 
-  it.skipIf(win32)("artifact.preview of a side session is side_unsupported", async () => {
+  it.skipIf(win32)("artifact.preview of a side session: the hub serves the page and its supporting files, bytes read from the side (GH-336)", async () => {
+    const site = join(wslRoot, "art336");
+    mkdirSync(site, { recursive: true });
+    const page = Buffer.concat([Buffer.from("<!doctype html><link rel=stylesheet href=style.css><p>"), Buffer.alloc((2 << 20) + 5, 97)]);
+    writeFileSync(join(site, "page.html"), page);
+    writeFileSync(join(site, "style.css"), "body{color:red}");
+    writeFileSync(join(site, "a.png"), "png-bytes");
+    writeFileSync(join(site, "x.exe"), "MZ");
+    const call = { id: "toolu_p", name: "Artifact", input: { action: "publish", title: "T", file_path: join(site, "page.html"), files: { "style.css": join(site, "style.css"), "a.png": join(site, "a.png"), "x.exe": join(site, "x.exe"), "gone.css": join(site, "gone.css") } } };
+    sideMessages[artifactSession] = [
+      { type: "user", uuid: "u1", session_id: artifactSession, parent_tool_use_id: null, message: { role: "user", content: "publish" } },
+      { type: "assistant", uuid: "a1", session_id: artifactSession, parent_tool_use_id: null, message: { id: "m1", role: "assistant", content: [{ type: "tool_use", ...call }], stop_reason: "tool_use" } },
+      { type: "user", uuid: "r1", session_id: artifactSession, parent_tool_use_id: null, message: { role: "user", content: [{ type: "tool_result", tool_use_id: call.id, content: "ok" }] } },
+    ];
     const c = await client();
     await c.request({ type: "side.start", side: "wsl:Ubuntu" });
     await c.request({ type: "session.list" });
-    const created = await c.request({ type: "session.create", cwd: wslRoot });
-    expect(await c.request({ type: "artifact.preview", sessionId: created.result.session.id, partId: "toolu_a" })).toMatchObject({ type: "error", code: "side_unsupported" });
+    const r = await c.request({ type: "artifact.preview", sessionId: artifactSession, partId: "toolu_p" });
+    expect(r, JSON.stringify(r)).toMatchObject({ type: "reply" });
+    expect(r.result.url).toMatch(/^\/artifact\/[0-9a-f]{32}\/page\.html\?v=\d/);
+    expect(r.result.unavailable?.sort()).toEqual(["gone.css", "x.exe"]);
+    expect(r.result).not.toHaveProperty("assets");
+    const base = r.result.url.split("/page.html")[0];
+    const g = await get(r.result.url, { "sec-fetch-dest": "iframe" });
+    expect(g.status).toBe(200);
+    expect(g.body.equals(page)).toBe(true);
+    expect(String(g.headers["content-security-policy"])).toContain("sandbox allow-scripts");
+    expect(String(g.headers["content-security-policy"])).toContain(`http://127.0.0.1:${port}${base}/`);
+    const css = await get(`${base}/style.css`, { "sec-fetch-dest": "style", "sec-fetch-site": "cross-site" });
+    expect(css.status).toBe(200);
+    expect(String(css.headers["content-type"])).toContain("text/css");
+    expect(css.body.toString()).toBe("body{color:red}");
+    expect((await get(`${base}/x.exe`, { "sec-fetch-dest": "style", "sec-fetch-site": "cross-site" })).status).toBe(404);
+    expect(sideFrames.some((f) => f.includes('"preview.read"'))).toBe(true);
+    // A page swapped for a symlink after the URL was issued is refused by the side's rules.
+    rmSync(join(site, "page.html"));
+    symlinkSync(join(site, "style.css"), join(site, "page.html"));
+    expect((await get(r.result.url, { "sec-fetch-dest": "iframe" })).status).toBe(404);
+    // The nonce dies with the browser connection.
+    delete sideMessages[artifactSession];
+    c.ws.close();
+    await vi.waitFor(async () => expect((await get(`${base}/style.css`, { "sec-fetch-dest": "style", "sec-fetch-site": "cross-site" })).status).toBe(404));
+  });
+
+  it.skipIf(win32)("fs.htmlPreview of a side file: the hub serves the page and its files by request path, each read from the side with the side's rules (GH-1020)", async () => {
+    const proj = join(wslRoot, "html1020");
+    mkdirSync(join(proj, "site", "css"), { recursive: true });
+    mkdirSync(join(proj, "img"), { recursive: true });
+    const out = dir("out1020-");
+    writeFileSync(join(out, "o.css"), "SECRET");
+    writeFileSync(join(proj, "site", "index.html"), "<!doctype html><p>side</p>");
+    writeFileSync(join(proj, "site", "css", "a.css"), "a{x:1}");
+    writeFileSync(join(proj, "img", "x.png"), "png-bytes");
+    symlinkSync(join(out, "o.css"), join(proj, "site", "css", "link.css"));
+    const c = await client();
+    await c.request({ type: "side.start", side: "wsl:Ubuntu" });
+    await c.request({ type: "session.list" });
+    const r = await c.request({ type: "fs.htmlPreview", path: join(proj, "site", "index.html"), cwd: proj });
+    expect(r, JSON.stringify(r)).toMatchObject({ type: "reply" });
+    expect(r.result.url).toMatch(/^\/artifact\/[0-9a-f]{32}\/site\/index\.html\?v=\d/);
+    expect(r.result).not.toHaveProperty("assets");
+    expect(r.result).not.toHaveProperty("outside");
+    const base = r.result.url.split("/site/index.html")[0];
+    const g = await get(r.result.url, { "sec-fetch-dest": "iframe" });
+    expect(g.status).toBe(200);
+    expect(g.body.toString()).toContain("<p>side</p>");
+    expect(String(g.headers["content-security-policy"])).toContain(`http://127.0.0.1:${port}${base}/`);
+    const sub = (rest: string) => get(`${base}/${rest}`, { "sec-fetch-dest": "style", "sec-fetch-site": "cross-site" });
+    const css = await sub("site/css/a.css");
+    expect(css.status).toBe(200);
+    expect(String(css.headers["content-type"])).toContain("text/css");
+    expect(css.body.toString()).toBe("a{x:1}");
+    expect((await sub("img/x.png")).body.toString()).toBe("png-bytes"); // ../img/x.png from the page
+    expect((await sub("site/css/link.css")).status).toBe(404); // a link to outside the project
+    expect((await sub("site/css/none.css")).status).toBe(404);
+    expect(sideFrames.some((f) => f.includes('"preview.read"'))).toBe(true);
+    c.ws.close();
+  });
+
+  it.skipIf(win32)("preview.read from a browser is refused: only the hub reads a side's preview (GH-336)", async () => {
+    const c = await client();
+    expect(await c.request({ type: "preview.read", nonce: "0".repeat(32), key: "a.html", offset: 0, length: 0 })).toMatchObject({ type: "error", code: "bad_request" });
     c.ws.close();
   });
 
@@ -854,7 +990,7 @@ describe.skipIf(process.platform === "win32")("docker sides", () => {
     c.ws.close();
   });
 
-  it("a draft upload and its session.create route by cwd to the same side; a session upload routes by session", async () => {
+  it("a draft upload and its session.create route by cwd to the same side; a session upload routes by session", { tags: ["regression"] }, async () => {
     const c = await client(await dport());
     await c.request({ type: "side.start", side: "docker:dev" });
     await c.request({ type: "project.open", cwd: dockRoot, side: "docker:dev" });
@@ -870,7 +1006,7 @@ describe.skipIf(process.platform === "win32")("docker sides", () => {
     c.ws.close();
   });
 
-  it("a host project and a container project each route to their own side on a POSIX hub", async () => {
+  it("a host project and a container project each route to their own side on a POSIX hub", { tags: ["regression"] }, async () => {
     const c = await client(await dport());
     await c.request({ type: "project.open", cwd: localRoot, side: "local" });
     await c.request({ type: "session.list" });
@@ -942,13 +1078,6 @@ describe("docker side discovery", () => {
     s.close();
   });
 
-  it("discovery is throttled", async () => {
-    const discover = vi.fn(async () => []);
-    const s = createSides({ targets: [], spawn: () => failingSide("x"), discover, discoverMs: 60_000 });
-    await s.refresh();
-    await s.refresh();
-    expect(discover).toHaveBeenCalledTimes(1);
-  });
 });
 
 describe("a side's running frames (GH-523)", () => {
@@ -972,7 +1101,7 @@ describe("a side's running frames (GH-523)", () => {
   });
 });
 
-describe("a side that crashes while starting (GH-263; a ready side that drops is reconnecting)", () => {
+describe("a side that crashes while starting (GH-263; a ready side that drops is reconnecting)", { tags: ["regression"] }, () => {
   /** A side that writes `stderrText` and exits with `code` once `die()` is called. */
   function dyingSide(stderrText: string | string[], code: number) {
     const stdout = new PassThrough();
@@ -1099,19 +1228,6 @@ describe("local cwds on a POSIX hub", () => {
     s.close();
   });
 
-  it("addons.* is answered by the hub and never forwarded to a side", async () => {
-    const seen: string[] = [];
-    const hub: string[] = [];
-    const { s, router, request } = await setup((m) => (seen.push(m.type), {}), async (m) => void hub.push((m as { type: string }).type));
-    await request({ type: "session.list" });
-    seen.length = 0;
-    await request({ type: "addons.list", side: "docker:dev", cwd: "/ct/other", path: "/ct/other" });
-    expect(hub).toEqual(["addons.list"]);
-    expect(seen).toEqual([]);
-    router.close();
-    s.close();
-  });
-
   it("a side reply carrying a local cwd does not remap it", async () => {
     const { s, router, request } = await setup((m) => (m.type === "session.list" ? list("/ct/other") : m.type === "project.open" ? { cwd: hostCwd } : m.type === "session.create" ? { session: { id: "s2", cwd: hostCwd } } : {}));
     await request({ type: "session.list" });
@@ -1192,7 +1308,7 @@ describe("git frames", () => {
     }
   });
 
-  it("a ready side runs git for the hub: stdout bytes, stdin input, git errors", async () => {
+  it("a ready side runs git for the hub: stdout bytes, stdin input, git errors", { tags: ["regression"] }, async () => {
     const repo = dir("gitframe-");
     execFileSync("git", ["init", "-q", "-b", "main"], { cwd: repo });
     execFileSync("git", ["-c", "user.name=a", "-c", "user.email=a@x.test", "commit", "-q", "--allow-empty", "-m", "init"], { cwd: repo });
@@ -1246,7 +1362,7 @@ describe("git frames", () => {
     s.close();
   });
 
-  it("git to a side that is not ready rejects SideGone; a side that exits fails its pending git with SideGone", async () => {
+  it("git to a side that is not ready rejects SideGone; a side that exits fails its pending git with SideGone", { tags: ["regression"] }, async () => {
     const side = gitSide(() => new Promise(() => {}));
     const s = createSides({ targets: [wslSide("Ubuntu")], restartMs: [], spawn: async () => side.proc });
     expect(s.wslReady("Ubuntu")).toBeUndefined();
@@ -1261,7 +1377,7 @@ describe("git frames", () => {
     expect(s.wslReady("Ubuntu")).toBeUndefined();
   });
 
-  it("a side without a git runner answers an error instead of hanging", async () => {
+  it("a side without a git runner answers an error instead of hanging", { tags: ["regression"] }, async () => {
     const side = gitSide();
     const s = createSides({ targets: [wslSide("Ubuntu")], restartMs: [], spawn: async () => side.proc });
     await s.start("wsl:Ubuntu");

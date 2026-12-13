@@ -15,6 +15,8 @@ export type FakeDaemon = {
   replies: Record<string, unknown | ((req: Req) => unknown)>;
   /** Server messages pushed once the connection is open, in order. */
   events?: ServerMessage[];
+  /** Hold the connection in this status instead of opening it (the badge and pairing states); no event is pushed. */
+  status?: Exclude<Parameters<NonNullable<Opts["onStatus"]>>[0], "connected">;
 };
 
 let data: FakeDaemon | undefined;
@@ -30,7 +32,7 @@ export function useFakeDaemon(d: FakeDaemon): void {
 
 export function connect(opts: Opts): Client {
   if (!data) throw new Error("fake daemon: call useFakeDaemon() before the app connects");
-  const { replies, events = [] } = data;
+  const { replies, events = [], status } = data;
   const warned = new Set<string>();
   const fs = new Set<(m: Extract<ServerMessage, { type: "fs.changed" }>) => void>();
   const terminal = new Set<(m: Extract<ServerMessage, { type: "terminal.output" | "terminal.exit" }>) => void>();
@@ -41,6 +43,7 @@ export function connect(opts: Opts): Client {
     if (m.type === "terminal.output" || m.type === "terminal.exit") return terminal.forEach((l) => l(m));
     if (m.type === "sessions.changed") return opts.onSessionsChanged?.(m);
     if (m.type === "plan_usage") return opts.onPlanUsage?.(m.usage);
+    if (m.type === "account_usage") return opts.onAccountUsage?.(m.key, m.usage);
     if (m.type === "settings_changed") return opts.onSettingsChanged?.(m);
     if (m.type === "opencode.providersChanged") return opts.onProvidersChanged?.("opencode");
     if (m.type === "config.changed") return opts.onConfigChanged?.(m);
@@ -50,6 +53,11 @@ export function connect(opts: Opts): Client {
   };
 
   queueMicrotask(() => {
+    if (status) {
+      opts.onStatus?.(status);
+      setTimeout(markEmitted, 200);
+      return;
+    }
     opts.onStatus?.("connected");
     opts.onOpen?.(undefined);
     // After the app's startup requests, so an event lands on a subscribed view.
@@ -69,6 +77,9 @@ export function connect(opts: Opts): Client {
     },
     async search(): Promise<SessionsSearchResult> {
       return { scannedFiles: 0, scannedBytes: 0, ms: 0 };
+    },
+    async stream<T>(msg: unknown): Promise<T> {
+      return (this as unknown as { request(m: Req): Promise<T> }).request(msg as Req);
     },
     onFsChanged: (l) => (fs.add(l), () => void fs.delete(l)),
     onTerminal: (l) => (terminal.add(l), () => void terminal.delete(l)),

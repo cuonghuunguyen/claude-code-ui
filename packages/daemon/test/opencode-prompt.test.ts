@@ -1,21 +1,26 @@
+// @module-tag user-visible
+// @module-tag slow
 // OpenCode prompting over the daemon's WebSocket: a real daemon, the fake `opencode` binary, scripted turns cut from a real recording (fixtures/opencode/turn-*.json).
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type Part, type ServerMessage } from "@claude-ui/protocol";
+import { QUESTION_ANSWER, TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type Part, type ServerMessage } from "@claude-ui/protocol";
 import { createProjects } from "../src/projects.ts";
 import { createSettings } from "../src/settings.ts";
 import { createDaemon } from "../src/server.ts";
 import { mcpName, type Rule } from "../src/opencode-engine.ts";
+import { markdownStylePluginDir, markdownStyleSystem } from "../src/markdown-style.ts";
 import { visualizePluginDir, visualizeSystem } from "../src/visualize.ts";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { calls, fakeQuery } from "./fake-query.ts";
+import { DETACHED_RESULT } from "../src/coordinator-question.ts";
 
 const BIN = fileURLToPath(new URL("./fixtures/opencode/fake-opencode-bin.mjs", import.meta.url));
 const turn = (name: string) => fileURLToPath(new URL(`./fixtures/opencode/turn-${name}.json`, import.meta.url));
@@ -35,7 +40,7 @@ const cleanups: (() => void)[] = [];
 afterEach(() => cleanups.splice(0).forEach((c) => c()));
 
 type Boot = Awaited<ReturnType<typeof boot>>;
-async function boot(o: { script?: string[]; allowBypass?: boolean; data?: object; root?: string; env?: Record<string, string> } = {}) {
+async function boot(o: { script?: string[]; allowBypass?: boolean; data?: object; root?: string; env?: Record<string, string>; autoContinue?: { graceMs?: number; gapMs?: number; retryMs?: number } } = {}) {
   const root = o.root ?? realpathSync(mkdtempSync(join(tmpdir(), "ocp-")));
   const project = join(root, "project");
   mkdirSync(project, { recursive: true });
@@ -45,7 +50,7 @@ async function boot(o: { script?: string[]; allowBypass?: boolean; data?: object
   const env: Record<string, string> = { FAKE_OPENCODE_LOG: logFile, FAKE_OPENCODE_DATA: dataFile, FAKE_OPENCODE_SCRIPT: (o.script ?? []).map(turn).join(","), ...o.env };
   // Terminal access (GH-709) attaches a second MCP server to every session: off here; "OpenCode claude-ui tools" turns it on.
   const appSettings = createSettings();
-  appSettings.set({ terminalAccess: { enabled: false }, inlineTask: { enabled: false } } as never);
+  appSettings.set({ terminalAccess: { enabled: false }, inlineTask: { enabled: false }, fork: { enabled: false } } as never);
   const http = createDaemon({
     webRoot: root,
     roots: [root],
@@ -61,6 +66,9 @@ async function boot(o: { script?: string[]; allowBypass?: boolean; data?: object
     claudeDir: join(root, "claude"),
     projectsDir: join(root, "claude", "projects"),
     uploadSweepMs: 0,
+    autoContinue: o.autoContinue,
+    // No transcript scan of the real ~/.claude (history defaults to the SDK's, which ignores projectsDir): on a machine with many projects every session.list scanned thousands of folders and the tests timed out under load.
+    history: { listSessions: (async () => []) as never, getSessionInfo: (async () => undefined) as never, getSessionMessages: (async () => []) as never },
     allowBypass: o.allowBypass,
     // session.list budget: no wait for the model list (fakeQuery has none) and a short wait for OpenCode, whose start (seconds under load) the helpers wait for themselves.
     modelListWaitMs: 0,
@@ -137,7 +145,23 @@ describe("OpenCode prompting", { timeout: TEST_MS }, () => {
     expect(sent.model).toBeUndefined();
   });
 
-  it("the visualize skill goes as `system` of a prompt while the setting is on, not when it is off", async () => {
+  it("an @<subagent> in a prompt adds an agent part with its offsets, the session agent stays; the agents part lists the subagents", async () => {
+    const d = await boot({ script: ["text", "text"] });
+    const s = await d.open();
+    await until(() => !!s.find("agents"));
+    expect(s.find("agents")!.subagents).toEqual([{ name: "general" }]);
+    await s.prompt("@general look");
+    await until(() => d.requests("POST", `/session/${s.id}/prompt_async`).length === 1);
+    await until(() => s.states().at(-1) === "idle" && !!s.find("turn_result"));
+    await s.prompt("plain @nobody");
+    await until(() => d.requests("POST", `/session/${s.id}/prompt_async`).length === 2);
+    const [first, second] = d.requests("POST", `/session/${s.id}/prompt_async`).map((r) => r.body);
+    expect(first).toMatchObject({ agent: "build", parts: [{ type: "text", text: "@general look" }, { type: "agent", name: "general", source: { value: "@general", start: 0, end: 8 } }] });
+    expect(first.parts[1].id).toMatch(/^prt_/);
+    expect(second.parts.map((p: { type: string }) => p.type)).toEqual(["text"]);
+  });
+
+  it("the response format rule is always `system` of a prompt, the visualize skill is added while the setting is on", async () => {
     const d = await boot({ script: ["text", "text"] });
     const s = await d.open();
     await s.prompt("one");
@@ -147,8 +171,28 @@ describe("OpenCode prompting", { timeout: TEST_MS }, () => {
     await until(() => d.requests("POST", `/session/${s.id}/prompt_async`).length === 2);
     const [on, off] = d.requests("POST", `/session/${s.id}/prompt_async`).map((r) => r.body);
     expect(on.system).toEqual(expect.stringMatching(/\S/));
-    expect(on.system).toBe(visualizeSystem(visualizePluginDir()));
-    expect(off.system).toBeUndefined();
+    const rule = markdownStyleSystem(markdownStylePluginDir())!;
+    expect(on.system).toBe(`${rule}\n\n${visualizeSystem(visualizePluginDir(), "opencode")}`);
+    expect(off.system).toBe(rule);
+  });
+
+  it("/visualize sends the typed text plus a hidden directive part and the system text, never POST /command; with the setting off it is a plain prompt", { tags: ["regression"] }, async () => {
+    const d = await boot({ script: ["text", "text", "text"] });
+    const s = await d.open();
+    await s.prompt("/visualize draw x");
+    await until(() => !!s.find("turn_result"));
+    await s.prompt("/visualize");
+    await until(() => d.requests("POST", `/session/${s.id}/prompt_async`).length === 2);
+    await d.ok({ type: "settings.set", patch: { chat: { visualize: false } } });
+    await s.prompt("/visualize off");
+    await until(() => d.requests("POST", `/session/${s.id}/prompt_async`).length === 3);
+    const [a, bare, off] = d.requests("POST", `/session/${s.id}/prompt_async`).map((r) => r.body);
+    expect(a.parts).toMatchObject([{ type: "text", text: "/visualize draw x" }, { type: "text", text: "Answer this with a visualize fence: draw x", synthetic: true }]);
+    expect(a.system).toBe(`${markdownStyleSystem(markdownStylePluginDir())}\n\n${visualizeSystem(visualizePluginDir(), "opencode")}`);
+    expect(bare.parts[1]).toMatchObject({ synthetic: true, text: expect.stringContaining("last answer") });
+    expect(off.parts).toHaveLength(1);
+    expect(off.system).toBe(markdownStyleSystem(markdownStylePluginDir()));
+    expect(d.requests("POST", `/session/${s.id}/command`)).toHaveLength(0);
   });
 
   it("a Bash permission shows the Claude card input, the rule and noEdit; Allow replies once and the tool finishes", async () => {
@@ -193,6 +237,45 @@ describe("OpenCode prompting", { timeout: TEST_MS }, () => {
     expect(block.slice(block.findIndex((r) => r.pattern === "always") + 1)).toEqual([{ permission: "bash", pattern: "ls *", action: "allow" }]);
   });
 
+  it("a second Always allow sends only its own rule, not every earlier always rule again (GH-714)", async () => {
+    const d = await boot({ script: ["edit", "bash"] });
+    const s = await d.open();
+    const decide = async (prompt: string, tool: string) => {
+      await s.prompt(prompt);
+      await until(() => s.parts().some((p: any) => p.type === "permission_request" && p.tool === tool && !p.settled));
+      const req = lastOf(s.parts(), (p) => p.type === "permission_request" && p.tool === tool) as Extract<Part, { type: "permission_request" }>;
+      await d.ok({ type: "permission.respond", requestId: req.requestId, decision: "allow_always" });
+      await until(() => s.states().at(-1) === "idle" && !!s.find("turn_result"));
+    };
+    await decide("edit a.txt", "Edit");
+    await decide("run ls", "Bash");
+    const saves = d.requests("PATCH", `/session/${s.id}`).map((r) => r.body.permission as { permission: string; pattern: string; action: string }[]).filter((p) => p[0]!.pattern === "always");
+    expect(saves.at(-1)).toEqual([{ permission: "claude-ui", pattern: "always", action: "allow" }, { permission: "bash", pattern: "ls *", action: "allow" }]);
+  });
+
+  it("an Always allow whose save failed is forgotten: the next Always allow of the same call saves it again (GH-714)", async () => {
+    const d = await boot({ script: ["bash", "bash"] });
+    const s = await d.open();
+    const decide = async (prompt: string, failSave: boolean) => {
+      // The fixture's two turns ask with the same request id: wait for a new card update, not for any unsettled one.
+      const cards = () => s.parts().filter((p) => p.type === "permission_request").length;
+      const n = cards();
+      await s.prompt(prompt);
+      await until(() => cards() > n);
+      const req = lastOf(s.parts(), (p) => p.type === "permission_request" && p.tool === "Bash") as Extract<Part, { type: "permission_request" }>;
+      // Armed after the prompt's own block PATCH: the next PATCH is the save.
+      if (failSave) await d.fake("/__fail", { path: `PATCH /session/${s.id}` });
+      await d.ok({ type: "permission.respond", requestId: req.requestId, decision: "allow_always" });
+      await until(() => s.states().at(-1) === "idle" && !!s.find("turn_result"));
+    };
+    await decide("run ls", true);
+    await until(() => s.parts().some((p) => p.type === "notice" && p.id.includes("persist_failed")));
+    await decide("run ls again", false);
+    const saves = () => d.requests("PATCH", `/session/${s.id}`).map((r) => r.body.permission as { permission: string; pattern: string; action: string }[]).filter((p) => p[0]!.pattern === "always");
+    await until(() => saves().length === 2);
+    expect(saves().at(-1)).toEqual([{ permission: "claude-ui", pattern: "always", action: "allow" }, { permission: "bash", pattern: "ls *", action: "allow" }]);
+  });
+
   it("Allow always on an edit in Use OpenCode config replies always, saves edit * allow and keeps the mode (GH-705)", async () => {
     const d = await boot({ script: ["edit"] });
     const s = await d.open();
@@ -214,14 +297,17 @@ describe("OpenCode prompting", { timeout: TEST_MS }, () => {
       await s.prompt("edit a.txt");
       await until(() => !!s.find("permission_request"));
       await d.ok({ type: "permission.respond", requestId: s.find("permission_request")!.requestId, decision: "allow_always" });
-      await until(() => s.states().at(-1) === "idle" && !!s.find("turn_result") && d.requests("PATCH", `/session/${s.id}`).length > n);
+      // The persist PATCH (the first with an allow rule for edit) is the one to wait for: it is sent without being awaited, so the block PATCH of the prompt can satisfy a plain count and the persist then lands after the next mode change.
+      await until(() => s.states().at(-1) === "idle" && !!s.find("turn_result") && d.requests("PATCH", `/session/${s.id}`).slice(n).some((r) => (r.body.permission as { permission: string; pattern: string; action: string }[]).some((x) => x.permission === "edit" && x.pattern === "*" && x.action === "allow")));
     };
     const d = await boot({ script: ["edit"] });
     const s = await d.open();
     await allowAlways(d, s);
     expect(lastEdit(d, s.id)).toMatchObject({ action: "allow" });
     await d.ok({ type: "session.setPermissionMode", sessionId: s.id, mode: "plan" });
-    expect(lastEdit(d, s.id)).toMatchObject({ action: "deny" });
+    // The block the switch wrote (marker agent:plan).
+    const plan = d.requests("PATCH", `/session/${s.id}`).map((r) => r.body.permission as { permission: string; pattern: string; action: string }[]).find((p) => p.some((r) => r.pattern === "agent:plan"))!;
+    expect(plan.filter((r) => r.permission === "edit" && r.pattern === "*").at(-1)).toMatchObject({ action: "deny" });
     // docs denies edits: the saved rule is followed by that denial again.
     const d2 = await boot({ script: ["edit"] });
     const s2 = await d2.open();
@@ -230,6 +316,26 @@ describe("OpenCode prompting", { timeout: TEST_MS }, () => {
     // The fixture's turn runs as build, so a later block may follow: check the persist PATCH itself.
     const saved = d2.requests("PATCH", `/session/${s2.id}`).map((r) => r.body.permission as { permission: string; pattern: string; action: string }[]).find((p) => p[0]!.pattern === "always")!;
     expect(saved).toEqual([{ permission: "claude-ui", pattern: "always", action: "allow" }, { permission: "edit", pattern: "*", action: "allow" }, { permission: "claude-ui", pattern: "denials", action: "allow" }, { permission: "edit", pattern: "*", action: "deny" }]);
+  });
+
+  it("Don't ask: the block denies what would ask; a request that arrives anyway is rejected at once with no card, the tool card is denied and no needs-input", async () => {
+    const d = await boot({ script: ["bash-reject"], data: { agents: [{ name: "build", mode: "primary", permission: [{ permission: "read", pattern: "*.env", action: "ask" }] }] } });
+    const s = await d.open();
+    await d.ok({ type: "session.setPermissionMode", sessionId: s.id, mode: "dontAsk" });
+    expect(s.find("session_permission_mode")?.mode).toBe("dontAsk");
+    const block = d.requests("PATCH", `/session/${s.id}`).at(-1)!.body.permission as { permission: string; pattern: string; action: string }[];
+    expect(block[0]).toEqual({ permission: "claude-ui", pattern: "mode:dontAsk", action: "allow" });
+    expect(block.filter((r) => ["bash", "edit"].includes(r.permission))).toEqual([{ permission: "bash", pattern: "*", action: "deny" }, { permission: "edit", pattern: "*", action: "deny" }]);
+    expect(block.some((r) => r.action === "ask")).toBe(false);
+    // The agent's own ask rule is a deny here.
+    expect(block).toContainEqual({ permission: "read", pattern: "*.env", action: "deny" });
+    await s.prompt("run pwd");
+    await until(() => d.requests("POST", /\/permission\/.*\/reply/).length === 1);
+    expect(d.requests("POST", /\/permission\/.*\/reply/)[0]!.body).toEqual({ reply: "reject", message: expect.stringContaining("Don't ask") });
+    await until(() => s.states().at(-1) === "idle" && !!s.find("turn_result"));
+    expect(s.parts().some((p) => p.type === "permission_request")).toBe(false);
+    expect(s.states()).not.toContain("needs_input");
+    expect(s.parts().filter((p) => p.type === "tool_call").at(-1)).toMatchObject({ status: "denied" });
   });
 
   it("Deny with a message rejects with it, the card stays denied and the turn goes on; Deny without a message rejects and the turn ends", async () => {
@@ -276,6 +382,25 @@ describe("OpenCode prompting", { timeout: TEST_MS }, () => {
     expect(s.find("permission_request")).toMatchObject({ tool: "Bash", input: { command: "pwd" } });
   });
 
+  it("a coordinator's question (GH-851) is answered to OpenCode at once with the detached text; the card stays open; the user's answer goes to the session as a prompt, not to OpenCode's question", async () => {
+    const d = await boot({ script: ["question"] });
+    vi.spyOn(d.http.orchestration, "detachesQuestion").mockReturnValue(true);
+    const s = await d.open();
+    await s.prompt("ask me");
+    await until(() => !!s.find("question"));
+    const q = s.find("question")!;
+    expect(q).toMatchObject({ detached: true, settled: false });
+    await until(() => d.requests("POST", `/question/${q.requestId}/reply`).length > 0);
+    expect(d.requests("POST", `/question/${q.requestId}/reply`)[0]!.body).toEqual({ answers: [[DETACHED_RESULT]] });
+    // OpenCode's question.replied does not settle the card: the user has not answered.
+    await until(() => !!s.find("permission_request"));
+    expect(s.last(q.id)).toMatchObject({ settled: false });
+    await d.ok({ type: "question.respond", requestId: q.requestId, answers: { [q.questions[0]!.question]: "Blue" } });
+    expect(s.last(q.id)).toMatchObject({ settled: true, detached: true });
+    await until(() => d.requests("POST", `/session/${s.id}/prompt_async`).some((r) => JSON.stringify(r.body).includes(QUESTION_ANSWER)));
+    expect(d.requests("POST", `/question/${q.requestId}/reply`)).toHaveLength(1);
+  });
+
   it("Stop during a question rejects it and aborts; Stop mid-stream aborts, shows the interrupted marker and ends idle", async () => {
     const d = await boot({ script: ["question", "abort"] });
     const s = await d.open();
@@ -297,6 +422,44 @@ describe("OpenCode prompting", { timeout: TEST_MS }, () => {
     // A Stop is not an abort OpenCode did on its own: no warning, no reload of the folder.
     expect(abortNotices(s)).toHaveLength(0);
     expect(d.requests("POST", "/instance/dispose")).toHaveLength(0);
+  });
+
+  it("a question or permission OpenCode asks after Stop, before its abort ended the turn, is rejected at once: no card, nothing left pending; the next turn's ask shows", async () => {
+    const d = await boot({ script: ["abort", "question"], env: { FAKE_OPENCODE_ABORT_DELAY_MS: "1500" } });
+    const s = await d.open();
+    await s.prompt("long essay");
+    await until(() => s.parts().some((p) => p.type === "thinking"));
+    await d.ok({ type: "session.interrupt", sessionId: s.id });
+    // OpenCode's loop unwinds after the abort answered: its asks on the way still arrive.
+    await d.fake("/__emit", { directory: d.project, events: [{ type: "question.asked", properties: { id: "que_late", sessionID: s.id, questions: [{ question: "Q", header: "H", options: [{ label: "A", description: "" }] }] } }, { type: "permission.asked", properties: { id: "per_late", sessionID: s.id, permission: "bash", patterns: ["ls"] } }] });
+    await until(() => d.requests("POST", "/question/que_late/reject").length === 1 && d.requests("POST", "/permission/per_late/reply").length === 1);
+    expect(d.requests("POST", "/permission/per_late/reply")[0]!.body).toEqual({ reply: "reject" });
+    // A prompt sent at once, while the aborted turn still runs: it starts the next turn when that one ended; that turn's ask is the user's.
+    await s.prompt("ask me");
+    await until(() => !!s.find("question"));
+    // The stopped turn showed no card and never waited for input.
+    const stopped = s.parts().slice(0, s.parts().findIndex((p) => p.type === "turn_interrupted"));
+    expect(stopped.length).toBeGreaterThan(0);
+    expect(stopped.some((p) => p.type === "question" || p.type === "permission_request" || (p.type === "session_state" && (p as { state: string }).state === "needs_input"))).toBe(false);
+    const q = s.find("question")!;
+    expect(q).toMatchObject({ requestId: "que_1b7edd2ad001vvGXsFVXVXH1oa", settled: false });
+    expect(s.states().at(-1)).toBe("needs_input");
+    expect(d.requests("POST", `/question/${q.requestId}/reject`)).toHaveLength(0);
+  });
+
+  it("a prompt sent after Stop that waited 10 s for a stopped turn OpenCode has not ended yet is a turn of its own: its ask shows", async () => {
+    const d = await boot({ script: ["abort", "question"], env: { FAKE_OPENCODE_ABORT_DELAY_MS: "14000" } });
+    const s = await d.open();
+    await s.prompt("long essay");
+    await until(() => s.parts().some((p) => p.type === "thinking"));
+    await d.ok({ type: "session.interrupt", sessionId: s.id });
+    await s.prompt("ask me");
+    // The prompt goes out after TURN_END_WAIT_MS (10 s); the stopped turn ends in OpenCode at 14 s.
+    await until(() => !!s.find("question"), 13_000);
+    const q = s.find("question")!;
+    expect(q).toMatchObject({ requestId: "que_1b7edd2ad001vvGXsFVXVXH1oa", settled: false });
+    expect(s.states().at(-1)).toBe("needs_input");
+    expect(d.requests("POST", `/question/${q.requestId}/reject`)).toHaveLength(0);
   });
 
   it("a message sent right after Stop starts the next turn after the aborted one ended", async () => {
@@ -368,6 +531,55 @@ describe("OpenCode prompting", { timeout: TEST_MS }, () => {
     expect(s.parts().filter((p) => p.type === "user_text").map((p) => (p as { text: string }).text)).toEqual(["run ls"]);
   });
 
+  it("/clear (and /new, /reset) makes a new session with the model, mode, effort and agent; the old one keeps its history and logs session_cleared; it is refused while a turn runs, a failed create is a notice, /clear with text is a prompt", async () => {
+    const agents = [{ name: "build", mode: "primary", permission: [] }, { name: "docs", mode: "primary", permission: [{ permission: "edit", pattern: "*", action: "deny" }] }];
+    const d = await boot({ script: ["text", "text", "bash"], data: { agents }, env: { FAKE_OPENCODE_SESSION_FAIL_AFTER: "3", FAKE_OPENCODE_SESSION_CREATE_DELAY_MS: "400" } });
+    const s = await d.open();
+    const mode = (await d.ok({ type: "session.list" })).sessions.find((x: { id: string }) => x.id === s.id).permissionMode;
+    await d.ok({ type: "session.setModel", sessionId: s.id, model: "acme/x/y" });
+    await d.ok({ type: "session.setEffort", sessionId: s.id, effort: "high" });
+    await d.ok({ type: "session.setAgent", sessionId: s.id, agent: "docs" });
+    await s.prompt("one");
+    await until(() => !!s.find("turn_result") && s.states().at(-1) === "idle");
+    expect(await s.prompt("/clear")).toEqual({ local: true });
+    const heirId = (s.find("session_cleared") as { sessionId: string }).sessionId;
+    expect(heirId).not.toBe(s.id);
+    // The old session is untouched: its messages stay, no `/clear` prompt reached the model, no echo.
+    expect(s.parts().filter((p) => p.type === "user_text").map((p) => (p as { text: string }).text)).toEqual(["one"]);
+    expect(d.requests("POST", `/session/${s.id}/prompt_async`)).toHaveLength(1);
+    expect(s.states().at(-1)).toBe("idle");
+    const posts = d.requests("POST", "/session");
+    expect(posts).toHaveLength(2);
+    expect(posts[1]!.body.permission.map((r: { pattern: string }) => r.pattern)).toContain("agent:docs");
+    const listed = (await d.ok({ type: "session.list" })).sessions;
+    expect(listed.map((x: { id: string }) => x.id)).toEqual(expect.arrayContaining([s.id, heirId]));
+    expect(listed.find((x: { id: string }) => x.id === heirId)).toMatchObject({ model: "acme/x/y", effort: "high", agent: "docs", permissionMode: mode, engine: "opencode" });
+    expect(s.find("commands")!.commands.map((c) => c.name)).toContain("clear");
+    // /new and /reset are /clear; the failed third create (the fake refuses after three) is a notice and no hand-over.
+    expect(await s.prompt("/new")).toEqual({ local: true });
+    expect(s.parts().filter((p) => p.type === "session_cleared")).toHaveLength(2);
+    expect(await s.prompt("/reset")).toEqual({ local: true });
+    expect(s.parts().filter((p) => p.type === "session_cleared")).toHaveLength(2);
+    expect(s.find("notice", (p) => /^\/clear failed: .*create refused/.test(p.text))).toBeTruthy();
+    // While the heir is being made another prompt is refused (a turn here would run on a session the tabs leave).
+    const racing = s.prompt("/clear");
+    await new Promise((r) => setTimeout(r, 100));
+    expect(await s.prompt("hi from another tab")).toEqual({ local: true });
+    expect(s.find("notice", (p) => p.text.startsWith("Starting a new session"))).toBeTruthy();
+    await racing;
+    expect(s.parts().some((p) => p.type === "user_text" && p.text === "hi from another tab")).toBe(false);
+    // With text it is a plain prompt; while a turn runs /clear is refused.
+    await s.prompt("/clear now");
+    await until(() => s.parts().some((p) => p.type === "user_text" && p.text === "/clear now"));
+    await until(() => s.states().at(-1) === "idle" && !!s.find("turn_result", () => true));
+    await s.prompt("run ls");
+    await until(() => !!s.find("permission_request"));
+    const creates = d.requests("POST", "/session").length;
+    await s.prompt("/clear");
+    await until(() => !!s.find("notice", (p) => p.text === "Stop the turn first"));
+    expect(d.requests("POST", "/session")).toHaveLength(creates);
+  });
+
   it("/compact uses the chosen model", async () => {
     const d = await boot({ script: ["compact"] });
     const s = await d.open();
@@ -408,24 +620,30 @@ describe("OpenCode prompting", { timeout: TEST_MS }, () => {
     await until(() => s.parts().some((p) => p.type === "notice" && p.id.startsWith(`${s.id}:shell_failed:`)) && s.states().at(-1) === "idle");
   });
 
-  it("modes: the plan mode is the plan agent; auto, dontAsk and (without the flag) bypass are refused; leaving plan through OpenCode returns to build", async () => {
+  it("modes: the plan mode is the plan agent; auto and (without the flag) bypass are refused; leaving plan through OpenCode returns to build", async () => {
     const d = await boot({ script: ["text"] });
     const s = await d.open();
     const flat = (rules: { permission: string; pattern: string; action: string }[]) => rules.map((r) => `${r.permission}:${r.pattern}:${r.action}`);
     expect(flat(d.requests("POST", "/session")[0]!.body.permission)).toEqual(["claude-ui:mode:config:allow", "claude-ui:agent:build:allow", "claude-ui-*:*:deny", "orchestration-*:*:deny", "claude-ui:always:allow"]);
-    expect((await d.ok({ type: "session.subscribe", sessionId: s.id, sinceSeq: 0 })).session).toMatchObject({ permissionMode: "config", permissionModes: ["config", "default", "acceptEdits"] });
-    for (const mode of ["auto", "dontAsk", "bypassPermissions"]) expect(await d.request({ type: "session.setPermissionMode", sessionId: s.id, mode })).toMatchObject({ type: "error" });
+    expect((await d.ok({ type: "session.subscribe", sessionId: s.id, sinceSeq: 0 })).session).toMatchObject({ permissionMode: "config", permissionModes: ["config", "default", "acceptEdits", "dontAsk"] });
+    for (const mode of ["auto", "bypassPermissions"]) expect(await d.request({ type: "session.setPermissionMode", sessionId: s.id, mode })).toMatchObject({ type: "error" });
+    const switchedAt = Date.now();
     const reply = await d.ok({ type: "session.setPermissionMode", sessionId: s.id, mode: "plan" });
     expect(reply.session).toMatchObject({ permissionMode: "config", agent: "plan" });
     expect(flat(d.requests("PATCH", `/session/${s.id}`).at(-1)!.body.permission)).toEqual(["claude-ui:mode:config:allow", "claude-ui:agent:plan:allow", "edit:*:deny", "edit:.opencode/plans/*.md:allow", "edit:*:deny", "edit:.opencode/plans/*.md:allow", "claude-ui-*:*:deny", "orchestration-*:*:deny", "claude-ui:always:allow"]);
     await s.prompt("plan it");
     await until(() => s.states().at(-1) === "idle" && !!s.find("turn_result"));
     expect(d.requests("POST", `/session/${s.id}/prompt_async`)[0]!.body.agent).toBe("plan");
-    // plan_exit "Yes": OpenCode writes a user message of the build agent.
     const patches = d.requests("PATCH", `/session/${s.id}`).length;
-    const buildMessage = (id: string) => ({ type: "message.updated", properties: { sessionID: s.id, info: { id, role: "user", agent: "build", sessionID: s.id } } });
-    // OpenCode repeats message.updated: one block only.
-    await d.fake("/__emit", { events: [buildMessage("msg_fromtui"), buildMessage("msg_fromtui")] });
+    const buildMessage = (id: string, created: number) => ({ type: "message.updated", properties: { sessionID: s.id, info: { id, role: "user", agent: "build", sessionID: s.id, time: { created } } } });
+    // A late update of a user message written before the switch (OpenCode adds its summary after the turn): the switch to plan stays (GH-905).
+    await d.fake("/__emit", { events: [buildMessage("msg_earlier", switchedAt - 1000)] });
+    await new Promise((r) => setTimeout(r, 300));
+    expect(d.requests("PATCH", `/session/${s.id}`)).toHaveLength(patches);
+    expect(s.find("session_agent")?.agent).toBe("plan");
+    // plan_exit "Yes": OpenCode writes a user message of the build agent. OpenCode repeats message.updated: one block only.
+    const now = Date.now();
+    await d.fake("/__emit", { events: [buildMessage("msg_fromtui", now), buildMessage("msg_fromtui", now)] });
     await until(() => s.find("session_agent")?.agent === "build");
     await new Promise((r) => setTimeout(r, 300));
     expect(d.requests("PATCH", `/session/${s.id}`)).toHaveLength(patches + 1);
@@ -465,6 +683,36 @@ describe("OpenCode prompting", { timeout: TEST_MS }, () => {
     for (const agent of ["general", "title", "nope"]) expect(await d.request({ type: "session.setAgent", sessionId: s.id, agent })).toMatchObject({ type: "error" });
     const claude = (await d.ok({ type: "session.create", cwd: d.project })).session.id;
     expect(await d.request({ type: "session.setAgent", sessionId: claude, agent: "docs" })).toMatchObject({ type: "error" });
+  });
+
+  it("default agent: OpenCode's default_agent (a visible primary agent) is the agent a new session is created and prompted as, and the first in the list; the chosen agent wins; an invalid one falls back to build", async () => {
+    const d = await boot({ script: ["text", "text"], data: { config: { default_agent: "docs" } } });
+    const s = await d.open();
+    const created = (d.requests("POST", "/session")[0]!.body.permission as { permission: string; pattern: string }[]).filter((r) => r.permission === "claude-ui").map((r) => r.pattern);
+    expect(created).toContain("agent:docs");
+    await until(() => !!s.find("agents"));
+    expect(s.find("agents")!.agents.map((a) => a.name)).toEqual(["docs", "build", "plan"]);
+    expect((await d.ok({ type: "session.agents", cwd: d.project, engine: "opencode" })).agents.map((a: { name: string }) => a.name)).toEqual(["docs", "build", "plan"]);
+    expect((await d.ok({ type: "session.subscribe", sessionId: s.id, sinceSeq: 0 })).session.agent).toBe("docs");
+    const patches = d.requests("PATCH", `/session/${s.id}`).length;
+    await s.prompt("one");
+    await until(() => !!s.find("turn_result"));
+    expect(d.requests("POST", `/session/${s.id}/prompt_async`)[0]!.body.agent).toBe("docs");
+    // The block was written for docs at create: the first prompt writes no other one.
+    expect(d.requests("PATCH", `/session/${s.id}`)).toHaveLength(patches);
+    await d.ok({ type: "session.setAgent", sessionId: s.id, agent: "plan" });
+    await s.prompt("two");
+    await until(() => d.requests("POST", `/session/${s.id}/prompt_async`).length === 2);
+    expect(d.requests("POST", `/session/${s.id}/prompt_async`)[1]!.body.agent).toBe("plan");
+
+    // A default_agent that is no visible primary agent (a subagent, a hidden or unknown one) is ignored: build.
+    for (const bad of ["general", "title", "nope"]) {
+      const d2 = await boot({ script: ["text"], data: { config: { default_agent: bad } } });
+      const s2 = await d2.open();
+      await s2.prompt("hi");
+      await until(() => d2.requests("POST", `/session/${s2.id}/prompt_async`).length === 1);
+      expect(d2.requests("POST", `/session/${s2.id}/prompt_async`)[0]!.body.agent).toBe("build");
+    }
   });
 
   it("session.agents lists a folder's primary agents for the draft; Claude gets none", async () => {
@@ -708,7 +956,8 @@ describe("OpenCode prompting", { timeout: TEST_MS }, () => {
     await s.prompt("ask me");
     await until(() => !!s.find("question"));
     await d.ok({ type: "question.respond", requestId: s.find("question")!.requestId, answers: { [s.find("question")!.questions[0]!.question]: "Blue" } });
-    await until(() => !!s.find("subagent"));
+    // The call card first shows as pending, before OpenCode names the child session; the daemon knows the child (what Stop aborts) from the running update on.
+    await until(() => !!s.find("subagent", (p) => p.status === "running"));
     await d.ok({ type: "session.stopSubagent", sessionId: s.id, subagentId: s.find("subagent")!.id });
     // The abort POST is not awaited by session.stopSubagent: wait for it to arrive.
     await until(() => d.requests("POST", `/session/${s.id}_child/abort`).length > 0);
@@ -719,9 +968,9 @@ describe("OpenCode prompting", { timeout: TEST_MS }, () => {
     const d = await boot({ script: ["text"] });
     const s = await d.open();
     await until(() => !!s.find("commands"));
-    expect(s.find("commands")!.commands.map((c) => c.name)).toEqual(["compact", "undo", "redo", "init", "review", "fail"]);
-    expect(s.find("commands")!.commands[3]).toEqual({ name: "init", description: "guided AGENTS.md setup", argumentHint: "$ARGUMENTS" });
-    expect(s.find("commands")!.commands[4]).toMatchObject({ description: "", argumentHint: "" });
+    expect(s.find("commands")!.commands.map((c) => c.name)).toEqual(["compact", "undo", "redo", "clear", "visualize", "init", "review", "fail"]);
+    expect(s.find("commands")!.commands[5]).toEqual({ name: "init", description: "guided AGENTS.md setup", argumentHint: "$ARGUMENTS" });
+    expect(s.find("commands")!.commands[6]).toMatchObject({ description: "", argumentHint: "" });
     expect((await d.ok({ type: "session.commands", cwd: d.project, engine: "opencode" })).commands.map((c: { name: string }) => c.name)).toContain("review");
 
     await s.prompt("/review main");
@@ -857,15 +1106,12 @@ describe("OpenCode rewind", { timeout: TEST_MS }, () => {
     return { d, sub, parts, seen, streamRead, preview: (id: string) => d.ok({ type: "session.rewindPreview", sessionId: "ses_rw", userMessageId: id }), rewind: (id: string, mode: string) => d.request({ type: "session.rewind", sessionId: "ses_rw", userMessageId: id, mode }) };
   }
 
-  it("the preview sums the files of the message's turn and every later one; modes are both with files, conversation without", async () => {
+  it("the preview sums the files of the message's turn and every later one, counting only messages still shown after an earlier rewind; modes are both with files, conversation without", async () => {
     const r = await restored();
     expect(await r.preview("msg_u2")).toEqual({ filesChanged: ["a.ts", "b.ts"], insertions: 6, deletions: 1, conversation: true, modes: ["both"] });
     expect(await r.preview("msg_u4")).toEqual({ filesChanged: [], insertions: 0, deletions: 0, conversation: true, modes: ["conversation"] });
-  });
-
-  it("after an earlier rewind the preview counts only the messages still shown", async () => {
-    const r = await restored({ revert: "msg_u3" });
-    expect(await r.preview("msg_u1")).toEqual({ filesChanged: ["a.ts"], insertions: 2, deletions: 1, conversation: true, modes: ["both"] });
+    const r2 = await restored({ revert: "msg_u3" });
+    expect(await r2.preview("msg_u1")).toEqual({ filesChanged: ["a.ts"], insertions: 2, deletions: 1, conversation: true, modes: ["both"] });
   });
 
   it("rewind posts the revert, emits the rewind part and refuses a mode the preview does not offer", async () => {
@@ -897,10 +1143,11 @@ describe("OpenCode rewind", { timeout: TEST_MS }, () => {
     await r.streamRead();
     const run = (text: string) => r.d.ok({ type: "session.prompt", sessionId: "ses_rw", text });
     const reverts = () => r.d.requests("POST", "/session/ses_rw/revert").map((q) => q.body.messageID);
-    expect(await run("/undo")).toEqual({ local: true });
+    // The reply carries the undone prompt: the web puts it back into the prompt box.
+    expect(await run("/undo")).toEqual({ local: true, draft: { text: "four", images: [] } });
     await until(() => r.parts().some((p) => p.type === "rewind" && p.userMessageId === "msg_u4"));
     expect(reverts()).toEqual(["msg_u4"]);
-    await run("/undo");
+    expect(await run("/undo")).toEqual({ local: true, draft: { text: "three", images: [] } });
     await until(() => r.parts().some((p) => p.type === "rewind" && p.userMessageId === "msg_u3"));
     expect(reverts()).toEqual(["msg_u4", "msg_u3"]);
     // Redo moves the revert point to the next undone message: the messages before it are read again.
@@ -931,7 +1178,8 @@ describe("OpenCode rewind", { timeout: TEST_MS }, () => {
     const r = await restored({ revert: "msg_u1" });
     const run = (text: string) => r.d.ok({ type: "session.prompt", sessionId: "ses_rw", text });
     const notices = () => r.parts().filter((p) => p.type === "notice").map((p) => (p as { text: string }).text);
-    await run("/undo");
+    // Nothing to undo: a local reply without a draft.
+    expect(await run("/undo")).toEqual({ local: true });
     await until(() => notices().includes("Nothing to undo"));
     const busy = await restored({ busy: true });
     await busy.d.ok({ type: "session.prompt", sessionId: "ses_rw", text: "/undo" });
@@ -945,6 +1193,18 @@ describe("OpenCode rewind", { timeout: TEST_MS }, () => {
     const names = (r.seen().filter((p) => p.type === "commands").at(-1) as { commands: { name: string }[] }).commands.map((c) => c.name);
     expect(names.slice(0, 3)).toEqual(["compact", "undo", "redo"]);
     expect(names).toContain("review");
+  });
+
+  it("/visualize is listed while the setting is on, not when off, and not when OpenCode has its own (that one runs as a server command)", { tags: ["regression"] }, async () => {
+    const off = await boot({ script: [] });
+    await off.ok({ type: "settings.set", patch: { chat: { visualize: false } } });
+    expect((await off.ok({ type: "session.commands", cwd: off.project, engine: "opencode" })).commands.map((c: { name: string }) => c.name)).not.toContain("visualize");
+    const own = await boot({ script: ["text"], env: { FAKE_OPENCODE_OWN_VISUALIZE: "1" } });
+    const s = await own.open();
+    await until(() => !!s.find("commands"));
+    expect(s.find("commands")!.commands.filter((c) => c.name === "visualize")).toEqual([{ name: "visualize", description: "own", argumentHint: "" }]);
+    await s.prompt("/visualize x");
+    await until(() => own.requests("POST", `/session/${s.id}/command`).length === 1);
   });
 
   it("a revert made in OpenCode shows as a rewind; its unrevert brings the messages back", async () => {
@@ -980,11 +1240,11 @@ describe("OpenCode Aside and session management", { timeout: TEST_MS }, () => {
   const msg = (id: string, info: object) => ({ info: { id, sessionID: "ses_own", ...info }, parts: [] });
   const done = { role: "assistant", time: { created: 1, completed: 2 } };
   const link = (d: Boot, id: string) => JSON.parse(readFileSync(join(d.root, "sessions.json"), "utf8"))[id];
-  async function owned(messages: object[]) {
-    const root = realpathSync(mkdtempSync(join(tmpdir(), "ocp-")));
+  async function owned(messages: object[], o: { root?: string; env?: Record<string, string> } = {}) {
+    const root = o.root ?? realpathSync(mkdtempSync(join(tmpdir(), "ocp-")));
     const project = join(root, "project");
     mkdirSync(project, { recursive: true });
-    const d = await boot({ root, script: ["text"], data: { sessions: [row(project)], messages: { ses_own: messages } } });
+    const d = await boot({ root, script: ["text"], data: { sessions: [row(project)], messages: { ses_own: messages } }, env: o.env });
     await d.ok({ type: "settings.set", patch: { sessions: { engine: "opencode" } } });
     // The list answers with the Claude items while OpenCode is still starting (seconds under load): wait until the OpenCode session is in it.
     for (let i = 0; i < 2400; i++) {
@@ -1009,6 +1269,115 @@ describe("OpenCode Aside and session management", { timeout: TEST_MS }, () => {
     await until(() => d.requests("DELETE", `/session/${session.id}`).length > 0);
     expect(d.requests("DELETE", `/session/${session.id}`)).toHaveLength(1);
     expect((await d.ok({ type: "session.list" })).sessions.map((s: any) => s.id)).toEqual(["ses_own"]);
+  });
+
+  it("quick compact creates a session with the digest as a message that gets no reply and may read its files", async () => {
+    vi.stubEnv("XDG_CONFIG_HOME", mkdtempSync(join(tmpdir(), "qc-cfg-")));
+    try {
+      const d = await owned([{ ...msg("msg_u1", { role: "user" }), parts: [{ id: "p1", sessionID: "ses_own", messageID: "msg_u1", type: "text", text: "remember ZEBRA-7781" }] }, msg("msg_a1", done)]);
+      const r = await d.ok({ type: "session.quickCompact", sessionId: "ses_own" });
+      expect(r.session.id).not.toBe("ses_own");
+      const sent = d.requests("POST", `/session/${r.session.id}/message`);
+      expect(sent).toHaveLength(1);
+      expect(sent[0]!.body.noReply).toBe(true);
+      expect(String(sent[0]!.body.parts[0].text)).toContain("source=ses_own");
+      const created = d.requests("POST", "/session").at(-1)!.body.permission;
+      expect(created).toContainEqual(expect.objectContaining({ permission: "external_directory", action: "allow" }));
+      expect(d.requests("POST", `/session/${r.session.id}/prompt_async`)).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  describe("quick compact in place on OpenCode 1.19 (opencode.db written while the server runs)", () => {
+    // OpenCode ids sort by time (opencode-id.ts): the history is older than the rows the compact writes.
+    const U = "msg_000000000001AAAAAAAAAAAAAA";
+    const A = "msg_000000000002AAAAAAAAAAAAAA";
+    // The layout of OpenCode 1.19.5's tables (development-docs GH-1019 oc1-probe); `extra` adds a column OpenCode does not have.
+    const database = (dir: string, project: string, extra = "") => {
+      mkdirSync(dir, { recursive: true });
+      const db = new DatabaseSync(join(dir, "opencode.db"));
+      db.exec(`CREATE TABLE session (id text PRIMARY KEY, project_id text NOT NULL, directory text NOT NULL, title text NOT NULL, revert text, time_created integer NOT NULL, time_updated integer NOT NULL, time_compacting integer);
+        CREATE TABLE message (id text PRIMARY KEY, session_id text NOT NULL, time_created integer NOT NULL, time_updated integer NOT NULL, data text NOT NULL${extra});
+        CREATE TABLE part (id text PRIMARY KEY, message_id text NOT NULL, session_id text NOT NULL, time_created integer NOT NULL, time_updated integer NOT NULL, data text NOT NULL);`);
+      db.prepare("INSERT INTO session VALUES ('ses_own', 'global', ?, 'Owner', NULL, 1, 2, NULL)").run(project);
+      const user = { role: "user", time: { created: 1 }, agent: "build", model: { providerID: "deepseek", modelID: "deepseek-flash" } };
+      const assistant = { role: "assistant", parentID: U, mode: "build", agent: "build", path: { cwd: project, root: project }, providerID: "deepseek", modelID: "deepseek-flash", time: { created: 1, completed: 2 }, finish: "stop" };
+      const ins = db.prepare(`INSERT INTO message (id, session_id, time_created, time_updated, data${extra ? ", extra" : ""}) VALUES (?, 'ses_own', ?, ?, ?${extra ? ", ''" : ""})`);
+      ins.run(U, 1, 1, JSON.stringify(user));
+      ins.run(A, 2, 2, JSON.stringify(assistant));
+      db.close();
+      return join(dir, "opencode.db");
+    };
+    const history = [{ ...msg(U, { role: "user" }), parts: [{ id: "p1", sessionID: "ses_own", messageID: U, type: "text", text: "remember ZEBRA-7781" }] }, msg(A, done)];
+    const setup = async (extra = "", messages: object[] = history) => {
+      const root = realpathSync(mkdtempSync(join(tmpdir(), "ocp-")));
+      const file = database(join(root, "oc-data"), join(root, "project"), extra);
+      const d = await owned(messages, { root, env: { FAKE_OPENCODE_VERSION: "1.19.5", FAKE_OPENCODE_DATA_DIR: join(root, "oc-data") } });
+      await d.ok({ type: "session.subscribe", sessionId: "ses_own", sinceSeq: 0 });
+      return { d, file };
+    };
+
+    it("keeps the session id, writes the user compaction marker and the summary message after the history, and shows the digest card", async () => {
+      vi.stubEnv("XDG_CONFIG_HOME", mkdtempSync(join(tmpdir(), "qc-cfg-")));
+      try {
+        const { d, file } = await setup();
+        const r = await d.ok({ type: "session.quickCompact", sessionId: "ses_own" });
+        expect(r.session.id).toBe("ses_own");
+        expect(r.fallback).toBeUndefined();
+        expect(d.requests("POST", "/session")).toEqual([]);
+        const db = new DatabaseSync(file, { readOnly: true });
+        const rows = db.prepare("SELECT id, data FROM message WHERE session_id = 'ses_own' ORDER BY time_created, id").all() as { id: string; data: string }[];
+        const parts = db.prepare("SELECT message_id, data FROM part WHERE session_id = 'ses_own' ORDER BY id").all() as { message_id: string; data: string }[];
+        db.close();
+        expect(rows.map((m) => m.id).slice(0, 2)).toEqual([U, A]);
+        const [user, summary] = rows.slice(2).map((m) => ({ id: m.id, ...JSON.parse(m.data) }));
+        expect(user).toMatchObject({ role: "user", agent: "build", model: { providerID: "deepseek", modelID: "deepseek-flash" } });
+        expect(summary).toMatchObject({ role: "assistant", parentID: user.id, summary: true, finish: "stop", mode: "build", providerID: "deepseek", modelID: "deepseek-flash" });
+        expect(summary.time.created).toBeGreaterThan(user.time.created);
+        expect(parts.map((p) => [p.message_id, JSON.parse(p.data).type])).toEqual([[user.id, "compaction"], [summary.id, "text"]]);
+        const digest = JSON.parse(parts[1]!.data).text as string;
+        expect(digest).toMatch(/^\[claude-ui quick compact\] source=ses_own/);
+        const card = d.inbox.filter((m: any) => m.type === "event" && m.sessionId === "ses_own" && m.part.type === "compaction").at(-1) as any;
+        expect(card.part).toMatchObject({ trigger: "manual", summary: digest });
+        // The session may read the digest's files: the allow rule for the quick-compact folder is saved on it.
+        await until(() => d.requests("PATCH", "/session/ses_own").some((r) => JSON.stringify(r.body.permission ?? []).includes("quick-compact")));
+        const saved = d.requests("PATCH", "/session/ses_own").flatMap((r) => r.body.permission ?? []);
+        expect(saved).toContainEqual(expect.objectContaining({ permission: "external_directory", pattern: expect.stringMatching(/quick-compact[\\/]\*$/), action: "allow" }));
+        // Every tab saw the queue lock open and close.
+        expect(d.inbox.filter((m: any) => m.type === "event" && m.sessionId === "ses_own" && m.part.type === "quick_compact").map((m: any) => m.part.running)).toEqual([true, false]);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
+    it("a table layout it was not checked on writes nothing and makes a new session, saying why", async () => {
+      vi.stubEnv("XDG_CONFIG_HOME", mkdtempSync(join(tmpdir(), "qc-cfg-")));
+      try {
+        const { d, file } = await setup(", extra text NOT NULL");
+        const r = await d.ok({ type: "session.quickCompact", sessionId: "ses_own" });
+        expect(r.session.id).not.toBe("ses_own");
+        expect(r.fallback).toContain("message table");
+        const db = new DatabaseSync(file, { readOnly: true });
+        expect((db.prepare("SELECT count(*) AS n FROM message").get() as { n: number }).n).toBe(2);
+        db.close();
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
+    it("a layout it was not checked on while a background subagent runs refuses: no confirm was asked, a new session would leave the task reporting here", async () => {
+      vi.stubEnv("XDG_CONFIG_HOME", mkdtempSync(join(tmpdir(), "qc-cfg-")));
+      try {
+        const bg = { type: "tool", callID: "call_bg", tool: "task", state: { status: "completed", input: { description: "dig", prompt: "p", subagent_type: "general" }, metadata: { sessionId: "ses_kid", background: true }, time: { start: 1, end: 1 } } };
+        const working = [history[0], { ...history[1], parts: [{ id: "p2", sessionID: "ses_own", messageID: A, ...bg }] }];
+        const { d } = await setup(", extra text NOT NULL", working as object[]);
+        expect(await d.request({ type: "session.quickCompact", sessionId: "ses_own" })).toMatchObject({ type: "error", code: "quick_compact_busy", message: expect.stringContaining("Background task running") });
+        expect(d.requests("POST", "/session")).toEqual([]);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
   });
 
   it("a running owner turn is forked before its unfinished assistant message", async () => {
@@ -1048,6 +1417,38 @@ describe("OpenCode Aside and session management", { timeout: TEST_MS }, () => {
     const { session } = await d.ok({ type: "aside.open", sessionId: "ses_own", text: "q" });
     await d.ok({ type: "aside.keep", sessionId: session.id });
     expect(link(d, session.id).ownerId).toBeUndefined();
+  });
+
+  it.each([
+    ["the fork of a Fork run", "ses_forked", "call_fork", "fork", { description: "map it", prompt: "go" }, { forkOf: { sessionId: "ses_own", callId: "call_fork", prefix: 1 } }],
+    ["an inline task's session (a child session OpenCode may list)", "ses_inline", "call_inline", "inline_task", { prompt: "find foo" }, { inlineOf: { sessionId: "ses_own", callId: "call_inline" } }],
+  ])("%s is hidden from the list but its link stays; the parent restores the call's steps from it; deleting the parent deletes it", async (_n, child, callID, tool, input, saved) => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "ocp-")));
+    const project = join(root, "project");
+    mkdirSync(project, { recursive: true });
+    const text = (id: string, mid: string, t: string, sid = "ses_own") => ({ id, type: "text", messageID: mid, sessionID: sid, text: t, time: { start: 1, end: 2 } });
+    const call = { id: "prt_c", type: "tool", messageID: "msg_a1", callID, tool: `claude-ui-abcdefghij_${tool}`, state: { status: "completed", input, output: "{}", time: { start: 1, end: 2 } } };
+    const messages = {
+      ses_own: [{ info: { id: "msg_u1", sessionID: "ses_own", role: "user" }, parts: [text("prt_u1", "msg_u1", "dig in")] }, { info: { id: "msg_a1", sessionID: "ses_own", ...done }, parts: [call] }],
+      [child]: [{ info: { id: "msg_c1", sessionID: child, role: "user" }, parts: [text("prt_c1", "msg_c1", "dig in", child)] }, { info: { id: "msg_c2", sessionID: child, ...done }, parts: [text("prt_c2", "msg_c2", "the answer", child)] }],
+    };
+    // An entry older than the prune grace period: it stays only because the list knows the child's id.
+    writeFileSync(join(root, "sessions.json"), JSON.stringify({ [child]: { ...saved, saved: 1 } }));
+    const d = await boot({ root, script: ["text"], data: { sessions: [row(project), row(project, child)], messages } });
+    await d.ok({ type: "settings.set", patch: { sessions: { engine: "opencode" } } });
+    for (let i = 0; i < 2400; i++) {
+      if ((await d.ok({ type: "session.list" })).sessions.some((x: { id: string }) => x.id === "ses_own")) break;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    expect((await d.ok({ type: "session.list" })).sessions.map((s: any) => s.id)).toEqual(["ses_own"]);
+    expect(link(d, child)).toMatchObject(saved);
+    await d.ok({ type: "session.subscribe", sessionId: "ses_own", sinceSeq: 0 });
+    const parts = d.inbox.filter((m): m is Extract<ServerMessage, { type: "event" }> => m.type === "event" && m.sessionId === "ses_own").map((m) => m.part);
+    // a part is emitted again at a resync (same id replaces)
+    expect(new Set(parts.filter((p) => p.parentId === callID).map((p) => `${p.id}:${p.type === "assistant_text" && p.text}`))).toEqual(new Set(["prt_c2:the answer"]));
+    await d.ok({ type: "session.delete", sessionId: "ses_own" });
+    expect(d.requests("DELETE", `/session/${child}`)).toHaveLength(1);
+    expect(link(d, child)).toBeUndefined();
   });
 
   it("rename, archive, unarchive and delete go to OpenCode", async () => {
@@ -1103,6 +1504,32 @@ describe("OpenCode orchestration", { timeout: TEST_MS }, () => {
     // OpenCode connects again (restart, dispose): a new initialize replaces the MCP session.
     const again = await mcpClient(body.config.url, bearer);
     expect(json(await again.callTool({ name: "worker_list", arguments: {} })).workers).toHaveLength(1);
+  });
+
+  it("/clear in a coordinator: the workers and the tools go to the new session; the old session's tools connection is dropped and a prompt there makes a fresh one that sees no workers", async () => {
+    const d = await boot({ script: ["text"] });
+    await on(d);
+    const s = await d.open();
+    const first = await attached(d, s.id);
+    const old = await mcpClient(first.config.url, first.config.headers.authorization);
+    const w = json(await old.callTool({ name: "worker_start", arguments: { name: "w1", cwd: d.project, prompt: "do it" } }));
+    expect(await s.prompt("/clear")).toEqual({ local: true });
+    const heir = (s.find("session_cleared") as { sessionId: string }).sessionId;
+    // The heir's tools list the worker.
+    const hb = await attached(d, heir);
+    const heirClient = await mcpClient(hb.config.url, hb.config.headers.authorization);
+    expect(json(await heirClient.callTool({ name: "worker_list", arguments: {} })).workers.map((x: any) => x.sessionId)).toEqual([w.sessionId]);
+    // The old session's connection left OpenCode and its route is gone: it no longer acts for the heir.
+    await until(() => d.requests("POST", `/mcp/${mcpName(s.id)}/disconnect`).length === 1);
+    await expect(old.callTool({ name: "worker_list", arguments: {} })).rejects.toThrow();
+    // A prompt on the old session attaches again, on a binding of its own: no workers.
+    await s.prompt("hi");
+    await until(() => d.requests("POST", "/mcp").filter((r) => r.body.name === mcpName(s.id)).length === 2);
+    const again = d.requests("POST", "/mcp").filter((r) => r.body.name === mcpName(s.id))[1]!.body;
+    expect(again.config.headers.authorization).not.toBe(first.config.headers.authorization);
+    const fresh = await mcpClient(again.config.url, again.config.headers.authorization);
+    expect(json(await fresh.callTool({ name: "worker_list", arguments: {} })).workers).toEqual([]);
+    expect(json(await heirClient.callTool({ name: "worker_list", arguments: {} })).workers).toHaveLength(1);
   });
 
   it("with a slow MCP load the attach waits instead of timing out: no warning, the server is attached before the prompt, the turn gets its reply (GH-681)", async () => {
@@ -1565,6 +1992,8 @@ describe("OpenCode: Stop, shared list reads, reload after a busy folder, slow pr
     const ids = ["la", "lb", "lc", "ld"];
     for (const reqId of ids) d.ws.send(JSON.stringify({ type: "session.list", reqId }));
     await until(() => ids.every((id) => d.inbox.some((m) => m.type === "reply" && m.reqId === id)), 25_000);
+    // The lists may answer before OpenCode has started (their wait is bounded): the read is logged once the server is up.
+    await until(() => d.requests("GET", "/session").length > 0, 25_000);
     expect(d.requests("GET", "/session")).toHaveLength(1);
     await until(() => changed() > before, 15_000);
     await new Promise((r) => setTimeout(r, 1500));
@@ -2058,7 +2487,7 @@ const status = (id: string, status: object) => ({ type: "session.status", proper
 const RETRY_3 = { type: "retry", attempt: 3, message: "Rate limit reached", next: 4102444800000 };
 
 describe("OpenCode retry and model errors (GH-683)", { timeout: 30_000 }, () => {
-  it("a retry shows model_retry with attempt, reason and next; the next busy clears it; the reply ends the turn without a warning", async () => {
+  it("a retry shows model_retry with attempt, reason and next, plus an OpenCode action's https link as retry.action; the next busy clears it; the reply ends the turn without a warning", async () => {
     const d = await boot({ script: ["retry"] });
     const s = await d.open();
     await s.prompt("hi");
@@ -2066,6 +2495,30 @@ describe("OpenCode retry and model errors (GH-683)", { timeout: 30_000 }, () => 
     expect(retries(s)).toEqual([{ attempt: 1, message: "Rate limit reached for m1", next: 4102444800000 }, null]);
     expect(s.parts().some((p) => p.type === "notice")).toBe(false);
     expect(s.find("turn_result")).toMatchObject({ isError: false });
+
+    const d2 = await boot({ script: ["retry-action"] });
+    const s2 = await d2.open();
+    await s2.prompt("hi");
+    await until(() => !!s2.find("turn_result") && s2.states().at(-1) === "idle");
+    expect(retries(s2)[0]).toEqual({ attempt: 1, message: "Free usage exceeded, subscribe to Go", next: 4102444800000, action: { label: "subscribe", link: "https://opencode.ai/go", title: "Free limit reached" } });
+  });
+
+  it("the Go action drops the trailing link of the reason; an action without an https link is dropped", async () => {
+    const d = await boot();
+    const s = await d.open();
+    const go = "https://opencode.ai/workspace/wrk_test/go";
+    const msg = `5-hour usage limit reached. It will reset in 1 minute - ${go}`;
+    await d.fake("/__emit", { events: [status(s.id, { type: "busy" }), status(s.id, { ...RETRY_3, message: msg, action: { title: "Go limit reached", label: "open settings", link: go } })] });
+    await until(() => !!retries(s).at(-1));
+    expect(retries(s).at(-1)).toMatchObject({ message: "5-hour usage limit reached. It will reset in 1 minute", action: { label: "open settings", link: go, title: "Go limit reached" } });
+    const bad: { label: string; link?: string }[] = [{ label: "x", link: "javascript:alert(1)" }, { label: "x", link: "http://opencode.ai/go" }, { label: "x" }];
+    for (const [i, action] of bad.entries()) {
+      const attempt = 4 + i;
+      await d.fake("/__emit", { events: [status(s.id, { ...RETRY_3, attempt, message: `Limit - ${action.link ?? ""}`, action })] });
+      await until(() => retries(s).at(-1)?.attempt === attempt);
+      expect(retries(s).at(-1)).toMatchObject({ message: `Limit - ${action.link ?? ""}`.trim() });
+      expect(retries(s).at(-1)).not.toHaveProperty("action");
+    }
   });
 
   it("a turn that fails after its retries ends with one error notice of its own, after its prompt; a second failing turn has its own; retry state cleared", async () => {
@@ -2108,7 +2561,7 @@ describe("OpenCode retry and model errors (GH-683)", { timeout: 30_000 }, () => 
     expect(errorNotices(s)).toHaveLength(1);
     const text = errorNotices(s)[0]!.text;
     expect(text).toContain("stub/nope");
-    expect(text).toContain("Settings › OpenCode");
+    expect(text).toContain("Settings › Engines › OpenCode");
     expect(text).not.toContain("    at ");
     expect(s.parts().filter((p) => p.type === "notice")).toHaveLength(1);
     expect(s.find("turn_result")).toMatchObject({ isError: true });
@@ -2124,24 +2577,13 @@ describe("OpenCode retry and model errors (GH-683)", { timeout: 30_000 }, () => 
     expect(errorNotices(s).at(-1)!.text).toMatch(/stub\/m1.*not available.*HTTP 404/);
   });
 
-  it("Stop during a retry clears the retry state and ends interrupted", async () => {
-    const d = await boot();
-    const s = await d.open();
-    await d.fake("/__emit", { events: [status(s.id, { type: "busy" }), status(s.id, RETRY_3)] });
-    await until(() => !!retries(s).at(-1));
-    expect(s.states().at(-1)).toBe("running");
-    await d.ok({ type: "session.interrupt", sessionId: s.id });
-    await until(() => s.states().at(-1) === "idle");
-    expect(retries(s).at(-1)).toBeNull();
-    expect(s.parts().filter((p) => p.type === "turn_interrupted")).toHaveLength(1);
-  });
-
   it("Stop during the retry wait ends interrupted (one marker, no result) although OpenCode sends no abort error", async () => {
     const d = await boot();
     const s = await d.open();
     await d.fake("/__emit", { events: [status(s.id, { type: "busy" }), status(s.id, RETRY_3)] });
     await d.fake("/__status", { sessionId: s.id, status: RETRY_3 });
     await until(() => !!retries(s).at(-1));
+    expect(s.states().at(-1)).toBe("running");
     await d.ok({ type: "session.interrupt", sessionId: s.id });
     await until(() => s.states().at(-1) === "idle");
     await new Promise((r) => setTimeout(r, 300));
@@ -2167,19 +2609,26 @@ describe("OpenCode retry and model errors (GH-683)", { timeout: 30_000 }, () => 
     expect(retries(s).at(-1)).toMatchObject({ attempt: 3 });
   });
 
-  it("a session restored while OpenCode retries is running with its retry state", async () => {
+  it.each([
+    ["with its retry state", { type: "retry", attempt: 2, message: "Rate limit reached", next: 4102444800000 }, { attempt: 2, message: "Rate limit reached" }],
+    [
+      "with an action shows the action link",
+      { type: "retry", attempt: 1, message: "Free usage exceeded, subscribe to Go", next: 4102444800000, action: { reason: "free_tier_limit", title: "Free limit reached", label: "subscribe", link: "https://opencode.ai/go" } },
+      { action: { label: "subscribe", link: "https://opencode.ai/go", title: "Free limit reached" } },
+    ],
+  ])("a session restored while OpenCode retries is running %s", async (_name, retryStatus, expectedRetry) => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "ocp-")));
     const project = join(root, "project");
     mkdirSync(project, { recursive: true });
     const row = { id: "ses_retry", slug: "r", projectID: "global", directory: project, title: "Retrying", version: "1.19.5", time: { created: 1, updated: 2 } };
-    const d = await boot({ root, data: { sessions: [row], messages: { ses_retry: [] }, statuses: { ses_retry: { type: "retry", attempt: 2, message: "Rate limit reached", next: 4102444800000 } } } });
+    const d = await boot({ root, data: { sessions: [row], messages: { ses_retry: [] }, statuses: { ses_retry: retryStatus } } });
     await d.ok({ type: "settings.set", patch: { sessions: { engine: "opencode" } } });
     await d.ok({ type: "session.list" });
     const sub = await d.ok({ type: "session.subscribe", sessionId: "ses_retry", sinceSeq: 0 });
     expect(sub.session.state).toBe("running");
     await until(() => d.inbox.some((m) => m.type === "event" && m.part.type === "model_retry"));
     const last = d.inbox.filter((m): m is Extract<ServerMessage, { type: "event" }> => m.type === "event" && m.part.type === "model_retry").at(-1)!.part;
-    expect(last).toMatchObject({ retry: { attempt: 2, message: "Rate limit reached" } });
+    expect(last).toMatchObject({ retry: expectedRetry });
   });
 
   it("a failed prompt has a notice id per turn, so a second failure does not update the first", async () => {
@@ -2191,5 +2640,50 @@ describe("OpenCode retry and model errors (GH-683)", { timeout: 30_000 }, () => 
       await until(() => new Set(s.parts().filter((p) => p.type === "notice").map((p) => p.id)).size === n);
       await until(() => s.states().at(-1) === "idle");
     }
+  });
+});
+
+describe("OpenCode auto-continue after a provider limit (GH-973)", { timeout: 30_000 }, () => {
+  const prompts = (d: Boot, id: string) => d.requests("POST", `/session/${id}/prompt_async`).map((r) => (r.body.parts as { text?: string }[])?.[0]?.text);
+  const stops = (s: { parts: () => Part[] }) => s.parts().filter((p) => p.type === "limit_stop") as Extract<Part, { type: "limit_stop" }>[];
+  const acs = (s: { parts: () => Part[] }) => s.parts().filter((p) => p.type === "auto_continue") as Extract<Part, { type: "auto_continue" }>[];
+  const idle = (s: { find: (t: "turn_result") => unknown; states: () => string[] }) => until(() => !!s.find("turn_result") && s.states().at(-1) === "idle");
+
+  it("a 429 that ends the turn with a retry-after is a limit stop with the reset time, schedules a continue and sends it after the reset", async () => {
+    const d = await boot({ script: ["limit-fail", "text"], autoContinue: { graceMs: 0, gapMs: 100 } });
+    const s = await d.open();
+    const before = Date.now();
+    await s.prompt("hi");
+    await idle(s);
+    await until(() => stops(s).length > 0 && acs(s).some((a) => typeof a.at === "number"));
+    expect(stops(s)[0]).toMatchObject({ stopped: true, resetsAt: expect.any(Number) });
+    expect(stops(s)[0]!.resetsAt!).toBeGreaterThanOrEqual(before + 2000);
+    expect(stops(s)[0]!.resetsAt!).toBeLessThan(before + 10_000);
+    await until(() => prompts(d, s.id).length === 2, 12_000);
+    expect(prompts(d, s.id)).toEqual(["hi", "continue"]);
+  });
+
+  it("a usage limit without a reset time stops the turn for good: limit stop without resetsAt, nothing scheduled", async () => {
+    const d = await boot({ script: ["limit-free"] });
+    const s = await d.open();
+    await s.prompt("hi");
+    await idle(s);
+    await until(() => stops(s).length > 0);
+    expect(stops(s).at(-1)!.stopped).toBe(true);
+    expect(stops(s).at(-1)!.resetsAt).toBeUndefined();
+    await new Promise((r) => setTimeout(r, 300));
+    expect(acs(s).some((a) => typeof a.at === "number")).toBe(false);
+  });
+
+  it("Stop during the retry wait never schedules a continue", async () => {
+    const d = await boot({ autoContinue: { graceMs: 0, gapMs: 100 } });
+    const s = await d.open();
+    await d.fake("/__emit", { events: [status(s.id, { type: "busy" }), status(s.id, RETRY_3)] });
+    await d.fake("/__status", { sessionId: s.id, status: RETRY_3 });
+    await until(() => !!retries(s).at(-1));
+    await d.ok({ type: "session.interrupt", sessionId: s.id });
+    await until(() => s.states().at(-1) === "idle");
+    await new Promise((r) => setTimeout(r, 300));
+    expect(stops(s)).toEqual([]);
   });
 });

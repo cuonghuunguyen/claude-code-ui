@@ -8,13 +8,15 @@ Phần giữa màn hình là **dòng thời gian**: các prompt của bạn, câ
 
 - **Thẻ công cụ:** một thẻ cho mỗi việc Claude đã làm. Bấm vào thẻ để mở.
   - Bash: lệnh và kết quả của nó.
-  - Edit và Write: diff của thay đổi.
+  - Edit và Write: diff của thay đổi. Trên 1.000 dòng thay đổi, thẻ hiện thông báo **Diff lớn** với **Vẫn tải**.
   - Read, Grep, Glob: tệp hoặc mẫu tìm kiếm.
   - TodoWrite: danh sách việc cần làm của Claude. Khi Claude làm việc, danh sách cũng nằm phía trên ô nhập prompt.
   - Agent: một lần chạy subagent. Mở ra để xem dòng thời gian riêng của subagent.
   - Bash chạy nền: xem [Shell nền](background-shells).
-  - Artifact: một trang Claude đã xuất bản. Thẻ hiển thị bản xem trước. **Mở trong tab** hiển thị nó trong tab riêng, và khung Artifacts liệt kê toàn bộ artifact của phiên (xem [Khung & bố cục](panes)).
-- **Câu trả lời Markdown** với tô sáng mã, bảng, công thức toán và sơ đồ Mermaid.
+  - Artifact: một trang Claude đã xuất bản. Thẻ hiển thị bản xem trước, cả với phiên trên [môi trường](/vi/features/wsl-docker) WSL, Docker hoặc SSH. **Mở trong tab** hiển thị nó trong tab riêng, và khung Artifacts liệt kê toàn bộ artifact của phiên (xem [Khung & bố cục](panes)).
+- **Câu trả lời Markdown** với tô sáng mã, bảng, công thức toán và sơ đồ Mermaid. Một phần `<details>` hiện dưới dạng thẻ có thể thu gọn: một dòng có mũi tên, đóng trừ khi có `open`. Claude và OpenCode mặc định đặt phần chi tiết trong các phần như vậy và đưa câu trả lời lên trước. Phần đang được viết dở giữ trạng thái đóng và hiện vòng quay.
+- **Ảnh** trong câu trả lời: đường dẫn tương đối, đường dẫn từ gốc dự án, hoặc đường dẫn tuyệt đối. Tệp ngoài dự án được tải khi nằm trong thư mục uploads của phiên hoặc thư mục scratchpad của Claude.
+- **Mermaid trên màn hình cảm ứng:** một ngón cuộn trang; hai ngón di chuyển và phóng to sơ đồ. Ở chế độ toàn màn hình, một ngón di chuyển, hai ngón phóng to, chạm đúp phóng to 2x và trở lại.
 - **Prompt dính:** khi bạn cuộn lên, prompt của lượt bạn đang đọc nằm cố định ở đầu. Bấm vào nó để nhảy tới đó.
 
 ## Cách dùng {#how-to-use}
@@ -56,7 +58,7 @@ Bạn cũng có thể chạy “Tua lại” từ [bảng lệnh](palette). Khô
 - Mỗi bản có một lý do: "Đã lưu tệp", "Claude sửa", "Trước khi hoàn tác", "Trước khi checkout", "Trước khi reset", "Trước khi xóa stash", "Trước khi hủy", "Trước khi khôi phục", "Trước khi dán" hoặc "Bản có tên". Reset hard, Smart checkout, drop stash, Hủy và [Rollback](git#roll-back-changes) lưu văn bản bị thay thế trước, nên không cái nào làm mất công việc.
 - **Tạo bản có tên** giữ tệp như hiện có trên đĩa, dưới một tên bạn đặt.
 - Menu của một hàng có **So sánh với hiện tại**, **So sánh với bản trước**, và với hàng Lịch sử cục bộ có **Khôi phục**, **Đổi tên** và **Xóa**. **Khôi phục** trước tiên yêu cầu bạn lưu hoặc bỏ các thay đổi.
-- Giữ tối đa 50 bản và 256 KB mỗi tệp, trong thư mục cấu hình của daemon. **Cài đặt › Lịch sử cục bộ** tắt nó và liệt kê **Đường dẫn bị loại trừ** (mẫu glob, ví dụ `**/dist/**`). Xem [Cài đặt](../reference/settings#local-history).
+- Giữ tối đa 50 bản và 256 KB mỗi tệp, trong thư mục cấu hình của daemon. **Cài đặt › Tệp & Git › Lịch sử cục bộ** tắt nó và liệt kê **Đường dẫn bị loại trừ** (mẫu glob, ví dụ `**/dist/**`). Xem [Cài đặt](../reference/settings#local-history).
 
 ## Cần biết {#good-to-know}
 

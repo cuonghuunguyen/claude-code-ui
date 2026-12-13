@@ -1,6 +1,5 @@
 // Custom names and icons of projects and sides (GH-515): the daemon's `labels` setting, kept in one module store so
 // `projectName` (used by every caller) and the avatars follow a change without props.
-import { useSyncExternalStore } from "react";
 import type { Label, Settings, SettingsResult } from "@claude-ui/protocol";
 import type { Request } from "./client.ts";
 
@@ -17,11 +16,7 @@ export function setLabels(l: Labels | undefined) {
   subs.forEach((f) => f());
 }
 export const getLabels = () => cur;
-export const useLabels = () =>
-  useSyncExternalStore(
-    (f) => (subs.add(f), () => void subs.delete(f)),
-    getLabels,
-  );
+export const subscribeLabels = (f: () => void) => (subs.add(f), () => void subs.delete(f));
 export const projectLabel = (cwd: string): Label | undefined => (Object.hasOwn(cur.projects, cwd) ? cur.projects[cwd] : undefined);
 export const sideLabel = (id: string): Label | undefined => (Object.hasOwn(cur.sides, id) ? cur.sides[id] : undefined);
 

@@ -1,15 +1,21 @@
 // The Claude Engine catalogue (ADR 0001: the SDK transcript is the store): listing, restoring, locating, renaming, archiving, deleting and forking Claude sessions, moved out of server.ts.
-import { existsSync } from "node:fs";
+import { SUBSCRIPTION_CACHE_MS } from "./cold-cache.ts";
+import { randomUUID } from "node:crypto";
+import { existsSync, rmSync } from "node:fs";
+import { appendFile, open, stat } from "node:fs/promises";
 import { join } from "node:path";
-import { ALL_CAPABILITIES, createAdapter, EFFORTS, permissionModesFor, type ModelInfo, type PermissionMode, type SessionListItem, type SlashCommand } from "@claude-ui/protocol";
+import { createAdapter, EFFORTS, permissionModesFor, type ModelInfo, type PermissionMode, type SessionListItem, type SlashCommand } from "@claude-ui/protocol";
 import { deleteSession, forkSession, getSessionInfo, listSessions, renameSession, tagSession, type SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { asideForkPoint } from "./aside.ts";
-import { claudeEngine } from "./claude-engine.ts";
+import { CLAUDE_CAPABILITIES, claudeEngine } from "./claude-engine.ts";
 import { readDefaultMode } from "./default-mode.ts";
+import { projectOverrides } from "./project-overrides.ts";
 import { isModel, type CatalogueContext, type CatalogueList, type EngineCatalogue, type ListCtx } from "./engine-catalogue.ts";
 import { lastEntryTime, mapLimit } from "./session-scan.ts";
 import { Session, transcriptModel, type SessionSettings, type Transcript } from "./session.ts";
 import { interleaveRuns } from "./transcript.ts";
+import { capOf, fitCap, writeDigestFiles } from "./quick-compact.ts";
+import { claudeDigestEvents, claudeSummarise, inPlaceRows, nameRows } from "./quick-compact-claude.ts";
 
 /** A Claude session id is a UUID: it becomes a transcript file name, so only this shape does. */
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -25,8 +31,46 @@ const TAIL_BYTES = 256 * 1024;
 /** `listed`: the transcript scan's mtime and size when the file was read (lastMessageAt skips the open while they hold). */
 const lastMessageCache = new Map<string, { version: string; listed?: string; at: number | undefined }>();
 
-// ponytail: the SDK's project folder name for cwds up to 200 chars; longer ones get a hash suffix and are not found.
-export const transcriptFile = (projectsDir: string, cwd: string, sessionId: string) => join(projectsDir, cwd.replace(/[^a-zA-Z0-9]/g, "-"), `${sessionId}.jsonl`);
+/**
+ * The SDK's project folder name of `cwd`: every non-alphanumeric character is `-`; a name over 200 characters is cut to 200 and
+ * gets `-<abs(31-hash of cwd) in base 36>` (the SDK's own rule; the CLI stores the transcript there).
+ */
+export function projectFolder(cwd: string): string {
+  const name = cwd.replace(/[^a-zA-Z0-9]/g, "-");
+  if (name.length <= 200) return name;
+  let h = 0;
+  for (let i = 0; i < cwd.length; i++) h = ((h << 5) - h + cwd.charCodeAt(i)) | 0;
+  return `${name.slice(0, 200)}-${Math.abs(h).toString(36)}`;
+}
+export const transcriptFile = (projectsDir: string, cwd: string, sessionId: string) => join(projectsDir, projectFolder(cwd), `${sessionId}.jsonl`);
+
+/** The uuid of the last chain row (user, assistant, attachment or system with a `uuid`) in a transcript's tail; undefined for none. */
+export async function lastChainUuid(file: string): Promise<string | undefined> {
+  let fh;
+  try {
+    fh = await open(file, "r");
+  } catch {
+    return undefined;
+  }
+  try {
+    const size = (await fh.stat()).size;
+    const len = Math.min(size, TAIL_BYTES);
+    const buf = Buffer.alloc(len);
+    await fh.read(buf, 0, len, size - len);
+    const lines = buf.toString("utf8").split("\n");
+    for (let i = lines.length - 1; i >= 0; i--) {
+      try {
+        const r = JSON.parse(lines[i]!) as { type?: string; uuid?: string; isSidechain?: boolean };
+        if (r.uuid && !r.isSidechain && ["user", "assistant", "attachment", "system"].includes(r.type ?? "")) return r.uuid;
+      } catch {
+        // A partial first line of the tail, or a line that is no JSON.
+      }
+    }
+    return undefined;
+  } finally {
+    await fh.close();
+  }
+}
 
 /**
  * Permission mode of the last prompt and effort of the last reply in a session's raw transcript (getSessionMessages() drops
@@ -89,8 +133,12 @@ export type ClaudeDeps = {
   statStamp(file: string): string;
   transcriptCwd(id: string, cwd: string): string;
   sessionCwd(cwd: string): string;
-  modelList(): Promise<ModelInfo[]>;
-  supportsAuto(model: string): boolean;
+  /** The model list of the Claude account of `cwd`'s Project (the global account without a folder). */
+  modelList(cwd?: string): Promise<ModelInfo[]>;
+  /** Quick compact: the session's uploads folder (the CLI reads it without a prompt; the digest's files go in it) and the env of the Project's Claude account for the summary turn. */
+  uploadDir?(id: string): string | undefined;
+  claudeEnvFor?(cwd: string): NodeJS.ProcessEnv;
+  supportsAuto(model: string, cwd?: string): boolean;
   localFiles(cwd: string): Promise<string[]>;
   commandsOf(cwd: string): Promise<SlashCommand[]>;
   /** The draft token of a new-session tab's uploads: the session gets their id (one claim per token). */
@@ -131,10 +179,14 @@ export function createClaudeCatalogue(ctx: CatalogueContext, d: ClaudeDeps): Eng
     return prompt.text;
   }
 
-  /** `permissions.defaultMode` of the Claude settings for `cwd`, else Settings `sessions.defaultMode`, when this daemon offers it for `model` (bypass needs the daemon flag, auto a model with support). */
+  /**
+   * The Project's `mode` override, else `permissions.defaultMode` of the Claude settings for `cwd`, else Settings `sessions.defaultMode`,
+   * when this daemon offers it for `model` (bypass needs the daemon flag, auto a model with support): an override never widens that list.
+   */
   const defaultModeFor = async (cwd: string, model = "default") => {
-    const mode = readDefaultMode(d.claudeDir, cwd, await d.localFiles(cwd)) ?? ctx.appSettings.get().sessions.defaultMode;
-    return permissionModesFor({ allowBypass: ctx.allowBypass, supportsAuto: d.supportsAuto(model) }).find((m) => m === mode);
+    const settings = ctx.appSettings.get();
+    const mode = projectOverrides(settings, cwd).mode ?? readDefaultMode(d.claudeDir, cwd, await d.localFiles(cwd)) ?? settings.sessions.defaultMode;
+    return permissionModesFor({ allowBypass: ctx.allowBypass, supportsAuto: d.supportsAuto(model, cwd) }).find((m) => m === mode);
   };
 
   async function list(lctx: ListCtx): Promise<CatalogueList> {
@@ -157,7 +209,7 @@ export function createClaudeCatalogue(ctx: CatalogueContext, d: ClaudeDeps): Eng
       // An Aside is not a session of the list until Keep as session.
       if (!t.cwd || !allowedCwd(t.cwd) || linked.get(t.sessionId)?.ownerId) continue;
       const loaded = ctx.session(t.sessionId);
-      const live = loaded?.info() ?? { state: "closed" as const, model: "default", permissionMode: "default" as const, effort: "default" as const, permissionModes: [], capabilities: ALL_CAPABILITIES, engine: claudeEngine.name };
+      const live = loaded?.info() ?? { state: "closed" as const, model: "default", permissionMode: "default" as const, effort: "default" as const, permissionModes: [], capabilities: CLAUDE_CAPABILITIES, engine: claudeEngine.name };
       const title = CLEARED.test(t.summary) ? (loaded?.untitled() ? "New session" : await clearedTitle(t.sessionId, t.cwd, t)) : t.summary;
       if (loaded) hadTranscript.add(t.sessionId);
       items.set(t.sessionId, { ...live, id: t.sessionId, cwd: (process.platform === "win32" && allowedCwd(t.cwd)) || t.cwd, title, lastActivity: lastAt.get(t.sessionId) ?? t.lastModified, archived: t.tag === ARCHIVED_TAG, transcript: true, ...(!loaded?.live() && { live: false as const }), ...links(t.sessionId) });
@@ -185,9 +237,9 @@ export function createClaudeCatalogue(ctx: CatalogueContext, d: ClaudeDeps): Eng
       const inRootsCwd = (cwd: string) => (ok.has(cwd) ? ok.get(cwd)! : (ok.set(cwd, !!ctx.allowed(cwd)), ok.get(cwd)!));
       return (await d.transcripts()).filter((t) => t.cwd && inRootsCwd(t.cwd)).map((t) => t.sessionId);
     },
-    entry: () => ({ engine: claudeEngine.name, capabilities: ALL_CAPABILITIES, permissionModes: permissionModesFor({ allowBypass: ctx.allowBypass, supportsAuto: d.supportsAuto("default") }) }),
+    entry: () => ({ engine: claudeEngine.name, capabilities: CLAUDE_CAPABILITIES, permissionModes: permissionModesFor({ allowBypass: ctx.allowBypass, supportsAuto: d.supportsAuto("default") }) }),
     startMode: async (cwd, model) => {
-      await d.modelList().catch(() => {});
+      await d.modelList(cwd).catch(() => {});
       return defaultModeFor(cwd, model) as Promise<PermissionMode | undefined>;
     },
     create: async (cwd, initial, o) => {
@@ -210,23 +262,25 @@ export function createClaudeCatalogue(ctx: CatalogueContext, d: ClaudeDeps): Eng
         // Before the read: a write during it changes the stamp, so the first subscriber syncs it.
         d.stamps.set(id, d.statStamp(transcriptFile(d.projectsDir, info.cwd, id)));
         const { main: messages, runs, entries } = await d.readTranscript(id, info.cwd);
-        await d.modelList().catch(() => {});
+        await d.modelList(info.cwd).catch(() => {});
         // Its worktree is being removed: no live session in a directory about to go.
         if (ctx.isRemoving(info.cwd)) return undefined;
         // The model row whose resolved ID the transcript last used ("default" first); the ID itself when none matches.
         const used = transcriptModel(messages);
         // No entry (sessions.json lost, a session of the terminal CLI): mode and effort the transcript last recorded.
         const saved = ctx.settings.get(id) ?? { model: undefined, ...transcriptSettings(entries ?? []) };
-        const model = isModel(saved?.model) ? saved.model : used && ((await d.modelList().catch(() => [])).find((m) => m.resolvedModel === used)?.value ?? used);
+        const model = isModel(saved?.model) ? saved.model : used && ((await d.modelList(info.cwd).catch(() => [])).find((m) => m.resolvedModel === used)?.value ?? used);
         // A mode the daemon does not enable now (bypass without CLAUDE_UI_ALLOW_BYPASS) falls back to the default.
-        const modes = permissionModesFor({ allowBypass: ctx.allowBypass, supportsAuto: d.supportsAuto(model ?? "default") });
+        const modes = permissionModesFor({ allowBypass: ctx.allowBypass, supportsAuto: d.supportsAuto(model ?? "default", info.cwd) });
         const permissionMode = modes.includes(saved.permissionMode as never) ? (saved.permissionMode as SessionSettings["permissionMode"]) : undefined;
         const effort = EFFORTS.includes(saved.effort as never) ? (saved.effort as SessionSettings["effort"]) : undefined;
         // Each run's messages name the Agent call that started it (parent_tool_use_id): they go right after that call's result, inside its turn.
         // A run whose call was compacted away renders nowhere: only its edits are kept (for the changes tab). Every message read stays known,
         // so the first sync does not log the pruned ones after all.
         const read = [...messages, ...runs.flat()].map((m) => m.uuid);
-        return ctx.track(Session.restore(id, d.sessionCwd(info.cwd), interleaveRuns(messages, runs, { pruneOrphans: true }), ctx.sessionOpts({ model, permissionMode, effort }), read));
+        // The cache has been cold since the transcript was last written.
+        const stamp = await stat(transcriptFile(d.projectsDir, info.cwd, id)).then((st) => st.mtimeMs, () => undefined);
+        return ctx.track(Session.restore(id, d.sessionCwd(info.cwd), interleaveRuns(messages, runs, { pruneOrphans: true }), { ...ctx.sessionOpts({ model, permissionMode, effort }), ...(stamp && { idleSince: stamp }) }, read));
       }),
     locate: async (id, live) => {
       const info = await history.getSessionInfo(id).catch(() => undefined);
@@ -252,9 +306,58 @@ export function createClaudeCatalogue(ctx: CatalogueContext, d: ClaudeDeps): Eng
       // The owner's transcript is only read: a running owner turn and an external turn are not touched.
       return { id: (await history.forkSession(owner.id, { dir, upToMessageId: at, title: name })).sessionId };
     },
+    quickCompact: async (source) => {
+      // In place (`quickCompactInPlace`): the session keeps its ID, so its workers and background tasks keep reporting to it.
+      const busy = (reason: string) => Object.assign(new Error(reason), { code: "quick_compact_busy" });
+      const block = source.compactBlock();
+      if (block) throw busy(block);
+      let result: { tokens: number; summarised: boolean } | undefined;
+      const upload = d.uploadDir?.(source.id);
+      if (!upload) throw new Error("no uploads folder for the session");
+      // A folder per compact: an earlier digest, folded into this one, still names its own files.
+      const boundary = randomUUID();
+      const outDir = join(upload, "quick-compact", boundary);
+      const dir = d.transcriptCwd(source.id, source.cwd);
+      const file = transcriptFile(d.projectsDir, dir, source.id);
+      try {
+        // The digest is built under the session's queue lock: a prompt sent meanwhile waits and is not in the digest.
+        const done = await source.compactInPlace(async () => {
+          let main: Awaited<ReturnType<typeof d.readTranscript>>["main"] = [];
+          try {
+            if (!source.untitled()) main = (await d.readTranscript(source.id, source.cwd)).main;
+          } catch (e) {
+            throw new Error(`Could not read the session: ${(e as Error).message}`);
+          }
+          const { earlier, events } = claudeDigestEvents(main);
+          if (!events.length) return undefined;
+          const model = source.info().model;
+          const usage = source.contextUsage();
+          const window = usage?.maxTokens ?? (/\[1m\]/i.test(model) ? 1_000_000 : 200_000);
+          const sourceTitle = await title(source);
+          const digest = await fitCap({ sessionId: source.id, title: sourceTitle, transcript: file, outDir, ...(earlier && { earlier }), events }, capOf(window), claudeSummarise({ cwd: source.cwd, env: d.claudeEnvFor?.(source.cwd) }));
+          writeDigestFiles(outDir, digest.files);
+          result = { tokens: digest.tokens, summarised: digest.summarised };
+          return {
+            digest: digest.text,
+            append: async () => {
+              const rows = inPlaceRows({ id: source.id, cwd: dir, lastUuid: await lastChainUuid(file), digest: digest.text, preTokens: usage?.totalTokens ?? Math.round(digest.tokens), now: new Date(), boundary, names: await nameRows(file) });
+              await appendFile(file, rows.text);
+              return rows;
+            },
+          };
+        });
+        if (!done || !result) return { unavailable: "Quick compact needs a reply in this session first" };
+        return { id: source.id, ...result };
+      } catch (e) {
+        rmSync(outDir, { recursive: true, force: true });
+        throw e;
+      }
+    },
+    // The daemon strips API keys (claude-env.ts withoutApiKeys): every Claude account here is a subscription (ADR 0002).
+    coldCache: async (source) => ({ lifetimeMs: SUBSCRIPTION_CACHE_MS, window: source.contextUsage()?.maxTokens ?? (/\[1m\]/i.test(source.info().model) ? 1_000_000 : 200_000) }),
     commands: (cwd) => d.commandsOf(cwd),
-    agents: async () => [],
-    models: () => d.modelList(),
+    agents: async () => ({ agents: [] }),
+    models: (cwd) => d.modelList(cwd),
     forget: (id) => void hadTranscript.delete(id),
     close: async () => {},
   };

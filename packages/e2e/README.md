@@ -27,13 +27,14 @@ Everything after `--` goes to `playwright test`. Environment:
 | `E2E_SCRATCH` | Where run folders go (default `<tmp>/claude-ui-e2e`) |
 | `E2E_EVIDENCE_DIR` | Where `Then I capture` screenshots go (default `<run>/evidence`) |
 | `E2E_PORT` | Daemon port (default: a free one; never 4280 or the port of your own daemon) |
-| `E2E_SKIP_BUILD=1` | Skip the `packages/web` build at the start (the daemon serves `packages/web/dist`) |
+| `E2E_SKIP_BUILD=1` | Skip the `packages/web-svelte` build at the start (the daemon serves `packages/web-svelte/dist`) |
 | `E2E_KEEP=1` | Keep the run folder after a passing run |
 
 ## What a run does
 
 - Builds the web app, then starts its **own daemon**: a free port, `XDG_CONFIG_HOME=<run>/ui-config`, `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` unset (subscription login only), `ANTHROPIC_MODEL=haiku`, every inherited `CLAUDE_UI_*` unset, on Windows `LOCALAPPDATA=<run>/localappdata` (the daemon keeps uploads there, not under `XDG_CONFIG_HOME`), roots `<run>/projects`. The daemon is stopped by PID tree (`taskkill /T /F /PID` on Windows, the process group elsewhere), never by name.
 - Each scenario gets a scratch project `<run>/projects/<scenario>-r<retry>` whose `.claude/settings.json` sets `permissions.defaultMode` to `default`, so a write asks first whatever your own Claude settings say. The session picks Haiku in the model chooser.
+- Before each scenario the remembered new-session engine (Settings `sessions.engine`) is reset, so scenario order does not change the engine.
 - A guard fails the run if the run folder shows up in your real claude-ui config (`%APPDATA%\claude-ui`, `~/.config/claude-ui`) or if the daemon did not write its `daemon.json` under `<run>/ui-config`.
 - Claude Code keeps transcripts of the scratch projects in `~/.claude/projects/<encoded path>` (the login lives there); the run does not delete them.
 - One worker, one retry at most, 240 s per scenario, 120 s for each turn. Assertions are on structure (reply shown, card shown, turn ended), never on reply wording.
@@ -75,7 +76,7 @@ playwright-cli -s=tw-XXXXXX step-over                           # or: resume
 
 ## Reconnect burst harness (GH-760)
 
-Not part of `npm test` or the Cucumber suite: a phone reconnecting over a slow link to a daemon with hundreds of sessions. Needs `npm run build` first (the daemon serves `packages/web/dist`) and `npx playwright install chromium`.
+Not part of `npm test` or the Cucumber suite: a phone reconnecting over a slow link to a daemon with hundreds of sessions. Needs `npm run build` first (the daemon serves `packages/web-svelte/dist`) and `npx playwright install chromium`.
 
 ```sh
 npx tsx packages/e2e/perf/reconnect-burst.ts [--sessions 300 --live 40 --tabs 8 --cpu 6 --kbps 1000 --reconnects 10 --quiet 0 --reload 0 --stream --port 4321 --label run --report-dir <dir> --ping-ms 15000]

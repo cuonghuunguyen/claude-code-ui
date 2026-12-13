@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from "vitest";
 import { autoChapter, decideFirstUse, finishRun, loadGuide, parseGuide, placePopover, resolveAnchor, restartGuide, saveGuide, setFreshBrowser, settled, skipGuide, takeFirstUseSnapshot, wasFreshBrowser, withStep, type GuideState } from "./guide.ts";

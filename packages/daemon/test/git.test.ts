@@ -1,3 +1,5 @@
+// @module-tag user-visible
+// @module-tag slow
 import { execFileSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { open as openHandle } from "node:fs/promises";
@@ -17,8 +19,13 @@ const run = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd,
 if (process.platform === "win32") vi.setConfig({ testTimeout: 120_000 });
 
 describe("gitStatus", () => {
-  it("is null outside a git repository", async () => {
+  it("gitStatus, listWorktrees, gitLog, gitShow and gitDiff return null outside a git repository", async () => {
     expect(await gitStatus(mkdtempSync(join(tmpdir(), "nogit-")), { allowed: () => true })).toBeNull();
+    expect(await listWorktrees(mkdtempSync(join(tmpdir(), "nogit-")), () => true)).toBeNull();
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "gg-")));
+    expect(await gitLog(dir, { allowed: () => true })).toBeNull();
+    expect(await gitShow(dir, "a".repeat(40), () => true)).toBeNull();
+    expect(await gitDiff(mkdtempSync(join(tmpdir(), "nogit-")), { base: "head", allowed: () => true })).toBeNull();
   });
 
   it("returns the branch and the lines added and removed against HEAD, staged and unstaged", async () => {
@@ -107,9 +114,6 @@ describe("listWorktrees", () => {
     }
   });
 
-  it("is null outside a git repository", async () => {
-    expect(await listWorktrees(mkdtempSync(join(tmpdir(), "nogit-")), () => true)).toBeNull();
-  });
 });
 
 describe("createWorktree / removeWorktree / worktreeStatus", () => {
@@ -178,7 +182,10 @@ describe("createWorktree / removeWorktree / worktreeStatus", () => {
     expect(out(r.path, "rev-parse", "HEAD")).toBe(before);
   });
 
-  it("refuses bad names with the CLI rule and an existing name or branch with exists", async () => {
+  it("worktreeNameError follows Claude Code's rule; createWorktree refuses bad names with bad_name and an existing name or branch with exists", async () => {
+    expect(worktreeNameError("my-feature")).toBeUndefined();
+    expect(worktreeNameError("v1.2_x")).toBeUndefined();
+    for (const n of ["", "x".repeat(65), "a/b", "..", "a..b", ".git", ".GIT"]) expect(worktreeNameError(n), n).toBeTruthy();
     const { main, opts } = plain();
     for (const name of ["a b", "../x", ".", ".git", "x".repeat(65), "x.lock", ""]) expect(await code(createWorktree(main, { ...opts, name })), name).toBe("bad_name");
     await createWorktree(main, { ...opts, name: "feat" });
@@ -952,11 +959,6 @@ describe("createWorktree / removeWorktree / worktreeStatus", () => {
     expect(existsSync(via)).toBe(false);
   });
 
-  it("worktreeNameError follows Claude Code's rule", () => {
-    expect(worktreeNameError("my-feature")).toBeUndefined();
-    expect(worktreeNameError("v1.2_x")).toBeUndefined();
-    for (const n of ["", "x".repeat(65), "a/b", "..", "a..b", ".git", ".GIT"]) expect(worktreeNameError(n), n).toBeTruthy();
-  });
 });
 
 describe("gitLog / gitShow / gitFileAt", () => {
@@ -1072,6 +1074,40 @@ describe("gitLog / gitShow / gitFileAt", () => {
     expect(log.branches).toEqual(expect.arrayContaining(["refs/heads/main", "refs/heads/f"]));
   });
 
+  // GH-1114: one rev-parse answers prefix, HEAD, object format and the operation marks; the diff, untracked and unmerged reads follow in parallel.
+  it.skipIf(process.platform === "win32")("git.diff of the working tree runs 4 git processes (5 on an unborn HEAD) and keeps prefix, files and operation", { tags: ["regression"] }, async () => {
+    const r = graphRepo();
+    mkdirSync(join(r.dir, "sub"));
+    writeFileSync(join(r.dir, "sub", "n.txt"), "new\n");
+    writeFileSync(join(r.dir, "b.txt"), "changed\n");
+    let d: Awaited<ReturnType<typeof gitDiff>>;
+    const calls = await recorded(async () => void (d = await gitDiff(join(r.dir, "sub"), { base: "head", allowed: all })));
+    expect(calls).toHaveLength(4);
+    expect(d!.prefix).toBe("sub/");
+    expect(d!.base).toBe(r.c5);
+    expect(d!.files.map((f) => f.path)).toEqual(["b.txt", "sub/n.txt"]);
+    expect(d!.operation).toBeUndefined();
+    writeFileSync(join(r.dir, ".git", "MERGE_HEAD"), `${r.c2}\n`);
+    expect((await gitDiff(r.dir, { base: "head", allowed: all }))!.operation).toEqual({ kind: "merge", conflicted: [] });
+    rmSync(join(r.dir, ".git", "MERGE_HEAD"));
+    sh(r.dir, {}, "checkout", "-q", "--orphan", "x");
+    const unborn = await recorded(async () => void (d = await gitDiff(r.dir, { base: "head", allowed: all })));
+    expect(unborn).toHaveLength(5);
+    expect(d!.base).toBeUndefined();
+    expect(d!.files.map((f) => f.path)).toContain("b.txt");
+  });
+
+  // GH-1114 review: a folder name with a newline kept the prefix intact (it was parsed by line).
+  it.skipIf(process.platform === "win32")("git.diff keeps a prefix with a newline in the folder name", { tags: ["regression"] }, async () => {
+    const r = graphRepo();
+    const odd = join(r.dir, "a\nb");
+    mkdirSync(odd);
+    expect((await gitDiff(odd, { base: "head", allowed: all }))!.prefix).toBe("a\nb/");
+    expect((await gitDiff(odd, { base: "head", allowed: all }))!.base).toBe(r.c5);
+    sh(r.dir, {}, "checkout", "-q", "--orphan", "x");
+    expect((await gitDiff(odd, { base: "head", allowed: all }))!.prefix).toBe("a\nb/");
+  });
+
   it("lists HEAD first when attached (HEAD -> branch) and after the other refs when detached", async () => {
     const r = graphRepo();
     const tip = async () => (await gitLog(r.dir, { allowed: all }))!.commits;
@@ -1129,7 +1165,7 @@ describe("gitLog / gitShow / gitFileAt", () => {
   }
 
   // A `git` shell-script wrapper first on PATH: node cannot spawn an extensionless script on Windows (no shell, no .cmd lookup).
-  it.skipIf(process.platform === "win32")("passes user text to git only as one value after the option terminators", async () => {
+  it.skipIf(process.platform === "win32")("passes user text to git only as one value after the option terminators", { tags: ["regression"] }, async () => {
     const r = graphRepo();
     const calls = await recorded(async () => {
       await gitLog(r.dir, { ref: "refs/heads/f", author: "-x y", text: "--all -p", allowed: all });
@@ -1239,12 +1275,6 @@ describe("gitLog / gitShow / gitFileAt", () => {
     expect(await gitRefs(r.dir, () => false)).toBeNull();
   });
 
-  it("returns null outside a git repository", async () => {
-    const dir = realpathSync(mkdtempSync(join(tmpdir(), "gg-")));
-    expect(await gitLog(dir, { allowed: all })).toBeNull();
-    expect(await gitShow(dir, "a".repeat(40), all)).toBeNull();
-  });
-
   it("refuses a repository whose top is outside the roots", async () => {
     const r = graphRepo();
     const sub = join(r.dir, "sub");
@@ -1254,7 +1284,7 @@ describe("gitLog / gitShow / gitFileAt", () => {
     await expect(gitShow(sub, r.c1, inSub)).rejects.toMatchObject({ code: "cwd_not_allowed" });
     await expect(gitFileAt(sub, r.c1, "a.txt", inSub, 1000)).rejects.toMatchObject({ code: "cwd_not_allowed" });
   });
-  it.skipIf(process.platform === "win32")("git.log page 0, git.commit and a file diff each run at most 2 git processes", async () => {
+  it.skipIf(process.platform === "win32")("git.log page 0, git.commit and a file diff each run at most 2 git processes", { tags: ["regression"] }, async () => {
     // One repository built (about 15 git processes, seconds under a full suite) and copied: each step needs a folder no cache has seen.
     const r = graphRepo();
     const copy = () => {
@@ -1271,7 +1301,7 @@ describe("gitLog / gitShow / gitFileAt", () => {
     expect((await recorded(() => Promise.all([gitFileAt(d5, r.c1, "a.txt", all, 1000), gitFileAt(d5, r.c3, "a.txt", all, 1000)]))).length).toBeLessThanOrEqual(2);
   });
 
-  it.skipIf(process.platform === "win32")("a repeated git.log with unchanged refs runs no git process; a commit, branch or tag reads again", async () => {
+  it.skipIf(process.platform === "win32")("a repeated git.log with unchanged refs runs no git process; a commit, branch or tag reads again", { tags: ["regression"] }, async () => {
     const r = graphRepo();
     const first = await gitLog(r.dir, { allowed: all });
     const again = await recorded(() => gitLog(r.dir, { allowed: all }));
@@ -1293,13 +1323,13 @@ describe("gitLog / gitShow / gitFileAt", () => {
     expect((await gitLog(r.dir, { allowed: all }))!.commits[0]!.refs).toContain("refs/tags/t9");
   });
 
-  it.skipIf(process.platform === "win32")("fresh skips the page cache", async () => {
+  it.skipIf(process.platform === "win32")("fresh skips the page cache", { tags: ["regression"] }, async () => {
     const r = graphRepo();
     await gitLog(r.dir, { allowed: all });
     expect((await recorded(() => gitLog(r.dir, { allowed: all, fresh: true }))).length).toBeGreaterThanOrEqual(1);
   });
 
-  it("refsStamp changes on commit, branch create and delete, checkout, tag and pack-refs; not on a working-tree edit", async () => {
+  it("refsStamp changes on commit, branch create and delete, checkout, tag and pack-refs; not on a working-tree edit", { tags: ["regression"] }, async () => {
     const r = graphRepo();
     const tick = () => new Promise((res) => setTimeout(res, 30));
     let last = await refsStamp(r.dir);
@@ -1323,7 +1353,7 @@ describe("gitLog / gitShow / gitFileAt", () => {
     expect(await refsStamp(mkdtempSync(join(tmpdir(), "nogit-")))).toBe("-");
   });
 
-  it("page 0 carries head and refs: head is refs/heads/main attached, absent detached", async () => {
+  it("page 0 carries head and refs: head is refs/heads/main attached, absent detached", { tags: ["regression"] }, async () => {
     const r = graphRepo();
     const a = (await gitLog(r.dir, { allowed: all }))!;
     expect(a.head).toBe("refs/heads/main");
@@ -1337,7 +1367,7 @@ describe("gitLog / gitShow / gitFileAt", () => {
     expect(d.refs).toBeTypeOf("string");
   });
 
-  it.skipIf(process.platform === "win32")("gitShow has no refs and is cached by hash; an unknown or non-commit hash is not_found", async () => {
+  it.skipIf(process.platform === "win32")("gitShow has no refs and is cached by hash; an unknown or non-commit hash is not_found", { tags: ["regression"] }, async () => {
     const r = graphRepo();
     const c = (await gitShow(r.dir, r.c3, all))!;
     expect(c.refs).toEqual([]);
@@ -1360,7 +1390,7 @@ describe("gitLog / gitShow / gitFileAt", () => {
     await expect(gitFileAt(r.dir, h, "we\nnone.txt", all, 1000)).rejects.toMatchObject({ code: "not_found" });
   });
 
-  it("an empty .git folder in a project does not show the repository above the roots", async () => {
+  it("an empty .git folder in a project does not show the repository above the roots", { tags: ["regression"] }, async () => {
     const outer = graphRepo();
     const roots = join(outer.dir, "roots");
     const proj = join(roots, "proj");
@@ -1375,7 +1405,7 @@ describe("gitLog / gitShow / gitFileAt", () => {
   });
 
 
-  describe("git runs on the repository that was validated (GH-290)", () => {
+  describe("git runs on the repository that was validated (GH-290)", { tags: ["regression"] }, () => {
     const seenEnv = async (fn: () => Promise<unknown>) => {
       const envs: NodeJS.ProcessEnv[] = [];
       setGitRunner(async (o: GitRunOptions) => {
@@ -1527,7 +1557,7 @@ describe("gitLog / gitShow / gitFileAt", () => {
     });
   });
 
-  describe.skipIf(process.platform === "win32")("gitEscapes (GH-290)", () => {
+  describe.skipIf(process.platform === "win32")("gitEscapes (GH-290)", { tags: ["regression"] }, () => {
     const mk = () => {
       const base = realpathSync(mkdtempSync(join(tmpdir(), "esc-")));
       const roots = join(base, "roots");
@@ -1579,12 +1609,12 @@ describe("gitLog / gitShow / gitFileAt", () => {
       const d = realpathSync(mkdtempSync(join(tmpdir(), "gh282-")));
       return d;
     };
-    it("a .git file without a gitdir line counts as outside the roots (fail closed)", async () => {
+    it("a .git file without a gitdir line counts as outside the roots (fail closed)", { tags: ["regression"] }, async () => {
       const d = proj();
       writeFileSync(join(d, ".git"), "nonsense\n");
       expect(await gitEscapes(d, () => true)).toBe(true);
     });
-    it("a gitdir to another UNC share is not resolved on Windows, and the repository counts as outside", async () => {
+    it("a gitdir to another UNC share is not resolved on Windows, and the repository counts as outside", { tags: ["regression"] }, async () => {
       const d = proj();
       writeFileSync(join(d, ".git"), "gitdir: \\\\evil-gh282\\share\\x\n");
       const orig = Object.getOwnPropertyDescriptor(process, "platform")!;
@@ -1598,7 +1628,7 @@ describe("gitLog / gitShow / gitFileAt", () => {
     });
   });
 
-  it("gitStatus during a graph read returns the last status without git, or waits when it has none", async () => {
+  it("gitStatus during a graph read returns the last status without git, or waits when it has none", { tags: ["regression"] }, async () => {
     const a = graphRepo();
     const b = graphRepo();
     const primed = (await gitStatus(a.dir, { allowed: () => true }))!;
@@ -1665,11 +1695,7 @@ describe("gitDiff", { timeout: 90_000 }, () => {
     return { dir, main, head: sh(dir, "rev-parse", "HEAD") };
   }
 
-  it("is null outside a git repository", async () => {
-    expect(await gitDiff(mkdtempSync(join(tmpdir(), "nogit-")), { base: "head", allowed: all })).toBeNull();
-  });
-
-  it("gitDiff head: staged, unstaged and untracked against HEAD, paths relative to the top, prefix of a subdirectory cwd; branch: an explicit ref, unknown refs and option-like refs are refused; refuses an unknown base and a repository outside the allowed roots; branch: against the merge base with the default branch, with the branch list", async () => {
+  it("gitDiff head: staged, unstaged and untracked against HEAD, paths relative to the top, prefix of a subdirectory cwd; branch: an explicit ref, unknown refs and option-like refs are refused; refuses an unknown base; branch: against the merge base with the default branch, with the branch list", async () => {
     const r = diffRepo();
     {
       const d = (await gitDiff(join(r.dir, "s"), { base: "head", allowed: all }))!;
@@ -1799,48 +1825,20 @@ describe("limiter", () => {
   });
 
   it("an urgent task starts before queued normal ones", async () => {
-    const run = limiter(1);
-    const order: string[] = [];
-    let open!: () => void;
-    const hold = run(() => new Promise<void>((r) => (open = r)));
-    const t = (n: string, urgent = false) => run(async () => void order.push(n), urgent);
-    const rest = Promise.all([t("n1"), t("n2"), t("u1", true), t("u2", true)]);
-    open();
-    await Promise.all([hold, rest]);
-    expect(order).toEqual(["u1", "u2", "n1", "n2"]);
+    {
+      const run = limiter(1);
+      const order: string[] = [];
+      let open!: () => void;
+      const hold = run(() => new Promise<void>((r) => (open = r)));
+      const t = (n: string, urgent = false) => run(async () => void order.push(n), urgent);
+      const rest = Promise.all([t("n1"), t("n2"), t("u1", true), t("u2", true)]);
+      open();
+      await Promise.all([hold, rest]);
+      expect(order).toEqual(["u1", "u2", "n1", "n2"]);
+    }
   });
 
-  it("low tasks start after queued urgent and normal ones", async () => {
-    const run = limiter(1);
-    const order: string[] = [];
-    let open!: () => void;
-    const hold = run(() => new Promise<void>((r) => (open = r)));
-    const t = (n: string, tier: boolean | "low") => run(async () => void order.push(n), tier);
-    const rest = Promise.all([t("l", "low"), t("n", false), t("u", true)]);
-    open();
-    await Promise.all([hold, rest]);
-    expect(order).toEqual(["u", "n", "l"]);
-  });
-
-  it("an aborted waiter never starts and rejects; an abort before the call rejects at once", async () => {
-    const run = limiter(1);
-    let open!: () => void;
-    const hold = run(() => new Promise<void>((r) => (open = r)));
-    const ac = new AbortController();
-    const fn = vi.fn(async () => 1);
-    const waiter = run(fn, "low", ac.signal);
-    const reason = new Error("stop");
-    ac.abort(reason);
-    await expect(waiter).rejects.toBe(reason);
-    await expect(run(fn, "low", ac.signal)).rejects.toBe(reason);
-    open();
-    await hold;
-    expect(fn).not.toHaveBeenCalled();
-    // The slot is free again.
-    await expect(run(async () => 2)).resolves.toBe(2);
-  });
-
-  it("runs at most n tasks at a time, in order; a failed task frees its slot", async () => {
+  it("runs at most n tasks at a time, in order; a failed task frees its slot", { tags: ["regression"] }, async () => {
     const run = limiter(2);
     let active = 0;
     let most = 0;
@@ -1876,7 +1874,7 @@ describe("WSL projects opened by their UNC path", () => {
     return sourcesProcSub ? args[5]! : Buffer.from(b64, "base64").toString();
   };
 
-  it("listWorktrees of a UNC WSL cwd maps the POSIX paths git prints to the same UNC form", async () => {
+  it("listWorktrees of a UNC WSL cwd maps the POSIX paths git prints to the same UNC form", { tags: ["regression"] }, async () => {
     const out = "worktree /home/me/repo\0HEAD abcdef1234\0branch refs/heads/main\0\0worktree /mnt/c/wt\0HEAD abcdef1234\0detached\0\0";
     setGitRunner(async () => ({ stdout: Buffer.from(out), stderr: "" }));
     const list = await listWorktrees("\\\\wsl.localhost\\Ubuntu\\home\\me\\repo", () => true);
@@ -2089,7 +2087,7 @@ describe("submodule rows", { timeout: 90_000 }, () => {
   });
 });
 
-describe("repository config redirection (GH-319)", () => {
+describe("repository config redirection (GH-319)", { tags: ["regression"] }, () => {
   const mk = () => {
     const base = realpathSync(mkdtempSync(join(tmpdir(), "cfg-")));
     const roots = join(base, "roots");
@@ -2188,16 +2186,17 @@ describe("repository config redirection (GH-319)", () => {
     await expect(createWorktree(main, { name: "w", allowed: inRoots, claudeDir: roots })).rejects.toMatchObject({ code: "cwd_not_allowed" });
   });
 
-  it("an include.path to a file that does not exist outside the roots still escapes", async () => {
-    const { outer, main, inRoots } = mk();
-    setCfg(main, "include.path", join(outer, "missing.conf"));
-    expect(await gitEscapes(main, inRoots)).toBe(true);
-  });
-
-  it("includeIf.<cond>.path outside the roots escapes whatever the condition", async () => {
-    const { outer, main, inRoots } = mk();
-    setCfg(main, "includeIf.gitdir:/never/.path", join(outer, "x.conf"));
-    expect(await gitEscapes(main, inRoots)).toBe(true);
+  it("an include.path to a file that does not exist outside the roots, and an includeIf.<cond>.path outside the roots whatever the condition, escape", async () => {
+    {
+      const { outer, main, inRoots } = mk();
+      setCfg(main, "include.path", join(outer, "missing.conf"));
+      expect(await gitEscapes(main, inRoots)).toBe(true);
+    }
+    {
+      const { outer, main, inRoots } = mk();
+      setCfg(main, "includeIf.gitdir:/never/.path", join(outer, "x.conf"));
+      expect(await gitEscapes(main, inRoots)).toBe(true);
+    }
   });
 
   it("an include inside the roots does not escape; one that includes a file outside (nested) does", async () => {

@@ -10,6 +10,22 @@ A **project** is a folder you work in. New sessions start in a project.
 2. Pick a recent project, browse to a folder, or type a path.
 3. The project shows in the sidebar. Start a session in it.
 
+## New project and Clone repository {#new-project-and-clone}
+
+The project chip of a new session lists **Open project…**, **New project…** and **Clone repository…** below the projects. The [command palette](palette) has **New project…** and **Clone repository…**. Both use the Open project dialog with a form instead of **Open**.
+
+1. Pick the parent folder in the folder browser (a click goes into a folder; nothing opens) and the Side where it is made.
+2. **New project:** type a **Name**. **Initialize git repository** is on by default. The folder is made and `git init` runs.
+3. **Clone repository:** type the repository URL (https, http, ssh, git or scp-like). The name fills in from the URL; edit it if you want. The line under the form shows the progress of `git clone`. **Cancel** stops it and leaves the partial folder.
+4. The new project opens with a new session.
+
+Notes:
+
+- The work runs on the chosen Side, with its own git setup. A Side on an older claude-ui says to update it.
+- A clone belongs to the daemon: closing the browser does not stop it, and the project is added when it ends. The dialog ignores <kbd>Esc</kbd> and outside clicks while a clone runs.
+- git cannot ask for a password or a host key. A clone that needs one fails with a hint: use a credential helper, ssh-agent or `known_hosts`.
+- A local path or `file://` URL works only inside the allowed roots.
+
 ## How to remove a project
 
 - Open the project's menu in the sidebar and choose **Remove from list (files stay)**.
@@ -47,7 +63,17 @@ A long ticket summary is shortened, so a generated name is always valid. An erro
 
 **Shift+click** the button, or pick **New worktree** in the project menu, to create one at once with a generated name.
 
-The **Run session in** chip of a new session calls the main checkout **Primary worktree**.
+### Merged repository group
+
+A repository that is open on several Sides shows as one group in the sidebar. A row shows the branch only. In **Group by › Worktree** icons show the kind (house: main checkout, branch: worktree) and, in a merged group, the Side; the tooltip has the Side, kind, full branch and path. Main checkouts of every Side come first. A worktree without sessions takes one line; a click opens a new session in it.
+
+- The group menu has **Project settings · *Side*…** and **Create worktree · *Side*…** for each Side. The main row of each Side has its own **Create worktree…** and **Clean up**. The **+ worktree** button uses the first Side; its label names that Side.
+- **Clean up** from the group covers the worktrees and workers of every Side ([Clean up](clean-up)).
+- The Create worktree modal names the Side in its footer when the repository is on several Sides.
+- With **Group by › Project** the sessions are listed flat. A session that is not on this computer shows a Side badge after its title and branch; the tooltip names the Side.
+- The tab strip groups the same way: with tab grouping **By project**, one group holds the tabs of the repository on every Side, and each of its tabs shows a Side badge in place of its icon (see [Sessions & tabs](sessions#tabs)). **Merge sides of one repository** in the sidebar options turns this off for the sidebar and the tab strip.
+
+The **Run session in** chip of a new session calls the main checkout **Primary worktree**. Its last item, **Create worktree**, creates a worktree at once with a generated name.
 
 To remove many at once, see [Clean up](clean-up). To remove one, click its trash icon (on a phone: its menu › **Delete worktree…**). The dialog opens at once with **Checking…**. After you confirm, the row shows **Removing…** while the removal runs in the background.
 
@@ -60,7 +86,11 @@ The menu of a project row and of a worktree row has **Copy path**.
 | Open project | Adds a project. |
 | Select active session | Scrolls the sidebar to the session you are looking at. |
 | Expand all / Collapse all | Opens or closes every project (desktop). |
-| Sidebar options (`⋯`) | Layout, show only active sessions, and more. |
+| Sidebar options (`⋯`) | Layout, show only sessions that need attention, and more. |
+
+## Last choice of a project {#last-choice-of-a-project}
+
+A project remembers the Engine, model and effort of the last session you created in it, and a new session starts with them. The order, first match wins: what you pick in the new session, the Project override (Project settings), the project's last choice, the last Engine you used anywhere. A model or effort applies only to its own Engine. The last choice is never written into the Project overrides, and a worktree counts for its main checkout. The daemon keeps up to 200 projects for each of 20 Sides, and drops the least recently used.
 
 ## Good to know
 

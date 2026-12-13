@@ -1,6 +1,8 @@
 // sessions.json: each session's model, permission mode and effort for a restore after a restart (docs/spec.md "Sessions").
 import { createJsonFile } from "./json-file.ts";
+import type { Part } from "@claude-ui/protocol";
 import type { SessionSettings } from "./session.ts";
+import type { QuestionClaim } from "./coordinator-question.ts";
 
 /** sessions.json keeps the settings of this many sessions (most recently changed). */
 export const MAX_SETTINGS = 1000;
@@ -20,6 +22,14 @@ export type Link = { coordinatorId?: string; name?: string; cwd?: string; port?:
   ownerId?: string;
   /** Aside: until the user changes its permission mode (stays after Keep as session). */
   readOnly?: true;
+  /** GH-1117 Discussion mode: this Aside is that Point of a Discussion (settings `discussion.byOwner`, found by the Point's `sessionId`); exempt from the Aside cleanup while its record exists. */
+  pointOf?: string;
+  /** OpenCode fork run (docs/spec.md "Fork runs"): the OpenCode session that is the fork of `callId` of session `sessionId`; `prefix` = the messages copied from the parent (not part of the run). The list hides it; it is deleted with its parent. */
+  forkOf?: { sessionId: string; callId: string; prefix: number };
+  /** OpenCode inline task (docs/spec.md "Inline tasks"): the OpenCode session that is the inline run of `callId` of session `sessionId`. The list hides it; it is deleted with its parent; its steps show under the call after a reload. */
+  inlineOf?: { sessionId: string; callId: string; /** Call ids of the inline session the user denied (OpenCode stores them as aborted). */ denied?: string[] };
+  /** Quick compact into a new session while a background task runs: archive this source session when its last background task ends (compact-archive.ts). Cleared by an archive op or a user prompt. */
+  archiveWhenIdle?: true;
   /** GH-574: worker_start / worker_keep_open keepOpen: no auto-close after a turn. */
   keepOpen?: true;
   /** GH-575, on a Side: a worker a Hub's coordinator started here (`coordinatorId` is the Hub's session ID, unknown on this daemon). Nothing here delivers events for it; this daemon only runs its CLI lifecycle. */
@@ -28,7 +38,11 @@ export type Link = { coordinatorId?: string; name?: string; cwd?: string; port?:
   side?: string;
   /** GH-575, on a Side: the worker's depth in the Hub's tree, where the walk along `coordinatorId` ends (the Hub coordinator has no link here). */
   depth?: number;
+  /** GH-851: a coordinator's open detached questions (question parts): restored as open cards after a daemon restart, dropped once the answer is delivered. */
+  questions?: StoredQuestion[];
 };
+/** `claimedBy` (GH-1077): the daemon delivering the answer; another daemon neither answers nor restores the question while that claim holds (`claimLive`). */
+export type StoredQuestion = Extract<Part, { type: "question" }> & { claimedBy?: QuestionClaim };
 /** `saved`: when the entry last changed (ms); absent in files written before GH-91. */
 type Entry = Partial<SessionSettings> & Link & { saved?: number };
 const SETTINGS: (keyof SessionSettings)[] = ["model", "permissionMode", "effort"];
@@ -39,6 +53,14 @@ export function createSessionSettings({ file, max = MAX_SETTINGS, now = Date.now
   // Insertion order = last change order: the oldest entries go first past `max`.
   const store = createJsonFile<Stored>(file, (raw) => (raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Stored) : {}), "session settings");
   const remove = (ids: string[]) => store.change((d) => ids.forEach((id) => delete d[id]));
+  /** Puts `entry` last (most recently changed) and drops the oldest entries past `max`; an entry with open detached questions stays (GH-1077: its answer must still be claimable and restorable). */
+  const touch = (d: Stored, id: string, entry: Entry) => {
+    delete d[id];
+    d[id] = entry;
+    const ids = Object.keys(d);
+    const over = ids.length - max;
+    if (over > 0) for (const old of ids.filter((k) => !d[k]!.questions?.length).slice(0, over)) delete d[old];
+  };
   return {
     get: (id: string): Entry | undefined => store.get()[id],
     ids: () => Object.keys(store.get()),
@@ -51,11 +73,16 @@ export function createSessionSettings({ file, max = MAX_SETTINGS, now = Date.now
       store.change((d) => {
         const old = d[id];
         const some = old && SETTINGS.some((k) => old[k] !== undefined);
-        const entry = { ...old, ...(some ? Object.fromEntries(fields.map((k) => [k, s[k]])) : s), saved: now() };
-        delete d[id];
-        d[id] = entry;
-        const ids = Object.keys(d);
-        for (const old of ids.slice(0, Math.max(0, ids.length - max))) delete d[old];
+        touch(d, id, { ...old, ...(some ? Object.fromEntries(fields.map((k) => [k, s[k]])) : s), saved: now() });
+      });
+    },
+    /** Changes the stored detached questions of `id` on the latest file (`fn` gets them, returns the new list): another daemon's change in between is kept. */
+    questions(id: string, fn: (stored: StoredQuestion[]) => StoredQuestion[]) {
+      store.change((d) => {
+        const old = d[id];
+        const next = fn(old?.questions ?? []);
+        if (!old?.questions?.length && !next.length) return;
+        touch(d, id, { ...old, questions: next.length ? next : undefined, saved: now() });
       });
     },
     delete: remove,

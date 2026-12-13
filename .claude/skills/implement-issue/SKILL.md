@@ -24,7 +24,7 @@ acceptance:  playwright-bdd
 
 ## Commands
 install:     npm ci
-test:        npm test        scoped: npx vitest run <files>
+test:        npm test        scoped: npm run test:changed   branch: npm run test:branch   (docs/testing.md › Dev commands)
 typecheck:   npm run typecheck
 e2e:         E2E_PORT=<port> E2E_SCRATCH=<scratch>/e2e E2E_EVIDENCE_DIR=<scratch>/evidence npm run e2e -- -g "<Feature or scenario name>"
              (packages/e2e: Cucumber via playwright-bdd, real Claude on Haiku, own isolated daemon; see its README)
@@ -64,7 +64,8 @@ Also plan first when the issue changes the protocol or part model, or `docs/spec
 - Testing policy (`docs/testing.md`, binding): search existing tests for the behaviour and
   extend them before adding one. Branch tests while building are fine; before commit delete
   every test that is not user-visible, a regression test of the fixed bug, or a package
-  contract. Bug fix: one regression test at the lowest layer that reproduces it. `notes.md`
+  contract. Every new test file carries its keep-group tag (`// @module-tag user-visible|regression|contract`);
+  a regression test added to a file of another group gets `{ tags: ["regression"] }`. Bug fix: one regression test at the lowest layer that reproduces it. `notes.md`
   and the PR description list the risk each new test covers.
 - Reuse existing helpers (`diffStats`, `InputDiff`, `DIFF_OPTIONS`, `Button`, theme tokens)
   before writing new ones.
@@ -74,10 +75,11 @@ Also plan first when the issue changes the protocol or part model, or `docs/spec
   user-level install, not part of this repo (usually `~/.claude/skills/ui-ux-pro-max`); the
   skill's "Base directory" line gives the exact path.
 - Update `docs/spec.md` when behaviour or the wire/part model changes.
-- While building: the scoped command on the touched test files. Finish: `npm run typecheck`
-  and one full `npm test` (record pass/fail/skip); commit the fix only as
+- While building: `npm run test:changed` (tests affected by uncommitted changes). Finish:
+  `npm run typecheck` and one `npm run test:branch` (record pass/fail/skip and the file count);
+  a release ticket runs the full `npm test` instead, before its final commit. Commit the fix only as
   `GH-<n>: <what the user now sees>`; `git rebase main`, resolve, `npm ci`, re-run the
-  typecheck and the scoped tests.
+  typecheck and `npm run test:branch`.
 - A full-suite failure outside your diff: check the batch BASELINE, then re-run that file
   alone (see orchestrate-tickets › worker-specs). Known Windows load flakes: daemon git and
   server tests timing out, `AttachConsole failed`, `files-panel` breadcrumb, the orchestration
@@ -109,7 +111,7 @@ other forbidden call stays forbidden.
   merge commits. The `Closes #<n>` line in the PR body closes the issue.
 - After, test on `main`: pull the merged `main` into a clean checkout (a worker in the main
   checkout or a fresh worktree on `origin/main`, never one with the owner's uncommitted edits),
-  `npm ci`, `npm run typecheck`, one full `npm test`, and the issue's e2e scenarios with
+  `npm ci`, `npm run typecheck`, `npx vitest run --changed <main before the batch>`, and the issue's e2e scenarios with
   `-g "<name>"` of every merged issue. Judge failures against the batch baseline.
 - Batch it: merge every PR that is ready at that moment, then run one test phase on `main`
   for all of them. A PR that becomes ready while the phase runs waits for the next phase.

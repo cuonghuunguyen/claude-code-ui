@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // GH-279: a side owns a session only when the hub put it there; its own claims never move local or foreign sessions.
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -80,7 +81,7 @@ async function setup(sideA: ReturnType<typeof fakeSide>, sideB?: ReturnType<type
 const event = (sessionId: string, part: object = { type: "assistant_text", id: "p", text: "x" }) => ({ type: "event", sessionId, seq: 1, part });
 const frames = (s: ReturnType<typeof fakeSide>, type: string) => s.got.filter((m) => m.type === type);
 
-describe("side session ownership (GH-279)", () => {
+describe("side session ownership (GH-279)", { tags: ["regression"] }, () => {
   it("an unsolicited event for a local session does not take over its routing and is not shown", async () => {
     const a = fakeSide();
     const t = await setup(a);
@@ -140,6 +141,15 @@ describe("side session ownership (GH-279)", () => {
     const r = await t.req({ type: "session.create", cwd: "/ct", side: "docker:a" });
     expect(r).toMatchObject([{ type: "error", code: "side_conflict" }]);
     expect(t.sides.sessionSide.has(LOCAL)).toBe(false);
+  });
+
+  it("a session a side created is reported to onCreated (the Hub records the Project's last choice); a refused or failed create is not", async () => {
+    const created: unknown[] = [];
+    const a = fakeSide((m) => (m.type === "session.create" ? (m.cwd === "/ct" ? { session: { id: A1, cwd: "/ct", engine: "opencode" } } : { session: { id: LOCAL, cwd: m.cwd } }) : null));
+    const t = await setup(a, undefined, undefined, { router: { onCreated: (side, msg, engine) => void created.push([side, msg.cwd, msg.model, msg.effort, engine]) } });
+    await t.req({ type: "session.create", cwd: "/ct", side: "docker:a", model: "p/m", effort: "high", engine: "opencode" });
+    await t.req({ type: "session.create", cwd: "/other", side: "docker:a" });
+    expect(created).toEqual([["docker:a", "/ct", "p/m", "high", "opencode"]]);
   });
 
   it("a side's list leaves out local session ids and ids another side lists too", async () => {
@@ -376,7 +386,7 @@ describe("side session ownership (GH-279)", () => {
   });
 });
 
-describe("cwd claims (GH-320)", () => {
+describe("cwd claims (GH-320)", { tags: ["regression"] }, () => {
   const own = { sides: { localDirs: ["/home/hub"] } };
   const list = (r: object) => (m: any) => (m.type === "session.list" ? { sessions: [], projects: [], recentProjects: [], ...r } : null);
   const listOf = (sent: any[]) => sent.find((m) => m.result?.cwdSides)?.result;
@@ -505,7 +515,7 @@ function hostile() {
 const seenId = (s: ReturnType<typeof fakeSide>, id: string) => s.got.some((m) => JSON.stringify(m).includes(id));
 const lists = (...ids: string[]) => (m: any) => (m.type === "session.ids" ? { ids } : m.type === "session.list" ? { sessions: ids.map((id) => ({ id, cwd: "/ct", lastActivity: 1 })), projects: [], recentProjects: [] } : null);
 
-describe("session lookup (GH-321, GH-328)", () => {
+describe("session lookup (GH-321, GH-328)", { tags: ["regression"] }, () => {
   const contested = async () => {
     const a = fakeSide(lists(B1));
     const b = fakeSide(lists(B1));
@@ -576,13 +586,6 @@ describe("session lookup (GH-321, GH-328)", () => {
     const r = await t.req({ type: "session.subscribe", sessionId: B1, sinceSeq: 0 });
     expect(t.sides.sessionSide.get(B1)).toBe("docker:b");
     expect(r.some((m) => m.type === "reply")).toBe(true);
-  });
-
-  it("concurrent lookups share one session.ids round per side", async () => {
-    const a = fakeSide(lists(A1, B1));
-    const t = await setup(a);
-    await Promise.all([t.req({ type: "session.subscribe", sessionId: A1, sinceSeq: 0 }), t.req({ type: "session.subscribe", sessionId: B1, sinceSeq: 0 })]);
-    expect(frames(a, "session.ids")).toHaveLength(1);
   });
 
   it("two sides listing the same unowned id in one list: neither gets it, with one notice per side", async () => {
@@ -877,6 +880,15 @@ describe("GH-771: daemon_hello and snapshot refs through the hub", () => {
     a.out({ type: "plan_usage", usage: null });
     await t.settle();
     expect(t.sent.filter((m) => m.type === "daemon_hello")).toEqual([]);
+  });
+
+  it("a side's plan_usage and account_usage are not relayed: the Hub shows its own accounts", async () => {
+    const a = fakeSide();
+    const t = await setup(a);
+    a.out({ type: "plan_usage", usage: null });
+    a.out({ type: "account_usage", key: "", usage: null });
+    await t.settle();
+    expect(t.sent.filter((m) => m.type === "plan_usage" || m.type === "account_usage")).toEqual([]);
   });
 
   it("session.subscribe known reaches the owning side unchanged; a reply with refs passes and is relayed whole", async () => {

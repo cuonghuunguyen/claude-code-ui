@@ -26,14 +26,32 @@ function removeRoot(dir: string): string[] {
   }
 }
 
+/**
+ * The global git config of every test run (GIT_CONFIG_GLOBAL; vitest.env.ts for a file run without this setup). The user's own global config is never read.
+ * - autocrlf off: test repos store and read LF on every platform (Git for Windows ships core.autocrlf=true in its system config).
+ * - An identity: a commit by the code under test (it runs git with the daemon's env, not a test helper's `-c user.name=`) must not depend on the machine.
+ *   Without one git builds it from the OS account: `fatal: empty ident name` where the account has no full name (a WSL user).
+ * Lower priority than a test repo's own config: a test that sets autocrlf or an identity itself still wins.
+ */
+export const TEST_GITCONFIG = "[core]\n\tautocrlf = false\n[user]\n\tname = Test\n\temail = test@example.com\n";
+
+/**
+ * Git config besides the global file: POSIX runs read no system config (GIT_CONFIG_NOSYSTEM), so a machine's /etc/gitconfig (signing, hooks, templates) cannot decide a test.
+ * Windows keeps it: Git for Windows puts its platform defaults there (core.symlinks, core.fscache, the TLS backend) and the tests are not proven without them.
+ */
+export function hermeticGit(env: NodeJS.ProcessEnv = process.env) {
+  if (process.platform !== "win32") env.GIT_CONFIG_NOSYSTEM ??= "1";
+}
+
 export default function setup() {
   const real = { TEMP: process.env.TEMP, TMP: process.env.TMP, TMPDIR: process.env.TMPDIR };
   const root = mkdtempSync(join(tmpdir(), "vitest-run-"));
   mkdirSync(root, { recursive: true });
   // The git config the tests run with (see vitest.env.ts): one file for the run.
   const gitConfig = join(root, "gitconfig");
-  writeFileSync(gitConfig, "[core]\n\tautocrlf = false\n");
+  writeFileSync(gitConfig, TEST_GITCONFIG);
   process.env.GIT_CONFIG_GLOBAL ??= gitConfig;
+  hermeticGit();
   process.env.TEMP = process.env.TMP = process.env.TMPDIR = root;
   // For a check outside the run (scripts/temp-leak.mjs) and the few tests that must see the real folder.
   process.env.VITEST_REAL_TMPDIR = real.TEMP ?? real.TMP ?? real.TMPDIR ?? tmpdir();

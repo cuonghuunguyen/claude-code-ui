@@ -24,7 +24,7 @@ Drag a pane tab onto the side panel or the bottom panel to move it there.
 | --- | --- |
 | [Changes](changes), [Files](files), [Git graph](git-graph), [Terminal](terminal) | See their pages. |
 | **Plan** | The newest plan of the session, with the same text as the plan card. It is listed only while the session has a plan. While a plan waits for your answer it says so, with **Go to request**. **Open in tab** on a plan card or on the plan approval shows the pane wherever it lives. |
-| **Artifacts** | The artifacts the session published (Claude's Artifact tool). Pick one to preview it, or click **Open in tab**. Listed only while the session has published one. |
+| **Artifacts** | The artifacts the session published (Claude's Artifact tool). Pick one to preview it, or click **Open in tab**. Listed only while the session has published one. Works for sessions on WSL, Docker and SSH [sides](wsl-docker) too. |
 
 ## One file or one artifact as a tab
 
@@ -40,7 +40,7 @@ Right-click a session tab and pick **Move to side panel** or **Move to bottom pa
 
 The [terminal](terminal) is in the bottom panel by default, under the session and the side panel. The bottom panel resizes (drag the handle above it), maximizes (**Maximize panel** / **Restore panel**) and hides (**Hide bottom panel**). Press <kbd>Ctrl</kbd>+<kbd>`</kbd> or use the terminal button in the titlebar to show or hide it.
 
-To keep the terminal in the side panel or the main area, set **Terminal position** in [Settings › Layout › Terminal](../reference/settings#terminal), or move its tab.
+To keep the terminal in the side panel or the main area, move its tab with the tab menu, like the Files or Git graph tab.
 
 ## Good to know
 

@@ -22,7 +22,7 @@ For Git Bash on Windows, set `SHELL` to `C:\Program Files\Git\bin\bash.exe` befo
 
 ## Good to know
 
-- The terminal is a [pane](panes): it sits in the bottom panel, under the session and the side panel. The bottom panel resizes and maximizes. **Terminal position** in [Settings › Layout › Terminal](../reference/settings#terminal), or a move of its tab, puts it in the side panel or the main area.
+- The terminal is a [pane](panes): it sits in the bottom panel, under the session and the side panel. The bottom panel resizes and maximizes. A move of its tab (tab menu) puts it in the side panel or the main area.
 - In the main area the terminals of a project are one tab ("Terminal · *project*") that stays while you work in another project. After a reload each folder shows the terminal you selected in it.
 
 - Terminals live in the daemon. They survive a page reload or a lost connection, and the last output is replayed.

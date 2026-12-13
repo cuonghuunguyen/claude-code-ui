@@ -11,9 +11,9 @@ import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { WebSocketServer, type RawData, type WebSocket } from "ws";
-import { DEFAULT_ENGINE, createAdapter, editorLabel, type Engine as EngineName, type PromptResult, type EditorId, imageBlock, LOCAL_SIDE, MAX_UPLOAD_BYTES, TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type BackMark, BACK_BRIEF_MAX, BACK_TAG, type ClientMessage, type ListResult, type MediaReadResult, type ModelInfo, type ServerMessage, type SessionListItem, type SlashCommand, type Worktree } from "@claude-ui/protocol";
+import { DISCUSSION_CARRY_MAX, DISCUSSION_OUTCOME_MAX, OUTCOME_TAG, type Discussion, type DiscussionPoint, DEFAULT_ENGINE, EFFORTS, type Effort, createAdapter, type Settings, editorLabel, type Engine as EngineName, type PromptResult, type EditorId, imageBlock, LOCAL_SIDE, MAX_UPLOAD_BYTES, TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type ArtifactPreviewResult, type BackMark, BACK_BRIEF_MAX, BACK_TAG, type ClientMessage, type ListResult, type MediaReadResult, type ModelInfo, type ServerMessage, type SessionListItem, type SlashCommand, type Worktree } from "@claude-ui/protocol";
 import { deleteSession, forkSession, getSessionInfo, getSessionMessages, getSubagentMessages, listSessions, listSubagents, renameSession, tagSession, type query as sdkQuery, type SessionMessage } from "@anthropic-ai/claude-agent-sdk";
-import { ARTIFACT_ASSET_HEADERS, ARTIFACT_PREVIEW_MAX, artifactHeaders, assetKey, assetRequestAllowed, scratchpadOf } from "./artifact-preview.ts";
+import { ARTIFACT_ASSET_HEADERS, ARTIFACT_PREVIEW_MAX, artifactHeaders, assetKey, assetRequestAllowed, assetType, scratchpadBases, scratchpadOf, sideArtifactUrl } from "./artifact-preview.ts";
 import { configDir } from "./token.ts";
 import { createLocalHistory} from "./local-history.ts";
 import { createSleepWatch, SLEEP_CHECK_MS, SLEEP_KEEP_MS, type Slept } from "./sleep-watch.ts";
@@ -21,9 +21,10 @@ import { asideDisallowed, portListening } from "./aside.ts";
 import { createReplaceUndo} from "./replace.ts";
 import { clearSearchCache} from "./search.ts";
 import { createReposCache } from "./repos-cache.ts";
+import { createOutsideGrants } from "./outside-grants.ts";
 import { foreignPointer, refusedPath, winPathKind } from "./remote-path.ts";
 import { type FsOpsContext } from "./fs-ops.ts";
-import { openChecked, OPEN_READ, real} from "./fd-check.ts";
+import { openChecked, OPEN_READ, readAt, real } from "./fd-check.ts";
 import { MEDIA_CHUNK, MEDIA_HEADERS, MEDIA_TTL_MS, mediaType, parseRange } from "./media.ts";
 import { performance } from "node:perf_hooks";
 import { createPerf, setPerf, type PerfMonitor } from "./perf.ts";
@@ -33,44 +34,50 @@ import type { DaemonContext, MediaEntry, MediaRead } from "./daemon-context.ts";
 import type { Connection } from "./dispatch.ts";
 import { createJira, jiraOrigin } from "./jira.ts";
 import { createSecrets, type Secrets } from "./secrets.ts";
-import { createWorktree, gitDirsOf, gitEscapes, gitStatus, gitTopOf, limiter, listRepos, listWorktrees, removeWorktree, WorktreeError, markRepoStale, markWorktreeStale, type CreateWorktreeOptions } from "./git.ts";
-import { createWarmCommitMessage } from "./commit-message.ts";
+import { createWorktree, gitDirsOf, gitEscapes, gitStatus, gitTopOf, limiter, listRepos, listWorktrees, originKeyOf, removeWorktree, WorktreeError, markRepoStale, markWorktreeStale, type CreateWorktreeOptions } from "./git.ts";
+import { createWarmCommitMessage, warmWanted } from "./commit-message.ts";
 import { createNotifier, type Push } from "./push.ts";
 import { createSettings, type AppSettings } from "./settings.ts";
-import { createCatalogues, type CatalogueContext, type CatalogueList, type EngineCatalogue, type EngineRequest, type ListCtx } from "./engine-catalogue.ts";
+import { createCatalogues, EngineError, type CatalogueContext, type CatalogueList, type EngineCatalogue, type EngineRequest, type ListCtx } from "./engine-catalogue.ts";
 import { ARCHIVED_TAG, createClaudeCatalogue, transcriptFile, type History } from "./claude-catalogue.ts";
-import { createOpenCodeCatalogue } from "./opencode-catalogue.ts";
+import { createOpenCodeCatalogues } from "./opencode-catalogues.ts";
 import { createProjects, trim, type Projects } from "./projects.ts";
 import { claudeEnv, setClaudeToken } from "./claude-env.ts";
+import { historySettings, inlineTaskSettings, jiraSettings, projectFolderOf, projectOverrides } from "./project-overrides.ts";
 import { TEST_ARGS, TEST_TIMEOUT_MS, testOutcome } from "./claude-test.ts";
-import { createPlanTracker, RESET_GRACE_MS, usesOauthToken } from "./plan-usage.ts";
+import { createPlanTrackers, RESET_GRACE_MS, usesOauthToken } from "./plan-usage.ts";
 import { createPromptQueue } from "./prompt-queue.ts";
 import { briefPrompt, find as findMark } from "./back-marks.ts";
+import { announceText, changedSinceSent, includable, outcomePrompt, updateText } from "./discussions.ts";
 import { createBackReminders, TICK_MS as BACK_TICK_MS, type Due } from "./back-reminders.ts";
 import { CONTINUE_GAP_MS, CONTINUE_PROMPT, createAutoContinue } from "./auto-continue.ts";
-import { listModels, queuedQuery, Session, type SessionSettings, type Transcript } from "./session.ts";
+import { createCompactArchive } from "./compact-archive.ts";
+import { listModels, queuedQuery, type QuestionStore, Session, type SessionSettings, type Transcript } from "./session.ts";
 import { createTerminals } from "./terminals.ts";
 import { ConfigError, createConfig, runCli, timed, type CliRunner} from "./config.ts";
 import { createPlugins } from "./plugins.ts";
 import { addonAssetHeaders, addonHeaders, createAddons } from "./addons.ts";
-import { cliTurnRunning, JsonlTail, parseJsonl, transcriptEnd, withoutForkPrefix } from "./transcript.ts";
+import { MAX_THEME_CSS, scopeCss } from "./addon-css.ts";
+import { cliHolders, cliTurnRunning, JsonlTail, parseJsonl, transcriptEnd, withoutForkPrefix } from "./transcript.ts";
 import type { KeepAwake } from "./keep-awake.ts";
 import { EDITORS, type Launcher, type OpenCommand } from "./open-external.ts";
-import { createRouter, type Sides } from "./sides.ts";
+import { SIDE_GRACE_MINUTES, createRouter, type Sides } from "./sides.ts";
 import { createSideWorkers } from "./side-workers.ts";
 import { createListVersions } from "./list-versions.ts";
 import { createSessionSettings } from "./session-settings.ts";
+import { claimLive } from "./coordinator-question.ts";
 import { createUploads } from "./uploads.ts";
 import { createFirstSend } from "./first-send.ts";
 import { createUpdater, type Updater } from "./update.ts";
-import { createOrchestration, SERVER as ORCHESTRATION_SERVER } from "./orchestration.ts";
+import { createOrchestration, SERVER as ORCHESTRATION_SERVER, type OrchestrationDeps } from "./orchestration.ts";
 import { createDaemonMcp, DAEMON_SERVER, ToolError } from "./daemon-mcp.ts";
 import { createAgentTerminals, terminalPort } from "./agent-terminals.ts";
-import { createForkGroup } from "./fork-guidance.ts";
+import { createForkGroups } from "./fork-guidance.ts";
 import { createInlineTask } from "./inline-task.ts";
 import type { AddressInfo } from "node:net";
 import { serveAppIcon } from "./app-icon.ts";
 import { serveStatic } from "./static.ts";
+import { markdownStylePluginDir } from "./markdown-style.ts";
 import { VISUALIZE_HEADERS, VISUALIZE_SHELL, visualizePluginDir } from "./visualize.ts";
 import { listSessionsOffThread, patchScan, type Scanned, transcriptStamp } from "./session-scan.ts";
 
@@ -96,7 +103,6 @@ export interface Conn {
 // Compile-time check: a real ws socket satisfies Conn (wss.on/emit are loosely typed, so nothing else would notice a new Conn member it lacks).
 void ((w: WebSocket): Conn => w);
 
-export { REPLAY_MAX_EVENTS } from "./area-sessions.ts";
 
 /** ws maxPayload (default 100 MiB): a prompt with two images at MAX_UPLOAD_BYTES as base64, plus the JSON around them. */
 export const MAX_FRAME_BYTES = 64 * 1024 * 1024;
@@ -256,6 +262,8 @@ export function createDaemon(opts: {
   uploadSweepFirstMs?: number;
   projectsDir?: string;
   settingsFile?: string;
+  /** opencode-adapters.json: which OpenCode adapter each session belongs to (ADR 0015). Default: in memory (tests). */
+  opencodeAdaptersFile?: string;
   /** The Claude user config folder (`settings.json` holds `permissions.defaultMode`); default: `$CLAUDE_CONFIG_DIR` or `~/.claude`. */
   claudeDir?: string;
   projects?: Projects;
@@ -266,7 +274,7 @@ export function createDaemon(opts: {
   /** Write-only secrets (secrets.json, GH-447: the Jira token); in memory when omitted. */
   secrets?: Secrets;
   /** Test seam: `command` replaces the PATH lookup of `opencode` (argv prefix), `env` is added to the OpenCode child's environment. */
-  opencode?: { command?: string[]; env?: () => NodeJS.ProcessEnv; startTimeoutMs?: number; /** How long `session.list` waits for OpenCode (default 3 s). */ listWaitMs?: number };
+  opencode?: { command?: string[]; env?: () => NodeJS.ProcessEnv; startTimeoutMs?: number; /** How long `session.list` waits for OpenCode (default 3 s). */ listWaitMs?: number; /** How long the MCP servers dialog waits for OpenCode before it shows the servers as pending (default 3 s). */ mcpWaitMs?: number };
   /** Test seam: replaces the built-in Claude and OpenCode catalogues (fake Engines need no process). */
   catalogues?: (ctx: CatalogueContext) => EngineCatalogue[];
   /** Test seam (GH-447): the fetch of the Jira client. */
@@ -290,6 +298,8 @@ export function createDaemon(opts: {
   configHoldMs?: number;
   configPollMs?: number;
   modelListWaitMs?: number;
+  /** Tests: orchestration limits other than ORCHESTRATION_LIMITS (read at each use). */
+  orchestrationLimits?: OrchestrationDeps["limits"];
   /** Idle close of unheld sessions (docs/spec.md "Idle close"); 0: off. Default IDLE_CLOSE_MS. */
   idleCloseMs?: number;
   /** Longest wait for one media piece from a side before its GET is cut (default 30 s; tests shorten it). */
@@ -318,8 +328,6 @@ export function createDaemon(opts: {
   sideGraceMs?: number;
   /** GH-553: the OS launcher shortcut (shortcut.ts); none: launcher.shortcut fails (a side, another OS). */
   shortcut?: { installed(): boolean; set(on: boolean): Promise<boolean> };
-  /** A background resubscribe behind by more events than this gets the snapshot (default REPLAY_MAX_EVENTS). */
-  replayMaxEvents?: number;
   /** Update checks and installs (update.ts); none: no update_available, update.* fail. Checks start with the daemon. */
   update?: Omit<Parameters<typeof createUpdater>[0], "busy" | "broadcast">;
 }) {
@@ -341,8 +349,36 @@ export function createDaemon(opts: {
       console.error("saving session settings failed:", err);
     }
   };
-  // Account-wide, so not a session event: every connection gets each change.
-  const plan = createPlanTracker({ onChange: (usage) => broadcast({ type: "plan_usage", usage }), read: () => queuedQuery(plan.refresh, opts.query), oauthToken: opts.oauthToken ?? (() => usesOauthToken(claudeEnv())), account: () => accountName() });
+  /** GH-851/GH-1077: coordinators' open detached questions in sessions.json, shared by the daemons of the user (other ports); the claim keeps two daemons from delivering one answer twice. */
+  const questionStore: QuestionStore = {
+    put: (id, parts) => saveSettings(() => settings.questions(id, (qs) => [...qs.filter((q) => !parts.some((p) => p.requestId === q.requestId)), ...parts.map((p) => ({ ...p, settled: false }))])),
+    drop: (id, requestIds) => saveSettings(() => settings.questions(id, (qs) => qs.filter((q) => !requestIds.includes(q.requestId)))),
+    // ponytail: read, then two saves; another daemon's claim in between is lost in the copy (same race as the missing file lock, json-file.ts).
+    move(from, to, requestIds) {
+      const moved = (settings.get(from)?.questions ?? []).filter((q) => requestIds.includes(q.requestId));
+      // The new session first: a crash in between leaves the question in both entries, never in none.
+      saveSettings(() => settings.questions(to, (qs) => [...qs.filter((q) => !requestIds.includes(q.requestId)), ...moved]));
+      saveSettings(() => settings.questions(from, (qs) => qs.filter((q) => !requestIds.includes(q.requestId))));
+    },
+    claim(id, requestId) {
+      let ok = false;
+      saveSettings(() =>
+        settings.questions(id, (qs) => qs.map((q) => (q.requestId !== requestId || claimLive(q.claimedBy) ? q : ((ok = true), { ...q, claimedBy: { pid: process.pid, at: Date.now() } })))),
+      );
+      return ok;
+    },
+  };
+  // Account-wide, so not a session event: every connection gets each change. One tracker per Claude account in use (GH-900): the global account and every
+  // account a Project overrides it with. `account_usage` carries each; `plan_usage` stays the global account's (an older page shows only that).
+  const plans = createPlanTrackers({
+    onChange: (key, usage) => {
+      broadcast({ type: "account_usage", key, usage });
+      if (key === globalAccount()) broadcast({ type: "plan_usage", usage });
+    },
+    read: (key, refresh) => queuedQuery(refresh, opts.query, { env: claudeEnvOf(key) }),
+    oauthToken: (key) => (key === globalAccount() ? opts.oauthToken : undefined) ?? usesOauthToken(claudeEnvOf(key)),
+    name: (key) => accountNameOf(key),
+  });
   /** Options of every session: settings changes are saved under its ID. */
   // Local settings files per cwd. `Session.snapshot()` is synchronous, so `planDirs` reads this cache; async paths refresh or warm it.
   const localFilesCache = new Map<string, string[]>();
@@ -352,39 +388,50 @@ export function createDaemon(opts: {
     return files;
   };
   const cachedLocalFiles = (cwd: string) => localFilesCache.get(cwd) ?? [join(cwd, ".claude", "settings.local.json")];
+  const uploadDirOf = (id: string) => {
+    try {
+      return uploads.dirFor(id);
+    } catch (e) {
+      console.error(`session ${id}: upload folder failed:`, e);
+      return undefined;
+    }
+  };
   const sessionOpts = (initial: Partial<SessionSettings>) => ({
     ...initial,
-    plan,
+    plan: (cwd: string) => plans.ensure(accountKeyOf(cwd)),
     promptSuggestions: () => appSettings.get().focus.nextForYou,
     chrome: () => appSettings.get().chrome.enabled,
     fork: () => appSettings.get().fork.enabled,
+    claudeEnv: (cwd: string) => claudeEnvFor(cwd),
     visualizePlugin: () => (appSettings.get().chat.visualize ? visualizePluginDir() : undefined),
-    // The plan fallback only while the plan says rejected: another 429 (per-model, credits) during a warning is no usage limit.
-    onLimitStop: (id: string, resetsAt: number | undefined) => {
-      const at = resetsAt ?? (plan.current()?.status === "rejected" ? plan.current()?.statusResetsAt : undefined);
+    markdownStylePlugin: () => markdownStylePluginDir(),
+    // `resetsAt`: the event's, else the plan fallback of the Session's own account (claude-engine.ts).
+    onLimitStop: (id: string, at: number | undefined, relative?: boolean) => {
       sessions.get(id)?.setLimitStop(at);
-      autoContinue.schedule(id, at);
+      autoContinue.schedule(id, at, relative);
       // Queued messages wait for the reset (after an automatic continue), else for the user: sending into the limit would burn them one by one.
       queue.hold(id, at ? at + (opts.autoContinue?.graceMs ?? RESET_GRACE_MS) + (opts.autoContinue?.gapMs ?? CONTINUE_GAP_MS) : undefined);
     },
+    onTurnEnded: (id: string) => autoContinue.turnEnded(id),
     allowBypass: opts.allowBypass,
     onFileEdit: (path: string, original: string) => localHistory.before(path, "agent", original),
     // `live` of the session list changed (CLI started or dropped).
-    onLiveChange: () => broadcast({ type: "sessions.changed" }),
-    supportsAuto,
-    uploadDir: (id: string) => {
-      try {
-        return uploads.dirFor(id);
-      } catch (e) {
-        console.error(`session ${id}: upload folder failed:`, e);
-        return undefined;
-      }
+    detachQuestion: (id: string) => orchestration.detachesQuestion(id),
+    questionAnswered: (s: Session, text: string) => orchestration.questionAnswered(s.id, text),
+    questionStore,
+    onLiveChange: (id: string) => {
+      broadcast({ type: "sessions.changed" });
+      orchestration.liveChanged(id);
     },
+    supportsAuto,
+    uploadDir: uploadDirOf,
+    subagentsDir: (id: string, cwd: string) => transcriptFile(projectsDir, transcriptCwd(id, cwd), id).replace(/\.jsonl$/, "/subagents"),
     query: opts.query,
     readTranscript,
     // The stale-turn check reads only the transcript's tail, not the chain and its subagent runs (GH-239).
     transcriptEnd: (id: string, cwd: string) => transcriptEnd(transcriptFile(projectsDir, transcriptCwd(id, cwd), id)),
     cliTurnRunning: (id: string) => cliTurnRunning(claudeDir, id),
+    cliHolders: (id: string) => cliHolders(claudeDir, id),
     planDirs: (cwd: string) => planDirs(claudeDir, cwd, cachedLocalFiles(cwd)),
     // Only the fields this change set: a daemon on another port may have changed the others of the same session (GH-91).
     onSettings: (s: SessionSettings, id: string, fields: (keyof SessionSettings)[]) => saveSettings(() => settings.set(id, s, fields)),
@@ -393,6 +440,8 @@ export function createDaemon(opts: {
       track(heir);
       // Workers, queued events and the server's binding follow the live query (orchestration "/clear").
       orchestration.handOver(from.id, heir.id);
+      // GH-851: so are the coordinator's open questions (stored under the new id: a restart restores them there).
+      from.handDetachedTo(heir);
       broadcast({ type: "sessions.changed" });
     },
     worker: (id: string) => !!settings.get(id)?.coordinatorId,
@@ -403,7 +452,7 @@ export function createDaemon(opts: {
     },
     agent: (id: string) => settings.get(id)?.agent,
     disallowedTools: (id: string) => asideDisallowed(settings.get(id)),
-    daemonMcp: { openCodeRules: (name: string, ask: "ask" | "allow") => daemonMcp.openCodeRules(name, ask), timeoutMs: () => daemonMcp.timeoutMs() },
+    daemonMcp: { openCodeRules: (name: string, ask: "ask" | "allow" | "deny") => daemonMcp.openCodeRules(name, ask), timeoutMs: () => daemonMcp.timeoutMs() },
     toolPolicy: (tool: string, mcpServer?: { name: string; source: string }) => orchestration.toolPolicy(tool, mcpServer) ?? daemonMcp.toolPolicy(tool, mcpServer),
     preflight: (id: string, tool: string, input: Record<string, unknown>, mcp?: { name: string; source: string }) => orchestration.preflight(id, tool, input, mcp),
     permissionCard: (id: string, tool: string, input: Record<string, unknown>, mcp?: { name: string; source: string }) => orchestration.permissionCard(id, tool, input, mcp) ?? daemonMcp.permissionCard(id, tool, input, mcp),
@@ -416,8 +465,8 @@ export function createDaemon(opts: {
   const projectsDir = opts.projectsDir ?? join(claudeDir, "projects");
   const projects = opts.projects ?? createProjects();
   const appSettings = opts.appSettings ?? createSettings();
-  /** GH-668: the ready Haiku process of Generate; used only while `git.commitMessageWarm` is on. */
-  const warmCommit = createWarmCommitMessage(opts.query);
+  /** GH-668: the ready process of Generate (the global Claude model, GH-984); used only while `git.commitMessageWarm` is on and the global engine is Claude. */
+  const warmCommit = createWarmCommitMessage(opts.query, () => appSettings.get().git.commitMessageModel || "haiku");
   /**
    * Orchestration MCP of OpenCode sessions (docs/spec.md "Orchestration"): OpenCode connects to `/opencode-mcp` of this daemon with a
    * per-session bearer token (token -> session id); one stateful transport and server per token, a new `initialize` replaces both.
@@ -467,33 +516,82 @@ export function createDaemon(opts: {
     if (!route.live) return void res.writeHead(404).end();
     await route.live.transport.handleRequest(req, res, body);
   }
-  /** Settings `sessions.engine`: the Engine of the last created session. */
-  const rememberEngine = (engine: EngineName) => {
+  /** Settings `sessions.engine`: the Engine of the last created session; not when its Project sets the Engine itself (that choice must not become the global one). */
+  const rememberEngine = (engine: EngineName, cwd: string) => {
     if (appSettings.get().sessions.engine === engine) return;
+    if (projectOverrides(appSettings.get(), cwd).engine !== undefined) return;
     try {
       broadcastSettings(appSettings.set({ sessions: { engine } }));
     } catch (err) {
       console.error("saving the last engine failed:", err);
     }
   };
+  /**
+   * Settings `projects.lastUsed`: Engine, model and effort a new session started with, for the new-session tab of its Project (under the Project's
+   * overrides, which it never touches). A local Worktree counts for its main checkout; a Side's folder is kept as the Side names it. "default"
+   * (or a value the settings refuse) is no value. A failed save is logged: the session exists already.
+   */
+  const rememberLastUsed = (side: string, cwd: string, engine: EngineName, model: unknown, effort: unknown) => {
+    const valid = (v: unknown) => typeof v === "string" && v !== "" && v !== "default" && v.length <= 200 && !/[\0-\x1f\x7f]/.test(v);
+    const entry = { engine, ...(valid(model) && { model: model as string }), ...(valid(effort) && (EFFORTS as unknown[]).includes(effort) && { effort: effort as Effort }) };
+    try {
+      const next = appSettings.setLastUsed(side, side === LOCAL_SIDE ? projectFolderOf(cwd) : cwd, entry);
+      if (next) broadcastSettings(next);
+    } catch (err) {
+      console.error("saving the last used engine, model and effort failed:", err);
+    }
+  };
   /** The undo records of applied `fs.replace` calls (docs/spec.md "Editor"), shared by every connection. */
   const replaceUndo = createReplaceUndo();
   /** Local history (local-history.ts): `before()` is the one entry point for every write that replaces file content (editor save, agent Edit/Write, git writes). */
-  const localHistory = createLocalHistory({ dir: opts.historyDir ?? join(tmpdir(), `claude-ui-history-${randomUUID()}`), settings: () => appSettings.get().history, allowed: (p) => allowed(p) });
+  const localHistory = createLocalHistory({ dir: opts.historyDir ?? join(tmpdir(), `claude-ui-history-${randomUUID()}`), settings: (path) => historySettings(appSettings.get(), path), allowed: (p) => allowed(p) });
   const secrets = opts.secrets ?? createSecrets();
-  const jira = createJira({ config: () => appSettings.get().jira, token: (o) => secrets.jiraToken(o), ...(opts.jiraFetch && { fetch: opts.jiraFetch }) });
+  const jira = createJira({ config: (project) => jiraSettings(appSettings.get(), project), token: (o) => secrets.jiraToken(o), ...(opts.jiraFetch && { fetch: opts.jiraFetch }) });
   /** `settings.get` / `settings.set` / `jira.token` reply: the settings, the daemon, whether a Jira token is saved (never the token). */
-  const settingsReply = (settings = appSettings.get()) => ({ settings, daemon: daemonInfo(), jiraToken: !!secrets.jiraToken(jiraOrigin(settings.jira.url)), claudeAccounts: secrets.claudeAccounts(), ...(secrets.jiraTokenReset() && { jiraTokenReset: true as const }) });
+  const settingsReply = (settings = appSettings.get()) => ({ settings, daemon: daemonInfo(), jiraToken: !!secrets.jiraToken(jiraOrigin(settings.jira.url)), jiraTokens: secrets.jiraOrigins(), projectPatch: true as const, claudeAccounts: secrets.claudeAccounts(), ...(secrets.jiraTokenReset() && { jiraTokenReset: true as const }) });
   /** The Claude account of the settings as the CLI env takes it: undefined = Default, null = CLI login, a token; an unknown id (removed, hand edit) is Default. */
   const accountToken = () => {
     const a = appSettings.get().claude.account;
     return a === "cli" ? null : a ? secrets.claudeToken(a) : undefined;
   };
-  const accountName = () => {
-    const a = appSettings.get().claude.account;
-    return a === "cli" ? "CLI login" : a ? secrets.claudeAccounts().find((x) => x.id === a)?.name : undefined;
+  /** The CLI env of a session in `cwd`: its Project's Claude account when it overrides one (`""` = Default, `"cli"`, an account id; an unknown id is Default, as for the global setting), else the daemon's. */
+  const claudeEnvFor = (cwd: string) => {
+    const a = projectOverrides(appSettings.get(), cwd).account;
+    return a === undefined ? claudeEnv() : claudeEnv(process.env, a === "cli" ? null : a ? secrets.claudeToken(a) : undefined);
+  };
+  /** An account setting as the CLI env takes it: `""` Default, `"cli"`, a token account id; an unknown id (removed, hand edit) is Default. */
+  const accountKey = (a: string) => (a === "" || a === "cli" || secrets.claudeAccounts().some((x) => x.id === a) ? a : "");
+  /** The Claude account key of the daemon's own setting. */
+  const globalAccount = () => accountKey(appSettings.get().claude.account);
+  /** The Claude account key a CLI started for `cwd` runs on: its Project's override, else the global one (`claudeEnvFor` is its env). */
+  const accountKeyOf = (cwd: string) => accountKey(projectOverrides(appSettings.get(), cwd).account ?? appSettings.get().claude.account);
+  const claudeEnvOf = (key: string) => claudeEnv(process.env, key === "cli" ? null : key ? secrets.claudeToken(key) : undefined);
+  const accountNameOf = (key: string) => (key === "cli" ? "CLI login" : key ? secrets.claudeAccounts().find((x) => x.id === key)?.name : undefined);
+  /** Account keys the settings name: the global one and every Project override. */
+  const accountKeysOf = (settings: Settings) => [accountKey(settings.claude.account), ...Object.values(Object.hasOwn(settings.projects.overrides, "local") ? settings.projects.overrides.local! : {}).flatMap((o) => (o.account === undefined ? [] : [accountKey(o.account)]))];
+  let lastGlobalAccount: string | undefined;
+  /** Settings changed: one tracker per account in use. */
+  const syncAccounts = () => {
+    plans.sync(accountKeysOf(appSettings.get()));
+    lastGlobalAccount = globalAccount();
+  };
+  /**
+   * An override account changed (global change: `claudeLoginChanged`): the live CLI of each local Claude Session whose account differs from
+   * `before`'s is replaced, idle now, busy at the end of its turn (the popover switcher is the way out of a usage limit).
+   */
+  const projectAccountsChanged = (before: Settings) => {
+    syncAccounts();
+    const after = appSettings.get();
+    // The raw setting, not the key: a removed account (unknown id now) differs from Default, and its Sessions still run on its token.
+    const raw = (settings: Settings, cwd: string) => projectOverrides(settings, cwd).account ?? settings.claude.account;
+    for (const s of sessions.values()) {
+      if (!s.live() || raw(before, s.cwd) === raw(after, s.cwd)) continue;
+      if (!s.releaseQuery()) s.staleLogin = true;
+      else console.log(`session ${s.id}: Project Claude account changed, CLI closed`);
+    }
   };
   setClaudeToken(accountToken());
+  syncAccounts();
   /** `claude.account.test` in flight by account id: a second request awaits the same CLI run. */
   const accountTests = new Map<string, Promise<ReturnType<typeof testOutcome>>>();
   const testAccount = (id: string, token: string, env: NodeJS.ProcessEnv) => {
@@ -511,7 +609,7 @@ export function createDaemon(opts: {
   };
   const broadcastSettings = (settings = appSettings.get()) => {
     const r = settingsReply(settings);
-    broadcast({ type: "settings_changed", settings, jiraToken: r.jiraToken, claudeAccounts: r.claudeAccounts });
+    broadcast({ type: "settings_changed", settings, jiraToken: r.jiraToken, jiraTokens: r.jiraTokens, claudeAccounts: r.claudeAccounts });
   };
   // The monitor follows the `performance.monitor` setting: on start, on settings.set, and on its 10 s tick (another daemon's change to off).
   const perfMon = opts.perf ?? createPerf({ version: opts.buildInfo?.version, poll: () => appSettings.get().performance.monitor });
@@ -528,6 +626,16 @@ export function createDaemon(opts: {
       if (!err) console.log(`session ${id}: sent continue after the usage limit reset`);
       return !err;
     },
+  });
+  const compactArchive = createCompactArchive({
+    settings,
+    saveSettings,
+    archive: async (s) => {
+      const owner = catalogues.ownerOf(s.id, sessions.get(s.id));
+      if (!owner) throw new Error(`no engine for session ${s.id}`);
+      await owner.archive(s.id, s.cwd, true);
+    },
+    broadcast: (m) => broadcast(m),
   });
   const connections = new Set<Conn>();
   const terminals = createTerminals();
@@ -549,7 +657,7 @@ export function createDaemon(opts: {
   const updater: Updater | undefined =
     opts.update && createUpdater({ ...opts.update, busy: () => ({ sessions: [...sessions.values()].filter((s) => s.working()).length, terminals: terminals.count() }), broadcast });
   updater?.start();
-  const config = createConfig({ query: opts.query, cli: opts.cli, holdMs: opts.configHoldMs, pollMs: opts.configPollMs, onChanged: (kind, cwd) => (commandCache.clear(), broadcast({ type: "config.changed", kind, cwd })) });
+  const config = createConfig({ envFor: claudeEnvFor, query: opts.query, cli: opts.cli, holdMs: opts.configHoldMs, pollMs: opts.configPollMs, onChanged: (kind, cwd) => (commandCache.clear(), broadcast({ type: "config.changed", kind, cwd })) });
   const plugins = createPlugins({
     cli: opts.cli ?? runCli,
     // Plugins are user- or project-wide: every live query reloads, as the extension reloads every open session.
@@ -573,29 +681,44 @@ export function createDaemon(opts: {
       broadcast({ type: "config.changed", kind: "plugins", cwd, ...(reload && { reloadFailed: reload.failed }) });
     },
   });
-  const addons = opts.addonsDir ? createAddons({ dir: opts.addonsDir, file: join(opts.addonsDir, "addons.json"), onChanged: () => broadcast({ type: "config.changed", kind: "addons", cwd: "" }) }) : undefined;
+  const addons = opts.addonsDir ? createAddons({ dir: opts.addonsDir, file: join(opts.addonsDir, "addons.json"), onChanged: () => broadcast({ type: "config.changed", kind: "addons", cwd: "" }), appVersion: opts.buildInfo?.version }) : undefined;
   const root = resolve(opts.webRoot);
-  // Model list cached until the Claude login or account changes (claudeLoginChanged).
-  let models: ReturnType<typeof listModels> | undefined;
-  // Sync copy for SessionInfo.permissionModes: every path that builds a SessionInfo awaits modelList() first.
-  let known: ModelInfo[] = [];
-  const modelList = () =>
-    (models ??= listModels(opts.query).then((l) => (known = l))).catch((e) => {
-      models = undefined;
+  // Model list per Claude account key (its subscription decides which models and auto mode it offers), cached until the login or an account changes (claudeLoginChanged).
+  const modelCaches = new Map<string, { list?: ReturnType<typeof listModels>; known: ModelInfo[]; loaded?: true }>();
+  /** The account key of a model list request: the folder's Project account, the global one without a folder. */
+  const modelKey = (cwd?: string) => (cwd === undefined ? globalAccount() : accountKeyOf(cwd));
+  // Sync copy for SessionInfo.permissionModes: every path that builds a SessionInfo for a folder awaits modelList(cwd) first.
+  const knownModels = (cwd?: string) => {
+    const own = modelCaches.get(modelKey(cwd));
+    // Not read yet for this account: the global list stands in until it is.
+    return own?.loaded ? own.known : (modelCaches.get(globalAccount())?.known ?? []);
+  };
+  const modelList = (cwd?: string) => {
+    const key = modelKey(cwd);
+    const entry = modelCaches.get(key) ?? (modelCaches.set(key, { known: [] }), modelCaches.get(key)!);
+    return (entry.list ??= listModels(opts.query, claudeEnvOf(key)).then((l) => ((entry.known = l), (entry.loaded = true), l))).catch((e) => {
+      if (modelCaches.get(key) === entry) entry.list = undefined;
       throw e;
     });
+  };
   /** The Claude login or account changed: models, plan usage and live CLIs are read again. */
   const claudeLoginChanged = () => {
-    models = undefined;
-    known = [];
-    for (const s of sessions.values()) if (!s.releaseQuery()) s.staleLogin = true;
-    void plan.reset();
+    modelCaches.clear();
+    for (const s of sessions.values()) {
+      if (!s.releaseQuery()) s.staleLogin = true;
+      else console.log(`session ${s.id}: Claude login changed, CLI closed`);
+    }
+    // The meter of the old global account stays until the new one answers: an empty one now (never null: it hides the meter).
+    const hadUsage = lastGlobalAccount !== undefined && plans.get(lastGlobalAccount)?.current() !== undefined;
+    syncAccounts();
+    if (hadUsage && plans.get(globalAccount())?.current() === undefined) broadcast({ type: "plan_usage", usage: { plan: null, windows: [], status: "allowed" } });
+    void plans.reset();
     // GH-668: the ready Haiku process holds the old login (token in its env).
     warmCommit.stop();
-    if (appSettings.get().git.commitMessageWarm) warmCommit.prewarm();
+    if (warmWanted(appSettings.get())) warmCommit.prewarm();
     broadcast({ type: "config.changed", kind: "models", cwd: "" });
   };
-  const supportsAuto = (model: string) => known.some((m) => m.value === model && m.supportsAutoMode);
+  const supportsAuto = (model: string, cwd?: string) => knownModels(cwd).some((m) => m.value === model && m.supportsAutoMode);
   const roots = opts.roots.map(real).filter((r) => r !== undefined);
   /** UNC roots (configured and canonical form): the only UNC paths that may reach the file system (GH-282: an SMB lookup sends the NTLM hash). */
   const uncRoots = [...opts.roots, ...roots].filter((r) => winPathKind(r) === "unc");
@@ -623,6 +746,8 @@ export function createDaemon(opts: {
   /** The cwd a restored session's transcript was written under (as the CLI typed it): a junction or subst drive differs from sessionCwd in more than case. */
   const transcriptCwds = new Map<string, string>();
   const transcriptCwd = (id: string, cwd: string) => transcriptCwds.get(id) ?? cwd;
+
+  const outsideGrants = createOutsideGrants({ real, refused, allowed });
 
   /** A missing absolute path whose nearest existing ancestor is allowed: deleted inside the roots (outside them, existence stays hidden). */
   const missingInRoots = (path: unknown) => {
@@ -693,15 +818,35 @@ export function createDaemon(opts: {
   };
 
   /**
-   * git.status of a folder, shared by the requests that arrive while it runs: the web app asks up to three times for the same
-   * folder when a session opens (status bar, header, changes), and every git process start blocks the event loop on Windows.
+   * The origin key of each repository, read once per git common dir and again when `<common>/config` changes (file stats only on a hit:
+   * a list runs on every turn start and end, and a git process blocks the event loop on Windows).
    */
-  const statusReads = new Map<string, ReturnType<typeof gitStatus>>();
-  const statusOf = (cwd: string) => {
-    let read = statusReads.get(cwd);
-    if (!read) statusReads.set(cwd, (read = gitStatus(cwd, { allowed: inside, ignoreSubmodules: appSettings.get().git.ignoreSubmodules }).finally(() => statusReads.delete(cwd))));
-    return read;
+  const originKeys = new Map<string, { stamp: string; key: Promise<string | undefined> }>();
+  const originOf = (cwd: string) => {
+    const common = gitDirsOf(cwd)?.common;
+    if (!common) return Promise.resolve(undefined);
+    const config = join(common, "config");
+    let stamp = "-";
+    try {
+      const st = statSync(config);
+      stamp = `${st.mtimeMs}:${st.size}:${st.ino}`;
+    } catch {}
+    const hit = originKeys.get(common);
+    if (hit?.stamp === stamp) return hit.key;
+    // A failed read (timeout, spawn error) is not kept: the next list reads again.
+    const entry: { stamp: string; key: Promise<string | undefined> } = {
+      stamp,
+      key: originKeyOf(cwd).catch(() => {
+        if (originKeys.get(common) === entry) originKeys.delete(common);
+        return undefined;
+      }),
+    };
+    originKeys.set(common, entry);
+    return entry.key;
   };
+
+  /** git.status of a folder; identical requests that overlap share one read in `gitRequest` (git-share.ts). */
+  const statusOf = (cwd: string) => gitStatus(cwd, { allowed: inside, ignoreSubmodules: appSettings.get().git.ignoreSubmodules });
 
   /** New worktree of `cwd`'s repository (roots enforced); other clients refresh their list. */
   const createIn = async (cwd: string, o: Pick<CreateWorktreeOptions, "name" | "branch" | "base" | "checkout" | "onCreated"> = {}) => {
@@ -745,6 +890,11 @@ export function createDaemon(opts: {
       }, beforeRemove: async () => {
         const live = [...sessions.values()].filter((s) => isRemoving(s.cwd));
         if (live.some((s) => ["running", "needs_input"].includes(s.info().state))) throw new WorktreeError("has_sessions_running", "A session in this worktree is running or needs input: stop it first");
+        // GH-663: a session or worker here whose worker tree is busy (idle worker of a busy coordinator, session with a background task). `orchestration` exists by now: beforeRemove runs after construction.
+        for (const m of new Set(marked)) {
+          const h = orchestration.holdIn(m, inDir);
+          if (h) throw new WorktreeError("has_sessions_running", h.name ? `Worker ${h.name} or its coordinator is still running or waiting on workers: wait for the batch, then remove it` : "A session in this worktree still works in the background: wait for it");
+        }
         for (const s of live) {
           sessions.delete(s.id);
           syncRunning();
@@ -901,13 +1051,15 @@ export function createDaemon(opts: {
   // session.commands: the list per cwd, one throwaway CLI per cwd and minute (a plugin change shows within it).
   const commandCache = new Map<string, { at: number; list: Promise<SlashCommand[]> }>();
   const commandsOf = (cwd: string) => {
-    const hit = commandCache.get(cwd);
+    // Per folder and Project account: the list the CLI of that account reads.
+    const cacheKey = `${cwd}\0${accountKeyOf(cwd)}`;
+    const hit = commandCache.get(cacheKey);
     if (hit && Date.now() - hit.at < 60_000) return hit.list;
-    const list = queuedQuery((q) => q.supportedCommands(), opts.query, { cwd, persistSession: false }).then(
+    const list = queuedQuery((q) => q.supportedCommands(), opts.query, { cwd, persistSession: false, env: claudeEnvFor(cwd) }).then(
       (l) => (createAdapter().commands(l)[0] as { commands: SlashCommand[] }).commands,
     );
-    commandCache.set(cwd, { at: Date.now(), list });
-    list.catch(() => commandCache.delete(cwd));
+    commandCache.set(cacheKey, { at: Date.now(), list });
+    list.catch(() => commandCache.delete(cacheKey));
     return list;
   };
 
@@ -925,19 +1077,32 @@ export function createDaemon(opts: {
 
   const queue = createPromptQueue({
     ready: (id) => !!sessions.get(id)?.takesQueued() && !autoContinue.isScheduled(id),
+    itemReady: (id, item) => {
+      if (!item.discussion) return true;
+      const d = appSettings.get().discussion.byOwner[id]?.find((x) => x.id === item.discussion);
+      return !d || d.state !== "ending" || discussionWaiting(d) === 0;
+    },
     send: async (id, item) => {
       const s = sessions.get(id);
       if (!s) return { code: "session_not_live", message: `no session ${id}` };
+      if (item.discussion) return sendAnnounce(s, item);
       const err = item.bash ? await runBash(s, item.text) : await sendPrompt(s, item.text, item.images);
       if (!err && !item.bash) autoContinue.cancel(id);
       return err;
     },
-    show: (id, items, held) => sessions.get(id)?.setQueue(items, held),
+    show: (id, items, held) =>
+      sessions.get(id)?.setQueue(
+        items.map((i) => {
+          const d = i.discussion ? appSettings.get().discussion.byOwner[id]?.find((x) => x.id === i.discussion) : undefined;
+          return d ? { ...i, discussionChip: { id: d.id, points: d.points.filter((p) => p.status !== "skipped").length, waiting: discussionWaiting(d) > 0, pending: discussionWaiting(d) } } : i;
+        }),
+        held,
+      ),
   });
 
   // ---- GH-622 "I'll be back": Back marks, the brief turn and reminders (docs/spec.md "I'll be back") ----
   /** The brief turn running per session (started by the tag line of its prompt): the mark's part id and the last assistant text so far. */
-  const briefs = new Map<string, { partId: string; at: number; text?: string }>();
+  const briefs = new Map<string, { key: string; at: number; text?: string }>();
   /** Changes one mark under the settings file's change() and tells every browser; false when the mark is gone (Done). */
   function editMark(sessionId: string, partId: string, fn: (m: BackMark) => void): boolean {
     let found = false;
@@ -975,29 +1140,48 @@ export function createDaemon(opts: {
     // A closed or errored session: the queue shows its pause (the panel says why) instead of a brief that stays queued without a reason.
     queue.setNotLive(s.id, !s.isLive());
   }
-  /** Follows a session's events for its brief turn: starts at the tagged prompt, takes the last assistant text, ends at the result. */
-  function observeBrief(s: Session, e: { part: { type: string } }) {
-    const part = e.part as { type: string; text?: string; streaming?: boolean; isError?: boolean; state?: string };
-    const cap = briefs.get(s.id);
+  /** The parts of a tagged turn's events a follower needs. */
+  type TurnPart = { type: string; text?: string; streaming?: boolean; isError?: boolean; state?: string };
+  /**
+   * Follows a session's events for a tagged turn the daemon sent (brief, outcome): starts at the user_text whose first line matches `tag`, takes the last assistant text, ends at the result.
+   * `claim(key)`: the record's start time when the turn is still wanted; `fail` and `done` end it, `noun` names it in the reasons.
+   */
+  function followTurn(caps: Map<string, { key: string; at: number; text?: string }>, s: Session, e: { part: { type: string } }, h: { tag: RegExp; noun: string; claim(key: string): number | undefined; running(key: string): void; fail(key: string, why: string, at: number): void; done(key: string, text: string | undefined, at: number): void }) {
+    const part = e.part as TurnPart;
+    const cap = caps.get(s.id);
     if (part.type === "user_text") {
-      const tag = BACK_TAG.exec((part.text ?? "").split("\n")[0] ?? "");
-      const partId = tag?.[1];
-      // Another prompt (a steer) during the brief turn: its text would become the brief.
-      if (!partId && cap) (briefs.delete(s.id), briefFailed(s.id, cap.partId, "Another message arrived during the brief", cap.at));
-      if (!partId) return;
-      const m = findMark(appSettings.get().back.marks, s.id, partId);
-      if (!m || (m.briefState !== "queued" && m.briefState !== "running")) return;
-      briefs.set(s.id, { partId, at: m.at });
-      if (m.briefState === "queued") editMark(s.id, partId, (x) => (x.briefState = "running"));
+      const key = h.tag.exec((part.text ?? "").split("\n")[0] ?? "")?.[1];
+      // Another prompt (a steer) during the turn: its text would become the answer.
+      if (!key && cap) (caps.delete(s.id), h.fail(cap.key, `Another message arrived during the ${h.noun}`, cap.at));
+      if (!key) return;
+      const at = h.claim(key);
+      if (at === undefined) return;
+      caps.set(s.id, { key, at });
+      h.running(key);
     } else if (!cap) return;
     else if (part.type === "assistant_text") cap.text = part.text;
     else if (part.type === "turn_result") {
-      briefs.delete(s.id);
-      if (part.isError) briefFailed(s.id, cap.partId, "The brief turn failed", cap.at);
-      else briefDone(s.id, cap.partId, cap.text, cap.at);
-    } else if (part.type === "turn_interrupted") (briefs.delete(s.id), briefFailed(s.id, cap.partId, "The brief turn was stopped", cap.at));
-    else if (part.type === "session_state" && (part.state === "error" || part.state === "closed")) (briefs.delete(s.id), briefFailed(s.id, cap.partId, part.state === "error" ? "The session stopped with an error" : "The session closed", cap.at));
+      caps.delete(s.id);
+      if (part.isError) h.fail(cap.key, `The ${h.noun} turn failed`, cap.at);
+      else h.done(cap.key, cap.text, cap.at);
+    } else if (part.type === "turn_interrupted") (caps.delete(s.id), h.fail(cap.key, `The ${h.noun} turn was stopped`, cap.at));
+    else if (part.type === "session_state" && (part.state === "error" || part.state === "closed")) (caps.delete(s.id), h.fail(cap.key, part.state === "error" ? "The session stopped with an error" : "The session closed", cap.at));
   }
+  /** Follows a session's events for its brief turn. */
+  const observeBrief = (s: Session, e: { part: { type: string } }) =>
+    followTurn(briefs, s, e, {
+      tag: BACK_TAG,
+      noun: "brief",
+      claim: (partId) => {
+        const m = findMark(appSettings.get().back.marks, s.id, partId);
+        return m && (m.briefState === "queued" || m.briefState === "running") ? m.at : undefined;
+      },
+      running: (partId) => {
+        if (findMark(appSettings.get().back.marks, s.id, partId)?.briefState === "queued") editMark(s.id, partId, (x) => (x.briefState = "running"));
+      },
+      fail: (partId, why, at) => briefFailed(s.id, partId, why, at),
+      done: (partId, text, at) => briefDone(s.id, partId, text, at),
+    });
   /** A brief item the user deleted from the queue (or Done removed): the mark says so. */
   const briefDropped = (sessionId: string, item: { brief?: string } | undefined) => item?.brief && briefFailed(sessionId, item.brief, "Removed from queue");
   /** Done or a deleted session: the queued brief leaves the queue. A running brief turn goes on; its answer is dropped (the mark is gone). */
@@ -1018,6 +1202,235 @@ export function createDaemon(opts: {
         console.error("saving back marks failed:", err);
       }
     }
+  }
+  // ---- GH-1117 Discussion mode: the outcome turn of a Point (docs/spec.md "Discussion mode") ----
+  const outcomes = new Map<string, { key: string; at: number; text?: string }>();
+  /** One change to a Point (found by its id under any owner), saved and broadcast; `fn` returns false for no change. */
+  const editPoint = (pointId: string, fn: (p: DiscussionPoint, d: Discussion, ownerId: string) => void | false) => {
+    let ownerOf: string | undefined;
+    try {
+      appSettings.changeDiscussions((all) => {
+        for (const [ownerId, list] of Object.entries(all))
+          for (const d of list) {
+            const p = d.points.find((x) => x.id === pointId);
+            if (p && fn(p, d, ownerId) !== false) ownerOf = ownerId;
+          }
+      });
+    } catch (err) {
+      console.error("saving discussions failed:", err);
+    }
+    if (ownerOf) (broadcastSettings(), queue.refresh(ownerOf));
+    return ownerOf;
+  };
+  const outcomeFailed = (pointId: string, why: string) =>
+    editPoint(pointId, (p) => {
+      // An `open` Point fails too (its side session is gone before its outcome turn could start).
+      if (p.status !== "summarizing" && p.status !== "open") return false;
+      p.status = "failed";
+      p.error = why.slice(0, 200);
+    });
+  const outcomeDone = (pointId: string, text: string | undefined) => {
+    const t = text?.trim().slice(0, DISCUSSION_OUTCOME_MAX);
+    if (!t) return void outcomeFailed(pointId, "The outcome was empty");
+    editPoint(pointId, (p) => {
+      if (p.status !== "summarizing") return false;
+      p.status = "done";
+      p.outcome = t;
+      p.outcomeAt = clock();
+      delete p.error;
+    });
+  };
+  const observeOutcome = (s: Session, e: { part: { type: string } }) =>
+    followTurn(outcomes, s, e, {
+      tag: OUTCOME_TAG,
+      noun: "outcome",
+      claim: (pointId) => {
+        const p = Object.values(appSettings.get().discussion.byOwner).flatMap((l) => l.flatMap((d) => d.points)).find((x) => x.id === pointId && x.sessionId === s.id);
+        return p?.status === "summarizing" ? p.at : undefined;
+      },
+      running: () => {},
+      fail: (pointId, why) => void outcomeFailed(pointId, why),
+      done: (pointId, text) => outcomeDone(pointId, text),
+    });
+  /** Done on a Point: status `summarizing`, then the outcome turn through the Point session's queue (it sends at once when the session takes a prompt). */
+  async function startOutcome(s: Session, pointId: string) {
+    editPoint(pointId, (p) => void ((p.status = "summarizing"), delete p.error));
+    const r = queue.enqueue(s.id, { text: outcomePrompt(pointId), images: [], outcome: pointId });
+    if (typeof r !== "string") return void outcomeFailed(pointId, r.message);
+    queue.setNotLive(s.id, !s.isLive());
+  }
+  /** An outcome item the user deleted from the Point's queue (or a deleted Point): the Point says so. */
+  const outcomeDropped = (item: { outcome?: string } | undefined) => item?.outcome && outcomeFailed(item.outcome, "Removed from queue");
+  /** Points whose outcome is still to come (the announce turn waits for them). */
+  const discussionWaiting = (d: Discussion) => d.points.filter((p) => p.status === "open" || p.status === "summarizing").length;
+  /** Replaces an owner's Discussion list (a Discussion left empty). */
+  const editDiscussions = (ownerId: string, fn: (list: Discussion[]) => Discussion[]) => {
+    try {
+      appSettings.changeDiscussions((all) => void (all[ownerId] = fn(all[ownerId] ?? [])));
+    } catch (err) {
+      console.error("saving discussions failed:", err);
+    }
+    broadcastSettings();
+  };
+  const editDiscussion = (ownerId: string, id: string, fn: (d: Discussion) => void | false) => {
+    let changed = false;
+    try {
+      appSettings.changeDiscussions((all) => {
+        const d = all[ownerId]?.find((x) => x.id === id);
+        if (d && fn(d) !== false) changed = true;
+      });
+    } catch (err) {
+      console.error("saving discussions failed:", err);
+    }
+    if (changed) (broadcastSettings(), queue.refresh(ownerId));
+    return changed;
+  };
+  /**
+   * The one way back from `ending`: the Discussion is `active` again (notice `notice`). One `active` Discussion per owner: when another is active already
+   * (an ending one does not block a new one) this one ends without a send instead (`sent`, no `sentAt`, notice says so). `keepCarry`: the typed message stays in the record (a restart).
+   */
+  function backToActive(ownerId: string, id: string, notice: string, keepCarry = false) {
+    const another = (appSettings.get().discussion.byOwner[ownerId] ?? []).some((o) => o.id !== id && o.state === "active");
+    return editDiscussion(ownerId, id, (x) => {
+      if (another) {
+        x.state = "sent";
+        delete x.sentAt;
+        x.notice = "Not sent: a discussion on another reply is active";
+      } else {
+        x.state = "active";
+        if (notice) x.notice = notice;
+        else delete x.notice;
+      }
+      if (!keepCarry) delete x.carry;
+    });
+  }
+  /** The announce turn of an ending Discussion goes to the owner: its text is built now from the outcomes; sent = state `sent`, `sentOutcome` recorded. A cancelled Discussion sends nothing. */
+  async function sendAnnounce(s: Session, item: { discussion?: string; images: string[]; update?: true }) {
+    const d = appSettings.get().discussion.byOwner[s.id]?.find((x) => x.id === item.discussion);
+    if (item.update) {
+      // The update turn of a sent Discussion: the Points whose outcome changed since the last send, built now.
+      if (!d || d.state !== "sent") return undefined;
+      // Ended without a send, outcomes written since (a retried Point): they go as the announce turn now.
+      const first = d.sentAt === undefined;
+      const changed = (first ? includable(d) : changedSinceSent(d)).map((p) => p.id);
+      if (!changed.length) return undefined;
+      const err = await sendPrompt(s, first ? announceText(d) : updateText(d, (d.updates ?? 0) + 1), []);
+      if (err) return err;
+      autoContinue.cancel(s.id);
+      editDiscussion(s.id, d.id, (x) => {
+        if (first) (x.sentAt = clock()), delete x.notice;
+        else x.updates = (x.updates ?? 0) + 1;
+        for (const p of x.points) if (changed.includes(p.id)) p.sentOutcome = p.outcome;
+      });
+      return undefined;
+    }
+    if (!d || d.state !== "ending") return undefined;
+    const included = includable(d);
+    const text = included.length ? announceText(d, d.carry) : (d.carry ?? "");
+    if (!text.trim()) {
+      // No outcome to send (every outcome failed or was skipped, the last Point was deleted) and no message: the Discussion must not stay `ending`.
+      backToActive(s.id, d.id, "Nothing was sent: no point has an outcome");
+      if (!d.points.length) editDiscussions(s.id, (list) => list.filter((x) => x.id !== d.id));
+      return undefined;
+    }
+    const err = await sendPrompt(s, text, item.images);
+    if (err) return err;
+    autoContinue.cancel(s.id);
+    editDiscussion(s.id, d.id, (x) => {
+      x.state = "sent";
+      x.sentAt = clock();
+      delete x.carry;
+      for (const p of x.points) if (p.status === "done" && p.outcome) p.sentOutcome = p.outcome;
+    });
+    return undefined;
+  }
+  /** End on a Discussion (or a normal message while one is active): open Points get outcome turns, one announce item waits in the owner's queue. */
+  async function endDiscussion(owner: Session, id: string, carry?: { text: string; images?: string[] }): Promise<{ code: string; message: string } | undefined> {
+    const find = () => appSettings.get().discussion.byOwner[owner.id]?.find((x) => x.id === id);
+    const first = find();
+    if (!first) return { code: "unknown_discussion", message: "no such discussion" };
+    if (first.state !== "active") return { code: "discussion_busy", message: "the discussion is already ending or sent" };
+    // A failed outcome is tried again (a restart fails the Points that were writing), unless its side session is gone: that retry could never work, so the Point counts as settled and stays out of the turn.
+    const gone = new Set<string>();
+    for (const p of first.points) if (p.status === "failed" && !(await findSession(p.sessionId).catch(() => undefined))) gone.add(p.id);
+    // Checked again after the awaits: two tabs pressing End must not both go on.
+    const d = find();
+    if (!d || d.state !== "active") return { code: "discussion_busy", message: "the discussion is already ending or sent" };
+    // A message kept from a restart is sent with the new one (never cut: refused when too long).
+    const text = [d.carry, carry?.text].filter((t) => t?.trim()).join("\n\n");
+    if (text.length > DISCUSSION_CARRY_MAX) return { code: "bad_request", message: `the message is too long together with the one kept from the restart (at most ${DISCUSSION_CARRY_MAX} characters): put the kept one back first` };
+    const retry = (p: { id: string; status: string }) => p.status === "open" || (p.status === "failed" && !gone.has(p.id));
+    const open = d.points.filter(retry);
+    // A Point whose outcome is being written counts: the turn waits for it.
+    const nothing = !d.points.some((p) => retry(p) || p.status === "summarizing") && !includable(d).length && !text.trim();
+    for (const pid of gone) editPoint(pid, (p) => void (p.error = "The side session is gone"));
+    editDiscussion(owner.id, id, (x) => {
+      // Nothing to send: ended without a send (`sentAt` stays unset: the panel says so and no update can follow).
+      x.state = nothing ? "sent" : "ending";
+      if (nothing) delete x.sentAt;
+      else if (text.trim()) x.carry = text;
+      delete x.notice;
+    });
+    if (nothing) return undefined;
+    for (const p of open) {
+      const ps = await findSession(p.sessionId).catch(() => undefined);
+      if (ps) await startOutcome(ps, p.id);
+      else outcomeFailed(p.id, "The side session is gone");
+    }
+    const r = queue.enqueue(owner.id, { text: "", images: carry?.images ?? [], discussion: id });
+    if (typeof r !== "string") {
+      backToActive(owner.id, id, "Not sent: the queue is full");
+      return r;
+    }
+    queue.setNotLive(owner.id, !owner.isLive());
+    return undefined;
+  }
+  /** Send update: one update turn with the changed outcomes of a sent Discussion, through the owner's queue. */
+  function updateDiscussion(owner: Session, id: string): { code: string; message: string } | undefined {
+    const d = appSettings.get().discussion.byOwner[owner.id]?.find((x) => x.id === id);
+    if (!d) return { code: "unknown_discussion", message: "no such discussion" };
+    if (d.state !== "sent") return { code: "discussion_busy", message: "the discussion is not sent yet" };
+    if (!(d.sentAt === undefined ? includable(d) : changedSinceSent(d)).length) return { code: "bad_request", message: "no outcome to send" };
+    if (queue.items(owner.id).some((i) => i.discussion === id && i.update)) return { code: "discussion_busy", message: "an update is already queued" };
+    const r = queue.enqueue(owner.id, { text: "", images: [], discussion: id, update: true });
+    if (typeof r !== "string") return r;
+    queue.setNotLive(owner.id, !owner.isLive());
+    return undefined;
+  }
+  /** Cancel send: the announce item leaves the queue and the Discussion is active again; the carried text, for the prompt box. Undefined carry with `ok`: nothing was carried. */
+  function cancelDiscussionSend(ownerId: string, id: string): { ok: true; carry?: string } | { code: string; message: string } {
+    const d = appSettings.get().discussion.byOwner[ownerId]?.find((x) => x.id === id);
+    if (!d) return { code: "unknown_discussion", message: "no such discussion" };
+    // After a restart the message of an interrupted send waits in `carry` of the active Discussion: Cancel send hands it back.
+    if (d.state !== "ending" && d.carry) {
+      editDiscussion(ownerId, id, (x) => void (delete x.carry, delete x.notice));
+      return { ok: true, carry: d.carry };
+    }
+    if (d.state !== "ending") return { code: "discussion_busy", message: "the discussion is not waiting to be sent" };
+    const item = queue.items(ownerId).find((i) => i.discussion === id);
+    if (!item) return { code: "discussion_busy", message: "the message is being sent" };
+    queue.take(ownerId, item.id);
+    return { ok: true, carry: discussionSendTaken(ownerId, id) };
+  }
+  /** The announce item left the queue unsent (Cancel send, or Delete on its chip): the Discussion is active again; the carried text. */
+  function discussionSendTaken(ownerId: string, id: string): string | undefined {
+    const carry = appSettings.get().discussion.byOwner[ownerId]?.find((x) => x.id === id)?.carry;
+    backToActive(ownerId, id, "");
+    return carry;
+  }
+  /** A cancelled Discussion or a deleted owner: its queued announce item goes. */
+  const dropDiscussionItem = (ownerId: string, id: string) => {
+    const item = queue.items(ownerId).find((i) => i.discussion === id);
+    if (item) queue.take(ownerId, item.id);
+  };
+  // A restart ends every queued or running outcome turn (the queue lives in memory).
+  if (!opts.attached) {
+    const stuck = Object.values(appSettings.get().discussion.byOwner).flatMap((l) => l.flatMap((d) => d.points.filter((p) => p.status === "summarizing").map((p) => p.id)));
+    for (const id of stuck) outcomeFailed(id, "Interrupted by a restart");
+    // An ending Discussion lost its queue item: it is active again, the user presses End again (the typed message is kept in the notice).
+    const ending = Object.entries(appSettings.get().discussion.byOwner).flatMap(([o, l]) => l.filter((d) => d.state === "ending").map((d) => [o, d.id, d.carry] as const));
+    // The typed message stays in `carry`: the banner puts it back into the prompt box, and End again sends it.
+    for (const [o, id, carry] of ending) backToActive(o, id, "Sending was interrupted by a restart. Press End again" + (carry ? "; your message was not sent." : "."), true);
   }
   const clock = opts.backReminders?.now ?? Date.now;
   const hhmm = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -1068,8 +1481,14 @@ export function createDaemon(opts: {
     });
     s.subscribe(Infinity, notifier.observe);
     s.subscribe(Infinity, (e) => observeBrief(s, e));
+    s.subscribe(Infinity, (e) => observeOutcome(s, e));
     s.subscribe(Infinity, (e) => orchestration.observe(s, e));
+    s.subscribe(Infinity, (e) => compactArchive.observe(s, e));
     s.subscribe(Infinity, () => touched.set(s.id, Date.now()));
+    compactArchive.restored(s);
+    // GH-851: a coordinator's question still open at the last daemon stop shows again.
+    const questions = settings.get(s.id)?.questions;
+    if (questions?.length) s.restoreDetached(questions.filter((q) => !claimLive(q.claimedBy)).map(({ claimedBy: _, ...q }) => q));
     return s;
   }
 
@@ -1077,16 +1496,24 @@ export function createDaemon(opts: {
   async function sendPrompt(s: Session, text: string, images: string[] = [], stillWanted?: () => boolean, out?: PromptResult): Promise<{ code: string; message: string } | undefined> {
     const notLive = () => ({ code: "session_not_live", message: `session ${s.id} is ${s.info().state}` });
     if (!s.isLive()) return notLive();
+    // A quick compact in place stops the CLI and rewrites the transcript: a prompt now would run on the old chain.
+    if (s.quickCompacting()) return { code: "session_busy", message: "Quick compact running" };
     // Sync before prompt: the prompt continues after the terminal CLI's turns (a running turn is steered as is).
     if (s.info().state === "idle") await s.sync();
     if (!s.isLive()) return notLive();
+    // The compact may have started while the sync ran.
+    if (s.quickCompacting()) return { code: "session_busy", message: "Quick compact running" };
     // A message the user sent while the sync ran cancelled an automatic continue: send nothing (GH-164).
     if (stillWanted && !stillWanted()) return { code: "cancelled", message: "cancelled" };
     // The web app holds the prompt while it shows the external turn; this covers a client that has not seen it yet.
     if (s.externalTurnRunning()) return { code: "external_turn", message: "A terminal CLI turn is running in this session" };
     if (s.bashRunning()) return { code: "bash_running", message: "A shell command is running in this session; stop it first" };
     try {
-      if (s.prompt(text, images) === undefined && out) out.local = true;
+      if (s.prompt(text, images) === undefined && out) {
+        out.local = true;
+        const draft = await s.localDraft();
+        if (draft) out.draft = draft;
+      }
     } catch (err) {
       return { code: "prompt_failed", message: (err as Error).message };
     }
@@ -1125,16 +1552,32 @@ export function createDaemon(opts: {
       }),
       createInlineTask({
         enabled: () => appSettings.get().inlineTask.enabled,
-        settings: () => appSettings.get().inlineTask,
         real: (p) => real(p) ?? p,
-        run: async (id, spec, signal, toolUseId, input) => {
+        run: async (id, spec, signal, toolUseId, input, moved) => {
           const s = sessions.get(id);
           if (!s) throw new ToolError("This engine cannot run inline tasks.");
           // Each Engine takes its own model from the setting when the spec names none.
-          return s.run.inlineTask(spec, { signal, toolUseId, input, settings: appSettings.get().inlineTask });
+          return s.run.inlineTask(spec, { signal, toolUseId, input, settings: inlineTaskSettings(appSettings.get(), s.cwd), moved });
         },
+        start: (id, spec, toolUseId, input, taskId) => {
+          const s = sessions.get(id);
+          if (!s) throw new ToolError("This engine cannot run inline tasks.");
+          if (!s.run.inlineBackground) throw new ToolError("This engine cannot run background inline tasks.");
+          // Its own abort (Stop on the card, close, /clear, daemon exit): the call's signal ends when the call returns its placeholder.
+          return s.run.inlineTask(spec, { signal: new AbortController().signal, toolUseId, input, settings: inlineTaskSettings(appSettings.get(), s.cwd), background: true, taskId });
+        },
+        // Only the calling session's own runs: the id is looked up in that session alone.
+        output: (id, taskId) => sessions.get(id)?.run.inlineOutput?.(taskId),
+        stop: (id, taskId) => sessions.get(id)?.run.inlineStop?.(taskId),
       }),
-      createForkGroup(() => appSettings.get().fork.enabled),
+      ...createForkGroups(
+        () => appSettings.get().fork.enabled,
+        async (id, spec, signal, input) => {
+          const s = sessions.get(id);
+          if (!s) throw new ToolError("no such session");
+          return s.run.forkRun(spec, { signal: signal ?? new AbortController().signal, input });
+        },
+      ),
     ],
   });
   /** Orchestration reads OpenCode's agents and models for its own checks; fake catalogues without OpenCode have none. */
@@ -1156,10 +1599,11 @@ export function createDaemon(opts: {
     : undefined;
   const orchestration = createOrchestration({
     links: settings,
-    remote: sideWorkers && opts.sides && { workers: sideWorkers, graceMs: (id) => opts.sideGraceMs ?? opts.sides!.graceMin(id) * 60_000, pathSide: (path) => { const id = opts.sides!.pathSide(path); return id && id !== LOCAL_SIDE ? id : undefined; } },
+    remote: sideWorkers && opts.sides && { workers: sideWorkers, graceMs: () => opts.sideGraceMs ?? SIDE_GRACE_MINUTES * 60_000, pathSide: (path) => { const id = opts.sides!.pathSide(path); return id && id !== LOCAL_SIDE ? id : undefined; } },
     changed: () => broadcast({ type: "sessions.changed" }),
     held: (id) => !!holds.get(id),
     settings: () => appSettings.get().orchestration,
+    ...(opts.orchestrationLimits && { limits: opts.orchestrationLimits }),
     sessions,
     find: findSession,
     create: async (cwd, initial, engine) => {
@@ -1171,7 +1615,15 @@ export function createDaemon(opts: {
       queueMicrotask(() => broadcast({ type: "sessions.changed" }));
       return s;
     },
-    prompt: async (s, text, stillWanted) => (autoContinue.cancel(s.id), (await sendPrompt(s, text, [], stillWanted))?.message),
+    // A notice during a quick compact in place waits in the session queue (sent when the compact ends): a refused one would be sent again only with the next worker event.
+    prompt: async (s, text, stillWanted) => {
+      autoContinue.cancel(s.id);
+      if (s.quickCompacting()) {
+        const q = queue.enqueue(s.id, { text, images: [] });
+        return typeof q === "string" ? undefined : q.message;
+      }
+      return (await sendPrompt(s, text, [], stillWanted))?.message;
+    },
     allowed: (path) => allowed(path),
     sideOf: (path) => {
       const id = opts.sides?.pathSide(path);
@@ -1183,9 +1635,9 @@ export function createDaemon(opts: {
     createWorktree: (repo, o) => createIn(repo, o),
     port: () => (http.address() as AddressInfo | null)?.port,
     heldElsewhere: (id) => cliTurnRunning(claudeDir, id, true),
-    openCodeAgents: async (cwd) => (await openCodeCatalogue().agents(cwd)).map((a) => a.name),
-    agents: (cwd) => queuedQuery((q) => q.supportedAgents(), opts.query, { cwd, persistSession: false }).then((l) => l.map((a) => a.name)),
-    models: () => known,
+    openCodeAgents: async (cwd) => (await openCodeCatalogue().agents(cwd)).agents.map((a) => a.name),
+    agents: (cwd) => queuedQuery((q) => q.supportedAgents(), opts.query, { cwd, persistSession: false, env: claudeEnvFor(cwd) }).then((l) => l.map((a) => a.name)),
+    models: () => knownModels(),
     openCodeModels: () => openCodeCatalogue().models(),
     remove: async (id) => {
       const err = await deleteSessionById(id);
@@ -1237,6 +1689,7 @@ export function createDaemon(opts: {
     track,
     sessionOpts,
     settings,
+    saveSettings,
     appSettings,
     allowed: (p) => allowed(p),
     isRemoving,
@@ -1260,7 +1713,9 @@ export function createDaemon(opts: {
         statStamp,
         transcriptCwd,
         sessionCwd,
-        modelList: () => modelList(),
+        modelList: (cwd) => modelList(cwd),
+        uploadDir: uploadDirOf,
+        claudeEnvFor: (cwd) => claudeEnvFor(cwd),
         supportsAuto,
         localFiles,
         commandsOf,
@@ -1269,8 +1724,9 @@ export function createDaemon(opts: {
         dropGone,
         modelListWaitMs: opts.modelListWaitMs,
       }),
-      createOpenCodeCatalogue(catalogueCtx, {
+      createOpenCodeCatalogues(catalogueCtx, {
         server: opts.opencode,
+        adaptersFile: opts.opencodeAdaptersFile,
         // The local OpenCode server always reaches the daemon on 127.0.0.1 (it listens there or on 0.0.0.0).
         mcp: {
           url: () => {
@@ -1364,6 +1820,14 @@ export function createDaemon(opts: {
         if (l) worktrees[cwd] = l;
       }),
     );
+    const origins: Record<string, string> = {};
+    await Promise.all(
+      open.map(async (cwd) => {
+        // The project's own folder: a linked worktree of a bare repository has no main entry, and every worktree shares the common dir.
+        const key = await originOf(cwd);
+        if (key) origins[cwd] = key;
+      }),
+    );
     worktreePaths = new Set(Object.values(worktrees).flatMap((l) => l.filter((w) => !w.outsideRoots).map((w) => w.path)));
     // Sessions of a project's worktrees show under the project (outside the roots there are none: `listed` has only allowed cwds).
     const shown = new Set([...open, ...worktreePaths]);
@@ -1385,6 +1849,7 @@ export function createDaemon(opts: {
       projects: open,
       recentProjects: projects.recent(listed).filter((r) => !shown.has(r.cwd)),
       worktrees,
+      origins,
       // A worker of a listed coordinator shows under it, also when the user removed the worker's project.
       sessions: all2.filter((s) => topIds.has(s.id) || (s.coordinatorId && topIds.has(s.coordinatorId))).sort((a, b) => b.lastActivity - a.lastActivity),
       permissionModes: catalogues.byName(DEFAULT_ENGINE)?.entry().permissionModes ?? [],
@@ -1414,9 +1879,12 @@ export function createDaemon(opts: {
     }
   }
 
+  /** Why the last restore of a session was refused (the session exists but needs another binary); read right after `findSession` answered undefined. */
+  const refusals = new Map<string, { code: string; message: string }>();
   /** A session of this daemon run, or one rebuilt from its SDK transcript (ADR 0001). Concurrent calls share one restore. */
   /** `background`: a follow without a hold; its restore waits behind foreground ones. */
   function findSession(id: string, background = false): Promise<Session | undefined> {
+    refusals.delete(id);
     // Its transcript still exists until the delete ends; a restore now would bring the session back.
     if (deleting.has(id)) return Promise.resolve(undefined);
     const live = sessions.get(id);
@@ -1430,7 +1898,12 @@ export function createDaemon(opts: {
     if (!p) {
       p = owner
         .restore(id, background)
-        .catch((err) => void console.error(`restoring session ${id} failed:`, err))
+        .catch((err) => {
+          // A session of the other OpenCode version: the user is told, not shown "no session".
+          if (err instanceof EngineError && err.code === "opencode_version_mismatch") refusals.set(id, { code: err.code, message: err.message });
+          else console.error(`restoring session ${id} failed:`, err);
+          return undefined;
+        })
         .finally(() => restoring.delete(id));
       restoring.set(id, p);
     }
@@ -1480,6 +1953,18 @@ export function createDaemon(opts: {
     if (!folderInUse(id)) await uploads.remove(id).catch((e) => console.error(`session ${id}: removing its uploads failed:`, e));
     if (settings.get(id)) saveSettings(() => settings.delete([id]));
     briefs.delete(id);
+    outcomes.delete(id);
+    // Discussion mode: the owner's Discussions go with it, and their Point sessions (not recursive: a Point session owns none).
+    const gone = appSettings.get().discussion.byOwner[id];
+    if (gone) {
+      try {
+        appSettings.changeDiscussions((all) => void delete all[id]);
+        broadcastSettings();
+      } catch (e) {
+        console.error(`session ${id}: removing its discussions failed:`, e);
+      }
+      for (const p of gone.flatMap((d) => d.points)) await deleteSessionById(p.sessionId, true).catch((e) => console.error(`point session ${p.sessionId}: delete failed:`, e));
+    }
     if (appSettings.get().back.marks[id]) {
       try {
         appSettings.changeMarks((marks) => void delete marks[id]);
@@ -1517,26 +2002,46 @@ export function createDaemon(opts: {
 
   /** An Aside's owner (link not dropped by Keep as session). */
   const asideOf = (id: string) => settings.get(id)?.ownerId;
+  /** The Point (Discussion mode) whose Aside session is `id`, or undefined. */
+  const pointRecord = (id: string) => Object.values(appSettings.get().discussion.byOwner).flatMap((l) => l.flatMap((d) => d.points)).find((p) => p.sessionId === id);
+  /** Aside links of Discussion Points: kept while their record exists (docs/spec.md "Discussion mode"). */
+  const isPoint = (id: string) => settings.get(id)?.pointOf !== undefined;
 
   /**
    * Asides never kept, left by a closed browser or a restart of this daemon (same port) or by a daemon of another port that no
    * longer listens: thrown away (docs/spec.md "Aside"). foreignOnly: only links of other ports (own-port links race with aside.open).
    */
   let cleaningAsides = false;
-  async function cleanupAsides({ foreignOnly = false } = {}) {
+  /** Leftover Aside links whose Engine's server is down: looking at them would start it, so they wait for its start (`deferCleanup`, GH-945). */
+  const deferredAsides = new Set<string>();
+  let deferredWaiting = false;
+  async function cleanupAsides({ foreignOnly = false, deferred = false } = {}) {
     // No port of its own (a --side daemon): it cannot tell its links from the hub's, whose live Asides it would delete.
     const port = (http.address() as AddressInfo | null)?.port;
-    if (cleaningAsides || port === undefined) return;
+    if (port === undefined) return;
+    if (cleaningAsides) {
+      if (deferred) deferredWaiting = true;
+      return;
+    }
     cleaningAsides = true;
     try {
       for (const [id] of [...settings.entries()]) {
+        if (deferred && !deferredAsides.has(id)) continue;
         const l = settings.get(id);
-        if (!l?.ownerId || sessions.has(id)) continue;
+        if (!l?.ownerId || sessions.has(id) || (isPoint(id) && !!pointRecord(id))) {
+          deferredAsides.delete(id);
+          continue;
+        }
         const foreign = l.port !== undefined && l.port !== port;
         if (foreignOnly && !foreign) continue;
         // Probed right before the delete, on the link as it is now: a daemon may have started on that port since the pass began.
         if (foreign && (await portListening(l.port!))) continue;
         if (settings.get(id)?.port !== l.port || sessions.has(id)) continue;
+        if (!deferred && catalogues.ownerOf(id)?.deferCleanup?.(id)) {
+          deferredAsides.add(id);
+          continue;
+        }
+        deferredAsides.delete(id);
         try {
           const err = await deleteSessionById(id, true);
           if (err?.code === "unknown_session") saveSettings(() => settings.delete([id]));
@@ -1547,8 +2052,10 @@ export function createDaemon(opts: {
       }
     } finally {
       cleaningAsides = false;
+      if (deferredWaiting) ((deferredWaiting = false), void cleanupAsides({ deferred: true }));
     }
   }
+  for (const c of catalogues.all) c.onServerUp?.(() => deferredAsides.size && void cleanupAsides({ deferred: true }));
 
   const digest = (t: string) => createHash("sha256").update(t).digest();
   const expected = digest(opts.token);
@@ -1567,6 +2074,21 @@ export function createDaemon(opts: {
     ...(ranged && { "content-range": `bytes ${start}-${end}/${size}` }),
     "content-disposition": `${type === "image/svg+xml" ? "attachment" : "inline"}; filename*=UTF-8''${encodeURIComponent(name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)}`,
   });
+  /** Writes bytes `start..end` of a file of `size` and `mtime` to a response whose headers are sent, in MEDIA_CHUNK pieces, one at a time, waiting for drain. A piece that fails, is short, or sees another size or mtime (the file changed) destroys the response. */
+  const streamPieces = async (res: ServerResponse, read: MediaRead, size: number, mtime: number, start: number, end: number) => {
+    let closed = false;
+    res.on("close", () => (closed = true));
+    for (let at = start; at <= end; ) {
+      const want = Math.min(MEDIA_CHUNK, end + 1 - at);
+      const p = await read(at, want);
+      if (closed) return;
+      const data = p && p.size === size && p.mtime === mtime ? Buffer.from(p.data, "base64") : undefined;
+      if (!data || data.length !== want) return void res.destroy();
+      at += want;
+      if (!res.write(data)) await new Promise<void>((ok) => (res.once("drain", ok), res.once("close", ok)));
+    }
+    res.end();
+  };
   /** A bytes entry: size from a first empty read, then the range in MEDIA_CHUNK pieces, one at a time, waiting for drain. A piece that fails, is short, or sees another size or mtime (the file changed) cuts the response. */
   const serveBytes = async (req: IncomingMessage, res: ServerResponse, src: { read: MediaRead; mime: string; name: string }) => {
     const head = await src.read(0, 0);
@@ -1578,18 +2100,7 @@ export function createDaemon(opts: {
     const end = r?.end ?? size - 1;
     res.writeHead(r ? 206 : 200, mediaHead(src.mime, src.name, size, start, end, !!r));
     if (req.method === "HEAD" || size === 0) return void res.end();
-    let closed = false;
-    res.on("close", () => (closed = true));
-    for (let at = start; at <= end; ) {
-      const want = Math.min(MEDIA_CHUNK, end + 1 - at);
-      const p = await src.read(at, want);
-      if (closed) return;
-      const data = p && p.size === size && p.mtime === mtime ? Buffer.from(p.data, "base64") : undefined;
-      if (!data || data.length !== want) return void res.destroy();
-      at += want;
-      if (!res.write(data)) await new Promise<void>((ok) => (res.once("drain", ok), res.once("close", ok)));
-    }
-    res.end();
+    await streamPieces(res, src.read, size, mtime, start, end);
   };
   const mediaEntry = (nonce: string) => {
     const e = media.get(nonce);
@@ -1617,22 +2128,37 @@ export function createDaemon(opts: {
   /** The uploads folder (docs/spec.md "Uploads") may lie inside the config dir (POSIX): it is exempt from the config-dir deny, and nothing else in the config dir is. */
   /** This session's scratchpad as the CLI names it (scratchpadOf), when that folder exists as a plain directory inside <tmp>/claude: its real path. Anything else (the CLI changed its convention, a link) gives undefined: the preview then confines to the cwd only, never wider. */
   const scratchpadRoot = (cwd: string, sessionId: string) => {
-    const d = scratchpadOf(cwd, sessionId, tmpdir());
-    if (!d) return undefined;
-    try {
-      const l = lstatSync(d);
-      if (l.isSymbolicLink() || !l.isDirectory()) return undefined;
-    } catch {
-      return undefined;
+    for (const b of scratchpadBases(process.platform, tmpdir(), process.getuid?.())) {
+      const d = scratchpadOf(cwd, sessionId, b);
+      if (!d) return undefined;
+      try {
+        const l = lstatSync(d);
+        if (l.isSymbolicLink() || !l.isDirectory()) continue;
+      } catch {
+        continue;
+      }
+      const r = real(d);
+      const base = real(b);
+      if (r && base && within(r, base)) return r;
     }
-    const r = real(d);
-    const base = real(join(tmpdir(), "claude"));
-    return r && base && within(r, base) ? r : undefined;
+    return undefined;
   };
   const uploadsReal = (() => {
     const u = real(uploads.parent);
     return u && privateDir && u !== privateDir && within(u, privateDir) ? u : undefined;
   })();
+  /** A media file of session `sessionId` outside the roots (markdown `![](/abs/path)`): its canonical path when it lies in the session's uploads folder or its Claude scratchpad, with that folder as `root`. */
+  const sessionMediaFile = (path: unknown, sessionId: unknown): { path: string; root: string } | undefined => {
+    if (typeof path !== "string" || !isAbsolute(path) || typeof sessionId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(sessionId) || refused(path)) return undefined;
+    const file = real(path);
+    if (!file || !mediaType(file)) return undefined;
+    const s = sessions.get(sessionId);
+    const up = real(join(uploads.parent, sessionId));
+    const upBase = real(uploads.parent);
+    const roots = [up && upBase && up !== upBase && within(up, upBase) ? up : undefined, s ? scratchpadRoot(s.cwd, sessionId) : undefined];
+    const root = roots.find((r): r is string => r !== undefined && within(file, r));
+    return root ? { path: file, root } : undefined;
+  };
   /** The canonical file of a named Artifact page, or why not (GH-175): no UNC/device path, the named file itself no symlink, a regular file within the cap. */
   const checkArtifact = (named: string, kind: "page" | "asset" = "page", confine: string[] = []): { path: string; size: number; mtime: number } | { code: string; message: string } => {
     if (refused(named)) return { code: "path_not_allowed", message: `refused path: ${named}` };
@@ -1680,22 +2206,71 @@ export function createDaemon(opts: {
       return undefined;
     }
   };
+  /** The file a preview key names, before any check of the file (GH-1020: one resolver for a GET here and a hub's preview.read, so a side applies the same rules). A published Artifact looks the key up in its asset map; a project page by its path below its folder, on every request. `path` pins the canonical file of the page and of a published file. */
+  const resolvePreviewKey = (src: Extract<MediaEntry["src"], { kind: "artifact" | "page" }>, key: string): { named: string; path?: string; asset: boolean; type: string; confine: string[] } | undefined => {
+    if (src.kind === "artifact") {
+      if (key === src.page) return { named: src.named, path: src.path, asset: false, type: "text/html", confine: [] };
+      const a = src.assets.get(key);
+      return a && { named: a.named, path: a.path, asset: true, type: a.type, confine: src.confine };
+    }
+    if (key === src.key) return { named: src.named, path: src.path, asset: false, type: "text/html", confine: [] };
+    const type = src.root ? assetType(key) : undefined;
+    return src.root && type ? { named: join(src.root, ...key.split("/")), asset: true, type, confine: [src.root] } : undefined;
+  };
+  /** One piece of a checked artifact file for the hub (preview.read): the same checks as a GET on this daemon, repeated per piece. */
+  const readArtifactPiece = (src: Extract<MediaEntry["src"], { kind: "artifact" | "page" }>, key: string, offset: number, length: number): MediaReadResult | { code: string; message: string } => {
+    const gone = { code: "not_found", message: `no preview file ${key}` };
+    const r = resolvePreviewKey(src, key);
+    if (!r) return gone;
+    const c = checkArtifact(r.named, r.asset ? "asset" : "page", r.confine);
+    if ("code" in c || (r.path !== undefined && c.path !== r.path)) return gone;
+    const f = openArtifact(c.path, r.asset);
+    if (!f) return gone;
+    try {
+      const st = fstatSync(f.fd);
+      const buf = readAt(f.fd, offset, Math.max(0, Math.min(length, st.size - offset)));
+      return { data: buf.toString("base64"), size: st.size, mtime: st.mtimeMs, mime: r.type };
+    } catch {
+      return gone;
+    } finally {
+      closeSync(f.fd);
+    }
+  };
+  /** The body of a side's preview file: size and mtime from a first empty read, then pieces that must keep them (no Range). The response is registered with the entry, so closing the connection ends it. */
+  const serveSidePiece = async (req: IncomingMessage, res: ServerResponse, entry: MediaEntry, key: string, head: Record<string, string | number>) => {
+    const src = entry.src as Extract<MediaEntry["src"], { kind: "sidePage" }>;
+    const live = (entry.live ??= new Set());
+    live.add(res);
+    res.once("close", () => live.delete(res));
+    const first = await src.read(key, 0, 0);
+    if (!first || !Number.isSafeInteger(first.size) || first.size < 0 || first.size > ARTIFACT_PREVIEW_MAX) return void res.writeHead(404).end();
+    res.writeHead(200, { ...head, "content-length": first.size });
+    if (req.method === "HEAD" || first.size === 0) return void res.end();
+    await streamPieces(res, (offset, length) => src.read(key, offset, length), first.size, first.mtime, 0, first.size - 1);
+  };
   /** GET /artifact/<nonce>/<page name | published path> (GH-175, GH-335): the page in a sandbox CSP (iframe only), or a supporting file named in the same publish (a subresource load only). Lookup is by key, never a file system path. */
   const serveArtifact = (req: IncomingMessage, res: ServerResponse, nonce: string, rest: string) => {
     if (req.method !== "GET" && req.method !== "HEAD") return void res.writeHead(405, { allow: "GET, HEAD" }).end();
     const entry = mediaEntry(nonce);
-    if (!entry || entry.src.kind !== "artifact") return void res.writeHead(404).end();
+    if (!entry || (entry.src.kind !== "artifact" && entry.src.kind !== "sidePage" && entry.src.kind !== "page")) return void res.writeHead(404).end();
     const key = assetKey(rest);
     if (key === undefined) return void res.writeHead(404).end();
     const src = entry.src;
-    if (key !== src.page) {
+    if (key !== (src.kind === "page" ? src.key : src.page)) {
       const h = req.headers;
       if (!hostOk(req) || !assetRequestAllowed({ origin: h.origin, dest: h["sec-fetch-dest"] as string | undefined, mode: h["sec-fetch-mode"] as string | undefined }, isOwnOrigin(req, hostnames))) return void res.writeHead(403).end();
-      const a = src.assets.get(key);
+      if (src.kind === "sidePage") {
+        // The type is the hub's decision from the extension, never the side's.
+        const type = assetType(key);
+        if (!type || !src.assets) return void res.writeHead(404).end();
+        entry.used = Date.now();
+        return void serveSidePiece(req, res, entry, key, { ...ARTIFACT_ASSET_HEADERS, "content-type": type, ...(type === "image/svg+xml" && { "content-disposition": "attachment" }) }).catch(() => res.destroy());
+      }
+      const a = resolvePreviewKey(src, key);
       if (!a) return void res.writeHead(404).end();
       entry.used = Date.now();
-      const c = checkArtifact(a.named, "asset", src.confine);
-      if ("code" in c || c.path !== a.path) return void res.writeHead(404).end();
+      const c = checkArtifact(a.named, "asset", a.confine);
+      if ("code" in c || (a.path !== undefined && c.path !== a.path)) return void res.writeHead(404).end();
       const f = openArtifact(c.path, true);
       if (!f) return void res.writeHead(404).end();
       return streamFile(req, res, f.fd, f.size, { ...ARTIFACT_ASSET_HEADERS, "content-type": a.type, ...(a.type === "image/svg+xml" && { "content-disposition": "attachment" }) });
@@ -1703,17 +2278,63 @@ export function createDaemon(opts: {
     const dest = req.headers["sec-fetch-dest"];
     if (!requestOk(req) || (dest && dest !== "iframe")) return void res.writeHead(403).end();
     entry.used = Date.now();
+    if (src.kind === "sidePage") {
+      const sideBase = src.assets ? `http://${new URL("http://" + req.headers.host).host}/artifact/${nonce}/` : undefined;
+      return void serveSidePiece(req, res, entry, key, artifactHeaders(sideBase)).catch(() => res.destroy());
+    }
     const c = checkArtifact(src.named);
     if ("code" in c || c.path !== src.path) return void res.writeHead(404).end();
     const f = openArtifact(c.path);
     if (!f) return void res.writeHead(404).end();
-    const base = src.assets.size ? `http://${new URL("http://" + req.headers.host).host}/artifact/${nonce}/` : undefined;
+    const base = (src.kind === "page" ? src.root !== undefined : src.assets.size > 0) ? `http://${new URL("http://" + req.headers.host).host}/artifact/${nonce}/` : undefined;
     streamFile(req, res, f.fd, f.size, artifactHeaders(base));
+  };
+  /** A theme's CSS file rewritten under its theme root (addon-css.ts). A file that does not scan (broken CSS) or is over the cap is replaced by an empty stylesheet, so a defect costs the theme its rules and never leaks them to other themes (the lint reports it). Cached per file content (a hash, so an edit that keeps size and mtime is seen). */
+  const scopedCss = new Map<string, Buffer>();
+  const EMPTY_CSS = Buffer.from("/* theme css not served: it is broken or over 512 KB (see the addon lint) */\n");
+  const serveScopedCss = (req: IncomingMessage, res: ServerResponse, o: { fd: number; size: number }, path: string, scope: string, names: string | undefined, baseCss: string[] = []) => {
+    let body: Buffer;
+    try {
+      const st = fstatSync(o.fd);
+      if (st.size > MAX_THEME_CSS) body = EMPTY_CSS; // over the cap: the file is not read into memory
+      else {
+        const raw = readFileSync(o.fd);
+        // Base css files of an extending theme (their names are shared): read with the cap, part of the cache key.
+        const bases = baseCss.flatMap((p) => {
+          try {
+            return statSync(p).size <= MAX_THEME_CSS ? [readFileSync(p, "utf8")] : [];
+          } catch {
+            return [];
+          }
+        });
+        const key = `${path}\0${scope}\0${createHash("sha1").update(raw).update(bases.join("\0")).digest("hex")}`;
+        let hit = scopedCss.get(key);
+        if (!hit) {
+          try {
+            hit = Buffer.from(scopeCss(raw.toString("utf8"), scope, names, bases));
+          } catch {
+            hit = EMPTY_CSS; // CssScanError, or any other failure of the scan; cached so a bad file costs one scan per version
+          }
+          for (const k of scopedCss.keys()) if (k.startsWith(`${path}\0${scope}\0`)) scopedCss.delete(k); // the older versions of this file under this scope
+          scopedCss.set(key, hit);
+          if (scopedCss.size > 64) scopedCss.delete(scopedCss.keys().next().value!);
+        }
+        body = hit;
+      }
+    } catch {
+      closeSync(o.fd);
+      return void res.writeHead(500).end();
+    }
+    closeSync(o.fd);
+    res.writeHead(200, { ...addonAssetHeaders, "content-type": "text/css; charset=utf-8", "content-length": body.length });
+    res.end(req.method === "HEAD" ? undefined : body);
   };
   /** GET /addon/<nonce>/<name>/<path> (GH-516): a file of an enabled addon. HTML only as a frame (addon CSP); other files as subresources. */
   const serveAddon = (req: IncomingMessage, res: ServerResponse, nonce: string, name: string, rest: string) => {
     if (req.method !== "GET" && req.method !== "HEAD") return void res.writeHead(405, { allow: "GET, HEAD" }).end();
-    const f = addons && nonce === addons.nonce ? addons.serve(name, rest) : undefined;
+    const theme = /^[a-z0-9]+(-[a-z0-9]+)*$/.exec(new URL(req.url ?? "/", "http://x").searchParams.get("theme") ?? "")?.[0];
+    const as = new URL(req.url ?? "/", "http://x").searchParams.get("as") ?? undefined;
+    const f = addons && nonce === addons.nonce ? addons.serve(name, rest, theme, as) : undefined;
     if (!f) return void res.writeHead(404).end();
     const h = req.headers;
     const dest = h["sec-fetch-dest"] as string | undefined;
@@ -1722,6 +2343,7 @@ export function createDaemon(opts: {
     } else if (!hostOk(req) || !assetRequestAllowed({ origin: h.origin, dest, mode: h["sec-fetch-mode"] as string | undefined }, isOwnOrigin(req, hostnames))) return void res.writeHead(403).end();
     const o = openArtifact(f.path, !f.html);
     if (!o) return void res.writeHead(404).end();
+    if (f.scope) return serveScopedCss(req, res, o, f.path, f.scope, f.names, f.baseCss);
     const base = `http://${new URL("http://" + h.host).host}/addon/${nonce}/${name}/`;
     streamFile(req, res, o.fd, o.size, f.html ? addonHeaders(base, f.net) : { ...addonAssetHeaders, "content-type": f.type, ...(f.type === "image/svg+xml" && { "content-disposition": "attachment" }) });
   };
@@ -1730,7 +2352,7 @@ export function createDaemon(opts: {
     if (req.method !== "GET" && req.method !== "HEAD") return void res.writeHead(405, { allow: "GET, HEAD" }).end();
     if (!requestOk(req)) return void res.writeHead(403).end();
     const entry = mediaEntry(nonce);
-    if (!entry || entry.src.kind === "artifact") return void res.writeHead(404).end(); // a preview nonce never serves under /media
+    if (!entry || (entry.src.kind !== "file" && entry.src.kind !== "bytes")) return void res.writeHead(404).end(); // a preview nonce never serves under /media
     entry.used = Date.now();
     if (entry.src.kind === "bytes") {
       // The connection's close ends a response still waiting on a side's piece.
@@ -1741,7 +2363,7 @@ export function createDaemon(opts: {
     }
     const path = entry.src.path;
     const type = mediaType(path);
-    if (!type || allowed(path) !== path) return void res.writeHead(404).end();
+    if (!type || (allowed(path) !== path && !(entry.src.root && real(path) === path && within(path, entry.src.root)))) return void res.writeHead(404).end();
     let fd: number;
     let size: number;
     try {
@@ -1822,6 +2444,10 @@ export function createDaemon(opts: {
   // A side's start, failure or stop changes the side list every client shows.
   opts.sides?.onChange(() => (broadcast({ type: "sessions.changed" }), syncRunning()));
   http.once("listening", () => void cleanupAsides());
+  // GH-851: a coordinator with an open question from before the restart is loaded at once, so its card (Focus, tab state, push) shows before the user opens it.
+  http.once("listening", () => {
+    for (const [id, e] of settings.entries()) if (e.questions?.length) void findSession(id, true).catch((err) => console.warn(`session ${id}: restoring its open question failed:`, err));
+  });
   if (opts.warmUp) http.once("listening", () => void list().catch((e) => console.warn("warm-up list failed:", (e as Error).message)));
   /** This daemon has the session: live, or a transcript inside the roots. */
   // Local: live here, or stored here by the Engine the id's shape names (a Side holds the rest).
@@ -1893,12 +2519,14 @@ export function createDaemon(opts: {
   /** What the areas (area-*.ts) reach of this daemon. Built once, after every closure it names exists. */
   const ctx: DaemonContext = {
     findSession,
+    restoreRefusal: (id: string) => refusals.get(id),
     locate,
     titleOf,
     list,
     listVersions,
     sessionIds,
     rememberEngine,
+    rememberLastUsed,
     addProject,
     projects,
     deleting,
@@ -1912,6 +2540,13 @@ export function createDaemon(opts: {
     runBash,
     briefDropped,
     briefFailed,
+    outcomeDropped,
+    startOutcome,
+    endDiscussion,
+    updateDiscussion,
+    cancelDiscussionSend,
+    discussionSendTaken,
+    dropDiscussionItem,
     startBrief,
     dropQueuedBrief,
     asideOf,
@@ -1923,7 +2558,9 @@ export function createDaemon(opts: {
     clock,
     logEpoch,
     checkArtifact,
+    readArtifactPiece,
     scratchpadRoot,
+    sessionMediaFile,
     within,
     transcripts,
     transcriptCwd,
@@ -1935,6 +2572,7 @@ export function createDaemon(opts: {
     refused,
     roots,
     missingInRoots,
+    outsideGrants,
     claudeDir,
     git: { allowed, inside, topOf: gitTopOf, markStale: markRepoStale },
     statusOf,
@@ -1947,6 +2585,7 @@ export function createDaemon(opts: {
     removeIn,
     isRemoving,
     inDir,
+    workerHold: (p) => orchestration.holdIn(p, inDir),
     appSettings,
     secrets,
     jira,
@@ -1955,9 +2594,12 @@ export function createDaemon(opts: {
     testAccount,
     applyAccountToken: () => setClaudeToken(accountToken()),
     claudeLoginChanged,
+    projectAccountsChanged,
+    accountOf: (cwd: string) => ({ env: claudeEnvFor(cwd), global: accountKeyOf(cwd) === globalAccount() }),
     warmCommit,
     catalogues,
     autoContinue,
+    compactArchive,
     sessions,
     perfMon,
     firstSend,
@@ -1980,7 +2622,7 @@ export function createDaemon(opts: {
 
   wss.on("connection", (ws: Conn, req?: IncomingMessage) => {
     const sameBrowser = sameMachine(req);
-    // A WSL daemon's attached Hub is the Windows Hub of this machine, which checked its own browser (ADR 0011).
+    // A WSL daemon's attached Hub is the Windows Hub of this machine, which checked its own browser (ADR 0011). Gates the editor command and MCP login, not fs.openExternal (GH-1021).
     const sameHost = sameBrowser || (virtual.has(ws) && !!opts.openExternal?.winPath);
     // Before `connections.add`: a sleep found now is broadcast to the others, then sent once to this connection below.
     sleepWatch?.check();
@@ -1992,9 +2634,15 @@ export function createDaemon(opts: {
     ws.on("message", () => (stat.recvMsgs++, (stat.lastRecvAt = Date.now())));
     // First: the page reads the daemon's identity and epoch before anything else (GH-771).
     send(ws, { type: "daemon_hello", daemonId, logEpoch, caps: DAEMON_CAPS });
-    const usage = plan.current();
-    if (usage !== undefined) send(ws, { type: "plan_usage", usage });
-    if (plan.age() > PLAN_STALE_MS) void plan.reread();
+    syncAccounts();
+    const global = plans.get(globalAccount())?.current();
+    if (global !== undefined) send(ws, { type: "plan_usage", usage: global });
+    for (const key of plans.keys()) {
+      const t = plans.get(key)!;
+      const usage = t.current();
+      if (usage !== undefined) send(ws, { type: "account_usage", key, usage });
+      if (t.age() > PLAN_STALE_MS) void t.reread();
+    }
     updater?.messages().forEach((m) => send(ws, m));
     const stale = opts.buildInfo?.stale();
     if (stale) send(ws, { type: "daemon_stale", note: stale });
@@ -2036,7 +2684,7 @@ export function createDaemon(opts: {
     };
     /** fs.media of a side's file or commit: the side checks it (media.read, length 0); the hub issues its own URL and reads the bytes from the side per GET. */
     const sideMedia = async (id: string, msg: Extract<ClientMessage, { type: "fs.media" }>, call: (m: ClientMessage) => Promise<ServerMessage>): Promise<ServerMessage> => {
-      const args = { path: msg.path, ...(msg.hash !== undefined && { cwd: msg.cwd, hash: msg.hash, ...(msg.exact === true && { exact: true }) }) };
+      const args = { path: msg.path, ...(typeof msg.sessionId === "string" && { sessionId: msg.sessionId }), ...(msg.hash !== undefined && { cwd: msg.cwd, hash: msg.hash, ...(msg.exact === true && { exact: true }) }) };
       const ask = (offset: number, length: number) => call({ type: "media.read", reqId: "", ...args, offset, length } as ClientMessage);
       const head = await ask(0, 0);
       if (head.type !== "reply") return { ...head, reqId: msg.reqId } as ServerMessage;
@@ -2053,7 +2701,24 @@ export function createDaemon(opts: {
       media.set(nonce, { src: { kind: "bytes", read, mime, name }, ws, used: Date.now() });
       return { type: "reply", reqId: msg.reqId, result: { url: `/media/${nonce}/${encodeURIComponent(name)}?v=${msg.hash ?? r.mtime}`, mime, size: r.size, mtime: r.mtime } };
     };
-    const conn: Connection = { ws, send: (m) => send(ws, m), sameHost, sameBrowser, nonceFor };
+    /** artifact.preview of a side's session: the side builds the preview and checks every file; the hub validates its reply (untrusted), issues its own URL and reads the bytes from the side per GET (preview.read). */
+    const sidePage = async (id: string, msg: ClientMessage, call: (m: ClientMessage) => Promise<ServerMessage>): Promise<ServerMessage> => {
+      const r = await call({ ...msg, reqId: "" } as ClientMessage);
+      if (r.type !== "reply") return { ...r, reqId: msg.reqId } as ServerMessage;
+      const raw = r.result as (ArtifactPreviewResult & { outside?: unknown }) | null;
+      if (typeof raw !== "object" || raw === null) return { type: "error", reqId: msg.reqId, code: "bad_side_reply", message: "the side sent an unusable preview" };
+      const { assets, ...result } = raw;
+      const u = sideArtifactUrl(result.url);
+      if (!u || !Number.isSafeInteger(result.size) || result.size < 0 || result.size > ARTIFACT_PREVIEW_MAX || !Number.isFinite(result.mtime)) return { type: "error", reqId: msg.reqId, code: "bad_side_reply", message: "the side sent an unusable preview" };
+      const nonce = nonceFor(`page\0${id}\0${u.nonce}`);
+      const read = async (key: string, offset: number, length: number) => {
+        const a = await call({ type: "preview.read", reqId: "", nonce: u.nonce, key, offset, length });
+        return a.type === "reply" ? (a.result as MediaReadResult) : undefined;
+      };
+      media.set(nonce, { src: { kind: "sidePage", page: u.page, assets: Number.isSafeInteger(assets) && assets! > 0, read }, ws, used: Date.now() });
+      return { type: "reply", reqId: msg.reqId, result: { url: `/artifact/${nonce}/${u.page.split("/").map(encodeURIComponent).join("/")}?v=${result.mtime}`, size: result.size, mtime: result.mtime, ...(result.outside === true && { outside: true }), ...(typeof result.title === "string" && { title: result.title }), ...(Array.isArray(result.unavailable) && result.unavailable.every((x) => typeof x === "string") && result.unavailable.length > 0 && { unavailable: result.unavailable }) } };
+    };
+    const conn: Connection = { ws, send: (m) => send(ws, m), sameHost, sameBrowser, fromHub: virtual.has(ws), nonceFor };
     const areas = connectAreas(ctx, conn);
     /** Handles a message in this daemon; its reply or error goes to `out`, events and streams to this connection. */
     const local = areas.dispatch;
@@ -2070,9 +2735,10 @@ export function createDaemon(opts: {
           ),
         isLocalSession,
         localSessionIds: async () => new Set([...(await sessionIds()), ...sessions.keys()]),
-        sameHost: sameBrowser,
         media: sideMedia,
+        page: sidePage,
         mediaTimeoutMs: opts.sideCallTimeoutMs,
+        onCreated: (side, msg, engine) => typeof msg.cwd === "string" && rememberLastUsed(side, msg.cwd, engine, msg.model, msg.effort),
       });
     // A handler that throws fails its request: a rejected promise nobody awaits would end the process (Node's default).
     ws.on("message", (data) =>
@@ -2100,7 +2766,7 @@ export function createDaemon(opts: {
           const now = Date.now();
           for (const s of sessions.values()) {
             // An Aside whose popup is gone (browser closed, reload): thrown away, not only its CLI closed.
-            if (asideOf(s.id) && !holds.get(s.id) && now - (touched.get(s.id) ?? 0) >= idleCloseMs && !["running", "needs_input"].includes(s.info().state)) {
+            if (asideOf(s.id) && !pointRecord(s.id) && !holds.get(s.id) && now - (touched.get(s.id) ?? 0) >= idleCloseMs && !["running", "needs_input"].includes(s.info().state)) {
               console.log(`session ${s.id}: aside without a popup for ${Math.round(idleCloseMs / 60_000)} min, deleted`);
               void deleteSessionById(s.id, true).then(
                 (err) => console.log(`session ${s.id}: aside delete ${err ? `failed: ${err.message}` : "done"}`),
@@ -2125,7 +2791,7 @@ export function createDaemon(opts: {
       .catch((e) => console.error("uploads: sweep failed:", e));
   const firstSweep = sweepMs > 0 ? setTimeout(() => void sweepUploads(), opts.uploadSweepFirstMs ?? 60_000).unref() : undefined;
   const sweeper = sweepMs > 0 ? setInterval(() => void sweepUploads(), sweepMs).unref() : undefined;
-  http.on("close", () => (clearInterval(sleepTimer), backReminders?.stop(), opts.keepAwake?.close(), orchestration.shutdown(), sideWorkers?.close(), [...mcpRoutes.keys()].forEach(dropMcp), void Promise.all(catalogues.all.map((c) => c.close())), clearInterval(reaper), clearInterval(asideSweeper), clearTimeout(firstSweep), clearInterval(sweeper), perfMon.close(), warmCommit.stop()));
+  http.on("close", () => (clearInterval(sleepTimer), addons?.close(), backReminders?.stop(), opts.keepAwake?.close(), orchestration.shutdown(), sideWorkers?.close(), [...mcpRoutes.keys()].forEach(dropMcp), void Promise.all(catalogues.all.map((c) => c.close())), clearInterval(reaper), clearInterval(asideSweeper), clearTimeout(firstSweep), clearInterval(sweeper), perfMon.close(), warmCommit.stop()));
   // transcriptCaches: sessions whose parsed transcript the daemon holds (tests). orchestration: its tools (tests).
   return Object.assign(http, {
     accept,

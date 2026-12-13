@@ -21,8 +21,8 @@ export const FETCH_ARGS = [...HARDEN, "fetch", "--all", "--no-recurse-submodules
 const PUSH = [...HARDEN, "push", "--no-recurse-submodules", "--no-follow-tags"];
 const MAX_OUTPUT = 8000;
 export const MAX_ERROR = 4000;
-const AUTH_FAILURE = /terminal prompts disabled|could not read (Username|Password)|Permission denied \(publickey|Host key verification failed|Authentication failed|BatchMode/i;
-const AUTH_HINT = "The daemon cannot ask for credentials: set up a credential helper, ssh-agent or known_hosts in a terminal, then retry.";
+export const AUTH_FAILURE = /terminal prompts disabled|could not read (Username|Password)|Permission denied \(publickey|Host key verification failed|Authentication failed|BatchMode/i;
+export const AUTH_HINT = "The daemon cannot ask for credentials: set up a credential helper, ssh-agent or known_hosts in a terminal, then retry.";
 
 const HOST = String.raw`[^\s@/:'"<>]+`;
 // git prints userinfo without its scheme too (`unable to look up bob:pw@host:9`): `user:pass@` goes, keeping `user@` for an scp-like `user:pass@host:path`.

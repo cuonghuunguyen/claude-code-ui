@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { execFile } from "node:child_process";
 import { createServer, type Server } from "node:net";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";

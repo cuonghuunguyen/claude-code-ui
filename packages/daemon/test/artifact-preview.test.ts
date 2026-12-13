@@ -1,7 +1,8 @@
+// @module-tag user-visible
 import { describe, expect, it } from "vitest";
 import { resolve } from "node:path";
 import type { Part } from "@claude-ui/protocol";
-import { ARTIFACT_ASSET_HEADERS, ARTIFACT_ASSETS_MAX, ARTIFACT_CSP, ARTIFACT_HEADERS, artifactAssetsOf, artifactCsp, artifactFileOf, artifactHeaders, assetKey, assetRequestAllowed, scratchpadOf } from "../src/artifact-preview.ts";
+import { ARTIFACT_ASSET_HEADERS, ARTIFACT_ASSETS_MAX, ARTIFACT_CSP, artifactAssetsOf, artifactCsp, artifactFileOf, artifactHeaders, assetKey, assetRequestAllowed, pageKeyOf, pageUrl, sideArtifactUrl, scratchpadBases, scratchpadOf } from "../src/artifact-preview.ts";
 
 const call = (input: unknown, status: string = "done", tool = "Artifact"): Part => ({ type: "tool_call", id: "t", toolUseId: "t", tool, input, status }) as Part;
 
@@ -135,10 +136,6 @@ describe("assetKey", () => {
 describe("artifactCsp", () => {
   const base = "http://127.0.0.1:1234/artifact/" + "a".repeat(32) + "/";
   const dirs = new Map(artifactCsp(base).split(";").map((d) => d.trim().split(/\s+/)).map(([k, ...v]) => [k!, v]));
-  it("without a base it is ARTIFACT_CSP", () => {
-    expect(artifactCsp()).toBe(ARTIFACT_CSP);
-    expect(artifactHeaders()).toEqual(ARTIFACT_HEADERS);
-  });
   it("with a base: the base is the only http source, on script/style/img/font/media/connect only", () => {
     for (const k of ["script-src", "style-src", "img-src", "font-src", "media-src", "connect-src"]) expect(dirs.get(k), k).toContain(base);
     for (const [k, v] of dirs) {
@@ -173,16 +170,48 @@ describe("ARTIFACT_ASSET_HEADERS / assetRequestAllowed", () => {
   });
 });
 
+describe("scratchpadBases", () => {
+  it("is /tmp/claude-<uid> first on POSIX (the CLI's folder on macOS, not os.tmpdir()), <tmp>/claude on Windows", () => {
+    expect(scratchpadBases("darwin", "/var/folders/x/T", 501)).toEqual(["/tmp/claude-501", resolve("/var/folders/x/T", "claude")]);
+    expect(scratchpadBases("win32", "C:\\Temp", undefined)).toEqual([resolve("C:\\Temp", "claude")]);
+  });
+});
+
 describe("scratchpadOf", () => {
   const id = "36a77cf8-ba9a-48cd-b806-032f7e6b6ae8";
   it("matches the folders the CLI makes (slug: every non-alphanumeric of the cwd -> '-')", () => {
-    expect(scratchpadOf("C:\\Users\\chnguyen\\IdeaProjects\\claude-code-ui", id, "C:\\Users\\chnguyen\\AppData\\Local\\Temp")).toBe(
-      resolve("C:\\Users\\chnguyen\\AppData\\Local\\Temp", "claude", "C--Users-chnguyen-IdeaProjects-claude-code-ui", id, "scratchpad"),
+    expect(scratchpadOf("C:\\Users\\alice\\IdeaProjects\\claude-code-ui", id, "C:\\Users\\alice\\AppData\\Local\\Temp\\claude")).toBe(
+      resolve("C:\\Users\\alice\\AppData\\Local\\Temp\\claude", "C--Users-alice-IdeaProjects-claude-code-ui", id, "scratchpad"),
     );
-    expect(scratchpadOf("/home/a.b/my proj", id, "/tmp")).toBe(resolve("/tmp", "claude", "-home-a-b-my-proj", id, "scratchpad"));
+    expect(scratchpadOf("/home/a.b/my proj", id, "/tmp/claude-501")).toBe(resolve("/tmp/claude-501", "-home-a-b-my-proj", id, "scratchpad"));
   });
   it("is undefined for a slug over 200 characters (the CLI adds a hash) and for a session id that is not a uuid", () => {
     expect(scratchpadOf("/" + "a".repeat(201), id, "/tmp")).toBeUndefined();
     for (const bad of ["..", "../x", "", "A".repeat(36)]) expect(scratchpadOf("/p", bad, "/tmp")).toBeUndefined();
+  });
+});
+
+describe("sideArtifactUrl (GH-336)", () => {
+  const n = "a".repeat(32);
+  it("accepts a page key of one or several segments ending .html/.htm", () => {
+    expect(sideArtifactUrl(`/artifact/${n}/p.html?v=1`)).toEqual({ nonce: n, page: "p.html" });
+    expect(sideArtifactUrl(`/artifact/${n}/sub/dir/index.HTM?v=1.5`)).toEqual({ nonce: n, page: "sub/dir/index.HTM" });
+    expect(sideArtifactUrl(`/artifact/${n}/my%20dir/p%20q.html?v=1`)).toEqual({ nonce: n, page: "my dir/p q.html" });
+  });
+  it("refuses a bad nonce, a dot or empty segment, an encoded separator, a non-HTML page, a missing version", () => {
+    for (const u of [`/artifact/abc/p.html?v=1`, `/artifact/${n}/../p.html?v=1`, `/artifact/${n}/a//p.html?v=1`, `/artifact/${n}/./p.html?v=1`, `/artifact/${n}/a%2Fb.html?v=1`, `/artifact/${n}/a%5Cb.html?v=1`, `/artifact/${n}/p.txt?v=1`, `/artifact/${n}/p.html`, `/artifact/${n}/?v=1`, `https://x/artifact/${n}/p.html?v=1`, 5, undefined]) expect(sideArtifactUrl(u), String(u)).toBeUndefined();
+  });
+});
+
+describe("pageKeyOf and pageUrl (GH-1020)", () => {
+  const root = resolve("/p");
+  it("is the path below the project folder with /, undefined outside it or for an unservable segment", () => {
+    expect(pageKeyOf(resolve("/p/a.html"), root)).toBe("a.html");
+    expect(pageKeyOf(resolve("/p/sub/dir/i.htm"), root)).toBe("sub/dir/i.htm");
+    for (const f of ["/q/a.html", "/pp/a.html", "/a.html", "/p"]) expect(pageKeyOf(resolve(f), root), f).toBeUndefined();
+    expect(pageKeyOf(resolve("/p/a\\b.html"), root)).toBeUndefined();
+  });
+  it("builds /artifact/<nonce>/<encoded segments>?v=<mtime>", () => {
+    expect(pageUrl("n", "my dir/p q.html", 5)).toBe("/artifact/n/my%20dir/p%20q.html?v=5");
   });
 });

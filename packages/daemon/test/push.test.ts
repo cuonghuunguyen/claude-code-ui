@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { mkdtempSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -67,7 +68,38 @@ describe("notifier (same rules as Orca)", () => {
     expect(pushed).toHaveLength(1);
   });
 
-  it("a settled escalated request replaces its notification at once, silently, also while its tab is focused", () => {
+  it("a coordinator's detached question (GH-851) pushes Needs input at once, no finished push follows while it is open, its settle replaces it", () => {
+    n.observe(state("running"));
+    n.observe(question({ detached: true }));
+    n.observe(text("Waiting for your answer."));
+    n.observe(state("idle"));
+    vi.advanceTimersByTime(FINISH_DELAY_MS + 10);
+    expect(pushed.map((p) => p.body)).toEqual(["Needs input · Delete?"]);
+    // A notice turn with an answered permission request: still no finished push while the question is open.
+    vi.advanceTimersByTime(6000);
+    n.observe(state("running"));
+    n.observe(permission({ command: "ls" }));
+    n.observe(state("needs_input"));
+    n.observe(ev({ type: "permission_request", id: "r1", requestId: "r1", toolUseId: "t1", tool: "Bash", input: { command: "ls" }, suggestions: [], settled: true }));
+    n.observe(state("running"));
+    vi.advanceTimersByTime(6000);
+    n.observe(text("Worker done."));
+    n.observe(state("idle"));
+    vi.advanceTimersByTime(FINISH_DELAY_MS + 10);
+    expect(pushed.map((p) => p.body)).toEqual(["Needs input · Delete?", "Needs input · Bash: ls"]);
+    n.observe(question({ detached: true, settled: true, answers: { "Delete?": "yes" } }));
+    expect(replaced.map((p) => p.body)).toEqual(["No longer needs input · answered · Delete?"]);
+  });
+
+  it("GH-1077: a detached question moved by /clear, or handled by another daemon, replaces its notification as moved or handled elsewhere, not cancelled", () => {
+    n.observe(question({ detached: true }));
+    n.observe(question({ detached: true, settled: true, closed: "moved" }));
+    n.observe(question({ detached: true }));
+    n.observe(question({ detached: true, settled: true, closed: "elsewhere" }));
+    expect(replaced.map((p) => p.body)).toEqual(["No longer needs input · moved to the new session · Delete?", "No longer needs input · handled elsewhere · Delete?"]);
+  });
+
+  it("a settled escalated request replaces its notification at once, silently, also while its tab is focused", { tags: ["regression"] }, () => {
     n.observe(state("running"));
     n.observe(question({ escalated: true }));
     expect(pushed).toHaveLength(1);
@@ -82,14 +114,14 @@ describe("notifier (same rules as Orca)", () => {
     expect(replaced).toHaveLength(1);
   });
 
-  it("a settled escalated permission request names its decision", () => {
+  it("a settled escalated permission request names its decision", { tags: ["regression"] }, () => {
     n.observe(state("running"));
     n.observe(ev({ type: "permission_request", id: "r1", requestId: "r1", toolUseId: "t1", tool: "Bash", input: { command: "npm view react" }, suggestions: [], settled: false, escalated: true }));
     n.observe(ev({ type: "permission_request", id: "r1", requestId: "r1", toolUseId: "t1", tool: "Bash", input: { command: "npm view react" }, suggestions: [], settled: true, escalated: true, decision: "deny" }));
     expect(replaced.map((r) => r.body)).toEqual(["No longer needs input · deny · Bash: npm view react"]);
   });
 
-  it("a settled request that was never escalated replaces nothing", () => {
+  it("a settled request that was never escalated replaces nothing", { tags: ["regression"] }, () => {
     n.observe(state("running"));
     n.observe(question());
     n.observe(state("needs_input"));
@@ -194,7 +226,7 @@ describe("fitPayload", () => {
   });
 });
 
-describe("notifier: workers of one coordinator blocked on the same request (GH-163)", () => {
+describe("notifier: workers of one coordinator blocked on the same request (GH-163)", { tags: ["regression"] }, () => {
   type P = { sessionId: string; body: string; tag?: string; silent?: boolean; replace?: boolean; titleSession?: string };
   let pushed: P[];
   let n: ReturnType<typeof createNotifier>;
@@ -368,7 +400,7 @@ describe("desktop notification", () => {
     expect(calls).toEqual([]);
   });
 
-  it("createPush: a replace payload with no subscription shows no desktop notification", async () => {
+  it("createPush: a replace payload with no subscription shows no desktop notification", { tags: ["regression"] }, async () => {
     const calls: [string, string[], object][] = [];
     await createPush({ ...mk(), notify: (x) => osNotify(x, "linux", fakeRun(calls)) }).send({ ...pl, silent: true, replace: true });
     expect(calls).toEqual([]);

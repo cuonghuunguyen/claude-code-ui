@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { delimiter } from "node:path";
 import { describe, expect, it } from "vitest";
 import { HELP, PHONE_HINT, isDaemonRun, parseCli, autoOpen, RESTARTED_ENV } from "../src/cli.ts";
@@ -97,14 +98,15 @@ describe("parseCli", () => {
       expect(parseCli(["status"], {}, "/h")).toEqual({ kind: "client", cmd: "status", json: false });
       expect(parseCli(["status", "--json", "--port", "5000", "--token-file", "/t"], {}, "/h")).toEqual({ kind: "client", cmd: "status", json: true, port: 5000, tokenFile: "/t" });
       expect(parseCli(["open", "--print"], {}, "/h")).toEqual({ kind: "client", cmd: "open", json: false, print: true });
-      expect(parseCli(["open", "abc"], {}, "/h")).toMatchObject({ cmd: "open", sessionId: "abc" });
+      expect(parseCli(["open", "abc"], {}, "/h")).toMatchObject({ cmd: "open", target: "abc" });
       expect(parseCli(["sessions", "--project", "/p", "--state", "needs_input", "--archived"], {}, "/h")).toMatchObject({ cmd: "sessions", project: "/p", state: "needs_input", archived: true });
       expect(parseCli(["ls"], {}, "/h")).toMatchObject({ cmd: "sessions" });
       expect(parseCli(["projects"], {}, "/h")).toMatchObject({ cmd: "projects" });
       expect(parseCli(["workers", "--json"], {}, "/h")).toMatchObject({ cmd: "workers", json: true });
+      expect(parseCli(["addon", "dev", "./x"], {}, "/h")).toMatchObject({ kind: "client", cmd: "addon", addonPath: "./x" });
     });
     it("rejects unknown and reserved names, extra arguments, bad values", () => {
-      for (const bad of [["bogus"], ["new"], ["send"], ["tail"], ["interrupt"], ["doctor"], ["logs"], ["stop"], ["status", "x"], ["sessions", "x"], ["sessions", "--state", "nope"], ["status", "--port", "abc"], ["projects", "--archived"], ["status", "--project", "/p"]]) expect(parseCli(bad, {}, "/h").kind, bad.join(" ")).toBe("error");
+      for (const bad of [["bogus"], ["new"], ["send"], ["tail"], ["interrupt"], ["doctor"], ["logs"], ["stop"], ["status", "x"], ["sessions", "x"], ["sessions", "--state", "nope"], ["status", "--port", "abc"], ["projects", "--archived"], ["status", "--project", "/p"], ["addon"], ["addon", "dev"], ["addon", "install", "/x"], ["addon", "dev", "/a", "/b"]]) expect(parseCli(bad, {}, "/h").kind, bad.join(" ")).toBe("error");
       expect(parseCli(["new"], {}, "/h")).toMatchObject({ message: expect.stringContaining("not implemented") });
     });
     it("bare and daemon flags still start the daemon; --token-file and --json are client only", () => {

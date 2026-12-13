@@ -12,7 +12,7 @@ import { homedir } from "node:os";
 import { join, posix } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { perf, type PerfSpanHandle } from "./perf.ts";
-import { LOCAL_SIDE, NODE_MIN, NODE_MIN_MAJOR, type ClientMessage, type PushPayload, type ServerMessage, type SettingsResult, type Settings, type SideCheck, type SideCheckFacts, type SideCheckReason, type SshAddResult, type DockerState, type SideInfo, type SidePhase, type SideSetup } from "@claude-ui/protocol";
+import { DEFAULT_ENGINE, ENGINES, LOCAL_SIDE, NODE_MIN, type Engine, NODE_MIN_MAJOR, type ClientMessage, type PushPayload, type ServerMessage, type SettingsResult, type Settings, type SideCheck, type SideCheckFacts, type SideCheckReason, type SshAddResult, type DockerState, type SideInfo, type SidePhase, type SideSetup } from "@claude-ui/protocol";
 import type { BundleSource, Exec } from "./docker-side.ts";
 import type { GitRunOptions, GitRunOutput, GitRunner } from "./git-runner.ts";
 import { SideGone } from "./wsl-git.ts";
@@ -25,6 +25,12 @@ import type { Push } from "./push.ts";
 import { logPrefix, MAX_SIDE_LINE_CHARS, parseSideFrame, schemaOverlap, SIDE_SCHEMA, type Schema } from "./side-frame.ts";
 import { routeOf, type Route } from "./side-routes.ts";
 import { sideSettings } from "./settings.ts";
+/** Server messages that stream before the reply of their request (`reqId`): a Side's are relayed until the reply or error. */
+/** Minutes the Hub that an attach started on a Side keeps running with no Hub attached, no browser and no turn (the Grace period). */
+export const SIDE_GRACE_MINUTES = 30;
+const STREAMED: ReadonlySet<string> = new Set(["sessions.search.result", "project.clone.progress"]);
+const isStreamed = (m: ServerMessage): m is Extract<ServerMessage, { type: "sessions.search.result" | "project.clone.progress" }> => STREAMED.has(m.type);
+
 export { MAX_SIDE_LINE_CHARS };
 
 /** A started side process: `wsl.exe -d <distro> ...` or `docker exec -i <name> ...` (tests: an in-process side). */
@@ -642,8 +648,6 @@ export function createSides(opts: {
   attached?: { read(): string[] | undefined; write(ids: string[]): void };
   /** This claude-ui's version: the local half of a version mismatch with the Hub of a Side. */
   version?: string;
-  /** Grace period of each Side's attach-started Hub in minutes, kept across hub runs (`side-grace.json`). */
-  grace?: { read(): Record<string, number>; write(g: Record<string, number>): void };
   /** Wait before the one retry of a failed auto start (default 30 s). */
   retryMs?: number;
   /** Period of the discover while a saved Docker side is not running (default 30 s). */
@@ -693,9 +697,6 @@ export function createSides(opts: {
   };
   const restartMs = opts.restartMs ?? [2_000, 10_000, 60_000];
   const reconnectMs = opts.reconnectMs ?? [2_000, 5_000, 15_000, 30_000];
-  /** Grace period of each Side's attach-started Hub in minutes (default 30). */
-  const graces = new Map(Object.entries(opts.grace?.read() ?? {}));
-  const graceMin = (id: string) => graces.get(id) ?? 30;
   /** Times of each side's exits within the last 10 minutes. */
   const exits = new Map<string, number[]>();
   /**
@@ -875,7 +876,7 @@ export function createSides(opts: {
       for (let i = 0; !closing; ) {
         if (s.state === "ready" && s.gen !== from) break;
         if (s.state === "ready") downAt = Date.now();
-        else if (Date.now() - downAt > graceMin(id) * 60_000 + 60_000) return void fail("did not come back after the update");
+        else if (Date.now() - downAt > SIDE_GRACE_MINUTES * 60_000 + 60_000) return void fail("did not come back after the update");
         await new Promise((r) => setTimeout(r, s.state === "ready" ? 1000 : reconnectMs[Math.min(i++, reconnectMs.length - 1)]!).unref());
         if (s.state !== "ready" && !s.starting && !closing) await start(id, "never").catch(() => {});
       }
@@ -1000,7 +1001,7 @@ export function createSides(opts: {
             // A heartbeat: a frame both ways every period; 3 missed ends the pipe (the exit handler reconnects).
             const ms = opts.heartbeatMs ?? 15_000;
             // The Grace period of a Hub the attach started; a Hub the user started ignores it.
-            write(s, { grace: graceMin(s.id) * 60_000 });
+            write(s, { grace: SIDE_GRACE_MINUTES * 60_000 });
             s.beat = setInterval(() => (Date.now() - seen >= 3 * ms ? proc.kill() : write(s, { hb: 1 })), ms);
             s.beat.unref();
           }
@@ -1060,7 +1061,7 @@ export function createSides(opts: {
         // The Hub there outlives the pipe. Attach again with backoff (`reconnecting`) until the Grace period must have run out.
         const updating = !!s.updatingRemote;
         const lost = !closing && !noDaemon && !notInstalled && !mismatched && !updating ? (s.lost ?? (wasReady ? { at: Date.now(), tries: 0 } : undefined)) : undefined;
-        if (lost && Date.now() - lost.at < graceMin(s.id) * 60_000 + 60_000) {
+        if (lost && Date.now() - lost.at < SIDE_GRACE_MINUTES * 60_000 + 60_000) {
           s.lost = { ...lost, tries: lost.tries + 1 };
           Object.assign(s, { state: "reconnecting", message: undefined, proc: undefined, starting: undefined });
           later(s.id, reconnectMs[Math.min(s.lost.tries, reconnectMs.length) - 1]!, () => start(s.id, "never", undefined, undefined, true).catch(() => {}));
@@ -1134,7 +1135,7 @@ export function createSides(opts: {
     if (m.type !== "reply" || !m.result || typeof m.result !== "object") return;
     const r = m.result as { cwd?: unknown; session?: { id?: unknown; cwd?: unknown }; terminal?: { id?: unknown }; terminals?: { id?: unknown }[] };
     if (typeof r.session?.id === "string" && sessionSide.get(r.session.id) === id) claimCwd(id, r.session.cwd);
-    if (kind === "project.open") claimCwd(id, r.cwd);
+    if (kind === "project.open" || kind === "project.create" || kind === "project.clone") claimCwd(id, r.cwd);
     if (typeof r.terminal?.id === "string") terminalSide.set(r.terminal.id, id);
     if (Array.isArray(r.terminals)) r.terminals.forEach((t) => typeof t?.id === "string" && terminalSide.set(t.id, id));
   }
@@ -1237,18 +1238,12 @@ export function createSides(opts: {
     /** Every side, local first. */
     list: (): SideInfo[] => [
       { id: LOCAL_SIDE, label: opts.localLabel ?? "Windows", state: "ready" },
-      ...[...sides.values()].map(({ id, label, state, message, phase, bundle, fallback, nodeNote, update, updatePending, mismatch }) => ({ id, label, state, ...(message && { message }), ...(mismatch && { mismatch }), ...(phase && state === "starting" && { phase }), ...(bundle && state === "starting" && { bundle }), ...(fallback && (state === "starting" || state === "error" || (state === "off" && update)) && { fallback }), ...(nodeNote && state === "starting" && { nodeNote }), ...(graces.has(id) && { graceMinutes: graces.get(id)! }), ...(saved.has(id) && { autoStart: true as const }), ...(updatePending && state === "ready" && { updatePending: true as const }), ...(saved.get(id)?.update === false && { autoUpdate: false as const }), ...(update && state === "off" && { update: true as const }) })),
+      ...[...sides.values()].map(({ id, label, state, message, phase, bundle, fallback, nodeNote, update, updatePending, mismatch }) => ({ id, label, state, ...(message && { message }), ...(mismatch && { mismatch }), ...(phase && state === "starting" && { phase }), ...(bundle && state === "starting" && { bundle }), ...(fallback && (state === "starting" || state === "error" || (state === "off" && update)) && { fallback }), ...(nodeNote && state === "starting" && { nodeNote }), ...(saved.has(id) && { autoStart: true as const }), ...(updatePending && state === "ready" && { updatePending: true as const }), ...(saved.get(id)?.update === false && { autoUpdate: false as const }), ...(update && state === "off" && { update: true as const }) })),
       ...[...saved.keys()].filter((id) => !sides.has(id)).map(missingRow),
     ],
     /** "Start with Claude UI" / "Update automatically" (side.prefs). False: no such side. Turning start on starts nothing now. */
-    prefs(id: string, p: { start?: boolean; update?: boolean; graceMinutes?: number }): boolean {
+    prefs(id: string, p: { start?: boolean; update?: boolean }): boolean {
       if (!sides.has(id) && !saved.has(id)) return false;
-      if (p.graceMinutes !== undefined) {
-        graces.set(id, p.graceMinutes);
-        opts.grace?.write(Object.fromEntries(graces));
-        const s = sides.get(id);
-        if (s?.state === "ready") write(s, { grace: p.graceMinutes * 60_000 });
-      }
       if (p.start === false) {
         saved.delete(id);
         // A restart waiting for its timer shows `starting`: with the timer gone the side is off.
@@ -1333,7 +1328,6 @@ export function createSides(opts: {
     claimCwd,
     markLocal,
     pathSide,
-    graceMin,
     onChange(l: () => void) {
       changeListeners.add(l);
       return () => void changeListeners.delete(l);
@@ -1362,7 +1356,7 @@ type Router = { attach(id: string): void; detach(id: string): void };
 /** The local daemon's answer to one message: its reply or error. */
 type LocalCall = (msg: ClientMessage) => Promise<ServerMessage>;
 
-type ListLike = { engines?: unknown[]; sessions: { id: string; cwd: string; lastActivity: number }[]; projects: string[]; recentProjects: { cwd: string; lastActivity: number }[]; worktrees?: Record<string, { path: string }[]> };
+type ListLike = { engines?: unknown[]; sessions: { id: string; cwd: string; lastActivity: number }[]; projects: string[]; recentProjects: { cwd: string; lastActivity: number }[]; worktrees?: Record<string, { path: string }[]>; origins?: Record<string, string> };
 
 /**
  * Per browser connection: forwards each request to its side and merges the answers that span sides. `local` handles a
@@ -1377,16 +1371,18 @@ export function createRouter(opts: {
   isLocalSession: (id: string) => Promise<boolean>;
   /** The local IDs of the cached transcript scan: session.list claims answer from it instead of one `isLocalSession` lookup per side ID. Absent: `isLocalSession`. */
   localSessionIds?: () => Promise<Set<string>>;
-  /** The browser runs on this machine: only then fs.openExternal goes on to a WSL side. Absent: no. */
-  sameHost?: boolean;
   /** fs.media of a side's path: the hub serves it (server.ts sideMedia); `call` asks that side. Absent: refused with side_unsupported. */
   /** Longest wait for one media piece from a side (default MEDIA_PIECE_TIMEOUT_MS). */
   mediaTimeoutMs?: number;
   /** Longest wait for a side's list in the lookup of an unlisted session ID (default LOOKUP_TIMEOUT_MS); no answer: the side lists nothing. */
   lookupTimeoutMs?: number;
   media?: (id: string, msg: Extract<ClientMessage, { type: "fs.media" }>, call: (m: ClientMessage) => Promise<ServerMessage>) => Promise<ServerMessage>;
+  /** artifact.preview of a side's session: the hub forwards it, issues its own URL for the side's page and streams the bytes (server.ts sidePage); `call` asks that side. Absent: refused with side_unsupported. */
+  page?: (id: string, msg: ClientMessage, call: (m: ClientMessage) => Promise<ServerMessage>) => Promise<ServerMessage>;
   /** The browser's list reply: a delta against the `since` version when the daemon holds it (server.ts listVersions, GH-767). Absent: the whole list. Only for a request with `since` (a string, empty for the first one). The lists the router asks of the sides and of the local daemon carry no `since`. */
   encodeList?: (result: ListLike & object, since: unknown) => object;
+  /** A side created a session for a forwarded session.create (`engine`: the session's): the Hub records the Project's last choice (server.ts rememberLastUsed). */
+  onCreated?: (side: string, msg: Extract<ClientMessage, { type: "session.create" }>, engine: Engine) => void;
 }) {
   const { sides, send } = opts;
   const conns = new Map<string, Conn>();
@@ -1397,6 +1393,8 @@ export function createRouter(opts: {
   let nextReq = 1;
   /** Requests forwarded to each side, by the browser's reqId: only a reply or error to one of these is accepted from that side (GH-279). */
   const forwarded = new Map<string, Map<string, string>>();
+  /** session.create requests forwarded to a side (`<side>\0<reqId>`), until its answer: a reply calls `onCreated`. */
+  const creates = new Map<string, Extract<ClientMessage, { type: "session.create" }>>();
   const { noteRequest, requestSide, forgetRequest } = sides;
   /**
    * A side owns a session ID only when it was told so by a reply to a request it was sent (or by its own /clear heir): never an
@@ -1428,7 +1426,7 @@ export function createRouter(opts: {
   const conflict = (m: ServerMessage & { reqId?: string }): ServerMessage => ({ type: "error", reqId: m.reqId, code: "side_conflict", message: "the side named a session it does not own" });
   /** One message of side `id`, after the ones before it (a claim may wait for the local check). */
   const onSide = async (id: string, m: ServerMessage) => {
-    if (m.type === "reply" || m.type === "error" || m.type === "sessions.search.result") {
+    if (m.type === "reply" || m.type === "error" || isStreamed(m)) {
       const reqId = m.reqId;
       let kind = "";
       if (reqId && own.has(reqId)) {
@@ -1445,9 +1443,15 @@ export function createRouter(opts: {
         if (!reqId || !f?.has(reqId)) return;
         kind = f.get(reqId)!;
         // A search streams results before its reply.
-        if (m.type !== "sessions.search.result") f.delete(reqId);
+        if (!isStreamed(m)) f.delete(reqId);
       }
+      const create = kind === "session.create" && reqId ? creates.get(`${id}\0${reqId}`) : undefined;
+      if (create) creates.delete(`${id}\0${reqId}`);
       if (m.type === "reply" && !(await noteReply(id, m, kind))) return send(conflict(m));
+      if (create && m.type === "reply") {
+        const engine = (m.result as { session?: { engine?: unknown } } | null)?.session?.engine ?? create.engine ?? DEFAULT_ENGINE;
+        if ((ENGINES as readonly unknown[]).includes(engine)) opts.onCreated!(id, create, engine as Engine);
+      }
       return send(m);
     }
     if (m.type === "event") {
@@ -1458,8 +1462,8 @@ export function createRouter(opts: {
       noteRequest(id, m.part as never);
       return send(m);
     }
-    // Plan usage is the local account's; a side's would overwrite it.
-    if (m.type === "plan_usage") return;
+    // Plan usage is the local accounts'; a side's would overwrite it.
+    if (m.type === "plan_usage" || m.type === "account_usage") return;
     // The browser's connection has the Hub's identity and epoch (GH-771); a side's hello would replace it.
     if (m.type === "daemon_hello") return;
     // A side deletes its own sessions from the list only.
@@ -1482,6 +1486,7 @@ export function createRouter(opts: {
     detach(id) {
       if (!conns.delete(id)) return;
       forwarded.delete(id);
+      for (const key of creates.keys()) if (key.startsWith(`${id}\0`)) creates.delete(key);
       // A call the side can no longer answer ends with side_not_ready (a GET /media waiting for a piece ends).
       for (const [reqId, pend] of pending) if (pend.id === id) pend.settle({ type: "error", reqId, code: "side_not_ready", message: `${id} stopped` });
       send({ type: "sessions.changed" });
@@ -1511,21 +1516,27 @@ export function createRouter(opts: {
     const c = conns.get(id);
     if (!c) return send({ type: "error", reqId: msg.reqId, code: "side_not_ready", message: `${sides.list().find((s) => s.id === id)?.label ?? id} is not running. Open it in the project picker to start it.` });
     forwarded.get(id)?.set(msg.reqId, msg.type);
+    if (msg.type === "session.create" && opts.onCreated) creates.set(`${id}\0${msg.reqId}`, msg);
     c.send(msg);
   };
   const all = () => [LOCAL_SIDE, ...conns.keys()];
   sides.addRouter(router);
   sides.ready().forEach((id) => router.attach(id));
 
-  /** The hub's app settings (but its launcher options) on a Hub it started: a coordinator there gets the same orchestration settings. */
+  /** The hub's app settings (but its launcher options, its Claude account and other Sides' project overrides) on a Hub it started: a coordinator there gets the same orchestration settings. */
   async function syncSettings(id: string, settings?: Settings) {
     if (!settings) {
       const r = await opts.localCall({ type: "settings.get", reqId: "" } as ClientMessage);
       if (r.type !== "reply") return;
       settings = (r.result as SettingsResult).settings;
     }
-    const patch = sideSettings(settings);
-    await sideCall(id, { type: "settings.set", patch, reqId: "" } as ClientMessage);
+    const patch = sideSettings(settings, id);
+    const r = await sideCall(id, { type: "settings.set", patch, reqId: "" } as ClientMessage);
+    // A Side of an older version refuses the whole patch for the unknown section: send the rest.
+    if (r.type === "error" && /unknown setting projects/.test(r.message)) {
+      const { projects: _projects, ...rest } = patch;
+      await sideCall(id, { type: "settings.set", patch: rest, reqId: "" } as ClientMessage);
+    }
   }
 
   /**
@@ -1636,6 +1647,7 @@ export function createRouter(opts: {
       if (r.engines) sideEngines[id] = r.engines;
       for (const p of [...r.sessions.map((s) => s.cwd), ...r.projects, ...r.recentProjects.map((x) => x.cwd), ...Object.values(r.worktrees ?? {}).flatMap((w) => w.map((x) => x.path))]) if (sides.claimCwd(id, p)) cwdSides[p] = id;
       merged.worktrees = { ...merged.worktrees, ...r.worktrees };
+      merged.origins = { ...merged.origins, ...r.origins };
       merged.sessions = [...merged.sessions, ...r.sessions];
       merged.projects = [...merged.projects, ...r.projects];
       perSide.push(r.projects);
@@ -1663,6 +1675,11 @@ export function createRouter(opts: {
 
   type Msg = ClientMessage & Record<string, unknown>;
   /** Hub-class types the router answers itself (the rest of the `hub` class goes to `opts.local`). */
+  async function settingsChange(msg: Msg) {
+    const r = await opts.localCall(msg);
+    send(r);
+    if (r.type === "reply") for (const id of conns.keys()) if (sides.attachStarted(id)) void syncSettings(id, (r.result as SettingsResult).settings);
+  }
   const hubOwn: { [T in ClientMessage["type"]]?: (msg: Msg) => Promise<unknown> } = {
     "side.start": async (msg) => {
       if (typeof msg.side !== "string" || !sides.has(msg.side)) return send({ type: "error", reqId: msg.reqId, code: "unknown_side", message: `unknown side ${String(msg.side)}` });
@@ -1687,10 +1704,11 @@ export function createRouter(opts: {
     "side.prefs": async (msg) => {
       if (typeof msg.side !== "string" || msg.side === LOCAL_SIDE || !sides.list().some((s) => s.id === msg.side)) return send({ type: "error", reqId: msg.reqId, code: "unknown_side", message: `unknown side ${String(msg.side)}` });
       const ok = (v: unknown) => v === undefined || typeof v === "boolean";
-      const grace = msg.graceMinutes;
-      if (grace !== undefined && (typeof grace !== "number" || !Number.isInteger(grace) || grace < 1 || grace > 10_080)) return send({ type: "error", reqId: msg.reqId, code: "bad_request", message: "graceMinutes must be a whole number of minutes from 1 to 10080" });
-      if (!ok(msg.start) || !ok(msg.update) || (msg.start === undefined && msg.update === undefined && grace === undefined)) return send({ type: "error", reqId: msg.reqId, code: "bad_request", message: "start and update must be booleans, at least one" });
-      sides.prefs(msg.side, { start: msg.start as boolean | undefined, update: msg.update as boolean | undefined, graceMinutes: grace as number | undefined });
+      // GH-1078: `graceMinutes` of an older browser is accepted and ignored (the Grace period is SIDE_GRACE_MINUTES).
+      const graceOnly = msg.start === undefined && msg.update === undefined && (msg as { graceMinutes?: unknown }).graceMinutes !== undefined;
+      if (graceOnly) return send({ type: "reply", reqId: msg.reqId, result: {} });
+      if (!ok(msg.start) || !ok(msg.update) || (msg.start === undefined && msg.update === undefined)) return send({ type: "error", reqId: msg.reqId, code: "bad_request", message: "start and update must be booleans, at least one" });
+      sides.prefs(msg.side, { start: msg.start as boolean | undefined, update: msg.update as boolean | undefined });
       return send({ type: "reply", reqId: msg.reqId, result: {} });
     },
     "ssh.add": async (msg) => {
@@ -1706,12 +1724,9 @@ export function createRouter(opts: {
       if (typeof msg.side !== "string" || !sides.has(msg.side)) return send({ type: "error", reqId: msg.reqId, code: "unknown_side", message: `unknown side ${String(msg.side)}` });
       return send({ type: "reply", reqId: msg.reqId, result: await sides.check(msg.side) });
     },
-    "settings.set": async (msg) => {
-      const r = await opts.localCall(msg);
-      send(r);
-      if (r.type === "reply") for (const id of conns.keys()) if (sides.attachStarted(id)) void syncSettings(id, (r.result as SettingsResult).settings);
-      return;
-    },
+    // A change of one Project (`settings.project`) syncs like a whole patch: each Side gets its own entries from the Hub's merged settings.
+    "settings.set": settingsChange,
+    "settings.project": settingsChange,
   };
 
   /** `fanOut` class: the router splits the message over the Hub and every ready side. */
@@ -1759,7 +1774,7 @@ export function createRouter(opts: {
         if (id === null) return send(sideConflict(msg.reqId));
         if (id === LOCAL_SIDE) {
           // The folder the local daemon opened is local at once, before the next list (GH-320).
-          if (msg.type === "project.open" && sides.posixLocal) {
+          if ((msg.type === "project.open" || msg.type === "project.create" || msg.type === "project.clone") && sides.posixLocal) {
             const r = await opts.localCall(msg);
             if (r.type === "reply") sides.markLocal((r.result as { cwd?: unknown } | null)?.cwd);
             return send(r);
@@ -1773,10 +1788,12 @@ export function createRouter(opts: {
           case "media":
             if (!opts.media) return send({ type: "error", reqId: msg.reqId, code: "side_unsupported", message: `Preview is not available for files in ${kindName(id)}` });
             return send(await opts.media(id, rest as Extract<ClientMessage, { type: "fs.media" }>, (m) => sideCall(id, m, opts.mediaTimeoutMs ?? MEDIA_PIECE_TIMEOUT_MS)));
+          case "page":
+            if (!opts.page) return send({ type: "error", reqId: msg.reqId, code: "side_unsupported", message: `Preview is not available for sessions in ${kindName(id)}` });
+            return send(await opts.page(id, rest as ClientMessage, (m) => sideCall(id, m, opts.mediaTimeoutMs ?? MEDIA_PIECE_TIMEOUT_MS)));
           case "wslApp":
             // GH-646: the custom editor command is the Hub's own setting; a Side has none.
             if (kindOf(id) === "wsl" && msg.with !== "custom") {
-              if (!opts.sameHost) return send({ type: "error", reqId: msg.reqId, code: "not_local", message: "Open in an app only works from a browser on the daemon machine" });
               return forward(id, rest as ClientMessage);
             }
             return send({ type: "error", reqId: msg.reqId, code: "side_unsupported", message: `Opening in an app is not available for files in ${kindName(id)}` });

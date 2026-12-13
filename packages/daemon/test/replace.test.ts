@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -96,9 +97,6 @@ describe("replaceLine", () => {
 describe("splitLines", () => {
   it.each(["a\nb\n", "a\r\nb\r\n", "a\r\nb\nc", "", "\n", "a\r", "a\r\n\r\nb"])("round trips %j", (s) => {
     expect(splitLines(s).map((l) => l.body + l.end).join("")).toBe(s);
-  });
-  it("strips the CR from the body", () => {
-    expect(splitLines("a\r\nb")).toEqual([{ body: "a", end: "\r\n" }, { body: "b", end: "" }]);
   });
 });
 

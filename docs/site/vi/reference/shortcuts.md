@@ -74,13 +74,14 @@ Phím tắt hoạt động ở mọi nơi trong ứng dụng, kể cả ô promp
 
 Các lệnh này nằm trong [bảng lệnh](../features/palette) và hiện **Chưa đặt** trong hộp thoại **Phím tắt**. Nhấn **Sửa** bên cạnh lệnh để gán phím.
 
+- Mở tệp theo đường dẫn…
 - Thay thế trong tệp
 - Mở Focus
 - Bật/tắt giữ màn hình sáng
 - Hiện hướng dẫn
 - Máy chủ MCP
 - Lệnh slash
-- Shell nền
+- Tác vụ nền
 - Quản lý plugin
 - Manage addons
 - Đóng các tab khác

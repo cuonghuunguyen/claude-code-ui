@@ -9,6 +9,7 @@ Một phiên (**coordinator**) có thể khởi động và điều khiển các
 3. Yêu cầu nó dùng worker, ví dụ: "Chia việc này thành hai tác vụ và khởi động một worker cho mỗi tác vụ trong worktree riêng."
 4. Worker hiện trong thanh bên dưới coordinator của chúng, như các phiên bình thường mà bạn có thể mở. Worker của một worker hiện dưới cùng coordinator, đặt tên `parent › child`.
 5. Yêu cầu quyền và câu hỏi của worker đến thẳng bạn, không qua coordinator. Chúng hiện như mọi yêu cầu khác, và trên [trang Focus](/vi/features/focus). Coordinator thấy worker đang chờ bạn qua `worker_list`, nhưng không trả lời được.
+6. Câu hỏi của chính coordinator không chặn lượt của nó. Lệnh gọi công cụ được trả lời ngay bằng "Not answered yet". Coordinator tiếp tục phần việc không phụ thuộc vào câu trả lời, hoặc kết thúc lượt. Phiên không chuyển sang trạng thái cần phản hồi, và thẻ câu hỏi vẫn mở. Khi bạn trả lời, coordinator nhận câu trả lời của bạn dưới dạng prompt mới (`[claude-ui question answer] …`). Câu hỏi bị bỏ qua cũng gửi prompt. Dừng không đóng thẻ. Câu hỏi đang mở vẫn còn sau khi khởi động lại.
 
 ## Cài đặt {#settings}
 
@@ -16,18 +17,21 @@ Một phiên (**coordinator**) có thể khởi động và điều khiển các
 | --- | --- |
 | **Bật điều phối** | Mọi phiên, kể cả worker, có các công cụ worker. |
 | **Số worker tối đa mỗi cây** | Số worker mà một coordinator do bạn khởi động được chạy cùng lúc, tính cả worker của worker (1 đến 20, mặc định 4). Mỗi coordinator có số đếm riêng. |
-| **Tổng số worker tối đa** | Số worker được chạy cùng lúc trên daemon này, qua mọi coordinator (0 đến 100; 0, mặc định, = không giới hạn). |
-| **Độ sâu cây tối đa** | Worker được khởi động worker riêng sâu đến đâu (1 đến 5). 1: chỉ bạn khởi động worker. 2 (mặc định): một worker được khởi động worker riêng, ví dụ một tester và một reviewer. |
-| **Số worker tối đa mỗi coordinator** | Số worker mà một phiên (bạn hoặc một worker) được chạy cùng lúc (1 đến 20, mặc định 4). |
-| **Đóng worker đã xong** | Worker kết thúc lượt mà không còn việc chờ sẽ đóng tiến trình Claude của nó, nên không còn tính vào giới hạn worker (mặc định bật). Không đóng khi bạn đang mở nó trong một tab. Coordinator có thể giữ worker mở. |
-| **Cảnh báo treo sau (phút)** | Báo cho coordinator khi một worker đang chạy không gửi gì trong khoảng thời gian này (0 đến 240, mặc định 20; 0 = tắt). |
-| **Giữ cache của coordinator ấm (phút)** | Khi coordinator (phiên đã khởi động worker, không bao giờ là phiên thường) đang chờ worker, subagent hoặc lệnh nền đang chạy, đánh thức nó bằng một tin một dòng sau khoảng thời gian này kể từ lượt cuối, để cache prompt không nguội và không bị ghi lại với giá đầy đủ khi sự kiện worker kế tiếp đến (0 đến 59, mặc định 55; 0 = tắt). Đặt thấp hơn tuổi thọ cache: 55 cho cache 1 giờ, 4 cho cache 5 phút. Tin này hiện thành một dòng thông báo nhỏ. |
+| **Đóng worker đã xong** | Worker kết thúc lượt mà không còn việc chờ sẽ đóng tiến trình Claude của nó, nên không còn tính vào giới hạn (mặc định bật). Không đóng khi bạn đang mở nó trong một tab. Coordinator có thể giữ worker mở. |
 | **Chế độ worker** | [Chế độ quyền](/vi/features/permissions) của worker mới khi coordinator không chọn. Mặc định: chế độ của chính coordinator (bypass thành auto). |
 | **Thông báo từ worker** | Tắt thì worker hoàn tất hoặc lỗi sẽ không gửi thông báo push, desktop hay trong ứng dụng. Coordinator của nó vẫn nhận được tin. Yêu cầu quyền hoặc câu hỏi của worker luôn thông báo cho bạn. |
 
+Giới hạn cố định (không có cài đặt):
+
+- Một coordinator (bạn hoặc một worker) chạy tối đa 4 worker cùng lúc.
+- Worker lồng nhau sâu hai cấp: bạn khởi động worker, một worker có thể khởi động worker riêng (ví dụ một tester và một reviewer).
+- Worker đang chạy mà không gửi gì trong 55 phút sẽ gây cảnh báo treo cho coordinator của nó.
+- Khi coordinator (phiên đã khởi động worker, không bao giờ là phiên thường) đang chờ worker, subagent hoặc lệnh nền đang chạy, nó nhận một tin giữ ấm một dòng 55 phút sau lượt cuối, để cache prompt không nguội và không bị ghi lại với giá đầy đủ khi sự kiện worker kế tiếp đến. Tin này hiện thành một dòng thông báo nhỏ.
+- Daemon không giới hạn tổng số worker qua mọi coordinator.
+
 ## Cây worker và plugin orchestration {#worker-trees-and-the-orchestration-plugin}
 
-Một worker có thể khởi động worker riêng (tối đa đến **Độ sâu cây tối đa**). Thẻ `worker_start` của nó cho chế độ cao hơn nêu rõ chuỗi, ví dụ `started by worker implementer`. Mỗi coordinator chỉ nghe tin từ worker của chính nó.
+Một worker có thể khởi động worker riêng (sâu tối đa hai cấp). Thẻ `worker_start` của nó cho chế độ cao hơn nêu rõ chuỗi, ví dụ `started by worker implementer`. Mỗi coordinator chỉ nghe tin từ worker của chính nó.
 
 Plugin `orchestration` của kho mã này thêm bốn loại agent mà worker có thể chạy (`worker_start` với `agent`): `orchestration:planner`, `orchestration:implementer`, `orchestration:ui-tester` và `orchestration:reviewer`, cùng skill `orchestrate-tickets` chạy một ticket qua các agent đó. Cài đặt một lần:
 
@@ -61,7 +65,7 @@ Hoặc dùng hộp thoại Plugin. Reviewer cần skill `pr-review`; nghiệm th
 - Worker là một phiên bình thường. Bạn có thể mở nó, nhập vào đó và tự trả lời các yêu cầu của nó. Câu trả lời đầu tiên được chấp nhận.
 - Worker ở chế độ cho phép nhiều hơn coordinator của nó cần bạn đồng ý trên thẻ `worker_start`.
 - Sự kiện kết thúc lượt chứa 4000 ký tự đầu của câu trả lời worker. Với câu trả lời dài hơn, coordinator đọc phần còn lại bằng `worker_read` (`part`, `offset`).
-- Sự kiện **treo** (stalled) báo cho coordinator rằng một worker cần được xem. Lý do: tiến trình Claude kết thúc giữa lượt, lượt mới không bao giờ bắt đầu, hoặc worker không gửi gì trong **Cảnh báo treo sau** phút. Worker không bị dừng; coordinator quyết định. Trường `stalled` của worker trong `worker_list` mất đi khi nó gửi tin tiếp theo.
+- Sự kiện **treo** (stalled) báo cho coordinator rằng một worker cần được xem. Lý do: tiến trình Claude kết thúc giữa lượt, lượt mới không bao giờ bắt đầu, hoặc worker không gửi gì trong 55 phút. Worker không bị dừng; coordinator quyết định. Trường `stalled` của worker trong `worker_list` mất đi khi nó gửi tin tiếp theo.
 - `worker_close` từ chối worker còn đang chạy worker riêng; `worker_remove` từ chối worker còn bất kỳ worker nào bên dưới (hãy gỡ các worker đó trước).
 - `worker_start` vượt giới hạn không hỏi bạn: worker nhận lỗi ngay.
 - Yêu cầu mức cao luôn thuộc về bạn. Coordinator vẫn có thể dừng hoặc đóng worker.

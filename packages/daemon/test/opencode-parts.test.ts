@@ -1,3 +1,4 @@
+// @module-tag contract
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { alwaysOf, modeBlock, modeOf, splitLabels } from "../src/opencode-engine.ts";
@@ -72,6 +73,12 @@ describe("OpenCodeMapper (live)", () => {
     ]);
   });
 
+  it("a stored tool error with OpenCode's rejection text is denied, also in a restored history; another error stays an error", () => {
+    const rejected = tool({ status: "error", input: { command: "rm x" }, error: "The user rejected permission to use this specific tool call." });
+    expect(ready().part(rejected)[0]).toMatchObject({ type: "tool_call", status: "denied" });
+    expect(ready().part(tool({ status: "error", input: { command: "rm x" }, error: "command not found" }))[0]).toMatchObject({ type: "tool_call", status: "error" });
+  });
+
   it("a task call is a subagent part; the parts of its child session carry its call id; todo status cancelled counts as completed", () => {
     const m = ready();
     const [sub] = m.part(tool({ status: "running", input: { description: "dig" }, metadata: { sessionId: "ses_kid" }, time: { start: 7 } }, { tool: "task", callID: "call_task" }));
@@ -79,6 +86,40 @@ describe("OpenCodeMapper (live)", () => {
     m.message({ id: "msg_k", role: "assistant" });
     expect(m.part({ id: "prt_k", messageID: "msg_k", sessionID: "ses_kid", type: "text", text: "hi", time: { start: 1, end: 2 } })).toEqual([{ type: "assistant_text", id: "prt_k", text: "hi", streaming: false, parentId: "call_task" }]);
     expect(m.todos("ses_1", [{ content: "a", status: "cancelled" }, { content: "b", status: "in_progress" }])).toEqual({ type: "todo_update", id: "ses_1:todos", items: [{ content: "a", status: "completed" }, { content: "b", status: "in_progress" }] });
+  });
+
+  describe("a background task call (GH-1014)", () => {
+    const call = (extra: Record<string, unknown> = {}) => tool({ status: "completed", input: { description: "dig" }, output: '<task id="ses_kid" state="running">', metadata: { sessionId: "ses_kid", background: true }, time: { start: 7, end: 8 }, ...extra }, { tool: "task", callID: "call_bg" });
+    const card = (status: string, endedAt?: number) => ({ type: "subagent", id: "call_bg", toolUseId: "call_bg", description: "dig", status, startedAt: 7, ...(endedAt && { endedAt }) });
+
+    it("the call returns at once but the card runs until the child ends; the end shows how, the first end stays", () => {
+      const m = ready();
+      expect(m.part(call())).toEqual([card("running")]);
+      expect(m.backgroundRunning()).toBe(true);
+      expect(m.childEnded("ses_kid", "done", 50)).toEqual([card("done", 50)]);
+      expect(m.backgroundRunning()).toBe(false);
+      expect(m.childEnded("ses_kid", "error", 60)).toEqual([]);
+      // A later update of the call keeps the end.
+      expect(m.part(call())).toEqual([card("done", 50)]);
+    });
+
+    it("an end that came before the call's update is applied when the call arrives", () => {
+      const early = ready();
+      expect(early.childEnded("ses_kid", "stopped", 40)).toEqual([]);
+      expect(early.part(call())).toEqual([card("stopped", 40)]);
+    });
+
+    it("a restored history ends the card from the child's last assistant message: completed = done, aborted = stopped, error = error, unfinished = running", () => {
+      const parent: OpenCodeMessage = { info: { id: "msg_p", role: "assistant" }, parts: [{ id: "prt_bg", type: "tool", messageID: "msg_p", callID: "call_bg", tool: "task", state: { status: "completed", input: { description: "dig" }, metadata: { sessionId: "ses_kid", background: true }, time: { start: 7, end: 8 } } }] };
+      const kid = (info: Partial<OpenCodeMessage["info"]>): Record<string, OpenCodeMessage[]> => ({ ses_kid: [{ info: { id: "msg_k", role: "assistant", ...info }, parts: [] }] });
+      const last = (children: Record<string, OpenCodeMessage[]>) => openCodeParts([parent], children).filter((p) => p.type === "subagent").at(-1);
+      expect(last(kid({ time: { completed: 55 } }))).toEqual(card("done", 55));
+      expect(last(kid({ time: { completed: 55 }, error: { name: "MessageAbortedError" } }))).toEqual(card("stopped", 55));
+      expect(last(kid({ time: { completed: 55 }, error: { name: "APIError" } }))).toEqual(card("error", 55));
+      expect(last(kid({ time: {} }))).toEqual(card("running"));
+      expect(last(kid({ time: { completed: 55 }, finish: "tool-calls" }))).toEqual(card("running"));
+      expect(last(kid({ time: { completed: 55 }, finish: "tool-calls", error: { name: "MessageAbortedError" } }))).toEqual(card("stopped", 55));
+    });
   });
 
   it("the echo of an own user message adds nothing; a user message of OpenCode's own UI is one user_text with its text and images; synthetic parts are left out", () => {
@@ -99,6 +140,20 @@ describe("OpenCodeMapper (live)", () => {
     expect(m.part({ id: "prt_c1", messageID: "msg_c1", type: "compaction", auto: false })).toEqual([{ type: "compaction", id: "prt_c1", trigger: "manual" }]);
     expect(m.part({ id: "prt_c2", messageID: "msg_c2", type: "compaction", auto: true })).toEqual([]);
     expect(m.message({ id: "msg_c2", role: "user" })).toEqual([{ type: "compaction", id: "prt_c2", trigger: "auto" }]);
+  });
+
+  it("a quick compact in place restores as one compaction part with the digest (the card), not as a reply; OpenCode's own summary stays a reply", () => {
+    const digest = "[claude-ui quick compact] source=ses_x\nDigest: codeword BETA-9.";
+    const msgs = (text: string) => [
+      { info: { id: "msg_c", role: "user" as const }, parts: [{ id: "prt_c", type: "compaction", auto: false }] },
+      { info: { id: "msg_s", role: "assistant" as const, parentID: "msg_c", summary: true, finish: "stop" }, parts: [{ id: "prt_s", type: "text", text, time: { start: 1, end: 1 } }] },
+    ];
+    const parts = openCodeParts(msgs(digest));
+    expect(parts).toEqual([
+      { type: "compaction", id: "prt_c", trigger: "manual" },
+      { type: "compaction", id: "prt_c", trigger: "manual", summary: digest },
+    ]);
+    expect(openCodeParts(msgs("Summary of the conversation"))).toEqual([{ type: "compaction", id: "prt_c", trigger: "manual" }, { type: "assistant_text", id: "prt_s", text: "Summary of the conversation", streaming: false }]);
   });
 
   it("step-finish tokens and cost are summed per turn", () => {
@@ -127,6 +182,9 @@ describe("permission blocks", () => {
     const rules = [...block, rule("claude-ui", "always"), rule("edit", "*"), rule("bash", "ls *"), rule("claude-ui", "denials"), deny];
     expect(alwaysOf(block)).toEqual([rule("edit", "*")]);
     expect(alwaysOf(rules)).toEqual([rule("edit", "*"), rule("bash", "ls *")]);
+    // Each save carries only its new rules (GH-714): restore reads the always sections after the last mode block together, without duplicates.
+    const saves = [...block, rule("claude-ui", "always"), rule("bash", "ls *"), rule("claude-ui", "denials"), deny, rule("claude-ui", "always"), rule("bash", "cat *"), rule("claude-ui", "denials"), deny];
+    expect(alwaysOf(saves)).toEqual([rule("edit", "*"), rule("bash", "ls *"), rule("bash", "cat *")]);
     expect(rules.filter((r: { permission: string }) => r.permission === "edit").at(-1)).toEqual(deny);
   });
 
@@ -183,6 +241,7 @@ describe("permission blocks", () => {
 describe("version compare", () => {
   it("reads x.y.z from any text and compares numbers, not strings", () => {
     expect(parseVersion("opencode 1.18.34\n")).toEqual([1, 18, 34]);
+    expect(parseVersion("opencode v2.3.0\n")).toEqual([2, 3, 0]);
     expect(parseVersion("dev")).toBeUndefined();
     expect(olderThan([1, 9, 0], [1, 18, 0])).toBe(true);
     expect(olderThan([1, 18, 0], [1, 18, 0])).toBe(false);
@@ -196,5 +255,90 @@ describe("splitLabels", () => {
     expect(splitLabels("Yes, always, Blue", ["Yes", "Yes, always", "Blue"])).toEqual(["Yes, always", "Blue"]);
     expect(splitLabels("Red, my own idea", ["Red", "Blue"])).toEqual(["Red", "my own idea"]);
     expect(splitLabels("", ["Red"])).toEqual([]);
+  });
+});
+
+describe("openCodeParts: a Fork run (docs/spec.md \"Fork runs\")", () => {
+  const user = (id: string, text: string): OpenCodeMessage => ({ info: { id, role: "user" }, parts: [{ id: `prt_${id}`, type: "text", text, messageID: id }] });
+  const reply = (id: string, text: string): OpenCodeMessage => ({ info: { id, role: "assistant", time: { completed: 2 } }, parts: [{ id: `prt_${id}`, type: "text", text, messageID: id, time: { start: 1, end: 2 } }] });
+  const forkCall: OpenCodeMessage = {
+    info: { id: "msg_a2", role: "assistant" },
+    parts: [{ id: "prt_c", type: "tool", messageID: "msg_a2", callID: "call_fork", tool: "claude-ui-abcdefghij_fork", state: { status: "completed", input: { description: "map it", prompt: "go" }, output: "{}", time: { start: 5, end: 9 } } }],
+  };
+  const parent = [user("msg_u1", "hello"), reply("msg_a1", "hi"), user("msg_u2", "dig in"), forkCall];
+
+  it("the fork call is a subagent part with agentType fork", () => {
+    expect(openCodeParts(parent).find((p) => p.type === "subagent")).toEqual({ type: "subagent", id: "call_fork", toolUseId: "call_fork", description: "map it", status: "done", startedAt: 5, endedAt: 9, agentType: "fork" });
+  });
+
+  it("its fork session shows only the steps after the copied history (prefix), under the call; the fork prompt is no step", () => {
+    // the fork copied 3 messages (msg_u1, msg_a1, msg_u2), then ran its prompt
+    const fork = [user("msg_f1", "history copy"), reply("msg_f2", "history copy reply"), user("msg_f3", "copy"), user("msg_f4", "You are a fork: go"), reply("msg_f5", "the answer")];
+    const parts = openCodeParts(parent, {}, undefined, [{ forkId: "ses_fork", callId: "call_fork", prefix: 3, messages: fork }]);
+    expect(parts.filter((p) => p.parentId === "call_fork")).toEqual([{ type: "assistant_text", id: "prt_msg_f5", text: "the answer", streaming: false, parentId: "call_fork" }]);
+    expect(parts.some((p) => p.type === "user_text" && p.text.includes("fork"))).toBe(false);
+    expect(parts.filter((p) => p.type === "assistant_text").map((p) => (p as { text: string }).text)).toEqual(["hi", "the answer"]);
+  });
+
+  it("a linked inline task's session shows its assistant steps under the inline_task call (its prompt is no step)", () => {
+    const call: OpenCodeMessage = { info: { id: "msg_a3", role: "assistant" }, parts: [{ id: "prt_i", type: "tool", messageID: "msg_a3", callID: "call_inline", tool: "claude-ui-abcdefghij_inline_task", state: { status: "completed", input: { prompt: "find foo" }, output: "{}", time: { start: 5, end: 9 } } }] };
+    const inline = [user("msg_i1", "find foo"), reply("msg_i2", "foo is in a.txt")];
+    const parts = openCodeParts([...parent, call], {}, undefined, [], [{ inlineId: "ses_inline", callId: "call_inline", messages: inline }]);
+    expect(parts.filter((p) => p.parentId === "call_inline")).toEqual([{ type: "assistant_text", id: "prt_msg_i2", text: "foo is in a.txt", streaming: false, parentId: "call_inline" }]);
+    expect(parts.some((p) => p.type === "user_text" && p.text === "find foo")).toBe(false);
+  });
+});
+
+
+describe("runningCall: the fallback to the only running call", () => {
+  const m = new OpenCodeMapper();
+  m.part({ id: "prt_i", type: "tool", messageID: "msg_a", callID: "call_i", tool: "claude-ui-abcdefghij_inline_task", state: { status: "running", input: { prompt: "other" } } });
+  it("takes the only running call of another input when no other run waits; with one waiting it takes an equal-input call only", () => {
+    const tool = "mcp__claude-ui__inline_task";
+    expect(m.runningCall(tool, { prompt: "mine" }, new Set())).toBe("call_i");
+    expect(m.runningCall(tool, { prompt: "mine" }, new Set(), false)).toBeUndefined();
+    expect(m.runningCall(tool, { prompt: "other" }, new Set(), false)).toBe("call_i");
+  });
+});
+
+describe("openCodeParts: a background inline task (GH-1075)", () => {
+  const PLACEHOLDER = JSON.stringify({ status: "running", background: true, id: "inl_a", title: "Run tests", note: "n" });
+  const call: OpenCodeMessage = {
+    info: { id: "msg_a", role: "assistant", parentID: "msg_u" },
+    parts: [{ id: "prt_c", type: "tool", messageID: "msg_a", callID: "call_bg", tool: "claude-ui-abcdefghij_inline_task", state: { status: "completed", input: { prompt: "Run tests" }, output: PLACEHOLDER, time: { start: 1, end: 2 } } }],
+  };
+  const notice = (status: string, result: object): OpenCodeMessage => ({
+    info: { id: "msg_n", role: "user" },
+    parts: [{ id: "prt_n", type: "text", messageID: "msg_n", synthetic: true, text: `<task-notification>\n<task-id>inl_a</task-id>\n<tool-use-id>call_bg</tool-use-id>\n<task-type>inline_task</task-type>\n<status>${status}</status>\n<summary>s</summary>\n<result>${JSON.stringify(result)}</result>\n</task-notification>` }],
+  });
+  const results = (parts: ReturnType<typeof openCodeParts>) => parts.filter((p) => p.type === "tool_result" && p.id === "call_bg:result").map((p) => JSON.parse((p as { output: string }).output));
+
+  it("the stored end notice becomes the call's final result (same part id) and shows no prompt", () => {
+    const parts = openCodeParts([call, notice("completed", { status: "done", text: "42 passed", filesChanged: [] })]);
+    expect(results(parts)).toEqual([{ status: "running", background: true, id: "inl_a", title: "Run tests", note: "n" }, { status: "done", text: "42 passed", filesChanged: [], background: true }]);
+    expect(parts.some((p) => p.type === "user_text")).toBe(false);
+  });
+
+  it("a failed and a stopped notice map to their statuses; a notice without a result keeps the status only", () => {
+    expect(results(openCodeParts([call, notice("failed", { status: "error", error: "boom", text: "", filesChanged: [] })])).at(-1)).toMatchObject({ status: "error", error: "boom" });
+    const bare: OpenCodeMessage = { info: { id: "msg_n", role: "user" }, parts: [{ id: "prt_n", type: "text", messageID: "msg_n", synthetic: true, text: "<task-notification>\n<task-id>inl_a</task-id>\n<tool-use-id>call_bg</tool-use-id>\n<task-type>inline_task</task-type>\n<status>stopped</status>\n</task-notification>" }] };
+    expect(results(openCodeParts([call, bare])).at(-1)).toMatchObject({ status: "stopped", background: true });
+  });
+
+  it("a placeholder without a notice is an orphan once; a replay after the daemon showed the end keeps the end", () => {
+    const m = new OpenCodeMapper();
+    openCodeParts([call], {}, m);
+    expect(m.inlineTaskCall("inl_a")).toBe("call_bg");
+    expect(m.inlineOrphans((id) => id === "inl_live")).toEqual([{ callId: "call_bg", taskId: "inl_a", title: "Run tests" }]);
+    expect(m.inlineOrphans(() => false)).toEqual([]);
+    const m2 = new OpenCodeMapper();
+    openCodeParts([call], {}, m2);
+    m2.inlineFinal("call_bg", JSON.stringify({ status: "stopped", background: true }));
+    expect(results(openCodeParts([call], {}, m2))).toEqual([{ status: "stopped", background: true }]);
+    expect(m2.inlineOrphans(() => false)).toEqual([]);
+    // A run this daemon still owns is no orphan.
+    const m3 = new OpenCodeMapper();
+    openCodeParts([call], {}, m3);
+    expect(m3.inlineOrphans((id) => id === "inl_a")).toEqual([]);
   });
 });

@@ -1,7 +1,7 @@
 // Tabs bar (docs/spec.md "Layout"): open sessions as browser-like tabs, plus one new-session tab. Order persists per browser.
 import { projectLabel } from "./labels.ts";
 import { baseName } from "./paths.ts";
-import { ownerOf, parseRef } from "./pane-ref.ts";
+import { isStandalone, ownerOf, parseRef } from "./pane-ref.ts";
 
 /** Id of the new-session tab; every other tab id is a session id. */
 export const NEW_TAB = "new";
@@ -67,7 +67,7 @@ export function groupTabs(tabs: string[], cwdOf: CwdOf) {
  * Needs the first session list (`listLoaded`) and, per tab, either its session known (`known`) or its subscribe failed (`failed`: any error but unknown_session and a dropped connection; there is no timeout, and such a tab would otherwise hide every chip until it is closed; such a tab keeps the group "" like the new-session tab). The new-session tab has no session and is always final.
  */
 export function keysFinal(tabs: string[], listLoaded: boolean, known: (id: string) => boolean, failed: ReadonlySet<string> = new Set()) {
-  return listLoaded && tabs.every((id) => id === NEW_TAB || known(ownerOf(id)) || failed.has(ownerOf(id)));
+  return listLoaded && tabs.every((id) => id === NEW_TAB || isStandalone(id) || known(ownerOf(id)) || failed.has(ownerOf(id)));
 }
 
 /** Drag/keyboard reorder inside a group: a tab does not leave its project, and (with `pinned`) a pinned tab does not cross the unpinned ones. */
@@ -133,7 +133,7 @@ export function replaceTab(tabs: string[], old: string, id: string) {
 }
 
 /** Session tabs the daemon does not list, e.g. never prompted before a daemon restart. */
-export const staleTabs = (tabs: string[], known: Set<string>) => tabs.filter((id) => id !== NEW_TAB && !known.has(ownerOf(id)));
+export const staleTabs = (tabs: string[], known: Set<string>) => tabs.filter((id) => id !== NEW_TAB && !isStandalone(id) && !known.has(ownerOf(id)));
 
 /** Project avatar color (OpenCode project-avatar-v2 palette). */
 export const AVATAR_COLORS = ["orange", "yellow", "cyan", "green", "red", "pink", "blue", "purple", "gray"] as const;
@@ -163,7 +163,7 @@ export const avatarColor = (cwd: string, known?: Map<string, AvatarColor>) => kn
 // The active tab lives in the URL hash, so a reload reopens it: a session id, "#new" for the new-session tab, "#focus" for the Focus page.
 export const tabHash = (id: string) => `#${encodeURIComponent(id)}`;
 // A subagent view adds its run: `#<session id>/agent/<subagent part id>`.
-const SESSION_HASH = /^#([0-9a-f-]{36})(?:\/agent\/([^/]+))?$/i;
+const SESSION_HASH = /^#([0-9a-f-]{36}|ses_[A-Za-z0-9]+)(?:\/agent\/([^/]+))?$/i;
 const safeDecode = (s: string) => {
   try {
     return decodeURIComponent(s);
@@ -178,6 +178,12 @@ export const tabFromHash = (hash: string) => {
   const raw = safeDecode(hash.slice(1));
   return parseRef(raw) ? raw : SESSION_HASH.exec(hash)?.[1];
 };
+/** `#open-file=<path>` / `#open-folder=<path>` (`claude-ui open <path>`, GH-1112); undefined for any other hash. */
+export function openFromHash(hash: string): { kind: "file" | "folder"; path: string } | undefined {
+  const m = /^#open-(file|folder)=(.*)$/.exec(hash);
+  const path = m ? safeDecode(m[2]!) : "";
+  return m && path ? { kind: m[1] as "file" | "folder", path } : undefined;
+}
 /** The subagent run of a subagent view's hash; undefined for the session view. */
 export const runFromHash = (hash: string) => {
   const run = SESSION_HASH.exec(hash)?.[2];

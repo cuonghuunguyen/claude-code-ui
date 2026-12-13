@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { describe, expect, it, vi } from "vitest";
 import { loadDraft, saveDraft } from "./drafts.ts";
 import { adoptToken, clearToken, parsePairing, storedToken, storeToken } from "./pairing.ts";

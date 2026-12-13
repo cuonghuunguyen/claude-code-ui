@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // MCP servers dialog requests (docs/spec.md "Config dialogs"): live or config query, redaction, CLI argv, config.changed.
 import { mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";

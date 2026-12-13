@@ -1,5 +1,7 @@
+// @module-tag user-visible
+// @module-tag slow
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -216,7 +218,60 @@ describe("gitReword rebase", () => {
     await expect(reword(r, head(r.dir, "HEAD~1"), "c2 renamed")).rejects.toMatchObject({ code: "git_failed", message: expect.stringContaining("no rebase today") });
     expect(state(r.dir)).toEqual(before);
     expect(run(r.dir, "log", "--format=%s")).not.toContain("amend!");
+    expect(run(r.dir, "stash", "list")).toBe("");
     noOperation(r.dir);
+  });
+  it("a refused rebase whose clean-up fails never loses the local changes", { tags: ["regression"] }, async () => {
+    const r = repo();
+    const original = head(r.dir);
+    put(r.dir, "staged.txt", "precious\n");
+    run(r.dir, "add", "staged.txt");
+    const before = run(r.dir, "status", "--porcelain");
+    // Another git process holds the branch when the hook refuses: the reset that drops the temporary commit fails.
+    const lock = join(r.dir, ".git", "refs", "heads", "main.lock");
+    const hook = join(r.dir, ".git", "hooks", "pre-rebase");
+    writeFileSync(hook, `#!/bin/sh\ntouch "${lock}"\necho no rebase today >&2\nexit 1\n`);
+    chmodSync(hook, 0o755);
+    const e = await reword(r, head(r.dir, "HEAD~1"), "c2 renamed").catch((x: Error) => x);
+    expect(e).toMatchObject({ code: "git_failed", message: expect.stringContaining("no rebase today") });
+    // The temporary commit could not be dropped: it is still on the branch, and the error names it and the command that removes it.
+    expect(run(r.dir, "log", "-1", "--format=%s")).toMatch(/^amend! /);
+    const temporary = head(r.dir);
+    expect((e as Error).message).toContain(`git reset --soft ${original}`);
+    expect((e as Error).message).toContain(temporary.slice(0, 12));
+    // The autostash is applied back by git itself ("Applied autostash."): no stash entry, the changes are in the work tree.
+    expect(run(r.dir, "stash", "list")).toBe("");
+    rmSync(lock);
+    run(r.dir, "reset", "--soft", original);
+    expect(run(r.dir, "log", "--format=%s")).not.toContain("amend!");
+    expect(run(r.dir, "status", "--porcelain")).toBe(before);
+    expect(readFileSync(join(r.dir, "staged.txt"), "utf8")).toBe("precious\n");
+  });
+  it("a rebase that stays open when it cannot be aborted: the error names the temporary commit on the branch, rebase --abort first", { tags: ["regression"] }, async () => {
+    const r = repo();
+    const original = head(r.dir);
+    // The rebase fails midway (an untracked c.txt blocks the pick of c3) and stays open, and another git process holds the branch, so the abort and the reset fail.
+    const lock = join(r.dir, ".git", "refs", "heads", "main.lock");
+    const hook = join(r.dir, ".git", "hooks", "post-checkout");
+    writeFileSync(hook, `#!/bin/sh\n[ -e c.txt ] || { echo blocker > c.txt; touch "${lock}"; }\n`);
+    chmodSync(hook, 0o755);
+    const e = await reword(r, head(r.dir, "HEAD~1"), "c2 renamed").catch((x: Error) => x);
+    expect(e).toMatchObject({ code: "git_failed", message: expect.stringContaining("c.txt") });
+    // HEAD is detached inside the open rebase; the branch ref still holds the temporary commit.
+    expect(existsSync(join(r.dir, ".git", "rebase-merge"))).toBe(true);
+    const temporary = run(r.dir, "rev-parse", "refs/heads/main");
+    expect(run(r.dir, "log", "-1", "--format=%s", temporary)).toMatch(/^amend! /);
+    const m = (e as Error).message;
+    expect(m).toContain(temporary.slice(0, 12));
+    expect(m).toContain("git rebase --abort");
+    expect(m).toContain(`git reset --soft ${original}`);
+    expect(m.indexOf("git rebase --abort")).toBeLessThan(m.indexOf("git reset --soft"));
+    // The user's way back.
+    rmSync(lock);
+    rmSync(join(r.dir, "c.txt"));
+    run(r.dir, "rebase", "--abort");
+    run(r.dir, "reset", "--soft", original);
+    expect(run(r.dir, "log", "--format=%s")).not.toContain("amend!");
   });
 });
 
@@ -337,12 +392,14 @@ describe.skipIf(process.platform === "win32")("gitReword signing", () => {
   });
   it("an abort signal cancels: code cancelled, repository as before, lock free", async () => {
     const r = repo();
-    signer(r, HANG);
+    const started = join(r.root, "signer-started");
+    signer(r, `touch "${started}"\n${HANG}`);
     const before = state(r.dir);
     const ctl = new AbortController();
     const p = reword(r, head(r.dir, "HEAD~1"), "new", { signal: ctl.signal });
     const seen = expect(p).rejects.toMatchObject({ code: "cancelled" });
-    await new Promise((x) => setTimeout(x, 500));
+    // Aborts while the signer hangs, not before git reached it; a reword that failed first fails here, not as an unhandled rejection later.
+    await Promise.race([vi.waitFor(() => expect(existsSync(started)).toBe(true), { timeout: 10_000 }), seen]);
     ctl.abort();
     await seen;
     expect(state(r.dir)).toEqual(before);

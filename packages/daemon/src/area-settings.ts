@@ -3,11 +3,24 @@
 import type { SettingsTypes } from "./areas.ts";
 import type { DaemonContext } from "./daemon-context.ts";
 import { claudeEnv } from "./claude-env.ts";
+import { warmWanted } from "./commit-message.ts";
 import { ConfigError } from "./config.ts";
 import type { AddonsRequest } from "./addons.ts";
 import type { Area, Connection, Handlers, Msg, Respond } from "./dispatch.ts";
 import { JiraError, jiraOrigin } from "./jira.ts";
 import { usesOauthToken } from "./plan-usage.ts";
+import type { ProjectRef, Settings, SettingsPatch } from "@claude-ui/protocol";
+import { jiraOriginsInUse, jiraSettings, ownJiraUrl } from "./project-overrides.ts";
+import { overrideAccounts, withoutOverrideAccount } from "./settings.ts";
+
+const REF_MAX = 4096;
+/** The `project` of a jira.* request: absent, or a Side id and a folder as short strings. */
+const projectRefProblem = (p: unknown): string | undefined => {
+  if (p === undefined) return undefined;
+  const o = p as Partial<ProjectRef> | null;
+  const ok = (v: unknown) => typeof v === "string" && v.length > 0 && v.length <= REF_MAX && !v.includes("\0");
+  return o && typeof o === "object" && ok(o.side) && ok(o.cwd) ? undefined : "project must be { side, cwd } of strings";
+};
 
 export type SettingsAreaContext = Pick<
   DaemonContext,
@@ -19,6 +32,7 @@ export type SettingsAreaContext = Pick<
   | "testAccount"
   | "applyAccountToken"
   | "claudeLoginChanged"
+  | "projectAccountsChanged"
   | "warmCommit"
   | "catalogues"
   | "autoContinue"
@@ -31,13 +45,19 @@ export type SettingsAreaContext = Pick<
   | "covered"
 > & { opts: Pick<DaemonContext["opts"], "keepAwake" | "push" | "shortcut"> };
 
-export function createSettingsArea(ctx: SettingsAreaContext, conn: Pick<Connection, "ws" | "sameHost">): Area<SettingsTypes> {
+export function createSettingsArea(ctx: SettingsAreaContext, conn: Pick<Connection, "ws" | "sameHost" | "fromHub">): Area<SettingsTypes> {
   const { appSettings, secrets, jira, opts } = ctx;
 
   const jiraToken = async (msg: Msg<"jira.token">, { reply, fail }: Respond) => {
     if (msg.token !== null && typeof msg.token !== "string") return fail("bad_settings", "token must be a string or null");
+    const bad = projectRefProblem(msg.project);
+    if (bad) return fail("bad_settings", bad);
+    const settings = appSettings.get();
+    // GH-915: only a Project with its own Jira URL has a token of its own; the global token is changed without `project`.
+    if (msg.project && !ownJiraUrl(settings, msg.project)) return fail("bad_settings", "The project has no own Jira URL: its token is the global one");
     try {
-      secrets.setJiraToken(msg.token === null ? null : msg.token.trim(), jiraOrigin(appSettings.get().jira.url));
+      // The token is saved for the origin of the Jira URL in effect (a Project's, else the global one); the global origin's token is also kept in the old format.
+      secrets.setJiraToken(msg.token === null ? null : msg.token.trim(), jiraOrigin(jiraSettings(settings, msg.project).url), jiraOrigin(settings.jira.url));
     } catch (err) {
       return fail("bad_settings", (err as Error).message);
     }
@@ -60,10 +80,14 @@ export function createSettingsArea(ctx: SettingsAreaContext, conn: Pick<Connecti
     if (typeof msg.id !== "string") return fail("bad_settings", "id must be a string");
     try {
       const active = appSettings.get().claude.account === msg.id;
+      const before = appSettings.get();
       secrets.removeClaudeAccount(msg.id);
-      if (active) appSettings.set({ claude: { account: "" } });
+      // One write: the global account and every Project that named it are Default again.
+      const cleaned = withoutOverrideAccount(appSettings.get().projects.overrides, msg.id);
+      if (active || cleaned) appSettings.set({ ...(active && { claude: { account: "" } }), ...(cleaned && { projects: { overrides: cleaned } }) });
       ctx.applyAccountToken();
       if (active) ctx.claudeLoginChanged();
+      else ctx.projectAccountsChanged(before);
     } catch (err) {
       return fail("bad_settings", (err as Error).message);
     }
@@ -87,33 +111,50 @@ export function createSettingsArea(ctx: SettingsAreaContext, conn: Pick<Connecti
 
   const jiraRun = async (msg: Msg<"jira.test" | "jira.search">, { reply, fail }: Respond) => {
     if (msg.type === "jira.search" && msg.text !== undefined && (typeof msg.text !== "string" || msg.text.length > 500)) return fail("bad_request", "text must be a string of at most 500 characters");
+    const bad = projectRefProblem(msg.project);
+    if (bad) return fail("bad_request", bad);
     try {
-      return reply(msg.type === "jira.test" ? await jira.test() : { tickets: await jira.search(msg.text) });
+      return reply(msg.type === "jira.test" ? await jira.test(msg.project) : { tickets: await jira.search(msg.text, msg.project) });
     } catch (e) {
       if (e instanceof JiraError) return fail(e.code, e.message);
       throw e;
     }
   };
 
-  const settingsSet = async (msg: Msg<"settings.set">, { reply, fail }: Respond) => {
+  /** `patch`: what the change sets (the checks and follow-ups read it); `write` saves it and returns the new settings. */
+  const settingsWrite = async (patch: SettingsPatch | undefined, write: () => Settings, { reply, fail }: Respond) => {
     // The command runs on the daemon machine's desktop: a remote browser must not plant it for the local user's next click.
-    if (msg.patch?.editor !== undefined && !conn.sameHost) return fail("not_local", "Only a browser on the daemon machine can change the editor command");
+    if (patch?.editor !== undefined && !conn.sameHost) return fail("not_local", "Only a browser on the daemon machine can change the editor command");
     try {
-      const picked = msg.patch?.claude?.account;
+      const picked = patch?.claude?.account;
       if (picked !== undefined && picked !== "" && picked !== "cli" && !secrets.claudeAccounts().some((a) => a.id === picked)) return fail("bad_settings", "Claude account: unknown account");
+      const unknown = overrideAccounts(patch?.projects?.overrides ?? {}).find((a) => a !== "" && a !== "cli" && !secrets.claudeAccounts().some((x) => x.id === a));
+      if (unknown !== undefined) return fail("bad_settings", "Claude account: unknown account");
       const before = appSettings.get().claude.account;
       const settingsBefore = appSettings.get();
-      const settings = appSettings.set(msg.patch);
-      if (msg.patch?.git?.commitMessageWarm !== undefined) (settings.git.commitMessageWarm ? ctx.warmCommit.prewarm() : ctx.warmCommit.stop());
+      const settings = write();
+      // GH-984: a new global model or engine restarts the ready process (or ends it: the engine is OpenCode).
+      const g = patch?.git;
+      if (g && (g.commitMessageWarm !== undefined || g.commitMessageEngine !== undefined || g.commitMessageModel !== undefined)) {
+        ctx.warmCommit.stop();
+        if (warmWanted(settings)) ctx.warmCommit.prewarm();
+      }
       for (const c of ctx.catalogues.all) c.settingsChanged?.(settingsBefore, settings);
       if (settings.claude.account !== before) (ctx.applyAccountToken(), ctx.claudeLoginChanged());
+      else ctx.projectAccountsChanged(settingsBefore);
       const origin = jiraOrigin(settings.jira.url);
-      const urlPatched = msg.patch?.jira?.url !== undefined;
-      // GH-487: a token saved without URL takes the first URL set here (never a hand edit), in one write; a token of another origin is dropped (cleanup, it is never sent anyway).
-      if (urlPatched && origin) secrets.bindJiraToken(origin);
-      const bound = secrets.jiraTokenOrigin();
-      if (bound !== undefined && bound !== origin) secrets.setJiraToken(null);
-      if (urlPatched && !origin) secrets.endJiraTokenReset();
+      const urlPatched = patch?.jira?.url !== undefined;
+      // GH-487: a token saved without URL takes the first URL set here, in one write: only when the URL before was empty, so never a URL a hand edit
+      // or a Hub sync set (GH-915). Dropped (cleanup, never sent anyway): the token of an origin this change stops using (neither the global URL nor a
+      // Project override names it any more), and the token saved without URL once the global URL is set.
+      // GH-915: never on another computer's Hub's sync: its settings name its own sites, not those this machine's own users saved tokens for; and only
+      // origins this change stops using, so a later change here keeps the tokens whose URLs a sync replaced.
+      if (!conn.fromHub) {
+        if (urlPatched && origin && !jiraOrigin(settingsBefore.jira.url)) secrets.bindJiraToken(origin);
+        const now = jiraOriginsInUse(settings);
+        secrets.pruneJiraTokens([...jiraOriginsInUse(settingsBefore), ""].filter((o) => !now.includes(o)), origin);
+        if (urlPatched && !origin) secrets.endJiraTokenReset();
+      }
       if (!settings.usageLimit.autoContinue) ctx.autoContinue.clear();
       if (!settings.focus.nextForYou) for (const s of ctx.sessions.values()) s.clearSuggestion();
       ctx.perfMon.setEnabled(settings.performance.monitor);
@@ -124,6 +165,17 @@ export function createSettingsArea(ctx: SettingsAreaContext, conn: Pick<Connecti
     } catch (err) {
       return fail("bad_settings", (err as Error).message);
     }
+  };
+
+  const settingsSet = (msg: Msg<"settings.set">, r: Respond) => settingsWrite(msg.patch, () => appSettings.set(msg.patch), r);
+
+  /** One Project's overrides (GH-903): merged into the map under the store's change(), so a save of another Project is never undone. */
+  const settingsProject = (msg: Msg<"settings.project">, r: Respond) => {
+    if (typeof msg.side !== "string" || typeof msg.cwd !== "string") return r.fail("bad_settings", "side and cwd must be strings");
+    const entry = msg.overrides === undefined ? null : msg.overrides;
+    // Own key, never a prototype name: the checks and the account lookup read this shape.
+    const patch = { projects: { overrides: Object.fromEntries([[msg.side, Object.fromEntries([[msg.cwd, entry ?? {}]])]]) } } as SettingsPatch;
+    return settingsWrite(patch, () => appSettings.setProject(msg.side, msg.cwd, entry), r);
   };
 
   const pushFocus = (msg: Msg<"push.focus">, { reply, fail }: Respond) => {
@@ -173,6 +225,7 @@ export function createSettingsArea(ctx: SettingsAreaContext, conn: Pick<Connecti
     "jira.test": jiraRun,
     "jira.search": jiraRun,
     "settings.set": settingsSet,
+    "settings.project": settingsProject,
     "push.key": (_msg, { reply, fail }) => (opts.push ? reply({ publicKey: opts.push.publicKey }) : fail("push_unavailable", "push is not configured")),
     "push.subscribe": (msg, { reply, fail }) => {
       if (!opts.push) return fail("push_unavailable", "push is not configured");
@@ -181,10 +234,12 @@ export function createSettingsArea(ctx: SettingsAreaContext, conn: Pick<Connecti
     "push.focus": pushFocus,
     "addons.list": addonsRun,
     "addons.install": addonsRun,
+    "addons.discover": addonsRun,
     "addons.checkUpdate": addonsRun,
     "addons.update": addonsRun,
     "addons.approve": addonsRun,
     "addons.setEnabled": addonsRun,
+    "addons.setDev": addonsRun,
     "addons.uninstall": addonsRun,
     "addons.pickRenderer": addonsRun,
     "update.check": updateRun,

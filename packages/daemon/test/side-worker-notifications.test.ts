@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // GH-387: a side runs its own notifier; with the hub's "Notifications from workers" off, its workers push nothing through the
 // hub's forwardSidePush, an escalated request still does. In-process side (no real WSL or Docker), so it runs on Windows too.
 import { EventEmitter } from "node:events";

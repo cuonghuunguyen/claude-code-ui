@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { readFileSync } from "node:fs";
 import { createAdapter, type Part } from "@claude-ui/protocol";
 import { expect, it } from "vitest";

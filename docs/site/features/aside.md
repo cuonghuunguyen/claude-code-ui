@@ -19,3 +19,4 @@ Ask a side question about a session without touching it. An **aside** is a copy 
 - On a phone the popup fills the screen.
 - `/btw` and `/clear` do not work inside an aside. Images in the question are not sent.
 - An aside that is not kept is not listed and is deleted when it is not needed any more, also after a browser close or a restart, so it does not show in `claude --resume`.
+- To talk about parts of one reply in several asides and send the decisions back, use [Discussion mode](discussion).

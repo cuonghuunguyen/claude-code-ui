@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { afterEach, expect, it } from "vitest";
 import { iconSrc, projectLabel, setLabels, sideLabel, withLabel } from "./labels.ts";
 import { projectName } from "./tabs.ts";

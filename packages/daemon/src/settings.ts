@@ -3,12 +3,17 @@
 import { isAbsolute } from "node:path";
 import { createJsonFile } from "./json-file.ts";
 import { marksOk } from "./back-marks.ts";
-import { ENGINES, parseEditorCommand, APP_ICON_MAX, COMMIT_INSTRUCTION_MAX, AUTO_REPOSITORY_DETECTION, DEFAULT_BRANCH_TEMPLATE, jiraUrlProblem, LABEL_EMOJI_MAX, LABEL_ENTRIES_MAX, LABEL_ICON_MAX, LABEL_NAME_MAX, PARENT_FOLDER_MODES, SESSION_MODES, WORKER_MODES, type BackMark, type Settings, type SettingsPatch } from "@claude-ui/protocol";
+import { discussionsOk, sanitizeDiscussions } from "./discussions.ts";
+import { COLD_CACHE_COMPACT_MODES, EFFORTS, ENGINES, parseEditorCommand, PROJECT_OVERRIDES_SIDES_MAX, APP_ICON_MAX, COMMIT_INSTRUCTION_MAX, AUTO_REPOSITORY_DETECTION, DEFAULT_BRANCH_TEMPLATE, jiraUrlProblem, JIRA_HTTPS_RULE, LABEL_EMOJI_MAX, LABEL_ENTRIES_MAX, LABEL_ICON_MAX, LABEL_NAME_MAX, SESSION_MODES, WORKER_MODES, type BackMark, type Discussion, type LastUsed, type ProjectOverrides, type Settings, type SettingsPatch } from "@claude-ui/protocol";
 
-export const DEFAULTS: Settings = { orchestration: { enabled: false, workerCap: 4, workerCapTotal: 0, maxDepth: 2, maxChildren: 4, stallMinutes: 20, keepWarmMinutes: 55, workerMode: "coordinator", workerNotifications: true, closeFinished: true }, sessions: { defaultMode: "auto", engine: "claude" }, opencode: { path: "" }, usageLimit: { autoContinue: true }, focus: { nextForYou: false }, notifications: { desktop: true }, power: { keepAwake: false }, performance: { monitor: true }, chrome: { enabled: false }, chat: { visualize: true }, terminalAccess: { enabled: true }, inlineTask: { enabled: true, model: "haiku", openCodeModel: "", maxTurns: 10 }, fork: { enabled: true }, claude: { account: "" }, history: { enabled: true, exclude: ["**/node_modules/**", "**/.git/**"] }, jira: { url: "", email: "", template: DEFAULT_BRANCH_TEMPLATE, jql: "" }, git: { autoRepositoryDetection: true, repositoryScanMaxDepth: 1, repositoryScanIgnoredFolders: ["node_modules"], scanRepositories: [], ignoredRepositories: [], detectSubmodules: true, detectSubmodulesLimit: 10, ignoreSubmodules: false, openRepositoryInParentFolders: "always", commitMessageInstruction: "", commitMessageInstructions: {}, commitMessageWarm: false }, launcher: { port: 4280, roots: [], tailscale: false, lan: false, allowBypass: false, updateCheck: true, osNotify: true, open: true }, labels: { projects: {}, sides: {} }, editor: { command: "", name: "" }, back: { marks: {} }, app: { icon: "", name: "" } };
+export const DEFAULTS: Settings = { orchestration: { enabled: false, workerCap: 4, workerMode: "coordinator", workerNotifications: true, closeFinished: true }, sessions: { defaultMode: "auto", engine: "claude", coldCacheCompact: "always" }, opencode: { path: "" }, usageLimit: { autoContinue: true }, focus: { nextForYou: false }, notifications: { desktop: true }, power: { keepAwake: false }, performance: { monitor: true }, chrome: { enabled: false }, chat: { visualize: true }, terminalAccess: { enabled: true }, inlineTask: { enabled: true, model: "haiku", openCodeModel: "" }, fork: { enabled: true }, claude: { account: "" }, history: { enabled: true, exclude: ["**/node_modules/**", "**/.git/**"] }, jira: { url: "", email: "", template: DEFAULT_BRANCH_TEMPLATE, jql: "" }, git: { autoRepositoryDetection: true, repositoryScanIgnoredFolders: ["node_modules"], scanRepositories: [], ignoredRepositories: [], detectSubmodules: true, ignoreSubmodules: false, commitMessageInstruction: "", commitMessageInstructions: {}, commitMessageWarm: false, commitMessageEngine: "claude", commitMessageModel: "haiku", commitMessageOpenCodeModel: "" }, launcher: { port: 4280, roots: [], tailscale: false, lan: false, allowBypass: false, updateCheck: true, osNotify: true, open: true }, labels: { projects: {}, sides: {} }, projects: { overrides: {}, lastUsed: {} }, editor: { command: "", name: "" }, back: { marks: {} }, discussion: { byOwner: {} }, app: { icon: "", name: "" } };
 
-/** `patch`: a stricter rule for a new value only; a stored value that fails it is kept (and refused at use), never emptied. */
-type Check = { valid: (v: unknown) => boolean; label: string; rule: string; patch?: (v: unknown) => boolean; patchRule?: string };
+/**
+ * `patch`: a stricter rule for a new value only; a stored value that fails it is kept (and refused at use), never emptied.
+ * `stored`: reads a stored value that may be partly invalid and returns what is usable (instead of `valid` all or nothing).
+ * `normalize`: the form a valid patched value is stored in.
+ */
+type Check = { valid: (v: unknown) => boolean; label: string; rule: string; problem?: (v: unknown) => string | undefined; patch?: (v: unknown) => boolean; patchRule?: string; stored?: (v: unknown) => unknown; normalize?: (v: unknown) => unknown };
 const jiraUrl = (v: unknown) => {
   if (typeof v !== "string" || v.length > 500) return false;
   try {
@@ -52,24 +57,100 @@ const instructions = (label: string): Check => ({
   label,
   rule: `at most ${LABEL_ENTRIES_MAX} entries of 1 to ${COMMIT_INSTRUCTION_MAX} characters`,
 });
+const overrideText = (c: Check) => (v: unknown) => v !== "" && c.valid(v);
+/** One Project's overrides: only known fields, each under the rule of its global setting for a new value, an empty string is not a value (unset = absent). */
+const overridesOk = (o: unknown): o is ProjectOverrides => {
+  if (!isObj(o)) return false;
+  const fields: Record<string, (v: unknown) => boolean> = {
+    engine: CHECKS.sessions.engine.valid,
+    model: (v) => typeof v === "string" && v.length >= 1 && v.length <= 200 && !/[\0-\x1f\x7f]/.test(v),
+    effort: (v) => (EFFORTS as unknown[]).includes(v),
+    // A mode of the daemon's list (SESSION_MODES has no bypassPermissions): the daemon's allow-bypass flag is never an override.
+    mode: CHECKS.sessions.defaultMode.valid,
+    account: CHECKS.claude.account.valid,
+  };
+  const groups: Record<string, Record<string, (v: unknown) => boolean>> = {
+    inlineTask: { model: overrideText(CHECKS.inlineTask.model), openCodeModel: overrideText(CHECKS.inlineTask.openCodeModel) },
+    commitMessage: { engine: CHECKS.sessions.engine.valid, model: overrideText(CHECKS.git.commitMessageModel), openCodeModel: overrideText(CHECKS.git.commitMessageOpenCodeModel) },
+    history: { enabled: CHECKS.history.enabled.valid },
+    jira: { url: overrideText({ ...CHECKS.jira.url, valid: CHECKS.jira.url.patch ?? CHECKS.jira.url.valid }), email: overrideText(CHECKS.jira.email), jql: overrideText(CHECKS.jira.jql), template: overrideText(CHECKS.jira.template) },
+  };
+  return Object.entries(o).every(([k, v]) => {
+    if (v === undefined) return true;
+    if (Object.hasOwn(fields, k)) return fields[k]!(v);
+    const g = Object.hasOwn(groups, k) ? groups[k] : undefined;
+    return !!g && isObj(v) && Object.entries(v).every(([f, x]) => x === undefined || (Object.hasOwn(g, f) && g[f]!(x)));
+  });
+};
+/** Without the fields that are unset (undefined) or empty groups; undefined when nothing is left. */
+const pruneOverrides = (o: ProjectOverrides): ProjectOverrides | undefined => {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(o)) {
+    if (v === undefined) continue;
+    if (isObj(v)) {
+      const g = Object.fromEntries(Object.entries(v).filter(([, x]) => x !== undefined));
+      if (Object.keys(g).length) out[k] = g;
+    } else out[k] = v;
+  }
+  return Object.keys(out).length ? (out as ProjectOverrides) : undefined;
+};
+const keyOk = (k: string) => k.length >= 1 && k.length <= 4096 && !k.includes("\0");
+/** `Object.fromEntries` creates own properties: a key "__proto__" never reaches a prototype. */
+const overridesMap = (v: Record<string, unknown>, keep: (o: unknown) => boolean): Record<string, Record<string, ProjectOverrides>> =>
+  Object.fromEntries(
+    Object.entries(v)
+      .filter(([side, projects]) => keyOk(side) && isObj(projects))
+      .slice(0, PROJECT_OVERRIDES_SIDES_MAX)
+      .map(([side, projects]) => [side, Object.fromEntries(Object.entries(projects as Record<string, unknown>).filter(([cwd, o]) => keyOk(cwd) && keep(o)).slice(0, LABEL_ENTRIES_MAX).map(([cwd, o]) => [cwd, pruneOverrides(o as ProjectOverrides)]).filter((e): e is [string, ProjectOverrides] => !!e[1]))] as const)
+      .filter(([, projects]) => Object.keys(projects).length),
+  );
+// A settings.set patch replaces the whole map (old clients); `setProject` merges one Project's entry (GH-903).
+const overrides = (label: string): Check => ({
+  valid: (v) =>
+    isObj(v) &&
+    Object.keys(v).length <= PROJECT_OVERRIDES_SIDES_MAX &&
+    Object.entries(v).every(([side, projects]) => keyOk(side) && isObj(projects) && Object.keys(projects).length <= LABEL_ENTRIES_MAX && Object.entries(projects).every(([cwd, o]) => keyOk(cwd) && overridesOk(o))),
+  label,
+  // The whole map is one value: name the first Jira URL it refuses instead of the whole-map rule.
+  problem: (v) => {
+    const url = Object.values(isObj(v) ? v : {}).flatMap((projects) => Object.values(isObj(projects) ? projects : {})).map((o) => (isObj(o) && isObj(o.jira) ? o.jira.url : undefined)).find((u) => typeof u === "string" && u !== "" && !CHECKS.jira.url.patch!(u));
+    return url === undefined ? undefined : (jiraUrlProblem(url as string) ?? `${CHECKS.jira.url.label} must be ${CHECKS.jira.url.patchRule}`);
+  },
+  rule: `at most ${PROJECT_OVERRIDES_SIDES_MAX} machines with at most ${LABEL_ENTRIES_MAX} projects each, a project holding only known fields of valid values`,
+  // A hand-edited entry that fails drops alone; the others stay.
+  // The rule of a new value too: the whole map is written back on every change, and one entry a patch would refuse would refuse every later write (overrides have no legacy values).
+  stored: (v) => (isObj(v) ? overridesMap(v, (o) => overridesOk(o)) : undefined),
+  normalize: (v) => overridesMap(v as Record<string, unknown>, () => true),
+});
+type LastUsedMap = Record<string, Record<string, LastUsed>>;
+/** One Project's last choice: a known Engine, a model and an effort under the overrides' rules, nothing else. */
+const lastUsedOk = (o: unknown): o is LastUsed =>
+  isObj(o) &&
+  CHECKS.sessions.engine.valid(o.engine) &&
+  Object.entries(o).every(([k, v]) => v === undefined || k === "engine" || ((k === "model" || k === "effort") && overridesOk({ [k]: v })));
+/** The valid entries, at most PROJECT_OVERRIDES_SIDES_MAX Sides of LABEL_ENTRIES_MAX Projects (the newest: an entry is appended when written). */
+const lastUsedMap = (v: unknown): LastUsedMap =>
+  Object.fromEntries(
+    Object.entries(isObj(v) ? v : {})
+      .filter(([side, projects]) => keyOk(side) && isObj(projects))
+      .slice(-PROJECT_OVERRIDES_SIDES_MAX)
+      .map(([side, projects]) => [side, Object.fromEntries(Object.entries(projects as Record<string, unknown>).filter((e): e is [string, LastUsed] => keyOk(e[0]) && lastUsedOk(e[1])).slice(-LABEL_ENTRIES_MAX))] as const)
+      .filter(([, projects]) => Object.keys(projects).length),
+  );
 const intIn = (label: string, min: number, max: number): Check => ({ valid: (v) => Number.isInteger(v) && (v as number) >= min && (v as number) <= max, label, rule: `a whole number from ${min} to ${max}` });
 /** Per field: is `v` valid. A stored field that fails falls back to its default; a patched one is refused with "<label> must be <rule>". */
 const CHECKS: { [S in keyof Settings]: { [K in keyof Settings[S]]: Check } } = {
   orchestration: {
     enabled: bool("Enable orchestration"),
     workerCap: intIn("Maximum workers per tree", 1, 20),
-    workerCapTotal: intIn("Maximum workers in total", 0, 100),
-    maxDepth: intIn("Maximum tree depth", 1, 5),
-    maxChildren: intIn("Maximum workers per coordinator", 1, 20),
     closeFinished: bool("Close finished workers"),
-    stallMinutes: intIn("Stall alert after (minutes)", 0, 240),
-    keepWarmMinutes: intIn("Keep coordinator cache warm (minutes)", 0, 59),
     workerMode: { valid: (v) => (WORKER_MODES as readonly unknown[]).includes(v), label: "Worker mode", rule: `one of ${WORKER_MODES.join(", ")}` },
     workerNotifications: bool("Notifications from workers"),
   },
   sessions: {
     defaultMode: { valid: (v) => (SESSION_MODES as readonly unknown[]).includes(v), label: "Default permission mode", rule: `one of ${SESSION_MODES.join(", ")}` },
     engine: { valid: (v) => (ENGINES as readonly unknown[]).includes(v), label: "Engine", rule: `one of ${ENGINES.join(", ")}` },
+    coldCacheCompact: { valid: (v) => (COLD_CACHE_COMPACT_MODES as readonly unknown[]).includes(v), label: "Quick compact on a cold cache", rule: `one of ${COLD_CACHE_COMPACT_MODES.join(", ")}` },
   },
   opencode: { path: { valid: (v) => typeof v === "string" && v.length <= 1000 && !v.includes("\0") && (v === "" || isAbsolute(v)), label: "OpenCode binary path", rule: "empty (find opencode on PATH) or an absolute path" } },
   usageLimit: { autoContinue: bool("Continue automatically after a usage limit resets") },
@@ -84,7 +165,6 @@ const CHECKS: { [S in keyof Settings]: { [K in keyof Settings[S]]: Check } } = {
     enabled: bool("Inline tasks"),
     model: { valid: (v) => typeof v === "string" && v.length >= 1 && v.length <= 100 && !/[\0-\x1f]/.test(v), label: "Inline task model", rule: "1 to 100 characters" },
     openCodeModel: { valid: (v) => typeof v === "string" && v.length <= 200 && !/[\0-\x1f]/.test(v) && (v === "" || /^[^/\s]+\/\S+$/.test(v)), label: "Inline task OpenCode model", rule: "empty or provider/model of at most 200 characters" },
-    maxTurns: intIn("Inline task maximum turns", 1, 30),
   },
   fork: { enabled: bool("Fork subagents") },
   claude: { account: { valid: (v) => typeof v === "string" && v.length <= 64, label: "Claude account", rule: "a string of at most 64 characters" } },
@@ -97,17 +177,17 @@ const CHECKS: { [S in keyof Settings]: { [K in keyof Settings[S]]: Check } } = {
   },
   git: {
     autoRepositoryDetection: { valid: (v) => (AUTO_REPOSITORY_DETECTION as readonly unknown[]).includes(v), label: "Auto repository detection", rule: `one of ${AUTO_REPOSITORY_DETECTION.join(", ")}` },
-    repositoryScanMaxDepth: intIn("Repository scan max depth", -1, 10),
     repositoryScanIgnoredFolders: strings("Repository scan ignored folders", (s) => !/[\\/]/.test(s), "at most 50 folder names (no / or \\) of at most 260 characters"),
     scanRepositories: strings("Scan repositories", relativeEntry, "at most 50 relative paths without .. or .git, of at most 260 characters"),
     ignoredRepositories: strings("Ignored repositories"),
     detectSubmodules: bool("Detect submodules"),
-    detectSubmodulesLimit: intIn("Detect submodules limit", 0, 100),
     ignoreSubmodules: bool("Ignore submodules"),
-    openRepositoryInParentFolders: { valid: (v) => (PARENT_FOLDER_MODES as readonly unknown[]).includes(v), label: "Open repository in parent folders", rule: `one of ${PARENT_FOLDER_MODES.join(", ")}` },
     commitMessageInstruction: { valid: (v) => instruction(v, 0), label: "Commit message instruction", rule: `at most ${COMMIT_INSTRUCTION_MAX} characters` },
     commitMessageInstructions: instructions("Commit message instructions per project"),
     commitMessageWarm: bool("Keep commit message generator warm"),
+    commitMessageEngine: { valid: (v) => (ENGINES as readonly unknown[]).includes(v), label: "Commit message generator engine", rule: `one of ${ENGINES.join(", ")}` },
+    commitMessageModel: { valid: (v) => typeof v === "string" && v.length >= 1 && v.length <= 200 && !/[\0-\x1f\x7f]/.test(v), label: "Commit message generator model", rule: "1 to 200 characters" },
+    commitMessageOpenCodeModel: { valid: (v) => typeof v === "string" && v.length <= 200 && !/[\0-\x1f]/.test(v) && (v === "" || /^[^/\s]+\/\S+$/.test(v)), label: "Commit message generator OpenCode model", rule: "empty or provider/model of at most 200 characters" },
   },
   launcher: {
     port: intIn("Port", 1, 65535),
@@ -120,12 +200,19 @@ const CHECKS: { [S in keyof Settings]: { [K in keyof Settings[S]]: Check } } = {
     open: bool("Open browser at start"),
   },
   labels: { projects: labels("Project names and icons"), sides: labels("Machine names and icons") },
+  projects: {
+    overrides: overrides("Project overrides"),
+    // Written only by the daemon at session.create (`setLastUsed`): a whole-map patch would undo another daemon's write.
+    lastUsed: { valid: (v) => isObj(v), label: "Last used per Project", rule: "valid", patch: () => false, patchRule: "recorded by the daemon when a session is created", stored: (v) => (isObj(v) ? lastUsedMap(v) : undefined) },
+  },
   editor: {
     command: { valid: (v) => v === "" || (typeof v === "string" && v.length <= 1024 && !/[\0\r\n]/.test(v) && !!parseEditorCommand(v)[0]), label: "Editor command", rule: "one line, at most 1024 characters, with a program first and balanced quotes" },
     name: { valid: (v) => v === "" || nameOk(v), label: "Editor name", rule: `empty or 1 to ${LABEL_NAME_MAX} characters, not only spaces, without control characters` },
   },
   // Written only by back.set / back.done / back.brief and the reminder runner (one mark at a time): a whole-map patch would undo their writes.
   back: { marks: { valid: marksOk, label: "Back marks", rule: "valid", patch: () => false, patchRule: "changed with back.set, back.done or back.brief" } },
+  // Written only by discussion.* (one change at a time): a whole-map patch would undo their writes.
+  discussion: { byOwner: { valid: discussionsOk, stored: sanitizeDiscussions, label: "Discussions", rule: "valid", patch: () => false, patchRule: "changed with discussion.point, discussion.done, discussion.end and the other discussion.* requests" } },
   app: { icon: { valid: (v) => typeof v === "string" && (v === "" || iconOk(v, APP_ICON_MAX)), label: "App icon", rule: "empty (the built-in icon), an emoji, or a square png, webp or jpeg image of at most 300 KB" }, name: { valid: (v) => v === "" || nameOk(v), label: "App name", rule: `empty (Claude UI) or 1 to ${LABEL_NAME_MAX} characters, no control characters, not only spaces` } },
 };
 /**
@@ -153,16 +240,38 @@ export const SETTINGS_SCOPE: { [S in keyof Settings]: "synced" | "hub" } = {
   git: "synced",
   // The start options of this machine's claude-ui (a later manual start there would use them).
   launcher: "hub",
+  // A Side gets only its own entries, without the Claude account (`sideSettings`).
+  projects: "synced",
   labels: "synced",
   // The command runs on the Hub's desktop only.
   editor: "hub",
   // Refused in a patch: written by `back.*` only.
   back: "hub",
+  discussion: "hub",
   app: "synced",
 };
-/** The sections of `settings` a Side gets (`SETTINGS_SCOPE` "synced"). */
-export function sideSettings(settings: Settings): SettingsPatch {
-  return Object.fromEntries(Object.entries(settings).filter(([section]) => SETTINGS_SCOPE[section as keyof Settings] === "synced"));
+/** The Claude account ids the overrides name (any Side). */
+export const overrideAccounts = (overrides: Settings["projects"]["overrides"]): string[] => Object.values(overrides).flatMap((projects) => Object.values(projects).flatMap((o) => (o.account === undefined ? [] : [o.account])));
+/** `overrides` without the Claude account `id` (a removed account), emptied entries pruned; undefined when none names it. */
+export function withoutOverrideAccount(overrides: Settings["projects"]["overrides"], id: string): Settings["projects"]["overrides"] | undefined {
+  if (!overrideAccounts(overrides).includes(id)) return undefined;
+  return overridesMap(
+    Object.fromEntries(Object.entries(overrides).map(([side, projects]) => [side, Object.fromEntries(Object.entries(projects).map(([cwd, o]) => [cwd, o.account === id ? { ...o, account: undefined } : o]))])),
+    () => true,
+  );
+}
+/**
+ * The sections of `settings` the Side `sideId` gets (`SETTINGS_SCOPE` "synced"). Of `projects.overrides` it gets only its own
+ * entries, as `local` (it reads its own as local), and never the Claude account: an account id is unknown there.
+ */
+export function sideSettings(settings: Settings, sideId: string): SettingsPatch {
+  const own = Object.hasOwn(settings.projects.overrides, sideId) ? settings.projects.overrides[sideId]! : {};
+  const projects = Object.fromEntries(
+    Object.entries(own)
+      .map(([cwd, o]) => [cwd, pruneOverrides({ ...o, account: undefined })] as const)
+      .filter((e): e is [string, ProjectOverrides] => !!e[1]),
+  );
+  return { ...Object.fromEntries(Object.entries(settings).filter(([section]) => SETTINGS_SCOPE[section as keyof Settings] === "synced")), projects: { overrides: Object.keys(projects).length ? { local: projects } : {} } };
 }
 const same = (a: unknown, b: unknown) => (Array.isArray(a) ? Array.isArray(b) && a.length === b.length && a.every((x, i) => x === b[i]) : isObj(a) ? JSON.stringify(a) === JSON.stringify(b) : a === b);
 // Entries are replaced, never mutated: a shallow copy of a map is enough.
@@ -186,7 +295,10 @@ function parseStored(raw: unknown): Stored {
     if (!isObj(sec)) continue;
     for (const k of Object.keys(checks[s]!)) {
       const v = own(sec, k);
-      if (checks[s]![k]!.valid(v) && !same(v, defaults[s]![k])) (out[s] ??= {})[k] = copy(v);
+      const c = checks[s]![k]!;
+      // `stored` keeps the usable part of a partly invalid value.
+      const use = c.stored ? c.stored(v) : c.valid(v) ? v : undefined;
+      if (use !== undefined && !same(use, defaults[s]![k])) (out[s] ??= {})[k] = copy(use);
     }
   }
   return out;
@@ -198,6 +310,16 @@ export function parseSettings(raw: unknown): Settings {
   return Object.fromEntries(Object.keys(checks).map((s) => [s, Object.fromEntries(Object.entries({ ...defaults[s], ...stored[s] }).map(([k, v]) => [k, copy(v)]))])) as unknown as Settings;
 }
 
+/**
+ * Settings that were removed; their value is a constant in code now. A patch of one (an older hub's synced settings, a cached web bundle)
+ * is accepted and never stored; a stored one is dropped on the next write.
+ */
+const REMOVED: Record<string, string[]> = {
+  orchestration: ["coordinatorPermissions", "workerCapTotal", "maxDepth", "maxChildren", "stallMinutes", "keepWarmMinutes"],
+  inlineTask: ["maxTurns"],
+  git: ["repositoryScanMaxDepth", "detectSubmodulesLimit", "openRepositoryInParentFolders"],
+};
+
 /** The first problem of a patch (unknown section or field, wrong value), or undefined. */
 export function checkPatch(patch: unknown): string | undefined {
   if (!isObj(patch)) return "patch must be an object";
@@ -206,11 +328,11 @@ export function checkPatch(patch: unknown): string | undefined {
     const v = patch[s];
     if (!sec || !isObj(v)) return `unknown setting ${s}`;
     for (const k of Object.keys(v)) {
-      // Removed (GH-835): an older hub or cached web bundle may still send it; it is accepted and never stored.
-      if (s === "orchestration" && k === "coordinatorPermissions") continue;
+      // Removed (GH-835, GH-1078): an older hub or cached web bundle may still send it; it is accepted and never stored.
+      if (REMOVED[s]?.includes(k)) continue;
       const c = Object.hasOwn(sec, k) ? sec[k] : undefined;
       if (!c) return `unknown setting ${s}.${k}`;
-      if (!(c.patch ?? c.valid)(v[k])) return `${c.label} must be ${c.patchRule ?? c.rule}`;
+      if (!(c.patch ?? c.valid)(v[k])) return c.problem?.(v[k]) ?? `${c.label} must be ${c.patchRule ?? c.rule}`;
     }
   }
 }
@@ -233,10 +355,59 @@ export function createSettings({ file }: { file?: string } = {}) {
           for (const k of Object.keys(checks[s]!)) {
             if (!Object.hasOwn(sec, k)) continue;
             // A default value is not stored: the field follows the default again.
-            if (same(sec[k], defaults[s]![k])) delete d[s]?.[k];
-            else (d[s] ??= {})[k] = copy(sec[k]);
+            const v = checks[s]![k]!.normalize ? checks[s]![k]!.normalize!(sec[k]) : sec[k];
+            if (same(v, defaults[s]![k])) delete d[s]?.[k];
+            else (d[s] ??= {})[k] = copy(v);
           }
         }
+      });
+      return parseSettings(store.get());
+    },
+    /**
+     * Sets one Project's entry of `projects.overrides`, or removes it (`entry` null or empty), in one change() of the latest file: every other entry
+     * stays, so two browsers saving different Projects both persist. Same rules as the whole-map patch. Throws when refused or the save fails.
+     */
+    setProject(side: string, cwd: string, entry: ProjectOverrides | null) {
+      const problem = checkPatch({ projects: { overrides: { [side]: { [cwd]: entry ?? {} } } } });
+      if (problem) throw new Error(problem);
+      const pruned = entry && pruneOverrides(entry);
+      store.change((d) => {
+        // Maps: a Side or cwd named "__proto__" is a plain key.
+        const current = overridesMap(isObj(d.projects?.overrides) ? d.projects!.overrides! : {}, () => true);
+        const sides = new Map(Object.entries(current).map(([s, projects]) => [s, new Map(Object.entries(projects))] as const));
+        const projects = sides.get(side) ?? new Map<string, ProjectOverrides>();
+        if (pruned) projects.set(cwd, pruned);
+        else projects.delete(cwd);
+        if (projects.size) sides.set(side, projects);
+        else sides.delete(side);
+        if (sides.size > PROJECT_OVERRIDES_SIDES_MAX || projects.size > LABEL_ENTRIES_MAX) throw new Error(`${CHECKS.projects.overrides.label} must be ${CHECKS.projects.overrides.rule}`);
+        if (sides.size) (d.projects ??= {}).overrides = Object.fromEntries([...sides].map(([s, p]) => [s, Object.fromEntries(p)]));
+        else if (d.projects) {
+          delete d.projects.overrides;
+          if (!Object.keys(d.projects).length) delete d.projects;
+        }
+      });
+      return parseSettings(store.get());
+    },
+    /**
+     * Records the last choice of one Project (`projects.lastUsed`), in one change() of the latest file. The entry moves to the end, so the bound
+     * drops the Projects (and Sides) not used for the longest time. Returns undefined when the entry is already stored as is (nothing written).
+     * Throws when the entry is invalid or the save fails.
+     */
+    setLastUsed(side: string, cwd: string, entry: LastUsed) {
+      if (!keyOk(side) || !keyOk(cwd) || !lastUsedOk(entry)) throw new Error(`${CHECKS.projects.lastUsed!.label} must be an Engine with an optional model and effort`);
+      const value: LastUsed = { engine: entry.engine, ...(entry.model !== undefined && { model: entry.model }), ...(entry.effort !== undefined && { effort: entry.effort }) };
+      const now = parseSettings(store.get()).projects.lastUsed ?? {};
+      if (Object.hasOwn(now, side) && Object.hasOwn(now[side]!, cwd) && same(now[side]![cwd], value)) return undefined;
+      store.change((d) => {
+        // Maps: a Side or cwd named "__proto__" is a plain key; delete + set moves it to the end.
+        const sides = new Map(Object.entries(lastUsedMap(d.projects?.lastUsed)).map(([s, p]) => [s, new Map(Object.entries(p))] as const));
+        const projects = sides.get(side) ?? new Map<string, LastUsed>();
+        projects.delete(cwd);
+        projects.set(cwd, value);
+        sides.delete(side);
+        sides.set(side, projects);
+        (d.projects ??= {}).lastUsed = lastUsedMap(Object.fromEntries([...sides].map(([s, p]) => [s, Object.fromEntries(p)])));
       });
       return parseSettings(store.get());
     },
@@ -247,6 +418,19 @@ export function createSettings({ file }: { file?: string } = {}) {
         fn(marks);
         if (Object.keys(marks).length) d.back = { marks };
         else delete d.back;
+      });
+    },
+    /** One change to the Discussions under the file's change(): `fn` edits the map in place. Throws when the save fails. */
+    changeDiscussions(fn: (byOwner: Record<string, Discussion[]>) => void) {
+      store.change((d) => {
+        const byOwner = structuredClone((d.discussion?.byOwner ?? {}) as Record<string, Discussion[]>);
+        fn(byOwner);
+        // One `active` Discussion per owner holds whatever the caller did: the map is read back through `stored`, which would otherwise have to demote it.
+        const clean = sanitizeDiscussions(byOwner) ?? {};
+        for (const k of Object.keys(byOwner)) delete byOwner[k];
+        Object.assign(byOwner, clean);
+        if (Object.keys(byOwner).length) d.discussion = { byOwner };
+        else delete d.discussion;
       });
     },
   };

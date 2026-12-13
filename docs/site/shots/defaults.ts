@@ -1,13 +1,13 @@
 // The replies every scene shares (a scene's own `replies` win), built from the scene's data. Handed to the fake daemon (packages/web/src/fake-client.ts).
-import type { GitDiffResult, ListResult, ModelsResult, SettingsResult } from "@claude-ui/protocol";
+import type { ArtifactsResult, EditsResult, FsSearchResult, GitDiffResult, ListResult, ModelsResult, SettingsResult } from "@claude-ui/protocol";
 import type { FakeDaemon } from "../../../packages/web/src/fake-client.ts";
 import { fileAfter, fileBefore, listDir, MODELS, MODES } from "./demo.ts";
 import { subscribeReply, type Scene } from "./scene.ts";
 
 type Req = { type: string; [k: string]: unknown };
 
-const SETTINGS: SettingsResult = {
-  settings: { orchestration: { enabled: false, workerCap: 4, workerCapTotal: 0, maxDepth: 2, maxChildren: 4, stallMinutes: 20, keepWarmMinutes: 55, workerMode: "default" as never, workerNotifications: true, closeFinished: true }, sessions: { defaultMode: "auto", engine: "claude" }, opencode: { path: "" }, usageLimit: { autoContinue: false }, focus: { nextForYou: false }, notifications: { desktop: false }, power: { keepAwake: false }, performance: { monitor: false }, chrome: { enabled: false }, chat: { visualize: true }, terminalAccess: { enabled: true }, inlineTask: { enabled: true, model: "haiku", openCodeModel: "", maxTurns: 10 }, fork: { enabled: true }, claude: { account: "" }, history: { enabled: true, exclude: ["**/node_modules/**", "**/.git/**"] }, jira: { url: "", email: "", template: "{type}/{key}-{summary}", jql: "" }, git: { autoRepositoryDetection: true, repositoryScanMaxDepth: 1, repositoryScanIgnoredFolders: ["node_modules"], scanRepositories: [], ignoredRepositories: [], detectSubmodules: true, detectSubmodulesLimit: 10, ignoreSubmodules: false, openRepositoryInParentFolders: "always", commitMessageInstruction: "", commitMessageInstructions: {}, commitMessageWarm: false }, launcher: { port: 4280, roots: [], tailscale: false, lan: false, allowBypass: false, updateCheck: true, osNotify: true, open: true }, labels: { projects: {}, sides: {} }, editor: { command: "", name: "" }, back: { marks: {} }, app: { icon: "", name: "" } },
+export const SETTINGS: SettingsResult = {
+  settings: { orchestration: { enabled: false, workerCap: 4, workerMode: "default" as never, workerNotifications: true, closeFinished: true }, sessions: { defaultMode: "auto", engine: "claude", coldCacheCompact: "always" }, opencode: { path: "" }, usageLimit: { autoContinue: false }, focus: { nextForYou: false }, notifications: { desktop: false }, power: { keepAwake: false }, performance: { monitor: false }, chrome: { enabled: false }, chat: { visualize: true }, terminalAccess: { enabled: true }, inlineTask: { enabled: true, model: "haiku", openCodeModel: "" }, fork: { enabled: true }, claude: { account: "" }, history: { enabled: true, exclude: ["**/node_modules/**", "**/.git/**"] }, jira: { url: "", email: "", template: "{type}/{key}-{summary}", jql: "" }, git: { autoRepositoryDetection: true, repositoryScanIgnoredFolders: ["node_modules"], scanRepositories: [], ignoredRepositories: [], detectSubmodules: true, ignoreSubmodules: false, commitMessageInstruction: "", commitMessageInstructions: {}, commitMessageWarm: false, commitMessageEngine: "claude", commitMessageModel: "haiku", commitMessageOpenCodeModel: "" }, launcher: { port: 4280, roots: [], tailscale: false, lan: false, allowBypass: false, updateCheck: true, osNotify: true, open: true }, labels: { projects: {}, sides: {} }, projects: { overrides: {} }, editor: { command: "", name: "" }, back: { marks: {} }, discussion: { byOwner: {} }, app: { icon: "", name: "" } },
 };
 
 export function daemonFor(scene: Scene): FakeDaemon {
@@ -43,6 +43,9 @@ export function daemonFor(scene: Scene): FakeDaemon {
     "terminal.detach": {},
     "terminal.resize": {},
     "push.focus": {},
+    "session.edits": { parts: [] } satisfies EditsResult,
+    "session.artifacts": { parts: [] } satisfies ArtifactsResult,
+    "fs.search": { paths: [] } satisfies FsSearchResult,
   };
-  return { replies: { ...defaults, ...scene.replies }, events: scene.events };
+  return { replies: { ...defaults, ...scene.replies }, events: scene.events, status: scene.connection };
 }

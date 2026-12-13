@@ -26,8 +26,8 @@ mode, prompt: <HANDOFF block>}`. An explicit `model` wins over the agent type's 
 1. Build per the playbook, commit, record the SHA.
 2. Start `ui-tester` and `reviewer` in parallel on that SHA (HANDOFF with `commit`), end the turn,
    wait for the notices.
-3. Red from either: fix, commit, start a **fresh** verifier of that kind (`reviewer-2`,
-   `ui-tester-2`) on the new SHA. Never reuse a verifier for a new SHA.
+3. Red from either: fix, commit, start a **fresh** verifier of that kind (`<slug>-review-2`,
+   `<slug>-ui-2`) on the new SHA. Never reuse a verifier for a new SHA.
 4. **Join**: proceed only when both are green **on the same SHA**.
 5. Delivery stages the playbook gives the implementer (push when `push` allows, ask the user
    through the question tool when `push: ask`, build watch) per `references/delivery.md`.
@@ -57,5 +57,5 @@ worker is refused: wait, or ask it to close them.
 
 ## Limits
 
-Depth: a worker at Maximum tree depth cannot start workers (tool error). Children: Maximum workers
-per coordinator. Both count live workers; Maximum workers per tree counts the root coordinator's whole tree, every depth; another coordinator's tree does not count.
+Depth: a worker two levels deep cannot start workers (tool error). Children: at most 4 live workers
+per coordinator. Both are fixed limits and count live workers; Maximum workers per tree counts the root coordinator's whole tree, every depth; another coordinator's tree does not count.

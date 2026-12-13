@@ -1,3 +1,5 @@
+// @module-tag user-visible
+// @module-tag slow
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

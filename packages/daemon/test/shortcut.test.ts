@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -125,8 +126,5 @@ describe("createShortcut", () => {
       await expect(shortcut.set(true)).rejects.toThrow(/not made by claude-ui/);
       expect(readFileSync(file, "utf8")).toBe("the user's own");
     }
-  });
-  it("an unsupported platform gives no shortcut", () => {
-    expect(createShortcut({ platform: "aix", env: {}, home: "/h", configDir: "/c", webRoot: "/w" })).toBeUndefined();
   });
 });

@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createAgentTerminals, QUIET_MS, RESULT_CHARS, type TerminalPort } from "../src/agent-terminals.ts";
 import { ToolError, type DaemonToolCtx } from "../src/daemon-mcp.ts";

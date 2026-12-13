@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { ROUTES, routeOf } from "./side-routes.ts";
@@ -13,6 +14,9 @@ function clientTypes(): string[] {
 describe("Hub routing table", () => {
   it("every ClientMessage type has a routing class", () => {
     expect(clientTypes().sort()).toEqual(Object.keys(ROUTES).sort());
+  });
+  it("fs.outside stays on the Hub: a forwarded request would look local to a Side (GH-1112)", () => {
+    expect(routeOf("fs.outside")).toEqual({ by: "hub" });
   });
   it("an unknown or malformed type is routed by `side` only", () => {
     for (const t of ["nope", undefined, 7, "__proto__", "constructor", "toString"]) expect(routeOf(t)).toEqual({ by: "named" });

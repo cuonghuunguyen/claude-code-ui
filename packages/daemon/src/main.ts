@@ -2,7 +2,7 @@ import { execFile, execFileSync, spawn, type ChildProcess } from "node:child_pro
 import { chmodSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { connect as netConnect, createServer as netServer, type AddressInfo } from "node:net";
 import { homedir, networkInterfaces, userInfo } from "node:os";
-import { basename, delimiter, dirname, join } from "node:path";
+import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import QRCode from "qrcode";
@@ -31,7 +31,8 @@ import type { DockerState, SidePhase, SideSetup } from "@claude-ui/protocol";
 import { exitOnSignal, logExit } from "./exit-log.ts";
 import { readProcessTable, watchChain, wrapperChain } from "./ancestors.ts";
 import { startServe, tailscalePreflight } from "./tailscale.ts";
-import { askUpdate, isWsl, openInBrowser, runClient, updateLiveHub } from "./ctl/commands.ts";
+import { askUpdate, isWsl, runClient, updateLiveHub } from "./ctl/commands.ts";
+import { openApp } from "./pwa-launch.ts";
 import { pidAlive, readToken, tokenPath } from "./ctl/connect.ts";
 import { retireAttachHub } from "./ctl/retire.ts";
 import { claimDaemonFile, readDaemonFile } from "./ctl/daemon-file.ts";
@@ -66,7 +67,7 @@ if (cli.kind === "version") (console.log(version), process.exit(0));
 if (cli.kind === "error") (console.error(`claude-ui: ${cli.message}\n${USAGE_HINT}`), process.exit(2));
 if (cli.kind === "client") {
   // A client command only talks to a running daemon: no token creation, sides or update check. Never exits 75.
-  process.exit(await runClient(cli, { env: process.env, dir: configDir(), stdout: (s) => process.stdout.write(s), stderr: (s) => process.stderr.write(s), openUrl: openInBrowser }));
+  process.exit(await runClient(cli, { env: process.env, dir: configDir(), stdout: (s) => process.stdout.write(s), stderr: (s) => process.stderr.write(s), openUrl: (u) => openApp(u) }));
 }
 if (cli.kind === "attach") {
   // The bridge to the Hub of this machine (side-attach.ts); `--start` first starts a detached Hub (this same build) when none runs.
@@ -108,10 +109,11 @@ const { port, roots, lan, allowBypass, idleCloseMinutes, updateCheck, osNotify, 
 let hostname = cli.hostname;
 // ponytail: LAN addresses are read once at start; an address the network assigns later is refused until a restart.
 const lanIps = lan ? Object.values(networkInterfaces()).flat().filter((a) => a && a.family === "IPv4" && !a.internal && !a.address.startsWith("169.254.")).map((a) => a!.address) : [];
-// The installed package ships the web build as dist/web beside this file; a source checkout builds packages/web/dist.
+// The installed package ships the web build as dist/web beside this file; a source checkout builds packages/web-svelte/dist.
 const bundledWeb = new URL("./web", import.meta.url);
-const webRoot = fileURLToPath(existsSync(bundledWeb) ? bundledWeb : new URL("../../web/dist", import.meta.url));
-const state = { uploadDir: defaultUploadsDir(), historyDir: join(configDir(), "history"), settingsFile: join(configDir(), "sessions.json"), projects: createProjects({ file: join(configDir(), "projects.json") }), appSettings, secrets: createSecrets({ file: join(configDir(), "secrets.json") }) };
+// CLAUDE_UI_WEB_ROOT serves another build of the web app instead.
+const webRoot = process.env.CLAUDE_UI_WEB_ROOT ? resolve(process.env.CLAUDE_UI_WEB_ROOT) : fileURLToPath(existsSync(bundledWeb) ? bundledWeb : new URL("../../web-svelte/dist", import.meta.url));
+const state = { uploadDir: defaultUploadsDir(), historyDir: join(configDir(), "history"), settingsFile: join(configDir(), "sessions.json"), opencodeAdaptersFile: join(configDir(), "opencode-adapters.json"), projects: createProjects({ file: join(configDir(), "projects.json") }), appSettings, secrets: createSecrets({ file: join(configDir(), "secrets.json") }) };
 
 // A Hub another computer's attach started here retires first (ADR 0009): a start of the user takes over, attached Hubs follow it. Ctrl-C while waiting
 // ends this start only; the retire request stays (that Hub still exits once no turn runs).
@@ -121,7 +123,6 @@ const token = loadToken();
 const daemonId = loadDaemonId();
 const sidesFile = join(configDir(), "sides.json");
 const listsFile = join(configDir(), "side-lists.json");
-const graceFile = join(configDir(), "side-grace.json");
 const attachedFile = join(configDir(), "side-attached.json");
 // A Hub started by an attach is headless: it shows no desktop notification; its pushes go to the attached Hubs (and its own subscribers).
 const hubPush = createPush({ desktop: () => state.appSettings.get().notifications.desktop, ...((osNotify === false || startedBy) && { notify: false as const }) });
@@ -191,7 +192,6 @@ const sides =
         }),
         // This claude-ui's own package runs in the side: the installed package, or packages/claude-ui of a source checkout (npm start builds it).
         spawn: (id, o) => kinds[kindOf(id)!].spawn(nameOf(id), o),
-        grace: { read: () => ((g) => (g && typeof g === "object" && !Array.isArray(g) ? Object.fromEntries(Object.entries(g).filter(([, v]) => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 10_080) as [string, number][]) : {}))(readJson(graceFile)), write: (g) => writeFileSync(graceFile, JSON.stringify(g)) },
         attached: { read: () => ((a) => (Array.isArray(a) ? a.filter((x): x is string => typeof x === "string") : undefined))(readJson(attachedFile)), write: (ids) => writeFileSync(attachedFile, JSON.stringify(ids)) },
         key: sideKey,
         version,
@@ -318,7 +318,7 @@ server.listen(port, lan ? "0.0.0.0" : "127.0.0.1", async () => {
   );
   // This machine's browser gets the loopback pairing URL (always the last); a failing opener only leaves the link above to click.
   if (open !== false && autoOpen(process.env, process.platform, isWsl))
-    openInBrowser(urls.at(-1)!).catch((e: Error) => console.error(`claude-ui: could not open a browser (${e.message}); open the link above`));
+    openApp(urls.at(-1)!).catch((e: Error) => console.error(`claude-ui: could not open a browser (${e.message}); open the link above`));
 });
 
 /** The package folder (has dist/cli.js) a WSL or Docker side installs; a new build gets a new key, so the side installs it again. */

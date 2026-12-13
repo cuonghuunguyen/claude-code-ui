@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { expect, it } from "vitest";
 import type { GitCommit, HistoryEntry } from "@claude-ui/protocol";
 import { previousOf, timelineRows, visibleRows } from "./timeline.ts";

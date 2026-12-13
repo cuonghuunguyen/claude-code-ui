@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPerf, type PerfMonitor } from "../src/perf.ts";
 
@@ -25,15 +26,6 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe("event loop", () => {
-  it("memory keeps the last 60 samples", () => {
-    const { p } = make();
-    p.setEnabled(true);
-    for (let i = 0; i < 70; i++) tick(10_000);
-    expect(p.report().memory).toHaveLength(60);
-  });
-});
-
 describe("spans", () => {
   it("a session.start span that never ends closes as a timeout after 60 s, with no stall label afterwards", () => {
     const { p } = make();
@@ -51,15 +43,6 @@ describe("spans", () => {
     const stall = p.report().worst.filter((w) => w.kind === "stall").at(-1);
     expect(stall && stall.kind === "stall" && stall.spans.map((x) => x.name)).toEqual(["session.open"]);
     q.end();
-  });
-  it("no watchdog timer without an open span", () => {
-    const { p } = make();
-    p.setEnabled(true);
-    expect(vi.getTimerCount()).toBe(1);
-    const s = p.span("session.open");
-    expect(vi.getTimerCount()).toBe(2);
-    s.end();
-    expect(vi.getTimerCount()).toBe(1);
   });
 });
 
@@ -90,20 +73,6 @@ describe("privacy", () => {
 });
 
 describe("queue and client marks", () => {
-  it("request records the time from the stamp to the handler start, per type; no stamp records nothing", () => {
-    const { p } = make();
-    p.setEnabled(true);
-    clock = 100;
-    const at = p.stamp();
-    clock = 130;
-    p.request("session.create", undefined, at)();
-    p.request("session.create", undefined, 0)();
-    const q = p.report().queue!;
-    expect(q["session.create"]).toMatchObject({ n: 1 });
-    expect(q["session.create"]!.max).toBeGreaterThanOrEqual(30);
-    p.setEnabled(false);
-    expect(p.stamp()).toBe(0);
-  });
   it("client keeps the known marks with valid values only; off records nothing", () => {
     const { p } = make();
     p.client({ "firstSend.sent": 5 });

@@ -1,8 +1,10 @@
+// @module-tag user-visible
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import type { Duplex } from "node:stream";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { WebSocketServer, type WebSocket as ServerSocket } from "ws";
-import { backoffMs, connect, type ConnectionStatus } from "./client.ts";
+import { connect, type ConnectionStatus } from "./client.ts";
 
 const wss = new WebSocketServer({ port: 0, host: "127.0.0.1" });
 await new Promise((r) => wss.on("listening", r));
@@ -11,17 +13,31 @@ wss.on("connection", (s) => s.send(HELLO));
 const url = `ws://127.0.0.1:${(wss.address() as AddressInfo).port}`;
 afterAll(() => void wss.close());
 
-const until = (pred: () => boolean) =>
-  new Promise<void>((resolve) => {
-    const t = setInterval(() => pred() && (clearInterval(t), resolve()), 5);
+// Counts the client's dials. Not the server's upgrade requests: Node's WebSocket (undici 8+) sends a
+// rejected 401 handshake twice, as fetch's authentication retry; a browser sends it once.
+const countDials = () => {
+  const n = { dials: 0 };
+  const Native = globalThis.WebSocket;
+  vi.stubGlobal(
+    "WebSocket",
+    class extends Native {
+      constructor(...args: ConstructorParameters<typeof WebSocket>) {
+        super(...args);
+        n.dials++;
+      }
+    },
+  );
+  return n;
+};
+
+/** Resolves when `pred` holds; with `withinMs`, rejects if it does not hold in time. */
+const until = (pred: () => boolean, withinMs?: number) =>
+  new Promise<void>((resolve, reject) => {
+    const t = setInterval(() => pred() && (clearInterval(t), clearTimeout(limit), resolve()), 5);
+    const limit = withinMs === undefined ? undefined : setTimeout(() => (clearInterval(t), reject(new Error(`not true within ${withinMs} ms`))), withinMs);
   });
 
 describe("connect", () => {
-  it("backs off exponentially up to a cap", () => {
-    expect([0, 1, 2, 3].map(backoffMs)).toEqual([500, 1000, 2000, 4000]);
-    expect(backoffMs(20)).toBe(10_000);
-  });
-
   it("reconnects after the socket drops, reports status, runs onOpen again, rejects in-flight requests", async () => {
     const statuses: ConnectionStatus[] = [];
     let opens = 0;
@@ -120,16 +136,17 @@ describe("connect", () => {
   it("stops redialing and reports unauthorized when the daemon rejects the token; a down daemon stays reconnecting", async () => {
     // The daemon's answers: every upgrade 401, the /auth probe 401 unless the token is "good".
     const http = createServer((req, res) => res.writeHead(req.headers.authorization === "Bearer good" ? 204 : 401).end());
-    let upgrades = 0;
-    http.on("upgrade", (_req, socket) => (upgrades++, socket.end("HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n")));
+    http.on("upgrade", (_req, socket) => socket.end("HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n"));
     await new Promise<void>((r) => http.listen(0, "127.0.0.1", r));
     const port = (http.address() as AddressInfo).port;
     const statuses: ConnectionStatus[] = [];
+    const n = countDials();
     const c = connect({ url: `ws://127.0.0.1:${port}/ws`, token: "bad", onEvent: () => {}, onStatus: (s) => statuses.push(s) });
     await until(() => statuses.includes("unauthorized"));
     await new Promise((r) => setTimeout(r, 1500));
+    vi.unstubAllGlobals();
     expect(statuses).toEqual(["unauthorized"]);
-    expect(upgrades).toBe(1);
+    expect(n.dials).toBe(1);
     c.close();
 
     // Token accepted by the probe, upgrade still failing (e.g. daemon restarting): keep reconnecting.
@@ -168,10 +185,10 @@ describe("redial on wake", () => {
   async function daemon(onSocket: (s: ServerSocket, n: number) => void = () => {}) {
     const http = createServer((_req, res) => res.writeHead(204).end());
     const w = new WebSocketServer({ noServer: true });
-    const state = { refuse: false, upgrades: 0, sockets: [] as ServerSocket[] };
+    const state = { refuse: false, hold: false, held: [] as Duplex[], upgrades: 0, sockets: [] as ServerSocket[] };
     http.on("upgrade", (req, socket, head) => {
       state.upgrades++;
-      if (state.refuse) return void socket.destroy();
+      if (state.refuse) return void (state.hold ? state.held.push(socket) : socket.destroy()); // hold: the dial stays in flight
       w.handleUpgrade(req, socket, head, (s) => (state.sockets.push(s), s.send(HELLO), onSocket(s, state.sockets.length), w.emit("connection", s, req)));
     });
     await new Promise<void>((r) => http.listen(0, "127.0.0.1", r));
@@ -193,12 +210,31 @@ describe("redial on wake", () => {
     const statuses: ConnectionStatus[] = [];
     let opens = 0;
     const c = connect({ url: d.url, token: "t", onEvent: () => {}, onOpen: () => opens++, onStatus: (s) => statuses.push(s), wakeEvents: w.events });
-    await until(() => d.state.upgrades >= 3); // 0.5 s + 1 s of backoff: the next retry is 2 s away
+    await until(() => statuses.length >= 3); // three refused dials: the retry timer (2 s) is set
+    const upgrades = d.state.upgrades;
     d.state.refuse = false;
-    const t0 = Date.now();
     w.wake();
-    await until(() => opens === 1);
-    expect(Date.now() - t0).toBeLessThan(500);
+    await until(() => opens === 1, 1000); // well before the 2 s timer
+    expect(d.state.upgrades).toBe(upgrades + 1);
+    expect(statuses.at(-1)).toBe("connected");
+    c.close();
+    d.stop();
+  });
+
+  it("a wake while a dial is still in flight and then fails redials at once instead of sitting out the backoff", { tags: ["regression"] }, async () => {
+    const d = await daemon();
+    d.state.refuse = true;
+    d.state.hold = true;
+    const w = fakeWake();
+    const statuses: ConnectionStatus[] = [];
+    let opens = 0;
+    const c = connect({ url: d.url, token: "t", onEvent: () => {}, onOpen: () => opens++, onStatus: (s) => statuses.push(s), wakeEvents: w.events });
+    await until(() => d.state.held.length === 1); // the first dial is in flight
+    w.wake(); // nothing to redial yet: the dial in flight is the redial
+    d.state.refuse = false;
+    d.state.hold = false;
+    d.state.held.forEach((s) => s.destroy()); // the dial in flight fails
+    await until(() => opens === 1, 400); // the wake must not wait for the 500 ms timer
     expect(statuses.at(-1)).toBe("connected");
     c.close();
     d.stop();
@@ -284,16 +320,17 @@ describe("redial on wake", () => {
 
   it("does not dial after the daemon rejected the token", async () => {
     const http = createServer((_req, res) => res.writeHead(401).end());
-    let upgrades = 0;
-    http.on("upgrade", (_req, socket) => (upgrades++, socket.end("HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n")));
+    http.on("upgrade", (_req, socket) => socket.end("HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n"));
     await new Promise<void>((r) => http.listen(0, "127.0.0.1", r));
     const w = fakeWake();
     const statuses: ConnectionStatus[] = [];
+    const n = countDials();
     const c = connect({ url: `ws://127.0.0.1:${(http.address() as AddressInfo).port}/ws`, token: "bad", onEvent: () => {}, onStatus: (s) => statuses.push(s), wakeEvents: w.events });
     await until(() => statuses.includes("unauthorized"));
     w.wake(true);
     await new Promise((r) => setTimeout(r, 200));
-    expect(upgrades).toBe(1);
+    vi.unstubAllGlobals();
+    expect(n.dials).toBe(1);
     expect(statuses).toEqual(["unauthorized"]);
     c.close();
     http.close();
@@ -302,7 +339,7 @@ describe("redial on wake", () => {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-describe("batched apply of received messages (GH-760)", () => {
+describe("batched apply of received messages (GH-760)", { tags: ["regression"] }, () => {
   const ev = (seq: number) => ({ type: "event", sessionId: "s", seq, part: { type: "text", id: `p${seq}`, text: "x" } });
   /** A daemon whose first socket runs `onSocket`; every message the client sends is kept. */
   async function daemon(onSocket: (s: ServerSocket) => void) {
@@ -355,10 +392,10 @@ describe("batched apply of received messages (GH-760)", () => {
     // One burst: the reply is in the middle of the events.
     [ev(1), ev(2), { type: "reply", reqId, result: {} }, ev(3), ev(4)].forEach((m) => first.send(JSON.stringify(m)));
     await reply;
-    await until(() => log.join().includes("events 3,4") || log.filter((l) => l.startsWith("events")).join().includes("4"));
-    expect(log[0]).toBe("events 1,2");
-    expect(log[1]).toBe("reply continuation");
-    expect(log.slice(2).join(" ").replace(/events /g, "")).toBe("3,4");
+    // Order only: how the events group into batches depends on the socket reads and the drain budget, both timing (GH-1034).
+    const order = () => log.flatMap((l) => (l.startsWith("events ") ? l.slice(7).split(",") : [l]));
+    await until(() => order().includes("4"));
+    expect(order()).toEqual(["1", "2", "reply continuation", "3", "4"]);
     c.close();
     d.stop();
   });
@@ -373,8 +410,24 @@ describe("batched apply of received messages (GH-760)", () => {
       onEvents: (es) => log.push(`events ${es.map((e) => e.seq).join(",")}`),
       onSessionsChanged: () => log.push("changed"),
     });
+    // Order only: events 1 and 2 may come in two socket reads and so two batches (GH-1034).
+    const order = () => log.flatMap((l) => (l.startsWith("events ") ? l.slice(7).split(",") : [l]));
+    await until(() => order().includes("3"));
+    expect(order()).toEqual(["1", "2", "changed", "3"]);
+    c.close();
+    d.stop();
+  });
+
+  it("account_usage reaches onAccountUsage with its key, in order, and is no unknown reply (GH-900)", async () => {
+    const log: string[] = [];
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    const usage = { plan: "pro", windows: [], status: "allowed" };
+    const d = await daemon((s) => [{ type: "plan_usage", usage }, { type: "account_usage", key: "a1", usage }, { type: "account_usage", key: "cli", usage: null }].forEach((m) => s.send(JSON.stringify(m))));
+    const c = connect({ url: d.url, token: "t", wakeEvents: noWake, onEvents: () => {}, onPlanUsage: () => log.push("plan"), onAccountUsage: (k, u) => log.push(`${k}:${u ? "usage" : "null"}`) });
     await until(() => log.length === 3);
-    expect(log).toEqual(["events 1,2", "changed", "events 3"]);
+    expect(log).toEqual(["plan", "a1:usage", "cli:null"]);
+    expect(err).not.toHaveBeenCalled();
+    err.mockRestore();
     c.close();
     d.stop();
   });

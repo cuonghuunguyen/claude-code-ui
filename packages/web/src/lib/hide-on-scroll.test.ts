@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { expect, it } from "vitest";
 import { NEAR_END, SCROLL_START, SLOP, scrolled, type Scroll } from "./hide-on-scroll.ts";
 

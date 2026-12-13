@@ -1,4 +1,3 @@
-import type { KeyboardEvent } from "react";
 
 const TABBABLE = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])';
 // tabindex="-1" (a roving tabindex group's other members) is not a tab stop.
@@ -24,11 +23,14 @@ function isRendered(el: HTMLElement, root: HTMLElement) {
   return true;
 }
 
+/** The part of a (React or DOM) keydown event `trapTab` reads. */
+type TrapEvent = Pick<KeyboardEvent, "key" | "defaultPrevented" | "altKey" | "ctrlKey" | "metaKey" | "shiftKey" | "target" | "preventDefault"> & { currentTarget: HTMLElement };
+
 /**
  * Keydown handler for a modal popup: Tab and Shift+Tab wrap among its controls.
  * Base UI's focus guards move the focus back asynchronously, so fast Shift+Tab presses reached the page behind the dialog.
  */
-export function trapTab(e: KeyboardEvent<HTMLElement>) {
+export function trapTab(e: TrapEvent) {
   if (e.key !== "Tab" || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
   // A portaled popup (a select's list) inside the dialog bubbles here: it handles its own Tab.
   if (!e.currentTarget.contains(e.target as Node)) return;

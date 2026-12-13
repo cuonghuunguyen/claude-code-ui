@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { describe, expect, it } from "vitest";
 import { createListVersions, LIST_VERSIONS_KEPT } from "../src/list-versions.ts";
 

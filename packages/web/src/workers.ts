@@ -1,6 +1,6 @@
 // Orchestration links of a session for the agent map (and the Focus page, #306): its workers, its coordinator (docs/spec.md "Orchestration").
 import type { SessionListItem, SessionState } from "@claude-ui/protocol";
-import { shownState, type SessionView } from "./store.ts";
+import { tabState, type SessionView } from "./store.ts";
 
 export type WorkerRow = { id: string; name: string; title: string; state: SessionState };
 export type AgentLinks = { coordinator?: { id: string; title: string }; workers: WorkerRow[]; closed: WorkerRow[] };
@@ -9,7 +9,7 @@ export const NO_LINKS: AgentLinks = { workers: [], closed: [] };
 
 /** Live view state first (as the sidebar), else the list's; idle without a CLI process (list `live: false`) is closed. */
 export function workerState(s: SessionListItem, view?: SessionView): SessionState {
-  const st = shownState(view) ?? s.state;
+  const st = tabState(view) ?? s.state;
   return st === "idle" && s.live === false ? "closed" : st;
 }
 

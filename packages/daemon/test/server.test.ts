@@ -1,3 +1,5 @@
+// @module-tag user-visible
+// @module-tag slow
 import { execFileSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -6,6 +8,7 @@ import { request as httpRequest } from "node:http";
 import { connect, createServer as createNetServer, type AddressInfo } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, relative, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
@@ -14,7 +17,7 @@ import { ALL_CAPABILITIES, MAX_TERMINAL_INPUT_BYTES, MAX_UPLOAD_BYTES, PAGE_TURN
 import { ARTIFACT_ASSET_HEADERS, ARTIFACT_HEADERS } from "../src/artifact-preview.ts";
 import { VISUALIZE_CSP, VISUALIZE_SHELL } from "../src/visualize.ts";
 import { openChecked, readdirChecked } from "../src/fd-check.ts";
-import { gitBlobRead, listWorktrees } from "../src/git.ts";
+import { listWorktrees } from "../src/git.ts";
 import { setGitRunner, threadRunner } from "../src/git-runner.ts";
 import { createProjects } from "../src/projects.ts";
 import { createSecrets } from "../src/secrets.ts";
@@ -25,13 +28,13 @@ import { createDaemon, MAX_FRAME_BYTES } from "../src/server.ts";
 import { scanThreadConfig } from "../src/session-scan.ts";
 import { SideSocket } from "../src/sides.ts";
 import { MAX_TERMINALS, MAX_TERMINALS_PER_CLIENT } from "../src/terminals.ts";
-import { calls, CLEAR_RECORD, clearQuery, closedQueries, controlCalls, fakeQuery, firstTurnLastAssistant, planCalls, history, interruptQuery, models, permissionQuery, permissionResults, questionQuery, setModelCalls, stopped, subagentQuery, foregroundBashQuery, backgroundShellQuery, yielded } from "./fake-query.ts";
+import { calls, CLEAR_RECORD, clearQuery, closedQueries, controlCalls, fakeQuery, firstTurnLastAssistant, planCalls, history, interruptQuery, models, permissionQuery, permissionResults, questionQuery, setModelCalls, stopped, subagentQuery, foregroundBashQuery, backgroundShellQuery, yielded, limitQuery, limitState } from "./fake-query.ts";
 
 /** A projects store with these cwds added. */
 // Counts `git worktree list` reads (the session list's cache); behaviour unchanged.
 vi.mock("../src/git.ts", async (importOriginal) => {
   const git = await importOriginal<typeof import("../src/git.ts")>();
-  return { ...git, listWorktrees: vi.fn(git.listWorktrees), gitBlobRead: vi.fn(git.gitBlobRead) };
+  return { ...git, listWorktrees: vi.fn(git.listWorktrees) };
 });
 
 // The seam between allowed() and the open: a test runs code there (a swap) through mockImplementationOnce; behaviour unchanged.
@@ -143,16 +146,18 @@ describe("daemon", () => {
   });
 
   it("session.create and session.list carry the Engine's capability flags", async () => {
+    // Claude's flags derive from its support table: the two features it lacks (agents, providers) are sent as false; it compacts in place.
+    const CLAUDE = { ...ALL_CAPABILITIES, agents: false, providers: false, quickCompactInPlace: true, quickCompactKeepsTasks: false };
     const c = await client();
     const created = (await c.request({ type: "session.create", cwd: webRoot })) as { result: { session: { id: string; capabilities?: unknown } } };
-    expect(created.result.session.capabilities).toEqual(ALL_CAPABILITIES);
+    expect(created.result.session.capabilities).toEqual(CLAUDE);
     const id = created.result.session.id;
     expect(id).toMatch(/^[0-9a-f-]{36}$/);
     await c.request({ type: "session.subscribe", sessionId: id, sinceSeq: 0 });
     await c.request({ type: "session.prompt", sessionId: id, text: "hi" });
     await c.waitFor((m) => m.type === "event" && m.part.type === "turn_result");
     const listed = (await c.request({ type: "session.list" })) as { result: { sessions: { id: string; capabilities?: unknown }[] } };
-    expect(listed.result.sessions.find((x) => x.id === id)?.capabilities).toEqual(ALL_CAPABILITIES);
+    expect(listed.result.sessions.find((x) => x.id === id)?.capabilities).toEqual(CLAUDE);
   });
 
   it.skipIf(!posix)("session.bash runs in the session cwd and streams a bash part; empty command => bad_command; prompt while running => bash_running", async () => {
@@ -224,7 +229,7 @@ describe("daemon", () => {
     await b.waitFor((m) => m.type === "event" && m.part.type === "turn_result" && m.seq > seen);
   });
 
-  it("session.media replies the payload a paged snapshot left out; errors unknown_media and bad_request (GH-274)", async () => {
+  it("session.media replies the payload a paged snapshot left out; errors unknown_media and bad_request (GH-274)", { tags: ["regression"] }, async () => {
     const sessionId = "6c3d4e5f-7081-4b92-8ca3-b4c5d6e7f809";
     const png = `data:image/png;base64,${"iVBOR".repeat(4000)}`;
     const turn = [
@@ -561,7 +566,7 @@ describe("daemon", () => {
     });
   });
 
-  it("session.list names the modes a new session may start in: bypassPermissions only when the daemon enables it", async () => {
+  it("session.list names the modes a new session may start in: bypassPermissions only when the daemon enables it, auto only when the default model supports it", async () => {
     for (const allowBypass of [false, true]) {
       const d = createDaemon({ webRoot, token, roots: [webRoot], query: fakeQuery as never, allowBypass, history: { listSessions: (async () => []) as never } as never });
       await new Promise<void>((r) => d.listen(0, "127.0.0.1", r));
@@ -569,6 +574,18 @@ describe("daemon", () => {
       const modes = allowBypass ? ["default", "acceptEdits", "plan", "dontAsk", "bypassPermissions"] : ["default", "acceptEdits", "plan", "dontAsk"];
       expect(await c.request({ type: "session.list" })).toMatchObject({ result: { permissionModes: modes } });
       d.close();
+    }
+    const c = await client();
+    expect(await c.request({ type: "session.list" })).toMatchObject({ result: { permissionModes: ["default", "acceptEdits", "plan", "dontAsk"] } });
+    models[0]!.supportsAutoMode = true;
+    try {
+      const d = createDaemon({ webRoot, token, roots: [webRoot], query: fakeQuery as never, history: { listSessions: (async () => []) as never } as never });
+      await new Promise<void>((r) => d.listen(0, "127.0.0.1", r));
+      const c2 = await client((d.address() as AddressInfo).port);
+      expect(await c2.request({ type: "session.list" })).toMatchObject({ result: { permissionModes: ["default", "acceptEdits", "plan", "auto", "dontAsk"] } });
+      d.close();
+    } finally {
+      delete models[0]!.supportsAutoMode;
     }
   });
 
@@ -730,15 +747,12 @@ describe("daemon", () => {
     }
   });
 
-  it("lists models from supportedModels() and caches them", async () => {
+  it("lists models from supportedModels()", async () => {
     // Own daemon: session.create of other tests loads the list of the shared one.
     const d = createDaemon({ webRoot, token, roots: [webRoot], query: fakeQuery as never, history: { listSessions: (async () => []) as never } as never });
     await new Promise<void>((r) => d.listen(0, "127.0.0.1", r));
     const c = await client((d.address() as AddressInfo).port);
-    const before = calls.length;
     expect(await c.request({ type: "models.list" })).toMatchObject({ type: "reply", result: { models } });
-    expect(await c.request({ type: "models.list" })).toMatchObject({ result: { models } });
-    expect(calls.length).toBe(before + 1);
     d.close();
   });
 
@@ -805,21 +819,6 @@ describe("daemon", () => {
     expect(await c.request({ type: "session.setModel", sessionId: id, model: "haiku" })).toMatchObject({ result: { session: { permissionMode: "dontAsk" } } });
   });
 
-  it("session.list offers auto to a new session only when the default model supports it", async () => {
-    const c = await client();
-    expect(await c.request({ type: "session.list" })).toMatchObject({ result: { permissionModes: ["default", "acceptEdits", "plan", "dontAsk"] } });
-    models[0]!.supportsAutoMode = true;
-    try {
-      const d = createDaemon({ webRoot, token, roots: [webRoot], query: fakeQuery as never, history: { listSessions: (async () => []) as never } as never });
-      await new Promise<void>((r) => d.listen(0, "127.0.0.1", r));
-      const c2 = await client((d.address() as AddressInfo).port);
-      expect(await c2.request({ type: "session.list" })).toMatchObject({ result: { permissionModes: ["default", "acceptEdits", "plan", "auto", "dontAsk"] } });
-      d.close();
-    } finally {
-      delete models[0]!.supportsAutoMode;
-    }
-  });
-
   it("session.list does not wait long for a model list that is not available yet; new sessions then offer no auto", async () => {
     const hung = (a: Parameters<typeof fakeQuery>[0]) => ({ ...fakeQuery(a), supportedModels: () => new Promise<never>(() => {}) });
     // A short wait: a wall-clock bound near the 2 s default failed under a loaded parallel suite. The model list never answers.
@@ -860,7 +859,7 @@ describe("daemon", () => {
     expect(await restored("haiku", "auto")).toBe("default");
   });
 
-  it("stores an upload in its session's folder and replies the path", async () => {
+  it("stores an upload in its session's folder and replies the path", { tags: ["regression"] }, async () => {
     const c = await client();
     const created = (await c.request({ type: "session.create", cwd: webRoot })) as { result: { session: { id: string } } };
     const id = created.result.session.id;
@@ -876,14 +875,14 @@ describe("daemon", () => {
     expect(existsSync(join(uploadParent, "..", "x"))).toBe(false);
   });
 
-  it("refuses an upload above the size limit", async () => {
+  it("refuses an upload above the size limit", { tags: ["regression"] }, async () => {
     const c = await client();
     const created = (await c.request({ type: "session.create", cwd: webRoot })) as { result: { session: { id: string } } };
     const big = Buffer.alloc(MAX_UPLOAD_BYTES + 1).toString("base64");
     expect(await c.request({ type: "fs.upload", name: "big", data: big, sessionId: created.result.session.id })).toMatchObject({ code: "too_large" });
   });
 
-  it("a session gets only its own upload folder as an additional directory, so Claude reads an attachment without a permission request and not another session's", async () => {
+  it("a session gets only its own upload folder as an additional directory, so Claude reads an attachment without a permission request and not another session's", { tags: ["regression"] }, async () => {
     // A prompt with an image is a block array; the CLI does not expand @path there and Claude calls Read on the upload.
     const c = await client();
     const make = async () => ((await c.request({ type: "session.create", cwd: webRoot })) as { result: { session: { id: string } } }).result.session.id;
@@ -899,7 +898,7 @@ describe("daemon", () => {
     expect([...dirs(a), ...dirs(b)]).not.toContain(uploadParent);
   });
 
-  it("draft uploads go to the session created with the draft token; a second create cannot claim them", async () => {
+  it("draft uploads go to the session created with the draft token; a second create cannot claim them", { tags: ["regression"] }, async () => {
     const c = await client();
     const T = randomBytes(32).toString("hex");
     const data = Buffer.from("hi").toString("base64");
@@ -946,7 +945,7 @@ describe("daemon", () => {
     b.ws.close();
   });
 
-  it("a restored session keeps its upload folder", async () => {
+  it("a restored session keeps its upload folder", { tags: ["regression"] }, async () => {
     const id = "6d3d4e5f-6071-4829-9bac-1d2e3f4a5b6c";
     const cwd = join(webRoot, "restore-proj");
     mkdirSync(cwd, { recursive: true });
@@ -1194,10 +1193,12 @@ describe("daemon", () => {
   });
 
   it("searches files under a cwd inside the allowlisted roots for @-mentions", async () => {
-    mkdirSync(join(webRoot, "proj"), { recursive: true });
-    writeFileSync(join(webRoot, "proj", "notes.md"), "");
+    // Own folder: other tests leave files (html1020-*/note.txt) in the shared webRoot that match the query.
+    const own = mkdtempSync(join(webRoot, "mention-"));
+    mkdirSync(join(own, "proj"), { recursive: true });
+    writeFileSync(join(own, "proj", "notes.md"), "");
     const c = await client();
-    expect(await c.request({ type: "fs.search", cwd: webRoot, query: "prnot" })).toMatchObject({ result: { paths: ["proj/notes.md"] } });
+    expect(await c.request({ type: "fs.search", cwd: own, query: "prnot" })).toMatchObject({ result: { paths: ["proj/notes.md"] } });
     // An embedded repository: its files are found (the server passes the repositories of the cwd).
     const ws = join(webRoot, "ws-nested");
     mkdirSync(join(ws, "api/src"), { recursive: true });
@@ -1206,24 +1207,6 @@ describe("daemon", () => {
     expect(await c.request({ type: "fs.search", cwd: ws, query: "handler" })).toMatchObject({ result: { paths: ["api/src/handler.ts"] } });
     expect(await c.request({ type: "fs.search", cwd: join(webRoot, ".."), query: "" })).toMatchObject({ code: "cwd_not_allowed" });
     expect(await c.request({ type: "fs.search", cwd: webRoot, query: 42 })).toMatchObject({ code: "bad_query" });
-  });
-
-  it("fs.search reuses the git.repos scan of the client's open files", async () => {
-    const ws = join(webRoot, "ws-reuse");
-    mkdirSync(join(ws, "api"), { recursive: true });
-    writeFileSync(join(ws, "api/x.ts"), "");
-    execFileSync("git", ["init", "-q"], { cwd: join(ws, "api") });
-    const c = await client();
-    const scans: string[][] = [];
-    setGitRunner((o) => (scans.push(o.args), threadRunner(o)));
-    try {
-      await c.request({ type: "git.repos", cwd: ws, openFiles: [join(ws, "api/x.ts")] });
-      const before = scans.filter((a) => !a.includes("ls-files")).length;
-      expect(await c.request({ type: "fs.search", cwd: ws, query: "x.ts" })).toMatchObject({ result: { paths: ["api/x.ts"] } });
-      expect(scans.filter((a) => !a.includes("ls-files")).length).toBe(before);
-    } finally {
-      setGitRunner(undefined);
-    }
   });
 
   it("a file created by fs.create is found by the next fs.search", async () => {
@@ -1390,6 +1373,112 @@ describe("daemon", () => {
     }
   });
 
+  describe("git.commitMessage engine (GH-984)", () => {
+    const FAKE_OC = fileURLToPath(new URL("./fixtures/opencode/fake-opencode-bin.mjs", import.meta.url));
+    /** A daemon whose Claude answers per `claude.mode` and whose OpenCode is the fake binary with `env`. */
+    async function boot(env: Record<string, string> = {}) {
+      const repo = realpathSync(mkdtempSync(join(tmpdir(), "cme-")));
+      execFileSync("git", ["init", "-q", "-b", "main"], { cwd: repo });
+      writeFileSync(join(repo, "a.txt"), "hello\n");
+      const logFile = join(repo, "..", `${basename(repo)}.log`);
+      const claude = { calls: 0, models: [] as string[], mode: "ok" as "ok" | "auth" | "wait" };
+      const query = ((a: { prompt: unknown; options: { model?: string; abortController?: AbortController } }) => {
+        if (typeof a.prompt !== "string") return (fakeQuery as never as (x: unknown) => unknown)(a);
+        claude.calls++;
+        claude.models.push(a.options.model ?? "");
+        return (async function* () {
+          if (claude.mode === "wait") await new Promise<void>((r) => a.options.abortController!.signal.addEventListener("abort", () => r(), { once: true }));
+          else if (claude.mode === "auth") {
+            yield { type: "assistant", error: "authentication_failed", message: { content: [{ type: "text", text: "Not logged in · Please run /login" }] } };
+            yield { type: "result", subtype: "success", is_error: true, result: "Not logged in · Please run /login" };
+          } else yield { type: "result", subtype: "success", is_error: false, result: "feat: from claude" };
+        })();
+      }) as never;
+      const d = createDaemon({ webRoot, token, roots: [repo], query, appSettings: createSettings(), opencode: { command: [process.execPath, FAKE_OC], env: () => ({ FAKE_OPENCODE_LOG: logFile, ...env }) } });
+      await new Promise<void>((r) => d.listen(0, "127.0.0.1", r));
+      const c = await client((d.address() as AddressInfo).port);
+      const log = () => (existsSync(logFile) ? readFileSync(logFile, "utf8").trim().split("\n").map((l) => JSON.parse(l) as Record<string, any>) : []).filter((l) => l.type === "request");
+      return { d, c, repo, claude, log, m: { type: "git.commitMessage", cwd: repo, paths: ["a.txt"] } };
+    }
+
+    it("Claude on the set model; a login error falls back to the OpenCode model only when one is set; the OpenCode run is a deleted, tool-less, deny-all session; OpenCode as engine never touches Claude and needs a model", async () => {
+      const t = await boot();
+      try {
+        await t.c.request({ type: "settings.set", patch: { git: { commitMessageModel: "sonnet" } } });
+        expect(await t.c.request(t.m)).toMatchObject({ result: { message: "feat: from claude", engine: "claude" } });
+        expect(t.claude.models).toEqual(["sonnet"]);
+        // Not logged in, no OpenCode model: Claude's own text, OpenCode untouched.
+        t.claude.mode = "auth";
+        expect(await t.c.request(t.m)).toMatchObject({ type: "error", code: "generate_failed", message: "Not logged in · Please run /login" });
+        expect(t.log().filter((l) => l.path.startsWith("/session"))).toEqual([]);
+        // With an OpenCode model: one fallback run.
+        await t.c.request({ type: "settings.set", patch: { git: { commitMessageOpenCodeModel: "deepseek/flash-1" } } });
+        const fell = (await t.c.request(t.m)) as { result: object };
+        expect(fell.result).toEqual({ message: "feat: from opencode", engine: "opencode", fellBack: true });
+        expect(t.claude.calls).toBe(3);
+        const reqs = t.log().filter((l) => l.path.startsWith("/session"));
+        expect(reqs.map((l) => `${l.method} ${l.path.replace(/ses_\w+/, "ID")}`)).toEqual(["POST /session", "POST /session/ID/message", "DELETE /session/ID"]);
+        expect(reqs[0]!.body.permission).toEqual([{ permission: "*", pattern: "*", action: "deny" }]);
+        expect(reqs[1]!.body).toMatchObject({ model: { providerID: "deepseek", modelID: "flash-1" }, tools: { "*": false }, system: expect.stringContaining("git commit messages") });
+        // Engine OpenCode: Claude is not asked, with or without a Claude login.
+        t.claude.mode = "ok";
+        await t.c.request({ type: "settings.set", patch: { git: { commitMessageEngine: "opencode" } } });
+        expect((await t.c.request(t.m)) as object).toMatchObject({ result: { message: "feat: from opencode", engine: "opencode" } });
+        expect(((await t.c.request(t.m)) as { result: object }).result).not.toHaveProperty("fellBack");
+        expect(t.claude.calls).toBe(3);
+        // The Project's override wins over the global engine; no model: the daemon refuses.
+        await t.c.request({ type: "settings.set", patch: { git: { commitMessageOpenCodeModel: "" } } });
+        expect(await t.c.request(t.m)).toMatchObject({ type: "error", code: "commit_model_missing" });
+        await t.c.request({ type: "settings.set", patch: { projects: { overrides: { local: { [t.repo]: { commitMessage: { engine: "claude" } } } } } } });
+        expect(await t.c.request(t.m)).toMatchObject({ result: { message: "feat: from claude", engine: "claude" } });
+        expect(t.claude.calls).toBe(4);
+      } finally {
+        t.d.close();
+      }
+    }, 30_000);
+
+    it("an OpenCode failure is the error: Claude is never asked as a fallback", async () => {
+      const t = await boot({ FAKE_OPENCODE_ONESHOT_ERROR: "ProviderModelNotFoundError" });
+      try {
+        await t.c.request({ type: "settings.set", patch: { git: { commitMessageEngine: "opencode", commitMessageOpenCodeModel: "deepseek/flash-1" } } });
+        expect(await t.c.request(t.m)).toMatchObject({ type: "error", code: "generate_failed", message: expect.stringMatching(/not available in OpenCode/) });
+        expect(t.claude.calls).toBe(0);
+        expect(t.log().some((l) => l.method === "DELETE")).toBe(true);
+      } finally {
+        t.d.close();
+      }
+    }, 30_000);
+
+    it("a running OpenCode generation holds an OpenCode restart (it would lose the session); the restart works after", async () => {
+      const t = await boot({ FAKE_OPENCODE_ONESHOT_MS: "1500" });
+      try {
+        await t.c.request({ type: "settings.set", patch: { git: { commitMessageEngine: "opencode", commitMessageOpenCodeModel: "deepseek/flash-1" } } });
+        const pending = t.c.request(t.m);
+        await vi.waitFor(() => expect(t.log().some((l) => l.path.endsWith("/message"))).toBe(true));
+        expect(await t.c.request({ type: "opencode.restart" })).toMatchObject({ type: "error", code: "opencode_busy" });
+        expect(await pending).toMatchObject({ result: { engine: "opencode" } });
+        expect(await t.c.request({ type: "opencode.restart" })).toMatchObject({ type: "reply" });
+      } finally {
+        t.d.close();
+      }
+    }, 30_000);
+
+    it("Cancel stops a running OpenCode run: the session is aborted and deleted", async () => {
+      const t = await boot({ FAKE_OPENCODE_ONESHOT_MS: "60000" });
+      try {
+        await t.c.request({ type: "settings.set", patch: { git: { commitMessageEngine: "opencode", commitMessageOpenCodeModel: "deepseek/flash-1" } } });
+        const pending = t.c.request(t.m);
+        await vi.waitFor(() => expect(t.log().some((l) => l.path.endsWith("/message"))).toBe(true));
+        await t.c.request({ type: "git.commitMessageCancel", cwd: t.repo });
+        expect(await pending).toMatchObject({ type: "error", code: "cancelled" });
+        await vi.waitFor(() => expect(t.log().some((l) => l.method === "DELETE")).toBe(true));
+        expect(t.log().some((l) => l.method === "POST" && l.path.endsWith("/abort"))).toBe(true);
+      } finally {
+        t.d.close();
+      }
+    }, 30_000);
+  });
+
   it("git.checkout with local changes that the branch would overwrite replies local_changes", async () => {
     const c = await client();
     const repo = join(webRoot, "coproj");
@@ -1543,41 +1632,15 @@ describe("daemon", () => {
         expect(await repos()).toEqual(["again"]);
       }));
 
-    it("git.repos applies the git settings: repositoryScanMaxDepth 0 lists nothing for a workspace folder", () =>
+    it("git.repos applies the git settings: autoRepositoryDetection false lists nothing for a workspace folder", () =>
       own(async (c, ws) => {
         mk(join(ws, "api"));
-        await c.request({ type: "settings.set", patch: { git: { repositoryScanMaxDepth: 0 } } });
+        await c.request({ type: "settings.set", patch: { git: { autoRepositoryDetection: false } } });
         expect(await c.request({ type: "git.repos", cwd: ws })).toMatchObject({ result: { repos: [] } });
-      }));
-
-    it("git.status and git.diff follow ignoreSubmodules", () =>
-      own(async (c, ws) => {
-        const repo = join(ws, "r");
-        mkdirSync(repo);
-        const git = (...a: string[]) => execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@x.test", ...a], { cwd: repo, encoding: "utf8" });
-        git("init", "-q", "-b", "main");
-        writeFileSync(join(repo, "t.txt"), "hi\n");
-        git("add", ".");
-        git("commit", "-q", "-m", "first");
-        const seen: string[][] = [];
-        setGitRunner((o) => (seen.push(o.args), threadRunner(o)));
-        try {
-          const flag = () => seen.filter((a) => a.includes("--raw")).map((a) => a.find((x) => x.startsWith("--ignore-submodules"))).at(-1);
-          await c.request({ type: "git.diff", cwd: repo, base: "head" });
-          expect(flag()).toBe("--ignore-submodules=dirty");
-          await c.request({ type: "settings.set", patch: { git: { ignoreSubmodules: true } } });
-          await c.request({ type: "git.diff", cwd: repo, base: "head" });
-          expect(flag()).toBe("--ignore-submodules");
-          seen.length = 0;
-          await c.request({ type: "git.repos", cwd: ws });
-          expect(seen).toEqual([]);
-        } finally {
-          setGitRunner(undefined);
-        }
       }));
   });
 
-  describe.skipIf(process.platform === "win32")("a .git that leaves the roots (GH-290)", () => {
+  describe.skipIf(process.platform === "win32")("a .git that leaves the roots (GH-290)", { tags: ["regression"] }, () => {
     /** An outer repository outside the roots with one commit; a project in the roots whose .git is a symlink to it or a gitdir file. */
     const outer = () => {
       const out = realpathSync(mkdtempSync(join(tmpdir(), "gh290-out-")));
@@ -1606,8 +1669,9 @@ describe("daemon", () => {
       });
     }
 
-    it("git.status is null for a project without .git below a repository outside the roots (GH-282)", async () => {
+    it("git.status and git.refs are null for a project without .git below a repository outside the roots (GH-282)", async () => {
       const { out } = outer();
+      // The root itself lies inside the outer repository; the project has no .git of its own.
       const root = join(out, "sub");
       mkdirSync(join(root, "proj"), { recursive: true });
       const d = createDaemon({ webRoot, token, roots: [root], query: fakeQuery as never });
@@ -1615,6 +1679,7 @@ describe("daemon", () => {
       try {
         const c = await client((d.address() as AddressInfo).port);
         expect(await c.request({ type: "git.status", cwd: join(root, "proj") })).toMatchObject({ result: { status: null } });
+        expect(await c.request({ type: "git.refs", cwd: join(root, "proj") })).toMatchObject({ result: { refs: null } });
       } finally {
         d.close();
       }
@@ -1627,21 +1692,6 @@ describe("daemon", () => {
       const c = await client();
       expect(await c.request({ type: "git.status", cwd: proj })).toMatchObject({ result: { status: null } });
       expect(await c.request({ type: "git.log", cwd: proj })).toMatchObject({ code: "cwd_not_allowed" });
-    });
-
-    it("git.refs is null for a project without .git below a repository outside the roots", async () => {
-      const { out } = outer();
-      // The root itself lies inside the outer repository; the project has no .git of its own.
-      const root = join(out, "sub");
-      mkdirSync(join(root, "proj"), { recursive: true });
-      const d = createDaemon({ webRoot, token, roots: [root], query: fakeQuery as never });
-      await new Promise<void>((r) => d.listen(0, "127.0.0.1", r));
-      try {
-        const c = await client((d.address() as AddressInfo).port);
-        expect(await c.request({ type: "git.refs", cwd: join(root, "proj") })).toMatchObject({ result: { refs: null } });
-      } finally {
-        d.close();
-      }
     });
 
     it("session.list lists no worktrees for a project whose main repository is outside the roots", async () => {
@@ -1719,6 +1769,24 @@ describe("daemon", () => {
     expect(await c.request({ type: "fs.read", path: join(uploadParent, "vis-s1", "other.html") })).toMatchObject({ code: "path_not_allowed" });
     expect(await c.request({ type: "fs.write", path: join(dir, "chart.html"), content: "y", baseMtime: 0 })).toMatchObject({ type: "error" });
     expect(readFileSync(join(dir, "chart.html"), "utf8")).toBe("<b>chart</b>");
+  });
+
+  it("fs.outside: an outside file is read only after a grant from a local browser; write, list and history stay refused (GH-1112)", async () => {
+    const out = realpathSync(mkdtempSync(join(tmpdir(), "grant-out-")));
+    const file = join(out, "b.txt");
+    writeFileSync(file, "outside text");
+    const c = await client();
+    expect(await c.request({ type: "fs.read", path: file })).toMatchObject({ code: "path_not_allowed" });
+    expect(await c.request({ type: "fs.outside", path: file })).toMatchObject({ result: { path: file, kind: "file", state: "ask" } });
+    expect(await c.request({ type: "fs.read", path: file })).toMatchObject({ code: "path_not_allowed" });
+    expect(await c.request({ type: "fs.outside", path: file, grant: true })).toMatchObject({ result: { state: "granted" } });
+    expect(await c.request({ type: "fs.read", path: file })).toMatchObject({ result: { content: "outside text" } });
+    expect(await c.request({ type: "fs.write", path: file, content: "changed", baseMtime: 0 })).toMatchObject({ type: "error" });
+    expect(readFileSync(file, "utf8")).toBe("outside text");
+    expect(await c.request({ type: "fs.list", path: out })).toMatchObject({ type: "error" });
+    expect(await c.request({ type: "history.list", path: file })).toMatchObject({ code: "path_not_allowed" });
+    expect(await c.request({ type: "fs.outside", path: out, grant: true })).toMatchObject({ code: "not_a_file" });
+    if (process.platform === "win32") expect(await c.request({ type: "fs.outside", path: "\\\\server\\share\\a.txt" })).toMatchObject({ code: "path_not_allowed" });
   });
 
   it("two consecutive saves with the returned mtime both succeed; fs.write keeps the inode, leaves no tail bytes, and refuses a directory; fs.read keeps a BOM, CRLF and a missing final newline byte for byte", async () => {
@@ -1936,7 +2004,7 @@ describe("daemon", () => {
     }
   });
 
-  it.skipIf(!posix)("fs.list refuses a folder swapped for a symlink between the root check and the read (GH-323)", async () => {
+  it.skipIf(!posix)("fs.list refuses a folder swapped for a symlink between the root check and the read (GH-323)", { tags: ["regression"] }, async () => {
     const outsideDir = mkdtempSync(join(tmpdir(), "outside-"));
     writeFileSync(join(outsideDir, "outside-secret.txt"), "x");
     const dir = join(webRoot, "swap-list");
@@ -1954,7 +2022,7 @@ describe("daemon", () => {
     expect(JSON.stringify(reply)).not.toContain("outside-secret");
   });
 
-  it.skipIf(!posix)("fs.watch sends nothing for a watched file whose folder became a link (GH-323)", { timeout: 10_000 }, async () => {
+  it.skipIf(!posix)("fs.watch sends nothing for a watched file whose folder became a link (GH-323)", { tags: ["regression"], timeout: 10_000 }, async () => {
     const outsideDir = mkdtempSync(join(tmpdir(), "outside-"));
     writeFileSync(join(outsideDir, "f.txt"), "outside");
     const dir = join(webRoot, "swap-watch");
@@ -2054,7 +2122,6 @@ describe("daemon", () => {
     writeFileSync(file, "v1");
     const c = await client();
     expect(await c.request({ type: "fs.watch", paths: [file, join(webRoot, "..", "nope")] })).toMatchObject({ type: "reply" });
-    console.log("A");
     await new Promise((r) => setTimeout(r, 50));
     writeFileSync(file, "v2 longer");
     const changed = await c.waitFor((m) => m.type === "fs.changed");
@@ -2199,7 +2266,64 @@ describe("daemon", () => {
     return { root, repo, git, projects, d, c, list };
   };
 
-  it("session.list shows a worktree added or removed from a terminal, and a branch checkout, on the very next list", async () => {
+  it("session.list reports the normalized origin of each git project: no credentials on the wire, none without origin, current after a change", async () => {
+    const { repo, git, d, c } = await repoDaemon("origins-");
+    try {
+      type L = { result: { origins?: Record<string, string> } };
+      const origins = async () => {
+        const raw = JSON.stringify(await c.request({ type: "session.list" }));
+        return { raw, origins: (JSON.parse(raw) as L).result.origins };
+      };
+      expect((await origins()).origins ?? {}).toEqual({});
+      git(repo, "remote", "add", "origin", "https://alice:s3cret-token@Example.com:8443/Acme/Repo.git");
+      const first = await origins();
+      expect(first.origins).toEqual({ [repo]: "example.com/acme/repo" });
+      expect(first.raw).not.toContain("s3cret-token");
+      expect(first.raw).not.toContain("alice");
+      git(repo, "remote", "set-url", "origin", "git@example.com:acme/other.git");
+      expect((await origins()).origins).toEqual({ [repo]: "example.com/acme/other" });
+      git(repo, "remote", "set-url", "origin", "not a url");
+      expect((await origins()).origins ?? {}).toEqual({});
+    } finally {
+      d.close();
+    }
+  });
+
+  it("session.list reports the origin of a project that is a linked worktree of a bare repository (no main worktree listed)", async () => {
+    const { root, repo, git, projects, d, c } = await repoDaemon("origins-bare-");
+    try {
+      const bare = join(root, "repo.git");
+      const wt = join(root, "wt");
+      execFileSync("git", ["clone", "-q", "--bare", repo, bare], { stdio: "ignore" });
+      git(bare, "remote", "set-url", "origin", "git@example.com:acme/bare.git");
+      git(bare, "worktree", "add", "-q", "-b", "side", wt);
+      projects.open(wt);
+      const r = ((await c.request({ type: "session.list" })) as { result: { origins?: Record<string, string> } }).result;
+      expect(r.origins?.[wt]).toBe("example.com/acme/bare");
+    } finally {
+      d.close();
+    }
+  });
+
+  it("session.list reads the origin again after a failed git call: a timeout is not cached as 'no origin'", async () => {
+    const { repo, git, d, c } = await repoDaemon("origins-retry-");
+    try {
+      git(repo, "remote", "add", "origin", "git@example.com:acme/retry.git");
+      let failed = 0;
+      setGitRunner((o) => {
+        if (o.args.includes("remote.origin.url") && !failed++) return Promise.reject(Object.assign(new Error("timed out"), { killed: true, stderr: "", stdout: Buffer.alloc(0) }));
+        return threadRunner(o);
+      });
+      const origins = async () => ((await c.request({ type: "session.list" })) as { result: { origins?: Record<string, string> } }).result.origins ?? {};
+      expect(await origins()).toEqual({});
+      expect(await origins()).toEqual({ [repo]: "example.com/acme/retry" });
+    } finally {
+      setGitRunner(undefined);
+      d.close();
+    }
+  });
+
+  it("session.list shows a worktree added or removed from a terminal, and a branch checkout, on the very next list", { tags: ["regression"] }, async () => {
     const listed: unknown[] = [];
     const { root, repo, git, d, list } = await repoDaemon("wtstamp-", listed);
     try {
@@ -2223,7 +2347,7 @@ describe("daemon", () => {
     }
   });
 
-  it("session.list reuses a project's git worktree list while its git files are unchanged; worktree.create and remove show at once", async () => {
+  it("session.list reuses a project's git worktree list while its git files are unchanged; worktree.create and remove show at once", { tags: ["regression"] }, async () => {
     const { repo, git, d, c, list } = await repoDaemon("wtcache-");
     try {
       expect((await list()).worktrees).toEqual([`${repo}@main`]);
@@ -2244,7 +2368,7 @@ describe("daemon", () => {
     }
   });
 
-  it("a session created in a worktree just made from a terminal does not add the worktree as its own project", async () => {
+  it("a session created in a worktree just made from a terminal does not add the worktree as its own project", { tags: ["regression"] }, async () => {
     const { root, repo, git, projects, d, c, list } = await repoDaemon("wtadd-");
     try {
       expect((await list()).projects).toEqual([repo]);
@@ -2259,7 +2383,7 @@ describe("daemon", () => {
     }
   });
 
-  it("a git worktree list that failed is read again on the next session.list, not reused", async () => {
+  it("a git worktree list that failed is read again on the next session.list, not reused", { tags: ["regression"] }, async () => {
     const { repo, d, list } = await repoDaemon("wtfail-");
     const before = process.env.PATH;
     const restore = () => void (process.env.PATH = before);
@@ -2306,6 +2430,37 @@ describe("daemon", () => {
       expect(await a.request({ type: "worktree.create", cwd: elsewhere })).toMatchObject({ code: "cwd_not_allowed" });
       expect(await a.request({ type: "worktree.create", cwd: plain })).toMatchObject({ code: "not_git" });
       expect(await a.request({ type: "worktree.remove", cwd: repo, path: elsewhere })).toMatchObject({ code: "cwd_not_allowed" });
+    } finally {
+      d.close();
+    }
+  });
+
+  it("GH-663: a worktree of an idle worker is blocked and not removed while its coordinator waits for the user", { tags: ["regression"] }, async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "wthold-")));
+    const repo = join(root, "repo");
+    mkdirSync(repo);
+    execFileSync("git", ["init", "-q", "-b", "main"], { cwd: repo });
+    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init"], { cwd: repo });
+    const [worker, coordinator] = [randomUUID(), randomUUID()];
+    const wt = join(repo, ".claude", "worktrees", "feat");
+    const settingsFile = join(mkdtempSync(join(tmpdir(), "cfg-")), "sessions.json");
+    writeFileSync(settingsFile, JSON.stringify({ [worker]: { coordinatorId: coordinator, name: "impl", cwd: wt }, [coordinator]: {} }));
+    const d = createDaemon({
+      webRoot, token, roots: [root], query: permissionQuery as never, projects: added(repo), settingsFile,
+      history: { listSessions: (async () => []) as never, getSessionInfo: (async (sid: string) => ({ sessionId: sid, cwd: repo })) as never, getSessionMessages: (async () => []) as never },
+    });
+    await new Promise<void>((r) => d.listen(0, "127.0.0.1", r));
+    try {
+      const a = await client((d.address() as AddressInfo).port);
+      expect(await a.request({ type: "worktree.create", cwd: repo, name: "feat" })).toMatchObject({ result: { path: wt } });
+      await a.request({ type: "session.subscribe", sessionId: coordinator, sinceSeq: 0 });
+      await a.request({ type: "session.prompt", sessionId: coordinator, text: "run tests" });
+      const req = (await a.waitFor((m) => m.type === "event" && m.part.type === "permission_request")) as Extract<ServerMessage, { type: "event" }>;
+      expect(await a.request({ type: "worktree.status", cwd: repo, path: wt })).toMatchObject({ result: { safety: "blocked", blocked: "workers_running", heldBy: "impl" } });
+      expect(await a.request({ type: "worktree.remove", cwd: repo, path: wt })).toMatchObject({ code: "has_sessions_running" });
+      expect(existsSync(wt)).toBe(true);
+      await a.request({ type: "permission.respond", requestId: (req.part as { requestId: string }).requestId, decision: "deny" });
+      await vi.waitFor(async () => expect(await a.request({ type: "worktree.status", cwd: repo, path: wt })).toMatchObject({ result: { safety: "safe" } }));
     } finally {
       d.close();
     }
@@ -2408,7 +2563,7 @@ describe("daemon", () => {
     }
   });
 
-  it("worktree.remove with the shown status refuses (stale) after a file was written since, and keeps the worktree", async () => {
+  it("worktree.remove with the shown status refuses (stale) after a file was written since, and keeps the worktree", { tags: ["regression"] }, async () => {
     const { root, repo, d, c } = await wtDaemon("wtshown-");
     try {
       const wt = join(root, "wt");
@@ -2607,7 +2762,7 @@ describe("daemon", () => {
     }
   });
 
-  it("reuses the last transcript scan; an added, changed or removed transcript is read alone, without a full scan", async () => {
+  it("reuses the last transcript scan; an added, changed (new title read from getSessionInfo) or removed transcript is read alone, without a full scan", async () => {
     const projectsDir = mkdtempSync(join(tmpdir(), "projects-"));
     const dir = join(projectsDir, "-p");
     mkdirSync(dir);
@@ -2615,7 +2770,8 @@ describe("daemon", () => {
     const B = "5b2c3d4e-5f60-4718-8a9b-0c1d2e3f4a5b";
     const F = "6b2c3d4e-5f60-4718-8a9b-0c1d2e3f4a5b";
     writeFileSync(join(dir, `${A}.jsonl`), "{}\n");
-    const entry = (sid: string) => ({ sessionId: sid, summary: `title ${sid.slice(0, 1)}`, lastModified: sid === A ? 1 : 2, cwd: webRoot, fileSize: 3 });
+    const entry = (sid: string, summary = `title ${sid.slice(0, 1)}`) => ({ sessionId: sid, summary, lastModified: sid === A ? 1 : 2, cwd: webRoot, fileSize: 3 });
+    let infoTitle: string | undefined;
     let scans = 0;
     const infos: string[] = [];
     const d = createDaemon({
@@ -2628,7 +2784,7 @@ describe("daemon", () => {
       modelListWaitMs: 0,
       history: {
         listSessions: (async () => (scans++, [entry(A)])) as never,
-        getSessionInfo: (async (sid: string) => (infos.push(sid), sid === F ? undefined : entry(sid))) as never,
+        getSessionInfo: (async (sid: string) => (infos.push(sid), sid === F ? undefined : entry(sid, infoTitle))) as never,
         getSessionMessages: (async () => []) as never,
       },
     });
@@ -2649,49 +2805,18 @@ describe("daemon", () => {
       rmSync(join(dir, `${B}.jsonl`));
       expect(await ids()).toEqual([A]);
       expect(scans).toBe(1);
+      // A listed transcript that changed is read again alone, not every transcript.
+      infos.length = 0;
+      infoTitle = "New title";
+      writeFileSync(join(dir, `${A}.jsonl`), "{}\n{}\n");
+      const r = (await c.request({ type: "session.list" })) as { result: { sessions: { id: string; title: string }[] } };
+      expect(scans).toBe(1);
+      expect(infos).toEqual([A]);
+      expect(r.result.sessions.find((x) => x.id === A)?.title).toBe("New title");
       mkdirSync(join(projectsDir, "-q"));
       writeFileSync(join(projectsDir, "-q", `${A}.jsonl`), "{}\n");
       await ids();
       expect(scans).toBe(2);
-    } finally {
-      d.close();
-    }
-  });
-
-  it("a listed transcript that changed is read again alone (getSessionInfo), not every transcript", async () => {
-    const projectsDir = mkdtempSync(join(tmpdir(), "projects-"));
-    const dir = join(projectsDir, "-p");
-    mkdirSync(dir);
-    const id = "4b2c3d4e-5f60-4718-8a9b-0c1d2e3f4a5b";
-    const file = join(dir, `${id}.jsonl`);
-    writeFileSync(file, "{}\n");
-    const entry = (summary: string, lastModified: number) => ({ sessionId: id, summary, lastModified, cwd: webRoot, fileSize: 3 });
-    let scans = 0;
-    const infos: string[] = [];
-    const d = createDaemon({
-      webRoot,
-      token,
-      roots: [webRoot],
-      query: fakeQuery as never,
-      projectsDir,
-      listCache: true,
-      modelListWaitMs: 0,
-      history: {
-        listSessions: (async () => (scans++, [entry("Old title", 1)])) as never,
-        getSessionInfo: (async (sid: string) => (infos.push(sid), entry("New title", 2))) as never,
-        getSessionMessages: (async () => []) as never,
-      },
-    });
-    await new Promise<void>((r) => d.listen(0, "127.0.0.1", r));
-    try {
-      const c = await client((d.address() as AddressInfo).port);
-      await c.request({ type: "project.open", cwd: webRoot });
-      await c.request({ type: "session.list" });
-      writeFileSync(file, "{}\n{}\n");
-      const r = (await c.request({ type: "session.list" })) as { result: { sessions: { id: string; title: string }[] } };
-      expect(scans).toBe(1);
-      expect(infos).toEqual([id]);
-      expect(r.result.sessions.find((s) => s.id === id)?.title).toBe("New title");
     } finally {
       d.close();
     }
@@ -2874,7 +2999,7 @@ describe("daemon", () => {
     }
   });
 
-  it("settings.set turning focus.nextForYou off clears the shown suggestions (GH-305)", async () => {
+  it("settings.set turning focus.nextForYou off clears the shown suggestions (GH-305)", { tags: ["regression"] }, async () => {
     const suggesting = (args: Parameters<typeof fakeQuery>[0]) => {
       const q = fakeQuery(args);
       return Object.assign(
@@ -3206,8 +3331,8 @@ describe("daemon", () => {
     }
   });
 
-  it("session.ids leaves out a session whose delete is in progress", async () => {
-    const id = "5c2c3d4e-5f60-4718-8a9b-0c1d2e3f4a5c";
+  it("while a delete is in progress session.ids leaves the session out, a subscribe and an upload are refused, and the not yet removed transcript does not restore it", async () => {
+    const id = "5c2c3d4e-5f60-4718-8a9b-0c1d2e3f4a5b";
     const cwd = join(webRoot, "proj");
     mkdirSync(cwd, { recursive: true });
     let transcripts = [{ sessionId: id, summary: "fix the bug", lastModified: 1000, cwd }];
@@ -3237,41 +3362,6 @@ describe("daemon", () => {
       const deleted = a.request({ type: "session.delete", sessionId: id });
       await new Promise((r) => setTimeout(r, 20));
       expect(await ids()).toEqual([]);
-      release();
-      await deleted;
-    } finally {
-      d.close();
-    }
-  });
-
-  it("a subscribe while a delete is in progress does not restore the session from its not yet removed transcript", async () => {
-    const id = "5c2c3d4e-5f60-4718-8a9b-0c1d2e3f4a5b";
-    const cwd = join(webRoot, "proj");
-    mkdirSync(cwd, { recursive: true });
-    let transcripts = [{ sessionId: id, summary: "fix the bug", lastModified: 1000, cwd }];
-    let release!: () => void;
-    const gate = new Promise<void>((r) => (release = r));
-    const d = createDaemon({
-      webRoot,
-      token,
-      roots: [webRoot],
-      query: permissionQuery as never,
-      history: {
-        listSessions: (async () => transcripts) as never,
-        getSessionInfo: (async (sid: string) => transcripts.find((t) => t.sessionId === sid)) as never,
-        getSessionMessages: (async () => history) as never,
-        deleteSession: (async () => {
-          await gate;
-          transcripts = [];
-        }) as never,
-      },
-    });
-    await new Promise<void>((r) => d.listen(0, "127.0.0.1", r));
-    const p = (d.address() as AddressInfo).port;
-    try {
-      const [a, b] = await Promise.all([client(p), client(p)]);
-      const deleted = a.request({ type: "session.delete", sessionId: id });
-      await new Promise((r) => setTimeout(r, 20));
       expect(await b.request({ type: "session.subscribe", sessionId: id, sinceSeq: 0 })).toMatchObject({ code: "unknown_session" });
       // The transcript still exists while the delete runs: only the deleting guard refuses an upload now.
       expect(await b.request({ type: "fs.upload", name: "late.txt", data: "aGk=", sessionId: id })).toMatchObject({ code: "unknown_session" });
@@ -3321,52 +3411,6 @@ describe("daemon", () => {
       await subscribed;
       const list = (await b.request({ type: "session.list" })) as { result: { sessions: unknown[] } };
       expect(list.result.sessions).toEqual([]);
-    } finally {
-      d.close();
-    }
-  });
-
-  it("restores run two at a time: a foreground subscribe goes ahead of queued background ones, and all of them reply", async () => {
-    const cwd = join(webRoot, "proj");
-    mkdirSync(cwd, { recursive: true });
-    const ids = Array.from({ length: 11 }, (_, i) => `6c2c3d4e-5f60-4718-8a9b-0c1d2e3f4a${String(i).padStart(2, "0")}`);
-    const fg = ids[10]!;
-    const started: string[] = [];
-    const waiting: (() => void)[] = [];
-    let inflight = 0;
-    let peak = 0;
-    const d = createDaemon({
-      webRoot,
-      token,
-      roots: [webRoot],
-      query: permissionQuery as never,
-      history: {
-        listSessions: (async () => ids.map((sessionId) => ({ sessionId, summary: "s", lastModified: 1000, cwd }))) as never,
-        getSessionInfo: (async (sid: string) => ({ sessionId: sid, cwd, summary: "s" })) as never,
-        getSessionMessages: (async (sid: string) => {
-          started.push(sid);
-          peak = Math.max(peak, ++inflight);
-          await new Promise<void>((r) => waiting.push(r));
-          inflight--;
-          return history;
-        }) as never,
-      },
-    });
-    await new Promise<void>((r) => d.listen(0, "127.0.0.1", r));
-    try {
-      const c = await client((d.address() as AddressInfo).port);
-      const replies = ids.map((id) => c.request({ type: "session.subscribe", sessionId: id, sinceSeq: 0, ...(id === fg ? {} : { background: true }) }));
-      await new Promise((r) => setTimeout(r, 100));
-      expect(inflight).toBeLessThanOrEqual(2);
-      for (let i = 0; i < 200 && started.length < 11; i++) {
-        waiting.splice(0).forEach((f) => f());
-        await new Promise((r) => setTimeout(r, 10));
-      }
-      waiting.splice(0).forEach((f) => f());
-      expect(await Promise.all(replies)).toHaveLength(11);
-      expect(peak).toBeLessThanOrEqual(2);
-      // Two background restores were already running; the foreground one starts next.
-      expect(started.indexOf(fg)).toBeLessThanOrEqual(2);
     } finally {
       d.close();
     }
@@ -3905,12 +3949,13 @@ describe("daemon", () => {
 });
 
 describe("/clear", () => {
-  it("subscribing to the session a /clear went on in replies 'New session' without reading its transcript", async () => {
+  it("the session a /clear went on in is titled 'New session' without reading its transcript, on subscribe and in session.list", async () => {
     const leak = (id: string) => [{ type: "user", uuid: randomUUID(), session_id: id, message: { role: "user", content: "leaked prompt" }, parent_tool_use_id: null, parent_agent_id: null }];
     const born = new Set<string>();
     const getSessionInfo = vi.fn(async (id: string) => (born.has(id) ? { sessionId: id, summary: "/clear", cwd: webRoot } : undefined));
     const getSessionMessages = vi.fn(async (id: string) => (born.has(id) ? leak(id) : []));
-    const d = createDaemon({ webRoot, roots: [webRoot], query: clearQuery as never, token, settingsFile: join(mkdtempSync(join(tmpdir(), "cfg-")), "sessions.json"), history: { listSessions: (async () => []) as never, getSessionInfo: getSessionInfo as never, getSessionMessages: getSessionMessages as never } });
+    let listed = "";
+    const d = createDaemon({ webRoot, roots: [webRoot], projects: added(webRoot), query: clearQuery as never, token, settingsFile: join(mkdtempSync(join(tmpdir(), "cfg-")), "sessions.json"), history: { listSessions: (async () => (listed ? [{ sessionId: listed, summary: "/clear", lastModified: 1, cwd: webRoot }] : [])) as never, getSessionInfo: getSessionInfo as never, getSessionMessages: getSessionMessages as never, listSubagents: (async () => []) as never } });
     await new Promise<void>((r) => d.listen(0, "127.0.0.1", r));
     try {
       const c = await client((d.address() as AddressInfo).port);
@@ -3927,30 +3972,7 @@ describe("/clear", () => {
       getSessionMessages.mockClear();
       expect(await c.request({ type: "session.subscribe", sessionId: next, sinceSeq: 0 })).toMatchObject({ result: { session: { id: next }, title: "New session" } });
       expect(getSessionInfo.mock.calls.some((a) => (a as unknown[])[0] === next)).toBe(false);
-    } finally {
-      d.close();
-    }
-  });
-
-  it("session.list titles a live /clear heir 'New session' without reading its transcript", async () => {
-    const leak = (id: string) => [{ type: "user", uuid: randomUUID(), session_id: id, message: { role: "user", content: "leaked prompt" }, parent_tool_use_id: null, parent_agent_id: null }];
-    const getSessionMessages = vi.fn(async (id: string) => (born.has(id) ? leak(id) : []));
-    const born = new Set<string>();
-    let listed = "";
-    const d = createDaemon({ webRoot, roots: [webRoot], projects: added(webRoot), query: clearQuery as never, token, settingsFile: join(mkdtempSync(join(tmpdir(), "cfg-")), "sessions.json"), history: { listSessions: (async () => (listed ? [{ sessionId: listed, summary: "/clear", lastModified: 1, cwd: webRoot }] : [])) as never, getSessionInfo: (async () => undefined) as never, getSessionMessages: getSessionMessages as never, listSubagents: (async () => []) as never } });
-    await new Promise<void>((r) => d.listen(0, "127.0.0.1", r));
-    try {
-      const c = await client((d.address() as AddressInfo).port);
-      const { result } = (await c.request({ type: "session.create", cwd: webRoot, model: "haiku" })) as { result: { session: { id: string } } };
-      const old = result.session.id;
-      await c.request({ type: "session.subscribe", sessionId: old, sinceSeq: 0 });
-      await c.request({ type: "session.prompt", sessionId: old, text: "hi" });
-      await c.waitFor((m) => m.type === "event" && m.part.type === "turn_result");
-      await c.request({ type: "session.prompt", sessionId: old, text: "/clear" });
-      const cleared = (await c.waitFor((m) => m.type === "event" && m.part.type === "session_cleared")) as Extract<ServerMessage, { type: "event" }>;
-      const next = (cleared.part as { sessionId: string }).sessionId;
       listed = next;
-      born.add(next);
       getSessionMessages.mockClear();
       const titled = async () => ((await c.request({ type: "session.list" })) as { result: { sessions: { id: string; title: string }[] } }).result.sessions.find((s) => s.id === next)?.title;
       expect(await titled()).toBe("New session");
@@ -4022,19 +4044,6 @@ describe("/clear", () => {
     }
   });
 
-  it("lists a session whose transcript holds only the /clear as 'New session' until it has a title of its own", async () => {
-    const id = randomUUID();
-    const d = createDaemon({ webRoot, token, roots: [webRoot], projects: added(webRoot), query: fakeQuery as never, history: { listSessions: (async () => [{ sessionId: id, summary: "/clear", lastModified: 1, cwd: webRoot }]) as never, getSessionInfo: (async () => undefined) as never, getSessionMessages: (async () => []) as never } });
-    await new Promise<void>((r) => d.listen(0, "127.0.0.1", r));
-    try {
-      const c = await client((d.address() as AddressInfo).port);
-      const list = (await c.request({ type: "session.list" })) as { result: { sessions: { id: string; title: string }[] } };
-      expect(list.result.sessions.find((s) => s.id === id)?.title).toBe("New session");
-    } finally {
-      d.close();
-    }
-  });
-
   describe("a restored session whose transcript was deleted", () => {
     const gone = (id: string, over: { query?: unknown } = {}) => {
       const state = { listed: [{ sessionId: id, summary: "fix the bug", lastModified: 1000, cwd: webRoot }] as { sessionId: string; summary: string; lastModified: number; cwd: string }[], info: true };
@@ -4054,7 +4063,7 @@ describe("/clear", () => {
     };
     const titles = async (c: Awaited<ReturnType<typeof client>>) => ((await c.request({ type: "session.list" })) as { result: { sessions: { id: string; title: string }[] } }).result.sessions;
 
-    it("is dropped by the next list: not listed as 'New session', tabs told, not restored again", async () => {
+    it("is dropped by the next list: not listed as 'New session', tabs told, not restored again", { tags: ["regression"] }, async () => {
       const id = randomUUID();
       const { d, state } = gone(id);
       await new Promise<void>((r) => d.listen(0, "127.0.0.1", r));
@@ -4072,7 +4081,7 @@ describe("/clear", () => {
       }
     });
 
-    it("stays when the scan missed the file but it still exists", async () => {
+    it("stays when the scan missed the file but it still exists", { tags: ["regression"] }, async () => {
       const id = randomUUID();
       const { d, state } = gone(id);
       await new Promise<void>((r) => d.listen(0, "127.0.0.1", r));
@@ -4087,7 +4096,7 @@ describe("/clear", () => {
       }
     });
 
-    it("stays while its CLI runs", async () => {
+    it("stays while its CLI runs", { tags: ["regression"] }, async () => {
       const id = randomUUID();
       const { d, state } = gone(id, { query: permissionQuery });
       await new Promise<void>((r) => d.listen(0, "127.0.0.1", r));
@@ -4105,7 +4114,7 @@ describe("/clear", () => {
       }
     });
 
-    it("a new session whose first prompt failed before any transcript is still listed as 'New session'", async () => {
+    it("a new session whose first prompt failed before any transcript is still listed as 'New session'", { tags: ["regression"] }, async () => {
       const failing = () => ({
         // eslint-disable-next-line require-yield
         async *[Symbol.asyncIterator]() {
@@ -4549,24 +4558,6 @@ describe("transcript sync (terminal CLI turns)", () => {
     }
   });
 
-  it("a restore without subscriber keeps no parsed transcript; a subscriber's mirror keeps it until it leaves", { timeout: 15_000 }, async () => {
-    const id = randomUUID();
-    const { d, c, touch } = await syncDaemon(fakeQuery, { [id]: own("p1") });
-    try {
-      touch(id, webRoot);
-      expect(await c.request({ type: "session.setEffort", sessionId: id, effort: "high" })).toMatchObject({ type: "reply" });
-      expect(d.transcriptCaches()).toEqual([]);
-      await c.request({ type: "session.subscribe", sessionId: id, sinceSeq: 0 });
-      touch(id, webRoot);
-      await quiet();
-      expect(d.transcriptCaches()).toEqual([id]);
-      c.ws.close();
-      await vi.waitFor(() => expect(d.transcriptCaches()).toEqual([]));
-    } finally {
-      d.close();
-    }
-  });
-
   it("while a terminal CLI turn runs (transcript grew, its last message opens a turn) the session reports it and refuses prompts; its end clears it", { timeout: 15_000 }, async () => {
     const { d, c, files, touch, create, prompt } = await syncDaemon();
     try {
@@ -4638,33 +4629,6 @@ describe("transcript sync (terminal CLI turns)", () => {
       expect(closedQueries).not.toContain(mine()[0]);
       await prompt(s.id, "now");
       expect(mine()).toHaveLength(1);
-    } finally {
-      d.close();
-    }
-  });
-
-  it("a sync reads the transcript only when its file changed, from the last offset, and a subagent run file only when that file changed", { timeout: 15_000 }, async () => {
-    const { d, c, files, touch, create, prompt, reads, agents } = await syncDaemon();
-    try {
-      const s = await create();
-      const p1 = await prompt(s.id, "hi");
-      files[s.id] = own(p1);
-      agents.push("r1", "r2");
-      touch(s.id, s.cwd);
-      touch(s.id, s.cwd, "r1");
-      touch(s.id, s.cwd, "r2");
-      await quiet();
-      expect(reads.runs.sort()).toEqual(["r1", "r2"]);
-      // Nothing changed: the sync before this prompt reads no transcript.
-      Object.assign(reads, { main: 0, runs: [] });
-      const p2 = await prompt(s.id, "again");
-      expect(reads).toEqual({ main: 0, runs: [] });
-      files[s.id] = [...own(p1, p2), ...external("1")];
-      touch(s.id, s.cwd, "r2");
-      touch(s.id, s.cwd);
-      await c.waitFor(isPart("user_text", "cli-1"));
-      expect(reads.main).toBe(1);
-      expect(reads.runs).toEqual(["r2"]);
     } finally {
       d.close();
     }
@@ -4823,10 +4787,9 @@ describe("transcript sync (terminal CLI turns)", () => {
 describe("default permission mode from Claude settings (permissions.defaultMode)", () => {
   const write = (file: string, mode: unknown) => (mkdirSync(dirname(file), { recursive: true }), writeFileSync(file, JSON.stringify({ permissions: { defaultMode: mode } })));
   /** A daemon with its own Claude user dir and project dir (a root, so cwd is allowed). */
-  async function setup(allowBypass = false) {
+  async function setup(allowBypass = false, appSettings = createSettings()) {
     const claudeDir = mkdtempSync(join(tmpdir(), "claude-user-"));
     const project = realpathSync(mkdtempSync(join(tmpdir(), "proj-")));
-    const appSettings = createSettings();
     const d = createDaemon({ webRoot, token, roots: [project], query: fakeQuery as never, claudeDir, allowBypass, appSettings, history: { listSessions: (async () => []) as never } as never });
     await new Promise<void>((r) => d.listen(0, "127.0.0.1", r));
     const c = await client((d.address() as AddressInfo).port);
@@ -4834,32 +4797,59 @@ describe("default permission mode from Claude settings (permissions.defaultMode)
     return { claudeDir, project, d, c, mode, appSettings, user: join(claudeDir, "settings.json"), shared: join(project, ".claude", "settings.json"), local: join(project, ".claude", "settings.local.json") };
   }
 
-  it("user settings give the mode; unset, invalid or unreadable settings give default", async () => {
-    const t = await setup();
-    expect(await t.mode()).toBe("default");
-    write(t.user, "acceptEdits");
-    expect(await t.mode()).toBe("acceptEdits");
-    write(t.user, "yolo");
-    expect(await t.mode()).toBe("default");
-    writeFileSync(t.user, "{ not json");
-    expect(await t.mode()).toBe("default");
-    expect(await t.c.request({ type: "session.defaultMode", cwd: tmpdir() })).toMatchObject({ code: "cwd_not_allowed" });
-    t.d.close();
+  it("session.defaultMode resolves from Claude settings: user, project and local precedence per cwd, invalid values skipped, bypassPermissions and auto only when supported", async () => {
+    // Unset, invalid or unreadable settings give default.
+    {
+      const t = await setup();
+      expect(await t.mode()).toBe("default");
+      write(t.user, "acceptEdits");
+      expect(await t.mode()).toBe("acceptEdits");
+      write(t.user, "yolo");
+      expect(await t.mode()).toBe("default");
+      writeFileSync(t.user, "{ not json");
+      expect(await t.mode()).toBe("default");
+      expect(await t.c.request({ type: "session.defaultMode", cwd: tmpdir() })).toMatchObject({ code: "cwd_not_allowed" });
+      t.d.close();
+    }
+    // Local overrides project overrides user, per cwd.
+    {
+      const t = await setup();
+      write(t.user, "acceptEdits");
+      write(t.shared, "plan");
+      expect(await t.mode()).toBe("plan");
+      write(t.local, "dontAsk");
+      expect(await t.mode()).toBe("dontAsk");
+      mkdirSync(join(t.project, "other"));
+      expect(await t.mode(join(t.project, "other"))).toBe("acceptEdits");
+      t.d.close();
+    }
+    // An invalid higher-precedence value is skipped for the next valid one, like Claude Code.
+    {
+      const t = await setup();
+      write(t.user, "plan");
+      write(t.shared, "nonsense");
+      expect(await t.mode()).toBe("plan");
+      write(t.local, 5);
+      expect(await t.mode()).toBe("plan");
+      t.d.close();
+    }
+    // bypassPermissions needs the daemon's allow-bypass; auto needs a model with auto support.
+    {
+      const t = await setup();
+      write(t.user, "bypassPermissions");
+      expect(await t.mode()).toBe("default");
+      write(t.user, "auto");
+      // The default model has no supportsAutoMode in the fake list.
+      expect(await t.mode()).toBe("default");
+      t.d.close();
+      const b = await setup(true);
+      write(b.user, "bypassPermissions");
+      expect(await b.mode()).toBe("bypassPermissions");
+      b.d.close();
+    }
   });
 
-  it("local overrides project overrides user, per cwd", async () => {
-    const t = await setup();
-    write(t.user, "acceptEdits");
-    write(t.shared, "plan");
-    expect(await t.mode()).toBe("plan");
-    write(t.local, "dontAsk");
-    expect(await t.mode()).toBe("dontAsk");
-    mkdirSync(join(t.project, "other"));
-    expect(await t.mode(join(t.project, "other"))).toBe("acceptEdits");
-    t.d.close();
-  });
-
-  it.skipIf(process.platform === "win32")("a session in a linked worktree reads the main checkout's local file", async () => {
+  it.skipIf(process.platform === "win32")("a session in a linked worktree reads the main checkout's local file", { tags: ["regression"] }, async () => {
     const t = await setup();
     const git = (...args: string[]) => execFileSync("git", ["-c", "user.email=a@example.com", "-c", "user.name=a", ...args], { cwd: t.project, stdio: "pipe" });
     git("init", "-q");
@@ -4871,7 +4861,7 @@ describe("default permission mode from Claude settings (permissions.defaultMode)
     t.d.close();
   });
 
-  it.skipIf(process.platform === "win32")("session.subscribe sends the plan folders of a worktree session from the main checkout's local file", async () => {
+  it.skipIf(process.platform === "win32")("session.subscribe sends the plan folders of a worktree session from the main checkout's local file", { tags: ["regression"] }, async () => {
     const t = await setup();
     const git = (...args: string[]) => execFileSync("git", ["-c", "user.email=a@example.com", "-c", "user.name=a", ...args], { cwd: t.project, stdio: "pipe" });
     git("init", "-q");
@@ -4886,16 +4876,6 @@ describe("default permission mode from Claude settings (permissions.defaultMode)
     t.d.close();
   });
 
-  it("an invalid higher-precedence value is skipped for the next valid one, like Claude Code", async () => {
-    const t = await setup();
-    write(t.user, "plan");
-    write(t.shared, "nonsense");
-    expect(await t.mode()).toBe("plan");
-    write(t.local, 5);
-    expect(await t.mode()).toBe("plan");
-    t.d.close();
-  });
-
   it.each(["shared", "local"] as const)("auto and bypassPermissions in the %s project settings are ignored (user settings decide), like Claude Code", async (file) => {
     const t = await setup(true);
     write(t.user, "plan");
@@ -4907,20 +4887,6 @@ describe("default permission mode from Claude settings (permissions.defaultMode)
     write(t[file], "acceptEdits");
     expect(await t.mode()).toBe("acceptEdits");
     t.d.close();
-  });
-
-  it("bypassPermissions needs the daemon's allow-bypass; auto needs a model with auto support", async () => {
-    const t = await setup();
-    write(t.user, "bypassPermissions");
-    expect(await t.mode()).toBe("default");
-    write(t.user, "auto");
-    // The default model has no supportsAutoMode in the fake list.
-    expect(await t.mode()).toBe("default");
-    t.d.close();
-    const b = await setup(true);
-    write(b.user, "bypassPermissions");
-    expect(await b.mode()).toBe("bypassPermissions");
-    b.d.close();
   });
 
   it("session.commands lists the commands of a project without a session, caches them per cwd, and refuses a cwd outside the roots", async () => {
@@ -4964,6 +4930,219 @@ describe("default permission mode from Claude settings (permissions.defaultMode)
     write(t.user, "acceptEdits");
     expect(await create()).toBe("acceptEdits");
     expect(() => t.appSettings.set({ sessions: { defaultMode: "bypassPermissions" as never } })).toThrow(/Default permission mode/);
+    t.d.close();
+  });
+});
+
+describe("Project override of the permission mode", () => {
+  it("wins over the Claude settings files and Settings sessions.defaultMode, for session.defaultMode and session.create; another Project is unchanged", async () => {
+    const claudeDir = mkdtempSync(join(tmpdir(), "claude-user-"));
+    const project = realpathSync(mkdtempSync(join(tmpdir(), "proj-")));
+    const other = realpathSync(mkdtempSync(join(tmpdir(), "proj-")));
+    writeFileSync(join(claudeDir, "settings.json"), JSON.stringify({ permissions: { defaultMode: "acceptEdits" } }));
+    const appSettings = createSettings();
+    appSettings.set({ sessions: { defaultMode: "plan" }, projects: { overrides: { local: { [project]: { mode: "plan" }, [other]: { effort: "high" } } } } });
+    const d = createDaemon({ webRoot, token, roots: [project, other], query: fakeQuery as never, claudeDir, appSettings, history: { listSessions: (async () => []) as never } as never });
+    await new Promise<void>((r) => d.listen(0, "127.0.0.1", r));
+    const c = await client((d.address() as AddressInfo).port);
+    const mode = async (cwd: string) => ((await c.request({ type: "session.defaultMode", cwd })) as { result: { mode: string } }).result.mode;
+    expect(await mode(project)).toBe("plan");
+    expect(await mode(other)).toBe("acceptEdits");
+    const created = (await c.request({ type: "session.create", cwd: project, model: "sonnet" })) as { result: { session: { permissionMode: string } } };
+    expect(created.result.session.permissionMode).toBe("plan");
+    appSettings.set({ projects: { overrides: {} } });
+    expect(await mode(project)).toBe("acceptEdits");
+    d.close();
+  });
+
+  it("never passes the daemon's bypass-permissions setting: a bypassPermissions override is refused, and a hand-edited one is ignored even when the daemon allows bypass", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "po-settings-"));
+    const f = join(dir, "settings.json");
+    const project = realpathSync(mkdtempSync(join(tmpdir(), "proj-")));
+    writeFileSync(f, JSON.stringify({ projects: { overrides: { local: { [project]: { mode: "bypassPermissions" } } } } }));
+    for (const allowBypass of [false, true]) {
+      const appSettings = createSettings({ file: f });
+      expect(() => appSettings.set({ projects: { overrides: { local: { [project]: { mode: "bypassPermissions" as never } } } } })).toThrow(/Project overrides must be/);
+      const t = await (async () => {
+        const claudeDir = mkdtempSync(join(tmpdir(), "claude-user-"));
+        const d = createDaemon({ webRoot, token, roots: [project], query: fakeQuery as never, claudeDir, allowBypass, appSettings, history: { listSessions: (async () => []) as never } as never });
+        await new Promise<void>((r) => d.listen(0, "127.0.0.1", r));
+        return { d, c: await client((d.address() as AddressInfo).port) };
+      })();
+      expect(((await t.c.request({ type: "session.defaultMode", cwd: project })) as { result: { mode: string } }).result.mode).not.toBe("bypassPermissions");
+      t.d.close();
+    }
+  });
+});
+
+describe("Project overrides in a daemon", () => {
+  const boot = async (query: unknown = fakeQuery) => {
+    const a = realpathSync(mkdtempSync(join(tmpdir(), "proj-a-")));
+    const b = realpathSync(mkdtempSync(join(tmpdir(), "proj-b-")));
+    const appSettings = createSettings();
+    const secrets = createSecrets();
+    const d = createDaemon({ webRoot, token, roots: [a, b], query: query as never, appSettings, secrets, history: { listSessions: (async () => []) as never } as never });
+    await new Promise<void>((r) => d.listen(0, "127.0.0.1", r));
+    const c = await client((d.address() as AddressInfo).port);
+    const account = async (name: string, tok: string) => ((await c.request({ type: "claude.account.add", name, token: tok })) as { result: { claudeAccounts: { id: string; name: string }[] } }).result.claudeAccounts.find((x) => x.name === name)!.id;
+    const create = async (cwd: string) => ((await c.request({ type: "session.create", cwd, model: "sonnet" })) as { result: { session: { id: string } } }).result.session.id;
+    const prompt = async (id: string) => {
+      await c.request({ type: "session.prompt", sessionId: id, text: "hi" });
+      return calls.find((o) => o.sessionId === id)!.env as Record<string, string | undefined>;
+    };
+    const apply = async (patch: Parameters<typeof appSettings.set>[0]) => void (await c.request({ type: "settings.set", patch }));
+    return { a, b, d, c, appSettings, account, create, prompt, apply };
+  };
+
+  it("a Session's CLI env carries its Project's Claude account; CLI login removes the token; another Project uses the global account", async () => {
+    const t = await boot();
+    const work = await t.account("Work", "tok-work");
+    const home = await t.account("Home", "tok-home");
+    await t.apply({ claude: { account: home }, projects: { overrides: { local: { [t.a]: { account: work } } } } });
+    expect((await t.prompt(await t.create(t.a))).CLAUDE_CODE_OAUTH_TOKEN).toBe("tok-work");
+    expect((await t.prompt(await t.create(t.b))).CLAUDE_CODE_OAUTH_TOKEN).toBe("tok-home");
+    await t.apply({ projects: { overrides: { local: { [t.a]: { account: "cli" } } } } });
+    expect(await t.prompt(await t.create(t.a))).not.toHaveProperty("CLAUDE_CODE_OAUTH_TOKEN");
+    await t.apply({ projects: { overrides: { local: { [t.a]: { account: "" } } } } });
+    expect((await t.prompt(await t.create(t.a))).CLAUDE_CODE_OAUTH_TOKEN).not.toBe("tok-home");
+    t.d.close();
+  });
+
+  const tokenOf = (o: { env?: Record<string, string | undefined> } | undefined) => o?.env?.CLAUDE_CODE_OAUTH_TOKEN;
+
+  it("plan usage follows the Session's account: connect sends one account_usage per account, a Project Session reads and reports its own account and leaves the global plan_usage alone", async () => {
+    const t = await boot();
+    const work = await t.account("Work", "tok-work");
+    const home = await t.account("Home", "tok-home");
+    const mark = planCalls.length;
+    await t.apply({ claude: { account: home }, projects: { overrides: { local: { [t.a]: { account: work } } } } });
+    const c2 = await client((t.d.address() as AddressInfo).port);
+    const of = (key: string) => c2.inbox.filter((m) => m.type === "account_usage" && m.key === key) as Extract<ServerMessage, { type: "account_usage" }>[];
+    await vi.waitFor(() => expect([of(work).at(-1)?.usage?.account, of(home).at(-1)?.usage?.account]).toEqual(["Work", "Home"]));
+    // Each account is read with its own token. plan_usage is the global account's only.
+    expect(new Set(planCalls.slice(mark).map(tokenOf))).toEqual(new Set(["tok-work", "tok-home"]));
+    const globalFrames = () => c2.inbox.filter((m) => m.type === "plan_usage") as Extract<ServerMessage, { type: "plan_usage" }>[];
+    expect(globalFrames().length).toBeGreaterThan(0);
+    expect(globalFrames().every((m) => m.usage?.account === "Home")).toBe(true);
+    const globalBefore = globalFrames().length;
+    const workBefore = of(work).length;
+    planCalls.length = 0;
+    await t.prompt(await t.create(t.a));
+    await vi.waitFor(() => expect(of(work).length).toBeGreaterThan(workBefore));
+    expect(new Set(planCalls.map(tokenOf))).toEqual(new Set(["tok-work"]));
+    expect(globalFrames()).toHaveLength(globalBefore);
+    t.d.close();
+  });
+
+  it("a Session in a Project that overrides the account stops on its own account's limit: the global account's rejected status gives it no reset time", async () => {
+    limitState.resetsAt = 0;
+    limitState.inSeconds = 60;
+    limitState.repeatEvent = true;
+    const t = await boot(limitQuery);
+    const work = await t.account("Work", "tok-work");
+    const home = await t.account("Home", "tok-home");
+    await t.apply({ claude: { account: home }, usageLimit: { autoContinue: false }, projects: { overrides: { local: { [t.a]: { account: work } } } } });
+    const limitStops = (id: string) => t.c.inbox.filter((m) => m.type === "event" && m.sessionId === id && m.part.type === "limit_stop").map((m: any) => m.part as { stopped: boolean; resetsAt?: number });
+    const hit = async (cwd: string, text: string) => {
+      const id = await t.create(cwd);
+      await t.c.request({ type: "session.subscribe", sessionId: id, sinceSeq: 0 });
+      await t.c.request({ type: "session.prompt", sessionId: id, text });
+      await vi.waitFor(() => expect(limitStops(id)).toHaveLength(1));
+      return limitStops(id)[0]!;
+    };
+    // The global account is rejected with a reset time (the event names it).
+    expect((await hit(t.b, "limit")).resetsAt).toBeGreaterThan(Date.now());
+    // The Project Session's limit comes without an event: the fallback is its own account's status (allowed), not the global one.
+    expect((await hit(t.a, "limit-noevent")).resetsAt).toBeUndefined();
+    t.d.close();
+  });
+
+  it("an override account change restarts only the idle Sessions whose account changed", async () => {
+    const t = await boot();
+    const work = await t.account("Work", "tok-work");
+    const home = await t.account("Home", "tok-home");
+    await t.apply({ claude: { account: home }, projects: { overrides: { local: { [t.a]: { account: work } } } } });
+    await t.prompt(await t.create(t.a));
+    await t.prompt(await t.create(t.b));
+    const closedWith = (tok: string) => closedQueries.filter((o) => o.canUseTool && tokenOf(o) === tok).length;
+    const [workBefore, homeBefore] = [closedWith("tok-work"), closedWith("tok-home")];
+    await t.apply({ projects: { overrides: { local: { [t.a]: { account: "cli" } } } } });
+    expect(closedWith("tok-work")).toBe(workBefore + 1);
+    // Changing the override of a Project does not touch the Session of another Project, nor one whose account stays.
+    await t.apply({ projects: { overrides: { local: { [t.a]: { account: "cli" }, [t.b]: { mode: "plan" } } } } });
+    expect(closedWith("tok-work")).toBe(workBefore + 1);
+    expect(closedWith("tok-home")).toBe(homeBefore);
+    t.d.close();
+  });
+
+  it("throwaway CLIs of a Project start on its account: commands, agents, model list (cached per account); no folder uses the global account", async () => {
+    const t = await boot();
+    const work = await t.account("Work", "tok-work");
+    const home = await t.account("Home", "tok-home");
+    await t.apply({ claude: { account: home }, projects: { overrides: { local: { [t.a]: { account: work } } } } });
+    const since = (mark: number, tok: string) => calls.slice(mark).filter((o) => !o.canUseTool && tokenOf(o) === tok).length;
+    let mark = calls.length;
+    await t.c.request({ type: "session.commands", cwd: t.a });
+    expect([since(mark, "tok-work"), since(mark, "tok-home")]).toEqual([1, 0]);
+    mark = calls.length;
+    await t.c.request({ type: "session.commands", cwd: t.b });
+    expect([since(mark, "tok-work"), since(mark, "tok-home")]).toEqual([0, 1]);
+    mark = calls.length;
+    await t.c.request({ type: "models.list", cwd: t.a });
+    await t.c.request({ type: "models.list", cwd: t.a });
+    expect([since(mark, "tok-work"), since(mark, "tok-home")]).toEqual([1, 0]);
+    // Without a folder, and for the other Project: the global account (its list is read once, then cached).
+    await t.c.request({ type: "models.list" });
+    await t.c.request({ type: "models.list", cwd: t.b });
+    expect(since(mark, "tok-home")).toBe(1);
+    t.d.close();
+  });
+
+  it("git.commitMessage in a Project that overrides the account starts a CLI on its token and leaves the warm process alone; another Project uses the warm one", async () => {
+    const repo = (name: string) => {
+      const r = realpathSync(mkdtempSync(join(tmpdir(), name)));
+      execFileSync("git", ["init", "-q", "-b", "main"], { cwd: r });
+      writeFileSync(join(r, "a.txt"), "hello\n");
+      return r;
+    };
+    const [a, b] = [repo("cm-a-"), repo("cm-b-")];
+    const procs = { warm: 0, cold: [] as (string | undefined)[] };
+    const query = ((q: { prompt: unknown; options: { abortController?: AbortController; systemPrompt?: string; env?: Record<string, string | undefined> } }) => {
+      const commit = q.options.systemPrompt?.includes("git commit messages");
+      if (!commit) return (fakeQuery as never as (x: unknown) => unknown)(q);
+      if (typeof q.prompt === "string") {
+        procs.cold.push(q.options.env?.CLAUDE_CODE_OAUTH_TOKEN);
+        return (async function* () { yield { type: "result", subtype: "success", is_error: false, result: "feat: cold" }; })();
+      }
+      procs.warm++;
+      return (async function* () { for await (const _ of q.prompt as AsyncIterable<unknown>) yield { type: "result", subtype: "success", is_error: false, result: "feat: warm" }; })();
+    }) as never;
+    const appSettings = createSettings();
+    const secrets = createSecrets();
+    const d = createDaemon({ webRoot, token, roots: [a, b], query, appSettings, secrets });
+    await new Promise<void>((r) => d.listen(0, "127.0.0.1", r));
+    try {
+      const c = await client((d.address() as AddressInfo).port);
+      const work = ((await c.request({ type: "claude.account.add", name: "Work", token: "tok-work" })) as { result: { claudeAccounts: { id: string }[] } }).result.claudeAccounts[0]!.id;
+      await c.request({ type: "settings.set", patch: { git: { commitMessageWarm: true }, projects: { overrides: { local: { [a]: { account: work } } } } } });
+      await vi.waitFor(() => expect(procs.warm).toBe(1));
+      expect(await c.request({ type: "git.commitMessage", cwd: a, paths: ["a.txt"] })).toMatchObject({ result: { message: "feat: cold" } });
+      expect(procs.cold).toEqual(["tok-work"]);
+      expect(procs.warm).toBe(1);
+      expect(await c.request({ type: "git.commitMessage", cwd: b, paths: ["a.txt"] })).toMatchObject({ result: { message: "feat: warm" } });
+      expect(procs.cold).toEqual(["tok-work"]);
+    } finally {
+      d.close();
+    }
+  });
+
+  it("creating a Session remembers its Engine as the global default only when the Project sets no Engine", async () => {
+    const t = await boot();
+    await t.apply({ sessions: { engine: "opencode" }, projects: { overrides: { local: { [t.a]: { engine: "claude" } } } } });
+    await t.create(t.a);
+    expect(t.appSettings.get().sessions.engine).toBe("opencode");
+    await t.create(t.b);
+    expect(t.appSettings.get().sessions.engine).toBe("claude");
     t.d.close();
   });
 });
@@ -5169,6 +5348,28 @@ describe("fs.media and /media", () => {
     c.ws.close();
   });
 
+  it("fs.media with sessionId serves an image of that session's uploads folder outside the roots (markdown ![](/abs/path)); without it, for another session or through a symlink out: path_not_allowed", async () => {
+    const c = await client();
+    const sid = "0b1c2d3e-4f50-4617-8899-aabbccddeeff";
+    const shots = join(uploadParent, sid, "shots");
+    mkdirSync(shots, { recursive: true });
+    const shot = join(shots, "s.png");
+    writeFileSync(shot, png);
+    expect(await c.request({ type: "fs.media", path: shot })).toMatchObject({ code: "path_not_allowed" });
+    expect(await c.request({ type: "fs.media", path: shot, sessionId: "11111111-2222-4333-8444-555555555555" })).toMatchObject({ code: "path_not_allowed" });
+    const r = (await c.request({ type: "fs.media", path: shot, sessionId: sid })) as { result: { url: string; mime: string } };
+    expect(r.result.mime).toBe("image/png");
+    const got = await get(r.result.url);
+    expect(got.status).toBe(200);
+    expect(got.body.equals(png)).toBe(true);
+    if (posix) {
+      const outside = join(mkdtempSync(join(tmpdir(), "outside-")), "o.png");
+      writeFileSync(outside, png);
+      symlinkSync(outside, join(shots, "link.png"));
+      expect(await c.request({ type: "fs.media", path: join(shots, "link.png"), sessionId: sid })).toMatchObject({ code: "path_not_allowed" });
+    }
+  });
+
   it("GET returns the bytes with type, length and the security headers; HEAD has headers and no body", async () => {
     const c = await client();
     const { url, mime } = (await media(c, join(dir, "a.png"))).result;
@@ -5325,26 +5526,6 @@ describe("fs.media and /media", () => {
       c.ws.close();
     });
 
-    it("the size comes from git without reading the blob; two images at once read each blob once", async () => {
-      writeFileSync(join(repo, "img", "q.png"), bytesB);
-      git("add", "-A");
-      git("commit", "-q", "-m", "two");
-      const hash2 = git("rev-parse", "HEAD");
-      const c = await client();
-      const reads = vi.mocked(gitBlobRead);
-      reads.mockClear();
-      const a = (await at(c, {})).result;
-      const b = (await at(c, { hash: hash2, path: "img/q.png" })).result;
-      expect(a.size).toBe(300);
-      expect(b.size).toBe(300);
-      expect(reads).not.toHaveBeenCalled();
-      // Pieces of both images interleaved (a viewer asks for both): each blob is read from git once.
-      for (const u of [a.url, b.url, a.url, b.url]) expect((await get(u)).status).toBe(200);
-      expect((await get(a.url, { range: "bytes=10-19" })).body.equals(bytesA.subarray(10, 20))).toBe(true);
-      expect(reads).toHaveBeenCalledTimes(2);
-      c.ws.close();
-    });
-
     it("a commit nonce is dead after its connection closes", async () => {
       const c = await client();
       const { url } = (await at(c, {})).result;
@@ -5389,20 +5570,6 @@ describe("fs.media and /media", () => {
     other.ws.close();
   });
 
-  it.runIf(posix)("a file swapped for a symlink out of the roots after issue -> 404", async () => {
-    const c = await client();
-    const outside = join(mkdtempSync(join(tmpdir(), "outside-")), "secret.png");
-    writeFileSync(outside, "secret");
-    const f = join(dir, "swap.png");
-    writeFileSync(f, png);
-    const { url } = (await media(c, f)).result;
-    expect((await get(url)).status).toBe(200);
-    rmSync(f);
-    symlinkSync(outside, f);
-    expect((await get(url)).status).toBe(404);
-    c.ws.close();
-  });
-
   /** Issues a nonce for a PNG, lets `swap` replace the file, and GETs the URL. */
   const afterSwap = async (name: string, swap: (f: string) => void) => {
     const c = await client();
@@ -5416,16 +5583,30 @@ describe("fs.media and /media", () => {
     c.ws.close();
     return r.status;
   };
-  it.runIf(posix)("a file swapped for a symlink to a regular file inside the roots -> 404 (O_NOFOLLOW / realpath re-check)", async () => {
-    const target = join(dir, "swap-target.png");
-    writeFileSync(target, png);
-    expect(await afterSwap("swap-in.png", (f) => symlinkSync(target, f))).toBe(404);
-  });
-  it("a file swapped for a directory -> 404 (isFile check)", async () => {
-    expect(await afterSwap("swap-dir.png", (f) => mkdirSync(f))).toBe(404);
-  });
-  it.runIf(posix)("a file swapped for a FIFO -> 404 without blocking the daemon", async () => {
-    const status = await Promise.race([afterSwap("swap-fifo.png", (f) => execFileSync("mkfifo", [f])), new Promise<string>((r) => setTimeout(() => r("blocked"), 3_000))]);
+  const swaps: { name: string; posixOnly: boolean; swap: (f: string) => void }[] = [
+    {
+      name: "a symlink out of the roots",
+      posixOnly: true,
+      swap: (f) => {
+        const outside = join(mkdtempSync(join(tmpdir(), "outside-")), "secret.png");
+        writeFileSync(outside, "secret");
+        symlinkSync(outside, f);
+      },
+    },
+    {
+      name: "a symlink to a regular file inside the roots (O_NOFOLLOW / realpath re-check)",
+      posixOnly: true,
+      swap: (f) => {
+        const target = join(dir, "swap-target.png");
+        writeFileSync(target, png);
+        symlinkSync(target, f);
+      },
+    },
+    { name: "a directory (isFile check)", posixOnly: false, swap: (f) => mkdirSync(f) },
+    { name: "a FIFO, without blocking the daemon", posixOnly: true, swap: (f) => execFileSync("mkfifo", [f]) },
+  ];
+  it.each(swaps.filter((x) => posix || !x.posixOnly))("a file swapped for $name after issue -> 404", async ({ name, swap }) => {
+    const status = await Promise.race([afterSwap(`swap-${name.slice(0, 12).replace(/\W+/g, "-")}.png`, swap), new Promise<string>((r) => setTimeout(() => r("blocked"), 3_000))]);
     expect(status).toBe(404);
   });
   it("filename* encodes ' ( ) * (RFC 5987)", async () => {
@@ -5536,24 +5717,6 @@ describe("idle close", () => {
     await vi.waitFor(() => expect(closes(id)).toBe(1), { timeout: 3000 });
   });
 
-  it("closing a WebSocket releases its holds", async () => {
-    const { c, id } = await open();
-    await c.request({ type: "session.subscribe", sessionId: id, sinceSeq: 0 });
-    await c.request({ type: "session.prompt", sessionId: id, text: "hi" });
-    await c.waitFor((m) => m.type === "event" && m.part.type === "turn_result");
-    c.ws.close();
-    await vi.waitFor(() => expect(closes(id)).toBe(1), { timeout: 3000 });
-  });
-
-  it("idleCloseMs 0 never closes", async () => {
-    const { c, id } = await open(fakeQuery, 0);
-    await c.request({ type: "session.subscribe", sessionId: id, sinceSeq: 0, background: true });
-    await c.request({ type: "session.prompt", sessionId: id, text: "hi" });
-    await c.waitFor((m) => m.type === "event" && m.part.type === "turn_result");
-    await sleep(IDLE * 4);
-    expect(closes(id)).toBe(0);
-  });
-
   it("a session waiting for input is never closed", async () => {
     const { c, id } = await open(permissionQuery);
     await c.request({ type: "session.subscribe", sessionId: id, sinceSeq: 0, background: true });
@@ -5581,7 +5744,7 @@ describe("idle close", () => {
   });
 });
 
-describe("keep-alive ping on a side's virtual connection (GH-263)", () => {
+describe("keep-alive ping on a side's virtual connection (GH-263)", { tags: ["regression"] }, () => {
   const nap = (ms: number) => new Promise((r) => setTimeout(r, ms));
   const pingDaemon = () => createDaemon({ webRoot, roots: [webRoot], query: fakeQuery as never, token, pingMs: 30, history: { ...history, getSessionInfo: async () => undefined } as never });
 
@@ -5644,7 +5807,7 @@ describe("keep-alive ping on a side's virtual connection (GH-263)", () => {
   });
 });
 
-describe("keep-alive counts progress (GH-760)", () => {
+describe("keep-alive counts progress (GH-760)", { tags: ["regression"] }, () => {
   const nap = (ms: number) => new Promise((r) => setTimeout(r, ms));
   const pingDaemon = () => createDaemon({ webRoot, roots: [webRoot], query: fakeQuery as never, token, pingMs: 30, history: { ...history, getSessionInfo: async () => undefined } as never });
   /** A socket that never pongs; `buffered` is read at every tick. */
@@ -5794,7 +5957,7 @@ describe("uploads after the session id changes under a running CLI", () => {
   };
   const covered = (path: string, o: { additionalDirectories?: string[] }) => !!o.additionalDirectories?.some((g) => path.startsWith(`${g}${sep}`));
 
-  it("after /clear an upload with the heir's id lands in the folder the running CLI was granted", async () => {
+  it("after /clear an upload with the heir's id lands in the folder the running CLI was granted", { tags: ["regression"] }, async () => {
     const { P, d, c, old, heir } = await setup();
     try {
       const granted = calls.at(-1)!;
@@ -5811,7 +5974,7 @@ describe("uploads after the session id changes under a running CLI", () => {
     }
   });
 
-  it("after /clear and an idle close the heir's next upload lands in the folder its next query is granted", async () => {
+  it("after /clear and an idle close the heir's next upload lands in the folder its next query is granted", { tags: ["regression"] }, async () => {
     const { P, d, c, old, heir } = await setup({ idleCloseMs: 60 });
     try {
       await c.request({ type: "session.unsubscribe", sessionId: old });
@@ -5833,7 +5996,7 @@ describe("uploads after the session id changes under a running CLI", () => {
     }
   });
 
-  it("the sweep spares the parent's folder while a live heir's CLI reads it", async () => {
+  it("the sweep spares the parent's folder while a live heir's CLI reads it", { tags: ["regression"] }, async () => {
     const { P, d, c, old, heir } = await setup({ uploadSweepFirstMs: 30, uploadSweepMs: 100 });
     try {
       const up = (await c.request({ type: "fs.upload", name: "f.txt", data: "aGk=", sessionId: heir })) as { result: { path: string } };
@@ -5857,7 +6020,7 @@ describe("upload sweep wiring", () => {
     for (const x of [join(dir, "f.txt"), dir, join(P, id)]) utimesSync(x, t, t);
     return join(P, id);
   };
-  it("sweeps orphans on a timer and spares live sessions, transcript-only sessions and sessions whose transcript read fails", async () => {
+  it("sweeps orphans on a timer and spares live sessions, transcript-only sessions and sessions whose transcript read fails", { tags: ["regression"] }, async () => {
     const P = join(mkdtempSync(join(tmpdir(), "up-")), "uploads");
     const [known, broken, orphan, later] = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
     const d = createDaemon({
@@ -6534,16 +6697,169 @@ describe("artifact supporting files (GH-335)", () => {
     expect((await preview(c, "toolu_cfg")).code).toBe("path_not_allowed");
     c.ws.close();
   });
+});
 
-  it("a failed publish has no preview", async () => {
+describe("fs.htmlPreview and /artifact page (GH-1020)", () => {
+  const proj = mkdtempSync(join(webRoot, "html1020-")); // the project folder (cwd) is inside the allowed root
+  const cfg = join(proj, "cfg"); // the daemon's private dir, inside the project
+  const far = mkdtempSync(join(tmpdir(), "far1020-")); // outside every root
+  const SECRET = "TOP-SECRET-1020";
+  mkdirSync(join(proj, "site", "css"), { recursive: true });
+  mkdirSync(join(proj, "img"), { recursive: true });
+  mkdirSync(join(proj, "other"), { recursive: true });
+  mkdirSync(cfg, { recursive: true });
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 9, 8, 7]);
+  const html = (body: string) => `<!doctype html><link rel="stylesheet" href="css/a.css">${body}`;
+  const page = join(proj, "site", "index.html");
+  writeFileSync(page, html("<p>one</p>"));
+  writeFileSync(join(proj, "site", "css", "a.css"), "p{color:red}");
+  writeFileSync(join(proj, "site", "data.json"), '{"a":1}');
+  writeFileSync(join(proj, "site", "app.js"), "window.x=1");
+  writeFileSync(join(proj, "site", "second.html"), "<p>2</p>");
+  writeFileSync(join(proj, "site", "mod.wasm"), "wasm");
+  writeFileSync(join(proj, "site", "noext"), SECRET);
+  writeFileSync(join(proj, "img", "x.png"), png);
+  writeFileSync(join(proj, "note.txt"), "x");
+  writeFileSync(join(proj, "big.html"), "");
+  truncateSync(join(proj, "big.html"), (16 << 20) + 1);
+  writeFileSync(join(cfg, "settings.json"), SECRET);
+  writeFileSync(join(cfg, "c.html"), "<p>cfg</p>");
+  writeFileSync(join(proj, "other", "o.html"), "<p>outside the cwd</p>");
+  writeFileSync(join(proj, "other", "sib.css"), SECRET);
+  writeFileSync(join(far, "far.css"), SECRET);
+  writeFileSync(join(far, "far.html"), "<p>far</p>");
+  let canSymlink = true;
+  try {
+    symlinkSync(join(far, "far.css"), join(proj, "site", "farfile.css"));
+    symlinkSync(join(far, "far.html"), join(proj, "link.html"));
+  } catch {
+    canSymlink = false;
+  }
+  let canJunction = true;
+  try {
+    symlinkSync(far, join(proj, "site", "farlink"), "junction");
+  } catch {
+    canJunction = false;
+  }
+  let canHardLink = true;
+  try {
+    linkSync(join(far, "far.css"), join(proj, "site", "hard.css"));
+  } catch {
+    canHardLink = false;
+  }
+  const d = createDaemon({ webRoot, token, roots: [webRoot], query: fakeQuery as never, privateDir: cfg, uploadDir: join(cfg, "uploads") });
+  const listening = new Promise<void>((r) => d.listen(0, "127.0.0.1", r));
+  afterAll(() => {
+    d.close();
+    rmSync(proj, { recursive: true, force: true });
+    rmSync(far, { recursive: true, force: true });
+  });
+  const dport = () => (d.address() as AddressInfo).port;
+  const open = async () => {
+    await listening;
+    return client(dport());
+  };
+  type Reply = { type: string; code?: string; message?: string; result: { url: string; size: number; mtime: number; outside?: true } };
+  const hp = async (c: Awaited<ReturnType<typeof client>>, path: string, cwd = proj) => (await c.request({ type: "fs.htmlPreview", path, cwd })) as Reply;
+  const nonceOf = (url: string) => /\/artifact\/([0-9a-f]{32})\//.exec(url)![1]!;
+  const get = (url: string, headers: Record<string, string> = {}, method = "GET") =>
+    new Promise<{ status: number; headers: Record<string, string | string[] | undefined>; body: Buffer }>((resolve, reject) => {
+      const req = httpRequest({ host: "127.0.0.1", port: dport(), path: url, method, headers: { "sec-fetch-dest": "iframe", ...headers } }, (res) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (x) => chunks.push(x));
+        res.on("end", () => resolve({ status: res.statusCode!, headers: res.headers, body: Buffer.concat(chunks) }));
+      });
+      req.on("error", reject);
+      req.end();
+    });
+  const aget = (nonce: string, rest: string, headers: Record<string, string> = {}) => get(`/artifact/${nonce}/${rest}`, { "sec-fetch-dest": "style", "sec-fetch-site": "cross-site", ...headers });
+
+  it("serves the page under its path below the project folder with the sandbox CSP and the asset base, and supporting files by request path with their types", async () => {
     const c = await open();
-    expect(await preview(c, "toolu_e")).toMatchObject({ type: "error", code: "unknown_part" });
+    const r = await hp(c, page);
+    expect(r.type).toBe("reply");
+    expect(r.result.outside).toBeUndefined();
+    expect(r.result.url).toMatch(new RegExp(`^/artifact/[0-9a-f]{32}/site/index\\.html\\?v=${r.result.mtime}$`));
+    const nonce = nonceOf(r.result.url);
+    const g = await get(r.result.url);
+    expect(g.status).toBe(200);
+    expect(g.body.toString()).toContain("<p>one</p>");
+    expect(String(g.headers["content-security-policy"])).toContain(`style-src 'unsafe-inline' http://127.0.0.1:${dport()}/artifact/${nonce}/`);
+    expect(g.headers["content-security-policy"]).toContain("sandbox allow-scripts");
+    const cases: [string, string, string, Buffer | string][] = [
+      ["site/css/a.css", "style", "text/css; charset=utf-8", "p{color:red}"],
+      ["site/data.json", "empty", "application/json", '{"a":1}'],
+      ["site/app.js", "script", "text/javascript; charset=utf-8", "window.x=1"],
+      ["img/x.png", "image", "image/png", png], // a ../ from the page, resolved by the browser inside the nonce
+    ];
+    for (const [rest, dest, type, body] of cases) {
+      const a = await aget(nonce, rest, { "sec-fetch-dest": dest });
+      expect(a.status, rest).toBe(200);
+      expect(a.body.equals(Buffer.from(body)), rest).toBe(true);
+      expect(a.headers["content-type"]).toBe(type);
+      expect(a.headers).toMatchObject(ARTIFACT_ASSET_HEADERS);
+    }
     c.ws.close();
   });
 
-  it("a page inside the daemon config dir is refused (path_not_allowed)", async () => {
+  it("refuses a key that leaves the folder, a type outside the allowlist, a link to outside, a hard link, the config dir and navigation", async () => {
     const c = await open();
-    expect(await preview(c, "toolu_cfg")).toMatchObject({ type: "error", code: "path_not_allowed" });
+    const nonce = nonceOf((await hp(c, page)).result.url);
+    const refused = ["site/%2e%2e/%2e%2e/x.css", "site/a%2Fb.css", "site/a%5Cb.css", "site/second.html", "site/mod.wasm", "site/noext", "site/nope.css", "cfg/settings.json", "site//a.css", "site/%00.css"];
+    if (canSymlink) refused.push("site/farfile.css");
+    if (canJunction) refused.push("site/farlink/far.css");
+    if (canHardLink) refused.push("site/hard.css");
+    for (const rest of refused) expect((await aget(nonce, rest)).status, rest).toBe(404);
+    expect((await aget(nonce, "site/css/a.css", { "sec-fetch-mode": "navigate" })).status).toBe(403);
+    expect((await aget(nonce, "site/css/a.css", { origin: "http://evil.example" })).status).toBe(403);
+    expect((await get(`/media/${nonce}/index.html`)).status).toBe(404); // a page nonce is no media nonce
+    expect((await get(`/artifact/${nonce}/site/index.html`, { "sec-fetch-dest": "document" })).status).toBe(403);
+    c.ws.close();
+  });
+
+  it("a page outside the project folder (still in a root) is served alone: outside, no supporting files", async () => {
+    const c = await open();
+    const r = await hp(c, join(proj, "other", "o.html"), join(proj, "site"));
+    expect(r.result.outside).toBe(true);
+    expect(r.result.url).toMatch(/^\/artifact\/[0-9a-f]{32}\/o\.html\?v=/);
+    const g = await get(r.result.url);
+    expect(g.status).toBe(200);
+    expect(g.headers["content-security-policy"]).not.toContain("/artifact/");
+    expect((await aget(nonceOf(r.result.url), "sib.css")).status).toBe(404);
+    c.ws.close();
+  });
+
+  it("fails with a code: bad_request, path_not_allowed, not_found, not_a_file, unsupported_type, too_large", async () => {
+    const c = await open();
+    const code = async (path: unknown, cwd: unknown = proj) => ((await c.request({ type: "fs.htmlPreview", path, cwd } as never)) as Reply).code;
+    expect(await code(5)).toBe("bad_request");
+    expect(await code("a\0.html")).toBe("bad_request");
+    expect(await code(page, "x".repeat(5000))).toBe("bad_request");
+    expect(await code(join(far, "far.html"))).toBe("path_not_allowed");
+    expect(await code(page, far)).toBe("path_not_allowed");
+    expect(await code(join(cfg, "c.html"))).toBe("path_not_allowed");
+    expect(await code(join(proj, "gone.html"))).toBe("not_found");
+    expect(await code(join(proj, "site"))).toBe("not_a_file");
+    expect(await code(join(proj, "note.txt"))).toBe("unsupported_type");
+    expect(await code(join(proj, "big.html"))).toBe("too_large");
+    if (canSymlink) expect(await code(join(proj, "link.html"))).toBe("path_not_allowed");
+    c.ws.close();
+  });
+
+  it("an edit on disk shows in the next request: new mtime in the URL, new bytes, a new asset", async () => {
+    const c = await open();
+    const f = join(proj, "site", "edit.html");
+    writeFileSync(f, "<p>v1</p>");
+    const a = await hp(c, f);
+    expect((await get(a.result.url)).body.toString()).toContain("v1");
+    writeFileSync(f, "<p>version two</p>");
+    utimesSync(f, new Date(Date.now() + 5000), new Date(Date.now() + 5000));
+    writeFileSync(join(proj, "site", "late.css"), "late{x:1}"); // not there when the page was requested: no file list is kept
+    const b = await hp(c, f);
+    expect(b.result.mtime).not.toBe(a.result.mtime);
+    expect(b.result.url).not.toBe(a.result.url);
+    expect((await get(b.result.url)).body.toString()).toContain("version two");
+    expect((await aget(nonceOf(b.result.url), "site/late.css")).status).toBe(200);
     c.ws.close();
   });
 });

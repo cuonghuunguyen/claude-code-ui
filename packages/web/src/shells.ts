@@ -1,7 +1,8 @@
 // Shells list (GH-442; Claude Code /tasks): the shown session's background shells.
 import { isBackgroundShell, type Part, type ToolStatus } from "@claude-ui/protocol";
 import { t } from "./i18n.ts";
-import { wholeParts, type SessionView, type ToolCall } from "./store.ts";
+import { partOf, wholeParts, type SessionView, type ToolCall } from "./store.ts";
+import { inlineTaskResult, inlineTaskSummary, inlineTaskTool, type InlineTaskResult } from "./tools.ts";
 
 export const isRunningShell = (c: ToolCall) => c.status === "pending" || c.status === "running";
 
@@ -23,3 +24,28 @@ export function shellsOf(v: SessionView): Shell[] {
 export const shellStatus = (s: ToolStatus): string => t(s === "pending" || s === "running" ? "files.shell.running" : s === "done" ? "files.shell.completed" : s === "stopped" ? "files.shell.killed" : "files.shell.failed");
 
 export const shellInput = (c: ToolCall) => c.input as { command?: string; description?: string };
+
+/** A background inline run (GH-1075) in the list: `status` is the run's, not the tool call's (a background call ends at once with a placeholder). */
+export type InlineTask = { call: ToolCall; title: string; status: InlineTaskResult["status"]; out?: InlineTaskResult };
+
+const callStatus = (c: ToolCall): InlineTaskResult["status"] => (c.status === "pending" || c.status === "running" ? "running" : c.status === "done" ? "done" : c.status === "stopped" ? "stopped" : c.status === "denied" ? "denied" : "error");
+
+/** Background inline runs of the session (any status): running first, then the rest; newest first in each group. A foreground run is not listed. */
+export function inlineTasksOf(v: SessionView): InlineTask[] {
+  const all = wholeParts(v)
+    .flatMap((p): InlineTask[] => {
+      if (p.type !== "tool_call" || !inlineTaskTool(p.tool)) return [];
+      const r = partOf(v, `${p.toolUseId}:result`);
+      const out = r?.type === "tool_result" ? inlineTaskResult(r.output) : undefined;
+      if (!(out?.background || (p.input as { run_in_background?: unknown } | null)?.run_in_background === true)) return [];
+      return [{ call: p, title: inlineTaskSummary(p.input), status: out?.status ?? callStatus(p), ...(out && { out }) }];
+    })
+    .reverse();
+  const running = (t: InlineTask) => t.status === "running";
+  return [...all.filter(running), ...all.filter((t) => !running(t))];
+}
+
+export const isRunningInline = (t: InlineTask) => t.status === "running";
+
+/** Task states of an inline run, as the shells' (Claude Code /tasks). */
+export const inlineStatus = (s: InlineTaskResult["status"]): string => t(s === "running" ? "files.shell.running" : s === "done" ? "files.shell.completed" : s === "stopped" ? "files.inline.stopped" : s === "limit" ? "files.inline.limit" : s === "denied" ? "files.inline.denied" : "files.shell.failed");

@@ -21,6 +21,8 @@ export type SessionView = {
   /** OpenCode: the agent prompts run as (session_agent), and the primary agents to choose from (`agents` part). */
   agent?: string;
   agents?: AgentInfo[];
+  /** OpenCode subagents for the prompt box's `@` picker (not in the chooser). */
+  subagents?: AgentInfo[];
   /** OpenCode did not answer the agent list: the chooser offers a retry. */
   agentsFailed?: boolean;
   /** Seq of the subscribe reply: replayed changes up to it are older than the reply's values. */
@@ -30,6 +32,8 @@ export type SessionView = {
   contextUsage?: ContextUsage;
   /** A terminal CLI turn runs in this session (external_turn): the prompt box sends nothing until it ends. */
   externalTurn?: boolean;
+  /** A quick compact in place runs in this session (quick_compact), started from any tab: the prompt box queues messages until it ends. */
+  compacting?: boolean;
   /** A continue is scheduled at this time (ms) after a usage limit (auto_continue); undefined = none. */
   continueAt?: number;
   /** The last turn ended at the usage limit (limit_stop), with or without a scheduled continue; undefined = none. */
@@ -67,8 +71,41 @@ export const emptySession = (): SessionView => ({ lastSeq: 0, settingsSeq: 0, st
 /** A bash mode command of this session still runs: the prompt box shows Stop, Esc kills it. */
 export const bashRunning = (s: SessionView) => [...s.parts.values()].some((p) => p.type === "bash" && p.status === "running" && !p.shell);
 
+const detachedAsk = new WeakMap<object, boolean>();
+/** An open question of a coordinator the daemon already answered (`detached`): the session is idle, the user's answer is still wanted. Cached per `parts` map. */
+export function askingDetached(s: SessionView): boolean {
+  let r = detachedAsk.get(s.parts);
+  if (r === undefined) detachedAsk.set(s.parts, (r = pendingQuestion(s)?.detached === true));
+  return r;
+}
+
 /** The state tabs, sidebar and header show: an idle session in which a terminal CLI turn or background work runs shows running. */
 export const shownState = (s: SessionView | undefined) => ((s?.externalTurn || s?.working) && s.state === "idle" ? "running" : s?.state);
+
+/**
+ * Quick compact gate of a session: "turn" while a turn runs or waits for input (the digest would miss it); when idle but a background task of the session still runs:
+ * "task" for an Engine that compacts in place but ends the tasks (`inPlace` without `keepsTasks`: the Claude CLI stops), nothing for one whose tasks survive the compact
+ * in place (`keepsTasks`: they keep reporting to the same session), "background" for one that makes a new session (that task keeps reporting here: the caller confirms);
+ * undefined otherwise. "turn" and "task" disable Quick compact. `listState` covers a session with no view yet.
+ */
+export type QuickCompactGate = "turn" | "task" | "background";
+export function quickCompactGate(s: SessionView | undefined, listState?: string, inPlace?: boolean, keepsTasks?: boolean): QuickCompactGate | undefined {
+  const state = s?.state ?? listState;
+  if (state === "running" || state === "needs_input" || s?.externalTurn) return "turn";
+  if (!s?.working) return undefined;
+  return inPlace ? (keepsTasks ? undefined : "task") : "background";
+}
+/** What tabs, sidebar and header show: `shownState`, but needs_input while a detached question waits (the state itself stays idle: the coordinator can take notices). Display only. */
+export const tabState = (s: SessionView | undefined) => (s && shownState(s) === "idle" && askingDetached(s) ? ("needs_input" as const) : shownState(s));
+
+const lineage = new WeakMap<string[], object>();
+const extended = new WeakSet<string[]>();
+/** Token shared by an `order` and the orders made from it by appending only (applyEvent); any other order has its own. Lets a memo over `order` extend instead of rebuild. */
+export function orderLineage(order: string[]): object {
+  let t = lineage.get(order);
+  if (!t) lineage.set(order, (t = {}));
+  return t;
+}
 
 export function applyEvent(s: SessionView, e: Event): SessionView {
   if (e.seq <= s.lastSeq) return s;
@@ -85,7 +122,7 @@ export function applyEvent(s: SessionView, e: Event): SessionView {
   if (part.type === "session_permission_mode") return { ...s, lastSeq: e.seq, permissionMode: part.mode };
   if (part.type === "session_effort") return { ...s, lastSeq: e.seq, effort: part.effort };
   if (part.type === "session_agent") return { ...s, lastSeq: e.seq, agent: part.agent };
-  if (part.type === "agents") return { ...s, lastSeq: e.seq, agents: part.agents, agentsFailed: !!part.failed };
+  if (part.type === "agents") return { ...s, lastSeq: e.seq, agents: part.agents, subagents: part.subagents ?? [], agentsFailed: !!part.failed };
   if (part.type === "commands") return { ...s, lastSeq: e.seq, commands: part.commands };
   if (part.type === "context_usage") return { ...s, lastSeq: e.seq, contextUsage: part.usage };
   if (part.type === "rewind") {
@@ -103,6 +140,7 @@ export function applyEvent(s: SessionView, e: Event): SessionView {
     return { ...s, lastSeq: e.seq, order: s.order.filter((id) => !gone.has(id)), parts, aux: s.aux.filter((a) => !gone.has(a.part.id)) };
   }
   if (part.type === "external_turn") return { ...s, lastSeq: e.seq, externalTurn: part.running };
+  if (part.type === "quick_compact") return { ...s, lastSeq: e.seq, compacting: part.running };
   if (part.type === "prompt_queue") return { ...s, lastSeq: e.seq, queue: part.items.length ? { items: part.items, ...(part.held && { held: part.held }) } : undefined };
   if (part.type === "auto_continue") return { ...s, lastSeq: e.seq, continueAt: part.at ?? undefined };
   if (part.type === "limit_stop") return { ...s, lastSeq: e.seq, limitStop: part.stopped ? { ...(part.resetsAt && { resetsAt: part.resetsAt }) } : undefined };
@@ -120,7 +158,15 @@ export function applyEvent(s: SessionView, e: Event): SessionView {
     return { ...s, lastSeq: e.seq, aux };
   }
   const parts = new Map(s.parts).set(part.id, part);
-  const order = s.parts.has(part.id) ? s.order : [...s.order, part.id];
+  let order = s.order;
+  if (!s.parts.has(part.id)) {
+    order = [...s.order, part.id];
+    // Only the first append from an order continues its lineage: a second one (a view branching from the same base) gets its own token.
+    if (!extended.has(s.order)) {
+      extended.add(s.order);
+      lineage.set(order, orderLineage(s.order));
+    }
+  }
   return { ...s, lastSeq: e.seq, order, parts };
 }
 
@@ -200,6 +246,16 @@ export function withSubscribe(s: SessionView, { logEpoch, seq, session, snapshot
   }
   const view = s.logEpoch === logEpoch ? s : { ...emptySession(), logEpoch };
   return { ...view, model: session.model, permissionMode: session.permissionMode, effort: session.effort, agent: session.agent, settingsSeq: seq, planDirs: planDirs ?? view.planDirs };
+}
+
+/**
+ * The latest heads (state, commands, todos, ...) of a replay reply (`catchUp`, GH-1192): applied at once, so the view shows the current state before the buffered replay lands.
+ * `lastSeq` does not move (the replay's events have seq above it and must still apply); `attentionSeq` is the daemon's, the superseded `session_state` events that computed it are not sent.
+ */
+export function withHeads(s: SessionView, heads: readonly Event[], attentionSeq: number): SessionView {
+  let v: SessionView = { ...s, lastSeq: -1 };
+  for (const h of heads) v = applyEvent(v, h);
+  return { ...v, lastSeq: s.lastSeq, attentionSeq: Math.max(s.attentionSeq, attentionSeq) };
 }
 
 /** The page before `before` arrived: prepends it. Ignored when the view's cursor moved on (reset, double request). Aux entries the page now holds are dropped. */

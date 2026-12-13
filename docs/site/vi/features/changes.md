@@ -25,7 +25,7 @@ Một thư mục dự án có thể chứa nhiều kho mã: kho lồng nhau, ho�
 
 - Thư mục dự án tự nó không phải kho mã nhưng chứa một số kho mã vẫn có các chế độ git.
 - Submodule có commit khác với commit đã ghi nhận hiển thị nhãn **submodule** thay cho diff văn bản. Submodule có thay đổi chưa commit hiển thị "nội dung đã sửa (N tệp)". Thư mục kho mã nhúng hiển thị một hàng **kho mã**. **Xem thay đổi trong** *đường dẫn* trên các hàng này đổi bộ chọn.
-- Những kho mã nào được tìm thấy phụ thuộc vào các thiết lập trong [Cài đặt › Git](../reference/settings#git).
+- Những kho mã nào được tìm thấy phụ thuộc vào các thiết lập trong [Cài đặt › Tệp & Git](../reference/settings#git-repositories).
 
 ## Báo cho Claude về một thay đổi {#tell-claude-about-a-change}
 
@@ -46,6 +46,7 @@ Mỗi hàng có một nhãn chữ cái: **M** đã sửa, **A** đã thêm, **D*
 - **Chưa commit** và **So với nhánh** cần một kho git.
 - **Tệp hiển thị: Dự án / Tất cả:** chỉ thư mục của phiên, hoặc toàn bộ kho mã.
 - Chuyển giữa **Diff chia đôi** và **Diff gộp**. Màn hình hẹp luôn dùng diff gộp.
+- Diff trên 1.000 dòng thay đổi hiện thông báo **Diff lớn** với **Vẫn tải** thay vì vẽ ngay. Danh sách vẫn phản hồi nhanh với hàng nghìn tệp đã đổi.
 - Kéo cạnh của danh sách tệp để đổi kích thước, hoặc chọn nó rồi nhấn <kbd>←</kbd> / <kbd>→</kbd>. Nhấp đúp vào cạnh để khôi phục độ rộng. Độ rộng được lưu theo trình duyệt.
 - **Lọc tệp** thu hẹp danh sách theo tên.
 - Thư mục chỉ có một thư mục con hiện thành một dòng (`src/components`). **Xem dạng danh sách** hiện các tệp phẳng, mỗi tệp theo đường dẫn của nó; **Xem dạng cây** quay lại. Lựa chọn được lưu theo trình duyệt.

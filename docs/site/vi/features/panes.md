@@ -24,7 +24,7 @@ Kéo tab khung thả lên bảng bên hoặc bảng dưới để chuyển nó �
 | --- | --- |
 | [Thay đổi](/vi/features/changes), [Tệp](/vi/features/files), [Đồ thị Git](/vi/features/git-graph), [Terminal](/vi/features/terminal) | Xem trang riêng của từng khung. |
 | **Kế hoạch** | Kế hoạch mới nhất của phiên, với cùng nội dung như thẻ kế hoạch. Chỉ được liệt kê khi phiên có kế hoạch. Khi kế hoạch đang chờ bạn trả lời, khung ghi rõ điều đó, kèm **Đến yêu cầu**. **Mở trong tab** trên thẻ kế hoạch hoặc trên màn hình duyệt kế hoạch sẽ hiện khung ở bất kỳ nơi nào nó đang đặt. |
-| **Artifact** || Các artifact mà phiên đã xuất bản (công cụ Artifact của Claude). Chọn một artifact để xem trước, hoặc bấm **Mở trong tab**. Chỉ được liệt kê khi phiên đã xuất bản artifact. |
+| **Artifact** || Các artifact mà phiên đã xuất bản (công cụ Artifact của Claude). Chọn một artifact để xem trước, hoặc bấm **Mở trong tab**. Chỉ được liệt kê khi phiên đã xuất bản artifact. Cũng dùng được cho phiên trên [môi trường](/vi/features/wsl-docker) WSL, Docker và SSH. |
 
 ## Một tệp hoặc một artifact dưới dạng tab {#one-file-or-one-artifact-as-a-tab}
 
@@ -40,7 +40,7 @@ Bấm chuột phải vào tab phiên và chọn **Chuyển sang bảng bên** ho
 
 [Terminal](/vi/features/terminal) mặc định nằm ở bảng dưới, bên dưới phiên và bảng bên. Bảng dưới đổi kích thước được (kéo tay nắm phía trên), phóng to được (**Phóng to bảng** / **Khôi phục bảng**) và ẩn được (**Ẩn bảng dưới**). Nhấn <kbd>Ctrl</kbd>+<kbd>`</kbd> hoặc dùng nút terminal trên thanh tiêu đề để hiện hoặc ẩn nó.
 
-Để giữ terminal ở bảng bên hoặc vùng chính, đặt **Vị trí terminal** trong [Cài đặt › Bố cục › Terminal](/vi/reference/settings#terminal), hoặc chuyển tab của nó.
+Để giữ terminal ở bảng bên hoặc vùng chính, chuyển tab của nó bằng menu của tab, như tab Tệp hay Đồ thị git.
 
 ## Cần biết {#good-to-know}
 

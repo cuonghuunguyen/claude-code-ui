@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // GH-298: refs stamp and repository top never read the file system synchronously (UNC over 9P on the main thread).
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
@@ -33,7 +34,7 @@ const during = async <T>(fn: () => Promise<T> | T) => {
   }
 };
 
-describe("GH-298 refs stamp and repository top without sync fs", () => {
+describe("GH-298 refs stamp and repository top without sync fs", { tags: ["regression"] }, () => {
   it("git.refs reads no file synchronously", async () => {
     const dir = repo();
     const r = await during(() => gitRefs(dir, () => true));

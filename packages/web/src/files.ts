@@ -26,8 +26,12 @@ export type Tab = {
   outside?: boolean;
   /** GH-399: the file shows in its own main-area tab, not in Files; never a preview. */
   item?: boolean;
+  /** GH-1112: a file granted read-only outside the allowed folders; the editor is read-only and nothing saves. */
+  readOnly?: true;
   /** A restored draft whose file is gone: Save creates it again (GH-366). */
   gone?: true;
+  /** GH-1020: an HTML file tab shows the rendered page ("preview"); absent: the source, the default. Per tab, kept across a reload. */
+  htmlView?: "preview";
 };
 
 export const openedMedia = (path: string, m: FsMediaResult): Tab => ({ path, disk: "", draft: "", mtime: m.mtime, media: m });
@@ -48,6 +52,7 @@ export function mediaKind(path: string): "image" | "svg" | "video" | "audio" | u
 export const opened = (path: string, r: FsReadResult): Tab => ({ path, disk: r.content, mtime: r.mtime, draft: r.content });
 
 /** Markdown files get the Source / Preview / Split control. */
+export const isHtml = (path: string) => /\.html?$/i.test(path);
 export const isMarkdown = (path: string) => /\.(md|markdown)$/i.test(path);
 
 export type MdView = "source" | "preview" | "split";

@@ -1,6 +1,4 @@
 // Shake to locate (GH-517): a quick left-right mouse shake scrolls the active tab and sidebar row into view and rings them. Per browser.
-import { useEffect, useRef, useSyncExternalStore } from "react";
-import { usePhone } from "./lib/use-narrow.ts";
 
 export const SHAKE = { stroke: 40, reversals: 4, windowMs: 600, cooldownMs: 2000 };
 export const RING_MS = 1500;
@@ -81,7 +79,6 @@ export function subscribeShakeLocate(l: () => void) {
     window.removeEventListener("storage", onStorage);
   };
 }
-export const useShakeLocate = (): boolean => useSyncExternalStore(subscribeShakeLocate, loadShakeLocate, () => true);
 
 const subs = new Set<() => void>();
 let detach: (() => void) | undefined;
@@ -105,15 +102,6 @@ export function onShake(l: () => void) {
       detach = undefined;
     }
   };
-}
-
-/** Subscribes while the setting is on and the screen is no phone. `fn` may change every render. */
-export function useShakeToLocate(fn: () => void) {
-  const on = useShakeLocate();
-  const phone = usePhone();
-  const ref = useRef(fn);
-  ref.current = fn;
-  useEffect(() => (on && !phone ? onShake(() => ref.current()) : undefined), [on, phone]);
 }
 
 const ends = new WeakMap<Element, ReturnType<typeof setTimeout>>();

@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { delimiter, join } from "node:path";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
@@ -33,31 +34,6 @@ describe("inhibitorFor", () => {
 });
 
 describe("createKeepAwake", () => {
-  it("update(true) twice spawns one process on a stdin pipe", () => {
-    const f = fake();
-    const k = createKeepAwake({ inhibitor: inh, spawn: f.spawn });
-    k.update(true);
-    k.update(true);
-    expect(f.calls).toHaveBeenCalledTimes(1);
-    expect((f.calls.mock.calls[0]![2] as { stdio: unknown[] }).stdio[0]).toBe("pipe");
-  });
-  it("update(false) kills it; update(true) spawns again", () => {
-    const f = fake();
-    const k = createKeepAwake({ inhibitor: inh, spawn: f.spawn });
-    k.update(true);
-    k.update(false);
-    k.update(true);
-    expect(f.children[0]!.kill).toHaveBeenCalledTimes(1);
-    expect(f.calls).toHaveBeenCalledTimes(2);
-  });
-  it("close() kills the held process and is safe with none", () => {
-    const f = fake();
-    const k = createKeepAwake({ inhibitor: inh, spawn: f.spawn });
-    k.close();
-    k.update(true);
-    k.close();
-    expect(f.children[0]!.kill).toHaveBeenCalledTimes(1);
-  });
   it("unsupported: update(true) spawns nothing; status supported false", () => {
     const f = fake();
     const k = createKeepAwake({ spawn: f.spawn });

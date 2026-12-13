@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { describe, expect, it, vi } from "vitest";
 import { ALL_CAPABILITIES, type ModelInfo } from "@claude-ui/protocol";
 import { createModelCatalogue } from "./model-catalogue.ts";

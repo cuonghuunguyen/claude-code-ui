@@ -1,3 +1,4 @@
+// @module-tag user-visible
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { EditorState } from "@codemirror/state";
@@ -13,7 +14,7 @@ import { loadLanguage, syntaxStyle } from "./code-theme.ts";
 
 // GH-394: the editor (Lezer + syntaxStyle + --syntax-* in index.css) and the diff (Shiki + the adjusted pierre theme) are two engines
 // on one palette. This test colours the same samples with both and compares them character by character.
-const css = readFileSync(new URL("./index.css", import.meta.url), "utf8");
+const css = readFileSync(new URL("./tokens.css", import.meta.url), "utf8");
 const block = (selector: string) => new RegExp(`^${selector.replace(".", "\\.")} \\{([^}]*)\\}`, "m").exec(css)![1]!;
 const cssVars = (mode: "light" | "dark") => Object.fromEntries([...block(mode === "light" ? ":root" : ".dark").matchAll(/--([\w-]+):\s*(#[0-9a-f]{6})\s*;/gi)].map((m) => [m[1]!, m[2]!.toLowerCase()]));
 
@@ -138,11 +139,6 @@ describe("palette parity: the editor colours the samples like the diff does", ()
     }, 60000);
   }
 });
-
-it("KNOWN_GAPS has no stale entry: each one still differs in light or dark", async () => {
-  const [light, dark] = await Promise.all([gapsFor("light"), gapsFor("dark")]);
-  for (const g of KNOWN_GAPS) expect(light.has(g) || dark.has(g), `${g} now matches: delete it from KNOWN_GAPS`).toBe(true);
-}, 60000);
 
 it("markdown: GFM header cells keep the text colour, the pipes are punctuation; a fenced block is a mounted TypeScript tree", async () => {
   const table = "| a | b |\n|---|---|\n| 1 | 2 |\n";

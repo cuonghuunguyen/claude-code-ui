@@ -31,6 +31,21 @@ export const DEFAULT_ENGINE: Engine = "claude";
 export const engineOf = (s: { engine?: Engine }): Engine => s.engine ?? DEFAULT_ENGINE;
 /** Oldest OpenCode this daemon works with: its API was checked against 1.18.34. Raise when a later feature needs newer endpoints. */
 export const OPENCODE_MIN = "1.18.0";
+/** Oldest OpenCode 2 this daemon works with: its API was checked against 2.3.0. */
+export const OPENCODE2_MIN = "2.3.0";
+/** Config dialog controls an Engine lacks (ADR 0012): each gap hides its control and shows the reason text in its place. */
+export type ConfigGap = "mcpTools" | "mcpAuth" | "mcpRemoveScope" | "skillTokens" | "pluginSwitch" | "pluginUpdate" | "pluginCatalog" | "pluginRemoveScope" | "pluginStatus" | "marketplaces";
+export type ConfigCapabilities = {
+  /** Scopes `mcp.add` and `mcp.remove` write. */
+  mcpScopes: ConfigScope[];
+  /** Scopes `plugins.uninstall` writes. Absent with `config` present = `["project"]` (an older daemon or Side bundle). */
+  pluginRemoveScopes?: ConfigScope[];
+  /** Transports `mcp.add` takes. */
+  mcpTransports: ("stdio" | "http" | "sse")[];
+  /** States the skill button cycles through. */
+  skillStates: SkillState[];
+  gaps: Partial<Record<ConfigGap, string>>;
+};
 /** What an Engine supports for its sessions (ADR 0012); web hides or disables a control by these, never by engine name. */
 export type EngineCapabilities = {
   /** Every permission mode the Engine has; SessionInfo.permissionModes is the subset offered now. */
@@ -43,13 +58,20 @@ export type EngineCapabilities = {
   planMeter: boolean;
   account: boolean;
   contextUsage: boolean;
+  /** Quick compact keeps the session ID (docs/spec.md "Quick compact"): workers and background tasks keep reporting. Absent = false (a new session). */
+  quickCompactInPlace?: boolean;
+  /** An in-place quick compact leaves background tasks running (they keep reporting to the session): a running one does not disable it. Absent = false. */
+  quickCompactKeepsTasks?: boolean;
   /** Bash mode (`!`): shell commands run in the session cwd. */
   shell: boolean;
   /** Primary agents to choose from (OpenCode): the agent chooser; Shift+Tab cycles agents. Absent = false. */
   agents?: boolean;
   /** The Engine's models come from providers the user connects in Settings: the model list is fetched per Side when a session shows, dropped on a provider change, and the picker offers Connect. Absent = false. */
   providers?: boolean;
+  /** What the config dialogs (MCP servers, skills, plugins) can do on this Engine. Absent = Claude's full set. */
+  config?: ConfigCapabilities;
 };
+/** The wire fallback for a daemon that sends no capabilities (`capabilitiesOf`): not an Engine's flags. Each Engine's flags derive from its support table (`capabilitiesFromSupport`). */
 export const ALL_CAPABILITIES: EngineCapabilities = { permissionModes: PERMISSION_MODES, effort: true, rewind: true, fork: true, steering: true, slashCommands: true, planMeter: true, account: true, contextUsage: true, shell: true };
 /** The session's flags; absent (a daemon before Engines) = ALL_CAPABILITIES. */
 export const capabilitiesOf = (s: { capabilities?: EngineCapabilities; engine?: Engine }): EngineCapabilities =>
@@ -61,10 +83,21 @@ export const engineCapabilities = (e: { engine: Engine; capabilities: EngineCapa
 export const permissionModesFor = ({ allowBypass, supportsAuto, modes = PERMISSION_MODES }: { allowBypass?: boolean; supportsAuto?: boolean; modes?: PermissionMode[] }) =>
   modes.filter((m) => (m === "bypassPermissions" ? allowBypass : m === "auto" ? supportsAuto : true));
 export const EFFORTS: Effort[] = ["default", "low", "medium", "high", "xhigh", "max"];
+/** Context usage (percent of the window) above which Quick compact is recommended and offered before a prompt to a cold session. */
+export const QUICK_COMPACT_OFFER_PERCENT = 70;
 /** Prefix of the user message the daemon sends a coordinator on worker events; the web app shows it as a chip. */
 export const ORCHESTRATION_NOTICE = "[claude-ui orchestration notice]";
+/** First line prefix of the first message of a quick-compacted session (docs/spec.md "Quick compact"): `[claude-ui quick compact] source=<id>[ summarised]`. */
+export const QUICK_COMPACT_MARKER = "[claude-ui quick compact]";
+/** The source session id and summary flag of a quick-compact digest message; undefined for any other text. */
+export const quickCompactOf = (text: string): { sourceId: string; summarised: boolean } | undefined => {
+  const m = /^\[claude-ui quick compact\] source=(\S+)( summarised)?\r?(?:\n|$)/.exec(text);
+  return m ? { sourceId: m[1]!, summarised: !!m[2] } : undefined;
+};
 /** Prefix of the one-line message the daemon sends an idle coordinator to keep its prompt cache warm; shown like a notice. */
 export const ORCHESTRATION_KEEPWARM = "[claude-ui keep-warm]";
+/** Prefix of the message the daemon sends a coordinator with the user's answer to its detached question (`question.detached`); shown like a notice. */
+export const QUESTION_ANSWER = "[claude-ui question answer]";
 
 /**
  * `model` is a `ModelInfo.value` from models.list; "default" = the SDK default model. `effort`: "default" = the model's default.
@@ -102,7 +135,7 @@ export type FsEntry = { name: string; path: string; isDir: boolean };
 export type ClientMessage = { reqId: string; side?: string } & (
   /** `coordinator`: the session gets the orchestration tools (docs/spec.md "Orchestration"); refused while orchestration is off. */
   /**
-   * `permissionMode` / `effort`: the new session's own settings instead of the Engine's start mode (a Hub starting a worker on this Side, docs/spec.md "Orchestration").
+   * `permissionMode` / `effort`: the new session's own settings instead of the Engine's start mode (a Hub starting a worker on this Side, docs/spec.md "Orchestration"). From a browser, `effort` is the effort the client sets next (session.setEffort), not applied here: recorded with Engine and model as the Project's last choice (Settings `projects.lastUsed`).
    * `worker`: the session is a worker of the Hub's coordinator (a Side link is written before the reply); errors `bad_request` (name, mode), `orchestration_off`.
    * `draft`: the new-session tab's upload token (fs.upload `draft`); the session gets the id, and with it the folder, of those uploads; one claim per token. A `draft` already used by a loaded session of the same `cwd` and Engine returns that session and creates none (a retry after a lost reply). */
   | { type: "session.create"; cwd: string; model?: string; draft?: string; engine?: Engine; permissionMode?: PermissionMode; effort?: Effort; worker?: CreateWorker }
@@ -141,9 +174,12 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "session.media"; sessionId: string; partId: string; index: number }
   /** URL of the local page an Artifact publish part of the session names (GH-175, GH-335); reply ArtifactPreviewResult. */
   | { type: "artifact.preview"; sessionId: string; partId: string }
-  // images: data URLs (`data:image/png;base64,...`); png, jpeg, gif, webp. Reply `{}`; `{ local: true }` (PromptResult) when the Engine ran the text as its own command (OpenCode `/compact`, `/undo`, `/redo`): no `user_text` echo follows, the client drops its pending bubble.
+  /** URL of the preview of an HTML file of the Files panel (GH-1020); `cwd` is the project folder: supporting files are served by their path below it. Reply HtmlPreviewResult; errors `bad_request`, `path_not_allowed`, `not_found`, `not_a_file`, `unsupported_type`, `too_large`. */
+  | { type: "fs.htmlPreview"; path: string; cwd: string }
+  // images: data URLs (`data:image/png;base64,...`); png, jpeg, gif, webp. Reply `{}`; `{ local: true }` (PromptResult) when the Engine ran the text as its own command (OpenCode `/compact`, `/undo`, `/redo`, `/clear`): no `user_text` echo follows, the client drops its pending bubble. `/undo` also sets `draft`: the undone prompt, which the client puts back into the prompt box.
   // once: a repeat with the same key on the same session is not sent again; it gets the first one's reply or error (a retry after a lost reply). Ignored by an older daemon.
-  | { type: "session.prompt"; sessionId: string; text: string; images?: string[]; once?: string }
+  // cold (docs/spec.md "Quick compact" › "Cold cache"): absent = no check. "check" (the prompt box): by the setting `sessions.coldCacheCompact` an eligible prompt is held back and the reply carries `cold` (Ask), compacts in place first (Always) or goes as is (Never, not eligible). "compact": the user picked Compact and send. "send": the user picked Send. The reply of "check"/"compact" carries `compacted` when a compact ran or was refused; a refused or failed compact never loses the prompt.
+  | { type: "session.prompt"; sessionId: string; text: string; images?: string[]; once?: string; cold?: "check" | "compact" | "send" }
   /** Bash mode: runs `command` with the user's shell in the session cwd; output streams as a `bash` part; Claude sees it with the next prompt. `session.interrupt` kills it. Idle: runs, reply `{}`. Busy (turn, pending input, rewind, shell command, terminal CLI turn): queued as a bash item (`prompt_queue`), reply `{ itemId }`; error `queue_full`. */
   | { type: "session.bash"; sessionId: string; command: string; once?: string }
   | { type: "session.setModel"; sessionId: string; model: string }
@@ -208,28 +244,54 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "project.open"; cwd: string }
   /** Removes a project from the list; files and transcripts stay. */
   | { type: "project.remove"; cwd: string }
+  /** New project: a new folder `name` in `path` (the parent, inside the roots), `git init` unless `gitInit` is false; added to the projects. Reply ProjectOpenResult. Errors: bad_name, exists, path_not_allowed, not_found, git_failed (the folder stays, not added). */
+  | { type: "project.create"; path: string; name: string; gitInit?: boolean; side?: string }
+  /** Clone `url` into `name` in `path` (the parent) on the Side that owns `path`, then add it to the projects. `id` (client-made) names the clone for `project.cloneCancel` and tags the `project.clone.progress` stream. The clone runs on the Daemon until it ends, also when the browser closes. Reply ProjectOpenResult. Errors: bad_url, bad_name, exists, path_not_allowed, not_a_dir, auth_failed, git_failed, cancelled. */
+  | { type: "project.clone"; path: string; url: string; name: string; id: string; side?: string }
+  /** Stops the running clone `id` (kills git); the partial folder stays. The clone answers `cancelled`. Reply `{}`. */
+  | { type: "project.cloneCancel"; path: string; id: string; side?: string }
   /** Reply `{settings}` (docs/spec.md "Settings"). */
   | { type: "settings.get" }
   /** Sets only the fields in `patch`; reply `{settings}`, error `bad_settings` for an invalid value. Broadcasts `settings_changed`. */
   | { type: "settings.set"; patch: SettingsPatch }
+  /** Sets one Project's entry of `projects.overrides` (`side`: its Side id, `cwd`: its own folder) and keeps every other entry, so two browsers saving different Projects both persist. `overrides` replaces that Project's entry; `null` or an empty object removes it. Same checks as the whole-map patch. Reply SettingsResult, error `bad_settings`; broadcasts `settings_changed`. A daemon that replies `projectPatch` has it; an older one answers `unknown_type`. */
+  | { type: "settings.project"; side: string; cwd: string; overrides: ProjectOverrides | null }
   /** GH-622 "I'll be back": upserts the Back mark of an assistant reply. A new mark makes the daemon send the brief turn at once. `remindMs` (a whole number, BACK_REMIND_MIN_MS..BACK_REMIND_MAX_MS) sets the reminder `now + remindMs` on the daemon's clock and re-arms a fired one (Snooze); `null` removes it (Dismiss). Reply `{}`; broadcasts `settings_changed`. Errors bad_request, unknown_session, too_many_marks, back_unsupported (a Side). */
   | { type: "back.set"; sessionId: string; partId: string; title: string; lastLine?: string; prompt?: string; note?: string; remindMs?: number | null }
   /** Removes the Back mark (Done). A queued brief turn is removed from the queue; a running one goes on and its answer is dropped. */
   | { type: "back.done"; sessionId: string; partId: string }
   /** Refresh or Retry: sends a new brief turn for the mark. Error `brief_busy` while one is queued or running, `unknown_mark`. */
   | { type: "back.brief"; sessionId: string; partId: string }
-  /** Saves (string) or clears (null) the Jira token in secrets.json; write-only. Reply SettingsResult; broadcasts `settings_changed`. Error `bad_settings`. */
-  | { type: "jira.token"; token: string | null }
+  /** GH-1117 Discussion mode (docs/spec.md "Discussion mode"): one Point of a Discussion on an assistant reply. The first Point of a session creates the Discussion; the Point is an Aside forked at the session's latest fork-safe message, the first prompt carries the anchor. `anchor` absent: the whole reply. Reply `{discussion, point, session, from}`. Errors bad_request, unknown_session, discussion_active (another reply has one), too_many_points, discussion_unsupported (a Side, or an Engine that cannot fork). */
+  | { type: "discussion.point"; sessionId: string; partId: string; title: string; anchor?: DiscussionAnchor; /** The reply text when the Point has no excerpt (cut to DISCUSSION_REPLY_MAX), for the first prompt. */ reply?: string; text: string }
+  /** Done on a Point: the outcome turn runs in the Point's session (status `summarizing`); again on a done Point = regenerate. Reply `{}`. Errors unknown_discussion, unknown_point, discussion_busy. */
+  | { type: "discussion.done"; sessionId: string; id: string; pointId: string }
+  /** The user's edit of a Point's outcome (status `done`). Reply `{}`. */
+  | { type: "discussion.outcome"; sessionId: string; id: string; pointId: string; outcome: string }
+  /** Skip (`skipped: true`) or include a Point; a skipped Point is left out of the announce turn. Reply `{}`. */
+  | { type: "discussion.skip"; sessionId: string; id: string; pointId: string; skipped: boolean }
+  /** Deletes a Point and its Aside; the last Point of an `active` Discussion removes the Discussion. Reply `{}`. */
+  | { type: "discussion.deletePoint"; sessionId: string; id: string; pointId: string }
+  /** End: open Points get their outcome turns in parallel, then one tagged announce turn goes to the owner through the prompt queue. `carry`: the message the user typed (a normal message ends the Discussion). Reply `{}`. Errors unknown_discussion, bad_request. */
+  | { type: "discussion.end"; sessionId: string; id: string; carry?: { text: string; images?: string[] } }
+  /** Cancel send: allowed while `ending` (until the queue item is taken); the Discussion is `active` again. Reply `{carry?}`: the carried text, for the prompt box. */
+  | { type: "discussion.cancelSend"; sessionId: string; id: string }
+  /** Cancel discussion: deletes every Point session and the record; sends nothing. Reply `{}`. */
+  | { type: "discussion.cancel"; sessionId: string; id: string }
+  /** Send update: after a send, one update turn with the Points whose outcome changed since. Reply `{}`. */
+  | { type: "discussion.update"; sessionId: string; id: string }
+  /** Saves (string) or clears (null) the Jira token in secrets.json; write-only. The token belongs to the origin of the Jira URL in effect: the global one, or with `project` the one that Project's overrides set (a Project without its own URL: the global one). Reply SettingsResult; broadcasts `settings_changed`. Error `bad_settings`. */
+  | { type: "jira.token"; token: string | null; project?: ProjectRef }
   /** Saves a named Claude token (from `claude setup-token`) in secrets.json; write-only, at most 20. Reply SettingsResult; broadcasts `settings_changed`. Error `bad_settings`. Hub only. */
   | { type: "claude.account.add"; name: string; token: string }
   /** Removes a token account; when it was the active one the account falls back to Default. Reply SettingsResult; broadcasts `settings_changed`. Hub only. */
   | { type: "claude.account.remove"; id: string }
   /** Checks a token account with one minimal CLI turn (Haiku, no tools) in a throwaway CLI config; never changes the active account or any session. Reply {} on success; errors claude_auth (token refused: invalid, expired, revoked), claude_test_failed (network, timeout, other; message = the CLI's one-line reason), bad_settings (unknown id, cloud provider env). Hub only. */
   | { type: "claude.account.test"; id: string }
-  /** Test connection with the saved Jira settings and token. Reply `{user}` (display name); errors jira_not_configured, jira_auth, jira_unreachable, jira_failed. */
-  | { type: "jira.test" }
-  /** Ticket tab: no `text` = the Ticket filter's tickets (`settings.jira.jql`, default my open ones; 20); a key or ticket URL = that ticket; other text = summary search (inside the Ticket filter when set). Reply JiraSearchResult; errors as `jira.test`. */
-  | { type: "jira.search"; text?: string }
+  /** Test connection with the saved Jira settings and token (with `project`: the Jira settings that Project's overrides replace, and the token of their URL's origin). Reply `{user}` (display name); errors jira_not_configured, jira_auth, jira_unreachable, jira_failed. */
+  | { type: "jira.test"; project?: ProjectRef }
+  /** Ticket tab: no `text` = the Ticket filter's tickets (`settings.jira.jql`, default my open ones; 20); a key or ticket URL = that ticket; other text = summary search (inside the Ticket filter when set). `project`: as `jira.test`. Reply JiraSearchResult; errors as `jira.test`. */
+  | { type: "jira.search"; text?: string; project?: ProjectRef }
   /** Performance data of this daemon (docs/spec.md "Performance monitor"); reply PerfReport. */
   | { type: "perf.report" }
   /** First-send timings of this browser (docs/spec.md "Performance monitor"): ms since send pressed, per mark; reply {}. Ignored while the monitor is off. */
@@ -245,6 +307,8 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "worker.close"; sessionId: string }
   /** /btw (docs/spec.md "Aside"): forks the session into an Aside and sends `text` there. Reply AsideOpenResult; errors bad_prompt, unknown_session, aside_unavailable, aside_failed. */
   | { type: "aside.open"; sessionId: string; text: string }
+  /** Quick compact (docs/spec.md "Quick compact"): digests the session into a new one on the same Engine, or in place (the reply's `session.id` is the source's) when its `quickCompactInPlace` flag is set. A new session archives the source session (at once, or when its background tasks end: reply `source`). Reply QuickCompactResult; errors unknown_session, quick_compact_busy (a turn or background task runs, a terminal CLI has the session open; `message` is the reason), quick_compact_unavailable, quick_compact_failed. */
+  | { type: "session.quickCompact"; sessionId: string }
   /** Closes the Aside popup: stops its CLI, deletes its transcript and link. Reply `{}`; errors not_an_aside. */
   | { type: "aside.close"; sessionId: string }
   /** Keep as session: the Aside becomes a listed Session (link to its owner dropped). Reply `{}`; errors unknown_session, not_an_aside. */
@@ -268,7 +332,7 @@ export type ClientMessage = { reqId: string; side?: string } & (
   /** Add SSH host: writes a `Host` block for `ssh user@host -p N [-i key] [-J jump]` to the ssh config (alias defaults to the host name). Reply `SshAddResult`; error `bad_request` with the reason (bad command, alias exists, no ssh). Broadcasts nothing: the list is read again. */
   | { type: "ssh.add"; command: string; alias?: string }
   /** "Start with Claude UI" (`start`: the hub starts the side with itself) and "Update automatically" (`update`) of a side; reply `{}`; error `unknown_side`, `bad_request`. */
-  | { type: "side.prefs"; side: string; start?: boolean; update?: boolean; /** The Grace period of the Hub an attach started there, in minutes. */ graceMinutes?: number }
+  | { type: "side.prefs"; side: string; start?: boolean; update?: boolean }
   | { type: "session.rewindPreview"; sessionId: string; userMessageId: string }
   | { type: "session.rewind"; sessionId: string; userMessageId: string; mode: RewindMode }
   /** @-mention autocomplete: fuzzy matches under `cwd` (a session's cwd, inside the roots). */
@@ -292,15 +356,19 @@ export type ClientMessage = { reqId: string; side?: string } & (
    * `covered` (GH-158): the sessions this page shows in-app notification cards for (in-app on, page focused and visible); no push or desktop notification for them either. Absent otherwise; an empty array is a page with in-app on and no listed session.
    */
   | { type: "push.focus"; sessionId?: string; covered?: string[] }
-  /** Opens a file or folder (absolute, inside the roots; `cwd` is the session folder, also inside) in the OS file manager (`reveal`), the default app (`default`, files only) or a detected editor. Only for a browser on the daemon machine (`not_local` otherwise); a side's path: `side_unsupported`. Reply `{}`. Other errors: `bad_request`, `cwd_not_allowed`, `path_not_allowed`, `not_found`, `editor_missing`, `open_failed`. */
+  /** Opens a file or folder (absolute, inside the roots; `cwd` is the session folder, also inside) in the OS file manager (`reveal`), the default app (`default`, files only) or a detected editor. Any paired browser may ask; the app starts on the daemon machine. A Docker or SSH side's path: `side_unsupported`. Reply `{}`. Other errors: `bad_request`, `cwd_not_allowed`, `path_not_allowed`, `not_found`, `editor_missing`, `open_failed`. */
   | { type: "fs.openExternal"; path: string; cwd: string; with: "reveal" | "default" | EditorId | "custom" }
   /** Text files only; `mtime` (ms) identifies the disk version. */
   | { type: "fs.read"; path: string }
+  /** A file or folder outside the allowlisted roots (docs/spec.md "Security", GH-1112). Without `grant`: what it is (`inside`: no grant needed; `granted`; `ask`: needs the user's confirm). With `grant` (files only): grants read-only access (`fs.read`, `fs.watch`) for the daemon's lifetime, to browsers on the daemon machine. Errors: `bad_request`, `path_not_allowed` (UNC or device path), `not_local` (browser not on the daemon machine, for any path outside the roots), `not_found`, `not_a_file`. Reply FsOutsideResult. */
+  | { type: "fs.outside"; path: string; grant?: true }
   /** Image, SVG, video or audio file (extension allowlist): a URL that serves its bytes to this connection (docs/spec.md "Security"). */
-  /** Image, SVG, video or audio file (extension allowlist): a URL that serves its bytes to this connection (docs/spec.md "Security"). With `hash` (and `cwd`): the file at that commit, `path` relative to the repository top as in git.fileAt, at most 32 MiB (a gitlink path: `bad_request` "Submodule: open its repository"; `exact` applies with `hash` only). A side's file or commit is served by the hub (bytes read with media.read). */
-  | { type: "fs.media"; path: string; cwd?: string; hash?: string; exact?: true }
+  /** Image, SVG, video or audio file (extension allowlist): a URL that serves its bytes to this connection (docs/spec.md "Security"). With `hash` (and `cwd`): the file at that commit, `path` relative to the repository top as in git.fileAt, at most 32 MiB (a gitlink path: `bad_request` "Submodule: open its repository"; `exact` applies with `hash` only). A side's file or commit is served by the hub (bytes read with media.read). `sessionId`: a file outside the roots is served too when it lies in that session's uploads folder or Claude scratchpad (markdown images). */
+  | { type: "fs.media"; path: string; cwd?: string; hash?: string; exact?: true; sessionId?: string }
   /** Bytes of a media file, or of the file at a commit (`cwd` + `hash`, as fs.media): `length` at most 1 MiB, 0 for only size, mtime and type. The hub reads a side's media with it for GET /media. Reply MediaReadResult. */
-  | { type: "media.read"; path: string; cwd?: string; hash?: string; offset: number; length: number; exact?: true }
+  | { type: "media.read"; path: string; cwd?: string; hash?: string; offset: number; length: number; exact?: true; sessionId?: string }
+  /** Bytes of a preview file (the page or a supporting file `key`) of a nonce this connection got from artifact.preview; `length` at most 1 MiB, 0 for only size and mtime. Hub to side only: from a browser, `bad_request`. The side checks the file with the rules of /artifact on every piece. Reply MediaReadResult; errors `unknown_nonce`, `not_found`. */
+  | { type: "preview.read"; nonce: string; key: string; offset: number; length: number }
   /** Overwrites an existing file. Fails with `conflict` when `baseMtime` is given and the disk version differs. */
   | { type: "fs.write"; path: string; content: string; baseMtime?: number }
   /** Local history of a file (docs/spec.md "Local history"; `path` must be inside the roots, else `path_not_allowed`). Reply HistoryListResult, newest first. */
@@ -365,7 +433,7 @@ export type ClientMessage = { reqId: string; side?: string } & (
   /** Annotate (GH-564): `git blame` of the working-tree file (`path` relative to the repository top), so uncommitted lines come back `null`. Reply GitBlameResult. `too_large` (with `size`) over the editor read limit (2 MiB), `not_found`, `not_a_file`, `cwd_not_allowed`, `bad_request` bad path. */
   | { type: "git.blame"; cwd: string; path: string; exact?: true }
   /** Changes tab git modes (docs/spec.md "Layout"): the working tree (staged, unstaged, untracked) against HEAD (`base: "head"`) or against the merge base of HEAD and `ref` (`base: "branch"`; full ref under refs/heads or refs/remotes; omitted: the default branch). Reply GitDiffResult. */
-  | { type: "git.diff"; cwd: string; base: "head" | "branch" | "commit"; ref?: string; exact?: true }
+  | { type: "git.diff"; cwd: string; base: "head" | "branch" | "commit"; ref?: string; exact?: true; fresh?: true }
   /** Graph tab Fetch: `git fetch --all` in `cwd`'s repository (docs/spec.md "Layout", Graph tab). Reply GitRemoteResult; `remote` null outside a git work tree. */
   | { type: "git.fetch"; cwd: string; exact?: true; /** Fetch only the default branch's remote with `--prune` (Clean up). */ defaultRemote?: boolean }
   /** Branch menu data (docs/spec.md "Layout", Graph tab): where push/pull go and the exact git argv of each; `ref` a full refs/heads/ name. Reply GitBranchResult. */
@@ -451,56 +519,58 @@ export type ClientMessage = { reqId: string; side?: string } & (
    * Reply WorktreeRemoveResult. Broadcasts `sessions.changed`.
    */
   | { type: "worktree.remove"; cwd: string; path: string; expectSafe?: boolean; expect?: { uncommitted: number; ahead: number; ignored?: number }; deleteBranch?: boolean }
-  // MCP servers dialog (docs/spec.md "Config dialogs"): the live query of `sessionId` when it has one, else the config query of `cwd`.
+  // MCP servers dialog (docs/spec.md "Config dialogs"): the live query of `sessionId` when it has one, else the config query of `cwd`. `engine`: the Engine of the shown session or new-session tab (absent = the session's own, else claude).
   /** Reply McpListResult. */
-  | { type: "mcp.list"; cwd: string; sessionId?: string }
+  | { type: "mcp.list"; cwd: string; sessionId?: string; engine?: Engine }
   /** `toggleMcpServer()`: persists for new sessions of the project; reply McpListResult. */
-  | { type: "mcp.toggle"; cwd: string; sessionId?: string; name: string; enabled: boolean }
+  | { type: "mcp.toggle"; cwd: string; sessionId?: string; engine?: Engine; name: string; enabled: boolean }
   /** Reply McpListResult. */
-  | { type: "mcp.reconnect"; cwd: string; sessionId?: string; name: string }
+  | { type: "mcp.reconnect"; cwd: string; sessionId?: string; engine?: Engine; name: string }
   /** Reply McpAuthResult; the CLI then waits for the OAuth redirect on its callback port. */
-  | { type: "mcp.authenticate"; cwd: string; sessionId?: string; name: string }
+  | { type: "mcp.authenticate"; cwd: string; sessionId?: string; engine?: Engine; name: string }
   /** The redirect URL pasted from a browser that could not reach the CLI's callback port. */
-  | { type: "mcp.oauthCallback"; cwd: string; sessionId?: string; name: string; callbackUrl: string }
+  | { type: "mcp.oauthCallback"; cwd: string; sessionId?: string; engine?: Engine; name: string; callbackUrl: string }
   /** HTTP/SSE servers only. */
-  | { type: "mcp.clearAuth"; cwd: string; sessionId?: string; name: string }
+  | { type: "mcp.clearAuth"; cwd: string; sessionId?: string; engine?: Engine; name: string }
   /** `claude mcp add --scope <scope>`; running sessions do not get it. Broadcasts `config.changed`. */
-  | { type: "mcp.add"; cwd: string; name: string; scope: ConfigScope; config: McpAddConfig }
+  | { type: "mcp.add"; cwd: string; engine?: Engine; name: string; scope: ConfigScope; config: McpAddConfig }
   /** `claude mcp remove --scope <scope>`; running sessions keep it until restarted. Broadcasts `config.changed`. */
-  | { type: "mcp.remove"; cwd: string; name: string; scope: ConfigScope }
+  | { type: "mcp.remove"; cwd: string; engine?: Engine; name: string; scope: ConfigScope }
   // "Slash commands" dialog (docs/spec.md "Config dialogs"): the live query of `sessionId` when it has one, else the config query of `cwd`.
   /** `getSkillsDialog()`; reply SkillsResult (empty when the CLI does not support it). */
-  | { type: "skills.list"; cwd: string; sessionId?: string }
+  | { type: "skills.list"; cwd: string; sessionId?: string; engine?: Engine }
   /** `claude edit-skill-overrides --json`, then `reloadSkills()` and a poll until the row shows `state`; reply SkillsSetStateResult. Broadcasts `config.changed`. */
-  | { type: "skills.setState"; cwd: string; sessionId?: string; name: string; state: SkillState; handles?: SkillHandles }
+  | { type: "skills.setState"; cwd: string; sessionId?: string; engine?: Engine; name: string; state: SkillState; handles?: SkillHandles }
   // Manage Plugins dialog (docs/spec.md "Config dialogs: plugins"): `claude plugin …` in `cwd`; each write then reloads plugins in
-  // every live query and broadcasts `config.changed` (kind plugins).
+  // every live query and broadcasts `config.changed` (kind plugins). `engine`: the Engine of the shown session or new-session tab (absent = claude); OpenCode edits the plugin list of the project's opencode.json.
   /** Reply PluginsListResult. */
-  | { type: "plugins.list"; cwd: string }
+  | { type: "plugins.list"; cwd: string; engine?: Engine }
   /** Reply PluginWriteResult. */
-  | { type: "plugins.install"; cwd: string; pluginId: string; scope: ConfigScope }
+  | { type: "plugins.install"; cwd: string; engine?: Engine; pluginId: string; scope: ConfigScope }
   /** `scope`: the installed row's (the CLI uninstalls from user scope otherwise). */
-  | { type: "plugins.uninstall"; cwd: string; pluginId: string; scope?: PluginScope }
-  | { type: "plugins.setEnabled"; cwd: string; pluginId: string; enabled: boolean }
+  | { type: "plugins.uninstall"; cwd: string; engine?: Engine; pluginId: string; scope?: PluginScope }
+  | { type: "plugins.setEnabled"; cwd: string; engine?: Engine; pluginId: string; enabled: boolean }
   /** Reply PluginUpdateResult. */
-  | { type: "plugins.update"; cwd: string; pluginId: string; scope: PluginScope }
+  | { type: "plugins.update"; cwd: string; engine?: Engine; pluginId: string; scope: PluginScope }
   /** `reloadPlugins()` in every live query; reply ReloadResult. */
-  | { type: "plugins.reload"; cwd: string }
+  | { type: "plugins.reload"; cwd: string; engine?: Engine }
   /** Closes the session's live query; its next prompt resumes the transcript in a new CLI. */
-  | { type: "plugins.restart"; cwd: string; sessionId: string }
+  | { type: "plugins.restart"; cwd: string; engine?: Engine; sessionId: string }
   /** Reply MarketplacesResult. */
-  | { type: "marketplace.list"; cwd: string }
+  | { type: "marketplace.list"; cwd: string; engine?: Engine }
   /** `source`: GitHub repo, URL or path. Reply `{}`. */
-  | { type: "marketplace.add"; cwd: string; source: string }
+  | { type: "marketplace.add"; cwd: string; engine?: Engine; source: string }
   /** Uninstalls its plugins too. Reply PluginWriteResult. */
-  | { type: "marketplace.remove"; cwd: string; name: string }
+  | { type: "marketplace.remove"; cwd: string; engine?: Engine; name: string }
   /** Refreshes its catalog. Reply `{}`. */
-  | { type: "marketplace.update"; cwd: string; name: string }
+  | { type: "marketplace.update"; cwd: string; engine?: Engine; name: string }
   // Addons (docs/spec.md "Addons"): Hub only, never routed to a Side. Each write broadcasts `config.changed` (kind addons, cwd "").
   /** Reply AddonsListResult. Re-reads local-folder addons. */
   | { type: "addons.list" }
   /** Clones (git) or reads (local) and validates; stored with approved [] (state needs_approval). Reply AddonInfo. */
   | { type: "addons.install"; source: AddonSource }
+  /** Lists the `addon.json` files of a git repository (clone without checkout, no install). Reply AddonCandidate[]. */
+  | { type: "addons.discover"; source: { kind: "git"; url: string; ref?: string } }
   /** git fetch; reply AddonUpdateCheck. */
   | { type: "addons.checkUpdate"; name: string }
   /** Checks out `sha` (the last checkUpdate's latest). Reply AddonInfo. */
@@ -508,6 +578,8 @@ export type ClientMessage = { reqId: string; side?: string } & (
   /** Approves `capabilities` (must equal the declared set) and enables. Reply AddonInfo. */
   | { type: "addons.approve"; name: string; capabilities: string[] }
   | { type: "addons.setEnabled"; name: string; enabled: boolean }
+  /** Dev mode of a local-folder addon: the daemon watches the folder while the addon is enabled (`rev` of the AddonInfo changes on an edit). Reply AddonInfo. */
+  | { type: "addons.setDev"; name: string; dev: boolean }
   /** Removes the record and, for git, `<config>/addons/<name>/`. Reply `{}`. */
   | { type: "addons.uninstall"; name: string }
   /** `target`: `fence:<lang>` or `tool:<name>`. Reply `{}`. */
@@ -562,7 +634,7 @@ export type PosPart = { part: Part; pos: number };
 /** Whole turns, oldest part first (parts as `omitMedia` leaves them); `older` absent = the start of the session. */
 export type TimelinePage = { parts: Part[]; older?: Cursor };
 /**
- * Paged subscribe reply: `heads` = the latest session_state, commands, context_usage, external_turn, auto_continue, limit_stop, model_retry, prompt_queue, todo_update events; `aux` = parts of the
+ * Paged subscribe reply: `heads` = the latest session_state, commands, context_usage, external_turn, quick_compact, auto_continue, limit_stop, model_retry, prompt_queue, todo_update events; `aux` = parts of the
  * unloaded region that whole-session features need (subagent, turn_result, running background Bash calls).
  */
 export type Snapshot = { heads: Event[]; attentionSeq: number; page: TimelinePage; aux: PosPart[] };
@@ -590,8 +662,12 @@ export type ServerMessage =
   | { type: "sessions.changed"; deleted?: string }
   /** One session's hits of a running `sessions.search`; `reqId` is the search request's. */
   | ({ type: "sessions.search.result"; reqId: string } & SessionSearchHits)
+  /** Progress of a running `project.clone` (`reqId` is the clone request's): `line` is git's last progress line, `phase` and `percent` when it names them. At most 5 per second. */
+  | { type: "project.clone.progress"; reqId: string; line: string; phase?: string; percent?: number }
   /** Plan usage, not a session event: on connect and on each change. `usage` null: no plan limits (API key, Bedrock, Vertex). */
   | { type: "plan_usage"; usage: PlanUsage | null }
+  /** Plan usage of one Claude account (GH-900): `key` = `""` Default, `"cli"` (CLI login) or a token account id. One per account in use, on connect and on each change; `plan_usage` stays the global account's. */
+  | { type: "account_usage"; key: string; usage: PlanUsage | null }
   /** Output of an attached terminal. */
   | { type: "terminal.output"; terminalId: string; data: string }
   /** The terminal's shell exited (or it was closed); sent to every attached connection. The terminal is gone. */
@@ -599,7 +675,7 @@ export type ServerMessage =
   /** To every connection when OpenCode read a changed provider set (after a login or logout): its model list is stale. */
   | { type: "opencode.providersChanged" }
   /** To every connection of this daemon after `settings.set`. */
-  | { type: "settings_changed"; settings: Settings; jiraToken?: boolean; claudeAccounts?: ClaudeAccountInfo[] }
+  | { type: "settings_changed"; settings: Settings; jiraToken?: boolean; jiraTokens?: string[]; claudeAccounts?: ClaudeAccountInfo[] }
   /** On connect: this daemon runs older code than is on disk (a source checkout changed after the start, or a newer install waits for a restart). `note` says which. */
   | { type: "daemon_stale"; note: string }
   /** GH-518: the Hub's machine slept while a session ran; to every connection when found, the last one again to each new connection. */
@@ -635,23 +711,39 @@ export const MAX_SEARCH_CHARS = 200;
 export type CreateResult = { session: SessionInfo };
 /** `from`: the Aside question's user_text part id: the popup subscribes from it (only the Aside's own messages). */
 /** Reply of `session.prompt`: `local` = the Engine ran the text as one of its own commands and echoes nothing. */
-export type PromptResult = { local?: true };
+/** `draft`: the prompt `/undo` took back (its shown text and image URLs); only the client that sent `/undo` gets it. */
+export type PromptResult = {
+  local?: true;
+  draft?: { text: string; images: string[] };
+  /** The prompt was NOT sent: the session's cache is cold and its context large (`tokens` now, `cap` the digest estimate); the user picks Compact and send or Send. */
+  cold?: { tokens: number; cap: number };
+  /** The prompt was sent after a Quick compact in place (`tokens` of the digest), or after the compact was refused (`skipped`: the reason). */
+  compacted?: { tokens: number; summarised: boolean } | { skipped: string };
+};
 export type AsideOpenResult = { session: SessionInfo; title: string; from: string };
+/** discussion.point reply: the Discussion and Point as stored, the Point's Aside session and `from` (the id of its first `user_text`, as `AsideOpenResult`). */
+export type DiscussionPointResult = { discussion: Discussion; point: DiscussionPoint; session: SessionInfo; from: string };
+/** Reply of `session.quickCompact`: the new session, the digest's size (~chars/4) and whether a model condensed the oldest part. */
+/** `fallback`: the Engine compacts in place, but could not here (e.g. an untested OpenCode version): why `session` is a new one. */
+/** `source` (new-session results only): what became of the source session: `archived` (no background task: archived now), `waiting` (a background task runs: the daemon archives it when the last one ends). Absent: the archive failed, the source stays listed. */
+export type QuickCompactResult = { session: SessionInfo; tokens: number; summarised: boolean; fallback?: string; source?: "archived" | "waiting" };
 /**
  * `logEpoch` differs from the one the client sent: its store belongs to an earlier daemon run and the events are a full replay.
  * `seq`: the last event seq when `session` was read; the replayed events up to it are older than `session`.
  */
 /** `title`: as `session.list` titles the session, for a tab opened before (or without) the list. */
 /** `planDirs`: the folders the session's CLI keeps plan files in (absolute), to find the plan of an ExitPlanMode call written there. */
-export type SubscribeResult = { logEpoch: string; seq: number; session: SessionInfo; title: string; snapshot?: SnapshotWire; planDirs?: string[] };
+/** `catchUp` (replay reply, no snapshot; absent from an older daemon): the latest head events (state, commands, todos, ...) as of `seq`, the unread `attentionSeq`, and `replayTo`, the seq of the last event the replay will send up to `seq` (`sinceSeq` when none). The replay skips the head events that `heads` supersedes, so the client applies the current state first, then the buffered replay at once at `replayTo` (GH-1192). */
+export type CatchUp = { heads: Event[]; attentionSeq: number; replayTo: number };
+export type SubscribeResult = { logEpoch: string; seq: number; session: SessionInfo; title: string; snapshot?: SnapshotWire; catchUp?: CatchUp; planDirs?: string[] };
 /** session.setModel, session.setPermissionMode, session.setEffort, session.setAgent. */
 export type SetModelResult = { session: SessionInfo };
-/** opencode.status: `missing` no binary, `old` below OPENCODE_MIN, `failed` the last start failed, `stopped` found and not started, `running`. */
-export type OpenCodeStatus = { state: "running" | "stopped" | "missing" | "old" | "failed"; version?: string; path?: string; message?: string };
+/** opencode.status: `missing` no binary, `old` below OPENCODE_MIN (major 1) or OPENCODE2_MIN (major 2), `failed` the last start failed, `stopped` found and not started, `running`. `major`: the OpenCode major version of the binary (absent when none was read). */
+export type OpenCodeStatus = { state: "running" | "stopped" | "missing" | "old" | "failed"; version?: string; major?: 1 | 2; path?: string; message?: string };
 export type OpenCodeAuthPrompt = { type: "text"; key: string; message: string; placeholder?: string; when?: { key: string; op: "eq" | "neq"; value: string } } | { type: "select"; key: string; message: string; options: { label: string; value: string; hint?: string }[]; when?: { key: string; op: "eq" | "neq"; value: string } };
 export type OpenCodeAuthMethod = { type: "api" | "oauth"; label: string; prompts?: OpenCodeAuthPrompt[] };
-/** `source`: where the connection comes from; only `api` and `custom` (OAuth, plugin) can be logged out. */
-export type OpenCodeProvider = { id: string; name: string; connected: boolean; source?: "env" | "config" | "custom" | "api"; methods: OpenCodeAuthMethod[] };
+/** `source`: where the connection comes from; only `api` and `custom` (OAuth, plugin) can be logged out. `unavailable`: why `methods` is empty (OpenCode 2: a login only OpenCode's own app can run). */
+export type OpenCodeProvider = { id: string; name: string; connected: boolean; source?: "env" | "config" | "custom" | "api"; methods: OpenCodeAuthMethod[]; unavailable?: string };
 /** opencode.providers, and the login and logout requests that end with a changed list. */
 export type OpenCodeProvidersResult = { providers: OpenCodeProvider[] };
 /** opencode.login with an OAuth method: open `url`; `auto` = OpenCode finishes by itself, `code` = the user pastes a code. */
@@ -661,7 +753,7 @@ export type DefaultModeResult = { mode: PermissionMode };
 /** session.commands. */
 export type CommandsResult = { commands: SlashCommand[] };
 /** session.agents. */
-export type AgentsResult = { agents: AgentInfo[] };
+export type AgentsResult = { agents: AgentInfo[]; /** OpenCode subagents for the `@` picker; absent for Claude. */ subagents?: AgentInfo[] };
 export type UploadResult = { path: string };
 /** fs.upload / session.create `draft`: a secret token, 32 random bytes as lowercase hex. */
 export const DRAFT_TOKEN = /^[0-9a-f]{64}$/;
@@ -709,6 +801,12 @@ export type ListResult = {
   cwdSides?: Record<string, string>;
   /** Git worktrees of each listed project that is in a git repository (docs/spec.md "Projects"), the main worktree first. */
   worktrees?: Record<string, Worktree[]>;
+  /**
+   * Repository of each listed project that is in a git repository with an `origin` remote: host and path of the URL, lower case, without
+   * scheme, user, credentials, port and `.git` (`github.com/acme/repo`). The sidebar groups the projects with one key (docs/spec.md "Projects").
+   * Absent: no such project, or an older daemon.
+   */
+  origins?: Record<string, string>;
   /** Names this list for `session.list {since}` (docs/spec.md "Session list versions"). Absent: an older daemon, never a delta. */
   version?: string;
   /** A reply to `since`: `sessions` holds only the rows added or changed since that version, `ids` every listed session id in list order. The other fields are whole. */
@@ -734,7 +832,7 @@ export type WorktreeBranchesResult = { branches: BranchRow[]; defaultBase: strin
 export type JiraTicket = { key: string; type: string; summary: string; status: string };
 export type JiraSearchResult = { tickets: JiraTicket[] };
 /** Why a worktree cannot be removed now. */
-export type WorktreeBlock = "locked" | "symlink" | "outside_roots" | "sessions_running" | "removing" | "contains_worktree";
+export type WorktreeBlock = "locked" | "symlink" | "outside_roots" | "sessions_running" | "workers_running" | "removing" | "contains_worktree";
 /**
  * `uncommitted`: changed and untracked files (ignored not); `untracked`: the untracked part of it; `commits`: commits only this worktree's branch
  * (or detached HEAD) holds, 0 when the branch is kept (not a Created branch); `ahead`: commits of HEAD in neither the base branch nor the upstream
@@ -743,7 +841,7 @@ export type WorktreeBlock = "locked" | "symlink" | "outside_roots" | "sessions_r
  * "has_work" when `uncommitted` or `ahead` (unless `mergedInto`), else "safe".
  */
 export type WorktreeCachedResult = { statuses: Record<string, WorktreeStatusResult & { stale?: true }> };
-export type WorktreeStatusResult = { /** ms since epoch of the git read behind this result. */ checkedAt: number; uncommitted: number; untracked: number; commits: number; ahead: number; ignored?: number; branch: string; branchMerged: boolean; headTime?: number; running: number; safety: "safe" | "has_work" | "blocked"; blocked?: WorktreeBlock; /** The changes are already in this base ref (squash or rebase merged). */ mergedInto?: string; /** The upstream branch was deleted on the remote (`[gone]`). */ upstreamGone?: true; /** GH-447: the branch is a Created branch (ADR 0005); removal deletes it. */ createdBranch?: true };
+export type WorktreeStatusResult = { /** ms since epoch of the git read behind this result. */ checkedAt: number; uncommitted: number; untracked: number; commits: number; ahead: number; ignored?: number; branch: string; branchMerged: boolean; headTime?: number; running: number; safety: "safe" | "has_work" | "blocked"; blocked?: WorktreeBlock; /** The changes are already in this base ref (squash or rebase merged). */ mergedInto?: string; /** The upstream branch was deleted on the remote (`[gone]`). */ upstreamGone?: true; /** GH-447: the branch is a Created branch (ADR 0005); removal deletes it. */ createdBranch?: true; /** GH-663: with `blocked: "workers_running"`, the worker (chain path) whose busy tree holds the worktree; absent for a plain session. */ heldBy?: string };
 /** `branchKept`: why a kept branch the caller asked to delete stays (git's message). */
 /** `ignoredDeleted`: ignored files removal deleted (counted at removal; the preview does not count them). */
 export type WorktreeRemoveResult = { branchKept?: string; ignoredDeleted?: number };
@@ -774,8 +872,6 @@ export type SideInfo = {
   autoStart?: true;
   /** Only `false`: the hub does not update this side's claude-ui by itself. */
   autoUpdate?: false;
-  /** Minutes the Hub that an attach started there keeps running with no hub attached, no browser and no turn (Grace period; default 30). */
-  graceMinutes?: number;
   /** Ready: the Hub there was started by an attach and runs another build; it is replaced by this build once nothing runs there. */
   updatePending?: true;
   /** `error`: the Hub there speaks no frame schema of ours (ADR 0009). `remoteOlder`: Update (side.updateRemote) can fix it; else this claude-ui must be updated. `remoteSchema` absent: a Hub without an attach socket. */
@@ -846,11 +942,15 @@ export type ReplaceLine = { n: number; after?: string; ranges?: [number, number]
 export type ReplaceFile = { path: string; mtime?: number; size?: number; lines?: ReplaceLine[]; skipped?: ReplaceSkip; message?: string };
 /** Dry run: `files` with `lines`. Apply/undo: `changed` files and lines, `files` holds only skipped ones; `undoId` absent: cannot be undone. */
 export type FsReplaceResult = { files: ReplaceFile[]; changedFiles: number; changedLines: number; undoId?: string; cut?: true };
+export type FsOutsideResult = { path: string; kind: "file" | "dir"; state: "inside" | "granted" | "ask" };
 export type FsReadResult = { content: string; mtime: number };
 /** `url`: same-origin path, valid while this connection is open and used within 10 min. */
 /** `unavailable`: published paths of supporting files named in the call that this preview does not serve (absent when none; GH-335). */
 /** `title`: the publish's title (GH-400), else the file's base name: names an artifact tab whose part a paged snapshot did not load. */
-export type ArtifactPreviewResult = { url: string; size: number; mtime: number; unavailable?: string[]; title?: string };
+/** `assets`: side to hub only, how many supporting files are served (the hub turns it into the page's asset base and strips it). */
+export type ArtifactPreviewResult = { url: string; size: number; mtime: number; unavailable?: string[]; title?: string; assets?: number };
+/** `outside`: the page is outside the project folder, so it has no supporting files. `assets`: side to hub only (1 when supporting files are served; the hub turns it into the page's asset base and strips it). */
+export type HtmlPreviewResult = { url: string; size: number; mtime: number; outside?: true; assets?: number };
 export type FsMediaResult = { url: string; mime: string; size: number; mtime: number };
 /** `data`: base64 of the bytes at the offset (shorter at the end of the file); `size` of the whole file; `mtime` 0 for a file at a commit. */
 export type MediaReadResult = { data: string; size: number; mtime: number; mime: string };
@@ -965,7 +1065,8 @@ export type GitRemote = { output: string; refs: string | null };
 export type GitCommitted = { hash: string; output: string; refs: string | null; /** `push` was asked: `git.branch` data of HEAD's branch (the push dialog). */ push?: GitBranchInfo };
 /** `committed` is null outside a git work tree. */
 /** `truncated`: the diff in the prompt was cut (the file list was complete). */
-export type GitCommitMessageResult = { message: string; truncated?: true };
+/** `engine`: the Engine that wrote the message. `fellBack`: Claude failed on its login and OpenCode wrote it (GH-984). */
+export type GitCommitMessageResult = { message: string; truncated?: true; engine?: Engine; fellBack?: true };
 export type GitCommitFilesResult = { committed: GitCommitted | null };
 /** A file a rollback acts on: `A` added or untracked, `D` deleted, `R` renamed (`path` the new name), `M` the rest. */
 export type GitRollbackFile = { path: string; kind: "M" | "D" | "R" | "A"; oldPath?: string };
@@ -1037,10 +1138,10 @@ export const WORKER_MODES = ["coordinator", "default", "acceptEdits", "plan", "a
 export type WorkerModeSetting = (typeof WORKER_MODES)[number];
 /** `sessions.defaultMode` values: the mode of a new session when Claude settings set no `permissions.defaultMode`. */
 export const SESSION_MODES = ["default", "acceptEdits", "plan", "auto"] as const;
+/** `sessions.coldCacheCompact` values: what a prompt to a session with a cold prompt cache and a large context does (docs/spec.md "Quick compact" › "Cold cache"). */
+export const COLD_CACHE_COMPACT_MODES = ["ask", "always", "never"] as const;
 /** `git.autoRepositoryDetection` values (VS Code's git extension). */
 export const AUTO_REPOSITORY_DETECTION = [true, false, "subFolders", "openEditors"] as const;
-/** `git.openRepositoryInParentFolders` values (VS Code's git extension). */
-export const PARENT_FOLDER_MODES = ["always", "never", "prompt"] as const;
 /** Custom name and icon of a project or a side (GH-515). `icon`: emoji text, or a png/webp/jpeg data URL (no svg). */
 export type Label = { name?: string; icon?: string };
 export const LABEL_NAME_MAX = 60;
@@ -1091,8 +1192,78 @@ export const BACK_REMIND_MIN_MS = 60_000;
 export const BACK_REMIND_MAX_MS = 7 * 86_400_000;
 /** First line of the brief turn's prompt; the web app folds a user_text that starts with it. */
 export const BACK_TAG = /^<claude-ui-brief part="([^"]+)"\/>$/;
+/** GH-1117: where a Point's excerpt sits in the reply text (a W3C text-quote selector over the reply's `textContent`). */
+export type DiscussionAnchor = { quote: string; prefix: string; suffix: string };
+export type DiscussionPoint = {
+  id: string;
+  at: number;
+  /** Absent: the whole reply. */
+  anchor?: DiscussionAnchor;
+  /** The Point's Aside session. */
+  sessionId: string;
+  /** The id of the Point's first `user_text` (its timeline starts there; the popup shows only the Point's own messages). */
+  from?: string;
+  /** The first line of the user's question, for lists. */
+  title: string;
+  status: "open" | "summarizing" | "done" | "skipped" | "failed";
+  outcome?: string;
+  outcomeAt?: number;
+  error?: string;
+  /** The outcome text of the last sent turn; `outcome !== sentOutcome` = edited since sent. */
+  sentOutcome?: string;
+};
+export type Discussion = {
+  id: string;
+  /** The `assistant_text` part id of the reply. */
+  partId: string;
+  at: number;
+  /** First line of the reply, like `BackMark.title`. */
+  title: string;
+  state: "active" | "ending" | "sent";
+  points: DiscussionPoint[];
+  /** The message the user typed while ending (a normal message ends the Discussion). */
+  carry?: string;
+  sentAt?: number;
+  updates?: number;
+  notice?: string;
+};
+export const DISCUSSION_QUOTE_MAX = 300;
+export const DISCUSSION_REPLY_MAX = 4000;
+export const DISCUSSION_CONTEXT_MAX = 32;
+export const DISCUSSION_OUTCOME_MAX = 1000;
+export const DISCUSSION_CARRY_MAX = 20_000;
+export const DISCUSSION_POINTS_MAX = 20;
+export const DISCUSSION_MAX = 100;
+/** First line of the announce turn's prompt (owner session); the web app folds a user_text that starts with it. `update`: the number of this update turn. */
+export const DISCUSSION_TAG = /^<claude-ui-discussion id="([^"]+)" points="(\d+)"(?: update="(\d+)")?\/>$/;
+/** First line of an outcome turn's prompt (Point session). */
+export const OUTCOME_TAG = /^<claude-ui-outcome point="([^"]+)"\/>$/;
+/** First line of a Point's first prompt (Point session). */
+export const POINT_TAG = /^<claude-ui-point id="([^"]+)"\/>$/;
 
-export type Settings = { orchestration: { enabled: boolean; /** Live workers of one root coordinator's tree, every depth, plus its worker_start calls in flight. */ workerCap: number; /** Live workers of this daemon, all trees; 0 = no limit. */ workerCapTotal: number; /** Depth = coordinatorId hops from the root coordinator; a worker at this depth may not start workers. */ maxDepth: number; /** Live direct workers one coordinator may run. */ maxChildren: number; /** A running worker whose CLI sends no message for this long raises a `stalled` event to its coordinator; 0 = off. */ stallMinutes: number; /** An idle coordinator that waits on running workers, subagents or background commands gets a one-line keep-warm message this long after its last turn, so its prompt cache stays warm (set under the cache lifetime: 55 for 1 hour, 4 for 5 minutes); 0 = off. */ keepWarmMinutes: number; workerMode: WorkerModeSetting; /** Off: a worker's finished and error notify nobody but its coordinator; a worker's permission request or question still notifies the user. */ workerNotifications: boolean; /** GH-574: a worker whose turn ends settled loses its CLI (worker_send resumes it). */ closeFinished: boolean }; /** New session mode when Claude settings set none; `auto` on a model without auto support runs in `default`. */ sessions: { defaultMode: (typeof SESSION_MODES)[number]; /** The Engine of the last session created: the new-session tab starts with it. */ engine: Engine }; /** OpenCode engine (docs/spec.md "OpenCode engine"): `path` of its binary, "" = look it up on PATH. */ opencode: { path: string }; usageLimit: { autoContinue: boolean }; focus: { /** Claude predicts the next prompt after a turn (SDK promptSuggestions); applies to sessions started or resumed after the change. */ nextForYou: boolean }; notifications: { desktop: boolean };
+/** Overrides of global settings for one Project (ADR 0013); an absent field inherits the global value. Applied by the daemon that owns the Project's Sessions (docs/spec.md "Project settings"). */
+export type ProjectOverrides = {
+  engine?: Engine;
+  /** A model of the Project's effective Engine (`ModelInfo.value`). */
+  model?: string;
+  effort?: Effort;
+  /** New-Session Permission mode; wins over the Claude settings files. Never above what the daemon offers (`bypassPermissions` needs its flag). */
+  mode?: (typeof SESSION_MODES)[number];
+  /** `""` = Default, `"cli"`, or a Claude account id. Hub-local: never sent to a Side. */
+  account?: string;
+  inlineTask?: { model?: string; openCodeModel?: string };
+  /** Commit message generator of the Project (GH-984); a field not set inherits `git.commitMessage*`. */
+  commitMessage?: { engine?: Engine; model?: string; openCodeModel?: string };
+  history?: { enabled?: boolean };
+  jira?: { url?: string; email?: string; jql?: string; template?: string };
+};
+/** A Project as `projects.overrides` keys it: its Side id and its own folder (never a Worktree path). */
+export type ProjectRef = { side: string; cwd: string };
+/** The Engine, model and effort of the last session created in a Project (Settings `projects.lastUsed`); an absent `model`/`effort` is Default. */
+export type LastUsed = { engine: Engine; model?: string; effort?: Effort };
+/** Most Side ids in `projects.overrides` (and in `projects.lastUsed`). */
+export const PROJECT_OVERRIDES_SIDES_MAX = 20;
+export type Settings = { orchestration: { enabled: boolean; /** Live workers of one root coordinator's tree, every depth, plus its worker_start calls in flight. */ workerCap: number; workerMode: WorkerModeSetting; /** Off: a worker's finished and error notify nobody but its coordinator; a worker's permission request or question still notifies the user. */ workerNotifications: boolean; /** GH-574: a worker whose turn ends settled loses its CLI (worker_send resumes it). */ closeFinished: boolean }; /** New session mode when Claude settings set none; `auto` on a model without auto support runs in `default`. */ sessions: { defaultMode: (typeof SESSION_MODES)[number]; /** The Engine of the last session created: the new-session tab starts with it. */ engine: Engine; /** A prompt to a session whose cache has expired and whose context is large: Ask (offer Quick compact), Always (compact, then send), Never. */ coldCacheCompact: (typeof COLD_CACHE_COMPACT_MODES)[number] }; /** OpenCode engine (docs/spec.md "OpenCode engine"): `path` of its binary, "" = look it up on PATH. */ opencode: { path: string }; usageLimit: { autoContinue: boolean }; focus: { /** Claude predicts the next prompt after a turn (SDK promptSuggestions); applies to sessions started or resumed after the change. */ nextForYou: boolean }; notifications: { desktop: boolean };
   /** Keep computer awake (GH-523): the Hub holds an OS sleep inhibitor while a session runs. */
   power: { keepAwake: boolean };
   /** Performance monitor (GH-272): measures the daemon; off stops every observer and the sampling. */
@@ -1103,8 +1274,8 @@ export type Settings = { orchestration: { enabled: boolean; /** Live workers of 
   chat: { visualize: boolean };
   /** Agent terminal access (GH-709): the session's agent may list, read and run commands in the open terminals of its project (the claude-ui MCP server's terminal tools). Read at each query start. */
   terminalAccess: { enabled: boolean };
-  /** Inline tasks (GH-734): the claude-ui MCP server's `inline_task` tool runs a mid-size task on a small model with minimized context. `model`: Claude model (alias or id); `openCodeModel`: `provider/model`, "" = OpenCode's small model, else the session's model; `maxTurns` is the default of one run. Enabled is read at each query start. */
-  inlineTask: { enabled: boolean; model: string; openCodeModel: string; maxTurns: number };
+  /** Inline tasks (GH-734): the claude-ui MCP server's `inline_task` tool runs a mid-size task on a small model with minimized context. `model`: Claude model (alias or id); `openCodeModel`: `provider/model`, "" = OpenCode's small model, else the session's model. A run has no turn limit unless the call sets `maxTurns`. Enabled is read at each query start. */
+  inlineTask: { enabled: boolean; model: string; openCodeModel: string };
   /** Fork subagents (GH-718), Claude sessions only: the agent may start a subagent as a fork (it inherits the conversation, only its result returns). On sets the CLI's fork gate and the fork guidance (the claude-ui MCP server's `fork` group); off turns both off. Read at each query start. */
   fork: { enabled: boolean };
   /** Claude account (GH-615): `""` = Default (the Daemon's environment), `"cli"` = the CLI login (no CLAUDE_CODE_OAUTH_TOKEN), else the id of a token account. Hub-local. */
@@ -1113,27 +1284,28 @@ export type Settings = { orchestration: { enabled: boolean; /** Live workers of 
   history: { enabled: boolean; exclude: string[] };
   /** Ticket tab of the Create worktree modal (GH-447): one Jira connection; `email` for Cloud only; the token is in secrets.json, never here. */
   jira: { url: string; email: string; template: string; /** Ticket filter: the JQL of the Ticket tab's list and text search; "" = my open tickets. */ jql: string };
-  /** Settings › Git (VS Code's git extension settings, same names and values; openRepositoryInParentFolders defaults to always and prompt behaves as always). */
+  /** Settings › Files & Git (VS Code's git extension settings, same names and values). The scan depth (1), the submodule limit (10) and opening a repository in parent folders (always) are constants (GH-1078). */
   git: {
     autoRepositoryDetection: boolean | "subFolders" | "openEditors";
-    /** -1..10, -1 = no limit. */
-    repositoryScanMaxDepth: number;
     repositoryScanIgnoredFolders: string[];
     /** Relative to the project cwd. */
     scanRepositories: string[];
     /** Absolute, or relative to the project cwd. */
     ignoredRepositories: string[];
     detectSubmodules: boolean;
-    /** 0..100. */
-    detectSubmodulesLimit: number;
     ignoreSubmodules: boolean;
-    openRepositoryInParentFolders: (typeof PARENT_FOLDER_MODES)[number];
     /** GH-559: what Claude is asked for when it writes a commit message; "" = the built-in instruction. At most COMMIT_INSTRUCTION_MAX chars. */
     commitMessageInstruction: string;
     /** Per project (key: project cwd) instruction; wins over `commitMessageInstruction`. Value 1..COMMIT_INSTRUCTION_MAX chars. A patch replaces the whole map. */
     commitMessageInstructions: Record<string, string>;
     /** GH-668: the daemon keeps one Haiku process ready for Generate (faster start, one idle process). Default off. */
     commitMessageWarm: boolean;
+    /** GH-984: the Engine that writes the commit message. Default `claude`. */
+    commitMessageEngine: Engine;
+    /** Claude alias or id for Generate. 1..200 chars. Default `haiku`. */
+    commitMessageModel: string;
+    /** `provider/model` for Generate on OpenCode, also the fallback when Claude is not logged in; `""` = not set. */
+    commitMessageOpenCodeModel: string;
   };
   /** Custom names and icons (GH-515), shared by every browser. Key: project cwd, or side id (`local`, `wsl:<distro>`, `docker:<name>`). A patch replaces the whole map. */
   labels: { projects: Record<string, Label>; sides: Record<string, Label> };
@@ -1154,8 +1326,13 @@ export type Settings = { orchestration: { enabled: boolean; /** Live workers of 
   /** The app icon and name shared by every browser (tab and installed app); served at /app-icon and in /manifest.webmanifest. */
   /** GH-622 "I'll be back": Back marks per session ID. Written only by back.set, back.done and back.brief (settings.set refuses it). */
   back: { marks: Record<string, BackMark[]> };
+  /** GH-1117 Discussion mode: Discussions per owner session ID. Written only by discussion.* (settings.set refuses it). */
+  discussion: { byOwner: Record<string, Discussion[]> };
   /** GH-646: the user's own editor for "Open in <name>". `command`: one line, program then arguments, `"..."` groups; `{path}` and `{root}` are replaced, else the paths are appended. `name`: menu label, "" = the program name. Only a browser on the daemon machine may change it. */
   editor: { command: string; name: string };
+  /** Overrides per Project, keyed by Side id (`local` = the daemon that stores it, `wsl:<distro>`, `ssh:<alias>`, `docker:<name>`), then Project cwd. A Side receives only its own entries as `local`, without `account`. `settings.set` replaces the whole map, `settings.project` sets one Project's entry. */
+  /** `lastUsed`: the last choice per Project, keyed like `overrides` (a local Worktree's session counts for its Project); written by the daemon at session.create only (settings.set refuses it), never sent to a Side; the new-session tab's fallback under the overrides. Absent from an older daemon. */
+  projects: { overrides: Record<string, Record<string, ProjectOverrides>>; lastUsed?: Record<string, Record<string, LastUsed>> };
   app: { /** "" = the built-in icon; else an emoji (≤ LABEL_EMOJI_MAX) or a data:image/(png|webp|jpeg);base64 URL of a square APP_ICON_PX image (≤ APP_ICON_MAX). */ icon: string; /** "" = "Claude UI"; else 1..LABEL_NAME_MAX chars, no control characters, not only whitespace. */ name: string };
 };
 export type SettingsPatch = { [S in keyof Settings]?: Partial<Settings[S]> };
@@ -1163,7 +1340,7 @@ export type SettingsPatch = { [S in keyof Settings]?: Partial<Settings[S]> };
 export type ClaudeAccountInfo = { id: string; name: string };
 /** An editor the hub can open a path in. */
 export type EditorId = "code" | "cursor" | "idea";
-export type SettingsResult = { settings: Settings; daemon?: { host: string; version?: string; desktopForcedOff?: true; /** The daemon's own environment has CLAUDE_CODE_OAUTH_TOKEN: the Default Claude account is that token. */ claudeEnvToken?: true; /** This daemon can hold a sleep inhibitor (`supported`) and the last failure (`error`, kept until the setting is turned off); absent from a side or an older daemon. */ keepAwake?: { supported: boolean; error?: string }; /** The OS launcher shortcut exists; absent: this daemon cannot make one (side, older daemon, other OS). */ shortcut?: { installed: boolean }; /** Editors found on the hub (fs.openExternal `with`); absent from a side or an older daemon. */ editors?: { id: EditorId | "custom"; label: string }[] }; /** A Jira token is saved (the token itself is write-only). */ jiraToken?: boolean; /** The saved Claude token accounts, without tokens. */ claudeAccounts?: ClaudeAccountInfo[]; /** An old-format token was cleared by a security update and none is saved since (GH-487). */ jiraTokenReset?: true };
+export type SettingsResult = { settings: Settings; daemon?: { host: string; version?: string; desktopForcedOff?: true; /** The daemon's own environment has CLAUDE_CODE_OAUTH_TOKEN: the Default Claude account is that token. */ claudeEnvToken?: true; /** This daemon can hold a sleep inhibitor (`supported`) and the last failure (`error`, kept until the setting is turned off); absent from a side or an older daemon. */ keepAwake?: { supported: boolean; error?: string }; /** The OS launcher shortcut exists; absent: this daemon cannot make one (side, older daemon, other OS). */ shortcut?: { installed: boolean }; /** Editors found on the hub (fs.openExternal `with`); absent from a side or an older daemon. */ editors?: { id: EditorId | "custom"; label: string }[] }; /** A Jira token is saved for the global Jira URL (the token itself is write-only). */ jiraToken?: boolean; /** The daemon takes `settings.project` (a per-Project overrides patch); absent from an older daemon, which only takes the whole map. */ projectPatch?: true; /** The Jira origins (scheme + host + port; not secret) that have a saved token: the global URL's and the Project overrides'. Absent from an older daemon, which has no Jira per Project. */ jiraTokens?: string[]; /** The saved Claude token accounts, without tokens. */ claudeAccounts?: ClaudeAccountInfo[]; /** An old-format token was cleared by a security update and none is saved since (GH-487). */ jiraTokenReset?: true };
 /** Spans of the daemon the monitor times (code constants; never a user value). */
 /** First-send marks a browser reports (`perf.client`), ms since send pressed; a closed list. */
 export const PERF_CLIENT_MARKS = ["firstSend.sent", "firstSend.info", "firstSend.taken", "firstSend.tab"] as const;
@@ -1219,16 +1396,17 @@ export type McpServerInfo = {
   config?: { type: string; command?: string; url?: string };
   tools?: { name: string; readOnly?: boolean; destructive?: boolean }[];
 };
-export type McpListResult = { servers: McpServerInfo[] };
+/** `applied` false: saved, but the Engine loads it when the sessions of the folder are idle (OpenCode). Absent = applied. */
+export type McpListResult = { servers: McpServerInfo[]; applied?: boolean };
 /** `requiresUserAction`: the user signs in at `authUrl`; the server connects once the CLI got the redirect. */
-export type McpAuthResult = { authUrl?: string; requiresUserAction: boolean };
+export type McpAuthResult = { authUrl?: string; requiresUserAction: boolean; /** OpenCode on a browser from the daemon machine: OpenCode opened the sign-in tab itself (no `authUrl`, nothing to paste). */ opened?: boolean };
 /** Add form values as `claude mcp add` takes them: `env` "KEY=value", `headers` "Header-Name: value". */
 export type McpAddConfig =
   | { transport: "stdio"; command: string; args: string[]; env: string[] }
   | { transport: "http" | "sse"; url: string; headers: string[] };
 
-/** Claude Code's `skillOverrides` values; the dialog labels them On / Name only / User only / Off. */
-export type SkillState = "on" | "name-only" | "user-invocable-only" | "off";
+/** Claude Code's `skillOverrides` values; the dialog labels them On / Name only / User only / Off. OpenCode's `permission.skill` actions: `allow` = On, `ask` = Ask, `deny` = Off. */
+export type SkillState = "on" | "name-only" | "user-invocable-only" | "off" | "ask";
 /** `get_skills_dialog` `handles` as the CLI sends it (snake_case), passed back unchanged to `edit-skill-overrides`. */
 export type SkillHandles = { unqualified_name?: string; aliases?: string[]; bare_name_reserved?: boolean };
 /**
@@ -1240,7 +1418,8 @@ export type SkillRow = {
   displayName: string;
   description: string;
   source: string;
-  tokens: number;
+  /** Absent when the Engine reports no token count (`ConfigGap` `skillTokens`). */
+  tokens?: number;
   state: SkillState | (string & {});
   lockedBy?: string;
   advertised: boolean;
@@ -1266,32 +1445,95 @@ export type PluginsListResult = { installed: InstalledPlugin[]; available: Avail
 export type MarketplacesResult = { marketplaces: MarketplaceInfo[] };
 /** `failed`: sessions whose `reloadPlugins()` threw (restart them); `errorCount`: plugin load errors summed. */
 export type ReloadResult = { reloaded: number; failed: string[]; errorCount: number };
-export type PluginWriteResult = { reload: ReloadResult };
+/** `applied: false` (OpenCode): saved, but the folder was busy so it is not loaded yet. */
+export type PluginWriteResult = { reload: ReloadResult; applied?: boolean };
 export type PluginUpdateFailure = "timeout" | "policy" | "disabled" | "needs_consent" | "not_installed" | "not_found" | "network" | "other";
 /** ok: `message` = the CLI's result line (e.g. already at the latest version); `reload` when the update needs one. */
 export type PluginUpdateResult = { outcome: "ok"; message?: string; reload?: ReloadResult } | { outcome: "failed"; kind: PluginUpdateFailure; message: string };
 
 // Addons (docs/spec.md "Addons", ADR 0006).
-export type AddonSource = { kind: "git"; url: string; ref?: string } | { kind: "local"; path: string };
+/** git `path`: repo-relative folder of the addon, no leading slash; absent = repo root. */
+export type AddonSource = { kind: "git"; url: string; ref?: string; path?: string } | { kind: "local"; path: string };
+/** An `addon.json` found in a repository by `addons.discover`; `path` "" = repo root; `error`: the file does not read. */
+export type AddonCandidate = { path: string; name: string; version: string; description: string; error?: string };
 export type AddonView = { id: string; title: string; entry: string; kind: "pane" | "band"; phone?: boolean };
 export type AddonCommand = { name: string; description: string; argumentHint?: string };
 export type AddonRenderer = ({ fence: string } | { tool: string }) & { entry: string };
-/** Colours per palette key (themes.ts KEYS); a mode may be partial: the web drops incomplete modes. */
-export type AddonTheme = { id: string; name: string; light?: Record<string, string>; dark?: Record<string, string> };
+/** `when` of an effect: every key must match. `focus-within` / `hover`: booleans; `attr:<data-name>`: `true` present, `false` absent, a string equal. */
+export type AddonEffectWhen = Record<string, boolean | string>;
+/** An effect (capability `ui.effect`, docs/spec.md "Addon effects"): a sandboxed canvas frame the host places over a part or the window. */
+export type AddonEffect = {
+  id: string;
+  /** A part name of `EFFECT_TARGETS` or `"window"`; any other name is never mounted (lint `effect-target`). */
+  target: string;
+  entry: string;
+  /** `below`: only with target `window`. */
+  layer: "above" | "below";
+  /** Pixels beyond the target on each side, 0-64. */
+  bleed: number;
+  when?: AddonEffectWhen;
+  /** `data-*` attributes whose values are sent in `effect.state` (besides the ones `when` uses). */
+  watch?: string[];
+  /** A boolean theme option of this addon that toggles the effect. */
+  option?: string;
+};
+/** Colours per palette key (themes.ts KEYS); `graph`: 8 colours for the Git graph lanes (`--graph-1..8`, the first 6 also `--context-1..6`). A mode may be partial: the web drops incomplete modes. */
+export type AddonPalette = Record<string, string | string[]>;
+/** Custom properties an addon theme sets per mode (`--name` -> value, protocol addon-theme.ts rules); written into the theme's colour rule. */
+export type AddonThemeVars = { light?: Record<string, string>; dark?: Record<string, string> };
+/** A user control of a theme (Settings > Appearance) exposed on <html> while the theme is current: `--opt-<id>` (boolean `0`/`1`, select the value, range the number, color the hex) and `data-opt-<id>` (boolean `on`/`off`, select the value). `type` absent = boolean (`default` absent = on). Rules: protocol addon-theme.ts. */
+export type AddonThemeOption =
+  | { id: string; label: string; type?: "boolean"; default?: boolean }
+  | { id: string; label: string; type: "select"; choices: { value: string; label: string }[]; default?: string }
+  | { id: string; label: string; type: "range"; min: number; max: number; step: number; default: number }
+  | { id: string; label: string; type: "color"; default: string };
+/** A file of the addon the manifest names by id (`assets`): the file may be missing (the user fills it), so the repository ships no art. */
+export type AddonAsset = { path: string; label?: string };
+/** `image` / `mobile`: ids of `assets`. */
+export type AddonBackgroundImage = { image: string; mobile?: string };
+/** Background of a theme: an image per mode (`mobile`: below the md breakpoint), `veil` = opacity (0..1) of the page background over the image, `panelAlpha` = opacity (0..1) of the main panels (`--panel-alpha`). Shown only while the asset file exists. */
+export type AddonBackground = { light?: AddonBackgroundImage; dark?: AddonBackgroundImage; veil?: number; panelAlpha?: number };
+/** Slots of a theme (docs/spec.md "Addon themes and CSS" > Slots): `loader`, `done-icon`, `send-icon` = ids of image `assets` shown instead of the built-in mark while the file exists; `thinking-phrases` = per language (`en`, `vi`, `pt-BR`, at most 4) 1..12 phrases of 1..60 characters that replace the "Thinking" label. */
+export type AddonThemeSlots = { loader?: string; "done-icon"?: string; "send-icon"?: string; "thinking-phrases"?: Record<string, string[]> };
+export type AddonTheme = { id: string; name: string; light?: AddonPalette; dark?: AddonPalette; vars?: AddonThemeVars; background?: AddonBackground; options?: AddonThemeOption[]; slots?: AddonThemeSlots; /** `<theme>` (same addon) or `<addon>:<theme>`: that theme's css, vars, background, slots and options apply under this theme's own (protocol addon-theme.ts `extendsChain`). */ extends?: string; /** A `.css` file of the addon that applies only while this theme is picked: the daemon scopes it when it serves it (`?theme=<id>`). */ css?: string };
 export type AddonManifest = {
   name: string;
   version: string;
   description: string;
   capabilities: string[];
   themes: AddonTheme[];
+  assets?: Record<string, AddonAsset>;
+  /** Claude UI versions the addon works with (`*`, `x.y.z`, `>=x.y[.z]`, `^x.y[.z]`, `~x.y[.z]`; protocol addon-compat.ts). Absent = any. Outside it the addon state is `error`. */
+  claudeUi?: string;
   css?: string;
   views: AddonView[];
   commands: AddonCommand[];
   commandsEntry?: string;
   renderers: AddonRenderer[];
+  /** Absent when the manifest declares none. */
+  effects?: AddonEffect[];
 };
 /** needs_approval: declared capabilities not all approved (never enabled). error: the manifest does not load. */
 export type AddonState = "enabled" | "disabled" | "needs_approval" | "error";
-export type AddonInfo = { name: string; source: AddonSource; sha?: string; manifest?: AddonManifest; approved: string[]; state: AddonState; error?: string; /** `/addon/<nonce>/<name>/`: only when enabled. */ base?: string };
+/** One finding of the addon lint (docs/spec.md "Addon lint"). Warnings only: a finding never blocks an install or an enable. `text` is built by the client from `code` and the fields. */
+export type AddonLintCode = "selects-testid" | "unknown-part" | "unprefixed-name" | "top-level-css" | "css-broken" | "css-too-large" | "css-large" | "deprecated-part" | "low-contrast" | "asset-missing" | "asset-large" | "extends-missing" | "effect-target" | "effect-attr";
+export type AddonLint = {
+  level: "warning";
+  code: AddonLintCode;
+  /** Addon-relative path of the CSS file. */
+  file?: string;
+  line?: number;
+  /** The part name (`unknown-part` with `^=` `$=` `*=` `|=`: the value as a glob such as `side*`), `@keyframes` / `@font-face` family / `@property` name. `asset-missing` / `asset-large`: the asset id (file in `file`). `extends-missing`: `<theme>` (`suggest` = its `extends` value). `low-contrast`: `<theme>: fg on bg 3.2:1 (dark)`. */
+  name?: string;
+  /** The prefixed form of `name`; for `unknown-part` the nearest part name (at most 2 edits away). */
+  suggest?: string;
+  /** `deprecated-part`: the release that removes the part. */
+  until?: string;
+  /** `selects-testid`: how many selectors. `asset-large`: size in KB. */
+  count?: number;
+};
+/** Per asset id: whether its file exists now (read on every list) and its size in bytes. */
+export type AddonAssetState = { present: boolean; size?: number };
+export type AddonInfo = { name: string; source: AddonSource; sha?: string; manifest?: AddonManifest; /** Per `manifest.assets` id: the file is there or not. */ assets?: Record<string, AddonAssetState>; /** Lint findings of the manifest and its CSS; absent when there are none. */ lint?: AddonLint[]; approved: string[]; state: AddonState; error?: string; /** Dev mode is on (local folders only). With `error` and a `manifest`: the manifest is the last good one. */ dev?: boolean; /** Dev mode only: changes at every edit of the folder; the client appends it to file URLs (`?v=`). */ rev?: number; /** `/addon/<nonce>/<name>/`: only when enabled. */ base?: string };
 export type AddonsListResult = { addons: AddonInfo[]; picks: Record<string, string> };
 export type AddonUpdateCheck = { name: string; current: string; latest: string; added: string[]; removed: string[]; error?: string };

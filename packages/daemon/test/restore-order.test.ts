@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // A restored session logs each subagent run inside its turn, so a page of whole turns holds the run with its children (GH-137).
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
