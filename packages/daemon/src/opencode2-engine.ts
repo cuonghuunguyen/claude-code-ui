@@ -298,8 +298,15 @@ class OpenCode2Session implements EngineSession {
     model: () => this.engine.autoModel?.() || this.ownModel(),
     oneShot: async (r) => oneShot2(await this.server.client(), r),
     cwd: classifierDir,
-    // The picker shows what is true: the mode becomes Edit automatically (the same rules, every ask a card); picking Auto mode again resumes.
-    onPaused: () => (void this.setPermissionMode("acceptEdits").catch(() => undefined), this.notice(`auto_paused:${ascending("msg")}`, "Auto mode stopped deciding for this session after too many blocks. The mode is now Edit automatically and every ask shows its card; pick Auto mode to resume.")),
+    // The picker shows what is true: the mode becomes Edit automatically (the same rules, every ask a card); picking Auto mode again resumes. If the switch fails, the asks still show cards (the classifier is stopped).
+    onPaused: () =>
+      void this.setPermissionMode("acceptEdits").then(
+        () => this.notice(`auto_paused:${ascending("msg")}`, "Auto mode stopped deciding for this session after too many blocks. The mode is now Edit automatically and every ask shows its card; pick Auto mode to resume."),
+        (err) => {
+          console.error("auto mode: could not switch to Edit automatically:", (err as Error).message);
+          this.notice(`auto_paused:${ascending("msg")}`, "Auto mode stopped deciding for this session after too many blocks. Every ask shows its card; pick Auto mode again to resume.");
+        },
+      ),
   });
   /** Auto mode's classifier runs in flight by ask id: aborted when the ask is settled elsewhere or the turn stops. */
   private readonly autoRuns = new Map<string, AbortController>();

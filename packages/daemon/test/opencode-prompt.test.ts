@@ -30,6 +30,12 @@ vi.mock("../src/opencode-oneshot.ts", async (orig) => {
   return { ...actual, oneShot1: (...a: Parameters<typeof actual.oneShot1>) => (classifier.reply ? (classifier.calls.push(a[1]), Promise.resolve(classifier.reply())) : actual.oneShot1(...a)) };
 });
 
+// Auto mode's classifier folder lives in the config dir: never the real one.
+const isolateConfig = () => {
+  vi.stubEnv("XDG_CONFIG_HOME", mkdtempSync(join(tmpdir(), "auto-cfg-")));
+  cleanups.push(() => vi.unstubAllEnvs());
+};
+
 const BIN = fileURLToPath(new URL("./fixtures/opencode/fake-opencode-bin.mjs", import.meta.url));
 const turn = (name: string) => fileURLToPath(new URL(`./fixtures/opencode/turn-${name}.json`, import.meta.url));
 const token = "t0ken-for-tests_abcdefghijklmnopqrstuvwxyz0";
@@ -354,6 +360,7 @@ describe("OpenCode prompting", { timeout: TEST_MS }, () => {
     classifier.reply = () => verdict;
     classifier.calls.length = 0;
     cleanups.push(() => (classifier.reply = undefined));
+    isolateConfig();
     const d = await boot({ script: [script] });
     await d.ok({ type: "settings.set", patch: { opencode: { autoModel: "deepseek/flash" } } });
     const s = await d.open();
@@ -1641,6 +1648,7 @@ describe("OpenCode orchestration", { timeout: TEST_MS }, () => {
     classifier.reply = () => new Promise<string>((r) => (release = r));
     classifier.calls.length = 0;
     cleanups.push(() => (classifier.reply = undefined));
+    isolateConfig();
     const d = await boot({ script: ["bash"] });
     await d.ok({ type: "settings.set", patch: { opencode: { autoModel: "deepseek/flash" } } });
     const s = await d.open();
@@ -1657,6 +1665,7 @@ describe("OpenCode orchestration", { timeout: TEST_MS }, () => {
     classifier.reply = () => "<block>yes</block><reason>no</reason>";
     classifier.calls.length = 0;
     cleanups.push(() => (classifier.reply = undefined));
+    isolateConfig();
     const d = await boot({ script: ["bash-reject", "bash-reject", "bash-reject", "bash", "bash"] });
     await d.ok({ type: "settings.set", patch: { opencode: { autoModel: "deepseek/flash" } } });
     const s = await d.open();
@@ -1682,6 +1691,7 @@ describe("OpenCode orchestration", { timeout: TEST_MS }, () => {
     classifier.reply = () => "<block>no</block><reason>x</reason>";
     classifier.calls.length = 0;
     cleanups.push(() => (classifier.reply = undefined));
+    isolateConfig();
     const d = await boot({ script: ["text"] });
     await on(d);
     const s = await d.open();

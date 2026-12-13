@@ -1,6 +1,9 @@
 // @module-tag user-visible
 import { describe, expect, it, vi } from "vitest";
-import { AutoMode, type AutoAsk } from "../src/opencode-auto-mode.ts";
+import { chmodSync, mkdtempSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { AutoMode, classifierDir, type AutoAsk } from "../src/opencode-auto-mode.ts";
 import { actionRecord, encodeTranscript, type TranscriptPart } from "../src/auto-mode-transcript.ts";
 import type { OneShotRequest } from "../src/opencode-oneshot.ts";
 
@@ -139,5 +142,30 @@ describe("transcript sent to the classifier", () => {
   it("projects an action to its input line, by the claude-ui tool name", () => {
     expect(JSON.parse(actionRecord({ permission: "edit", patterns: ["a.ts"], tool: "Edit", input: { file_path: "/a.ts", old_string: "old", new_string: "new" } }))).toEqual({ action: { permission: "edit", patterns: ["a.ts"], tool: "Edit", input: "/a.ts: new" } });
     expect(JSON.parse(actionRecord({ permission: "webfetch", patterns: [], tool: "WebFetch", input: { url: "https://example.com", format: "text" } })).action.input).toBe("https://example.com");
+  });
+});
+
+describe.skipIf(process.platform === "win32")("classifier folder", () => {
+  const env = () => ({ XDG_CONFIG_HOME: mkdtempSync(join(tmpdir(), "auto-dir-")) }) as NodeJS.ProcessEnv;
+
+  it("is a folder of the daemon's config dir, created with mode 0700, and reused", () => {
+    const e = env();
+    const dir = classifierDir(e)!;
+    expect(dir).toBe(join(e.XDG_CONFIG_HOME!, "claude-ui", "auto-mode"));
+    expect(statSync(dir).mode & 0o777).toBe(0o700);
+    expect(classifierDir(e)).toBe(dir);
+  });
+
+  it("is not used when other users can write to it: the ask goes to the user without a classifier call", async () => {
+    const e = env();
+    const dir = classifierDir(e)!;
+    chmodSync(dir, 0o770);
+    expect(classifierDir(e)).toBeUndefined();
+    chmodSync(dir, 0o702);
+    expect(classifierDir(e)).toBeUndefined();
+    const oneShot = vi.fn(async () => reply("no"));
+    const v = await make(oneShot, { cwd: () => classifierDir(e) }).decide(ask());
+    expect(v).toMatchObject({ kind: "ask", title: expect.stringContaining("no safe folder") });
+    expect(oneShot).not.toHaveBeenCalled();
   });
 });

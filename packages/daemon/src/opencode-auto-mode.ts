@@ -1,9 +1,9 @@
 // OpenCode auto mode (GH-1195, docs/spec.md "OpenCode engine" › Auto mode): the daemon decides an OpenCode permission ask itself. One tool-less classifier call
 // (`oneShot`, the one the commit message uses) reads the policy, the session's transcript and the action, and answers allow, block or unsure. Unsure, a failed or
 // slow call and an unreadable reply all hand the ask to the user: this class never blocks on its own doubt. One controller per engine session; no OpenCode plugin.
-import { mkdirSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { lstatSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { configDir } from "./token.ts";
 import type { OneShotRequest } from "./opencode-oneshot.ts";
 import { createLimits } from "./auto-mode-limits.ts";
 import { buildPolicyPrompt, parseVerdict, renderInput } from "./auto-mode-prompt.ts";
@@ -18,7 +18,8 @@ export type AutoDeps = {
   /** `provider/model` of the classifier: setting `opencode.autoModel`, else the session's own; undefined = none known. */
   model: () => string | undefined | Promise<string | undefined>;
   oneShot: (r: OneShotRequest) => Promise<string>;
-  cwd: () => string;
+  /** The classifier session's folder (`classifierDir`); undefined = none is safe to use: the ask goes to the user. */
+  cwd: () => string | undefined;
   /** The classifier call's time; default 60 s. The run gets 10 s more before it is dropped whatever it does. */
   timeoutMs?: number;
   /** A block crossed a limit (3 in a row, 20 in all): the caller says so once. */
@@ -26,13 +27,24 @@ export type AutoDeps = {
 };
 
 /**
- * The folder the classifier's hidden session runs in: an empty folder of the daemon's own, not the project. OpenCode adds a project's AGENTS.md and instruction files
- * to a session's system prompt; an untrusted repository must not reach the classifier that way. (The user's global OpenCode instructions still apply.)
+ * The folder the classifier's hidden session runs in: an empty folder of the daemon's own (`auto-mode` in its config dir, mode 0700), not the project. OpenCode adds a
+ * project's AGENTS.md and instruction files to a session's system prompt; an untrusted repository must not reach the classifier that way, and nobody else may write
+ * files there either. Used only when it is a real folder of this user that no one else can write to (else undefined: the ask goes to the user). The user's global
+ * OpenCode instructions still apply.
  */
-export function classifierDir(): string {
-  const dir = join(tmpdir(), "claude-ui-auto-mode");
-  mkdirSync(dir, { recursive: true });
-  return dir;
+export function classifierDir(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const dir = join(configDir(env), "auto-mode");
+  try {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const st = lstatSync(dir);
+    if (!st.isDirectory()) return undefined;
+    // Windows has no owner or group/other bits to check: the folder is under the user's profile.
+    if (process.platform === "win32") return dir;
+    if (st.uid !== process.getuid?.() || (st.mode & 0o022) !== 0) return undefined;
+    return dir;
+  } catch {
+    return undefined;
+  }
 }
 
 const TIMEOUT_MS = 60_000;
@@ -68,6 +80,8 @@ export class AutoMode {
   private async classify(ask: AutoAsk, outer?: AbortSignal): Promise<AutoVerdict> {
     const model = await Promise.resolve(this.deps.model()).catch(() => undefined);
     if (!model) return unsure("no model for the classifier");
+    const cwd = this.deps.cwd();
+    if (!cwd) return unsure("no safe folder for the classifier");
     if (outer?.aborted) return unsure("cancelled");
     const abort = new AbortController();
     const onOuter = () => abort.abort();
@@ -79,7 +93,7 @@ export class AutoMode {
     try {
       const text = renderInput({ transcript: encodeTranscript(this.deps.transcript()), action: actionRecord(ask) });
       const reply = await Promise.race([
-        this.deps.oneShot({ cwd: this.deps.cwd(), model, title: "Auto mode", tag: "auto-mode", system: buildPolicyPrompt(), text, signal: abort.signal }),
+        this.deps.oneShot({ cwd, model, title: "Auto mode", tag: "auto-mode", system: buildPolicyPrompt(), text, signal: abort.signal }),
         new Promise<never>((_, reject) => (hard = setTimeout(() => reject(new Error("timed out")), ms + GRACE_MS))),
       ]);
       const v = parseVerdict(reply);
