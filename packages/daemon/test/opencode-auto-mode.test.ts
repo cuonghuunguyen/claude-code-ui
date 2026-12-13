@@ -227,6 +227,17 @@ describe("project instructions as classifier context", () => {
     expect(readProjectInstructions(d, 100).length).toBeLessThanOrEqual(100);
   });
 
+  it("many listed files cannot grow the block past the cap by more than the one omitted-files record", () => {
+    const d = proj();
+    writeFileSync(join(d, "AGENTS.md"), "x".repeat(30_000));
+    const names = Array.from({ length: 200 }, (_, i) => `n${i}.md`);
+    for (const n of names) writeFileSync(join(d, n), "y");
+    writeFileSync(join(d, "opencode.json"), JSON.stringify({ instructions: names }));
+    const out = readProjectInstructions(d, 1000);
+    expect(out.length).toBeLessThanOrEqual(1000 + 40);
+    expect(out).toContain('"omitted"');
+  });
+
   it("a symlinked AGENTS.md that leaves the project is not read", () => {
     const d = proj();
     const outside = mkdtempSync(join(tmpdir(), "auto-outside-"));

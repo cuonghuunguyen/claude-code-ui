@@ -109,27 +109,34 @@ export function discoverInstructionFiles(cwd: string): string[] {
 export function readProjectInstructions(cwd: string, cap = INSTRUCTIONS_CAP): string {
   const root = projectRoot(cwd);
   const lines: string[] = [];
-  let left = cap;
-  const files = discoverInstructionFiles(cwd);
-  for (const f of files) {
-    if (left <= 0) {
-      lines.push(JSON.stringify({ file: relative(root, f).split(sep).join("/") || f, text: "", truncated: true }));
+  let used = 0; // characters of the block so far, newlines included
+  let left = 0; // files not (fully) shown because the cap was used up
+  for (const f of discoverInstructionFiles(cwd)) {
+    const file = relative(root, f).split(sep).join("/") || f;
+    const room = cap - used - (lines.length ? 1 : 0);
+    const bare = JSON.stringify({ file, text: "", truncated: true }).length;
+    const head = room > bare ? readHead(f, room - bare) : undefined;
+    if (!head) {
+      if (room <= bare) left++;
       continue;
     }
-    const head = readHead(f, left);
-    if (!head) continue;
-    const file = relative(root, f).split(sep).join("/") || f;
-    // The cap counts the encoded record (escapes grow the text), so shrink the text until the record fits.
+    // The cap counts the encoded record (escapes grow the text): shrink the text until the record fits.
     let text = head.text;
     let cut = head.cut;
     let rec = JSON.stringify({ file, text, ...(cut ? { truncated: true } : {}) });
-    while (rec.length > left && text.length > 0) {
-      text = text.slice(0, Math.max(0, Math.min(text.length - 1, text.length - Math.ceil((rec.length - left) / 6))));
+    while (rec.length > room && text.length > 0) {
+      text = text.slice(0, Math.max(0, Math.min(text.length - 1, text.length - Math.ceil((rec.length - room) / 6))));
       cut = true;
       rec = JSON.stringify({ file, text, truncated: true });
     }
-    left -= rec.length;
+    if (rec.length > room) {
+      left++;
+      continue;
+    }
+    used += rec.length + (lines.length ? 1 : 0);
     lines.push(rec);
   }
+  // Files left out say so in one last record (it is small and fixed; the cap bounds everything else).
+  if (left) lines.push(JSON.stringify({ omitted: left, truncated: true }));
   return lines.join("\n");
 }
