@@ -312,7 +312,8 @@ class OpenCodeSession implements EngineSession {
     model: () => this.engine.autoModel?.() || this.ownModel(),
     oneShot: (r) => (this.engine.oneShot ? this.engine.oneShot(r) : Promise.reject(new Error("no classifier call on this OpenCode"))),
     cwd: classifierDir,
-    onPaused: () => this.occurrence("auto_paused", "Auto mode stopped deciding for this session after too many blocks. Asks go to you until you pick Auto mode again."),
+    // The picker shows what is true: the mode becomes Edit automatically (the same rules, every ask a card); picking Auto mode again resumes.
+    onPaused: () => (void this.setPermissionMode("acceptEdits").catch(() => undefined), this.occurrence("auto_paused", "Auto mode stopped deciding for this session after too many blocks. The mode is now Edit automatically and every ask shows its card; pick Auto mode to resume.")),
   });
   /** Auto mode's classifier runs in flight by ask id: aborted when the ask is settled elsewhere or the turn stops. */
   private readonly autoRuns = new Map<string, AbortController>();

@@ -1653,6 +1653,31 @@ describe("OpenCode orchestration", { timeout: TEST_MS }, () => {
     expect(d.requests("POST", /\/permission\/.*\/reply/)).toEqual([]);
   });
 
+  it("Auto mode on OpenCode 1: after 3 blocks in a row the mode shows Edit automatically with a notice, asks show cards, and picking Auto mode resumes (GH-1195)", async () => {
+    classifier.reply = () => "<block>yes</block><reason>no</reason>";
+    classifier.calls.length = 0;
+    cleanups.push(() => (classifier.reply = undefined));
+    const d = await boot({ script: ["bash-reject", "bash-reject", "bash-reject", "bash", "bash"] });
+    await d.ok({ type: "settings.set", patch: { opencode: { autoModel: "deepseek/flash" } } });
+    const s = await d.open();
+    await d.ok({ type: "session.setPermissionMode", sessionId: s.id, mode: "auto" });
+    for (let i = 1; i <= 3; i++) {
+      await s.prompt(`run ${i}`);
+      await until(() => d.requests("POST", /\/permission\/.*\/reply/).length === i);
+      await until(() => s.states().at(-1) === "idle" && s.parts().filter((p) => p.type === "turn_result").length === i);
+    }
+    await until(() => s.find("session_permission_mode")?.mode === "acceptEdits");
+    expect(s.find("notice", (n) => n.id.includes("auto_paused"))).toMatchObject({ level: "warning", text: expect.stringContaining("pick Auto mode to resume") });
+    await s.prompt("run 4");
+    await until(() => !!s.find("permission_request"));
+    expect(classifier.calls).toHaveLength(3);
+    await d.ok({ type: "permission.respond", requestId: s.find("permission_request")!.requestId, decision: "allow" });
+    await until(() => s.states().at(-1) === "idle" && s.parts().filter((p) => p.type === "turn_result").length === 4);
+    await d.ok({ type: "session.setPermissionMode", sessionId: s.id, mode: "auto" });
+    await s.prompt("run 5");
+    await until(() => classifier.calls.length === 4);
+  });
+
   it("in Auto mode worker_start keeps the user's card (the classifier is never asked) and an OpenCode worker of an auto session starts in auto (GH-1195)", async () => {
     classifier.reply = () => "<block>no</block><reason>x</reason>";
     classifier.calls.length = 0;

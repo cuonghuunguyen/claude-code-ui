@@ -567,6 +567,31 @@ describe("OpenCode 2 sessions: list and restore", { timeout: TEST_MS }, () => {
     expect(s.last("call_1")).not.toMatchObject({ approval: expect.anything() });
   });
 
+  it("Auto mode on OpenCode 2: after 3 blocks in a row the mode shows Edit automatically with a notice, asks show cards, and picking Auto mode resumes (GH-1195)", async () => {
+    classifier.reply = () => "<block>yes</block><reason>no</reason>";
+    classifier.calls.length = 0;
+    cleanups.push(() => (classifier.reply = undefined));
+    const d = await boot({ script: ["shell", "shell", "shell", "shell", "shell"] });
+    await d.ok({ type: "settings.set", patch: { opencode: { autoModel: "deepseek/flash" } } });
+    const s = await d.open();
+    await d.ok({ type: "session.setPermissionMode", sessionId: s.id, mode: "auto" });
+    for (let i = 1; i <= 3; i++) {
+      await s.prompt(`run ${i}`);
+      await until(() => d.requests("POST", new RegExp(`/api/session/${s.id}/permission/.+/reply`)).length === i);
+      await until(() => s.states().at(-1) === "idle" && s.parts().filter((p) => p.type === "turn_result").length === i);
+    }
+    await until(() => s.find("session_permission_mode")?.mode === "acceptEdits");
+    expect(s.find("notice", (n) => n.id.startsWith(`${s.id}:auto_paused:`))).toMatchObject({ level: "warning", text: expect.stringContaining("pick Auto mode to resume") });
+    await s.prompt("run 4");
+    await until(() => !!s.find("permission_request"));
+    expect(classifier.calls).toHaveLength(3);
+    await d.ok({ type: "permission.respond", requestId: s.find("permission_request")!.requestId, decision: "allow" });
+    await until(() => s.states().at(-1) === "idle" && s.parts().filter((p) => p.type === "turn_result").length === 4);
+    await d.ok({ type: "session.setPermissionMode", sessionId: s.id, mode: "auto" });
+    await s.prompt("run 5");
+    await until(() => classifier.calls.length === 4);
+  });
+
   it("a question of a subagent's session shows in the session and is answered under the subagent's id", async () => {
     const d = await bootWith({ script: ["child-question"] });
     await d.ok({ type: "settings.set", patch: { sessions: { engine: "opencode" } } });
