@@ -69,6 +69,8 @@ export function createOpenCodeCatalogue(ctx: CatalogueContext, o: OpenCodeCatalo
     forksOf,
     onInline: (id, inlineOf) => ctx.saveSettings(() => settings.set(id, { inlineOf })),
     inlinesOf,
+    autoModel: () => appSettings.get().opencode.autoModel,
+    oneShot: (r) => oneShot1(openCode, r, transient),
   });
   /** A config change saved while a session of its folder ran: the folder is reloaded when they are idle, then the dialogs are told (docs/spec.md "Config dialogs"). A stopped server reads the files when it starts. */
   const reloads = createFolderReloads({ reload: async (cwd) => !openCode.running() || openCodeEngine.repairFolder(cwd), changed: (kind, cwd) => ctx.broadcast({ type: "config.changed", kind, cwd }) });

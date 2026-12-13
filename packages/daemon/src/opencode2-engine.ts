@@ -40,8 +40,8 @@ export const OPENCODE2_SUPPORT: SupportTable = {
  */
 export const OPENCODE2_CONFIG: ConfigCapabilities = (({ pluginStatus: _status, pluginUpdate: _update, mcpAuth: _auth, ...gaps }) => ({ ...OPENCODE_CONFIG, gaps }))(OPENCODE_CONFIG.gaps as Record<string, string>);
 /** What the OpenCode 2 adapter has (`/compact`, `/undo`, `/redo` are the daemon's commands, the others OpenCode's; `aside` is the `fork` flag). Nothing is taken from OpenCode 1's flags. */
-/** The permission modes of OpenCode 2: OpenCode 1's and Auto mode (GH-1195: a classifier model decides each ask, opencode-auto-mode.ts). */
-export const OPENCODE2_PERMISSION_MODES: PermissionMode[] = ["config", "default", "acceptEdits", "auto", "dontAsk", "bypassPermissions"];
+/** The permission modes of OpenCode 2: the same as OpenCode 1's (Auto mode, GH-1195: a classifier model decides each ask, opencode-auto-mode.ts). */
+export const OPENCODE2_PERMISSION_MODES: PermissionMode[] = OPENCODE_PERMISSION_MODES;
 export const OPENCODE2_CAPABILITIES: EngineCapabilities = capabilitiesFromSupport(OPENCODE2_SUPPORT, { permissionModes: OPENCODE2_PERMISSION_MODES, config: OPENCODE2_CONFIG });
 
 /** A permission rule of OpenCode 2. */
