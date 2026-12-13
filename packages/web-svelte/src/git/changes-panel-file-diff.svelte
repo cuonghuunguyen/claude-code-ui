@@ -24,6 +24,7 @@
   import { Button } from "@/components/ui/button";
   import ImageDiff from "@/files/image-diff.svelte";
   import PierreFileDiff from "@/files/diffs-pierre-file-diff.svelte";
+  import VirtualDiff from "@/files/diffs-pierre-virtual-diff.svelte";
   import { panelAsk } from "@/lib/runes/panel-ask.svelte";
   import { t } from "@/lib/runes/i18n.svelte";
   import { colorTheme as colorThemeRune, dark as darkRune } from "@/lib/runes/theme.svelte";
@@ -63,6 +64,8 @@
   let selecting = false;
   let selSeq = $state(0);
   let scroller = $state<HTMLDivElement>();
+  // Under an accordion row (which is itself virtual) a loaded large diff scrolls in its own bounded box.
+  let bigBox = $state<HTMLDivElement>();
   const selectable = $derived(onSend !== undefined);
 
   const options = $derived({
@@ -82,7 +85,8 @@
       selecting = r !== null;
       range = r;
       selSeq += 1;
-      if (r) box?.focus({ preventScroll: true });
+      // The diff's scroll box when it has one: End, Home and Page keys then scroll it (Alt+K bubbles to the box).
+      if (r) ((inline ? bigBox : scroller) ?? box)?.focus({ preventScroll: true });
     },
   });
   const files = $derived(row.before === undefined || row.after === undefined ? undefined : { old: { name: row.oldPath ?? path, contents: row.before }, new: { name: path, contents: row.after } });
@@ -156,6 +160,11 @@
 
 {#snippet addIcon()}<MessageSquarePlusIcon />{/snippet}
 {#snippet quoteIcon()}<TextQuoteIcon />{/snippet}
+{#snippet virtual(root: HTMLElement)}
+  {#if parsed}
+    <VirtualDiff fileDiff={parsed} {options} scrollRoot={root} lineAnnotations={anchors?.lines} renderAnnotation={annotation} />
+  {/if}
+{/snippet}
 {#snippet annotation(a: DiffLineAnnotation<unknown>)}
   {@const m = anchors?.at.get(`${a.side}:${a.lineNumber}`)}
   {#if m && parsed}
@@ -223,7 +232,8 @@
       {/if}
     </div>
   {/if}
-  <div bind:this={scroller} class={cn("text-xs", !inline && "min-h-0 flex-1 overflow-auto p-2")}>
+  <!-- Focusable (not a tab stop): a click in the diff focuses the box that scrolls it (this one, or the loaded large diff's own box under an accordion row), so the browser's End, Home and Page keys scroll the diff. -->
+  <div bind:this={scroller} tabindex="-1" class={cn("text-xs outline-none", !inline && "min-h-0 flex-1 overflow-auto p-2")}>
     {#if sub}
       <p class="p-2 text-muted-foreground" data-testid="submodule-detail">
         {#if row.dirtyOnly}
@@ -271,7 +281,18 @@
       <p class="p-2 text-muted-foreground">{git ? (row.kind === "R" ? t("files.changes.renamedOnly") : t("files.changes.noContent")) : t("files.changes.noAgainstBefore")}</p>
     {:else if files}
       {#if parsed}
-        <PierreFileDiff fileDiff={parsed} {options} lineAnnotations={anchors?.lines} renderAnnotation={annotation} />
+        {#if row.large}
+          <!-- Loaded large diff: only the lines near the view are drawn, coloured by a worker. -->
+          {#if inline}
+            <div bind:this={bigBox} tabindex="-1" class="max-h-[70dvh] overflow-auto outline-none">
+              {#if bigBox}{@render virtual(bigBox)}{/if}
+            </div>
+          {:else if scroller}
+            {@render virtual(scroller)}
+          {/if}
+        {:else}
+          <PierreFileDiff fileDiff={parsed} {options} lineAnnotations={anchors?.lines} renderAnnotation={annotation} />
+        {/if}
       {/if}
     {:else if !row.error && row.after !== undefined}
       <div class="flex flex-col gap-2">
@@ -284,7 +305,7 @@
   </div>
   {#if gate.shown && range}
     <SelectionMenu
-      anchor={() => selectedLinesRect(box ?? null, inline ? undefined : scroller)}
+      anchor={() => selectedLinesRect(box ?? null, inline ? (row.large && force ? bigBox : undefined) : scroller)}
       source={() => box ?? null}
       onDismiss={gate.dismiss}
       actions={[

@@ -7,4 +7,12 @@ if (typeof window !== "undefined") {
     unobserve() {}
     disconnect() {}
   } as never;
+  globalThis.IntersectionObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+    takeRecords() {
+      return [];
+    }
+  } as never;
 }

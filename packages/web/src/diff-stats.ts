@@ -57,6 +57,15 @@ const linesOf = (text: string): string[] => {
   return lines;
 };
 
+/** Both sides have lines and no line is on both. */
+function disjointLines(before: string, after: string): boolean {
+  const old = linesOf(before);
+  const next = linesOf(after);
+  if (!old.length || !next.length) return false;
+  const seen = new Set(old);
+  return !next.some((l) => seen.has(l));
+}
+
 /** The patch that replaces the whole of `before` with `after`: every old line removed, every new line added, no diff search. */
 export function wholeFilePatch(oldName: string, newName: string, before: string, after: string): string {
   const old = linesOf(before);
@@ -83,6 +92,8 @@ export function wholeFilePatch(oldName: string, newName: string, before: string,
  * longer than LOAD_TIMEOUT_MS (a large rewrite). The renderer gets the same patch as from `parseDiffFromFile` for every diff the search finishes.
  */
 export function boundedPatch(oldName: string, newName: string, before: string, after: string): string {
+  // No line in common: the diff search can only end in the whole file replaced, after up to LOAD_TIMEOUT_MS of searching.
+  if (disjointLines(before, after)) return wholeFilePatch(oldName, newName, before, after);
   return createTwoFilesPatch(oldName, newName, before, after, undefined, undefined, { timeout: LOAD_TIMEOUT_MS }) ?? wholeFilePatch(oldName, newName, before, after);
 }
 
