@@ -209,6 +209,8 @@ export function createOpenCodeCatalogue(ctx: CatalogueContext, o: OpenCodeCatalo
       openCodeEngine.dropLimits();
       openCodeRestarts++;
     })().finally(() => (openCodeRestart = undefined)));
+  // A server that ended on its own: the next one reads the providers again. Version 2's catalogue shares the server and drops its own lists; this one tells the clients once.
+  openCode.onLost(() => (openCodeEngine.dropLimits(), ctx.broadcast({ type: "opencode.providersChanged" })));
   /**
    * A change of the user's global config (~/.config/opencode): OpenCode 1.19.5 caches the global config for the process life (`/instance/dispose` and `/global/dispose` keep it;
    * a `PATCH /global/config` would rewrite the user's file and lose its comments), so only a restart of its server makes every folder read the new file. It waits for idle like
@@ -229,6 +231,8 @@ export function createOpenCodeCatalogue(ctx: CatalogueContext, o: OpenCodeCatalo
         if (seen === openCodeRestarts) {
           if (openCodeHeld()) throw new Error(PROVIDERS_BROKEN_BUSY);
           await restartOpenCode();
+          // Other folders and clients hold model lists of the old server.
+          ctx.broadcast({ type: "opencode.providersChanged" });
         } else await openCodeRestart;
         return openCodeModels(openCodeEngine, cwd);
       }

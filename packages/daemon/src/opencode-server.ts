@@ -183,6 +183,9 @@ export function createOpenCodeServer(o: OpenCodeServerOpts) {
   let gen = 0;
   let dataDir: Promise<string | undefined> | undefined;
   const upListeners = new Set<() => void>();
+  const lostListeners = new Set<() => void>();
+  /** A server that was up ended without a stop (crash, killed outside the daemon): its provider state is gone with it. */
+  const lost = () => lostListeners.forEach((cb) => cb());
   let clientOf: { up: Up; client: import("@opencode/client").OpenCodeClient } | undefined;
   // The child is SERVE_WATCHER (tailscale.ts): it runs `opencode serve` in its own process group and kills that group when its stdin closes,
   // so the serve ends with the daemon even when the daemon is killed (the pipe closes). Closing stdin is the way to stop it.
@@ -268,7 +271,9 @@ export function createOpenCodeServer(o: OpenCodeServerOpts) {
       proc.once("error", (err) => (dropConfig(), reject(failed(err.message))));
       proc.once("exit", (code, signal) => {
         dropConfig();
+        const wasUp = child === proc && !!up && !stopRequested;
         if (child === proc) (child = undefined), (up = undefined);
+        if (wasUp) lost();
         if (!stopRequested && now() - startedAt < FAST_MS) count();
         else if (!stopRequested) fastExits = [];
         reject(failed(`the process ended (${signal ?? `exit ${code}`}). Last output: ${tail()}`));
@@ -466,6 +471,8 @@ export function createOpenCodeServer(o: OpenCodeServerOpts) {
     reset: () => ((gen += 1), (fastExits = []), (lastError = undefined), (lastMajor = undefined), (dataDir = undefined), stop()),
     running: () => !!up && !!child,
     /** `cb` runs after each start that came up (the server is usable then). Returns the way to stop listening. */
+    /** `cb` runs when a server that was up ended without a stop (crash, killed outside the daemon, found dead by a request). */
+    onLost: (cb: () => void) => (lostListeners.add(cb), () => void lostListeners.delete(cb)),
     onUp: (cb: () => void) => (upListeners.add(cb), () => void upListeners.delete(cb)),
     /** Major version of the running server, else of the last successful `check()`; undefined until one of them happened. */
     major: (): 1 | 2 | undefined => (up && child ? up.major : lastMajor),
@@ -557,6 +564,7 @@ export function createOpenCodeServer(o: OpenCodeServerOpts) {
               killSync();
               child = undefined;
               up = undefined;
+              lost();
             }
             if (!again) throw err;
           }

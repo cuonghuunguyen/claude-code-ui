@@ -225,6 +225,20 @@ describe("OpenCode provider login", { timeout: 30_000 }, () => {
     expect(starts()).toBe(2);
   });
 
+  it("an OpenCode server that ends on its own drops the model cache and tells clients; the next models.list reads the new server", async () => {
+    const d = await boot();
+    await d.ok({ type: "models.list", engine: "opencode" });
+    const reads = () => d.calls("GET", "/config/providers").length;
+    const before = reads();
+    const { pid } = d.log().find((l) => l.type === "start")!;
+    process.kill(pid, "SIGKILL");
+    await until(() => d.inbox.some((m) => m.type === "opencode.providersChanged"), process.platform === "win32" ? 60_000 : 5000);
+    expect(d.inbox.filter((m) => m.type === "opencode.providersChanged")).toHaveLength(1);
+    await d.ok({ type: "models.list", engine: "opencode" });
+    expect(d.log().filter((l) => l.type === "start")).toHaveLength(2);
+    expect(reads()).toBe(before + 1);
+  }, process.platform === "win32" ? 120_000 : 30_000);
+
   it("a changed opencode.path restarts the server and tells clients to reload models", async () => {
     const d = await boot();
     await d.ok({ type: "opencode.providers" });
