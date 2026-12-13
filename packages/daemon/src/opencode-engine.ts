@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { inlineNoticeText, inlineOrphan, agentMentions, capabilitiesFromSupport, gapReason, permissionModesFor, type ConfigCapabilities, type Effort, type EffortLevel, type EngineCapabilities, type ModelInfo, type Part, type PermissionMode, type PermissionUpdate, type Question, type RewindMode, type RewindPreview, type SlashCommand, type SupportTable } from "@claude-ui/protocol";
 import { ASIDE_NO_EDIT } from "./aside.ts";
 import { AutoMode, classifierDir } from "./opencode-auto-mode.ts";
+import { readProjectInstructions } from "./auto-mode-instructions.ts";
 import type { OneShotRequest } from "./opencode-oneshot.ts";
 import { DeniedRetryError, NO_AUTO_MODE } from "./denied-retry.ts";
 import { type CompactPlan, type Engine, type EngineSession, type Reply, type Restored } from "./engine.ts";
@@ -312,6 +313,7 @@ class OpenCodeSession implements EngineSession {
     model: () => this.engine.autoModel?.() || this.ownModel(),
     oneShot: (r) => (this.engine.oneShot ? this.engine.oneShot(r) : Promise.reject(new Error("no classifier call on this OpenCode"))),
     cwd: classifierDir,
+    instructions: () => readProjectInstructions(this.session.cwd),
     // The picker shows what is true: the mode becomes Edit automatically (the same rules, every ask a card); picking Auto mode again resumes. If the switch fails, the asks still show cards (the classifier is stopped).
     onPaused: () =>
       void this.setPermissionMode("acceptEdits").then(
@@ -423,6 +425,7 @@ class OpenCodeSession implements EngineSession {
     this.effort = opts.effort ?? "default";
     // A new session got its block with `POST /session` (the plan agent for a plan start, else build); a legacy plan block has no agent marker.
     this.written = history ? modeOf(history.permission) : this.permissionMode;
+    this.auto.snapshot(); // the project instructions the classifier sees are those of the session start (GH-1208)
     this.writtenAgent = history ? agentOf(history.permission) : (engine.createdAs(session.id) ?? this.chosen ?? "build");
     this.always = history ? alwaysOf(history.permission) : [];
     this.revertAt = history?.revert;

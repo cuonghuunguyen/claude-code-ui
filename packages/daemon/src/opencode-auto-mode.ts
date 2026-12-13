@@ -20,6 +20,8 @@ export type AutoDeps = {
   oneShot: (r: OneShotRequest) => Promise<string>;
   /** The classifier session's folder (`classifierDir`); undefined = none is safe to use: the ask goes to the user. */
   cwd: () => string | undefined;
+  /** The project's instruction block for the classifier (`readProjectInstructions`); read once, at the session's start: later edits do not reach the classifier. */
+  instructions?: () => string;
   /** The classifier call's time; default 60 s. The run gets 10 s more before it is dropped whatever it does. */
   timeoutMs?: number;
   /** A block crossed a limit (3 in a row, 20 in all): the caller says so once. */
@@ -57,7 +59,20 @@ const unsure = (why: string): AutoVerdict => ({ kind: "ask", title: `Auto mode c
 export class AutoMode {
   private readonly limits = createLimits({ maxConsecutiveBlocks: MAX_CONSECUTIVE_BLOCKS, maxTotalBlocks: MAX_TOTAL_BLOCKS });
   private readonly queues = new Map<string, Promise<unknown>>();
+  private snap: string | undefined;
   constructor(private readonly deps: AutoDeps) {}
+
+  /** The project instructions as they were when this was first asked (the session's start); the same text for the session's life. */
+  snapshot(): string {
+    if (this.snap === undefined) {
+      try {
+        this.snap = this.deps.instructions?.() ?? "";
+      } catch {
+        this.snap = "";
+      }
+    }
+    return this.snap;
+  }
 
   /** Too many blocks: auto mode no longer decides for this session. */
   stopped = () => this.limits.isStopped(SESSION);
@@ -91,7 +106,7 @@ export class AutoMode {
     const timer = setTimeout(() => ((timedOut = true), abort.abort()), ms);
     let hard: ReturnType<typeof setTimeout> | undefined;
     try {
-      const text = renderInput({ transcript: encodeTranscript(this.deps.transcript()), action: actionRecord(ask) });
+      const text = renderInput({ transcript: encodeTranscript(this.deps.transcript()), action: actionRecord(ask), instructions: this.snapshot() });
       const reply = await Promise.race([
         this.deps.oneShot({ cwd, model, title: "Auto mode", tag: "auto-mode", system: buildPolicyPrompt(), text, signal: abort.signal }),
         new Promise<never>((_, reject) => (hard = setTimeout(() => reject(new Error("timed out")), ms + GRACE_MS))),
