@@ -344,6 +344,12 @@ describe("a Side that goes away and comes back", () => {
     await hub.start("wsl:Ubuntu");
     await vi.waitFor(async () => expect((await call("worker_list", {})).workers[0].unreachable).toBeUndefined(), { timeout: 8000 });
     expect((await call("worker_wait", { names: ["gone"], timeoutMs: 1000 })).events).toEqual([]);
+    // A second drop of the same Side, and its return, report nothing more for the ended worker.
+    await dropPipe();
+    await new Promise((r) => setTimeout(r, 1000));
+    await hub.start("wsl:Ubuntu");
+    await vi.waitFor(async () => expect((await call("worker_list", {})).workers[0].unreachable).toBeUndefined(), { timeout: 8000 });
+    expect((await call("worker_wait", { names: ["gone"], timeoutMs: 1000 })).events).toEqual([]);
     expect(await call("worker_remove", { name: "gone" })).toEqual({ name: "gone", removed: true });
     g.close();
   }, 40000);
