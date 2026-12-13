@@ -1050,7 +1050,7 @@ describe.skipIf(process.platform === "win32")("docker sides", () => {
     c.ws.close();
   });
 
-  it("GH-1023: worker.remove on a worker in a container is refused while its coordinator tree is busy", async () => {
+  it("GH-1023: worker.remove on a worker in a container is refused while its coordinator tree is busy", { tags: ["regression"] }, async () => {
     const c = await client(await dport());
     await c.request({ type: "side.start", side: "docker:dev" });
     expect(await c.request({ type: "settings.set", patch: { orchestration: { enabled: true } } })).toMatchObject({ type: "reply" });
@@ -1081,6 +1081,40 @@ describe.skipIf(process.platform === "win32")("docker sides", () => {
     expect(JSON.parse(r.content[0]!.text)).toMatchObject({ name: "w2", cwd: dockRoot, side: expect.stringContaining("dev") });
     c.ws.close();
   });
+
+  it("GH-1023: an idle worker in a container keeps its worktree and worker.remove while its Hub coordinator tree is busy", { tags: ["regression"] }, async () => {
+    const c = await client(await dport());
+    await c.request({ type: "side.start", side: "docker:dev" });
+    expect(await c.request({ type: "settings.set", patch: { orchestration: { enabled: true } } })).toMatchObject({ type: "reply" });
+    await expect.poll(async () => (await c.request({ type: "settings.get", side: "docker:dev" })).result?.settings.orchestration.enabled).toBe(true);
+    const coord = await c.request({ type: "session.create", cwd: localRoot, side: "local" });
+    await c.request({ type: "session.list" });
+    const git = (...a: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...a], { cwd: dockRoot, stdio: "ignore" });
+    git("init", "-q", "-b", "main");
+    git("commit", "-q", "--allow-empty", "-m", "init");
+    const wt = join(dockRoot, ".claude", "worktrees", "w4");
+    git("worktree", "add", "-q", "-b", "w4", wt);
+    const start = async (name: string, cwd: string) => {
+      const r = (await dhub.orchestration.tools(coord.result.session.id).find((t) => t.name === "worker_start")!.handler({ name, cwd, prompt: "go" } as never, {})) as { content: { text: string }[] };
+      return JSON.parse(r.content[0]!.text);
+    };
+    const idle = await start("w4", wt);
+    await expect.poll(() => dhub.orchestration.treeBusy(coord.result.session.id)).toBe(false);
+    sideQuery = permissionQuery as never;
+    try {
+      // A sibling waits for a permission on the Side: the tree is busy in the Hub, which holds the links; the Side holds none.
+      await start("w5", dockRoot);
+      await expect.poll(() => dhub.orchestration.treeBusy(coord.result.session.id)).toBe(true);
+      expect(await c.request({ type: "worker.remove", sessionId: idle.sessionId })).toMatchObject({ type: "error", code: "coordinator_busy" });
+      expect(await c.request({ type: "worktree.remove", cwd: dockRoot, path: wt })).toMatchObject({ type: "error", code: "has_sessions_running" });
+      expect((await c.request({ type: "worktree.status", cwd: dockRoot, path: wt })).result?.blocked).toBe("workers_running");
+      expect(existsSync(wt)).toBe(true);
+    } finally {
+      sideQuery = fakeQuery;
+    }
+    c.ws.close();
+  });
+
 
 });
 
