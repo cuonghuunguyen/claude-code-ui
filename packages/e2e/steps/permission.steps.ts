@@ -16,6 +16,14 @@ Then("I see a permission request", async ({ page }) => {
   await expect(page.getByTestId("permission-panel")).toBeVisible({ timeout: TURN_MS });
 });
 
+Then("I see no permission request", async ({ page }) => {
+  await expect(page.getByTestId("permission-panel")).toBeHidden();
+});
+
+Then("I see the auto mode note {string}", async ({ page }, text: string) => {
+  await expect(page.locator('[data-testid="auto-mode-approval"], [data-testid="auto-mode-denial"]').filter({ hasText: text }).last()).toBeVisible({ timeout: TURN_MS });
+});
+
 Then("the permission request is gone", async ({ page }) => {
   await expect(page.getByTestId("permission-panel")).toBeHidden();
 });

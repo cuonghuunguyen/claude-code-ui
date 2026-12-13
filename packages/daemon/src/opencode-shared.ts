@@ -21,6 +21,9 @@ export function mcpKeys(opts: SessionOpts, id: string): McpServerKey[] {
 /** OpenCode's MCP client timeout for a server's calls (`worker_wait` waits up to MAX_WAIT_MS). */
 export const mcpTimeoutMs = (key: McpServerKey, opts: SessionOpts) => (key === "orchestration" ? MAX_WAIT_MS + 60_000 : (opts.daemonMcp?.timeoutMs() ?? 120_000));
 
+/** The tools whose asks `showDaemonCard` handles: worker_start and the claude-ui server's. Auto mode never decides them (the user's gate on workers; cards with side effects). */
+export const isDaemonCardTool = (tool: string) => tool === WORKER_START || tool.startsWith(`mcp__${DAEMON_SERVER}__`);
+
 /**
  * The card of a permission request for a daemon tool (`tool` as Claude names it): a claude-ui tool that asks gets its card title (terminal and command);
  * `worker_start` over a limit gets no card (`allowOnce`: the call runs and the tool repeats the refusal, orchestration.ts preflight), else the orchestration
@@ -28,8 +31,8 @@ export const mcpTimeoutMs = (key: McpServerKey, opts: SessionOpts) => (key === "
  */
 export function showDaemonCard(o: { opts: SessionOpts; id: string; tool: string; input: Record<string, unknown>; pending: () => boolean; show: (title?: string, onAllow?: () => void) => void; allowOnce: () => void }): boolean {
   const { opts, id, tool, input } = o;
-  const daemon = tool.startsWith(`mcp__${DAEMON_SERVER}__`);
-  if (!daemon && tool !== WORKER_START) return false;
+  if (!isDaemonCardTool(tool)) return false;
+  const daemon = tool !== WORKER_START;
   if (!daemon && opts.preflight?.(id, tool, input, ORCHESTRATION) !== undefined) return (o.allowOnce(), true);
   void Promise.resolve(opts.permissionCard?.(id, tool, input, daemon ? { name: DAEMON_SERVER, source: "sdk" } : ORCHESTRATION))
     .catch(() => undefined)

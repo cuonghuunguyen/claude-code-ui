@@ -220,7 +220,7 @@ const defaultOf = (r: ProviderList) => {
   const p = r.providers.find((x) => x.id === provider);
   return p && model ? { p, id: model, m: p.models[model] } : undefined;
 };
-/** Default, then every provider's models under the provider name; a model with reasoning variants offers them as effort levels. */
+/** Default, then every provider's models under the provider name; a model with reasoning variants offers them as effort levels. `supportsAutoMode` on every row: Auto mode (GH-1195) is the daemon's classifier, not a feature of the model. */
 export function modelsFrom(r: ProviderList): ModelInfo[] {
   const effort = (m?: { variants?: Record<string, unknown> }) => {
     const levels = levelsOf(m);
@@ -228,7 +228,7 @@ export function modelsFrom(r: ProviderList): ModelInfo[] {
   };
   const def = defaultOf(r);
   const name = def ? `Default (${def.p.name} ${def.m?.name ?? def.id})` : "Default";
-  return [{ value: "default", displayName: name, description: "", ...effort(def?.m) }, ...r.providers.flatMap((x) => Object.entries(x.models).map(([id, m]) => ({ value: `${x.id}/${id}`, displayName: m.name, description: "", group: x.name, ...effort(m) })))];
+  return [{ value: "default", displayName: name, description: "", supportsAutoMode: true, ...effort(def?.m) }, ...r.providers.flatMap((x) => Object.entries(x.models).map(([id, m]) => ({ value: `${x.id}/${id}`, displayName: m.name, description: "", group: x.name, supportsAutoMode: true, ...effort(m) })))];
 }
 /** The models of the connected providers of `cwd`'s OpenCode instance (`GET /config/providers`; none: the server's own folder). Never cut off; rejects when it fails. */
 export const openCodeModels = (engine: OpenCodeEngine, cwd?: string): Promise<ModelInfo[]> => engine.providerList(cwd, { strict: true }).then(modelsFrom);

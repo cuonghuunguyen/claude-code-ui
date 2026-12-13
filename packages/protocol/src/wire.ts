@@ -62,6 +62,8 @@ export type EngineCapabilities = {
   quickCompactKeepsTasks?: boolean;
   /** Bash mode (`!`): shell commands run in the session cwd. */
   shell: boolean;
+  /** Allow and retry / Always allow on a call auto mode denied. Absent = false. */
+  deniedRetry?: boolean;
   /** Primary agents to choose from (OpenCode): the agent chooser; Shift+Tab cycles agents. Absent = false. */
   agents?: boolean;
   /** The Engine's models come from providers the user connects in Settings: the model list is fetched per Side when a session shows, dropped on a provider change, and the picker offers Connect. Absent = false. */
@@ -70,7 +72,7 @@ export type EngineCapabilities = {
   config?: ConfigCapabilities;
 };
 /** The wire fallback for a daemon that sends no capabilities (`capabilitiesOf`): not an Engine's flags. Each Engine's flags derive from its support table (`capabilitiesFromSupport`). */
-export const ALL_CAPABILITIES: EngineCapabilities = { permissionModes: PERMISSION_MODES, effort: true, rewind: true, fork: true, steering: true, slashCommands: true, planMeter: true, account: true, contextUsage: true, shell: true };
+export const ALL_CAPABILITIES: EngineCapabilities = { permissionModes: PERMISSION_MODES, effort: true, rewind: true, fork: true, steering: true, slashCommands: true, planMeter: true, account: true, contextUsage: true, shell: true, deniedRetry: true };
 /** The session's flags; absent (a daemon before Engines) = ALL_CAPABILITIES. */
 export const capabilitiesOf = (s: { capabilities?: EngineCapabilities; engine?: Engine }): EngineCapabilities =>
   engineCapabilities({ engine: engineOf(s), capabilities: s.capabilities ?? ALL_CAPABILITIES });
@@ -1257,7 +1259,7 @@ export type ProjectRef = { side: string; cwd: string };
 export type LastUsed = { engine: Engine; model?: string; effort?: Effort };
 /** Most Side ids in `projects.overrides` (and in `projects.lastUsed`). */
 export const PROJECT_OVERRIDES_SIDES_MAX = 20;
-export type Settings = { orchestration: { enabled: boolean; /** Live workers of one root coordinator's tree, every depth, plus its worker_start calls in flight. */ workerCap: number; workerMode: WorkerModeSetting; /** Off: a worker's finished and error notify nobody but its coordinator; a worker's permission request or question still notifies the user. */ workerNotifications: boolean; /** GH-574: a worker whose turn ends settled loses its CLI (worker_send resumes it). */ closeFinished: boolean }; /** New session mode when Claude settings set none; `auto` on a model without auto support runs in `default`. */ sessions: { defaultMode: (typeof SESSION_MODES)[number]; /** The Engine of the last session created: the new-session tab starts with it. */ engine: Engine; /** A prompt to a session whose cache has expired and whose context is large: Ask (offer Quick compact), Always (compact, then send), Never. */ coldCacheCompact: (typeof COLD_CACHE_COMPACT_MODES)[number] }; /** OpenCode engine (docs/spec.md "OpenCode engine"): `path` of its binary, "" = look it up on PATH. */ opencode: { path: string }; usageLimit: { autoContinue: boolean }; focus: { /** Claude predicts the next prompt after a turn (SDK promptSuggestions); applies to sessions started or resumed after the change. */ nextForYou: boolean }; notifications: { desktop: boolean };
+export type Settings = { orchestration: { enabled: boolean; /** Live workers of one root coordinator's tree, every depth, plus its worker_start calls in flight. */ workerCap: number; workerMode: WorkerModeSetting; /** Off: a worker's finished and error notify nobody but its coordinator; a worker's permission request or question still notifies the user. */ workerNotifications: boolean; /** GH-574: a worker whose turn ends settled loses its CLI (worker_send resumes it). */ closeFinished: boolean }; /** New session mode when Claude settings set none; `auto` on a model without auto support runs in `default`. */ sessions: { defaultMode: (typeof SESSION_MODES)[number]; /** The Engine of the last session created: the new-session tab starts with it. */ engine: Engine; /** A prompt to a session whose cache has expired and whose context is large: Ask (offer Quick compact), Always (compact, then send), Never. */ coldCacheCompact: (typeof COLD_CACHE_COMPACT_MODES)[number] }; /** OpenCode engine (docs/spec.md "OpenCode engine"): `path` of its binary, "" = look it up on PATH. */ opencode: { path: string; /** Model that decides OpenCode permission asks in Auto mode (`provider/model`); "" = the session's own model. */ autoModel: string }; usageLimit: { autoContinue: boolean }; focus: { /** Claude predicts the next prompt after a turn (SDK promptSuggestions); applies to sessions started or resumed after the change. */ nextForYou: boolean }; notifications: { desktop: boolean };
   /** Keep computer awake (GH-523): the Hub holds an OS sleep inhibitor while a session runs. */
   power: { keepAwake: boolean };
   /** Performance monitor (GH-272): measures the daemon; off stops every observer and the sampling. */

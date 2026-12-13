@@ -58,9 +58,9 @@
   onStopRun={(subagentId) => request({ type: "session.stopSubagent", sessionId: s.id, subagentId })}
   onBackgroundShell={(toolUseId) => request({ type: "session.backgroundShell", sessionId: s.id, toolUseId })}
   canMoveInline={engineOf(s) === "claude"}
-  onAllowDenied={(toolUseId) => request({ type: "session.allowDenied", sessionId: s.id, toolUseId })}
+  onAllowDenied={capabilitiesOf(s).deniedRetry ? (toolUseId) => request({ type: "session.allowDenied", sessionId: s.id, toolUseId }) : undefined}
   onLocalSettingsFile={() => request({ type: "session.localSettingsFile", sessionId: s.id }).then((r) => (r as { file: string }).file)}
-  onAlwaysAllowDenied={(toolUseId, scope) => request({ type: "session.alwaysAllowDenied", sessionId: s.id, toolUseId, scope })}
+  onAlwaysAllowDenied={capabilitiesOf(s).deniedRetry ? (toolUseId, scope) => request({ type: "session.alwaysAllowDenied", sessionId: s.id, toolUseId, scope }) : undefined}
   onRewindShown={() => (app.send.rewindTo = undefined)}
   session={s}
   coordinator={app.ws.isCoordinator(id)}

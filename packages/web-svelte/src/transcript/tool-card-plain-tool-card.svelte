@@ -129,8 +129,13 @@
   {/if}
   {#if autoDenied}
     <!-- Outside the collapsible body: the reason is what the user weighs before Allow and retry. -->
-    <p data-testid="auto-mode-denial" class="px-3 pb-2 text-xs text-muted-foreground">
+    <p data-testid="auto-mode-denial" class="break-words px-3 pb-2 text-xs text-muted-foreground">
       {autoDenied.reason ? t("session.toolCard.deniedByAutoModeReason", { reason: autoDenied.reason }) : t("session.toolCard.deniedByAutoMode")}
+    </p>
+  {/if}
+  {#if call.approval?.by === "classifier" && call.status !== "denied"}
+    <p data-testid="auto-mode-approval" class="break-words px-3 pb-2 text-xs text-muted-foreground">
+      {call.approval.reason ? t("session.toolCard.allowedByAutoModeReason", { reason: call.approval.reason }) : t("session.toolCard.allowedByAutoMode")}
     </p>
   {/if}
   {#if canAlways && always.open}

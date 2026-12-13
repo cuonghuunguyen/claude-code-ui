@@ -33,6 +33,15 @@ For a Docker container, claude-code-ui downloads these on the user's computer, c
 - **node-pty** (https://github.com/microsoft/node-pty), the npm package with its Linux prebuilds, MIT License: the text under "node-pty" below; the package's `LICENSE` is copied into the container with it.
 - **Claude Agent SDK and Claude Code** (`@anthropic-ai/claude-agent-sdk`, `@anthropic-ai/claude-agent-sdk-linux-<arch>`): © Anthropic PBC, under Anthropic's terms (https://code.claude.com/docs/en/legal-and-compliance). Fetched from the npm registry by the user's computer; not redistributed by this project.
 
+## Auto mode policy prompt
+
+`packages/daemon/src/auto-mode-prompt.ts` (the default allow and block rules of OpenCode's Auto mode, GH-1195): the categories and command examples are adapted, reworded, from two projects under the Apache License 2.0:
+
+- google-gemini/gemini-cli @ aeb6c04b093eb00c33585ba587c4889ae4c5e957 (https://github.com/google-gemini/gemini-cli)
+- openai/codex @ c0cc9fc820f62e4dbdde68214dd6d792d6c8a7ee (https://github.com/openai/codex)
+
+The text is changed from the originals (categories regrouped, examples reworded and extended), as the header of the file says. Apache License 2.0: https://www.apache.org/licenses/LICENSE-2.0
+
 ## OpenCode
 
 `packages/web/public/file-icons.svg` and `packages/web/src/file-icons.json` are derived from OpenCode (https://github.com/sst/opencode).

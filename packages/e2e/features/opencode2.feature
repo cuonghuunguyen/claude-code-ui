@@ -22,3 +22,30 @@ Feature: OpenCode 2 engine (GH-863)
       | width | height |
       | 1440  | 900    |
       | 390   | 844    |
+
+  # Auto mode (GH-1195): the classifier is the fake model too (it answers by the action: `danger` blocks, `unsure` asks, else allows).
+  Scenario Outline: OpenCode 2 auto mode allows, blocks and asks at <width>x<height>
+    Given the viewport is <width>x<height>
+    And OpenCode 2 is set up in a scratch project with a local fake model
+    And I choose the engine "OpenCode"
+    When I pick the permission mode "Auto mode"
+    And I send the first prompt "Run echo"
+    Then the "echo hi" tool call is finished
+    And I see the auto mode note "Allowed by auto mode"
+    And I see no permission request
+    And I capture "auto-allowed"
+    When I send "Run danger"
+    Then I see the auto mode note "Denied by auto mode"
+    And the turn has finished
+    And I capture "auto-denied"
+    When I send "Run unsure"
+    Then I see a permission request
+    And I capture "auto-unsure"
+    When I allow the permission request
+    Then the turn has finished
+    And the page has no horizontal scroll
+
+    Examples:
+      | width | height |
+      | 1440  | 900    |
+      | 390   | 844    |

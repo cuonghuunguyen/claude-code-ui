@@ -478,8 +478,8 @@ describe("OpenCode prompting", { timeout: TEST_MS }, () => {
   it("models.list for OpenCode groups the models by provider; a chosen model reaches the prompt as providerID and modelID", async () => {
     const d = await boot({ script: ["text"] });
     const models = (await d.ok({ type: "models.list", engine: "opencode" })).models;
-    expect(models[0]).toEqual({ value: "default", displayName: "Default (OpenCode Big Pickle)", description: "" });
-    expect(models).toContainEqual({ value: "acme/x/y", displayName: "Model X", description: "", group: "Acme" });
+    expect(models[0]).toEqual({ value: "default", displayName: "Default (OpenCode Big Pickle)", description: "", supportsAutoMode: true });
+    expect(models).toContainEqual({ value: "acme/x/y", displayName: "Model X", description: "", group: "Acme", supportsAutoMode: true });
     const s = await d.open();
     await d.ok({ type: "session.setModel", sessionId: s.id, model: "acme/x/y" });
     expect(s.find("session_model")).toMatchObject({ model: "acme/x/y" });

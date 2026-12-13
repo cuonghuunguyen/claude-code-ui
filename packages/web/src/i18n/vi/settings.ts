@@ -37,6 +37,8 @@ export default {
   "settings.advanced": "Nâng cao ({n})",
   "settings.opencode.path.label": "Đường dẫn file chạy OpenCode",
   "settings.opencode.path.hint": "Để trống: tìm `opencode` trong PATH",
+  "settings.opencode.autoModel.label": "Mô hình phân loại của chế độ tự động",
+  "settings.opencode.autoModel.hint": "Mô hình quyết định các yêu cầu quyền của OpenCode ở chế độ tự động. Để trống: dùng mô hình của phiên.",
   "settings.opencode.checking": "Đang kiểm tra OpenCode…",
   "settings.opencode.running": "OpenCode {version} · đang chạy",
   "settings.opencode.stopped": "OpenCode {version} · chưa chạy",

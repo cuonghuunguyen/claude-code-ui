@@ -5,6 +5,8 @@ import { INLINE_TASK_TOOL, inlineNotice, inlinePlaceholderOf, type Part, type To
 import { canon, mapTool, pickCall } from "./opencode-parts.ts";
 import { FORK_TOOL } from "./opencode-fork.ts";
 
+type ToolCallPart = Extract<Part, { type: "tool_call" }>;
+
 /** `SessionStructuredError` of OpenCode 2. */
 export type Failure = { type?: string; message?: string };
 type Json = Record<string, any>;
@@ -99,6 +101,8 @@ export class OpenCode2Mapper {
   private readonly texts = new Map<string, Part & { type: "assistant_text" | "thinking" }>();
   private readonly calls = new Map<string, Part & { type: "tool_call" | "subagent" }>();
   private readonly denied = new Set<string>();
+  /** OpenCode auto mode's verdict notes (`approval` / `denial`) by call id: memory only, shown on every later re-emit of the call. */
+  private readonly notes = new Map<string, Pick<ToolCallPart, "approval" | "denial">>();
   /** Per assistant message id: tokens and cost of its step, summed for a turn's result. */
   private readonly steps = new Map<string, { tokens: Json; cost: number }>();
   /** The compaction running now: its inbox id (`session.compaction.ended` and `failed` do not carry it). */
@@ -273,6 +277,16 @@ export class OpenCode2Mapper {
     return next;
   }
 
+  /** Auto mode decided call `callId` (GH-1195): its card carries the note now and on every later update. Undefined while the call is not known yet (the note waits for it). */
+  annotate(callId: string, note: Pick<ToolCallPart, "approval" | "denial">): Part | undefined {
+    this.notes.set(callId, { ...this.notes.get(callId), ...note });
+    const c = this.calls.get(callId);
+    if (!c || c.type !== "tool_call") return;
+    const next = { ...c, ...note };
+    this.calls.set(callId, next);
+    return next;
+  }
+
   /** Stored messages in order (nothing streams: an unfinished part shows as it was stored). */
   history(messages: readonly OpenCode2Message[]): Part[] {
     // The end notices of background shells come after the calls: read first, so each call shows its shell's end.
@@ -367,7 +381,7 @@ export class OpenCode2Mapper {
     const stamps: { startedAt?: number; endedAt?: number } = { ...times };
     if (background && (st === "running" || st === "pending")) delete stamps.endedAt;
     else if (ended?.at) stamps.endedAt = ended.at;
-    const call = { type: "tool_call" as const, id: callId, toolUseId: callId, tool, input: mapped, status: st, ...stamps, ...(background && { shell: "background" as const }), ...(typeof exit === "number" && { exitCode: exit }) };
+    const call = { type: "tool_call" as const, id: callId, toolUseId: callId, tool, input: mapped, status: st, ...this.notes.get(callId), ...stamps, ...(background && { shell: "background" as const }), ...(typeof exit === "number" && { exitCode: exit }) };
     this.calls.set(callId, call);
     const out: Part[] = [call];
     if (status === "completed" || status === "error") {

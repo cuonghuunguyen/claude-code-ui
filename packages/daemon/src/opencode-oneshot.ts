@@ -3,8 +3,8 @@
 import { errorText, type OpenCodeError as OpenCodeErrorBody } from "./opencode-errors.ts";
 import type { OpenCodeServer } from "./opencode-server.ts";
 
-/** What a catalogue's `oneShot` takes. `model` is `provider/model`; `signal` aborts the run. */
-export type OneShotRequest = { cwd: string; system: string; text: string; model: string; signal: AbortSignal };
+/** What a catalogue's `oneShot` takes. `model` is `provider/model`; `signal` aborts the run. `title`: the temporary session's title (default "Commit message"); `tag`: what it is for (default "commit-message"; OpenCode 2 hides the session by it and keys the instruction entry by it). */
+export type OneShotRequest = { cwd: string; system: string; text: string; model: string; signal: AbortSignal; title?: string; tag?: string };
 
 /** `provider/model` of OpenCode as its two ids. A value without `/` is no model (the caller asked for a pick). */
 export function modelIds(model: string): { providerID: string; modelID: string } {
@@ -27,7 +27,7 @@ export async function oneShot1(server: Pick<OpenCodeServer, "request">, o: OneSh
     if (id) void server.request(`/session/${id}/abort`, { method: "POST", directory: o.cwd }).catch(() => undefined);
   };
   try {
-    const row = await server.request<{ id: string }>("/session", { method: "POST", directory: o.cwd, timeoutMs: 0, body: { title: "Commit message", permission: [{ permission: "*", pattern: "*", action: "deny" }] } });
+    const row = await server.request<{ id: string }>("/session", { method: "POST", directory: o.cwd, timeoutMs: 0, body: { title: o.title ?? "Commit message", permission: [{ permission: "*", pattern: "*", action: "deny" }] } });
     id = row.id;
     transient.add(id);
     // The create runs to its end (no signal): an aborted create would leave a session nobody deletes.
@@ -40,7 +40,7 @@ export async function oneShot1(server: Pick<OpenCodeServer, "request">, o: OneSh
     o.signal.removeEventListener("abort", abort);
     if (id) {
       const gone = id;
-      // Best effort: a failed delete leaves a session titled "Commit message" in OpenCode; it never shows in the list meanwhile.
+      // Best effort: a failed delete leaves a session titled like the request (default "Commit message") in OpenCode; it never shows in the list meanwhile.
       await server.request(`/session/${gone}`, { method: "DELETE", directory: o.cwd }).then(() => undefined, () => undefined);
       transient.delete(gone);
     }

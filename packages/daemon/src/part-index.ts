@@ -175,6 +175,11 @@ export class PartIndex {
     });
   }
 
+  /** The latest version of every timeline part `keep` accepts, in order (rewound and retracted parts are gone); no position cap. */
+  timeline(keep: (p: Part) => boolean): Part[] {
+    return this.order.map((id) => this.byId.get(id)!.part).filter(keep);
+  }
+
   private scan(beforePos: number, keep: (p: Part) => boolean): PosPart[] {
     const out: PosPart[] = [];
     for (const id of this.order) {

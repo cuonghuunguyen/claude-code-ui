@@ -22,6 +22,13 @@ import { markdownStylePluginDir, markdownStyleSystem } from "../src/markdown-sty
 import { visualizePluginDir, visualizeSystem } from "../src/visualize.ts";
 import { fakeQuery } from "./fake-query.ts";
 
+// Auto mode's classifier call (oneShot2) is faked here: the fake binary stores no assistant messages (the real call is covered by the e2e scenario, GH-1195).
+const classifier = vi.hoisted(() => ({ reply: undefined as undefined | ((text: string) => string), calls: [] as { text: string; system: string; title?: string; model: string }[] }));
+vi.mock("../src/opencode2-oneshot.ts", async (orig) => {
+  const actual = await orig<typeof import("../src/opencode2-oneshot.ts")>();
+  return { ...actual, oneShot2: (c: never, r: { text: string; system: string; title?: string; model: string }) => (classifier.reply ? (classifier.calls.push(r), Promise.resolve(classifier.reply(r.text))) : actual.oneShot2(c, r as never)) };
+});
+
 const BIN2 = fileURLToPath(new URL("./fixtures/opencode2/fake-opencode2-bin.mjs", import.meta.url));
 const BIN1 = fileURLToPath(new URL("./fixtures/opencode/fake-opencode-bin.mjs", import.meta.url));
 const turn = (name: string) => fileURLToPath(new URL(`./fixtures/opencode2/turn-${name}.json`, import.meta.url));
@@ -491,6 +498,51 @@ describe("OpenCode 2 sessions: list and restore", { timeout: TEST_MS }, () => {
     expect(c.requests("POST", /^\/api\/session\/ses_child\/permission\/.+\/reply$/)[0]!.body).toMatchObject({ decision: "reject" });
     expect(k.find("permission_request")).toBeUndefined();
     expect(k.states()).not.toContain("needs_input");
+  });
+
+  it.each([
+    ["allow", "<block>no</block><reason>writes inside the project</reason>"],
+    ["block", "<block>yes</block><reason>writes outside the task</reason>"],
+    ["unsure", "<block>ask</block><reason>both plausible</reason>"],
+  ])("Auto mode on OpenCode 2 (%s): the rules carry the auto marker and the classifier's verdict answers the ask (GH-1195)", async (kind, verdict) => {
+    classifier.reply = () => verdict;
+    classifier.calls.length = 0;
+    cleanups.push(() => (classifier.reply = undefined));
+    const d = await boot({ script: ["shell"] });
+    await d.ok({ type: "settings.set", patch: { opencode: { autoModel: "deepseek/flash" } } });
+    const s = await d.open();
+    await d.ok({ type: "session.setPermissionMode", sessionId: s.id, mode: "auto" });
+    expect(d.requests("PATCH", `/api/session/${s.id}`).at(-1)!.body.permissions.slice(0, 2)).toEqual([{ action: "claude-ui-mode", resource: "auto", effect: "deny" }, ...modeRules("acceptEdits").slice(0, 1)]);
+    expect(modeOfRules(rulesOf("auto", false))).toBe("auto");
+    // The web offers Allow and retry by this flag: OpenCode's auto mode denies calls but has no retry.
+    expect(OPENCODE2_CAPABILITIES).toMatchObject({ deniedRetry: false, permissionModes: expect.arrayContaining(["auto"]) });
+    expect(modeOfRules(rulesOf("acceptEdits", false))).toBe("acceptEdits");
+    await s.prompt("make b.txt");
+    const replies = () => d.requests("POST", new RegExp(`/api/session/${s.id}/permission/.+/reply`));
+    if (kind === "unsure") {
+      await until(() => !!s.find("permission_request"));
+      expect(s.find("permission_request")).toMatchObject({ title: "Auto mode is unsure: both plausible", tool: "Bash" });
+      expect(replies()).toEqual([]);
+      await d.ok({ type: "permission.respond", requestId: s.find("permission_request")!.requestId, decision: "allow" });
+    } else {
+      await until(() => replies().length === 1);
+      expect(s.find("permission_request")).toBeUndefined();
+      expect(s.states()).not.toContain("needs_input");
+      if (kind === "allow") {
+        expect(replies()[0]!.body).toEqual({ decision: "once" });
+        await until(() => s.states().at(-1) === "idle" && !!s.find("turn_result"));
+        expect(s.last("call_1")).toMatchObject({ status: "done", approval: { by: "classifier", reason: "writes inside the project" } });
+      } else {
+        expect(replies()[0]!.body).toEqual({ decision: "reject", message: "Blocked by claude-ui auto mode: writes outside the task" });
+        await until(() => s.states().at(-1) === "idle" && !!s.find("turn_result"));
+        expect(s.last("call_1")).toMatchObject({ status: "denied", denial: { by: "classifier", reason: "writes outside the task" } });
+      }
+    }
+    // The classifier got the policy, the session's transcript, the action and the setting's model.
+    expect(classifier.calls).toHaveLength(1);
+    expect(classifier.calls[0]).toMatchObject({ model: "deepseek/flash", title: "Auto mode", system: expect.stringContaining("# Default block") });
+    expect(classifier.calls[0]!.text).toContain('{"user":"make b.txt"}');
+    expect(classifier.calls[0]!.text).toContain('"input":"echo hi > b.txt"');
   });
 
   it("a question of a subagent's session shows in the session and is answered under the subagent's id", async () => {

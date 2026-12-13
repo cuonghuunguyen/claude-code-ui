@@ -20,6 +20,10 @@
   let draft = $state<string>();
   // The daemon alone judges the path (its platform decides what is absolute): its refusal shows under the field.
   let invalid = $state<string>();
+  // The Auto mode classifier model: same pattern (an older daemon has no such setting).
+  let autoDraft = $state<string>();
+  let autoInvalid = $state<string>();
+  const autoModel = $derived(opencode.autoModel ?? "");
   let status = $state<OpenCodeStatus>();
   let failed = $state<string>();
   const check = () =>
@@ -51,6 +55,16 @@
     save({ opencode: { path: v } }, undefined, true, true).then(
       () => ((draft = undefined), check()),
       (e: Error) => (invalid = e.message),
+    );
+  };
+  const commitAuto = () => {
+    if (autoDraft === undefined) return;
+    const v = autoDraft.trim();
+    autoInvalid = undefined;
+    if (v === autoModel) return (autoDraft = undefined);
+    save({ opencode: { autoModel: v } }, undefined, true, true).then(
+      () => (autoDraft = undefined),
+      (e: Error) => (autoInvalid = e.message),
     );
   };
   const text = $derived(
@@ -85,6 +99,25 @@
     <span id="settings-opencode-path-hint" class="text-muted-foreground text-xs">{t("settings.opencode.path.hint")}</span>
     {#if invalid}
       <span id="settings-opencode-path-error" role="alert" class="text-destructive text-xs" data-testid="settings-opencode-path-error">{invalid}</span>
+    {/if}
+  </label>
+  <label class="flex flex-col gap-1 border-t py-2">
+    <span class="text-sm">{t("settings.opencode.autoModel.label")}</span>
+    <input
+      value={autoDraft ?? autoModel}
+      oninput={(e) => ((autoDraft = e.currentTarget.value), (autoInvalid = undefined))}
+      onblur={commitAuto}
+      onkeydown={(e) => e.key === "Enter" && !isImeKey(e) && (e.preventDefault(), e.currentTarget.blur())}
+      disabled={saving}
+      placeholder="provider/model"
+      aria-invalid={!!autoInvalid}
+      aria-describedby="settings-opencode-auto-model-hint settings-opencode-auto-model-error"
+      class="h-8 w-full rounded-md border bg-background px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-11"
+      data-testid="settings-opencode-auto-model"
+    />
+    <span id="settings-opencode-auto-model-hint" class="text-muted-foreground text-xs">{t("settings.opencode.autoModel.hint")}</span>
+    {#if autoInvalid}
+      <span id="settings-opencode-auto-model-error" role="alert" class="text-destructive text-xs" data-testid="settings-opencode-auto-model-error">{autoInvalid}</span>
     {/if}
   </label>
   <div class="flex flex-wrap items-center gap-2 border-t py-2">
