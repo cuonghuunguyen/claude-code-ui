@@ -8,6 +8,7 @@ import type { OpenCodeClient } from "@opencode/client";
 import { agentMentions, capabilitiesFromSupport, inlineNoticeText, inlineOrphan, gapReason, checkAnswer, permissionModesFor, type ConfigCapabilities, type Effort, type EffortLevel, type EngineCapabilities, type ModelInfo, type Part, type PermissionMode, type PermissionUpdate, type Question, type QuestionInput, type RewindMode, type RewindPreview, type SlashCommand, type SupportTable } from "@claude-ui/protocol";
 import { ASIDE_NO_EDIT } from "./aside.ts";
 import { AutoMode, classifierDir } from "./opencode-auto-mode.ts";
+import { readProjectInstructions } from "./auto-mode-instructions.ts";
 import { DAEMON_SERVER } from "./daemon-mcp.ts";
 import { DeniedRetryError, NO_AUTO_MODE } from "./denied-retry.ts";
 import { gap, type Engine, type EngineSession, type Reply, type Restored } from "./engine.ts";
@@ -298,6 +299,7 @@ class OpenCode2Session implements EngineSession {
     model: () => this.engine.autoModel?.() || this.ownModel(),
     oneShot: async (r) => oneShot2(await this.server.client(), r),
     cwd: classifierDir,
+    instructions: () => readProjectInstructions(this.session.cwd),
     // The picker shows what is true: the mode becomes Edit automatically (the same rules, every ask a card); picking Auto mode again resumes. If the switch fails, the asks still show cards (the classifier is stopped).
     onPaused: () =>
       void this.setPermissionMode("acceptEdits").then(
@@ -403,6 +405,7 @@ class OpenCode2Session implements EngineSession {
     this.permissionMode = mode === "plan" || (mode === "bypassPermissions" && !opts.allowBypass) ? "default" : mode;
     const created = history ? undefined : engine.createdAs(session.id);
     this.agentInOpenCode = history ? history.agent : created?.agent;
+    this.auto.snapshot(); // the project instructions the classifier sees are those of the session start (GH-1208)
     this.chosen = mode === "plan" ? "plan" : history?.agent;
     this.effort = opts.effort ?? "default";
     // A new session got its rules with `POST /api/session`; a restored one has what OpenCode kept (a fork: its owner's).
