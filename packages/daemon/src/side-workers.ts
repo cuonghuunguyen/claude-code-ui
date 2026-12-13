@@ -40,6 +40,8 @@ export class RemoteWorker {
   reachable = false;
   /** Whether `unreachable` was reported for the current drop (the matching `back` / `ended` follows once). */
   reportedDown = false;
+  /** `ended side_unreachable` was reported (giveUp): that was this worker's terminal event, later drops and returns of its Side report nothing more. */
+  endedForGood = false;
   /** `logEpoch` of the Side runtime this subscription belongs to, and the seq of the last event received. */
   epoch?: string;
   seq = 0;
@@ -89,8 +91,7 @@ export class RemoteWorker {
   giveUp() {
     this.state = "closed";
     this.liveFlag = false;
-    // `ended` was the terminal event: a later reattach does not report `back` or `ended` again.
-    this.reportedDown = false;
+    this.endedForGood = true;
   }
 
   /** One event of the Side's stream. Returns whether it is news (a worker event may follow from it). */
@@ -302,7 +303,7 @@ export function createSideWorkers(deps: SideWorkersDeps) {
         for (const p of w.parts.values()) if ((p.type === "permission_request" || p.type === "question") && !p.settled) sides.noteRequest(side, p as never);
         if (w.reportedDown) {
           w.reportedDown = false;
-          deps.onReach?.(w, again ? "back" : "restarted");
+          if (!w.endedForGood) deps.onReach?.(w, again ? "back" : "restarted");
         }
       } catch (e) {
         // The Side is up but has no such session any more (its transcript is gone): the worker is over there. Else the pipe dropped again: the next attach tries again.
@@ -312,7 +313,7 @@ export function createSideWorkers(deps: SideWorkersDeps) {
           w.liveFlag = false;
           if (w.reportedDown) {
             w.reportedDown = false;
-            deps.onReach?.(w, "restarted");
+            if (!w.endedForGood) deps.onReach?.(w, "restarted");
           }
         }
       }
@@ -343,7 +344,7 @@ export function createSideWorkers(deps: SideWorkersDeps) {
         if (w.side === id && !w.reportedDown) {
           w.reachable = false;
           w.reportedDown = true;
-          deps.onReach?.(w, "unreachable");
+          if (!w.endedForGood) deps.onReach?.(w, "unreachable");
         }
     },
   };
