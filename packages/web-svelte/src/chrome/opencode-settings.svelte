@@ -109,7 +109,7 @@
       onblur={commitAuto}
       onkeydown={(e) => e.key === "Enter" && !isImeKey(e) && (e.preventDefault(), e.currentTarget.blur())}
       disabled={saving}
-      placeholder="provider/model"
+      placeholder={t("settings.opencode.autoModel.placeholder")}
       aria-invalid={!!autoInvalid}
       aria-describedby="settings-opencode-auto-model-hint settings-opencode-auto-model-error"
       class="h-8 w-full rounded-md border bg-background px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-11"
