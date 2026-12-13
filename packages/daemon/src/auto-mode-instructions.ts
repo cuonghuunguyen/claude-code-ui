@@ -110,7 +110,7 @@ export function readProjectInstructions(cwd: string, cap = INSTRUCTIONS_CAP): st
   const root = projectRoot(cwd);
   const lines: string[] = [];
   let used = 0; // characters of the block so far, newlines included
-  let left = 0; // files not (fully) shown because the cap was used up
+  let left = 0; // files left out entirely because the cap was used up
   for (const f of discoverInstructionFiles(cwd)) {
     const file = relative(root, f).split(sep).join("/") || f;
     const room = cap - used - (lines.length ? 1 : 0);
@@ -128,10 +128,6 @@ export function readProjectInstructions(cwd: string, cap = INSTRUCTIONS_CAP): st
       text = text.slice(0, Math.max(0, Math.min(text.length - 1, text.length - Math.ceil((rec.length - room) / 6))));
       cut = true;
       rec = JSON.stringify({ file, text, truncated: true });
-    }
-    if (rec.length > room) {
-      left++;
-      continue;
     }
     used += rec.length + (lines.length ? 1 : 0);
     lines.push(rec);
