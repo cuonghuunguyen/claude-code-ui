@@ -59,6 +59,23 @@ describe("turn window", () => {
     expect(w.replay()).toEqual([assistant("a1", "m1"), start("m2"), d2]);
   });
 
+  it("drops a message's stream events as the CLI sends them (only message_start names the message), per subagent stream too", { tags: ["regression"] }, () => {
+    const w = new TurnWindow();
+    const ev = (event: object, parent: string | null = null) => j({ type: "stream_event", uuid: `e-${Math.random()}`, parent_tool_use_id: parent, event });
+    const lines = [
+      ev({ type: "message_start", message: { id: "m1" } }),
+      ev({ type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "t1", name: "Bash", input: {} } }),
+      ev({ type: "message_start", message: { id: "s1" } }, "ag"),
+      ev({ type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: '{"command":"sleep 20"}' } }),
+      ev({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "sub" } }, "ag"),
+      ev({ type: "message_stop" }),
+    ];
+    for (const l of lines) w.out(l);
+    w.out(assistant("a1", "m1"));
+    // The subagent's message is not complete yet: its events stay.
+    expect(w.replay()).toEqual([lines[2], lines[4], assistant("a1", "m1")]);
+  });
+
   it("drops the oldest lines past its cap and reports the cut", () => {
     const w = new TurnWindow(200);
     for (let i = 0; i < 10; i++) w.out(assistant(`a${i}`, `m${i}`));

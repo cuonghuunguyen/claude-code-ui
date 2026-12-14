@@ -33,6 +33,10 @@ Feature: Send a prompt
     And the turn has finished
     And the same CLI process runs the session
     And I capture "turn-finished-after-crash"
+    When I send "Run the next task"
+    And the fake CLI ends the turn with the suggestion ""
+    Then the turn has finished
+    And the same CLI process runs the session
 
   Scenario: A pending permission request is asked again after a daemon crash
     Given the viewport is 1440x900

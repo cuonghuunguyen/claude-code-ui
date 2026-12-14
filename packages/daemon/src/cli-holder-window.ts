@@ -12,7 +12,7 @@ const REASKED = new Set(["can_use_tool", "request_user_dialog", "hook_callback"]
 const PROMPTS = new Set(["can_use_tool", "request_user_dialog"]);
 
 type Line = { text: string; uuid?: string; request?: string; message?: string };
-type Msg = { type?: unknown; subtype?: unknown; uuid?: unknown; request_id?: unknown; request?: { subtype?: unknown }; response?: { request_id?: unknown }; message?: { id?: unknown }; event?: { type?: unknown; message?: { id?: unknown } }; message_id?: unknown; tasks?: unknown; shouldQuery?: unknown };
+type Msg = { type?: unknown; subtype?: unknown; uuid?: unknown; request_id?: unknown; request?: { subtype?: unknown }; response?: { request_id?: unknown }; message?: { id?: unknown }; event?: { type?: unknown; message?: { id?: unknown } }; message_id?: unknown; tasks?: unknown; shouldQuery?: unknown; parent_tool_use_id?: unknown };
 
 const parse = (text: string): Msg | undefined => {
   try {
@@ -33,6 +33,8 @@ export class TurnWindow {
   /** Unanswered control requests of the CLI by request id: their subtype. */
   private readonly open = new Map<string, string>();
   private running = false;
+  /** The message each stream (main thread, or a subagent's by parent_tool_use_id) streams now: only its message_start names it. */
+  private readonly streaming = new Map<string, string>();
   private background = false;
   private start = Date.now();
   private attachedNow = true;
@@ -67,6 +69,7 @@ export class TurnWindow {
       this.lines = [];
       this.size = 0;
       this.cut = false;
+      this.streaming.clear();
       this.setRunning(false, now);
       this.start = now;
       return;
@@ -77,7 +80,13 @@ export class TurnWindow {
       const id = str(m.message?.id);
       if (id) this.drop((l) => l.message === id);
     }
-    const message = m.type === "stream_event" ? (str(m.message_id) ?? str(m.event?.message?.id)) : undefined;
+    let message: string | undefined;
+    if (m.type === "stream_event") {
+      const stream = str(m.parent_tool_use_id) ?? "";
+      if (m.event?.type === "message_start" && str(m.event.message?.id)) this.streaming.set(stream, str(m.event.message!.id)!);
+      message = str(m.message_id) ?? this.streaming.get(stream);
+      if (m.event?.type === "message_stop") this.streaming.delete(stream);
+    }
     this.push({ text, uuid: m.type === "stream_event" ? undefined : str(m.uuid), message });
   }
 

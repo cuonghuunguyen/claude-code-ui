@@ -278,6 +278,8 @@ class HeldProcess extends EventEmitter implements SpawnedProcess {
   private child?: ChildProcess;
   private pending: Buffer[] = [];
   private ended = false;
+  /** Quit before the connection was there: resolved once bind() wrote the eof line (or the CLI turned out gone or local). */
+  private settled?: () => void;
   private done = false;
 
   constructor(
@@ -308,7 +310,7 @@ class HeldProcess extends EventEmitter implements SpawnedProcess {
     const sock = (this.sock = c.sock);
     let replay = c.ready.replay ?? 0;
     for (const b of this.pending.splice(0)) sock.write(b);
-    if (this.ended) sock.write(`${EOF_LINE}\n`);
+    if (this.ended) sock.write(`${EOF_LINE}\n`, () => this.settled?.());
     if (this.killed && this.ended) sock.write(`${killLine("SIGTERM")}\n`);
     let buf = c.rest;
     let exit: { code: number | null; signal: NodeJS.Signals | null } | undefined;
@@ -355,7 +357,9 @@ class HeldProcess extends EventEmitter implements SpawnedProcess {
     this.ended = true;
     if (this.child) return Promise.resolve(void this.child.stdin?.end());
     const sock = this.sock;
-    if (!sock || sock.destroyed) return Promise.resolve();
+    // Still connecting (a prompt just started a CLI): wait for bind() to send the line; closeOwn caps the wait.
+    if (!sock) return this.done ? Promise.resolve() : new Promise((r) => (this.settled = r));
+    if (sock.destroyed) return Promise.resolve();
     return new Promise((r) => sock.write(`${EOF_LINE}\n`, () => r()));
   }
 
@@ -371,6 +375,7 @@ class HeldProcess extends EventEmitter implements SpawnedProcess {
     child.stdin!.on("error", () => {});
     for (const b of this.pending.splice(0)) child.stdin!.write(b);
     if (this.ended) child.stdin!.end();
+    this.settled?.();
     if (this.killed) child.kill("SIGTERM");
     child.on("error", (e) => this.emit("error", e));
     child.on("exit", (code, signal) => this.exited(code, signal));
@@ -391,6 +396,7 @@ class HeldProcess extends EventEmitter implements SpawnedProcess {
   private exited(code: number | null, signal: NodeJS.Signals | null) {
     if (this.done) return;
     this.done = true;
+    this.settled?.();
     this.exitCode = code ?? (signal ? null : 0);
     this.signalCode = signal;
     this.stdout.end();
