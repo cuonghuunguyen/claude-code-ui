@@ -77,13 +77,10 @@ it("the button is at least 44px high below md (touch class) and visibly focusabl
   expect(button()!.className).toContain("focus-visible:outline-2");
 });
 
-it("an OpenCode call auto mode allowed shows the note with the reason; a denied one without a handler has no Allow and retry (GH-1195)", async () => {
-  await render(call({ status: "done", denial: undefined, approval: { by: "classifier", reason: "reads a project file" } }));
-  expect(el.querySelector('[data-testid="auto-mode-approval"]')?.textContent).toBe("Allowed by auto mode: reads a project file");
-  await render(call({ status: "done", denial: undefined, approval: { by: "classifier" } }));
-  expect(el.querySelector('[data-testid="auto-mode-approval"]')?.textContent).toBe("Allowed by auto mode");
-  await render(call({ approval: { by: "classifier", reason: "x" } }));
-  expect(el.querySelector('[data-testid="auto-mode-approval"]')).toBeNull();
-  expect(el.querySelector('[data-testid="auto-mode-denial"]')?.textContent).toBe("Denied by auto mode: [Git Destructive]");
+it("an OpenCode call auto mode allowed shows no auto mode text; a denied one without a handler shows its category and has no Allow and retry (GH-1213)", async () => {
+  await render(call({ status: "done", denial: undefined }));
+  expect(el.querySelector('[data-testid^="auto-mode"]')).toBeNull();
+  await render(call({ denial: { by: "classifier", reason: "[Secrets]" } }));
+  expect(el.querySelector('[data-testid="auto-mode-denial"]')?.textContent).toBe("Denied by auto mode: [Secrets]");
   expect(button()).toBeNull();
 });

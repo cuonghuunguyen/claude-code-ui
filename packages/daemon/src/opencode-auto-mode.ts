@@ -6,13 +6,53 @@ import { join } from "node:path";
 import { configDir } from "./token.ts";
 import type { OneShotRequest } from "./opencode-oneshot.ts";
 import { createLimits } from "./auto-mode-limits.ts";
-import { buildPolicyPrompt, parseVerdict, renderInput } from "./auto-mode-prompt.ts";
+import { blockCategory, buildPolicyPrompt, parseVerdict, renderInput, type BlockCategory } from "./auto-mode-prompt.ts";
 import { actionRecord, encodeTranscript, type TranscriptPart } from "./auto-mode-transcript.ts";
 
 /** One permission ask: `ocSession` = OpenCode's session it came from (a subagent's has its own), `tool` and `input` as the card shows them. */
 export type AutoAsk = { requestId: string; ocSession: string; permission: string; patterns: string[]; tool: string; input: unknown };
-/** `allow` / `block` carry the classifier's reason (block: never empty). `ask`: the user decides; `title` says why the card shows. */
-export type AutoVerdict = { kind: "allow" | "block"; reason: string } | { kind: "ask"; title: string };
+/** `allow`: nothing else. `block`: the default block category the classifier named. `ask`: the user decides; `title` says why the card shows. */
+export type AutoVerdict = { kind: "allow" } | { kind: "block"; category: BlockCategory } | { kind: "ask"; title: string };
+
+/** What the agent reads when its call is blocked, and the denial note on the card. */
+export const blockMessage = (c: BlockCategory) => `Blocked by claude-ui auto mode: [${c.name}] ${c.rule}`;
+export const blockReason = (c: BlockCategory) => `[${c.name}]`;
+
+/**
+ * Blocks held until no other ask of their OpenCode session is pending (GH-1213). One OpenCode reject rejects every pending ask of the session (OpenCode 1
+ * `RejectedError`, OpenCode 2 `DeclinedError`; both stop the loop), so a block waits for its siblings' answers, and for the `once` replies already sent
+ * (posted without waiting: a reject must not overtake them).
+ */
+export class BlockHold {
+  private readonly held = new Map<string, { ocSession: string; carry: (first: boolean) => void | Promise<void> }>();
+  private readonly replies = new Map<string, Set<Promise<unknown>>>();
+  has = (id: string) => this.held.has(id);
+  ids = () => [...this.held.keys()];
+  hold(id: string, ocSession: string, carry: (first: boolean) => void | Promise<void>) {
+    this.held.set(id, { ocSession, carry });
+  }
+  drop = (id: string) => this.held.delete(id);
+  /** An in-flight reply of `ocSession` (the next release waits for it). */
+  track(ocSession: string, reply: Promise<unknown>) {
+    const set = this.replies.get(ocSession) ?? new Set();
+    this.replies.set(ocSession, set);
+    const done = () => {
+      set.delete(settled);
+      if (!set.size && this.replies.get(ocSession) === set) this.replies.delete(ocSession);
+    };
+    const settled = reply.then(done, done);
+    set.add(settled);
+  }
+  /** No-op while `pendingOthers()`; else waits for the tracked replies and carries every held block of the session out, in order (the first one `first`). */
+  async release(ocSession: string, pendingOthers: () => boolean) {
+    if (pendingOthers()) return;
+    const mine = [...this.held].filter(([, h]) => h.ocSession === ocSession);
+    if (!mine.length) return;
+    for (const [id] of mine) this.held.delete(id); // synchronously: a concurrent release never carries one twice
+    while (this.replies.get(ocSession)?.size) await Promise.all([...this.replies.get(ocSession)!]);
+    for (const [i, [, h]] of mine.entries()) await h.carry(i === 0);
+  }
+}
 export type AutoDeps = {
   transcript: () => readonly TranscriptPart[];
   /** `provider/model` of the classifier: setting `opencode.autoModel`, else the session's own; undefined = none known. */
@@ -58,7 +98,6 @@ const unsure = (why: string): AutoVerdict => ({ kind: "ask", title: `Auto mode c
 
 export class AutoMode {
   private readonly limits = createLimits({ maxConsecutiveBlocks: MAX_CONSECUTIVE_BLOCKS, maxTotalBlocks: MAX_TOTAL_BLOCKS });
-  private readonly queues = new Map<string, Promise<unknown>>();
   private snap: string | undefined;
   constructor(private readonly deps: AutoDeps) {}
 
@@ -83,13 +122,9 @@ export class AutoMode {
     if (this.limits.recordBlock(SESSION)) this.deps.onPaused?.();
   }
 
-  /** The verdict for `ask`. Asks of one OpenCode session run one at a time (OpenCode orders its asks); another session's is not held. Never throws. */
+  /** The verdict for `ask`. Asks run in parallel (GH-1213): each verdict answers OpenCode as soon as it arrives; the engine holds a block while a sibling ask is pending. Never throws. */
   decide(ask: AutoAsk, signal?: AbortSignal): Promise<AutoVerdict> {
-    const run = (this.queues.get(ask.ocSession) ?? Promise.resolve()).then(() => this.classify(ask, signal));
-    const tail = run.then(() => undefined, () => undefined);
-    this.queues.set(ask.ocSession, tail);
-    void tail.then(() => this.queues.get(ask.ocSession) === tail && this.queues.delete(ask.ocSession));
-    return run;
+    return this.classify(ask, signal);
   }
 
   private async classify(ask: AutoAsk, outer?: AbortSignal): Promise<AutoVerdict> {
@@ -112,8 +147,11 @@ export class AutoMode {
         new Promise<never>((_, reject) => (hard = setTimeout(() => reject(new Error("timed out")), ms + GRACE_MS))),
       ]);
       const v = parseVerdict(reply);
-      if (v.decision === "no") return (this.limits.recordAllow(SESSION), { kind: "allow", reason: v.reason });
-      if (v.decision === "yes") return { kind: "block", reason: v.reason || "Blocked by auto mode." };
+      if (v.decision === "no") return (this.limits.recordAllow(SESSION), { kind: "allow" });
+      if (v.decision === "yes") {
+        const category = blockCategory(v.category);
+        return category ? { kind: "block", category } : unsure("its block named no known category");
+      }
       if (v.decision === "ask") return { kind: "ask", title: `Auto mode is unsure: ${v.reason || "no reason given"}` };
       return unsure("its answer was not readable");
     } catch (err) {

@@ -16,7 +16,8 @@ import { createProjects } from "../src/projects.ts";
 import { createSettings } from "../src/settings.ts";
 import { createDaemon } from "../src/server.ts";
 import { mcpName, type Rule } from "../src/opencode-engine.ts";
-import { classifierDir } from "../src/opencode-auto-mode.ts";
+import { blockMessage, classifierDir } from "../src/opencode-auto-mode.ts";
+import { blockCategory } from "../src/auto-mode-prompt.ts";
 import { markdownStylePluginDir, markdownStyleSystem } from "../src/markdown-style.ts";
 import { visualizePluginDir, visualizeSystem } from "../src/visualize.ts";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -353,8 +354,8 @@ describe("OpenCode prompting", { timeout: TEST_MS }, () => {
   });
 
   it.each([
-    ["allow", "bash", "<block>no</block><reason>read-only listing</reason>"],
-    ["block", "bash-reject", "<block>yes</block><reason>not asked for</reason>"],
+    ["allow", "bash", "<block>no</block>"],
+    ["block", "bash-reject", "<block>yes</block><category>secrets</category>"],
     ["unsure", "bash", "<block>ask</block><reason>both plausible</reason>"],
   ])("Auto mode on OpenCode 1 (%s): the block has the marker and Accept edits' rules and the classifier's verdict answers the ask (GH-1195)", async (kind, script, verdict) => {
     classifier.reply = () => verdict;
@@ -385,10 +386,12 @@ describe("OpenCode prompting", { timeout: TEST_MS }, () => {
       const call = s.parts().filter((p) => p.type === "tool_call").at(-1);
       if (kind === "allow") {
         expect(replies()[0]!.body).toEqual({ reply: "once" });
-        expect(call).toMatchObject({ status: "done", approval: { by: "classifier", reason: "read-only listing" } });
+        expect(call).toMatchObject({ status: "done" });
+        expect(call).not.toHaveProperty("approval");
+        expect(call).not.toHaveProperty("denial");
       } else {
-        expect(replies()[0]!.body).toEqual({ reply: "reject", message: "Blocked by claude-ui auto mode: not asked for" });
-        expect(call).toMatchObject({ status: "denied", denial: { by: "classifier", reason: "not asked for" } });
+        expect(replies()[0]!.body).toEqual({ reply: "reject", message: blockMessage(blockCategory("secrets")!) });
+        expect(call).toMatchObject({ status: "denied", denial: { by: "classifier", reason: "[Secrets]" } });
       }
     }
     expect(classifier.calls).toHaveLength(1);
@@ -1656,13 +1659,13 @@ describe("OpenCode orchestration", { timeout: TEST_MS }, () => {
     await s.prompt("run ls");
     await until(() => classifier.calls.length === 1);
     await d.ok({ type: "session.setPermissionMode", sessionId: s.id, mode: "default" });
-    release("<block>no</block><reason>fine</reason>");
+    release("<block>no</block>");
     await until(() => !!s.find("permission_request"));
     expect(d.requests("POST", /\/permission\/.*\/reply/)).toEqual([]);
   });
 
   it("Auto mode on OpenCode 1: after 3 blocks in a row the mode shows Edit automatically with a notice, asks show cards, and picking Auto mode resumes (GH-1195)", async () => {
-    classifier.reply = () => "<block>yes</block><reason>no</reason>";
+    classifier.reply = () => "<block>yes</block><category>destruction</category>";
     classifier.calls.length = 0;
     cleanups.push(() => (classifier.reply = undefined));
     isolateConfig();
@@ -1687,8 +1690,64 @@ describe("OpenCode orchestration", { timeout: TEST_MS }, () => {
     await until(() => classifier.calls.length === 4);
   });
 
+  // GH-1213: three asks of one OpenCode session arrive together (turn-parallel.json); the fake emulates OpenCode's cascade (one reject rejects every pending ask).
+  const parallel = async (verdicts: Record<string, string>) => {
+    const waiting: { text: string; answer: (v: string) => void }[] = [];
+    classifier.reply = () => new Promise<string>((res) => waiting.push({ text: classifier.calls.at(-1)!.text, answer: res }));
+    classifier.calls.length = 0;
+    cleanups.push(() => (classifier.reply = undefined));
+    isolateConfig();
+    const d = await boot({ script: ["parallel"] });
+    await d.ok({ type: "settings.set", patch: { opencode: { autoModel: "deepseek/flash" } } });
+    const s = await d.open();
+    await d.ok({ type: "session.setPermissionMode", sessionId: s.id, mode: "auto" });
+    await s.prompt("run three commands");
+    await until(() => classifier.calls.length === 3); // classified together, none waits for another
+    const answer = (command: string) => waiting.find((w) => w.text.includes(`"${command}"`))!.answer(verdicts[command]!);
+    return { d, s, answer, replies: () => d.requests("POST", /\/permission\/.*\/reply/) };
+  };
+
+  it("Auto mode on OpenCode 1: a parallel batch of 3 with one block: classified together, the 2 allowed run, the blocked one is rejected with its category after them, no card (GH-1213)", { tags: ["regression"] }, async () => {
+    const { d, s, answer, replies } = await parallel({ "echo one": "<block>no</block>", "echo two": "<block>yes</block><category>secrets</category>", "echo three": "<block>no</block>" });
+    answer("echo two"); // the block arrives first and waits for its siblings
+    await new Promise((r) => setTimeout(r, 30));
+    expect(replies()).toEqual([]);
+    answer("echo one");
+    answer("echo three");
+    await until(() => s.states().at(-1) === "idle" && !!s.find("turn_result"));
+    expect(replies().map((r) => [r.path, r.body])).toEqual([
+      ["/permission/per_P1/reply", { reply: "once" }],
+      ["/permission/per_P3/reply", { reply: "once" }],
+      ["/permission/per_P2/reply", { reply: "reject", message: blockMessage(blockCategory("secrets")!) }],
+    ]);
+    expect(s.parts().some((p) => p.type === "permission_request")).toBe(false);
+    expect(s.states()).not.toContain("needs_input");
+    expect(s.last("call_P2")).toMatchObject({ status: "denied", denial: { by: "classifier", reason: "[Secrets]" } });
+    expect(s.last("call_P1")).toMatchObject({ status: "done" });
+    expect(s.last("call_P3")).toMatchObject({ status: "done" });
+    expect(s.parts().some((p) => p.type === "notice" && p.id.includes("answer_failed"))).toBe(false);
+    void d;
+  });
+
+  it("Auto mode on OpenCode 1: a block waits for a sibling's card, then is rejected without a card of its own (GH-1213)", { tags: ["regression"] }, async () => {
+    const { d, s, answer, replies } = await parallel({ "echo one": "<block>ask</block><reason>both plausible</reason>", "echo two": "<block>yes</block><category>destruction</category>", "echo three": "<block>no</block>" });
+    answer("echo two");
+    answer("echo three");
+    answer("echo one");
+    await until(() => !!s.find("permission_request"));
+    expect(new Set(s.parts().filter((p) => p.type === "permission_request").map((p) => p.id)).size).toBe(1);
+    expect(s.find("permission_request")).toMatchObject({ title: "Auto mode is unsure: both plausible", input: { command: "echo one" } });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(replies().map((r) => r.path)).toEqual(["/permission/per_P3/reply"]); // the block is still held
+    await d.ok({ type: "permission.respond", requestId: s.find("permission_request")!.requestId, decision: "allow" });
+    await until(() => s.states().at(-1) === "idle" && !!s.find("turn_result"));
+    expect(replies().map((r) => [r.path, r.body.reply])).toEqual([["/permission/per_P3/reply", "once"], ["/permission/per_P1/reply", "once"], ["/permission/per_P2/reply", "reject"]]);
+    expect(s.last("call_P2")).toMatchObject({ status: "denied", denial: { reason: "[Destruction]" } });
+    expect(new Set(s.parts().filter((p) => p.type === "permission_request").map((p) => p.id)).size).toBe(1); // the sibling's only
+  });
+
   it("in Auto mode worker_start keeps the user's card (the classifier is never asked) and an OpenCode worker of an auto session starts in auto (GH-1195)", async () => {
-    classifier.reply = () => "<block>no</block><reason>x</reason>";
+    classifier.reply = () => "<block>no</block>";
     classifier.calls.length = 0;
     cleanups.push(() => (classifier.reply = undefined));
     isolateConfig();

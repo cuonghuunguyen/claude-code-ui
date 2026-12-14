@@ -3,6 +3,7 @@
 // `msg_ASSISTANT` in a script is an assistant message id of its own per played turn. Prompts replay scripted turns (turn-*.json, cut from a real OpenCode 1.18 recording): a node `{events, on?, abort?}`; `events` play on the
 // event stream (`ses_ROOT` = the prompted session, the recorded user message id = the posted `messageID`); a node that ends at a
 // permission.asked / question.asked waits for its reply, which plays `on[reply]` (`once`, `always`, `reject`, `reject:message`, `answer`).
+// Parallel asks (GH-1213, turn-parallel.json): a node with `parallel: true` emits several permission.asked at once and has no per-reply script: POST /permission/:id/reply settles that ask like OpenCode does (`once`: permission.replied + the tool part completed; `reject`: the same ask AND every other pending ask of the session are rejected, each with its permission.replied and an error tool part, as OpenCode 1's `reply` does). A reply to an ask that is no longer pending answers 404 (NotFoundError). When no ask is pending any more the turn goes on with `on.done`, or ends with `on.rejected` when a reject settled siblings (no message, or a sibling cascaded) - a lone reject with a message continues (`on.done`).
 // A `{sleep: ms}` element of `events` pauses the turn. `msg_STEER` (steering, turn-rec-steer.json): the message id of the steering prompt. A prompt_async that reaches a busy session while the held turn names `msg_STEER` is that steer: it plays no script and sets the id; a branch that names `msg_STEER` waits until the steer was posted.
 // POST /session/:id/summarize plays the next script like a prompt and answers at once.
 // POST /session/:id/shell plays turn-shell.json (a bash command run without a model call) and answers when it is done.
@@ -207,6 +208,35 @@ async function play(node, sessionId, directory, messageID, recorded) {
   }
 }
 
+/** Parallel asks (see the header): settles ask `id` as OpenCode 1's `reply` does. Returns false when `id` is not pending (the route answers 404). */
+function parallelReply(id, body) {
+  const { sessionId, directory } = current;
+  const pending = asks.filter((a) => a.type === "permission.asked" && a.sessionID === sessionId);
+  const ask = pending.find((a) => a.id === id);
+  if (!ask) return false;
+  const running = (callID) => JSON.parse(JSON.stringify(current.events.filter((e) => e.type === "message.part.updated" && e.properties.part.callID === callID).at(-1)).replaceAll("ses_ROOT", sessionId));
+  const settle = (a, reply) => {
+    asks = asks.filter((x) => x.id !== a.id);
+    send(directory, { type: "permission.replied", properties: { sessionID: sessionId, requestID: a.id, reply } });
+    const tool = running(a.tool.callID);
+    const input = tool.properties.part.state.input;
+    tool.properties.part.state = reply === "once" ? { status: "completed", input, output: "ok\n", title: "ok", metadata: {}, time: { start: 1, end: 2 } } : { status: "error", input, error: "The user rejected permission to use this specific tool call.", time: { start: 1, end: 2 } };
+    send(directory, tool);
+  };
+  const turn = current;
+  const finish = (node) => node && play({ ...JSON.parse(JSON.stringify(node)), parallel: true }, sessionId, directory, turn.messageID, turn.userId);
+  if (body.reply !== "reject") {
+    settle(ask, body.reply);
+    if (!asks.some((a) => a.type === "permission.asked" && a.sessionID === sessionId)) finish(turn.on.done);
+    return true;
+  }
+  settle(ask, "reject");
+  const cascaded = pending.filter((a) => a.id !== id);
+  for (const a of cascaded) settle(a, "reject");
+  finish(body.message && !cascaded.length ? turn.on.done : turn.on.rejected);
+  return true;
+}
+
 /** The turn of a broken folder: OpenCode aborts it at tool resolution, before the model call, and sends no session.error. */
 const selfAbort = (n) => {
   const id = `msg_selfabort_${n}`;
@@ -392,6 +422,7 @@ const server = createServer(async (req, res) => {
   if (url.pathname === "/permission") return json(200, asks.filter((a) => a.type === "permission.asked").map(({ type, ...a }) => a));
   if (url.pathname === "/question") return json(200, asks.filter((a) => a.type === "question.asked").map(({ type, ...a }) => a));
   let m2 = /^\/permission\/([^/]+)\/reply$/.exec(url.pathname);
+  if (m2 && req.method === "POST" && current?.parallel) return parallelReply(m2[1], body) ? json(200, true) : json(404, { name: "NotFoundError", data: { message: "permission request not found" } });
   if (m2 && req.method === "POST") return reply(body.reply === "reject" && body.message && current?.on?.["reject:message"] ? "reject:message" : body.reply);
   m2 = /^\/question\/([^/]+)\/(reply|reject)$/.exec(url.pathname);
   if (m2 && req.method === "POST") return reply(m2[2] === "reply" ? "answer" : "reject");

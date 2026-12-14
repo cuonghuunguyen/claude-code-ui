@@ -29,6 +29,7 @@
 // FAKE_OPENCODE2_SCRIPT: comma-separated turn files, one per prompt in order (a prompt after the last one gets a plain "pong" turn). A turn is a JSON list of steps:
 //   {event, data}   emits the event (`$SESSION`, `$USER`, `$A1`..`$A9` (assistant message ids), `$PERM` (a permission id) are replaced)
 //   {wait: "permission"}  holds the turn until `…/permission/:rid/reply` came; {when: "once"|"always"|"reject"|"allowed"} on a step skips it unless that was the reply (`allowed` = once or always); `$REJECT` is the reply's message
+//   {wait: "permissions", ids: ["$PERM1", "$PERM2", ...]}  (GH-1213, turn-parallel.json) holds the turn until every listed ask is settled, as 2.3.0's `reply` does: `once`/`always` settles that ask (`permission.replied`, `session.tool.success`); `reject` settles it (`session.tool.failed` with the reply's message) AND every other pending ask of the session (`permission.replied` reject, `session.tool.failed`, no message: DeclinedError). A reply to a settled ask answers 404. After the step `last` is `allowed` (all once, or one reject with a message and no sibling: the loop goes on) or `stopped` (a cascade, or a reject without message: the loop halts). `$PERM1`..`$PERM3` are permission ids.
 //   {wait: "steer"}  (turn-rec-steer.json) holds the turn until the daemon posts a prompt for the running session: that prompt is the steering message (stored, `session.inbox.enqueued`, no turn of its own), delivered (`session.inbox.delivered`) when the hold ends; a turn without this step never takes one
 //   {hold: true}    holds the turn until `…/interrupt`, which then ends it as the user's stop (`step.failed` aborted, `execution.interrupted`)
 //   {sleep: ms}
@@ -223,12 +224,12 @@ function agentShell(sid, spec, dir) {
 }
 async function runTurn(sid, userId, steps) {
   const dir = sessions.get(sid).directory;
-  const vars = { $SESSION: sid, $USER: userId, $DIR: dir, ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => [`$A${n}`, id("msg")])), $PERM: id("per"), $FORM: id("frm"), $CALL: id("call"), $SNAP: process.env.FAKE_OPENCODE2_SNAPSHOT, $SHELL1: id("sh"), $SHELL2: id("sh"), $ORCH: `orchestration-${sid.slice(-10)}`, $CUI: `claude-ui-${sid.slice(-10)}` };
+  const vars = { $SESSION: sid, $USER: userId, $DIR: dir, ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => [`$A${n}`, id("msg")])), $PERM: id("per"), $PERM1: id("per"), $PERM2: id("per"), $PERM3: id("per"), $FORM: id("frm"), $CALL: id("call"), $SNAP: process.env.FAKE_OPENCODE2_SNAPSHOT, $SHELL1: id("sh"), $SHELL2: id("sh"), $ORCH: `orchestration-${sid.slice(-10)}`, $CUI: `claude-ui-${sid.slice(-10)}` };
   let reply;
   let formDone;
   let interrupt;
   const stop = new Promise((r) => (interrupt = r));
-  const turn = { stopped: false, interrupt: () => ((turn.stopped = true), interrupt()), reply: (decision, message) => ((vars.$REJECT = message ?? "The user rejected this tool call"), reply?.(decision)), form: (r) => formDone?.(r) };
+  const turn = { stopped: false, interrupt: () => ((turn.stopped = true), interrupt()), reply: (decision, message, rid) => ((vars.$REJECT = message ?? "The user rejected this tool call"), turn.multi ? turn.multi(decision, message, rid) : reply?.(decision)), form: (r) => formDone?.(r) };
   // A script with a `{wait: "steer"}` step takes the steering prompt posted while it runs (takePrompt) and holds there until it came.
   turn.steerable = steps.some((x) => x.wait === "steer");
   turn.steering = new Promise((r) => (turn.steer = (id) => ((turn.steerId = id), r())));
@@ -246,6 +247,33 @@ async function runTurn(sid, userId, steps) {
       if (turn.stopped) break;
       // The steering message goes in at the end of the running step, as 2.3.0 does.
       emit("session.inbox.delivered", { sessionID: sid, inboxID: turn.steerId }, dir);
+    } else if (step.wait === "permissions") {
+      const ids = new Set(fill(step.ids, vars));
+      const settle = (rid, decision, message) => {
+        const a = asked.get(rid);
+        asked.delete(rid);
+        ids.delete(rid);
+        emit("permission.replied", { sessionID: sid, requestID: rid, reply: decision }, dir);
+        const call = { sessionID: sid, assistantMessageID: a.source.messageID, id: a.source.id, executed: false };
+        if (decision === "reject") emit("session.tool.failed", { ...call, error: { type: "permission.rejected", message: message ?? "The user rejected this tool call" } }, dir);
+        else emit("session.tool.success", { ...call, content: [{ type: "text", text: "ok" }], metadata: { status: "completed", truncated: false, exit: 0 } }, dir);
+      };
+      last = await Promise.race([
+        new Promise((done) => {
+          turn.multi = (decision, message, rid) => {
+            settle(rid, decision, message);
+            if (decision === "reject") {
+              const siblings = [...ids];
+              for (const other of siblings) settle(other, "reject");
+              return done(message && !siblings.length ? "allowed" : "stopped");
+            }
+            if (!ids.size) done("allowed");
+          };
+        }),
+        stop,
+      ]);
+      turn.multi = undefined;
+      if (turn.stopped) break;
     } else if (step.wait === "permission") {
       last = await Promise.race([new Promise((r) => (reply = r)), stop]);
       if (turn.stopped) break;
@@ -701,7 +729,7 @@ const server = createServer((req, res) => {
       if (pm) {
         const a = asked.get(pm[1]);
         if (!a) return json(res, 404, { _tag: "PermissionNotFoundError", requestID: pm[1], message: `Permission request not found: ${pm[1]}` });
-        a.turn.reply(body.decision, body.message);
+        a.turn.reply(body.decision, body.message, pm[1]);
         return (res.writeHead(204), res.end());
       }
     }
