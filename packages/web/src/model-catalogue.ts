@@ -1,6 +1,6 @@
 import { DEFAULT_ENGINE, type Engine, type EngineCapabilities, type ModelInfo } from "@claude-ui/protocol";
 
-/** What a model list belongs to: an Engine, and for an Engine with `providers` the Side of the folder (that Side has its own providers). */
+/** What a model list belongs to: an Engine, and for an Engine with `providers` the folder and its Side (each folder's instance has its own providers and Default model). */
 export type ModelSource = { engine: Engine; capabilities: EngineCapabilities; side?: string; cwd?: string };
 type State = { lists: Record<string, ModelInfo[] | undefined>; errors: Record<string, string> };
 
@@ -8,14 +8,15 @@ const NO_MODELS: ModelInfo[] = [];
 
 /**
  * Model lists per Engine (ADR 0012), no React. An Engine without `providers` has the daemon's list sent with the connection (`setDaemonList`);
- * one with `providers` is fetched the first time a session or draft of it shows, dropped on a provider change, and kept per Side (`engine@side`).
+ * one with `providers` is fetched the first time a session or draft of it shows in a folder, dropped on a provider change, and kept per folder (`engine@side:cwd`, GH-1214);
+ * without a folder it is the Engine's (`engine`).
  */
 export function createModelCatalogue({ fetch }: { fetch(engine: Engine, cwd?: string): Promise<ModelInfo[]> }) {
   let state: State = { lists: {}, errors: {} };
   const requested = new Set<string>();
   const listeners = new Set<() => void>();
   const set = (next: State) => ((state = next), listeners.forEach((l) => l()));
-  const keyOf = ({ engine, capabilities, side }: ModelSource) => (capabilities.providers && side ? `${engine}@${side}` : engine);
+  const keyOf = ({ engine, capabilities, side, cwd }: ModelSource) => (capabilities.providers && cwd ? `${engine}@${side ?? ""}:${cwd}` : engine);
   const without = <T>(rec: Record<string, T>, drop: (k: string) => boolean): Record<string, T> => Object.fromEntries(Object.entries(rec).filter(([k]) => !drop(k)));
 
   const load = (src: ModelSource) => {

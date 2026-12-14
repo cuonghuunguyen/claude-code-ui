@@ -29,6 +29,23 @@ describe("model catalogue", () => {
     expect(c.list(here)).toHaveLength(1);
   });
 
+  it("each folder has its own list: a project switch shows that folder's Default row, not the previous one's (GH-1214)", { tags: ["regression"] }, async () => {
+    const fetch = vi.fn(async (engine: string, cwd?: string) => [model(`${engine}:${cwd}`)]);
+    const c = createModelCatalogue({ fetch });
+    const a = { engine: "opencode" as const, capabilities: withProviders, cwd: "/a" };
+    const b = { engine: "opencode" as const, capabilities: withProviders, cwd: "/b" };
+    c.load(a);
+    await tick();
+    expect(c.list(b)).toHaveLength(0);
+    c.load(b);
+    await tick();
+    expect(c.list(a)[0]!.value).toBe("opencode:/a");
+    expect(c.list(b)[0]!.value).toBe("opencode:/b");
+    c.providersChanged("opencode");
+    expect(c.list(a)).toHaveLength(0);
+    expect(c.list(b)).toHaveLength(0);
+  });
+
   it("an Engine without providers is never fetched", () => {
     const fetch = vi.fn();
     const c = createModelCatalogue({ fetch });
