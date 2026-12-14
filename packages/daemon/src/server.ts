@@ -1198,17 +1198,15 @@ export function createDaemon(opts: {
     if (item) queue.take(sessionId, item.id);
   };
   // A restart ends every queued or running brief (the queue lives in memory): the mark shows the fallback.
-  {
-    const stuck = Object.entries(appSettings.get().back.marks).flatMap(([id, l]) => l.filter((m) => m.briefState === "queued" || m.briefState === "running").map((m) => [id, m.partId] as const));
-    if (stuck.length) {
-      try {
-        appSettings.changeMarks((marks) => stuck.forEach(([id, p]) => {
-          const m = findMark(marks, id, p);
-          if (m) (m.briefState = "failed"), (m.briefError = "Interrupted by a restart");
-        }));
-      } catch (err) {
-        console.error("saving back marks failed:", err);
-      }
+  const stuck = Object.entries(appSettings.get().back.marks).flatMap(([id, l]) => l.filter((m) => m.briefState === "queued" || m.briefState === "running").map((m) => [id, m.partId] as const));
+  if (stuck.length) {
+    try {
+      appSettings.changeMarks((marks) => stuck.forEach(([id, p]) => {
+        const m = findMark(marks, id, p);
+        if (m) (m.briefState = "failed"), (m.briefError = "Interrupted by a restart");
+      }));
+    } catch (err) {
+      console.error("saving back marks failed:", err);
     }
   }
   // ---- GH-1117 Discussion mode: the outcome turn of a Point (docs/spec.md "Discussion mode") ----
@@ -1432,14 +1430,12 @@ export function createDaemon(opts: {
     if (item) queue.take(ownerId, item.id);
   };
   // A restart ends every queued or running outcome turn (the queue lives in memory).
-  {
-    const stuck = Object.values(appSettings.get().discussion.byOwner).flatMap((l) => l.flatMap((d) => d.points.filter((p) => p.status === "summarizing").map((p) => p.id)));
-    for (const id of stuck) outcomeFailed(id, "Interrupted by a restart");
-    // An ending Discussion lost its queue item: it is active again, the user presses End again (the typed message is kept in the notice).
-    const ending = Object.entries(appSettings.get().discussion.byOwner).flatMap(([o, l]) => l.filter((d) => d.state === "ending").map((d) => [o, d.id, d.carry] as const));
-    // The typed message stays in `carry`: the banner puts it back into the prompt box, and End again sends it.
-    for (const [o, id, carry] of ending) backToActive(o, id, "Sending was interrupted by a restart. Press End again" + (carry ? "; your message was not sent." : "."), true);
-  }
+  const stuckOutcomes = Object.values(appSettings.get().discussion.byOwner).flatMap((l) => l.flatMap((d) => d.points.filter((p) => p.status === "summarizing").map((p) => p.id)));
+  for (const id of stuckOutcomes) outcomeFailed(id, "Interrupted by a restart");
+  // An ending Discussion lost its queue item: it is active again, the user presses End again (the typed message is kept in the notice).
+  const ending = Object.entries(appSettings.get().discussion.byOwner).flatMap(([o, l]) => l.filter((d) => d.state === "ending").map((d) => [o, d.id, d.carry] as const));
+  // The typed message stays in `carry`: the banner puts it back into the prompt box, and End again sends it.
+  for (const [o, id, carry] of ending) backToActive(o, id, "Sending was interrupted by a restart. Press End again" + (carry ? "; your message was not sent." : "."), true);
   const clock = opts.backReminders?.now ?? Date.now;
   const hhmm = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   const nextLine = (m: BackMark) => /^Next:\s*(.+)$/im.exec(m.brief?.text ?? "")?.[1]?.trim();

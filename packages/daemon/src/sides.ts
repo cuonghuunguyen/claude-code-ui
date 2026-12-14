@@ -753,6 +753,10 @@ export function createSides(opts: {
   }
   /** The Back marks and Discussions each Side keeps for its own sessions (GH-1222): the Hub shows them, never stores them. Kept while the Side is offline. */
   const records = new Map<string, { marks: Settings["back"]["marks"]; byOwner: Settings["discussion"]["byOwner"]; json: string }>();
+  /** A Side that left the list (no row, not saved) loses its slice at once; the listeners rebroadcast the settings. */
+  const dropRecords = (id: string) => {
+    if (!sides.has(id) && !saved.has(id) && records.delete(id)) recordListeners.forEach((l) => l());
+  };
   const recordListeners = new Set<() => void>();
   /** Session ID -> side, terminal ID -> side, project/session cwd -> side (not local ones). */
   const sessionSide = new Map<string, string>();
@@ -1218,6 +1222,7 @@ export function createSides(opts: {
               sides.delete(id);
               dynamic.delete(id);
               autoTried.delete(id);
+              dropRecords(id);
               diff = true;
             }
           if (diff) changed();
@@ -1251,6 +1256,7 @@ export function createSides(opts: {
       if (!sides.has(id) && !saved.has(id)) return false;
       if (p.start === false) {
         saved.delete(id);
+        dropRecords(id);
         // A restart waiting for its timer shows `starting`: with the timer gone the side is off.
         const s = sides.get(id);
         clearTimeout(timers.get(id));

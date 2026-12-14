@@ -13,7 +13,7 @@ import { TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type ServerMessage, type Settings }
 import { createProjects } from "../src/projects.ts";
 import { createSettings } from "../src/settings.ts";
 import { createDaemon } from "../src/server.ts";
-import { createSides, runSide, wslSide, type SideProcess } from "../src/sides.ts";
+import { createSides, dockerSide, runSide, wslSide, type SideProcess } from "../src/sides.ts";
 import { fakeQuery, history as chain } from "./fake-query.ts";
 
 vi.spyOn(console, "log").mockImplementation(() => {});
@@ -146,5 +146,21 @@ describe("Discussion and Back marks on a Side's session", { timeout: 30_000 }, (
     t.s.proc.kill();
     await vi.waitFor(async () => expect((await t.request({ type: "back.done", sessionId: OWNER, partId: "msg_1:0" })).code).toBe("side_not_ready"), { timeout: 5000 });
     expect((await t.viewed()).back.marks[OWNER]).toHaveLength(1);
+  });
+
+  it("a Side that leaves the list drops its records at once and the Hub rebroadcasts", async () => {
+    let found = [dockerSide("a")];
+    const sides = createSides({ targets: [], posixLocal: true, discoverMs: 0, discover: async () => found, spawn: () => side().proc });
+    closers.push(sides);
+    await sides.refresh(true);
+    const changed = vi.fn();
+    sides.onRecords(changed);
+    sides.setRecords("docker:a", { back: { marks: { [OWNER]: [{ partId: "p", at: 1, title: "mark" }] } }, discussion: { byOwner: {} } });
+    expect(changed).toHaveBeenCalledTimes(1);
+    expect(sides.records().map(([id]) => id)).toEqual(["docker:a"]);
+    found = [];
+    await sides.refresh(true);
+    expect(changed).toHaveBeenCalledTimes(2);
+    expect(sides.records()).toEqual([]);
   });
 });
