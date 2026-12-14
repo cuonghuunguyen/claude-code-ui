@@ -160,12 +160,13 @@ p.stdout.once("data", () => setTimeout(() => process.exit(75), 100));
     await client().closeAll();
   });
 
-  it("quit ends this daemon's CLIs the boot list found but no restore took yet", async () => {
+  it("quit ends this daemon's CLIs the boot list found but no restore took yet, also with a turn window to replay", { tags: ["regression"] }, async () => {
     const a = client();
     const p = a.spawner("q1")(spawnOpts("q1"));
-    reader(p);
+    const out = reader(p);
     prompt(p);
-    await until(async () => !!(await cliPid(a, "q1")));
+    // The turn has lines: the quit's attach gets them replayed and must not drop its eof line over them.
+    await until(() => out.some((m) => m.type === "system"));
     const pid = (await cliPid(a, "q1"))!;
     (p as unknown as { sock: { destroy(): void } }).sock.destroy();
     await until(async () => (await rawList()).some((e) => e.key === "q1" && !e.attached));

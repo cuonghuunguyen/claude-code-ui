@@ -1,6 +1,7 @@
 // @module-tag contract
 // The CLI holder's turn window (docs/spec.md "CLI holder"): what a reattaching daemon gets replayed, and the state the holder's Grace reads.
 import { describe, expect, it } from "vitest";
+import { createAdapter, type Part } from "@claude-ui/protocol";
 import { TurnWindow } from "../src/cli-holder-window.ts";
 
 const j = (m: unknown) => JSON.stringify(m);
@@ -74,6 +75,34 @@ describe("turn window", () => {
     w.out(assistant("a1", "m1"));
     // The subagent's message is not complete yet: its events stay.
     expect(w.replay()).toEqual([lines[2], lines[4], assistant("a1", "m1")]);
+  });
+
+  it("a restart during a later text block of a streaming message: the replay names the message, so no orphan streaming part or duplicate text", { tags: ["regression"] }, () => {
+    const w = new TurnWindow();
+    const ev = (event: object) => j({ type: "stream_event", uuid: `e-${Math.random()}`, parent_tool_use_id: null, event });
+    const block = (text: string) => j({ type: "assistant", uuid: `a-${text}`, message: { id: "m1", role: "assistant", content: [{ type: "text", text }] } });
+    const before = [
+      ev({ type: "message_start", message: { id: "m1" } }),
+      ev({ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }),
+      ev({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Hi" } }),
+      ev({ type: "content_block_stop", index: 0 }),
+      block("Hi"),
+      ev({ type: "content_block_start", index: 1, content_block: { type: "text", text: "" } }),
+      ev({ type: "content_block_delta", index: 1, delta: { type: "text_delta", text: "Done" } }),
+    ];
+    for (const l of before) w.out(l);
+    // The daemon restarts here: a fresh adapter gets the replay, then the CLI's live lines.
+    const live = [ev({ type: "content_block_stop", index: 1 }), block("Done"), ev({ type: "message_delta", delta: { stop_reason: "end_turn" } }), ev({ type: "message_stop" })];
+    const adapter = createAdapter({ resumed: true });
+    const parts = [...w.replay(), ...live].flatMap((l) => adapter.convert(JSON.parse(l)) as Part[]);
+    const last = new Map(parts.filter((p) => p.type === "assistant_text").map((p) => [p.id, p]));
+    expect([...last.values()].map((p) => ({ id: p.id, text: (p as { text: string }).text, streaming: (p as { streaming: boolean }).streaming }))).toEqual([
+      { id: "m1:0", text: "Hi", streaming: false },
+      { id: "m1:1", text: "Done", streaming: false },
+    ]);
+    // Once the message ends, its message_start goes too.
+    for (const l of live) w.out(l);
+    expect(w.replay().some((l) => l.includes("message_start"))).toBe(false);
   });
 
   it("drops the oldest lines past its cap and reports the cut", () => {

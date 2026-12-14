@@ -11,7 +11,7 @@ export type WindowInfo = { state: CliState; background: boolean; windowStart: nu
 const REASKED = new Set(["can_use_tool", "request_user_dialog", "hook_callback"]);
 const PROMPTS = new Set(["can_use_tool", "request_user_dialog"]);
 
-type Line = { text: string; uuid?: string; request?: string; message?: string };
+type Line = { text: string; uuid?: string; request?: string; message?: string; start?: boolean };
 type Msg = { type?: unknown; subtype?: unknown; uuid?: unknown; request_id?: unknown; request?: { subtype?: unknown }; response?: { request_id?: unknown }; message?: { id?: unknown }; event?: { type?: unknown; message?: { id?: unknown } }; message_id?: unknown; tasks?: unknown; shouldQuery?: unknown; parent_tool_use_id?: unknown };
 
 const parse = (text: string): Msg | undefined => {
@@ -76,18 +76,26 @@ export class TurnWindow {
     }
     if (m.type === "assistant" || m.type === "stream_event") this.setRunning(true, now);
     if (m.type === "assistant") {
-      // Its stream events are in this complete line.
+      // Its stream events are in this complete line (one line per content block). The message_start of a message still streaming stays:
+      // it names the message for the deltas of its next blocks in a replay.
       const id = str(m.message?.id);
-      if (id) this.drop((l) => l.message === id);
+      const live = new Set(this.streaming.values());
+      if (id) this.drop((l) => l.message === id && !(l.start && live.has(id)));
     }
     let message: string | undefined;
+    let start = false;
     if (m.type === "stream_event") {
       const stream = str(m.parent_tool_use_id) ?? "";
-      if (m.event?.type === "message_start" && str(m.event.message?.id)) this.streaming.set(stream, str(m.event.message!.id)!);
+      const id = str(m.event?.message?.id);
+      if (m.event?.type === "message_start" && id) {
+        this.endStream(stream);
+        this.streaming.set(stream, id);
+        start = true;
+      }
       message = str(m.message_id) ?? this.streaming.get(stream);
-      if (m.event?.type === "message_stop") this.streaming.delete(stream);
+      if (m.event?.type === "message_stop") this.endStream(stream);
     }
-    this.push({ text, uuid: m.type === "stream_event" ? undefined : str(m.uuid), message });
+    this.push({ text, uuid: m.type === "stream_event" ? undefined : str(m.uuid), message, start });
   }
 
   /** A line the daemon wrote to the CLI's stdin. */
@@ -139,6 +147,14 @@ export class TurnWindow {
     const { state, background } = this.info();
     if (background || state === "running") return false;
     return now - Math.max(this.detachedAt, this.quietSince) >= minutes * 60_000;
+  }
+
+  /** The stream's message ended: its kept message_start goes. */
+  private endStream(stream: string) {
+    const id = this.streaming.get(stream);
+    if (!id) return;
+    this.streaming.delete(stream);
+    this.drop((l) => !!l.start && l.message === id);
   }
 
   private setRunning(on: boolean, now: number) {

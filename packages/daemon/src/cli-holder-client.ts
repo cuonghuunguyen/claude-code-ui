@@ -253,7 +253,14 @@ export function createHolderClient(o: HolderClientOpts) {
       // The CLIs the boot list found that no restore took yet are this daemon's too: an attach with the eof line ends them.
       const untaken = [...left].map(([key, e]) =>
         open(e.rec, { op: "attach", key }, connect).then(
-          (c) => new Promise<void>((r) => (c.ready.ok ? c.sock.write(`${EOF_LINE}\n`, () => (c.sock.destroy(), r())) : (c.sock.destroy(), r()))),
+          (c) =>
+            new Promise<void>((r) => {
+              if (!c.ready.ok) return void (c.sock.destroy(), r());
+              // A destroy with the replay lines still unread resets the connection, and the holder drops the eof line with it (the CLI
+              // stays): read and discard them, half-close after the line, and let the holder close its side.
+              c.sock.on("error", () => {}).resume();
+              c.sock.end(`${EOF_LINE}\n`, () => r());
+            }),
           () => {},
         ),
       );
@@ -280,6 +287,7 @@ class HeldProcess extends EventEmitter implements SpawnedProcess {
   private ended = false;
   /** Quit before the connection was there: resolved once bind() wrote the eof line (or the CLI turned out gone or local). */
   private settled?: () => void;
+  private eofWait?: Promise<void>;
   private done = false;
 
   constructor(
@@ -358,7 +366,7 @@ class HeldProcess extends EventEmitter implements SpawnedProcess {
     if (this.child) return Promise.resolve(void this.child.stdin?.end());
     const sock = this.sock;
     // Still connecting (a prompt just started a CLI): wait for bind() to send the line; closeOwn caps the wait.
-    if (!sock) return this.done ? Promise.resolve() : new Promise((r) => (this.settled = r));
+    if (!sock) return this.done ? Promise.resolve() : (this.eofWait ??= new Promise((r) => (this.settled = r)));
     if (sock.destroyed) return Promise.resolve();
     return new Promise((r) => sock.write(`${EOF_LINE}\n`, () => r()));
   }
