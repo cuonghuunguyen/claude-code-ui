@@ -22,7 +22,11 @@ function projectFolder(cwd) {
   return `${name.slice(0, 200)}-${Math.abs(h).toString(36)}`;
 }
 const args = process.argv.slice(2);
-const arg = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
+// `--flag value` and `--flag=value` (the SDK passes --session-id=<id>).
+const arg = (name) => {
+  const eq = args.find((a) => a.startsWith(`${name}=`));
+  return eq ? eq.slice(name.length + 1) : args.includes(name) ? args[args.indexOf(name) + 1] : undefined;
+};
 const forking = args.includes("--fork-session") && arg("--resume") !== undefined;
 const sessionId = arg("--session-id") ?? (forking ? randomUUID() : arg("--resume")) ?? randomUUID();
 const transcriptDir = join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "projects", projectFolder(process.cwd()));
