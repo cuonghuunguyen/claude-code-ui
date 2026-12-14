@@ -36,7 +36,10 @@ const transcript = (id) => join(transcriptDir, `${id}.jsonl`);
 let lastUuid = null; // the chain tail: the parentUuid of the next row
 let mode = arg("--permission-mode") ?? "default";
 const gate = process.env.FAKE_CLAUDE_GATE;
-const out = (m) => process.stdout.write(`${JSON.stringify(m)}\n`);
+// Tool calls and their results go to the transcript too, as the real CLI writes them (a reattached daemon dedupes replayed lines against it).
+// The prompt and the final reply are recorded in turn().
+const isToolRow = (m) => !m.isReplay && Array.isArray(m.message?.content) && ((m.type === "assistant" && m.message.content.some((b) => b.type === "tool_use")) || (m.type === "user" && m.message.content.some((b) => b.type === "tool_result")));
+const out = (m) => (isToolRow(m) && record({ type: m.type, uuid: m.uuid, message: m.message }), process.stdout.write(`${JSON.stringify(m)}\n`));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let turns = 0;
 let hookId; // hooks.PreToolUse[0].hookCallbackIds[0] of the initialize request (the daemon's one-shot approval hook, GH-711)
