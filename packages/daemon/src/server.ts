@@ -667,7 +667,7 @@ export function createDaemon(opts: {
   };
   // ponytail: side sessions are not counted; a restart ends their running turns too.
   const updater: Updater | undefined =
-    opts.update && createUpdater({ ...opts.update, busy: () => ({ sessions: [...sessions.values()].filter((s) => s.working()).length, terminals: terminals.count() }), broadcast });
+    opts.update && createUpdater({ ...opts.update, busy: () => ({ sessions: [...sessions.values()].filter((s) => s.restartWaits()).length, working: [...sessions.values()].filter((s) => s.working()).length, terminals: terminals.count() }), broadcast });
   updater?.start();
   const config = createConfig({ envFor: claudeEnvFor, query: opts.query, cli: opts.cli, holdMs: opts.configHoldMs, pollMs: opts.configPollMs, onChanged: (kind, cwd) => (commandCache.clear(), broadcast({ type: "config.changed", kind, cwd })) });
   const plugins = createPlugins({

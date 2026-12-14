@@ -474,6 +474,10 @@ export class Session {
   working() {
     return this.run.working();
   }
+  /** An update restart waits for this session (docs/spec.md "Updates"). */
+  restartWaits() {
+    return this.run.restartWaits?.() ?? this.run.working();
+  }
   takesQueued() {
     return this.run.takesQueued();
   }

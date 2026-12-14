@@ -160,7 +160,7 @@ export function createUpdater(opts: {
   registry?: string;
   fetch?: typeof fetch;
   run?: Runner;
-  busy: () => { sessions: number; terminals: number };
+  busy: () => { sessions: number; terminals: number; working?: number };
   exit: (code: number) => void;
   broadcast: (m: UpdateMessage) => void;
   pollMs?: number;
@@ -257,12 +257,17 @@ export function createUpdater(opts: {
     restart(now = false): number {
       if (opts.retire) {
         opts.retire.onRetire();
-        const n = opts.busy().sessions;
+        // A retiring Hub has no next daemon of its own build to reattach: it waits for every turn, held or not.
+        const turns = () => {
+          const b = opts.busy();
+          return b.working ?? b.sessions;
+        };
+        const n = turns();
         const done = () => (clearInterval(waiting), setState({ phase: "restarting" }), opts.exit(0));
         if (now || !n) return (done(), 0);
         setState({ phase: "waiting", waitingFor: n, terminals: 0 });
         clearInterval(waiting);
-        waiting = setInterval(() => !opts.busy().sessions && done(), opts.pollMs ?? 1000).unref();
+        waiting = setInterval(() => !turns() && done(), opts.pollMs ?? 1000).unref();
         return n;
       }
       if (!installed) throw new Error("no update installed");
