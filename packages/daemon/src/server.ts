@@ -39,6 +39,7 @@ import { createWarmCommitMessage, warmWanted } from "./commit-message.ts";
 import { createNotifier, type Push } from "./push.ts";
 import { createSettings, type AppSettings } from "./settings.ts";
 import { createCatalogues, EngineError, type CatalogueContext, type CatalogueList, type EngineCatalogue, type EngineRequest, type ListCtx } from "./engine-catalogue.ts";
+import type { HolderClient } from "./cli-holder-client.ts";
 import { ARCHIVED_TAG, createClaudeCatalogue, transcriptFile, type History } from "./claude-catalogue.ts";
 import { createOpenCodeCatalogues } from "./opencode-catalogues.ts";
 import { createProjects, trim, type Projects } from "./projects.ts";
@@ -299,6 +300,8 @@ export function createDaemon(opts: {
   orchestrationLimits?: OrchestrationDeps["limits"];
   /** Idle close of unheld sessions (docs/spec.md "Idle close"); 0: off. Default IDLE_CLOSE_MS. */
   idleCloseMs?: number;
+  /** The CLI holder (docs/spec.md "CLI holder"): Claude CLIs outlive a daemon restart; at start the daemon reattaches to the ones it keeps. */
+  holder?: HolderClient;
   /** Longest wait for one media piece from a side before its GET is cut (default 30 s; tests shorten it). */
   sideCallTimeoutMs?: number;
   /** WSL distros and Docker containers this daemon routes to (sides.ts). */
@@ -393,6 +396,7 @@ export function createDaemon(opts: {
   };
   const sessionOpts = (initial: Partial<SessionSettings>) => ({
     ...initial,
+    holder: opts.holder,
     plan: (cwd: string) => plans.ensure(accountKeyOf(cwd)),
     promptSuggestions: () => appSettings.get().focus.nextForYou,
     chrome: () => appSettings.get().chrome.enabled,
@@ -1714,6 +1718,7 @@ export function createDaemon(opts: {
         deleting,
         dropGone,
         modelListWaitMs: opts.modelListWaitMs,
+        holderReady: opts.holder?.ready,
       }),
       createOpenCodeCatalogues(catalogueCtx, {
         server: opts.opencode,
@@ -2749,6 +2754,10 @@ export function createDaemon(opts: {
   // Typed as Conn, so a SideSocket without what the handler uses (ping, terminate, ...) fails to compile.
   const virtual = new Set<Conn>();
   const accept = (ws: Conn) => (virtual.add(ws), ws.on("close", () => virtual.delete(ws)), void wss.emit("connection", ws, undefined));
+  // Every CLI a previous daemon left in the holder is reattached now (its turn may still run), not on the first look of a tab.
+  void opts.holder?.left().then((held) => {
+    for (const e of held) void findSession(e.key, true).then((s) => !s && console.error(`session ${e.key}: CLI ${e.pid} in the holder has no session here; the holder ends it after Idle close`));
+  });
   // A blocked worker_wait ends with a tool error instead of hanging until the CLI is gone.
   const idleCloseMs = opts.idleCloseMs ?? IDLE_CLOSE_MS;
   // ponytail: one scan per minute over all sessions; fine for tens of sessions.

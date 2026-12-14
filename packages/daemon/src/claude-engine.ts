@@ -55,6 +55,7 @@ import { gitDirty, runInlineClaude, type InlineBridge } from "./inline-claude.ts
 import { INLINE_BACKGROUND_TIMEOUT_MS, INLINE_TIMEOUT_MS, INLINE_ENDED_KEEP, INLINE_ENDED_KEEP_MS, type InlineHooks, type InlineProgress, type InlineResult, type InlineSpec, type InlineTaskOutput } from "./inline-types.ts";
 import type { Session, SessionOpts, SessionSettings } from "./session.ts";
 import { isVisualizeWrite } from "./visualize-write.ts";
+import type { HeldEntry } from "./cli-holder-proto.ts";
 
 /** The SDK types the rest of the daemon's session code names; session.ts imports them from here, never from the SDK. */
 /** A running background inline run (GH-1075). */
@@ -126,6 +127,12 @@ function turnOpen(m: SessionMessage) {
   if (m.type === "assistant") return stop_reason === "tool_use" || stop_reason == null;
   if (typeof content === "string") return !TURN_END.test(content);
   return !(Array.isArray(content) && content.some((b) => (b as { type?: unknown })?.type === "text" && TURN_END.test((b as { text?: string }).text ?? "")));
+}
+
+/** Whether a user message carries tool results (not a prompt). */
+function toolResults(m: SessionMessage) {
+  const content = (m.message as { content?: unknown } | undefined)?.content;
+  return Array.isArray(content) && content.some((b) => (b as { type?: unknown })?.type === "tool_result");
 }
 
 /** Text of a `<task-notification>` user message; "" for any other message. */
@@ -305,6 +312,8 @@ export class ClaudeSession implements EngineSession {
   private startSpan?: PerfSpanHandle;
   /** False until the first start(): the first query creates the transcript (sessionId), every later one resumes it. */
   private started: boolean;
+  /** The CLI a previous daemon left in the holder (restore): the next start() attaches to it instead of starting one. */
+  private reattach?: HeldEntry;
   /** The current query's CLI keeps every Bash command in the cwd (CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR). */
   private bashPinned = false;
   /** Born by a /clear hand-over and not prompted yet: its title is "New session" without reading its transcript. */
@@ -401,9 +410,15 @@ export class ClaudeSession implements EngineSession {
     // shares the adapter: a task notification after the resume finds a restored run.
     // Every message read is known, also those the restore left out (pruned orphan runs): a sync must not log them after all.
     for (const u of restored.read ?? []) this.known.add(u);
-    this.logTranscript(restored.history as SessionMessage[], this.adapter);
+    // A CLI of this session runs on in the holder (the daemon restarted under it): its turn window replays the cut turn as live messages, so the
+    // transcript's copy of those messages is left out (docs/spec.md "CLI holder").
+    const held = (this.reattach = this.opts.holder?.take(this.id));
+    // The prompt stays: its replayed echo logs nothing (receive()).
+    const window = new Set(held?.uuids);
+    const replayed = (m: SessionMessage) => window.has(m.uuid) && !(m.type === "user" && !toolResults(m));
+    this.logTranscript(held ? (restored.history as SessionMessage[]).filter((m) => !replayed(m)) : (restored.history as SessionMessage[]), this.adapter);
     // No query runs: a call or run without its end in the transcript (the CLI exited mid-run) is no longer running.
-    for (const part of this.adapter.endCalls()) this.session.emit(part);
+    if (!held) for (const part of this.adapter.endCalls()) this.session.emit(part);
     // A background inline run whose notice is not in the transcript ended with the daemon (GH-1075): stopped, and the model is told on the next prompt.
     // A close or /clear recorded its cause (`markInlineStopped`); without one the daemon stopped it.
     const stoppedDir = this.opts.subagentsDir?.(this.id, this.cwd);
@@ -412,7 +427,12 @@ export class ClaudeSession implements EngineSession {
       this.session.emit(reason ? { ...o.part, output: JSON.stringify(inlineOrphan(reason)) } : o.part);
       this.orphans.push({ id: o.id, title: o.title, ...(reason && { reason }) });
     }
-    this.session.setState("idle");
+    if (held) {
+      console.log(`session ${this.id}: reattached to CLI ${held.pid} (${held.state}${held.truncated ? ", window cut" : ""})`);
+      this.start(false);
+      // A pending permission request or question comes again from the CLI (initialize) and sets needs_input itself.
+      this.session.setState(held.state === "idle" ? "idle" : "running");
+    } else this.session.setState("idle");
     void this.refreshUsage();
   }
 
@@ -658,6 +678,8 @@ export class ClaudeSession implements EngineSession {
     const plugins = [this.opts.markdownStylePlugin?.(), this.opts.visualizePlugin?.()].filter((p): p is string => !!p).map((path) => ({ type: "local" as const, path }));
     // The account of this CLI: its env (below, cliEnv()) and its plan tracker come from the same settings, read here in one tick.
     const plan = this.opts.plan?.(this.cwd);
+    const attach = this.reattach;
+    this.reattach = undefined;
     const q = (this.query = (this.opts.query ?? sdkQuery)({
       prompt: this.input,
       options: {
@@ -703,6 +725,8 @@ export class ClaudeSession implements EngineSession {
         ...(agent && { agent }),
         // E2E harness only: a fake CLI (packages/e2e/support/fake-claude-cli.mjs) for what the real one does only sometimes, e.g. a prompt suggestion.
         ...(process.env.CLAUDE_UI_E2E_CLAUDE_CLI && { pathToClaudeCodeExecutable: process.env.CLAUDE_UI_E2E_CLAUDE_CLI }),
+        // The CLI runs under the holder and outlives a daemon restart; a reattach connects to the CLI already running.
+        ...(this.opts.holder && { spawnClaudeCodeProcess: this.opts.holder.spawner(this.id, attach) }),
       },
     }));
     if (plan) this.trackers.set(q, plan);

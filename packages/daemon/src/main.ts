@@ -40,6 +40,7 @@ import { configDir, loadDaemonId, loadToken, pairingUrl } from "./token.ts";
 import { defaultUploadsDir } from "./uploads.ts";
 import { installVersion, latestNewer, parseRegistry, pruneVersions, versionsDir } from "./update.ts";
 import { createBuildInfo } from "./build-info.ts";
+import { CLOSE_ALL_WAIT_MS, createHolderClient } from "./cli-holder-client.ts";
 
 // Set by the bridge of another Hub's attach (ADR 0009); not inherited by the children of this Hub.
 const startedBy = process.env.CLAUDE_UI_STARTED_BY === "attach" ? ("attach" as const) : undefined;
@@ -50,7 +51,7 @@ const argv = process.argv.slice(2);
 const cli = parseCli(argv, process.env, homedir(), isDaemonRun(argv) && !startedBy ? appSettings.get().launcher : undefined);
 // The exit line is for a daemon's log; a client command, update, help or a usage error prints only its own output.
 logExit(process, (line) => cli.kind === "run" && console.error(line));
-let cleanup = () => {};
+let cleanup: () => void | Promise<unknown> = () => {};
 exitOnSignal(process, () => cleanup());
 
 const realOr = (p: string) => {
@@ -214,11 +215,15 @@ const ts = tailscale ? await tailscalePreflight({ port, platform: process.platfo
 // Exit 2 (setup error): the launcher must not read it as a broken release and fall back to an older version.
 if (ts && "error" in ts) (console.error(`claude-ui: ${ts.error}`), process.exit(2));
 if (ts) hostname = ts.hostname;
-cleanup = () => sides?.close();
+// The CLI holder (docs/spec.md "CLI holder"): Claude CLIs outlive a crash, kill or update restart of this daemon. CLAUDE_UI_HOLDER=0: CLIs are children, as before.
+const holder = process.env.CLAUDE_UI_HOLDER === "0" ? undefined : createHolderClient({ dir: configDir(), build: version, idleCloseMinutes });
+// A quit (Ctrl+C, terminal closed, SIGTERM) ends the CLIs too; an update restart (exit 75) and a crash leave them to the next daemon.
+cleanup = () => (sides?.close(), holder?.closeAll());
 // Windows does not end children with their parent: a killed npm/tsx/launcher would leave this daemon, its wsl.exe and the WSL side running.
 if (process.platform === "win32")
   readProcessTable().then((t) => {
-    const stopWatch = watchChain(wrapperChain(t, process.pid), (a) => (console.error(`claude-ui daemon: ${a.name} ${a.pid} that started it ended; stopping`), cleanup(), process.exit(129)), { log: console.error });
+    const quit = () => void Promise.race([Promise.resolve(cleanup()).catch(() => {}), new Promise((r) => setTimeout(r, CLOSE_ALL_WAIT_MS * 2))]).then(() => process.exit(129));
+    const stopWatch = watchChain(wrapperChain(t, process.pid), (a) => (console.error(`claude-ui daemon: ${a.name} ${a.pid} that started it ended; stopping`), quit()), { log: console.error });
     if (stopWatch) process.on("exit", stopWatch);
   }, () => {});
 const hostnames = [...(hostname ? [hostname] : []), ...lanIps];
@@ -244,7 +249,7 @@ const wslInterop = () => {
   }
 };
 const openExternal = { ...(isWsl && wslInterop() && { winPath: async (p: string) => (await exec("wslpath", ["-w", p])).stdout.trim() }), run: process.env.CLAUDE_UI_OPEN_LOG ? logOpen(process.env.CLAUDE_UI_OPEN_LOG) : spawnOpen, editors: () => detectEditors({ platform: process.platform, env: process.env, exists: existsSync, home: homedir() }) };
-const server = createDaemon({ daemonId, openExternal, shortcut, addonsDir: configDir(), webRoot, token, roots, push, keepAwake, onRunning: (on) => attachRunning(on), watchSleep: {}, allowBypass, idleCloseMs: idleCloseMinutes * 60_000, ...state, hostnames, sides, update, buildInfo, desktopForcedOff: osNotify === false, attached: !!startedBy, warmUp: true });
+const server = createDaemon({ daemonId, openExternal, shortcut, addonsDir: configDir(), webRoot, token, roots, push, keepAwake, onRunning: (on) => attachRunning(on), watchSleep: {}, allowBypass, idleCloseMs: idleCloseMinutes * 60_000, holder, ...state, hostnames, sides, update, buildInfo, desktopForcedOff: osNotify === false, attached: !!startedBy, warmUp: true });
 // The attach server (ADR 0009): every POSIX Hub accepts attaching Hubs on a Unix socket (mode 0600, same user). A Hub started by an attach also
 // records its install folder in `.live` (the install sweep keeps it) and ends after its Grace period.
 const attachSock = process.platform === "win32" ? undefined : attachSocketPath(process.env, configDir());
@@ -305,7 +310,7 @@ server.listen(port, lan ? "0.0.0.0" : "127.0.0.1", async () => {
       process.on("exit", serve.stop);
     } else console.log(`Tailscale: uses the existing tailscale serve config for https://${hostname} (stays after exit)`);
   }
-  if (launched && version !== "dev") pruneVersions(versionsDir(), version);
+  if (launched && version !== "dev") pruneVersions(versionsDir(), version, holder?.liveBuilds());
   // The QR (for a phone) gets the first non-loopback URL.
   const urls = [...(hostname ? [`https://${hostname}`] : []), ...lanIps.map((ip) => `http://${ip}:${actual}`), `http://127.0.0.1:${actual}`].map((u) => pairingUrl(u, token));
   // The pairing URLs are the one place the token is printed; keep it out of every other log line.

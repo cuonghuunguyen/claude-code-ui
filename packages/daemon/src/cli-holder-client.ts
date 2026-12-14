@@ -1,0 +1,335 @@
+// The daemon's side of the CLI holder (docs/spec.md "CLI holder", ADR 0017): starts the holder, spawns Claude CLIs through it, reattaches to the
+// CLIs a previous daemon left there, and ends them on quit. Without a working holder a CLI starts as the daemon's own child, as before.
+import { spawn as spawnChild, type ChildProcess } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { EventEmitter } from "node:events";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { connect as netConnect, type Socket } from "node:net";
+import { join } from "node:path";
+import { PassThrough, Writable } from "node:stream";
+import { fileURLToPath } from "node:url";
+import type { SpawnedProcess, SpawnOptions } from "@anthropic-ai/claude-agent-sdk";
+import { EOF_LINE, EXIT_PREFIX, HOLDER_FILE, HOLDER_SCHEMA, holderFile, killLine, type HeldEntry, type HolderOp, type HolderRecord, type Ready } from "./cli-holder-proto.ts";
+
+/** The tool result of a daemon tool call the CLI sent before the daemon restarted: its result is lost, and it is not run again (no second worker, no second inline run). */
+export const LOST_CALL = "claude-ui restarted while this call ran; its result is lost. Check the state and call again if still needed.";
+const HOLDER_START_MS = 5000;
+/** How long a quit waits for the holder's closeAll answer. */
+export const CLOSE_ALL_WAIT_MS = 500;
+
+const pidAlive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "EPERM";
+  }
+};
+
+const readRecord = (file: string): HolderRecord | undefined => {
+  try {
+    const r = JSON.parse(readFileSync(file, "utf8"));
+    return r && typeof r.socket === "string" && typeof r.token === "string" && Number.isInteger(r.pid) ? r : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+/** The command line that starts the holder: dist/cli-holder.js next to the bundle, else the source entry under type stripping. */
+export function holderCommand(): string[] {
+  const built = fileURLToPath(new URL("./cli-holder.js", import.meta.url));
+  if (existsSync(built)) return [built];
+  return ["--experimental-strip-types", "--no-warnings", fileURLToPath(new URL("./cli-holder-main.ts", import.meta.url))];
+}
+
+type Conn = { sock: Socket; ready: Ready; rest: string };
+
+/** Opens a connection to the holder of `rec` with `op`; resolves with its answer line and what came after it. */
+function open(rec: HolderRecord, op: HolderOp, connect: (p: string) => Socket): Promise<Conn> {
+  return new Promise((resolve, reject) => {
+    const sock = connect(rec.socket);
+    let buf = "";
+    const fail = (e: Error) => (sock.destroy(), reject(e));
+    const onData = (d: Buffer) => {
+      buf += d.toString("utf8");
+      const i = buf.indexOf("\n");
+      if (i < 0) return;
+      sock.off("data", onData);
+      sock.off("error", fail);
+      sock.off("close", closed);
+      sock.pause();
+      try {
+        resolve({ sock, ready: JSON.parse(buf.slice(0, i)), rest: buf.slice(i + 1) });
+      } catch (e) {
+        fail(e as Error);
+      }
+    };
+    const closed = () => reject(new Error("holder closed the connection"));
+    sock.on("data", onData);
+    sock.once("error", fail);
+    sock.once("close", closed);
+    sock.once("connect", () => sock.write(`${JSON.stringify({ hello: { schema: HOLDER_SCHEMA, token: rec.token }, ...op })}\n`));
+  });
+}
+
+export type HolderClientOpts = {
+  dir: string;
+  build: string;
+  /** Daemon Idle close (minutes, 0 = never): an unattached CLI's Grace. */
+  idleCloseMinutes: number;
+  log?: (line: string) => void;
+  /** Tests: the holder's command line (default holderCommand()) and its extra env. */
+  command?: string[];
+  env?: NodeJS.ProcessEnv;
+  connect?: (path: string) => Socket;
+};
+
+export type HolderClient = ReturnType<typeof createHolderClient>;
+
+export function createHolderClient(o: HolderClientOpts) {
+  const log = o.log ?? console.error;
+  const connect = o.connect ?? ((p: string) => netConnect(p));
+  let starting: Promise<HolderRecord> | undefined;
+  /** CLIs the previous daemon left, from the boot `list`, by session id; taken by the session's restore. */
+  const left = new Map<string, HeldEntry & { rec: HolderRecord }>();
+  let warned = false;
+
+  const reachable = async (rec: HolderRecord) => {
+    if (!pidAlive(rec.pid)) return false;
+    try {
+      const c = await open(rec, { op: "list" }, connect);
+      c.sock.destroy();
+      return !!c.ready.list;
+    } catch {
+      return false;
+    }
+  };
+
+  /** The holder of this build and schema: the running one, else a new one (detached, outlives this daemon). */
+  const holder = (): Promise<HolderRecord> =>
+    (starting ??= (async () => {
+      const file = holderFile(o.dir, o.build, HOLDER_SCHEMA[1]);
+      const cur = readRecord(file);
+      if (cur && (await reachable(cur))) return cur;
+      const token = randomBytes(32).toString("base64url");
+      const child = spawnChild(process.execPath, [...(o.command ?? holderCommand()), o.dir, o.build], { detached: true, stdio: "ignore", windowsHide: true, env: { ...process.env, ...o.env, CLAUDE_UI_HOLDER_TOKEN: token } });
+      child.on("error", () => {});
+      child.unref();
+      const t0 = Date.now();
+      while (Date.now() - t0 < HOLDER_START_MS) {
+        await new Promise((r) => setTimeout(r, 50));
+        const rec = readRecord(file);
+        if (rec?.token === token && (await reachable(rec))) return rec;
+        // Another daemon's holder won the socket (it wrote its own record): use it.
+        if (rec && rec.token !== token && (await reachable(rec))) return rec;
+      }
+      throw new Error(`the CLI holder did not start within ${HOLDER_START_MS} ms`);
+    })()).catch((e) => {
+      starting = undefined;
+      throw e;
+    }).then((rec) => {
+      // A holder exits when it holds nothing: the next spawn checks again.
+      starting = undefined;
+      return rec;
+    });
+
+  /** Every holder record in the config dir (any schema). */
+  const records = () => {
+    let names: string[] = [];
+    try {
+      names = readdirSync(o.dir);
+    } catch {}
+    return names.flatMap((n) => (HOLDER_FILE.test(n) ? [readRecord(join(o.dir, n))].filter((r): r is HolderRecord => !!r && pidAlive(r.pid)) : []));
+  };
+
+  /** Boot: the CLIs the holders here keep. A holder whose schema this daemon cannot drive gets closeAll (its turns end; the transcripts resume them). */
+  const list = async (): Promise<HeldEntry[]> => {
+    const out: HeldEntry[] = [];
+    for (const rec of records()) {
+      try {
+        const c = await open(rec, { op: "list" }, connect);
+        c.sock.destroy();
+        if (!c.ready.list) {
+          log(`CLI holder ${rec.pid} speaks schema ${JSON.stringify(c.ready.ready?.schema)}: its CLIs are ended`);
+          await closeOne(rec);
+          continue;
+        }
+        for (const e of c.ready.list) {
+          left.set(e.key, { ...e, rec });
+          out.push(e);
+        }
+      } catch (e) {
+        log(`CLI holder ${rec.pid}: list failed: ${(e as Error).message}`);
+      }
+    }
+    return out;
+  };
+  const listed = list();
+
+  const closeOne = (rec: HolderRecord) =>
+    Promise.race([open(rec, { op: "closeAll" }, connect).then((c) => void c.sock.destroy(), () => {}), new Promise<void>((r) => setTimeout(r, CLOSE_ALL_WAIT_MS).unref())]);
+
+  return {
+    /** Resolves once the boot list is read: a restore waits for it, so a session the holder keeps is reattached, never started twice. */
+    ready: listed.then(() => {}, () => {}),
+    /** The CLIs the boot list found. */
+    left: async () => (await listed.catch(() => [])),
+    /** The held CLI of session `id` (once): its restore reattaches to it. */
+    take(id: string): HeldEntry | undefined {
+      const e = left.get(id);
+      left.delete(id);
+      return e;
+    },
+    /** `spawnClaudeCodeProcess` of a session's query. `attach`: the CLI the holder keeps for `key` (a reattach); else a new CLI. */
+    spawner(key: string, attach?: HeldEntry & { rec?: HolderRecord }) {
+      return (s: SpawnOptions): SpawnedProcess => {
+        const rec = attach && "rec" in attach ? attach.rec : undefined;
+        const op: HolderOp = attach ? { op: "attach", key } : { op: "spawn", key, command: s.command, args: s.args, cwd: s.cwd, env: s.env, idleCloseMinutes: o.idleCloseMinutes };
+        const p = new HeldProcess(!!attach);
+        (rec ? Promise.resolve(rec) : holder())
+          .then((r) => open(r, op, connect))
+          .then(
+            (c) => {
+              if (c.ready.ok) return p.bind(c);
+              c.sock.destroy();
+              if (attach) return p.gone();
+              throw new Error(c.ready.error ?? "the CLI holder speaks another schema");
+            },
+            (e: Error) => {
+              if (attach) return p.gone();
+              throw e;
+            },
+          )
+          .catch((e: Error) => {
+            if (!warned) (warned = true), log(`CLI holder unavailable (${e.message}): Claude CLIs run as children of the daemon and end with it`);
+            p.local(s);
+          });
+        return p;
+      };
+    },
+    /** Quit: every holder here ends its CLIs (stdin EOF). Waits for the answers, at most CLOSE_ALL_WAIT_MS. */
+    closeAll: () => Promise.all(records().map(closeOne)).then(() => {}),
+    /** Builds a live holder runs (an update keeps its install). */
+    liveBuilds: () => records().map((r) => r.build),
+  };
+}
+
+/** A CLI the holder runs (or, without a holder, a child of the daemon), as the SDK's SpawnedProcess. */
+class HeldProcess extends EventEmitter implements SpawnedProcess {
+  readonly stdout = new PassThrough();
+  readonly stdin: Writable;
+  killed = false;
+  exitCode: number | null = null;
+  signalCode: NodeJS.Signals | null = null;
+  private sock?: Socket;
+  private child?: ChildProcess;
+  private pending: Buffer[] = [];
+  private ended = false;
+  private done = false;
+
+  constructor(private readonly attach: boolean) {
+    super();
+    this.stdin = new Writable({
+      write: (chunk: Buffer, _enc, cb) => {
+        if (this.sock) return void this.sock.write(chunk, () => cb());
+        if (this.child) return void this.child.stdin!.write(chunk, () => cb());
+        this.pending.push(Buffer.from(chunk));
+        cb();
+      },
+      final: (cb) => {
+        this.ended = true;
+        if (this.sock) this.sock.write(`${EOF_LINE}\n`);
+        this.child?.stdin?.end();
+        cb();
+      },
+    });
+  }
+
+  /** Connected: replay lines (a reattach answers the daemon tool calls in them), then the CLI's stdout. */
+  bind(c: Conn) {
+    const sock = (this.sock = c.sock);
+    let replay = c.ready.replay ?? 0;
+    for (const b of this.pending.splice(0)) sock.write(b);
+    if (this.ended) sock.write(`${EOF_LINE}\n`);
+    if (this.killed) sock.write(`${killLine("SIGTERM")}\n`);
+    let buf = c.rest;
+    let exit: { code: number | null; signal: NodeJS.Signals | null } | undefined;
+    const lines = () => {
+      let i;
+      while ((i = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, i);
+        buf = buf.slice(i + 1);
+        if (line.startsWith(EXIT_PREFIX)) {
+          try {
+            exit = JSON.parse(line);
+          } catch {}
+          continue;
+        }
+        if (replay > 0) {
+          replay--;
+          const lost = this.attach && lostCall(line);
+          if (lost) {
+            sock.write(`${lost}\n`);
+            continue;
+          }
+        }
+        this.stdout.write(`${line}\n`);
+      }
+    };
+    lines();
+    sock.on("data", (d: Buffer) => ((buf += d.toString("utf8")), lines()));
+    sock.on("error", () => {});
+    // No exit line: the holder died; the CLI went with its pipes.
+    sock.on("close", () => this.exited(exit?.code ?? (exit ? null : 1), exit?.signal ?? null));
+    sock.resume();
+  }
+
+  /** The CLI to reattach to ended before the attach: the query ends at once (the transcript has the turn). */
+  gone() {
+    this.exited(1, null);
+  }
+
+  /** No holder: the CLI runs as the daemon's own child, as before the holder. */
+  local(s: SpawnOptions) {
+    const child = (this.child = spawnChild(s.command, s.args, { cwd: s.cwd, env: s.env as NodeJS.ProcessEnv, stdio: ["pipe", "pipe", "ignore"], windowsHide: true }));
+    child.stdout!.pipe(this.stdout, { end: false });
+    child.stdin!.on("error", () => {});
+    for (const b of this.pending.splice(0)) child.stdin!.write(b);
+    if (this.ended) child.stdin!.end();
+    if (this.killed) child.kill("SIGTERM");
+    child.on("error", (e) => this.emit("error", e));
+    child.on("exit", (code, signal) => this.exited(code, signal));
+  }
+
+  kill(signal: NodeJS.Signals) {
+    this.killed = true;
+    if (this.sock && !this.sock.destroyed) this.sock.write(`${killLine(signal)}\n`);
+    this.child?.kill(signal);
+    return true;
+  }
+
+  private exited(code: number | null, signal: NodeJS.Signals | null) {
+    if (this.done) return;
+    this.done = true;
+    this.exitCode = code ?? (signal ? null : 0);
+    this.signalCode = signal;
+    this.stdout.end();
+    this.sock?.destroy();
+    setImmediate(() => this.emit("exit", this.exitCode, signal));
+  }
+}
+
+/** The control_response that answers a replayed daemon tool call (`mcp_message` `tools/call`) with LOST_CALL; undefined for any other line. */
+export function lostCall(line: string): string | undefined {
+  if (!line.includes('"mcp_message"')) return undefined;
+  let m: { type?: unknown; request_id?: unknown; request?: { subtype?: unknown; message?: { method?: unknown; id?: unknown } } };
+  try {
+    m = JSON.parse(line);
+  } catch {
+    return undefined;
+  }
+  if (m.type !== "control_request" || m.request?.subtype !== "mcp_message" || m.request.message?.method !== "tools/call") return undefined;
+  const result = { content: [{ type: "text", text: LOST_CALL }], isError: true };
+  return JSON.stringify({ type: "control_response", response: { subtype: "success", request_id: m.request_id, response: { mcp_response: { jsonrpc: "2.0", id: m.request.message.id, result } } } });
+}
+

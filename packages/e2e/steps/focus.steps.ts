@@ -2,7 +2,7 @@
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { expect, type Page } from "@playwright/test";
+import { expect, type Page, type TestInfo } from "@playwright/test";
 import { freePort, ownerPorts, startDaemon, type Daemon } from "../support/daemon.ts";
 import { openApp, openProject, prepareHaikuSession } from "../support/flow.ts";
 import { projectsRoot, runDir, slug, testSlugs } from "../support/paths.ts";
@@ -40,6 +40,8 @@ Then("the Focus detail has a Question card", async ({ page }) => {
 // prompt suggestion after the turn, the way the real CLI does. No model call.
 const FAKE_CLI = fileURLToPath(new URL("../support/fake-claude-cli.mjs", import.meta.url));
 let fake: { daemon: Daemon; gate: string; project: string } | undefined;
+/** The fake-CLI daemon of the running scenario (holder.steps.ts). */
+export const fakeRun = () => fake;
 
 After(async () => {
   await fake?.daemon.stop();
@@ -48,6 +50,15 @@ After(async () => {
 });
 
 Given("the app is open on a daemon whose Claude sessions run the fake CLI", async ({ page, $testInfo }) => {
+  await openOnFake(page, $testInfo);
+});
+
+// The CLI holder scenarios: the fake CLI writes its transcript into a Claude config folder of the run (never ~/.claude), so a restarted daemon finds the session.
+Given("the app is open on a daemon whose Claude sessions run the fake CLI with a transcript", async ({ page, $testInfo }) => {
+  await openOnFake(page, $testInfo, { CLAUDE_CONFIG_DIR: join(runDir(), `claude-config-w${$testInfo.workerIndex}`), FAKE_CLAUDE_TRANSCRIPT: "1" });
+});
+
+async function openOnFake(page: Page, $testInfo: TestInfo, env: NodeJS.ProcessEnv = {}) {
   const run = runDir();
   // Not the `project` fixture: it starts the worker daemon. The same project settings: a write asks first.
   const { feature, scenario } = testSlugs($testInfo);
@@ -57,11 +68,12 @@ Given("the app is open on a daemon whose Claude sessions run the fake CLI", asyn
   writeFileSync(join(path, ".claude", "settings.json"), JSON.stringify({ permissions: { defaultMode: "default" } }, null, 2));
   const gate = join(run, `fake-claude-gate-w${$testInfo.workerIndex}`);
   mkdirSync(gate, { recursive: true });
-  const daemon = await startDaemon(run, 3000 + $testInfo.workerIndex, { port: await freePort(ownerPorts(), ""), env: { CLAUDE_UI_E2E_CLAUDE_CLI: FAKE_CLI, FAKE_CLAUDE_GATE: gate } });
+  // E2E_FAKE_PORT: a fixed port for this daemon (a run limited to given ports); else any free one.
+  const daemon = await startDaemon(run, 3000 + $testInfo.workerIndex, { port: await freePort(ownerPorts(), process.env.E2E_FAKE_PORT ?? ""), env: { CLAUDE_UI_E2E_CLAUDE_CLI: FAKE_CLI, FAKE_CLAUDE_GATE: gate, ...env } });
   fake = { daemon, gate, project };
   await openApp(page, daemon);
   await openProject(page, path);
-});
+}
 
 Given("I start a new Haiku session on the fake CLI", async ({ page }) => {
   await prepareHaikuSession(page, fake!.project);

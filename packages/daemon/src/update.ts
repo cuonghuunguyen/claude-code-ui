@@ -47,9 +47,9 @@ export function installedVersions(dir: string): string[] {
 
 /**
  * After a successful start of `current`: removes the version dirs older than the newest one older than `current` (kept as the
- * previous). Newer versions, `.partial` installs (maybe of another daemon) and other names stay.
+ * previous). Newer versions, `.partial` installs (maybe of another daemon), the versions in `keep` (a live CLI holder runs them) and other names stay.
  */
-export function pruneVersions(dir: string, current: string) {
+export function pruneVersions(dir: string, current: string, keep: readonly string[] = []) {
   let names: string[];
   try {
     names = readdirSync(dir);
@@ -58,7 +58,7 @@ export function pruneVersions(dir: string, current: string) {
   }
   const previous = names.filter((v) => isVersion(v) && compareVersions(v, current) < 0).sort((a, b) => compareVersions(b, a))[0];
   if (!previous) return;
-  for (const n of names) if (isVersion(n) && compareVersions(n, previous) < 0) rmSync(join(dir, n), { recursive: true, force: true });
+  for (const n of names) if (isVersion(n) && compareVersions(n, previous) < 0 && !keep.includes(n)) rmSync(join(dir, n), { recursive: true, force: true });
 }
 
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);

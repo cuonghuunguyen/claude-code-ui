@@ -200,6 +200,49 @@ describe("Session", () => {
     expect(s.info().state).toBe("error");
   });
 
+  it("reattaches to the CLI the holder kept: the cut turn comes from its window once, runs on, and a redelivered permission request is one card", { tags: ["contract"] }, async () => {
+    const id = randomUUID();
+    // The daemon restarted mid-turn: the transcript has the second turn's prompt and its first reply; the holder's window replays them live.
+    const second = (history as { uuid: string; type: string }[]).slice(history.findIndex((m) => (m as { uuid: string }).uuid === "u2"));
+    const windowUuids = second.map((m) => m.uuid);
+    const spawns: unknown[] = [];
+    let answer!: (r: unknown) => void;
+    const holder = {
+      take: (key: string) => (key === id ? { key, pid: 42, build: "b", state: "running", background: false, attached: false, windowStart: 0, uuids: windowUuids, truncated: false } : undefined),
+      spawner: (_key: string, attach: unknown) => (spawns.push(attach), () => ({})),
+    };
+    const query = ({ options }: { options: Options }) =>
+      Object.assign(
+        (async function* () {
+          yield { type: "user", uuid: "u2", session_id: id, isReplay: true, parent_tool_use_id: null, message: { role: "user", content: "second" } };
+          for (const m of second.slice(1)) yield m;
+          const call = { type: "assistant", uuid: "a-w", session_id: id, parent_tool_use_id: null, message: { id: "msg_w", content: [{ type: "tool_use", id: "tw", name: "Write", input: { file_path: "/tmp/x", content: "x" } }] } };
+          yield call;
+          // Redelivered from the initialize answer of the running CLI.
+          await options.canUseTool!("Write", { file_path: "/tmp/x", content: "x" }, { signal: new AbortController().signal, toolUseID: "tw", requestId: "r1" } as never).then(answer);
+          yield { type: "result", subtype: "success", uuid: "r", session_id: id, is_error: false, result: "", usage: {}, modelUsage: {}, total_cost_usd: 0, duration_ms: 1, duration_api_ms: 1, num_turns: 1, permission_denials: [] };
+        })(),
+        { supportedCommands: async () => [], close: () => {}, setPermissionMode: async () => {} },
+      );
+    const answered = new Promise((r) => (answer = r));
+    const s = Session.restore(id, "/tmp", history, { query: query as never, holder: holder as never });
+    const events: Event[] = [];
+    s.subscribe(0, (e) => events.push(e));
+    expect(spawns).toHaveLength(1);
+    expect(spawns[0]).toMatchObject({ pid: 42 });
+    await until(events, (e) => e.part.type === "permission_request");
+    const parts = events.map((e) => e.part);
+    expect(parts.filter((p) => p.type === "user_text").map((p) => p.type === "user_text" && p.text)).toEqual(["first", "second"]);
+    // The second turn's replies once: the transcript's copy was left out.
+    expect(parts.filter((p) => p.type === "assistant_text").length).toBe(2);
+    expect(parts.filter((p) => p.type === "permission_request")).toHaveLength(1);
+    expect(s.info().state).toBe("needs_input");
+    const req = parts.find((p) => p.type === "permission_request")! as { requestId: string };
+    s.respond(req.requestId, { decision: "allow" });
+    await answered;
+    await until(events, (e) => e.part.type === "session_state" && e.part.state === "idle");
+  });
+
   it("rebuilds history from the transcript and resumes with the same ID on the first prompt", async () => {
     const id = "0b5f1d5e-8a8e-4c9b-9f5e-3c1f2a4b5c6d";
     const before = calls.length;

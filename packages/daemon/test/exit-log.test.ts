@@ -40,6 +40,16 @@ describe.skipIf(process.platform === "win32")("exitOnSignal", () => {
     expect(status).toBe(code);
     expect(err).toMatch(new RegExp(`cleanup\\n.*exit, code ${code}`));
   });
+
+  it("waits for an async cleanup (the CLI holder ends the CLIs on quit), at most waitMs", async () => {
+    const f = join(dir, `${Math.random()}.ts`);
+    writeFileSync(f, `import { exitOnSignal } from ${JSON.stringify(src("exit-log.ts"))};\nexitOnSignal(process, () => new Promise((r) => setTimeout(() => (console.error("closed"), r(undefined)), 100)), 2000);\nsetInterval(() => {}, 1000);\nconsole.error("ready");`);
+    const child = spawn(process.execPath, [f], { stdio: ["ignore", "ignore", "pipe"] });
+    let err = "";
+    child.stderr.on("data", (d) => ((err += d), err.includes("ready") && !child.killed && child.kill("SIGTERM")));
+    expect(await new Promise((r) => child.on("exit", r))).toBe(143);
+    expect(err).toContain("closed");
+  });
 });
 
 describe("runCli stdin", () => {

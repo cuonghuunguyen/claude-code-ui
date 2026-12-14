@@ -1,0 +1,112 @@
+// @module-tag contract
+// The CLI holder's turn window (docs/spec.md "CLI holder"): what a reattaching daemon gets replayed, and the state the holder's Grace reads.
+import { describe, expect, it } from "vitest";
+import { TurnWindow } from "../src/cli-holder-window.ts";
+
+const j = (m: unknown) => JSON.stringify(m);
+const init = j({ type: "system", subtype: "init", uuid: "i1", session_id: "s" });
+const prompt = (uuid = "p1") => j({ type: "user", uuid, message: { role: "user", content: "hi" } });
+const echo = (uuid = "p1") => j({ type: "user", uuid, isReplay: true, message: { role: "user", content: "hi" } });
+const assistant = (uuid: string, id = "m1") => j({ type: "assistant", uuid, message: { id, content: [] } });
+const delta = (id = "m1") => j({ type: "stream_event", uuid: `se-${Math.random()}`, event: { type: "content_block_delta" }, message_id: id });
+const start = (id = "m1") => j({ type: "stream_event", uuid: `ss-${id}`, event: { type: "message_start", message: { id } } });
+const result = j({ type: "result", subtype: "success", uuid: "r1" });
+const req = (id: string, subtype: string, extra: object = {}) => j({ type: "control_request", request_id: id, request: { subtype, ...extra } });
+const answer = (id: string) => j({ type: "control_response", response: { subtype: "success", request_id: id, response: {} } });
+
+describe("turn window", () => {
+  it("replays the kept init line and the lines since the last result; a result starts a new window", () => {
+    const w = new TurnWindow();
+    w.out(init);
+    w.in(prompt());
+    w.out(echo());
+    w.out(assistant("a1"));
+    w.out(result);
+    expect(w.replay()).toEqual([init]);
+    w.in(prompt("p2"));
+    w.out(echo("p2"));
+    w.out(assistant("a2"));
+    expect(w.replay()).toEqual([init, echo("p2"), assistant("a2")]);
+    expect(w.info().uuids).toEqual(["p2", "a2"]);
+  });
+
+  it("drops control responses and the requests the daemon answered; keeps an unanswered daemon MCP call", () => {
+    const w = new TurnWindow();
+    w.out(answer("d1"));
+    w.out(req("c1", "mcp_message", { server_name: "claude-ui" }));
+    w.in(answer("c1"));
+    w.out(req("c2", "mcp_message", { server_name: "claude-ui" }));
+    expect(w.replay()).toEqual([req("c2", "mcp_message", { server_name: "claude-ui" })]);
+  });
+
+  it("drops unanswered permission, dialog and hook requests: a new initialize redelivers or resolves them", () => {
+    const w = new TurnWindow();
+    w.out(req("c1", "can_use_tool"));
+    w.out(req("c2", "request_user_dialog"));
+    w.out(req("c3", "hook_callback"));
+    expect(w.replay()).toEqual([]);
+    expect(w.info().state).toBe("waiting");
+  });
+
+  it("drops the stream events of a message once its complete assistant line came", () => {
+    const w = new TurnWindow();
+    w.out(start("m1"));
+    w.out(delta("m1"));
+    w.out(assistant("a1", "m1"));
+    w.out(start("m2"));
+    const d2 = delta("m2");
+    w.out(d2);
+    expect(w.replay()).toEqual([assistant("a1", "m1"), start("m2"), d2]);
+  });
+
+  it("drops the oldest lines past its cap and reports the cut", () => {
+    const w = new TurnWindow(200);
+    for (let i = 0; i < 10; i++) w.out(assistant(`a${i}`, `m${i}`));
+    const info = w.info();
+    expect(info.truncated).toBe(true);
+    expect(w.replay().join("").length).toBeLessThanOrEqual(200);
+    expect(info.uuids.at(-1)).toBe("a9");
+  });
+
+  it("tracks running, waiting and idle, and a live background task", () => {
+    const w = new TurnWindow();
+    expect(w.info().state).toBe("idle");
+    w.in(prompt());
+    expect(w.info().state).toBe("running");
+    w.out(req("c1", "can_use_tool"));
+    expect(w.info().state).toBe("waiting");
+    w.in(answer("c1"));
+    expect(w.info().state).toBe("running");
+    w.out(j({ type: "system", subtype: "background_tasks_changed", tasks: [{ task_id: "t", task_type: "bash", description: "x" }] }));
+    w.out(result);
+    expect(w.info()).toMatchObject({ state: "idle", background: true });
+    w.out(j({ type: "system", subtype: "background_tasks_changed", tasks: [{ task_id: "w", task_type: "x", description: "watch", ambient: true }] }));
+    expect(w.info().background).toBe(false);
+    // A turn the CLI starts itself (a task notification): its stream marks it running.
+    w.out(assistant("a5", "m5"));
+    expect(w.info().state).toBe("running");
+  });
+
+  it("a shouldQuery false record starts no turn", () => {
+    const w = new TurnWindow();
+    w.in(j({ type: "user", uuid: "b1", shouldQuery: false, message: { role: "user", content: "<bash-input>ls</bash-input>" } }));
+    expect(w.info().state).toBe("idle");
+  });
+
+  it("Grace: an unattached idle CLI is due after the minutes; a running turn or background task holds it; 0 = never", () => {
+    const w = new TurnWindow();
+    const t0 = 1_000_000;
+    w.detached(t0);
+    expect(w.graceDue(t0 + 9 * 60_000, 10)).toBe(false);
+    expect(w.graceDue(t0 + 10 * 60_000, 10)).toBe(true);
+    expect(w.graceDue(t0 + 99 * 60_000, 0)).toBe(false);
+    w.in(prompt());
+    expect(w.graceDue(t0 + 99 * 60_000, 10)).toBe(false);
+    // The turn ends while unattached: the count starts at its end.
+    w.out(result, t0 + 50 * 60_000);
+    expect(w.graceDue(t0 + 55 * 60_000, 10)).toBe(false);
+    expect(w.graceDue(t0 + 60 * 60_000, 10)).toBe(true);
+    w.attached();
+    expect(w.graceDue(t0 + 999 * 60_000, 10)).toBe(false);
+  });
+});
