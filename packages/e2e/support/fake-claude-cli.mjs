@@ -4,12 +4,11 @@
 // A prompt: echo (replay-user-messages), system init, then the turn waits until the file FAKE_CLAUDE_GATE/next exists. The scenario writes it: its
 // text is the prompt suggestion the CLI sends after the turn (assistant reply "Done.", result). Every control request is answered: initialize with
 // empty lists, get_context_usage with an error (the daemon logs it), the rest with success.
-// A transcript (GH-1222, Discuss on a Side): every turn appends its user and assistant rows to <config dir>/projects/<project folder>/<session id>.jsonl, so the
+// A transcript (GH-1222, Discuss on a Side): with CLAUDE_CONFIG_DIR set (a test-owned folder; unset: nothing is written) every turn appends its user and assistant rows to <config dir>/projects/<project folder>/<session id>.jsonl, so the
 // daemon's SDK-side fork (forkSession) and history reads work. `--resume <id> --fork-session` starts a new session id with the history of <id> copied.
 // Without FAKE_CLAUDE_GATE a turn does not wait and sends no suggestion.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 
@@ -29,7 +28,8 @@ const arg = (name) => {
 };
 const forking = args.includes("--fork-session") && arg("--resume") !== undefined;
 const sessionId = arg("--session-id") ?? (forking ? randomUUID() : arg("--resume")) ?? randomUUID();
-const transcriptDir = join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "projects", projectFolder(process.cwd()));
+const configDir = process.env.CLAUDE_CONFIG_DIR; // test-owned; unset: nothing is written (never the real ~/.claude)
+const transcriptDir = join(configDir ?? ".", "projects", projectFolder(process.cwd()));
 const transcript = (id) => join(transcriptDir, `${id}.jsonl`);
 let lastUuid = null; // the chain tail: the parentUuid of the next row
 let mode = arg("--permission-mode") ?? "default";
@@ -52,7 +52,7 @@ const textOf = (user) => {
   return typeof c === "string" ? c : Array.isArray(c) ? c.map((b) => b.text ?? "").join("\n") : "";
 };
 
-const persist = !args.includes("--no-session-persistence");
+const persist = !!configDir && !args.includes("--no-session-persistence");
 /** Appends a chain row to the transcript. */
 function record(row) {
   if (!persist) return;
