@@ -26,12 +26,18 @@ export const blockReason = (c: BlockCategory) => `[${c.name}]`;
 export class BlockHold {
   private readonly held = new Map<string, { ocSession: string; carry: (first: boolean) => void | Promise<void> }>();
   private readonly replies = new Map<string, Set<Promise<unknown>>>();
-  has = (id: string) => this.held.has(id);
-  ids = () => [...this.held.keys()];
+  /** Sessions where a sibling was rejected: OpenCode's cascade settled their held blocks already. */
+  private readonly cascaded = new Set<string>();
+  /** A non-block reject of `ocSession` was sent: its held blocks are rejected by OpenCode too. */
+  rejectedBy = (ocSession: string) => void this.cascaded.add(ocSession);
+  /** Ids being released count as held: they are not "other asks" of the session. */
+  private readonly releasing = new Set<string>();
+  has = (id: string) => this.held.has(id) || this.releasing.has(id);
+  ids = () => [...this.held.keys(), ...this.releasing];
   hold(id: string, ocSession: string, carry: (first: boolean) => void | Promise<void>) {
     this.held.set(id, { ocSession, carry });
   }
-  drop = (id: string) => this.held.delete(id);
+  drop = (id: string) => this.held.delete(id) || this.releasing.delete(id);
   /** An in-flight reply of `ocSession` (the next release waits for it). */
   track(ocSession: string, reply: Promise<unknown>) {
     const set = this.replies.get(ocSession) ?? new Set();
@@ -43,16 +49,28 @@ export class BlockHold {
     const settled = reply.then(done, done);
     set.add(settled);
   }
-  /** No-op while `pendingOthers()`; else waits for the tracked replies and carries every held block of the session out, in order (the first one `first`). */
+  /** No-op while `pendingOthers()`; else waits for the tracked replies and carries every held block of the session out, in order (the first one `first`, unless a sibling's reject already cascaded). */
   async release(ocSession: string, pendingOthers: () => boolean) {
     if (pendingOthers()) return;
     const mine = [...this.held].filter(([, h]) => h.ocSession === ocSession);
     if (!mine.length) return;
-    for (const [id] of mine) this.held.delete(id); // synchronously: a concurrent release never carries one twice
+    for (const [id] of mine) (this.held.delete(id), this.releasing.add(id)); // synchronously: a concurrent release never carries one twice
     while (this.replies.get(ocSession)?.size) await Promise.all([...this.replies.get(ocSession)!]);
-    for (const [i, [, h]] of mine.entries()) await h.carry(i === 0);
+    const live = mine.filter(([id]) => this.releasing.has(id)); // not dropped meanwhile
+    // A new ask of the session came meanwhile: the blocks wait again (the next answer releases them).
+    if (pendingOthers()) {
+      for (const [id, h] of live) (this.releasing.delete(id), this.held.set(id, h));
+      return;
+    }
+    const quiet = this.cascaded.delete(ocSession);
+    for (const [i, [id, h]] of live.entries()) {
+      this.releasing.delete(id);
+      await h.carry(i === 0 && !quiet);
+    }
+    this.cascaded.delete(ocSession); // the carries' own rejects marked it
   }
 }
+
 export type AutoDeps = {
   transcript: () => readonly TranscriptPart[];
   /** `provider/model` of the classifier: setting `opencode.autoModel`, else the session's own; undefined = none known. */

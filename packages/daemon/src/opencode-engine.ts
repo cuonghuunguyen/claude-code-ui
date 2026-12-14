@@ -1280,8 +1280,9 @@ class OpenCodeSession implements EngineSession {
     this.stopped = true;
     this.setRetry(undefined); // OpenCode waits no more for the retry once the abort reaches it; the line goes at once
     const ways = this.stops.stop();
-    this.session.interruptPending();
+    // Held blocks first: answering a card would release them (OpenCode already rejected them with that card).
     for (const id of [...this.autoRuns.keys(), ...this.hold.ids()]) this.dropAuto(id);
+    this.session.interruptPending();
     if (!this.turnPosted) this.endStopped();
     // No caller timeout: a slow answer (a cold or loaded OpenCode) is no failed Stop; the reply does not wait for it. Only a real failure is shown.
     const abort = this.abort();
@@ -1639,6 +1640,18 @@ class OpenCodeSession implements EngineSession {
     );
   }
 
+  /** A reply a held block's reject must not overtake (it would cancel the call this reply answers). */
+  private tracked(sessionId: string | undefined, sent: Promise<void>) {
+    if (sessionId) this.hold.track(sessionId, sent);
+    return sent;
+  }
+
+  /** A reject of a sibling: OpenCode rejects every pending ask of the session with it, the held blocks too; their own rejects then answer 404 and say nothing. */
+  private rejected(sessionId: string | undefined, sent: Promise<void>) {
+    if (sessionId) this.hold.rejectedBy(sessionId);
+    return this.tracked(sessionId, sent);
+  }
+
   /** Answers the ask, then lets the held blocks of its session go when it was the last other ask. */
   private answerPermission(id: string, r: Reply, quiet = false) {
     const sessionId = this.reqs.get(id)?.sessionId;
@@ -1660,25 +1673,23 @@ class OpenCodeSession implements EngineSession {
       case "allow":
         if (r.decision === "allow") {
           // Not awaited, but a held block's reject waits for it (a reject overtaking it would cancel this call too).
-          const sent = this.post(path, { reply: "once" });
-          if (req.sessionId) this.hold.track(req.sessionId, sent);
-          return sent;
+          return this.tracked(req.sessionId, this.post(path, { reply: "once" }));
         }
         if (req.always) {
-          this.post(path, { reply: "always" });
+          this.tracked(req.sessionId, this.post(path, { reply: "always" }));
           return this.persist(req.permission!, req.always);
         }
         // Edit outside config: "always" would only live in the server's memory; "all edits" is the acceptEdits mode, saved with the session.
-        this.post(path, { reply: "once" });
+        this.tracked(req.sessionId, this.post(path, { reply: "once" }));
         return void this.setPermissionMode("acceptEdits").catch((err) => this.occurrence("mode_failed", `Could not switch the mode: ${(err as Error).message}`));
       case "deny":
       case "interrupt": {
         const card = denied();
         if (card) this.session.emit(card);
-        return this.post(path, { reply: "reject", ...(r.kind === "deny" && r.message && { message: r.message }) }, quiet);
+        return this.rejected(req.sessionId, this.post(path, { reply: "reject", ...(r.kind === "deny" && r.message && { message: r.message }) }, quiet));
       }
       case "cancel":
-        if (r.message !== ANSWERED) this.post(path, { reply: "reject" });
+        if (r.message !== ANSWERED) void this.rejected(req.sessionId, this.post(path, { reply: "reject" }));
     }
   }
 

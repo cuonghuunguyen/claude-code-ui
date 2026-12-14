@@ -1220,8 +1220,9 @@ class OpenCode2Session implements EngineSession {
     if (this.shellRun) return this.killShell();
     this.stops++;
     this.setRetry(undefined);
-    this.session.interruptPending();
+    // Held blocks first: answering a card would release them (OpenCode already declined them with that card).
     for (const id of [...this.autoRuns.keys(), ...this.hold.ids()]) this.dropAuto(id);
+    this.session.interruptPending();
     if (!this.turnPosted) return this.endStopped();
     if (this.posting.size) await Promise.race([Promise.allSettled([...this.posting]), new Promise((r) => setTimeout(r, POSTING_WAIT_MS))]);
     const client = await this.server.client();
@@ -1433,6 +1434,18 @@ class OpenCode2Session implements EngineSession {
     await this.answer(e.id, { kind: "deny", message: blockMessage(category) }, !first);
   }
 
+  /** A reply a held block's reject must not overtake (it would decline the call this reply answers). */
+  private tracked(sessionID: string, sent: Promise<void>) {
+    this.hold.track(sessionID, sent);
+    return sent;
+  }
+
+  /** A reject of a sibling: OpenCode declines every pending ask of the session with it, the held blocks too; their own rejects then answer 404 and say nothing. */
+  private rejected(sessionID: string, sent: Promise<void>) {
+    this.hold.rejectedBy(sessionID);
+    return this.tracked(sessionID, sent);
+  }
+
   /** Answers the ask, then lets the held blocks of its session go when it was the last other ask. */
   private answer(id: string, r: Reply, quiet = false) {
     const sessionID = this.reqs.get(id)?.sessionID;
@@ -1457,19 +1470,17 @@ class OpenCode2Session implements EngineSession {
     switch (r.kind) {
       case "allow": {
         // Not awaited, but a held block's reject waits for it (a reject overtaking it would decline this call too).
-        const sent = send(r.decision === "allow" ? "once" : "always");
-        this.hold.track(req.sessionID, sent);
-        return sent;
+        return this.tracked(req.sessionID, send(r.decision === "allow" ? "once" : "always"));
       }
       case "deny":
       case "interrupt": {
         const card = req.callId && req.mapper.deny(req.callId);
         if (card) this.session.emit({ ...card, ...(req.parentId && { parentId: req.parentId }) });
         if (req.callId) this.inlineRuns.get(req.sessionID)?.deny(req.callId);
-        return send("reject", r.kind === "deny" ? r.message : undefined);
+        return this.rejected(req.sessionID, send("reject", r.kind === "deny" ? r.message : undefined));
       }
       case "cancel":
-        if (r.message !== ANSWERED) void send("reject");
+        if (r.message !== ANSWERED) void this.rejected(req.sessionID, send("reject"));
     }
   }
 

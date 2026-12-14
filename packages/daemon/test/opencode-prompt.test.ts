@@ -1746,6 +1746,36 @@ describe("OpenCode orchestration", { timeout: TEST_MS }, () => {
     expect(new Set(s.parts().filter((p) => p.type === "permission_request").map((p) => p.id)).size).toBe(1); // the sibling's only
   });
 
+  it("Auto mode on OpenCode 1: Stop while a block waits for a sibling's card drops the block: it is never counted or rejected, no notice (GH-1213)", { tags: ["regression"] }, async () => {
+    const { d, s, answer, replies } = await parallel({ "echo one": "<block>ask</block><reason>both plausible</reason>", "echo two": "<block>yes</block><category>destruction</category>", "echo three": "<block>no</block>" });
+    answer("echo two");
+    answer("echo three");
+    answer("echo one");
+    await until(() => !!s.find("permission_request"));
+    await d.ok({ type: "session.interrupt", sessionId: s.id });
+    await until(() => s.states().at(-1) === "idle");
+    await new Promise((r) => setTimeout(r, 100));
+    expect(replies().map((r) => r.path).filter((p) => p.includes("per_P2"))).toEqual([]);
+    expect(s.last("call_P2")).not.toMatchObject({ denial: expect.anything() });
+    expect(s.parts().some((p) => p.type === "notice" && p.id.includes("answer_failed"))).toBe(false);
+  });
+
+  it("Auto mode on OpenCode 1: Deny on a sibling card cascades onto the held block: its note shows, its reject says nothing when OpenCode answers 404 (GH-1213)", { tags: ["regression"] }, async () => {
+    const { d, s, answer, replies } = await parallel({ "echo one": "<block>ask</block><reason>both plausible</reason>", "echo two": "<block>yes</block><category>destruction</category>", "echo three": "<block>no</block>" });
+    answer("echo two");
+    answer("echo three");
+    answer("echo one");
+    await until(() => !!s.find("permission_request"));
+    await d.ok({ type: "permission.respond", requestId: s.find("permission_request")!.requestId, decision: "deny", message: "no thanks" });
+    await until(() => replies().length === 3);
+    await until(() => s.states().at(-1) === "idle");
+    const order = replies().map((r) => r.body.reply);
+    expect(order).toEqual(["once", "reject", "reject"]);
+    expect(replies()[1]!.body).toMatchObject({ message: "no thanks" }); // the user's message reached OpenCode first
+    expect(s.last("call_P2")).toMatchObject({ status: "denied", denial: { reason: "[Destruction]" } });
+    expect(s.parts().some((p) => p.type === "notice" && p.id.includes("answer_failed"))).toBe(false);
+  });
+
   it("in Auto mode worker_start keeps the user's card (the classifier is never asked) and an OpenCode worker of an auto session starts in auto (GH-1195)", async () => {
     classifier.reply = () => "<block>no</block>";
     classifier.calls.length = 0;
