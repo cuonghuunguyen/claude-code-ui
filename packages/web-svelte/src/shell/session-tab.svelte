@@ -28,10 +28,13 @@
   const request = <T = unknown>(m: Record<string, unknown>) => app.conn.client!.request<T>(m as never);
   const down = () => new Error(`the daemon is ${app.conn.status}`);
   // The model list is kept per folder (GH-1214): a pane that is not the shown session (split, docked, aside) loads its own folder's list.
+  // Loaded again when its key changes (the folder's Side can arrive after the pane) or a provider change dropped it; a failed list waits for Retry.
+  const modelSrc = $derived(app.conn.sourceOf(engineOf(s), s.cwd));
+  const needsList = $derived(app.conn.status === "connected" && app.conn.modelsOf(engineOf(s), s.cwd).length === 0 && !app.conn.catalogue.error(modelSrc));
   watch(
-    () => [engineOf(s), s.cwd, app.conn.status],
+    () => [modelSrc, needsList],
     () => {
-      if (app.conn.status === "connected") app.conn.catalogue.load(app.conn.sourceOf(engineOf(s), s.cwd));
+      if (needsList) app.conn.catalogue.load(modelSrc);
     },
   );
   const tipCommitInChanges = (command: string, view: SessionView) => {
