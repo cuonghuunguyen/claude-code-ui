@@ -28,8 +28,8 @@ export class BlockHold {
   private readonly replies = new Map<string, Set<Promise<unknown>>>();
   /** Sessions where a sibling was rejected: OpenCode's cascade settled their held blocks already. */
   private readonly cascaded = new Set<string>();
-  /** A non-block reject of `ocSession` was sent: its held blocks are rejected by OpenCode too. */
-  rejectedBy = (ocSession: string) => void this.cascaded.add(ocSession);
+  /** A non-block reject of `ocSession` was sent: its held blocks, if any, are rejected by OpenCode too. */
+  rejectedBy = (ocSession: string) => [...this.held.values()].some((h) => h.ocSession === ocSession) && void this.cascaded.add(ocSession);
   /** Ids being released count as held: they are not "other asks" of the session. */
   private readonly releasing = new Set<string>();
   has = (id: string) => this.held.has(id) || this.releasing.has(id);

@@ -1281,7 +1281,7 @@ class OpenCodeSession implements EngineSession {
     this.setRetry(undefined); // OpenCode waits no more for the retry once the abort reaches it; the line goes at once
     const ways = this.stops.stop();
     // Held blocks first: answering a card would release them (OpenCode already rejected them with that card).
-    for (const id of [...this.autoRuns.keys(), ...this.hold.ids()]) this.dropAuto(id);
+    for (const id of [...this.hold.ids(), ...this.autoRuns.keys()]) this.dropAuto(id);
     this.session.interruptPending();
     if (!this.turnPosted) this.endStopped();
     // No caller timeout: a slow answer (a cold or loaded OpenCode) is no failed Stop; the reply does not wait for it. Only a real failure is shown.
@@ -1812,7 +1812,7 @@ class OpenCodeSession implements EngineSession {
   sync = async () => {};
   close = async () => {
     this.stopBackground();
-    for (const id of [...this.autoRuns.keys(), ...this.hold.ids()]) this.dropAuto(id);
+    for (const id of [...this.hold.ids(), ...this.autoRuns.keys()]) this.dropAuto(id);
     this.engine.remove(this);
     this.engine.mcp?.drop(this.id);
     // The disconnect reads the folder's MCP state too: never cut off, and close does not wait for it.

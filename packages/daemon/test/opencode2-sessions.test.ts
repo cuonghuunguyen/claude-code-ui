@@ -640,6 +640,18 @@ describe("OpenCode 2 sessions: list and restore", { timeout: TEST_MS }, () => {
     expect(s.parts().some((p) => p.type === "notice" && p.id.includes("answer_failed"))).toBe(false);
   });
 
+  it("Auto mode on OpenCode 2: Stop while a block waits for a sibling still being classified drops the block: no note, no count, no reject (GH-1213)", { tags: ["regression"] }, async () => {
+    const { d, s, answer, replies } = await parallel({ "echo one": "<block>no</block>", "echo two": "<block>yes</block><category>destruction</category>", "echo three": "<block>no</block>" });
+    answer("echo two"); // held: the two others are still classifying
+    await new Promise((r) => setTimeout(r, 30));
+    await d.ok({ type: "session.interrupt", sessionId: s.id });
+    await until(() => s.states().at(-1) === "idle");
+    await new Promise((r) => setTimeout(r, 100));
+    expect(replies().map((r) => r.path).filter((x) => x.includes("per_P2"))).toEqual([]);
+    expect(s.last("call_P2")).not.toMatchObject({ denial: expect.anything() });
+    expect(s.parts().some((p) => p.type === "notice" && p.id.includes("answer_failed"))).toBe(false);
+  });
+
   it("Auto mode on OpenCode 2: leaving Auto mode while the classifier runs shows the card; an allow verdict then answers nothing (GH-1195)", async () => {
     let release!: (v: string) => void;
     classifier.reply = () => new Promise<string>((r) => (release = r));

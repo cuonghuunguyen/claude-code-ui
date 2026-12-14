@@ -1221,7 +1221,7 @@ class OpenCode2Session implements EngineSession {
     this.stops++;
     this.setRetry(undefined);
     // Held blocks first: answering a card would release them (OpenCode already declined them with that card).
-    for (const id of [...this.autoRuns.keys(), ...this.hold.ids()]) this.dropAuto(id);
+    for (const id of [...this.hold.ids(), ...this.autoRuns.keys()]) this.dropAuto(id);
     this.session.interruptPending();
     if (!this.turnPosted) return this.endStopped();
     if (this.posting.size) await Promise.race([Promise.allSettled([...this.posting]), new Promise((r) => setTimeout(r, POSTING_WAIT_MS))]);
@@ -2081,7 +2081,7 @@ class OpenCode2Session implements EngineSession {
   sync = async () => {};
   close = async () => {
     this.stopInlineSilently();
-    for (const id of [...this.autoRuns.keys(), ...this.hold.ids()]) this.dropAuto(id);
+    for (const id of [...this.hold.ids(), ...this.autoRuns.keys()]) this.dropAuto(id);
     clearInterval(this.shellRun?.timer);
     this.engine.remove(this);
     // The session's MCP servers leave its folder in OpenCode (until a later open attaches them again); their bearer tokens are dropped.
