@@ -551,6 +551,17 @@ describe("OpenCode prompting", { timeout: TEST_MS }, () => {
     expect(d.requests("POST", `/session/${s.id}/prompt_async`)[0]!.body.model).toEqual({ providerID: "acme", modelID: "x/y" });
   });
 
+  it("the Default row follows the recent models of OpenCode's state folder, read again on every models.list (GH-1220)", async () => {
+    const state = realpathSync(mkdtempSync(join(tmpdir(), "ocp-state-")));
+    const d = await boot({ script: [], env: { FAKE_OPENCODE_STATE_DIR: state } });
+    const label = async () => (await d.ok({ type: "models.list", engine: "opencode" })).models[0].displayName;
+    expect(await label()).toBe("Default (OpenCode Big Pickle)");
+    writeFileSync(join(state, "model.json"), JSON.stringify({ recent: [{ providerID: "acme", modelID: "gone" }, { providerID: "acme", modelID: "x/y" }] }));
+    expect(await label()).toBe("Default (Acme Model X)");
+    writeFileSync(join(state, "model.json"), "{not json");
+    expect(await label()).toBe("Default (OpenCode Big Pickle)");
+  });
+
   it("effort: models with reasoning variants list them as effort levels; the prompt carries the variant only when the model has it", async () => {
     const d = await boot({ script: ["text", "text", "text"] });
     const models = (await d.ok({ type: "models.list", engine: "opencode" })).models;

@@ -232,7 +232,7 @@ const EFFORT_ORDER: EffortLevel[] = ["low", "medium", "high", "xhigh", "max"];
 const levelsOf = (m?: { variants?: Record<string, unknown> }) => EFFORT_ORDER.filter((l) => l in (m?.variants ?? {}));
 /**
  * The model a `default` session runs on, in OpenCode 1's order (`Provider.defaultModel`, 1.19.5): the config's `model` (when it names a connected provider and a
- * model, GH-1212); else the first recent model that still exists; else the first connected provider listed in the config's `provider` block (any provider when
+ * model, GH-1212; OpenCode uses an unconnected provider's `model` anyway and fails the prompt, the Default row shows the next rule instead); else the first recent model that still exists; else the first connected provider listed in the config's `provider` block (any provider when
  * the block is empty or absent) with its `default` entry, its best model (GH-1220). `default` is a map per provider, in the order of the providers.
  */
 const defaultOf = (r: ProviderList) => {
@@ -2014,7 +2014,7 @@ class OpenCodeEngineImpl implements Engine {
   }
 
   /**
-   * `GET /config/providers` of `cwd`'s instance (none: the server's own folder), read once per provider set (`dropLimits` after a login or logout).
+   * `GET /config/providers` of `cwd`'s instance (none: the server's own folder), read once per provider set (`dropLimits` after a login or logout); `recent` is read on every call.
    * Never cut off (see brokenState). A 499 disposes the folder's instance when no turn runs there and reads again.
    * `strict`: a failure rejects (models.list); else it gives an empty list and is read again next time.
    */
@@ -2028,11 +2028,10 @@ class OpenCodeEngineImpl implements Engine {
       const read = () => {
         noConfig = false;
         const config = this.server.request<{ model?: string; provider?: Record<string, unknown> }>("/config", at).catch(() => ((noConfig = true), undefined));
-        return Promise.all([this.server.request<ProviderList>("/config/providers", at), config, this.recentModels()]).then(([list, c, recent]) => ({
+        return Promise.all([this.server.request<ProviderList>("/config/providers", at), config]).then(([list, c]) => ({
           ...list,
           ...(c?.model && { model: c.model }),
           ...(c?.provider && { configured: Object.keys(c.provider) }),
-          ...(recent.length && { recent }),
         }));
       };
       // Repaired and still 499: the break is not the folder's (ProviderStateBroken). A refused repair (busy, status read failed) says nothing about the server: the 499 stays as it is.
@@ -2042,7 +2041,9 @@ class OpenCodeEngineImpl implements Engine {
       const drop = () => this.providerLists.get(key) === mine && this.providerLists.delete(key);
       mine.then(() => noConfig && drop(), drop);
     }
-    return strict ? hit : hit.catch(() => ({ providers: [] }));
+    // `recent` is read on every call, not cached: OpenCode reads `model.json` at each new session, and its own UI rewrites it on a model pick.
+    const withRecent = hit.then(async (l) => ({ ...l, recent: await this.recentModels() }));
+    return strict ? withRecent : withRecent.catch(() => ({ providers: [] }));
   }
   /** The recent models of OpenCode's own UI (`model.json` in its state folder, `{recent: [{providerID, modelID}]}`); none when missing or unreadable. */
   private async recentModels(): Promise<{ providerID: string; modelID: string }[]> {
