@@ -14,6 +14,7 @@
   import { worktreeName } from "@web/sessions.ts";
   import SessionPane from "@/transcript/session-pane.svelte";
   import { useApp } from "./app-context.ts";
+  import { watch } from "./runes.svelte.ts";
 
   interface Props {
     id: string;
@@ -26,6 +27,13 @@
   const app = useApp();
   const request = <T = unknown>(m: Record<string, unknown>) => app.conn.client!.request<T>(m as never);
   const down = () => new Error(`the daemon is ${app.conn.status}`);
+  // The model list is kept per folder (GH-1214): a pane that is not the shown session (split, docked, aside) loads its own folder's list.
+  watch(
+    () => [engineOf(s), s.cwd, app.conn.status],
+    () => {
+      if (app.conn.status === "connected") app.conn.catalogue.load(app.conn.sourceOf(engineOf(s), s.cwd));
+    },
+  );
   const tipCommitInChanges = (command: string, view: SessionView) => {
     if (!/^\s*git\s+(commit|add)\b/.test(command)) return;
     offer("commitInChanges", { n: count("gitCommitBash"), dirty: app.panels.changeCount > 0 || sessionChanges(view).length > 0 }, () => (app.panels.reveal("changes"), askCommitBox("commit")));
