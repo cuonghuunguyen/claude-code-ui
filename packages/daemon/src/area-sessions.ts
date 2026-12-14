@@ -49,10 +49,10 @@ function parseKnown(v: unknown): Map<string, string> | undefined | null {
   return out;
 }
 
-export type SessionsAreaContext = Pick<DaemonContext, "sessions" | "findSession" | "restoreRefusal" | "locate" | "titleOf" | "list" | "listVersions" | "sessionIds" | "catalogues" | "rememberEngine" | "rememberLastUsed" | "addProject" | "projects" | "allowed" | "inside" | "refused" | "isRemoving" | "deleting" | "uploads" | "firstSend" | "localFiles" | "localFilesCache" | "mirror" | "holds" | "unhold" | "queue" | "sendPrompt" | "runBash" | "autoContinue" | "compactArchive" | "briefDropped" | "briefFailed" | "updateDiscussion" | "endDiscussion" | "cancelDiscussionSend" | "discussionSendTaken" | "dropDiscussionItem" | "outcomeDropped" | "startOutcome" | "startBrief" | "dropQueuedBrief" | "asideOf" | "settings" | "saveSettings" | "orchestration" | "deleteSessionById" | "appSettings" | "broadcast" | "broadcastSettings" | "clock" | "perfMon" | "logEpoch" | "media" | "checkArtifact" | "readArtifactPiece" | "scratchpadRoot" | "within" | "transcripts" | "transcriptCwd" | "sessionCwd" | "projectsDir" | "port"> & { opts: Pick<DaemonContext["opts"], "attached"> };
+export type SessionsAreaContext = Pick<DaemonContext, "sessions" | "findSession" | "restoreRefusal" | "locate" | "titleOf" | "list" | "listVersions" | "sessionIds" | "catalogues" | "rememberEngine" | "rememberLastUsed" | "addProject" | "projects" | "allowed" | "inside" | "refused" | "isRemoving" | "deleting" | "uploads" | "firstSend" | "localFiles" | "localFilesCache" | "mirror" | "holds" | "unhold" | "queue" | "sendPrompt" | "runBash" | "autoContinue" | "compactArchive" | "briefDropped" | "briefFailed" | "updateDiscussion" | "endDiscussion" | "cancelDiscussionSend" | "discussionSendTaken" | "dropDiscussionItem" | "outcomeDropped" | "startOutcome" | "startBrief" | "dropQueuedBrief" | "asideOf" | "settings" | "saveSettings" | "orchestration" | "deleteSessionById" | "appSettings" | "broadcast" | "broadcastSettings" | "clock" | "perfMon" | "logEpoch" | "media" | "checkArtifact" | "readArtifactPiece" | "scratchpadRoot" | "within" | "transcripts" | "transcriptCwd" | "sessionCwd" | "projectsDir" | "port">;
 
 export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): Area<SessionsTypes> {
-  const { sessions, findSession, restoreRefusal, locate, titleOf, list, listVersions, sessionIds, catalogues, rememberEngine, rememberLastUsed, addProject, projects, allowed, inside, refused, isRemoving, deleting, uploads, firstSend, localFiles, localFilesCache, mirror, holds, unhold, queue, sendPrompt, runBash, autoContinue, compactArchive, briefDropped, briefFailed, updateDiscussion, endDiscussion, cancelDiscussionSend, discussionSendTaken, dropDiscussionItem, outcomeDropped, startOutcome, startBrief, dropQueuedBrief, asideOf, settings, saveSettings, orchestration, deleteSessionById, appSettings, broadcast, broadcastSettings, clock, perfMon, logEpoch, media, checkArtifact, readArtifactPiece, scratchpadRoot, within, transcripts, transcriptCwd, sessionCwd, projectsDir, port, opts } = ctx;
+  const { sessions, findSession, restoreRefusal, locate, titleOf, list, listVersions, sessionIds, catalogues, rememberEngine, rememberLastUsed, addProject, projects, allowed, inside, refused, isRemoving, deleting, uploads, firstSend, localFiles, localFilesCache, mirror, holds, unhold, queue, sendPrompt, runBash, autoContinue, compactArchive, briefDropped, briefFailed, updateDiscussion, endDiscussion, cancelDiscussionSend, discussionSendTaken, dropDiscussionItem, outcomeDropped, startOutcome, startBrief, dropQueuedBrief, asideOf, settings, saveSettings, orchestration, deleteSessionById, appSettings, broadcast, broadcastSettings, clock, perfMon, logEpoch, media, checkArtifact, readArtifactPiece, scratchpadRoot, within, transcripts, transcriptCwd, sessionCwd, projectsDir, port } = ctx;
   const unsubscribes = new Map<string, () => void>();
   /** This connection's session feeds: events go to the socket while its buffer allows, else from the log later (feed.ts). */
   const feeds = createFeeds(conn.ws, (e) => conn.send(e));
@@ -595,7 +595,6 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     return r.reply({});
   };
   const back = async (msg: Msg<"back.set" | "back.done" | "back.brief">, res: Respond) => {
-    if (opts.attached) return res.fail("back_unsupported", "Back marks are kept by the Hub; mark this reply on the Hub");
     if (typeof msg.sessionId !== "string" || typeof msg.partId !== "string") return res.fail("bad_request", "sessionId and partId must be strings");
     const s = await find(res, msg.sessionId);
     if (!s) return;
@@ -652,7 +651,6 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     else if (err) console.error(`point session ${sessionId}: delete failed: ${err.message}`);
   };
   const discussion = async (msg: Msg<DiscussionType>, res: Respond) => {
-    if (opts.attached) return res.fail("discussion_unsupported", "Discussions are kept by the Hub; discuss this reply on the Hub");
     if (typeof msg.sessionId !== "string") return res.fail("bad_request", "sessionId must be a string");
     const owner = await find(res, msg.sessionId);
     if (!owner) return;

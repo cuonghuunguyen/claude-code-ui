@@ -117,16 +117,13 @@ describe("back marks in the daemon", { timeout: 20_000 }, () => {
     void h.request({ type: "session.delete", sessionId: id }).catch(() => {});
     await vi.waitFor(() => expect(h.appSettings.get().back.marks[id]).toBeUndefined(), { timeout: 15_000 });
   });
-  it("a restart turns a pending brief into the failed state; a Side refuses back.*", async () => {
+  it.each([false, true])("a restart turns a pending brief into the failed state (attached: %s)", async (attached) => {
     const dir = mkdtempSync(join(tmpdir(), "back-"));
     const file = join(dir, "settings.json");
     const s = createSettings({ file });
     s.changeMarks((m) => void (m.sess = [{ partId: "p", at: 1, title: "t", briefState: "queued" }]));
-    const h = await harness(fakeQuery, { appSettings: s });
+    await harness(fakeQuery, { appSettings: s, attached });
     expect(s.get().back.marks.sess![0]).toMatchObject({ briefState: "failed", briefError: "Interrupted by a restart" });
-    const side = await harness(fakeQuery, { attached: true });
-    const id = await side.session();
-    expect((await side.request(set(id))).code).toBe("back_unsupported");
   });
   it("a due reminder fires once: remindedAt set, one push with the mark part; two due give one grouped push", async () => {
     const pushed: PushPayload[] = [];
