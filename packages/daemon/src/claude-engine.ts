@@ -55,6 +55,7 @@ import { gitDirty, runInlineClaude, type InlineBridge } from "./inline-claude.ts
 import { INLINE_BACKGROUND_TIMEOUT_MS, INLINE_TIMEOUT_MS, INLINE_ENDED_KEEP, INLINE_ENDED_KEEP_MS, type InlineHooks, type InlineProgress, type InlineResult, type InlineSpec, type InlineTaskOutput } from "./inline-types.ts";
 import type { Session, SessionOpts, SessionSettings } from "./session.ts";
 import { isVisualizeWrite } from "./visualize-write.ts";
+import type { HeldEntry } from "./cli-holder-proto.ts";
 
 /** The SDK types the rest of the daemon's session code names; session.ts imports them from here, never from the SDK. */
 /** A running background inline run (GH-1075). */
@@ -305,6 +306,10 @@ export class ClaudeSession implements EngineSession {
   private startSpan?: PerfSpanHandle;
   /** False until the first start(): the first query creates the transcript (sessionId), every later one resumes it. */
   private started: boolean;
+  /** The CLI a previous daemon left in the holder (restore): the next start() attaches to it instead of starting one. */
+  private reattach?: HeldEntry;
+  /** Reattach: uuids of the messages the restore logged from the transcript; the holder's replay of one of them is skipped. Dropped at the first result. */
+  private fromTranscript?: Set<string>;
   /** The current query's CLI keeps every Bash command in the cwd (CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR). */
   private bashPinned = false;
   /** Born by a /clear hand-over and not prompted yet: its title is "New session" without reading its transcript. */
@@ -401,9 +406,13 @@ export class ClaudeSession implements EngineSession {
     // shares the adapter: a task notification after the resume finds a restored run.
     // Every message read is known, also those the restore left out (pruned orphan runs): a sync must not log them after all.
     for (const u of restored.read ?? []) this.known.add(u);
+    // A CLI of this session runs on in the holder (the daemon restarted under it): its turn window replays the cut turn as live messages. The
+    // transcript is logged whole; a replayed message the transcript already had is skipped in receive() (docs/spec.md "CLI holder").
+    const held = (this.reattach = this.opts.holder?.take(this.id));
+    if (held) this.fromTranscript = new Set([...(restored.read ?? []), ...(restored.history as SessionMessage[]).map((m) => m.uuid)]);
     this.logTranscript(restored.history as SessionMessage[], this.adapter);
     // No query runs: a call or run without its end in the transcript (the CLI exited mid-run) is no longer running.
-    for (const part of this.adapter.endCalls()) this.session.emit(part);
+    if (!held) for (const part of this.adapter.endCalls()) this.session.emit(part);
     // A background inline run whose notice is not in the transcript ended with the daemon (GH-1075): stopped, and the model is told on the next prompt.
     // A close or /clear recorded its cause (`markInlineStopped`); without one the daemon stopped it.
     const stoppedDir = this.opts.subagentsDir?.(this.id, this.cwd);
@@ -412,7 +421,12 @@ export class ClaudeSession implements EngineSession {
       this.session.emit(reason ? { ...o.part, output: JSON.stringify(inlineOrphan(reason)) } : o.part);
       this.orphans.push({ id: o.id, title: o.title, ...(reason && { reason }) });
     }
-    this.session.setState("idle");
+    if (held) {
+      console.log(`session ${this.id}: reattached to CLI ${held.pid} (${held.state}${held.truncated ? ", window cut" : ""})`);
+      this.start(false);
+      // A pending permission request or question comes again from the CLI (initialize) and sets needs_input itself.
+      this.session.setState(held.state === "idle" ? "idle" : "running");
+    } else this.session.setState("idle");
     void this.refreshUsage();
   }
 
@@ -658,6 +672,8 @@ export class ClaudeSession implements EngineSession {
     const plugins = [this.opts.markdownStylePlugin?.(), this.opts.visualizePlugin?.()].filter((p): p is string => !!p).map((path) => ({ type: "local" as const, path }));
     // The account of this CLI: its env (below, cliEnv()) and its plan tracker come from the same settings, read here in one tick.
     const plan = this.opts.plan?.(this.cwd);
+    const attach = this.reattach;
+    this.reattach = undefined;
     const q = (this.query = (this.opts.query ?? sdkQuery)({
       prompt: this.input,
       options: {
@@ -703,6 +719,8 @@ export class ClaudeSession implements EngineSession {
         ...(agent && { agent }),
         // E2E harness only: a fake CLI (packages/e2e/support/fake-claude-cli.mjs) for what the real one does only sometimes, e.g. a prompt suggestion.
         ...(process.env.CLAUDE_UI_E2E_CLAUDE_CLI && { pathToClaudeCodeExecutable: process.env.CLAUDE_UI_E2E_CLAUDE_CLI }),
+        // The CLI runs under the holder and outlives a daemon restart; a reattach connects to the CLI already running.
+        ...(this.opts.holder && { spawnClaudeCodeProcess: this.opts.holder.spawner(this.id, attach, (state) => state === "idle" && this.session.currentState() === "running" && this.session.setState("idle")) }),
       },
     }));
     if (plan) this.trackers.set(q, plan);
@@ -1577,6 +1595,10 @@ export class ClaudeSession implements EngineSession {
 
   /** One SDK message of this session's live query. */
   private receive(m: SDKMessage, q: Query) {
+    // Reattach: a message the transcript already showed, replayed by the holder. Its bookkeeping runs (own message, own calls, edits: the CLI is
+    // this session's), only its parts are not emitted again.
+    const shown = !!this.fromTranscript && (m.type === "user" || m.type === "assistant") && !!m.uuid && this.fromTranscript.has(m.uuid) && !("isReplay" in m && m.isReplay);
+    if (m.type === "result") this.fromTranscript = undefined;
     this.received++;
     this.receivedAt = Date.now();
     // Compaction and a prompt hook run before the first reply of a healthy turn: they count, so no_start does not fire on them.
@@ -1585,7 +1607,7 @@ export class ClaudeSession implements EngineSession {
     if ((m.type === "user" || m.type === "assistant") && m.uuid) {
       this.known.add(m.uuid);
       this.own.add(m.uuid);
-      if (!m.parent_tool_use_id && !("isReplay" in m && m.isReplay)) this.timeline.push(m.uuid);
+      if (!m.parent_tool_use_id && !("isReplay" in m && m.isReplay) && !shown) this.timeline.push(m.uuid);
     }
     if (m.type === "assistant") for (const b of m.message.content) if (b.type === "tool_use") {
         this.ownCalls.add(b.id);
@@ -1642,7 +1664,7 @@ export class ClaudeSession implements EngineSession {
     // A CLI started while the setting was on goes on suggesting after it is turned off: no new chip then.
     const late = m.type === "prompt_suggestion" && !this.opts.promptSuggestions?.();
     // A background inline run that ended before the CLI streamed its placeholder result (GH-1075): the final result stays on the card.
-    if (!late) for (const part of this.adapter.convert(m)) this.session.emit(part.type === "tool_result" && this.endedInline.has(part.toolUseId) ? (this.adapter.forgetInline(part.toolUseId), { ...part, output: this.endedInline.get(part.toolUseId)!.output }) : part);
+    if (!late && !shown) for (const part of this.adapter.convert(m)) this.session.emit(part.type === "tool_result" && this.endedInline.has(part.toolUseId) ? (this.adapter.forgetInline(part.toolUseId), { ...part, output: this.endedInline.get(part.toolUseId)!.output }) : part);
     if (m.type === "prompt_suggestion" && !late) this.session.suggested = true;
     if (m.type === "rate_limit_event") void this.trackers.get(q)?.rateLimit(m.rate_limit_info, q);
     if (m.type === "rate_limit_event" && m.rate_limit_info.status === "rejected" && m.rate_limit_info.resetsAt) this.limitResetsAt = m.rate_limit_info.resetsAt * 1000;
@@ -1674,6 +1696,8 @@ export class ClaudeSession implements EngineSession {
    * (`clearId`; its transcript does not record it), and its next prompt resumes its own transcript in a CLI of its own.
    */
   private handOver(id: string, clearId: string | undefined): ClaudeSession {
+    // The CLI now writes the heir's transcript: the holder keys it by the heir, so this session's next prompt starts a CLI of its own.
+    this.opts.holder?.rekey(this.id, id);
     const heir = this.session.heir(id, { model: this.model, permissionMode: this.permissionMode, effort: this.effort }).run as ClaudeSession;
     heir.cleared = true;
     heir.session.uploadOwner = this.session.uploadOwner;

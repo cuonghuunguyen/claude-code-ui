@@ -110,6 +110,13 @@ describe("versions dir", () => {
     expect(readdirSync(d)).toHaveLength(6);
     expect(installedVersions(join(d, "missing"))).toEqual([]);
   });
+
+  it("keeps a version a live CLI holder runs (its CLIs and code stay until it ends)", () => {
+    const d = dir();
+    for (const v of ["0.1.0", "0.2.0", "0.3.0", "0.4.0"]) mkdirSync(join(d, v));
+    pruneVersions(d, "0.4.0", ["0.1.0"]);
+    expect(readdirSync(d).sort()).toEqual(["0.1.0", "0.3.0", "0.4.0"]);
+  });
 });
 
 describe("createUpdater", () => {

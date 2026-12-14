@@ -7,6 +7,8 @@
 // A transcript (GH-1222, Discuss on a Side): with CLAUDE_CONFIG_DIR set (a test-owned folder; unset: nothing is written) every turn appends its user and assistant rows to <config dir>/projects/<project folder>/<session id>.jsonl, so the
 // daemon's SDK-side fork (forkSession) and history reads work. `--resume <id> --fork-session` starts a new session id with the history of <id> copied.
 // Without FAKE_CLAUDE_GATE a turn does not wait and sends no suggestion.
+// WRITE-PROBE in a prompt: a Write call that asks canUseTool first. A repeated initialize (a daemon reattached through the CLI holder) lists the
+// unanswered request in pending_permission_requests, as the real CLI does (>= 2.1.268).
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
@@ -34,7 +36,10 @@ const transcript = (id) => join(transcriptDir, `${id}.jsonl`);
 let lastUuid = null; // the chain tail: the parentUuid of the next row
 let mode = arg("--permission-mode") ?? "default";
 const gate = process.env.FAKE_CLAUDE_GATE;
-const out = (m) => process.stdout.write(`${JSON.stringify(m)}\n`);
+// Tool calls and their results go to the transcript too, as the real CLI writes them (a reattached daemon dedupes replayed lines against it).
+// The prompt and the final reply are recorded in turn().
+const isToolRow = (m) => !m.isReplay && Array.isArray(m.message?.content) && ((m.type === "assistant" && m.message.content.some((b) => b.type === "tool_use")) || (m.type === "user" && m.message.content.some((b) => b.type === "tool_result")));
+const out = (m) => (isToolRow(m) && record({ type: m.type, uuid: m.uuid, message: m.message }), process.stdout.write(`${JSON.stringify(m)}\n`));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let turns = 0;
 let hookId; // hooks.PreToolUse[0].hookCallbackIds[0] of the initialize request (the daemon's one-shot approval hook, GH-711)
@@ -84,7 +89,9 @@ async function released() {
 
 async function turn(user) {
   const n = ++turns;
-  out({ ...user, session_id: sessionId, uuid: user.uuid ?? randomUUID(), isReplay: true });
+  const uuid = user.uuid ?? randomUUID();
+  record({ type: "user", uuid, message: user.message });
+  out({ ...user, session_id: sessionId, uuid, isReplay: true });
   out({ type: "system", subtype: "init", uuid: randomUUID(), session_id: sessionId, cwd: process.cwd(), model: "claude-haiku-4-5", permissionMode: mode, tools: [], mcp_servers: [], slash_commands: [], terminal_slash_commands: [], agents: [], skills: [], plugins: [], apiKeySource: "none", claude_code_version: "0.0.0-fake", output_style: "default" });
   const usage = { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
   const prompt = textOf(user);
@@ -92,7 +99,7 @@ async function turn(user) {
   // DENY-PROBE-IGNORED: its command holds IGNORED-PROBE, the text the fake `list_permission_rules` leaves out (stands in for auto mode dropping a rule).
   if (prompt.includes("DENY-PROBE")) command = prompt.includes("DENY-PROBE-IGNORED") ? `${COMMAND} IGNORED-PROBE` : COMMAND;
   if (prompt.includes("DENY-PROBE") || retry) await bashCall(n, retry, usage);
-  record({ type: "user", message: user.message, uuid: user.uuid });
+  if (prompt.includes("WRITE-PROBE")) await writeCall(n, usage);
   const suggestion = await released();
   const reply = { id: `msg_fake_${n}`, type: "message", role: "assistant", model: "claude-haiku-4-5", content: [{ type: "text", text: "Done." }], stop_reason: "end_turn", stop_sequence: null, usage };
   record({ type: "assistant", message: reply });
@@ -124,6 +131,24 @@ async function bashCall(n, retry, usage) {
   else denied(id);
 }
 
+/** Unanswered can_use_tool requests this CLI sent, by request id (the initialize answer lists them). */
+const asking = new Map();
+
+async function writeCall(n, usage) {
+  const id = `wr-${n}`;
+  const input = { file_path: join(process.cwd(), "probe.txt"), content: "probe" };
+  out({ type: "assistant", uuid: randomUUID(), session_id: sessionId, parent_tool_use_id: null, message: { id: `msg_fake_write_${n}`, type: "message", role: "assistant", model: "claude-haiku-4-5", content: [{ type: "tool_use", id, name: "Write", input }], stop_reason: "tool_use", stop_sequence: null, usage } });
+  const request_id = randomUUID();
+  const request = { type: "control_request", request_id, request: { subtype: "can_use_tool", tool_name: "Write", input, tool_use_id: id, permission_suggestions: [] } };
+  asking.set(request_id, request);
+  const answer = new Promise((resolve) => waiting.set(request_id, resolve));
+  out(request);
+  const r = await answer;
+  asking.delete(request_id);
+  if (r?.behavior === "allow") toolResult(id, "File created successfully", false);
+  else toolResult(id, r?.message ?? "denied", true);
+}
+
 function control(m) {
   const { subtype } = m.request;
   if (subtype === "set_permission_mode") mode = m.request.mode;
@@ -135,7 +160,8 @@ function control(m) {
     return ok({ state: { rules: rules.map((rule) => ({ behavior: "allow", source: "flagSettings", rule, editability: "readonly" })), workspaceDirectories: [], originalCwd: process.cwd(), managedOnly: false } });
   }
   if (subtype === "initialize") hookId = m.request.hooks?.PreToolUse?.[0]?.hookCallbackIds?.[0];
-  if (subtype === "initialize") return ok({ commands: [], agents: [], models: [], account: {}, output_style: "default", available_output_styles: ["default"] });
+  // The pending lists sit next to `response` (the SDK's ControlResponse), not in it.
+  if (subtype === "initialize") return out({ type: "control_response", response: { subtype: "success", request_id: m.request_id, response: { commands: [], agents: [], models: [], account: {}, output_style: "default", available_output_styles: ["default"] }, pending_permission_requests: [...asking.values()], pending_user_dialog_requests: [] } });
   if (subtype === "get_context_usage") return out({ type: "control_response", response: { subtype: "error", request_id: m.request_id, error: "the fake CLI has no context usage" } });
   return ok({});
 }

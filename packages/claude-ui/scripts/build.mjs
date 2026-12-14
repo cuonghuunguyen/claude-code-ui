@@ -12,7 +12,8 @@ const at = (p) => fileURLToPath(new URL(p, import.meta.url));
 const alias = { "jsonc-parser": "jsonc-parser/lib/esm/main.js" };
 rmSync(at("../dist"), { recursive: true, force: true });
 await build({
-  entryPoints: { cli: at("../../daemon/src/main.ts"), launcher: at("../../daemon/src/launcher-main.ts") },
+  // cli-holder: the detached process that keeps the Claude CLIs over a daemon restart (cli-holder.ts); the daemon starts it from next to cli.js.
+  entryPoints: { cli: at("../../daemon/src/main.ts"), launcher: at("../../daemon/src/launcher-main.ts"), "cli-holder": at("../../daemon/src/cli-holder-main.ts") },
   outdir: at("../dist"),
   bundle: true,
   platform: "node",
@@ -26,7 +27,7 @@ await build({
 // The side JS of the Docker bundle: everything but node-pty (native) and the Agent SDK (Anthropic's terms: the hub fetches it
 // from the npm registry like the Claude Code binary, never re-hosted here) is inlined. Their license texts go next to it.
 const side = await build({
-  entryPoints: { cli: at("../../daemon/src/main.ts") },
+  entryPoints: { cli: at("../../daemon/src/main.ts"), "cli-holder": at("../../daemon/src/cli-holder-main.ts") },
   outdir: at("../dist/side"),
   bundle: true,
   platform: "node",

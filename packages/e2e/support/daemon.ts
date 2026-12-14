@@ -1,6 +1,6 @@
 // Starts, restarts and stops the test daemon. No Playwright import: vitest tests the pure parts.
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, connect } from "node:net";
 import { homedir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
@@ -21,6 +21,8 @@ export type Daemon = {
   readonly pid: number;
   /** `pathPrefix`: a folder put first on the daemon's PATH from this start on (a fake docker); none: the normal PATH. */
   restart(o?: { pathPrefix?: string }): Promise<void>;
+  /** SIGKILL of the daemon (no cleanup runs, as in a crash), then a new start on the same port. The CLI holder and its CLIs live on. */
+  crash(): Promise<void>;
   /** The PATH prefix of the current start (a fake docker), if any. */
   readonly pathPrefix?: string;
   stop(): Promise<void>;
@@ -278,6 +280,17 @@ export async function startDaemon(run: string, worker: number, opts: { port?: nu
       return state.child?.pid ?? 0;
     },
     stop,
+    async crash() {
+      const child = state.child;
+      if (!child?.pid) throw new Error("the daemon does not run");
+      state.child = undefined;
+      try {
+        process.kill(process.platform === "win32" ? child.pid : -child.pid, "SIGKILL");
+      } catch {}
+      rmSync(pidFile, { force: true });
+      await waitPortClosed(port);
+      await launch();
+    },
     async restart(o) {
       await stop();
       state.pathPrefix = o?.pathPrefix;
@@ -304,4 +317,38 @@ export function forgetEngine(run: string): void {
     if (Object.keys(settings.sessions).length === 0) delete settings.sessions;
     writeFileSync(file, JSON.stringify(settings));
   } catch {}
+}
+
+/** The CLIs the CLI holder of `configDir` keeps (docs/spec.md "CLI holder"), from its own `list`: session id and CLI pid. */
+export async function heldClis(configDir: string): Promise<{ key: string; pid: number; state: string }[]> {
+  const out: { key: string; pid: number; state: string }[] = [];
+  for (const rec of holderRecords(configDir)) {
+    const answer = await new Promise<string>((res) => {
+      const s = connect(rec.socket);
+      let buf = "";
+      s.on("data", (d) => (buf += d));
+      s.on("close", () => res(buf));
+      s.on("error", () => res(""));
+      s.on("connect", () => s.write(`${JSON.stringify({ hello: { schema: rec.schema, token: rec.token }, op: "list" })}\n`));
+    });
+    try {
+      out.push(...(JSON.parse(answer.split("\n")[0]!).list ?? []));
+    } catch {}
+  }
+  return out;
+}
+
+/** The records of the CLI holders of `configDir` (`holder-s<n>-<build hash>.json`). */
+export function holderRecords(configDir: string): { pid: number; socket: string; token: string; schema: [number, number] }[] {
+  let names: string[] = [];
+  try {
+    names = readdirSync(configDir);
+  } catch {}
+  return names.filter((n) => /^holder-s\d+-[0-9a-f]{8}\.json$/.test(n)).flatMap((n) => {
+    try {
+      return [JSON.parse(readFileSync(join(configDir, n), "utf8"))];
+    } catch {
+      return [];
+    }
+  });
 }

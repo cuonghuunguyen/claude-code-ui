@@ -83,6 +83,14 @@ _Avoid_: layout alone (Layout = kind homes, `claude-ui.layout`)
 **Idle close**:
 The daemon ends the CLI process of an idle session no tab holds after a set time; the Session and its history stay and the next prompt resumes it.
 
+**CLI holder**:
+A detached process per config dir and build that spawns the Claude CLIs of the Daemon's Sessions and keeps their stdio, so a CLI and its Turn outlive a Daemon crash, kill or update restart.
+_Avoid_: relay, launcher, keeper
+
+**Reattach**:
+A restarted Daemon connects a Session to the CLI the CLI holder kept for it: the cut Turn replays from the holder's turn window and runs on.
+_Avoid_: resume (a resume starts a new CLI on the transcript)
+
 **Hold**:
 A subscribe of a Session that a tab, the URL hash or an Aside shows. The Daemon keeps the CLI of a held Session (see Idle close). The page records a Hold when it gives the command, not when the reply arrives.
 _Avoid_: lock, pin (pin = a pinned tab)

@@ -1,4 +1,5 @@
 // A live session: the shared event log, state and permission bridge of one conversation. The Engine runtime behind it (claude-engine.ts) owns the agent query and its messages.
+import type { HolderClient } from "./cli-holder-client.ts";
 import { randomUUID } from "node:crypto";
 import { artifactFileOf, type ArtifactFile } from "./artifact-preview.ts";
 import {
@@ -74,6 +75,8 @@ export type SessionOpts = Partial<Omit<SessionSettings, "agent">> & {
   engine?: Engine;
   /** A restored session: when its transcript was last written (ms). */
   idleSince?: number;
+  /** The CLI holder (cli-holder-client.ts): main session CLIs run under it and a restore reattaches to the one a previous daemon left. */
+  holder?: HolderClient;
   allowBypass?: boolean;
   /** Whether a model value (`ModelInfo.value`) supports auto mode (`supportsAutoMode`); none = no model does. */
   supportsAuto?: (model: string, cwd?: string) => boolean;

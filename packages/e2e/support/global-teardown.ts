@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { killTree } from "./daemon.ts";
+import { killHolders } from "./stop.ts";
 import { assertIsolated, assertUploadsIsolated } from "./isolation.ts";
 import { evidenceDir, runDir } from "./paths.ts";
 
@@ -15,6 +16,8 @@ export default function globalTeardown() {
       if (pid) killTree(pid);
       rmSync(join(run, f), { force: true });
     }
+  // The CLI holders the daemons started (detached: no daemon kill reaches them) and their CLIs.
+  if (existsSync(run)) for (const line of killHolders(run)) console.log(`e2e teardown: ${line}`);
   assertIsolated(run);
   // Only a run that started a daemon (a log exists) can tell where the daemon wrote; a run with zero scenarios started none.
   const started = existsSync(run) && readdirSync(run).some((n) => /^daemon-w\d+\.log$/.test(n));

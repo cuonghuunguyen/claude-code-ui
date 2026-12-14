@@ -148,6 +148,8 @@ export type ClaudeDeps = {
   /** Unloads a session whose transcript was deleted outside the daemon; false when it started again or is being deleted. */
   dropGone(id: string): Promise<boolean>;
   modelListWaitMs?: number;
+  /** Resolves once the CLI holder's boot list is read: a restore before it could start a second CLI next to the held one. */
+  holderReady?: Promise<void>;
 };
 
 export function createClaudeCatalogue(ctx: CatalogueContext, d: ClaudeDeps): EngineCatalogue {
@@ -255,6 +257,7 @@ export function createClaudeCatalogue(ctx: CatalogueContext, d: ClaudeDeps): Eng
     list,
     restore: (id, background) =>
       ctx.restoreSlot(id, background, async () => {
+        await d.holderReady;
         const info = await history.getSessionInfo(id);
         if (!info?.cwd || !ctx.allowed(info.cwd)) return undefined;
         d.transcriptCwds.set(id, info.cwd);

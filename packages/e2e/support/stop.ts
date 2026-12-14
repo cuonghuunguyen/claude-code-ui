@@ -2,7 +2,8 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { killTree } from "./daemon.ts";
+import { holderRecords, killTree } from "./daemon.ts";
+import { daemonConfigDir } from "./paths.ts";
 
 const norm = (s: string) => s.split(String.fromCharCode(92)).join("/").toLowerCase();
 
@@ -50,5 +51,17 @@ export function stopRun(run: string, kill: (pid: number) => void = killTree, cmd
     } else if (pid) done.push(`daemon ${pid} (${name}): not running or not of this run, left alone`);
     rmSync(join(run, name), { force: true });
   }
+  done.push(...killHolders(run, kill, cmdline));
+  return done;
+}
+
+/** Ends the CLI holders of the run (docs/spec.md "CLI holder") and their CLIs: by the pids in their records, only a process whose command line holds the run folder. */
+export function killHolders(run: string, kill: (pid: number) => void = killTree, cmdline: (pid: number) => string = commandLineOf): string[] {
+  const done: string[] = [];
+  for (const rec of holderRecords(daemonConfigDir(run)))
+    if (rec.pid && commandLineMentions(cmdline(rec.pid), run)) {
+      kill(rec.pid);
+      done.push(`CLI holder ${rec.pid}: tree killed`);
+    }
   return done;
 }
