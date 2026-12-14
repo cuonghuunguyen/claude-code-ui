@@ -1,7 +1,7 @@
 // @module-tag contract
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { alwaysOf, modeBlock, modeOf, splitLabels } from "../src/opencode-engine.ts";
+import { alwaysOf, modeBlock, modeOf, modelsFrom, splitLabels } from "../src/opencode-engine.ts";
 import { mapTool, OpenCodeMapper, openCodeParts, type OpenCodeMessage } from "../src/opencode-parts.ts";
 import { olderThan, parseVersion } from "../src/opencode-server.ts";
 
@@ -340,5 +340,21 @@ describe("openCodeParts: a background inline task (GH-1075)", () => {
     const m3 = new OpenCodeMapper();
     openCodeParts([call], {}, m3);
     expect(m3.inlineOrphans((id) => id === "inl_a")).toEqual([]);
+  });
+});
+
+describe("modelsFrom: the Default row with several providers (GH-1212)", { tags: ["regression"] }, () => {
+  const providers: Parameters<typeof modelsFrom>[0]["providers"] = [
+    { id: "custom", name: "Custom", models: { "my-model": { name: "My Model", variants: { high: {} } } } },
+    { id: "deepseek", name: "DeepSeek", models: { "deepseek-v4-pro": { name: "DeepSeek V4 Pro" } } },
+  ];
+  const def = { deepseek: "deepseek-v4-pro", custom: "my-model" };
+  it("names the configured `model`, not the first entry of the per-provider default map", () => {
+    expect(modelsFrom({ providers, default: def, model: "custom/my-model" })[0]).toMatchObject({ displayName: "Default (Custom My Model)", supportedEffortLevels: ["high"] });
+  });
+  it("falls back to the first map entry when no `model` is configured or it names an unknown provider or no model", () => {
+    expect(modelsFrom({ providers, default: def })[0]!.displayName).toBe("Default (DeepSeek DeepSeek V4 Pro)");
+    expect(modelsFrom({ providers, default: def, model: "gone/x" })[0]!.displayName).toBe("Default (DeepSeek DeepSeek V4 Pro)");
+    expect(modelsFrom({ providers, default: def, model: "custom/" })[0]!.displayName).toBe("Default (DeepSeek DeepSeek V4 Pro)");
   });
 });

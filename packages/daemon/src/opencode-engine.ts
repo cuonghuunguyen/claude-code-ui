@@ -214,13 +214,22 @@ export async function loadOpenCodeHistory(server: OpenCodeServer, id: string, cw
   return { messages, children, forks, inlines, busy: st?.type === "busy" || st?.type === "retry", ...(st?.type === "retry" && { retry: retryOf(st) }), revert, permission: row.permission ?? [], permissions, questions };
 }
 
-/** `GET /config/providers`: the connected providers with their models (`variants`: the model's reasoning variants by name) and the default model per provider. */
-type ProviderList = { providers: { id: string; name: string; models: Record<string, { name: string; limit?: { context?: number }; variants?: Record<string, unknown> }> }[]; default?: Record<string, string> };
+/**
+ * `GET /config/providers`: the connected providers with their models (`variants`: the model's reasoning variants by name) and the default model per provider.
+ * `model`: the `model` (`provider/model`) of the folder's merged config (`GET /config`), the one a `default` session runs on.
+ */
+type ProviderList = { providers: { id: string; name: string; models: Record<string, { name: string; limit?: { context?: number }; variants?: Record<string, unknown> }> }[]; default?: Record<string, string>; model?: string };
 const EFFORT_ORDER: EffortLevel[] = ["low", "medium", "high", "xhigh", "max"];
 /** The effort levels of a model: its variant names that are effort levels (`none`, `minimal` are not), in effort order. */
 const levelsOf = (m?: { variants?: Record<string, unknown> }) => EFFORT_ORDER.filter((l) => l in (m?.variants ?? {}));
+/**
+ * The model a `default` session runs on: the config's `model` when it names a connected provider, else the first entry of `default`.
+ * `default` is a map per provider (each one's featured model, ordered by provider id), so its first entry is right only with one provider (GH-1212).
+ */
 const defaultOf = (r: ProviderList) => {
-  const [provider, model] = Object.entries(r.default ?? {})[0] ?? [];
+  const cut = r.model?.indexOf("/") ?? -1;
+  const configured = cut > 0 && cut < r.model!.length - 1 && r.providers.some((x) => x.id === r.model!.slice(0, cut)) ? [r.model!.slice(0, cut), r.model!.slice(cut + 1)] : undefined;
+  const [provider, model] = configured ?? Object.entries(r.default ?? {})[0] ?? [];
   const p = r.providers.find((x) => x.id === provider);
   return p && model ? { p, id: model, m: p.models[model] } : undefined;
 };
@@ -1963,12 +1972,20 @@ class OpenCodeEngineImpl implements Engine {
     const key = cwd ?? "";
     let hit = this.providerLists.get(key);
     if (!hit) {
-      const read = () => this.server.request<ProviderList>("/config/providers", { ...(cwd && { directory: cwd }), timeoutMs: 0 });
+      const at = { ...(cwd && { directory: cwd }), timeoutMs: 0 };
+      // The config's `model` names the Default. A failed `GET /config` gives the first provider default this time and is not cached: the next call reads again.
+      let noConfig = false;
+      const read = () => {
+        noConfig = false;
+        const config = this.server.request<{ model?: string }>("/config", at).catch(() => ((noConfig = true), undefined));
+        return Promise.all([this.server.request<ProviderList>("/config/providers", at), config]).then(([list, c]) => (c?.model ? { ...list, model: c.model } : list));
+      };
       // Repaired and still 499: the break is not the folder's (ProviderStateBroken). A refused repair (busy, status read failed) says nothing about the server: the 499 stays as it is.
       const again = () => read().catch((e) => Promise.reject(brokenState(e) ? new ProviderStateBroken() : e));
       const mine: Promise<ProviderList> = (hit = read().catch(async (err) => (brokenState(err) && (await this.repairFolder(cwd)) ? again() : Promise.reject(err))));
       this.providerLists.set(key, mine);
-      mine.catch(() => this.providerLists.get(key) === mine && this.providerLists.delete(key));
+      const drop = () => this.providerLists.get(key) === mine && this.providerLists.delete(key);
+      mine.then(() => noConfig && drop(), drop);
     }
     return strict ? hit : hit.catch(() => ({ providers: [] }));
   }
@@ -1976,7 +1993,7 @@ class OpenCodeEngineImpl implements Engine {
   async contextLimit(providerID: string, modelID: string, cwd?: string): Promise<number | undefined> {
     return (await this.providerList(cwd)).providers.find((p) => p.id === providerID)?.models[modelID]?.limit?.context;
   }
-  /** The model OpenCode runs by default (`default` of `GET /config/providers`). */
+  /** The model OpenCode runs by default (see defaultOf). */
   async defaultModel(cwd?: string): Promise<{ providerID: string; modelID: string } | undefined> {
     const d = defaultOf(await this.providerList(cwd));
     return d && { providerID: d.p.id, modelID: d.id };
