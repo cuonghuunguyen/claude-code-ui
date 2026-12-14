@@ -15,6 +15,7 @@ A daemon exit closed the CLI pipes, so every running turn ended with it. The SDK
 
 ## Consequences
 
+- The normal update restart does not wait for turns of held CLIs: it exits at once and the held turns continue under the holder, the next daemon reattaches. It still waits for what the holder does not keep: OpenCode turns, Claude sessions without the holder (`CLAUDE_UI_HOLDER=0`, start fallback), daemon-run work (bash mode, inline runs) and terminal CLI turns.
 - After a crash a turn runs on headless until it ends; an unattached CLI ends after the Idle close minutes. A quit (Ctrl+C, terminal closed, SIGTERM) still ends the CLIs.
 - The holder protocol is a contract between builds: a daemon drives a holder whose schema range overlaps its own, `hello` and `closeAll` never change, so any daemon can end an old holder's CLIs.
 - An update keeps the version folder a live holder runs from.

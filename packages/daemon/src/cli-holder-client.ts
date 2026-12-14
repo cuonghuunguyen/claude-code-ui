@@ -205,6 +205,8 @@ export function createHolderClient(o: HolderClientOpts) {
       left.delete(id);
       return e;
     },
+    /** The CLI of session `key` runs in the holder and its connection is up: it outlives this daemon (an update restart does not end it). */
+    isHeld: (key: string) => procs.get(key)?.held ?? false,
     /** `spawnClaudeCodeProcess` of a session's query. `attach`: the CLI the holder keeps for `key` (a reattach); else a new CLI. */
     spawner(key: string, attach?: HeldEntry & { rec?: HolderRecord }, attached?: (state: HeldEntry["state"]) => void) {
       return (s: SpawnOptions): SpawnedProcess => {
@@ -311,6 +313,11 @@ class HeldProcess extends EventEmitter implements SpawnedProcess {
         cb();
       },
     });
+  }
+
+  /** Connected to the holder (not a daemon child, not ended): the CLI survives a daemon exit. */
+  get held() {
+    return !!this.sock && !this.sock.destroyed && !this.child && !this.done;
   }
 
   /** Connected: replay lines (a reattach answers the daemon tool calls in them), then the CLI's stdout. */

@@ -5192,6 +5192,41 @@ describe("updates", () => {
     expect(c.inbox.some((m) => m.type === "update_available")).toBe(false);
     c.ws.close();
   });
+
+  // The CLI holder keeps a Claude CLI across the restart (docs/spec.md "Updates"): only work it does not keep holds the restart.
+  it("update.restart does not wait for a turn whose CLI the holder keeps", { tags: ["regression"] }, async () => {
+    const dir = mkdtempSync(join(tmpdir(), "cu-versions-"));
+    const exit = vi.fn();
+    const run = async (_cmd: string, args: string[]) => {
+      const pkg = join(args[args.indexOf("--prefix") + 1]!, "node_modules", "claude-code-ui");
+      mkdirSync(join(pkg, "dist"), { recursive: true });
+      writeFileSync(join(pkg, "package.json"), JSON.stringify({ version: "0.2.1" }));
+      writeFileSync(join(pkg, "dist", "cli.js"), "");
+      return { code: 0, output: "" };
+    };
+    const fetch = (async () => ({ ok: true, json: async () => ({ version: "0.2.1" }) })) as never;
+    let held = true;
+    const holder = { ready: Promise.resolve(), left: async () => [], take: () => undefined, spawner: () => () => ({}), isHeld: () => held, rekey: () => {}, closeOwn: async () => {}, closeAll: async () => {}, liveBuilds: () => [] };
+    const d = createDaemon({ webRoot, roots: [webRoot], query: permissionQuery as never, token, holder: holder as never, update: { current: "0.2.0", dir, fetch, run, exit, pollMs: 10, graceMs: 30 } });
+    await new Promise<void>((r) => d.listen(0, "127.0.0.1", r));
+    const p = (d.address() as AddressInfo).port;
+    try {
+      await new Promise((r) => setTimeout(r, 20));
+      const a = await client(p);
+      const { result } = (await a.request({ type: "session.create", cwd: webRoot })) as { result: { session: { id: string } } };
+      const sessionId = result.session.id;
+      await a.request({ type: "session.subscribe", sessionId, sinceSeq: 0 });
+      await a.request({ type: "session.prompt", sessionId, text: "run tests" });
+      await a.waitFor((m) => m.type === "event" && m.part.type === "permission_request");
+      await a.request({ type: "update.install" });
+      // The turn waits for a permission under a CLI the holder keeps: the restart goes at once.
+      expect(await a.request({ type: "update.restart" })).toMatchObject({ result: { waitingFor: 0 } });
+      expect(exit).toHaveBeenCalledWith(75);
+    } finally {
+      held = false;
+      d.close();
+    }
+  });
 });
 
 describe("sessions.search", () => {

@@ -96,6 +96,8 @@ export interface EngineSession {
   bash(command: string): void;
   bashRunning(): boolean;
   working(): boolean;
+  /** An update restart must wait for this session: `working()` minus what survives the restart (Claude: a turn or background task of a CLI the holder keeps). Absent: `working()`. */
+  restartWaits?(): boolean;
   takesQueued(): boolean;
   /** Quick compact in place (`quickCompactInPlace`): why the session cannot be compacted now (a turn or background task runs); undefined when it can. An Engine whose flag is a gap returns its reason. */
   compactBlock(): string | undefined;

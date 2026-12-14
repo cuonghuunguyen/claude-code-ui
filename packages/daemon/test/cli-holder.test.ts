@@ -121,6 +121,20 @@ describe("CLI holder", () => {
     expect(await cliPid(b, "s1")).toBe(pid);
   });
 
+  it("isHeld: true while the holder keeps the CLI (it survives a restart), false for an unknown session and after the CLI ended", { tags: ["regression"] }, async () => {
+    const a = client();
+    expect(a.isHeld("s1")).toBe(false);
+    const p = a.spawner("s1")(spawnOpts("s1"));
+    const out = reader(p);
+    prompt(p);
+    await until(() => out.some((m) => m.type === "system"));
+    expect(a.isHeld("s1")).toBe(true);
+    expect(a.isHeld("other")).toBe(false);
+    p.stdin.end();
+    await exitOf(p);
+    expect(a.isHeld("s1")).toBe(false);
+  });
+
   it("an attach to a held session takes over its CLI from the older connection (a restarted daemon)", async () => {
     const a = client();
     const p = a.spawner("s2")(spawnOpts("s2"));

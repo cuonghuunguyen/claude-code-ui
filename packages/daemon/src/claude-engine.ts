@@ -1339,6 +1339,17 @@ export class ClaudeSession implements EngineSession {
     return this.session.currentState() === "running" || this.session.currentState() === "needs_input" || this.session.pendingCount() > 0 || this.tasks.size > 0 || this.cliTurn || !!this.bashRun || this.bgInline.size > 0 || [...this.bashShells.values()].some((b) => Date.now() - b.since < BASH_BACKGROUND_WAIT_MS);
   }
 
+  /**
+   * An update restart waits for this session: `working()`, except a turn, a pending prompt or a background task of the CLI itself while the
+   * holder keeps that CLI (it runs on and the next daemon reattaches). Work of the daemon itself (a shell command, an inline run), a terminal
+   * CLI's turn and a CLI that is no holder child still end with the daemon, so they wait.
+   */
+  restartWaits() {
+    if (!this.working()) return false;
+    if (!this.opts.holder?.isHeld(this.id)) return true;
+    return this.cliTurn || !!this.bashRun || this.bgInline.size > 0 || [...this.bashShells.values()].some((b) => Date.now() - b.since < BASH_BACKGROUND_WAIT_MS);
+  }
+
   /** A turn, a decision or a rewind is under way, or a subagent run of the own query still runs: a sync now would cut into it. */
   private busy() {
     return this.compactingInPlace || this.session.currentState() !== "idle" || this.session.pendingCount() > 0 || this.rewinding || this.tasks.size > 0 || this.cliTurn;
