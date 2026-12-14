@@ -46,6 +46,18 @@ export function holderCommand(): string[] {
 
 type Conn = { sock: Socket; ready: Ready; rest: string };
 
+/**
+ * The daemon process is exiting (an update restart, a crash path): the SDK's own process 'exit' hook then ends every process it spawned, with
+ * kill() on POSIX and stdin.end() on Windows. Neither may reach the holder: the CLIs stay for the next daemon. Prepended, so it runs before the SDK's hook.
+ */
+let exiting = false;
+let exitHooked = false;
+const hookExit = () => {
+  if (exitHooked) return;
+  exitHooked = true;
+  process.prependListener("exit", () => (exiting = true));
+};
+
 /** Opens a connection to the holder of `rec` with `op`; resolves with its answer line and what came after it. */
 function open(rec: HolderRecord, op: HolderOp, connect: (p: string) => Socket): Promise<Conn> {
   return new Promise((resolve, reject) => {
@@ -89,6 +101,7 @@ export type HolderClientOpts = {
 export type HolderClient = ReturnType<typeof createHolderClient>;
 
 export function createHolderClient(o: HolderClientOpts) {
+  hookExit();
   const log = o.log ?? console.error;
   const connect = o.connect ?? ((p: string) => netConnect(p));
   let starting: Promise<HolderRecord> | undefined;
@@ -236,7 +249,17 @@ export function createHolderClient(o: HolderClientOpts) {
       p.rekey(to);
     },
     /** Quit: the holder ends this daemon's CLIs (stdin EOF); another daemon's stay. Waits for the writes, at most CLOSE_ALL_WAIT_MS. */
-    closeOwn: () => Promise.race([Promise.all([...procs.values()].map((p) => p.eof())).then(() => {}), new Promise<void>((r) => setTimeout(r, CLOSE_ALL_WAIT_MS).unref())]),
+    closeOwn: () => {
+      // The CLIs the boot list found that no restore took yet are this daemon's too: an attach with the eof line ends them.
+      const untaken = [...left].map(([key, e]) =>
+        open(e.rec, { op: "attach", key }, connect).then(
+          (c) => new Promise<void>((r) => (c.ready.ok ? c.sock.write(`${EOF_LINE}\n`, () => (c.sock.destroy(), r())) : (c.sock.destroy(), r()))),
+          () => {},
+        ),
+      );
+      left.clear();
+      return Promise.race([Promise.all([...[...procs.values()].map((p) => p.eof()), ...untaken]).then(() => {}), new Promise<void>((r) => setTimeout(r, CLOSE_ALL_WAIT_MS).unref())]);
+    },
     /** Every holder here ends all its CLIs (a holder whose schema cannot be driven). */
     closeAll: () => Promise.all(records().map(closeOne)).then(() => {}),
     /** Builds a live holder runs (an update keeps its install). */
@@ -270,6 +293,8 @@ class HeldProcess extends EventEmitter implements SpawnedProcess {
         cb();
       },
       final: (cb) => {
+        // The SDK's exit hook (Windows) ends stdin while the daemon exits: a detach, not a close.
+        if (exiting && !this.child) return cb();
         this.ended = true;
         if (this.sock) this.sock.write(`${EOF_LINE}\n`);
         this.child?.stdin?.end();
@@ -326,6 +351,8 @@ class HeldProcess extends EventEmitter implements SpawnedProcess {
 
   /** Quit: the holder ends the CLI (stdin EOF); resolves once the line is written. */
   eof(): Promise<void> {
+    // Not bound yet: bind() sends the eof line once connected.
+    this.ended = true;
     if (this.child) return Promise.resolve(void this.child.stdin?.end());
     const sock = this.sock;
     if (!sock || sock.destroyed) return Promise.resolve();
@@ -354,7 +381,7 @@ class HeldProcess extends EventEmitter implements SpawnedProcess {
    * without a stdin close first is that hook: the daemon exits (an update restart, exit 75) and the CLI must stay in the holder for the next one.
    */
   kill(signal: NodeJS.Signals) {
-    if (!this.ended && !this.child) return false;
+    if ((exiting || !this.ended) && !this.child) return false;
     this.killed = true;
     if (this.sock && !this.sock.destroyed) this.sock.write(`${killLine(signal)}\n`);
     this.child?.kill(signal);

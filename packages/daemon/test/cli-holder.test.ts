@@ -139,14 +139,14 @@ describe("CLI holder", () => {
     expect(await cliPid(a, "s2")).toBe(pid);
   });
 
-  it("a daemon exit (update restart, exit 75) leaves the CLI: the SDK's exit hook kills without a stdin close, which is not forwarded", async () => {
+  it.each([["kill (POSIX)", 'p.kill("SIGTERM")'], ["stdin end (Windows)", "p.stdin.end()"]])("a daemon exit (update restart, exit 75) leaves the CLI: the SDK's exit hook (%s) is not forwarded", async (_label, hook) => {
     const script = join(dir, "exit75.ts");
     const clientSrc = fileURLToPath(new URL("../src/cli-holder-client.ts", import.meta.url));
     // As the SDK does: its process 'exit' hook calls kill("SIGTERM") on every process it spawned.
     writeFileSync(script, `import { createHolderClient } from ${JSON.stringify(clientSrc)};
 const c = createHolderClient({ dir: ${JSON.stringify(dir)}, build: "test", idleCloseMinutes: 10, log: () => {}, env: { CLAUDE_UI_HOLDER_LINGER_MS: "300" } });
 const p = c.spawner("x1")({ command: process.execPath, args: [${JSON.stringify(FAKE)}, "--session-id", "x1"], cwd: ${JSON.stringify(dir)}, env: { ...process.env, FAKE_CLAUDE_GATE: ${JSON.stringify(gate)} } });
-process.on("exit", () => p.kill("SIGTERM"));
+process.on("exit", () => ${hook});
 p.stdin.write(JSON.stringify({ type: "user", uuid: "u-1", message: { role: "user", content: "hi" }, parent_tool_use_id: null }) + "\\n");
 p.stdout.once("data", () => setTimeout(() => process.exit(75), 100));
 `);
@@ -158,6 +158,21 @@ p.stdout.once("data", () => setTimeout(() => process.exit(75), 100));
     expect(e && alive(e.pid)).toBe(true);
     // The child's own client is gone: this daemon ends the CLI it left (afterEach waits for the holder).
     await client().closeAll();
+  });
+
+  it("quit ends this daemon's CLIs the boot list found but no restore took yet", async () => {
+    const a = client();
+    const p = a.spawner("q1")(spawnOpts("q1"));
+    reader(p);
+    prompt(p);
+    await until(async () => !!(await cliPid(a, "q1")));
+    const pid = (await cliPid(a, "q1"))!;
+    (p as unknown as { sock: { destroy(): void } }).sock.destroy();
+    await until(async () => (await rawList()).some((e) => e.key === "q1" && !e.attached));
+    const b = client();
+    expect((await b.left()).map((e) => e.key)).toEqual(["q1"]);
+    await b.closeOwn();
+    await until(() => !alive(pid));
   });
 
   it("stdin end (query close) ends the CLI and reports its exit", async () => {

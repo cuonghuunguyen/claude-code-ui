@@ -1595,8 +1595,9 @@ export class ClaudeSession implements EngineSession {
 
   /** One SDK message of this session's live query. */
   private receive(m: SDKMessage, q: Query) {
-    // Reattach: a message the transcript already showed, replayed by the holder (it completed between the holder's list and the transcript read).
-    if (this.fromTranscript && (m.type === "user" || m.type === "assistant") && m.uuid && this.fromTranscript.has(m.uuid) && !("isReplay" in m && m.isReplay)) return;
+    // Reattach: a message the transcript already showed, replayed by the holder. Its bookkeeping runs (own message, own calls, edits: the CLI is
+    // this session's), only its parts are not emitted again.
+    const shown = !!this.fromTranscript && (m.type === "user" || m.type === "assistant") && !!m.uuid && this.fromTranscript.has(m.uuid) && !("isReplay" in m && m.isReplay);
     if (m.type === "result") this.fromTranscript = undefined;
     this.received++;
     this.receivedAt = Date.now();
@@ -1606,7 +1607,7 @@ export class ClaudeSession implements EngineSession {
     if ((m.type === "user" || m.type === "assistant") && m.uuid) {
       this.known.add(m.uuid);
       this.own.add(m.uuid);
-      if (!m.parent_tool_use_id && !("isReplay" in m && m.isReplay)) this.timeline.push(m.uuid);
+      if (!m.parent_tool_use_id && !("isReplay" in m && m.isReplay) && !shown) this.timeline.push(m.uuid);
     }
     if (m.type === "assistant") for (const b of m.message.content) if (b.type === "tool_use") {
         this.ownCalls.add(b.id);
@@ -1663,7 +1664,7 @@ export class ClaudeSession implements EngineSession {
     // A CLI started while the setting was on goes on suggesting after it is turned off: no new chip then.
     const late = m.type === "prompt_suggestion" && !this.opts.promptSuggestions?.();
     // A background inline run that ended before the CLI streamed its placeholder result (GH-1075): the final result stays on the card.
-    if (!late) for (const part of this.adapter.convert(m)) this.session.emit(part.type === "tool_result" && this.endedInline.has(part.toolUseId) ? (this.adapter.forgetInline(part.toolUseId), { ...part, output: this.endedInline.get(part.toolUseId)!.output }) : part);
+    if (!late && !shown) for (const part of this.adapter.convert(m)) this.session.emit(part.type === "tool_result" && this.endedInline.has(part.toolUseId) ? (this.adapter.forgetInline(part.toolUseId), { ...part, output: this.endedInline.get(part.toolUseId)!.output }) : part);
     if (m.type === "prompt_suggestion" && !late) this.session.suggested = true;
     if (m.type === "rate_limit_event") void this.trackers.get(q)?.rateLimit(m.rate_limit_info, q);
     if (m.type === "rate_limit_event" && m.rate_limit_info.status === "rejected" && m.rate_limit_info.resetsAt) this.limitResetsAt = m.rate_limit_info.resetsAt * 1000;

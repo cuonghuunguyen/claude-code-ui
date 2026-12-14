@@ -12,7 +12,7 @@ export function logExit(proc: Pick<NodeJS.Process, "on">, log: (line: string) =>
 const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 /**
  * SIGINT, SIGTERM, SIGHUP: `cleanup`, then exit 128 + the signal number (as a shell reports it). Through exit, so the exit line is logged.
- * A cleanup that returns a promise (the CLI holder's closeAll) is awaited for at most `waitMs`.
+ * A cleanup that returns a promise (the CLI holder client's closeOwn) is awaited for at most `waitMs`.
  */
 export function exitOnSignal(proc: Pick<NodeJS.Process, "once" | "exit">, cleanup: () => void | Promise<unknown> = () => {}, waitMs = 1000) {
   for (const s of SIGNALS)
