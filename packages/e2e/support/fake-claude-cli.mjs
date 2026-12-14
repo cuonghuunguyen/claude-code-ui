@@ -56,7 +56,7 @@ const persist = !!configDir && !args.includes("--no-session-persistence");
 /** Appends a chain row to the transcript. */
 function record(row) {
   if (!persist) return;
-  const uuid = randomUUID();
+  const uuid = row.uuid ?? randomUUID();
   mkdirSync(transcriptDir, { recursive: true });
   appendFileSync(transcript(sessionId), `${JSON.stringify({ parentUuid: lastUuid, isSidechain: false, ...row, uuid, timestamp: new Date().toISOString(), sessionId, cwd: process.cwd(), version: "0.0.0-fake" })}\n`);
   lastUuid = uuid;
@@ -92,7 +92,7 @@ async function turn(user) {
   // DENY-PROBE-IGNORED: its command holds IGNORED-PROBE, the text the fake `list_permission_rules` leaves out (stands in for auto mode dropping a rule).
   if (prompt.includes("DENY-PROBE")) command = prompt.includes("DENY-PROBE-IGNORED") ? `${COMMAND} IGNORED-PROBE` : COMMAND;
   if (prompt.includes("DENY-PROBE") || retry) await bashCall(n, retry, usage);
-  record({ type: "user", message: user.message });
+  record({ type: "user", message: user.message, uuid: user.uuid });
   const suggestion = await released();
   const reply = { id: `msg_fake_${n}`, type: "message", role: "assistant", model: "claude-haiku-4-5", content: [{ type: "text", text: "Done." }], stop_reason: "end_turn", stop_sequence: null, usage };
   record({ type: "assistant", message: reply });
