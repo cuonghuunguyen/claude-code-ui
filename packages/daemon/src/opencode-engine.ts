@@ -228,7 +228,7 @@ const levelsOf = (m?: { variants?: Record<string, unknown> }) => EFFORT_ORDER.fi
  */
 const defaultOf = (r: ProviderList) => {
   const cut = r.model?.indexOf("/") ?? -1;
-  const configured = cut > 0 && r.providers.some((x) => x.id === r.model!.slice(0, cut)) ? [r.model!.slice(0, cut), r.model!.slice(cut + 1)] : undefined;
+  const configured = cut > 0 && cut < r.model!.length - 1 && r.providers.some((x) => x.id === r.model!.slice(0, cut)) ? [r.model!.slice(0, cut), r.model!.slice(cut + 1)] : undefined;
   const [provider, model] = configured ?? Object.entries(r.default ?? {})[0] ?? [];
   const p = r.providers.find((x) => x.id === provider);
   return p && model ? { p, id: model, m: p.models[model] } : undefined;
@@ -1973,16 +1973,19 @@ class OpenCodeEngineImpl implements Engine {
     let hit = this.providerLists.get(key);
     if (!hit) {
       const at = { ...(cwd && { directory: cwd }), timeoutMs: 0 };
-      // The config's `model` names the Default; a failed `GET /config` leaves the first provider default.
-      const read = () =>
-        Promise.all([this.server.request<ProviderList>("/config/providers", at), this.server.request<{ model?: string }>("/config", at).catch(() => undefined)]).then(([list, config]) =>
-          config?.model ? { ...list, model: config.model } : list,
-        );
+      // The config's `model` names the Default. A failed `GET /config` gives the first provider default this time and is not cached: the next call reads again.
+      let noConfig = false;
+      const read = () => {
+        noConfig = false;
+        const config = this.server.request<{ model?: string }>("/config", at).catch(() => ((noConfig = true), undefined));
+        return Promise.all([this.server.request<ProviderList>("/config/providers", at), config]).then(([list, c]) => (c?.model ? { ...list, model: c.model } : list));
+      };
       // Repaired and still 499: the break is not the folder's (ProviderStateBroken). A refused repair (busy, status read failed) says nothing about the server: the 499 stays as it is.
       const again = () => read().catch((e) => Promise.reject(brokenState(e) ? new ProviderStateBroken() : e));
       const mine: Promise<ProviderList> = (hit = read().catch(async (err) => (brokenState(err) && (await this.repairFolder(cwd)) ? again() : Promise.reject(err))));
       this.providerLists.set(key, mine);
-      mine.catch(() => this.providerLists.get(key) === mine && this.providerLists.delete(key));
+      const drop = () => this.providerLists.get(key) === mine && this.providerLists.delete(key);
+      mine.then(() => noConfig && drop(), drop);
     }
     return strict ? hit : hit.catch(() => ({ providers: [] }));
   }

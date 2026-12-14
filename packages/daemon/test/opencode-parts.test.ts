@@ -352,8 +352,9 @@ describe("modelsFrom: the Default row with several providers (GH-1212)", { tags:
   it("names the configured `model`, not the first entry of the per-provider default map", () => {
     expect(modelsFrom({ providers, default: def, model: "custom/my-model" })[0]).toMatchObject({ displayName: "Default (Custom My Model)", supportedEffortLevels: ["high"] });
   });
-  it("falls back to the first map entry when no `model` is configured or it names an unknown provider", () => {
+  it("falls back to the first map entry when no `model` is configured or it names an unknown provider or no model", () => {
     expect(modelsFrom({ providers, default: def })[0]!.displayName).toBe("Default (DeepSeek DeepSeek V4 Pro)");
     expect(modelsFrom({ providers, default: def, model: "gone/x" })[0]!.displayName).toBe("Default (DeepSeek DeepSeek V4 Pro)");
+    expect(modelsFrom({ providers, default: def, model: "custom/" })[0]!.displayName).toBe("Default (DeepSeek DeepSeek V4 Pro)");
   });
 });
