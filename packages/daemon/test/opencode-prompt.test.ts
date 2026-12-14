@@ -560,6 +560,8 @@ describe("OpenCode prompting", { timeout: TEST_MS }, () => {
     expect(await label()).toBe("Default (Acme Model X)");
     writeFileSync(join(state, "model.json"), "{not json");
     expect(await label()).toBe("Default (OpenCode Big Pickle)");
+    // `debug paths` ran once for all three lists, and the folder is not asked again.
+    expect(d.log().filter((l) => l.type === "debug-paths")).toHaveLength(1);
   });
 
   it("effort: models with reasoning variants list them as effort levels; the prompt carries the variant only when the model has it", async () => {

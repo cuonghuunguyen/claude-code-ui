@@ -181,8 +181,9 @@ export function createOpenCodeServer(o: OpenCodeServerOpts) {
   let lastMajor: 1 | 2 | undefined;
   /** Bumped by `reset()` (the path changed): a `--version` of the previous binary that ends later is run again on the current one, its result is never kept. */
   let gen = 0;
-  let dataDir: Promise<string | undefined> | undefined;
-  let stateDir: Promise<string | undefined> | undefined;
+  /** `binary debug paths`, read once until `reset()`; a failed read is kept too, never run again by a new process on each call. */
+  let paths: Promise<{ data?: string; state?: string }> | undefined;
+  const dataDir = () => (paths ??= pathsOf(argv, env)).then((p) => p.data);
   const upListeners = new Set<() => void>();
   const lostListeners = new Set<() => void>();
   /** A server that was up ended without a stop (crash, killed outside the daemon): its provider state is gone with it. */
@@ -241,7 +242,7 @@ export function createOpenCodeServer(o: OpenCodeServerOpts) {
 
   /** OpenCode 1 refuses an `opencode.db` that OpenCode 2 created first (ADR 0015): name the cause and the way out instead of the raw exit. */
   const dbOfVersion2 = async () => {
-    const dir = await (dataDir ??= dataOf(argv, env).then((d) => d, () => ((dataDir = undefined), undefined)));
+    const dir = await dataDir();
     return new OpenCodeError("opencode_failed", `OpenCode 1 cannot open OpenCode's database: OpenCode 2 created it first (${dir ? `${dir}/opencode.db` : "in OpenCode's data folder"}). Set Settings › Engines › OpenCode › path back to the OpenCode 2 binary, or move that file away to start OpenCode 1 with an empty history.`, 1);
   };
 
@@ -469,7 +470,7 @@ export function createOpenCodeServer(o: OpenCodeServerOpts) {
       return Promise.race([connected, new Promise((r) => (timer = setTimeout(r, streamWait)))]).then(() => clearTimeout(timer));
     },
     /** The path setting changed: stop, and forget crashes (the new binary gets a fresh start). */
-    reset: () => ((gen += 1), (fastExits = []), (lastError = undefined), (lastMajor = undefined), (dataDir = undefined), (stateDir = undefined), stop()),
+    reset: () => ((gen += 1), (fastExits = []), (lastError = undefined), (lastMajor = undefined), (paths = undefined), stop()),
     running: () => !!up && !!child,
     /** `cb` runs after each start that came up (the server is usable then). Returns the way to stop listening. */
     /** `cb` runs when a server that was up ended without a stop (crash, killed outside the daemon, found dead by a request). */
@@ -494,9 +495,9 @@ export function createOpenCodeServer(o: OpenCodeServerOpts) {
      * OpenCode's data folder (`binary debug paths`, the `data` line), read once per path setting with the server's environment: it holds the snapshot store
      * (opencode-snapshot.ts). Undefined when the binary does not print it; never throws.
      */
-    dataDir: () => (dataDir ??= dataOf(argv, env).then((d) => d, () => ((dataDir = undefined), undefined))),
+    dataDir,
     /** OpenCode's state folder (the `state` line of `binary debug paths`, read like `dataDir`): it holds `model.json`, the recent models OpenCode 1 falls back to. */
-    stateDir: () => (stateDir ??= dataOf(argv, env, "state").then((d) => d, () => ((stateDir = undefined), undefined))),
+    stateDir: () => (paths ??= pathsOf(argv, env)).then((p) => p.state),
     /** `binary --version` only (throws OpenCodeError): makes `major()` known without starting a server. */
     check: async () => (await check()).major,
     /** Binary and version only, never `serve`. */
@@ -620,15 +621,16 @@ const alive = (srv: { url: string; auth: string; major: 1 | 2 }) =>
     () => false,
   );
 
-/** The `data` line (or `name` line) of `binary debug paths` (`data    /path`). */
-async function dataOf(argv: () => string[] | undefined, env: () => NodeJS.ProcessEnv, name = "data"): Promise<string | undefined> {
+/** The `data` and `state` lines of `binary debug paths` (`data    /path`); a failed run gives none. */
+async function pathsOf(argv: () => string[] | undefined, env: () => NodeJS.ProcessEnv): Promise<{ data?: string; state?: string }> {
   const cmd = argv();
-  if (!cmd) return undefined;
+  if (!cmd) return {};
   const run = invocation(cmd[0]!, [...cmd.slice(1), "debug", "paths"]);
   const out = await new Promise<string>((resolve, reject) =>
     execFile(run.file, run.args, { env: env(), timeout: START_TIMEOUT_MS, windowsHide: true, windowsVerbatimArguments: run.verbatim }, (err, stdout) => (err ? reject(err) : resolve(stdout))),
-  );
-  return new RegExp(`^${name}\\s+(.+?)\\s*$`, "m").exec(out)?.[1];
+  ).catch(() => "");
+  const line = (name: string) => new RegExp(`^${name}\\s+(.+?)\\s*$`, "m").exec(out)?.[1];
+  return { data: line("data"), state: line("state") };
 }
 
 export type OpenCodeServer = ReturnType<typeof createOpenCodeServer>;

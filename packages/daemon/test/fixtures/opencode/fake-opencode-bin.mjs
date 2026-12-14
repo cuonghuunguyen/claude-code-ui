@@ -32,6 +32,7 @@ if (args.includes("--version")) {
 }
 // `debug paths`: the folders of OpenCode, FAKE_OPENCODE_DATA_DIR the `data` one, FAKE_OPENCODE_STATE_DIR the `state` one (none: the line is left out, as a binary that does not print it).
 if (args[0] === "debug" && args[1] === "paths") {
+  log({ type: "debug-paths" });
   const line = (name, dir) => (dir ? `${name.padEnd(11)}${dir}\n` : "");
   console.log(`home        /fake/home\n${line("data", process.env.FAKE_OPENCODE_DATA_DIR)}cache       /fake/cache\n${line("state", process.env.FAKE_OPENCODE_STATE_DIR)}`.trimEnd());
   process.exit(0);

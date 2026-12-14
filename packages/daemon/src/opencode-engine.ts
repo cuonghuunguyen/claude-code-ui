@@ -255,7 +255,7 @@ export function modelsFrom(r: ProviderList): ModelInfo[] {
   return [{ value: "default", displayName: name, description: "", supportsAutoMode: true, ...effort(def?.m) }, ...r.providers.flatMap((x) => Object.entries(x.models).map(([id, m]) => ({ value: `${x.id}/${id}`, displayName: m.name, description: "", group: x.name, supportsAutoMode: true, ...effort(m) })))];
 }
 /** The models of the connected providers of `cwd`'s OpenCode instance (`GET /config/providers`; none: the server's own folder). Never cut off; rejects when it fails. */
-export const openCodeModels = (engine: OpenCodeEngine, cwd?: string): Promise<ModelInfo[]> => engine.providerList(cwd, { strict: true }).then(modelsFrom);
+export const openCodeModels = (engine: OpenCodeEngine, cwd?: string): Promise<ModelInfo[]> => engine.providerList(cwd, { strict: true, recent: true }).then(modelsFrom);
 
 /**
  * A multi-select answer is the chosen labels joined with ", ": cut it at the option labels (longest first), so a label holding ", " stays whole; the rest is the user's own text.
@@ -2014,11 +2014,11 @@ class OpenCodeEngineImpl implements Engine {
   }
 
   /**
-   * `GET /config/providers` of `cwd`'s instance (none: the server's own folder), read once per provider set (`dropLimits` after a login or logout); `recent` is read on every call.
+   * `GET /config/providers` of `cwd`'s instance (none: the server's own folder), read once per provider set (`dropLimits` after a login or logout); `recent` (only with `recent: true`, for the Default) is read on every call.
    * Never cut off (see brokenState). A 499 disposes the folder's instance when no turn runs there and reads again.
    * `strict`: a failure rejects (models.list); else it gives an empty list and is read again next time.
    */
-  providerList(cwd?: string, { strict = false } = {}): Promise<ProviderList> {
+  providerList(cwd?: string, { strict = false, recent = false } = {}): Promise<ProviderList> {
     const key = cwd ?? "";
     let hit = this.providerLists.get(key);
     if (!hit) {
@@ -2042,8 +2042,8 @@ class OpenCodeEngineImpl implements Engine {
       mine.then(() => noConfig && drop(), drop);
     }
     // `recent` is read on every call, not cached: OpenCode reads `model.json` at each new session, and its own UI rewrites it on a model pick.
-    const withRecent = hit.then(async (l) => ({ ...l, recent: await this.recentModels() }));
-    return strict ? withRecent : withRecent.catch(() => ({ providers: [] }));
+    const list = recent ? hit.then(async (l) => ({ ...l, recent: await this.recentModels() })) : hit;
+    return strict ? list : list.catch(() => ({ providers: [] }));
   }
   /** The recent models of OpenCode's own UI (`model.json` in its state folder, `{recent: [{providerID, modelID}]}`); none when missing or unreadable. */
   private async recentModels(): Promise<{ providerID: string; modelID: string }[]> {
@@ -2062,12 +2062,12 @@ class OpenCodeEngineImpl implements Engine {
   }
   /** The model OpenCode runs by default (see defaultOf). */
   async defaultModel(cwd?: string): Promise<{ providerID: string; modelID: string } | undefined> {
-    const d = defaultOf(await this.providerList(cwd));
+    const d = defaultOf(await this.providerList(cwd, { recent: true }));
     return d && { providerID: d.p.id, modelID: d.id };
   }
   /** The effort levels of a session model (`default` = the default model of OpenCode); none when it has no reasoning variants. */
   async effortLevels(model: string, cwd?: string): Promise<EffortLevel[]> {
-    const r = await this.providerList(cwd);
+    const r = await this.providerList(cwd, { recent: true });
     const [provider, ...rest] = model.split("/");
     return levelsOf(model === "default" ? defaultOf(r)?.m : r.providers.find((p) => p.id === provider)?.models[rest.join("/")]);
   }

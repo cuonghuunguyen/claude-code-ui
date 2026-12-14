@@ -3,7 +3,7 @@
 // snapshot git dir laid out as OpenCode 1.19.5 does (<data>/snapshot/<projectID>/<sha1 of the worktree>). Risk: the history misses or corrupts agent edits.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -93,11 +93,19 @@ describe("OpenCode data folder", () => {
     const without = createOpenCodeServer({ path: () => "", command: [process.execPath, BIN] });
     expect(await without.dataDir()).toBeUndefined();
     expect(await without.stateDir()).toBeUndefined();
-    // A failed run is not kept: the next call asks again (a busy machine must not turn the feature off for good).
+    // One run serves both folders; a failed run is kept until reset (no new process on each call), then the next call asks again.
+    const logFile = join(root, "paths.log");
+    const runs = () => (existsSync(logFile) ? readFileSync(logFile, "utf8").split("\n").filter((l) => l.includes("debug-paths")).length : 0);
+    const once = createOpenCodeServer({ path: () => "", command: [process.execPath, BIN], env: () => ({ FAKE_OPENCODE_DATA_DIR: "/d", FAKE_OPENCODE_STATE_DIR: "/s", FAKE_OPENCODE_LOG: logFile }) });
+    expect([await once.dataDir(), await once.stateDir(), await once.stateDir()]).toEqual(["/d", "/s", "/s"]);
+    expect(runs()).toBe(1);
     const cmd = [join(root, "no-such-binary")];
-    const later = createOpenCodeServer({ path: () => "", command: cmd, env: () => ({ FAKE_OPENCODE_DATA_DIR: "/late/data" }) });
-    expect(await later.dataDir()).toBeUndefined();
+    const later = createOpenCodeServer({ path: () => "", command: cmd, env: () => ({ FAKE_OPENCODE_DATA_DIR: "/late/data", FAKE_OPENCODE_STATE_DIR: "/late/state" }) });
+    expect([await later.dataDir(), await later.stateDir()]).toEqual([undefined, undefined]);
     cmd.splice(0, 1, process.execPath, BIN);
+    expect(await later.stateDir()).toBeUndefined();
+    await later.reset();
     expect(await later.dataDir()).toBe("/late/data");
+    expect(await later.stateDir()).toBe("/late/state");
   });
 });
