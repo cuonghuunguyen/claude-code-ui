@@ -167,8 +167,6 @@ export default {
   "session.toolCard.allowedOnce": "Allowed once",
   "session.toolCard.deniedByAutoMode": "Denied by auto mode",
   "session.toolCard.deniedByAutoModeReason": "Denied by auto mode: {reason}",
-  "session.toolCard.allowedByAutoMode": "Allowed by auto mode",
-  "session.toolCard.allowedByAutoModeReason": "Allowed by auto mode: {reason}",
   "session.toolCard.allowAndRetryFailed": "Could not allow: {error}",
   "session.toolCard.alwaysAllow": "Always allow",
   "session.toolCard.alwaysAllowRule": "Rule:",

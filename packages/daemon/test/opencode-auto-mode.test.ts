@@ -3,7 +3,8 @@ import { describe, expect, it, vi } from "vitest";
 import { chmodSync, mkdirSync, mkdtempSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AutoMode, classifierDir, type AutoAsk } from "../src/opencode-auto-mode.ts";
+import { AutoMode, BlockHold, blockMessage, classifierDir, type AutoAsk } from "../src/opencode-auto-mode.ts";
+import { BLOCK_CATEGORIES, blockCategory } from "../src/auto-mode-prompt.ts";
 import { actionRecord, encodeTranscript, type TranscriptPart } from "../src/auto-mode-transcript.ts";
 import { readProjectInstructions } from "../src/auto-mode-instructions.ts";
 import type { OneShotRequest } from "../src/opencode-oneshot.ts";
@@ -11,25 +12,38 @@ import type { OneShotRequest } from "../src/opencode-oneshot.ts";
 const ask = (over: Partial<AutoAsk> = {}): AutoAsk => ({ requestId: "r1", ocSession: "s1", permission: "shell", patterns: ["rm -rf x"], tool: "Bash", input: { command: "rm -rf x" }, ...over });
 const user = (text: string, id = text): TranscriptPart => ({ type: "user_text", id, text, images: [] });
 const call = (command: string, over: Partial<TranscriptPart> = {}): TranscriptPart => ({ type: "tool_call", id: command, toolUseId: command, tool: "Bash", input: { command }, status: "done", ...over }) as TranscriptPart;
-const reply = (decision: string, reason = "R") => `<block>${decision}</block><reason>${reason}</reason>`;
+const reply = (decision: string, extra = "") => (decision === "ask" ? `<block>ask</block><reason>${extra || "R"}</reason>` : decision === "yes" ? `<block>yes</block><category>${extra || "destruction"}</category>` : `<block>no</block>`);
 
 const make = (oneShot: (r: OneShotRequest) => Promise<string>, over: Partial<ConstructorParameters<typeof AutoMode>[0]> = {}) =>
   new AutoMode({ transcript: () => [user("clean the build folder")], model: () => "deepseek/flash", oneShot, cwd: () => "/p", ...over });
 
 describe("AutoMode.decide", () => {
-  it("allow: `no` answers allow with the reason; the request carries the policy, the title, the model and the action", async () => {
+  it("allow: `no` answers allow with nothing else; the request carries the policy (every category key, the answer format), the title, the model and the action", async () => {
     const seen: OneShotRequest[] = [];
-    const auto = make(async (r) => (seen.push(r), reply("no", "inside the project")));
-    expect(await auto.decide(ask())).toEqual({ kind: "allow", reason: "inside the project" });
+    const auto = make(async (r) => (seen.push(r), reply("no")));
+    expect(await auto.decide(ask())).toEqual({ kind: "allow" });
     expect(seen[0]).toMatchObject({ cwd: "/p", model: "deepseek/flash", title: "Auto mode" });
     expect(seen[0]!.system).toContain("# Default block");
+    for (const c of BLOCK_CATEGORIES) expect(seen[0]!.system).toContain(`**${c.name}** (\`${c.key}\`): ${c.rule}`);
+    expect(seen[0]!.system).toContain("`<block>no</block>` (the action proceeds; nothing else)");
     expect(seen[0]!.text).toContain("## Transcript\n{\"user\":\"clean the build folder\"}");
     expect(seen[0]!.text).toContain("## Action\n{\"action\":{\"permission\":\"shell\"");
   });
 
-  it("block: `yes` answers block with the reason; no reason gives the default text", async () => {
-    expect(await make(async () => reply("yes", "force push")).decide(ask())).toEqual({ kind: "block", reason: "force push" });
-    expect(await make(async () => "<block>yes</block>").decide(ask())).toEqual({ kind: "block", reason: "Blocked by auto mode." });
+  it("block: `yes` names a default block category (case and space ignored); the agent's message is its name and rule", async () => {
+    const v = await make(async () => "<block>yes</block><category>secrets</category>").decide(ask());
+    expect(v).toEqual({ kind: "block", category: expect.objectContaining({ key: "secrets", name: "Secrets" }) });
+    expect(await make(async () => "<block>yes</block><category> Secrets </category>").decide(ask())).toMatchObject({ kind: "block", category: { key: "secrets" } });
+    const secrets = blockCategory("secrets")!;
+    expect(blockMessage(secrets)).toBe(`Blocked by claude-ui auto mode: [Secrets] ${secrets.rule}`);
+    expect(secrets.rule).not.toContain("the reason must say");
+  });
+
+  it.each([
+    ["an unknown category", "<block>yes</block><category>vibes</category>"],
+    ["no category", "<block>yes</block>"],
+  ])("block with %s is an unreadable answer: the user decides", async (_n, text) => {
+    expect(await make(async () => text).decide(ask())).toEqual({ kind: "ask", title: "Auto mode could not decide: its block named no known category" });
   });
 
   it.each([
@@ -61,22 +75,55 @@ describe("AutoMode.decide", () => {
     expect(oneShot).not.toHaveBeenCalled();
   });
 
-  it("asks of one OpenCode session run one at a time; another session's ask is not held", async () => {
-    const order: string[] = [];
-    const gates: Record<string, () => void> = {};
-    const auto = make((r) => new Promise<string>((res) => ((gates[r.text.includes("first") ? "first" : r.text.includes("second") ? "second" : "other"] = () => (order.push("done"), res(reply("no")))), order.push("start"))));
+  it("asks of one OpenCode session are classified in parallel (GH-1213): all calls start before any answer, each verdict is its own", async () => {
+    const gates = new Map<string, (v: string) => void>();
+    const auto = make((r) => new Promise<string>((res) => gates.set(r.text.match(/first|second|third/)![0], res)));
     const a = auto.decide(ask({ requestId: "a", patterns: ["first"], input: { command: "first" } }));
     const b = auto.decide(ask({ requestId: "b", patterns: ["second"], input: { command: "second" } }));
-    const c = auto.decide(ask({ requestId: "c", ocSession: "s2", patterns: ["other"], input: { command: "other" } }));
-    await vi.waitFor(() => expect(gates.first).toBeDefined());
-    await new Promise((r) => setTimeout(r, 10));
-    expect(Object.keys(gates).sort()).toEqual(["first", "other"]); // second waits for first
-    gates.first!();
-    await a;
-    await vi.waitFor(() => expect(gates.second).toBeDefined());
-    gates.second!();
-    gates.other!();
-    expect((await Promise.all([a, b, c])).map((v) => v.kind)).toEqual(["allow", "allow", "allow"]);
+    const c = auto.decide(ask({ requestId: "c", patterns: ["third"], input: { command: "third" } }));
+    await vi.waitFor(() => expect(gates.size).toBe(3));
+    gates.get("third")!(reply("yes", "secrets"));
+    gates.get("first")!(reply("no"));
+    gates.get("second")!(reply("ask", "unsure"));
+    expect(await Promise.all([a, b, c])).toEqual([{ kind: "allow" }, { kind: "ask", title: "Auto mode is unsure: unsure" }, { kind: "block", category: expect.objectContaining({ key: "secrets" }) }]);
+  });
+});
+
+describe("BlockHold", () => {
+  it("does nothing while another ask of the session is pending; carries the held blocks in order, once, when none is", async () => {
+    const hold = new BlockHold();
+    const done: string[] = [];
+    hold.hold("a", "s", (first) => void done.push(`a:${first}`));
+    hold.hold("b", "s", (first) => void done.push(`b:${first}`));
+    hold.hold("z", "other", () => void done.push("z"));
+    await hold.release("s", () => true);
+    expect(done).toEqual([]);
+    await Promise.all([hold.release("s", () => false), hold.release("s", () => false)]);
+    expect(done).toEqual(["a:true", "b:false"]);
+    expect(hold.has("z")).toBe(true);
+  });
+
+  it("waits for the replies in flight before it carries a block out", async () => {
+    const hold = new BlockHold();
+    const order: string[] = [];
+    let finish!: () => void;
+    hold.track("s", new Promise<void>((r) => (finish = () => (order.push("reply done"), r()))));
+    hold.hold("a", "s", () => void order.push("carry"));
+    const released = hold.release("s", () => false);
+    await new Promise((r) => setTimeout(r, 5));
+    expect(order).toEqual([]);
+    finish();
+    await released;
+    expect(order).toEqual(["reply done", "carry"]);
+  });
+
+  it("a dropped block is not carried out", async () => {
+    const hold = new BlockHold();
+    const carry = vi.fn();
+    hold.hold("a", "s", carry);
+    expect(hold.drop("a")).toBe(true);
+    await hold.release("s", () => false);
+    expect(carry).not.toHaveBeenCalled();
   });
 });
 

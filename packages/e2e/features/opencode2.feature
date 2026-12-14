@@ -23,7 +23,7 @@ Feature: OpenCode 2 engine (GH-863)
       | 1440  | 900    |
       | 390   | 844    |
 
-  # Auto mode (GH-1195): the classifier is the fake model too (it answers by the action: `danger` blocks, `unsure` asks, else allows).
+  # Auto mode (GH-1195): the classifier is the fake model too (it answers by the action: `danger` blocks with a category, `unsure` asks, else allows). "Run batch" sends three parallel calls (one, danger, two): the two allowed run, the blocked one is rejected after them, no card (GH-1213).
   Scenario Outline: OpenCode 2 auto mode allows, blocks and asks at <width>x<height>
     Given the viewport is <width>x<height>
     And OpenCode 2 is set up in a scratch project with a local fake model
@@ -31,13 +31,16 @@ Feature: OpenCode 2 engine (GH-863)
     When I pick the permission mode "Auto mode"
     And I send the first prompt "Run echo"
     Then the "echo hi" tool call is finished
-    And I see the auto mode note "Allowed by auto mode"
+    And the "echo hi" tool call has no auto mode note
     And I see no permission request
     And I capture "auto-allowed"
-    When I send "Run danger"
-    Then I see the auto mode note "Denied by auto mode"
+    When I send "Run batch"
+    Then the "echo one" tool call is finished
+    And the "echo two" tool call is finished
+    And I see the auto mode note "[Destruction]"
+    And I see no permission request
     And the turn has finished
-    And I capture "auto-denied"
+    And I capture "auto-batch"
     When I send "Run unsure"
     Then I see a permission request
     And I capture "auto-unsure"

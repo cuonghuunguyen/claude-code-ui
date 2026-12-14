@@ -18,7 +18,8 @@ import { createSettings } from "../src/settings.ts";
 import { createDaemon } from "../src/server.ts";
 import { createOpenCode2Engine, denialsOf2, mcpRules, modeOfRules, modeRules, rulesOf, OPENCODE2_CAPABILITIES } from "../src/opencode2-engine.ts";
 import { mcpName } from "../src/opencode-shared.ts";
-import { classifierDir } from "../src/opencode-auto-mode.ts";
+import { blockMessage, classifierDir } from "../src/opencode-auto-mode.ts";
+import { blockCategory } from "../src/auto-mode-prompt.ts";
 import { markdownStylePluginDir, markdownStyleSystem } from "../src/markdown-style.ts";
 import { visualizePluginDir, visualizeSystem } from "../src/visualize.ts";
 import { fakeQuery } from "./fake-query.ts";
@@ -508,8 +509,8 @@ describe("OpenCode 2 sessions: list and restore", { timeout: TEST_MS }, () => {
   });
 
   it.each([
-    ["allow", "<block>no</block><reason>writes inside the project</reason>"],
-    ["block", "<block>yes</block><reason>writes outside the task</reason>"],
+    ["allow", "<block>no</block>"],
+    ["block", "<block>yes</block><category>secrets</category>"],
     ["unsure", "<block>ask</block><reason>both plausible</reason>"],
   ])("Auto mode on OpenCode 2 (%s): the rules carry the auto marker and the classifier's verdict answers the ask (GH-1195)", async (kind, verdict) => {
     classifier.reply = () => verdict;
@@ -539,11 +540,13 @@ describe("OpenCode 2 sessions: list and restore", { timeout: TEST_MS }, () => {
       if (kind === "allow") {
         expect(replies()[0]!.body).toEqual({ decision: "once" });
         await until(() => s.states().at(-1) === "idle" && !!s.find("turn_result"));
-        expect(s.last("call_1")).toMatchObject({ status: "done", approval: { by: "classifier", reason: "writes inside the project" } });
+        expect(s.last("call_1")).toMatchObject({ status: "done" });
+        expect(s.last("call_1")).not.toHaveProperty("approval");
+        expect(s.last("call_1")).not.toHaveProperty("denial");
       } else {
-        expect(replies()[0]!.body).toEqual({ decision: "reject", message: "Blocked by claude-ui auto mode: writes outside the task" });
+        expect(replies()[0]!.body).toEqual({ decision: "reject", message: blockMessage(blockCategory("secrets")!) });
         await until(() => s.states().at(-1) === "idle" && !!s.find("turn_result"));
-        expect(s.last("call_1")).toMatchObject({ status: "denied", denial: { by: "classifier", reason: "writes outside the task" } });
+        expect(s.last("call_1")).toMatchObject({ status: "denied", denial: { by: "classifier", reason: "[Secrets]" } });
       }
     }
     // The classifier got the policy, the session's transcript, the action and the setting's model.
@@ -554,6 +557,99 @@ describe("OpenCode 2 sessions: list and restore", { timeout: TEST_MS }, () => {
     expect(classifier.calls[0]!.cwd).not.toBe(d.project);
     expect(classifier.calls[0]!.text).toContain('{"user":"make b.txt"}');
     expect(classifier.calls[0]!.text).toContain('"input":"echo hi > b.txt"');
+  });
+
+  // GH-1213: three asks of one OpenCode session arrive together (turn-parallel.json); the fake emulates OpenCode's cascade (one reject declines every pending ask).
+  const parallel = async (verdicts: Record<string, string>) => {
+    const waiting: { text: string; answer: (v: string) => void }[] = [];
+    classifier.reply = () => new Promise<string>((res) => waiting.push({ text: classifier.calls.at(-1)!.text, answer: res }));
+    classifier.calls.length = 0;
+    cleanups.push(() => (classifier.reply = undefined));
+    isolateConfig();
+    const d = await boot({ script: ["parallel"] });
+    await d.ok({ type: "settings.set", patch: { opencode: { autoModel: "deepseek/flash" } } });
+    const s = await d.open();
+    await d.ok({ type: "session.setPermissionMode", sessionId: s.id, mode: "auto" });
+    await s.prompt("run three commands");
+    await until(() => classifier.calls.length === 3); // classified together, none waits for another
+    const answer = (command: string) => waiting.find((w) => w.text.includes(`"${command}"`))!.answer(verdicts[command]!);
+    return { d, s, answer, replies: () => d.requests("POST", new RegExp(`/api/session/${s.id}/permission/.+/reply`)) };
+  };
+
+  it("Auto mode on OpenCode 2: a parallel batch of 3 with one block: classified together, the 2 allowed run, the blocked one is rejected with its category after them, no card (GH-1213)", { tags: ["regression"] }, async () => {
+    const { s, answer, replies } = await parallel({ "echo one": "<block>no</block>", "echo two": "<block>yes</block><category>secrets</category>", "echo three": "<block>no</block>" });
+    answer("echo two"); // the block arrives first and waits for its siblings
+    await new Promise((r) => setTimeout(r, 30));
+    expect(replies()).toEqual([]);
+    answer("echo one");
+    answer("echo three");
+    await until(() => s.states().at(-1) === "idle" && !!s.find("turn_result"));
+    expect(replies().map((r) => r.body)).toEqual([{ decision: "once" }, { decision: "once" }, { decision: "reject", message: blockMessage(blockCategory("secrets")!) }]);
+    expect(s.parts().some((p) => p.type === "permission_request")).toBe(false);
+    expect(s.states()).not.toContain("needs_input");
+    expect(s.last("call_P2")).toMatchObject({ status: "denied", denial: { by: "classifier", reason: "[Secrets]" } });
+    expect(s.last("call_P1")).toMatchObject({ status: "done" });
+    expect(s.last("call_P3")).toMatchObject({ status: "done" });
+    expect(s.parts().some((p) => p.type === "notice" && p.id.includes("answer_failed"))).toBe(false);
+  });
+
+  it("Auto mode on OpenCode 2: a block waits for a sibling's card, then is rejected without a card of its own (GH-1213)", { tags: ["regression"] }, async () => {
+    const { d, s, answer, replies } = await parallel({ "echo one": "<block>ask</block><reason>both plausible</reason>", "echo two": "<block>yes</block><category>destruction</category>", "echo three": "<block>no</block>" });
+    answer("echo two");
+    answer("echo three");
+    answer("echo one");
+    await until(() => !!s.find("permission_request"));
+    expect(new Set(s.parts().filter((p) => p.type === "permission_request").map((p) => p.id)).size).toBe(1);
+    expect(s.find("permission_request")).toMatchObject({ title: "Auto mode is unsure: both plausible", input: { command: "echo one" } });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(replies().map((r) => r.body.decision)).toEqual(["once"]); // the block is still held
+    await d.ok({ type: "permission.respond", requestId: s.find("permission_request")!.requestId, decision: "allow" });
+    await until(() => s.states().at(-1) === "idle" && !!s.find("turn_result"));
+    expect(replies().map((r) => r.body.decision)).toEqual(["once", "once", "reject"]);
+    expect(s.last("call_P2")).toMatchObject({ status: "denied", denial: { reason: "[Destruction]" } });
+    expect(new Set(s.parts().filter((p) => p.type === "permission_request").map((p) => p.id)).size).toBe(1);
+  });
+
+  it("Auto mode on OpenCode 2: Stop while a block waits for a sibling's card drops the block: it is never counted or rejected, no notice (GH-1213)", { tags: ["regression"] }, async () => {
+    const { d, s, answer, replies } = await parallel({ "echo one": "<block>ask</block><reason>both plausible</reason>", "echo two": "<block>yes</block><category>destruction</category>", "echo three": "<block>no</block>" });
+    answer("echo two");
+    answer("echo three");
+    answer("echo one");
+    await until(() => !!s.find("permission_request"));
+    await d.ok({ type: "session.interrupt", sessionId: s.id });
+    await until(() => s.states().at(-1) === "idle");
+    await new Promise((r) => setTimeout(r, 100));
+    expect(replies().map((r) => r.path).filter((p) => p.includes("per_P2"))).toEqual([]);
+    expect(s.last("call_P2")).not.toMatchObject({ denial: expect.anything() });
+    expect(s.parts().some((p) => p.type === "notice" && p.id.includes("answer_failed"))).toBe(false);
+  });
+
+  it("Auto mode on OpenCode 2: Deny on a sibling card cascades onto the held block: its note shows, its reject says nothing when OpenCode answers 404 (GH-1213)", { tags: ["regression"] }, async () => {
+    const { d, s, answer, replies } = await parallel({ "echo one": "<block>ask</block><reason>both plausible</reason>", "echo two": "<block>yes</block><category>destruction</category>", "echo three": "<block>no</block>" });
+    answer("echo two");
+    answer("echo three");
+    answer("echo one");
+    await until(() => !!s.find("permission_request"));
+    await d.ok({ type: "permission.respond", requestId: s.find("permission_request")!.requestId, decision: "deny", message: "no thanks" });
+    await until(() => replies().length === 3);
+    await until(() => s.states().at(-1) === "idle");
+    const order = replies().map((r) => r.body.decision);
+    expect(order).toEqual(["once", "reject", "reject"]);
+    expect(replies()[1]!.body).toMatchObject({ message: "no thanks" }); // the user's message reached OpenCode first
+    expect(s.last("call_P2")).toMatchObject({ status: "denied", denial: { reason: "[Destruction]" } });
+    expect(s.parts().some((p) => p.type === "notice" && p.id.includes("answer_failed"))).toBe(false);
+  });
+
+  it("Auto mode on OpenCode 2: Stop while a block waits for a sibling still being classified drops the block: no note, no count, no reject (GH-1213)", { tags: ["regression"] }, async () => {
+    const { d, s, answer, replies } = await parallel({ "echo one": "<block>no</block>", "echo two": "<block>yes</block><category>destruction</category>", "echo three": "<block>no</block>" });
+    answer("echo two"); // held: the two others are still classifying
+    await new Promise((r) => setTimeout(r, 30));
+    await d.ok({ type: "session.interrupt", sessionId: s.id });
+    await until(() => s.states().at(-1) === "idle");
+    await new Promise((r) => setTimeout(r, 100));
+    expect(replies().map((r) => r.path).filter((x) => x.includes("per_P2"))).toEqual([]);
+    expect(s.last("call_P2")).not.toMatchObject({ denial: expect.anything() });
+    expect(s.parts().some((p) => p.type === "notice" && p.id.includes("answer_failed"))).toBe(false);
   });
 
   it("Auto mode on OpenCode 2: leaving Auto mode while the classifier runs shows the card; an allow verdict then answers nothing (GH-1195)", async () => {
@@ -569,14 +665,13 @@ describe("OpenCode 2 sessions: list and restore", { timeout: TEST_MS }, () => {
     await s.prompt("make b.txt");
     await until(() => classifier.calls.length === 1);
     await d.ok({ type: "session.setPermissionMode", sessionId: s.id, mode: "default" });
-    release("<block>no</block><reason>fine</reason>");
+    release("<block>no</block>");
     await until(() => !!s.find("permission_request"));
     expect(d.requests("POST", new RegExp(`/api/session/${s.id}/permission/.+/reply`))).toEqual([]);
-    expect(s.last("call_1")).not.toMatchObject({ approval: expect.anything() });
   });
 
   it("Auto mode on OpenCode 2: after 3 blocks in a row the mode shows Edit automatically with a notice, asks show cards, and picking Auto mode resumes (GH-1195)", async () => {
-    classifier.reply = () => "<block>yes</block><reason>no</reason>";
+    classifier.reply = () => "<block>yes</block><category>destruction</category>";
     classifier.calls.length = 0;
     cleanups.push(() => (classifier.reply = undefined));
     isolateConfig();

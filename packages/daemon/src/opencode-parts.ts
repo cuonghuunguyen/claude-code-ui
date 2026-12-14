@@ -107,8 +107,8 @@ export class OpenCodeMapper {
   private readonly texts = new Map<string, Part & { type: "assistant_text" | "thinking" }>();
   private readonly calls = new Map<string, Part & { type: "tool_call" | "subagent" }>();
   private readonly denied = new Set<string>();
-  /** OpenCode auto mode's verdict notes (`approval` / `denial`) by call id: memory only, shown on every later re-emit of the call. */
-  private readonly notes = new Map<string, Pick<Extract<Part, { type: "tool_call" }>, "approval" | "denial">>();
+  /** OpenCode auto mode's verdict notes (`denial`) by call id: memory only, shown on every later re-emit of the call. */
+  private readonly notes = new Map<string, Pick<Extract<Part, { type: "tool_call" }>, "denial">>();
   /** child session id -> the task call that started it. */
   private readonly children = new Map<string, string>();
   /** Background task calls (GH-1014; OpenCode's `background` task option): the call returns at once, the card runs until the child ends. Call id -> child session id. */
@@ -212,7 +212,7 @@ export class OpenCodeMapper {
   }
 
   /** Auto mode decided call `callId` (GH-1195): its card carries the note now and on every later update. Undefined while the call is not known yet (the note waits for it). */
-  annotate(callId: string, note: Pick<Extract<Part, { type: "tool_call" }>, "approval" | "denial">): Part | undefined {
+  annotate(callId: string, note: Pick<Extract<Part, { type: "tool_call" }>, "denial">): Part | undefined {
     this.notes.set(callId, { ...this.notes.get(callId), ...note });
     const c = this.calls.get(callId);
     if (!c || c.type !== "tool_call") return;

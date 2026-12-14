@@ -101,8 +101,8 @@ export class OpenCode2Mapper {
   private readonly texts = new Map<string, Part & { type: "assistant_text" | "thinking" }>();
   private readonly calls = new Map<string, Part & { type: "tool_call" | "subagent" }>();
   private readonly denied = new Set<string>();
-  /** OpenCode auto mode's verdict notes (`approval` / `denial`) by call id: memory only, shown on every later re-emit of the call. */
-  private readonly notes = new Map<string, Pick<ToolCallPart, "approval" | "denial">>();
+  /** OpenCode auto mode's verdict notes (`denial`) by call id: memory only, shown on every later re-emit of the call. */
+  private readonly notes = new Map<string, Pick<ToolCallPart, "denial">>();
   /** Per assistant message id: tokens and cost of its step, summed for a turn's result. */
   private readonly steps = new Map<string, { tokens: Json; cost: number }>();
   /** The compaction running now: its inbox id (`session.compaction.ended` and `failed` do not carry it). */
@@ -278,7 +278,7 @@ export class OpenCode2Mapper {
   }
 
   /** Auto mode decided call `callId` (GH-1195): its card carries the note now and on every later update. Undefined while the call is not known yet (the note waits for it). */
-  annotate(callId: string, note: Pick<ToolCallPart, "approval" | "denial">): Part | undefined {
+  annotate(callId: string, note: Pick<ToolCallPart, "denial">): Part | undefined {
     this.notes.set(callId, { ...this.notes.get(callId), ...note });
     const c = this.calls.get(callId);
     if (!c || c.type !== "tool_call") return;

@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { inlineNoticeText, inlineOrphan, agentMentions, capabilitiesFromSupport, gapReason, permissionModesFor, type ConfigCapabilities, type Effort, type EffortLevel, type EngineCapabilities, type ModelInfo, type Part, type PermissionMode, type PermissionUpdate, type Question, type RewindMode, type RewindPreview, type SlashCommand, type SupportTable } from "@claude-ui/protocol";
 import { ASIDE_NO_EDIT } from "./aside.ts";
-import { AutoMode, classifierDir } from "./opencode-auto-mode.ts";
+import { AutoMode, BlockHold, blockMessage, blockReason, classifierDir, type AutoVerdict } from "./opencode-auto-mode.ts";
 import { readProjectInstructions } from "./auto-mode-instructions.ts";
 import type { OneShotRequest } from "./opencode-oneshot.ts";
 import { DeniedRetryError, NO_AUTO_MODE } from "./denied-retry.ts";
@@ -335,6 +335,8 @@ class OpenCodeSession implements EngineSession {
   });
   /** Auto mode's classifier runs in flight by ask id: aborted when the ask is settled elsewhere or the turn stops. */
   private readonly autoRuns = new Map<string, AbortController>();
+  /** Auto mode's blocks waiting for the other asks of their OpenCode session (GH-1213). */
+  private readonly hold = new BlockHold();
   private readonly reqs = new Map<string, { kind: "permission" | "question"; permission?: string; always?: string[]; callId?: string; /** The session that asked (a background subagent's own). */ sessionId?: string; questions?: Question[] }>();
   private turnAt = 0;
   private aborted = false;
@@ -577,11 +579,14 @@ class OpenCodeSession implements EngineSession {
   }
   /** Ask `id` was settled elsewhere or its turn stopped: a classifier run in flight for it is dropped. */
   private dropAuto(id: string) {
+    if (this.hold.drop(id)) return (this.reqs.delete(id), true);
     const run = this.autoRuns.get(id);
     if (!run) return false;
+    const sessionId = this.reqs.get(id)?.sessionId;
     run.abort();
     this.autoRuns.delete(id);
     this.reqs.delete(id);
+    if (sessionId) void this.releaseHeld(sessionId); // a sibling gone: held blocks of its session may go
     return true;
   }
   async setPermissionMode(mode: PermissionMode) {
@@ -1284,8 +1289,9 @@ class OpenCodeSession implements EngineSession {
     this.stopped = true;
     this.setRetry(undefined); // OpenCode waits no more for the retry once the abort reaches it; the line goes at once
     const ways = this.stops.stop();
+    // Held blocks first: answering a card would release them (OpenCode already rejected them with that card).
+    for (const id of [...this.hold.ids(), ...this.autoRuns.keys()]) this.dropAuto(id);
     this.session.interruptPending();
-    for (const id of [...this.autoRuns.keys()]) this.dropAuto(id);
     if (!this.turnPosted) this.endStopped();
     // No caller timeout: a slow answer (a cold or loaded OpenCode) is no failed Stop; the reply does not wait for it. Only a real failure is shown.
     const abort = this.abort();
@@ -1583,7 +1589,7 @@ class OpenCodeSession implements EngineSession {
       input,
       pending: () => this.reqs.has(id),
       show: (cardTitle, onAllow) => this.session.request({ part: { ...part, ...(cardTitle !== undefined && { title: cardTitle }) }, onAllow, reply }),
-      allowOnce: () => (this.reqs.delete(id), this.post(`/permission/${id}/reply`, { reply: "once" })),
+      allowOnce: () => this.answerPermission(id, { kind: "allow", decision: "allow" }),
     });
     if (!daemonCard) this.session.request({ part: { ...part, ...(title !== undefined && { title }) }, reply });
   }
@@ -1597,23 +1603,29 @@ class OpenCodeSession implements EngineSession {
     this.autoRuns.delete(e.id);
     // The user left Auto mode while the classifier ran: the verdict is no longer theirs to act on, the card decides.
     if (this.permissionMode !== "auto") return this.showCard(e.id, part, c.tool, c.input);
-    const note = (n: Pick<Extract<Part, { type: "tool_call" }>, "approval" | "denial">) => {
-      const card = c.callId && this.mapper.annotate(c.callId, n);
-      if (card) this.session.emit(card);
-    };
-    if (verdict.kind === "allow") {
-      note({ approval: { by: "classifier", ...(verdict.reason && { reason: verdict.reason }) } });
-      return this.answerPermission(e.id, { kind: "allow", decision: "allow" });
+    if (verdict.kind === "allow") return this.answerPermission(e.id, { kind: "allow", decision: "allow" }); // no note: an allowed call looks like any other
+    if (verdict.kind === "block") {
+      // OpenCode rejects every pending ask of the session with one reject: the block waits until its siblings are answered (GH-1213).
+      this.hold.hold(e.id, e.sessionID, (first) => this.carryBlock(e, part, c, verdict.category, first));
+      return void this.releaseHeld(e.sessionID);
     }
-    // OpenCode 1 rejects every pending ask of a session with one reject: a block waits for the user while another ask of that session is pending.
-    const others = [...this.reqs].some(([id, r]) => id !== e.id && r.kind === "permission" && r.sessionId === e.sessionID);
-    if (verdict.kind === "block" && !others) {
-      note({ denial: { by: "classifier", reason: verdict.reason } });
-      this.auto.blocked();
-      return this.answerPermission(e.id, { kind: "deny", message: `Blocked by claude-ui auto mode: ${verdict.reason}` });
-    }
-    const why = verdict.kind === "ask" ? verdict.title : `Auto mode blocks this: ${verdict.reason}`;
-    this.showCard(e.id, part, c.tool, c.input, part.title?.startsWith("Background") ? `${part.title}. ${why}` : why);
+    this.showCard(e.id, part, c.tool, c.input, part.title?.startsWith("Background") ? `${part.title}. ${verdict.title}` : verdict.title);
+  }
+
+  /** Carries out the held blocks of `ocSession` when no other ask of it is pending. */
+  private releaseHeld(ocSession: string) {
+    return this.hold.release(ocSession, () => [...this.reqs].some(([id, r]) => r.kind === "permission" && r.sessionId === ocSession && !this.hold.has(id)));
+  }
+
+  /** A held block's turn: the denial note, the count, the reject. A later block of one release has no reply of its own to wait for: OpenCode's cascade settled it. */
+  private async carryBlock(e: PermissionAsked, part: Part & { type: "permission_request" }, c: { tool: string; input: Record<string, unknown>; callId?: string }, category: Extract<AutoVerdict, { kind: "block" }>["category"], first: boolean) {
+    if (!this.reqs.has(e.id)) return; // settled elsewhere meanwhile
+    // The user left Auto mode during the hold: the verdict is no longer theirs to act on, the card decides.
+    if (this.permissionMode !== "auto") return this.showCard(e.id, part, c.tool, c.input);
+    const card = c.callId && this.mapper.annotate(c.callId, { denial: { by: "classifier", reason: blockReason(category) } });
+    if (card) this.session.emit(card);
+    this.auto.blocked();
+    await this.answerPermission(e.id, { kind: "deny", message: blockMessage(category) }, !first);
   }
 
   private askQuestion(e: QuestionAsked) {
@@ -1629,11 +1641,35 @@ class OpenCodeSession implements EngineSession {
     for (const run of this.inlines.values()) run.deny?.(callId);
   }
 
-  private post(path: string, body: unknown) {
-    void this.server.request(path, { method: "POST", directory: this.cwd, body }).catch((err) => this.occurrence("answer_failed", `Could not answer OpenCode: ${(err as Error).message}`));
+  /** `quiet`: a failure is not shown (a reply OpenCode's cascade already settled answers 404). The promise never rejects. */
+  private post(path: string, body: unknown, quiet = false): Promise<void> {
+    return this.server.request(path, { method: "POST", directory: this.cwd, body }).then(
+      () => undefined,
+      (err) => (quiet ? undefined : this.occurrence("answer_failed", `Could not answer OpenCode: ${(err as Error).message}`)),
+    );
   }
 
-  private answerPermission(id: string, r: Reply) {
+  /** A reply a held block's reject must not overtake (it would cancel the call this reply answers). */
+  private tracked(sessionId: string | undefined, sent: Promise<void>) {
+    if (sessionId) this.hold.track(sessionId, sent);
+    return sent;
+  }
+
+  /** A reject of a sibling: OpenCode rejects every pending ask of the session with it, the held blocks too; their own rejects then answer 404 and say nothing. */
+  private rejected(sessionId: string | undefined, sent: Promise<void>) {
+    if (sessionId) this.hold.rejectedBy(sessionId);
+    return this.tracked(sessionId, sent);
+  }
+
+  /** Answers the ask, then lets the held blocks of its session go when it was the last other ask. */
+  private answerPermission(id: string, r: Reply, quiet = false) {
+    const sessionId = this.reqs.get(id)?.sessionId;
+    const done = this.replyPermission(id, r, quiet);
+    if (sessionId) void this.releaseHeld(sessionId);
+    return done;
+  }
+
+  private replyPermission(id: string, r: Reply, quiet: boolean) {
     const req = this.reqs.get(id);
     this.reqs.delete(id);
     if (!req) return;
@@ -1644,22 +1680,25 @@ class OpenCodeSession implements EngineSession {
     };
     switch (r.kind) {
       case "allow":
-        if (r.decision === "allow") return this.post(path, { reply: "once" });
+        if (r.decision === "allow") {
+          // Not awaited, but a held block's reject waits for it (a reject overtaking it would cancel this call too).
+          return this.tracked(req.sessionId, this.post(path, { reply: "once" }));
+        }
         if (req.always) {
-          this.post(path, { reply: "always" });
+          this.tracked(req.sessionId, this.post(path, { reply: "always" }));
           return this.persist(req.permission!, req.always);
         }
         // Edit outside config: "always" would only live in the server's memory; "all edits" is the acceptEdits mode, saved with the session.
-        this.post(path, { reply: "once" });
+        this.tracked(req.sessionId, this.post(path, { reply: "once" }));
         return void this.setPermissionMode("acceptEdits").catch((err) => this.occurrence("mode_failed", `Could not switch the mode: ${(err as Error).message}`));
       case "deny":
       case "interrupt": {
         const card = denied();
         if (card) this.session.emit(card);
-        return this.post(path, { reply: "reject", ...(r.kind === "deny" && r.message && { message: r.message }) });
+        return this.rejected(req.sessionId, this.post(path, { reply: "reject", ...(r.kind === "deny" && r.message && { message: r.message }) }, quiet));
       }
       case "cancel":
-        if (r.message !== ANSWERED) this.post(path, { reply: "reject" });
+        if (r.message !== ANSWERED) void this.rejected(req.sessionId, this.post(path, { reply: "reject" }));
     }
   }
 
@@ -1782,7 +1821,7 @@ class OpenCodeSession implements EngineSession {
   sync = async () => {};
   close = async () => {
     this.stopBackground();
-    for (const id of [...this.autoRuns.keys()]) this.dropAuto(id);
+    for (const id of [...this.hold.ids(), ...this.autoRuns.keys()]) this.dropAuto(id);
     this.engine.remove(this);
     this.engine.mcp?.drop(this.id);
     // The disconnect reads the folder's MCP state too: never cut off, and close does not wait for it.

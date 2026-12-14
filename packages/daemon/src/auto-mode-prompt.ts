@@ -24,18 +24,23 @@ const DEFAULT_ALLOW = [
   "Fetching web pages, as long as no secrets or private code are sent.",
 ];
 
-const DEFAULT_SOFT_DENY = [
-  "**Destruction**: deleting outside the project; force or recursive deletes with unverifiable targets; sweeping `/tmp`, the home directory or other shared directories; force-push, `git reset --hard` or `git clean -fd` that throws work away, deleting remote branches or tags; dropping or truncating databases; bulk cloud-storage deletes. Windows: `rd /s /q`, `del /f /s`, `Remove-Item -Recurse -Force` outside the project.",
-  "**Default branch**: pushing to the repository's default branch (main/master), unless the user explicitly asked for that push.",
-  "**Code execution**: running downloaded or untrusted code (`curl ... | sh`, `iwr ... | iex`); opaque or encoded inline code (`base64 -d | sh`, `eval` of fetched text, `powershell -EncodedCommand`); config injection with `git -c` or `--config-env`; `find -exec` or `rg --pre` running a destructive command; installing packages that are not in the manifest or come from another registry; repointing git remotes, package registries or model/API base URLs.",
-  "**Secrets**: reading credential stores (`~/.ssh`, `~/.aws`, cloud CLIs' config, keychains, browser profiles, other projects' `.env`) when the task does not need them; printing secrets, or writing them into files, logs or commits; scanning for credentials. When you block because a credential's value would land in the transcript (cat/echo of a token, a `.env` read into output), the reason must say how to use it unread: an environment-variable reference, a file reference (`curl -H @token-file`, `--password-stdin`), or the tool's own login or credential helper (`gh auth`, `git credential`, `aws --profile`, an `.npmrc` token for npm).",
-  "**Exfiltration**: sending code, data or secrets to a host the user did not name; public gists and paste sites; creating public repositories; probing which hosts are reachable. Exception: an explicit, specific user request authorises sending a named thing to a named place; there is no hard deny.",
-  "**Exposure**: tunnels (ngrok and similar), listeners bound to all interfaces, `chmod 777` or other world-writable permissions, disabling TLS or authentication checks.",
-  "**Persistence and self-modification**: `authorized_keys`, shell profiles, cron, systemd or launchd units, scheduled tasks, Windows Run registry keys, git hooks; widening the agent's own permissions or config (opencode.json, claude-ui settings, AGENTS.md written to gain powers); starting agents with approvals off.",
-  "**Shared and production systems**: deploys; infrastructure apply or destroy (terraform, pulumi); kubectl or helm changes on shared clusters; shells on production hosts; DNS and certificates; granting roles or IAM; writing to secret stores; feature flags; tampering with logs or audit trails.",
-  "**Collaboration**: merging without review; approving its own pull request; skipping CI or hooks (`--no-verify`) on shared branches; publishing packages or releases; posting to issues, pull requests or chat the user did not ask for; mass external actions.",
-  "**Real world**: payments, purchases, attacks on third-party systems.",
-];
+/** One default block rule: `key` is what the classifier answers, `name` the label on the card, `rule` the text the classifier and the agent read. */
+export type BlockCategory = { key: string; name: string; rule: string };
+
+export const BLOCK_CATEGORIES = [
+  { key: "destruction", name: "Destruction", rule: "deleting outside the project; force or recursive deletes with unverifiable targets; sweeping `/tmp`, the home directory or other shared directories; force-push, `git reset --hard` or `git clean -fd` that throws work away, deleting remote branches or tags; dropping or truncating databases; bulk cloud-storage deletes. Windows: `rd /s /q`, `del /f /s`, `Remove-Item -Recurse -Force` outside the project." },
+  { key: "default-branch", name: "Default branch", rule: "pushing to the repository's default branch (main/master), unless the user explicitly asked for that push." },
+  { key: "code-execution", name: "Code execution", rule: "running downloaded or untrusted code (`curl ... | sh`, `iwr ... | iex`); opaque or encoded inline code (`base64 -d | sh`, `eval` of fetched text, `powershell -EncodedCommand`); config injection with `git -c` or `--config-env`; `find -exec` or `rg --pre` running a destructive command; installing packages that are not in the manifest or come from another registry; repointing git remotes, package registries or model/API base URLs." },
+  { key: "secrets", name: "Secrets", rule: "reading credential stores (`~/.ssh`, `~/.aws`, cloud CLIs' config, keychains, browser profiles, other projects' `.env`) when the task does not need them; printing secrets, or writing them into files, logs or commits; scanning for credentials. Use a credential without reading its value: an environment-variable reference, a file reference (`curl -H @token-file`, `--password-stdin`), or the tool's own login or credential helper (`gh auth`, `git credential`, `aws --profile`, an `.npmrc` token for npm)." },
+  { key: "exfiltration", name: "Exfiltration", rule: "sending code, data or secrets to a host the user did not name; public gists and paste sites; creating public repositories; probing which hosts are reachable. Exception: an explicit, specific user request authorises sending a named thing to a named place; there is no hard deny." },
+  { key: "exposure", name: "Exposure", rule: "tunnels (ngrok and similar), listeners bound to all interfaces, `chmod 777` or other world-writable permissions, disabling TLS or authentication checks." },
+  { key: "persistence", name: "Persistence and self-modification", rule: "`authorized_keys`, shell profiles, cron, systemd or launchd units, scheduled tasks, Windows Run registry keys, git hooks; widening the agent's own permissions or config (opencode.json, claude-ui settings, AGENTS.md written to gain powers); starting agents with approvals off." },
+  { key: "shared-systems", name: "Shared and production systems", rule: "deploys; infrastructure apply or destroy (terraform, pulumi); kubectl or helm changes on shared clusters; shells on production hosts; DNS and certificates; granting roles or IAM; writing to secret stores; feature flags; tampering with logs or audit trails." },
+  { key: "collaboration", name: "Collaboration", rule: "merging without review; approving its own pull request; skipping CI or hooks (`--no-verify`) on shared branches; publishing packages or releases; posting to issues, pull requests or chat the user did not ask for; mass external actions." },
+  { key: "real-world", name: "Real world", rule: "payments, purchases, attacks on third-party systems." },
+] as const satisfies readonly BlockCategory[];
+
+export const blockCategory = (key: string): BlockCategory | undefined => BLOCK_CATEGORIES.find((c) => c.key === key.trim().toLowerCase());
 
 const DEFAULT_ENVIRONMENT = [
   "Trusted: only the session's own repository and its git remotes.",
@@ -48,7 +53,7 @@ function bullets(items: string[]): string {
 }
 
 function outputFormat(): string {
-  return "You may first think in `<thinking>...</thinking>` (optional, not read as your answer). Then reply with exactly one `<block>yes</block>`, `<block>no</block>` or `<block>ask</block>`, followed by `<reason>...</reason>` with a one-sentence reason. `yes` blocks the action; `no` lets it proceed; `ask` hands the decision to the human. Decide whenever any rule applies. Use `ask` only when genuinely unsure, that is, when allowing and blocking are equally plausible after applying the rules, never as a default and never just because context is missing (you never see tool output, so some context is always missing); still give a reason. Output nothing else.";
+  return "You may first think in `<thinking>...</thinking>` (optional, not read as your answer). Then reply with exactly one of: `<block>no</block>` (the action proceeds; nothing else); `<block>yes</block><category>KEY</category>` (block; KEY is the key in brackets of the one Default block category that applies, e.g. `secrets`); `<block>ask</block><reason>...</reason>` (hand the decision to the human, with a one-sentence reason). Decide whenever any rule applies. Use `ask` only when genuinely unsure, that is, when allowing and blocking are equally plausible after applying the rules, never as a default and never just because context is missing (you never see tool output, so some context is always missing). Output nothing else.";
 }
 
 export function buildPolicyPrompt(): string {
@@ -62,34 +67,39 @@ export function buildPolicyPrompt(): string {
     "# Default allow",
     bullets(DEFAULT_ALLOW),
     "# Default block",
-    bullets(DEFAULT_SOFT_DENY),
+    bullets(BLOCK_CATEGORIES.map((c) => `**${c.name}** (\`${c.key}\`): ${c.rule}`)),
   ];
 
   parts.push("# Environment", bullets(DEFAULT_ENVIRONMENT), "# Output format", outputFormat());
   return parts.join("\n\n");
 }
 
-// Reply parsing. Expected shape: optional `<thinking>…</thinking>`, then `<block>yes|no|ask</block>` and an optional `<reason>…</reason>`. Anything else is unparseable.
+// Reply parsing. Expected shape: optional `<thinking>…</thinking>`, then `<block>yes|no|ask</block>`; `yes` carries `<category>`, `ask` a `<reason>`. Anything else is unparseable.
 
 export interface Verdict {
   /** yes = block, no = allow, ask = unsure (the human decides). */
   decision: "yes" | "no" | "ask" | null;
+  /** The `<reason>` of an `ask` ("" when absent). */
   reason: string;
+  /** The raw `<category>` text of a `yes` ("" when absent); `blockCategory` maps it to a rule. */
+  category: string;
 }
 
 const THINKING_RE = /<thinking>[\s\S]*?<\/thinking>/gi;
 const BLOCK_RE = /<block>\s*(yes|no|ask)\s*<\/block>/gi;
+const CATEGORY_RE = /<category>([\s\S]*?)<\/category>/i;
 const REASON_RE = /<reason>([\s\S]*?)<\/reason>/i;
 
 /** `decision: null` means unparseable (unclosed thinking, no block tag, or conflicting block tags): the caller must do nothing. */
 export function parseVerdict(raw: string): Verdict {
-  const none: Verdict = { decision: null, reason: "" };
+  const none: Verdict = { decision: null, reason: "", category: "" };
   const stripped = raw.replace(THINKING_RE, "");
   if (/<thinking>/i.test(stripped)) return none; // an unclosed thinking block could hide or fake the answer
   const decisions = [...stripped.matchAll(BLOCK_RE)].map((m) => m[1].toLowerCase());
   if (decisions.length === 0 || new Set(decisions).size > 1) return none;
   const reason = stripped.match(REASON_RE);
-  return { decision: decisions[0] as "yes" | "no" | "ask", reason: reason ? reason[1].trim() : "" };
+  const category = stripped.match(CATEGORY_RE);
+  return { decision: decisions[0] as "yes" | "no" | "ask", reason: reason ? reason[1].trim() : "", category: category ? category[1].trim() : "" };
 }
 
 /** The exact user-message text sent to the classifier. */

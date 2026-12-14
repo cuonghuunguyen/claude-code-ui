@@ -21,7 +21,13 @@ Then("I see no permission request", async ({ page }) => {
 });
 
 Then("I see the auto mode note {string}", async ({ page }, text: string) => {
-  await expect(page.locator('[data-testid="auto-mode-approval"], [data-testid="auto-mode-denial"]').filter({ hasText: text }).last()).toBeVisible({ timeout: TURN_MS });
+  await expect(page.locator('[data-testid="auto-mode-denial"]').filter({ hasText: text }).last()).toBeVisible({ timeout: TURN_MS });
+});
+
+// Auto mode shows a note on a denied call only (GH-1213): an allowed call looks like any other.
+Then("the {string} tool call has no auto mode note", async ({ page }, text: string) => {
+  await expect(toolCard(page, text)).toHaveAttribute("data-status", TOOL_STATUS.finished!, { timeout: TURN_MS });
+  await expect(toolCard(page, text).locator('[data-testid^="auto-mode"]')).toHaveCount(0);
 });
 
 Then("the permission request is gone", async ({ page }) => {
