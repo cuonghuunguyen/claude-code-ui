@@ -88,8 +88,11 @@ describe("OpenCode data folder", () => {
   it("is the data line of `debug paths`, run with the server's environment; undefined when the binary prints none", async () => {
     const withData = createOpenCodeServer({ path: () => "", command: [process.execPath, BIN], env: () => ({ FAKE_OPENCODE_DATA_DIR: "/some/data dir" }) });
     expect(await withData.dataDir()).toBe("/some/data dir");
+    const withState = createOpenCodeServer({ path: () => "", command: [process.execPath, BIN], env: () => ({ FAKE_OPENCODE_STATE_DIR: "/some/state dir" }) });
+    expect(await withState.stateDir()).toBe("/some/state dir");
     const without = createOpenCodeServer({ path: () => "", command: [process.execPath, BIN] });
     expect(await without.dataDir()).toBeUndefined();
+    expect(await without.stateDir()).toBeUndefined();
     // A failed run is not kept: the next call asks again (a busy machine must not turn the feature off for good).
     const cmd = [join(root, "no-such-binary")];
     const later = createOpenCodeServer({ path: () => "", command: cmd, env: () => ({ FAKE_OPENCODE_DATA_DIR: "/late/data" }) });

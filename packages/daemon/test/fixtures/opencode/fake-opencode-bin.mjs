@@ -30,9 +30,10 @@ if (args.includes("--version")) {
   console.log(process.env.FAKE_OPENCODE_VERSION ?? "1.18.34");
   process.exit(0);
 }
-// `debug paths`: the folders of OpenCode, FAKE_OPENCODE_DATA_DIR the `data` one (none: the line is left out, as a binary that does not print it).
+// `debug paths`: the folders of OpenCode, FAKE_OPENCODE_DATA_DIR the `data` one, FAKE_OPENCODE_STATE_DIR the `state` one (none: the line is left out, as a binary that does not print it).
 if (args[0] === "debug" && args[1] === "paths") {
-  console.log(`home        /fake/home\n${process.env.FAKE_OPENCODE_DATA_DIR ? `data        ${process.env.FAKE_OPENCODE_DATA_DIR}\n` : ""}cache       /fake/cache`);
+  const line = (name, dir) => (dir ? `${name.padEnd(11)}${dir}\n` : "");
+  console.log(`home        /fake/home\n${line("data", process.env.FAKE_OPENCODE_DATA_DIR)}cache       /fake/cache\n${line("state", process.env.FAKE_OPENCODE_STATE_DIR)}`.trimEnd());
   process.exit(0);
 }
 if (args[0] !== "serve") (console.error(`fake opencode: unknown command ${args[0]}`), process.exit(2));

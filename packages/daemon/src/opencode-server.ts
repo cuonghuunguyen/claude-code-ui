@@ -182,6 +182,7 @@ export function createOpenCodeServer(o: OpenCodeServerOpts) {
   /** Bumped by `reset()` (the path changed): a `--version` of the previous binary that ends later is run again on the current one, its result is never kept. */
   let gen = 0;
   let dataDir: Promise<string | undefined> | undefined;
+  let stateDir: Promise<string | undefined> | undefined;
   const upListeners = new Set<() => void>();
   const lostListeners = new Set<() => void>();
   /** A server that was up ended without a stop (crash, killed outside the daemon): its provider state is gone with it. */
@@ -468,7 +469,7 @@ export function createOpenCodeServer(o: OpenCodeServerOpts) {
       return Promise.race([connected, new Promise((r) => (timer = setTimeout(r, streamWait)))]).then(() => clearTimeout(timer));
     },
     /** The path setting changed: stop, and forget crashes (the new binary gets a fresh start). */
-    reset: () => ((gen += 1), (fastExits = []), (lastError = undefined), (lastMajor = undefined), (dataDir = undefined), stop()),
+    reset: () => ((gen += 1), (fastExits = []), (lastError = undefined), (lastMajor = undefined), (dataDir = undefined), (stateDir = undefined), stop()),
     running: () => !!up && !!child,
     /** `cb` runs after each start that came up (the server is usable then). Returns the way to stop listening. */
     /** `cb` runs when a server that was up ended without a stop (crash, killed outside the daemon, found dead by a request). */
@@ -494,6 +495,8 @@ export function createOpenCodeServer(o: OpenCodeServerOpts) {
      * (opencode-snapshot.ts). Undefined when the binary does not print it; never throws.
      */
     dataDir: () => (dataDir ??= dataOf(argv, env).then((d) => d, () => ((dataDir = undefined), undefined))),
+    /** OpenCode's state folder (the `state` line of `binary debug paths`, read like `dataDir`): it holds `model.json`, the recent models OpenCode 1 falls back to. */
+    stateDir: () => (stateDir ??= dataOf(argv, env, "state").then((d) => d, () => ((stateDir = undefined), undefined))),
     /** `binary --version` only (throws OpenCodeError): makes `major()` known without starting a server. */
     check: async () => (await check()).major,
     /** Binary and version only, never `serve`. */
@@ -617,15 +620,15 @@ const alive = (srv: { url: string; auth: string; major: 1 | 2 }) =>
     () => false,
   );
 
-/** The `data` line of `binary debug paths` (`data    /path`). */
-async function dataOf(argv: () => string[] | undefined, env: () => NodeJS.ProcessEnv): Promise<string | undefined> {
+/** The `data` line (or `name` line) of `binary debug paths` (`data    /path`). */
+async function dataOf(argv: () => string[] | undefined, env: () => NodeJS.ProcessEnv, name = "data"): Promise<string | undefined> {
   const cmd = argv();
   if (!cmd) return undefined;
   const run = invocation(cmd[0]!, [...cmd.slice(1), "debug", "paths"]);
   const out = await new Promise<string>((resolve, reject) =>
     execFile(run.file, run.args, { env: env(), timeout: START_TIMEOUT_MS, windowsHide: true, windowsVerbatimArguments: run.verbatim }, (err, stdout) => (err ? reject(err) : resolve(stdout))),
   );
-  return /^data\s+(.+?)\s*$/m.exec(out)?.[1];
+  return new RegExp(`^${name}\\s+(.+?)\\s*$`, "m").exec(out)?.[1];
 }
 
 export type OpenCodeServer = ReturnType<typeof createOpenCodeServer>;

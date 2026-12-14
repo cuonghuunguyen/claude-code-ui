@@ -358,3 +358,24 @@ describe("modelsFrom: the Default row with several providers (GH-1212)", { tags:
     expect(modelsFrom({ providers, default: def, model: "custom/" })[0]!.displayName).toBe("Default (DeepSeek DeepSeek V4 Pro)");
   });
 });
+
+describe("modelsFrom: the Default row without a configured `model` follows OpenCode 1's fallback (GH-1220)", { tags: ["regression"] }, () => {
+  const providers: Parameters<typeof modelsFrom>[0]["providers"] = [
+    { id: "deepseek", name: "DeepSeek", models: { "deepseek-v4-pro": { name: "DeepSeek V4 Pro" }, flash: { name: "Flash" } } },
+    { id: "custom", name: "Custom", models: { "my-model": { name: "My Model" } } },
+    { id: "opencode", name: "OpenCode", models: { "big-pickle": { name: "Big Pickle" } } },
+  ];
+  const def = { deepseek: "deepseek-v4-pro", custom: "my-model", opencode: "big-pickle" };
+  const label = (r: Partial<Parameters<typeof modelsFrom>[0]>) => modelsFrom({ providers, default: def, ...r })[0]!.displayName;
+  it("takes the first connected provider listed in the config's `provider` block, not the first provider", () => {
+    expect(label({ configured: ["custom"] })).toBe("Default (Custom My Model)");
+    expect(label({ configured: ["gone", "opencode"] })).toBe("Default (OpenCode Big Pickle)");
+  });
+  it("takes the first recent model that still exists before the `provider` block; the config `model` beats both", () => {
+    expect(label({ configured: ["custom"], recent: [{ providerID: "deepseek", modelID: "gone" }, { providerID: "deepseek", modelID: "flash" }] })).toBe("Default (DeepSeek Flash)");
+    expect(label({ model: "opencode/big-pickle", configured: ["custom"], recent: [{ providerID: "deepseek", modelID: "flash" }] })).toBe("Default (OpenCode Big Pickle)");
+  });
+  it("without a `provider` block or a recent model: the first provider's default", () => {
+    expect(label({ configured: [] })).toBe("Default (DeepSeek DeepSeek V4 Pro)");
+  });
+});

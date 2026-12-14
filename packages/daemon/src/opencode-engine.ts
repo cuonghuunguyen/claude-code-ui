@@ -2,6 +2,7 @@
 // stream of the server feeds every open session; prompts, permissions and questions go back as HTTP calls.
 import { limitOfApiError, type LimitStop } from "./opencode-limit.ts";
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { inlineNoticeText, inlineOrphan, agentMentions, capabilitiesFromSupport, gapReason, permissionModesFor, type ConfigCapabilities, type Effort, type EffortLevel, type EngineCapabilities, type ModelInfo, type Part, type PermissionMode, type PermissionUpdate, type Question, type RewindMode, type RewindPreview, type SlashCommand, type SupportTable } from "@claude-ui/protocol";
 import { ASIDE_NO_EDIT } from "./aside.ts";
@@ -216,20 +217,30 @@ export async function loadOpenCodeHistory(server: OpenCodeServer, id: string, cw
 
 /**
  * `GET /config/providers`: the connected providers with their models (`variants`: the model's reasoning variants by name) and the default model per provider.
- * `model`: the `model` (`provider/model`) of the folder's merged config (`GET /config`), the one a `default` session runs on.
+ * The rest is what OpenCode 1 picks the model of a `default` session from (`Provider.defaultModel`): `model` (`provider/model`) and `configured` (the keys of its
+ * `provider` block) of the folder's merged config (`GET /config`), and `recent` (`model.json` in OpenCode's state folder, the recent models of its own UI).
  */
-type ProviderList = { providers: { id: string; name: string; models: Record<string, { name: string; limit?: { context?: number }; variants?: Record<string, unknown> }> }[]; default?: Record<string, string>; model?: string };
+type ProviderList = {
+  providers: { id: string; name: string; models: Record<string, { name: string; limit?: { context?: number }; variants?: Record<string, unknown> }> }[];
+  default?: Record<string, string>;
+  model?: string;
+  configured?: string[];
+  recent?: { providerID: string; modelID: string }[];
+};
 const EFFORT_ORDER: EffortLevel[] = ["low", "medium", "high", "xhigh", "max"];
 /** The effort levels of a model: its variant names that are effort levels (`none`, `minimal` are not), in effort order. */
 const levelsOf = (m?: { variants?: Record<string, unknown> }) => EFFORT_ORDER.filter((l) => l in (m?.variants ?? {}));
 /**
- * The model a `default` session runs on: the config's `model` when it names a connected provider, else the first entry of `default`.
- * `default` is a map per provider (each one's featured model, ordered by provider id), so its first entry is right only with one provider (GH-1212).
+ * The model a `default` session runs on, in OpenCode 1's order (`Provider.defaultModel`, 1.19.5): the config's `model` (when it names a connected provider and a
+ * model, GH-1212); else the first recent model that still exists; else the first connected provider listed in the config's `provider` block (any provider when
+ * the block is empty or absent) with its `default` entry, its best model (GH-1220). `default` is a map per provider, in the order of the providers.
  */
 const defaultOf = (r: ProviderList) => {
   const cut = r.model?.indexOf("/") ?? -1;
-  const configured = cut > 0 && cut < r.model!.length - 1 && r.providers.some((x) => x.id === r.model!.slice(0, cut)) ? [r.model!.slice(0, cut), r.model!.slice(cut + 1)] : undefined;
-  const [provider, model] = configured ?? Object.entries(r.default ?? {})[0] ?? [];
+  const fromConfig = cut > 0 && cut < r.model!.length - 1 && r.providers.some((x) => x.id === r.model!.slice(0, cut)) ? [r.model!.slice(0, cut), r.model!.slice(cut + 1)] : undefined;
+  const recent = r.recent?.find((e) => r.providers.find((x) => x.id === e.providerID)?.models[e.modelID]);
+  const listed = Object.entries(r.default ?? {}).find(([p]) => !r.configured?.length || r.configured.includes(p));
+  const [provider, model] = fromConfig ?? (recent ? [recent.providerID, recent.modelID] : listed) ?? [];
   const p = r.providers.find((x) => x.id === provider);
   return p && model ? { p, id: model, m: p.models[model] } : undefined;
 };
@@ -2016,8 +2027,13 @@ class OpenCodeEngineImpl implements Engine {
       let noConfig = false;
       const read = () => {
         noConfig = false;
-        const config = this.server.request<{ model?: string }>("/config", at).catch(() => ((noConfig = true), undefined));
-        return Promise.all([this.server.request<ProviderList>("/config/providers", at), config]).then(([list, c]) => (c?.model ? { ...list, model: c.model } : list));
+        const config = this.server.request<{ model?: string; provider?: Record<string, unknown> }>("/config", at).catch(() => ((noConfig = true), undefined));
+        return Promise.all([this.server.request<ProviderList>("/config/providers", at), config, this.recentModels()]).then(([list, c, recent]) => ({
+          ...list,
+          ...(c?.model && { model: c.model }),
+          ...(c?.provider && { configured: Object.keys(c.provider) }),
+          ...(recent.length && { recent }),
+        }));
       };
       // Repaired and still 499: the break is not the folder's (ProviderStateBroken). A refused repair (busy, status read failed) says nothing about the server: the 499 stays as it is.
       const again = () => read().catch((e) => Promise.reject(brokenState(e) ? new ProviderStateBroken() : e));
@@ -2027,6 +2043,17 @@ class OpenCodeEngineImpl implements Engine {
       mine.then(() => noConfig && drop(), drop);
     }
     return strict ? hit : hit.catch(() => ({ providers: [] }));
+  }
+  /** The recent models of OpenCode's own UI (`model.json` in its state folder, `{recent: [{providerID, modelID}]}`); none when missing or unreadable. */
+  private async recentModels(): Promise<{ providerID: string; modelID: string }[]> {
+    const dir = await this.server.stateDir();
+    const raw = dir ? await readFile(join(dir, "model.json"), "utf8").catch(() => undefined) : undefined;
+    try {
+      const recent = raw ? (JSON.parse(raw) as { recent?: unknown }).recent : undefined;
+      return Array.isArray(recent) ? recent.filter((e): e is { providerID: string; modelID: string } => typeof e?.providerID === "string" && typeof e?.modelID === "string") : [];
+    } catch {
+      return [];
+    }
   }
   /** Context window of `provider/model`; undefined when unknown. */
   async contextLimit(providerID: string, modelID: string, cwd?: string): Promise<number | undefined> {
