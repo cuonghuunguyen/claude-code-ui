@@ -38,7 +38,7 @@ const client = (idleCloseMinutes = 10, env: NodeJS.ProcessEnv = {}) => {
   clients.push(c);
   return c;
 };
-const spawnOpts = (key: string) => ({ command: process.execPath, args: [FAKE, "--session-id", key], cwd: dir, env: { ...process.env, FAKE_CLAUDE_GATE: gate }, signal: new AbortController().signal });
+const spawnOpts = (key: string) => ({ command: process.execPath, args: [FAKE, "--session-id", key], cwd: dir, env: { ...process.env, CLAUDE_CONFIG_DIR: undefined, FAKE_CLAUDE_GATE: gate }, signal: new AbortController().signal });
 
 /** Lines a process wrote to its stdout, collected. */
 const reader = (p: SpawnedProcess) => {

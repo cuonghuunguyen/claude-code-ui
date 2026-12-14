@@ -55,7 +55,7 @@ Given("the app is open on a daemon whose Claude sessions run the fake CLI", asyn
 
 // The CLI holder scenarios: the fake CLI writes its transcript into a Claude config folder of the run (never ~/.claude), so a restarted daemon finds the session.
 Given("the app is open on a daemon whose Claude sessions run the fake CLI with a transcript", async ({ page, $testInfo }) => {
-  await openOnFake(page, $testInfo, { CLAUDE_CONFIG_DIR: join(runDir(), `claude-config-w${$testInfo.workerIndex}`), FAKE_CLAUDE_TRANSCRIPT: "1" });
+  await openOnFake(page, $testInfo, { CLAUDE_CONFIG_DIR: join(runDir(), `claude-config-w${$testInfo.workerIndex}`) });
 });
 
 async function openOnFake(page: Page, $testInfo: TestInfo, env: NodeJS.ProcessEnv = {}) {
