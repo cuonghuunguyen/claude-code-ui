@@ -41,6 +41,8 @@ const FAST_MS = 30_000;
 /** What OpenCode 1 prints when `opencode.db` was created by OpenCode 2. */
 const DB_V2 = /Database is not empty and has no session table/;
 const GUARD_MS = 5 * 60_000;
+/** A failed `debug paths` read is kept this long; then the next call runs it again. */
+const PATHS_RETRY_MS = 60_000;
 /** Every fetch to the server goes through here: a new connection each time (`connection: close`), so a dead server only fails the connect, which proves the
  * request never reached it (see request()). A pooled connection of a dead server can still look open (Windows: the pid is gone before its sockets close) and
  * takes the request. One fetch to the server without the header puts a socket in the pool that the next request may reuse. */
@@ -181,9 +183,19 @@ export function createOpenCodeServer(o: OpenCodeServerOpts) {
   let lastMajor: 1 | 2 | undefined;
   /** Bumped by `reset()` (the path changed): a `--version` of the previous binary that ends later is run again on the current one, its result is never kept. */
   let gen = 0;
-  /** `binary debug paths`, read once until `reset()`; a failed read is kept too, never run again by a new process on each call. */
+  /** `binary debug paths`: one shared run (concurrent callers share it); a success is kept until `reset()`, a failure (no line printed) for PATHS_RETRY_MS, then the next call runs again. */
   let paths: Promise<{ data?: string; state?: string }> | undefined;
-  const dataDir = () => (paths ??= pathsOf(argv, env)).then((p) => p.data);
+  let pathsFailedAt: number | undefined;
+  const pathsRead = () => {
+    if (paths && (pathsFailedAt === undefined || now() - pathsFailedAt < PATHS_RETRY_MS)) return paths;
+    pathsFailedAt = undefined;
+    const run: Promise<{ data?: string; state?: string }> = pathsOf(argv, env).then((p) => {
+      if (!p.data && !p.state && paths === run) pathsFailedAt = now();
+      return p;
+    });
+    return (paths = run);
+  };
+  const dataDir = () => pathsRead().then((p) => p.data);
   const upListeners = new Set<() => void>();
   const lostListeners = new Set<() => void>();
   /** A server that was up ended without a stop (crash, killed outside the daemon): its provider state is gone with it. */
@@ -470,7 +482,7 @@ export function createOpenCodeServer(o: OpenCodeServerOpts) {
       return Promise.race([connected, new Promise((r) => (timer = setTimeout(r, streamWait)))]).then(() => clearTimeout(timer));
     },
     /** The path setting changed: stop, and forget crashes (the new binary gets a fresh start). */
-    reset: () => ((gen += 1), (fastExits = []), (lastError = undefined), (lastMajor = undefined), (paths = undefined), stop()),
+    reset: () => ((gen += 1), (fastExits = []), (lastError = undefined), (lastMajor = undefined), (paths = undefined), (pathsFailedAt = undefined), stop()),
     running: () => !!up && !!child,
     /** `cb` runs after each start that came up (the server is usable then). Returns the way to stop listening. */
     /** `cb` runs when a server that was up ended without a stop (crash, killed outside the daemon, found dead by a request). */
@@ -492,12 +504,12 @@ export function createOpenCodeServer(o: OpenCodeServerOpts) {
       return clientOf.client;
     },
     /**
-     * OpenCode's data folder (`binary debug paths`, the `data` line), read once per path setting with the server's environment: it holds the snapshot store
+     * OpenCode's data folder (`binary debug paths`, the `data` line), read once per path setting with the server's environment (a failed read is tried again after 60 s): it holds the snapshot store
      * (opencode-snapshot.ts). Undefined when the binary does not print it; never throws.
      */
     dataDir,
     /** OpenCode's state folder (the `state` line of `binary debug paths`, read like `dataDir`): it holds `model.json`, the recent models OpenCode 1 falls back to. */
-    stateDir: () => (paths ??= pathsOf(argv, env)).then((p) => p.state),
+    stateDir: () => pathsRead().then((p) => p.state),
     /** `binary --version` only (throws OpenCodeError): makes `major()` known without starting a server. */
     check: async () => (await check()).major,
     /** Binary and version only, never `serve`. */

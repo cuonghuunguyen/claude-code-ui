@@ -100,12 +100,23 @@ describe("OpenCode data folder", () => {
     expect([await once.dataDir(), await once.stateDir(), await once.stateDir()]).toEqual(["/d", "/s", "/s"]);
     expect(runs()).toBe(1);
     const cmd = [join(root, "no-such-binary")];
-    const later = createOpenCodeServer({ path: () => "", command: cmd, env: () => ({ FAKE_OPENCODE_DATA_DIR: "/late/data", FAKE_OPENCODE_STATE_DIR: "/late/state" }) });
+    let clock = 0;
+    const later = createOpenCodeServer({ path: () => "", command: cmd, now: () => clock, env: () => ({ FAKE_OPENCODE_DATA_DIR: "/late/data", FAKE_OPENCODE_STATE_DIR: "/late/state", FAKE_OPENCODE_LOG: logFile }) });
     expect([await later.dataDir(), await later.stateDir()]).toEqual([undefined, undefined]);
+    // The binary works now, but a call within 60 s reuses the failure (no new run).
     cmd.splice(0, 1, process.execPath, BIN);
+    clock = 59_000;
     expect(await later.stateDir()).toBeUndefined();
+    expect(runs()).toBe(1);
+    // After 60 s the next call runs again (concurrent callers share that one run) and succeeds.
+    clock = 60_000;
+    expect(await Promise.all([later.dataDir(), later.stateDir()])).toEqual(["/late/data", "/late/state"]);
+    expect(runs()).toBe(2);
+    expect(await later.dataDir()).toBe("/late/data");
+    expect(runs()).toBe(2);
+    // reset() forgets a success too.
     await later.reset();
     expect(await later.dataDir()).toBe("/late/data");
-    expect(await later.stateDir()).toBe("/late/state");
+    expect(runs()).toBe(3);
   });
 });
