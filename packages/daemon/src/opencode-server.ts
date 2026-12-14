@@ -41,6 +41,8 @@ const FAST_MS = 30_000;
 /** What OpenCode 1 prints when `opencode.db` was created by OpenCode 2. */
 const DB_V2 = /Database is not empty and has no session table/;
 const GUARD_MS = 5 * 60_000;
+/** A failed `debug paths` read is kept this long; then the next call runs it again. */
+const PATHS_RETRY_MS = 60_000;
 /** Every fetch to the server goes through here: a new connection each time (`connection: close`), so a dead server only fails the connect, which proves the
  * request never reached it (see request()). A pooled connection of a dead server can still look open (Windows: the pid is gone before its sockets close) and
  * takes the request. One fetch to the server without the header puts a socket in the pool that the next request may reuse. */
@@ -181,7 +183,19 @@ export function createOpenCodeServer(o: OpenCodeServerOpts) {
   let lastMajor: 1 | 2 | undefined;
   /** Bumped by `reset()` (the path changed): a `--version` of the previous binary that ends later is run again on the current one, its result is never kept. */
   let gen = 0;
-  let dataDir: Promise<string | undefined> | undefined;
+  /** `binary debug paths`: one shared run (concurrent callers share it); a success is kept until `reset()`, a failure (no line printed) for PATHS_RETRY_MS, then the next call runs again. */
+  let paths: Promise<{ data?: string; state?: string }> | undefined;
+  let pathsFailedAt: number | undefined;
+  const pathsRead = () => {
+    if (paths && (pathsFailedAt === undefined || now() - pathsFailedAt < PATHS_RETRY_MS)) return paths;
+    pathsFailedAt = undefined;
+    const run: Promise<{ data?: string; state?: string }> = pathsOf(argv, env).then((p) => {
+      if (!p.data && !p.state && paths === run) pathsFailedAt = now();
+      return p;
+    });
+    return (paths = run);
+  };
+  const dataDir = () => pathsRead().then((p) => p.data);
   const upListeners = new Set<() => void>();
   const lostListeners = new Set<() => void>();
   /** A server that was up ended without a stop (crash, killed outside the daemon): its provider state is gone with it. */
@@ -240,7 +254,7 @@ export function createOpenCodeServer(o: OpenCodeServerOpts) {
 
   /** OpenCode 1 refuses an `opencode.db` that OpenCode 2 created first (ADR 0015): name the cause and the way out instead of the raw exit. */
   const dbOfVersion2 = async () => {
-    const dir = await (dataDir ??= dataOf(argv, env).then((d) => d, () => ((dataDir = undefined), undefined)));
+    const dir = await dataDir();
     return new OpenCodeError("opencode_failed", `OpenCode 1 cannot open OpenCode's database: OpenCode 2 created it first (${dir ? `${dir}/opencode.db` : "in OpenCode's data folder"}). Set Settings › Engines › OpenCode › path back to the OpenCode 2 binary, or move that file away to start OpenCode 1 with an empty history.`, 1);
   };
 
@@ -468,7 +482,7 @@ export function createOpenCodeServer(o: OpenCodeServerOpts) {
       return Promise.race([connected, new Promise((r) => (timer = setTimeout(r, streamWait)))]).then(() => clearTimeout(timer));
     },
     /** The path setting changed: stop, and forget crashes (the new binary gets a fresh start). */
-    reset: () => ((gen += 1), (fastExits = []), (lastError = undefined), (lastMajor = undefined), (dataDir = undefined), stop()),
+    reset: () => ((gen += 1), (fastExits = []), (lastError = undefined), (lastMajor = undefined), (paths = undefined), (pathsFailedAt = undefined), stop()),
     running: () => !!up && !!child,
     /** `cb` runs after each start that came up (the server is usable then). Returns the way to stop listening. */
     /** `cb` runs when a server that was up ended without a stop (crash, killed outside the daemon, found dead by a request). */
@@ -490,10 +504,12 @@ export function createOpenCodeServer(o: OpenCodeServerOpts) {
       return clientOf.client;
     },
     /**
-     * OpenCode's data folder (`binary debug paths`, the `data` line), read once per path setting with the server's environment: it holds the snapshot store
+     * OpenCode's data folder (`binary debug paths`, the `data` line), read once per path setting with the server's environment (a failed read is tried again after 60 s): it holds the snapshot store
      * (opencode-snapshot.ts). Undefined when the binary does not print it; never throws.
      */
-    dataDir: () => (dataDir ??= dataOf(argv, env).then((d) => d, () => ((dataDir = undefined), undefined))),
+    dataDir,
+    /** OpenCode's state folder (the `state` line of `binary debug paths`, read like `dataDir`): it holds `model.json`, the recent models OpenCode 1 falls back to. */
+    stateDir: () => pathsRead().then((p) => p.state),
     /** `binary --version` only (throws OpenCodeError): makes `major()` known without starting a server. */
     check: async () => (await check()).major,
     /** Binary and version only, never `serve`. */
@@ -617,15 +633,16 @@ const alive = (srv: { url: string; auth: string; major: 1 | 2 }) =>
     () => false,
   );
 
-/** The `data` line of `binary debug paths` (`data    /path`). */
-async function dataOf(argv: () => string[] | undefined, env: () => NodeJS.ProcessEnv): Promise<string | undefined> {
+/** The `data` and `state` lines of `binary debug paths` (`data    /path`); a failed run gives none. */
+async function pathsOf(argv: () => string[] | undefined, env: () => NodeJS.ProcessEnv): Promise<{ data?: string; state?: string }> {
   const cmd = argv();
-  if (!cmd) return undefined;
+  if (!cmd) return {};
   const run = invocation(cmd[0]!, [...cmd.slice(1), "debug", "paths"]);
   const out = await new Promise<string>((resolve, reject) =>
     execFile(run.file, run.args, { env: env(), timeout: START_TIMEOUT_MS, windowsHide: true, windowsVerbatimArguments: run.verbatim }, (err, stdout) => (err ? reject(err) : resolve(stdout))),
-  );
-  return /^data\s+(.+?)\s*$/m.exec(out)?.[1];
+  ).catch(() => "");
+  const line = (name: string) => new RegExp(`^${name}\\s+(.+?)\\s*$`, "m").exec(out)?.[1];
+  return { data: line("data"), state: line("state") };
 }
 
 export type OpenCodeServer = ReturnType<typeof createOpenCodeServer>;

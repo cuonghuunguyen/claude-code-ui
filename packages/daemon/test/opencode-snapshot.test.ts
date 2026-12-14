@@ -3,7 +3,7 @@
 // snapshot git dir laid out as OpenCode 1.19.5 does (<data>/snapshot/<projectID>/<sha1 of the worktree>). Risk: the history misses or corrupts agent edits.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -88,13 +88,35 @@ describe("OpenCode data folder", () => {
   it("is the data line of `debug paths`, run with the server's environment; undefined when the binary prints none", async () => {
     const withData = createOpenCodeServer({ path: () => "", command: [process.execPath, BIN], env: () => ({ FAKE_OPENCODE_DATA_DIR: "/some/data dir" }) });
     expect(await withData.dataDir()).toBe("/some/data dir");
+    const withState = createOpenCodeServer({ path: () => "", command: [process.execPath, BIN], env: () => ({ FAKE_OPENCODE_STATE_DIR: "/some/state dir" }) });
+    expect(await withState.stateDir()).toBe("/some/state dir");
     const without = createOpenCodeServer({ path: () => "", command: [process.execPath, BIN] });
     expect(await without.dataDir()).toBeUndefined();
-    // A failed run is not kept: the next call asks again (a busy machine must not turn the feature off for good).
+    expect(await without.stateDir()).toBeUndefined();
+    // One run serves both folders; a failed run is kept until reset (no new process on each call), then the next call asks again.
+    const logFile = join(root, "paths.log");
+    const runs = () => (existsSync(logFile) ? readFileSync(logFile, "utf8").split("\n").filter((l) => l.includes("debug-paths")).length : 0);
+    const once = createOpenCodeServer({ path: () => "", command: [process.execPath, BIN], env: () => ({ FAKE_OPENCODE_DATA_DIR: "/d", FAKE_OPENCODE_STATE_DIR: "/s", FAKE_OPENCODE_LOG: logFile }) });
+    expect([await once.dataDir(), await once.stateDir(), await once.stateDir()]).toEqual(["/d", "/s", "/s"]);
+    expect(runs()).toBe(1);
     const cmd = [join(root, "no-such-binary")];
-    const later = createOpenCodeServer({ path: () => "", command: cmd, env: () => ({ FAKE_OPENCODE_DATA_DIR: "/late/data" }) });
-    expect(await later.dataDir()).toBeUndefined();
+    let clock = 0;
+    const later = createOpenCodeServer({ path: () => "", command: cmd, now: () => clock, env: () => ({ FAKE_OPENCODE_DATA_DIR: "/late/data", FAKE_OPENCODE_STATE_DIR: "/late/state", FAKE_OPENCODE_LOG: logFile }) });
+    expect([await later.dataDir(), await later.stateDir()]).toEqual([undefined, undefined]);
+    // The binary works now, but a call within 60 s reuses the failure (no new run).
     cmd.splice(0, 1, process.execPath, BIN);
+    clock = 59_000;
+    expect(await later.stateDir()).toBeUndefined();
+    expect(runs()).toBe(1);
+    // After 60 s the next call runs again (concurrent callers share that one run) and succeeds.
+    clock = 60_000;
+    expect(await Promise.all([later.dataDir(), later.stateDir()])).toEqual(["/late/data", "/late/state"]);
+    expect(runs()).toBe(2);
     expect(await later.dataDir()).toBe("/late/data");
+    expect(runs()).toBe(2);
+    // reset() forgets a success too.
+    await later.reset();
+    expect(await later.dataDir()).toBe("/late/data");
+    expect(runs()).toBe(3);
   });
 });
