@@ -543,7 +543,20 @@ export function createDaemon(opts: {
   const secrets = opts.secrets ?? createSecrets();
   const jira = createJira({ config: (project) => jiraSettings(appSettings.get(), project), token: (o) => secrets.jiraToken(o), ...(opts.jiraFetch && { fetch: opts.jiraFetch }) });
   /** `settings.get` / `settings.set` / `jira.token` reply: the settings, the daemon, whether a Jira token is saved (never the token). */
-  const settingsReply = (settings = appSettings.get()) => ({ settings, daemon: daemonInfo(), jiraToken: !!secrets.jiraToken(jiraOrigin(settings.jira.url)), jiraTokens: secrets.jiraOrigins(), projectPatch: true as const, claudeAccounts: secrets.claudeAccounts(), ...(secrets.jiraTokenReset() && { jiraTokenReset: true as const }) });
+  /** A Hub's browsers see the Back marks and Discussions of each Side's own sessions next to the Hub's (GH-1222); never written to the Hub's file. A key the Hub has wins; a key another Side owns is dropped. */
+  const withSideRecords = (settings: Settings): Settings => {
+    const slices = opts.sides?.records() ?? [];
+    if (!slices.length) return settings;
+    const marks = { ...settings.back.marks };
+    const byOwner = { ...settings.discussion.byOwner };
+    for (const [side, r] of slices) {
+      const mine = (k: string) => (opts.sides!.sessionSide.get(k) ?? side) === side;
+      for (const [k, l] of Object.entries(r.marks)) if (!Object.hasOwn(settings.back.marks, k) && mine(k)) marks[k] = l;
+      for (const [k, l] of Object.entries(r.byOwner)) if (!Object.hasOwn(settings.discussion.byOwner, k) && mine(k)) byOwner[k] = l;
+    }
+    return { ...settings, back: { marks }, discussion: { byOwner } };
+  };
+  const settingsReply = (stored = appSettings.get()) => ({ settings: withSideRecords(stored), daemon: daemonInfo(), jiraToken: !!secrets.jiraToken(jiraOrigin(stored.jira.url)), jiraTokens: secrets.jiraOrigins(), projectPatch: true as const, claudeAccounts: secrets.claudeAccounts(), ...(secrets.jiraTokenReset() && { jiraTokenReset: true as const }) });
   /** The Claude account of the settings as the CLI env takes it: undefined = Default, null = CLI login, a token; an unknown id (removed, hand edit) is Default. */
   const accountToken = () => {
     const a = appSettings.get().claude.account;
@@ -604,7 +617,7 @@ export function createDaemon(opts: {
   };
   const broadcastSettings = (settings = appSettings.get()) => {
     const r = settingsReply(settings);
-    broadcast({ type: "settings_changed", settings, jiraToken: r.jiraToken, jiraTokens: r.jiraTokens, claudeAccounts: r.claudeAccounts });
+    broadcast({ type: "settings_changed", settings: r.settings, jiraToken: r.jiraToken, jiraTokens: r.jiraTokens, claudeAccounts: r.claudeAccounts });
   };
   // The monitor follows the `performance.monitor` setting: on start, on settings.set, and on its 10 s tick (another daemon's change to off).
   const perfMon = opts.perf ?? createPerf({ version: opts.buildInfo?.version, poll: () => appSettings.get().performance.monitor });
@@ -1185,17 +1198,15 @@ export function createDaemon(opts: {
     if (item) queue.take(sessionId, item.id);
   };
   // A restart ends every queued or running brief (the queue lives in memory): the mark shows the fallback.
-  if (!opts.attached) {
-    const stuck = Object.entries(appSettings.get().back.marks).flatMap(([id, l]) => l.filter((m) => m.briefState === "queued" || m.briefState === "running").map((m) => [id, m.partId] as const));
-    if (stuck.length) {
-      try {
-        appSettings.changeMarks((marks) => stuck.forEach(([id, p]) => {
-          const m = findMark(marks, id, p);
-          if (m) (m.briefState = "failed"), (m.briefError = "Interrupted by a restart");
-        }));
-      } catch (err) {
-        console.error("saving back marks failed:", err);
-      }
+  const stuck = Object.entries(appSettings.get().back.marks).flatMap(([id, l]) => l.filter((m) => m.briefState === "queued" || m.briefState === "running").map((m) => [id, m.partId] as const));
+  if (stuck.length) {
+    try {
+      appSettings.changeMarks((marks) => stuck.forEach(([id, p]) => {
+        const m = findMark(marks, id, p);
+        if (m) (m.briefState = "failed"), (m.briefError = "Interrupted by a restart");
+      }));
+    } catch (err) {
+      console.error("saving back marks failed:", err);
     }
   }
   // ---- GH-1117 Discussion mode: the outcome turn of a Point (docs/spec.md "Discussion mode") ----
@@ -1419,14 +1430,12 @@ export function createDaemon(opts: {
     if (item) queue.take(ownerId, item.id);
   };
   // A restart ends every queued or running outcome turn (the queue lives in memory).
-  if (!opts.attached) {
-    const stuck = Object.values(appSettings.get().discussion.byOwner).flatMap((l) => l.flatMap((d) => d.points.filter((p) => p.status === "summarizing").map((p) => p.id)));
-    for (const id of stuck) outcomeFailed(id, "Interrupted by a restart");
-    // An ending Discussion lost its queue item: it is active again, the user presses End again (the typed message is kept in the notice).
-    const ending = Object.entries(appSettings.get().discussion.byOwner).flatMap(([o, l]) => l.filter((d) => d.state === "ending").map((d) => [o, d.id, d.carry] as const));
-    // The typed message stays in `carry`: the banner puts it back into the prompt box, and End again sends it.
-    for (const [o, id, carry] of ending) backToActive(o, id, "Sending was interrupted by a restart. Press End again" + (carry ? "; your message was not sent." : "."), true);
-  }
+  const stuckOutcomes = Object.values(appSettings.get().discussion.byOwner).flatMap((l) => l.flatMap((d) => d.points.filter((p) => p.status === "summarizing").map((p) => p.id)));
+  for (const id of stuckOutcomes) outcomeFailed(id, "Interrupted by a restart");
+  // An ending Discussion lost its queue item: it is active again, the user presses End again (the typed message is kept in the notice).
+  const ending = Object.entries(appSettings.get().discussion.byOwner).flatMap(([o, l]) => l.filter((d) => d.state === "ending").map((d) => [o, d.id, d.carry] as const));
+  // The typed message stays in `carry`: the banner puts it back into the prompt box, and End again sends it.
+  for (const [o, id, carry] of ending) backToActive(o, id, "Sending was interrupted by a restart. Press End again" + (carry ? "; your message was not sent." : "."), true);
   const clock = opts.backReminders?.now ?? Date.now;
   const hhmm = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   const nextLine = (m: BackMark) => /^Next:\s*(.+)$/im.exec(m.brief?.text ?? "")?.[1]?.trim();
@@ -1460,7 +1469,7 @@ export function createDaemon(opts: {
     const titles = [...new Set(await Promise.all(send.map((i) => pushTitleOf(i.sessionId))))];
     await opts.push.send({ sessionId: send[0]!.sessionId, title: `${send.length} replies to come back to`, body: `${titles.slice(0, 2).join(", ")}${titles.length > 2 ? ", …" : ""}`, tag: "back" });
   }
-  const backReminders = opts.attached ? undefined : createBackReminders({ marks: () => appSettings.get().back.marks, fire: fireBack, now: clock, everyMs: opts.backReminders?.everyMs });
+  const backReminders = createBackReminders({ marks: () => appSettings.get().back.marks, fire: fireBack, now: clock, everyMs: opts.backReminders?.everyMs });
 
   function track(s: Session) {
     sessions.set(s.id, s);
@@ -2425,6 +2434,7 @@ export function createDaemon(opts: {
 
   // A side's start, failure or stop changes the side list every client shows.
   opts.sides?.onChange(() => (broadcast({ type: "sessions.changed" }), syncRunning()));
+  opts.sides?.onRecords(() => broadcastSettings());
   http.once("listening", () => void cleanupAsides());
   // GH-851: a coordinator with an open question from before the restart is loaded at once, so its card (Focus, tab state, push) shows before the user opens it.
   http.once("listening", () => {

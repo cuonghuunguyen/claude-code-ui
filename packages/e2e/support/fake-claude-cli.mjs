@@ -4,14 +4,34 @@
 // A prompt: echo (replay-user-messages), system init, then the turn waits until the file FAKE_CLAUDE_GATE/next exists. The scenario writes it: its
 // text is the prompt suggestion the CLI sends after the turn (assistant reply "Done.", result). Every control request is answered: initialize with
 // empty lists, get_context_usage with an error (the daemon logs it), the rest with success.
-import { existsSync, readFileSync, rmSync } from "node:fs";
+// A transcript (GH-1222, Discuss on a Side): with CLAUDE_CONFIG_DIR set (a test-owned folder; unset: nothing is written) every turn appends its user and assistant rows to <config dir>/projects/<project folder>/<session id>.jsonl, so the
+// daemon's SDK-side fork (forkSession) and history reads work. `--resume <id> --fork-session` starts a new session id with the history of <id> copied.
+// Without FAKE_CLAUDE_GATE a turn does not wait and sends no suggestion.
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 
+// The SDK's project folder name of a cwd (claude-catalogue.ts projectFolder): non-alphanumerics to "-", over 200 characters cut and hashed.
+function projectFolder(cwd) {
+  const name = cwd.replace(/[^a-zA-Z0-9]/g, "-");
+  if (name.length <= 200) return name;
+  let h = 0;
+  for (let i = 0; i < cwd.length; i++) h = ((h << 5) - h + cwd.charCodeAt(i)) | 0;
+  return `${name.slice(0, 200)}-${Math.abs(h).toString(36)}`;
+}
 const args = process.argv.slice(2);
-const arg = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
-const sessionId = arg("--session-id") ?? arg("--resume") ?? randomUUID();
+// `--flag value` and `--flag=value` (the SDK passes --session-id=<id>).
+const arg = (name) => {
+  const eq = args.find((a) => a.startsWith(`${name}=`));
+  return eq ? eq.slice(name.length + 1) : args.includes(name) ? args[args.indexOf(name) + 1] : undefined;
+};
+const forking = args.includes("--fork-session") && arg("--resume") !== undefined;
+const sessionId = arg("--session-id") ?? (forking ? randomUUID() : arg("--resume")) ?? randomUUID();
+const configDir = process.env.CLAUDE_CONFIG_DIR; // test-owned; unset: nothing is written (never the real ~/.claude)
+const transcriptDir = join(configDir ?? ".", "projects", projectFolder(process.cwd()));
+const transcript = (id) => join(transcriptDir, `${id}.jsonl`);
+let lastUuid = null; // the chain tail: the parentUuid of the next row
 let mode = arg("--permission-mode") ?? "default";
 const gate = process.env.FAKE_CLAUDE_GATE;
 const out = (m) => process.stdout.write(`${JSON.stringify(m)}\n`);
@@ -32,8 +52,25 @@ const textOf = (user) => {
   return typeof c === "string" ? c : Array.isArray(c) ? c.map((b) => b.text ?? "").join("\n") : "";
 };
 
+const persist = !!configDir && !args.includes("--no-session-persistence");
+/** Appends a chain row to the transcript. */
+function record(row) {
+  if (!persist) return;
+  const uuid = row.uuid ?? randomUUID();
+  mkdirSync(transcriptDir, { recursive: true });
+  appendFileSync(transcript(sessionId), `${JSON.stringify({ parentUuid: lastUuid, isSidechain: false, ...row, uuid, timestamp: new Date().toISOString(), sessionId, cwd: process.cwd(), version: "0.0.0-fake" })}\n`);
+  lastUuid = uuid;
+}
+// --resume <id>: carry on the chain of the transcript; with --fork-session the history is copied to the new id first.
+if (persist && arg("--resume") && existsSync(transcript(arg("--resume")))) {
+  const rows = readFileSync(transcript(arg("--resume")), "utf8").split("\n").filter(Boolean);
+  if (forking) writeFileSync(transcript(sessionId), rows.map((l) => JSON.stringify({ ...JSON.parse(l), sessionId })).join("\n") + "\n");
+  for (const l of rows) lastUuid = JSON.parse(l).uuid ?? lastUuid;
+}
+
 /** Waits for the scenario's go: the gate file's text is the suggestion. */
 async function released() {
+  if (!gate) return "";
   const file = join(gate ?? ".", "next");
   for (;;) {
     if (gate && existsSync(file)) {
@@ -55,8 +92,11 @@ async function turn(user) {
   // DENY-PROBE-IGNORED: its command holds IGNORED-PROBE, the text the fake `list_permission_rules` leaves out (stands in for auto mode dropping a rule).
   if (prompt.includes("DENY-PROBE")) command = prompt.includes("DENY-PROBE-IGNORED") ? `${COMMAND} IGNORED-PROBE` : COMMAND;
   if (prompt.includes("DENY-PROBE") || retry) await bashCall(n, retry, usage);
+  record({ type: "user", message: user.message, uuid: user.uuid });
   const suggestion = await released();
-  out({ type: "assistant", uuid: randomUUID(), session_id: sessionId, parent_tool_use_id: null, message: { id: `msg_fake_${n}`, type: "message", role: "assistant", model: "claude-haiku-4-5", content: [{ type: "text", text: "Done." }], stop_reason: "end_turn", stop_sequence: null, usage } });
+  const reply = { id: `msg_fake_${n}`, type: "message", role: "assistant", model: "claude-haiku-4-5", content: [{ type: "text", text: "Done." }], stop_reason: "end_turn", stop_sequence: null, usage };
+  record({ type: "assistant", message: reply });
+  out({ type: "assistant", uuid: lastUuid ?? randomUUID(), session_id: sessionId, parent_tool_use_id: null, message: reply });
   out({ type: "result", subtype: "success", uuid: randomUUID(), session_id: sessionId, is_error: false, duration_ms: 5, duration_api_ms: 5, num_turns: 1, result: "Done.", stop_reason: "end_turn", total_cost_usd: 0, usage, modelUsage: {}, permission_denials: [] });
   if (suggestion) out({ type: "prompt_suggestion", suggestion, uuid: randomUUID(), session_id: sessionId });
 }

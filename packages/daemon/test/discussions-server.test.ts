@@ -82,17 +82,14 @@ describe("Point outcome turn in the daemon", { timeout: 20_000 }, () => {
     expect((await h.request(done(owner))).type).toBe("reply");
     expect(h.points(owner)[0]!.status).toBe("summarizing");
   });
-  it("a restart turns a summarizing Point into failed", async () => {
+  it.each([false, true])("a restart turns a summarizing Point into failed (attached: %s)", async (attached) => {
     const dir = mkdtempSync(join(tmpdir(), "back-"));
     const s = createSettings({ file: join(dir, "settings.json") });
     s.changeDiscussions((all) => void (all.sess = [{ id: "d1", partId: "m:0", at: 1, title: "t", state: "active", points: [{ id: "p1", at: 1, sessionId: "x", title: "q", status: "summarizing" }] }]));
-    await harness(fakeQuery, { appSettings: s });
+    await harness(fakeQuery, { appSettings: s, attached });
     expect(s.get().discussion.byOwner.sess![0]!.points[0]).toMatchObject({ status: "failed", error: "Interrupted by a restart" });
   });
-  it("a Side refuses discussion.*; settings.set refuses the discussion section; unknown discussion and point are named", async () => {
-    const side = await harness(fakeQuery, { attached: true });
-    const id = await side.session();
-    expect((await side.request({ type: "discussion.point", sessionId: id, partId: "m:0", title: "t", text: "q" })).code).toBe("discussion_unsupported");
+  it("settings.set refuses the discussion section; unknown discussion and point are named", async () => {
     const h = await harness(fakeQuery);
     const { owner } = await h.seed();
     expect((await h.request({ type: "settings.set", patch: { discussion: { byOwner: {} } } })).code).toBe("bad_settings");

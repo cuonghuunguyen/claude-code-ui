@@ -25,6 +25,8 @@ import type { Push } from "./push.ts";
 import { logPrefix, MAX_SIDE_LINE_CHARS, parseSideFrame, schemaOverlap, SIDE_SCHEMA, type Schema } from "./side-frame.ts";
 import { routeOf, type Route } from "./side-routes.ts";
 import { sideSettings } from "./settings.ts";
+import { marksOk } from "./back-marks.ts";
+import { discussionsOk } from "./discussions.ts";
 /** Server messages that stream before the reply of their request (`reqId`): a Side's are relayed until the reply or error. */
 /** Minutes the Hub that an attach started on a Side keeps running with no Hub attached, no browser and no turn (the Grace period). */
 export const SIDE_GRACE_MINUTES = 30;
@@ -749,6 +751,13 @@ export function createSides(opts: {
     });
     return true;
   }
+  /** The Back marks and Discussions each Side keeps for its own sessions (GH-1222): the Hub shows them, never stores them. Kept while the Side is offline. */
+  const records = new Map<string, { marks: Settings["back"]["marks"]; byOwner: Settings["discussion"]["byOwner"]; json: string }>();
+  /** A Side that left the list (no row, not saved) loses its slice at once; the listeners rebroadcast the settings. */
+  const dropRecords = (id: string) => {
+    if (!sides.has(id) && !saved.has(id) && records.delete(id)) recordListeners.forEach((l) => l());
+  };
+  const recordListeners = new Set<() => void>();
   /** Session ID -> side, terminal ID -> side, project/session cwd -> side (not local ones). */
   const sessionSide = new Map<string, string>();
   const terminalSide = new Map<string, string>();
@@ -1213,6 +1222,7 @@ export function createSides(opts: {
               sides.delete(id);
               dynamic.delete(id);
               autoTried.delete(id);
+              dropRecords(id);
               diff = true;
             }
           if (diff) changed();
@@ -1246,6 +1256,7 @@ export function createSides(opts: {
       if (!sides.has(id) && !saved.has(id)) return false;
       if (p.start === false) {
         saved.delete(id);
+        dropRecords(id);
         // A restart waiting for its timer shows `starting`: with the timer gone the side is off.
         const s = sides.get(id);
         clearTimeout(timers.get(id));
@@ -1322,6 +1333,23 @@ export function createSides(opts: {
     clash,
     contest,
     contested,
+    /** A Side's settings (a `settings_changed` or a `settings.get` reply): its record slice is kept; a change calls the `onRecords` listeners. A malformed or absent section (an older build) counts as empty. */
+    setRecords(id: string, settings: unknown) {
+      const sec = (k: string, f: string) => ((settings as Record<string, Record<string, unknown> | undefined> | null | undefined)?.[k]?.[f]);
+      const marks = sec("back", "marks");
+      const byOwner = sec("discussion", "byOwner");
+      const slice = { marks: marksOk(marks) ? marks : {}, byOwner: discussionsOk(byOwner) ? byOwner : {} };
+      const json = JSON.stringify(slice);
+      if (records.get(id)?.json === json) return;
+      records.set(id, { ...slice, json });
+      recordListeners.forEach((l) => l());
+    },
+    /** The record slices of the Sides this Hub lists (a Side that is gone from the list drops out). */
+    records: () => [...records].filter(([id]) => sides.has(id) || saved.has(id)).map(([id, r]) => [id, r] as const),
+    onRecords(l: () => void) {
+      recordListeners.add(l);
+      return () => void recordListeners.delete(l);
+    },
     sessionSide,
     terminalSide,
     cwdSide,
@@ -1466,6 +1494,8 @@ export function createRouter(opts: {
     if (m.type === "plan_usage" || m.type === "account_usage") return;
     // The browser's connection has the Hub's identity and epoch (GH-771); a side's hello would replace it.
     if (m.type === "daemon_hello") return;
+    // The Side's whole settings never reach the browser (they would replace the Hub's): its Back marks and Discussions join the Hub's view.
+    if (m.type === "settings_changed") return sides.setRecords(id, m.settings);
     // A side deletes its own sessions from the list only.
     if (m.type === "sessions.changed" && m.deleted !== undefined && sides.sessionSide.get(m.deleted) !== id) return send({ type: "sessions.changed" });
     send(m);
@@ -1479,7 +1509,11 @@ export function createRouter(opts: {
       if (!c) return;
       forwarded.set(id, new Map());
       conns.set(id, c);
-      if (sides.attachStarted(id)) void syncSettings(id);
+      void (async () => {
+        if (sides.attachStarted(id)) await syncSettings(id);
+        const r = await sideCall(id, { type: "settings.get", reqId: "" } as ClientMessage);
+        if (r.type === "reply") sides.setRecords(id, (r.result as SettingsResult).settings);
+      })().catch((e) => console.error(`side ${id}: settings sync failed: ${(e as Error).message}`));
       // Its projects and sessions join the list.
       send({ type: "sessions.changed" });
     },
