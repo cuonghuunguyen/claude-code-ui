@@ -231,6 +231,15 @@ div:has(> [data-part="backdrop"], > [data-effect-layer="below"]) { isolation: is
     }
 }
 @layer host {
+/* Pane resize handle (OpenCode ResizeHandle): nothing at rest; hover, drag and keyboard focus fade in a 3px centred line in the focus colour. The line is the focus indicator, so the outline goes. */
+[data-resize-handle] { position: relative; outline: none; }
+[data-resize-handle]::after { content: ""; position: absolute; border-radius: 9999px; background: var(--ring); opacity: 0; transition: opacity 150ms ease-in-out; pointer-events: none; }
+[data-resize-handle][aria-orientation="vertical"]::after { inset-block: 0; left: 50%; width: 3px; transform: translateX(-50%); }
+[data-resize-handle][aria-orientation="horizontal"]::after { inset-inline: 0; top: 50%; height: 3px; transform: translateY(-50%); }
+[data-resize-handle]:is(:hover, :active, :focus-visible)::after { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { [data-resize-handle]::after { transition: none; } }
+}
+@layer host {
 
 /* Session timeline text (OpenCode markdown.css): system sans 14px / 160%. */
 .timeline {

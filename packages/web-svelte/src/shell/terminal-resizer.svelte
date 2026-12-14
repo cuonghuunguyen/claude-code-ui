@@ -18,7 +18,8 @@
   aria-label={t("app.main.resizeTerminal")}
   aria-valuenow={height}
   tabindex="0"
-  class="hidden h-2 shrink-0 cursor-row-resize touch-none rounded-full hover:bg-primary/30 focus-visible:bg-primary/30 lg:block"
+  data-resize-handle
+  class="hidden h-2 shrink-0 cursor-row-resize touch-none lg:block"
   onpointerdown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
   onpointermove={(e) =>
     e.currentTarget.hasPointerCapture(e.pointerId) &&

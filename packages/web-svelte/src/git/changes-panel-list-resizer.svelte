@@ -26,7 +26,8 @@
   aria-label={label ?? t("files.changes.resizeList")}
   aria-valuenow={now()}
   tabindex="0"
-  class="-ml-1 w-1 shrink-0 cursor-col-resize touch-none hover:bg-primary/30 focus-visible:bg-primary/30"
+  data-resize-handle
+  class="relative z-10 -mx-1 w-2 shrink-0 cursor-col-resize touch-none"
   data-testid={testId}
   onpointerdown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
   onpointermove={(e) => e.currentTarget.hasPointerCapture(e.pointerId) && list && onResize(clamp(e.clientX - list.getBoundingClientRect().left))}

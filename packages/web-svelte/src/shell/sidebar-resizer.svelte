@@ -18,7 +18,8 @@
   aria-label={t("app.main.resizeSidebar")}
   aria-valuenow={width}
   tabindex="0"
-  class="-mx-2 hidden w-2 shrink-0 cursor-col-resize touch-none rounded-full hover:bg-primary/30 focus-visible:bg-primary/30 md:block"
+  data-resize-handle
+  class="-mx-2 hidden w-2 shrink-0 cursor-col-resize touch-none md:block"
   data-testid="sidebar-resizer"
   onpointerdown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
   onpointermove={(e) =>

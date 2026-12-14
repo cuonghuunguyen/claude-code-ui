@@ -21,7 +21,8 @@
   aria-label={t("app.main.resizeSidePanel")}
   aria-valuenow={width}
   tabindex="0"
-  class={`hidden w-1.5 shrink-0 cursor-col-resize touch-none ${side === "left" ? "border-r" : "border-l"} bg-border/40 hover:bg-primary/30 focus-visible:bg-primary/30 lg:block`}
+  data-resize-handle
+  class="hidden w-2 shrink-0 cursor-col-resize touch-none lg:block"
   onpointerdown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
   onpointermove={(e) =>
     e.currentTarget.hasPointerCapture(e.pointerId) &&
