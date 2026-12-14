@@ -6,6 +6,9 @@ import App from "../App.svelte";
 import ConnectionBadge from "./connection-badge.svelte";
 import PanelResizer from "./panel-resizer.svelte";
 import SplitResizer from "./split-resizer.svelte";
+import SidebarResizer from "./sidebar-resizer.svelte";
+import TerminalResizer from "./terminal-resizer.svelte";
+import ListResizer from "../git/changes-panel-list-resizer.svelte";
 
 let cleanups: Array<() => void> = [];
 afterEach(() => {
@@ -51,6 +54,23 @@ it("split resizer keys move the ratio and Enter resets it", () => {
   expect(onResize).toHaveBeenLastCalledWith(0.5);
   el.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
   expect(onResize).toHaveBeenCalledTimes(1);
+});
+
+it("every pane resizer shares the hover line look: no tinted strip, bar or border at rest", { tags: ["regression"] }, () => {
+  const onResize = vi.fn();
+  const handles = [
+    render(SidebarResizer, { width: 300, onResize }),
+    render(PanelResizer, { width: 480, side: "right", onResize }),
+    render(PanelResizer, { width: 480, side: "left", onResize }),
+    render(SplitResizer, { split: { dir: "row", ids: ["a", "b"], at: 0, ratio: 0.5 }, onResize }),
+    render(SplitResizer, { split: { dir: "column", ids: ["a", "b"], at: 0, ratio: 0.5 }, onResize }),
+    render(TerminalResizer, { height: 300, onResize }),
+    render(ListResizer, { list: null, width: 240, onResize }),
+  ].map((t) => t.querySelector<HTMLElement>('[role="separator"]')!);
+  for (const el of handles) {
+    expect(el.hasAttribute("data-resize-handle")).toBe(true);
+    expect(el.className).not.toMatch(/(^|\s)(\S+:)*(bg-|border|rounded|outline)/);
+  }
 });
 
 it.each<[ConnectionStatus, string]>([

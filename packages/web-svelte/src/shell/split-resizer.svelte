@@ -24,7 +24,8 @@
   aria-valuemax={85}
   aria-controls={`split-${split.ids[0]}`}
   tabindex="0"
-  class={`shrink-0 touch-none rounded-full hover:bg-primary/30 focus-visible:bg-primary/30 focus-visible:outline-2 focus-visible:outline-ring ${row ? "w-2 cursor-col-resize" : "h-2 cursor-row-resize"}`}
+  data-resize-handle
+  class={`shrink-0 touch-none ${row ? "w-2 cursor-col-resize" : "h-2 cursor-row-resize"}`}
   style="order: 1"
   data-testid="split-resizer"
   onpointerdown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
