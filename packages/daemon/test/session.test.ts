@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Options, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { parseOmitted, partHash, type Event } from "@claude-ui/protocol";
+import { ClaudeSession } from "../src/claude-engine.ts";
 import { CLI_TURN_WAIT_MS, EXTERNAL_TURN_QUIET_MS, INTERRUPT_GRACE_MS, queuedQuery, Session, STALE_TURN_MS, THROWAWAY_TIMEOUT_MS } from "../src/session.ts";
 import { taskDirs } from "../src/shell-output.ts";
 import { canSymlink } from "./symlink-support.ts";
@@ -241,6 +242,19 @@ describe("Session", () => {
     s.respond(req.requestId, { decision: "allow" });
     await answered;
     await until(events, (e) => e.part.type === "session_state" && e.part.state === "idle");
+  });
+
+  it("update restart: a held CLI's own turn does not hold it, work of the daemon (inline run, bash mode) or an unheld CLI does", { tags: ["regression"] }, () => {
+    const restartWaits = (held: boolean, over: object = {}) => {
+      const self = { working: () => true, opts: { holder: { isHeld: () => held } }, id: "s", cliTurn: false, bashRun: undefined, inlineRuns: new Map(), bgInline: new Map(), bashShells: new Map(), ...over };
+      return (ClaudeSession.prototype as unknown as { restartWaits(this: unknown): boolean }).restartWaits.call(self);
+    };
+    expect(restartWaits(true)).toBe(false);
+    expect(restartWaits(false)).toBe(true);
+    expect(restartWaits(true, { inlineRuns: new Map([["i", () => {}]]) })).toBe(true);
+    expect(restartWaits(true, { bashRun: {} })).toBe(true);
+    expect(restartWaits(true, { cliTurn: true })).toBe(true);
+    expect(restartWaits(true, { working: () => false })).toBe(false);
   });
 
   it("reattach: a replayed message the transcript had still counts as the CLI's own, so its background call's notice is no external turn", { tags: ["regression"] }, async () => {

@@ -276,6 +276,17 @@ describe("createUpdater", () => {
       expect(u.restart()).toBe(0);
       expect(order).toEqual(["retire", "exit 0"]);
     });
+    it("a turn of a held CLI holds a retiring Hub too: it waits for `working`, not for `sessions`", () => {
+      vi.useFakeTimers();
+      const busy = { sessions: 0, working: 1, terminals: 0 };
+      const { u, exit } = retiring(busy as never);
+      expect(u.restart()).toBe(1);
+      vi.advanceTimersByTime(500);
+      expect(exit).not.toHaveBeenCalled();
+      busy.working = 0;
+      vi.advanceTimersByTime(200);
+      expect(exit).toHaveBeenCalledWith(0);
+    });
     it("a running session holds it until idle; retire is called before the wait", () => {
       vi.useFakeTimers();
       const { u, exit, busy, order } = retiring({ sessions: 2, terminals: 1 });

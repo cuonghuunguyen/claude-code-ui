@@ -1347,7 +1347,7 @@ export class ClaudeSession implements EngineSession {
   restartWaits() {
     if (!this.working()) return false;
     if (!this.opts.holder?.isHeld(this.id)) return true;
-    return this.cliTurn || !!this.bashRun || this.bgInline.size > 0 || [...this.bashShells.values()].some((b) => Date.now() - b.since < BASH_BACKGROUND_WAIT_MS);
+    return this.cliTurn || !!this.bashRun || this.inlineRuns.size > 0 || this.bgInline.size > 0 || [...this.bashShells.values()].some((b) => Date.now() - b.since < BASH_BACKGROUND_WAIT_MS);
   }
 
   /** A turn, a decision or a rewind is under way, or a subagent run of the own query still runs: a sync now would cut into it. */
