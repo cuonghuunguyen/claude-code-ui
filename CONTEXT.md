@@ -84,7 +84,7 @@ _Avoid_: layout alone (Layout = kind homes, `claude-ui.layout`)
 The daemon ends the CLI process of an idle session no tab holds after a set time; the Session and its history stay and the next prompt resumes it.
 
 **CLI holder**:
-A detached process per config dir that spawns the Claude CLIs of the Daemon's Sessions and keeps their stdio, so a CLI and its Turn outlive a Daemon crash, kill or update restart.
+A detached process per config dir and build that spawns the Claude CLIs of the Daemon's Sessions and keeps their stdio, so a CLI and its Turn outlive a Daemon crash, kill or update restart.
 _Avoid_: relay, launcher, keeper
 
 **Reattach**:

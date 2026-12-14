@@ -202,10 +202,12 @@ describe("Session", () => {
 
   it("reattaches to the CLI the holder kept: the cut turn comes from its window once, runs on, and a redelivered permission request is one card", { tags: ["contract"] }, async () => {
     const id = randomUUID();
-    // The daemon restarted mid-turn: the transcript has the second turn's prompt and its first reply; the holder's window replays them live.
+    // The daemon restarted mid-turn: the transcript has the second turn's prompt and its replies; the holder's window replays them live too
+    // (they completed between the holder's list and the transcript read): each shows once.
     const second = (history as { uuid: string; type: string }[]).slice(history.findIndex((m) => (m as { uuid: string }).uuid === "u2"));
     const windowUuids = second.map((m) => m.uuid);
     const spawns: unknown[] = [];
+    void windowUuids;
     let answer!: (r: unknown) => void;
     const holder = {
       take: (key: string) => (key === id ? { key, pid: 42, build: "b", state: "running", background: false, attached: false, windowStart: 0, uuids: windowUuids, truncated: false } : undefined),
@@ -233,7 +235,7 @@ describe("Session", () => {
     await until(events, (e) => e.part.type === "permission_request");
     const parts = events.map((e) => e.part);
     expect(parts.filter((p) => p.type === "user_text").map((p) => p.type === "user_text" && p.text)).toEqual(["first", "second"]);
-    // The second turn's replies once: the transcript's copy was left out.
+    // The second turn's replies once: the replayed copies of transcript messages are skipped.
     expect(parts.filter((p) => p.type === "assistant_text").length).toBe(2);
     expect(parts.filter((p) => p.type === "permission_request")).toHaveLength(1);
     expect(s.info().state).toBe("needs_input");
@@ -241,6 +243,22 @@ describe("Session", () => {
     s.respond(req.requestId, { decision: "allow" });
     await answered;
     await until(events, (e) => e.part.type === "session_state" && e.part.state === "idle");
+  });
+
+  it("reattach to a CLI whose turn ended before the attach: the transcript shows the turn, the session goes idle", { tags: ["contract"] }, async () => {
+    const id = randomUUID();
+    const holder = {
+      take: (key: string) => (key === id ? { key, pid: 43, build: "b", state: "running", background: false, attached: false, windowStart: 0, uuids: ["u2"], truncated: false } : undefined),
+      // The holder's attach answer: the window was reset by the turn's result, nothing replays, state idle.
+      spawner: (_key: string, _attach: unknown, attached: (state: string) => void) => (setTimeout(() => attached("idle"), 20), () => ({})),
+    };
+    const query = () => Object.assign((async function* () { await new Promise(() => {}); })(), { supportedCommands: async () => [], close: () => {} });
+    const s = Session.restore(id, "/tmp", history, { query: query as never, holder: holder as never });
+    const events: Event[] = [];
+    s.subscribe(0, (e) => events.push(e));
+    expect(s.info().state).toBe("running");
+    await until(events, (e) => e.part.type === "session_state" && e.part.state === "idle");
+    expect(events.filter((e) => e.part.type === "assistant_text")).toHaveLength(2);
   });
 
   it("rebuilds history from the transcript and resumes with the same ID on the first prompt", async () => {

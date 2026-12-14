@@ -56,12 +56,29 @@ const reader = (p: SpawnedProcess) => {
 };
 const prompt = (p: SpawnedProcess, text = "hi", uuid = "u-1") => p.stdin.write(`${JSON.stringify({ type: "user", uuid, message: { role: "user", content: text }, parent_tool_use_id: null })}\n`);
 const exitOf = (p: SpawnedProcess) => new Promise<number | null>((r) => p.once("exit", (code) => r(code)));
-const cliPid = async (c: HolderClient, key: string) => {
-  // The holder's own list, as a reattaching daemon reads it.
-  const fresh = client();
-  const e = (await fresh.left()).find((x) => x.key === key);
-  return e?.pid;
+/** The holder's own `list` (attached CLIs too). */
+const rawList = async (): Promise<{ key: string; pid: number; attached: boolean; state: string; uuids: string[] }[]> => {
+  let rec: HolderRecord;
+  try {
+    rec = record();
+  } catch {
+    return [];
+  }
+  const answer = await new Promise<string>((res) => {
+    const s = connect(rec.socket);
+    let buf = "";
+    s.on("data", (d) => (buf += d));
+    s.on("close", () => res(buf));
+    s.on("error", () => res(""));
+    s.on("connect", () => s.write(`${JSON.stringify({ hello: { schema: HOLDER_SCHEMA, token: rec.token }, op: "list" })}\n`));
+  });
+  try {
+    return JSON.parse(answer.split("\n")[0]!).list ?? [];
+  } catch {
+    return [];
+  }
 };
+const cliPid = async (_c: HolderClient, key: string) => (await rawList()).find((x) => x.key === key)?.pid;
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "holder-"));
@@ -104,14 +121,15 @@ describe("CLI holder", () => {
     expect(await cliPid(b, "s1")).toBe(pid);
   });
 
-  it("a second spawn of a held session attaches to its CLI; the newest connection takes over", async () => {
+  it("an attach to a held session takes over its CLI from the older connection (a restarted daemon)", async () => {
     const a = client();
     const p = a.spawner("s2")(spawnOpts("s2"));
     reader(p);
     prompt(p);
     const pid = await (async () => (await until(async () => !!(await cliPid(a, "s2"))), (await cliPid(a, "s2"))!))();
     const firstExit = exitOf(p);
-    const q = client().spawner("s2")(spawnOpts("s2"));
+    const entry = (await rawList()).find((e) => e.key === "s2")!;
+    const q = client().spawner("s2", { ...entry, build: "test", background: false, windowStart: 0, truncated: false, state: "running", rec: record() } as never)(spawnOpts("s2"));
     const out = reader(q);
     // The old connection is cut: its process reports an exit; the CLI runs on.
     await firstExit;
@@ -119,6 +137,27 @@ describe("CLI holder", () => {
     writeFileSync(join(gate, "next"), "");
     await until(() => out.some((m) => m.type === "result"));
     expect(await cliPid(a, "s2")).toBe(pid);
+  });
+
+  it("a daemon exit (update restart, exit 75) leaves the CLI: the SDK's exit hook kills without a stdin close, which is not forwarded", async () => {
+    const script = join(dir, "exit75.ts");
+    const clientSrc = fileURLToPath(new URL("../src/cli-holder-client.ts", import.meta.url));
+    // As the SDK does: its process 'exit' hook calls kill("SIGTERM") on every process it spawned.
+    writeFileSync(script, `import { createHolderClient } from ${JSON.stringify(clientSrc)};
+const c = createHolderClient({ dir: ${JSON.stringify(dir)}, build: "test", idleCloseMinutes: 10, log: () => {}, env: { CLAUDE_UI_HOLDER_LINGER_MS: "300" } });
+const p = c.spawner("x1")({ command: process.execPath, args: [${JSON.stringify(FAKE)}, "--session-id", "x1"], cwd: ${JSON.stringify(dir)}, env: { ...process.env, FAKE_CLAUDE_GATE: ${JSON.stringify(gate)} } });
+process.on("exit", () => p.kill("SIGTERM"));
+p.stdin.write(JSON.stringify({ type: "user", uuid: "u-1", message: { role: "user", content: "hi" }, parent_tool_use_id: null }) + "\\n");
+p.stdout.once("data", () => setTimeout(() => process.exit(75), 100));
+`);
+    const { spawnSync } = await import("node:child_process");
+    const r = spawnSync(process.execPath, ["--import", "tsx", script], { timeout: 20_000 });
+    expect(r.status).toBe(75);
+    await new Promise((res) => setTimeout(res, 500));
+    const e = (await rawList()).find((x) => x.key === "x1");
+    expect(e && alive(e.pid)).toBe(true);
+    // The child's own client is gone: this daemon ends the CLI it left (afterEach waits for the holder).
+    await client().closeAll();
   });
 
   it("stdin end (query close) ends the CLI and reports its exit", async () => {
@@ -173,6 +212,55 @@ describe("CLI holder", () => {
     expect(ready.ready.schema).toEqual([...HOLDER_SCHEMA]);
     expect(ready.list).toBeUndefined();
     expect(JSON.parse(await answer({ op: "closeAll" }, [99, 99])).ok).toBe(true);
+  });
+});
+
+describe("two daemons on one config dir", () => {
+  it("a second daemon neither reattaches nor ends the CLIs the first one drives; a spawn of a driven session is refused", async () => {
+    const a = client();
+    const p = a.spawner("t1")(spawnOpts("t1"));
+    reader(p);
+    prompt(p);
+    await until(async () => !!(await cliPid(a, "t1")));
+    const pid = (await cliPid(a, "t1"))!;
+    const b = client();
+    expect((await b.left()).map((e) => e.key)).not.toContain("t1");
+    const q = b.spawner("t1")(spawnOpts("t1"));
+    expect(await exitOf(q)).toBe(1);
+    await b.closeOwn();
+    await new Promise((r) => setTimeout(r, 300));
+    expect(alive(pid)).toBe(true);
+    await a.closeOwn();
+    await until(() => !alive(pid));
+  });
+
+  it("/clear rekeys the CLI: the old session's next spawn starts a CLI of its own", async () => {
+    const a = client();
+    const p = a.spawner("old")(spawnOpts("old"));
+    reader(p);
+    prompt(p);
+    await until(async () => !!(await cliPid(a, "old")));
+    const pid = (await cliPid(a, "old"))!;
+    a.rekey("old", "heir");
+    await until(async () => (await rawList()).some((e) => e.key === "heir" && e.pid === pid));
+    const q = a.spawner("old")(spawnOpts("old"));
+    reader(q);
+    await until(async () => (await rawList()).some((e) => e.key === "old" && e.pid !== pid));
+    expect(alive(pid)).toBe(true);
+  });
+
+  it("a holder that loses the socket race leaves the live holder's record and socket", async () => {
+    const a = client();
+    reader(a.spawner("r1")(spawnOpts("r1")));
+    await until(async () => !!(await cliPid(a, "r1")));
+    const rec = record();
+    const { runHolder } = await import("../src/cli-holder.ts");
+    let code: number | undefined;
+    runHolder({ dir, build: "test", token: "other", log: () => {}, exit: (c) => (code = c) });
+    await until(() => code !== undefined);
+    expect(code).toBe(0);
+    expect(record().token).toBe(rec.token);
+    expect(alive(rec.pid)).toBe(true);
   });
 });
 

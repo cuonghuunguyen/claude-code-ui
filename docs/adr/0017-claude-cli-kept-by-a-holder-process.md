@@ -1,6 +1,6 @@
 # Claude CLI kept by a holder process
 
-Main Claude CLIs run under a CLI holder: a detached process per config dir and holder schema that the daemon starts and that owns each CLI's stdio. A daemon that crashes, is killed or restarts for an update leaves its CLIs running there; the next daemon reattaches to them (docs/spec.md "CLI holder").
+Main Claude CLIs run under a CLI holder: a detached process per config dir, build and holder schema that the daemon starts and that owns each CLI's stdio. A daemon that crashes, is killed or restarts for an update leaves its CLIs running there; the next daemon reattaches to them (docs/spec.md "CLI holder").
 
 ## Why
 

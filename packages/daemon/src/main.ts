@@ -218,7 +218,7 @@ if (ts) hostname = ts.hostname;
 // The CLI holder (docs/spec.md "CLI holder"): Claude CLIs outlive a crash, kill or update restart of this daemon. CLAUDE_UI_HOLDER=0: CLIs are children, as before.
 const holder = process.env.CLAUDE_UI_HOLDER === "0" ? undefined : createHolderClient({ dir: configDir(), build: version, idleCloseMinutes });
 // A quit (Ctrl+C, terminal closed, SIGTERM) ends the CLIs too; an update restart (exit 75) and a crash leave them to the next daemon.
-cleanup = () => (sides?.close(), holder?.closeAll());
+cleanup = () => (sides?.close(), holder?.closeOwn());
 // Windows does not end children with their parent: a killed npm/tsx/launcher would leave this daemon, its wsl.exe and the WSL side running.
 if (process.platform === "win32")
   readProcessTable().then((t) => {

@@ -20,12 +20,15 @@ export type Hello = { hello: { schema: Schema; token: string } } & HolderOp;
 export type HeldEntry = { key: string; pid: number; build: string; state: "running" | "waiting" | "idle"; background: boolean; attached: boolean; windowStart: number; uuids: string[]; truncated: boolean };
 
 /** First line of every answer, holder -> daemon. Without `ok`, `list`, `gone` or `error`: the schemas do not overlap (the holder then ends the connection). */
-export type Ready = { ready: { schema: Schema; build: string; pid: number }; ok?: true; pid?: number; replay?: number; list?: HeldEntry[]; gone?: true; error?: string };
+export type Ready = { ready: { schema: Schema; build: string; pid: number }; ok?: true; pid?: number; replay?: number; /** The CLI's turn state at the attach (after the replay lines). */ state?: "running" | "waiting" | "idle"; list?: HeldEntry[]; gone?: true; error?: string };
 
 /** In-band lines on a CLI connection: daemon -> holder (the CLI never sees them), and the holder's last line before it ends the connection. */
 export const EOF_LINE = '{"type":"holder_eof"}';
 export const killLine = (signal: string) => JSON.stringify({ type: "holder_kill", signal });
 export const EXIT_PREFIX = '{"type":"holder_exit"';
+/** A /clear moved the CLI to the session `key`: the holder keys it by that id from now on. */
+export const REKEY_PREFIX = '{"type":"holder_rekey"';
+export const rekeyLine = (key: string) => JSON.stringify({ type: "holder_rekey", key });
 export const exitLine = (code: number | null, signal: string | null) => JSON.stringify({ type: "holder_exit", code, signal });
 
 const hash8 = (s: string) => createHash("sha256").update(s).digest("hex").slice(0, 8);

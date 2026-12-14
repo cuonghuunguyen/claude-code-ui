@@ -2,11 +2,11 @@
 // outlive a daemon crash, kill or update restart; the next daemon reattaches to it. One per config dir and schema. Dependency-free, erasable
 // TypeScript only: a source checkout runs it with Node's type stripping, a release as dist/cli-holder.js.
 import { spawn, type ChildProcess } from "node:child_process";
-import { chmodSync, lstatSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { connect, createServer, type Server, type Socket } from "node:net";
 import { dirname } from "node:path";
 import { TurnWindow } from "./cli-holder-window.ts";
-import { EOF_LINE, exitLine, HOLDER_SCHEMA, holderFile, holderSocket, schemaOverlap, type HeldEntry, type Hello, type Ready, type Schema } from "./cli-holder-proto.ts";
+import { EOF_LINE, REKEY_PREFIX, exitLine, HOLDER_SCHEMA, holderFile, holderSocket, schemaOverlap, type HeldEntry, type Hello, type Ready, type Schema } from "./cli-holder-proto.ts";
 
 /** A CLI the holder ended (Grace, eof, closeAll) that has not exited this long after its stdin closed gets SIGTERM. */
 export const TERM_AFTER_MS = 5000;
@@ -39,14 +39,19 @@ export function runHolder(o: HolderOpts) {
   const ready: Ready["ready"] = { schema, build: o.build, pid: process.pid };
   let lingering: NodeJS.Timeout | undefined;
   let closed = false;
+  /** This holder listens on the socket (it won the claim): only then are the socket and the record its own to remove. */
+  let owner = false;
 
   const finish = (code: number) => {
     if (closed) return;
     closed = true;
     server.close();
     clearInterval(tick);
-    rmSync(file, { force: true });
-    if (process.platform !== "win32") rmSync(socket, { force: true });
+    if (owner) {
+      // The record goes only while it is still this holder's (a newer holder of the same build may have written its own).
+      if (readToken(file) === o.token) rmSync(file, { force: true });
+      if (process.platform !== "win32") rmSync(socket, { force: true });
+    }
     (o.exit ?? process.exit)(code);
   };
   const linger = () => {
@@ -74,7 +79,7 @@ export function runHolder(o: HolderOpts) {
     h.conn = conn;
     h.window.attached();
     const lines = h.window.replay();
-    conn.write(`${JSON.stringify({ ready, ok: true, pid: h.child.pid, replay: lines.length, ...extra })}\n`);
+    conn.write(`${JSON.stringify({ ready, ok: true, pid: h.child.pid, replay: lines.length, state: h.window.info().state, ...extra })}\n`);
     for (const l of lines) conn.write(`${l}\n`);
     let buf = "";
     let eof = false;
@@ -88,6 +93,14 @@ export function runHolder(o: HolderOpts) {
         if (line === EOF_LINE) {
           eof = true;
           end(h);
+          continue;
+        }
+        if (line.startsWith(REKEY_PREFIX)) {
+          // A /clear handed the CLI to a new session id: the CLI is held under that id from now on.
+          try {
+            const to = JSON.parse(line).key;
+            if (typeof to === "string" && to && !held.has(to) && held.get(h.key) === h) (held.delete(h.key), (h.key = to), held.set(to, h));
+          } catch {}
           continue;
         }
         if (line.startsWith('{"type":"holder_kill"')) {
@@ -177,6 +190,8 @@ export function runHolder(o: HolderOpts) {
       if (m.op === "list") return void conn.end(`${JSON.stringify({ ready, list: [...held.values()].filter((h) => !h.ending).map(entry) })}\n`);
       if (m.op !== "spawn" && m.op !== "attach") return void conn.end(`${JSON.stringify({ ready, error: "unknown op" })}\n`);
       const h = held.get(m.key);
+      // A spawn never takes a CLI another daemon connection drives (a second daemon on this config dir); only an attach (a restarted daemon) does.
+      if (h && !h.ending && m.op === "spawn" && h.conn && !h.conn.destroyed) return void conn.end(`${JSON.stringify({ ready, error: "held" })}\n`);
       // A CLI already runs for this session: the daemon attaches to it, never a second writer on one transcript.
       if (h && !h.ending) bind(h, conn);
       else if (m.op === "attach") return void conn.end(`${JSON.stringify({ ready, gone: true })}\n`);
@@ -198,6 +213,7 @@ export function runHolder(o: HolderOpts) {
 
   const server: Server = createServer(serve);
   const listening = () => {
+    owner = true;
     const record = { pid: process.pid, build: o.build, socket, token: o.token, schema };
     writeFileSync(file, JSON.stringify(record), { mode: 0o600 });
     chmodSync(file, 0o600);
@@ -206,6 +222,14 @@ export function runHolder(o: HolderOpts) {
   claim(server, socket, listening, () => finish(0), (e) => (log(`holder: ${e.message}`), finish(1)));
   return { server, held, close: () => finish(0) };
 }
+
+const readToken = (file: string) => {
+  try {
+    return JSON.parse(readFileSync(file, "utf8")).token as unknown;
+  } catch {
+    return undefined;
+  }
+};
 
 /** Listens on `path`. A live holder there: `onLive` (this one is not needed). A stale socket file (a dead holder's) is replaced. */
 function claim(server: Server, path: string, onListening: () => void, onLive: () => void, onError: (e: Error) => void) {
