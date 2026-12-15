@@ -1564,7 +1564,10 @@ export function createRouter(opts: {
       if (r.type !== "reply") return;
       settings = (r.result as SettingsResult).settings;
     }
-    const patch = sideSettings(settings, id);
+    // The Side's own settings: its `labels.sides` map is merged (a patch replaces the map) and a Hub value an older sync wrote there is cleaned up once.
+    const cur = await sideCall(id, { type: "settings.get", reqId: "" } as ClientMessage, 10_000);
+    const own = cur?.type === "reply" ? (cur.result as SettingsResult | null)?.settings : undefined;
+    const patch = sideSettings(settings, id, own?.labels && own.app ? own : undefined);
     const r = await sideCall(id, { type: "settings.set", patch, reqId: "" } as ClientMessage);
     // A Side of an older version refuses the whole patch for the unknown section: send the rest.
     if (r.type === "error" && /unknown setting projects/.test(r.message)) {
