@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import type { OpenCodeClient } from "@opencode/client";
 import { agentMentions, capabilitiesFromSupport, inlineNoticeText, inlineOrphan, gapReason, checkAnswer, permissionModesFor, type ConfigCapabilities, type Effort, type EffortLevel, type EngineCapabilities, type ModelInfo, type Part, type PermissionMode, type PermissionUpdate, type Question, type QuestionInput, type RewindMode, type RewindPreview, type SlashCommand, type SupportTable } from "@claude-ui/protocol";
 import { ASIDE_NO_EDIT } from "./aside.ts";
-import { AutoMode, BlockHold, blockMessage, blockReason, classifierDir, type AutoVerdict } from "./opencode-auto-mode.ts";
+import { AutoMode, BlockHold, blockMessage, blockReason, classifierDir, DEFAULT_OPTIONS, type AutoOptions, type AutoVerdict } from "./opencode-auto-mode.ts";
 import { readProjectInstructions } from "./auto-mode-instructions.ts";
 import { DAEMON_SERVER } from "./daemon-mcp.ts";
 import { DeniedRetryError, NO_AUTO_MODE } from "./denied-retry.ts";
@@ -297,6 +297,7 @@ class OpenCode2Session implements EngineSession {
   private readonly auto = new AutoMode({
     transcript: () => this.session.transcript(),
     model: () => this.engine.autoModel?.() || this.ownModel(),
+    options: () => this.engine.autoOptions?.() ?? DEFAULT_OPTIONS,
     oneShot: async (r) => oneShot2(await this.server.client(), r),
     cwd: classifierDir,
     instructions: () => readProjectInstructions(this.session.cwd),
@@ -1381,7 +1382,7 @@ class OpenCode2Session implements EngineSession {
     this.reqs.set(e.id, { kind: "permission", callId, sessionID: e.sessionID, mapper, ...(parentId && { parentId }) });
     const part = { type: "permission_request" as const, id: e.id, requestId: e.id, toolUseId: callId ?? e.id, tool, input, ...(background !== undefined ? { title: `Background inline task "${background}" asks to use ${tool}` } : !mapped && { title: `OpenCode asks to use ${e.action}: ${resources.join(", ")}` }), noEdit: true as const, suggestions, settled: false, at: Date.now() };
     // Auto mode (GH-1195): a classifier model decides; worker_start and the claude-ui tools that ask keep their cards (the user's gate, their side effects).
-    if (this.permissionMode === "auto" && !isDaemonCardTool(tool) && !this.auto.stopped()) return void this.autoDecide(e, part, { tool, input, resources, mapper, parentId, callId });
+    if (this.permissionMode === "auto" && !isDaemonCardTool(tool) && !this.auto.stopped() && this.auto.decides(e.action)) return void this.autoDecide(e, part, { tool, input, resources, mapper, parentId, callId });
     this.showCard(e.id, part, tool, input);
   }
 
@@ -1412,7 +1413,7 @@ class OpenCode2Session implements EngineSession {
     if (verdict.kind === "allow") return this.answer(e.id, { kind: "allow", decision: "allow" }); // no note: an allowed call looks like any other
     if (verdict.kind === "block") {
       // OpenCode 2 declines every pending ask of the session with one reject (`DeclinedError`, the loop stops): the block waits until its siblings are answered (GH-1213).
-      this.hold.hold(e.id, e.sessionID, (first) => this.carryBlock(e, part, c, verdict.category, first));
+      this.hold.hold(e.id, e.sessionID, (first) => this.carryBlock(e, part, c, verdict, first));
       return void this.releaseHeld(e.sessionID);
     }
     this.showCard(e.id, part, c.tool, c.input, part.title && part.title.startsWith("Background") ? `${part.title}. ${verdict.title}` : verdict.title);
@@ -1424,14 +1425,14 @@ class OpenCode2Session implements EngineSession {
   }
 
   /** A held block's turn: the denial note, the count, the reject. A later block of one release has no reply of its own to wait for: OpenCode's cascade settled it. */
-  private async carryBlock(e: Json, part: Part & { type: "permission_request" }, c: { tool: string; input: Record<string, unknown>; mapper: OpenCode2Mapper; parentId?: string; callId?: string }, category: Extract<AutoVerdict, { kind: "block" }>["category"], first: boolean) {
+  private async carryBlock(e: Json, part: Part & { type: "permission_request" }, c: { tool: string; input: Record<string, unknown>; mapper: OpenCode2Mapper; parentId?: string; callId?: string }, verdict: Extract<AutoVerdict, { kind: "block" }>, first: boolean) {
     if (!this.reqs.has(e.id)) return; // settled elsewhere meanwhile
     // The user left Auto mode during the hold: the verdict is no longer theirs to act on, the card decides.
     if (this.permissionMode !== "auto") return this.showCard(e.id, part, c.tool, c.input);
-    const card = c.callId && c.mapper.annotate(c.callId, { denial: { by: "classifier", reason: blockReason(category) } });
+    const card = c.callId && c.mapper.annotate(c.callId, { denial: { by: "classifier", reason: blockReason(verdict.category) } });
     if (card) this.session.emit({ ...card, ...(c.parentId && { parentId: c.parentId }) });
     this.auto.blocked();
-    await this.answer(e.id, { kind: "deny", message: blockMessage(category) }, !first);
+    await this.answer(e.id, { kind: "deny", message: blockMessage(verdict.category, verdict.reason) }, !first);
   }
 
   /** A reply a held block's reject must not overtake (it would decline the call this reply answers). */
@@ -2137,6 +2138,8 @@ class OpenCode2EngineImpl implements Engine {
     readonly inlinesOf?: (id: string) => InlineLink[],
     /** Setting `opencode.autoModel`: the Auto mode classifier's `provider/model`, "" = the session's own. */
     readonly autoModel?: () => string,
+    /** Settings `opencode.auto*` (GH-1234): the Auto mode policy and scope options, read at each ask. */
+    readonly autoOptions?: () => AutoOptions,
   ) {}
 
   /** OpenCode's snapshot store (same layout as OpenCode 1): the data folder; `projectID` of the session row and the project's `canonical` folder as the worktree (cached; a failed read is not). */
@@ -2449,4 +2452,4 @@ class OpenCode2EngineImpl implements Engine {
 }
 
 export type OpenCode2Engine = OpenCode2EngineImpl;
-export const createOpenCode2Engine = (server: OpenCodeServer, o: { onTitle?: (id: string, title: string) => void; record?: (id: string) => void; mcp?: OpenCodeMcpRoute; visualizeOn?: () => boolean; onFork?: (forkId: string, link: { sessionId: string; callId: string; prefix: number }) => void; forksOf?: (id: string) => ForkLink[]; onInline?: (inlineId: string, link: { sessionId: string; callId: string; denied?: string[] }) => void; inlinesOf?: (id: string) => InlineLink[]; autoModel?: () => string } = {}): OpenCode2Engine => new OpenCode2EngineImpl(server, o.onTitle, o.record, o.mcp, o.visualizeOn, o.onFork, o.forksOf, o.onInline, o.inlinesOf, o.autoModel);
+export const createOpenCode2Engine = (server: OpenCodeServer, o: { onTitle?: (id: string, title: string) => void; record?: (id: string) => void; mcp?: OpenCodeMcpRoute; visualizeOn?: () => boolean; onFork?: (forkId: string, link: { sessionId: string; callId: string; prefix: number }) => void; forksOf?: (id: string) => ForkLink[]; onInline?: (inlineId: string, link: { sessionId: string; callId: string; denied?: string[] }) => void; inlinesOf?: (id: string) => InlineLink[]; autoModel?: () => string; autoOptions?: () => AutoOptions } = {}): OpenCode2Engine => new OpenCode2EngineImpl(server, o.onTitle, o.record, o.mcp, o.visualizeOn, o.onFork, o.forksOf, o.onInline, o.inlinesOf, o.autoModel, o.autoOptions);

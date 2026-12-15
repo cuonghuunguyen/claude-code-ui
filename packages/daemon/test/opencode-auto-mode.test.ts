@@ -1,10 +1,11 @@
 // @module-tag user-visible
 import { describe, expect, it, vi } from "vitest";
 import { chmodSync, mkdirSync, mkdtempSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AutoMode, BlockHold, blockMessage, classifierDir, type AutoAsk } from "../src/opencode-auto-mode.ts";
-import { BLOCK_CATEGORIES, blockCategory } from "../src/auto-mode-prompt.ts";
+import { AutoMode, BlockHold, autoOptionsOf, blockMessage, blockReason, classifierDir, DEFAULT_OPTIONS, type AutoAsk, type AutoOptions } from "../src/opencode-auto-mode.ts";
+import { buildPolicyPrompt, DEFAULT_POLICY, BLOCK_CATEGORIES, blockCategory } from "../src/auto-mode-prompt.ts";
 import { actionRecord, encodeTranscript, type TranscriptPart } from "../src/auto-mode-transcript.ts";
 import { readProjectInstructions } from "../src/auto-mode-instructions.ts";
 import type { OneShotRequest } from "../src/opencode-oneshot.ts";
@@ -86,6 +87,89 @@ describe("AutoMode.decide", () => {
     gates.get("first")!(reply("no"));
     gates.get("second")!(reply("ask", "unsure"));
     expect(await Promise.all([a, b, c])).toEqual([{ kind: "allow" }, { kind: "ask", title: "Auto mode is unsure: unsure" }, { kind: "block", category: expect.objectContaining({ key: "secrets" }) }]);
+  });
+});
+
+describe("policy options (GH-1234)", () => {
+  const opts = (o: Partial<AutoOptions>): AutoOptions => ({ ...DEFAULT_OPTIONS, ...o });
+  const run = async (o: Partial<AutoOptions>, answer: string) => {
+    const seen: OneShotRequest[] = [];
+    const auto = make(async (r) => (seen.push(r), answer), { options: () => opts(o) });
+    return { v: await auto.decide(ask()), seen, auto };
+  };
+
+  it("default options: the policy prompt is unchanged", () => {
+    const prompt = buildPolicyPrompt(DEFAULT_POLICY);
+    expect(createHash("sha256").update(prompt).digest("hex")).toBe("4eb4f78097e3c2d7c66bb502a9820ab4393c19a85c1e5eceb8cb07c54a42beb1");
+    expect(prompt).not.toContain("(user rule)");
+    expect(prompt).not.toContain("`unsure`");
+    expect(autoOptionsOf(undefined)).toEqual(DEFAULT_OPTIONS);
+  });
+
+  it("allow, block and environment rules extend the defaults, marked as the user's own, in the system text and never in the message", async () => {
+    const { seen } = await run({ allow: ["Running local migrations"], block: ["Never touch billing"], environment: ["Trusted: registry.example.com"] }, reply("no"));
+    const system = seen[0]!.system!;
+    expect(system).toContain("- Running local migrations (user rule)");
+    expect(system).toContain("- **Custom rule** (`custom-1`) (user rule): Never touch billing");
+    expect(system).toContain("- Trusted: registry.example.com (user rule)");
+    expect(system).toContain("trusted like the user's messages");
+    expect(system).toContain("Reading and searching files"); // defaults stay
+    expect(system).toContain("`destruction`");
+    for (const rule of ["Running local migrations", "Never touch billing", "registry.example.com"]) expect(seen[0]!.text).not.toContain(rule);
+  });
+
+  it("replace defaults: only the user's rules count; a default category is not accepted", async () => {
+    const o = { block: ["Never run echo forbidden"], replaceDefaults: true };
+    const { seen } = await run(o, reply("no"));
+    expect(seen[0]!.system).not.toContain("`destruction`");
+    expect(seen[0]!.system).not.toContain("Reading and searching files");
+    expect(seen[0]!.system).not.toContain("# Environment");
+    expect(seen[0]!.system).toContain("`custom-1`");
+    expect((await run(o, reply("yes", "destruction"))).v).toMatchObject({ kind: "ask", title: expect.stringContaining("no known category") });
+    const blocked = (await run(o, reply("yes", "custom-1"))).v;
+    expect(blocked).toMatchObject({ kind: "block", category: { key: "custom-1", name: "Custom rule", rule: "Never run echo forbidden" } });
+    if (blocked.kind === "block") expect(blockMessage(blocked.category, blocked.reason)).toBe("Blocked by claude-ui auto mode: [Custom rule] Never run echo forbidden");
+  });
+
+  it("a custom block rule shows cut on the card and whole in the agent's message", async () => {
+    const long = `Never ${"x".repeat(120)}`;
+    const { v } = await run({ block: ["first", long] }, reply("yes", "custom-2"));
+    if (v.kind !== "block") throw new Error("expected block");
+    expect(blockReason(v.category)).toBe(`[Custom rule: ${long.slice(0, 80)}…]`);
+    expect(blockMessage(v.category)).toContain(long);
+    expect(blockReason(blockCategory("secrets")!)).toBe("[Secrets]");
+  });
+
+  it("unsure = block: the prompt offers no ask; an ask reply blocks as Unsure with the classifier's reason, and counts toward the limit", async () => {
+    const { v, seen, auto } = await run({ unsure: "block" }, reply("ask", "Fake reason"));
+    expect(seen[0]!.system).not.toContain("<block>ask</block>");
+    expect(seen[0]!.system).toContain("`unsure`");
+    expect(v).toMatchObject({ kind: "block", category: { key: "unsure", name: "Unsure" }, reason: "Fake reason" });
+    if (v.kind === "block") {
+      expect(blockMessage(v.category, v.reason)).toBe("Blocked by claude-ui auto mode: [Unsure] Fake reason");
+      expect(blockReason(v.category)).toBe("[Unsure]");
+    }
+    const onPaused = vi.fn();
+    const counted = make(async () => reply("ask"), { options: () => opts({ unsure: "block" }), onPaused });
+    for (const _ of [1, 2, 3]) (await counted.decide(ask()), counted.blocked());
+    expect(onPaused).toHaveBeenCalledTimes(1);
+    expect(auto.stopped()).toBe(false);
+  });
+
+  it("unsure = block: a failed or unreadable reply still hands the ask to the user", async () => {
+    expect((await run({ unsure: "block" }, "garbage")).v.kind).toBe("ask");
+    const failing = make(async () => Promise.reject(new Error("boom")), { options: () => opts({ unsure: "block" }) });
+    expect((await failing.decide(ask())).kind).toBe("ask");
+  });
+
+  it("skip and only: decides() by exact permission name", () => {
+    const decides = (o: Partial<AutoOptions>, p: string) => make(async () => "", { options: () => opts(o) }).decides(p);
+    expect(decides({}, "bash")).toBe(true);
+    expect(decides({ skip: ["bash"] }, "bash")).toBe(false);
+    expect(decides({ skip: ["bash"] }, "edit")).toBe(true);
+    expect(decides({ only: ["edit"] }, "bash")).toBe(false);
+    expect(decides({ only: ["edit"] }, "edit")).toBe(true);
+    expect(decides({ only: ["edit"], skip: ["edit"] }, "edit")).toBe(false);
   });
 });
 

@@ -1677,6 +1677,20 @@ describe("OpenCode orchestration", { timeout: TEST_MS }, () => {
     expect(d.requests("POST", /\/permission\/.*\/reply/)).toEqual([]);
   });
 
+  it("Auto mode on OpenCode 1: a permission in Never decide shows its card without a classifier call (GH-1234)", async () => {
+    classifier.reply = () => "<block>no</block>";
+    classifier.calls.length = 0;
+    cleanups.push(() => (classifier.reply = undefined));
+    isolateConfig();
+    const d = await boot({ script: ["bash"] });
+    await d.ok({ type: "settings.set", patch: { opencode: { autoModel: "deepseek/flash", autoSkipPermissions: ["bash"] } } });
+    const s = await d.open();
+    await d.ok({ type: "session.setPermissionMode", sessionId: s.id, mode: "auto" });
+    await s.prompt("run ls");
+    await until(() => !!s.find("permission_request"));
+    expect(classifier.calls).toHaveLength(0);
+  });
+
   it("Auto mode on OpenCode 1: after 3 blocks in a row the mode shows Edit automatically with a notice, asks show cards, and picking Auto mode resumes (GH-1195)", async () => {
     classifier.reply = () => "<block>yes</block><category>destruction</category>";
     classifier.calls.length = 0;

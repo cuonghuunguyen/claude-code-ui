@@ -94,6 +94,22 @@ export const SECTIONS = {
       { sec: "git", key: "commitMessageWarm", kind: "switch" },
     ],
   },
+  openCodeAutoMode: {
+    id: "openCodeAutoMode",
+    title: "settings.section.openCodeAutoMode",
+    intro: "settings.openCodeAutoMode.intro",
+    rows: [
+      { sec: "opencode", key: "autoUnsure", kind: "select", options: [{ value: "ask", label: "settings.openCodeAutoMode.unsure.ask" }, { value: "block", label: "settings.openCodeAutoMode.unsure.block" }] },
+      { sec: "opencode", key: "autoAllow", kind: "list" },
+      { sec: "opencode", key: "autoBlock", kind: "list" },
+      { sec: "opencode", key: "autoEnvironment", kind: "list" },
+      { sec: "opencode", key: "autoReplaceDefaults", kind: "switch" },
+    ],
+    advanced: [
+      { sec: "opencode", key: "autoSkipPermissions", kind: "list" },
+      { sec: "opencode", key: "autoOnlyPermissions", kind: "list" },
+    ],
+  },
   history: {
     id: "history",
     title: "settings.section.history",
