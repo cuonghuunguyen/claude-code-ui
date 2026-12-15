@@ -60,9 +60,14 @@ export function createPopups(app: App): PopupsSlice {
   function focus(target: string) {
     const id = identity(target);
     const w = window.open("", windowName(id));
-    // `window.open("", name)` with no such window opens about:blank: the registry said it is live, so only a stale entry gets here.
-    if (w && w.location.href === "about:blank" && !(id in live)) return void w.close();
-    w?.focus();
+    if (!w) return;
+    // `window.open("", name)` finds only windows of this page's browsing context group: from another main tab it opens an empty about:blank. It then becomes the popup.
+    if (w.location.href === "about:blank") {
+      const e = live[id];
+      if (!e) return void w.close();
+      w.location.href = popupUrl(e.target, e.from, { identity: id });
+    }
+    w.focus();
   }
 
   /** Where `target` shows now, which is where Return puts it back. */
@@ -105,7 +110,11 @@ export function createPopups(app: App): PopupsSlice {
   /** The popup closes itself and its pane is shown in the dock again (the placeholder's "Return here"). */
   function closeWindow(target: string) {
     const id = identity(target);
-    new BroadcastChannel(POPUP_CHANNEL).postMessage({ type: "close", identity: id } satisfies PopupMsg);
+    if (typeof BroadcastChannel !== "undefined") {
+      const ch = new BroadcastChannel(POPUP_CHANNEL);
+      ch.postMessage({ type: "close", identity: id } satisfies PopupMsg);
+      ch.close();
+    }
     const { [id]: _gone, ...rest } = live;
     live = rest;
     opening.delete(id);

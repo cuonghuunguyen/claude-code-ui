@@ -88,7 +88,7 @@ export function createWs(app: App): WsSlice {
   const cwdOfOwner = (o: string) => sessionOf(o)?.cwd;
   const ownerTitle = (o: string) => displayTitle(app.conn.list.find((s) => s.id === o)?.title || app.conn.titles[o] || "Untitled");
   /** A closed or Undo-restored tab can come back: its session is listed, and a pane tab's kind still has the main area as its home. */
-  const existsTab = (id: string) => id === NEW_TAB || isStandalone(id) || (app.conn.list.some((s) => s.id === ownerOf(id)) && (!kindOf(id) || isItem(id) || areaOf(loadLayout(), kindOf(id) as PaneId) === "main"));
+  const existsTab = (id: string) => id === NEW_TAB || isStandalone(id) || (app.conn.list.some((s) => s.id === ownerOf(id)) && (!kindOf(id) || isItem(id) || !!app.popup || areaOf(loadLayout(), kindOf(id) as PaneId) === "main"));
 
   /** Performs an effect of the workspace layout (the store commits its state first, so this reads the new one through `store.get()`). */
   function performLayout(e: WorkspaceEffect) {

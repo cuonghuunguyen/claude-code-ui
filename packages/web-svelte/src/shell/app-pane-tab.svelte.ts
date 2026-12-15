@@ -38,6 +38,8 @@ export function createPaneTab(app: App): PaneTabSlice {
   watch(
     () => [app.panels.layout, app.ws.tabs, app.conn.list, app.addons.addonsReady, addonPanesAll],
     () => {
+      // A Popup window's one tab is its target, whatever the kind's home is (GH-1243).
+      if (app.popup) return;
       const seen = new Set<string>();
       const stray = app.ws.tabs.filter((tab) => {
         const k = kindOf(tab);
