@@ -186,6 +186,8 @@ export function createPaneTab(app: App): PaneTabSlice {
     }, 60);
   /** Opens (or focuses) a pane tab right of its owner's tab. */
   const openPaneTab = (ref: string, focus = true) => {
+    // The pane shows in a Popup window already: that window comes forward, never a second copy (GH-1243).
+    if (app.popups.isPopped(ref)) return (app.popups.focus(ref), ref);
     app.ws.openUi(ref);
     app.ws.store.dispatch({ type: "openPane", ref });
     if (focus) focusTabOf(ref);

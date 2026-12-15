@@ -136,7 +136,7 @@ export function parseGone(raw: string | null): Gone | undefined {
 
 /** The BroadcastChannel a popup uses to ask a main window to take its target back. */
 export const POPUP_CHANNEL = "claude-ui.popup";
-export type PopupMsg = { type: "return"; target: string; from: PopupFrom; id: string; aside?: AsideInfo } | { type: "returned"; id: string };
+export type PopupMsg = { type: "return"; target: string; from: PopupFrom; id: string; aside?: AsideInfo } | { type: "returned"; id: string } | { type: "close"; identity: string };
 export const MAIN_WINDOW_KEY = "claude-ui.mainWindow";
 /** Marks this page the main window the popups talk to (the last focused one). */
 export const claimMainWindow = (pageId: string): void => {
@@ -154,3 +154,24 @@ export const isMainWindow = (pageId: string): boolean => {
     return true;
   }
 };
+
+/** A drag that ended on no drop target (`dropEffect` none) with the pointer outside the window: drag-out. Where the browser reports 0/0 the pointer reads as inside: no popup (acceptable). */
+export function droppedOutside(e: { dataTransfer: { dropEffect: string } | null; clientX: number; clientY: number }, win: { innerWidth: number; innerHeight: number }): boolean {
+  if (!e.dataTransfer || e.dataTransfer.dropEffect !== "none") return false;
+  return e.clientX < 0 || e.clientY < 0 || e.clientX > win.innerWidth || e.clientY > win.innerHeight;
+}
+
+/** The drag type of a popup's header: dropped on a main window it gives the target back (Chromium carries custom types between windows). */
+export const POPUP_DRAG_TYPE = "application/x-claude-ui-popup";
+export type PopupDrag = { target: string; from: PopupFrom; aside?: AsideInfo };
+export const popupDragData = (d: PopupDrag): string => JSON.stringify(d);
+export function parsePopupDrag(raw: string | undefined): PopupDrag | undefined {
+  try {
+    const v = JSON.parse(raw || "null") as Partial<PopupDrag> | null;
+    if (!v || typeof v.target !== "string" || !isTarget(v.target) || !FROMS.includes(v.from as PopupFrom)) return undefined;
+    const a = v.aside;
+    return { target: v.target, from: v.from as PopupFrom, ...(a && typeof a.owner === "string" && { aside: { owner: a.owner, from: String(a.from ?? ""), title: String(a.title ?? "") } }) };
+  } catch {
+    return undefined;
+  }
+}

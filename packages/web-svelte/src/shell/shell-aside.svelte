@@ -65,6 +65,7 @@
   onRestore={() => app.asides.restore(id)}
   onClose={() => (a.point || a.draft ? app.asides.closePointPopup(id) : app.asides.closeAside(id))}
   onKeep={() => void app.asides.keepAside(id)}
+  onPopOut={app.popups.supported && !a.point && !a.draft ? () => app.popups.open(id, "aside", { aside: { owner: a.ownerId, from: a.from, title: a.title } }) && app.asides.handOff(id) : undefined}
   onFocus={() => app.asides.focus(id)}
 >
   {#if draft}

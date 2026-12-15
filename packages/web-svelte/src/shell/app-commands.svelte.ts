@@ -386,6 +386,7 @@ export function createCmds(app: App): CmdsSlice {
       showArtifacts: shown && !draftShown && pn.panelHasArtifacts ? () => pn.showArtifacts() : undefined,
       openFileTab: activeFilesPath ? () => paneTab.openFileTab(activeFilesPath) : undefined,
       homes: { artifacts: pn.panelHasArtifacts ? pn.homeOf("artifacts") : undefined, plan: pn.homeOf("plan"), files: pn.homeOf("files"), graph: pn.homeOf("graph"), terminal: term.termHome },
+      canPopup: app.popups.supported,
       moveKind: (p, to) => void docks.move(p, to),
       focusPrompt: (id?: string) => {
         const s = !id && splitShown && isPaneRef(activeId) ? ws.split!.ids.find(isSession) : undefined;

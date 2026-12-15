@@ -116,6 +116,20 @@ export function createAsides(app: App): AsidesSlice {
     unfocus(id);
     if (!id.startsWith("draft:")) app.conn.follows.drop(id);
   }
+  /** The Aside went to a Popup window: its overlay goes, the window holds the Aside now (no `aside.close`). */
+  function handOff(id: string) {
+    asides = asides.filter((x) => x.id !== id);
+    unfocus(id);
+    app.conn.follows.drop(id);
+  }
+  /** A Popup window gave its Aside back (Return): the overlay shows again over its owner. */
+  function adoptAside(a: AsideState) {
+    if (asides.some((x) => x.id === a.id)) return;
+    asides = [...asides, a];
+    asideFocused = a.id;
+    app.ws.open(a.ownerId);
+    void app.conn.follows.show(a.id, { startAt: a.from });
+  }
   function closeAside(id: string) {
     asides = asides.filter((x) => x.id !== id);
     unfocus(id);
@@ -252,6 +266,8 @@ export function createAsides(app: App): AsidesSlice {
     sendPointDraft,
     openPoint,
     closePointPopup,
+    adoptAside,
+    handOff,
     get compactingIds() {
       return compactingIds;
     },

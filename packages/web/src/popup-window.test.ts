@@ -1,7 +1,7 @@
 // @module-tag user-visible
 // @vitest-environment jsdom
 import { afterEach, expect, it } from "vitest";
-import { GONE_KEY, isMainWindow, claimMainWindow, livePopups, loadGeometry, markGone, parseGone, parsePopupUrl, popupIdentity, popupKind, popupUrl, registerPopup, saveGeometry, unregisterPopup, windowFeatures, windowName } from "./popup-window.ts";
+import { GONE_KEY, droppedOutside, isMainWindow, parsePopupDrag, popupDragData, claimMainWindow, livePopups, loadGeometry, markGone, parseGone, parsePopupUrl, popupIdentity, popupKind, popupUrl, registerPopup, saveGeometry, unregisterPopup, windowFeatures, windowName } from "./popup-window.ts";
 import { artifactRef, fileRef, parseRef, refOf, standaloneOwner } from "./pane-ref.ts";
 
 afterEach(() => localStorage.clear());
@@ -86,4 +86,23 @@ it("the gone marker and the main-window claim read back; junk reads as none", ()
   claimMainWindow("p2");
   expect(isMainWindow("p1")).toBe(false);
   expect(isMainWindow("p2")).toBe(true);
+});
+
+it("drag-out: a drag that ended on no target outside the window opens a popup; inside, or onto a target, does not", () => {
+  const win = { innerWidth: 1000, innerHeight: 700 };
+  const end = (dropEffect: string, clientX: number, clientY: number) => ({ dataTransfer: { dropEffect }, clientX, clientY });
+  expect(droppedOutside(end("none", 1200, 100), win)).toBe(true);
+  expect(droppedOutside(end("none", 500, -5), win)).toBe(true);
+  expect(droppedOutside(end("none", 500, 300), win)).toBe(false);
+  expect(droppedOutside(end("move", 1200, 100), win)).toBe(false);
+  expect(droppedOutside({ dataTransfer: null, clientX: 2000, clientY: 0 }, win)).toBe(false);
+});
+
+it("drag back: the popup header's payload reads back; junk does not", () => {
+  const aside = { owner: ID, from: "m1", title: "q" };
+  expect(parsePopupDrag(popupDragData({ target: ID, from: "aside", aside }))).toEqual({ target: ID, from: "aside", aside });
+  expect(parsePopupDrag(popupDragData({ target: `plan:${ID}`, from: "side" }))).toEqual({ target: `plan:${ID}`, from: "side" });
+  expect(parsePopupDrag("nope")).toBeUndefined();
+  expect(parsePopupDrag(JSON.stringify({ target: "x", from: "main" }))).toBeUndefined();
+  expect(parsePopupDrag(undefined)).toBeUndefined();
 });

@@ -2,6 +2,7 @@
   // Floating Aside overlay (docs/spec.md "Aside"): non-modal window over the owner session; full screen on a phone.
   import type { Snippet } from "svelte";
   import MinusIcon from "@lucide/svelte/icons/minus";
+  import SquareArrowOutUpRightIcon from "@lucide/svelte/icons/square-arrow-out-up-right";
   import XIcon from "@lucide/svelte/icons/x";
   import { clampRect, resizeRect, type Rect, type ResizeEdge } from "@web/aside.ts";
   import { Badge } from "@/components/ui/badge";
@@ -22,6 +23,8 @@
     onRestore: () => void;
     onClose: () => void;
     onKeep: () => void;
+    /** GH-1243: moves the Aside into its own Popup window (wide screens; absent: no button). */
+    onPopOut?: () => void;
     /** Pointer or focus entered the popup: raise it and make it the one Esc applies to. */
     onFocus: () => void;
     /** Discussion Point mode (docs/spec.md "Discussion mode"): the header says "Point: <excerpt>", the quote sits under it, no Keep as session, the footer holds Done and the outcome. */
@@ -29,7 +32,7 @@
     children: Snippet;
   }
 
-  let { title, readOnly, minimized, rect, index, id, onRect, onMinimize, onRestore, onClose, onKeep, onFocus, point, children }: Props = $props();
+  let { title, readOnly, minimized, rect, index, id, onRect, onMinimize, onRestore, onClose, onKeep, onPopOut, onFocus, point, children }: Props = $props();
 
   /** Resize handles: 6 px strips on the edges, 12 px squares on the corners (corners last: on top). */
   const EDGES: [ResizeEdge, string][] = [
@@ -94,6 +97,11 @@
       {#if !point}
         <Button type="button" variant="secondary" size="sm" class="max-md:ml-auto max-md:h-11" onclick={onKeep}>
           {t("session.asideOverlay.keep")}
+        </Button>
+      {/if}
+      {#if onPopOut && !point}
+        <Button type="button" variant="ghost" size="icon-sm" class={btn} aria-label={t("app.popup.open")} title={t("app.popup.open")} data-testid="aside-popup-open" onclick={onPopOut}>
+          <SquareArrowOutUpRightIcon />
         </Button>
       {/if}
       <Button type="button" variant="ghost" size="icon-sm" class={btn} aria-label={t("session.asideOverlay.minimizeLabel")} title={t("session.asideOverlay.minimize")} onclick={onMinimize}>

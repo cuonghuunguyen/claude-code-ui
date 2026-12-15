@@ -15,7 +15,7 @@
   import { without } from "@web/app-shell.ts";
   import { isAddonPane } from "@web/layout.ts";
   import { kindOf } from "@web/pane-ref.ts";
-  import { TAB_DRAG_TYPE } from "@web/tab-status.ts";
+  import { POPUP_DRAG_TYPE, popupDragData } from "@web/popup-window.ts";
   import { worktreeName } from "@web/sessions.ts";
   import type { OpenViewer } from "@web/viewer.ts";
   import { NO_LINKS } from "@web/workers.ts";
@@ -75,11 +75,11 @@
   /** The header is the drag handle that carries the window's target back to a main window's tab strip or dock. */
   function dragStart(e: DragEvent) {
     if (!e.dataTransfer) return;
-    e.dataTransfer.setData(TAB_DRAG_TYPE, popup.target);
+    e.dataTransfer.setData(POPUP_DRAG_TYPE, popupDragData({ target: popup.target, from: page.from, ...(page.aside && popup.aside && { aside: { ...popup.aside, title: page.aside.title } }) }));
     e.dataTransfer.setData("text/plain", popup.target);
     e.dataTransfer.effectAllowed = "move";
   }
-  const dragEnd = (e: DragEvent) => void (e.dataTransfer?.dropEffect === "move" && window.close());
+  const dragEnd = (e: DragEvent) => void (e.dataTransfer?.dropEffect === "move" && page.dropped());
 </script>
 
 <div class="flex h-dvh min-h-0 flex-col bg-background text-foreground" data-testid="popup-window" data-popup-kind={page.kind}>

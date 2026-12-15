@@ -3,7 +3,7 @@
 import { tick } from "svelte";
 import { without } from "@web/app-shell.ts";
 import { DOCKED_DRAG_TYPE } from "@web/dock-drag.ts";
-import { type Area, type DockArea, type PaneId, areaOf, canMain, isAddonPane, loadLayout, movePane, paneLabel, resetLayout, saveLayout } from "@web/layout.ts";
+import { type Area, type DockArea, type PaneId, areaOf, canMain, defaultArea, isAddonPane, loadLayout, movePane, paneLabel, resetLayout, saveLayout } from "@web/layout.ts";
 import { type Drag, type DropCtx, type MainDrop, dockDrop, mainDrop } from "@web/pane-drop.ts";
 import { isItem, isPaneRef, kindOf } from "@web/pane-ref.ts";
 import { displayTitle } from "@web/sessions.ts";
@@ -95,7 +95,15 @@ export function createDocks(app: App): DocksSlice {
       if (p === "terminal") app.term.termCarry = carry;
       return app.paneTab.openPaneTab(ref, focus);
     }
-    if (to === "popup") return void saveLayout(movePane(layout, p, "popup"));
+    if (to === "popup") {
+      // The kind's home becomes the Popup window: the window opens at once, inside the user's click (a later open is the same call). Back in a dock: Return.
+      const was = pn().homeOf(p);
+      const back = was === "side" || was === "bottom" ? was : defaultArea(p);
+      leaveMain(p);
+      saveLayout(movePane(loadLayout(), p, "popup"));
+      app.popups.openKind(p, back);
+      return;
+    }
     leaveMain(p);
     const n = movePane(layout, p, to, before);
     if (n !== layout) saveLayout(n);
@@ -142,7 +150,7 @@ export function createDocks(app: App): DocksSlice {
     }),
     activeSession: dockSelOf(a),
     onSelectSession: (id: string) => (app.ws.store.dispatch({ type: "pickDocked", area: a, id }), focusDockedPrompt(id)),
-    onSessionCommand: (id: string, c: DockedCommand) => void (c === "close" ? app.ws.close(id) : c === "main" ? undockSession(id) : dockSession(id, c === "moveSide" ? "side" : "bottom")),
+    onSessionCommand: (id: string, c: DockedCommand) => void (c === "close" ? app.ws.close(id) : c === "main" ? undockSession(id) : c === "popup" ? app.popups.open(id, a) : dockSession(id, c === "moveSide" ? "side" : "bottom")),
   });
 
   /** GH-503: the contexts of a docked session's pane, stable per id. They act for the docked session, not the shown one. */

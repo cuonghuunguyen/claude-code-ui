@@ -42,9 +42,11 @@
     activeSession?: string;
     onSelectSession?: (id: string) => void;
     onSessionCommand?: (id: string, c: DockedCommand) => void;
+    /** GH-1243: a pane tab (`pane`) or docked session tab (`docked`) was dragged out of the window (dragend outside, no target): a Popup window. */
+    onDragOut?: (what: { pane: PaneId } | { docked: string }, e: DragEvent) => void;
   }
 
-  let { area, panes, active, changes, side, onSelect, onMove, onFlipSide, onReset, extra, drag, dropAt, onDrag, onDropAt, accepts, onDropTab, onDragDocked, sessions, activeSession, onSelectSession, onSessionCommand }: Props = $props();
+  let { area, panes, active, changes, side, onSelect, onMove, onFlipSide, onReset, extra, drag, dropAt, onDrag, onDropAt, accepts, onDropTab, onDragDocked, sessions, activeSession, onSelectSession, onSessionCommand, onDragOut }: Props = $props();
 
   const other = $derived<DockArea>(area === "side" ? "bottom" : "side");
   // A menu that moved a pane does not return the focus (finalFocus false): App focuses the moved tab once the move is rendered.
@@ -93,7 +95,7 @@
             e.dataTransfer!.effectAllowed = "move";
             onDragDocked?.(tab.id);
           }}
-          ondragend={() => (onDragDocked?.(undefined), onDropAt(undefined))}
+          ondragend={(e: DragEvent) => (onDragDocked?.(undefined), onDropAt(undefined), onDragOut?.({ docked: tab.id }, e))}
           {...ctxKb.trigger}
           role="tab"
           aria-selected={tab.id === activeSession}
@@ -114,6 +116,9 @@
         </ContextMenuItem>
         <ContextMenuItem class={ITEM} onclick={() => ((moved = true), onSessionCommand?.(tab.id, "main"))} data-testid="docked-move-main">
           {t("app.dock.moveToMain")}
+        </ContextMenuItem>
+        <ContextMenuItem class={ITEM} onclick={() => ((moved = true), onSessionCommand?.(tab.id, "popup"))} data-testid="docked-move-popup">
+          {t("app.popup.open")}
         </ContextMenuItem>
         <ContextMenuItem class={ITEM} onclick={() => onSessionCommand?.(tab.id, "close")} data-testid="docked-close">
           {t("app.dock.closeTab")}
@@ -136,7 +141,7 @@
             e.dataTransfer!.effectAllowed = "move";
             onDrag(p);
           }}
-          ondragend={() => (onDrag(undefined), onDropAt(undefined))}
+          ondragend={(e: DragEvent) => (onDrag(undefined), onDropAt(undefined), onDragOut?.({ pane: p }, e))}
           ondragover={(e: DragEvent) => {
             const ok = isPaneDrag(e) ? "before" : accepts?.(e);
             if (!ok) return;
@@ -179,6 +184,9 @@
             {t("app.dock.moveToMain")}
           </ContextMenuItem>
         {/if}
+        <ContextMenuItem class={ITEM} onclick={() => moveTo(p, "popup")} data-testid="pane-move-popup">
+          {t("app.dock.moveToPopup")}
+        </ContextMenuItem>
         <ContextMenuItem class={ITEM} onclick={onReset} data-testid="pane-reset">
           {t("app.dock.reset")}
         </ContextMenuItem>
@@ -216,6 +224,9 @@
               {t("app.dock.movePaneMain", { pane: paneLabel(active) })}
             </MenuItem>
           {/if}
+          <MenuItem class={ITEM} onclick={() => moveTo(active, "popup")} data-testid="dock-move-popup">
+            {t("app.dock.movePanePopup", { pane: paneLabel(active) })}
+          </MenuItem>
         {/if}
         {#if area === "side" && onFlipSide}
           <MenuItem class={ITEM} onclick={onFlipSide} data-testid="dock-side-flip">

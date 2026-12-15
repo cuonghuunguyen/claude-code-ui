@@ -241,7 +241,7 @@ export function createPanels(app: App): PanelsSlice {
   const shows = (p: PaneId) => {
     if (!lgOf()) return p === "files" ? pane === "files" || (pane === "graph" && !isGit) : pane === p && available(p);
     const a = homeOf(p);
-    return (a === "side" || a === "bottom") && (a === "side" ? sideShown : bottomShown) && activeOf(a) === p && !app.docks.dockSelOf(a);
+    return (a === "side" || a === "bottom") && (a === "side" ? sideShown : bottomShown) && activeOf(a) === p && !app.docks.dockSelOf(a) && !app.popups.poppedPane(p);
   };
   /** Shown and in sight: a maximized bottom panel hides the side panel, so its panes are not seen. */
   const inSight = (p: PaneId) => (homeOf(p) === "popup" ? false : homeOf(p) === "main" ? kindOf(app.ws.activeId ?? "") === p && (lgOf() || pane === "session") : shows(p) && !(bottomMax && lgOf() && homeOf(p) === "side"));
@@ -267,8 +267,9 @@ export function createPanels(app: App): PanelsSlice {
       if (p === "plan" || p === "artifacts") return void (lgOf() && id && isSession(id) && app.paneTab.openPaneTab(refOf({ kind: p, owner: id })));
       return void ((p === "files" || p === "graph") && app.paneTab.showKind(p));
     }
-    if (a === "popup") return; // opened by the Popup window slice
-    if (!lgOf()) return;
+    // A Popup window home, or the pane is popped out now: its window opens or comes forward (inside the user's click).
+    if (lgOf() && (a === "popup" || app.popups.poppedPane(p))) return void app.popups.openKind(p);
+    if (!lgOf() || (a !== "side" && a !== "bottom")) return;
     // A maximized bottom panel hides everything else: a pane outside it needs the restore.
     if (a === "side") bottomMax = false;
     openArea(a);
@@ -343,12 +344,14 @@ export function createPanels(app: App): PanelsSlice {
   function showPlan(sid = app.ws.currentId) {
     if (!sid || !isSession(sid)) return;
     if (homeOf("plan") === "main") return void app.paneTab.openPaneTab(refOf({ kind: "plan", owner: sid }));
+    if (lgOf() && (homeOf("plan") === "popup" || app.popups.isPopped(refOf({ kind: "plan", owner: sid })))) return void app.popups.open(refOf({ kind: "plan", owner: sid }), "side");
     reveal("plan");
   }
   /** Artifacts pane (GH-176): its tab in the main area, or the dock pane, of session `sid`. */
   function showArtifacts(sid = app.ws.currentId) {
     if (!sid || !isSession(sid)) return;
     if (homeOf("artifacts") === "main") return void app.paneTab.openPaneTab(refOf({ kind: "artifacts", owner: sid }));
+    if (lgOf() && (homeOf("artifacts") === "popup" || app.popups.isPopped(refOf({ kind: "artifacts", owner: sid })))) return void app.popups.open(refOf({ kind: "artifacts", owner: sid }), "side");
     reveal("artifacts");
   }
   const latest = $derived(app.ws.view ? latestPlan(app.ws.view) : undefined);

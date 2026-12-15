@@ -12,6 +12,8 @@ export function createPopupPage(app: App) {
   const pageId = Math.random().toString(36).slice(2);
   /** Kept as a session: the popup shows it as a session from now on. */
   let kept = $state(false);
+  /** The main window took the target back: the window closes without discarding an Aside. */
+  let returned = false;
   // The Aside of this window while it is one (Keep as session removes it from the slice).
   const aside = $derived(kept ? undefined : app.asides.asides[0]);
   const target = $derived(p.target);
@@ -40,11 +42,18 @@ export function createPopupPage(app: App) {
       saveBox();
       unregisterPopup(p.identity, Date.now());
       // An Aside window that went away without Keep: the main window discards the Aside unless this page came back (a reload).
-      if (aside) markGone({ identity: p.identity, target, at: Date.now() });
+      if (aside && !returned) markGone({ identity: p.identity, target, at: Date.now() });
     };
     window.addEventListener("resize", onResize);
     window.addEventListener("pagehide", onHide);
+    // The main window's "Return here" on the dock placeholder closes this window.
+    const ch = typeof BroadcastChannel === "undefined" ? undefined : new BroadcastChannel(POPUP_CHANNEL);
+    if (ch)
+      ch.onmessage = (e: MessageEvent<PopupMsg>) => {
+        if (e.data?.type === "close" && e.data.identity === p.identity) window.close();
+      };
     return () => {
+      ch?.close();
       clearInterval(timer);
       clearTimeout(resizeTimer);
       window.removeEventListener("resize", onResize);
@@ -68,6 +77,7 @@ export function createPopupPage(app: App) {
     ch.onmessage = (e: MessageEvent<PopupMsg>) => {
       if (e.data?.type !== "returned" || e.data.id !== pageId || done) return;
       done = true;
+      returned = true;
       ch.close();
       window.close();
     };
@@ -83,6 +93,12 @@ export function createPopupPage(app: App) {
     setTimeout(() => window.close(), aside ? 50 : 0);
   }
 
+  /** Dropped on a main window (drag back): the window closes and its Aside is not discarded. */
+  function dropped() {
+    returned = true;
+    window.close();
+  }
+
   async function keep() {
     if (!aside) return;
     await app.asides.keepAside(aside.id);
@@ -94,6 +110,7 @@ export function createPopupPage(app: App) {
     pageId,
     start,
     giveBack,
+    dropped,
     close,
     keep,
     get aside() {
@@ -107,6 +124,9 @@ export function createPopupPage(app: App) {
     },
     get owner() {
       return owner;
+    },
+    get from() {
+      return from;
     },
     get kind() {
       return kind;

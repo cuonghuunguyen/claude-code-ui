@@ -7,6 +7,7 @@ import { createActions } from "./app-actions.svelte.ts";
 import { createConn } from "./app-connection.svelte.ts";
 import { createDocks } from "./app-docks.svelte.ts";
 import { createPaneTab } from "./app-pane-tab.svelte.ts";
+import { createPopups } from "./app-popups.svelte.ts";
 import { createPanels } from "./app-panels.svelte.ts";
 import { createTerm } from "./app-terminal.svelte.ts";
 import { createSend } from "./app-send.svelte.ts";
@@ -36,6 +37,7 @@ export function createApp(opts: { popup?: PopupTarget } = {}): App {
   app.paneTab = createPaneTab(app);
   app.term = createTerm(app);
   app.docks = createDocks(app);
+  app.popups = createPopups(app);
   app.split = createSplit(app);
   app.asides = createAsides(app);
   app.alerts = createAlerts(app);

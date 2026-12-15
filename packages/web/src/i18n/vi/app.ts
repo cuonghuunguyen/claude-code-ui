@@ -427,6 +427,8 @@ export default {
   "app.dock.tab.plan": "kế hoạch",
   "app.dock.tab.artifacts": "artifact",
   "app.dock.moveTo": "Chuyển sang {area}",
+  "app.dock.moveToPopup": "Chuyển sang cửa sổ nổi",
+  "app.dock.movePanePopup": "Chuyển {pane} sang cửa sổ nổi",
   "app.dock.moveToMain": "Chuyển sang vùng chính",
   "app.dock.reset": "Đặt lại bố cục",
   "app.dock.closeTab": "Đóng tab",

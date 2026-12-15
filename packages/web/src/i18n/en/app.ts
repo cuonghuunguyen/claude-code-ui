@@ -425,6 +425,8 @@ export default {
   "app.dock.tab.plan": "plan",
   "app.dock.tab.artifacts": "artifacts",
   "app.dock.moveTo": "Move to {area}",
+  "app.dock.moveToPopup": "Move to popup window",
+  "app.dock.movePanePopup": "Move {pane} to popup window",
   "app.dock.moveToMain": "Move to main area",
   "app.dock.reset": "Reset layout",
   "app.dock.closeTab": "Close tab",

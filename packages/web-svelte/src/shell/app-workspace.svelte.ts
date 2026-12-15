@@ -118,6 +118,8 @@ export function createWs(app: App): WsSlice {
   }
   /** Opens or focuses a tab; `undefined` shows no tab. Only a session tab goes into the URL hash. The layout rules (docks, split, hash, subscribe) are the workspace layout's. */
   function open(id: string | undefined, keepHash = false) {
+    // The session shows in a Popup window already: that window comes forward, never a second copy (GH-1243).
+    if (isSession(id) && app.popups.isPopped(id)) return void app.popups.focus(id);
     openUi(id);
     store.dispatch({ type: "open", id, fromUrl: keepHash });
   }
