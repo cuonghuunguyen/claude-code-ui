@@ -362,6 +362,8 @@ export class OpenCode2Mapper {
   /** Sets or clears `shell: "foreground"` on every running shell call: only while it is the one blocking call, as OpenCode's `session.background` moves every blocking job of the session. Returns the calls that changed. */
   private refreshForeground(): Part[] {
     const changed: Part[] = [];
+    // A call whose card ended another way (a stored call left running, a Stop) no longer blocks.
+    for (const id of this.blocking) if (this.calls.get(id)?.status !== "running") this.blocking.delete(id);
     for (const [id, c] of this.calls) {
       if (c.type !== "tool_call" || c.tool !== "Bash" || c.status !== "running" || c.shell === "background") continue;
       const want = this.blocking.size === 1 && this.blocking.has(id);

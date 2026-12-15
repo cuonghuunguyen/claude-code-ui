@@ -1873,7 +1873,8 @@ class OpenCodeSession implements EngineSession {
     this.emitAll(this.mapper.shellEnded(callId, e.stopped ? { stopped: true } : { exit: e.exit ?? 0 }));
     if (!wasMoved || !info || !this.session.isLive()) return;
     const tail = this.engine.shells?.output(callId)?.output ?? "";
-    this.notices.push({ turn: true, content: shellNoticeText({ callId, command: info.command, out: info.out, ...(e.stopped ? { stopped: true } : { exit: e.exit }), tail }) });
+    // A kill is the user's own act: its notice waits for the next prompt, as a stopped inline run's.
+    this.notices.push({ turn: !e.stopped, content: shellNoticeText({ callId, command: info.command, out: info.out, ...(e.stopped ? { stopped: true } : { exit: e.exit }), tail }) });
     this.flushNotices();
     if (this.session.currentState() === "idle") this.session.setState("idle");
   }

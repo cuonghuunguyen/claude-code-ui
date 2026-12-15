@@ -195,6 +195,11 @@ export function createOpenCodeShells(): OpenCodeShells {
     if (!name || !dir) return;
     if (name.endsWith(".json")) {
       const id = name.slice(0, -5);
+      // The relay of a command that ended unmoved removed its files: forget it.
+      if (!existsSync(join(dir, name))) {
+        if (!moved.has(id) && !done.has(id)) (regs.delete(id), seen.delete(id));
+        return;
+      }
       if (seen.has(id) || !read(id)) return;
       seen.add(id);
       emit(id, { kind: "ready" });
@@ -305,7 +310,10 @@ export function createOpenCodeShells(): OpenCodeShells {
         } finally {
           closeSync(fd);
         }
-        const text = buf.toString("utf8");
+        // The cut may fall inside a multi-byte character: start at the next one.
+        let from = 0;
+        if (size > bytes) while (from < 4 && (buf[from]! & 0xc0) === 0x80) from++;
+        const text = buf.subarray(from).toString("utf8");
         return { output: text.slice(-SHELL_TAIL), truncated: size > bytes || text.length > SHELL_TAIL };
       } catch {
         return undefined;
