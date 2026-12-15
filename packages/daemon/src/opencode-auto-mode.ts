@@ -8,6 +8,7 @@ import type { OneShotRequest } from "./opencode-oneshot.ts";
 import { createLimits } from "./auto-mode-limits.ts";
 import { blockCategory, buildPolicyPrompt, DEFAULT_POLICY, isCustomCategory, parseVerdict, renderInput, UNSURE_CATEGORY, type AutoPolicy, type BlockCategory } from "./auto-mode-prompt.ts";
 import type { Settings } from "@claude-ui/protocol";
+import { hashPolicy, type DecisionLog, type DecisionRecord, type LabelRecord, type LoggedVerdict } from "./auto-mode-log.ts";
 import { actionRecord, encodeTranscript, type TranscriptPart } from "./auto-mode-transcript.ts";
 
 /** One permission ask: `ocSession` = OpenCode's session it came from (a subagent's has its own), `tool` and `input` as the card shows them. */
@@ -102,6 +103,9 @@ export type AutoDeps = {
   timeoutMs?: number;
   /** A block crossed a limit (3 in a row, 20 in all): the caller says so once. */
   onPaused?: () => void;
+  /** The decision log (GH-1205); with `meta` every verdict is one record. */
+  log?: DecisionLog;
+  meta?: () => { sessionId: string; engine: "opencode" | "opencode2"; project: string };
 };
 
 /**
@@ -177,41 +181,72 @@ export class AutoMode {
   }
 
   private async classify(ask: AutoAsk, outer?: AbortSignal): Promise<AutoVerdict> {
-    const model = await Promise.resolve(this.deps.model()).catch(() => undefined);
-    if (!model) return unsure("no model for the classifier");
-    const cwd = this.deps.cwd();
-    if (!cwd) return unsure("no safe folder for the classifier");
-    if (outer?.aborted) return unsure("cancelled");
-    const abort = new AbortController();
-    const onOuter = () => abort.abort();
-    outer?.addEventListener("abort", onOuter, { once: true });
-    const ms = this.deps.timeoutMs ?? TIMEOUT_MS;
-    let timedOut = false;
-    const timer = setTimeout(() => ((timedOut = true), abort.abort()), ms);
-    let hard: ReturnType<typeof setTimeout> | undefined;
+    const t0 = Date.now();
     const policy = this.options();
-    try {
-      const text = renderInput({ transcript: encodeTranscript(this.deps.transcript()), action: actionRecord(ask), instructions: this.snapshot() });
-      const reply = await Promise.race([
-        this.deps.oneShot({ cwd, model, title: "Auto mode", tag: "auto-mode", system: buildPolicyPrompt(policy), text, signal: abort.signal }),
-        new Promise<never>((_, reject) => (hard = setTimeout(() => reject(new Error("timed out")), ms + GRACE_MS))),
-      ]);
-      const v = parseVerdict(reply);
-      if (v.decision === "no") return (this.limits.recordAllow(SESSION), { kind: "allow" });
-      if (v.decision === "yes") {
-        const category = blockCategory(v.category, policy);
-        return category ? { kind: "block", category } : unsure("its block named no known category");
-      }
-      if (v.decision === "ask" && policy.unsure === "block") return { kind: "block", category: UNSURE_CATEGORY, reason: v.reason || undefined };
-      if (v.decision === "ask") return { kind: "ask", title: `Auto mode is unsure: ${v.reason || "no reason given"}` };
-      return unsure("its answer was not readable");
-    } catch (err) {
-      return unsure(timedOut ? "it took too long" : outer?.aborted ? "cancelled" : ((err as Error).message ?? "the classifier failed").split("\n")[0]!);
-    } finally {
-      clearTimeout(timer);
-      clearTimeout(hard);
-      outer?.removeEventListener("abort", onOuter);
-      abort.abort();
+    const system = buildPolicyPrompt(policy);
+    let model: string | undefined;
+    let input: string | undefined;
+    // One record per verdict, whatever the path (GH-1205); a failed write never reaches the verdict.
+    const done = (verdict: AutoVerdict, logged: LoggedVerdict, reason: string): AutoVerdict => {
+      this.record(ask, { verdict: logged, ...(verdict.kind === "block" && { category: verdict.category.key }), reason, ms: Date.now() - t0, policyHash: hashPolicy(system), ...(model && { model }), ...(input !== undefined && { input }) });
+      return verdict;
+    };
+    const unsureOf = (why: string) => done(unsure(why), "none", why);
+    model = await Promise.resolve(this.deps.model()).catch(() => undefined);
+    if (!model) return unsureOf("no model for the classifier");
+    const cwd = this.deps.cwd();
+    if (!cwd) return unsureOf("no safe folder for the classifier");
+    if (outer?.aborted) return unsureOf("cancelled");
+    input = renderInput({ transcript: encodeTranscript(this.deps.transcript()), action: actionRecord(ask), instructions: this.snapshot() });
+    const call = await classifierCall(this.deps.oneShot, { cwd, model, title: "Auto mode", tag: "auto-mode", system, text: input }, this.deps.timeoutMs ?? TIMEOUT_MS, outer);
+    if ("fail" in call) return unsureOf(call.fail);
+    const v = parseVerdict(call.reply);
+    if (v.decision === "no") return (this.limits.recordAllow(SESSION), done({ kind: "allow" }, "allow", v.reason));
+    if (v.decision === "yes") {
+      const category = blockCategory(v.category, policy);
+      return category ? done({ kind: "block", category }, "block", `${category.name}`) : unsureOf("its block named no known category");
     }
+    if (v.decision === "ask" && policy.unsure === "block") return done({ kind: "block", category: UNSURE_CATEGORY, reason: v.reason || undefined }, "block", v.reason || UNSURE_CATEGORY.name);
+    if (v.decision === "ask") return done({ kind: "ask", title: `Auto mode is unsure: ${v.reason || "no reason given"}` }, "ask", v.reason || "no reason given");
+    return unsureOf("its answer was not readable");
+  }
+
+  /** Decisions logged and not yet labeled: only an ask the classifier handed over can get the user's answer as a label. */
+  private readonly logged = new Set<string>();
+  private record(ask: AutoAsk, r: Pick<DecisionRecord, "verdict" | "category" | "reason" | "ms" | "policyHash" | "model" | "input">) {
+    const meta = this.deps.meta?.();
+    if (!this.deps.log || !meta) return;
+    this.logged.add(ask.requestId);
+    void this.deps.log.append({ v: 1, kind: "decision", at: new Date().toISOString(), requestId: ask.requestId, ocSession: ask.ocSession, permission: ask.permission, patterns: ask.patterns, tool: ask.tool, ...meta, ...r }).catch(() => undefined);
+  }
+  /** The user answered the card of `requestId`: one label record, if auto mode logged a decision for it. */
+  label(requestId: string, reply: LabelRecord["reply"] | undefined) {
+    if (!reply || !this.logged.delete(requestId) || !this.deps.log) return;
+    void this.deps.log.append({ v: 1, kind: "label", at: new Date().toISOString(), requestId, reply }).catch(() => undefined);
+  }
+}
+
+/**
+ * One classifier call with the time limit (`ms`, then 10 s more before the run is dropped whatever it does) and the caller's cancel. Never throws:
+ * `fail` says why there is no reply. The live decisions and the eval replays both go through here.
+ */
+export async function classifierCall(oneShot: (r: OneShotRequest) => Promise<string>, req: Omit<OneShotRequest, "signal">, ms: number, outer?: AbortSignal): Promise<{ reply: string } | { fail: string }> {
+  if (outer?.aborted) return { fail: "cancelled" };
+  const abort = new AbortController();
+  const onOuter = () => abort.abort();
+  outer?.addEventListener("abort", onOuter, { once: true });
+  let timedOut = false;
+  const timer = setTimeout(() => ((timedOut = true), abort.abort()), ms);
+  let hard: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const reply = await Promise.race([oneShot({ ...req, signal: abort.signal }), new Promise<never>((_, reject) => (hard = setTimeout(() => reject(new Error("timed out")), ms + GRACE_MS)))]);
+    return { reply };
+  } catch (err) {
+    return { fail: timedOut ? "it took too long" : outer?.aborted ? "cancelled" : ((err as Error).message ?? "the classifier failed").split("\n")[0]! };
+  } finally {
+    clearTimeout(timer);
+    clearTimeout(hard);
+    outer?.removeEventListener("abort", onOuter);
+    abort.abort();
   }
 }

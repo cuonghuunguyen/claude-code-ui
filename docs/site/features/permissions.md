@@ -43,6 +43,15 @@ When Claude finishes a plan, the card shows it with three buttons:
 - **Yes, and auto-accept edits:** start, and edit without asking.
 - **No, keep planning:** stay in plan mode. Type what to change.
 
+## Tune OpenCode auto mode
+
+In an OpenCode session, auto mode writes each decision to a local log (Settings › OpenCode; on by default). When it hands you a card and you answer it, your answer is saved as a label. Two commands use the log. Both wait for an idle session ("Stop the turn first" otherwise).
+
+- `/auto-mode-eval [limit] [all] [all-projects] [model=provider/model]` replays logged cases through the classifier with your current rules, 50 by default, and shows the agreement with your answers. `all` compares with the earlier verdicts instead. Each case is one classifier call.
+- `/auto-mode-improve [limit] [all-projects]` shows the session model your rules and the asks you decided, and gets suggestions for the Allow, Block and Environment lists. It changes nothing.
+
+Only the asks that became a card get a label. Allowed and blocked calls show no card, so they have none.
+
 ## Good to know
 
 - Rules you save with **Allow always** are Claude Code's own rules. The `claude` CLI uses them too.

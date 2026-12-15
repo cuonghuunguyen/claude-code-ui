@@ -1,4 +1,5 @@
 // The OpenCode Engine catalogue (docs/spec.md "OpenCode engine"): OpenCode's server, its stored sessions and its provider state, moved out of server.ts.
+import { sharedDecisionLog } from "./auto-mode-log.ts";
 import { autoOptionsOf } from "./opencode-auto-mode.ts";
 import { API_KEY_CACHE_MS, SUBSCRIPTION_CACHE_MS } from "./cold-cache.ts";
 import { randomUUID } from "node:crypto";
@@ -72,6 +73,8 @@ export function createOpenCodeCatalogue(ctx: CatalogueContext, o: OpenCodeCatalo
     inlinesOf,
     autoModel: () => appSettings.get().opencode.autoModel,
     autoOptions: () => autoOptionsOf(appSettings.get().opencode),
+    autoLog: sharedDecisionLog(() => appSettings.get().opencode),
+    autoLogSettings: () => appSettings.get().opencode,
     oneShot: (r) => oneShot1(openCode, r, transient),
   });
   /** A config change saved while a session of its folder ran: the folder is reloaded when they are idle, then the dialogs are told (docs/spec.md "Config dialogs"). A stopped server reads the files when it starts. */

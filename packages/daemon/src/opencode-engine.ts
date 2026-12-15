@@ -6,6 +6,9 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { inlineNoticeText, inlineOrphan, agentMentions, capabilitiesFromSupport, gapReason, permissionModesFor, type ConfigCapabilities, type Effort, type EffortLevel, type EngineCapabilities, type ModelInfo, type Part, type PermissionMode, type PermissionUpdate, type Question, type RewindMode, type RewindPreview, type SlashCommand, type SupportTable } from "@claude-ui/protocol";
 import { ASIDE_NO_EDIT } from "./aside.ts";
+import { AUTO_MODE_COMMANDS, matchAutoModeCommand, runAutoModeCommand, type AutoModeCommand } from "./auto-mode-commands.ts";
+import { buildPolicyPrompt } from "./auto-mode-prompt.ts";
+import { decisionLogOn, logDir, readDecisionLog, type DecisionLog, type LabelRecord } from "./auto-mode-log.ts";
 import { AutoMode, BlockHold, blockMessage, blockReason, classifierDir, DEFAULT_OPTIONS, type AutoOptions, type AutoVerdict } from "./opencode-auto-mode.ts";
 import { readProjectInstructions } from "./auto-mode-instructions.ts";
 import type { OneShotRequest } from "./opencode-oneshot.ts";
@@ -287,6 +290,7 @@ export const LOCAL_COMMANDS: SlashCommand[] = [
   { name: "undo", description: "Undo the last message and its file changes", argumentHint: "" },
   { name: "redo", description: "Redo the last undone message", argumentHint: "" },
   { name: "clear", description: "Start a new session; this one stays in the history (also /new, /reset)", argumentHint: "" },
+  ...AUTO_MODE_COMMANDS,
 ];
 /** `/new` and `/reset` are `/clear` (as in Claude's list); a server command of any of these names is shadowed. */
 export const CLEAR_ALIASES = ["clear", "new", "reset"];
@@ -315,6 +319,8 @@ export async function clearSession(session: Session, opts: SessionOpts, settings
 /** `/visualize [what]`: the daemon's own command, listed while the setting is on and OpenCode has no `visualize` of its own (docs/spec.md "Inline visualizations"). */
 const VISUALIZE_COMMAND: SlashCommand = { name: "visualize", description: "Draw the answer as an inline visualization", argumentHint: "[what to draw]" };
 export const withVisualize = (list: SlashCommand[], on: boolean) => (on && !list.some((c) => c.name === "visualize") ? [...list.slice(0, LOCAL_COMMANDS.length), VISUALIZE_COMMAND, ...list.slice(LOCAL_COMMANDS.length)] : list);
+/** The label an answer on a card makes: allow once / always, or reject; Stop and the rest make none. */
+export const labelOf = (r: Reply): LabelRecord["reply"] | undefined => (r.kind === "allow" ? (r.decision === "allow_always" ? "always" : "once") : r.kind === "deny" ? "reject" : undefined);
 const dataUrlMime = (url: string) => /^data:([^;,]+)/.exec(url)?.[1] ?? "image/png";
 
 class OpenCodeSession implements EngineSession {
@@ -332,6 +338,8 @@ class OpenCodeSession implements EngineSession {
     transcript: () => this.session.transcript(),
     model: () => this.engine.autoModel?.() || this.ownModel(),
     options: () => this.engine.autoOptions?.() ?? DEFAULT_OPTIONS,
+    log: { append: (r) => this.engine.autoLog?.append(r) ?? Promise.resolve() },
+    meta: () => ({ sessionId: this.id, engine: "opencode", project: this.session.cwd }),
     oneShot: (r) => (this.engine.oneShot ? this.engine.oneShot(r) : Promise.reject(new Error("no classifier call on this OpenCode"))),
     cwd: classifierDir,
     instructions: () => readProjectInstructions(this.session.cwd),
@@ -699,6 +707,8 @@ class OpenCodeSession implements EngineSession {
     }
     // The heir is being made: a turn here would run on a session the tabs are about to leave.
     if (this.clearing) return void ((this.localRun = undefined), this.notice(`local:${ascending("msg")}`, "Starting a new session; send again in a moment"));
+    const autoCmd = !images.length ? matchAutoModeCommand(text) : undefined;
+    if (autoCmd) return void ((this.localRun = undefined), void this.runAutoMode(text, autoCmd));
     const local = !images.length && /^\/(compact|undo|redo)$/.exec(text.trim())?.[1];
     if (local) {
       // Only /undo is awaited by its reply (the undone prompt goes back to the box); /compact and /redo run on their own.
@@ -770,6 +780,48 @@ class OpenCodeSession implements EngineSession {
     }
   }
 
+  /** The `/auto-mode-eval` run in flight (Stop cancels it). */
+  private autoCmd?: AbortController;
+  /** `/auto-mode-eval` and `/auto-mode-improve` (GH-1205): only while idle. The typed text is the user message, the report the hidden directive of its turn. */
+  private async runAutoMode(text: string, cmd: AutoModeCommand) {
+    const noticeId = `auto-mode:${ascending("msg")}`;
+    const say = (t: string) => this.notice(noticeId, t);
+    const progress = (t: string) => this.session.emit({ type: "notice", id: `${this.id}:${noticeId}`, level: "notice", text: t });
+    if (this.session.currentState() !== "idle" || this.session.pendingCount() || this.autoCmd) return void say("Stop the turn first");
+    const ac = new AbortController();
+    this.autoCmd = ac;
+    try {
+      const r = await runAutoModeCommand(cmd, {
+        project: this.session.cwd,
+        logOn: () => decisionLogOn(() => this.engine.autoLogSettings?.() ?? {}),
+        read: () => readDecisionLog(logDir()),
+        options: () => this.engine.autoOptions?.() ?? DEFAULT_OPTIONS,
+        policyPrompt: () => buildPolicyPrompt(this.engine.autoOptions?.() ?? DEFAULT_OPTIONS),
+        model: async () => this.engine.autoModel?.() || this.ownModel(),
+        oneShot: (o) => (this.engine.oneShot ? this.engine.oneShot(o) : Promise.reject(new Error("no classifier call on this OpenCode"))),
+        cwd: classifierDir,
+        progress,
+        signal: ac.signal,
+      });
+      if (ac.signal.aborted) return void say("Auto mode eval cancelled");
+      if ("notice" in r) return void say(r.notice);
+      // A turn of its own: the typed text, the report as a hidden part.
+      if (this.session.currentState() !== "idle") return void say("Stop the turn first");
+      const messageID = ascending("msg");
+      this.mapper.own.add(messageID);
+      this.revertAt = undefined;
+      this.session.emit({ type: "user_text", id: messageID, text, images: [] });
+      this.directives.set(messageID, r.directive);
+      this.start(messageID, text, []);
+    } catch (err) {
+      say(`/auto-mode-${cmd.name} failed: ${(err as Error).message}`);
+    } finally {
+      if (this.autoCmd === ac) this.autoCmd = undefined;
+    }
+  }
+  /** Hidden directives of prompts of ours by message id (taken by send()). */
+  private readonly directives = new Map<string, string>();
+
   /** `/compact`: OpenCode summarizes the conversation (a turn: the compaction marker, the summary as an assistant message). */
   private async compact(say: (text: string) => void) {
     const [providerID, ...rest] = this.model.split("/");
@@ -826,6 +878,8 @@ class OpenCodeSession implements EngineSession {
   }
 
   private async send(messageID: string, text: string, images: string[], command?: { name: string; args: string }, synthetic = false) {
+    const hidden = this.directives.get(messageID);
+    this.directives.delete(messageID);
     const run = this.stops.begin();
     // Whatever the outcome (POST failure, Stop, command), the turn-end check of a resync may run 3 s later.
     try {
@@ -883,6 +937,7 @@ class OpenCodeSession implements EngineSession {
       // `/visualize [what]` while on (and no server command of that name): the typed text plus a hidden directive part (synthetic: the history shows the typed text only).
       const viz = viz0 && !this.commandNames.has("visualize") ? /^\/visualize(?:\s+([\s\S]*))?$/.exec(text.trim()) : null;
       if (viz && !synthetic) parts.push({ id: ascending("prt"), type: "text", text: viz[1]?.trim() ? `Answer this with a visualize fence: ${viz[1].trim()}` : "Draw your last answer, or the current topic, as a visualize fence.", synthetic: true });
+      if (hidden) parts.push({ id: ascending("prt"), type: "text", text: hidden, synthetic: true });
       await run
         .post(
           this.server.request(`/session/${this.id}/prompt_async`, {
@@ -1293,6 +1348,7 @@ class OpenCodeSession implements EngineSession {
   }
 
   async interrupt() {
+    this.autoCmd?.abort(); // an /auto-mode-eval replay: Stop cancels it (the session is idle meanwhile)
     if (this.session.currentState() === "idle") {
       // Only background subagents run (GH-1014): OpenCode aborts them with the idle parent; their cards end as stopped with their events.
       if (this.mapper.backgroundRunning()) await this.abort();
@@ -1592,7 +1648,8 @@ class OpenCodeSession implements EngineSession {
 
   /** The card of a permission request: the claude-ui tools that ask (terminal_run) and worker_start get their own ("always" suggestions stay for the claude-ui ones). */
   private showCard(id: string, part: Part & { type: "permission_request" }, tool: string, input: Record<string, unknown>, title?: string) {
-    const reply = (r: Reply) => this.answerPermission(id, r);
+    // The user's answer on a card auto mode handed over is a label of its decision (GH-1205); an answer of Stop, or of OpenCode itself, is none.
+    const reply = (r: Reply) => (this.auto.label(id, labelOf(r)), this.answerPermission(id, r));
     // shortcut: noEdit, so the worker card's input (the inherited mode pinned) is not sent; the handler reads the coordinator's mode when it runs.
     const daemonCard = showDaemonCard({
       opts: this.opts,
@@ -1924,6 +1981,9 @@ class OpenCodeEngineImpl implements Engine {
     readonly autoModel?: () => string,
     /** Settings `opencode.auto*` (GH-1234): the Auto mode policy and scope options, read at each ask. */
     readonly autoOptions?: () => AutoOptions,
+    /** The decision log of auto mode (GH-1205) and the settings that govern it. */
+    readonly autoLog?: DecisionLog,
+    readonly autoLogSettings?: () => { autoModeLog?: boolean },
   ) {}
 
   /** OpenCode's snapshot store: the data folder, and `projectID` and `worktree` per folder (cached; a failed read is not). */
@@ -2158,4 +2218,4 @@ class OpenCodeEngineImpl implements Engine {
 /** The daemon's `/opencode-mcp` route (server.ts): its URL (undefined while the daemon does not listen), the bearer token of a session (made on first use), dropped at close. */
 export type OpenCodeMcpRoute = { url: () => string | undefined; token: (id: string, server: McpServerKey) => string; drop: (id: string) => void };
 export type OpenCodeEngine = OpenCodeEngineImpl;
-export const createOpenCodeEngine = (server: OpenCodeServer, o: { onTitle?: (id: string, title: string) => void; mcp?: OpenCodeMcpRoute; visualizeOn?: () => boolean; onFork?: (forkId: string, link: { sessionId: string; callId: string; prefix: number }) => void; forksOf?: (id: string) => ForkLink[]; onInline?: (inlineId: string, link: { sessionId: string; callId: string; denied?: string[] }) => void; inlinesOf?: (id: string) => InlineLink[]; oneShot?: (r: OneShotRequest) => Promise<string>; autoModel?: () => string; autoOptions?: () => AutoOptions } = {}): OpenCodeEngine => new OpenCodeEngineImpl(server, o.onTitle, o.mcp, o.visualizeOn, o.onFork, o.forksOf, o.onInline, o.inlinesOf, o.oneShot, o.autoModel, o.autoOptions);
+export const createOpenCodeEngine = (server: OpenCodeServer, o: { onTitle?: (id: string, title: string) => void; mcp?: OpenCodeMcpRoute; visualizeOn?: () => boolean; onFork?: (forkId: string, link: { sessionId: string; callId: string; prefix: number }) => void; forksOf?: (id: string) => ForkLink[]; onInline?: (inlineId: string, link: { sessionId: string; callId: string; denied?: string[] }) => void; inlinesOf?: (id: string) => InlineLink[]; oneShot?: (r: OneShotRequest) => Promise<string>; autoModel?: () => string; autoOptions?: () => AutoOptions; autoLog?: DecisionLog; autoLogSettings?: () => { autoModeLog?: boolean } } = {}): OpenCodeEngine => new OpenCodeEngineImpl(server, o.onTitle, o.mcp, o.visualizeOn, o.onFork, o.forksOf, o.onInline, o.inlinesOf, o.oneShot, o.autoModel, o.autoOptions, o.autoLog, o.autoLogSettings);

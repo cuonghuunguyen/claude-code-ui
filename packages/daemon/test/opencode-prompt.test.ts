@@ -17,6 +17,7 @@ import { createSettings } from "../src/settings.ts";
 import { createDaemon } from "../src/server.ts";
 import { mcpName, type Rule } from "../src/opencode-engine.ts";
 import { blockMessage, classifierDir } from "../src/opencode-auto-mode.ts";
+import { createDecisionLog, logDir, readDecisionLog } from "../src/auto-mode-log.ts";
 import { blockCategory } from "../src/auto-mode-prompt.ts";
 import { markdownStylePluginDir, markdownStyleSystem } from "../src/markdown-style.ts";
 import { visualizePluginDir, visualizeSystem } from "../src/visualize.ts";
@@ -1044,9 +1045,9 @@ describe("OpenCode prompting", { timeout: TEST_MS }, () => {
     const d = await boot({ script: ["text"] });
     const s = await d.open();
     await until(() => !!s.find("commands"));
-    expect(s.find("commands")!.commands.map((c) => c.name)).toEqual(["compact", "undo", "redo", "clear", "visualize", "init", "review", "fail"]);
-    expect(s.find("commands")!.commands[5]).toEqual({ name: "init", description: "guided AGENTS.md setup", argumentHint: "$ARGUMENTS" });
-    expect(s.find("commands")!.commands[6]).toMatchObject({ description: "", argumentHint: "" });
+    expect(s.find("commands")!.commands.map((c) => c.name)).toEqual(["compact", "undo", "redo", "clear", "auto-mode-eval", "auto-mode-improve", "visualize", "init", "review", "fail"]);
+    expect(s.find("commands")!.commands[7]).toEqual({ name: "init", description: "guided AGENTS.md setup", argumentHint: "$ARGUMENTS" });
+    expect(s.find("commands")!.commands[8]).toMatchObject({ description: "", argumentHint: "" });
     expect((await d.ok({ type: "session.commands", cwd: d.project, engine: "opencode" })).commands.map((c: { name: string }) => c.name)).toContain("review");
 
     await s.prompt("/review main");
@@ -1689,6 +1690,59 @@ describe("OpenCode orchestration", { timeout: TEST_MS }, () => {
     await s.prompt("run ls");
     await until(() => !!s.find("permission_request"));
     expect(classifier.calls).toHaveLength(0);
+  });
+
+  it("Auto mode on OpenCode 1: each verdict is one log record with the classifier message, and the user's answer on its card is the label; the answer of Stop is none (GH-1205)", async () => {
+    classifier.reply = () => "unreadable";
+    classifier.calls.length = 0;
+    cleanups.push(() => (classifier.reply = undefined));
+    isolateConfig();
+    const d = await boot({ script: ["bash"] });
+    await d.ok({ type: "settings.set", patch: { opencode: { autoModel: "deepseek/flash" } } });
+    const s = await d.open();
+    await d.ok({ type: "session.setPermissionMode", sessionId: s.id, mode: "auto" });
+    await s.prompt("run ls");
+    await until(() => !!s.find("permission_request"));
+    await d.ok({ type: "permission.respond", requestId: s.find("permission_request")!.requestId, decision: "allow" });
+    let log = await readDecisionLog(logDir());
+    for (let i = 0; i < 100 && !log.labels.size; i++) (await new Promise((r) => setTimeout(r, 25)), (log = await readDecisionLog(logDir())));
+    expect(log.decisions).toHaveLength(1);
+    expect(log.decisions[0]).toMatchObject({ kind: "decision", sessionId: s.id, engine: "opencode", project: d.project, verdict: "none", model: "deepseek/flash", input: classifier.calls[0]!.text, permission: expect.any(String) });
+    expect(log.labels.get(log.decisions[0]!.requestId)).toMatchObject({ reply: "once" });
+  });
+
+  it("/auto-mode-eval on OpenCode 1 replays the logged cases with the current policy and sends the typed text with the report as a hidden part; during a turn it says Stop the turn first and calls no model (GH-1205)", async () => {
+    classifier.reply = () => "<block>no</block>";
+    classifier.calls.length = 0;
+    cleanups.push(() => (classifier.reply = undefined));
+    isolateConfig();
+    const d = await boot({ script: ["text", "bash"] });
+    await d.ok({ type: "settings.set", patch: { opencode: { autoModel: "deepseek/flash" } } });
+    const s = await d.open();
+    const empty = await s.prompt("/auto-mode-eval");
+    expect(empty).toEqual({ local: true });
+    await until(() => !!s.find("notice", (p) => p.text.includes("decision log is empty")));
+    expect(classifier.calls).toHaveLength(0);
+    const log = createDecisionLog({ dir: logDir() });
+    const record = { v: 1 as const, kind: "decision" as const, at: "2026-01-01T00:00:00.000Z", requestId: "per_old", sessionId: "x", ocSession: "o", engine: "opencode" as const, project: d.project, permission: "bash", patterns: ["ls"], tool: "Bash", policyHash: "h", verdict: "allow" as const, reason: "", ms: 1, input: "## Transcript\n{}\n\n## Action\n{\"action\":{\"permission\":\"bash\"}}" };
+    await log.append(record);
+    await log.append({ v: 1, kind: "label", at: "2026-01-01T00:00:01.000Z", requestId: "per_old", reply: "reject" });
+    await s.prompt("/auto-mode-eval 5");
+    await until(() => d.requests("POST", `/session/${s.id}/prompt_async`).length === 1);
+    expect(classifier.calls).toHaveLength(1);
+    expect(classifier.calls[0]).toMatchObject({ model: "deepseek/flash", title: "Auto mode eval", text: record.input });
+    const body = d.requests("POST", `/session/${s.id}/prompt_async`)[0]!.body as { parts: { text: string; synthetic?: boolean }[] };
+    expect(body.parts.map((p) => p.synthetic ?? false)).toEqual([false, true]);
+    expect(body.parts[0]!.text).toBe("/auto-mode-eval 5");
+    expect(body.parts[1]!.text).toContain("agreement: 0% (0/1)");
+    expect(s.parts().filter((p) => p.type === "user_text").map((p) => (p as { text: string }).text)).toEqual(["/auto-mode-eval 5"]);
+    await until(() => !!s.find("turn_result") && s.states().at(-1) === "idle");
+    await s.prompt("run ls");
+    await until(() => !!s.find("permission_request"));
+    const before = classifier.calls.length;
+    await s.prompt("/auto-mode-eval");
+    await until(() => !!s.find("notice", (p) => p.text === "Stop the turn first"));
+    expect(classifier.calls).toHaveLength(before);
   });
 
   it("Auto mode on OpenCode 1: after 3 blocks in a row the mode shows Edit automatically with a notice, asks show cards, and picking Auto mode resumes (GH-1195)", async () => {

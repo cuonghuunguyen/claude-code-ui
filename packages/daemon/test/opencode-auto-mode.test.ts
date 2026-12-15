@@ -377,3 +377,57 @@ describe("project instructions as classifier context", () => {
     expect(readProjectInstructions(d)).not.toContain("TOP-SECRET");
   });
 });
+
+describe("AutoMode decision log (GH-1205)", () => {
+  const meta = () => ({ sessionId: "cs1", engine: "opencode" as const, project: "/proj" });
+  const logged = (oneShot: (r: OneShotRequest) => Promise<string>, over: Partial<ConstructorParameters<typeof AutoMode>[0]> = {}) => {
+    const records: any[] = [];
+    const auto = make(oneShot, { log: { append: async (r) => void records.push(r) }, meta, ...over });
+    return { auto, records };
+  };
+
+  it("one decision record per verdict: allow, block with its category, ask with its reason, none for no model, a failed call and a timeout; input only when a call was made", async () => {
+    const seen: OneShotRequest[] = [];
+    const a = logged(async (r) => (seen.push(r), reply("no")));
+    await a.auto.decide(ask());
+    expect(a.records).toHaveLength(1);
+    expect(a.records[0]).toMatchObject({ v: 1, kind: "decision", requestId: "r1", sessionId: "cs1", ocSession: "s1", engine: "opencode", project: "/proj", permission: "shell", patterns: ["rm -rf x"], tool: "Bash", verdict: "allow", model: "deepseek/flash", input: seen[0]!.text, policyHash: createHash("sha256").update(seen[0]!.system).digest("hex").slice(0, 12) });
+    expect(typeof a.records[0].ms).toBe("number");
+    const block = logged(async () => reply("yes", "secrets"));
+    await block.auto.decide(ask());
+    expect(block.records[0]).toMatchObject({ verdict: "block", category: "secrets" });
+    const unsure = logged(async () => reply("ask", "both plausible"));
+    await unsure.auto.decide(ask());
+    expect(unsure.records[0]).toMatchObject({ verdict: "ask", reason: "both plausible" });
+    const failed = logged(async () => Promise.reject(new Error("provider down")));
+    await failed.auto.decide(ask());
+    expect(failed.records[0]).toMatchObject({ verdict: "none", reason: "provider down", input: expect.any(String) });
+    const noModel = logged(async () => "x", { model: () => undefined });
+    await noModel.auto.decide(ask());
+    expect(noModel.records[0]).toMatchObject({ verdict: "none", reason: "no model for the classifier" });
+    expect(noModel.records[0]).not.toHaveProperty("input");
+    const slow = logged(() => new Promise<string>(() => {}), { timeoutMs: 20 });
+    await slow.auto.decide(ask());
+    expect(slow.records[0]).toMatchObject({ verdict: "none", reason: "it took too long" });
+  });
+
+  it("a card answer is the label of its decision, once: once, always and reject; an answer with no label (Stop) or for an ask without a decision writes none", async () => {
+    for (const [r, want] of [["once", "once"], ["always", "always"], ["reject", "reject"]] as const) {
+      const a = logged(async () => reply("ask"));
+      await a.auto.decide(ask({ requestId: `q-${r}` }));
+      a.auto.label(`q-${r}`, r);
+      a.auto.label(`q-${r}`, r); // a second answer is not another label
+      expect(a.records.filter((x) => x.kind === "label")).toEqual([expect.objectContaining({ v: 1, kind: "label", requestId: `q-${r}`, reply: want })]);
+    }
+    const b = logged(async () => reply("ask"));
+    await b.auto.decide(ask());
+    b.auto.label("r1", undefined); // Stop
+    b.auto.label("never-decided", "once");
+    expect(b.records.filter((x) => x.kind === "label")).toEqual([]);
+  });
+
+  it("a log that fails never changes the verdict", async () => {
+    const auto = make(async () => reply("no"), { log: { append: () => Promise.reject(new Error("disk full")) }, meta });
+    expect(await auto.decide(ask())).toEqual({ kind: "allow" });
+  });
+});
