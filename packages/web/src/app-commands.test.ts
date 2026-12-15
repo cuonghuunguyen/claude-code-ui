@@ -394,7 +394,7 @@ it("viewer commands show only with their callbacks and a session", () => {
   const viewChanges = vi.fn();
   const viewPlan = vi.fn();
   const c = ctx({ viewChanges, viewPlan });
-  expect(appCommands(c).find((x) => x.id === "viewer.changes")).toMatchObject({ title: "View changes in popup", keys: undefined });
+  expect(appCommands(c).find((x) => x.id === "viewer.changes")).toMatchObject({ title: "View changes in viewer dialog", keys: undefined });
   expect(appCommands(c).find((x) => x.id === "viewer.plan")).toMatchObject({ title: "View plan", keys: undefined });
   run(c, "viewer.changes");
   run(c, "viewer.plan");

@@ -5,7 +5,7 @@ import { asideItem, cascade, DEFAULT_SIZE, clampRect, defaultRect, raise, resize
 
 const a = (id: string, o: Partial<AsideState> = {}): AsideState => ({ id, ownerId: "o", title: id, from: "p", minimized: false, readOnly: true, ...o });
 
-describe("aside popups", () => {
+describe("aside overlays", () => {
   it("raise moves a popup to the top of the stack", () => {
     const l = [a("1"), a("2"), a("3")];
     expect(raise(l, "1").map((x) => x.id)).toEqual(["2", "3", "1"]);

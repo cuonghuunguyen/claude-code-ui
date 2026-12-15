@@ -45,7 +45,7 @@ export function createDocks(app: App): DocksSlice {
     const sel = app.ws.dockSel[a];
     return sel && l.includes(sel) ? sel : pn().selectable(a).length === 0 ? l[0] : undefined;
   };
-  // GH-401: the docked sessions that show are on screen too: seen, with their Aside popups and notifications.
+  // GH-401: the docked sessions that show are on screen too: seen, with their Aside overlays and notifications.
   const dockedShownKey = $derived([pn().sideShown && dockSelOf("side"), pn().bottomShown && dockSelOf("bottom")].filter(Boolean).join());
   watch(
     () => dockedShownKey,
@@ -155,7 +155,7 @@ export function createDocks(app: App): DocksSlice {
           const o = here();
           const from = opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
           if (!o.cwd) return;
-          if (isFileTarget(target)) pn().popFile(target.path, target.line, from, { id, cwd: o.cwd });
+          if (isFileTarget(target)) pn().expandFile(target.path, target.line, from, { id, cwd: o.cwd });
           else pn().viewer = { target, sessionId: id, cwd: o.cwd, opener: from };
         },
         plan: () => pn().showPlan(id),

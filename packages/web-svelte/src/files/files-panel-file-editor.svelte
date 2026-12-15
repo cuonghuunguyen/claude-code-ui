@@ -48,7 +48,7 @@
     onFolder?: (dir: string) => void;
     /** A link of the markdown preview to a file. */
     onLink: (path: string, line?: number) => void;
-    /** The header's last button(s): Pop out, Open in editor, Move to Files. */
+    /** The header's last button(s): Expand, Open in editor, Move to Files. */
     place?: Snippet;
   }
 

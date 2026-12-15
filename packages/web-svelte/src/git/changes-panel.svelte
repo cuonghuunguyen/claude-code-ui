@@ -88,8 +88,8 @@
     sessionId?: string;
     /** The starting mode choice when the session has none (the popup copies the side panel's without writing it back). */
     initialChoice?: { mode: DiffMode; ref?: string; refRepo?: string };
-    /** Shows the "Open in popup" button. */
-    onPopOut?: () => void;
+    /** Shows the "Open in viewer dialog" button. */
+    onExpand?: () => void;
     /** File tree "Show changes": switches to Uncommitted (the tree's git marks) and selects the file; a new `seq` repeats it. */
     reveal?: { path: string; seq: number };
     /** Replaces "No changes in this session yet." in session mode (the new-session tab has no session yet). */
@@ -113,7 +113,7 @@
     project?: string;
   }
 
-  let { client, view, cwd, onOpen, onCopy, hidden, onCount, sessionId, initialChoice, onPopOut, reveal, emptyText, repos, ignoreSubmodules, onReload, onGitWrite, onResolve, project, onSend }: Props = $props();
+  let { client, view, cwd, onOpen, onCopy, hidden, onCount, sessionId, initialChoice, onExpand, reveal, emptyText, repos, ignoreSubmodules, onReload, onGitWrite, onResolve, project, onSend }: Props = $props();
 
   const narrowNow = narrowRune();
   const narrow = $derived(narrowNow.current);
@@ -952,8 +952,8 @@
                 {#if allExpanded}<ChevronsDownUpIcon />{:else}<ChevronsUpDownIcon />{/if} {allExpanded ? t("files.changes.collapseAll") : t("files.changes.expandAll")}
               </Button>
             {/if}
-            {#if onPopOut}
-              <Button size="icon-sm" variant="ghost" class="size-11" onclick={onPopOut} title={t("files.changes.popup")} aria-label={t("files.changes.popupLong")} data-testid="changes-popout">
+            {#if onExpand}
+              <Button size="icon-sm" variant="ghost" class="size-11" onclick={onExpand} title={t("files.changes.viewer")} aria-label={t("files.changes.viewerLong")} data-testid="changes-popout">
                 <Maximize2Icon />
               </Button>
             {/if}
@@ -1000,8 +1000,8 @@
           <Button size="icon-sm" variant="ghost" disabled={!shown.length} onclick={() => cycle(1)} title={t("files.changes.nextTitle")} aria-label={t("files.changes.next")}>
             <ArrowRightIcon />
           </Button>
-          {#if onPopOut}
-            <Button size="icon-sm" variant="ghost" onclick={onPopOut} title={t("files.changes.popup")} aria-label={t("files.changes.popupLong")} data-testid="changes-popout">
+          {#if onExpand}
+            <Button size="icon-sm" variant="ghost" onclick={onExpand} title={t("files.changes.viewer")} aria-label={t("files.changes.viewerLong")} data-testid="changes-popout">
               <Maximize2Icon />
             </Button>
           {/if}

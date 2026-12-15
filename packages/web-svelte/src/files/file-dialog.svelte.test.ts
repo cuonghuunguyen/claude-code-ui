@@ -64,7 +64,7 @@ const openTab = async (store: ReturnType<typeof createEditorStore>, path: string
   await flush();
 };
 
-it("Pop out keeps open tabs and unsaved edits: the dialog lists the same tabs, ● on the dirty one, its editor shows the draft", async () => {
+it("Expand keeps open tabs and unsaved edits: the dialog lists the same tabs, ● on the dirty one, its editor shows the draft", async () => {
   const { store } = await setup();
   await openTab(store, "/p/b.ts");
   await openTab(store, "/p/a.ts");
@@ -133,7 +133,7 @@ const pointer = (fine: boolean) => {
   window.matchMedia = ((query: string) => ({ matches: fine && query.includes("pointer: fine"), media: query, addEventListener() {}, removeEventListener() {} })) as never;
 };
 
-it("after Pop out with a mouse the keyboard focus is in the dialog's editor, so Ctrl+Z works without a click", async () => {
+it("after Expand with a mouse the keyboard focus is in the dialog's editor, so Ctrl+Z works without a click", async () => {
   pointer(true);
   try {
     const { store } = await setup();
@@ -147,7 +147,7 @@ it("after Pop out with a mouse the keyboard focus is in the dialog's editor, so 
   }
 });
 
-it("on touch Pop out leaves the editor unfocused (the soft keyboard stays closed), and a dialog not opened by Pop out does not take the editor", async () => {
+it("on touch Expand leaves the editor unfocused (the soft keyboard stays closed), and a dialog not opened by Expand does not take the editor", async () => {
   const { store } = await setup();
   await openTab(store, "/p/a.ts");
   q<HTMLElement>("[data-testid=files-popout]")!.focus();
@@ -159,7 +159,7 @@ it("on touch Pop out leaves the editor unfocused (the soft keyboard stays closed
   root.render(null); await settle();
   pointer(true);
   try {
-    // A Read card or file link: the dialog opens with no Pop out button as its opener.
+    // A Read card or file link: the dialog opens with no Expand button as its opener.
     const other = await setup({ startOpen: true });
     await openTab(other.store, "/p/b.ts");
     await flush();
@@ -280,7 +280,7 @@ it("Alt+K with an empty selection hands the file mention to onSend", async () =>
   expect(onSend).toHaveBeenCalledWith("@a.ts");
 });
 
-it("opened with Pop out, Esc and Close return focus to the Pop out button, which the Files tab recreates while the dialog is open", async () => {
+it("opened with Expand, Esc and Close return focus to the Expand button, which the Files tab recreates while the dialog is open", async () => {
   const { store } = await setup();
   await openTab(store, "/p/a.ts");
   for (const close of ["esc", "x"]) {

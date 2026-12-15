@@ -358,8 +358,8 @@ describe("popup viewer button", () => {
 
   it("a Read, Edit and ExitPlanMode card get an open button named after its content; Bash none", () => {
     expect(q(html(make("Read", { file_path: "/w/src/a.ts" })), "viewer-open")!.getAttribute("aria-label")).toBe("Open a.ts in file dialog");
-    expect(q(html(make("Edit", { file_path: "/w/src/a.ts", old_string: "a", new_string: "b" })), "viewer-open")!.getAttribute("aria-label")).toBe("Open diff of a.ts (+1 -1) in popup");
-    expect(q(html(make("ExitPlanMode", { plan: "# P" })), "viewer-open")!.getAttribute("aria-label")).toBe("Open plan in popup");
+    expect(q(html(make("Edit", { file_path: "/w/src/a.ts", old_string: "a", new_string: "b" })), "viewer-open")!.getAttribute("aria-label")).toBe("Open diff of a.ts (+1 -1) in viewer dialog");
+    expect(q(html(make("ExitPlanMode", { plan: "# P" })), "viewer-open")!.getAttribute("aria-label")).toBe("Open plan in viewer dialog");
     expect(q(html(make("Bash", { command: "ls" })), "viewer-open")).toBeNull();
   });
 

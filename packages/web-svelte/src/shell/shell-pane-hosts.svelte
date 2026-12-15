@@ -41,10 +41,10 @@
           sideLabel={app.conn.sideOf.label(tgt.cwd)}
           {onSend}
           onCopy={(text: string, what: string) => app.ui.copyText(text, what)}
-          onViewer={(path: string) => pn.popFile(path)}
+          onViewer={(path: string) => pn.expandFile(path)}
           editors={pn.editors}
           suspended={!!pn.fileDialog}
-          onPopOut={() => pn.popFile()}
+          onExpand={() => pn.expandFile()}
           onShowChanges={(path: string) => ((pn.changesReveal = { path, seq: (pn.changesReveal?.seq ?? 0) + 1 }), pn.reveal("changes"))}
           onFindInFiles={() => app.cmds.showFind()}
           openPath={pn.openFile?.path}
@@ -87,7 +87,7 @@
               cwd={tgt.cwd}
               onOpen={changesOpen}
               sessionId={sid}
-              onPopOut={() => pn.openViewer({ kind: "changes" })}
+              onExpand={() => pn.openViewer({ kind: "changes" })}
               reveal={pn.changesReveal}
               repos={pn.repoList}
               ignoreSubmodules={app.conn.ignoreSubmodules}

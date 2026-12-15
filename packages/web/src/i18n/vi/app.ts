@@ -258,7 +258,7 @@ export default {
   "app.cmd.pickMerge": "Merge vào nhánh hiện tại: chọn nhánh",
   "app.cmd.pickRebase": "Rebase nhánh hiện tại lên: chọn nhánh",
   "app.cmd.paneGraph": "Hiện đồ thị git",
-  "app.cmd.viewerChanges": "Xem thay đổi trong cửa sổ nổi",
+  "app.cmd.viewerChanges": "Xem thay đổi trong hộp thoại xem",
   "app.cmd.viewerPlan": "Xem kế hoạch",
   "app.cmd.planShow": "Hiện kế hoạch",
   "app.cmd.artifactsShow": "Hiện artifact",

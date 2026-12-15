@@ -15,13 +15,13 @@ const smoothBehavior = (): ScrollBehavior => (window.matchMedia?.("(prefers-redu
 export function escapeStops(h: { stops: () => boolean; active: () => boolean; aside: () => boolean; docked: () => boolean; sessionId: () => string; onEscape: () => void }) {
   $effect(() => {
     if (!h.stops() || !h.active()) return;
-    // An Aside popup's pane answers Esc from inside the popup, a docked pane from inside its dock, an owner pane from outside both: one Esc stops one turn.
+    // An Aside overlay's pane answers Esc from inside the popup, a docked pane from inside its dock, an owner pane from outside both: one Esc stops one turn.
     const onEsc = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || isImeKey(e) || e.defaultPrevented || document.querySelector('[aria-modal="true"]')) return;
       // A dock tab button counts as inside its docked session.
       // Focus on the body (a click on timeline text): the last pointer press says where the user is.
       const zone = (e.target === document.body ? pointerZone : (e.target as Element | null)?.closest?.(ZONE))?.closest?.(ZONE);
-      if (h.aside() ? zone?.hasAttribute("data-aside-popup") : h.docked() ? (zone?.getAttribute("data-docked-session") ?? zone?.getAttribute("data-docked-tab")) === h.sessionId() : !zone) untrack(h.onEscape);
+      if (h.aside() ? zone?.hasAttribute("data-aside-overlay") : h.docked() ? (zone?.getAttribute("data-docked-session") ?? zone?.getAttribute("data-docked-tab")) === h.sessionId() : !zone) untrack(h.onEscape);
     };
     window.addEventListener("keydown", onEsc);
     return () => window.removeEventListener("keydown", onEsc);

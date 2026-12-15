@@ -34,7 +34,7 @@
     onToggleTree={() => {}}
     editors={store}
     suspended={open}
-    onPopOut={() => {
+    onExpand={() => {
       opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       open = true;
     }}

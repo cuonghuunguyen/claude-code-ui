@@ -305,20 +305,20 @@ export function createPanels(app: App): PanelsSlice {
     reveal("files");
   }
   /** `owner`: a docked session's id and folder (GH-503); the dialog then reads that folder, not the shown session's. */
-  function popFile(path?: string, line?: number, opener?: HTMLElement | null, owner?: Owner) {
+  function expandFile(path?: string, line?: number, opener?: HTMLElement | null, owner?: Owner) {
     const cwd = owner?.cwd ?? panelTarget?.cwd;
     if (path && cwd) void editors.open(path, { cwd, line, outside: !inDir(path, cwd) });
     fileDialog = { opener: opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null), owner };
   }
   const openViewer = openViewerRune(
     () => app.ws.shown,
-    (v) => (isFileTarget(v.target) ? popFile(v.target.path, v.target.line, v.opener) : (viewer = v)),
+    (v) => (isFileTarget(v.target) ? expandFile(v.target.path, v.target.line, v.opener) : (viewer = v)),
   );
   /** A path in assistant text (absolute, inside the session cwd): the Files tab opens it at the line. */
   function openFileLink(path: string, line?: number, owner?: Owner) {
     const cwd = owner?.cwd ?? panelTarget?.cwd;
-    if (!cwd) return popFile(path, line, undefined, owner);
-    const open = (p: string) => popFile(p, line, undefined, owner);
+    if (!cwd) return expandFile(path, line, undefined, owner);
+    const open = (p: string) => expandFile(p, line, undefined, owner);
     // A bare name is looked up in the project: one match opens it, several go to quick open, none says so.
     resolveBareName(path, cwd, (query) => app.conn.client!.request<FsSearchResult>({ type: "fs.search", cwd, query }, { timeoutMs: 10_000 }).then((r) => r.paths)).then(
       (r) => {
@@ -540,7 +540,7 @@ export function createPanels(app: App): PanelsSlice {
     set fileDialog(v) {
       fileDialog = v;
     },
-    popFile,
+    expandFile,
     openFileLink,
     openViewer,
     openInPanel,

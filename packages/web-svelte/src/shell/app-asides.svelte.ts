@@ -15,7 +15,7 @@ import type { App, AsidesSlice } from "./app-types.ts";
 import { raf, watch } from "./runes.svelte.ts";
 
 export function createAsides(app: App): AsidesSlice {
-  /** Open Aside popups (docs/spec.md "Aside"), the top one last; `asideFocused`: the one Esc applies to. */
+  /** Open Aside overlays (docs/spec.md "Aside"), the top one last; `asideFocused`: the one Esc applies to. */
   let asides = $state.raw<AsideState[]>([]);
   let asideFocused = $state.raw<string>();
   let switching = $state.raw<AsidesSlice["switching"]>();
@@ -55,7 +55,7 @@ export function createAsides(app: App): AsidesSlice {
     }),
   );
 
-  /** The Focus page also lists the Aside popups (their sessions). */
+  /** The Focus page also lists the Aside overlays (their sessions). */
   const focusList = $derived(asides.length ? [...app.conn.list, ...asides.flatMap((a) => (app.conn.infos[a.id] ? [asideItem(a, app.conn.infos[a.id]!)] : []))] : app.conn.list);
 
   /** /btw: the daemon forks `ownerId` into an Aside and sends the question there; the popup shows its timeline from that question. */
@@ -132,7 +132,7 @@ export function createAsides(app: App): AsidesSlice {
     app.ws.open(id);
     void app.conn.refreshList();
   }
-  /** Brings an Aside popup forward (Focus "open"): its owner tab shows, the popup is restored and on top. */
+  /** Brings an Aside overlay forward (Focus "open"): its owner tab shows, the popup is restored and on top. */
   function showAside(id: string) {
     const a = asides.find((x) => x.id === id);
     if (!a) return;
@@ -208,11 +208,11 @@ export function createAsides(app: App): AsidesSlice {
     }, 40);
   };
 
-  /** GH-503: a selection inside a docked timeline quotes into that session's prompt box; inside an aside popup, into the aside's. */
+  /** GH-503: a selection inside a docked timeline quotes into that session's prompt box; inside an aside overlay, into the aside's. */
   function quoteSelection(q: string) {
     const node = window.getSelection()?.anchorNode;
     const el = node instanceof Element ? node : node?.parentElement;
-    const asideId = el?.closest<HTMLElement>("[data-aside-popup]")?.dataset.asideId;
+    const asideId = el?.closest<HTMLElement>("[data-aside-overlay]")?.dataset.asideId;
     const dockedId = el?.closest<HTMLElement>("[data-docked-session]")?.dataset.dockedSession;
     if (asideId) app.send.dockInsert = { ...app.send.dockInsert, [asideId]: q };
     else if (dockedId) app.docks.dockCtl(dockedId).quote(q);

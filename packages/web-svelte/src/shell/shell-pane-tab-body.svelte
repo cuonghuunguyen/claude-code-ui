@@ -131,11 +131,11 @@
         sideLabel={app.conn.sideOf.label(cwd)}
         onSend={(mention: string) => (app.ws.open(owner), (app.send.insert = mention))}
         onCopy={(text: string, what: string) => app.ui.copyText(text, what)}
-        onViewer={(path: string) => pn.popFile(path)}
+        onViewer={(path: string) => pn.expandFile(path)}
         editors={pn.editors}
         sync={false}
         suspended={!!pn.fileDialog || !here}
-        onPopOut={() => pn.popFile()}
+        onExpand={() => pn.expandFile()}
         onShowChanges={(path: string) => ((pn.changesReveal = { path, seq: (pn.changesReveal?.seq ?? 0) + 1 }), pn.reveal("changes"))}
         onFindInFiles={() => app.cmds.showFind()}
         openPath={on ? pn.openFile?.path : undefined}

@@ -2,7 +2,7 @@
 import { afterEach, expect, it } from "vitest";
 import { flushSync, mount, unmount } from "svelte";
 import type { Rect } from "@web/aside.ts";
-import Host from "./aside-popup-host.svelte";
+import Host from "./aside-overlay-host.svelte";
 
 let stop = () => {};
 afterEach(() => {

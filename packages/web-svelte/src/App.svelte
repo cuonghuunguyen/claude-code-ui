@@ -80,7 +80,7 @@
     tabs?: Snippet;
     /** Titlebar right side: plan meter, search, keep awake, theme, dock toggles. */
     headerActions?: Snippet;
-    /** The panes inside the session area: session tabs, pane tab bodies, split hint and drop overlay, aside popups follow `main`. */
+    /** The panes inside the session area: session tabs, pane tab bodies, split hint and drop overlay, aside overlays follow `main`. */
     main?: Snippet;
     /** Siblings of the session area in <main>: asides, new-session tab, Focus page, pane hosts portals. */
     mainExtra?: Snippet;

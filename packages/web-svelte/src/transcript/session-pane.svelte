@@ -170,7 +170,7 @@
     onQuickCompact?: () => Promise<unknown>;
     /** A quick compact of this session runs in place: the prompt box waits and queues what is sent. */
     quickCompacting?: boolean;
-    /** This pane is an Aside popup's: Esc stops its turn only from inside the popup; an owner pane's only from outside. */
+    /** This pane is an Aside overlay's: Esc stops its turn only from inside the popup; an owner pane's only from outside. */
     aside?: boolean;
     /** GH-401: shown in a dock (side or bottom panel): Esc answers only from inside that dock. */
     docked?: boolean;

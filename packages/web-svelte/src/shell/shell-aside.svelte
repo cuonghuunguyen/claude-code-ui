@@ -1,11 +1,11 @@
 <script lang="ts">
-  // One Aside popup (App.tsx 4493-4546): a /btw Aside, a Discussion Point popup or a draft Point; its body is a session pane with overrides.
+  // One Aside overlay (App.tsx 4493-4546): a /btw Aside, a Discussion Point popup or a draft Point; its body is a session pane with overrides.
   import { isClearCommand } from "@web/clear.ts";
   import { clampRect, defaultRect, type AsideState } from "@web/aside.ts";
   import { excerptOf, outcomeStale, pointBySession } from "@web/discussions.ts";
   import { without } from "@web/app-shell.ts";
   import { NO_LINKS } from "@web/workers.ts";
-  import AsidePopup from "@/transcript/aside-popup.svelte";
+  import AsideOverlay from "@/transcript/aside-overlay.svelte";
   import SessionSkeleton from "@/transcript/session-skeleton.svelte";
   import type { OpenViewer } from "@web/viewer.ts";
   import { FileLinkContext, PlanTabContext, QuoteContext, ViewerContext } from "@/lib/context";
@@ -52,7 +52,7 @@
   {/if}
 {/snippet}
 
-<AsidePopup
+<AsideOverlay
   {id}
   point={pointMode}
   {index}
@@ -101,4 +101,4 @@
   {:else}
     <SessionSkeleton session={s} />
   {/if}
-</AsidePopup>
+</AsideOverlay>

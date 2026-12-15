@@ -205,7 +205,7 @@ export interface PanelsSlice { // S4, app-panels.svelte.ts
   openFile: { path: string; line?: number; focus?: boolean } | undefined;
   treeReveal: { path: string; seq: number; dir?: boolean } | undefined; changesReveal: { path: string; seq: number } | undefined;
   viewer: ViewerState | undefined; fileDialog: { opener: HTMLElement | null; owner?: Owner } | undefined;
-  popFile(path?: string, line?: number, opener?: HTMLElement | null, owner?: Owner): void;
+  expandFile(path?: string, line?: number, opener?: HTMLElement | null, owner?: Owner): void;
   openFileLink(path: string, line?: number, owner?: Owner): void; readonly openViewer: OpenViewer; openInPanel(p: string, line?: number): void;
   openCommit(repo: GitRepo, hash: string): void; requestArtifacts(id: string): void; artifactLoad(owner: string): (partId: string) => Promise<ArtifactPreviewResult>;
   toggleFileTree(): void; showPlan(sid?: string): void; showArtifacts(sid?: string): void; readonly latest: ReturnType<typeof import("@web/viewer.ts").latestPlan>;

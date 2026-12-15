@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Aside popups (App.tsx 4492-4547, docs/spec.md "Aside"): hidden with their owner's tab, still running and subscribed.
+  // Aside overlays (App.tsx 4492-4547, docs/spec.md "Aside"): hidden with their owner's tab, still running and subscribed.
   import { useApp } from "./app-context.ts";
   import ShellAside from "./shell-aside.svelte";
 

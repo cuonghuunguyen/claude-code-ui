@@ -256,7 +256,7 @@ export default {
   "app.cmd.pickMerge": "Merge into the current branch: pick a branch",
   "app.cmd.pickRebase": "Rebase the current branch onto: pick a branch",
   "app.cmd.paneGraph": "Show git graph",
-  "app.cmd.viewerChanges": "View changes in popup",
+  "app.cmd.viewerChanges": "View changes in viewer dialog",
   "app.cmd.viewerPlan": "View plan",
   "app.cmd.planShow": "Show plan",
   "app.cmd.artifactsShow": "Show artifacts",

@@ -50,9 +50,9 @@ export const field = (input: unknown, key: string) => {
 export const mediaOf = (result?: ToolResult) => (Array.isArray(result?.output) ? result.output.flatMap((b, index) => { const m = mediaBlock(b); return m ? [{ ...m, index }] : []; }) : []);
 
 export const openLabel = (target: ViewerTarget, stats: { added: number; removed: number } | undefined, cwd: string) => {
-  if (target.kind === "plan") return tr("session.permission.openPlanPopup");
+  if (target.kind === "plan") return tr("session.permission.openPlanViewer");
   const name = target.kind === "file" ? filePath(target.path, cwd).name : target.kind === "diff" ? filePath(field(target.call.input, "file_path"), cwd).name : "";
-  return target.kind === "diff" && stats ? tr("session.toolCard.openDiff", { name, added: stats.added, removed: stats.removed }) : target.kind === "file" ? tr("session.toolCard.openFile", { name }) : tr("session.toolCard.openPopup", { name });
+  return target.kind === "diff" && stats ? tr("session.toolCard.openDiff", { name, added: stats.added, removed: stats.removed }) : target.kind === "file" ? tr("session.toolCard.openFile", { name }) : tr("session.toolCard.openViewer", { name });
 };
 
 export const OPEN_CLASS =

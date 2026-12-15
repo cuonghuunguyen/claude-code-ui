@@ -18,7 +18,7 @@
     connected={app.conn.status === "connected"}
     onSearch={app.send.search(owner?.cwd ?? shown.cwd)}
     initialQuery={cmds.quickOpenQuery}
-    onOpen={(p) => (cmds.hideQuickOpen(false), owner ? app.panels.popFile(joinPath(owner.cwd, p), undefined, undefined, owner) : app.panels.openInPanel(p))}
+    onOpen={(p) => (cmds.hideQuickOpen(false), owner ? app.panels.expandFile(joinPath(owner.cwd, p), undefined, undefined, owner) : app.panels.openInPanel(p))}
     onOpenTab={(p) => (cmds.hideQuickOpen(false), app.paneTab.openFileTab(joinPath(owner?.cwd ?? shown.cwd, p)))}
     onMention={(p) => {
       cmds.hideQuickOpen(false);
