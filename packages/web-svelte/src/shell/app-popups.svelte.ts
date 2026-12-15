@@ -61,12 +61,8 @@ export function createPopups(app: App): PopupsSlice {
     const id = identity(target);
     const w = window.open("", windowName(id));
     if (!w) return;
-    // `window.open("", name)` finds only windows of this page's browsing context group: from another main tab it opens an empty about:blank. It then becomes the popup.
-    if (w.location.href === "about:blank") {
-      const e = live[id];
-      if (!e) return void w.close();
-      w.location.href = popupUrl(e.target, e.from, { identity: id });
-    }
+    // `window.open("", name)` finds only windows of this page's browsing context group: from another main tab it opens an empty about:blank. Never a second copy: close it.
+    if (w.location.href === "about:blank") return void w.close();
     w.focus();
   }
 

@@ -180,7 +180,7 @@
         repos={cwd === pn.panelCwd ? pn.repoList : undefined}
         onShowGraph={() => pn.reveal("graph")}
         onOpenCommit={pn.openCommit}
-        visible={here && (app.ws.lg || pn.pane === "session")}
+        visible={here && (!!app.popup || app.ws.lg || pn.pane === "session")}
       />
     {/await}
   {:else}
@@ -188,7 +188,7 @@
       <p class="m-auto text-muted-foreground text-sm">{t("app.main.loadingGraph")}</p>
     {:then m}
       {@const GraphTab = m.default}
-      <GraphTab {client} {cwd} hidden={!here || (!app.ws.lg && pn.pane !== "session")} connected={connected && app.conn.synced} openFiles={pn.openFiles} seq={app.conn.reposSeq} repoKey={repoProjectKey(cwd, app.conn.worktrees, app.conn.listLoaded)} />
+      <GraphTab {client} {cwd} hidden={!here || (!app.popup && !app.ws.lg && pn.pane !== "session")} connected={connected && app.conn.synced} openFiles={pn.openFiles} seq={app.conn.reposSeq} repoKey={repoProjectKey(cwd, app.conn.worktrees, app.conn.listLoaded)} />
     {/await}
   {/if}
 </div>

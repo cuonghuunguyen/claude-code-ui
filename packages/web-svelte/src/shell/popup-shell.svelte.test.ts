@@ -85,4 +85,18 @@ describe("Popup window page", () => {
     expect(sent.some((m) => m.type === "aside.close" && m.sessionId === ASIDE)).toBe(true);
     expect(close).toHaveBeenCalled();
   });
+  it("a Plan pane popup whose kind lives in a dock shows its body, not a hidden box", async () => {
+    await open(popupUrl(`plan:${A}`, "side"));
+    await settle(200);
+    const body = q(`[data-pane-tab-body="plan:${A}"]`);
+    expect(body, "body exists").not.toBeNull();
+    expect(body!.className).not.toBe("hidden");
+  });
+
+  it("a Plan pane popup whose kind lives in the main area shows its body", async () => {
+    localStorage.setItem("claude-ui.layout", JSON.stringify({ side: "right", areas: { side: ["changes", "files", "graph", "artifacts"], bottom: ["terminal"], main: ["plan"], popup: [] } }));
+    await open(popupUrl(`plan:${A}`, "main"));
+    await settle(200);
+    expect(q(`[data-pane-tab-body="plan:${A}"]`)!.className).not.toBe("hidden");
+  });
 });
