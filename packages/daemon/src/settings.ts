@@ -263,12 +263,14 @@ export const SETTINGS_SCOPE: { [S in keyof Settings]: "synced" | "hub" } = {
   launcher: "hub",
   // A Side gets only its own entries, without the Claude account (`sideSettings`).
   projects: "synced",
+  // Project labels as is; `labels.sides` is keyed by Side id relative to the sender, so a Side gets only its own entry as `local` (`sideSettings`).
   labels: "synced",
   // The command runs on the Hub's desktop only.
   editor: "hub",
   // Refused in a patch: written by `back.*` only.
   back: "hub",
   discussion: "hub",
+  // Names the Hub's machine: a Side gets the default (empty) name and icon, which also clears a Hub value an older sync wrote there (`sideSettings`).
   app: "synced",
 };
 /** The Claude account ids the overrides name (any Side). */
@@ -284,6 +286,8 @@ export function withoutOverrideAccount(overrides: Settings["projects"]["override
 /**
  * The sections of `settings` the Side `sideId` gets (`SETTINGS_SCOPE` "synced"). Of `projects.overrides` it gets only its own
  * entries, as `local` (it reads its own as local), and never the Claude account: an account id is unknown there.
+ * `labels.sides` is remapped the same way: the Hub's entry for the Side becomes its `local`; the Hub's own `local` and other Sides' entries are not sent.
+ * `app` is sent as the default: the Hub's app name and icon name the Hub, not the Side (and a value an older sync wrote there is cleared).
  */
 export function sideSettings(settings: Settings, sideId: string): SettingsPatch {
   const own = Object.hasOwn(settings.projects.overrides, sideId) ? settings.projects.overrides[sideId]! : {};
@@ -292,7 +296,13 @@ export function sideSettings(settings: Settings, sideId: string): SettingsPatch 
       .map(([cwd, o]) => [cwd, pruneOverrides({ ...o, account: undefined })] as const)
       .filter((e): e is [string, ProjectOverrides] => !!e[1]),
   );
-  return { ...Object.fromEntries(Object.entries(settings).filter(([section]) => SETTINGS_SCOPE[section as keyof Settings] === "synced")), projects: { overrides: Object.keys(projects).length ? { local: projects } : {} } };
+  const label = Object.hasOwn(settings.labels.sides, sideId) ? settings.labels.sides[sideId] : undefined;
+  return {
+    ...Object.fromEntries(Object.entries(settings).filter(([section]) => SETTINGS_SCOPE[section as keyof Settings] === "synced")),
+    projects: { overrides: Object.keys(projects).length ? { local: projects } : {} },
+    labels: { projects: settings.labels.projects, sides: label ? { local: label } : {} },
+    app: { ...DEFAULTS.app },
+  };
 }
 const same = (a: unknown, b: unknown) => (Array.isArray(a) ? Array.isArray(b) && a.length === b.length && a.every((x, i) => x === b[i]) : isObj(a) ? JSON.stringify(a) === JSON.stringify(b) : a === b);
 // Entries are replaced, never mutated: a shallow copy of a map is enough.

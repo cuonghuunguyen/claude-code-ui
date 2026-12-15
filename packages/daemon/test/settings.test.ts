@@ -446,6 +446,20 @@ it("sideSettings: a Side gets only its own project overrides as local, never the
   expect(checkPatch(patch)).toBeUndefined();
 });
 
+it("sideSettings: a Side gets its own machine label as local and the default app name, not the Hub's (GH-1248)", { tags: ["regression"] }, () => {
+  const s = parseSettings({
+    app: { name: "Claude UI Win", icon: "🪟" },
+    labels: { projects: { "/p": { name: "P" } }, sides: { local: { name: "Windows", icon: "🪟" }, "ssh:box": { name: "Mac" }, "wsl:Ubuntu": { icon: "🐧" } } },
+  });
+  const patch = sideSettings(s, "ssh:box") as { app: unknown; labels: unknown };
+  expect(patch.labels).toEqual({ projects: { "/p": { name: "P" } }, sides: { local: { name: "Mac" } } });
+  expect(patch.app).toEqual({ icon: "", name: "" });
+  expect(JSON.stringify(patch)).not.toMatch(/Windows|Claude UI Win|wsl:Ubuntu|🐧/);
+  // No label of its own: the Hub's local label must still be cleared on the Side.
+  expect((sideSettings(s, "docker:none") as { labels: { sides: unknown } }).labels.sides).toEqual({});
+  expect(checkPatch(patch)).toBeUndefined();
+});
+
 it("sideSettings: a Side gets the Jira fields of its own Projects (not secret) and never a Jira token (contract)", () => {
   const s = parseSettings({
     jira: { url: "https://acme.atlassian.net", email: "ann@example.com" },
