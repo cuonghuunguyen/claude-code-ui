@@ -2,7 +2,7 @@
 // adapter and scripted turns. `--version` prints `opencode v${FAKE_OPENCODE_VERSION ?? "2.3.0"}`. `serve` checks Basic auth, prints `server listening on http://…`.
 // GET /api/info -> {version, pid, urls}; GET /api/event -> SSE (`server.connected`, the turns' events, `: heartbeat` comments). There is no /global/health: it answers 404.
 // Routes: GET /api/model, /api/model/default, /api/session, /api/session/active, /api/session/:id, /api/session/:id/message, /api/session/:id/message/:mid, /api/permission/request;
-// POST /api/session, /api/session/:id/prompt, /api/session/:id/model, /api/session/:id/interrupt, /api/session/:id/permission/:rid/reply, /api/session/:id/fork;
+// POST /api/session, /api/session/:id/prompt, /api/session/:id/model, /api/session/:id/interrupt, /api/session/:id/background, /api/session/:id/permission/:rid/reply, /api/session/:id/fork;
 // PATCH /api/session/:id (permissions, title, archived, metadata); DELETE /api/session/:id.
 // Revert (as 2.3.0): POST …/revert/stage {messageID, files?} (stored messages stay listed; `session.revert` marks the cut), POST …/revert/commit, DELETE …/revert
 // (clear: `session.revert.cleared`, then an empty `execution.started`/`succeeded`, as 2.3.0 sends; FAKE_OPENCODE2_CLEAR_ACTIVE_MS: the session active that long meanwhile; FAKE_OPENCODE2_CLEAR_DELAY_MS: it starts that late, a prompt posted meanwhile runs after it), a prompt while staged commits first. A prompt's turn sends `session.inbox.delivered` after its `execution.started`. GET …/diff?from=&to= sums the
@@ -31,6 +31,7 @@
 //   {wait: "permission"}  holds the turn until `…/permission/:rid/reply` came; {when: "once"|"always"|"reject"|"allowed"} on a step skips it unless that was the reply (`allowed` = once or always); `$REJECT` is the reply's message
 //   {wait: "permissions", ids: ["$PERM1", "$PERM2", ...]}  (GH-1213, turn-parallel.json) holds the turn until every listed ask is settled, as 2.3.0's `reply` does: `once`/`always` settles that ask (`permission.replied`, `session.tool.success`); `reject` settles it (`session.tool.failed` with the reply's message) AND every other pending ask of the session (`permission.replied` reject, `session.tool.failed`, no message: DeclinedError). A reply to a settled ask answers 404. After the step `last` is `allowed` (all once, or one reject with a message and no sibling: the loop goes on) or `stopped` (a cascade, or a reject without message: the loop halts). `$PERM1`..`$PERM3` are permission ids.
 //   {wait: "steer"}  (turn-rec-steer.json) holds the turn until the daemon posts a prompt for the running session: that prompt is the steering message (stored, `session.inbox.enqueued`, no turn of its own), delivered (`session.inbox.delivered`) when the hold ends; a turn without this step never takes one
+//   {wait: "background"}  (GH-1242, turn-fg-shell.json) holds the turn until `POST …/background` (Run in background, as 2.3.0's `session.background`: 204) came for the session
 //   {hold: true}    holds the turn until `…/interrupt`, which then ends it as the user's stop (`step.failed` aborted, `execution.interrupted`)
 //   {sleep: ms}
 //   {form: {fields, title?, sessionID?, kind?}}  asks a question form (of `sessionID`, default the turn's) (`form.created`, metadata kind question, tool `$A1`/`$CALL`); {wait: "form"} holds until it is answered ("replied")
@@ -229,7 +230,7 @@ async function runTurn(sid, userId, steps) {
   let formDone;
   let interrupt;
   const stop = new Promise((r) => (interrupt = r));
-  const turn = { stopped: false, interrupt: () => ((turn.stopped = true), interrupt()), reply: (decision, message, rid) => ((vars.$REJECT = message ?? "The user rejected this tool call"), turn.multi ? turn.multi(decision, message, rid) : reply?.(decision)), form: (r) => formDone?.(r) };
+  const turn = { stopped: false, background: undefined, interrupt: () => ((turn.stopped = true), interrupt()), reply: (decision, message, rid) => ((vars.$REJECT = message ?? "The user rejected this tool call"), turn.multi ? turn.multi(decision, message, rid) : reply?.(decision)), form: (r) => formDone?.(r) };
   // A script with a `{wait: "steer"}` step takes the steering prompt posted while it runs (takePrompt) and holds there until it came.
   turn.steerable = steps.some((x) => x.wait === "steer");
   turn.steering = new Promise((r) => (turn.steer = (id) => ((turn.steerId = id), r())));
@@ -241,6 +242,7 @@ async function runTurn(sid, userId, steps) {
     if (step.when && !(step.when === last || (step.when === "allowed" && (last === "once" || last === "always")))) continue;
     if (step.sleep) await sleep(step.sleep);
     else if (step.hold) await stop;
+    else if (step.wait === "background") await Promise.race([new Promise((r) => (turn.background = r)), stop]);
     else if (step.shell) agentShell(sid, fill(step.shell, vars), dir);
     else if (step.wait === "steer") {
       await Promise.race([turn.steering, stop]);
@@ -708,6 +710,10 @@ const server = createServer((req, res) => {
         // FAKE_OPENCODE2_MESSAGE_DELAY: ms a message read waits (its answer is as of the time it was asked).
         if (process.env.FAKE_OPENCODE2_MESSAGE_DELAY) return setTimeout(() => json(res, 200, { data: list.slice(0, limit), cursor: { previous: null, next: null } }), Number(process.env.FAKE_OPENCODE2_MESSAGE_DELAY));
         return json(res, 200, { data: list.slice(0, limit), cursor: { previous: null, next: list.length >= limit ? "next" : null } });
+      }
+      if (sub === "background") {
+        running.get(s.id)?.background?.();
+        return (res.writeHead(204), res.end());
       }
       if (sub === "interrupt") {
         const t = running.get(s.id);

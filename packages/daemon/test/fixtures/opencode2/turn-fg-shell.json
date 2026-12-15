@@ -1,0 +1,17 @@
+[
+  { "event": "session.execution.started", "data": { "sessionID": "$SESSION" } },
+  { "event": "session.step.started", "data": { "sessionID": "$SESSION", "agent": "build", "model": { "id": "m", "providerID": "fake" }, "assistantMessageID": "$A1" } },
+  { "event": "session.tool.input.started", "data": { "sessionID": "$SESSION", "assistantMessageID": "$A1", "id": "call_fg", "name": "shell" } },
+  { "event": "session.tool.called", "data": { "sessionID": "$SESSION", "assistantMessageID": "$A1", "id": "call_fg", "input": { "command": "sleep 30", "description": "wait", "background": false }, "executed": false } },
+  { "shell": { "id": "$SHELL1", "command": "sleep 30", "output": "tick\n" } },
+  { "event": "session.tool.progress", "data": { "sessionID": "$SESSION", "assistantMessageID": "$A1", "id": "call_fg", "metadata": { "shellID": "$SHELL1" } } },
+  { "wait": "background" },
+  { "event": "session.inbox.enqueued", "data": { "sessionID": "$SESSION", "inboxID": "msg_syn1", "item": { "type": "synthetic", "payload": { "text": "User requested that active blocking work be moved to the background." }, "delivery": "steer" } } },
+  { "event": "session.tool.success", "data": { "sessionID": "$SESSION", "assistantMessageID": "$A1", "id": "call_fg", "content": [{ "type": "text", "text": "Command moved to the background (shell ID: $SHELL1).\nPID: 1\nOutput is streaming to: /tmp/x.out" }], "metadata": { "status": "running", "truncated": false, "shellID": "$SHELL1", "pid": 1 }, "executed": false } },
+  { "event": "session.step.ended", "data": { "sessionID": "$SESSION", "assistantMessageID": "$A1", "finish": "tool-calls", "tokens": { "input": 1, "output": 1, "reasoning": 0, "cache": { "read": 0, "write": 0 } }, "cost": 0, "files": [] } },
+  { "event": "session.step.started", "data": { "sessionID": "$SESSION", "agent": "build", "model": { "id": "m", "providerID": "fake" }, "assistantMessageID": "$A2" } },
+  { "event": "session.text.started", "data": { "sessionID": "$SESSION", "assistantMessageID": "$A2", "ordinal": 0 } },
+  { "event": "session.text.ended", "data": { "sessionID": "$SESSION", "assistantMessageID": "$A2", "ordinal": 0, "text": "moved" } },
+  { "event": "session.step.ended", "data": { "sessionID": "$SESSION", "assistantMessageID": "$A2", "finish": "stop", "tokens": { "input": 1, "output": 1, "reasoning": 0, "cache": { "read": 0, "write": 0 } }, "cost": 0, "files": [] } },
+  { "event": "session.execution.succeeded", "data": { "sessionID": "$SESSION" } }
+]

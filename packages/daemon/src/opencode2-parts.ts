@@ -60,6 +60,8 @@ const SUBAGENT_STATES: Record<string, SubagentEnd["status"]> = { completed: "don
 const SHELL_ENDS_KEPT = 100;
 /** The id of the shell a background call started, from the call's result text. */
 const SHELL_ID = /shell ID: (sh_\w+)/;
+/** The result of a foreground shell call that OpenCode moved to the background (Run in background, or its timeout). */
+const MOVED = /^Command moved to the background \(shell ID: (sh_\w+)\)/;
 /** The output inside a shell end notice (`<shell id=… state=…>\noutput\n</shell>`). */
 const noticeOutput = (text: string) => /^<shell[^>]*>\n([\s\S]*)\n<\/shell>\s*$/.exec(text)?.[1] ?? "";
 
@@ -97,7 +99,12 @@ const NOTICE_STATUS: Record<string, string> = { completed: "done", failed: "erro
 
 export class OpenCode2Mapper {
   /** `todos`: a completed `todowrite` call is also a `todo_update` (the session's own mapper only: inline and Fork runs must not replace the main agent's todo dock). */
-  constructor(private readonly opts: { todos?: boolean } = {}) {}
+  constructor(private readonly opts: { todos?: boolean; foreground?: boolean } = {}) {}
+  /** `foreground` (the session's own mapper only): a running foreground shell call that is the only blocking call carries `shell: "foreground"` (Run in background). */
+  /** Call ids of running blocking calls (foreground shells, non-Fork subagents) of this mapper, for `foreground`. */
+  private readonly blocking = new Set<string>();
+  /** Shell calls OpenCode moved to the background (result seen), so a re-read keeps them background. */
+  private readonly moved = new Set<string>();
   private readonly texts = new Map<string, Part & { type: "assistant_text" | "thinking" }>();
   private readonly calls = new Map<string, Part & { type: "tool_call" | "subagent" }>();
   private readonly denied = new Set<string>();
@@ -341,6 +348,39 @@ export class OpenCode2Mapper {
   }
 
   private tool(callId: string, name: string, status: string, input: Json | undefined, state: Json, time?: Json): Part[] {
+    const out = this.toolPart(callId, name, status, input, state, time);
+    if (!this.opts.foreground) return out;
+    const own = out[0];
+    const blocking = status === "running" && own?.type === "subagent" ? own.agentType !== "fork" : status === "running" && own?.type === "tool_call" && name === "shell" && own.shell !== "background";
+    if (blocking) this.blocking.add(callId);
+    else this.blocking.delete(callId);
+    const changed = this.refreshForeground();
+    if (own && this.calls.has(callId)) out[0] = this.calls.get(callId)!;
+    return [...out, ...changed.filter((c) => c.id !== callId)];
+  }
+
+  /** Sets or clears `shell: "foreground"` on every running shell call: only while it is the one blocking call, as OpenCode's `session.background` moves every blocking job of the session. Returns the calls that changed. */
+  private refreshForeground(): Part[] {
+    const changed: Part[] = [];
+    for (const [id, c] of this.calls) {
+      if (c.type !== "tool_call" || c.tool !== "Bash" || c.status !== "running" || c.shell === "background") continue;
+      const want = this.blocking.size === 1 && this.blocking.has(id);
+      if ((c.shell === "foreground") === want) continue;
+      const { shell: _drop, ...rest } = c;
+      const next = want ? { ...rest, shell: "foreground" as const } : rest;
+      this.calls.set(id, next);
+      changed.push(next);
+    }
+    return changed;
+  }
+
+  /** A running foreground shell call that Run in background can move (see `foreground`). */
+  isForegroundShell = (callId: string) => {
+    const c = this.calls.get(callId);
+    return c?.type === "tool_call" && c.shell === "foreground";
+  };
+
+  private toolPart(callId: string, name: string, status: string, input: Json | undefined, state: Json, time?: Json): Part[] {
     this.raw.set(callId, { name, input: status === "streaming" ? (this.raw.get(callId)?.input ?? {}) : (input ?? this.raw.get(callId)?.input ?? {}) });
     input = this.raw.get(callId)!.input;
     let st = STATUS[status] ?? "pending";
@@ -369,7 +409,9 @@ export class OpenCode2Mapper {
     }
     let exit = state.metadata?.exit;
     // A background shell runs on after its call returned: the card runs until the shell's end (`shell.exited`, its notice), the call's own end is only "moved to the background".
-    const background = name === "shell" && parsed.background === true;
+    const movedNow = name === "shell" && parsed.background !== true && (this.moved.has(callId) || (status === "completed" && (state.metadata?.status === "running" || MOVED.test(outputOf(state.content)))));
+    if (movedNow) this.moved.add(callId);
+    const background = name === "shell" && (parsed.background === true || movedNow);
     let ended: ShellEnd | undefined;
     if (background) {
       const sh = this.shellOfCall.get(callId) ?? SHELL_ID.exec(outputOf(state.content))?.[1];
