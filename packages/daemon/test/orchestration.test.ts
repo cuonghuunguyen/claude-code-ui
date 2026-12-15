@@ -886,6 +886,16 @@ describe("orchestration", () => {
     enable();
   });
 
+  it("worker_send and worker_start refuse /auto-mode-eval and /auto-mode-improve: only the user typing them reads the decision log (GH-1205)", { tags: ["regression"] }, async () => {
+    enable();
+    const coord = await coordinator();
+    const w = await call(coord, "worker_start", { name: "am", cwd: dirB, prompt: "hold" });
+    await until(async () => (await state(w.sessionId)) === "idle" || runsOf(w.sessionId)[0]?.texts.length > 0);
+    for (const text of ["/auto-mode-improve all-projects", "/auto-mode-eval"]) expect((await call(coord, "worker_send", { name: "am", text })).error).toMatch(/only when the user types them/);
+    expect((await call(coord, "worker_start", { name: "am2", cwd: dirB, prompt: "/auto-mode-eval" })).error).toMatch(/only when the user types them/);
+    expect(runsOf(w.sessionId)[0]!.texts).toEqual(["hold"]);
+  });
+
   it("worker_send during a running turn is Steering; on an idle worker it starts a new turn", async () => {
     enable();
     const coord = await coordinator();

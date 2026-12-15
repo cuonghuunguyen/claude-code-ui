@@ -1,6 +1,7 @@
 // Orchestration (docs/spec.md "Orchestration"): a coordinator Session drives worker Sessions through an in-process SDK MCP
 // server. Workers are normal Sessions linked in sessions.json. Every tool input is checked here, not only by the SDK: worker
 // output (results, questions, transcripts) is untrusted input to the coordinator model, and a tool call is the model's word.
+import { AGENT_COMMAND_REFUSAL, matchAutoModeCommand } from "./auto-mode-commands.ts";
 import { statSync } from "node:fs";
 import { createSdkMcpServer, tool, type McpSdkServerConfigWithInstance } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
@@ -811,7 +812,7 @@ export function createOrchestration(deps: OrchestrationDeps) {
           }
           try {
             const before = s!.activity().progress;
-            const err = await deps.prompt(s!, a.prompt);
+            const err = matchAutoModeCommand(a.prompt) ? AGENT_COMMAND_REFUSAL : await deps.prompt(s!, a.prompt);
             if (err) throw new ToolError(`Worker ${a.name} was created but its first prompt failed: ${err}`);
             armNoStart(s!, before);
           } finally {
@@ -841,7 +842,7 @@ export function createOrchestration(deps: OrchestrationDeps) {
           let err: string | undefined;
           const before = s.activity().progress;
           try {
-            err = await deps.prompt(s, a.text);
+            err = matchAutoModeCommand(a.text) ? AGENT_COMMAND_REFUSAL : await deps.prompt(s, a.text);
           } finally {
             if (start) starting.delete(s.id);
           }

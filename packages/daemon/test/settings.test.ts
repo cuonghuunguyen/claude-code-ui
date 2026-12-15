@@ -10,7 +10,7 @@ const GIT = { autoRepositoryDetection: true, repositoryScanIgnoredFolders: ["nod
 const file = () => join(mkdtempSync(join(tmpdir(), "settings-")), "settings.json");
 
 it("defaults with no file: orchestration off, cap 4, coordinator does not answer permissions (the user opts in)", () => {
-  expect(createSettings({ file: file() }).get()).toEqual({ orchestration: { enabled: false, workerCap: 4, workerMode: "coordinator", workerNotifications: true, closeFinished: true }, sessions: { defaultMode: "auto", engine: "claude", coldCacheCompact: "always" }, opencode: { path: "", autoModel: "", autoAllow: [], autoBlock: [], autoEnvironment: [], autoReplaceDefaults: false, autoSkipPermissions: [], autoOnlyPermissions: [], autoUnsure: "ask" }, usageLimit: { autoContinue: true }, focus: { nextForYou: false }, notifications: { desktop: true }, power: { keepAwake: false }, performance: { monitor: true }, chrome: { enabled: false }, chat: { visualize: true }, terminalAccess: { enabled: true }, inlineTask: { enabled: true, model: "haiku", openCodeModel: "" }, fork: { enabled: true }, claude: { account: "" }, history: { enabled: true, exclude: ["**/node_modules/**", "**/.git/**"] }, jira: { url: "", email: "", template: "{type}/{key}-{summary}", jql: "" }, git: GIT, launcher: DEFAULTS.launcher, labels: { projects: {}, sides: {} }, projects: { overrides: {}, lastUsed: {} }, editor: { command: "", name: "" }, back: { marks: {} }, discussion: { byOwner: {} }, app: { icon: "", name: "" } });
+  expect(createSettings({ file: file() }).get()).toEqual({ orchestration: { enabled: false, workerCap: 4, workerMode: "coordinator", workerNotifications: true, closeFinished: true }, sessions: { defaultMode: "auto", engine: "claude", coldCacheCompact: "always" }, opencode: { path: "", autoModel: "", autoAllow: [], autoBlock: [], autoEnvironment: [], autoReplaceDefaults: false, autoSkipPermissions: [], autoOnlyPermissions: [], autoUnsure: "ask", autoModeLog: true, autoModeLogMaxMB: 20 }, usageLimit: { autoContinue: true }, focus: { nextForYou: false }, notifications: { desktop: true }, power: { keepAwake: false }, performance: { monitor: true }, chrome: { enabled: false }, chat: { visualize: true }, terminalAccess: { enabled: true }, inlineTask: { enabled: true, model: "haiku", openCodeModel: "" }, fork: { enabled: true }, claude: { account: "" }, history: { enabled: true, exclude: ["**/node_modules/**", "**/.git/**"] }, jira: { url: "", email: "", template: "{type}/{key}-{summary}", jql: "" }, git: GIT, launcher: DEFAULTS.launcher, labels: { projects: {}, sides: {} }, projects: { overrides: {}, lastUsed: {} }, editor: { command: "", name: "" }, back: { marks: {} }, discussion: { byOwner: {} }, app: { icon: "", name: "" } });
 });
 
 it("set persists; a new store (daemon process) reads the same values", () => {
@@ -518,7 +518,7 @@ it("git commit message generator: engine, model and OpenCode model are validated
 it("opencode.autoModel (the Auto mode classifier model) saves provider/model or empty and refuses a bad value (GH-1195)", () => {
   const s = createSettings({ file: file() });
   expect(s.get().opencode.autoModel).toBe("");
-  expect(s.set({ opencode: { autoModel: "deepseek/flash" } }).opencode).toEqual({ path: "", autoModel: "deepseek/flash", autoAllow: [], autoBlock: [], autoEnvironment: [], autoReplaceDefaults: false, autoSkipPermissions: [], autoOnlyPermissions: [], autoUnsure: "ask" });
+  expect(s.set({ opencode: { autoModel: "deepseek/flash" } }).opencode).toEqual({ path: "", autoModel: "deepseek/flash", autoAllow: [], autoBlock: [], autoEnvironment: [], autoReplaceDefaults: false, autoSkipPermissions: [], autoOnlyPermissions: [], autoUnsure: "ask", autoModeLog: true, autoModeLogMaxMB: 20 });
   expect(s.set({ opencode: { autoModel: "" } }).opencode.autoModel).toBe("");
   expect(() => s.set({ opencode: { autoModel: "nope" } })).toThrow("Auto mode classifier model must be");
 });
@@ -533,4 +533,11 @@ it("opencode Auto mode policy options save, and refuse rules that could fake a p
   expect(() => s.set({ opencode: { autoSkipPermissions: ["two words"] } })).toThrow("Auto mode never decides must be");
   expect(() => s.set({ opencode: { autoUnsure: "maybe" as never } })).toThrow("Auto mode when unsure must be");
   expect(s.get().opencode.autoUnsure).toBe("block");
+});
+
+it("opencode.autoModeLogMaxMB refuses 0, 1001 and 2.5; autoModeLog takes only a boolean", () => {
+  const s = createSettings({ file: file() });
+  for (const v of [0, 1001, 2.5]) expect(() => s.set({ opencode: { autoModeLogMaxMB: v } })).toThrow("Auto mode decision log size limit must be");
+  expect(() => s.set({ opencode: { autoModeLog: "yes" as never } })).toThrow("Auto mode decision log must be");
+  expect(s.set({ opencode: { autoModeLog: false, autoModeLogMaxMB: 1000 } }).opencode).toMatchObject({ autoModeLog: false, autoModeLogMaxMB: 1000 });
 });

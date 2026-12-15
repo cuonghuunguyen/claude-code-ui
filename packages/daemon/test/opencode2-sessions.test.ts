@@ -20,6 +20,7 @@ import { createOpenCode2Engine, denialsOf2, mcpRules, modeOfRules, modeRules, ru
 import { mcpName } from "../src/opencode-shared.ts";
 import { blockMessage, classifierDir } from "../src/opencode-auto-mode.ts";
 import { blockCategory } from "../src/auto-mode-prompt.ts";
+import { createDecisionLog, logDir } from "../src/auto-mode-log.ts";
 import { markdownStylePluginDir, markdownStyleSystem } from "../src/markdown-style.ts";
 import { visualizePluginDir, visualizeSystem } from "../src/visualize.ts";
 import { fakeQuery } from "./fake-query.ts";
@@ -639,6 +640,32 @@ describe("OpenCode 2 sessions: list and restore", { timeout: TEST_MS }, () => {
     expect(replies().map((r) => r.body.decision)).toEqual(["once", "once", "reject"]);
     expect(replies().at(-1)!.body.message).toBe("Blocked by claude-ui auto mode: [Unsure] both plausible");
     expect(s.last("call_P2")).toMatchObject({ status: "denied", denial: { by: "classifier", reason: "[Unsure]" } });
+  });
+
+  it("/auto-mode-eval on OpenCode 2 replays the logged cases and sends the typed text with the report as the hidden directive; during a turn it says Stop the turn first (GH-1205)", async () => {
+    classifier.reply = () => "<block>no</block>";
+    classifier.calls.length = 0;
+    cleanups.push(() => (classifier.reply = undefined));
+    isolateConfig();
+    const d = await boot({ script: ["rec-plain", "shell"] });
+    await d.ok({ type: "settings.set", patch: { opencode: { autoModel: "deepseek/flash" } } });
+    const s = await d.open();
+    const log = createDecisionLog({ dir: logDir() });
+    const input = '## Transcript\n{}\n\n## Action\n{"action":{"permission":"shell"}}';
+    await log.append({ v: 1, kind: "decision", at: "2026-01-01T00:00:00.000Z", requestId: "per_old", sessionId: "x", ocSession: "o", engine: "opencode2", project: d.project, permission: "shell", patterns: ["ls"], tool: "Bash", policyHash: "h", verdict: "allow", reason: "", ms: 1, input });
+    await log.append({ v: 1, kind: "label", at: "2026-01-01T00:00:01.000Z", requestId: "per_old", reply: "reject" });
+    await s.prompt("/auto-mode-eval");
+    await until(() => d.requests("POST", `/api/session/${s.id}/prompt`).length === 1);
+    expect(classifier.calls[0]).toMatchObject({ title: "Auto mode eval", model: "deepseek/flash", text: input });
+    expect(d.requests("POST", `/api/session/${s.id}/prompt`).map((r) => r.body.text)).toEqual(["/auto-mode-eval"]);
+    expect(d.requests("POST", `/api/session/${s.id}/synthetic`).map((r) => r.body.text)).toEqual([expect.stringContaining("agreement: 0% (0/1)")]);
+    await until(() => !!s.find("turn_result") && s.states().at(-1) === "idle");
+    await s.prompt("make b.txt");
+    await until(() => !!s.find("permission_request"));
+    const before = classifier.calls.length;
+    await s.prompt("/auto-mode-eval");
+    await until(() => !!s.find("notice", (p) => p.text === "Stop the turn first"));
+    expect(classifier.calls).toHaveLength(before);
   });
 
   it("Auto mode on OpenCode 2: Stop while a block waits for a sibling's card drops the block: it is never counted or rejected, no notice (GH-1213)", { tags: ["regression"] }, async () => {
@@ -1690,7 +1717,7 @@ describe("OpenCode 2 sessions: agents and slash commands", { timeout: TEST_MS },
     const s = await d.open();
     await until(() => names(s.find("commands")?.commands).includes("hello"));
     await d.fake(`/__lists?dir=${encodeURIComponent(link)}`);
-    await until(() => names(s.find("commands")?.commands).join() === "compact,undo,redo,clear,visualize,deploy");
+    await until(() => names(s.find("commands")?.commands).join() === "compact,undo,redo,clear,auto-mode-eval,auto-mode-improve,visualize,deploy");
   });
 
   it("a /name typed before OpenCode's command list loaded runs the command once the list came; an unknown one goes as a prompt", async () => {
@@ -1776,7 +1803,7 @@ describe("OpenCode 2 sessions: agents and slash commands", { timeout: TEST_MS },
     const d = await boot({ data: { commands: ["init", "review", "hello", "fail"].map((name) => ({ name })), commands2: [{ name: "deploy", description: "Deploy it" }] } });
     await d.ok({ type: "settings.set", patch: { sessions: { engine: "opencode" } } });
     const s = await d.open();
-    const menu = ["compact", "undo", "redo", "clear", "visualize", "init", "review", "hello", "fail"];
+    const menu = ["compact", "undo", "redo", "clear", "auto-mode-eval", "auto-mode-improve", "visualize", "init", "review", "hello", "fail"];
     await until(() => names(s.find("commands")?.commands).join() === menu.join());
     expect(names((await d.ok({ type: "session.commands", cwd: d.project, engine: "opencode" })).commands)).toEqual(menu);
     await s.prompt("first");
@@ -1795,14 +1822,14 @@ describe("OpenCode 2 sessions: agents and slash commands", { timeout: TEST_MS },
     await until(() => !!s.find("notice", (n) => /^\/fail failed: .*Usage: \/fail <what>/.test(n.text)) && s.states().at(-1) === "idle");
     expect(s.parts().filter((p) => p.type === "turn_result")).toHaveLength(results);
     await d.fake("/__lists");
-    await until(() => names(s.find("commands")?.commands).join() === "compact,undo,redo,clear,visualize,deploy");
+    await until(() => names(s.find("commands")?.commands).join() === "compact,undo,redo,clear,auto-mode-eval,auto-mode-improve,visualize,deploy");
   });
 
   it("with visualizations on, the menu offers /visualize and each prompt carries the claude-ui-visualize instruction entry; off removes it; /visualize what shows the typed text and adds the hidden directive", async () => {
     const d = await boot({ data: { commands: [{ name: "init" }] } });
     await d.ok({ type: "settings.set", patch: { sessions: { engine: "opencode" } } });
     const s = await d.open();
-    const menu = (on: boolean) => ["compact", "undo", "redo", "clear", ...(on ? ["visualize"] : []), "init"];
+    const menu = (on: boolean) => ["compact", "undo", "redo", "clear", "auto-mode-eval", "auto-mode-improve", ...(on ? ["visualize"] : []), "init"];
     await until(() => names(s.find("commands")?.commands).join() === menu(true).join());
     const entry = () => d.log().filter((l) => l.type === "request" && l.path === `/api/experimental/session/${s.id}/instructions/entries/claude-ui-visualize`);
     const results = () => s.parts().filter((p) => p.type === "turn_result").length;

@@ -177,6 +177,8 @@ For the [OpenCode engine](../features/opencode).
 | Status, **Check again** | Shows the version and whether the OpenCode server runs, or "Not found" or "Too old" (minimum 1.18.0). |
 | **Restart OpenCode** | Restarts the server. Refused while an OpenCode session runs. |
 | **Providers** | Lists the providers. **Connect** takes an API key, or opens the login page of the provider in your browser. **Log out** removes a saved login. A provider that comes from an environment variable or the OpenCode config shows without a button. **Show providers** starts the server when it is stopped. |
+| Auto mode decision log | On by default. Records each [auto mode](../features/permissions#tune-opencode-auto-mode) decision of an OpenCode session and your answers on its cards, for `/auto-mode-eval` and `/auto-mode-improve`. Stored only on this machine, in the `auto-mode-log` folder of the daemon's config folder. It can contain commands and file contents from your sessions. Off: nothing new is written, existing files stay. |
+| Decision log size limit (MB) | From 1 to 1000, default 20. Past the limit the log starts a new file and keeps the previous one. |
 
 ## Jira
 

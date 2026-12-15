@@ -104,6 +104,8 @@ export const SECTIONS = {
       { sec: "opencode", key: "autoBlock", kind: "list" },
       { sec: "opencode", key: "autoEnvironment", kind: "list" },
       { sec: "opencode", key: "autoReplaceDefaults", kind: "switch" },
+      { sec: "opencode", key: "autoModeLog", kind: "switch" },
+      { sec: "opencode", key: "autoModeLogMaxMB", kind: "number", min: 1, max: 1000 },
     ],
     advanced: [
       { sec: "opencode", key: "autoSkipPermissions", kind: "list" },
