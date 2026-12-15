@@ -409,6 +409,8 @@
           {@render daemonSection(SECTIONS.chrome)}
           <!-- An older daemon has no `opencode` settings: no section. -->
           {#if settings.opencode}<OpenCodeSection opencode={settings.opencode} {saving} {save} {request} onProviders={() => onProvidersChanged?.("opencode")} />{/if}
+          <!-- An older daemon has no Auto mode options: no block. -->
+          {#if settings.opencode?.autoUnsure !== undefined}{@render daemonSection(SECTIONS.openCodeAutoMode)}{/if}
         {:else}
           {@render loading()}
         {/if}

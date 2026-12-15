@@ -6,7 +6,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { inlineNoticeText, inlineOrphan, agentMentions, capabilitiesFromSupport, gapReason, permissionModesFor, type ConfigCapabilities, type Effort, type EffortLevel, type EngineCapabilities, type ModelInfo, type Part, type PermissionMode, type PermissionUpdate, type Question, type RewindMode, type RewindPreview, type SlashCommand, type SupportTable } from "@claude-ui/protocol";
 import { ASIDE_NO_EDIT } from "./aside.ts";
-import { AutoMode, BlockHold, blockMessage, blockReason, classifierDir, type AutoVerdict } from "./opencode-auto-mode.ts";
+import { AutoMode, BlockHold, blockMessage, blockReason, classifierDir, DEFAULT_OPTIONS, type AutoOptions, type AutoVerdict } from "./opencode-auto-mode.ts";
 import { readProjectInstructions } from "./auto-mode-instructions.ts";
 import type { OneShotRequest } from "./opencode-oneshot.ts";
 import { DeniedRetryError, NO_AUTO_MODE } from "./denied-retry.ts";
@@ -331,6 +331,7 @@ class OpenCodeSession implements EngineSession {
   private readonly auto = new AutoMode({
     transcript: () => this.session.transcript(),
     model: () => this.engine.autoModel?.() || this.ownModel(),
+    options: () => this.engine.autoOptions?.() ?? DEFAULT_OPTIONS,
     oneShot: (r) => (this.engine.oneShot ? this.engine.oneShot(r) : Promise.reject(new Error("no classifier call on this OpenCode"))),
     cwd: classifierDir,
     instructions: () => readProjectInstructions(this.session.cwd),
@@ -1585,7 +1586,7 @@ class OpenCodeSession implements EngineSession {
       at: Date.now(),
     };
     // Auto mode (GH-1195): a classifier model decides; worker_start and the claude-ui tools that ask keep their cards (the user's gate, their side effects).
-    if (this.permissionMode === "auto" && !isDaemonCardTool(tool) && !this.auto.stopped()) return void this.autoDecide(e, part, { tool, input, callId: e.tool?.callID });
+    if (this.permissionMode === "auto" && !isDaemonCardTool(tool) && !this.auto.stopped() && this.auto.decides(e.permission)) return void this.autoDecide(e, part, { tool, input, callId: e.tool?.callID });
     this.showCard(e.id, part, tool, input);
   }
 
@@ -1617,7 +1618,7 @@ class OpenCodeSession implements EngineSession {
     if (verdict.kind === "allow") return this.answerPermission(e.id, { kind: "allow", decision: "allow" }); // no note: an allowed call looks like any other
     if (verdict.kind === "block") {
       // OpenCode rejects every pending ask of the session with one reject: the block waits until its siblings are answered (GH-1213).
-      this.hold.hold(e.id, e.sessionID, (first) => this.carryBlock(e, part, c, verdict.category, first));
+      this.hold.hold(e.id, e.sessionID, (first) => this.carryBlock(e, part, c, verdict, first));
       return void this.releaseHeld(e.sessionID);
     }
     this.showCard(e.id, part, c.tool, c.input, part.title?.startsWith("Background") ? `${part.title}. ${verdict.title}` : verdict.title);
@@ -1629,14 +1630,14 @@ class OpenCodeSession implements EngineSession {
   }
 
   /** A held block's turn: the denial note, the count, the reject. A later block of one release has no reply of its own to wait for: OpenCode's cascade settled it. */
-  private async carryBlock(e: PermissionAsked, part: Part & { type: "permission_request" }, c: { tool: string; input: Record<string, unknown>; callId?: string }, category: Extract<AutoVerdict, { kind: "block" }>["category"], first: boolean) {
+  private async carryBlock(e: PermissionAsked, part: Part & { type: "permission_request" }, c: { tool: string; input: Record<string, unknown>; callId?: string }, verdict: Extract<AutoVerdict, { kind: "block" }>, first: boolean) {
     if (!this.reqs.has(e.id)) return; // settled elsewhere meanwhile
     // The user left Auto mode during the hold: the verdict is no longer theirs to act on, the card decides.
     if (this.permissionMode !== "auto") return this.showCard(e.id, part, c.tool, c.input);
-    const card = c.callId && this.mapper.annotate(c.callId, { denial: { by: "classifier", reason: blockReason(category) } });
+    const card = c.callId && this.mapper.annotate(c.callId, { denial: { by: "classifier", reason: blockReason(verdict.category) } });
     if (card) this.session.emit(card);
     this.auto.blocked();
-    await this.answerPermission(e.id, { kind: "deny", message: blockMessage(category) }, !first);
+    await this.answerPermission(e.id, { kind: "deny", message: blockMessage(verdict.category, verdict.reason) }, !first);
   }
 
   private askQuestion(e: QuestionAsked) {
@@ -1921,6 +1922,8 @@ class OpenCodeEngineImpl implements Engine {
     readonly oneShot?: (r: OneShotRequest) => Promise<string>,
     /** Setting `opencode.autoModel`: the classifier's `provider/model`, "" = the session's own. */
     readonly autoModel?: () => string,
+    /** Settings `opencode.auto*` (GH-1234): the Auto mode policy and scope options, read at each ask. */
+    readonly autoOptions?: () => AutoOptions,
   ) {}
 
   /** OpenCode's snapshot store: the data folder, and `projectID` and `worktree` per folder (cached; a failed read is not). */
@@ -2155,4 +2158,4 @@ class OpenCodeEngineImpl implements Engine {
 /** The daemon's `/opencode-mcp` route (server.ts): its URL (undefined while the daemon does not listen), the bearer token of a session (made on first use), dropped at close. */
 export type OpenCodeMcpRoute = { url: () => string | undefined; token: (id: string, server: McpServerKey) => string; drop: (id: string) => void };
 export type OpenCodeEngine = OpenCodeEngineImpl;
-export const createOpenCodeEngine = (server: OpenCodeServer, o: { onTitle?: (id: string, title: string) => void; mcp?: OpenCodeMcpRoute; visualizeOn?: () => boolean; onFork?: (forkId: string, link: { sessionId: string; callId: string; prefix: number }) => void; forksOf?: (id: string) => ForkLink[]; onInline?: (inlineId: string, link: { sessionId: string; callId: string; denied?: string[] }) => void; inlinesOf?: (id: string) => InlineLink[]; oneShot?: (r: OneShotRequest) => Promise<string>; autoModel?: () => string } = {}): OpenCodeEngine => new OpenCodeEngineImpl(server, o.onTitle, o.mcp, o.visualizeOn, o.onFork, o.forksOf, o.onInline, o.inlinesOf, o.oneShot, o.autoModel);
+export const createOpenCodeEngine = (server: OpenCodeServer, o: { onTitle?: (id: string, title: string) => void; mcp?: OpenCodeMcpRoute; visualizeOn?: () => boolean; onFork?: (forkId: string, link: { sessionId: string; callId: string; prefix: number }) => void; forksOf?: (id: string) => ForkLink[]; onInline?: (inlineId: string, link: { sessionId: string; callId: string; denied?: string[] }) => void; inlinesOf?: (id: string) => InlineLink[]; oneShot?: (r: OneShotRequest) => Promise<string>; autoModel?: () => string; autoOptions?: () => AutoOptions } = {}): OpenCodeEngine => new OpenCodeEngineImpl(server, o.onTitle, o.mcp, o.visualizeOn, o.onFork, o.forksOf, o.onInline, o.inlinesOf, o.oneShot, o.autoModel, o.autoOptions);

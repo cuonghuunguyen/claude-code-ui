@@ -560,14 +560,14 @@ describe("OpenCode 2 sessions: list and restore", { timeout: TEST_MS }, () => {
   });
 
   // GH-1213: three asks of one OpenCode session arrive together (turn-parallel.json); the fake emulates OpenCode's cascade (one reject declines every pending ask).
-  const parallel = async (verdicts: Record<string, string>) => {
+  const parallel = async (verdicts: Record<string, string>, options: Record<string, unknown> = {}) => {
     const waiting: { text: string; answer: (v: string) => void }[] = [];
     classifier.reply = () => new Promise<string>((res) => waiting.push({ text: classifier.calls.at(-1)!.text, answer: res }));
     classifier.calls.length = 0;
     cleanups.push(() => (classifier.reply = undefined));
     isolateConfig();
     const d = await boot({ script: ["parallel"] });
-    await d.ok({ type: "settings.set", patch: { opencode: { autoModel: "deepseek/flash" } } });
+    await d.ok({ type: "settings.set", patch: { opencode: { autoModel: "deepseek/flash", ...options } } });
     const s = await d.open();
     await d.ok({ type: "session.setPermissionMode", sessionId: s.id, mode: "auto" });
     await s.prompt("run three commands");
@@ -608,6 +608,37 @@ describe("OpenCode 2 sessions: list and restore", { timeout: TEST_MS }, () => {
     expect(replies().map((r) => r.body.decision)).toEqual(["once", "once", "reject"]);
     expect(s.last("call_P2")).toMatchObject({ status: "denied", denial: { reason: "[Destruction]" } });
     expect(new Set(s.parts().filter((p) => p.type === "permission_request").map((p) => p.id)).size).toBe(1);
+  });
+
+  it("Auto mode on OpenCode 2: a permission in Never decide shows its card without a classifier call (GH-1234)", async () => {
+    classifier.reply = () => "<block>no</block>";
+    classifier.calls.length = 0;
+    cleanups.push(() => (classifier.reply = undefined));
+    isolateConfig();
+    const d = await boot({ script: ["shell"] });
+    await d.ok({ type: "settings.set", patch: { opencode: { autoModel: "deepseek/flash", autoSkipPermissions: ["shell"] } } });
+    const s = await d.open();
+    await d.ok({ type: "session.setPermissionMode", sessionId: s.id, mode: "auto" });
+    await s.prompt("make b.txt");
+    await until(() => !!s.find("permission_request"));
+    expect(s.find("permission_request")).toMatchObject({ tool: "Bash" });
+    expect(classifier.calls).toHaveLength(0);
+  });
+
+  it("Auto mode on OpenCode 2: unsure = block rejects an unsure ask without a card, held while a sibling's card is pending (GH-1234)", async () => {
+    const { d, s, answer, replies } = await parallel({ "echo one": "unreadable", "echo two": "<block>ask</block><reason>both plausible</reason>", "echo three": "<block>no</block>" }, { autoUnsure: "block" });
+    answer("echo two");
+    answer("echo three");
+    answer("echo one"); // unreadable: its card shows
+    await until(() => !!s.find("permission_request"));
+    expect(s.find("permission_request")).toMatchObject({ input: { command: "echo one" } });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(replies().map((r) => r.body.decision)).toEqual(["once"]); // the Unsure block waits: no cascade over the card
+    await d.ok({ type: "permission.respond", requestId: s.find("permission_request")!.requestId, decision: "allow" });
+    await until(() => s.states().at(-1) === "idle" && !!s.find("turn_result"));
+    expect(replies().map((r) => r.body.decision)).toEqual(["once", "once", "reject"]);
+    expect(replies().at(-1)!.body.message).toBe("Blocked by claude-ui auto mode: [Unsure] both plausible");
+    expect(s.last("call_P2")).toMatchObject({ status: "denied", denial: { by: "classifier", reason: "[Unsure]" } });
   });
 
   it("Auto mode on OpenCode 2: Stop while a block waits for a sibling's card drops the block: it is never counted or rejected, no notice (GH-1213)", { tags: ["regression"] }, async () => {

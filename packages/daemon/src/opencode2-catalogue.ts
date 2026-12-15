@@ -1,5 +1,6 @@
 // The OpenCode 2 adapter's catalogue (ADR 0015): creates, lists and restores sessions of the daemon's OpenCode 2 server through `@opencode/client`.
 // Create, list, restore, models, rename, archive, delete, the Aside fork, agents and the slash commands (the daemon's and OpenCode's).
+import { autoOptionsOf } from "./opencode-auto-mode.ts";
 import { existsSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { EFFORTS, type PermissionMode, type SessionListItem } from "@claude-ui/protocol";
@@ -52,6 +53,7 @@ export function createOpenCode2Catalogue(ctx: CatalogueContext, o: OpenCode2Cata
     onInline: (id, inlineOf) => ctx.saveSettings(() => settings.set(id, { inlineOf })),
     inlinesOf,
     autoModel: () => appSettings.get().opencode.autoModel,
+    autoOptions: () => autoOptionsOf(appSettings.get().opencode),
   });
   /** A config change saved while a session runs: the reload waits for idle (folder-reload.ts). Nothing to reload while the server is down. */
   const reloads = createFolderReloads({ all: true, reload: async (_cwd, folders) => !server.running() || engine.reloadLocations(folders), changed: (kind, cwd) => ctx.broadcast({ type: "config.changed", kind, cwd }) });

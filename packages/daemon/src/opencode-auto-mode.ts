@@ -6,17 +6,33 @@ import { join } from "node:path";
 import { configDir } from "./token.ts";
 import type { OneShotRequest } from "./opencode-oneshot.ts";
 import { createLimits } from "./auto-mode-limits.ts";
-import { blockCategory, buildPolicyPrompt, parseVerdict, renderInput, type BlockCategory } from "./auto-mode-prompt.ts";
+import { blockCategory, buildPolicyPrompt, DEFAULT_POLICY, isCustomCategory, parseVerdict, renderInput, UNSURE_CATEGORY, type AutoPolicy, type BlockCategory } from "./auto-mode-prompt.ts";
+import type { Settings } from "@claude-ui/protocol";
 import { actionRecord, encodeTranscript, type TranscriptPart } from "./auto-mode-transcript.ts";
 
 /** One permission ask: `ocSession` = OpenCode's session it came from (a subagent's has its own), `tool` and `input` as the card shows them. */
 export type AutoAsk = { requestId: string; ocSession: string; permission: string; patterns: string[]; tool: string; input: unknown };
 /** `allow`: nothing else. `block`: the default block category the classifier named. `ask`: the user decides; `title` says why the card shows. */
-export type AutoVerdict = { kind: "allow" } | { kind: "block"; category: BlockCategory } | { kind: "ask"; title: string };
+export type AutoVerdict = { kind: "allow" } | { kind: "block"; category: BlockCategory; /** The classifier's own reason (an Unsure block only). */ reason?: string } | { kind: "ask"; title: string };
 
-/** What the agent reads when its call is blocked, and the denial note on the card. */
-export const blockMessage = (c: BlockCategory) => `Blocked by claude-ui auto mode: [${c.name}] ${c.rule}`;
-export const blockReason = (c: BlockCategory) => `[${c.name}]`;
+/** The user's auto mode options (GH-1234): the policy plus which permission names are decided at all. */
+export type AutoOptions = AutoPolicy & { skip: string[]; only: string[] };
+export const DEFAULT_OPTIONS: AutoOptions = { ...DEFAULT_POLICY, skip: [], only: [] };
+/** From the stored settings; an older settings object lacks the fields: each missing one is its default. */
+export const autoOptionsOf = (o: Partial<Settings["opencode"]> | undefined): AutoOptions => ({
+  allow: o?.autoAllow ?? [],
+  block: o?.autoBlock ?? [],
+  environment: o?.autoEnvironment ?? [],
+  replaceDefaults: o?.autoReplaceDefaults ?? false,
+  unsure: o?.autoUnsure === "block" ? "block" : "ask",
+  skip: o?.autoSkipPermissions ?? [],
+  only: o?.autoOnlyPermissions ?? [],
+});
+
+/** What the agent reads when its call is blocked. `reason`: the classifier's, shown instead of the rule (Unsure). */
+export const blockMessage = (c: BlockCategory, reason?: string) => `Blocked by claude-ui auto mode: [${c.name}] ${reason || c.rule}`;
+/** The denial note on the card; a user's rule is cut, the agent reads it whole. */
+export const blockReason = (c: BlockCategory) => (isCustomCategory(c) ? `[${c.name}: ${c.rule.length > 80 ? `${c.rule.slice(0, 80)}…` : c.rule}]` : `[${c.name}]`);
 
 /**
  * Blocks held until no other ask of their OpenCode session is pending (GH-1213). One OpenCode reject rejects every pending ask of the session (OpenCode 1
@@ -80,6 +96,8 @@ export type AutoDeps = {
   cwd: () => string | undefined;
   /** The project's instruction block for the classifier (`readProjectInstructions`); read once, at the session's start: later edits do not reach the classifier. */
   instructions?: () => string;
+  /** The user's options, read at each ask (settings `opencode.auto*`); undefined = the defaults. */
+  options?: () => AutoOptions;
   /** The classifier call's time; default 60 s. The run gets 10 s more before it is dropped whatever it does. */
   timeoutMs?: number;
   /** A block crossed a limit (3 in a row, 20 in all): the caller says so once. */
@@ -131,6 +149,19 @@ export class AutoMode {
     return this.snap;
   }
 
+  /** False for a permission name the user keeps out of auto mode (`skip`, or not in `only`): its ask shows the card. */
+  decides(permission: string): boolean {
+    const o = this.options();
+    return !o.skip.includes(permission) && (!o.only.length || o.only.includes(permission));
+  }
+  private options(): AutoOptions {
+    try {
+      return this.deps.options?.() ?? DEFAULT_OPTIONS;
+    } catch {
+      return DEFAULT_OPTIONS;
+    }
+  }
+
   /** Too many blocks: auto mode no longer decides for this session. */
   stopped = () => this.limits.isStopped(SESSION);
   /** Picking Auto mode again starts the counts over. */
@@ -158,18 +189,20 @@ export class AutoMode {
     let timedOut = false;
     const timer = setTimeout(() => ((timedOut = true), abort.abort()), ms);
     let hard: ReturnType<typeof setTimeout> | undefined;
+    const policy = this.options();
     try {
       const text = renderInput({ transcript: encodeTranscript(this.deps.transcript()), action: actionRecord(ask), instructions: this.snapshot() });
       const reply = await Promise.race([
-        this.deps.oneShot({ cwd, model, title: "Auto mode", tag: "auto-mode", system: buildPolicyPrompt(), text, signal: abort.signal }),
+        this.deps.oneShot({ cwd, model, title: "Auto mode", tag: "auto-mode", system: buildPolicyPrompt(policy), text, signal: abort.signal }),
         new Promise<never>((_, reject) => (hard = setTimeout(() => reject(new Error("timed out")), ms + GRACE_MS))),
       ]);
       const v = parseVerdict(reply);
       if (v.decision === "no") return (this.limits.recordAllow(SESSION), { kind: "allow" });
       if (v.decision === "yes") {
-        const category = blockCategory(v.category);
+        const category = blockCategory(v.category, policy);
         return category ? { kind: "block", category } : unsure("its block named no known category");
       }
+      if (v.decision === "ask" && policy.unsure === "block") return { kind: "block", category: UNSURE_CATEGORY, reason: v.reason || undefined };
       if (v.decision === "ask") return { kind: "ask", title: `Auto mode is unsure: ${v.reason || "no reason given"}` };
       return unsure("its answer was not readable");
     } catch (err) {

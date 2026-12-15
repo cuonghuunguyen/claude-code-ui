@@ -6,7 +6,7 @@ import { marksOk } from "./back-marks.ts";
 import { discussionsOk, sanitizeDiscussions } from "./discussions.ts";
 import { COLD_CACHE_COMPACT_MODES, EFFORTS, ENGINES, parseEditorCommand, PROJECT_OVERRIDES_SIDES_MAX, APP_ICON_MAX, COMMIT_INSTRUCTION_MAX, AUTO_REPOSITORY_DETECTION, DEFAULT_BRANCH_TEMPLATE, jiraUrlProblem, JIRA_HTTPS_RULE, LABEL_EMOJI_MAX, LABEL_ENTRIES_MAX, LABEL_ICON_MAX, LABEL_NAME_MAX, SESSION_MODES, WORKER_MODES, type BackMark, type Discussion, type LastUsed, type ProjectOverrides, type Settings, type SettingsPatch } from "@claude-ui/protocol";
 
-export const DEFAULTS: Settings = { orchestration: { enabled: false, workerCap: 4, workerMode: "coordinator", workerNotifications: true, closeFinished: true }, sessions: { defaultMode: "auto", engine: "claude", coldCacheCompact: "always" }, opencode: { path: "", autoModel: "" }, usageLimit: { autoContinue: true }, focus: { nextForYou: false }, notifications: { desktop: true }, power: { keepAwake: false }, performance: { monitor: true }, chrome: { enabled: false }, chat: { visualize: true }, terminalAccess: { enabled: true }, inlineTask: { enabled: true, model: "haiku", openCodeModel: "" }, fork: { enabled: true }, claude: { account: "" }, history: { enabled: true, exclude: ["**/node_modules/**", "**/.git/**"] }, jira: { url: "", email: "", template: DEFAULT_BRANCH_TEMPLATE, jql: "" }, git: { autoRepositoryDetection: true, repositoryScanIgnoredFolders: ["node_modules"], scanRepositories: [], ignoredRepositories: [], detectSubmodules: true, ignoreSubmodules: false, commitMessageInstruction: "", commitMessageInstructions: {}, commitMessageWarm: false, commitMessageEngine: "claude", commitMessageModel: "haiku", commitMessageOpenCodeModel: "" }, launcher: { port: 4280, roots: [], tailscale: false, lan: false, allowBypass: false, updateCheck: true, osNotify: true, open: true }, labels: { projects: {}, sides: {} }, projects: { overrides: {}, lastUsed: {} }, editor: { command: "", name: "" }, back: { marks: {} }, discussion: { byOwner: {} }, app: { icon: "", name: "" } };
+export const DEFAULTS: Settings = { orchestration: { enabled: false, workerCap: 4, workerMode: "coordinator", workerNotifications: true, closeFinished: true }, sessions: { defaultMode: "auto", engine: "claude", coldCacheCompact: "always" }, opencode: { path: "", autoModel: "", autoAllow: [], autoBlock: [], autoEnvironment: [], autoReplaceDefaults: false, autoSkipPermissions: [], autoOnlyPermissions: [], autoUnsure: "ask" }, usageLimit: { autoContinue: true }, focus: { nextForYou: false }, notifications: { desktop: true }, power: { keepAwake: false }, performance: { monitor: true }, chrome: { enabled: false }, chat: { visualize: true }, terminalAccess: { enabled: true }, inlineTask: { enabled: true, model: "haiku", openCodeModel: "" }, fork: { enabled: true }, claude: { account: "" }, history: { enabled: true, exclude: ["**/node_modules/**", "**/.git/**"] }, jira: { url: "", email: "", template: DEFAULT_BRANCH_TEMPLATE, jql: "" }, git: { autoRepositoryDetection: true, repositoryScanIgnoredFolders: ["node_modules"], scanRepositories: [], ignoredRepositories: [], detectSubmodules: true, ignoreSubmodules: false, commitMessageInstruction: "", commitMessageInstructions: {}, commitMessageWarm: false, commitMessageEngine: "claude", commitMessageModel: "haiku", commitMessageOpenCodeModel: "" }, launcher: { port: 4280, roots: [], tailscale: false, lan: false, allowBypass: false, updateCheck: true, osNotify: true, open: true }, labels: { projects: {}, sides: {} }, projects: { overrides: {}, lastUsed: {} }, editor: { command: "", name: "" }, back: { marks: {} }, discussion: { byOwner: {} }, app: { icon: "", name: "" } };
 
 /**
  * `patch`: a stricter rule for a new value only; a stored value that fails it is kept (and refused at use), never emptied.
@@ -29,6 +29,17 @@ const strings = (label: string, item: (s: string) => boolean = () => true, rule 
   valid: (v) => Array.isArray(v) && v.length <= 50 && v.every((s) => typeof s === "string" && s.length >= 1 && s.length <= 260 && !s.includes("\0") && item(s)),
   label,
   rule,
+});
+/** Auto mode rule bullets: at most 50 of 1..1000 characters, no control character (a rule must not open a prompt heading). */
+const rules = (label: string): Check => ({
+  valid: (v) => Array.isArray(v) && v.length <= 50 && v.every((s) => typeof s === "string" && s.length >= 1 && s.length <= 1000 && !/[\0-\x1f\x7f]/.test(s)),
+  label,
+  rule: "at most 50 rules of at most 1000 characters on one line",
+});
+const permissionNames = (label: string): Check => ({
+  valid: (v) => Array.isArray(v) && v.length <= 50 && v.every((s) => typeof s === "string" && s.length >= 1 && s.length <= 100 && !/[\s\0-\x1f\x7f]/.test(s)),
+  label,
+  rule: "at most 50 permission names of at most 100 characters without spaces",
 });
 const relativeEntry = (s: string) => !/^([\\/]|[A-Za-z]:)/.test(s) && s.split(/[\\/]/).every((seg) => seg !== ".." && seg.toLowerCase() !== ".git") && s.split(/[\\/]/).some((seg) => seg !== "" && seg !== ".");
 export const DATA_ICON = /^data:image\/(png|webp|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/;
@@ -153,7 +164,14 @@ const CHECKS: { [S in keyof Settings]: { [K in keyof Settings[S]]: Check } } = {
     coldCacheCompact: { valid: (v) => (COLD_CACHE_COMPACT_MODES as readonly unknown[]).includes(v), label: "Quick compact on a cold cache", rule: `one of ${COLD_CACHE_COMPACT_MODES.join(", ")}` },
   },
   opencode: { path: { valid: (v) => typeof v === "string" && v.length <= 1000 && !v.includes("\0") && (v === "" || isAbsolute(v)), label: "OpenCode binary path", rule: "empty (find opencode on PATH) or an absolute path" },
-    autoModel: { valid: (v) => typeof v === "string" && v.length <= 200 && !/[\0-\x1f]/.test(v) && (v === "" || /^[^/\s]+\/\S+$/.test(v)), label: "Auto mode classifier model", rule: "empty or provider/model of at most 200 characters" } },
+    autoModel: { valid: (v) => typeof v === "string" && v.length <= 200 && !/[\0-\x1f]/.test(v) && (v === "" || /^[^/\s]+\/\S+$/.test(v)), label: "Auto mode classifier model", rule: "empty or provider/model of at most 200 characters" },
+    autoAllow: rules("Auto mode allow rules"),
+    autoBlock: rules("Auto mode block rules"),
+    autoEnvironment: rules("Auto mode environment"),
+    autoReplaceDefaults: bool("Auto mode replaces the default rules"),
+    autoSkipPermissions: permissionNames("Auto mode never decides"),
+    autoOnlyPermissions: permissionNames("Auto mode decides only"),
+    autoUnsure: { valid: (v) => v === "ask" || v === "block", label: "Auto mode when unsure", rule: "ask or block" } },
   usageLimit: { autoContinue: bool("Continue automatically after a usage limit resets") },
   focus: { nextForYou: bool("Next for you suggestions on the Focus page") },
   notifications: { desktop: bool("Desktop notifications") },
