@@ -16,7 +16,7 @@ Arguments: `$ARGUMENTS`
 4. Build: `npm run build -w claude-code-ui`.
 5. Restart detached:
    - Daemon pid = `pid` in `~/.config/claude-ui/daemon.json`. Launcher pid = its parent (`ps -o ppid= -p <pid>`) when that process's args contain `claude-ui`.
-   - Start args: `$ARGUMENTS` minus `--no-restart` when given; else the launcher's args after `.../claude-ui` (`ps -o args= -p <launcher>`); else none. Add `--no-open`.
+   - Start args (default: the same params as the running daemon): `$ARGUMENTS` minus `--no-restart` when given; else the launcher's args after `.../claude-ui` (`ps -o args= -p <launcher>`); no launcher: the daemon's own args after `.../cli.js` (`ps -o args= -p <daemon>`); no running daemon: none. Add `--no-open`.
    - This session runs inside that daemon: the restart kills it. So before the restart, send the user the summary of steps 1-4 and the start args. Then run ONE Bash command as the last action of the turn, filled with the pids and args:
 
      ```sh
