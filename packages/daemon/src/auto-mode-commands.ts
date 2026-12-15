@@ -19,7 +19,7 @@ export const matchAutoModeCommand = (text: string): AutoModeCommand | undefined 
   return m ? { name: m[1] as "eval" | "improve", args: m[2] ?? "" } : undefined;
 };
 
-export const evalDirective = (report: string) => `Show this auto-mode eval report to the user as is (do not reformat it or repeat the table), then at most two sentences on what it implies. Call no tools.\n\n${report}`;
+export const evalDirective = (report: string) => `Show this auto-mode eval report to the user as is (do not reformat it or repeat the table), then at most two sentences on what it implies. The decisions in it were made by a separate classifier, not by you: refer to it as "the classifier". Call no tools.\n\n${report}`;
 
 const CALL_MS = 60_000;
 
