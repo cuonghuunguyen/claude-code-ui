@@ -95,6 +95,7 @@ export function createDocks(app: App): DocksSlice {
       if (p === "terminal") app.term.termCarry = carry;
       return app.paneTab.openPaneTab(ref, focus);
     }
+    if (to === "popup") return void saveLayout(movePane(layout, p, "popup"));
     leaveMain(p);
     const n = movePane(layout, p, to, before);
     if (n !== layout) saveLayout(n);

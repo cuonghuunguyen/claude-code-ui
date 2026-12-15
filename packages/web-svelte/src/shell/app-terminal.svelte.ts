@@ -2,7 +2,7 @@
 // (App.tsx 431, 2537-2578 (terminal part), 2579-2636 (termHome, termKeep, termMounted), 2637-2687, 2946-2969, 3236-3240, 3588-3615, 3708-3718).
 import { pre } from "./app-pre.svelte.ts";
 import type { TerminalListResult } from "@claude-ui/protocol";
-import { paneLabel, areaOf, loadPaneTabs, type DockArea } from "@web/layout.ts";
+import { paneLabel, loadPaneTabs, type DockArea } from "@web/layout.ts";
 import { kindOf, ownerOf, paneTabFor } from "@web/pane-ref.ts";
 import { t } from "@/lib/runes/i18n.svelte";
 import type { App, TermSlice } from "./app-types.ts";
@@ -70,9 +70,9 @@ export function createTerm(app: App): TermSlice {
   };
 
   // The terminal stays mounted (hidden) while another pane of its open area is selected, so switching tabs keeps it as it was.
-  const termHome = $derived(areaOf(app.panels.layout, "terminal"));
-  const termDock = $derived(termHome as DockArea); // only read where termHome is not "main"
-  const termAreaOpen = $derived(app.ws.lg && termHome !== "main" && (termDock === "side" ? app.panels.sideShown : app.panels.bottomShown));
+  const termHome = $derived(app.panels.homeOf("terminal"));
+  const termDock = $derived<DockArea>(termHome === "side" ? "side" : "bottom"); // only read where termHome is a dock area
+  const termAreaOpen = $derived(app.ws.lg && (termHome === "side" || termHome === "bottom") && (termDock === "side" ? app.panels.sideShown : app.panels.bottomShown));
   // `termKeep`: it has shown and its area has stayed open since; it resets when the area hides, so hiding unmounts it.
   const termShows = $derived(app.panels.shows("terminal"));
   let termKeep = $state(false);

@@ -7,8 +7,8 @@ export type AddonPaneId = `addon:${string}:${string}`;
 export type PaneId = BuiltinPaneId | AddonPaneId;
 export type DockArea = "side" | "bottom";
 export type DockSide = "left" | "right";
-/** Where a pane lives: a dock area, or the main area (a tab in the tabs bar; GH-395). */
-export type Area = DockArea | "main";
+/** Where a pane lives: a dock area, the main area (a tab in the tabs bar; GH-395), or a Popup window (GH-1243). */
+export type Area = DockArea | "main" | "popup";
 export type Layout = { side: DockSide; areas: Record<Area, PaneId[]> };
 
 /** Also the order of the narrow pane switcher. */
@@ -60,8 +60,11 @@ export const HOME_LABEL: Record<Area, string> = {
   get main() {
     return t("app.layout.area.main");
   },
+  get popup() {
+    return t("app.layout.area.popup");
+  },
 };
-export const DEFAULT_LAYOUT: Layout = { side: "right", areas: { side: ["changes", "files", "graph", "plan", "artifacts"], bottom: ["terminal"], main: [] } };
+export const DEFAULT_LAYOUT: Layout = { side: "right", areas: { side: ["changes", "files", "graph", "plan", "artifacts"], bottom: ["terminal"], main: [], popup: [] } };
 /** Panes that may have the main area as their home (Changes never). */
 export const MAIN_KINDS: BuiltinPaneId[] = ["plan", "artifacts", "files", "graph", "terminal"];
 export const canMain = (p: PaneId): boolean => isAddonPane(p) || MAIN_KINDS.includes(p as BuiltinPaneId);
@@ -74,11 +77,11 @@ const TABS_KEY = "claude-ui.paneTabs";
 const NO_TABS: PaneTabs = {};
 const DEFAULT_JSON = JSON.stringify(DEFAULT_LAYOUT);
 const isPane = isPaneId;
-const defaultArea = (p: PaneId): DockArea => (DEFAULT_LAYOUT.areas.side.includes(p) ? "side" : "bottom");
+export const defaultArea = (p: PaneId): DockArea => (DEFAULT_LAYOUT.areas.side.includes(p) ? "side" : "bottom");
 
 /** Never throws: bad input reads as the default; unknown panes drop, duplicates keep the first, missing panes return to their default area. */
 export function parseLayout(raw: string | null, legacyDock?: string | null): Layout {
-  const areas: Record<Area, PaneId[]> = { side: [], bottom: [], main: [] };
+  const areas: Record<Area, PaneId[]> = { side: [], bottom: [], main: [], popup: [] };
   let side: DockSide = "right";
   let ok = false;
   try {
@@ -87,7 +90,7 @@ export function parseLayout(raw: string | null, legacyDock?: string | null): Lay
       ok = true;
       side = v.side === "left" ? "left" : "right";
       const seen = new Set<PaneId>();
-      for (const a of ["side", "bottom", "main"] as const) {
+      for (const a of ["side", "bottom", "main", "popup"] as const) {
         const list = v.areas[a];
         if (Array.isArray(list)) for (const p of list) if (isPane(p) && !seen.has(p) && (a !== "main" || canMain(p))) (seen.add(p), areas[a].push(p));
       }
@@ -95,25 +98,26 @@ export function parseLayout(raw: string | null, legacyDock?: string | null): Lay
   } catch {
     // Not JSON: default.
   }
-  if (!ok) return legacyDock === "side" ? { side: "right", areas: { side: [...DEFAULT_LAYOUT.areas.side, "terminal"], bottom: [], main: [] } } : DEFAULT_LAYOUT;
-  for (const p of PANE_IDS) if (!areas.side.includes(p) && !areas.bottom.includes(p) && !areas.main.includes(p)) areas[defaultArea(p)].push(p);
+  if (!ok) return legacyDock === "side" ? { side: "right", areas: { side: [...DEFAULT_LAYOUT.areas.side, "terminal"], bottom: [], main: [], popup: [] } } : DEFAULT_LAYOUT;
+  for (const p of PANE_IDS) if (!areas.side.includes(p) && !areas.bottom.includes(p) && !areas.main.includes(p) && !areas.popup.includes(p)) areas[defaultArea(p)].push(p);
   return { side, areas };
 }
 
 /** `l` with the addon panes `ids` that no area holds appended to the side panel (in memory; saved when the user moves a pane). */
 export function withPanes(l: Layout, ids: readonly AddonPaneId[]): Layout {
-  const held = new Set([...l.areas.side, ...l.areas.bottom, ...l.areas.main]);
+  const held = new Set([...l.areas.side, ...l.areas.bottom, ...l.areas.main, ...l.areas.popup]);
   const add = ids.filter((p) => !held.has(p));
   return add.length ? { ...l, areas: { ...l.areas, side: [...l.areas.side, ...add] } } : l;
 }
 
-/** A pane no area holds is the default area's: Terminal-like built-ins bottom, a not yet placed addon pane the side panel (withPanes). */
-export const areaOf = (l: Layout, p: PaneId): Area => (l.areas.main.includes(p) ? "main" : l.areas.side.includes(p) || (isAddonPane(p) && !l.areas.bottom.includes(p)) ? "side" : "bottom");
+/** A pane no area holds is the default area's: Terminal-like built-ins bottom, a not yet placed addon pane the side panel (withPanes). A Popup window home reads as the kind's default dock when `narrow` (a phone has no popup windows). */
+export const areaOf = (l: Layout, p: PaneId, narrow?: boolean): Area =>
+  l.areas.popup.includes(p) ? (narrow ? defaultArea(p) : "popup") : l.areas.main.includes(p) ? "main" : l.areas.side.includes(p) || (isAddonPane(p) && !l.areas.bottom.includes(p)) ? "side" : "bottom";
 
 /** Moves `p` to `to`, before `before` (the end when absent or not in `to`). Returns `l` itself when nothing changes. */
 export function movePane(l: Layout, p: PaneId, to: Area, before?: PaneId): Layout {
   if (to === "main" && !canMain(p)) return l;
-  const rest: Record<Area, PaneId[]> = { side: l.areas.side.filter((q) => q !== p), bottom: l.areas.bottom.filter((q) => q !== p), main: l.areas.main.filter((q) => q !== p) };
+  const rest: Record<Area, PaneId[]> = { side: l.areas.side.filter((q) => q !== p), bottom: l.areas.bottom.filter((q) => q !== p), main: l.areas.main.filter((q) => q !== p), popup: l.areas.popup.filter((q) => q !== p) };
   const i = before && before !== p ? rest[to].indexOf(before) : -1;
   rest[to].splice(i < 0 ? rest[to].length : i, 0, p);
   const n: Layout = { ...l, areas: rest };
@@ -199,7 +203,10 @@ export function savePaneTabs(t: PaneTabs) {
 }
 
 /** Remembers a selection per browser: the overall (narrow) pane, and for a real pane its dock area's tab too. */
-export const withPane = (t: PaneTabs, p: PaneId | "session", l: Layout): PaneTabs => (p === "session" || areaOf(l, p) === "main" ? { ...t, narrow: p } : { ...t, narrow: p, [areaOf(l, p)]: p });
+export const withPane = (t: PaneTabs, p: PaneId | "session", l: Layout): PaneTabs => {
+  const a = p === "session" ? "main" : areaOf(l, p);
+  return a === "main" || a === "popup" ? { ...t, narrow: p } : { ...t, narrow: p, [a]: p };
+};
 
 export function rememberPane(p: PaneId | "session") {
   const t = loadPaneTabs();

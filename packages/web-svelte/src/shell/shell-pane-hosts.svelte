@@ -2,7 +2,7 @@
   // Portals into `panels.hosts` (App.tsx 4672-4804): the pane contents render here once; each host sits in the slot of the area that holds the pane.
   // The top element of each content moves into its host (`portal`); Changes and Graph have no wrapper of their own, so they get a `contents` one (DOM deviation, design 4).
   import { addonViewOf, enabledAddons } from "@web/addons.ts";
-  import { areaOf, paneLabel, type PaneId } from "@web/layout.ts";
+  import { paneLabel, type PaneId } from "@web/layout.ts";
   import { inDir } from "@web/paths.ts";
   import { projectOf } from "@web/sessions.ts";
   import { NEW_TAB } from "@web/tabs.ts";
@@ -27,7 +27,7 @@
 
 {#if tgt && client}
   <!-- Files -->
-  {#if areaOf(pn.layout, "files") !== "main"}
+  {#if pn.inDock("files")}
     <div class={pn.shows("files") ? "flex min-h-0 flex-1 flex-col" : "hidden"} {@attach portal(() => pn.hosts.files)}>
       {#await import("@/files/files-panel.svelte")}
         <PaneFallback />
@@ -131,7 +131,7 @@
 
   <!-- Graph -->
   <div class="contents" {@attach portal(() => pn.hosts.graph)}>
-    {#if pn.isGit && areaOf(pn.layout, "graph") !== "main" && (pn.shows("graph") || pn.graphCwd === tgt.cwd)}
+    {#if pn.isGit && pn.inDock("graph") && (pn.shows("graph") || pn.graphCwd === tgt.cwd)}
       {#await import("@/git/git-graph-panel-graph-pane.svelte")}
         <p class="m-auto text-muted-foreground text-sm">{t("app.main.loadingGraph")}</p>
       {:then m}
@@ -142,14 +142,14 @@
   </div>
 
   <!-- Plan -->
-  {#if areaOf(pn.layout, "plan") !== "main" && sid}
+  {#if pn.inDock("plan") && sid}
     <div class={pn.shows("plan") ? "flex min-h-0 flex-1 flex-col" : "hidden"} {@attach portal(() => pn.hosts.plan)}>
       <PlanPane view={pn.panelView} label={paneLabelOf("plan")} onGoToRequest={() => app.paneTab.goToRequest(sid)} />
     </div>
   {/if}
 
   <!-- Artifacts -->
-  {#if areaOf(pn.layout, "artifacts") !== "main" && sid}
+  {#if pn.inDock("artifacts") && sid}
     <div class={pn.shows("artifacts") ? "flex min-h-0 flex-1 flex-col" : "hidden"} {@attach portal(() => pn.hosts.artifacts)}>
       {#await import("@/transcript/artifacts-pane.svelte")}
         <PaneFallback />
@@ -172,7 +172,7 @@
   <!-- Addon panes -->
   {#each pn.addonPanes as id (id)}
     {@const v = addonViewOf(enabledAddons(app.addons.addons.addons), id)}
-    {#if v && sid && areaOf(pn.layout, id) !== "main"}
+    {#if v && sid && pn.inDock(id)}
       <div class={pn.shows(id) ? "flex min-h-0 flex-1 flex-col" : "hidden"} {@attach portal(() => pn.hosts[id])}>
         {#key `${id}:${sid}`}
           <AddonFrame addon={v.addon} entry={v.view.entry} role="pane" view={v.view.id} sessionId={sid} session={pn.panelView} />

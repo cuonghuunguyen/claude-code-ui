@@ -1,13 +1,13 @@
-// Pane refs (GH-395/396, docs/spec.md "Titlebar tabs"): strip/tab ids of non-session panes, `plan:<session uuid>`, `artifacts:<session uuid>` (GH-176), `files:<session uuid>`, `graph:<session uuid>`, `terminal:<session uuid>` (GH-397). Sessions stay bare uuids.
+// Pane refs (GH-395/396, docs/spec.md "Titlebar tabs"): strip/tab ids of non-session panes, `changes:<session uuid>` (GH-1243, Popup window only), `plan:<session uuid>`, `artifacts:<session uuid>` (GH-176), `files:<session uuid>`, `graph:<session uuid>`, `terminal:<session uuid>` (GH-397). Sessions stay bare uuids.
 import { t } from "./i18n.ts";
 import { type AddonPaneId, isAddonPane, paneLabel } from "./layout.ts";
-export type BuiltinKind = "plan" | "files" | "graph" | "terminal" | "file" | "artifact" | "artifacts";
+export type BuiltinKind = "changes" | "plan" | "files" | "graph" | "terminal" | "file" | "artifact" | "artifacts";
 /** An addon pane (GH-516): the kind is its pane id, `addon:<name>:<view>`; the ref is `addon:<name>:<view>:<session uuid>`. */
 export type PaneKind = BuiltinKind | AddonPaneId; // "file" (GH-399): one file as a tab, `file:<uuid>:<absolute path>`; "artifact" (GH-400): `artifact:<uuid>:<part id>`
 export type PaneRef = { kind: PaneKind; owner: string; /** Kind "file". */ path?: string; /** Kind "artifact": the Artifact publish part. */ part?: string };
 
 // Lowercase only, like the session ids the daemon makes: tabs compare ids as exact strings, so one session has one ref.
-const REF = /^(plan|files|graph|terminal|artifacts|addon:[a-z0-9]+(?:-[a-z0-9]+)*:[a-z0-9]+(?:-[a-z0-9]+)*):([0-9a-f-]{36})$/;
+const REF = /^(changes|plan|files|graph|terminal|artifacts|addon:[a-z0-9]+(?:-[a-z0-9]+)*:[a-z0-9]+(?:-[a-z0-9]+)*):([0-9a-f-]{36})$/;
 // The path may hold colons (`C:\\a`), so it is everything after the owner.
 const FILE_REF = /^file:([0-9a-f-]{36}|@[^:]+):([\s\S]+)$/;
 const ARTIFACT_REF = /^artifact:([0-9a-f-]{36}):([\s\S]+)$/;
@@ -39,6 +39,9 @@ export const kindOf = (id: string): PaneKind | undefined => parseRef(id)?.kind;
 /** A file tab opened by path, owned by no session (GH-1112). */
 export const isStandalone = (id: string): boolean => kindOf(id) === "file" && isStandaloneOwner(ownerOf(id));
 export const KIND_LABEL: Record<BuiltinKind, string> = {
+  get changes() {
+    return t("app.layout.pane.changes");
+  },
   get plan() {
     return t("app.layout.pane.plan");
   },
