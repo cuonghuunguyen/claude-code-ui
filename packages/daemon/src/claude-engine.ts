@@ -1658,7 +1658,8 @@ export class ClaudeSession implements EngineSession {
       this.ambientTasks.delete(m.task_id);
       // A stopped task (Kill, Stop agent) gets no turn of its own while the session is idle: the CLI hands the notice to Claude with the next message (probe, GH-442).
       // Except a Monitor's expiry: it is `stopped` too, but the CLI runs a turn on it (probe, GH-852).
-      this.cliTurn = m.status !== "stopped" || (!!id && this.monitorCalls.has(id));
+      // Also a task a resumed CLI closes from the transcript (`reason: "unfinished_at_resume"`, stopped or failed): it starts no turn (SDK 0.3.347).
+      this.cliTurn = m.reason !== "unfinished_at_resume" && (m.status !== "stopped" || (!!id && this.monitorCalls.has(id)));
       // Idle: `working` may end now. The CLI's own turn, if any, shows running from its first assistant message.
       if (this.session.currentState() === "idle") this.session.setState("idle");
       // ponytail: a stopped or killed task may get no CLI turn, so no result clears cliTurn; give up after 10 s. Upgrade: clear on a CLI signal if one exists.
