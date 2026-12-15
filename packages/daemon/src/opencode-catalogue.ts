@@ -8,6 +8,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { EFFORTS, type ClientMessage, type ModelInfo, type PermissionMode, type SessionListItem } from "@claude-ui/protocol";
 import { EngineError, isModel, type CatalogueContext, type CatalogueList, type EngineCatalogue, type EngineRequest, type ListCtx, type SavedSession, type Settings } from "./engine-catalogue.ts";
+import type { OpenCodeShells } from "./opencode-shells.ts";
 import { brokenState, createOpenCodeEngine, loadOpenCodeHistory, OPENCODE_CAPABILITIES, OPENCODE_MODES, openCodeModels, primaryAgents, ProviderStateBroken, type ForkLink, type InlineLink, type OpenCodeMcpRoute } from "./opencode-engine.ts";
 import { createFolderReloads } from "./folder-reload.ts";
 import { forkAt } from "./opencode-fork.ts";
@@ -43,6 +44,8 @@ export type OpenCodeCatalogueOpts = {
   server?: { command?: string[]; env?: () => NodeJS.ProcessEnv; startTimeoutMs?: number; /** The server to use instead of a new one (opencode-catalogues.ts shares one between both adapters). */ instance?: OpenCodeServer; /** How long `session.list` waits for OpenCode (default 3 s). */ listWaitMs?: number; /** How long the MCP servers dialog waits for OpenCode before it shows the servers as pending (default 3 s). */ mcpWaitMs?: number };
   /** How OpenCode reaches the daemon's MCP route (the route itself stays in server.ts). */
   mcp: OpenCodeMcpRoute;
+  /** Run in background for the model's Bash calls (opencode-shells.ts); without it that feature is off (tests, standalone). */
+  shells?: OpenCodeShells;
 };
 
 export function createOpenCodeCatalogue(ctx: CatalogueContext, o: OpenCodeCatalogueOpts): EngineCatalogue {
@@ -76,6 +79,7 @@ export function createOpenCodeCatalogue(ctx: CatalogueContext, o: OpenCodeCatalo
     autoLog: sharedDecisionLog(() => appSettings.get().opencode),
     autoLogSettings: () => appSettings.get().opencode,
     oneShot: (r) => oneShot1(openCode, r, transient),
+    shells: o.shells,
   });
   /** A config change saved while a session of its folder ran: the folder is reloaded when they are idle, then the dialogs are told (docs/spec.md "Config dialogs"). A stopped server reads the files when it starts. */
   const reloads = createFolderReloads({ reload: async (cwd) => !openCode.running() || openCodeEngine.repairFolder(cwd), changed: (kind, cwd) => ctx.broadcast({ type: "config.changed", kind, cwd }) });

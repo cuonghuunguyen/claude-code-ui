@@ -4,6 +4,7 @@ import { createOpenCodeAdapters } from "./opencode-adapters.ts";
 import { createOpenCodeCatalogue, OPENCODE_ID, openCodeWanted, type OpenCodeCatalogueOpts } from "./opencode-catalogue.ts";
 import { createOpenCode2Catalogue } from "./opencode2-catalogue.ts";
 import { createOpenCodeServer } from "./opencode-server.ts";
+import { createOpenCodeShells } from "./opencode-shells.ts";
 
 /** A failed `--version` is not run again for this long. */
 const NEGATIVE_MS = 60_000;
@@ -13,9 +14,11 @@ const LIST_WAIT_MS = 3000;
 const SHARED_REQUESTS = new Set(["opencode.status", "opencode.restart"]);
 
 export function createOpenCodeCatalogues(ctx: CatalogueContext, o: OpenCodeCatalogueOpts & { /** opencode-adapters.json (default: in memory). */ adaptersFile?: string }): EngineCatalogue {
-  const srv = createOpenCodeServer({ path: () => ctx.appSettings.get().opencode.path, ...o.server });
+  // Run in background for the model's Bash calls on OpenCode 1 (GH-1242): the plugin is injected into the version 1 server only.
+  const shells = createOpenCodeShells();
+  const srv = createOpenCodeServer({ path: () => ctx.appSettings.get().opencode.path, startEnv: (major, env) => (major === 1 ? shells.serverEnv(env) : {}), ...o.server });
   const adapters = createOpenCodeAdapters(o.adaptersFile);
-  const v1 = createOpenCodeCatalogue(ctx, { ...o, server: { ...o.server, instance: srv } });
+  const v1 = createOpenCodeCatalogue(ctx, { ...o, shells, server: { ...o.server, instance: srv } });
   const v2 = createOpenCode2Catalogue(ctx, {
     server: srv,
     mcp: o.mcp,
@@ -175,6 +178,6 @@ export function createOpenCodeCatalogues(ctx: CatalogueContext, o: OpenCodeCatal
       if (wasRunning || openCodeWanted(after.sessions.engine, new Map(ctx.settings.entries()))) void check().finally(() => ctx.broadcast({ type: "sessions.changed" }));
     },
     requests,
-    close: async () => (await v2.close?.(), v1.close()),
+    close: async () => (await v2.close?.(), await v1.close(), shells.close()),
   };
 }

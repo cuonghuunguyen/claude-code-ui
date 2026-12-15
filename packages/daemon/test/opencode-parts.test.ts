@@ -379,3 +379,48 @@ describe("modelsFrom: the Default row without a configured `model` follows OpenC
     expect(label({ configured: [] })).toBe("Default (DeepSeek DeepSeek V4 Pro)");
   });
 });
+
+describe("OpenCodeMapper: Run in background of a Bash call (GH-1242)", () => {
+  const bash = (status: string, extra: Record<string, unknown> = {}) => ({ id: "prt_b", type: "tool", sessionID: "ses_1", messageID: "msg_a", callID: "call_sh", tool: "bash", state: { status, input: { command: "sleep 9" }, time: { start: 1, ...(status !== "running" && { end: 2 }) }, ...extra } });
+  const PLACEHOLDER = "tick\n\nCommand running in background with ID: call_sh. Output is being written to: /t/call_sh.out\n";
+  const notice = (status: string, summary: string) => ({ info: { id: "msg_n", role: "user" as const }, parts: [{ id: "prt_n", type: "text", messageID: "msg_n", synthetic: true, text: `<task-notification>\n<task-id>call_sh</task-id>\n<output-file>/t/call_sh.out</output-file>\n<status>${status}</status>\n<summary>${summary}</summary>\n</task-notification>\nOutput (last 4000 characters):\nx` }] });
+
+  it("a Bash call whose relay registered is a foreground shell; its placeholder result makes it a running background shell, live and restored; the end notice in history ends it with its exit code", () => {
+    const m = new OpenCodeMapper();
+    // No relay (unsupported shell): no button.
+    expect(m.part(bash("running") as never)[0]).not.toHaveProperty("shell");
+    expect(m.shellReady("call_sh")[0]).toMatchObject({ id: "call_sh", status: "running", shell: "foreground" });
+    expect(m.isForegroundShell("call_sh")).toBe(true);
+    expect(m.part(bash("running") as never)[0]).toMatchObject({ shell: "foreground" });
+    expect(m.shellMoved("call_sh")[0]).toMatchObject({ status: "running", shell: "background" });
+    const done = m.part(bash("completed", { output: PLACEHOLDER }) as never);
+    expect(done[0]).toMatchObject({ type: "tool_call", status: "running", shell: "background" });
+    expect(done[0]).not.toHaveProperty("endedAt");
+    expect(m.isMovedShell("call_sh")).toBe(true);
+    expect(m.shellEnded("call_sh", { exit: 3 })[0]).toMatchObject({ status: "error", exitCode: 3, shell: "background" });
+    expect(m.isMovedShell("call_sh")).toBe(false);
+    // Restored: the placeholder alone is a running shell with an orphan to end; the notice that follows ends it.
+    const stored = (n?: ReturnType<typeof notice>): OpenCodeMessage[] => [{ info: { id: "msg_a", role: "assistant" }, parts: [bash("completed", { output: PLACEHOLDER }) as never] }, ...(n ? [n] : [])];
+    const open = new OpenCodeMapper();
+    expect(openCodeParts(stored(), {}, open).find((p) => p.type === "tool_call")).toMatchObject({ status: "running", shell: "background" });
+    expect(open.shellOrphans()).toEqual(["call_sh"]);
+    const ended = new OpenCodeMapper();
+    const parts = openCodeParts(stored(notice("completed", 'Background command "sleep 9" completed (exit code 0)')), {}, ended);
+    expect(parts.filter((p) => p.type === "tool_call").at(-1)).toMatchObject({ status: "done", exitCode: 0, shell: "background" });
+    expect(parts.filter((p) => p.type === "user_text")).toEqual([]);
+    expect(ended.shellOrphans()).toEqual([]);
+    const failed = openCodeParts(stored(notice("failed", 'Background command "sleep 9" failed with exit code 7')), {}, new OpenCodeMapper());
+    expect(failed.filter((p) => p.type === "tool_call").at(-1)).toMatchObject({ status: "error", exitCode: 7 });
+    const killed = openCodeParts(stored(notice("killed", 'Background command "sleep 9" was stopped')), {}, new OpenCodeMapper());
+    expect(killed.filter((p) => p.type === "tool_call").at(-1)).toMatchObject({ status: "stopped" });
+  });
+
+  it("a Bash call of a child session never gets the button", () => {
+    const m = new OpenCodeMapper();
+    m.part({ id: "prt_t", type: "tool", sessionID: "ses_1", messageID: "msg_a", callID: "call_task", tool: "task", state: { status: "running", input: { description: "d" }, metadata: { sessionId: "ses_kid" }, time: { start: 1 } } } as never);
+    const child = { ...bash("running"), sessionID: "ses_kid", callID: "call_kid" };
+    m.part(child as never);
+    expect(m.shellReady("call_kid")).toEqual([]);
+    expect(m.part(child as never)[0]).not.toHaveProperty("shell");
+  });
+});
