@@ -28,6 +28,7 @@ import { StopControl } from "./opencode-stop.ts";
 import { mapLimit } from "./session-scan.ts";
 import { configDir } from "./token.ts";
 import { markdownStyleSystem } from "./markdown-style.ts";
+import { shellNoticeText, type OpenCodeShells, type ShellEvent } from "./opencode-shells.ts";
 import { visualizeSystem } from "./visualize.ts";
 import type { Session, SessionOpts, SessionSettings } from "./session.ts";
 
@@ -1102,7 +1103,7 @@ class OpenCodeSession implements EngineSession {
     this.session.setState("running");
     this.turnUsers.add(messageID);
     void this.send(messageID, text, [], undefined, true).catch((err) => {
-      this.occurrence("prompt_failed", `Could not send the end notice of a background inline task: ${(err as Error).message}`, messageID);
+      this.occurrence("prompt_failed", `Could not send the end notice of a background task: ${(err as Error).message}`, messageID);
       this.toIdle();
     });
   }
@@ -1144,6 +1145,8 @@ class OpenCodeSession implements EngineSession {
 
   /** Restore: background calls whose placeholder has no end ended with the daemon. Each card ends stopped; the model learns on the next prompt. */
   private endOrphans() {
+    // A moved shell without an end ran in a daemon that is gone: stopped (the model is not told: the command's notice never came).
+    for (const id of this.mapper.shellOrphans()) if (!this.engine.shells?.isMoved(id)) this.emitAll(this.mapper.shellEnded(id, { stopped: true }));
     for (const o of this.mapper.inlineOrphans((id) => this.bgInline.has(id))) {
       const result = inlineOrphan();
       this.mapper.inlineFinal(o.callId, JSON.stringify(result));
@@ -1852,9 +1855,29 @@ class OpenCodeSession implements EngineSession {
     await this.server.request(`/session/${child}/abort`, { method: "POST", directory: this.cwd });
     return true;
   };
-  backgroundShell = async () => false;
-  stopShell = async () => false;
-  shellOutput = async () => undefined;
+  /** Run in background (GH-1242): the relay of the model's Bash call is signalled; its OpenCode call then ends with the placeholder and the card shows the running shell. */
+  backgroundShell = async (id: string) => {
+    const shells = this.engine.shells;
+    if (!shells || !this.mapper.isForegroundShell(id) || !shells.move(id)) return false;
+    this.emitAll(this.mapper.shellMoved(id));
+    return true;
+  };
+  stopShell = async (id: string) => this.mapper.isMovedShell(id) && !!this.engine.shells?.kill(id);
+  shellOutput = async (id: string) => (this.mapper.isMovedShell(id) || this.mapper.shellEnd(id) ? this.engine.shells?.output(id) : undefined);
+  ownsShell = (callId: string) => this.mapper.ownsCall(callId);
+  /** The relay of a call registered, or a moved shell ended: the card follows; an end also sends the notice that tells the model (as a background inline run's). */
+  shellEvent(callId: string, e: ShellEvent) {
+    if (e.kind === "ready") return this.emitAll(this.mapper.shellReady(callId));
+    const info = this.engine.shells?.info(callId);
+    const wasMoved = this.mapper.isMovedShell(callId);
+    this.emitAll(this.mapper.shellEnded(callId, e.stopped ? { stopped: true } : { exit: e.exit ?? 0 }));
+    if (!wasMoved || !info || !this.session.isLive()) return;
+    const tail = this.engine.shells?.output(callId)?.output ?? "";
+    // A kill is the user's own act: its notice waits for the next prompt, as a stopped inline run's.
+    this.notices.push({ turn: !e.stopped, content: shellNoticeText({ callId, command: info.command, out: info.out, ...(e.stopped ? { stopped: true } : { exit: e.exit }), tail }) });
+    this.flushNotices();
+    if (this.session.currentState() === "idle") this.session.setState("idle");
+  }
 
   /** The stored messages and what a revert to before the user message `id` covers: the files its turn and every later turn changed. */
   private async rewindPlan(id: string) {
@@ -1889,6 +1912,8 @@ class OpenCodeSession implements EngineSession {
   sync = async () => {};
   close = async () => {
     this.stopBackground();
+    // The shells this session moved to the background end with it (they are its commands).
+    for (const id of this.mapper.movedShells()) this.engine.shells?.kill(id);
     for (const id of [...this.hold.ids(), ...this.autoRuns.keys()]) this.dropAuto(id);
     this.engine.remove(this);
     this.engine.mcp?.drop(this.id);
@@ -1957,6 +1982,7 @@ class OpenCodeEngineImpl implements Engine {
   readonly capabilities = OPENCODE_CAPABILITIES;
   private readonly sessions = new Set<OpenCodeSession>();
   private unsubscribe: (() => void) | undefined;
+  private unwatch: (() => void) | undefined;
   private readonly providerLists = new Map<string, Promise<ProviderList>>();
   /** Names of the daemon's own MCP servers attached to OpenCode (`mcpName()`): the MCP servers dialog leaves them out. */
   readonly attached = new Set<string>();
@@ -1983,6 +2009,8 @@ class OpenCodeEngineImpl implements Engine {
     /** The decision log of auto mode (GH-1205) and the settings that govern it. */
     readonly autoLog?: DecisionLog,
     readonly autoLogSettings?: () => { autoModeLog?: boolean },
+    /** Run in background for the model's Bash calls (GH-1242, opencode-shells.ts); none: the calls have no button. */
+    readonly shells?: OpenCodeShells,
   ) {}
 
   /** OpenCode's snapshot store: the data folder, and `projectID` and `worktree` per folder (cached; a failed read is not). */
@@ -2015,6 +2043,10 @@ class OpenCodeEngineImpl implements Engine {
 
   add(s: OpenCodeSession) {
     this.sessions.add(s);
+    this.unwatch ??= this.shells?.watch((callId, e) => {
+      // A moved shell's end belongs to the session of its call; a relay that registered may come before the call's part reached any session: every mapper notes it.
+      for (const o of this.sessions) if (e.kind === "ready" || o.ownsShell(callId)) o.shellEvent(callId, e);
+    });
     this.unsubscribe ??= this.server.events({
       event: (_dir, payload) => {
         const p = payload.properties;
@@ -2026,7 +2058,7 @@ class OpenCodeEngineImpl implements Engine {
   }
   remove(s: OpenCodeSession) {
     this.sessions.delete(s);
-    if (!this.sessions.size) (this.unsubscribe?.(), (this.unsubscribe = undefined));
+    if (!this.sessions.size) (this.unsubscribe?.(), (this.unsubscribe = undefined), this.unwatch?.(), (this.unwatch = undefined));
   }
 
   private agentLists = new Map<string, { at: number; list: Promise<OpenCodeAgent[]> }>();
@@ -2217,4 +2249,4 @@ class OpenCodeEngineImpl implements Engine {
 /** The daemon's `/opencode-mcp` route (server.ts): its URL (undefined while the daemon does not listen), the bearer token of a session (made on first use), dropped at close. */
 export type OpenCodeMcpRoute = { url: () => string | undefined; token: (id: string, server: McpServerKey) => string; drop: (id: string) => void };
 export type OpenCodeEngine = OpenCodeEngineImpl;
-export const createOpenCodeEngine = (server: OpenCodeServer, o: { onTitle?: (id: string, title: string) => void; mcp?: OpenCodeMcpRoute; visualizeOn?: () => boolean; onFork?: (forkId: string, link: { sessionId: string; callId: string; prefix: number }) => void; forksOf?: (id: string) => ForkLink[]; onInline?: (inlineId: string, link: { sessionId: string; callId: string; denied?: string[] }) => void; inlinesOf?: (id: string) => InlineLink[]; oneShot?: (r: OneShotRequest) => Promise<string>; autoModel?: () => string; autoOptions?: () => AutoOptions; autoLog?: DecisionLog; autoLogSettings?: () => { autoModeLog?: boolean } } = {}): OpenCodeEngine => new OpenCodeEngineImpl(server, o.onTitle, o.mcp, o.visualizeOn, o.onFork, o.forksOf, o.onInline, o.inlinesOf, o.oneShot, o.autoModel, o.autoOptions, o.autoLog, o.autoLogSettings);
+export const createOpenCodeEngine = (server: OpenCodeServer, o: { onTitle?: (id: string, title: string) => void; mcp?: OpenCodeMcpRoute; visualizeOn?: () => boolean; onFork?: (forkId: string, link: { sessionId: string; callId: string; prefix: number }) => void; forksOf?: (id: string) => ForkLink[]; onInline?: (inlineId: string, link: { sessionId: string; callId: string; denied?: string[] }) => void; inlinesOf?: (id: string) => InlineLink[]; oneShot?: (r: OneShotRequest) => Promise<string>; autoModel?: () => string; autoOptions?: () => AutoOptions; autoLog?: DecisionLog; autoLogSettings?: () => { autoModeLog?: boolean }; shells?: OpenCodeShells } = {}): OpenCodeEngine => new OpenCodeEngineImpl(server, o.onTitle, o.mcp, o.visualizeOn, o.onFork, o.forksOf, o.onInline, o.inlinesOf, o.oneShot, o.autoModel, o.autoOptions, o.autoLog, o.autoLogSettings, o.shells);

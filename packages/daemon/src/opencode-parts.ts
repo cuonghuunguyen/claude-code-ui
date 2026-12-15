@@ -3,6 +3,7 @@
 import { INLINE_TASK_TOOL, inlineNotice, inlinePlaceholderOf, quickCompactOf, type Part, type ToolStatus, type TodoItem } from "@claude-ui/protocol";
 import { errorText, type OpenCodeError } from "./opencode-errors.ts";
 import { FORK_TOOL } from "./opencode-fork.ts";
+import { shellNoticeOf } from "./opencode-shells.ts";
 
 type ToolState = { status: string; title?: string; input?: Record<string, unknown>; output?: string; error?: string; metadata?: Record<string, unknown>; time?: { start?: number; end?: number } };
 export type OpenCodePart = {
@@ -99,6 +100,13 @@ const sumTokens = (parts: Iterable<OpenCodePart>) => {
   return { usage: t, cost };
 };
 
+/** The end of a moved shell (GH-1242), as the card shows it. */
+type ShellEnd = { status: ToolStatus; exit?: number; at: number };
+/** The result of a Bash call that was moved to the background (opencode-shells.ts relay). */
+const PLACEHOLDER = /Command running in background with ID: (\S+)\. Output is being written to: (.+)$/m;
+/** The most call ids of registered relays one mapper remembers. */
+const READY_KEPT = 500;
+
 export class OpenCodeMapper {
   private readonly roles = new Map<string, "user" | "assistant">();
   /** Parts whose message role is not known yet (a part before its message.updated). */
@@ -130,6 +138,12 @@ export class OpenCodeMapper {
   /** User message id -> its `compaction` part id; summary assistant message id (`summary: true`) -> the user message it answers. */
   private readonly compactions = new Map<string, string>();
   private readonly summaries = new Map<string, string>();
+
+  /** Run in background (GH-1242): calls whose relay registered (`ready`), calls moved to the background, how moved calls ended, and the root session's Bash calls. */
+  private readonly ready = new Set<string>();
+  private readonly moved = new Set<string>();
+  private readonly shellEnds = new Map<string, ShellEnd>();
+  private readonly rootBash = new Set<string>();
 
   /** The call id of a child session, undefined for the root session. */
   parentOf = (sessionId: string | undefined) => (sessionId ? this.children.get(sessionId) : undefined);
@@ -267,6 +281,9 @@ export class OpenCodeMapper {
     if (p.type === "text" && p.synthetic) {
       const n = inlineNotice(p.text ?? "");
       if (n) return this.inlineNoticeEnd(n);
+      // The end notice of a moved shell (GH-1242): the card ends with the shell (a restore reads it from history).
+      const sh = shellNoticeOf(p.text ?? "");
+      if (sh) return this.shellEnded(sh.callId, sh.status === "killed" ? { stopped: true } : { exit: sh.exit ?? (sh.status === "completed" ? 0 : 1) }, p.time?.end ?? p.time?.start);
     }
     // The marker OpenCode stores when it compacts (`/compact`, or its own auto compaction): the summary follows as an assistant message.
     if (p.type === "compaction") return (this.compactions.set(p.messageID!, p.id), [{ type: "compaction", id: p.id, trigger: p.auto ? "auto" : "manual" }]);
@@ -280,6 +297,52 @@ export class OpenCodeMapper {
     const images = all.filter((x) => x.type === "file" && x.mime?.startsWith("image/") && x.url).map((x) => x.url!);
     return text || images.length ? [{ type: "user_text", id, text, images }] : [];
   }
+
+  /** The relay of Bash call `callId` registered: while the call runs it can be moved. Any session's call (the event may come before its part). */
+  shellReady(callId: string): Part[] {
+    this.ready.add(callId);
+    if (this.ready.size > READY_KEPT) this.ready.delete(this.ready.values().next().value!);
+    const c = this.calls.get(callId);
+    if (!this.rootBash.has(callId) || c?.type !== "tool_call" || c.status !== "running" || this.moved.has(callId) || c.shell) return [];
+    const next = { ...c, shell: "foreground" as const };
+    this.calls.set(callId, next);
+    return [next];
+  }
+  /** Call `callId` was moved to the background: the card shows a running background shell at once. */
+  shellMoved(callId: string): Part[] {
+    const c = this.calls.get(callId);
+    if (!this.rootBash.has(callId) || c?.type !== "tool_call") return [];
+    this.moved.add(callId);
+    const { endedAt: _drop, ...rest } = c;
+    const next = { ...rest, status: "running" as const, shell: "background" as const };
+    this.calls.set(callId, next);
+    return [next];
+  }
+  /** A moved shell ended (live, or from its notice in history): the card's status and exit code. */
+  shellEnded(callId: string, end: { exit?: number; stopped?: true }, time = Date.now()): Part[] {
+    const known = this.shellEnds.get(callId);
+    if (known) return [];
+    const status: ToolStatus = end.stopped ? "stopped" : end.exit ? "error" : "done";
+    const at = time;
+    this.shellEnds.set(callId, { status, at, ...(end.exit !== undefined && { exit: end.exit }) });
+    const c = this.calls.get(callId);
+    if (!this.rootBash.has(callId) || c?.type !== "tool_call") return [];
+    this.moved.add(callId);
+    const next = { ...c, status, shell: "background" as const, endedAt: at, ...(end.exit !== undefined && { exitCode: end.exit }) };
+    this.calls.set(callId, next);
+    return [next];
+  }
+  isForegroundShell = (callId: string) => {
+    const c = this.calls.get(callId);
+    return c?.type === "tool_call" && c.shell === "foreground";
+  };
+  /** A moved shell that has not ended. */
+  isMovedShell = (callId: string) => this.moved.has(callId) && !this.shellEnds.has(callId);
+  shellEnd = (callId: string) => this.shellEnds.get(callId);
+  movedShells = () => [...this.moved].filter((id) => !this.shellEnds.has(id));
+  ownsCall = (callId: string) => this.rootBash.has(callId);
+  /** Moved shells without an end: after a restore their command is gone with the daemon that ran it. */
+  shellOrphans = () => [...this.moved].filter((id) => !this.shellEnds.has(id) && this.calls.has(id));
 
   /** An inline task's notice as the call's final `tool_result` (same part id as the live card update). */
   private inlineNoticeEnd(n: NonNullable<ReturnType<typeof inlineNotice>>): Part[] {
@@ -320,8 +383,22 @@ export class OpenCodeMapper {
       this.calls.set(callId, run);
       return [run];
     }
-    const exit = s.metadata?.exit;
-    const call = { type: "tool_call" as const, id: callId, toolUseId: callId, tool, input, status, ...this.notes.get(callId), ...times, ...(typeof exit === "number" && { exitCode: exit }) };
+    let exit = s.metadata?.exit;
+    let shell: "foreground" | "background" | undefined;
+    const stamps: { startedAt?: number; endedAt?: number } = { ...times };
+    // Run in background (GH-1242): the root session's Bash call whose relay registered can be moved; its placeholder result makes it a background shell that runs until its end.
+    if (tool === "Bash" && !this.parentOf(p.sessionID)) {
+      this.rootBash.add(callId);
+      if (this.moved.has(callId) || (s.status === "completed" && PLACEHOLDER.exec(s.output ?? "")?.[1] === callId)) {
+        this.moved.add(callId);
+        const end = this.shellEnds.get(callId);
+        shell = "background";
+        status = end?.status ?? "running";
+        if (end) (exit = end.exit ?? exit), end.at && (stamps.endedAt = end.at);
+        else delete stamps.endedAt;
+      } else if (s.status === "running" && this.ready.has(callId)) shell = "foreground";
+    }
+    const call = { type: "tool_call" as const, id: callId, toolUseId: callId, tool, input, status, ...this.notes.get(callId), ...stamps, ...(shell && { shell }), ...(typeof exit === "number" && { exitCode: exit }) };
     this.calls.set(callId, call);
     const out: Part[] = [call];
     if (s.status === "completed" || s.status === "error") {

@@ -287,7 +287,7 @@ class OpenCode2Session implements EngineSession {
   private permissionMode: PermissionMode;
   private effort: Effort;
   staleLogin = false;
-  private readonly mapper = new OpenCode2Mapper({ todos: true });
+  private readonly mapper = new OpenCode2Mapper({ todos: true, foreground: true });
   /** The child sessions of this session's `subagent` calls (nested ones too): their parts show under the call. */
   private readonly children = new ChildRuns();
   /** The rules OpenCode has for this session, as JSON. */
@@ -2076,13 +2076,19 @@ class OpenCode2Session implements EngineSession {
   /** Run in background: the session is free at once; OpenCode runs the command on (its request answers at the end, the card then shows the result). */
   backgroundShell = async (id: string) => {
     const run = this.shellRun;
-    if (!run?.shellId || run.shellId !== id) return false;
+    if (run?.shellId !== id) return this.backgroundCall(id);
     run.background = true;
     this.backgrounded.add(id);
     clearInterval(run.timer);
     this.shellRun = undefined;
     this.session.emit({ ...bashPart({ id, command: run.command, status: "running" }, run.stdout), shell: "background" });
     this.toIdle();
+    return true;
+  };
+  /** Run in background on a running foreground shell call of the model: OpenCode moves the session's blocking work; its `session.tool.success` then turns the card into a running background shell. */
+  private backgroundCall = async (id: string) => {
+    if (!this.mapper.isForegroundShell(id)) return false;
+    await (await this.server.client()).session.background({ sessionID: this.id });
     return true;
   };
   /** The shell a card of the Shells list stands for: a background call of the model, or a bash mode command moved to the background (its part id is the shell id). */

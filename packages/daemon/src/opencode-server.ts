@@ -144,6 +144,8 @@ export type OpenCodeServerOpts = {
   lookup?: LookupOpts;
   /** Test seam: added to the daemon's environment for the child. */
   env?: () => NodeJS.ProcessEnv;
+  /** The environment a start adds on top of everything else (OpenCode 1: the Run in background plugin, opencode-shells.ts); `base` is the environment the child would get. */
+  startEnv?: (major: 1 | 2, base: NodeJS.ProcessEnv) => NodeJS.ProcessEnv;
   now?: () => number;
   startTimeoutMs?: number;
   /** Test seam: the reconnect delay of the event stream (default 1 s growing to 10 s) and how long a prompt waits for the stream (default 5 s). */
@@ -274,9 +276,10 @@ export function createOpenCodeServer(o: OpenCodeServerOpts) {
     const config = major === 2 ? defaultConfig(env()) : {};
     // The document belongs to this start: removed when the child ends (stop, crash) or never spawned.
     const dropConfig = () => config.OPENCODE_CONFIG && rmSync(dirname(config.OPENCODE_CONFIG), { recursive: true, force: true });
+    const base = { ...config, ...(major === 1 && { OPENCODE_EXPERIMENTAL_BACKGROUND_SUBAGENTS: "true" }), ...env() };
     const proc = spawn(process.execPath, ["-e", SERVE_WATCHER, run.file, ...run.args], {
       // OpenCode 1: the `task` tool may run a subagent in the background (GH-1014); a value in the user's environment wins.
-      env: { ...config, ...(major === 1 && { OPENCODE_EXPERIMENTAL_BACKGROUND_SUBAGENTS: "true" }), ...env(), OPENCODE_SERVER_USERNAME: "opencode", OPENCODE_SERVER_PASSWORD: password },
+      env: { ...base, ...o.startEnv?.(major, base), OPENCODE_SERVER_USERNAME: "opencode", OPENCODE_SERVER_PASSWORD: password },
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
     });

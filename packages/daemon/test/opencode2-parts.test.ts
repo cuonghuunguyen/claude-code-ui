@@ -182,3 +182,39 @@ it("a subagent notice's state is its text's: the recorded notice of an idle chil
   expect(new OpenCode2Mapper().history([call, syn("running", 5)])[0]).toMatchObject({ status: "running" });
   expect(new OpenCode2Mapper().history([call, syn("running", 5), syn("completed", 9)])[0]).toMatchObject({ status: "done", endedAt: 9 });
 });
+
+it("a foreground shell call that OpenCode moved to the background is a background shell live and stored: running until its end, shell id from the result", () => {
+  const m = new OpenCode2Mapper();
+  m.event("session.tool.input.started", { ...base, id: "call_fg", name: "shell" });
+  m.event("session.tool.called", { ...base, id: "call_fg", input: { command: "sleep 30", background: false } });
+  m.event("session.tool.progress", { ...base, id: "call_fg", metadata: { shellID: "sh_1" } });
+  const content = [{ type: "text", text: "Command moved to the background (shell ID: sh_1).\nPID: 7\nOutput is streaming to: /tmp/x.out" }];
+  const live = m.event("session.tool.success", { ...base, id: "call_fg", content, metadata: { status: "running", truncated: false, shellID: "sh_1", pid: 7 } });
+  expect(live[0]).toMatchObject({ type: "tool_call", id: "call_fg", status: "running", shell: "background" });
+  expect(m.shellOf("call_fg")).toBe("sh_1");
+  const stored = new OpenCode2Mapper();
+  const parts = stored.history([{ id: A, type: "assistant", content: [{ type: "tool", id: "call_fg", name: "shell", state: { status: "completed", input: { command: "sleep 30", background: false }, content, metadata: { status: "running" } } }] }]);
+  expect(parts[0]).toMatchObject({ type: "tool_call", id: "call_fg", status: "running", shell: "background" });
+  expect(stored.shellOf("call_fg")).toBe("sh_1");
+});
+
+it("a running foreground shell call of the main session carries shell foreground only while it is the only blocking call", () => {
+  const call = (m: OpenCode2Mapper, id: string, name: string, input: Record<string, unknown>) => {
+    m.event("session.tool.input.started", { ...base, id, name });
+    return m.event("session.tool.called", { ...base, id, input });
+  };
+  const m = new OpenCode2Mapper({ foreground: true });
+  expect(call(m, "a", "shell", { command: "sleep 1" })[0]).toMatchObject({ id: "a", shell: "foreground" });
+  // A second parallel shell: neither can move alone.
+  const two = call(m, "b", "shell", { command: "sleep 2" });
+  expect(two.find((p) => p.id === "b")).not.toHaveProperty("shell");
+  expect(two.find((p) => p.id === "a")).not.toHaveProperty("shell");
+  // The first ends: the second is the only one left.
+  const end = m.event("session.tool.success", { ...base, id: "a", content: [{ type: "text", text: "x" }], metadata: { exit: 0 } });
+  expect(end.find((p) => p.id === "b")).toMatchObject({ shell: "foreground" });
+  // A foreground subagent next to it removes the flag.
+  const sub = call(m, "s", "subagent", { description: "d", prompt: "p" });
+  expect(sub.find((p) => p.id === "b")).not.toHaveProperty("shell");
+  // The session's other mappers never flag.
+  expect(call(new OpenCode2Mapper(), "c", "shell", { command: "sleep 3" })[0]).not.toHaveProperty("shell");
+});

@@ -1438,6 +1438,27 @@ describe("OpenCode 2 sessions: rewind, /undo, /redo, /compact, bash mode and que
     expect(d.requests("DELETE", /^\/api\/shell\/sh_/)).toHaveLength(1);
   });
 
+  it("Run in background moves a running foreground shell call of the model: OpenCode's session.background is called, the card becomes a running background shell, Shells output and Kill work, the turn goes on", async () => {
+    const d = await boot({ script: ["fg-shell"] });
+    const s = await d.open();
+    await s.prompt("sleep");
+    await until(() => s.find("tool_call", (p) => p.id === "call_fg")?.shell === "foreground");
+    expect(s.find("tool_call", (p) => p.id === "call_fg")).toMatchObject({ status: "running", input: { command: "sleep 30" } });
+    await d.ok({ type: "session.backgroundShell", sessionId: s.id, toolUseId: "call_fg" });
+    expect(d.requests("POST", `/api/session/${s.id}/background`)).toHaveLength(1);
+    await until(() => s.find("tool_call", (p) => p.id === "call_fg")?.shell === "background");
+    expect(s.find("tool_call", (p) => p.id === "call_fg")).toMatchObject({ status: "running", shell: "background" });
+    // The turn went on: the model's next step answers; the synthetic request text is no bubble.
+    await until(() => s.states().at(-1) === "idle" && s.parts().some((p) => p.type === "assistant_text" && p.text === "moved"));
+    expect(s.parts().filter((p) => p.type === "user_text")).toHaveLength(1);
+    expect(await d.ok({ type: "session.shellOutput", sessionId: s.id, toolUseId: "call_fg" })).toEqual({ output: "tick\n", truncated: false });
+    // No longer a foreground call: a second click finds nothing to move.
+    expect((await d.request({ type: "session.backgroundShell", sessionId: s.id, toolUseId: "call_fg" })).type).toBe("error");
+    expect(d.requests("POST", `/api/session/${s.id}/background`)).toHaveLength(1);
+    await d.ok({ type: "session.stopShell", sessionId: s.id, toolUseId: "call_fg" });
+    await until(() => s.find("tool_call", (p) => p.id === "call_fg")?.status === "stopped");
+  });
+
   it("a restored background shell shows running while OpenCode lists it, done with its exit code once its end notice is stored, else stopped", async () => {
     const call = (id: string, sh: string) => ({ type: "tool", id, name: "shell", state: { status: "completed", input: { command: `cmd ${id}`, background: true }, content: [{ type: "text", text: `Command moved to the background (shell ID: ${sh}).` }] }, time: { created: 2, completed: 3 } });
     const messages = [
