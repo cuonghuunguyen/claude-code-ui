@@ -19,6 +19,9 @@ export const matchAutoModeCommand = (text: string): AutoModeCommand | undefined 
   return m ? { name: m[1] as "eval" | "improve", args: m[2] ?? "" } : undefined;
 };
 
+/** Why an agent (worker_start, worker_send) cannot run them: they read the decision log, which only the user typing in the web client may do. */
+export const AGENT_COMMAND_REFUSAL = "/auto-mode-eval and /auto-mode-improve read the user's decision log: they run only when the user types them in the web client";
+
 export const evalDirective = (report: string) => `Show this auto-mode eval report to the user as is (do not reformat it or repeat the table), then at most two sentences on what it implies. The decisions in it were made by a separate classifier, not by you: refer to it as "the classifier". Call no tools.\n\n${report}`;
 
 const CALL_MS = 60_000;
@@ -46,7 +49,7 @@ export type AutoModeResult = { directive: string } | { notice: string };
 
 export async function runAutoModeCommand(cmd: AutoModeCommand, d: AutoModeCommandDeps): Promise<AutoModeResult> {
   const log = await d.read();
-  if (!log.decisions.length) return { notice: d.logOn() ? "The auto mode decision log is empty: it fills as auto mode decides asks in OpenCode sessions." : "The auto mode decision log is off and has no records (Settings › OpenCode)." };
+  if (!log.decisions.length) return { notice: d.logOn() ? "The auto mode decision log is empty: it fills as auto mode decides asks in OpenCode sessions." : "The auto mode decision log is off and has no records (Settings › Engines › OpenCode auto mode)." };
   if (cmd.name === "improve") {
     const a = parseImproveArgs(cmd.args);
     const inScope = log.decisions.filter((r) => inScopeOf(r, a.scope, d.project));
@@ -59,7 +62,7 @@ export async function runAutoModeCommand(cmd: AutoModeCommand, d: AutoModeComman
   const policyHash = hashPolicy(d.policyPrompt());
   if (!cases.length) return { notice: formatEvalReport([], { only: a.only, scope: a.scope, policyHash }) };
   const model = a.model ?? (await d.model().catch(() => undefined));
-  if (!model) return { notice: "Auto mode eval needs a model: set the classifier model in Settings › OpenCode, give model=provider/model, or choose a model for the session." };
+  if (!model) return { notice: "Auto mode eval needs a model: set the classifier model in Settings › Engines › OpenCode, give model=provider/model, or choose a model for the session." };
   const cwd = d.cwd();
   if (!cwd) return { notice: "Auto mode eval has no safe folder for the classifier to run in." };
   const system = d.policyPrompt();

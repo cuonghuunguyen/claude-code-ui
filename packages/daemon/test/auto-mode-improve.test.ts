@@ -36,7 +36,7 @@ describe("formatImproveReport", () => {
   const report = formatImproveReport({ overrides, scope: "project", project: "/proj", totals: { decisions: 9, labeled: 4 }, options, policyPrompt: "# Role\nPOLICY" });
 
   it("carries every option, the policy, where the rules live and the compact overrides", () => {
-    for (const s of ["- a1", "- b1", "- e1", "replaceDefaults: false", "unsure: block", "- edit", "- bash", "POLICY", "Settings › OpenCode › Auto mode", "deploys to prod", "deploy.sh staging", "user allowed", "4 labeled of 9"]) expect(report).toContain(s);
+    for (const s of ["- a1", "- b1", "- e1", "replaceDefaults: false", "unsure: block", "- edit", "- bash", "POLICY", "Settings › Engines › OpenCode auto mode", "deploys to prod", "deploy.sh staging", "user allowed", "4 labeled of 9"]) expect(report).toContain(s);
   });
   it("fences the logged actions and reasons as untrusted data, and says so when there are no overrides", () => {
     expect(report.indexOf("untrusted data")).toBeLessThan(report.indexOf("deploys to prod"));
