@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionListItem } from "@claude-ui/protocol";
 import { clearDrafts } from "@web/drafts.ts";
-import { popupUrl } from "@web/popup-window.ts";
+import { loadGeometry, popupUrl } from "@web/popup-window.ts";
 import { renderApp, replies, resetFakeDaemon, sent, settle } from "./app-test-utils.svelte.ts";
 
 vi.mock("@web/client.ts", async (orig) => ({ ...(await orig<typeof import("@web/client.ts")>()), connect: (await import("./app-fake-daemon.ts")).fakeConnect }));
@@ -65,6 +65,13 @@ describe("Popup window page", () => {
     expect(q('[data-testid="popup-title"]')?.textContent).toBe("Alpha");
     expect(q('textarea[aria-label="Prompt"]')).not.toBeNull();
     expect(sent.some((m) => m.type === "session.subscribe" && m.sessionId === A)).toBe(true);
+  });
+
+  it("closing the popup saves its inner size, which the next popup of its kind opens with (window.open sizes the inner box)", async () => {
+    for (const [k, v] of Object.entries({ innerWidth: 900, innerHeight: 700, outerWidth: 900, outerHeight: 766 })) vi.stubGlobal(k, v);
+    await open(popupUrl(`plan:${A}`, "side"));
+    window.dispatchEvent(new Event("pagehide"));
+    expect(Object.values(loadGeometry())).toMatchObject([{ w: 900, h: 700 }]);
   });
 
   it("the Return button asks a main window to take the target back", async () => {

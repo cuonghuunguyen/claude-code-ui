@@ -26,7 +26,7 @@ export function createPopupPage(app: App) {
   const entry = () => ({ target, from, owner });
   const beat = () => registerPopup(p.identity, entry(), Date.now());
   const saveBox = () => {
-    if (window.outerWidth > 0 && window.outerHeight > 0) saveGeometry(kind, { x: window.screenX, y: window.screenY, w: window.outerWidth, h: window.outerHeight });
+    if (window.innerWidth > 0 && window.innerHeight > 0) saveGeometry(kind, { x: window.screenX, y: window.screenY, w: window.innerWidth, h: window.innerHeight });
   };
 
   /** Mounted by the popup shell: starts the heartbeat, the geometry saving and the page-gone handling; returns the teardown. */
