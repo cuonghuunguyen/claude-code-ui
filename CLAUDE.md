@@ -53,3 +53,7 @@ Every `Agent`/worker dispatch sets `model` explicitly, at every spawn depth. Nev
 - Issue work: stages and models in `plugins/orchestration/skills/orchestrate-tickets/SKILL.md` section 1.
 
 Ticket playbook: .claude/skills/implement-issue/SKILL.md
+
+## Asking the user
+
+Every question to the user goes through the `AskUserQuestion` tool, never as plain text in the reply. Give 2-4 concrete options; mark the recommended one first with `(Recommended)`.

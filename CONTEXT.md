@@ -241,7 +241,7 @@ A root coordinator, its workers, their workers, linked by `coordinatorId`; depth
 _Avoid_: hierarchy, manager chain
 
 **Aside**:
-A Session forked from an owner session with `/btw` (or palette Ask aside), shown in a floating popup over the owner. Read-only by default (no Edit, Write, NotebookEdit until the user changes its permission mode) and without the orchestration tools. Linked to its owner by `ownerId` in `sessions.json`; never listed; thrown away when the popup closes, unless kept with Keep as session (then an ordinary Session). Forked at the owner's last complete main-thread message, so it works while the owner's turn runs.
+A Session forked from an owner session with `/btw` (or palette Ask aside), shown in the **Aside overlay** over the owner, or in a Popup window. Read-only by default (no Edit, Write, NotebookEdit until the user changes its permission mode) and without the orchestration tools. Linked to its owner by `ownerId` in `sessions.json`; never listed; thrown away when its Aside overlay or Popup window closes, unless kept with Keep as session (then an ordinary Session). Forked at the owner's last complete main-thread message, so it works while the owner's turn runs.
 _Avoid_: side question (Claude Code's tool-less `/btw`), side chat, branch, fork session. Not a Subagent run, not a Worker.
 
 **Discussion**:
@@ -277,7 +277,19 @@ _Avoid_: view, panel (a panel is a dock area), widget, document
 The session a pane belongs to; a session pane owns itself. It is fixed. Closing the owner's tab does not close its other panes.
 
 **Kind home**:
-Where a pane kind shows in this browser: side panel, bottom panel or main area (`claude-ui.layout`). Files, Git graph, Plan, Artifacts and Terminal can be main; Changes never.
+Where a pane kind shows in this browser: side panel, bottom panel, main area or Popup window (`claude-ui.layout`). Files, Git graph, Plan, Artifacts and Terminal can be main; Changes never.
+
+**Popup window**:
+A separate browser window without a tabs bar that shows one pane, a session or an Item. Its owner is fixed; it does not follow the current session. Its own page with its own Hub connection: it keeps working when the main window reloads or closes. Opened with the top-right ↗ button, the tab context menu, a tab dragged out of the window, or a kind home set to Popup window.
+_Avoid_: popup alone for in-page things, floating pane, pop-out window, PiP
+
+**Aside overlay**:
+The in-page floating box that shows an Aside over its owner session; its ↗ button moves the Aside to a Popup window.
+_Avoid_: Aside popup
+
+**Viewer dialog**:
+The modal that shows a diff, a plan or the Changes view over the page.
+_Avoid_: popup viewer
 
 **Artifacts pane**:
 The pane that lists the artifacts one session published (one row per artifact, newest first) and previews the selected one. An artifact tab (`artifact:<session>:<part>`) is one item of it opened on its own.
@@ -319,8 +331,8 @@ The section under the file tree listing the selected file's Local history entrie
 _Avoid_: file history (only its git half)
 
 **File dialog**:
-The large modal that shows the Files tab (tree, tabs, editor) over the same editor state. Pop out opens it; Read cards and file references in the timeline open it at a line. Not the popup viewer (the dialog for a diff, a plan or the Changes view).
-_Avoid_: popup viewer, file popup
+The large modal that shows the Files tab (tree, tabs, editor) over the same editor state. Expand (⤢) opens it; Read cards and file references in the timeline open it at a line. Not the Viewer dialog (the modal for a diff, a plan or the Changes view).
+_Avoid_: popup viewer, file popup, pop out (↗ opens a Popup window)
 
 **Split view**:
 The session area showing a session and one more pane (another session, or one of its panes) at once, side by side or stacked; each region is a **split**. One split is active and shows the active tab (the current session for the side panel, terminal and commands). Not a tab group (the project chip). A split always holds a session; Git graph is never in one.
