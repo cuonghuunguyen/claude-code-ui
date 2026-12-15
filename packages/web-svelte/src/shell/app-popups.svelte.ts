@@ -39,6 +39,8 @@ export function createPopups(app: App): PopupsSlice {
   const pageId = Math.random().toString(36).slice(2);
   let live = $state.raw<Registry>(app.popup ? {} : livePopups(Date.now()));
   const opening = new Map<string, number>();
+  /** The windows this page opened: focused through their handle (a window still loading reads as about:blank by name). */
+  const handles = new Map<string, Window>();
 
   const refresh = () => void (live = livePopups(Date.now()));
   const cwdOf = (o: string) => app.ws.cwdOfOwner(o);
@@ -59,6 +61,8 @@ export function createPopups(app: App): PopupsSlice {
 
   function focus(target: string) {
     const id = identity(target);
+    const h = handles.get(id);
+    if (h && !h.closed) return void h.focus();
     const w = window.open("", windowName(id));
     if (!w) return;
     // `window.open("", name)` finds only windows of this page's browsing context group: from another main tab it opens an empty about:blank. Never a second copy: close it.
@@ -89,6 +93,7 @@ export function createPopups(app: App): PopupsSlice {
     const w = window.open(popupUrl(target, f, { identity: id, aside: o.aside }), windowName(id), features);
     if (!w) return (app.ui.setToast(t("app.popup.blocked")), false);
     opening.set(id, Date.now());
+    handles.set(id, w);
     live = { ...live, [id]: { target, from: f, owner: o.aside?.owner ?? ownerOf(target), at: Date.now() } satisfies PopupEntry };
     // Move: the main tab closes (no Undo toast: the window is the new place), a docked session leaves its dock; a dock pane shows the placeholder.
     if (isSession(target) && app.ws.docked[target]) app.docks.undockSession(target);

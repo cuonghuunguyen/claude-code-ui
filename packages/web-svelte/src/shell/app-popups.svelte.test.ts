@@ -34,7 +34,7 @@ beforeEach(() => {
   vi.spyOn(window, "open").mockImplementation(((url?: string, name?: string, features?: string) => {
     if (url === "") return { focus: () => focused.push(name!), location: { href: "http://x/popup" }, close() {} } as never;
     opened.push({ url: url!, name: name!, features: features! });
-    return blocked ? null : ({ focus() {}, close() {} } as never);
+    return blocked ? null : ({ focus: () => focused.push(name!), close() {}, closed: false } as never);
   }) as never);
   Object.assign(replies, {
     "session.list": { sessions: [item(A, "Alpha")], projects: ["/p/demo"] },
