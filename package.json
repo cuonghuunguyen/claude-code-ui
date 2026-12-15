@@ -32,7 +32,7 @@
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vitepress": "^1.6.4",
-    "vitepress-plugin-llms": "^1.14.0",
+    "vitepress-plugin-llms": "^1.15.0",
     "vitest": "^5.0.3"
   }
 }
