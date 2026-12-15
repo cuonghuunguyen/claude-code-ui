@@ -1,6 +1,6 @@
 <!-- Port of React streamdown 2.7 (Apache-2.0, Copyright Vercel, Inc.). Modified: Svelte instead of React. See THIRD_PARTY_NOTICES.md. -->
 <script lang="ts">
-  // React Streamdown `Mermaid` + `PanZoom`: renders when near the viewport, fits the width (height capped at min(70vh, 40rem)), wheel/drag/buttons zoom and pan.
+  // React Streamdown `Mermaid` + `PanZoom`: renders when near the viewport, fits the width (height capped at min(70vh, 40rem)), pinch/wheel/drag/buttons zoom and pan.
   // Modified: touch. Inline, one finger scrolls the page and two fingers pinch-zoom and pan; fullscreen, one finger pans, two pinch, double tap zooms.
   import { cn } from "@web/lib/utils";
   import SdIcon from "./sd-icon.svelte";
@@ -107,13 +107,6 @@
   });
   const by = (d: number) => ((zoom = Math.max(minZoom, Math.min(MAX, zoom + d))), (touched = true));
   const reset = () => ((zoom = fit), (pan = { x: 0, y: 0 }), (touched = false));
-  $effect(() => {
-    const el = frame;
-    if (!el) return;
-    const wheel = (e: WheelEvent) => (e.preventDefault(), by(e.deltaY > 0 ? -STEP : STEP));
-    el.addEventListener("wheel", wheel, { passive: false });
-    return () => el.removeEventListener("wheel", wheel);
-  });
   // Touch: pinch about the fingers' midpoint. `local` is the diagram point under the midpoint at gesture start; it stays under the fingers.
   let gesture = $state(false);
   let hint = $state(false);
@@ -131,6 +124,66 @@
     const b = frame!.getBoundingClientRect();
     return { x: (mx - (b.left + b.width / 2) - pan.x) / zoom, y: (my - (b.top + b.height / 2) - pan.y) / zoom };
   };
+  // Wheel and Safari gestures, like map and canvas apps. Pinch (ctrl+wheel, Safari gesture) zooms about the pointer, proportional to the pinch.
+  // Inline: a plain scroll or wheel is left to the page. Fullscreen: a mouse wheel zooms about the pointer, a trackpad two-finger scroll pans.
+  let wheeling = $state(false);
+  let wheelTimer: ReturnType<typeof setTimeout> | undefined;
+  const PINCH_K = 0.01;
+  const WHEEL_K = 0.0015;
+  function wheelBusy() {
+    wheeling = true;
+    clearTimeout(wheelTimer);
+    wheelTimer = setTimeout(() => (wheeling = false), 150);
+  }
+  function zoomPointer(factor: number, mx: number, my: number) {
+    zoomAt(clampZoom(zoom * factor), mx, my, localAt(mx, my));
+  }
+  // A mouse wheel sends line deltas or large whole-pixel steps on one axis; a trackpad sends small, often fractional pixel deltas on both.
+  const isMouseWheel = (e: WheelEvent) => e.deltaMode !== 0 || (e.deltaX === 0 && Number.isInteger(e.deltaY) && Math.abs(e.deltaY) >= 100);
+  $effect(() => {
+    const el = frame;
+    if (!el) return;
+    const wheel = (e: WheelEvent) => {
+      const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 100 : 1;
+      if (e.ctrlKey) {
+        e.preventDefault();
+        wheelBusy();
+        zoomPointer(Math.exp(-e.deltaY * unit * PINCH_K), e.clientX, e.clientY);
+      } else if (!fullscreen) return;
+      else if (isMouseWheel(e)) {
+        e.preventDefault();
+        wheelBusy();
+        zoomPointer(Math.exp(-e.deltaY * unit * WHEEL_K), e.clientX, e.clientY);
+      } else {
+        e.preventDefault();
+        wheelBusy();
+        pan = { x: pan.x - e.deltaX * unit, y: pan.y - e.deltaY * unit };
+        touched = true;
+      }
+    };
+    // Safari: a trackpad pinch is a gesture; without this it zooms the page.
+    let g0: number | null = null;
+    const gStart = (e: Event) => (e.preventDefault(), (g0 = zoom));
+    const gChange = (e: Event) => {
+      e.preventDefault();
+      if (g0 === null) return;
+      const { scale, clientX, clientY } = e as Event & { scale: number; clientX: number; clientY: number };
+      wheelBusy();
+      zoomAt(clampZoom(g0 * scale), clientX, clientY, localAt(clientX, clientY));
+    };
+    const gEnd = (e: Event) => (e.preventDefault(), (g0 = null));
+    el.addEventListener("wheel", wheel, { passive: false });
+    el.addEventListener("gesturestart", gStart);
+    el.addEventListener("gesturechange", gChange);
+    el.addEventListener("gestureend", gEnd);
+    return () => {
+      el.removeEventListener("wheel", wheel);
+      el.removeEventListener("gesturestart", gStart);
+      el.removeEventListener("gesturechange", gChange);
+      el.removeEventListener("gestureend", gEnd);
+      clearTimeout(wheelTimer);
+    };
+  });
   $effect(() => {
     const el = frame;
     if (!el) return;
@@ -256,7 +309,7 @@
           <button aria-label="Reset zoom and pan" class="flex items-center justify-center rounded p-1.5 pointer-coarse:p-2.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground" onclick={reset} title="Reset zoom and pan" type="button"><SdIcon name="reset" size={16} /></button>
         </div>
       {/if}
-      <div class={cn("flex h-full w-full flex-1 origin-center items-center justify-center", !(drag || gesture) && "transition-transform duration-150 ease-out")} onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up} role="application" style="transform:translate({pan.x}px, {pan.y}px) scale({zoom});transform-origin:center center;touch-action:{fullscreen ? 'none' : 'pan-x pan-y'};will-change:transform">
+      <div class={cn("flex h-full w-full flex-1 origin-center items-center justify-center", !(drag || gesture || wheeling) && "transition-transform duration-150 ease-out")} onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up} role="application" style="transform:translate({pan.x}px, {pan.y}px) scale({zoom});transform-origin:center center;touch-action:{fullscreen ? 'none' : 'pan-x pan-y'};will-change:transform">
         <div aria-label="Mermaid chart" class={cn("flex justify-center", fullscreen ? "size-full items-center" : null)} role="img">{@html svg}</div>
       </div>
     </div>
