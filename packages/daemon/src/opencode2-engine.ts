@@ -900,14 +900,8 @@ class OpenCode2Session implements EngineSession {
     return this.sendPlain(text, images);
   }
 
-  private takeDirective() {
-    const d = this.directives.get("next");
-    this.directives.delete("next");
-    return d;
-  }
-
   /** A prompt of ours: its `user_text` at once, then sent (a new turn when idle, else joining the running one). */
-  private sendPlain(text: string, images: string[]): string {
+  private sendPlain(text: string, images: string[], directive?: string): string {
     // Stop was pressed and the stopped turn still runs: a joining prompt would be lost with it, so it starts the next turn when this one has ended.
     const afterStop = this.turnStop < this.stops && this.session.currentState() !== "idle";
     const messageID = ascending("msg");
@@ -921,7 +915,7 @@ class OpenCode2Session implements EngineSession {
       // A Stop while this prompt waited for the stopped turn drops it (as a prompt being prepared).
       if (this.stops !== stops) return;
       if (!steer || afterStop) (this.beginTurn(), (this.turnPosted = false), this.session.setState("running"));
-      void this.send(messageID, text, images, this.takeDirective() ?? this.visualizeDirective(text)).catch((err) => {
+      void this.send(messageID, text, images, directive ?? this.visualizeDirective(text)).catch((err) => {
         this.notice(`prompt_failed:${messageID}`, `Could not send the prompt to OpenCode: ${(err as Error).message}`);
         if (!steer || afterStop) this.toIdle();
       });
@@ -953,8 +947,6 @@ class OpenCode2Session implements EngineSession {
 
   /** The `/auto-mode-eval` run in flight (Stop cancels it). */
   private autoCmd?: AbortController;
-  /** Hidden directives of prompts of ours by message id (taken by sendPlain's send). */
-  private readonly directives = new Map<string, string>();
   /** `/auto-mode-eval` and `/auto-mode-improve` (GH-1205): only while idle. The typed text is the user message, the report the hidden directive of its turn. */
   private async runAutoMode(text: string, cmd: AutoModeCommand) {
     const noticeId = `auto-mode:${ascending("msg")}`;
@@ -978,9 +970,7 @@ class OpenCode2Session implements EngineSession {
       });
       if (ac.signal.aborted) return void say("Auto mode eval cancelled");
       if ("notice" in r) return void say(r.notice);
-      if (this.session.currentState() !== "idle") return void say("Stop the turn first");
-      this.directives.set("next", r.directive);
-      this.sendPlain(text, []);
+      this.sendPlain(text, [], r.directive);
     } catch (err) {
       say(`/auto-mode-${cmd.name} failed: ${(err as Error).message}`);
     } finally {

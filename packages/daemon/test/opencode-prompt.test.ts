@@ -1692,7 +1692,7 @@ describe("OpenCode orchestration", { timeout: TEST_MS }, () => {
     expect(classifier.calls).toHaveLength(0);
   });
 
-  it("Auto mode on OpenCode 1: each verdict is one log record with the classifier message, and the user's answer on its card is the label; the answer of Stop is none (GH-1205)", async () => {
+  it("Auto mode on OpenCode 1: each verdict is one log record with the classifier message, and the user's answer on its card is the label (GH-1205)", async () => {
     classifier.reply = () => "unreadable";
     classifier.calls.length = 0;
     cleanups.push(() => (classifier.reply = undefined));

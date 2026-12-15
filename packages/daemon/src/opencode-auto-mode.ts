@@ -204,7 +204,7 @@ export class AutoMode {
     if (v.decision === "no") return (this.limits.recordAllow(SESSION), done({ kind: "allow" }, "allow", v.reason));
     if (v.decision === "yes") {
       const category = blockCategory(v.category, policy);
-      return category ? done({ kind: "block", category }, "block", `${category.name}`) : unsureOf("its block named no known category");
+      return category ? done({ kind: "block", category }, "block", v.reason || category.name) : unsureOf("its block named no known category");
     }
     if (v.decision === "ask" && policy.unsure === "block") return done({ kind: "block", category: UNSURE_CATEGORY, reason: v.reason || undefined }, "block", v.reason || UNSURE_CATEGORY.name);
     if (v.decision === "ask") return done({ kind: "ask", title: `Auto mode is unsure: ${v.reason || "no reason given"}` }, "ask", v.reason || "no reason given");
@@ -217,6 +217,7 @@ export class AutoMode {
     const meta = this.deps.meta?.();
     if (!this.deps.log || !meta) return;
     this.logged.add(ask.requestId);
+    if (this.logged.size > 500) this.logged.delete(this.logged.values().next().value!); // asks that never showed a card get no label: bounded
     void this.deps.log.append({ v: 1, kind: "decision", at: new Date().toISOString(), requestId: ask.requestId, ocSession: ask.ocSession, permission: ask.permission, patterns: ask.patterns, tool: ask.tool, ...meta, ...r }).catch(() => undefined);
   }
   /** The user answered the card of `requestId`: one label record, if auto mode logged a decision for it. */

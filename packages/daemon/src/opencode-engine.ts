@@ -806,7 +806,6 @@ class OpenCodeSession implements EngineSession {
       if (ac.signal.aborted) return void say("Auto mode eval cancelled");
       if ("notice" in r) return void say(r.notice);
       // A turn of its own: the typed text, the report as a hidden part.
-      if (this.session.currentState() !== "idle") return void say("Stop the turn first");
       const messageID = ascending("msg");
       this.mapper.own.add(messageID);
       this.revertAt = undefined;
