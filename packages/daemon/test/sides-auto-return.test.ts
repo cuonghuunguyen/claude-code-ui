@@ -369,13 +369,23 @@ describe("cached lists of saved sides", () => {
 });
 
 /** A scripted pipe: `out(line)` is the Side's stdout; `frames` is what the Hub wrote to stdin; `exit(code)` ends it. */
-function pipe() {
+function pipe(sideSettings?: object) {
   const stdin = new PassThrough();
   const stdout = new PassThrough();
   const exit = new EventEmitter();
   const frames: any[] = [];
   const killed = vi.fn(() => queueMicrotask(() => exit.emit("exit", 0)));
-  stdin.on("data", (d) => String(d).split("\n").filter(Boolean).forEach((l) => frames.push(JSON.parse(l))));
+  stdin.on("data", (d) =>
+    String(d)
+      .split("\n")
+      .filter(Boolean)
+      .forEach((l) => {
+        const f = JSON.parse(l);
+        frames.push(f);
+        // A Side that answers `settings.get` with its own settings (the Hub merges its label map and cleans up an old sync's values).
+        if (sideSettings && f.m?.type === "settings.get") setTimeout(() => stdout.write(JSON.stringify({ c: f.c, m: { type: "reply", reqId: f.m.reqId, result: { settings: sideSettings } } }) + "\n"), 0);
+      }),
+  );
   const proc: SideProcess = { stdin, stdout, stderr: new PassThrough(), kill: killed, on: (e, l) => exit.on(e, l) };
   return { proc, frames, killed, out: (o: object | string) => stdout.write((typeof o === "string" ? o : JSON.stringify(o)) + "\n"), exit: (code = 0) => exit.emit("exit", code) };
 }
@@ -551,12 +561,14 @@ describe("side.updateRemote message", () => {
 });
 
 describe("settings sync only to a Hub an attach started", () => {
+  // What an older sync wrote on the Side (the Hub's app name and its own machine label) beside an entry of the Side's user, as the Side answers `settings.get`.
+  const STALE = { app: { name: "Hub App", icon: "H" }, labels: { projects: {}, sides: { local: { name: "Hub" }, "ssh:x": { name: "X" } } } };
   const settingsFrames = (p: ReturnType<typeof pipe>) => p.frames.filter((f) => f.m?.type === "settings.set");
   it.each([
     ["a user-started Hub: no settings", undefined, 0],
     ["a Hub started by attach: settings", "attach", 1],
   ])("%s", async (_n, startedBy, count) => {
-    const p = pipe();
+    const p = pipe(STALE);
     p.out({ ...READY, ...(startedBy && { startedBy }) });
     const s = createSides({ targets: [wslSide("A")], spawn: async () => p.proc });
     const h = hub(s);
@@ -565,12 +577,12 @@ describe("settings sync only to a Hub an attach started", () => {
     expect(settingsFrames(p)).toHaveLength(count);
     // The Hub's launcher options (port, LAN, roots) are for its own machine, never synced to a side; nor is the Claude account (Hub-local).
     // The side gets its own Project overrides as `local`, without the account, never the Hub's or another side's.
-    for (const f of settingsFrames(p)) expect(f.m.patch).toEqual({ orchestration: { enabled: true }, app: { icon: "", name: "" }, labels: { projects: {}, sides: { local: { icon: "🐧" } } }, projects: { overrides: { local: { "/a": { mode: "acceptEdits" } } } } });
+    for (const f of settingsFrames(p)) expect(f.m.patch).toEqual({ orchestration: { enabled: true }, app: { icon: "", name: "" }, labels: { projects: {}, sides: { "ssh:x": { name: "X" }, local: { icon: "🐧" } } }, projects: { overrides: { local: { "/a": { mode: "acceptEdits" } } } } });
     expect(s.attachStarted("wsl:A")).toBe(!!startedBy);
     s.close();
   });
   it("a per-Project change syncs the Sides like a whole patch: each gets only its own entries, never the account", async () => {
-    const p = pipe();
+    const p = pipe(STALE);
     p.out({ ...READY, startedBy: "attach" });
     const s = createSides({ targets: [wslSide("A")], spawn: async () => p.proc });
     const h = hub(s);
@@ -580,11 +592,11 @@ describe("settings sync only to a Hub an attach started", () => {
     expect(await h.ask({ type: "settings.project", side: "wsl:A", cwd: "/a", overrides: { mode: "acceptEdits" } })).toMatchObject({ type: "reply" });
     await new Promise((r) => setTimeout(r, 50));
     expect(settingsFrames(p)).toHaveLength(before + 1);
-    expect(settingsFrames(p).at(-1)!.m.patch).toEqual({ orchestration: { enabled: true }, app: { icon: "", name: "" }, labels: { projects: {}, sides: { local: { icon: "🐧" } } }, projects: { overrides: { local: { "/a": { mode: "acceptEdits" } } } } });
+    expect(settingsFrames(p).at(-1)!.m.patch).toEqual({ orchestration: { enabled: true }, app: { icon: "", name: "" }, labels: { projects: {}, sides: { "ssh:x": { name: "X" }, local: { icon: "🐧" } } }, projects: { overrides: { local: { "/a": { mode: "acceptEdits" } } } } });
     s.close();
   });
   it("a Side too old to know `projects` refuses the patch: the rest of the settings are sent again without it", async () => {
-    const p = pipe();
+    const p = pipe(STALE);
     p.out({ ...READY, startedBy: "attach" });
     const s = createSides({ targets: [wslSide("A")], spawn: async () => p.proc });
     const h = hub(s);
@@ -594,7 +606,7 @@ describe("settings sync only to a Hub an attach started", () => {
     p.out({ c: first.c, m: { type: "error", reqId: first.m.reqId, code: "bad_settings", message: "unknown setting projects" } });
     await new Promise((r) => setTimeout(r, 50));
     expect(settingsFrames(p)).toHaveLength(2);
-    expect(settingsFrames(p)[1].m.patch).toEqual({ orchestration: { enabled: true }, app: { icon: "", name: "" }, labels: { projects: {}, sides: { local: { icon: "🐧" } } } });
+    expect(settingsFrames(p)[1].m.patch).toEqual({ orchestration: { enabled: true }, app: { icon: "", name: "" }, labels: { projects: {}, sides: { "ssh:x": { name: "X" }, local: { icon: "🐧" } } } });
     s.close();
   });
 });

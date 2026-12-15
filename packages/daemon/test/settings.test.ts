@@ -446,18 +446,48 @@ it("sideSettings: a Side gets only its own project overrides as local, never the
   expect(checkPatch(patch)).toBeUndefined();
 });
 
-it("sideSettings: a Side gets its own machine label as local and the default app name, not the Hub's (GH-1248)", { tags: ["regression"] }, () => {
-  const s = parseSettings({
+it("sideSettings: a Side keeps its own app name and machine label across syncs; what an older sync wrote there is cleared once (GH-1248)", { tags: ["regression"] }, () => {
+  const hub = parseSettings({
     app: { name: "Claude UI Win", icon: "🪟" },
-    labels: { projects: { "/p": { name: "P" } }, sides: { local: { name: "Windows", icon: "🪟" }, "ssh:box": { name: "Mac" }, "wsl:Ubuntu": { icon: "🐧" } } },
+    labels: { projects: { "/p": { name: "P" } }, sides: { local: { name: "Windows", icon: "🪟" }, "wsl:Ubuntu": { icon: "🐧" } } },
   });
-  const patch = sideSettings(s, "ssh:box") as { app: unknown; labels: unknown };
-  expect(patch.labels).toEqual({ projects: { "/p": { name: "P" } }, sides: { local: { name: "Mac" } } });
-  expect(patch.app).toEqual({ icon: "", name: "" });
-  expect(JSON.stringify(patch)).not.toMatch(/Windows|Claude UI Win|wsl:Ubuntu|🐧/);
-  // No label of its own: the Hub's local label must still be cleared on the Side.
-  expect((sideSettings(s, "docker:none") as { labels: { sides: unknown } }).labels.sides).toEqual({});
-  expect(checkPatch(patch)).toBeUndefined();
+  type Cur = NonNullable<Parameters<typeof sideSettings>[2]>;
+  // Applies a patch the way the Side does: whole-map replace of `labels.sides`, `app` fields.
+  const apply = (cur: Cur, patch: { app?: Partial<Cur["app"]>; labels?: { sides?: Cur["labels"]["sides"] } }): Cur => ({ app: { ...cur.app, ...patch.app }, labels: { ...cur.labels, ...(patch.labels?.sides && { sides: patch.labels.sides }) } });
+  // The app name and icon are never sent, nor the Hub's own `local` label or another Side's entry.
+  const first = sideSettings(hub, "ssh:box", { app: { name: "", icon: "" }, labels: { projects: {}, sides: {} } }) as { app?: unknown; labels: { projects: unknown; sides?: unknown } };
+  expect(first.app).toBeUndefined();
+  expect(first.labels).toEqual({ projects: { "/p": { name: "P" } } });
+  expect(JSON.stringify(first)).not.toMatch(/Windows|Claude UI Win|🐧/);
+  // The Side's user set a name and a local label: two syncs leave both.
+  let side: Cur = { app: { name: "My Mac", icon: "" }, labels: { projects: {}, sides: { local: { name: "macOS" }, "ssh:other": { name: "O" } } } };
+  for (let i = 0; i < 2; i++) {
+    const patch = sideSettings(hub, "ssh:box", side) as { app?: unknown; labels: { sides?: unknown } };
+    expect(patch.app).toBeUndefined();
+    expect(patch.labels.sides).toBeUndefined();
+    side = apply(side, patch as never);
+  }
+  expect(side.app).toEqual({ name: "My Mac", icon: "" });
+  expect(side.labels.sides).toEqual({ local: { name: "macOS" }, "ssh:other": { name: "O" } });
+  // What an older sync wrote (the Hub's app and its own `local` label): cleared by the first sync, nothing to do on the second.
+  side = { app: { ...hub.app }, labels: { projects: {}, sides: { local: { ...hub.labels.sides.local }, "ssh:other": { name: "O" } } } };
+  const cleanup = sideSettings(hub, "ssh:box", side) as { app?: unknown; labels: { sides?: unknown } };
+  expect(cleanup.app).toEqual({ icon: "", name: "" });
+  expect(cleanup.labels.sides).toEqual({ "ssh:other": { name: "O" } });
+  side = apply(side, cleanup as never);
+  const again = sideSettings(hub, "ssh:box", side) as { app?: unknown; labels: { sides?: unknown } };
+  expect(again.app).toBeUndefined();
+  expect(again.labels.sides).toBeUndefined();
+  // The Hub's entry for the Side is its `local` (the other entries stay), and only when the Hub has one.
+  const named = parseSettings({ labels: { sides: { "ssh:box": { name: "Mac" } } } });
+  const withLabel = sideSettings(named, "ssh:box", side) as { labels: { sides?: unknown } };
+  expect(withLabel.labels.sides).toEqual({ local: { name: "Mac" }, "ssh:other": { name: "O" } });
+  expect(checkPatch(withLabel)).toBeUndefined();
+  expect(checkPatch(cleanup)).toBeUndefined();
+  // Without the Side's own settings (it did not answer): no map, no app, nothing that could replace the Side's own values.
+  const blind = sideSettings(hub, "ssh:box") as { app?: unknown; labels: { sides?: unknown } };
+  expect(blind.app).toBeUndefined();
+  expect(blind.labels.sides).toBeUndefined();
 });
 
 it("sideSettings: a Side gets the Jira fields of its own Projects (not secret) and never a Jira token (contract)", () => {

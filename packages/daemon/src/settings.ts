@@ -263,15 +263,15 @@ export const SETTINGS_SCOPE: { [S in keyof Settings]: "synced" | "hub" } = {
   launcher: "hub",
   // A Side gets only its own entries, without the Claude account (`sideSettings`).
   projects: "synced",
-  // Project labels as is; `labels.sides` is keyed by Side id relative to the sender, so a Side gets only its own entry as `local` (`sideSettings`).
+  // Project labels as is; `labels.sides` is keyed by Side id relative to the sender: a Side gets the Hub's entry for it as `local`, its other entries stay (`sideSettings`).
   labels: "synced",
   // The command runs on the Hub's desktop only.
   editor: "hub",
   // Refused in a patch: written by `back.*` only.
   back: "hub",
   discussion: "hub",
-  // Names the Hub's machine: a Side gets the default (empty) name and icon, which also clears a Hub value an older sync wrote there (`sideSettings`).
-  app: "synced",
+  // Names the machine it is set on: never sent (`sideSettings` only clears a Hub value an older sync wrote on a Side).
+  app: "hub",
 };
 /** The Claude account ids the overrides name (any Side). */
 export const overrideAccounts = (overrides: Settings["projects"]["overrides"]): string[] => Object.values(overrides).flatMap((projects) => Object.values(projects).flatMap((o) => (o.account === undefined ? [] : [o.account])));
@@ -286,23 +286,33 @@ export function withoutOverrideAccount(overrides: Settings["projects"]["override
 /**
  * The sections of `settings` the Side `sideId` gets (`SETTINGS_SCOPE` "synced"). Of `projects.overrides` it gets only its own
  * entries, as `local` (it reads its own as local), and never the Claude account: an account id is unknown there.
- * `labels.sides` is remapped the same way: the Hub's entry for the Side becomes its `local`; the Hub's own `local` and other Sides' entries are not sent.
- * `app` is sent as the default: the Hub's app name and icon name the Hub, not the Side (and a value an older sync wrote there is cleared).
+ * `labels.sides` is keyed by Side id relative to the daemon: the Hub's entry for the Side is sent as its `local`, only when the Hub has one;
+ * the Side's other entries and its own `local` (without a Hub entry) are kept, so it is sent merged into the Side's `current` map, and not at all without `current`.
+ * `app` is never sent: it names the machine it is set on.
+ * One-time cleanup of what an older sync wrote on the Side: with its `current` settings, an `app` equal to the Hub's custom `app` is reset,
+ * and a `labels.sides.local` equal to the Hub's own `local` entry is removed (a Side never has the Hub's machine as itself). A value the Side's user set differs, so it stays.
  */
-export function sideSettings(settings: Settings, sideId: string): SettingsPatch {
+export function sideSettings(settings: Settings, sideId: string, current?: Pick<Settings, "app" | "labels">): SettingsPatch {
   const own = Object.hasOwn(settings.projects.overrides, sideId) ? settings.projects.overrides[sideId]! : {};
   const projects = Object.fromEntries(
     Object.entries(own)
       .map(([cwd, o]) => [cwd, pruneOverrides({ ...o, account: undefined })] as const)
       .filter((e): e is [string, ProjectOverrides] => !!e[1]),
   );
-  const label = Object.hasOwn(settings.labels.sides, sideId) ? settings.labels.sides[sideId] : undefined;
-  return {
+  const patch: SettingsPatch = {
     ...Object.fromEntries(Object.entries(settings).filter(([section]) => SETTINGS_SCOPE[section as keyof Settings] === "synced")),
     projects: { overrides: Object.keys(projects).length ? { local: projects } : {} },
-    labels: { projects: settings.labels.projects, sides: label ? { local: label } : {} },
-    app: { ...DEFAULTS.app },
+    labels: { projects: settings.labels.projects },
   };
+  if (!current) return patch;
+  const hubLocal = Object.hasOwn(settings.labels.sides, "local") ? settings.labels.sides.local : undefined;
+  const hubFor = Object.hasOwn(settings.labels.sides, sideId) ? settings.labels.sides[sideId] : undefined;
+  const sides = { ...current.labels.sides };
+  if (hubLocal && same(sides.local, hubLocal)) delete sides.local;
+  if (hubFor) sides.local = hubFor;
+  if (!same(sides, current.labels.sides)) patch.labels = { projects: settings.labels.projects, sides };
+  if ((settings.app.name || settings.app.icon) && same(current.app, settings.app)) patch.app = { ...DEFAULTS.app };
+  return patch;
 }
 const same = (a: unknown, b: unknown) => (Array.isArray(a) ? Array.isArray(b) && a.length === b.length && a.every((x, i) => x === b[i]) : isObj(a) ? JSON.stringify(a) === JSON.stringify(b) : a === b);
 // Entries are replaced, never mutated: a shallow copy of a map is enough.
