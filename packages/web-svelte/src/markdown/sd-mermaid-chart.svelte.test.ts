@@ -75,9 +75,72 @@ it("inline: a pinch (ctrl wheel) zooms in proportion to the pinch, about the poi
 
 it("fullscreen: two-finger scroll pans in both axes, a mouse wheel zooms", async () => {
   const { frame, transform } = await mount(true);
+  let now = 1000;
+  const spy = vi.spyOn(performance, "now").mockImplementation(() => now);
   const [, , z0] = transform();
   expect((await wheel(frame, { deltaX: 12.5, deltaY: 7.25 })).defaultPrevented).toBe(true);
   expect(transform()).toEqual([-12.5, -7.25, z0]);
+  // A pause ends the gesture; the next one is a mouse wheel notch.
+  now += 400;
   await wheel(frame, { deltaY: -100, clientX: 200, clientY: 100 });
   expect(transform()[2]).toBeGreaterThan(z0);
+  spy.mockRestore();
+});
+
+it("fullscreen: the device is decided once per wheel gesture, so a fast flick with integer deltas never zooms mid-pan", async () => {
+  const { frame, transform } = await mount(true);
+  let now = 1000;
+  const spy = vi.spyOn(performance, "now").mockImplementation(() => now);
+  const [, , z0] = transform();
+  await wheel(frame, { deltaX: 3.5, deltaY: 6.25 });
+  now += 16;
+  // A fast flick: integer deltaY of 100 or more, deltaX 0, same gesture. It pans.
+  await wheel(frame, { deltaX: 0, deltaY: 120 });
+  now += 16;
+  await wheel(frame, { deltaX: 0, deltaY: 200 });
+  expect(transform()).toEqual([-3.5, -6.25 - 120 - 200, z0]);
+  // After a pause a new gesture starts: a notch of a mouse wheel zooms.
+  now += 400;
+  await wheel(frame, { deltaX: 0, deltaY: -100, clientX: 200, clientY: 100 });
+  expect(transform()[2]).toBeGreaterThan(z0);
+  // A line-mode event is a mouse even inside a pan gesture.
+  now += 400;
+  await wheel(frame, { deltaX: 1.5, deltaY: 2.5 });
+  now += 16;
+  const [, , z1] = transform();
+  await wheel(frame, { deltaY: -3, deltaMode: 1, clientX: 200, clientY: 100 });
+  expect(transform()[2]).toBeGreaterThan(z1);
+  spy.mockRestore();
+});
+
+it("a Safari pinch gesture zooms about the pointer by its scale and is prevented, inline and fullscreen", async () => {
+  for (const fullscreen of [false, true]) {
+    const { frame, transform } = await mount(fullscreen);
+    const [, , z0] = transform();
+    const fire = (type: string, extra: object = {}) => {
+      const e = Object.assign(new Event(type, { bubbles: true, cancelable: true }), extra);
+      return act(() => void frame.dispatchEvent(e)).then(() => e);
+    };
+    expect((await fire("gesturestart")).defaultPrevented).toBe(true);
+    const e = await fire("gesturechange", { scale: 1.5, clientX: 100, clientY: 50 });
+    expect(e.defaultPrevented).toBe(true);
+    const [px, py, z1] = transform();
+    expect(z1).toBeCloseTo(z0 * 1.5, 5);
+    expect(100 - 200 - px).toBeCloseTo(z1 * ((100 - 200) / z0), 4);
+    expect(50 - 100 - py).toBeCloseTo(z1 * ((50 - 100) / z0), 4);
+    // The scale is relative to the gesture start, not to the last event.
+    await fire("gesturechange", { scale: 2, clientX: 100, clientY: 50 });
+    expect(transform()[2]).toBeCloseTo(z0 * 2, 5);
+    expect((await fire("gestureend")).defaultPrevented).toBe(true);
+    await act(() => root?.unmount());
+    document.body.innerHTML = "";
+  }
+});
+
+it("no CSS transition runs while a wheel or gesture runs; it comes back when idle", async () => {
+  const { frame, layer } = await mount(true);
+  expect(layer().className).toContain("transition-transform");
+  await wheel(frame, { ctrlKey: true, deltaY: -5, clientX: 200, clientY: 100 });
+  expect(layer().className).not.toContain("transition-transform");
+  await vi.waitFor(() => expect(layer().className).toContain("transition-transform"), { timeout: 1000 });
 });

@@ -139,7 +139,17 @@
     zoomAt(clampZoom(zoom * factor), mx, my, localAt(mx, my));
   }
   // A mouse wheel sends line deltas or large whole-pixel steps on one axis; a trackpad sends small, often fractional pixel deltas on both.
-  const isMouseWheel = (e: WheelEvent) => e.deltaMode !== 0 || (e.deltaX === 0 && Number.isInteger(e.deltaY) && Math.abs(e.deltaY) >= 100);
+  // The device is decided once per wheel gesture (events less than GESTURE_GAP ms apart): the first event decides, so a fast flick never turns a pan into a zoom.
+  const GESTURE_GAP = 150;
+  let wheelKind: "mouse" | "trackpad" = "trackpad";
+  let wheelLast = -Infinity;
+  function wheelDevice(e: WheelEvent) {
+    const now = performance.now();
+    if (now - wheelLast > GESTURE_GAP) wheelKind = e.deltaMode === 0 && !(e.deltaX === 0 && Number.isInteger(e.deltaY) && Math.abs(e.deltaY) >= 100) ? "trackpad" : "mouse";
+    else if (e.deltaMode !== 0) wheelKind = "mouse";
+    wheelLast = now;
+    return wheelKind;
+  }
   $effect(() => {
     const el = frame;
     if (!el) return;
@@ -150,14 +160,14 @@
         wheelBusy();
         zoomPointer(Math.exp(-e.deltaY * unit * PINCH_K), e.clientX, e.clientY);
       } else if (!fullscreen) return;
-      else if (isMouseWheel(e)) {
+      else if (wheelDevice(e) === "mouse") {
         e.preventDefault();
         wheelBusy();
         zoomPointer(Math.exp(-e.deltaY * unit * WHEEL_K), e.clientX, e.clientY);
       } else {
         e.preventDefault();
         wheelBusy();
-        pan = { x: pan.x - e.deltaX * unit, y: pan.y - e.deltaY * unit };
+        pan = { x: pan.x - e.deltaX, y: pan.y - e.deltaY };
         touched = true;
       }
     };
