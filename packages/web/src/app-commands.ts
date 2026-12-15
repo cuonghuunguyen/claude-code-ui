@@ -106,6 +106,8 @@ export type CommandContext = {
   /** Where the Plan, Files and Git graph panes live, and the move to another home; absent: no move rows. Changes never moves. */
   homes?: Partial<Record<"plan" | "files" | "graph" | "terminal" | "artifacts", Area>>;
   moveKind?: (p: "plan" | "files" | "graph" | "terminal" | "artifacts", to: Area) => void;
+  /** GH-1243: popup windows exist here (wide screens): the move rows offer the Popup window as a home too. */
+  canPopup?: boolean;
   /** Git graph needs a repository. */
   isGit?: boolean;
   /** `id`: the tab just selected; default the shown one. */
@@ -260,7 +262,7 @@ export function appCommands(c: CommandContext): PaletteItem[] {
     c.showPlan && cmd("plan.show", t("app.cmd.planShow"), c.showPlan),
     c.showArtifacts && cmd("artifacts.show", t("app.cmd.artifactsShow"), c.showArtifacts),
     c.openFileTab && cmd("file.openInTab", t("app.cmd.fileOpenInTab"), c.openFileTab),
-    ...(c.moveKind && c.homes ? (["plan", "files", "graph", "terminal", "artifacts"] as const).flatMap((k) => (c.homes![k] && (k !== "graph" || c.isGit) ? (["main", "side", "bottom"] as const).filter((to) => to !== c.homes![k]).map((to) => cmd(`${k}.move.${to}`, t("app.cmd.move", { pane: t(`app.cmd.pane.${k}`), home: t(`app.cmd.home.${to}`) }), () => c.moveKind!(k, to))) : [])) : []),
+    ...(c.moveKind && c.homes ? (["plan", "files", "graph", "terminal", "artifacts"] as const).flatMap((k) => (c.homes![k] && (k !== "graph" || c.isGit) ? (c.canPopup ? (["main", "side", "bottom", "popup"] as const) : (["main", "side", "bottom"] as const)).filter((to) => to !== c.homes![k]).map((to) => cmd(`${k}.move.${to}`, t("app.cmd.move", { pane: t(`app.cmd.pane.${k}`), home: t(`app.cmd.home.${to}`) }), () => c.moveKind!(k, to))) : [])) : []),
     c.panels && cmd("terminal.toggle", t("app.cmd.terminalToggle"), c.toggleTerminal),
     cmd("signal.toggle", t("app.cmd.signalToggle"), c.toggleSignalOnly),
     c.toggleKeepAwake && cmd("awake.toggle", t("app.cmd.awakeToggle"), c.toggleKeepAwake),

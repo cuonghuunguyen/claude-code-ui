@@ -1,11 +1,11 @@
 <script lang="ts">
-  // One Aside popup (App.tsx 4493-4546): a /btw Aside, a Discussion Point popup or a draft Point; its body is a session pane with overrides.
+  // One Aside overlay (App.tsx 4493-4546): a /btw Aside, a Discussion Point popup or a draft Point; its body is a session pane with overrides.
   import { isClearCommand } from "@web/clear.ts";
   import { clampRect, defaultRect, type AsideState } from "@web/aside.ts";
   import { excerptOf, outcomeStale, pointBySession } from "@web/discussions.ts";
   import { without } from "@web/app-shell.ts";
   import { NO_LINKS } from "@web/workers.ts";
-  import AsidePopup from "@/transcript/aside-popup.svelte";
+  import AsideOverlay from "@/transcript/aside-overlay.svelte";
   import SessionSkeleton from "@/transcript/session-skeleton.svelte";
   import type { OpenViewer } from "@web/viewer.ts";
   import { FileLinkContext, PlanTabContext, QuoteContext, ViewerContext } from "@/lib/context";
@@ -52,7 +52,7 @@
   {/if}
 {/snippet}
 
-<AsidePopup
+<AsideOverlay
   {id}
   point={pointMode}
   {index}
@@ -65,6 +65,7 @@
   onRestore={() => app.asides.restore(id)}
   onClose={() => (a.point || a.draft ? app.asides.closePointPopup(id) : app.asides.closeAside(id))}
   onKeep={() => void app.asides.keepAside(id)}
+  onPopOut={app.popups.supported && !a.point && !a.draft ? () => app.popups.open(id, "aside", { aside: { owner: a.ownerId, from: a.from, title: a.title } }) && app.asides.handOff(id) : undefined}
   onFocus={() => app.asides.focus(id)}
 >
   {#if draft}
@@ -101,4 +102,4 @@
   {:else}
     <SessionSkeleton session={s} />
   {/if}
-</AsidePopup>
+</AsideOverlay>

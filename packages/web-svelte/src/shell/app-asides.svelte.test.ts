@@ -37,7 +37,7 @@ afterEach(() => {
 });
 
 describe("asides", () => {
-  it("shows no Aside popup before /btw", () => {
-    expect(document.querySelector('[data-aside-popup="true"]')).toBeNull();
+  it("shows no Aside overlay before /btw", () => {
+    expect(document.querySelector('[data-aside-overlay="true"]')).toBeNull();
   });
 });

@@ -6,7 +6,7 @@ import { choose, dialogArg, dialogOf, withDialogCommands, type DialogName } from
 import { fileMention } from "@web/files.ts";
 import { selectionQuery } from "@web/find-in-files.ts";
 import { isImeKey } from "@web/ime.ts";
-import { flipSide, areaOf, saveLayout } from "@web/layout.ts";
+import { flipSide, saveLayout } from "@web/layout.ts";
 import { LEADER_MS, leaderStep } from "@web/leader.ts";
 import { markKeyUsed, resetAllKeyTips } from "@web/key-tips.ts";
 import { paletteOrder, statusIcon, statusLabel } from "@web/mcp.ts";
@@ -343,7 +343,7 @@ export function createCmds(app: App): CmdsSlice {
       toggleTerminal: () => term.toggleTerminal(),
       // The pane that shows already: focus goes back to the prompt (VS Code's Explorer key does the same).
       showPane: (p) => {
-        if (areaOf(layout, p) === "main") return pn.reveal(p);
+        if (!pn.inDock(p)) return pn.reveal(p);
         if (pn.inSight(p)) return ws.focusShownPrompt();
         pn.reveal(p);
       },
@@ -385,7 +385,8 @@ export function createCmds(app: App): CmdsSlice {
       showPlan: shown && !draftShown && pn.latest ? () => pn.showPlan() : undefined,
       showArtifacts: shown && !draftShown && pn.panelHasArtifacts ? () => pn.showArtifacts() : undefined,
       openFileTab: activeFilesPath ? () => paneTab.openFileTab(activeFilesPath) : undefined,
-      homes: { artifacts: pn.panelHasArtifacts ? areaOf(layout, "artifacts") : undefined, plan: areaOf(layout, "plan"), files: areaOf(layout, "files"), graph: areaOf(layout, "graph"), terminal: term.termHome },
+      homes: { artifacts: pn.panelHasArtifacts ? pn.homeOf("artifacts") : undefined, plan: pn.homeOf("plan"), files: pn.homeOf("files"), graph: pn.homeOf("graph"), terminal: term.termHome },
+      canPopup: app.popups.supported,
       moveKind: (p, to) => void docks.move(p, to),
       focusPrompt: (id?: string) => {
         const s = !id && splitShown && isPaneRef(activeId) ? ws.split!.ids.find(isSession) : undefined;

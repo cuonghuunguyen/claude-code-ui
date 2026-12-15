@@ -14,7 +14,7 @@ import { displayTitle } from "@web/sessions.ts";
 import { isSession } from "@web/split.ts";
 import { partOf } from "@web/store.ts";
 import { FOCUS_TAB, NEW_TAB, runFromHash } from "@web/tabs.ts";
-import { type WorkspaceEffect, createWorkspaceLayout, loadWorkspace, stripOf } from "@web/workspace-layout.ts";
+import { type WorkspaceEffect, createWorkspaceLayout, loadWorkspace, noPersist, popupWorkspace, stripOf } from "@web/workspace-layout.ts";
 import { shownPrompt } from "@/components/app/config-dialog.svelte";
 import { justFinished as justFinishedRune, rootLifecycle } from "@/lib/runes/lifecycle.svelte";
 import { minWidth } from "@/lib/runes/layout.svelte";
@@ -39,7 +39,8 @@ export function createWs(app: App): WsSlice {
       newKey: pendingKey,
       perform: (e) => performLayout(e),
     },
-    loadWorkspace(location.hash, lgRune.current),
+    app.popup ? popupWorkspace(app.popup.aside ? undefined : app.popup.target, lgRune.current) : loadWorkspace(location.hash, lgRune.current),
+    app.popup ? noPersist : undefined,
   );
   let lay = $state.raw(store.get());
   const off = store.onChange(() => (lay = store.get()));
@@ -49,7 +50,8 @@ export function createWs(app: App): WsSlice {
     const on = lgRune.current;
     untrack(() => void store.dispatch({ type: "wide", on }));
   });
-  $effect(() => store.watchDocked());
+  // A Popup window docks nothing: the docked map is the main window's.
+  $effect(() => (app.popup ? undefined : store.watchDocked()));
 
   let scrollKeys = $state.raw<Record<string, number>>({});
   let refocus: string | undefined;
@@ -86,7 +88,7 @@ export function createWs(app: App): WsSlice {
   const cwdOfOwner = (o: string) => sessionOf(o)?.cwd;
   const ownerTitle = (o: string) => displayTitle(app.conn.list.find((s) => s.id === o)?.title || app.conn.titles[o] || "Untitled");
   /** A closed or Undo-restored tab can come back: its session is listed, and a pane tab's kind still has the main area as its home. */
-  const existsTab = (id: string) => id === NEW_TAB || isStandalone(id) || (app.conn.list.some((s) => s.id === ownerOf(id)) && (!kindOf(id) || isItem(id) || areaOf(loadLayout(), kindOf(id) as PaneId) === "main"));
+  const existsTab = (id: string) => id === NEW_TAB || isStandalone(id) || (app.conn.list.some((s) => s.id === ownerOf(id)) && (!kindOf(id) || isItem(id) || !!app.popup || areaOf(loadLayout(), kindOf(id) as PaneId) === "main"));
 
   /** Performs an effect of the workspace layout (the store commits its state first, so this reads the new one through `store.get()`). */
   function performLayout(e: WorkspaceEffect) {
@@ -95,7 +97,7 @@ export function createWs(app: App): WsSlice {
     else if (e.type === "ensure") follows.ensure(e.id);
     else if (e.type === "background") void follows.background(e.id);
     else if (e.type === "drop") follows.drop(e.id);
-    else if (e.type === "url") e.push ? history.pushState(null, "", e.hash!) : history.replaceState(null, "", e.hash ?? location.pathname + location.search);
+    else if (e.type === "url") app.popup ? undefined : e.push ? history.pushState(null, "", e.hash!) : history.replaceState(null, "", e.hash ?? location.pathname + location.search);
     else if (e.type === "tabOpened") requestAnimationFrame(() => app.alerts.tabOpened());
     else if (e.type === "revealDock") (e.area === "side" && (app.panels.bottomMax = false), app.panels.openArea(e.area));
     else app.conn.error = t("app.main.sessionGone");
@@ -116,6 +118,8 @@ export function createWs(app: App): WsSlice {
   }
   /** Opens or focuses a tab; `undefined` shows no tab. Only a session tab goes into the URL hash. The layout rules (docks, split, hash, subscribe) are the workspace layout's. */
   function open(id: string | undefined, keepHash = false) {
+    // The session shows in a Popup window already: that window comes forward, never a second copy (GH-1243).
+    if (isSession(id) && app.popups.isPopped(id)) return void app.popups.focus(id);
     openUi(id);
     store.dispatch({ type: "open", id, fromUrl: keepHash });
   }

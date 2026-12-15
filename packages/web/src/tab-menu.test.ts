@@ -137,3 +137,12 @@ it("GH-646 the full label of an open-in-app entry reaches the tab menu as its ti
   const external = [{ id: "ext:custom" as const, how: "custom" as const, label: "Open in A Long Name", title: "Open in A Long Name", testId: "ext-menu-custom" }];
   expect(tabMenuSections({ ...all, pane: { label: "File", item: "file" }, external }).flat().find((e) => e.id === "ext:custom")?.title).toBe("Open in A Long Name");
 });
+
+it("GH-1243: Open in popup window is offered on wide screens for session and pane tabs, never on the New session tab or when popup is off", () => {
+  const ids = (s: Parameters<typeof tabMenuSections>[0]) => tabMenuSections(s).flat().map((e) => e.id);
+  expect(ids({ ...all, popup: true })).toContain("popup");
+  expect(ids({ ...all, popup: true, pane: { label: "Plan" } })).toContain("popup");
+  expect(ids(all)).not.toContain("popup");
+  expect(ids({ ...all, session: false, popup: true })).not.toContain("popup");
+  expect(tabMenuSections({ ...all, popup: true }).flat().find((e) => e.id === "popup")?.label).toBe("Open in popup window");
+});

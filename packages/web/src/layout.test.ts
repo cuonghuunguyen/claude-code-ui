@@ -13,18 +13,18 @@ it("parseLayout: bad input reads as the default", () => {
 
 it("parseLayout: appends missing panes, drops unknown and duplicate ones", () => {
   const l = parseLayout('{"side":"left","areas":{"side":["files","zzz","files"],"bottom":["terminal","changes"]}}');
-  expect(l).toEqual({ side: "left", areas: { side: ["files", "graph", "plan", "artifacts"], bottom: ["terminal", "changes"], main: [] } });
+  expect(l).toEqual({ side: "left", areas: { side: ["files", "graph", "plan", "artifacts"], bottom: ["terminal", "changes"], main: [], popup: [] } });
   expect(parseLayout('{"side":"top","areas":{}}').side).toBe("right");
 });
 
 it("parseLayout: GH-354 terminalDock=side migrates when no layout is stored", () => {
-  expect(parseLayout(null, "side").areas).toEqual({ side: ["changes", "files", "graph", "plan", "artifacts", "terminal"], bottom: [], main: [] });
+  expect(parseLayout(null, "side").areas).toEqual({ side: ["changes", "files", "graph", "plan", "artifacts", "terminal"], bottom: [], main: [], popup: [] });
   expect(parseLayout(null, "bottom")).toEqual(DEFAULT_LAYOUT);
 });
 
 it("movePane: other area end, reorder before, no-op returns the same object", () => {
   const l = DEFAULT_LAYOUT;
-  expect(movePane(l, "files", "bottom").areas).toEqual({ side: ["changes", "graph", "plan", "artifacts"], bottom: ["terminal", "files"], main: [] });
+  expect(movePane(l, "files", "bottom").areas).toEqual({ side: ["changes", "graph", "plan", "artifacts"], bottom: ["terminal", "files"], main: [], popup: [] });
   expect(movePane(l, "files", "bottom", "terminal").areas.bottom).toEqual(["files", "terminal"]);
   expect(movePane(l, "graph", "side", "changes").areas.side).toEqual(["graph", "changes", "files", "plan", "artifacts"]);
   expect(movePane(l, "files", "side", "graph")).toBe(l);
@@ -34,7 +34,7 @@ it("movePane: other area end, reorder before, no-op returns the same object", ()
 
 it("parseLayout: an old stored layout without plan and main puts Plan at the end of the side panel and main empty", () => {
   const l = parseLayout('{"side":"right","areas":{"side":["files","changes","graph"],"bottom":["terminal"]}}');
-  expect(l.areas).toEqual({ side: ["files", "changes", "graph", "plan", "artifacts"], bottom: ["terminal"], main: [] });
+  expect(l.areas).toEqual({ side: ["files", "changes", "graph", "plan", "artifacts"], bottom: ["terminal"], main: [], popup: [] });
 });
 
 it("parseLayout keeps files and graph in main and still drops changes from main to its default area (GH-397: terminal may be in main)", () => {
@@ -191,4 +191,17 @@ it("withPanes appends a new addon pane to the side area and keeps one a user pla
   expect(withPanes(DEFAULT_LAYOUT, [])).toBe(DEFAULT_LAYOUT);
   // Not yet in any area: the side panel, as withPanes will place it.
   expect(areaOf(DEFAULT_LAYOUT, "addon:example:stats")).toBe("side");
+});
+
+it("popup home (GH-1243): parse keeps it, any pane may live there, a narrow page reads the kind's default dock", () => {
+  const l = parseLayout('{"side":"right","areas":{"side":["graph","plan","artifacts"],"bottom":[],"main":[],"popup":["terminal","changes","files"]}}');
+  expect(l.areas.popup).toEqual(["terminal", "changes", "files"]);
+  expect(l.areas.side).toEqual(["graph", "plan", "artifacts"]);
+  expect(areaOf(l, "changes")).toBe("popup");
+  expect(areaOf(l, "changes", true)).toBe("side");
+  expect(areaOf(l, "terminal", true)).toBe("bottom");
+  const m = movePane(DEFAULT_LAYOUT, "changes", "popup");
+  expect(m.areas).toMatchObject({ popup: ["changes"], side: ["files", "graph", "plan", "artifacts"] });
+  expect(movePane(m, "changes", "side").areas.popup).toEqual([]);
+  expect(withPane({}, "changes", m)).toEqual({ narrow: "changes" });
 });

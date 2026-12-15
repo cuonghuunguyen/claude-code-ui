@@ -64,7 +64,7 @@ describe("PermissionPanel", () => {
     expect(el.querySelector('[data-testid="plan-open"]')).not.toBeNull();
   });
 
-  it("the plan has an Open in popup button inside a session tab (ViewerContext), none outside it", async () => {
+  it("the plan has an Open in viewer dialog button inside a session tab (ViewerContext), none outside it", async () => {
     const part = request({ tool: "ExitPlanMode", input: { plan: "## Plan" }, suggestions: [] });
     expect((await render({ part })).querySelector('[data-testid="plan-open"]')).toBeNull();
     cleanup();

@@ -179,6 +179,22 @@ describe("side_not_ready burst", () => {
   };
   const ids = Array.from({ length: 50 }, (_, i) => `s${i}`);
 
+  it("a Session shown before the first connection reports no failure; the connection's resync subscribes it", { tags: ["regression"] }, async () => {
+    let connected = false;
+    const t = setup({ client: () => (connected ? fake.client : undefined) });
+    const fake = t.fake;
+    t.shown.set("a", "hash");
+    void t.follow.show("a");
+    await flush();
+    expect(t.host.failed).not.toHaveBeenCalled();
+    expect(t.host.error).not.toHaveBeenCalled();
+    connected = true;
+    t.follow.opened(undefined);
+    void t.follow.resync();
+    await flush();
+    expect(t.fake.subs().map((c) => c.msg.sessionId)).toEqual(["a"]);
+  });
+
   it("one failure report for 50 Sessions", async () => {
     const t = setup({}, sideStopped());
     t.follow.opened(undefined);

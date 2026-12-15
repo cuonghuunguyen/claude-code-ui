@@ -123,7 +123,7 @@ describe("session skeleton", () => {
     expect(one('textarea[aria-label="Prompt"]')).toBeTruthy();
   });
 
-  it("an aside popup shows the skeleton while its subscribe is pending, then the aside timeline", async () => {
+  it("an aside overlay shows the skeleton while its subscribe is pending, then the aside timeline", async () => {
     const AS = "99999999-2222-3333-4444-555555555555";
     const asInfo = { ...info, id: AS, title: "two?" };
     const asSub = defer<unknown>();
@@ -137,11 +137,11 @@ describe("session skeleton", () => {
     });
     box.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "Enter" })); await settleDom();
     await settle();
-    expect(document.querySelector('[data-aside-popup] [data-testid="session-skeleton"]')).toBeTruthy();
+    expect(document.querySelector('[data-aside-overlay] [data-testid="session-skeleton"]')).toBeTruthy();
     await asSub.resolve({ logEpoch: "e1", seq: 0, session: asInfo, title: "two?" }); await settleDom();
     await settle();
-    expect(document.querySelector('[data-aside-popup] [data-testid="session-skeleton"]')).toBeNull();
-    expect(document.querySelector('[data-aside-popup] textarea')).toBeTruthy();
+    expect(document.querySelector('[data-aside-overlay] [data-testid="session-skeleton"]')).toBeNull();
+    expect(document.querySelector('[data-aside-overlay] textarea')).toBeTruthy();
   });
 
   it("a failed subscribe ends the skeleton", async () => {

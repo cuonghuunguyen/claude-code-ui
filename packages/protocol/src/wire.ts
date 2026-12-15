@@ -307,7 +307,7 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "aside.open"; sessionId: string; text: string }
   /** Quick compact (docs/spec.md "Quick compact"): digests the session into a new one on the same Engine, or in place (the reply's `session.id` is the source's) when its `quickCompactInPlace` flag is set. A new session archives the source session (at once, or when its background tasks end: reply `source`). Reply QuickCompactResult; errors unknown_session, quick_compact_busy (a turn or background task runs, a terminal CLI has the session open; `message` is the reason), quick_compact_unavailable, quick_compact_failed. */
   | { type: "session.quickCompact"; sessionId: string }
-  /** Closes the Aside popup: stops its CLI, deletes its transcript and link. Reply `{}`; errors not_an_aside. */
+  /** Closes the Aside overlay: stops its CLI, deletes its transcript and link. Reply `{}`; errors not_an_aside. */
   | { type: "aside.close"; sessionId: string }
   /** Keep as session: the Aside becomes a listed Session (link to its owner dropped). Reply `{}`; errors unknown_session, not_an_aside. */
   | { type: "aside.keep"; sessionId: string }

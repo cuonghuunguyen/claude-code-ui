@@ -11,7 +11,7 @@
 <button
   type="button"
   aria-label={label}
-  title={target.kind === "file" ? t("session.toolCard.openFileTitle") : t("session.permission.openPopup")}
+  title={target.kind === "file" ? t("session.toolCard.openFileTitle") : t("session.permission.openViewer")}
   data-testid="viewer-open"
   onclick={(e) => onOpen(target, e.currentTarget)}
   class={OPEN_CLASS}

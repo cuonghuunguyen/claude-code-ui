@@ -4074,7 +4074,7 @@ describe("GH-430: panels on the new-session tab", () => {
     await press({ key: "k", code: "KeyK", ctrlKey: true });
     expect(paletteRow("Toggle side panel")).toBeDefined();
     expect(paletteRow("Toggle terminal")).toBeDefined();
-    expect(paletteRow("View changes in popup")).toBeUndefined();
+    expect(paletteRow("View changes in viewer dialog")).toBeUndefined();
   });
 
   it("AC6: a new-session tab in another project shows the draft's project, not the last shown session's", async () => {
@@ -5115,7 +5115,7 @@ describe("GH-396 Files and Git graph in the main area", () => {
 
 });
 
-describe("Aside popup (GH-465)", () => {
+describe("Aside overlay (GH-465)", () => {
   const AS = "99999999-2222-3333-4444-555555555555";
   const asInfo = { ...session, id: AS, title: "which file?" };
   const typeInto = async (text: string) => {
@@ -5127,7 +5127,7 @@ describe("Aside popup (GH-465)", () => {
     box.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Enter" })); await settleDom();
     await act(async () => {});
   };
-  const popup = () => el.querySelector<HTMLElement>("[data-aside-popup]");
+  const popup = () => el.querySelector<HTMLElement>("[data-aside-overlay]");
   beforeEach(() => {
     sent.length = 0;
     replies["aside.open"] = { session: asInfo, title: "which file?", from: "q1" };
@@ -5154,7 +5154,7 @@ describe("Aside popup (GH-465)", () => {
 
   it("Keep as session sends aside.keep, removes the popup and opens the session as a tab", async () => {
     await typeInto("/btw which file?");
-    [...el.querySelectorAll<HTMLElement>("[data-aside-popup] button")].find((b) => b.textContent?.trim() === "Keep as session")!.click(); await settleDom();
+    [...el.querySelectorAll<HTMLElement>("[data-aside-overlay] button")].find((b) => b.textContent?.trim() === "Keep as session")!.click(); await settleDom();
     await act(async () => {});
     expect(sent.some((m) => m.type === "aside.keep")).toBe(true);
     expect(popup()).toBeNull();

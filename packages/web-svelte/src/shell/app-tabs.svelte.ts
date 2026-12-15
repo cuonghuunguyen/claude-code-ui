@@ -375,6 +375,7 @@ export function createTabs(app: App): TabsSlice {
     else if (c === "reveal") revealTab(id);
     else if (c === "splitRight" || c === "splitDown") app.split.splitTab(id, c === "splitRight" ? "row" : "col");
     else if (c === "moveSide" || c === "moveBottom") isPaneRef(id) ? app.docks.move(kindOf(id) as PaneId, c === "moveSide" ? "side" : "bottom") : app.docks.dockSession(id, c === "moveSide" ? "side" : "bottom");
+    else if (c === "popup") app.popups.open(id);
     else if (c === "moveToFiles") app.paneTab.moveToFiles(id);
     else if (c === "moveToArtifacts") app.paneTab.moveToArtifacts(id);
     else if (c === "revealInFiles") app.paneTab.revealInFiles(id);

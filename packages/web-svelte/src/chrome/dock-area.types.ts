@@ -5,4 +5,4 @@ import type { TabInfo } from "@web/tab-status.ts";
 export type DropAt = { area: DockArea; before?: PaneId };
 export type DragEv = { dataTransfer: DataTransfer | null };
 export type DockedSession = TabInfo & { id: string };
-export type DockedCommand = "moveSide" | "moveBottom" | "main" | "close";
+export type DockedCommand = "moveSide" | "moveBottom" | "main" | "popup" | "close";

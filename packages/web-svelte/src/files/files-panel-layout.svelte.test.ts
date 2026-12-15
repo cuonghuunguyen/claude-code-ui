@@ -225,8 +225,8 @@ it("the beside tree column resizes with the drag handle and remembers its width"
   expect(Number(localStorage.getItem("claude-ui.filesTreeWidth"))).toBeGreaterThan(160);
 });
 
-it("path header: the breadcrumb, then Pop out in the Files tab; Open in editor (not Pop out) in the dialog, only inside cwd; 44px below md", async () => {
-  await show({ openPath: "/p/src/a.ts", onPopOut: () => {}, onOpenInFiles: () => {} });
+it("path header: the breadcrumb, then Expand in the Files tab; Open in editor (not Expand) in the dialog, only inside cwd; 44px below md", async () => {
+  await show({ openPath: "/p/src/a.ts", onExpand: () => {}, onOpenInFiles: () => {} });
   const header = q("[data-testid=file-path-header]")!;
   expect(header.className).toMatch(/\bmin-h-10\b/);
   const pos = header.querySelector("nav[aria-label=Breadcrumb]")!.compareDocumentPosition(header.querySelector("[data-testid=files-popout]")!);

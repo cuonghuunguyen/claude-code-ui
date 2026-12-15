@@ -11,7 +11,9 @@
   import AddonEffects from "@/transcript/addon-effects.svelte";
   import { AddonApiContext, AddonCommandContext, AddonStatusContext, AddonsContext, AvatarColors, ClaudeLoginContext, OpenExternalContext, RunInTerminalContext, QuickCompactSourceContext, SideLabel, SideState, VisualizeContext, VisualizeReadContext } from "@/lib/context";
   import { AppContext } from "./app-context.ts";
+  import { parsePopupUrl } from "@web/popup-window.ts";
   import { createApp } from "./app.svelte.ts";
+  import PopupShell from "./popup-shell.svelte";
   import ShellFileDialogs from "./shell-file-dialogs.svelte";
   import ShellConfigDialogs from "./shell-config-dialogs.svelte";
   import ShellDock from "./shell-dock.svelte";
@@ -28,7 +30,9 @@
   import ShellStatus from "./shell-status.svelte";
   import ShellToasts from "./shell-toasts.svelte";
 
-  const app = createApp();
+  // A Popup window page (GH-1243): `/popup?t=<target>`; the same app state, the popup shell instead of the frame.
+  const popup = parsePopupUrl(location);
+  const app = createApp({ popup });
   AppContext.set(app);
   OpenExternalContext.set({
     get current() {
@@ -102,6 +106,9 @@
 
 <TooltipProvider>
 <Slots>
+  {#if popup}
+    <PopupShell />
+  {:else}
   <App
     connection={app.conn.status}
     error={app.conn.error}
@@ -156,5 +163,6 @@
     {toasts}
     {status}
   />
+  {/if}
 </Slots>
 </TooltipProvider>

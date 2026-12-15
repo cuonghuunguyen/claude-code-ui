@@ -30,7 +30,7 @@ Foundation stubs with final typed props. Owner area replaces the body; may add p
 | transcript/artifact-preview-file-page-frame.svelte | artifact-preview.tsx | FilePageFrame | path, cwd, client, title, dirty | files: files-panel |
 | transcript/artifact-tab.svelte | artifact-tab.tsx | ArtifactTab | partId, title, load, connected, onTitle | shell (App) |
 | transcript/aside-ask.svelte | aside-ask.tsx | AsideAsk | onAside, insert, onInserted | shell (App) |
-| transcript/aside-popup.svelte | aside-popup.tsx | AsidePopup | title, readOnly, minimized, rect, index, id, onRect, … (14) | shell (App) |
+| transcript/aside-overlay.svelte | aside-overlay.tsx | AsideOverlay | title, readOnly, minimized, rect, index, id, onRect, … (14) | shell (App) |
 | transcript/discuss-button.svelte | discuss-button.tsx | DiscussButton | partId, points, onStart, onGo | shell (App) |
 | transcript/discussion-lazy.svelte | discussion-panel.tsx | DiscussionPanel | discussion, request, onOpenPoint, onNotice | shell (App) |
 | transcript/discussion-lazy-discussion-banners.svelte | discussion-panel.tsx | DiscussionBanners | discussions, queue, request, onNotice, onCancelQueued, onTakeBack | shell (App) |

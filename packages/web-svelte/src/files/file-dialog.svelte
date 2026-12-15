@@ -1,6 +1,6 @@
 <script lang="ts">
   // File dialog: the Files tab (tree, tabs, editor) in a large modal over the same editor store (docs/spec.md "Session view UX › File dialog").
-  // Opened by Pop out and from the timeline (Read cards, file references). Esc or Close closes it; focus is trapped and returns to the opener.
+  // Opened by Expand and from the timeline (Read cards, file references). Esc or Close closes it; focus is trapped and returns to the opener.
   import type { GitRepo } from "@claude-ui/protocol";
   import type { ConnectionStatus } from "@web/client.ts";
   import type { EditorStore } from "@web/editor-store.ts";
@@ -42,9 +42,9 @@
 
   let { open, opener, client, status, cwd, side, sideLabel, store, gitStamp, onClose, onSend, onCopy, onShowChanges, repos, onShowGraph, onOpenCommit, onOpenInFiles, onOpenTab, onItem }: Props = $props();
 
-  /** The Files tab swaps its Pop out button for a status line while the dialog is open, so that opener is gone on close: its replacement gets the focus. */
+  /** The Files tab swaps its Expand button for a status line while the dialog is open, so that opener is gone on close: its replacement gets the focus. */
   const replacement = (o: HTMLElement | null | undefined) => (o?.dataset.testid === "files-popout" ? document.querySelector<HTMLElement>("[data-testid=files-popout]") : null);
-  /** Opened by the Files tab's Pop out button on a device with a mouse (not touch). */
+  /** Opened by the Files tab's Expand button on a device with a mouse (not touch). */
   const popOutByMouseOrKeys = (o: HTMLElement | null | undefined) => o?.dataset.testid === "files-popout" && !!window.matchMedia?.("(pointer: fine)").matches;
 
   // App clears the opener with the dialog, and the close asks finalFocus after that.

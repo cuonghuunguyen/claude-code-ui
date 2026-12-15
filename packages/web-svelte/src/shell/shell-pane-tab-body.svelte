@@ -3,6 +3,7 @@
   // Plan, Files, Git graph and the rest: kept mounted, CSS hidden while another tab shows (React `Activity` hidden).
   import { addonViewOf, enabledAddons } from "@web/addons.ts";
   import { dirName, inDir } from "@web/paths.ts";
+  import { projectOf } from "@web/sessions.ts";
   import { isAddonPane } from "@web/layout.ts";
   import { isStandalone, kindOf, ownerOf, partIdOf, pathOf } from "@web/pane-ref.ts";
   import { repoProjectKey } from "@web/repo-choice.ts";
@@ -118,6 +119,32 @@
     {/if}
   {:else if !cwd || !client}
     <p class="m-auto text-muted-foreground text-sm">{t(kind === "files" ? "app.main.loadingFiles" : "app.main.loadingGraph")}</p>
+  {:else if kind === "changes"}
+    <!-- Popup window only (GH-1243): the Changes panel of the owner's folder; no prompt box here, so no Add to chat. -->
+    {#if app.conn.views[owner]}
+      {#await import("@/git/changes-panel.svelte")}
+        <PaneFallback />
+      {:then m}
+        {@const ChangesPanel = m.default}
+        <ChangesPanel
+          hidden={!here}
+          onCopy={(text: string, what: string) => app.ui.copyText(text, what)}
+          {client}
+          view={app.conn.views[owner]!}
+          {cwd}
+          onOpen={(path: string) => pn.expandFile(path, undefined, undefined, { id: owner, cwd })}
+          sessionId={owner}
+          onExpand={() => pn.openViewer({ kind: "changes" })}
+          repos={cwd === pn.panelCwd ? pn.repoList : undefined}
+          ignoreSubmodules={app.conn.ignoreSubmodules}
+          onReload={pn.reloadRepos}
+          onGitWrite={pn.editors.nudge}
+          project={projectOf(cwd, app.conn.worktrees)}
+        />
+      {/await}
+    {:else}
+      <p class="m-auto text-muted-foreground text-sm">{t("app.popup.loading")}</p>
+    {/if}
   {:else if kind === "files"}
     {#await import("@/files/files-panel.svelte")}
       <PaneFallback />
@@ -131,11 +158,11 @@
         sideLabel={app.conn.sideOf.label(cwd)}
         onSend={(mention: string) => (app.ws.open(owner), (app.send.insert = mention))}
         onCopy={(text: string, what: string) => app.ui.copyText(text, what)}
-        onViewer={(path: string) => pn.popFile(path)}
+        onViewer={(path: string) => pn.expandFile(path)}
         editors={pn.editors}
         sync={false}
         suspended={!!pn.fileDialog || !here}
-        onPopOut={() => pn.popFile()}
+        onExpand={() => pn.expandFile()}
         onShowChanges={(path: string) => ((pn.changesReveal = { path, seq: (pn.changesReveal?.seq ?? 0) + 1 }), pn.reveal("changes"))}
         onFindInFiles={() => app.cmds.showFind()}
         openPath={on ? pn.openFile?.path : undefined}
@@ -153,7 +180,7 @@
         repos={cwd === pn.panelCwd ? pn.repoList : undefined}
         onShowGraph={() => pn.reveal("graph")}
         onOpenCommit={pn.openCommit}
-        visible={here && (app.ws.lg || pn.pane === "session")}
+        visible={here && (!!app.popup || app.ws.lg || pn.pane === "session")}
       />
     {/await}
   {:else}
@@ -161,7 +188,7 @@
       <p class="m-auto text-muted-foreground text-sm">{t("app.main.loadingGraph")}</p>
     {:then m}
       {@const GraphTab = m.default}
-      <GraphTab {client} {cwd} hidden={!here || (!app.ws.lg && pn.pane !== "session")} connected={connected && app.conn.synced} openFiles={pn.openFiles} seq={app.conn.reposSeq} repoKey={repoProjectKey(cwd, app.conn.worktrees, app.conn.listLoaded)} />
+      <GraphTab {client} {cwd} hidden={!here || (!app.popup && !app.ws.lg && pn.pane !== "session")} connected={connected && app.conn.synced} openFiles={pn.openFiles} seq={app.conn.reposSeq} repoKey={repoProjectKey(cwd, app.conn.worktrees, app.conn.listLoaded)} />
     {/await}
   {/if}
 </div>

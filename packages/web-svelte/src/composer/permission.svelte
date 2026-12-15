@@ -70,7 +70,7 @@
         </Button>
       {/if}
       {#if plan && openViewer}
-        <Button type="button" variant="ghost" size="icon-sm" class="shrink-0 pointer-coarse:size-11" aria-label={t("session.permission.openPlanPopup")} title={t("session.permission.openPopup")} data-testid="plan-open" onclick={(e) => openViewer({ kind: "plan", plan }, e.currentTarget)}>
+        <Button type="button" variant="ghost" size="icon-sm" class="shrink-0 pointer-coarse:size-11" aria-label={t("session.permission.openPlanViewer")} title={t("session.permission.openViewer")} data-testid="plan-open" onclick={(e) => openViewer({ kind: "plan", plan }, e.currentTarget)}>
           <Maximize2Icon aria-hidden="true" class="size-4" />
         </Button>
       {/if}

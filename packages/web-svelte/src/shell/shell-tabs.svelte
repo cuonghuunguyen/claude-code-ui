@@ -1,6 +1,7 @@
 <script lang="ts">
   // The `tabs` snippet: the tabs bar in the titlebar (App.tsx 4119-4188). Strip drags and drops: the docks.
   import { kindOf } from "@web/pane-ref.ts";
+  import { droppedOutside } from "@web/popup-window.ts";
   import { otherGroupTargets } from "@web/tabs.ts";
   import { canSplit } from "@web/workspace-layout.ts";
   import { DOCKED_DRAG_TYPE, PANE_DRAG_TYPE } from "@web/dock-drag.ts";
@@ -45,7 +46,14 @@
   home={app.ui.sidebar}
   onHome={() => (app.ui.sidebar = !app.ui.sidebar)}
   focus={{ count: app.alerts.waitingN }}
-  onDragTab={app.ws.lg ? (id) => (app.docks.stripDrag = id ? { tab: id } : undefined) : undefined}
+  onDragTab={app.ws.lg
+    ? (id, end) => {
+        const was = app.docks.stripDrag;
+        app.docks.stripDrag = id ? { tab: id } : undefined;
+        // Dropped on no target and outside this window: the tab opens in a Popup window where the pointer let go (GH-1243).
+        if (!id && end && was && "tab" in was && droppedOutside(end, window)) app.popups.open(was.tab, undefined, { at: { x: end.screenX, y: end.screenY } });
+      }
+    : undefined}
   drop={app.ws.lg
     ? {
         active: stripActive,

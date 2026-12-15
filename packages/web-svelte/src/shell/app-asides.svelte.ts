@@ -15,8 +15,10 @@ import type { App, AsidesSlice } from "./app-types.ts";
 import { raf, watch } from "./runes.svelte.ts";
 
 export function createAsides(app: App): AsidesSlice {
-  /** Open Aside popups (docs/spec.md "Aside"), the top one last; `asideFocused`: the one Esc applies to. */
-  let asides = $state.raw<AsideState[]>([]);
+  /** Open Aside overlays (docs/spec.md "Aside"), the top one last; `asideFocused`: the one Esc applies to. */
+  // A Popup window of an Aside holds that one Aside (its overlay is the window): the follow, the reconnect hold and Keep/Close act on it as in the main window.
+  const seed = app.popup?.aside;
+  let asides = $state.raw<AsideState[]>(seed ? [{ id: app.popup!.target, ownerId: seed.owner, title: seed.title, from: seed.from, minimized: false, readOnly: true }] : []);
   let asideFocused = $state.raw<string>();
   let switching = $state.raw<AsidesSlice["switching"]>();
   /** GH-622: Open of a Back mark (Focus, a reminder card, a push click): the session shows scrolled to the marked reply, its panel focused. */
@@ -55,7 +57,7 @@ export function createAsides(app: App): AsidesSlice {
     }),
   );
 
-  /** The Focus page also lists the Aside popups (their sessions). */
+  /** The Focus page also lists the Aside overlays (their sessions). */
   const focusList = $derived(asides.length ? [...app.conn.list, ...asides.flatMap((a) => (app.conn.infos[a.id] ? [asideItem(a, app.conn.infos[a.id]!)] : []))] : app.conn.list);
 
   /** /btw: the daemon forks `ownerId` into an Aside and sends the question there; the popup shows its timeline from that question. */
@@ -114,6 +116,20 @@ export function createAsides(app: App): AsidesSlice {
     unfocus(id);
     if (!id.startsWith("draft:")) app.conn.follows.drop(id);
   }
+  /** The Aside went to a Popup window: its overlay goes, the window holds the Aside now (no `aside.close`). */
+  function handOff(id: string) {
+    asides = asides.filter((x) => x.id !== id);
+    unfocus(id);
+    app.conn.follows.drop(id);
+  }
+  /** A Popup window gave its Aside back (Return): the overlay shows again over its owner. */
+  function adoptAside(a: AsideState) {
+    if (asides.some((x) => x.id === a.id)) return;
+    asides = [...asides, a];
+    asideFocused = a.id;
+    app.ws.open(a.ownerId);
+    void app.conn.follows.show(a.id, { startAt: a.from });
+  }
   function closeAside(id: string) {
     asides = asides.filter((x) => x.id !== id);
     unfocus(id);
@@ -132,7 +148,7 @@ export function createAsides(app: App): AsidesSlice {
     app.ws.open(id);
     void app.conn.refreshList();
   }
-  /** Brings an Aside popup forward (Focus "open"): its owner tab shows, the popup is restored and on top. */
+  /** Brings an Aside overlay forward (Focus "open"): its owner tab shows, the popup is restored and on top. */
   function showAside(id: string) {
     const a = asides.find((x) => x.id === id);
     if (!a) return;
@@ -208,11 +224,11 @@ export function createAsides(app: App): AsidesSlice {
     }, 40);
   };
 
-  /** GH-503: a selection inside a docked timeline quotes into that session's prompt box; inside an aside popup, into the aside's. */
+  /** GH-503: a selection inside a docked timeline quotes into that session's prompt box; inside an aside overlay, into the aside's. */
   function quoteSelection(q: string) {
     const node = window.getSelection()?.anchorNode;
     const el = node instanceof Element ? node : node?.parentElement;
-    const asideId = el?.closest<HTMLElement>("[data-aside-popup]")?.dataset.asideId;
+    const asideId = el?.closest<HTMLElement>("[data-aside-overlay]")?.dataset.asideId;
     const dockedId = el?.closest<HTMLElement>("[data-docked-session]")?.dataset.dockedSession;
     if (asideId) app.send.dockInsert = { ...app.send.dockInsert, [asideId]: q };
     else if (dockedId) app.docks.dockCtl(dockedId).quote(q);
@@ -250,6 +266,8 @@ export function createAsides(app: App): AsidesSlice {
     sendPointDraft,
     openPoint,
     closePointPopup,
+    adoptAside,
+    handOff,
     get compactingIds() {
       return compactingIds;
     },

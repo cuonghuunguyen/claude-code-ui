@@ -77,12 +77,12 @@
     visible?: boolean;
     /** The shared editor state (tabs, drafts, cursor); App owns one so the Files tab and the file dialog show the same. Default: the panel's own. */
     editors?: EditorStore;
-    /** "dialog": the file dialog's body (lists tabs of files outside `cwd` too, no sync, no Pop out). */
+    /** "dialog": the file dialog's body (lists tabs of files outside `cwd` too, no sync, no Expand). */
     surface?: "panel" | "dialog";
     /** The file dialog is open: the tabs show but no editor mounts, so a tab has one EditorView at a time. */
     suspended?: boolean;
-    /** Pop out: the file dialog opens on the shared state. */
-    onPopOut?: () => void;
+    /** Expand: the file dialog opens on the shared state. */
+    onExpand?: () => void;
     /** Open in editor (dialog only, for a file inside `cwd`): close the dialog and show the Files tab. */
     onOpenInFiles?: () => void;
     /** Open in tab (GH-399): the file as a main-area tab; offered for a file inside `cwd`. */
@@ -98,7 +98,7 @@
     sync?: boolean;
   }
 
-  let { client, status, cwd, side, sideLabel, onSend, onCopy, onViewer, onShowChanges, onFindInFiles, repos, onShowGraph, onOpenCommit, openPath, openLine, openFocus, onOpened, watch = [], showTree, onToggleTree, gitStamp, visible = true, editors, surface = "panel", suspended, onPopOut, onOpenInFiles, onOpenTab, onItem, revealPath, onRevealed, headerEnd, sync = true }: Props = $props();
+  let { client, status, cwd, side, sideLabel, onSend, onCopy, onViewer, onShowChanges, onFindInFiles, repos, onShowGraph, onOpenCommit, openPath, openLine, openFocus, onOpened, watch = [], showTree, onToggleTree, gitStamp, visible = true, editors, surface = "panel", suspended, onExpand, onOpenInFiles, onOpenTab, onItem, revealPath, onRevealed, headerEnd, sync = true }: Props = $props();
 
   const loc = localeRune(); // keys the FileTree: its texts come from helpers that read the module language
   const openExtRef = OpenExternalContext.get();
@@ -142,7 +142,7 @@
   // The store has one global activePath: a view whose folder does not own it shows the file of this folder that was active last (`recent`, persisted).
   const recentShown = $derived(recent.find((p) => shown.includes(p)));
   const active = $derived(activePath && shown.includes(activePath) ? tabs[activePath] : tabs[recentShown ?? shown[0]!]);
-  // Becoming visible makes the shown file the active one, so Pop out and save act on it.
+  // Becoming visible makes the shown file the active one, so Expand and save act on it.
   $effect(() => {
     const v = visible;
     const p = active?.path;
@@ -273,7 +273,7 @@
   {/if}
 {/snippet}
 
-<!-- Pop out in the Files tab, Open in editor in the file dialog (for a file inside `cwd`): the file view's way to the other place. -->
+<!-- Expand in the Files tab, Open in editor in the file dialog (for a file inside `cwd`): the file view's way to the other place. -->
 {#snippet place()}
   {#if dialog}
     {@render tabButton()}
@@ -284,8 +284,8 @@
     {/if}
   {:else}
     {@render tabButton()}
-    {#if onPopOut}
-      <Button size="icon-sm" variant="ghost" onclick={onPopOut} title={t("files.panel.popOut")} aria-label={t("files.panel.popOutLong")} class="max-md:size-11 pointer-coarse:size-11" data-testid="files-popout">
+    {#if onExpand}
+      <Button size="icon-sm" variant="ghost" onclick={onExpand} title={t("files.panel.expand")} aria-label={t("files.panel.expandLong")} class="max-md:size-11 pointer-coarse:size-11" data-testid="files-popout">
         <Maximize2Icon />
       </Button>
     {/if}

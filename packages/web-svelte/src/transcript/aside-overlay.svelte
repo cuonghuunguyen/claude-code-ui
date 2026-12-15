@@ -1,7 +1,8 @@
 <script lang="ts">
-  // Floating Aside popup (docs/spec.md "Aside"): non-modal window over the owner session; full screen on a phone.
+  // Floating Aside overlay (docs/spec.md "Aside"): non-modal window over the owner session; full screen on a phone.
   import type { Snippet } from "svelte";
   import MinusIcon from "@lucide/svelte/icons/minus";
+  import SquareArrowOutUpRightIcon from "@lucide/svelte/icons/square-arrow-out-up-right";
   import XIcon from "@lucide/svelte/icons/x";
   import { clampRect, resizeRect, type Rect, type ResizeEdge } from "@web/aside.ts";
   import { Badge } from "@/components/ui/badge";
@@ -22,6 +23,8 @@
     onRestore: () => void;
     onClose: () => void;
     onKeep: () => void;
+    /** GH-1243: moves the Aside into its own Popup window (wide screens; absent: no button). */
+    onPopOut?: () => void;
     /** Pointer or focus entered the popup: raise it and make it the one Esc applies to. */
     onFocus: () => void;
     /** Discussion Point mode (docs/spec.md "Discussion mode"): the header says "Point: <excerpt>", the quote sits under it, no Keep as session, the footer holds Done and the outcome. */
@@ -29,7 +32,7 @@
     children: Snippet;
   }
 
-  let { title, readOnly, minimized, rect, index, id, onRect, onMinimize, onRestore, onClose, onKeep, onFocus, point, children }: Props = $props();
+  let { title, readOnly, minimized, rect, index, id, onRect, onMinimize, onRestore, onClose, onKeep, onPopOut, onFocus, point, children }: Props = $props();
 
   /** Resize handles: 6 px strips on the edges, 12 px squares on the corners (corners last: on top). */
   const EDGES: [ResizeEdge, string][] = [
@@ -47,7 +50,7 @@
   const phoneState = phoneRune();
   const phone = $derived(phoneState.current);
   let quoteOpen = $state(false);
-  const heading = $derived(point ? point.heading : t("session.asidePopup.title", { title }));
+  const heading = $derived(point ? point.heading : t("session.asideOverlay.title", { title }));
   let drag: { x: number; y: number; from: Rect } | undefined;
   let resize: { x: number; y: number; from: Rect; edge: ResizeEdge } | undefined;
   const btn = "max-md:size-11";
@@ -63,7 +66,7 @@
     role="dialog"
     aria-modal="false"
     aria-label={heading}
-    data-aside-popup="true"
+    data-aside-overlay="true"
     data-point-popup={point ? "" : undefined}
     data-aside-id={id}
     onpointerdowncapture={onFocus}
@@ -89,17 +92,22 @@
     >
       <span class="min-w-0 flex-1 truncate font-medium text-sm {point ? '' : 'max-md:basis-full'}">{heading}</span>
       {#if readOnly && !point}
-        <Badge variant="secondary">{t("session.asidePopup.readOnly")}</Badge>
+        <Badge variant="secondary">{t("session.asideOverlay.readOnly")}</Badge>
       {/if}
       {#if !point}
         <Button type="button" variant="secondary" size="sm" class="max-md:ml-auto max-md:h-11" onclick={onKeep}>
-          {t("session.asidePopup.keep")}
+          {t("session.asideOverlay.keep")}
         </Button>
       {/if}
-      <Button type="button" variant="ghost" size="icon-sm" class={btn} aria-label={t("session.asidePopup.minimizeLabel")} title={t("session.asidePopup.minimize")} onclick={onMinimize}>
+      {#if onPopOut && !point}
+        <Button type="button" variant="ghost" size="icon-sm" class={btn} aria-label={t("app.popup.open")} title={t("app.popup.open")} data-testid="aside-popup-open" onclick={onPopOut}>
+          <SquareArrowOutUpRightIcon />
+        </Button>
+      {/if}
+      <Button type="button" variant="ghost" size="icon-sm" class={btn} aria-label={t("session.asideOverlay.minimizeLabel")} title={t("session.asideOverlay.minimize")} onclick={onMinimize}>
         <MinusIcon />
       </Button>
-      <Button type="button" variant="ghost" size="icon-sm" class={btn} aria-label={point ? t("session.point.closeLabel") : t("session.asidePopup.closeLabel")} title={point ? t("session.point.close") : t("session.asidePopup.close")} onclick={onClose}>
+      <Button type="button" variant="ghost" size="icon-sm" class={btn} aria-label={point ? t("session.point.closeLabel") : t("session.asideOverlay.closeLabel")} title={point ? t("session.point.close") : t("session.asideOverlay.close")} onclick={onClose}>
         <XIcon />
       </Button>
     </header>

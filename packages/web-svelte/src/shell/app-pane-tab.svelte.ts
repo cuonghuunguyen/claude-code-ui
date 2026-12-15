@@ -38,6 +38,8 @@ export function createPaneTab(app: App): PaneTabSlice {
   watch(
     () => [app.panels.layout, app.ws.tabs, app.conn.list, app.addons.addonsReady, addonPanesAll],
     () => {
+      // A Popup window's one tab is its target, whatever the kind's home is (GH-1243).
+      if (app.popup) return;
       const seen = new Set<string>();
       const stray = app.ws.tabs.filter((tab) => {
         const k = kindOf(tab);
@@ -186,6 +188,8 @@ export function createPaneTab(app: App): PaneTabSlice {
     }, 60);
   /** Opens (or focuses) a pane tab right of its owner's tab. */
   const openPaneTab = (ref: string, focus = true) => {
+    // The pane shows in a Popup window already: that window comes forward, never a second copy (GH-1243).
+    if (app.popups.isPopped(ref)) return (app.popups.focus(ref), ref);
     app.ws.openUi(ref);
     app.ws.store.dispatch({ type: "openPane", ref });
     if (focus) focusTabOf(ref);

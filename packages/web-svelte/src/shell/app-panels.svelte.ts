@@ -171,15 +171,22 @@ export function createPanels(app: App): PanelsSlice {
   // The cwd whose git status has been answered: the tour waits for it so "Git graph" is not dropped by a status still on its way.
   let gitChecked = $state<string>();
 
-  const planListed = $derived(!!panelPlan && areaOf(layoutNow, "plan") !== "main");
-  const artifactsListed = $derived(panelHasArtifacts && areaOf(layoutNow, "artifacts") !== "main");
+  /** A pane's home as this page sees it: below lg a Popup window home reads as the kind's default dock (phones have no popup windows). */
+  const homeOf = (p: PaneId) => areaOf(layoutNow, p, !lgOf());
+  /** The pane lives in a dock area (not the main area, not a Popup window). */
+  const inDock = (p: PaneId) => {
+    const a = homeOf(p);
+    return a === "side" || a === "bottom";
+  };
+  const planListed = $derived(!!panelPlan && inDock("plan"));
+  const artifactsListed = $derived(panelHasArtifacts && inDock("artifacts"));
   // A standalone file tab has no session and no pane strip: a remembered narrow Files/Changes pane would leave the page blank.
   const pane = $derived<Pane>(
     (!!app.ws.activeId && isStandalone(app.ws.activeId)) ||
       (!lgOf() && histPane === "terminal" && !app.term.termAvail) ||
       (histPane === "plan" && !planListed) ||
       (histPane === "artifacts" && !artifactsListed) ||
-      (histPane !== "session" && canMain(histPane) && areaOf(layoutNow, histPane) === "main")
+      (histPane !== "session" && (homeOf(histPane) === "popup" || (canMain(histPane) && homeOf(histPane) === "main")))
       ? "session"
       : histPane,
   );
@@ -224,7 +231,7 @@ export function createPanels(app: App): PanelsSlice {
 
   const available = (p: PaneId) => (isAddonPane(p) ? addonPanes.includes(p) : p === "plan" ? planListed : p === "artifacts" ? artifactsListed : p !== "graph" || isGit);
   /** Narrow: the side column holds every pane. */
-  const areaPanes = (a: DockArea): PaneId[] => (lgOf() ? layoutNow.areas[a] : a === "side" ? [...PANE_IDS, ...addonPanes].filter((p) => areaOf(layoutNow, p) !== "main") : []).filter(available);
+  const areaPanes = (a: DockArea): PaneId[] => (lgOf() ? layoutNow.areas[a] : a === "side" ? [...PANE_IDS, ...addonPanes].filter(inDock) : []).filter(available);
   /** The panes of the area that can be selected: the Terminal tab stays listed, but selects only once the terminal is available. */
   const selectable = (a: DockArea) => areaPanes(a).filter((p) => p !== "terminal" || app.term.termAvail);
   const activeOf = (a: DockArea) => activePane(selectable(a), hist, paneTabs[a]);
@@ -233,11 +240,11 @@ export function createPanels(app: App): PanelsSlice {
   /** The pane shows: wide = its area shows it; narrow = it is the pane. */
   const shows = (p: PaneId) => {
     if (!lgOf()) return p === "files" ? pane === "files" || (pane === "graph" && !isGit) : pane === p && available(p);
-    const a = areaOf(layoutNow, p);
-    return a !== "main" && (a === "side" ? sideShown : bottomShown) && activeOf(a as DockArea) === p && !app.docks.dockSelOf(a as DockArea);
+    const a = homeOf(p);
+    return (a === "side" || a === "bottom") && (a === "side" ? sideShown : bottomShown) && activeOf(a) === p && !app.docks.dockSelOf(a) && !app.popups.poppedPane(p);
   };
   /** Shown and in sight: a maximized bottom panel hides the side panel, so its panes are not seen. */
-  const inSight = (p: PaneId) => (areaOf(layoutNow, p) === "main" ? kindOf(app.ws.activeId ?? "") === p && (lgOf() || pane === "session") : shows(p) && !(bottomMax && lgOf() && areaOf(layoutNow, p) === "side"));
+  const inSight = (p: PaneId) => (homeOf(p) === "popup" ? false : homeOf(p) === "main" ? kindOf(app.ws.activeId ?? "") === p && (lgOf() || pane === "session") : shows(p) && !(bottomMax && lgOf() && homeOf(p) === "side"));
   const sideEmpty = $derived(lgOf() && areaPanes("side").length === 0 && app.docks.dockedHere("side").length === 0);
   watch(() => bottomShown, () => void (!bottomShown && (bottomMax = false)));
   // An open file or the Focus page restores a maximized bottom panel (1819-1820).
@@ -253,14 +260,16 @@ export function createPanels(app: App): PanelsSlice {
   function reveal(p: Pane) {
     setPane(p);
     if (p === "session") return;
-    const a = areaOf(layoutNow, p);
+    const a = homeOf(p);
     // Main home: the tab of the current session. Plan opens on wide screens only (narrow: the switcher), Files and Git graph everywhere.
     if (a === "main") {
       const id = app.ws.currentId;
       if (p === "plan" || p === "artifacts") return void (lgOf() && id && isSession(id) && app.paneTab.openPaneTab(refOf({ kind: p, owner: id })));
       return void ((p === "files" || p === "graph") && app.paneTab.showKind(p));
     }
-    if (!lgOf()) return;
+    // A Popup window home, or the pane is popped out now: its window opens or comes forward (inside the user's click).
+    if (lgOf() && (a === "popup" || app.popups.poppedPane(p))) return void app.popups.openKind(p);
+    if (!lgOf() || (a !== "side" && a !== "bottom")) return;
     // A maximized bottom panel hides everything else: a pane outside it needs the restore.
     if (a === "side") bottomMax = false;
     openArea(a);
@@ -273,14 +282,15 @@ export function createPanels(app: App): PanelsSlice {
   }
   /** A pane tab click; on the terminal's tab, the selected one too, the shell takes the focus (docs/spec.md Terminal panel). */
   function selectPane(p: Pane) {
-    if (p !== "session" && areaOf(layoutNow, p) !== "main") app.ws.store.dispatch({ type: "pickDocked", area: areaOf(layoutNow, p) as DockArea, id: undefined });
+    const a = p === "session" ? undefined : homeOf(p);
+    if (a === "side" || a === "bottom") app.ws.store.dispatch({ type: "pickDocked", area: a, id: undefined });
     if (p === "terminal") (app.term.askTerminal(), (app.term.termFocusReq = app.term.termFocusReq + 1));
     setPane(p);
   }
   /** The narrow pane switcher: Plan with its home in the main area shows the plan tab; a plan tab is left by picking another pane. */
   function switchPane(p: Pane) {
     const ref = app.ws.paneRef;
-    if (p !== "session" && areaOf(layoutNow, p) === "main") {
+    if (p !== "session" && homeOf(p) === "main") {
       if (ref?.kind === p) return setPane("session");
       if (isAddonPane(p)) {
         const m = app.paneTab.mainTab(p);
@@ -305,20 +315,20 @@ export function createPanels(app: App): PanelsSlice {
     reveal("files");
   }
   /** `owner`: a docked session's id and folder (GH-503); the dialog then reads that folder, not the shown session's. */
-  function popFile(path?: string, line?: number, opener?: HTMLElement | null, owner?: Owner) {
+  function expandFile(path?: string, line?: number, opener?: HTMLElement | null, owner?: Owner) {
     const cwd = owner?.cwd ?? panelTarget?.cwd;
     if (path && cwd) void editors.open(path, { cwd, line, outside: !inDir(path, cwd) });
     fileDialog = { opener: opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null), owner };
   }
   const openViewer = openViewerRune(
     () => app.ws.shown,
-    (v) => (isFileTarget(v.target) ? popFile(v.target.path, v.target.line, v.opener) : (viewer = v)),
+    (v) => (isFileTarget(v.target) ? expandFile(v.target.path, v.target.line, v.opener) : (viewer = v)),
   );
   /** A path in assistant text (absolute, inside the session cwd): the Files tab opens it at the line. */
   function openFileLink(path: string, line?: number, owner?: Owner) {
     const cwd = owner?.cwd ?? panelTarget?.cwd;
-    if (!cwd) return popFile(path, line, undefined, owner);
-    const open = (p: string) => popFile(p, line, undefined, owner);
+    if (!cwd) return expandFile(path, line, undefined, owner);
+    const open = (p: string) => expandFile(p, line, undefined, owner);
     // A bare name is looked up in the project: one match opens it, several go to quick open, none says so.
     resolveBareName(path, cwd, (query) => app.conn.client!.request<FsSearchResult>({ type: "fs.search", cwd, query }, { timeoutMs: 10_000 }).then((r) => r.paths)).then(
       (r) => {
@@ -333,13 +343,15 @@ export function createPanels(app: App): PanelsSlice {
   /** Plan pane / "Open in tab": reveals the Plan pane of the current session. */
   function showPlan(sid = app.ws.currentId) {
     if (!sid || !isSession(sid)) return;
-    if (areaOf(loadLayout(), "plan") === "main") return void app.paneTab.openPaneTab(refOf({ kind: "plan", owner: sid }));
+    if (homeOf("plan") === "main") return void app.paneTab.openPaneTab(refOf({ kind: "plan", owner: sid }));
+    if (lgOf() && (homeOf("plan") === "popup" || app.popups.isPopped(refOf({ kind: "plan", owner: sid })))) return void app.popups.open(refOf({ kind: "plan", owner: sid }), "side");
     reveal("plan");
   }
   /** Artifacts pane (GH-176): its tab in the main area, or the dock pane, of session `sid`. */
   function showArtifacts(sid = app.ws.currentId) {
     if (!sid || !isSession(sid)) return;
-    if (areaOf(loadLayout(), "artifacts") === "main") return void app.paneTab.openPaneTab(refOf({ kind: "artifacts", owner: sid }));
+    if (homeOf("artifacts") === "main") return void app.paneTab.openPaneTab(refOf({ kind: "artifacts", owner: sid }));
+    if (lgOf() && (homeOf("artifacts") === "popup" || app.popups.isPopped(refOf({ kind: "artifacts", owner: sid })))) return void app.popups.open(refOf({ kind: "artifacts", owner: sid }), "side");
     reveal("artifacts");
   }
   const latest = $derived(app.ws.view ? latestPlan(app.ws.view) : undefined);
@@ -540,7 +552,9 @@ export function createPanels(app: App): PanelsSlice {
     set fileDialog(v) {
       fileDialog = v;
     },
-    popFile,
+    homeOf,
+    inDock,
+    expandFile,
     openFileLink,
     openViewer,
     openInPanel,

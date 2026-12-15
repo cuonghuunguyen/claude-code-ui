@@ -148,7 +148,10 @@ export function createSessionFollow(host: FollowHost) {
     intentToken.set(id, token);
     intent.set(id, background ? "background" : "hold");
     try {
-      const r = await host.client()!.request<SubscribeResult>({
+      // Before the first connection (a tab change at page load): nothing to ask yet, the resync of the connection subscribes the shown Sessions.
+      const client = host.client();
+      if (!client) throw new Error("disconnected");
+      const r = await client.request<SubscribeResult>({
         type: "session.subscribe",
         sessionId: id,
         sinceSeq: fresh ? 0 : view?.lastSeq ?? 0,

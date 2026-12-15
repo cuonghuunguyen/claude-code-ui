@@ -10,7 +10,7 @@
   import type { SessionAction } from "@web/session-action.ts";
   import type { CleanupMenu, CleanupRule } from "@web/tab-cleanup.ts";
   import { tabMenuSections, type TabCommand } from "@web/tab-menu.ts";
-  import { NEW_TAB } from "@web/tabs.ts";
+  import { FOCUS_TAB, NEW_TAB } from "@web/tabs.ts";
   import { picked } from "@/components/app/session-actions-picked";
   import Items from "@/components/app/session-actions.svelte";
   import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuSub, ContextMenuSubContent, ContextMenuSubTrigger, ContextMenuTrigger } from "@/components/ui/context-menu";
@@ -59,7 +59,7 @@
     menuRename: boolean;
     onAction: (a: SessionAction) => void;
     onRenamed: (title: string | undefined) => void;
-    onDragTab?: (id?: string) => void;
+    onDragTab?: (id?: string, end?: DragEvent) => void;
   };
   let { id, t, active, focusable, first, pinned, moveFirst, moveLast, onSelect, onClose, onMove, onDragTab, cleanup, onCleanup, onMenuMove, onMenuClose, canOthers, canRight, canAll, canReopen, canSplit, splitDir, splitN, splitHidden, onCommand, renaming, menuRename, onAction, onRenamed }: Props = $props();
 
@@ -107,6 +107,7 @@
       canReopen,
       hasCwd: !!t.cwd,
       dock: canSplit !== undefined,
+      popup: canSplit !== undefined && id !== FOCUS_TAB,
       split: canSplit === undefined ? undefined : { can: canSplit, whole: t.kind === "graph" },
       external: openExt && t.kind === "file" && t.cwd && openExt.canOpen(t.cwd) ? externalEntries({ isDir: false, editors: openExt.editors, local: !t.cwd || openExt.isLocal(t.cwd) }) : undefined,
     })
@@ -134,7 +135,7 @@
     data-pinned={pinned || undefined}
     data-first={first || undefined}
     draggable={!renaming && !coarse.current}
-    ondragend={() => (setDraggedTab(undefined), onDragTab?.(undefined))}
+    ondragend={(e: DragEvent) => (setDraggedTab(undefined), onDragTab?.(undefined, e))}
     ondragstart={(e: DragEvent) => {
       setDraggedTab(id);
       e.dataTransfer!.setData(TAB_DRAG_TYPE, id);

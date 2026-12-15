@@ -5,9 +5,12 @@
   import PanelLeftIcon from "@lucide/svelte/icons/panel-left";
   import PanelRightIcon from "@lucide/svelte/icons/panel-right";
   import SearchIcon from "@lucide/svelte/icons/search";
+  import SquareArrowOutUpRightIcon from "@lucide/svelte/icons/square-arrow-out-up-right";
   import SquareTerminalIcon from "@lucide/svelte/icons/square-terminal";
   import SunIcon from "@lucide/svelte/icons/sun";
+  import { isPaneRef } from "@web/pane-ref.ts";
   import { withKey } from "@web/shortcuts.ts";
+  import { isSession } from "@web/split.ts";
   import { nextPref } from "@web/theme.ts";
   import { quickOpenLabel } from "@web/quick-open-key.ts";
   import PlanMeter from "@/composer/plan-meter.svelte";
@@ -21,6 +24,8 @@
   const app = useApp();
   const specOf = keymap();
   const pn = app.panels;
+  /** GH-1243: the active session or pane tab in its own Popup window (wide screens only). */
+  const popTarget = $derived(app.popups.supported && app.ws.activeId && (isSession(app.ws.activeId) || isPaneRef(app.ws.activeId)) ? app.ws.activeId : undefined);
   const ThemeIcon = $derived({ system: MonitorIcon, light: SunIcon, dark: MoonIcon }[app.ui.theme]);
 </script>
 
@@ -31,6 +36,11 @@
 {#if app.cmds.canQuickOpen}
   <IconButton class="max-sm:hidden" label={quickOpenLabel()} onClick={() => app.cmds.showQuickOpen()} testId="quick-open-button" command="file.open">
     <SearchIcon />
+  </IconButton>
+{/if}
+{#if popTarget}
+  <IconButton label={t("app.popup.open")} onClick={() => app.popups.open(popTarget)} testId="popup-open-main">
+    <SquareArrowOutUpRightIcon />
   </IconButton>
 {/if}
 <KeepAwakeButton class="max-sm:hidden" status={app.alerts.awake.status} error={app.alerts.awake.error} onToggle={app.alerts.toggleScreen} testId="keep-awake" />

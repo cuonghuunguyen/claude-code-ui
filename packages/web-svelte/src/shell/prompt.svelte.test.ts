@@ -1577,7 +1577,7 @@ it("Esc stops the turn of an Aside pane only from inside its popup, and of an ow
   const esc = (t: EventTarget) => act(async () => void t.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Escape" })));
   const inAside = vi.fn();
   const a = await render({ aside: true, onInterrupt: inAside, session: run }, running);
-  a.el.setAttribute("data-aside-popup", "");
+  a.el.setAttribute("data-aside-overlay", "");
   await esc(document.body);
   expect(inAside).not.toHaveBeenCalled();
   await esc(a.el);
@@ -1585,7 +1585,7 @@ it("Esc stops the turn of an Aside pane only from inside its popup, and of an ow
   unmount();
   const owner = vi.fn();
   const o = await render({ onInterrupt: owner, session: run }, running);
-  o.el.setAttribute("data-aside-popup", "");
+  o.el.setAttribute("data-aside-overlay", "");
   await esc(o.el);
   expect(owner).not.toHaveBeenCalled();
   await esc(document.body);

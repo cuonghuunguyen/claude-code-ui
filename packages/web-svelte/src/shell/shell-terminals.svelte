@@ -1,7 +1,6 @@
 <script lang="ts">
   // The terminal panels (App.tsx 3908-3973, 4805-4807): the dock's (one) and each terminal tab's, built the same way, each portaled into its host.
   // GH-397: one position for the dock terminal and the tab it moved into (`hosts.terminal`), so a move never remounts it.
-  import { areaOf } from "@web/layout.ts";
   import { ownerOf } from "@web/pane-ref.ts";
   import { useApp } from "./app-context.ts";
   import { sticky } from "./runes.svelte.ts";
@@ -64,7 +63,7 @@
       return ref && cwd ? { cwd, p: tabProps(ref), dock: "main" } : undefined;
     }
     const tgt = pn.panelTarget;
-    return tm.termMounted && tgt ? { cwd: tgt.cwd, p: dockProps(tgt.cwd), dock: String(app.ws.lg ? areaOf(pn.layout, "terminal") : "side") } : undefined;
+    return tm.termMounted && tgt ? { cwd: tgt.cwd, p: dockProps(tgt.cwd), dock: String(app.ws.lg ? tm.termDock : "side") } : undefined;
   });
   const lastPrimary = sticky(() => primary);
   const others = $derived(tm.termTabs.filter((r) => r !== tm.carryRef));

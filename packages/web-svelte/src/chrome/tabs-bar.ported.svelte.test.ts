@@ -1211,7 +1211,7 @@ it("GH-402 a tab drag start and end are reported", async () => {
   await fire("dragstart");
   expect(onDragTab).toHaveBeenCalledWith("a");
   await fire("dragend");
-  expect(onDragTab).toHaveBeenLastCalledWith(undefined);
+  expect(onDragTab).toHaveBeenLastCalledWith(undefined, expect.anything());
 });
 
 it("GH-402 the strip takes a dock pane drag when `drop` accepts it; a tab drag stays the tabs' reorder", async () => {

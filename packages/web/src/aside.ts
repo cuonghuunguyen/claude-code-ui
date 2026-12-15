@@ -1,10 +1,10 @@
-// Aside popups (docs/spec.md "Aside"): state and geometry helpers; the popup itself is aside-popup.tsx.
+// Aside overlays (docs/spec.md "Aside"): state and geometry helpers; the popup itself is aside-overlay.tsx.
 import type { SessionListItem, SessionInfo } from "@claude-ui/protocol";
 import { t } from "./i18n.ts";
 
 export type Rect = { x: number; y: number; w: number; h: number };
 
-/** One open Aside popup. Array order = stacking order, last on top. `from`: the Aside question's part id (its timeline starts there). */
+/** One open Aside overlay. Array order = stacking order, last on top. `from`: the Aside question's part id (its timeline starts there). */
 export type AsideState = { id: string; ownerId: string; title: string; from: string; minimized: boolean; readOnly: boolean; /** Position and size once moved or resized; absent: the cascade slot. */ rect?: Rect; /** A Discussion Point (docs/spec.md "Discussion mode"): closing the popup keeps the session. */ point?: { pointId: string }; /** A Point not asked yet: no session, `id` is a client id. */ draft?: PointDraft };
 /** What a draft Point popup knows: the reply and the excerpt. */
 export type PointDraft = { partId: string; title: string; anchor?: { quote: string; prefix: string; suffix: string }; reply?: string; /** The question typed so far (kept when the popup is replaced, e.g. after "End and start"). */ text?: string };
@@ -69,4 +69,4 @@ export function resizeRect(from: Rect, edge: ResizeEdge, dx: number, dy: number)
 }
 
 /** Focus lists an Aside's requests as its own session (the list never has it): "Aside: <title>". */
-export const asideItem = (a: AsideState, info: SessionInfo): SessionListItem => ({ ...info, id: a.id, title: t("session.asidePopup.title", { title: a.title }), lastActivity: 0, archived: false, transcript: true });
+export const asideItem = (a: AsideState, info: SessionInfo): SessionListItem => ({ ...info, id: a.id, title: t("session.asideOverlay.title", { title: a.title }), lastActivity: 0, archived: false, transcript: true });

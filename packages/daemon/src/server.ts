@@ -1924,7 +1924,7 @@ export function createDaemon(opts: {
     const at = await locate(id);
     if (!at) return { code: "unknown_session", message: `no session ${id}` };
     const state = at.live?.info().state;
-    // `force` (an Aside popup closing): Session.close() ends the CLI and abandons its pending requests.
+    // `force` (an Aside overlay closing): Session.close() ends the CLI and abandons its pending requests.
     if (!force && (state === "running" || state === "needs_input")) return { code: "session_running", message: "stop the session before deleting it" };
     // The CLI exits first: it writes session metadata on exit, which would recreate the transcript. A failed delete keeps the transcript.
     autoContinue.cancel(id);

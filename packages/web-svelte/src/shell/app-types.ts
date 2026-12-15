@@ -200,12 +200,14 @@ export interface PanelsSlice { // S4, app-panels.svelte.ts
   reloadRepos(): void; readonly graphCwd: string | undefined; resetPaneTabs(): void;
   areaPanes(a: DockArea): PaneId[]; selectable(a: DockArea): PaneId[]; activeOf(a: DockArea): PaneId | undefined;
   readonly sideShown: boolean; readonly bottomShown: boolean; readonly sideEmpty: boolean;
+  /** The pane's home on this page (a Popup window home reads as the default dock below lg) and whether it is a dock area. */
+  homeOf(p: PaneId): Area; inDock(p: PaneId): boolean;
   shows(p: PaneId): boolean; inSight(p: PaneId): boolean; openArea(a: DockArea, v?: boolean): void; showSession(): void;
   readonly editors: EditorStore; readonly editorTabs: ReturnType<EditorStore["get"]>["tabs"]; readonly openFiles: string[];
   openFile: { path: string; line?: number; focus?: boolean } | undefined;
   treeReveal: { path: string; seq: number; dir?: boolean } | undefined; changesReveal: { path: string; seq: number } | undefined;
   viewer: ViewerState | undefined; fileDialog: { opener: HTMLElement | null; owner?: Owner } | undefined;
-  popFile(path?: string, line?: number, opener?: HTMLElement | null, owner?: Owner): void;
+  expandFile(path?: string, line?: number, opener?: HTMLElement | null, owner?: Owner): void;
   openFileLink(path: string, line?: number, owner?: Owner): void; readonly openViewer: OpenViewer; openInPanel(p: string, line?: number): void;
   openCommit(repo: GitRepo, hash: string): void; requestArtifacts(id: string): void; artifactLoad(owner: string): (partId: string) => Promise<ArtifactPreviewResult>;
   toggleFileTree(): void; showPlan(sid?: string): void; showArtifacts(sid?: string): void; readonly latest: ReturnType<typeof import("@web/viewer.ts").latestPlan>;
@@ -247,6 +249,14 @@ export interface DocksSlice { // S6, app-docks.svelte.ts
   dropCls(a: DockArea): string; dropPane(a: DockArea): (p: PaneId) => void;
 }
 
+export interface PopupsSlice { // app-popups.svelte.ts (GH-1243)
+  readonly live: Record<string, import("@web/popup-window.ts").PopupEntry>; readonly supported: boolean;
+  isPopped(target: string): boolean; poppedPane(p: PaneId): boolean; focus(target: string): void;
+  open(target: string, from?: import("@web/popup-window.ts").PopupFrom, o?: { at?: { x: number; y: number }; aside?: import("@web/popup-window.ts").AsideInfo }): boolean;
+  openKind(p: PaneId, from?: import("@web/popup-window.ts").PopupFrom, at?: { x: number; y: number }): boolean; closeWindow(target: string): void;
+  fromOf(target: string): import("@web/popup-window.ts").PopupFrom; takeBack(m: Extract<import("@web/popup-window.ts").PopupMsg, { type: "return" }>): void; refresh(): void;
+}
+
 export interface SplitSlice { // S6, app-split.svelte.ts
   areaEl: HTMLElement | null;                                          // bound from App.svelte; ResizeObserver + splitDrop ref by an effect
   fits(split: Split): boolean;                                        // workspace host `splitFits`: the measured area has room for both splits of `split`
@@ -262,7 +272,7 @@ export interface AsidesSlice { // S7, app-asides.svelte.ts
   asides: AsideState[]; asideFocused: string | undefined; switching: { ownerId: string; draft: PointDraft; id: string } | undefined;
   openAside(ownerId: string, question: string): Promise<void>; closeAside(id: string): void; keepAside(id: string): Promise<void>; showAside(id: string): void;
   startPointDraft(ownerId: string, draft: PointDraft): void; openPointDraft(ownerId: string, draft: PointDraft): void; sendPointDraft(draftId: string, text: string): Promise<void>;
-  openPoint(ownerId: string, point: { id: string; sessionId: string; from?: string; title: string }): void; closePointPopup(id: string): void;
+  openPoint(ownerId: string, point: { id: string; sessionId: string; from?: string; title: string }): void; closePointPopup(id: string): void; adoptAside(a: AsideState): void; handOff(id: string): void;
   readonly compactingIds: ReadonlySet<string>; compactConfirm: string | undefined; isQuickCompacting(id: string): boolean;
   compactGateFor(id: string, listState?: string): ReturnType<typeof import("@web/store.ts").quickCompactGate>;
   requestQuickCompact(sourceId: string): Promise<void>; quickCompact(sourceId: string): Promise<void>;
@@ -329,6 +339,8 @@ export interface CacheSlice { // S10, app-cache.svelte.ts
 }
 
 export interface App {
+  /** Set on a Popup window's page (GH-1243): its one target; the page never writes the main window's workspace keys. */
+  popup: import("@web/popup-window.ts").PopupTarget | undefined;
   ui: UiSlice; conn: ConnSlice; ws: WsSlice; send: SendSlice; tabs: TabsSlice; actions: ActionsSlice; panels: PanelsSlice; paneTab: PaneTabSlice; term: TermSlice;
-  docks: DocksSlice; split: SplitSlice; asides: AsidesSlice; alerts: AlertsSlice; cmds: CmdsSlice; addons: AddonsSlice; guide: GuideSlice; cache: CacheSlice;
+  docks: DocksSlice; popups: PopupsSlice; split: SplitSlice; asides: AsidesSlice; alerts: AlertsSlice; cmds: CmdsSlice; addons: AddonsSlice; guide: GuideSlice; cache: CacheSlice;
 }
