@@ -486,6 +486,10 @@ export function loadWorkspace(hash: string, wide: boolean): WorkspaceState {
   return { ...s, split: followSplit(s.split, active, stripOf(s)) };
 }
 
+/** A Popup window's state (GH-1243): its one target as the only tab (none for an Aside: its overlay is the window). It shares localStorage with the main window and must never write the tabs, pins, split, docks or closed stack. */
+export const popupWorkspace = (target: string | undefined, wide: boolean): WorkspaceState => ({ tabs: target ? [target] : [], pinned: [], active: target, run: undefined, split: undefined, docked: {}, dockSel: {}, dockRun: {}, tabKeys: {}, heirOf: {}, closed: [], wide });
+export const noPersist: Persist = () => {};
+
 export type WorkspaceLayout = ReturnType<typeof createWorkspaceLayout>;
 
 /** The store App holds: the current state (always fresh, also in a closure of an earlier render), `dispatch`, persistence, change listeners. */

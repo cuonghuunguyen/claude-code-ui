@@ -3,6 +3,7 @@
   // Plan, Files, Git graph and the rest: kept mounted, CSS hidden while another tab shows (React `Activity` hidden).
   import { addonViewOf, enabledAddons } from "@web/addons.ts";
   import { dirName, inDir } from "@web/paths.ts";
+  import { projectOf } from "@web/sessions.ts";
   import { isAddonPane } from "@web/layout.ts";
   import { isStandalone, kindOf, ownerOf, partIdOf, pathOf } from "@web/pane-ref.ts";
   import { repoProjectKey } from "@web/repo-choice.ts";
@@ -118,6 +119,32 @@
     {/if}
   {:else if !cwd || !client}
     <p class="m-auto text-muted-foreground text-sm">{t(kind === "files" ? "app.main.loadingFiles" : "app.main.loadingGraph")}</p>
+  {:else if kind === "changes"}
+    <!-- Popup window only (GH-1243): the Changes panel of the owner's folder; no prompt box here, so no Add to chat. -->
+    {#if app.conn.views[owner]}
+      {#await import("@/git/changes-panel.svelte")}
+        <PaneFallback />
+      {:then m}
+        {@const ChangesPanel = m.default}
+        <ChangesPanel
+          hidden={!here}
+          onCopy={(text: string, what: string) => app.ui.copyText(text, what)}
+          {client}
+          view={app.conn.views[owner]!}
+          {cwd}
+          onOpen={(path: string) => pn.expandFile(path, undefined, undefined, { id: owner, cwd })}
+          sessionId={owner}
+          onExpand={() => pn.openViewer({ kind: "changes" })}
+          repos={cwd === pn.panelCwd ? pn.repoList : undefined}
+          ignoreSubmodules={app.conn.ignoreSubmodules}
+          onReload={pn.reloadRepos}
+          onGitWrite={pn.editors.nudge}
+          project={projectOf(cwd, app.conn.worktrees)}
+        />
+      {/await}
+    {:else}
+      <p class="m-auto text-muted-foreground text-sm">{t("app.popup.loading")}</p>
+    {/if}
   {:else if kind === "files"}
     {#await import("@/files/files-panel.svelte")}
       <PaneFallback />

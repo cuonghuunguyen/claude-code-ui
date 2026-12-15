@@ -331,6 +331,8 @@ export interface CacheSlice { // S10, app-cache.svelte.ts
 }
 
 export interface App {
+  /** Set on a Popup window's page (GH-1243): its one target; the page never writes the main window's workspace keys. */
+  popup: import("@web/popup-window.ts").PopupTarget | undefined;
   ui: UiSlice; conn: ConnSlice; ws: WsSlice; send: SendSlice; tabs: TabsSlice; actions: ActionsSlice; panels: PanelsSlice; paneTab: PaneTabSlice; term: TermSlice;
   docks: DocksSlice; split: SplitSlice; asides: AsidesSlice; alerts: AlertsSlice; cmds: CmdsSlice; addons: AddonsSlice; guide: GuideSlice; cache: CacheSlice;
 }

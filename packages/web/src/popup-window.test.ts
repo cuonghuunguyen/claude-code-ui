@@ -23,8 +23,11 @@ it("the popup URL round-trips a session, a pane, a file path with colons and spa
     [`addon:example:stats:${ID}`, "side"],
     [ID, "aside"],
   ] as const) {
-    expect(parsePopupUrl(loc(popupUrl(target, from)))).toEqual({ target, from });
+    expect(parsePopupUrl(loc(popupUrl(target, from)))).toEqual({ target, from, identity: target });
   }
+  const aside = { owner: ID, from: "part:9", title: "why? & how" };
+  expect(parsePopupUrl(loc(popupUrl(ID, "aside", { aside })))).toEqual({ target: ID, from: "aside", identity: ID, aside });
+  expect(parsePopupUrl(loc(popupUrl(`terminal:${ID}`, "bottom", { identity: "terminal@/a b" })))).toEqual({ target: `terminal:${ID}`, from: "bottom", identity: "terminal@/a b" });
   expect(parseRef(`changes:${ID}`)).toEqual({ kind: "changes", owner: ID });
   expect(refOf({ kind: "changes", owner: ID })).toBe(`changes:${ID}`);
 });
@@ -34,7 +37,7 @@ it("a junk popup URL is the normal app", () => {
   expect(parsePopupUrl(loc("/popup"))).toBeUndefined();
   expect(parsePopupUrl(loc("/popup?t=nope"))).toBeUndefined();
   expect(parsePopupUrl(loc("/other?t=" + ID))).toBeUndefined();
-  expect(parsePopupUrl(loc(`/popup?t=${ID}&from=weird`))).toEqual({ target: ID, from: "main" });
+  expect(parsePopupUrl(loc(`/popup?t=${ID}&from=weird`))).toEqual({ target: ID, from: "main", identity: ID });
 });
 
 it("window features clamp to the screen and centre by default; a stored geometry and a drop point win", () => {

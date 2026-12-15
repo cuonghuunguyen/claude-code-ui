@@ -3,11 +3,15 @@ import { identityOf, parseRef } from "./pane-ref.ts";
 
 /** Where a popup returns to: a main tab, the side or bottom dock, or the Aside overlay (an Aside popup). */
 export type PopupFrom = "main" | "side" | "bottom" | "aside";
-export type PopupTarget = { target: string; from: PopupFrom };
+/** An Aside popup also carries what the main window knew of it: its owner session, the question part its timeline starts at, its title. */
+export type AsideInfo = { owner: string; from: string; title: string };
+/** `identity`: what "already open" compares (the main window computes it: `terminal@/folder`, the session id), also the window name and registry key. */
+export type PopupTarget = { target: string; from: PopupFrom; identity: string; aside?: AsideInfo };
 export const POPUP_PATH = "/popup";
 const FROMS: readonly PopupFrom[] = ["main", "side", "bottom", "aside"];
 
-export const popupUrl = (target: string, from: PopupFrom): string => `${POPUP_PATH}?t=${encodeURIComponent(target)}&from=${from}`;
+export const popupUrl = (target: string, from: PopupFrom, opts: { identity?: string; aside?: AsideInfo } = {}): string =>
+  `${POPUP_PATH}?t=${encodeURIComponent(target)}&from=${from}${opts.identity && opts.identity !== target ? `&i=${encodeURIComponent(opts.identity)}` : ""}${opts.aside ? `&o=${encodeURIComponent(opts.aside.owner)}&q=${encodeURIComponent(opts.aside.from)}&n=${encodeURIComponent(opts.aside.title)}` : ""}`;
 
 /** The popup page's target, or undefined for the normal app (any other path, a missing or junk target). */
 export function parsePopupUrl(loc: { pathname: string; search: string }): PopupTarget | undefined {
@@ -16,7 +20,10 @@ export function parsePopupUrl(loc: { pathname: string; search: string }): PopupT
   const target = q.get("t");
   if (!target || !isTarget(target)) return undefined;
   const from = q.get("from") as PopupFrom | null;
-  return { target, from: from && FROMS.includes(from) ? from : "main" };
+  const f: PopupFrom = from && FROMS.includes(from) ? from : "main";
+  const owner = q.get("o");
+  const identity = q.get("i") || target;
+  return f === "aside" && owner ? { target, from: f, identity, aside: { owner, from: q.get("q") ?? "", title: q.get("n") ?? "" } } : { target, from: f, identity };
 }
 const UUID = /^[0-9a-f-]{36}$/;
 /** A session id (uuid or an OpenCode `ses_…` id) or a pane ref. */
@@ -129,7 +136,7 @@ export function parseGone(raw: string | null): Gone | undefined {
 
 /** The BroadcastChannel a popup uses to ask a main window to take its target back. */
 export const POPUP_CHANNEL = "claude-ui.popup";
-export type PopupMsg = { type: "return"; target: string; from: PopupFrom; id: string } | { type: "returned"; id: string };
+export type PopupMsg = { type: "return"; target: string; from: PopupFrom; id: string; aside?: AsideInfo } | { type: "returned"; id: string };
 export const MAIN_WINDOW_KEY = "claude-ui.mainWindow";
 /** Marks this page the main window the popups talk to (the last focused one). */
 export const claimMainWindow = (pageId: string): void => {

@@ -99,13 +99,15 @@ export function createConn(app: App): ConnSlice {
     return { error: (void catTick, catalogue.error(src)), onRetry: () => catalogue.retry(src), onConnect: () => app.cmds.openSettingsGroup("engines") };
   };
 
+  /** The session this page shows by its URL: the hash session, or in a Popup window the owner of its target (an Aside popup is held as an Aside instead). */
+  const shownHashId = () => (app.popup ? (app.popup.aside ? undefined : ownerOf(app.popup.target)) : hashId());
   // Which sessions this page follows and how (hold, background, resync, paging); `views` mirrors its views. The shell performs the effects of its events.
   const follows = createSessionFollow({
     client: () => client,
     listed: (id) => list.find((s) => s.id === id),
     isLocal: (id) => (sideOf.sideOf(list.find((x) => x.id === id)?.cwd ?? infos[id]?.cwd ?? "") ?? LOCAL_SIDE) === LOCAL_SIDE,
-    shownAs: (id) => (hashId() === id ? "hash" : app.asides.asides.some((a) => a.id === id) ? "aside" : app.ws.store.get().tabs.includes(id) ? "tab" : undefined),
-    hashId: () => hashId(),
+    shownAs: (id) => (shownHashId() === id ? "hash" : app.asides.asides.some((a) => a.id === id) ? "aside" : app.ws.store.get().tabs.includes(id) ? "tab" : undefined),
+    hashId: () => shownHashId(),
     unread: (id) => app.tabs.unread.has(id),
     pageVisible: () => document.visibilityState === "visible",
     onScreen: (id) => app.split.visibleIds.includes(id),
@@ -156,7 +158,7 @@ export function createConn(app: App): ConnSlice {
       // The page-load hash session is kept on the first list: its own subscribe forgets it when unknown, and addProject may add its project.
       const listed = new Set(sessions.map((s) => s.id));
       const first = restored !== undefined;
-      app.ws.closeTabs(new Set(list.filter((s) => !listed.has(s.id) && !listedProjects.includes(projectCwd(s.cwd)) && !(first && s.id === hashId())).map((s) => s.id)));
+      app.ws.closeTabs(new Set(list.filter((s) => !listed.has(s.id) && !listedProjects.includes(projectCwd(s.cwd)) && !(first && s.id === shownHashId())).map((s) => s.id)));
     }
     list = sessions.map((s) => ({ ...s, title: cleanTitle(s.title) }));
     projects = listedProjects;
@@ -197,7 +199,7 @@ export function createConn(app: App): ConnSlice {
       }
       if (restored) {
         // The page-load hash session is left out: its project may be removed (not listed); its own subscribe forgets it when unknown.
-        for (const id of new Set(staleTabs(restored.filter((id) => id !== hashId()), new Set(sessions.map((s) => s.id))).map(ownerOf))) forget(id);
+        for (const id of new Set(staleTabs(restored.filter((id) => id !== shownHashId()), new Set(sessions.map((s) => s.id))).map(ownerOf))) forget(id);
         restored = undefined;
       }
       // A side that became ready asks its failed follows again; live sessions are followed so their unread markers update (background: no hold on the CLI).
@@ -315,7 +317,8 @@ export function createConn(app: App): ConnSlice {
     window.addEventListener("focus", onFocus);
     // Notification click (sw.js): open the session at the bottom.
     const onWorkerMessage = (e: MessageEvent) => {
-      if (e.data?.type !== "open" || typeof e.data.sessionId !== "string") return;
+      // A Popup window never takes a notification click: the main window does.
+      if (app.popup || e.data?.type !== "open" || typeof e.data.sessionId !== "string") return;
       const id: string = e.data.sessionId;
       app.ws.open(id);
       if (typeof e.data.backPart === "string") return void (app.asides.revealBack = { sessionId: id, partId: e.data.backPart });

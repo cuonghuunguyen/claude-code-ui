@@ -16,7 +16,9 @@ import { raf, watch } from "./runes.svelte.ts";
 
 export function createAsides(app: App): AsidesSlice {
   /** Open Aside overlays (docs/spec.md "Aside"), the top one last; `asideFocused`: the one Esc applies to. */
-  let asides = $state.raw<AsideState[]>([]);
+  // A Popup window of an Aside holds that one Aside (its overlay is the window): the follow, the reconnect hold and Keep/Close act on it as in the main window.
+  const seed = app.popup?.aside;
+  let asides = $state.raw<AsideState[]>(seed ? [{ id: app.popup!.target, ownerId: seed.owner, title: seed.title, from: seed.from, minimized: false, readOnly: true }] : []);
   let asideFocused = $state.raw<string>();
   let switching = $state.raw<AsidesSlice["switching"]>();
   /** GH-622: Open of a Back mark (Focus, a reminder card, a push click): the session shows scrolled to the marked reply, its panel focused. */

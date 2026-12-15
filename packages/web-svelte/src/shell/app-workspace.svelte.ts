@@ -14,7 +14,7 @@ import { displayTitle } from "@web/sessions.ts";
 import { isSession } from "@web/split.ts";
 import { partOf } from "@web/store.ts";
 import { FOCUS_TAB, NEW_TAB, runFromHash } from "@web/tabs.ts";
-import { type WorkspaceEffect, createWorkspaceLayout, loadWorkspace, stripOf } from "@web/workspace-layout.ts";
+import { type WorkspaceEffect, createWorkspaceLayout, loadWorkspace, noPersist, popupWorkspace, stripOf } from "@web/workspace-layout.ts";
 import { shownPrompt } from "@/components/app/config-dialog.svelte";
 import { justFinished as justFinishedRune, rootLifecycle } from "@/lib/runes/lifecycle.svelte";
 import { minWidth } from "@/lib/runes/layout.svelte";
@@ -39,7 +39,8 @@ export function createWs(app: App): WsSlice {
       newKey: pendingKey,
       perform: (e) => performLayout(e),
     },
-    loadWorkspace(location.hash, lgRune.current),
+    app.popup ? popupWorkspace(app.popup.aside ? undefined : app.popup.target, lgRune.current) : loadWorkspace(location.hash, lgRune.current),
+    app.popup ? noPersist : undefined,
   );
   let lay = $state.raw(store.get());
   const off = store.onChange(() => (lay = store.get()));
@@ -49,7 +50,8 @@ export function createWs(app: App): WsSlice {
     const on = lgRune.current;
     untrack(() => void store.dispatch({ type: "wide", on }));
   });
-  $effect(() => store.watchDocked());
+  // A Popup window docks nothing: the docked map is the main window's.
+  $effect(() => (app.popup ? undefined : store.watchDocked()));
 
   let scrollKeys = $state.raw<Record<string, number>>({});
   let refocus: string | undefined;
@@ -95,7 +97,7 @@ export function createWs(app: App): WsSlice {
     else if (e.type === "ensure") follows.ensure(e.id);
     else if (e.type === "background") void follows.background(e.id);
     else if (e.type === "drop") follows.drop(e.id);
-    else if (e.type === "url") e.push ? history.pushState(null, "", e.hash!) : history.replaceState(null, "", e.hash ?? location.pathname + location.search);
+    else if (e.type === "url") app.popup ? undefined : e.push ? history.pushState(null, "", e.hash!) : history.replaceState(null, "", e.hash ?? location.pathname + location.search);
     else if (e.type === "tabOpened") requestAnimationFrame(() => app.alerts.tabOpened());
     else if (e.type === "revealDock") (e.area === "side" && (app.panels.bottomMax = false), app.panels.openArea(e.area));
     else app.conn.error = t("app.main.sessionGone");

@@ -70,7 +70,7 @@ export function createAlerts(app: App): AlertsSlice {
 
   // Listed sessions this page covers with in-app cards: only while in-app notifications are on and the page is focused and visible.
   const coveredKey = $derived(
-    inApp && app.ui.focused
+    inApp && app.ui.focused && !app.popup
       ? app.conn.list
           .filter((s) => !s.archived)
           .map((s) => s.id)
@@ -85,7 +85,9 @@ export function createAlerts(app: App): AlertsSlice {
     () => {
       if (app.conn.status !== "connected") return;
       const id = app.ws.activeId;
-      const sessionId = app.ui.focused && isSession(id) ? id : undefined;
+      // A Popup window shows its owner session (a session or the owner of its pane).
+      const shownId = app.popup && id ? ownerOf(id) : id;
+      const sessionId = app.ui.focused && isSession(shownId) ? shownId : undefined;
       // One event, one channel: what this page shows as in-app cards needs no push (the Focus page covers every session too).
       const covered = coveredKey === undefined ? undefined : coveredKey.split(",").filter(Boolean);
       client().request({ type: "push.focus", ...(sessionId && { sessionId }), ...(covered && { covered }) }).catch(() => {});
