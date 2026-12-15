@@ -2603,6 +2603,20 @@ describe("Session bash mode in the background (GH-485)", () => {
     await until(t.events, () => noticesSeen().length > 0);
   });
 
+  it("a task a resumed CLI closes (unfinished_at_resume, failed) starts no CLI turn: the notice does not wait (GH-1257)", async () => {
+    const { query, release, emit, noticesSeen } = steerQuery();
+    release();
+    const t = setup(query);
+    await moved(t);
+    await new Promise((r) => setTimeout(r, 30));
+    emit({ type: "system", subtype: "task_notification", uuid: randomUUID(), session_id: "x", task_id: "k1", tool_use_id: "k1", status: "failed", reason: "unfinished_at_resume", output_file: "", summary: "" });
+    await new Promise((r) => setTimeout(r, 30));
+    t.ctl.finish({ stdout: "x", exitCode: 0 });
+    await until(t.events, () => bashParts(t.events).at(-1)!.status === "done");
+    await new Promise((r) => setTimeout(r, 50));
+    expect(noticesSeen().length).toBeGreaterThan(0);
+  });
+
   it("a notice waits while a terminal CLI turn runs on the session, and goes in when that turn ends (GH-485)", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {

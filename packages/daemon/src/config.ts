@@ -33,7 +33,7 @@ export class ConfigError extends Error {
 }
 
 /**
- * Control requests of the CLI that `sdk.d.ts` 0.3.285 does not declare (present in `sdk.mjs` 0.3.285 and the bundled CLI 2.1.285,
+ * Control requests of the CLI that `sdk.d.ts` 0.3.347 does not declare (present in `sdk.mjs` 0.3.347 and the bundled CLI 2.1.347,
  * used by the VS Code extension 2.1.283). A CLI without one answers "Unsupported control request subtype", shown as the error.
  */
 type ExtraQuery = Query & {

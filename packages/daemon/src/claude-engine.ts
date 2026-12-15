@@ -561,7 +561,7 @@ export class ClaudeSession implements EngineSession {
   private async askPermission(tool: string, input: Record<string, unknown>, opts: Parameters<CanUseTool>[2], bridge?: InlineBridge): Promise<PermissionResult> {
     const { signal, toolUseID, title: sdkTitle, mcpServer, blockedPath, defaultToNo } = opts;
     let suggestions = opts.suggestions ?? [];
-    // Forwarded by sdk.mjs (0.3.285) but not declared in its CanUseTool type.
+    // Forwarded by sdk.mjs (0.3.347) but not declared in its CanUseTool type.
     const { requiresUserInteraction } = opts as { requiresUserInteraction?: boolean };
     const policy = this.opts.toolPolicy?.(tool, mcpServer);
     if (policy === "allow") return Promise.resolve({ behavior: "allow", updatedInput: input });
@@ -781,7 +781,7 @@ export class ClaudeSession implements EngineSession {
     if (!q) return undefined;
     // As the VS Code extension 2.1.283 does: get_settings first makes the CLI re-read the settings files a plugin write just
     // changed; without it the reload can miss a plugin installed a moment ago (seen with CLI 2.1.285). `getSettings` is in
-    // sdk.mjs 0.3.285 but not in sdk.d.ts.
+    // sdk.mjs 0.3.347 but not in sdk.d.ts.
     await (q as Query & { getSettings(): Promise<unknown> }).getSettings();
     const r = await q.reloadPlugins();
     this.adapter.commands(r.commands).forEach((p) => this.session.emit(p));
@@ -1658,7 +1658,8 @@ export class ClaudeSession implements EngineSession {
       this.ambientTasks.delete(m.task_id);
       // A stopped task (Kill, Stop agent) gets no turn of its own while the session is idle: the CLI hands the notice to Claude with the next message (probe, GH-442).
       // Except a Monitor's expiry: it is `stopped` too, but the CLI runs a turn on it (probe, GH-852).
-      this.cliTurn = m.status !== "stopped" || (!!id && this.monitorCalls.has(id));
+      // Also a task a resumed CLI closes from the transcript (`reason: "unfinished_at_resume"`, stopped or failed): it starts no turn (SDK 0.3.347).
+      this.cliTurn = m.reason !== "unfinished_at_resume" && (m.status !== "stopped" || (!!id && this.monitorCalls.has(id)));
       // Idle: `working` may end now. The CLI's own turn, if any, shows running from its first assistant message.
       if (this.session.currentState() === "idle") this.session.setState("idle");
       // ponytail: a stopped or killed task may get no CLI turn, so no result clears cliTurn; give up after 10 s. Upgrade: clear on a CLI signal if one exists.

@@ -2,7 +2,7 @@
 import type { Query, SDKControlGetUsageResponse, SDKRateLimitInfo } from "@anthropic-ai/claude-agent-sdk";
 import type { PlanUsage, PlanWindow } from "@claude-ui/protocol";
 
-/** A server usage row; untyped in the SDK 0.3.285 get_usage reply but sent (typed on `SDKUsageReport`). */
+/** A server usage row; untyped in the SDK 0.3.347 get_usage reply but sent (typed on `SDKUsageReport`). */
 type Row = {
   kind: string;
   percent: number;
