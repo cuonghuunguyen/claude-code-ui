@@ -122,7 +122,8 @@ export function createAlerts(app: App): AlertsSlice {
   watch(
     () => [waitingN, icon.current, name.current],
     () => {
-      document.title = tabTitle(waitingN, name.current);
+      // A Popup window names itself (its header title).
+      if (!app.popup) document.title = tabTitle(waitingN, name.current);
       setAppleTitle(name.current);
       setFavicon(faviconHref(waitingN, icon.current));
     },
