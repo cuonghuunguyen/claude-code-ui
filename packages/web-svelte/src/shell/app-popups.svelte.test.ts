@@ -14,6 +14,7 @@ const item = (id: string, title: string): SessionListItem => ({ id, cwd: "/p/dem
 let page: ReturnType<typeof renderApp>;
 let opened: { url: string; name: string; features: string }[];
 let focused: string[];
+let closedByName: string[];
 let blocked = false;
 const q = <T extends Element = HTMLElement>(sel: string) => document.querySelector<T>(sel);
 const click = async (el: Element | null) => (el!.dispatchEvent(new MouseEvent("click", { bubbles: true })), settle());
@@ -30,9 +31,11 @@ beforeEach(() => {
   screen.width = 1440;
   opened = [];
   focused = [];
+  closedByName = [];
   blocked = false;
   vi.spyOn(window, "open").mockImplementation(((url?: string, name?: string, features?: string) => {
-    if (url === "") return { focus: () => focused.push(name!), location: { href: "http://x/popup" }, close() {} } as never;
+    // A popup still loading reads as about:blank when found by name only.
+    if (url === "") return { focus: () => focused.push(name!), location: { href: "about:blank" }, close: () => closedByName.push(name!) } as never;
     opened.push({ url: url!, name: name!, features: features! });
     return blocked ? null : ({ focus: () => focused.push(name!), close() {}, closed: false } as never);
   }) as never);
@@ -74,6 +77,7 @@ describe("Popup window, main window side", () => {
     await click(focus!);
     expect(opened).toHaveLength(1);
     expect(focused).toEqual([opened[0]!.name]);
+    expect(closedByName).toEqual([]);
   });
 
   it("a blocked popup says how to allow it", async () => {
