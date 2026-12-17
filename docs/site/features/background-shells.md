@@ -5,6 +5,7 @@ A shell command can run in the background: the turn goes on, the command keeps r
 ## Move a command to the background
 
 - On the card of a running Bash command, click **Run in background**, or press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd> (<kbd>⌘</kbd> <kbd>Shift</kbd> <kbd>B</kbd> on a Mac) while the session runs one. The card becomes a background shell card. Cards of Bash commands that a subagent runs have the button too.
+- In an OpenCode session the button also works on a running model Bash call. OpenCode 2 moves the call at once (the button shows while it is the only running blocking call). OpenCode 1 supports it with bash and zsh, not on Windows. Commands OpenCode moves on timeout also show as background shells.
 - A `!` command of [bash mode](prompt-box#bash-mode) has the same button.
 - While Claude works, a `!` command you type waits in the queue like a message and runs when the session is idle.
 

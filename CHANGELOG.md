@@ -2,6 +2,35 @@
 
 All notable changes to `claude-code-ui` (npm). Versions follow [Semantic Versioning](https://semver.org/).
 
+## 1.10.0 - 2026-12-17
+
+### Added
+
+- Popup window: **↗** on a pane header, dock tab, main tab or Aside, **Open in popup window** in the tab menu, or dragging a tab out of the window opens it in its own browser window without a tab strip. It survives a reload or close of the main window; **↙** returns the pane, **X** closes it. Size is remembered per kind; **Popup window** is a home for a kind in the area menu and the palette ([#1243](https://github.com/cuonghuunguyen/claude-code-ui/issues/1243)).
+- OpenCode sessions get Auto mode: a classifier model decides each permission ask (setting **Auto mode classifier model**; empty = the session's model). A block names one of ten policy categories, shows no card and the turn goes on; unsure or a failed call shows the normal card. After 3 blocks in a row or 20 in total the session switches to Edit. The classifier reads the project's `AGENTS.md` and `CLAUDE.md` as context ([#1195](https://github.com/cuonghuunguyen/claude-code-ui/issues/1195), [#1208](https://github.com/cuonghuunguyen/claude-code-ui/issues/1208), [#1213](https://github.com/cuonghuunguyen/claude-code-ui/issues/1213)).
+- OpenCode auto mode options in Settings › Engines › OpenCode auto mode: allow, block and environment rules, **Replace the default rules**, **Never decide** and **Decide only** permission names, and **When the classifier is unsure** (**Ask** or **Block**) ([#1234](https://github.com/cuonghuunguyen/claude-code-ui/issues/1234)).
+- OpenCode auto mode decision log with your answers as labels (setting on by default, size limit in MB), and the commands `/auto-mode-eval` (replay logged cases with the current rules) and `/auto-mode-improve` (suggest rule changes from your overrides) ([#1205](https://github.com/cuonghuunguyen/claude-code-ui/issues/1205)).
+- **Run in background** works on a running model Bash call of an OpenCode session (OpenCode 2; OpenCode 1 with bash or zsh, not on Windows) ([#1242](https://github.com/cuonghuunguyen/claude-code-ui/issues/1242)).
+- A running Claude turn continues after the daemon crashes, is killed or restarts: the new daemon reattaches to the same Claude CLI and a pending permission request is asked again. **Update and restart** no longer waits for such turns ([#1217](https://github.com/cuonghuunguyen/claude-code-ui/issues/1217)).
+- **Discuss** and "I'll be back" work on the sessions of a Side ([#1222](https://github.com/cuonghuunguyen/claude-code-ui/issues/1222)).
+
+### Changed
+
+- Claude sessions run on Claude Agent SDK 0.3.347 ([#1257](https://github.com/cuonghuunguyen/claude-code-ui/issues/1257)).
+- On reconnect the current state shows first and missed events apply at once instead of trickling in; a **Syncing…** indicator shows while a longer catch-up runs ([#1192](https://github.com/cuonghuunguyen/claude-code-ui/issues/1192)).
+- Pane resize handles show nothing at rest and a thin line on hover, drag and keyboard focus ([#1221](https://github.com/cuonghuunguyen/claude-code-ui/issues/1221)).
+- Mermaid diagrams: a trackpad or wheel scrolls the page over an inline diagram, a pinch zooms smoothly about the pointer, and in fullscreen two fingers pan and the mouse wheel zooms ([#1249](https://github.com/cuonghuunguyen/claude-code-ui/issues/1249)).
+
+### Fixed
+
+- OpenCode model lists reload after OpenCode's server ends or restarts on its own ([#1196](https://github.com/cuonghuunguyen/claude-code-ui/issues/1196)).
+- OpenCode **Default** model shows the configured model when several providers are connected, and the model OpenCode itself picks when none is configured ([#1212](https://github.com/cuonghuunguyen/claude-code-ui/issues/1212), [#1220](https://github.com/cuonghuunguyen/claude-code-ui/issues/1220)).
+- The OpenCode model picker no longer keeps the previous project's **Default** row after a project switch, and the new-session tab keeps the picked folder's own model list ([#1214](https://github.com/cuonghuunguyen/claude-code-ui/issues/1214), [#1218](https://github.com/cuonghuunguyen/claude-code-ui/issues/1218)).
+- **Load anyway** on a large Changes diff no longer blocks the page; only the lines near the view are drawn and the last line is reachable ([#1160](https://github.com/cuonghuunguyen/claude-code-ui/issues/1160)).
+- A Side opened directly keeps its own app name and machine label after settings sync ([#1248](https://github.com/cuonghuunguyen/claude-code-ui/issues/1248)).
+- A pane link opened in a new tab no longer shows a "reading request" error; a session subscribe before the first connection no longer throws.
+- A task a resumed Claude CLI closes no longer keeps the session working ([#1257](https://github.com/cuonghuunguyen/claude-code-ui/issues/1257)).
+
 ## 1.9.0 - 2026-12-09
 
 ### Added

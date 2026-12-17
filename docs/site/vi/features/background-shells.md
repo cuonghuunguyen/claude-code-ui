@@ -5,6 +5,7 @@ Một lệnh shell có thể chạy nền: lượt vẫn tiếp tục, lệnh ti
 ## Chuyển một lệnh sang nền {#move-a-command-to-the-background}
 
 - Trên thẻ của lệnh Bash đang chạy, bấm **Chạy nền**, hoặc nhấn <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd> (<kbd>⌘</kbd> <kbd>Shift</kbd> <kbd>B</kbd> trên Mac) khi phiên đang chạy một lệnh. Thẻ trở thành thẻ shell nền. Thẻ của lệnh Bash do subagent chạy cũng có nút này.
+- Trong phiên OpenCode, nút này cũng dùng được với lệnh Bash đang chạy của model. OpenCode 2 chuyển lệnh ngay (nút hiện khi đó là lệnh chặn duy nhất đang chạy). OpenCode 1 hỗ trợ với bash và zsh, không hỗ trợ trên Windows. Lệnh OpenCode tự chuyển khi hết thời gian cũng hiện là shell nền.
 - Lệnh `!` của [chế độ bash](prompt-box#bash-mode) có cùng nút.
 - Khi Claude đang làm việc, lệnh `!` bạn nhập sẽ chờ trong hàng đợi như một tin nhắn và chạy khi phiên rảnh.
 

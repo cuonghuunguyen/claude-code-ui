@@ -43,6 +43,15 @@ Khi Claude lập xong kế hoạch, thẻ hiển thị kế hoạch với ba nú
 - **Có, và tự chấp nhận chỉnh sửa:** bắt đầu, và sửa mà không hỏi.
 - **Không, tiếp tục lập kế hoạch:** ở lại chế độ kế hoạch. Nhập nội dung cần đổi.
 
+## Tinh chỉnh chế độ tự động của OpenCode {#tune-opencode-auto-mode}
+
+Trong phiên OpenCode, chế độ tự động ghi mỗi quyết định vào một nhật ký cục bộ (Settings › Engines › OpenCode auto mode; bật theo mặc định). Khi nó chuyển cho bạn một thẻ và bạn trả lời, câu trả lời được lưu thành nhãn. Hai lệnh dùng nhật ký này. Cả hai chờ phiên rảnh (nếu không: "Stop the turn first"), và chỉ chạy khi chính bạn gõ: điều phối viên không thể gửi chúng cho worker.
+
+- `/auto-mode-eval [limit] [all] [all-projects] [model=provider/model]` chạy lại các trường hợp đã ghi qua bộ phân loại với quy tắc hiện tại của bạn, mặc định 50, và cho thấy mức khớp với câu trả lời của bạn. `all` so sánh với các phán quyết trước đó. Mỗi trường hợp là một lệnh gọi bộ phân loại.
+- `/auto-mode-improve [limit] [all-projects]` đưa cho model của phiên các quy tắc và các yêu cầu bạn đã quyết định, rồi nhận gợi ý cho danh sách Allow, Block và Environment. Nó không đổi gì.
+
+Chỉ các yêu cầu đã thành thẻ mới có nhãn. Lệnh gọi được cho phép hoặc bị chặn không hiện thẻ nên không có nhãn.
+
 ## Cần biết {#good-to-know}
 
 - Quy tắc bạn lưu bằng **Luôn cho phép** là quy tắc riêng của Claude Code. CLI `claude` cũng dùng chúng.

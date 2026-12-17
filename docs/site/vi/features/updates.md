@@ -6,7 +6,7 @@ claude-code-ui kiểm tra npm để tìm phiên bản mới khi khởi động v
 
 1. Khi có phiên bản mới, một thông báo hiển thị **Có bản cập nhật**.
 2. Bấm **Cập nhật và khởi động lại**. Nó cài phiên bản mới trong khi các phiên của bạn vẫn chạy.
-3. Nó khởi động lại khi không còn phiên nào đang làm việc. **Khởi động lại ngay** không chờ: nó kết thúc các lượt đang chạy và đóng các terminal.
+3. Nó khởi động lại khi không còn phiên nào đang làm việc. Một lượt Claude đang chạy không giữ nó lại (xem bên dưới). **Khởi động lại ngay** không chờ: nó kết thúc các lượt đang chạy cần daemon và đóng các terminal.
 4. Trang tự kết nối lại. Các phiên của bạn trở lại.
 
 **Chưa** ẩn thông báo đến phiên bản kế tiếp.
@@ -27,6 +27,7 @@ Lần khởi động tiếp theo chạy phiên bản mới.
 
 ## Cần biết {#good-to-know}
 
+- Một lượt Claude đang chạy vẫn tiếp tục khi daemon khởi động lại: sau khi khởi động lại để cập nhật, sau sự cố hoặc khi bị kill, daemon mới gắn lại vào đúng CLI Claude đó, lượt tiếp tục trong giao diện và yêu cầu cấp quyền đang chờ được hỏi lại. Thoát (<kbd>Ctrl</kbd>+<kbd>C</kbd>, đóng terminal) vẫn kết thúc các CLI. Bản cập nhật vẫn chờ các lượt OpenCode, lệnh chế độ bash và lượt CLI trong terminal.
 - Bản cập nhật nằm trong thư mục `versions/` của [thư mục cấu hình](../reference/cli#files). Không cần cài toàn cục và không cần `sudo`. Cũng dùng được khi bạn chạy bằng `npx`.
 - `npm i -g claude-code-ui@latest` vẫn dùng được.
 - Nếu phiên bản mới không khởi động được, claude-code-ui khởi động phiên bản trước và thông báo việc đó. Để thử lại, xóa `versions/<version>` trong thư mục cấu hình và khởi động lại.
