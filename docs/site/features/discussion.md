@@ -27,5 +27,5 @@ Talk about parts of one reply in side chats, then send the decisions back to the
 - Change an outcome after the send: the Point shows **Edited since sent**. **Send update** sends one more turn with the changed Points.
 - [Focus](focus) lists open Discussions as "Discussions · N", with **End discussion** (while no outcome is being written) and, for edited sent ones, **Send update**. **Open** scrolls to its panel.
 - Discussions are stored by the daemon. They survive a page reload and a restart. A restart during the send turns the Discussion back to open: press **End discussion** again. A message you typed is kept.
-- Not available on a Side, or for an Engine that cannot fork (same limit as an aside).
+- Works on the sessions of a Side too. The Side keeps the Discussion and runs its turns. Not available for an Engine that cannot fork (same limit as an aside).
 - Points are not listed as sessions and have no **Keep as session**.

@@ -27,5 +27,5 @@ Thảo luận các phần của một câu trả lời trong các cuộc chat b�
 - Đổi kết quả sau khi gửi: điểm hiện **Đã sửa sau khi gửi**. **Gửi cập nhật** gửi thêm một lượt với các điểm đã đổi.
 - [Focus](focus) liệt kê các cuộc thảo luận đang mở dưới dạng "Thảo luận · N", với **Kết thúc thảo luận** (khi không có kết quả nào đang được viết) và, với cuộc đã gửi có chỉnh sửa, **Gửi cập nhật**. **Mở** cuộn đến bảng của nó.
 - Thảo luận được daemon lưu lại. Chúng còn sau khi tải lại trang và khởi động lại. Nếu khởi động lại giữa lúc gửi, cuộc thảo luận trở về trạng thái mở: bấm **Kết thúc thảo luận** lần nữa. Tin nhắn bạn đã nhập được giữ lại.
-- Không có trên Side, hoặc với Engine không thể fork (cùng giới hạn với câu hỏi bên lề).
+- Cũng dùng được với các phiên của Side. Side giữ cuộc thảo luận và chạy các lượt của nó. Không có với Engine không thể fork (cùng giới hạn với câu hỏi bên lề).
 - Các điểm không được liệt kê như phiên và không có **Giữ làm phiên**.

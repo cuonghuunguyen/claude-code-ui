@@ -42,6 +42,15 @@ Bấm chuột phải vào tab phiên và chọn **Chuyển sang bảng bên** ho
 
 Để giữ terminal ở bảng bên hoặc vùng chính, chuyển tab của nó bằng menu của tab, như tab Tệp hay Đồ thị git.
 
+## Cửa sổ popup {#a-popup-window}
+
+Một khung, một phiên hoặc một [câu hỏi bên lề](aside) có thể mở trong cửa sổ trình duyệt riêng, không có thanh tab.
+
+- Bấm **↗** ở phần đầu của khung, tab neo, tab chính hoặc câu hỏi bên lề, hoặc bấm chuột phải vào tab và chọn **Open in popup window**. Bạn cũng có thể kéo một tab ra khỏi cửa sổ trình duyệt, hoặc chọn **Popup window** làm nơi ở của một loại (menu vùng, hoặc bảng lệnh).
+- Một popup chứa một khung. Nó có kết nối riêng tới daemon và vẫn còn khi bạn tải lại hoặc đóng cửa sổ chính. Tải lại sẽ khôi phục đúng khung đó. Mở một khung đã nằm trong popup sẽ đưa popup đó lên trước.
+- **↙** trả khung về cửa sổ chính, **X** đóng popup. Với câu hỏi bên lề trong popup, **X** bỏ nó và **Giữ làm phiên** giữ nó lại.
+- Popup nhớ kích thước theo từng loại. Dưới 768 px chiều rộng không có lối vào popup.
+
 ## Cần biết {#good-to-know}
 
 - Khung đã chuyển giữ nguyên trạng thái: tệp đang mở, terminal đang chạy, đồ thị đã tải. Tab của nó giữ tiêu điểm bàn phím. Terminal không bao giờ nhận bàn phím cho đến khi bạn bấm vào nó.

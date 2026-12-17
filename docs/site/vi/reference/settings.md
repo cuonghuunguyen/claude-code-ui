@@ -176,6 +176,12 @@ Cho [engine OpenCode](../features/opencode).
 | Trạng thái, **Kiểm tra lại** | Hiện phiên bản và OpenCode server có đang chạy không, hoặc "Not found", "Too old" (tối thiểu 1.18.0). |
 | **Khởi động lại OpenCode** | Khởi động lại server. Bị từ chối khi có phiên OpenCode đang chạy. |
 | **Nhà cung cấp** | Liệt kê các nhà cung cấp. **Kết nối** nhận API key, hoặc mở trang đăng nhập của nhà cung cấp trong trình duyệt. **Đăng xuất** xóa thông tin đăng nhập đã lưu. Nhà cung cấp đến từ biến môi trường hoặc cấu hình OpenCode hiện không có nút. **Hiện nhà cung cấp** khởi động server khi nó đang dừng. |
+| Model phân loại của chế độ tự động | `provider/model` quyết định các yêu cầu cấp quyền trong [chế độ tự động](../features/permissions#tune-opencode-auto-mode). Để trống: model của chính phiên. |
+| Quy tắc cho phép, Quy tắc chặn, Môi trường | Quy tắc riêng của bạn cho bộ phân loại, thêm vào quy tắc mặc định. Một lần chặn hiện "Custom rule" trên thẻ. Môi trường liệt kê host, bucket, registry và đích triển khai đáng tin cậy. **Thay thế quy tắc mặc định** dùng quy tắc của bạn thay cho quy tắc mặc định. |
+| Không bao giờ quyết định, Chỉ quyết định | Tên quyền của OpenCode (`bash` trên OpenCode 1, `shell` trên OpenCode 2, `edit`, `webfetch`, ...). Tên trong **Không bao giờ quyết định** luôn hiện thẻ. Khi **Chỉ quyết định** không trống, mọi yêu cầu khác hiện thẻ. |
+| Khi bộ phân loại không chắc | **Hỏi** (mặc định) hiện thẻ. **Chặn** từ chối lệnh gọi với `[Unsure]`, phù hợp khi chạy không có người trực. Lệnh gọi bộ phân loại bị lỗi hoặc chậm vẫn hiện thẻ. |
+| Nhật ký quyết định chế độ tự động | Bật theo mặc định. Ghi mỗi quyết định của [chế độ tự động](../features/permissions#tune-opencode-auto-mode) trong phiên OpenCode và câu trả lời của bạn trên các thẻ của nó, cho `/auto-mode-eval` và `/auto-mode-improve`. Chỉ lưu trên máy này, trong thư mục `auto-mode-log` của thư mục cấu hình daemon. Có thể chứa lệnh và nội dung tệp từ các phiên của bạn. Tắt: không ghi thêm, các tệp cũ vẫn còn. |
+| Giới hạn dung lượng nhật ký (MB) | Từ 1 đến 1000, mặc định 20. Quá giới hạn, nhật ký mở tệp mới và giữ tệp trước đó. |
 
 ## Jira {#jira}
 

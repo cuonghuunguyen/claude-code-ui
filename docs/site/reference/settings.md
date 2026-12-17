@@ -177,6 +177,10 @@ For the [OpenCode engine](../features/opencode).
 | Status, **Check again** | Shows the version and whether the OpenCode server runs, or "Not found" or "Too old" (minimum 1.18.0). |
 | **Restart OpenCode** | Restarts the server. Refused while an OpenCode session runs. |
 | **Providers** | Lists the providers. **Connect** takes an API key, or opens the login page of the provider in your browser. **Log out** removes a saved login. A provider that comes from an environment variable or the OpenCode config shows without a button. **Show providers** starts the server when it is stopped. |
+| Auto mode classifier model | `provider/model` that decides the permission asks in [auto mode](../features/permissions#tune-opencode-auto-mode). Empty: the session's own model. |
+| Allow rules, Block rules, Environment | Your own rules for the classifier, added to the defaults. A block shows "Custom rule" on the card. Environment lists trusted hosts, buckets, registries and deploy targets. **Replace the default rules** uses yours instead of the defaults. |
+| Never decide, Decide only | OpenCode permission names (`bash` on OpenCode 1, `shell` on OpenCode 2, `edit`, `webfetch`, ...). A name in **Never decide** always shows the card. When **Decide only** is not empty, every other ask shows the card. |
+| When the classifier is unsure | **Ask** (default) shows the card. **Block** rejects the call with `[Unsure]`, which suits unattended runs. A failed or slow classifier call still shows the card. |
 | Auto mode decision log | On by default. Records each [auto mode](../features/permissions#tune-opencode-auto-mode) decision of an OpenCode session and your answers on its cards, for `/auto-mode-eval` and `/auto-mode-improve`. Stored only on this machine, in the `auto-mode-log` folder of the daemon's config folder. It can contain commands and file contents from your sessions. Off: nothing new is written, existing files stay. |
 | Decision log size limit (MB) | From 1 to 1000, default 20. Past the limit the log starts a new file and keeps the previous one. |
 

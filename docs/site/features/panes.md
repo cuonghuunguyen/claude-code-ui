@@ -42,6 +42,15 @@ The [terminal](terminal) is in the bottom panel by default, under the session an
 
 To keep the terminal in the side panel or the main area, move its tab with the tab menu, like the Files or Git graph tab.
 
+## A popup window
+
+A pane, a session or an [aside](aside) can open in its own browser window without a tab strip.
+
+- Click **↗** in the header of a pane, a dock tab, a main tab or an aside, or right-click a tab and pick **Open in popup window**. You can also drag a tab out of the browser window, or pick **Popup window** as the home of a kind (area menu, or the command palette).
+- A popup holds one pane. It has its own connection to the daemon and stays when you reload or close the main window. A reload restores the same pane. Opening a pane that is already in a popup brings that popup forward.
+- **↙** returns the pane to the main window, **X** closes the popup. For an aside in a popup, **X** discards it and **Keep as session** keeps it.
+- The popup remembers its size per kind. Under 768 px wide there is no popup entry point.
+
 ## Good to know
 
 - A moved pane keeps its state: open files, running terminals, the loaded graph. Its tab keeps the keyboard focus. The terminal never takes the keyboard until you click into it.

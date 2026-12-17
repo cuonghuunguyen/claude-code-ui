@@ -6,7 +6,7 @@ claude-code-ui checks npm for a new version when it starts and once a day, and c
 
 1. When a new version exists, a notice shows **Update available**.
 2. Click **Update and restart**. It installs the new version while your sessions keep running.
-3. It restarts once no session is working. **Restart now** does not wait: it ends running turns and closes terminals.
+3. It restarts once no session is working. A running Claude turn does not hold it back (see below). **Restart now** does not wait: it ends running turns that need the daemon and closes terminals.
 4. The page reconnects by itself. Your sessions come back.
 
 **Not yet** hides the notice until the next version.
@@ -27,6 +27,7 @@ The next start runs the new version.
 
 ## Good to know
 
+- A running Claude turn survives a restart of the daemon: after an update restart, a crash or a kill, the restarted daemon reattaches to the same Claude CLI, the turn goes on in the UI and a pending permission request is asked again. Quitting (<kbd>Ctrl</kbd>+<kbd>C</kbd>, closing the terminal) still ends the CLIs. The update still waits for OpenCode turns, Bash mode commands and terminal CLI turns.
 - Updates go into the `versions/` folder of the [config folder](../reference/cli#files). No global install and no `sudo` needed. It also works when you run it with `npx`.
 - `npm i -g claude-code-ui@latest` still works too.
 - If a new version does not start, claude-code-ui starts the previous one and says so. To retry, delete `versions/<version>` in the config folder and restart.
