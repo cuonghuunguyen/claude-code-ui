@@ -263,7 +263,9 @@ export class OpenCodeMapper {
       if (p.type === "text" && compaction && quickCompactOf(p.text ?? "")) return [{ type: "compaction", id: compaction, trigger: "manual", summary: p.text! }];
       const streaming = live && !!p.time?.start && !p.time.end;
       if (!p.text && !streaming) return [];
-      const part = { type: p.type === "text" ? ("assistant_text" as const) : ("thinking" as const), id: p.id, text: p.text ?? "", streaming };
+      // The call id of a child session's text is kept here too: a delta carries it, or the streaming reply shows outside the card.
+      const parentId = this.parentOf(p.sessionID);
+      const part = { type: p.type === "text" ? ("assistant_text" as const) : ("thinking" as const), id: p.id, text: p.text ?? "", streaming, ...(parentId && { parentId }) };
       this.texts.set(p.id, part);
       return [part];
     }
