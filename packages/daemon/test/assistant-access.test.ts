@@ -8,6 +8,8 @@ import { describe, expect, it, vi } from "vitest";
 import { ASSISTANT_NOTICE, LOCAL_SIDE, type Part } from "@claude-ui/protocol";
 import { createAccess } from "../src/assistant/access.ts";
 import { accessTools } from "../src/assistant/access-tools.ts";
+import { driveTools } from "../src/assistant/drive.ts";
+import { observeTools } from "../src/assistant/observe.ts";
 import type { AssistantDeps } from "../src/assistant/deps.ts";
 import { createSettings } from "../src/settings.ts";
 
@@ -151,5 +153,35 @@ describe("request_access", () => {
     expect(await w.settle("other", r.requestId, true)).toMatchObject({ code: "not_found" });
     expect(await w.settle("assistant-1", "nope", true)).toMatchObject({ code: "not_found" });
     expect(w.access.levelOf(w.proj)).toBe("status");
+  });
+});
+
+describe("a None Project nested in a Full Project", () => {
+  it("stays hidden: its sessions are not listed under the parent, not readable, not driven", async () => {
+    const { root, appSettings, access } = setup();
+    const outer = join(root, "mono");
+    const inner = join(outer, "secret");
+    mkdirSync(inner, { recursive: true });
+    appSettings.setProject(LOCAL_SIDE, inner, { assistantAccess: "none" });
+    const sessions = [{ id: "s1", cwd: inner, state: "idle", title: "secret work", lastActivity: 0, engine: "claude", model: "x", archived: false }];
+    const live = { id: "s1", info: () => ({ state: "idle" }), live: () => true, activity: () => ({ at: Date.now() }), subscribe: () => () => {} };
+    const deps = {
+      assistantDir: ASSISTANT,
+      list: async () => ({ sessions, projects: [outer, inner], worktrees: {} }),
+      sessions: new Map([["s1", live]]), find: async () => live, locate: async () => ({ cwd: inner }),
+      links: { get: () => undefined }, allowed: (p: string) => p, real: (p: string) => p, sideOf: () => undefined,
+      sendPrompt: vi.fn(),
+    } as unknown as AssistantDeps;
+    const call = (tools: ReturnType<typeof observeTools>, name: string, args: object) => tools.find((t) => t.name === name)!.run({ sessionId: "asst", cwd: ASSISTANT }, args);
+    const observe = observeTools(deps, access);
+    expect(access.levelOf(inner)).toBe("none");
+    expect(((await call(observe, "sessions_list", {})) as { sessions: unknown[] }).sessions).toEqual([]);
+    expect(((await call(observe, "projects_list", {})) as { projects: { project: string; sessions: { idle: number } }[] }).projects.map((p) => [p.project, p.sessions.idle])).toEqual([["mono", 0]]);
+    await expect(call(observe, "session_read", { sessionId: "s1" })).rejects.toThrow("unknown project or session");
+    await expect(call(observe, "git_status", { path: inner })).rejects.toThrow("unknown project or session");
+    const drive = driveTools(deps, access);
+    await expect(call(drive, "session_send", { sessionId: "s1", text: "hi" })).rejects.toThrow("unknown project or session");
+    await expect(call(drive, "session_start", { cwd: inner, prompt: "x" })).rejects.toThrow("unknown project or session");
+    expect(deps.sendPrompt).not.toHaveBeenCalled();
   });
 });

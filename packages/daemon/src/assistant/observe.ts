@@ -28,23 +28,24 @@ export const observeTools: AssistantToolSet = (deps, access) => {
   const norm = (p: string) => (deps.real(p) ?? p).replace(/[\\/]+$/, "");
   const within = (dir: string, p: string) => p === dir || p.startsWith(dir + sep) || p.startsWith(`${dir}/`);
 
-  /** The Projects the Assistant may know (not None) with their linked worktrees, and the session list they came with. */
+  /** The Projects of this daemon with their linked worktrees (`projects`: those the Assistant may know), and the session list they came with. */
   async function model() {
     const list = await deps.list();
     const levels = new Map<string, string>();
     const levelOf = (cwd: string) => levels.get(cwd) ?? (levels.set(cwd, access.levelOf(cwd)), levels.get(cwd)!);
-    const projects: Proj[] = list.projects
-      .filter((path) => levelOf(path) !== "none")
-      .map((path) => ({
-        name: basename(path),
-        path: norm(path),
-        worktrees: (list.worktrees?.[path] ?? []).filter((w) => !w.main && !w.outsideRoots && !w.removing).map((w) => ({ name: basename(w.path), path: norm(w.path), ...(w.branch && { branch: w.branch }) })),
-      }));
+    // Every Project, None ones too: a session of a None Project nested in a Full one must match its own (hidden) Project, not the parent.
+    const all: Proj[] = list.projects.map((path) => ({
+      name: basename(path),
+      path: norm(path),
+      worktrees: (list.worktrees?.[path] ?? []).filter((w) => !w.main && !w.outsideRoots && !w.removing).map((w) => ({ name: basename(w.path), path: norm(w.path), ...(w.branch && { branch: w.branch }) })),
+    }));
+    /** The Projects the Assistant may know (not None). */
+    const projects = all.filter((p) => levelOf(p.path) !== "none");
     /** The Project (and linked worktree) a folder belongs to: the longest match. */
     const scopeOf = (cwd: string): Scope | undefined => {
       const c = norm(cwd);
       let best: (Scope & { len: number }) | undefined;
-      for (const project of projects) {
+      for (const project of all) {
         for (const w of project.worktrees) if (within(w.path, c) && (!best || w.path.length > best.len)) best = { project, worktree: w.name, dir: w.path, len: w.path.length };
         if (within(project.path, c) && (!best || project.path.length > best.len)) best = { project, dir: project.path, len: project.path.length };
       }
@@ -103,7 +104,8 @@ export const observeTools: AssistantToolSet = (deps, access) => {
   const visible = (m: Model, s: SessionListItem) => {
     const link = deps.links.get(s.id);
     if (s.assistant || link?.assistant || link?.ownerId) return undefined;
-    return m.scopeOf(s.cwd);
+    const scope = m.scopeOf(s.cwd);
+    return scope && m.levelOf(scope.project.path) !== "none" ? scope : undefined;
   };
 
   const tools: AssistantTool[] = [

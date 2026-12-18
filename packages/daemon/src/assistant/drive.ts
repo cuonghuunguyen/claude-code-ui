@@ -24,11 +24,10 @@ export const driveTools: AssistantToolSet = (deps, access) => {
   const within = (dir: string, p: string) => p === dir || p.startsWith(dir + sep) || p.startsWith(`${dir}/`);
   const abs = (p: string) => p.startsWith("/") || /^[A-Za-z]:[\\/]/.test(p);
 
-  /** The Projects of this daemon that are not None, with their linked worktrees. */
+  /** Every Project of this daemon with its linked worktrees, None ones too: a session of a None Project nested in a Full one must match its own Project (`need` then says unknown), not the parent. */
   async function projectsOf(): Promise<Proj[]> {
     const list = await deps.list();
     return list.projects
-      .filter((path) => access.levelOf(path) !== "none")
       .map((path) => ({
         name: basename(path),
         path: norm(path),
@@ -57,14 +56,16 @@ export const driveTools: AssistantToolSet = (deps, access) => {
     const given = [a.project, a.worktree, a.cwd].filter((x) => x !== undefined).length;
     if (given !== 1) throw new ToolError("Give exactly one of project, worktree or cwd.");
     const projects = await projectsOf();
+    // Names only among the Projects the Assistant may know.
+    const known = projects.filter((p) => access.levelOf(p.path) !== "none");
     let dir: string;
     if (a.cwd !== undefined) dir = a.cwd;
     else if (a.worktree !== undefined) {
-      const hits = abs(a.worktree) ? [] : projects.flatMap((p) => p.worktrees.filter((w) => w.name === a.worktree).map((w) => w.path));
+      const hits = abs(a.worktree) ? [] : known.flatMap((p) => p.worktrees.filter((w) => w.name === a.worktree).map((w) => w.path));
       if (hits.length > 1) throw new ToolError(`Several worktrees are named ${a.worktree}: give the path.`);
       dir = hits[0] ?? (abs(a.worktree) ? a.worktree : "");
     } else {
-      const named = abs(a.project!) ? [] : projects.filter((p) => p.name === a.project);
+      const named = abs(a.project!) ? [] : known.filter((p) => p.name === a.project);
       if (named.length > 1) throw new ToolError(`Several projects are named ${a.project}: give the path (${named.filter((p) => access.levelOf(p.path) === "full").map((p) => p.path).join(", ") || "of a project you may use"})`);
       dir = named[0]?.path ?? (abs(a.project!) ? a.project! : "");
     }
