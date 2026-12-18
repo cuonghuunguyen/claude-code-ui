@@ -187,9 +187,9 @@ it("edit opens recording on that command's row and focuses its Edit button", asy
   document.body.innerHTML = "";
   props.edit = "focus.open";
   app = mount(ShortcutsDialog, { target: document.body, props });
-  await settle(80);
+  // The dialog focuses the Edit button one task after the mount's effects; on a loaded machine those effects run late: wait for the focus, not for a fixed time.
+  await vi.waitFor(() => expect(document.activeElement).toBe(q("shortcut-edit-focus.open")), { timeout: 5000 });
   expect(q("shortcut-row-focus.open")!.querySelector('[data-testid="shortcut-recording"]')).not.toBeNull();
-  expect(document.activeElement).toBe(q("shortcut-edit-focus.open"));
   await press({ key: "o", code: "KeyO", ctrlKey: true, altKey: true });
   expect(specOf("focus.open")).toBe("mod+alt+o");
 });

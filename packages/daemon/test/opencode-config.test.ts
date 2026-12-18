@@ -10,6 +10,7 @@ import WebSocket from "ws";
 import { TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type ServerMessage } from "@claude-ui/protocol";
 import { createProjects } from "../src/projects.ts";
 import { createSettings } from "../src/settings.ts";
+import type { CliRunner } from "../src/config.ts";
 import { createDaemon } from "../src/server.ts";
 import { fakeQuery } from "./fake-query.ts";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -41,7 +42,7 @@ const FILE = `{
 }
 `;
 
-async function boot(o: { config?: object; file?: string; fileName?: string; env?: Record<string, string>; mcpWaitMs?: number; orchestration?: boolean; /** The fake OpenCode 2 binary. */ v2?: boolean; /** More of the fake's data file (OpenCode 2: `skills`). */ data?: object; /** The user's global config file (`<root>/xdg/opencode/<globalName>`, written before OpenCode starts). */ global?: string; globalName?: string } = {}) {
+async function boot(o: { config?: object; file?: string; fileName?: string; env?: Record<string, string>; mcpWaitMs?: number; orchestration?: boolean; /** The fake OpenCode 2 binary. */ v2?: boolean; /** More of the fake's data file (OpenCode 2: `skills`). */ data?: object; /** The user's global config file (`<root>/xdg/opencode/<globalName>`, written before OpenCode starts). */ global?: string; globalName?: string; /** The Claude CLI of the daemon (default: the real binary). */ cli?: CliRunner } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "occ-")));
   const project = join(root, "project");
   mkdirSync(project, { recursive: true });
@@ -79,6 +80,7 @@ async function boot(o: { config?: object; file?: string; fileName?: string; env?
     projectsDir: join(root, "claude", "projects"),
     uploadSweepMs: 0,
     modelListWaitMs: 0,
+    ...(o.cli && { cli: o.cli }),
     opencode: { command: [process.execPath, o.v2 ? BIN2 : BIN], env: () => env, listWaitMs: 500, ...(o.mcpWaitMs !== undefined && { mcpWaitMs: o.mcpWaitMs }) },
   });
   await new Promise<void>((r) => http.listen(0, "127.0.0.1", r));
@@ -663,8 +665,14 @@ describe("OpenCode Plugins dialog", { timeout: TEST_MS }, () => {
 
 describe("OpenCode 2 config dialogs routing", { timeout: TEST_MS }, () => {
   it("a plugins request without engine reaches Claude, not OpenCode 2", async () => {
-    const d = await boot({ v2: true, file: `{ "plugins": ["listed-one"] }`, fileName: "opencode.json" });
-    expect(JSON.stringify(await d.request({ type: "plugins.list", cwd: d.project }))).not.toContain("listed-one");
+    // A stand-in Claude CLI: the real binary takes seconds to start on a loaded machine (over the reply wait of the test).
+    const calls: string[] = [];
+    const cli: CliRunner = async (args) => (calls.push(args.join(" ")), { code: 0, stdout: args[1] === "marketplace" ? "[]" : JSON.stringify({ installed: [], available: [] }), stderr: "" });
+    const d = await boot({ v2: true, file: `{ "plugins": ["listed-one"] }`, fileName: "opencode.json", cli });
+    const r = await d.request({ type: "plugins.list", cwd: d.project });
+    expect(r.type).toBe("reply");
+    expect(JSON.stringify(r)).not.toContain("listed-one");
+    expect(calls).toEqual(expect.arrayContaining(["plugin list --json --available", "plugin marketplace list --json"]));
   });
 });
 

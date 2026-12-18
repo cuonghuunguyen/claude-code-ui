@@ -209,8 +209,16 @@
       folderReveal = true;
       drawer = true;
     } else if (!showTree) onToggleTree();
-    requestAnimationFrame(() => void tree?.reveal(dir, true, isDir));
+    requestAnimationFrame(() => (folderToReveal = { dir, isDir }));
   }
+  /** A breadcrumb folder waiting for the tree: the host may show the tree later than one frame after the click. */
+  let folderToReveal = $state<{ dir: string; isDir: boolean }>();
+  $effect(() => {
+    const r = folderToReveal;
+    if (!r || !tree) return;
+    folderToReveal = undefined;
+    untrack(() => void tree!.reveal(r.dir, true, r.isDir));
+  });
   // Reveal in Files (GH-399): the tree shows the file of a tab.
   // Keyed on the number alone: the same request handed in again as a new object does not reveal twice.
   const revealSeq = $derived(revealPath?.seq);
