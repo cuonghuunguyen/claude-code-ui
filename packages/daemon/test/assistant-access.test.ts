@@ -9,6 +9,7 @@ import { ASSISTANT_NOTICE, LOCAL_SIDE, type Part } from "@claude-ui/protocol";
 import { createAccess } from "../src/assistant/access.ts";
 import { accessTools, requestsOf } from "../src/assistant/access-tools.ts";
 import type { AssistantDeps } from "../src/assistant/deps.ts";
+import { debugTools } from "../src/assistant/debug.ts";
 import { driveTools } from "../src/assistant/drive.ts";
 import { observeTools } from "../src/assistant/observe.ts";
 import { createSettings } from "../src/settings.ts";
@@ -199,5 +200,31 @@ describe("a project without access nested in a project with access", () => {
     await expect(call(drive, "session_send", { sessionId: "s1", text: "hi" })).rejects.toThrow("call request_access");
     await expect(call(drive, "session_start", { cwd: inner, prompt: "x" })).rejects.toThrow("call request_access");
     expect(deps.sendPrompt).not.toHaveBeenCalled();
+  });
+});
+
+describe("logs_read with the real access check", () => {
+  it("a project with no stored access (the default) and a project nested in one with access never leave in the logs; one with access does", async () => {
+    const { root, appSettings, access } = setup((r) => [join(r, "open"), join(r, "closed"), join(r, "open", "inner")]);
+    const open = join(root, "open");
+    const closed = join(root, "closed");
+    const inner = join(open, "inner");
+    mkdirSync(inner, { recursive: true });
+    mkdirSync(closed);
+    appSettings.setProject(LOCAL_SIDE, open, { assistantAccess: "full" });
+    const lines = [`log fine ${open}/a.ts`, `log secret ${closed}/b.ts`, `log nested ${inner}/c.ts`];
+    const deps = {
+      assistantDir: ASSISTANT,
+      logs: { lines: () => lines.slice() },
+      secretValues: () => [],
+      projects: { list: () => [open, closed, inner] },
+      worktreesOf: async () => [],
+    } as unknown as AssistantDeps;
+    const tool = debugTools(deps, access).find((t) => t.name === "logs_read")!;
+    const r = (await tool.run({ sessionId: "me", cwd: ASSISTANT }, {})) as { lines: string[] };
+    const text = r.lines.join("\n");
+    expect(text).toContain("a.ts");
+    expect(text).not.toContain("b.ts");
+    expect(text).not.toContain("c.ts");
   });
 });
