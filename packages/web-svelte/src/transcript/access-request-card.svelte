@@ -32,7 +32,7 @@
 <div class="my-3 flex flex-col gap-2 rounded-lg border bg-card px-3 py-2 text-card-foreground text-sm" data-testid="access-request-card">
   <div class="flex items-center gap-2">
     <ShieldCheckIcon class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-    <span class="min-w-0 font-medium [overflow-wrap:anywhere]">{t("assistant.access.title", { project: part.project })}</span>
+    <span class="min-w-0 font-medium [overflow-wrap:anywhere]">{part.side ? t("assistant.access.titleSide", { project: part.project, side: part.side }) : t("assistant.access.title", { project: part.project })}</span>
   </div>
   {#if part.reason}<p class="text-muted-foreground text-xs [overflow-wrap:anywhere]" data-testid="access-request-reason">{part.reason}</p>{/if}
   <p class="text-muted-foreground text-xs [overflow-wrap:anywhere]">{part.cwd}</p>

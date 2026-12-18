@@ -295,7 +295,7 @@ export function withoutOverrideAccount(overrides: Settings["projects"]["override
 }
 /**
  * The sections of `settings` the Side `sideId` gets (`SETTINGS_SCOPE` "synced"). Of `projects.overrides` it gets only its own
- * entries, as `local` (it reads its own as local), and never the Claude account: an account id is unknown there.
+ * entries, as `local` (it reads its own as local), and never the Claude account (an account id is unknown there) or the Assistant access (the Hub Assistant's grant, not the Side's).
  * `labels.sides` is keyed by Side id relative to the daemon: the Hub's entry for the Side is sent as its `local`, only when the Hub has one;
  * the Side's other entries and its own `local` (without a Hub entry) are kept, so it is sent merged into the Side's `current` map, and not at all without `current`.
  * `app` is never sent: it names the machine it is set on.
@@ -306,7 +306,7 @@ export function sideSettings(settings: Settings, sideId: string, current?: Pick<
   const own = Object.hasOwn(settings.projects.overrides, sideId) ? settings.projects.overrides[sideId]! : {};
   const projects = Object.fromEntries(
     Object.entries(own)
-      .map(([cwd, o]) => [cwd, pruneOverrides({ ...o, account: undefined })] as const)
+      .map(([cwd, o]) => [cwd, pruneOverrides({ ...o, account: undefined, assistantAccess: undefined })] as const)
       .filter((e): e is [string, ProjectOverrides] => !!e[1]),
   );
   const patch: SettingsPatch = {

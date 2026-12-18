@@ -1,0 +1,90 @@
+// What the Assistant sees of the Sides (WSL, Docker, SSH): their Projects and sessions, asked of each ready Side with `Sides.call`
+// (docs/spec.md "Assistant: access"). The helper the cross-side tools share: a Project argument resolved over this computer and every Side.
+import { basename, posix } from "node:path";
+import { LOCAL_SIDE, type ListResult, type SessionListItem } from "@claude-ui/protocol";
+import { ToolError } from "../daemon-mcp.ts";
+import type { AssistantDeps } from "./deps.ts";
+
+export type SideRef = { sideId: string; /** The Side's label: "SSH: example-host". */ side: string };
+export type SideProject = SideRef & { name: string; path: string; worktrees: { name: string; path: string; branch?: string }[] };
+export type SideLists = {
+  projects: SideProject[];
+  /** Session rows of each Side's list with their Side; Assistant sessions are dropped. */
+  sessions: (SessionListItem & SideRef)[];
+  /** Labels of the ready Sides that did not answer. */
+  unreachable: string[];
+};
+/** A project argument resolved on this computer (`sideId` LOCAL_SIDE, no `side`) or on a Side. */
+export type ProjectRef = { sideId: string; side?: string; name: string; path: string };
+
+const LIST_TIMEOUT_MS = 5_000;
+const trim = (p: string) => (p.length > 1 ? p.replace(/[\\/]+$/, "") : p);
+
+export function createSideScope(deps: Pick<AssistantDeps, "sides" | "list" | "real" | "sideOf">) {
+  let inflight: Promise<SideLists> | undefined;
+
+  async function fetchLists(): Promise<SideLists> {
+    const out: SideLists = { projects: [], sessions: [], unreachable: [] };
+    const sides = deps.sides;
+    if (!sides) return out;
+    const ready = sides.list().filter((s) => s.id !== LOCAL_SIDE && s.state === "ready");
+    const answers = await Promise.all(ready.map(async (s) => [s, await sides.call(s.id, { type: "session.list", reqId: "" } as never, LIST_TIMEOUT_MS)] as const));
+    for (const [s, r] of answers) {
+      const list = r.type === "reply" ? (r.result as Partial<ListResult> | null) : undefined;
+      if (!list || !Array.isArray(list.projects)) {
+        out.unreachable.push(s.label);
+        continue;
+      }
+      const ref: SideRef = { sideId: s.id, side: s.label };
+      const nested = new Set(Object.keys(list.cwdSides ?? {}).map(trim));
+      for (const path of list.projects) {
+        if (nested.has(trim(path))) continue;
+        const worktrees = (list.worktrees?.[path] ?? []).filter((w) => !w.main && !w.outsideRoots && !w.removing).map((w) => ({ name: posix.basename(w.path), path: trim(w.path), ...(w.branch && { branch: w.branch }) }));
+        out.projects.push({ ...ref, name: posix.basename(trim(path)), path: trim(path), worktrees });
+      }
+      for (const row of list.sessions ?? []) if (!row.assistant) out.sessions.push({ ...row, ...ref });
+    }
+    return out;
+  }
+
+  /** Every ready Side's `session.list`, asked in parallel. One round in flight is shared by concurrent callers; nothing is cached after it settles. */
+  const sideLists = (): Promise<SideLists> => (inflight ??= fetchLists().finally(() => (inflight = undefined)));
+
+  /** A `side` argument: a Side's label or id, or "local" / this computer's label. */
+  function sideArg(side: string): SideRef | "local" {
+    const sides = deps.sides?.list() ?? [];
+    const want = side.trim().toLowerCase();
+    const hit = sides.find((s) => s.id.toLowerCase() === want || s.label.toLowerCase() === want);
+    if (want === "local" || hit?.id === LOCAL_SIDE) return "local";
+    if (!hit) throw new ToolError(`Unknown side ${side}: one of ${["local", ...sides.filter((s) => s.id !== LOCAL_SIDE).map((s) => s.label)].join(", ")}`);
+    return { sideId: hit.id, side: hit.label };
+  }
+
+  /** The Project a `project` argument (name or path, optional `side`) names, over this computer's Projects and the Sides'. */
+  async function projectRef(arg: string, side?: string, lists?: SideLists): Promise<ProjectRef> {
+    const want = side === undefined ? undefined : sideArg(side);
+    const canon = (p: string) => (deps.real(p) ?? p).replace(/[\\/]+$/, "");
+    const hits: ProjectRef[] = [];
+    let l: SideLists | undefined = lists;
+    if (want === undefined || want === "local") {
+      for (const p of (await deps.list()).projects) if (!deps.sideOf(p) && (basename(p) === arg || canon(p) === canon(arg))) hits.push({ sideId: LOCAL_SIDE, name: basename(p), path: p });
+    }
+    if (want !== "local") {
+      l ??= await sideLists();
+      for (const p of l.projects) if ((want === undefined || want.sideId === p.sideId) && (p.name === arg || p.path === trim(arg))) hits.push({ sideId: p.sideId, side: p.side, name: p.name, path: p.path });
+    }
+    if (hits.length > 1) throw new ToolError(`Several projects are named ${arg}: give side and path (${hits.map((h) => `${h.side ?? "this computer"} ${h.path}`).join(", ")})`);
+    if (!hits[0]) throw new ToolError(l?.unreachable.length ? `unknown project or session (${l.unreachable.join(", ")} did not answer: try again)` : "unknown project or session");
+    return hits[0];
+  }
+  return { sideLists, sideArg, projectRef };
+}
+export type SideScope = ReturnType<typeof createSideScope>;
+
+// One scope per Assistant: the tools of every slice share it (and its in-flight list round).
+const scopes = new WeakMap<AssistantDeps, SideScope>();
+export const sideScopeOf = (deps: AssistantDeps): SideScope => {
+  let s = scopes.get(deps);
+  if (!s) scopes.set(deps, (s = createSideScope(deps)));
+  return s;
+};

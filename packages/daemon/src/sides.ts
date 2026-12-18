@@ -672,6 +672,7 @@ export function createSides(opts: {
   const changed = () => changeListeners.forEach((l) => l());
   const runningListeners = new Set<() => void>();
   let nextConn = 1;
+  let nextCall = 0;
   /** Sides with "Start with Claude UI" on: they start again with the next daemon start (a saved ID not seen yet stays saved). */
   const saved = new Map((opts.saved ?? []).map((e) => [e.id, e]));
   const persist = () => opts.save?.([...saved.values()]);
@@ -1326,6 +1327,27 @@ export function createSides(opts: {
     sshAvailable: !!opts.addSshHost,
     posixLocal: !!opts.posixLocal,
     open,
+    /** One request to a ready Side on its own short connection (the Assistant's cross-side tools): its reply or error; `side_not_ready` when it is not ready, `side_timeout` after `timeoutMs`. Never rejects. */
+    call(id: string, msg: ClientMessage, timeoutMs = LOOKUP_TIMEOUT_MS): Promise<ServerMessage> {
+      const label = sides.get(id)?.label ?? id;
+      const fail = (code: string, message: string): ServerMessage => ({ type: "error", reqId: msg.reqId, code, message }) as ServerMessage;
+      const reqId = `hub-call:${++nextCall}`;
+      return new Promise((resolve) => {
+        let timer: NodeJS.Timeout | undefined;
+        let conn: Conn | undefined;
+        const done = (m: ServerMessage) => {
+          clearTimeout(timer);
+          conn?.close();
+          resolve(m);
+        };
+        conn = open(id, (m) => {
+          if ((m as { reqId?: string }).reqId === reqId) done({ ...m, reqId: msg.reqId } as ServerMessage);
+        });
+        if (!conn) return resolve(fail("side_not_ready", `${label} is not running`));
+        timer = setTimeout(() => done(fail("side_timeout", `${label} did not answer in ${timeoutMs} ms`)), timeoutMs);
+        conn.send({ ...msg, reqId } as ClientMessage);
+      });
+    },
     learn,
     requestSide,
     noteRequest,

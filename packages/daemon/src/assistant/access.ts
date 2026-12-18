@@ -1,5 +1,6 @@
 // Whether the Assistant has access to a Project (docs/spec.md "Assistant: access"): two levels. A Project has access only when its
 // `assistantAccess` override is `full` (the user switched it, or approved a `request_access` card); every other Project has none.
+// A Project of a Side (WSL, Docker, SSH) is stored on the Hub under that Side's id (`sideLevelOf`); never on the Side itself.
 import { dirname } from "node:path";
 import { LOCAL_SIDE, type ProjectOverrides } from "@claude-ui/protocol";
 import { ToolError } from "../daemon-mcp.ts";
@@ -53,6 +54,19 @@ export function createAccess(deps: Pick<AssistantDeps, "allowed" | "sideOf" | "r
   const need = (cwd: string, project = cwd) => {
     if (levelOf(cwd) !== "full") throw new ToolError(`No access to ${project}: call request_access and wait for the user's answer.`);
   };
-  return { levelOf, need, entryOf };
+  const sideEntries = (sideId: string): Entries => {
+    const m = deps.appSettings.get().projects.overrides;
+    return Object.hasOwn(m, sideId) ? m[sideId]! : {};
+  };
+  const trim = (p: string) => (p.length > 1 ? p.replace(/[\\/]+$/, "") : p);
+  /** The stored entry of a Side's Project (exact path, no trailing slash) and the key it is stored under. */
+  const sideEntryOf = (sideId: string, path: string): { key?: string; o: ProjectOverrides } => {
+    const m = sideEntries(sideId);
+    const key = Object.keys(m).find((k) => trim(k) === trim(path));
+    return key === undefined ? { o: {} } : { key, o: m[key]! };
+  };
+  /** The level of a Project on Side `sideId` at `path`: this computer's rules for LOCAL_SIDE, else full only when the Hub's entry for that Side says so. */
+  const sideLevelOf = (sideId: string, path: string): AccessLevel => (sideId === LOCAL_SIDE ? levelOf(path) : sideEntryOf(sideId, path).o.assistantAccess === "full" ? "full" : "none");
+  return { levelOf, need, entryOf, sideLevelOf, sideEntryOf };
 }
 export type Access = ReturnType<typeof createAccess>;

@@ -36,6 +36,11 @@ it("shows the project, level and reason; Approve and Deny send the answer for th
   expect(answer).toHaveBeenLastCalledWith("r1", false);
 });
 
+it("a Side project's card names the Side", () => {
+  render({ part: { ...part, side: "SSH: example-host" }, answer: vi.fn() });
+  expect(q("access-request-card")!.textContent).toContain("access to billing on SSH: example-host");
+});
+
 it("a settled card shows the outcome and no buttons", () => {
   render({ part: { ...part, settled: true, approved: true }, answer: vi.fn() });
   expect(q("access-request-result")!.textContent).toBe("Approved");
