@@ -101,7 +101,6 @@ export const modsTools: AssistantToolSet = (deps) => {
     run: async (_ctx, a: { kind: (typeof KINDS)[number]; action: (typeof ACTIONS)[number]; id?: string; source?: AddonSource }) =>
       run(async () => {
         if (a.kind === "addon") {
-          const h = addons();
           if (a.action === "install") {
             if (!a.source) throw new ToolError("install needs `source`.");
             return { installed: addonRow((await ad({ type: "addons.install", source: a.source })) as AddonInfo) };
@@ -131,7 +130,7 @@ export const modsTools: AssistantToolSet = (deps) => {
 
   const mcp_list: AssistantTool = {
     name: "mcp_list",
-    description: "List the MCP servers of the user scope (name, status, type, command or url, tool count). Env values and headers are never shown.",
+    description: "List the MCP servers the Assistant sees (every scope; `scope` per row: user, plugin, claude.ai ...): name, status, type, command or url, tool count. Env values and headers are never shown.",
     shape: { scope: z.string().optional().describe("Only `user`") },
     permission: "allow",
     run: async (ctx, a: { scope?: string }) => {
@@ -142,7 +141,7 @@ export const modsTools: AssistantToolSet = (deps) => {
 
   const mcp_change: AssistantTool = {
     name: "mcp_change",
-    description: "Add or remove a user-scope MCP server, enable or disable it, or reconnect it. `config` is needed for add: stdio {command, args, env[KEY=value]} or http/sse {url, headers[Name: value]}. Running sessions pick a change up when restarted.",
+    description: "Add or remove a user-scope MCP server (all projects). enable, disable and reconnect act on the Assistant's own sessions only (stored for the Assistant folder), not on the user's projects: to turn a server off everywhere, remove it. `config` is needed for add: stdio {command, args, env[KEY=value]} or http/sse {url, headers[Name: value]}. Running sessions pick a change up when restarted.",
     shape: { action: z.enum(MCP_ACTIONS), name: z.string().min(1), config: mcpConfig.optional(), scope: z.string().optional().describe("Only `user`") },
     permission: "ask",
     title: (_c, i) => `${String(i.action)} MCP server ${String(i.name)}`,
