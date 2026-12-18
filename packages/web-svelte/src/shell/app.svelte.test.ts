@@ -1756,23 +1756,24 @@ describe("worktrees", () => {
       });
       try {
         trash().click(); await settleDom();
+        // The removal runs through requests and timers: each step waits for its own condition, not for a fixed number of ticks.
         confirmBtn()!.click(); await settleDom();
-        expect(dlg()).toBeNull();
-        expect(removing()).toEqual([managed]);
+        await vi.waitFor(() => expect(dlg()).toBeNull());
+        await vi.waitFor(() => expect(removing()).toEqual([managed]));
         // Failure: the row is back and the message shows.
         await settle.fail(new Error("Changed since it was checked: 1 files, 0 commits")); await settleDom();
-        expect(removing()).toEqual([]);
-        expect(el.textContent).toContain("Worktree worktree-x not removed: Changed since it was checked: 1 files, 0 commits");
+        await vi.waitFor(() => expect(removing()).toEqual([]));
+        await vi.waitFor(() => expect(el.textContent).toContain("Worktree worktree-x not removed: Changed since it was checked: 1 files, 0 commits"));
         expect(el.querySelector(`[data-path="${managed}"]`)).not.toBeNull();
         // Success: the refreshed list drops the row.
         trash().click(); await settleDom();
         confirmBtn()!.click(); await settleDom();
-        expect(removing()).toEqual([managed]);
+        await vi.waitFor(() => expect(removing()).toEqual([managed]));
         replies["session.list"] = { ...listed, worktrees: { "/p/demo": [main] } };
         await settle.ok(); await settleDom();
         await act(async () => {});
-        expect(removing()).toEqual([]);
-        expect(el.querySelector(`[data-path="${managed}"]`)).toBeNull();
+        await vi.waitFor(() => expect(removing()).toEqual([]));
+        await vi.waitFor(() => expect(el.querySelector(`[data-path="${managed}"]`)).toBeNull());
       } finally {
         restore();
       }
