@@ -4,6 +4,7 @@ import type { Settings } from "@claude-ui/protocol";
 
 export const HELP = `Usage: claude-ui [options]
        claude-ui update    install the latest version; the next start runs it
+       claude-ui launcher install|uninstall|status [--json]   add, remove or check the launcher shortcut (Start menu, Applications, app menu); no daemon needed
        claude-ui <command> [command options]    talk to the running daemon on this machine
 
 Commands:
@@ -43,13 +44,14 @@ Options (a flag overrides its environment variable, which overrides Settings ›
 `;
 
 /** Printed under a usage error; the full HELP is for `--help`. */
-export const USAGE_HINT = "Usage: claude-ui [options] | claude-ui update | claude-ui status|open|sessions|projects|workers|addon dev <path> [options]\nRun claude-ui --help for the options.";
+export const USAGE_HINT = "Usage: claude-ui [options] | claude-ui update | claude-ui launcher install|uninstall|status | claude-ui status|open|sessions|projects|workers|addon dev <path> [options]\nRun claude-ui --help for the options.";
 
 /** Printed under the pairing URL of an HTTPS start (--tailscale, --hostname): installing the app needs HTTPS. */
 export const PHONE_HINT = "Phone: open the link, then Install app (Android Chrome) or Share > Add to Home Screen (iOS Safari); on iOS paste the link into the app's pairing field.";
 
-export type Cli = { kind: "run"; port: number; roots: string[]; hostname: string | undefined; lan: boolean; allowBypass: boolean; idleCloseMinutes: number; tailscale?: true; updateCheck?: false; osNotify?: false; open?: false } | { kind: "update" } | { kind: "attach"; start: boolean } | { kind: "client"; cmd: ClientCmd; json: boolean; port?: number; tokenFile?: string; target?: string; print?: true; project?: string; state?: string; archived?: true; addonPath?: string } | { kind: "help" } | { kind: "version" } | { kind: "error"; message: string };
+export type Cli = { kind: "run"; port: number; roots: string[]; hostname: string | undefined; lan: boolean; allowBypass: boolean; idleCloseMinutes: number; tailscale?: true; updateCheck?: false; osNotify?: false; open?: false } | { kind: "update" } | { kind: "attach"; start: boolean } | { kind: "client"; cmd: ClientCmd; json: boolean; port?: number; tokenFile?: string; target?: string; print?: true; project?: string; state?: string; archived?: true; addonPath?: string } | { kind: "launcher"; action: LauncherAction; json: boolean } | { kind: "help" } | { kind: "version" } | { kind: "error"; message: string };
 
+export type LauncherAction = "install" | "uninstall" | "status";
 export type ClientCmd = "status" | "open" | "sessions" | "projects" | "workers" | "addon";
 const CLIENT_CMDS: Record<string, ClientCmd> = { status: "status", open: "open", sessions: "sessions", ls: "sessions", projects: "projects", workers: "workers", addon: "addon" };
 /** Command names kept for later slices: an error now, so no script depends on them meaning something else. */
@@ -58,7 +60,7 @@ const STATES = ["idle", "running", "needs_input", "error", "closed"];
 const CLIENT_FLAGS: Record<ClientCmd, string[]> = { status: [], open: ["print"], sessions: ["project", "state", "archived"], projects: [], workers: [], addon: [] };
 
 /**
- * Whether `argv` starts the daemon: everything but a known client command, a reserved name or `update` as the first positional argument, or help or version.
+ * Whether `argv` starts the daemon: everything but a known client command, a reserved name, `update` or `launcher` as the first positional argument, or help or version.
  * Flag tokens are skipped, with the value of the flags this release takes a value for. An unknown flag counts as a daemon flag: an older launcher stays
  * installed while a newer daemon (with flags it does not know) runs under it.
  */
@@ -72,7 +74,7 @@ export function isDaemonRun(argv: string[]) {
   return true;
 }
 const VALUE_FLAGS = ["--port", "--roots", "--hostname", "--token-file", "--project", "--state"];
-const NOT_A_START = [...Object.keys(CLIENT_CMDS), ...RESERVED, "update", "side"];
+const NOT_A_START = [...Object.keys(CLIENT_CMDS), ...RESERVED, "update", "side", "launcher"];
 const DAEMON_ONLY = ["lan", "roots", "hostname", "tailscale", "allow-bypass", "no-update-check", "no-os-notify", "no-open"];
 
 /** `saved`: Settings › Launcher, lowest precedence (flag > env > saved > default); pass it for a daemon start only. */
@@ -98,6 +100,14 @@ export function parseCli(argv: string[], env: NodeJS.ProcessEnv, home: string, s
   if (values.version) return { kind: "version" };
   // `side --attach [--start]`: the bridge to the Hub of this machine (side-attach.ts); run by an attaching Hub over ssh, wsl.exe or docker exec, not in HELP.
   if (word === "side") return values.attach && positionals.length === 1 ? { kind: "attach", start: values.start === true } : { kind: "error", message: "side needs --attach" };
+  // `launcher install|uninstall|status [--json]`: the Launcher shortcut from a terminal (ctl/shortcut-cmd.ts); no daemon.
+  if (word === "launcher") {
+    const action = positionals[1];
+    if (!["install", "uninstall", "status"].includes(action ?? "") || positionals.length > 2) return { kind: "error", message: "usage: claude-ui launcher install|uninstall|status [--json]" };
+    const bad = Object.keys(values).find((f) => f !== "json" && (values as Record<string, unknown>)[f] !== undefined);
+    if (bad) return { kind: "error", message: `--${bad} does not apply to 'launcher'` };
+    return { kind: "launcher", action: action as LauncherAction, json: values.json ?? false };
+  }
   const cmd = word === undefined ? undefined : CLIENT_CMDS[word];
   if (word !== undefined && word !== "update" && !cmd) return { kind: "error", message: RESERVED.includes(word) ? `'${word}' is not implemented yet` : `unknown command '${word}'` };
   if (cmd) {

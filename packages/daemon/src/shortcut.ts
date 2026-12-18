@@ -88,7 +88,7 @@ export function shortcutPath(platform: NodeJS.Platform, env: NodeJS.ProcessEnv, 
 const run = promisify(execFile);
 const defaultExec = async (file: string, args: string[]) => void (await run(file, args, { windowsHide: true, timeout: 30_000 }));
 
-export type Shortcut = { installed(): boolean; set(on: boolean): Promise<boolean> };
+export type Shortcut = { path: string; installed(): boolean; set(on: boolean): Promise<boolean> };
 
 export function createShortcut(o: { platform: NodeJS.Platform; env: NodeJS.ProcessEnv; home: string; configDir: string; webRoot: string; shell?: string; exec?: (file: string, args: string[]) => Promise<void> }): Shortcut | undefined {
   const path = shortcutPath(o.platform, o.env, o.home);
@@ -114,6 +114,7 @@ export function createShortcut(o: { platform: NodeJS.Platform; env: NodeJS.Proce
     if (existsSync(path) && !ours()) throw new Error(`${path} exists and was not made by claude-ui; remove or rename it yourself first`);
   };
   return {
+    path,
     installed,
     async set(on) {
       guard();
