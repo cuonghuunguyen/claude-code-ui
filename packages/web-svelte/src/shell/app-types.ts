@@ -72,7 +72,7 @@ export interface ConnSlice { // S1, app-connection.svelte.ts
   readonly views: Record<string, SessionView>; readonly olderLoading: Record<string, boolean>; readonly synced: boolean; readonly syncing: Record<string, boolean>;
   infos: Record<string, SessionInfo>; titles: Record<string, string>; failedTabs: ReadonlySet<string>;
   list: SessionListItem[]; readonly listLoaded: boolean; readonly listCached: boolean; readonly listShown: boolean;
-  projects: string[]; readonly recentProjects: RecentProject[];
+  projects: string[]; readonly recentProjects: RecentProject[]; readonly assistantCwd: string | undefined;
   readonly sides: ListResult["sides"]; readonly docker: ListResult["docker"]; readonly ssh: ListResult["ssh"];
   readonly cwdSides: Record<string, string>; readonly origins: Record<string, string>; readonly worktrees: Record<string, Worktree[]>;
   readonly engines: NonNullable<ListResult["engines"]>; readonly sideEngines: NonNullable<ListResult["sideEngines"]>; readonly newModes: PermissionMode[];

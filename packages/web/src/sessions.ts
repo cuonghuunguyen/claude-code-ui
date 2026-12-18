@@ -245,7 +245,8 @@ export function groupByCwd(items: SessionListItem[], query: string | ParsedQuery
     (!statusTags.length || statusOk(s) || !!workers?.get(s.id)?.some(statusOk));
   projects?.forEach(add);
   for (const s of [...items].sort((a, b) => b.lastActivity - a.lastActivity)) {
-    if (s.archived !== archived) continue;
+    // An Assistant session belongs to the pinned Assistant group, never to a project.
+    if (s.archived !== archived || s.assistant) continue;
     const cwd = projectCwd(s.cwd);
     const found = at.get(cwd) ?? (projects ? undefined : add(cwd));
     if (!found) continue;

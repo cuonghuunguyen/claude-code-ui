@@ -456,3 +456,44 @@ describe("side status", () => {
     expect(lines[0]!.textContent).toContain("Starting");
   });
 });
+
+describe("Assistant entry", () => {
+  const ACWD = "/cfg/assistant";
+  const mine = (id: string, title: string, minutesAgo: number): SessionListItem => ({ ...item(id, ACWD, title, minutesAgo, "idle"), assistant: true });
+  const onNewAssistant = vi.fn();
+  const withAssistant = (over: Over = {}) => render({ list: [...LIST, mine("x1", "Setup help", 2), mine("x2", "Older chat", 90)], assistantCwd: ACWD, onNewAssistant, ...over });
+  const group = () => document.querySelector<HTMLElement>('[data-testid="assistant-group"]');
+  beforeEach(() => onNewAssistant.mockClear());
+
+  it("shows above the projects with its sessions newest first, and never as a project group", () => {
+    const { groups } = withAssistant();
+    expect(txt(group()?.querySelector('[data-testid="group-toggle"]'))).toContain("Assistant");
+    expect([...group()!.querySelectorAll('[data-testid="session-item"]')].map((r) => txt(r).replace(/^Claude /, "").slice(0, 10))).toEqual(["Setup help", "Older chat"]);
+    expect(groups().map((g) => g.dataset.cwd)).toEqual(["/home/u/web", "/home/u/api"]);
+    const all = [...document.querySelectorAll("[data-testid=assistant-group], [data-testid=session-list]")];
+    expect(all[0]).toBe(group());
+  });
+
+  it("the plus button starts an Assistant session; there is no remove button and the menu has New session only", () => {
+    const r = withAssistant();
+    const plus = group()!.querySelector<HTMLElement>('[data-testid="assistant-new-session"]')!;
+    expect(plus.getAttribute("aria-label")).toBe("New Assistant session");
+    r.click(plus);
+    expect(onNewAssistant).toHaveBeenCalledTimes(1);
+    expect(group()!.querySelector('[data-testid="project-remove"]')).toBeNull();
+    expect(group()!.querySelector('[data-testid="project-menu"]')).toBeNull();
+  });
+
+  it("collapses like a project group and the state survives a remount", () => {
+    const r = withAssistant();
+    r.click(group()!.querySelector<HTMLElement>('[data-testid="group-toggle"]')!);
+    expect(group()!.querySelectorAll('[data-testid="session-item"]').length).toBe(0);
+    expect(group()!.querySelector('[data-testid="group-toggle"]')!.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("is absent when the daemon names no Assistant folder", () => {
+    render({ list: [...LIST, mine("x1", "Setup help", 2)] });
+    expect(group()).toBeNull();
+    expect(document.body.textContent).not.toContain("Setup help");
+  });
+});

@@ -15,7 +15,7 @@ import { readDataUrl } from "@web/read-images.ts";
 import { offer, streak } from "@web/recommendations.ts";
 import { shownState, type SessionView } from "@web/store.ts";
 import { MODE_KEYS } from "@web/toolbar-options.ts";
-import { NEW_TAB } from "@web/tabs.ts";
+import { NEW_TAB, isAssistantCwd } from "@web/tabs.ts";
 import { draftToken, rotateDraftToken, uploadOwnerFor, uploadWithRetry, type UploadOwner } from "@web/upload-owner.ts";
 import { signalOnly as signalOnlyRune } from "@/lib/runes/signal.svelte";
 import { t } from "@/lib/runes/i18n.svelte";
@@ -52,7 +52,7 @@ export function createSend(app: App): SendSlice {
   const draftShown = $derived(app.ws.activeId === NEW_TAB && app.ws.tabs.includes(NEW_TAB));
   // The project the config dialogs act on: the shown session's cwd, or the new-session tab's project chip.
   // A worktree row's New session starts in that worktree (inside the roots), not only in an added project.
-  const startable = $derived([...app.conn.projects, ...Object.values(app.conn.worktrees).flatMap((l) => l.filter((w) => !w.outsideRoots).map((w) => w.path))]);
+  const startable = $derived([...app.conn.projects, ...(app.conn.assistantCwd ? [app.conn.assistantCwd] : []), ...Object.values(app.conn.worktrees).flatMap((l) => l.filter((w) => !w.outsideRoots).map((w) => w.path))]);
   // GH-1218: a picked folder the list does not hold yet (just added) stays the draft's project, so its own model list loads, not the first project's.
   // A folder that was listed and is gone (removed here or elsewhere) falls back to the first project.
   let listedCwd: string | undefined;
@@ -64,7 +64,8 @@ export function createSend(app: App): SendSlice {
   // Project settings (GH-894): the draft's project may set Engine, model and effort of a new session.
   const draftOverrides = $derived(overridesOf(app.conn.settingsView?.projectOverrides, app.conn.cwdSides, draftProject, app.conn.worktrees));
   // Under the overrides, the Project's last choice (daemon Settings projects.lastUsed), then the global last Engine.
-  const start = $derived(draftStart(draftOverrides, app.conn.lastEngine, pick, lastUsedOf(app.conn.settingsView?.projectLastUsed, app.conn.cwdSides, draftProject, app.conn.worktrees)));
+  // The Assistant runs on Claude only: its draft is forced to the Claude Engine (the daemon refuses another one there).
+  const start = $derived(draftStart(draftOverrides, app.conn.lastEngine, isAssistantCwd(draftProject) ? { ...pick, engine: "claude" } : pick, lastUsedOf(app.conn.settingsView?.projectLastUsed, app.conn.cwdSides, draftProject, app.conn.worktrees)));
   const draftEngine = $derived(start.engine);
   const engineEntry = $derived(app.conn.enginesOf(draftProject).find((e) => e.engine === draftEngine));
   // An Engine whose modes include auto (it depends on the model): the start modes follow the model and the daemon config; another: the modes it lists.

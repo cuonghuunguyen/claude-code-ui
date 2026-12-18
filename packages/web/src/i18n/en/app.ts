@@ -996,4 +996,8 @@ export default {
   "app.popup.noMain": "Open Claude UI in a tab first",
   "app.popup.title": "{pane} · {owner}",
   "app.popup.loading": "Loading…",
+  // Assistant (sidebar entry)
+  "assistant.name": "Assistant",
+  "assistant.entry.newSession": "New Assistant session",
+  "assistant.entry.sessions": "Assistant sessions",
 } as const;

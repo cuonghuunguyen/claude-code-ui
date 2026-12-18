@@ -66,6 +66,11 @@
       activeId={app.ws.currentId}
       onOpen={(id) => app.ws.open(id)}
       onNew={(cwd) => app.send.newSession(cwd)}
+      assistantCwd={app.conn.assistantCwd}
+      onNewAssistant={() => {
+        app.ui.drawer = false;
+        app.send.newSession(app.conn.assistantCwd);
+      }}
       onRemove={(cwd, all) => {
         app.actions.removing = cwd;
         app.actions.removingAll = all;
