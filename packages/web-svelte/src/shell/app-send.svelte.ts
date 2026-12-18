@@ -6,7 +6,7 @@ import { clearing } from "@web/clear.ts";
 import { NEW_TAB_DRAFT, saveDraft } from "@web/drafts.ts";
 import { sessionDiffChoice } from "@web/diff-mode.ts";
 import { firstSendMarks } from "@web/first-send.ts";
-import { NEW_DRAFT, autoUnavailable, draftStartMode, type DraftPick, type FirstMessage, type StartOptions } from "@web/new-session.ts";
+import { NEW_DRAFT, assistantPick, autoUnavailable, defaultDraftCwd, draftStartMode, type DraftPick, type FirstMessage, type StartOptions } from "@web/new-session.ts";
 import { addPending, dropPending, movePending, pendingKey, promptedIds, pruneEchoed, type Pending } from "@web/optimistic.ts";
 import { ownerOf } from "@web/pane-ref.ts";
 import type { PermissionAnswer } from "@web/permission-logic.ts";
@@ -65,7 +65,7 @@ export function createSend(app: App): SendSlice {
   const draftOverrides = $derived(overridesOf(app.conn.settingsView?.projectOverrides, app.conn.cwdSides, draftProject, app.conn.worktrees));
   // Under the overrides, the Project's last choice (daemon Settings projects.lastUsed), then the global last Engine.
   // The Assistant runs on Claude only: its draft is forced to the Claude Engine (the daemon refuses another one there).
-  const start = $derived(draftStart(draftOverrides, app.conn.lastEngine, isAssistantCwd(draftProject) ? { ...pick, engine: "claude", ...(pick.engine && pick.engine !== "claude" && { model: undefined, effort: undefined }) } : pick, lastUsedOf(app.conn.settingsView?.projectLastUsed, app.conn.cwdSides, draftProject, app.conn.worktrees)));
+  const start = $derived(draftStart(draftOverrides, app.conn.lastEngine, isAssistantCwd(draftProject) ? assistantPick(pick) : pick, lastUsedOf(app.conn.settingsView?.projectLastUsed, app.conn.cwdSides, draftProject, app.conn.worktrees)));
   const draftEngine = $derived(start.engine);
   const engineEntry = $derived(app.conn.enginesOf(draftProject).find((e) => e.engine === draftEngine));
   // An Engine whose modes include auto (it depends on the model): the start modes follow the model and the daemon config; another: the modes it lists.
@@ -347,7 +347,7 @@ export function createSend(app: App): SendSlice {
   function newSession(cwd?: string) {
     const id = app.ws.activeId;
     const of = id && id !== NEW_TAB ? app.ws.sessionOf(ownerOf(id))?.cwd : undefined;
-    draftCwd = cwd ?? (of && startable.includes(of) ? of : undefined) ?? draftCwd;
+    draftCwd = defaultDraftCwd({ cwd, activeCwd: of, startable, assistantCwd: app.conn.assistantCwd, current: draftCwd });
     // A maximized bottom panel would hide the draft.
     app.panels.bottomMax = false;
     app.ws.open(NEW_TAB);
