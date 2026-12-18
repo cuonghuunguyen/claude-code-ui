@@ -21,7 +21,7 @@ claude-code-ui chạy một máy chủ cục bộ nhỏ (**daemon**) trên máy 
 4. Nhấn **Mở dự án** và chọn một thư mục. Để bắt đầu từ đầu, dùng **Dự án mới…** hoặc **Sao chép kho mã…** trong chip dự án của tab Phiên mới (xem [Dự án](../features/projects#new-project-and-clone)).
 5. Nhập prompt và nhấn <kbd>Enter</kbd>.
 
-Sau đó thêm trình khởi chạy: **Cài đặt › Trình khởi chạy › Lối tắt khởi chạy** đưa Claude UI vào menu Start (Windows), Applications (macOS) hoặc menu ứng dụng (Linux). Nhấp mở claude-ui trong trình duyệt khi nó đang chạy, nếu không thì chạy nó trong cửa sổ terminal. Xem [Cài đặt › Trình khởi chạy](../reference/settings#launcher).
+Sau đó thêm trình khởi chạy: **Cài đặt › Trình khởi chạy › Lối tắt khởi chạy** (hoặc chạy `claude-ui launcher install`) đưa Claude UI vào menu Start (Windows), Applications (macOS) hoặc menu ứng dụng (Linux). Nhấp mở claude-ui trong trình duyệt khi nó đang chạy, nếu không thì chạy nó trong cửa sổ terminal. Xem [Cài đặt › Trình khởi chạy](../reference/settings#launcher).
 
 Lần đầu, một **Tham quan có hướng dẫn** ngắn sẽ giới thiệu giao diện. Bạn có thể bỏ qua, hoặc chạy lại sau trong **Cài đặt › Trợ giúp & chẩn đoán › Hướng dẫn**.
 

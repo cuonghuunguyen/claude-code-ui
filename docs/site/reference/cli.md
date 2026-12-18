@@ -29,7 +29,19 @@ Options of every command: `--json` (machine-readable; fields may be added), `--p
 
 Exit codes: `0` ok, `1` the daemon refused (for example an unknown session id), `2` wrong usage, `3` daemon not running or token missing or rejected. Only `open --print` writes the token to the terminal.
 
-After `claude-ui update` the global `claude-ui` command stays the old one: run `npm i -g claude-code-ui` to get the new launcher. An old launcher treats a command that fails within 10 seconds (for example `status` with no daemon running) as a broken new version.
+After `claude-ui update` the global `claude-ui` command stays the old one: run `npm i -g claude-code-ui` to get the new launcher. An old launcher treats a command that fails within 10 seconds (for example `status` with no daemon running, or `launcher install` that fails) as a broken new version.
+
+### Launcher shortcut
+
+These work without a running daemon.
+
+| Command | Does |
+| --- | --- |
+| `launcher install` | Add Claude UI to the Start menu (Windows), Applications (macOS) or the app menu (Linux). Same as turning on Settings › Launcher › Launcher shortcut |
+| `launcher uninstall` | Remove it. An entry with that name that claude-ui did not make is never replaced or removed |
+| `launcher status` | Whether it is installed, and where |
+
+`--json` prints `{"installed", "path"}`. Exit codes: `0` ok, `1` failed (message on stderr; also on an unsupported system), `2` wrong usage.
 
 Not yet: `new`, `send`, `tail`, `interrupt`, `doctor`, `logs`, `stop` (names reserved). A daemon on Windows cannot be reached from WSL; run `claude-ui` in PowerShell.
 
@@ -49,7 +61,7 @@ Not yet: `new`, `send`, `tail`, `interrupt`, `doctor`, `logs`, `stop` (names res
 | `-v`, `--version` | | | Print the version |
 | `-h`, `--help` | | | Print the help |
 
-A flag wins over its environment variable. Both win over the options saved in Settings › Launcher (port, roots, Tailscale, LAN, bypass, update check, desktop notification, open browser), which apply from the next start. Settings › Launcher also adds a launcher shortcut to Applications (macOS), the app menu (Linux) or the Start menu (Windows): a click opens claude-ui in the installed app (or the browser) when it runs, else starts it in a terminal.
+A flag wins over its environment variable. Both win over the options saved in Settings › Launcher (port, roots, Tailscale, LAN, bypass, update check, desktop notification, open browser), which apply from the next start. Settings › Launcher (or `claude-ui launcher install`) also adds a launcher shortcut to Applications (macOS), the app menu (Linux) or the Start menu (Windows): a click opens claude-ui in the installed app (or the browser) when it runs, else starts it in a terminal.
 
 ## Environment variables
 

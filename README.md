@@ -22,7 +22,7 @@ npm install -g claude-code-ui
 claude-ui
 ```
 
-It prints a pairing link and a QR code. Open the link to use the app. Then add the launcher: **Settings › Launcher › Launcher shortcut** puts Claude UI in the Start menu (Windows), Applications (macOS) or the app menu (Linux), so you can start it without a terminal.
+It prints a pairing link and a QR code. Open the link to use the app. Then add the launcher: **Settings › Launcher › Launcher shortcut** (or run `claude-ui launcher install`) puts Claude UI in the Start menu (Windows), Applications (macOS) or the app menu (Linux), so you can start it without a terminal.
 
 Just trying it? `npx claude-code-ui` runs it without installing.
 

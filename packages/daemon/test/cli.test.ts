@@ -124,6 +124,16 @@ describe("parseCli", () => {
       // Not strict: a flag of a newer release still counts as a daemon start (an old launcher runs a newer daemon).
       for (const a of [["--future-flag"], ["--port", "5000", "--future-flag"], ["--port", "x"]]) expect(isDaemonRun(a), a.join(" ")).toBe(true);
     });
+    it("launcher install|uninstall|status (GH-1152)", () => {
+      expect(parseCli(["launcher", "install"], {}, "/h")).toEqual({ kind: "launcher", action: "install", json: false });
+      expect(parseCli(["launcher", "status", "--json"], {}, "/h")).toEqual({ kind: "launcher", action: "status", json: true });
+      expect(parseCli(["launcher", "uninstall"], {}, "/h")).toMatchObject({ kind: "launcher", action: "uninstall" });
+      for (const bad of [["launcher"], ["launcher", "foo"], ["launcher", "install", "x"], ["launcher", "status", "--port", "1"], ["launcher", "install", "--token-file", "/t"], ["launcher", "install", "--lan"], ["launcher", "install", "--print"]]) expect(parseCli(bad, {}, "/h").kind, bad.join(" ")).toBe("error");
+      // Not a daemon start: the launcher must not mark a failed start or restart on it.
+      expect(isDaemonRun(["launcher", "install"])).toBe(false);
+      expect(isDaemonRun(["--json", "launcher", "status"])).toBe(false);
+      expect(HELP).toContain("launcher install|uninstall|status");
+    });
     it("a command rejects daemon-only flags", () => {
       for (const f of [["--lan"], ["--roots", "/x"], ["--hostname", "h"], ["--tailscale"], ["--allow-bypass"], ["--no-update-check"], ["--no-os-notify"]]) expect(parseCli(["status", ...f], {}, "/h"), f[0]).toMatchObject({ kind: "error", message: expect.stringContaining("starts the daemon") });
     });

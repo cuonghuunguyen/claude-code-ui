@@ -84,6 +84,7 @@ describe("createShortcut", () => {
     expect(shortcut.installed()).toBe(false);
     expect(await shortcut.set(true)).toBe(true);
     const app = join(dir, "Claude UI.app");
+    expect(shortcut.path).toBe(app);
     expect(existsSync(join(app, "Contents/Resources/icon.icns"))).toBe(true);
     if (process.platform !== "win32") expect(statSync(join(app, "Contents/MacOS/claude-ui")).mode & 0o111).not.toBe(0);
     expect(await shortcut.set(false)).toBe(false);

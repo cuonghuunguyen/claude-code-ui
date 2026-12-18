@@ -9,6 +9,7 @@ import QRCode from "qrcode";
 import { HELP, PHONE_HINT, USAGE_HINT, autoOpen, isDaemonRun, parseCli } from "./cli.ts";
 import { createSettings } from "./settings.ts";
 import { createShortcut } from "./shortcut.ts";
+import { runShortcutCommand } from "./ctl/shortcut-cmd.ts";
 import { createSecrets } from "./secrets.ts";
 import { createProjects } from "./projects.ts";
 import { createPush, type Push } from "./push.ts";
@@ -66,6 +67,13 @@ if (cli.kind === "help") (console.log(HELP), process.exit(0));
 const version: string = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version ?? "dev";
 if (cli.kind === "version") (console.log(version), process.exit(0));
 if (cli.kind === "error") (console.error(`claude-ui: ${cli.message}\n${USAGE_HINT}`), process.exit(2));
+// The installed package ships the web build as dist/web beside this file; a source checkout builds packages/web-svelte/dist.
+const bundledWeb = new URL("./web", import.meta.url);
+// CLAUDE_UI_WEB_ROOT serves another build of the web app instead.
+const webRoot = process.env.CLAUDE_UI_WEB_ROOT ? resolve(process.env.CLAUDE_UI_WEB_ROOT) : fileURLToPath(existsSync(bundledWeb) ? bundledWeb : new URL("../../web-svelte/dist", import.meta.url));
+/** The launcher shortcut of this machine (docs/spec.md "Launcher shortcut"); none from a Hub another computer's attach started. The daemon and `launcher` pass the same inputs. */
+const makeShortcut = () => (startedBy ? undefined : createShortcut({ platform: process.platform, env: process.env, home: homedir(), configDir: configDir(), webRoot, shell: userInfo().shell ?? undefined }));
+if (cli.kind === "launcher") process.exit(await runShortcutCommand(cli, { shortcut: makeShortcut(), platform: process.platform, stdout: (s) => process.stdout.write(s), stderr: (s) => process.stderr.write(s) }));
 if (cli.kind === "client") {
   // A client command only talks to a running daemon: no token creation, sides or update check. Never exits 75.
   process.exit(await runClient(cli, { env: process.env, dir: configDir(), stdout: (s) => process.stdout.write(s), stderr: (s) => process.stderr.write(s), openUrl: (u) => openApp(u) }));
@@ -110,10 +118,6 @@ const { port, roots, lan, allowBypass, idleCloseMinutes, updateCheck, osNotify, 
 let hostname = cli.hostname;
 // ponytail: LAN addresses are read once at start; an address the network assigns later is refused until a restart.
 const lanIps = lan ? Object.values(networkInterfaces()).flat().filter((a) => a && a.family === "IPv4" && !a.internal && !a.address.startsWith("169.254.")).map((a) => a!.address) : [];
-// The installed package ships the web build as dist/web beside this file; a source checkout builds packages/web-svelte/dist.
-const bundledWeb = new URL("./web", import.meta.url);
-// CLAUDE_UI_WEB_ROOT serves another build of the web app instead.
-const webRoot = process.env.CLAUDE_UI_WEB_ROOT ? resolve(process.env.CLAUDE_UI_WEB_ROOT) : fileURLToPath(existsSync(bundledWeb) ? bundledWeb : new URL("../../web-svelte/dist", import.meta.url));
 const state = { uploadDir: defaultUploadsDir(), historyDir: join(configDir(), "history"), settingsFile: join(configDir(), "sessions.json"), opencodeAdaptersFile: join(configDir(), "opencode-adapters.json"), projects: createProjects({ file: join(configDir(), "projects.json") }), appSettings, secrets: createSecrets({ file: join(configDir(), "secrets.json") }) };
 
 // A Hub another computer's attach started here retires first (ADR 0009): a start of the user takes over, attached Hubs follow it. Ctrl-C while waiting
@@ -239,7 +243,7 @@ const keepAwake = createKeepAwake({ inhibitor: inhibitorFor(process.platform, pr
 // Signals end in process.exit; SIGKILL is covered by caffeinate -w / the stdin pipe.
 process.on("exit", keepAwake.close);
 let attachRunning: (on: boolean) => void = () => {};
-const shortcut = startedBy ? undefined : createShortcut({ platform: process.platform, env: process.env, home: homedir(), configDir: configDir(), webRoot, shell: userInfo().shell ?? undefined });
+const shortcut = makeShortcut();
 // Docker Desktop containers also report a "microsoft" kernel: only a real WSL distro (a WSLInterop* binfmt entry; systemd distros may name it WSLInterop-late) gets winPath and trusts attached Hubs.
 const wslInterop = () => {
   try {
