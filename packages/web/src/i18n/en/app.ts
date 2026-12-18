@@ -1000,4 +1000,10 @@ export default {
   // Assistant (sidebar entry)
   "assistant.name": "Assistant",
   "assistant.entry.newSession": "New Assistant session",
+  "assistant.origin.notice": "Assistant notice:",
+  "assistant.origin.caption": "from Assistant",
+  "assistant.origin.badge": "Started or driven by Assistant",
+  "assistant.origin.chip": "Assistant",
+  "assistant.origin.watched": "Waiting for you in watched sessions ({count})",
+  "assistant.origin.watchedLabel": "Requests of sessions the Assistant watches",
 } as const;

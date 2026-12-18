@@ -1,8 +1,10 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
-  import { capabilitiesOf, engineOf, type Effort, type GitStatus, type ModelInfo, type Part, type PermissionMode, type PromptResult, type RewindMode, type RewindPreview, type SearchHit, type SessionInfo } from "@claude-ui/protocol";
+  import { capabilitiesOf, engineOf, type Effort, type GitStatus, type SessionListItem, type ModelInfo, type Part, type PermissionMode, type PromptResult, type RewindMode, type RewindPreview, type SearchHit, type SessionInfo } from "@claude-ui/protocol";
   import type { PointDraft } from "@web/aside.ts";
+  import { fromAssistant } from "@web/assistant-requests.ts";
+  import type { Waiting } from "@web/focus.ts";
   import { markOf, turnReplies, foldBriefTurns } from "@web/back-marks.ts";
   import { clearing } from "@web/clear.ts";
   import type { RequestError } from "@web/client.ts";
@@ -39,6 +41,7 @@
   import BackPanel from "./back-panel.svelte";
   import { discussionParts } from "./discussion-parts.svelte";
   import RetryRow from "./retry-row.svelte";
+  import AssistantWatchedRequests from "./assistant-watched-requests.svelte";
   import SessionPaneHeader from "./session-pane-header.svelte";
   import SessionSyncing from "./session-syncing.svelte";
   import SessionPaneRow from "./session-pane-row.svelte";
@@ -114,6 +117,10 @@
     /** "<project> · <branch>" of a linked worktree session. */
     place?: string;
     coordinator?: boolean;
+    /** The session was started or driven by an Assistant session: its header shows the chip. */
+    assistantOrigin?: boolean;
+    /** Assistant session: the unsettled requests of the sessions it watches (answered here by the user), and the list they are named from. */
+    watched?: { waiting: Waiting[]; list: SessionListItem[]; onOpenSession: (id: string) => void };
     view: SessionView;
     /** Optimistic prompts not yet echoed (GH-133). */
     pending?: Pending[];
@@ -185,6 +192,8 @@
     active = true,
     place,
     coordinator,
+    assistantOrigin,
+    watched,
     scrollKey,
     run,
     onOpenRun = () => {},
@@ -481,7 +490,7 @@
   {#if current}
     <SubagentBar {view} run={current} onOpen={onOpenRun} />
   {:else if !isPhone.current}
-    <SessionPaneHeader {session} {view} {place} {syncing} />
+    <SessionPaneHeader {session} {view} {place} {syncing} fromAssistant={assistantOrigin} />
   {/if}
   <!-- Phone: the header is hidden, the indicator is a row of its own above the conversation (an empty flex row has no height while not syncing). -->
   {#if isPhone.current && !current}
@@ -505,7 +514,7 @@
         {reveal}
         sticky={(item) => {
           if (item.kind !== "part" || item.part.type !== "user_text" || foldedTag(item.part.text) || (coordinator && noticeMarker(item.part.text))) return;
-          const { text } = splitUploads(summarizePasted(item.part.text));
+          const { text } = splitUploads(summarizePasted(fromAssistant(item.part.text) ?? item.part.text));
           const n = item.part.images.length;
           const label = text || `${n} image${n === 1 ? "" : "s"}`;
           return { label, content: n && text ? `${text} (${n} image${n === 1 ? "" : "s"})` : label };
@@ -563,6 +572,9 @@
         onTakeBack={(text) => (takeBack = { key: pendingKey(), text, images: [] })}
       />
       {/if}
+    {/if}
+    {#if watched?.waiting.length}
+      <AssistantWatchedRequests waiting={watched.waiting} list={watched.list} {onRespond} onAnswer={(id, a, c) => onAnswer(id, a, c)} onOpenSession={watched.onOpenSession} />
     {/if}
     {#if (permission || (question && !question.detached)) && onAside && !aside}<AsideAsk {onAside} {insert} {onInserted} />{/if}
     <!-- A coordinator's detached question (GH-851) holds no turn: the prompt box stays under its card, so /clear and other prompts still go (GH-1077). -->

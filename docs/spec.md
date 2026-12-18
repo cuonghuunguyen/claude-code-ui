@@ -323,6 +323,15 @@ Tools for mods, MCP servers and skills, `assistant/mods.ts`. They reuse the hand
 - `mcp_list {scope?}` (allow; lists every server the Assistant sees, `scope` per row) -> `{servers: [{name, status, scope?, type?, command?, url?, tools, error?}]}`; env values and headers never. `mcp_change {action: add|remove|enable|disable|reconnect, name, config?}` (ask): `add` needs `config` (stdio `{command, args, env[KEY=value]}` or http/sse `{url, headers[Name: value]}`); the reply carries the new list. `add` and `remove` are user scope (every project); `enable`, `disable` and `reconnect` act on the Assistant's own sessions only (the CLI stores them for the Assistant folder), so "off everywhere" means `remove`.
 - `skills_list {}` (allow) -> `{skills: [{name, source, state, description, lockedBy?}]}`. `skills_change {name, state: on|name-only|user-invocable-only|off}` (ask) -> `{name, state, confirmed}`. The override is written for the Assistant folder (as `skills.setState` does for any folder), so it changes what the Assistant sees, not the user's projects.
 
+#### Assistant: origin
+
+How the web client shows that an Assistant session started or drives a session, and where the user answers the requests of watched sessions.
+
+- A user prompt whose text starts with `ASSISTANT_ORIGIN` shows without the marker, under a right-aligned caption (bot icon + "from Assistant", `data-testid="assistant-origin"`). It stays a real prompt: Copy and Rewind work, on the text without the marker; the sticky prompt label and the rewind prompt list drop the marker too.
+- A list item with `origin: "assistant"` shows a 12 px bot icon after the Engine tag in its sidebar row (`assistant-origin-icon`); the row's accessible name and the icon's tooltip say "Started or driven by Assistant". The session header shows a chip "Assistant" (`assistant-origin-badge`, one line).
+- Watched-requests strip: in an Assistant session, above the prompt box, one Focus attention row per unsettled permission request, plan approval or question of a session whose list item has `watchedBy` = this session, header "Waiting for you in watched sessions (n)". The oldest (or the picked) row shows its answer card; answering sends `permission.respond` / `question.respond` for that request. No Assistant tool answers them (answer authority). Archived sessions are left out.
+- The Assistant notice chip (`ASSISTANT_NOTICE`) also hides in the rewind prompt list of an Assistant session.
+
 ### Agent terminal access (GH-709)
 
 A session's agent lists, reads and runs commands in the terminals of the Terminal panel that belong to its project.

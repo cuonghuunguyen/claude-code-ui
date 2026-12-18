@@ -1002,4 +1002,10 @@ export default {
   // Assistant (sidebar entry)
   "assistant.name": "Trợ lý",
   "assistant.entry.newSession": "Phiên Trợ lý mới",
+  "assistant.origin.notice": "Thông báo của Trợ lý:",
+  "assistant.origin.caption": "từ Trợ lý",
+  "assistant.origin.badge": "Do Trợ lý khởi động hoặc điều khiển",
+  "assistant.origin.chip": "Trợ lý",
+  "assistant.origin.watched": "Đang chờ bạn trong các phiên được theo dõi ({count})",
+  "assistant.origin.watchedLabel": "Yêu cầu của các phiên Trợ lý theo dõi",
 } satisfies Partial<Messages>;

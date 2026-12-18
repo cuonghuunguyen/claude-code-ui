@@ -3,6 +3,7 @@
   import { shownState, type SessionView } from "@web/store.ts";
   import { projectName } from "@web/tabs.ts";
   import EngineTag from "@/components/app/engine-tag.svelte";
+  import AssistantOriginBadge from "@/components/app/assistant-origin-badge.svelte";
   import SideBadge from "@/components/app/sides.svelte";
   import SessionSyncing from "./session-syncing.svelte";
   import ProjectAvatar from "../chrome/tabs-bar-project-avatar.svelte";
@@ -14,9 +15,11 @@
     place?: string;
     /** A reconnect's catch-up is still on its way. */
     syncing?: boolean;
+    /** The session was started or driven by an Assistant session. */
+    fromAssistant?: boolean;
   }
 
-  let { session, view, place, syncing = false }: Props = $props();
+  let { session, view, place, syncing = false, fromAssistant = false }: Props = $props();
   const state = $derived(shownState(view));
 </script>
 
@@ -28,6 +31,7 @@
   </span>
   <SideBadge cwd={session.cwd} />
   <EngineTag engine={session.engine} />
+  {#if fromAssistant}<AssistantOriginBadge variant="chip" />{/if}
   <span class="min-w-0 truncate text-muted-foreground" title={session.cwd}>
     {session.cwd}
   </span>
