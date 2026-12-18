@@ -74,7 +74,7 @@
   onAlwaysAllowDenied={capabilitiesOf(s).deniedRetry ? (toolUseId, scope) => request({ type: "session.alwaysAllowDenied", sessionId: s.id, toolUseId, scope }) : undefined}
   onRewindShown={() => (app.send.rewindTo = undefined)}
   session={s}
-  coordinator={app.ws.isCoordinator(id)}
+  coordinator={app.ws.isCoordinator(id) || !!app.conn.list.find((x) => x.id === id)?.assistant}
   place={worktreeName(s.cwd, app.conn.worktrees)}
   view={v}
   pending={pend}

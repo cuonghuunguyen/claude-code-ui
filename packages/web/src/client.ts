@@ -59,6 +59,8 @@ export function connect(opts: {
   onStale?: (note: string) => void;
   /** The daemon's machine slept during a run (GH-518). */
   onSlept?: (m: Extract<ServerMessage, { type: "daemon_slept" }>) => void;
+  /** Assistant `ui_open`: open that place (the help slice wires it). */
+  onAssistantOpen?: (m: Extract<ServerMessage, { type: "assistant.open" }>) => void;
   /** A connection is ready: the daemon's `daemon_hello`, or `undefined` when none came within HELLO_WAIT_MS (older daemon). Once per connection. */
   onOpen?: (hello: DaemonHello | undefined) => void;
   onStatus?: (s: ConnectionStatus) => void;
@@ -165,6 +167,7 @@ export function connect(opts: {
     if (m.type === "update_available" || m.type === "update_state") return opts.onUpdate?.(m), false;
     if (m.type === "daemon_stale") return opts.onStale?.(m.note), false;
     if (m.type === "daemon_slept") return opts.onSlept?.(m), false;
+    if (m.type === "assistant.open") return opts.onAssistantOpen?.(m), false;
     if (m.type === "sessions.search.result" || m.type === "project.clone.progress") return streams.get(m.reqId)?.(m), false;
     const p = m.reqId ? pending.get(m.reqId) : undefined;
     // A reply that arrives after its socket went down: markDown already rejected the request.

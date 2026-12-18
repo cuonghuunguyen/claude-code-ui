@@ -2,8 +2,8 @@
 // `project.*`, `back.*`, `aside.*`, `worker.*`, `artifact.preview`): the remainder of the dispatched types.
 // Per-connection state: the session subscriptions and feeds and the running transcript search; `close` releases them.
 import { randomUUID } from "node:crypto";
-import { existsSync, statSync } from "node:fs";
-import { basename, dirname, isAbsolute, join } from "node:path";
+import { existsSync, mkdirSync, statSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { DEFAULT_ENGINE, ENGINES, EFFORTS, imageBlock, KNOWN_HASH_MAX, LOCAL_SIDE, KNOWN_ID_MAX, KNOWN_MAX, MAX_SEARCH_CHARS, MIN_SEARCH_CHARS, isSupported, MAX_UPLOAD_BYTES, PERMISSION_MODES, BACK_MARKS_MAX, DISCUSSION_MAX, DISCUSSION_OUTCOME_MAX, DISCUSSION_POINTS_MAX, type AsideOpenResult, type Discussion, type DiscussionPoint, type DiscussionPointResult, type PromptResult, type QuickCompactResult, type RewindMode, type SessionIdsResult } from "@claude-ui/protocol";
 import type { SessionsTypes } from "./areas.ts";
 import type { DaemonContext } from "./daemon-context.ts";
@@ -49,10 +49,10 @@ function parseKnown(v: unknown): Map<string, string> | undefined | null {
   return out;
 }
 
-export type SessionsAreaContext = Pick<DaemonContext, "sessions" | "findSession" | "restoreRefusal" | "locate" | "titleOf" | "list" | "listVersions" | "sessionIds" | "catalogues" | "rememberEngine" | "rememberLastUsed" | "addProject" | "projects" | "allowed" | "inside" | "refused" | "isRemoving" | "deleting" | "uploads" | "firstSend" | "localFiles" | "localFilesCache" | "mirror" | "holds" | "unhold" | "queue" | "sendPrompt" | "runBash" | "autoContinue" | "compactArchive" | "briefDropped" | "briefFailed" | "updateDiscussion" | "endDiscussion" | "cancelDiscussionSend" | "discussionSendTaken" | "dropDiscussionItem" | "outcomeDropped" | "startOutcome" | "startBrief" | "dropQueuedBrief" | "asideOf" | "settings" | "saveSettings" | "orchestration" | "deleteSessionById" | "appSettings" | "broadcast" | "broadcastSettings" | "clock" | "perfMon" | "logEpoch" | "media" | "checkArtifact" | "readArtifactPiece" | "scratchpadRoot" | "within" | "transcripts" | "transcriptCwd" | "sessionCwd" | "projectsDir" | "port">;
+export type SessionsAreaContext = Pick<DaemonContext, "sessions" | "findSession" | "restoreRefusal" | "locate" | "titleOf" | "list" | "listVersions" | "sessionIds" | "catalogues" | "rememberEngine" | "rememberLastUsed" | "addProject" | "projects" | "allowed" | "inside" | "refused" | "isRemoving" | "deleting" | "uploads" | "firstSend" | "localFiles" | "localFilesCache" | "mirror" | "holds" | "unhold" | "queue" | "sendPrompt" | "runBash" | "autoContinue" | "compactArchive" | "briefDropped" | "briefFailed" | "updateDiscussion" | "endDiscussion" | "cancelDiscussionSend" | "discussionSendTaken" | "dropDiscussionItem" | "outcomeDropped" | "startOutcome" | "startBrief" | "dropQueuedBrief" | "asideOf" | "assistantDir" | "isAssistantDir" | "settings" | "saveSettings" | "orchestration" | "deleteSessionById" | "appSettings" | "broadcast" | "broadcastSettings" | "clock" | "perfMon" | "logEpoch" | "media" | "checkArtifact" | "readArtifactPiece" | "scratchpadRoot" | "within" | "transcripts" | "transcriptCwd" | "sessionCwd" | "projectsDir" | "port">;
 
 export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): Area<SessionsTypes> {
-  const { sessions, findSession, restoreRefusal, locate, titleOf, list, listVersions, sessionIds, catalogues, rememberEngine, rememberLastUsed, addProject, projects, allowed, inside, refused, isRemoving, deleting, uploads, firstSend, localFiles, localFilesCache, mirror, holds, unhold, queue, sendPrompt, runBash, autoContinue, compactArchive, briefDropped, briefFailed, updateDiscussion, endDiscussion, cancelDiscussionSend, discussionSendTaken, dropDiscussionItem, outcomeDropped, startOutcome, startBrief, dropQueuedBrief, asideOf, settings, saveSettings, orchestration, deleteSessionById, appSettings, broadcast, broadcastSettings, clock, perfMon, logEpoch, media, checkArtifact, readArtifactPiece, scratchpadRoot, within, transcripts, transcriptCwd, sessionCwd, projectsDir, port } = ctx;
+  const { assistantDir, isAssistantDir, sessions, findSession, restoreRefusal, locate, titleOf, list, listVersions, sessionIds, catalogues, rememberEngine, rememberLastUsed, addProject, projects, allowed, inside, refused, isRemoving, deleting, uploads, firstSend, localFiles, localFilesCache, mirror, holds, unhold, queue, sendPrompt, runBash, autoContinue, compactArchive, briefDropped, briefFailed, updateDiscussion, endDiscussion, cancelDiscussionSend, discussionSendTaken, dropDiscussionItem, outcomeDropped, startOutcome, startBrief, dropQueuedBrief, asideOf, settings, saveSettings, orchestration, deleteSessionById, appSettings, broadcast, broadcastSettings, clock, perfMon, logEpoch, media, checkArtifact, readArtifactPiece, scratchpadRoot, within, transcripts, transcriptCwd, sessionCwd, projectsDir, port } = ctx;
   const unsubscribes = new Map<string, () => void>();
   /** This connection's session feeds: events go to the socket while its buffer allows, else from the log later (feed.ts). */
   const feeds = createFeeds(conn.ws, (e) => conn.send(e));
@@ -66,6 +66,10 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
   };
 
   const create = async (msg: Msg<"session.create">, r: Respond) => {
+    // The Assistant's folder (docs/spec.md "Assistant"): created on first use, so the first session of a fresh install finds it.
+    if (typeof msg.cwd === "string" && isAbsolute(msg.cwd) && resolve(msg.cwd) === resolve(assistantDir)) mkdirSync(join(assistantDir, "notes"), { recursive: true });
+    const assistant = typeof msg.cwd === "string" && isAssistantDir(msg.cwd);
+    if (assistant && msg.engine !== undefined && msg.engine !== "claude") return r.fail("assistant_engine", "The Assistant runs on the Claude engine only");
     if (typeof msg.cwd === "string" && refused(msg.cwd)) return r.fail("cwd_not_allowed", `outside the allowlisted roots: ${msg.cwd}`);
     if (typeof msg.cwd !== "string" || !existsSync(msg.cwd) || !statSync(msg.cwd).isDirectory())
       return r.fail("bad_cwd", `not a directory: ${msg.cwd}`);
@@ -100,6 +104,12 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     // A removal may have started during the awaits: no live session in a deleted directory.
     if (!s) return r.fail("worktree_removing", "This worktree is being removed");
     if (draft) remember(firstSend.byDraft, draft, s.id);
+    if (assistant) {
+      // No await since the create: the next session.list already has the link. Its folder keeps no engine or last-used choice (it is no Project).
+      saveSettings(() => settings.set(s!.id, { assistant: true as const }));
+      broadcast({ type: "sessions.changed" });
+      return r.reply({ session: { ...s.info(), assistant: true } });
+    }
     rememberEngine(catalogue.engine.name, cwd);
     // On a Side the Hub records it (sides.ts `onCreated`): the web reads the Hub's settings only.
     if (!conn.fromHub) rememberLastUsed(LOCAL_SIDE, cwd, catalogue.engine.name, msg.model, msg.effort);
@@ -977,6 +987,8 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     "session.rewindPreview": rewind,
     "session.rewind": rewind,
     "sessions.search": search,
+    // The access slice (docs/spec.md "Assistant") settles an `access_request` card here.
+    "assistant.access": async (_msg: Msg<"assistant.access">, r: Respond) => r.fail("unsupported", "assistant access requests are not available yet"),
   } satisfies Handlers<SessionsTypes>;
   return {
     handlers,

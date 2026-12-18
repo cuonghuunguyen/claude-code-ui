@@ -166,6 +166,8 @@ export type Part = { parentId?: string } & (
       closed?: "moved" | "elsewhere";
     }
   /** `working`: only with `idle`; a background task (subagent run, background shell) of the session's own query still runs (Session.working()). */
+  /** Assistant `request_access`: a card in the Assistant session the user approves or denies (`assistant.access`). `settled` once answered; `approved` then tells which. */
+  | { type: "access_request"; id: string; project: string; cwd: string; level: "full" | "status"; reason: string; settled?: boolean; approved?: boolean }
   | { type: "session_state"; id: string; state: SessionState; working?: true; /** The idle that ends a keep-warm tick turn (the daemon's own): it makes no session unread and no finished notification. */ keepWarm?: true }
   /** Model switched with session.setModel. `model` is a `ModelInfo.value`; "default" = the SDK default. */
   | { type: "session_model"; id: string; model: string }

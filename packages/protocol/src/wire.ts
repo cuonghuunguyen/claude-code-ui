@@ -87,6 +87,10 @@ export const EFFORTS: Effort[] = ["default", "low", "medium", "high", "xhigh", "
 export const QUICK_COMPACT_OFFER_PERCENT = 70;
 /** Prefix of the user message the daemon sends a coordinator on worker events; the web app shows it as a chip. */
 export const ORCHESTRATION_NOTICE = "[claude-ui orchestration notice]";
+/** Prefix of every prompt the Assistant sends to another session (docs/spec.md "Assistant"); the web app strips it and shows a "from Assistant" caption. */
+export const ASSISTANT_ORIGIN = "[claude-ui from assistant] ";
+/** Prefix of the user message the daemon sends an Assistant session (watch digest, access result); the web app shows it as a chip. */
+export const ASSISTANT_NOTICE = "[claude-ui assistant notice]";
 /** First line prefix of the first message of a quick-compacted session (docs/spec.md "Quick compact"): `[claude-ui quick compact] source=<id>[ summarised]`. */
 export const QUICK_COMPACT_MARKER = "[claude-ui quick compact]";
 /** The source session id and summary flag of a quick-compact digest message; undefined for any other text. */
@@ -125,7 +129,10 @@ export type SessionInfo = {
  * `coordinator`: started as coordinator; `coordinatorId` + `workerName`: a worker's link (sessions.json, survives restarts).
  * `live`: false when the session has no CLI process in this daemon (never prompted, `worker_close`, idle close, CLI ended, not loaded); absent while one runs (and from older daemons).
  */
-export type SessionListItem = SessionInfo & { title: string; lastActivity: number; archived: boolean; transcript: boolean; coordinator?: true; coordinatorId?: string; workerName?: string; live?: false };
+export type SessionListItem = SessionInfo & { title: string; lastActivity: number; archived: boolean; transcript: boolean; coordinator?: true; coordinatorId?: string; workerName?: string; live?: false;
+  /** An Assistant session (docs/spec.md "Assistant"): its cwd is the daemon's assistant folder, never a Project. */ assistant?: true;
+  /** The session was started or driven by an Assistant session. */ origin?: "assistant";
+  /** The Assistant session that watches this session. */ watchedBy?: string };
 export type FsEntry = { name: string; path: string; isDir: boolean };
 
 /**
@@ -301,6 +308,8 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "session.archive"; sessionId: string; archived: boolean }
   /** Removes the transcript. Refused while a turn runs or input is pending: stop it first. */
   | { type: "session.delete"; sessionId: string }
+  /** Assistant: the user's answer to an `access_request` part of the Assistant session `sessionId`. Handler: access slice. */
+  | { type: "assistant.access"; sessionId: string; requestId: string; approve: boolean }
   /** Web app Close worker (docs/spec.md "Orchestration"): as `worker_close` for the worker's own coordinator. Reply `{}`; errors not_worker, unknown_worker, unknown_session, held_elsewhere, stop_timeout, has_workers. */
   | { type: "worker.close"; sessionId: string }
   /** /btw (docs/spec.md "Aside"): forks the session into an Aside and sends `text` there. Reply AsideOpenResult; errors bad_prompt, unknown_session, aside_unavailable, aside_failed. */
@@ -656,6 +665,8 @@ export type ServerMessage =
   | { type: "fs.changed"; path: string; mtime: number }
   /** Sent to every connection after a rename, archive, delete, project open or project remove, worktree create or remove: refetch `session.list`. `deleted`: drop that session. */
   | { type: "sessions.changed"; deleted?: string }
+  /** Assistant `ui_open`: the web app opens that place. Handler: help slice. */
+  | { type: "assistant.open"; target: { kind: "settings"; section?: string } | { kind: "session"; sessionId: string } | { kind: "focus" } | { kind: "projectSettings"; project: string } }
   /** One session's hits of a running `sessions.search`; `reqId` is the search request's. */
   | ({ type: "sessions.search.result"; reqId: string } & SessionSearchHits)
   /** Progress of a running `project.clone` (`reqId` is the clone request's): `line` is git's last progress line, `phase` and `percent` when it names them. At most 5 per second. */
@@ -777,6 +788,8 @@ export type SessionIdsResult = { ids: string[] };
  */
 export type ListResult = {
   sessions: SessionListItem[];
+  /** The Assistant's folder (docs/spec.md "Assistant"): `session.create` with this cwd makes an Assistant session. Absent: an older daemon. */
+  assistant?: { cwd: string };
   projects: string[];
   recentProjects: RecentProject[];
   permissionModes: PermissionMode[];
@@ -1252,6 +1265,8 @@ export type ProjectOverrides = {
   commitMessage?: { engine?: Engine; model?: string; openCodeModel?: string };
   history?: { enabled?: boolean };
   jira?: { url?: string; email?: string; jql?: string; template?: string };
+  /** What the Assistant may read of this Project (docs/spec.md "Assistant"); unset: Full, or Status when the Project's Claude account differs from the Assistant's. */
+  assistantAccess?: "full" | "status" | "none";
 };
 /** A Project as `projects.overrides` keys it: its Side id and its own folder (never a Worktree path). */
 export type ProjectRef = { side: string; cwd: string };

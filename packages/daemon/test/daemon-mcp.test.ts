@@ -38,6 +38,16 @@ describe("createDaemonMcp", () => {
     expect(servers[DAEMON_SERVER]!.type).toBe("sdk");
     expect(mcp.mcpServerFor("s")).toBeDefined();
   });
+  it("a server name other than claude-ui keys the server, the policy and the card only on that name (Assistant)", async () => {
+    const mcp = createDaemonMcp({ name: "assistant", groups: [group()], session: () => ({ cwd: "/p" }) });
+    expect(Object.keys(mcp.mcpServers("s")!)).toEqual(["assistant"]);
+    const own = { name: "assistant", source: "sdk" };
+    expect(mcp.toolPolicy("mcp__assistant__demo_read", own)).toBe("allow");
+    expect(mcp.toolPolicy("mcp__assistant__demo_run", own)).toBeUndefined();
+    expect(mcp.toolPolicy("mcp__claude-ui__demo_read", SDK)).toBeUndefined();
+    expect(mcp.toolPolicy("mcp__assistant__demo_read", { name: "assistant", source: "user" })).toBeUndefined();
+    expect(await mcp.permissionCard("s", "mcp__assistant__demo_run", { what: "x" }, own)).toEqual({ input: { what: "x" }, title: "Run x" });
+  });
   it("a group with engines [claude] and no tools is in the Claude server only; the OpenCode route skips it (GH-718)", async () => {
     const only = group({ id: "fork", instructions: "Fork rules.", tools: [], engines: ["claude"] });
     const instructions = async (server: { connect: (t: never) => Promise<void> }) => {

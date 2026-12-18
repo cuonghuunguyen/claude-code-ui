@@ -1,7 +1,7 @@
 // HTTP server for the built web app plus the WebSocket endpoint at /ws.
 import { planDirs } from "./plan-dirs.ts";
 import { localSettingsFiles } from "./local-settings.ts";
-import { closeSync, createReadStream, existsSync, fstatSync, lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, unwatchFile, watchFile, type Stats } from "node:fs";
+import { closeSync, createReadStream, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, unwatchFile, watchFile, type Stats } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { homedir, hostname as osHostname, tmpdir } from "node:os";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -71,6 +71,7 @@ import { createFirstSend } from "./first-send.ts";
 import { createUpdater, type Updater } from "./update.ts";
 import { createOrchestration, SERVER as ORCHESTRATION_SERVER, type OrchestrationDeps } from "./orchestration.ts";
 import { createDaemonMcp, DAEMON_SERVER, ToolError } from "./daemon-mcp.ts";
+import { createAssistant } from "./assistant/index.ts";
 import { createAgentTerminals, terminalPort } from "./agent-terminals.ts";
 import { createForkGroups } from "./fork-guidance.ts";
 import { createInlineTask } from "./inline-task.ts";
@@ -240,6 +241,8 @@ async function withParallelCalls(file: string | undefined, messages: SessionMess
 export function createDaemon(opts: {
   /** Hub only: addons and their checkouts (docs/spec.md "Addons"). Unset: addons.* fail addons_unavailable. */
   addonsDir?: string;
+  /** The Assistant's folder (docs/spec.md "Assistant"): the cwd of its sessions, never a Project. main.ts: `<configDir>/assistant`; default `<privateDir>/assistant`, created when first used. */
+  assistantDir?: string;
   /** Directory no Artifact preview (page or supporting file) may read: the daemon's config dir (token, settings). Default configDir(). */
   privateDir?: string;
   /** This daemon's persistent identity for `daemon_hello` (main.ts: `loadDaemonId()`); default a random id per run. */
@@ -439,12 +442,21 @@ export function createDaemon(opts: {
       track(heir);
       // Workers, queued events and the server's binding follow the live query (orchestration "/clear").
       orchestration.handOver(from.id, heir.id);
+      // An Assistant session stays one after /clear: the heir takes the link fields (it keeps its watches and its origin).
+      const link = settings.get(from.id);
+      if (link?.assistant || link?.assistantId || link?.watchedBy) saveSettings(() => settings.set(heir.id, { ...(link.assistant && { assistant: true as const }), ...(link.assistantId && { assistantId: link.assistantId }), ...(link.watchedBy && { watchedBy: link.watchedBy }) }));
       // GH-851: so are the coordinator's open questions (stored under the new id: a restart restores them there).
       from.handDetachedTo(heir);
       broadcast({ type: "sessions.changed" });
     },
     worker: (id: string) => !!settings.get(id)?.coordinatorId,
     mcpServers: (id: string, engine?: "claude" | "opencode") => {
+      // An Assistant session gets its own server, never the orchestration one.
+      if (assistant.isAssistant(id)) {
+        const d = daemonMcp.mcpServers(id, engine);
+        const a = assistant.mcpServers(id);
+        return d || a ? { ...d, ...a } : undefined;
+      }
       const o = orchestration.mcpServers(id);
       const d = daemonMcp.mcpServers(id, engine);
       return o || d ? { ...o, ...d } : undefined;
@@ -452,9 +464,11 @@ export function createDaemon(opts: {
     agent: (id: string) => settings.get(id)?.agent,
     disallowedTools: (id: string) => asideDisallowed(settings.get(id)),
     daemonMcp: { openCodeRules: (name: string, ask: "ask" | "allow" | "deny") => daemonMcp.openCodeRules(name, ask), timeoutMs: () => daemonMcp.timeoutMs() },
-    toolPolicy: (tool: string, mcpServer?: { name: string; source: string }) => orchestration.toolPolicy(tool, mcpServer) ?? daemonMcp.toolPolicy(tool, mcpServer),
+    toolPolicy: (tool: string, mcpServer?: { name: string; source: string }) => assistant.toolPolicy(tool, mcpServer) ?? orchestration.toolPolicy(tool, mcpServer) ?? daemonMcp.toolPolicy(tool, mcpServer),
+    settingSources: (id: string) => (assistant.isAssistant(id) ? (["user"] as ("user" | "project" | "local")[]) : undefined),
+    promptContext: (id: string) => (assistant.isAssistant(id) ? () => assistant.notesContext(id) : undefined),
     preflight: (id: string, tool: string, input: Record<string, unknown>, mcp?: { name: string; source: string }) => orchestration.preflight(id, tool, input, mcp),
-    permissionCard: (id: string, tool: string, input: Record<string, unknown>, mcp?: { name: string; source: string }) => orchestration.permissionCard(id, tool, input, mcp) ?? daemonMcp.permissionCard(id, tool, input, mcp),
+    permissionCard: (id: string, tool: string, input: Record<string, unknown>, mcp?: { name: string; source: string }) => assistant.permissionCard(id, tool, input, mcp) ?? orchestration.permissionCard(id, tool, input, mcp) ?? daemonMcp.permissionCard(id, tool, input, mcp),
   });
   const restoring = new Map<string, Promise<Session | undefined>>();
   // Sessions whose delete is in progress (session.delete).
@@ -744,10 +758,17 @@ export function createDaemon(opts: {
   const inside = (p: string) => inRoots(real(p) ?? p);
   /** A repository (top, git dirs: GH-290) that is not entirely inside the roots: no git request may read it. */
   const gitOutside = (cwd: string) => gitEscapes(cwd, inside);
+  /** The Assistant's folder (opts.assistantDir): exactly this folder passes `allowed`, nothing below it and nothing above it (the config dir holds the token). */
+  const assistantDir = opts.assistantDir ?? join(opts.privateDir ?? configDir(), "assistant");
+  if (opts.assistantDir) mkdirSync(join(assistantDir, "notes"), { recursive: true });
+  const isAssistantDir = (p: string) => {
+    const dir = real(assistantDir);
+    return dir !== undefined && real(p) === dir;
+  };
   /** The canonical path when it is an existing path inside a root. */
   const allowed = (path: unknown) => {
     const p = typeof path === "string" && isAbsolute(path) && !refused(path) ? real(path) : undefined;
-    return p && inRoots(p) ? p : undefined;
+    return p && (inRoots(p) || isAssistantDir(p)) ? p : undefined;
   };
 
   /**
@@ -801,7 +822,7 @@ export function createDaemon(opts: {
    * other clients refresh their list. A failed write is only logged: the session works.
    */
   function addProject(cwd: string) {
-    if (projects.has(cwd) || worktreePaths.has(cwd) || ofAddedRepository(cwd)) return;
+    if (isAssistantDir(cwd) || projects.has(cwd) || worktreePaths.has(cwd) || ofAddedRepository(cwd)) return;
     try {
       projects.open(cwd);
       broadcast({ type: "sessions.changed" });
@@ -1742,6 +1763,41 @@ export function createDaemon(opts: {
       }),
     ],
   );
+  /** The Assistant (assistant/index.ts): its sessions' own MCP server, user settings scope and notes; its tool slices read `deps`. */
+  const assistant = createAssistant({
+    assistantDir,
+    session: (id) => {
+      const s = sessions.get(id);
+      return s && { cwd: s.cwd };
+    },
+    sessions,
+    find: findSession,
+    locate,
+    list,
+    links: settings,
+    appSettings,
+    projects,
+    worktreesOf: projectWorktrees,
+    allowed: (p) => allowed(p),
+    real,
+    sideOf: (path) => {
+      const id = opts.sides?.pathSide(path);
+      return id && id !== LOCAL_SIDE ? opts.sides!.list().find((x) => x.id === id)?.label ?? id : undefined;
+    },
+    broadcast,
+    sendPrompt,
+    catalogues,
+    deleteSessionById,
+    createIn,
+    removeIn,
+    addons,
+    plugins,
+    config,
+    sides: opts.sides,
+    plans: (cwd) => plans.ensure(accountKeyOf(cwd)),
+    buildInfo: opts.buildInfo,
+    transcripts,
+  });
   /** Requests only one Engine answers, by message type. */
   const engineRequests = new Map<string, EngineRequest>(catalogues.all.flatMap((c) => Object.entries(c.requests ?? {}) as [string, EngineRequest][]));
 
@@ -1781,7 +1837,13 @@ export function createDaemon(opts: {
         const coordinators = new Set([...linked.values()].flatMap((l) => (l.coordinatorId && l.name ? [l.coordinatorId] : [])));
         const links = (id: string) => {
           const l = linked.get(id);
-          return { ...(coordinators.has(id) && { coordinator: true as const }), ...(l?.coordinatorId && l.name && { coordinatorId: l.coordinatorId, workerName: l.name }) };
+          return {
+            ...(coordinators.has(id) && { coordinator: true as const }),
+            ...(l?.coordinatorId && l.name && { coordinatorId: l.coordinatorId, workerName: l.name }),
+            ...(l?.assistant && { assistant: true as const }),
+            ...(l?.assistantId && { origin: "assistant" as const }),
+            ...(l?.watchedBy && { watchedBy: l.watchedBy }),
+          };
         };
         return { linked, links };
       })());
@@ -1802,7 +1864,7 @@ export function createDaemon(opts: {
     if (!projects.seeded)
       try {
         const saved = new Set(settings.ids());
-        projects.seed(listed.filter((s) => saved.has(s.id)));
+        projects.seed(listed.filter((s) => saved.has(s.id) && !isAssistantDir(s.cwd)));
       } catch (err) {
         // In memory it holds; the next start seeds again.
         console.error("saving projects failed:", err);
@@ -1839,11 +1901,13 @@ export function createDaemon(opts: {
     // Entries of sessions deleted outside this daemon (CLI, file removed): no stored data and not live (session-settings.ts prune).
     // Each Engine keeps the entries of what it listed, or of what it did not ask about.
     saveSettings(() => settings.prune((id) => sessions.has(id) || lists.some((l) => l.keep(id))));
-    const topIds = new Set(all2.filter((s) => shown.has(trim(s.cwd))).map((s) => s.id));
+    // Assistant sessions list whatever the Project list (the folder is no Project).
+    const topIds = new Set(all2.filter((s) => shown.has(trim(s.cwd)) || s.assistant).map((s) => s.id));
     return {
       engines: catalogues.all.map((c) => c.entry()),
       projects: open,
-      recentProjects: projects.recent(listed).filter((r) => !shown.has(r.cwd)),
+      recentProjects: projects.recent(listed.filter((s) => !s.assistant && !isAssistantDir(s.cwd))).filter((r) => !shown.has(r.cwd)),
+      assistant: { cwd: assistantDir },
       worktrees,
       origins,
       // A worker of a listed coordinator shows under it, also when the user removed the worker's project.
@@ -2547,6 +2611,8 @@ export function createDaemon(opts: {
     startBrief,
     dropQueuedBrief,
     asideOf,
+    assistantDir,
+    isAssistantDir,
     settings,
     saveSettings,
     orchestration,

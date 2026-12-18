@@ -664,6 +664,7 @@ export class ClaudeSession implements EngineSession {
     this.ambientTasks.clear();
     const up = this.opts.uploadDir?.(this.id);
     const agent = this.opts.agent?.(this.id);
+    const promptContext = this.opts.promptContext?.(this.id);
     // A worker's Bash starts in its cwd every time (`cd` does not carry over), so a read-only git command is judged by that cwd.
     this.bashPinned = !!this.opts.worker?.(this.id);
     const dirs = this.workingDirs(up);
@@ -695,7 +696,8 @@ export class ClaudeSession implements EngineSession {
         includeHookEvents: true,
         promptSuggestions: this.opts.promptSuggestions?.(),
         ...(plugins.length && { plugins }),
-        settingSources: SETTING_SOURCES,
+        // Assistant sessions read the user scope only (assistant/index.ts).
+        settingSources: this.opts.settingSources?.(this.id) ?? SETTING_SOURCES,
         // Thinking text is omitted by default; summaries feed the thinking parts.
         extraArgs: { "thinking-display": "summarized", "replay-user-messages": null, ...(this.opts.chrome?.() && !this.bashPinned && { chrome: null }) },
         // Subagent text and thinking too, not only its tool calls: the UI shows the nested transcript.
@@ -714,7 +716,11 @@ export class ClaudeSession implements EngineSession {
         },
         canUseTool: (tool, input, o) => owner.run.canUseTool(tool, input, o),
         // Allow and retry (GH-711): the one-shot approval of a call auto mode denied; returns {} for every other call.
-        hooks: { PreToolUse: [{ hooks: [(input) => owner.run.preToolUse(input)] }] },
+        hooks: {
+          PreToolUse: [{ hooks: [(input) => owner.run.preToolUse(input)] }],
+          // Assistant notes (assistant/notes.ts): added to the model's context at each prompt, not recorded in the user's message.
+          ...(promptContext && { UserPromptSubmit: [{ hooks: [async () => { const c = promptContext(); return c ? { hookSpecificOutput: { hookEventName: "UserPromptSubmit" as const, additionalContext: c } } : {}; }] }] }),
+        },
         mcpServers: this.opts.mcpServers?.(this.id),
         ...(agent && { agent }),
         // E2E harness only: a fake CLI (packages/e2e/support/fake-claude-cli.mjs) for what the real one does only sometimes, e.g. a prompt suggestion.

@@ -34,6 +34,12 @@ export type Link = { coordinatorId?: string; name?: string; cwd?: string; port?:
   keepOpen?: true;
   /** GH-851: a coordinator's open detached questions (question parts): restored as open cards after a daemon restart, dropped once the answer is delivered. */
   questions?: StoredQuestion[];
+  /** Assistant (docs/spec.md "Assistant"): this session is an Assistant session (its cwd is the assistant folder). */
+  assistant?: true;
+  /** Assistant: the Assistant session that started or sent to this session; its prompts carry ASSISTANT_ORIGIN. */
+  assistantId?: string;
+  /** Assistant: the Assistant session that watches this session (one at a time; a new watch replaces it). */
+  watchedBy?: string;
 };
 /** `claimedBy` (GH-1077): the daemon delivering the answer; another daemon neither answers nor restores the question while that claim holds (`claimLive`). */
 export type StoredQuestion = Extract<Part, { type: "question" }> & { claimedBy?: QuestionClaim };
