@@ -357,6 +357,7 @@ export function createWatch(deps: AssistantDeps, access: Pick<Access, "levelOf" 
         queues.set(me, q.filter((e) => !match(e)));
         if (events.length || a.timeoutMs === 0) return { events: await withTitles(events) };
         const got = await new Promise<{ events: Queued[] }>((resolve, reject) => {
+          if (ctx.signal?.aborted) return reject(new ToolError("session_wait was cancelled."));
           const w: Waiter = {
             assistant: me,
             match,
@@ -369,7 +370,6 @@ export function createWatch(deps: AssistantDeps, access: Pick<Access, "levelOf" 
             },
           };
           const timeout = setTimeout(() => w.done({ events: [] }), a.timeoutMs ?? WATCH_LIMITS.defaultWaitMs);
-          if (ctx.signal?.aborted) return queueMicrotask(() => w.done(new ToolError("session_wait was cancelled.")));
           const abort = () => w.done(new ToolError("session_wait was cancelled."));
           ctx.signal?.addEventListener("abort", abort, { once: true });
           waiters.add(w);

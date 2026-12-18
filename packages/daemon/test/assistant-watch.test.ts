@@ -285,6 +285,14 @@ describe("session_wait", () => {
     watch.shutdown();
   });
 
+  it("a call that was cancelled before it started waiting fails at once", async () => {
+    const { watch, call } = setup();
+    const c = new AbortController();
+    c.abort();
+    await expect(call("session_wait", { timeoutMs: 60_000 }, { signal: c.signal })).rejects.toThrow("cancelled");
+    watch.shutdown();
+  });
+
   it("ends a waiting call with a tool error on shutdown", async () => {
     const { watch, call } = setup();
     const waiting = call("session_wait", { timeoutMs: 60_000 });
