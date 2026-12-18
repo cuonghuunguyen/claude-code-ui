@@ -23,10 +23,11 @@ const real = (p: string) => {
   }
 };
 
-function setup() {
+function setup(listed: (root: string) => string[] = () => []) {
   const root = tmp("asst-access-root-");
   const appSettings = createSettings();
-  const access = createAccess({ allowed: (p) => (String(p).startsWith(root) || p === ASSISTANT ? String(p) : undefined), sideOf: () => undefined, real, appSettings });
+  const projects = { list: () => listed(root) } as never;
+  const access = createAccess({ allowed: (p) => (String(p).startsWith(root) || p === ASSISTANT ? String(p) : undefined), sideOf: () => undefined, real, appSettings, projects });
   return { root, appSettings, access };
 }
 const repo = (root: string, name: string) => {
@@ -72,6 +73,22 @@ describe("access to a Project", () => {
     expect(access.levelOf(target)).toBe("none");
   });
 
+  it("a folder inside a Project or a worktree has its Project's access; a nested Project never takes its parent's", () => {
+    const { root, appSettings, access } = setup((r) => [join(r, "mono"), join(r, "mono", "inner")]);
+    const mono = repo(root, "mono");
+    const inner = join(mono, "inner");
+    mkdirSync(join(inner, "src"), { recursive: true });
+    mkdirSync(join(mono, "packages", "web"), { recursive: true });
+    appSettings.setProject(LOCAL_SIDE, mono, { assistantAccess: "full" });
+    expect(access.levelOf(join(mono, "packages", "web"))).toBe("full");
+    expect(access.levelOf(inner)).toBe("none");
+    expect(access.levelOf(join(inner, "src"))).toBe("none");
+    const wt = join(root, "mono-feature");
+    execFileSync("git", ["worktree", "add", "-q", "-b", "feature", wt], { cwd: mono });
+    mkdirSync(join(wt, "packages"), { recursive: true });
+    expect(access.levelOf(join(wt, "packages"))).toBe("full");
+  });
+
   it("settings refuse a value that is not full or none; a stored legacy status reads as none and keeps the other overrides", () => {
     const { appSettings } = setup();
     expect(() => appSettings.setProject(LOCAL_SIDE, "/x", { assistantAccess: "status" as never })).toThrow();
@@ -98,6 +115,7 @@ describe("request_access", () => {
       find: async () => undefined,
       list: async () => ({ projects: [symlink] }),
       real,
+      sideOf: () => undefined,
       broadcastSettings: vi.fn(),
       sendPrompt: async (_s: unknown, text: string) => (prompts.push(text), undefined),
     } as unknown as AssistantDeps;

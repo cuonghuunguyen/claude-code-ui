@@ -38,7 +38,6 @@ export const observeTools: AssistantToolSet = (deps, access) => {
       path: norm(path),
       worktrees: (list.worktrees?.[path] ?? []).filter((w) => !w.main && !w.outsideRoots && !w.removing).map((w) => ({ name: basename(w.path), path: norm(w.path), ...(w.branch && { branch: w.branch }) })),
     }));
-    const projects = all;
     /** The Project (and linked worktree) a folder belongs to: the longest match. */
     const scopeOf = (cwd: string): Scope | undefined => {
       const c = norm(cwd);
@@ -49,7 +48,7 @@ export const observeTools: AssistantToolSet = (deps, access) => {
       }
       return best;
     };
-    return { list, projects, scopeOf, levelOf };
+    return { list, projects: all, scopeOf, levelOf };
   }
   type Model = Awaited<ReturnType<typeof model>>;
 

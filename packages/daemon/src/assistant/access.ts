@@ -1,5 +1,6 @@
 // Whether the Assistant has access to a Project (docs/spec.md "Assistant: access"): two levels. A Project has access only when its
 // `assistantAccess` override is `full` (the user switched it, or approved a `request_access` card); every other Project has none.
+import { dirname } from "node:path";
 import { LOCAL_SIDE, type ProjectOverrides } from "@claude-ui/protocol";
 import { ToolError } from "../daemon-mcp.ts";
 import { projectFolderOf } from "../project-overrides.ts";
@@ -7,7 +8,7 @@ import type { AssistantDeps } from "./deps.ts";
 
 export type AccessLevel = "full" | "none";
 
-export function createAccess(deps: Pick<AssistantDeps, "allowed" | "sideOf" | "real" | "appSettings">) {
+export function createAccess(deps: Pick<AssistantDeps, "allowed" | "sideOf" | "real" | "appSettings" | "projects">) {
   type Entries = Record<string, ProjectOverrides>;
   const entries = (): Entries => {
     const m = deps.appSettings.get().projects.overrides;
@@ -30,8 +31,24 @@ export function createAccess(deps: Pick<AssistantDeps, "allowed" | "sideOf" | "r
     return { o: {} };
   };
 
-  /** The level for `cwd` (a Project or one of its worktrees): none unless the Project's stored override says full. */
-  const levelOf = (cwd: string): AccessLevel => (deps.sideOf(cwd) || !deps.allowed(cwd) ? "none" : entryOf(cwd).o.assistantAccess === "full" ? "full" : "none");
+  /** The Project a folder belongs to: walking up from it, the first folder that is an added Project or a linked worktree (then its main checkout); the folder itself when none is. A nested Project stops the walk, so it never takes its parent's access. */
+  const projectOf = (cwd: string): string => {
+    const listed = new Map(deps.projects.list([]).map((p) => [canon(p), p] as const));
+    let dir = canon(cwd);
+    for (let i = 0; i < 64; i++) {
+      const hit = listed.get(dir);
+      if (hit !== undefined) return hit;
+      const main = projectFolderOf(dir);
+      if (main !== dir) return listed.get(canon(main)) ?? main;
+      const up = dirname(dir);
+      if (up === dir) break;
+      dir = up;
+    }
+    return cwd;
+  };
+
+  /** The level for `cwd` (a Project, one of its worktrees or a folder inside them): none unless the stored override of its Project says full. A nested Project is its own: it never takes its parent's access. */
+  const levelOf = (cwd: string): AccessLevel => (deps.sideOf(cwd) || !deps.allowed(cwd) ? "none" : entryOf(projectOf(cwd)).o.assistantAccess === "full" ? "full" : "none");
   /** Throws a ToolError naming request_access unless the Assistant has access to `cwd`. */
   const need = (cwd: string, project = cwd) => {
     if (levelOf(cwd) !== "full") throw new ToolError(`No access to ${project}: call request_access and wait for the user's answer.`);

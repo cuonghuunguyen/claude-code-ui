@@ -23,7 +23,7 @@ function createRequests(deps: AssistantDeps, access: Access) {
     const canon = (p: string) => (deps.real(p) ?? p).replace(/[\\/]+$/, "");
     const named = list.filter((p) => basename(p) === project || canon(p) === canon(project));
     if (named.length > 1) throw new ToolError(`Several projects are named ${project}: give the path (${named.join(", ")})`);
-    if (!named[0]) throw new ToolError("unknown project or session");
+    if (!named[0] || deps.sideOf(named[0])) throw new ToolError("unknown project or session");
     return named[0];
   }
 
