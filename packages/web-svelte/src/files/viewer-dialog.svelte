@@ -17,6 +17,8 @@
     cwd: string;
     view?: SessionView;
     sessionId?: string;
+    /** Changes empty-state text (the New session tab). */
+    emptyText?: string;
     /** `git.repos` of the pane's cwd (App); see ChangesPanel. */
     repos?: RepoList;
     ignoreSubmodules?: boolean;
@@ -29,7 +31,7 @@
     onOpenInTab?: (path: string) => void;
   }
 
-  let { target, opener, client, cwd, view, sessionId, repos, ignoreSubmodules, project, onClose, onOpenInEditor, onOpenInTab }: Props = $props();
+  let { target, opener, client, cwd, view, sessionId, emptyText, repos, ignoreSubmodules, project, onClose, onOpenInEditor, onOpenInTab }: Props = $props();
 
   // Keep the last target while the close transition runs, so the content does not vanish first; same for the opener (App clears it with the target).
   let last: PopupTarget | undefined;
@@ -61,7 +63,7 @@
       class="fixed inset-0 z-50 m-auto flex h-[min(100dvh-32px,90dvh)] w-[min(100vw-32px,1200px)] flex-col overflow-hidden rounded-2xl border bg-card text-foreground shadow-floating outline-none max-sm:h-dvh max-sm:w-full max-sm:rounded-none"
     >
       {#if shown}
-        <Content target={shown} {client} {cwd} {view} {sessionId} {repos} {ignoreSubmodules} {project} {onOpenInEditor} {onOpenInTab} />
+        <Content target={shown} {client} {cwd} {view} {sessionId} {emptyText} {repos} {ignoreSubmodules} {project} {onOpenInEditor} {onOpenInTab} />
       {/if}
     </DialogPopup>
   </DialogPortal>

@@ -61,7 +61,7 @@ export function createPopups(app: App): PopupsSlice {
   };
   /** The dock pane `p` of the current session is shown in a popup. */
   const poppedPane = (p: PaneId) => {
-    const owner = app.panels.paneOwner;
+    const owner = app.panels.paneOwnerOf(p);
     return (mainPage || docksPage) && !!owner && isPopped(refOf({ kind: p, owner }));
   };
   const supported = () => (mainPage || docksPage) && app.ui.wide(768);
@@ -136,7 +136,7 @@ export function createPopups(app: App): PopupsSlice {
 
   /** The pane kind `p` of the current session in its popup (a Popup window home, a dock's button). */
   function openKind(p: PaneId, from?: PopupFrom, at?: { x: number; y: number }): boolean {
-    const owner = app.panels.paneOwner;
+    const owner = app.panels.paneOwnerOf(p);
     if (!owner) return (app.ui.setToast(t("app.main.openSessionToShow", { pane: p })), false);
     return open(refOf({ kind: p as never, owner }), from ?? (defaultArea(p) as DockArea), { at });
   }

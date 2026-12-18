@@ -5,7 +5,7 @@
   import { paneLabel, type PaneId } from "@web/layout.ts";
   import { inDir } from "@web/paths.ts";
   import { projectOf } from "@web/sessions.ts";
-  import { NEW_TAB } from "@web/tabs.ts";
+  import { NEW_TAB, isAssistantCwd } from "@web/tabs.ts";
   import { EMPTY_VIEW } from "@web/app-shell.ts";
   import AddonFrame from "@/markdown/addon-frame.svelte";
   import PaneFallback from "@/components/app/lazy-dialog-pane-fallback.svelte";
@@ -50,7 +50,7 @@
           openPath={pn.openFile?.path}
           openLine={pn.openFile?.line}
           openFocus={pn.openFile?.focus}
-          onOpenTab={(path: string) => app.paneTab.openFileTab(path)}
+          onOpenTab={pn.paneOwner ? (path: string) => app.paneTab.openFileTab(path) : undefined}
           onItem={(path: string) => app.paneTab.focusFileTab(path)}
           revealPath={pn.treeReveal && inDir(pn.treeReveal.path, tgt.cwd) ? pn.treeReveal : undefined}
           onRevealed={() => (pn.treeReveal = undefined)}
@@ -114,6 +114,7 @@
             cwd={tgt.cwd}
             onOpen={changesOpen}
             sessionId={NEW_TAB}
+            onExpand={isAssistantCwd(tgt.cwd) ? undefined : () => (pn.viewer = { target: { kind: "changes" }, sessionId: NEW_TAB, cwd: tgt.cwd, opener: document.activeElement instanceof HTMLElement ? document.activeElement : null })}
             reveal={pn.changesReveal}
             {onSend}
             repos={pn.repoList}

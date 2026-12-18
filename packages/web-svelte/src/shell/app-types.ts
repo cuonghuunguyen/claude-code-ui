@@ -193,7 +193,7 @@ export interface PanelsSlice { // S4, app-panels.svelte.ts
   paneHist: Record<string, Pane[]>; readonly pane: Pane; setPane(p: Pane): void; reveal(p: Pane): void; selectPane(p: Pane): void; switchPane(p: Pane): void;
   readonly narrowPanes: Pane[]; readonly narrowValue: Pane;            // 4474
   panel: boolean; fileTree: boolean; bottomOpen: boolean; bottomMax: boolean; panelWidth: number; terminalHeight: number;
-  readonly panelTarget: PanelTarget | undefined; readonly panelHost: boolean; readonly paneOwner: string | undefined;
+  readonly panelTarget: PanelTarget | undefined; readonly panelHost: boolean; readonly paneOwner: string | undefined; paneOwnerOf(p: PaneId): string | undefined;
   readonly panelView: SessionView | undefined; readonly panelCwd: string | undefined; readonly panelPlan: ReturnType<typeof import("@web/viewer.ts").latestPlan>;
   readonly panelHasArtifacts: boolean; readonly changedPaths: string[]; readonly changeCount: number; listedChanges: { id: string; n: number } | undefined;
   readonly repos: GitRepo[] | null | undefined; readonly repoList: RepoList | undefined; readonly isGit: boolean; readonly treeStamp: string | undefined; readonly gitChecked: string | undefined;

@@ -30,11 +30,14 @@
   /** GH-1243: the pane this area shows, opened in its own Popup window (wide screens only). */
   const shown = $derived(pn.activeOf(area));
   const popped = $derived(!!shown && app.popups.poppedPane(shown));
-  const popRef = $derived(shown && pn.paneOwner ? refOf({ kind: shown as never, owner: pn.paneOwner }) : undefined);
+  const popRef = $derived.by(() => {
+    const owner = shown ? pn.paneOwnerOf(shown) : undefined;
+    return shown && owner ? refOf({ kind: shown as never, owner }) : undefined;
+  });
 </script>
 
 {#snippet popOut()}
-  {#if app.popups.supported && shown && !popped}
+  {#if app.popups.supported && shown && !popped && popRef}
     <IconButton label={t("app.popup.open")} onClick={() => app.popups.openKind(shown, area)} testId="popup-open">
       <SquareArrowOutUpRightIcon />
     </IconButton>

@@ -16,13 +16,13 @@ import { noteRefs } from "@web/git-refs.ts";
 import { PANE_IDS, activePane, areaOf, canMain, isAddonPane, loadLayout, loadPaneTabs, paneLabel, rememberPane, setAddonPaneTitles, withPane, withPanes, type DockArea, type PaneId } from "@web/layout.ts";
 import { canOpenSide, type OpenExternal } from "@web/open-external-menu.ts";
 import { inDir, joinPath } from "@web/paths.ts";
-import { isStandalone, kindOf, refOf } from "@web/pane-ref.ts";
+import { PER_CWD, isStandalone, kindOf, refOf } from "@web/pane-ref.ts";
 import { defaultRepo } from "@web/repos.ts";
 import { repoProjectKey, setRepoChoice, type RepoList } from "@web/repo-choice.ts";
 import { sameList } from "@web/stable.ts";
 import { projectOf } from "@web/sessions.ts";
 import { isSession } from "@web/split.ts";
-import { FOCUS_TAB, NEW_TAB } from "@web/tabs.ts";
+import { FOCUS_TAB, NEW_TAB, isAssistantCwd } from "@web/tabs.ts";
 import { createEditorStore, type EditorStore } from "@web/editor-store.ts";
 import { isFileTarget, latestPlan, type ViewerState } from "@web/viewer.ts";
 import { paneHosts } from "@/chrome/dock-area.ts";
@@ -139,13 +139,27 @@ export function createPanels(app: App): PanelsSlice {
     const last = lastTarget.current;
     return !!target.current || (lgOf() && app.ws.activeId === FOCUS_TAB && !!last);
   });
-  /** Who Files and Git graph tabs open for: the shown session, else (New session, Focus) the session shown last. */
+  /** Who Files, Git graph and Terminal tabs and popups open for: the shown session; on the New session tab a session of its project, never another project's (GH-1278); else (Focus) the owner of the panels shown last. */
   const lastSession = sticky(() => target.current?.sessionId);
+  /** A listed session in folder `cwd`: `prefer` when it is there, else the latest active. None for the Assistant's folder (not a project). */
+  const ownerIn = (cwd: string | undefined, prefer: string | undefined) => {
+    if (!cwd || isAssistantCwd(cwd)) return undefined;
+    if (prefer && app.ws.cwdOfOwner(prefer) === cwd) return prefer;
+    let best: { id: string; lastActivity: number } | undefined;
+    for (const s of app.conn.list) if (s.cwd === cwd && !s.archived && (!best || s.lastActivity > best.lastActivity)) best = s;
+    return best?.id;
+  };
   const paneOwner = $derived.by(() => {
     const last = lastSession.current;
     const id = app.ws.currentId;
-    return isSession(id) ? id : last && app.ws.sessionOf(last) ? last : undefined;
+    if (isSession(id)) return id;
+    if (app.send.draftShown) return ownerIn(app.send.draftProject, last);
+    const t = lastTarget.current;
+    if (t && !t.sessionId) return ownerIn(t.cwd, last);
+    return last && app.ws.sessionOf(last) ? last : undefined;
   });
+  /** The owner a pane `p` opens for (pop-out, its placeholder): on a New session target only the per-folder kinds (Files, Graph, Terminal). */
+  const paneOwnerOf = (p: PaneId) => (panelTarget && !panelTarget.sessionId && !(PER_CWD as readonly string[]).includes(p) ? undefined : paneOwner);
   const panelView = $derived(panelTarget?.sessionId ? app.conn.views[panelTarget.sessionId] : undefined);
   const panelCwd = $derived(panelTarget?.cwd);
   // The changes panel needs the Edit/Write calls of the unloaded region: asked once per session (the cursor moves, aux keeps them).
@@ -462,6 +476,7 @@ export function createPanels(app: App): PanelsSlice {
     get paneOwner() {
       return paneOwner;
     },
+    paneOwnerOf,
     get panelView() {
       return panelView;
     },
