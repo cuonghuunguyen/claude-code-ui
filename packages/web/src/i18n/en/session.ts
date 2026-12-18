@@ -15,6 +15,9 @@ export default {
   "session.asideOverlay.closeLabel": "Close aside",
   "session.asideOverlay.close": "Close",
   // continue-dock.tsx
+  "session.interruptedDock.text": "This turn stopped when Claude UI restarted.",
+  "session.interruptedDock.resume": "Resume",
+  "session.interruptedDock.dismiss": "Dismiss",
   "session.continueDock.text": "Continuing at {time} after the usage limit resets",
   "session.continueDock.cancelLabel": "Cancel automatic continue",
   "session.continueDock.cancel": "Cancel",

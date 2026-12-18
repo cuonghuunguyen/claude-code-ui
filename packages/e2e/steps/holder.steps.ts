@@ -36,3 +36,31 @@ Then("the same CLI process runs the session", async () => {
   expect(before).toBeGreaterThan(0);
   expect((await onlyCli()).pid).toBe(before);
 });
+
+// GH-1287: a quit (SIGTERM, as a launcher script restart) ends the held CLI, so the restarted daemon marks the session interrupted.
+When("the daemon quits and starts again", async ({ page }) => {
+  const run = fakeRun()!;
+  await onlyCli();
+  const status = page.getByTestId("connection-status").first();
+  const lost = expect(status).not.toHaveText(/^\s*connected\s*$/, { timeout: RECONNECT_MS });
+  const [restarted, seen] = await Promise.allSettled([run.daemon.restart(), lost]);
+  if (restarted.status === "rejected") throw restarted.reason;
+  if (seen.status === "rejected") throw seen.reason;
+  await waitConnected(page);
+});
+
+Then("the session shows it was interrupted", async ({ page }) => {
+  await expect(page.getByTestId("interrupted-dock")).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId("interrupted-marker").first()).toBeVisible();
+  await expect(page.getByTestId("interrupted-toast")).toContainText(/Interrupted/);
+});
+
+When("I resume the interrupted session from the toast", async ({ page }) => {
+  await page.getByTestId("interrupted-row-resume").first().click();
+});
+
+Then("no session shows it was interrupted", async ({ page }) => {
+  await expect(page.getByTestId("interrupted-dock")).toHaveCount(0, { timeout: 15_000 });
+  await expect(page.getByTestId("interrupted-marker")).toHaveCount(0);
+  await expect(page.getByTestId("interrupted-toast")).toHaveCount(0);
+});

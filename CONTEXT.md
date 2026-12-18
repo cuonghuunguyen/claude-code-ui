@@ -80,6 +80,10 @@ A session tab shown in the side or bottom panel instead of the tabs bar (wide sc
 The tabs of this browser window with their order, pins, split, Docked sessions, closed-tab stack and active tab, and the rules between them (`workspace-layout.ts`).
 _Avoid_: layout alone (Layout = kind homes, `claude-ui.layout`)
 
+**Interrupted turn**:
+A turn that ended because its Daemon quit or was killed together with the CLI (not a held CLI). The Session shows it until the next turn or a dismiss, and offers Resume.
+_Avoid_: crashed session, lost turn
+
 **Idle close**:
 The daemon ends the CLI process of an idle session no tab holds after a set time; the Session and its history stay and the next prompt resumes it.
 

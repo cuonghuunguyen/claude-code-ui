@@ -132,7 +132,9 @@ export type SessionInfo = {
 export type SessionListItem = SessionInfo & { title: string; lastActivity: number; archived: boolean; transcript: boolean; coordinator?: true; coordinatorId?: string; workerName?: string; live?: false;
   /** An Assistant session (docs/spec.md "Assistant"): its cwd is the daemon's assistant folder, never a Project. */ assistant?: true;
   /** The session was started or driven by an Assistant session. */ origin?: "assistant";
-  /** The Assistant session that watches this session. */ watchedBy?: string };
+  /** The Assistant session that watches this session. */ watchedBy?: string;
+  /** GH-1287: the session's turn ended with its daemon (quit, restart by a script): when that daemon found it (ms). Cleared by the next turn or session.clearInterrupted. */
+  interrupted?: number };
 export type FsEntry = { name: string; path: string; isDir: boolean };
 
 /**
@@ -205,6 +207,8 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "session.interrupt"; sessionId: string }
   /** Drops the session's scheduled continue (auto_continue); reply `{}`, also when none was scheduled. */
   | { type: "session.cancelContinue"; sessionId: string }
+  /** GH-1287: removes the session's interrupted mark; reply {}. Never restores a session. */
+  | { type: "session.clearInterrupted"; sessionId: string }
   /** Queues a message: sent as a prompt when the session is next idle (docs/spec.md "Queued messages"). Reply `{ itemId }`; errors bad_prompt, bad_images, queue_full, session_not_live. */
   | { type: "session.enqueue"; sessionId: string; text: string; images?: string[] }
   /** Removes a queued message (Delete, Edit); reply `{ text, images, bash? }`; error unknown_item. */

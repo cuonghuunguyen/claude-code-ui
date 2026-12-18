@@ -51,6 +51,7 @@ import { createPromptQueue } from "./prompt-queue.ts";
 import { briefPrompt, find as findMark } from "./back-marks.ts";
 import { announceText, changedSinceSent, includable, outcomePrompt, updateText } from "./discussions.ts";
 import { createBackReminders, TICK_MS as BACK_TICK_MS, type Due } from "./back-reminders.ts";
+import { createTurnMarks } from "./turn-marks.ts";
 import { CONTINUE_GAP_MS, CONTINUE_PROMPT, createAutoContinue } from "./auto-continue.ts";
 import { createCompactArchive } from "./compact-archive.ts";
 import { listModels, queuedQuery, type QuestionStore, Session, type SessionSettings, type Transcript } from "./session.ts";
@@ -308,6 +309,8 @@ export function createDaemon(opts: {
   idleCloseMs?: number;
   /** The CLI holder (docs/spec.md "CLI holder"): Claude CLIs outlive a daemon restart; at start the daemon reattaches to the ones it keeps. */
   holder?: HolderClient;
+  /** Test override: whether a busy claim's daemon still runs (turn-marks.ts). */
+  turnLive?: (c: { pid: number; at: number } | undefined) => boolean;
   /** Longest wait for one media piece from a side before its GET is cut (default 30 s; tests shorten it). */
   sideCallTimeoutMs?: number;
   /** WSL distros and Docker containers this daemon routes to (sides.ts). */
@@ -402,6 +405,7 @@ export function createDaemon(opts: {
       return undefined;
     }
   };
+  const turnMarks = createTurnMarks({ settings, save: saveSettings, live: opts.turnLive });
   const sessionOpts = (initial: Partial<SessionSettings>) => ({
     ...initial,
     holder: opts.holder,
@@ -420,6 +424,9 @@ export function createDaemon(opts: {
       queue.hold(id, at ? at + (opts.autoContinue?.graceMs ?? RESET_GRACE_MS) + (opts.autoContinue?.gapMs ?? CONTINUE_GAP_MS) : undefined);
     },
     onTurnEnded: (id: string) => autoContinue.turnEnded(id),
+    onBusyChange: (id: string, busy: boolean) => {
+      if (turnMarks.busy(id, busy)) broadcast({ type: "sessions.changed" });
+    },
     allowBypass: opts.allowBypass,
     onFileEdit: (path: string, original: string) => localHistory.before(path, "agent", original),
     // `live` of the session list changed (CLI started or dropped).
@@ -1874,6 +1881,7 @@ export function createDaemon(opts: {
             ...(l?.assistant && { assistant: true as const }),
             ...(l?.assistantId && { origin: "assistant" as const }),
             ...(l?.watchedBy && { watchedBy: l.watchedBy }),
+            ...(l?.interrupted && { interrupted: l.interrupted }),
           };
         };
         return { linked, links };
@@ -2695,6 +2703,7 @@ export function createDaemon(opts: {
     warmCommit,
     catalogues,
     autoContinue,
+    turnMarks,
     compactArchive,
     sessions,
     assistant,
@@ -2855,7 +2864,11 @@ export function createDaemon(opts: {
   const virtual = new Set<Conn>();
   const accept = (ws: Conn) => (virtual.add(ws), ws.on("close", () => virtual.delete(ws)), void wss.emit("connection", ws, undefined));
   // Every CLI a previous daemon left in the holder is reattached now (its turn may still run), not on the first look of a tab.
-  void opts.holder?.left().then((held) => {
+  void (opts.holder ? opts.holder.left() : Promise.resolve([])).then((held) => {
+    // GH-1287: a turn whose daemon is gone and whose CLI the holder does not keep ended with that daemon.
+    const marked = turnMarks.boot(new Set(held.map((e) => e.key)));
+    for (const id of marked) console.log(`session ${id}: its turn ended with the previous daemon; marked interrupted`);
+    if (marked.length) broadcast({ type: "sessions.changed" });
     for (const e of held) void findSession(e.key, true).then((s) => !s && console.error(`session ${e.key}: CLI ${e.pid} in the holder has no session here; the holder ends it after Idle close`));
   });
   // A blocked worker_wait ends with a tool error instead of hanging until the CLI is gone.

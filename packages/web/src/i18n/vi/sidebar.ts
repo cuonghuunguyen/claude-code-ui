@@ -107,6 +107,7 @@ export default {
   "sidebar.removeNamed": "Gỡ {name}",
   "sidebar.worker": "worker",
   "sidebar.unread": "chưa đọc",
+  "sidebar.interrupted": "Bị gián đoạn do khởi động lại",
   "sidebar.branchNamed": "nhánh {branch}",
   "sidebar.close": "Đóng",
   // sidebar-menus.ts / sidebar.tsx menus

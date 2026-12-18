@@ -105,6 +105,7 @@ export default {
   "sidebar.removeNamed": "Remove {name}",
   "sidebar.worker": "worker",
   "sidebar.unread": "unread",
+  "sidebar.interrupted": "Interrupted by a restart",
   "sidebar.branchNamed": "branch {branch}",
   "sidebar.close": "Close",
   // sidebar-menus.ts / sidebar.tsx menus

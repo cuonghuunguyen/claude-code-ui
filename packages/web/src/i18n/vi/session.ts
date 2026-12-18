@@ -17,6 +17,9 @@ export default {
   "session.asideOverlay.closeLabel": "Đóng câu hỏi bên lề",
   "session.asideOverlay.close": "Đóng",
   // continue-dock.tsx
+  "session.interruptedDock.text": "Lượt này đã dừng khi Claude UI khởi động lại.",
+  "session.interruptedDock.resume": "Tiếp tục",
+  "session.interruptedDock.dismiss": "Bỏ qua",
   "session.continueDock.text": "Tiếp tục lúc {time} sau khi giới hạn mức dùng được đặt lại",
   "session.continueDock.cancelLabel": "Hủy tự động tiếp tục",
   "session.continueDock.cancel": "Hủy",
