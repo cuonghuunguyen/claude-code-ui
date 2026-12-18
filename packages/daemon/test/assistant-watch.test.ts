@@ -226,6 +226,36 @@ describe("events", () => {
   });
 });
 
+describe("stale notices", () => {
+  it("does not send a notice whose events a session_wait took while its titles were read", async () => {
+    const { watch, add, turnEnd, call, sent, deps } = setup();
+    const owner = (deps.catalogues as any).ownerOf();
+    const a = add("a", FULL);
+    let release!: () => void;
+    let first = true;
+    owner.title = () => (first ? ((first = false), new Promise<string>((r) => (release = () => r("slow")))) : Promise.resolve("fast"));
+    (deps.catalogues as any).ownerOf = () => owner;
+    turnEnd(a);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect((await call("session_wait", { timeoutMs: 0 })).events).toHaveLength(1);
+    release();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(sent).toEqual([]);
+    watch.shutdown();
+  });
+
+  it("a new watcher takes the session: the old one loses its queued events of it", async () => {
+    const { watch, add, turnEnd, call, links } = setup();
+    const a = add("a", FULL);
+    links["assistant-2"] = { assistant: true };
+    turnEnd(a);
+    await call("watch", { sessionId: "a" }, { sessionId: "assistant-2" });
+    expect(links.a).toMatchObject({ watchedBy: "assistant-2" });
+    expect((await call("session_wait", { timeoutMs: 0 })).events).toEqual([]);
+    watch.shutdown();
+  });
+});
+
 describe("session_wait", () => {
   it("resolves a waiting call at once with the event and sends no notice", async () => {
     const { watch, add, turnEnd, call, sent } = setup();

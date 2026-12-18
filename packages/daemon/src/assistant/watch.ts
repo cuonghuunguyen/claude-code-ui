@@ -283,6 +283,9 @@ export function createWatch(deps: AssistantDeps, access: Pick<Access, "levelOf" 
       permission: "allow",
       run: async (ctx, a) => {
         await watchable(a.sessionId);
+        // The previous watcher no longer hears of this session.
+        const prev = watcherOf(a.sessionId);
+        if (prev && prev !== ctx.sessionId) queues.set(prev, (queues.get(prev) ?? []).filter((e) => e.sessionId !== a.sessionId));
         deps.links.set(a.sessionId, { watchedBy: ctx.sessionId }, ["watchedBy"]);
         deps.broadcast({ type: "sessions.changed" });
         return { sessionId: a.sessionId, watched: true };
@@ -317,12 +320,14 @@ export function createWatch(deps: AssistantDeps, access: Pick<Access, "levelOf" 
       run: async (ctx, a) => {
         const me = ctx.sessionId;
         const mine = new Set(watched(me));
-        const unknown = (a.sessionIds ?? []).filter((id) => !mine.has(id));
+        const unknown = (a.sessionIds ?? []).filter((id: string) => !mine.has(id));
         if (unknown.length) throw new ToolError(`You do not watch ${unknown.join(", ")}.`);
         const match = (e: WatchEvent) => (!a.sessionIds?.length || a.sessionIds.includes(e.sessionId)) && (!a.types?.length || a.types.includes(e.type));
         notified.delete(me);
         renoticed.delete(me);
         clearPending(me);
+        // A notice being built (its titles are read) is stale now: it is not sent.
+        epochs.set(me, (epochs.get(me) ?? 0) + 1);
         const q = queues.get(me) ?? [];
         const events = q.filter(match);
         queues.set(me, q.filter((e) => !match(e)));
