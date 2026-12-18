@@ -1509,6 +1509,76 @@ it("GH-358 Shift+F10 on a worker row focuses the menu's first enabled item", asy
   await closeMenu();
 });
 
+const dots = (el: HTMLElement, title: string) => el.querySelector<HTMLElement>(`[data-testid="session-menu"][aria-label="Actions for ${title}"]`)!;
+
+it("GH-1156 Escape after Shift+F10 on a session row returns the focus to the row", async () => {
+  const { el } = await render({ activeId: null });
+  const r = row(el, "c");
+  r.focus();
+  r.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "F10", shiftKey: true })); await settle();
+  await vi.waitFor(() => expect(squash(document.activeElement?.textContent)).toBe(squash("Rename")));
+  expect(document.activeElement?.getAttribute("role")).toBe("menuitem");
+  await closeMenu();
+  await vi.waitFor(() => expect(document.activeElement).toBe(r));
+});
+
+it("GH-1156 Enter on a session row's actions button opens its menu; Escape returns the focus to the button", async () => {
+  const { el } = await render({ activeId: null });
+  const b = dots(el, "Old idea");
+  expect(b.getAttribute("aria-haspopup")).toBe("menu");
+  expect(b.getAttribute("aria-expanded")).toBe("false");
+  b.focus();
+  b.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "Enter" })); await settle();
+  await vi.waitFor(() => expect(document.querySelector("[role=menu]")).not.toBeNull());
+  expect(b.getAttribute("aria-expanded")).toBe("true");
+  await closeMenu();
+  await vi.waitFor(() => expect(document.activeElement).toBe(b));
+  expect(dots(el, "Old idea")).toBe(b);
+});
+
+it("GH-1156 a long press opens a session row's menu with touch; a short tap does not", async () => {
+  vi.useRealTimers();
+  const { el } = await render({ activeId: null });
+  await longPress(row(el, "c"));
+  expect(document.querySelector("[role=menu]")).not.toBeNull();
+  await closeMenu();
+  await vi.waitFor(() => expect(document.querySelector("[role=menu]")).toBeNull());
+  const a = row(el, "a");
+  for (const type of ["pointerdown", "pointerup"]) a.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerType: "touch", button: 0, clientX: 5, clientY: 5 }));
+  await new Promise((r) => setTimeout(r, 750)); await settle();
+  expect(document.querySelector("[role=menu]")).toBeNull();
+});
+
+// Regression guard of the DOM node count: both menus of a row mount on the first opening event, not with the row.
+// Measured per row (jsdom, TreeWalker SHOW_ALL): 101 nodes before, 49 after.
+it("GH-1156 rows keep their menus unmounted until first opened", { tags: ["regression"] }, async () => {
+  const nodes = (n: Node) => { let c = 0; for (const w = document.createTreeWalker(n, NodeFilter.SHOW_ALL); w.nextNode(); ) c++; return c; };
+  const perRow = async (n: number) => {
+    root?.unmount();
+    const list = Array.from({ length: n }, (_, i) => item(`s${i}`, "/home/u/web", `T${i}`, 1, "idle"));
+    const r = await render({ list, projects: ["/home/u/web"], activeId: null, unread: [] });
+    return { ...r, ul: row(r.el, "s0").closest("ul")!, count: nodes(row(r.el, "s0").closest("ul")!) };
+  };
+  const one = await perRow(1);
+  const five = await perRow(5);
+  expect((five.count - one.count) / 4).toBeLessThanOrEqual(55);
+  const li = row(five.el, "s2").closest("li")!;
+  const ref = row(five.el, "s2");
+  const btn = dots(five.el, "T2");
+  await ctx(ref);
+  expect(document.querySelector("[role=menu]")).not.toBeNull();
+  expect(row(five.el, "s2")).toBe(ref);
+  expect(ref.closest("li")).toBe(li);
+  expect(dots(five.el, "T2")).toBe(btn);
+  await closeMenu();
+  await vi.waitFor(() => expect(document.querySelector("[role=menu]")).toBeNull());
+  await ctx(ref);
+  expect(document.querySelector("[role=menu]")).not.toBeNull();
+  await closeMenu();
+  // A row never opened stays light after another row was opened.
+  expect(nodes(row(five.el, "s0").closest("li")!)).toBeLessThanOrEqual(55);
+});
+
 describe("status of a project's side (GH-458)", () => {
   const web = "/home/u/web";
   const side = (o: object) => ({ id: "wsl:U", label: "WSL: U", state: "off", ...o }) as never;
