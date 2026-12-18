@@ -1,5 +1,5 @@
-// Assistant tools of slice "drive" (docs/spec.md "Assistant: drive"): start, steer and manage sessions of Full-access Projects.
-// Every prompt carries ASSISTANT_ORIGIN and links the target to the Assistant session; content only goes to Full projects.
+// Assistant tools of slice "drive" (docs/spec.md "Assistant: drive"): start, steer and manage sessions of Projects with access.
+// Every prompt carries ASSISTANT_ORIGIN and links the target to the Assistant session; content only goes to projects with access.
 import { existsSync, statSync } from "node:fs";
 import { basename, sep } from "node:path";
 import { z } from "zod";
@@ -24,7 +24,7 @@ export const driveTools: AssistantToolSet = (deps, access) => {
   const within = (dir: string, p: string) => p === dir || p.startsWith(dir + sep) || p.startsWith(`${dir}/`);
   const abs = (p: string) => p.startsWith("/") || /^[A-Za-z]:[\\/]/.test(p);
 
-  /** Every Project of this daemon with its linked worktrees, None ones too: a session of a None Project nested in a Full one must match its own Project (`need` then says unknown), not the parent. */
+  /** Every Project of this daemon with its linked worktrees, ones without access too: a session of a no-access Project nested in one with access must match its own Project (`need` then refuses), not the parent. */
   async function projectsOf(): Promise<Proj[]> {
     const list = await deps.list();
     return list.projects
@@ -44,11 +44,11 @@ export const driveTools: AssistantToolSet = (deps, access) => {
     }
     return best;
   }
-  /** A Full-access folder for `cwd`: throws unknown (None, outside every Project) or the request_access hint (Status). */
+  /** A folder with access for `cwd`: throws unknown (outside every Project) or the request_access hint (no access). */
   async function fullScope(cwd: string) {
     const scope = scopeOf(await projectsOf(), cwd);
     if (!scope) throw new ToolError(UNKNOWN);
-    access.need(scope.dir, "full", scope.project.name);
+    access.need(scope.dir, scope.project.name);
     return scope;
   }
   /** The folder a session_start names: exactly one of project (name or path), worktree (name or path), cwd. */
@@ -56,23 +56,21 @@ export const driveTools: AssistantToolSet = (deps, access) => {
     const given = [a.project, a.worktree, a.cwd].filter((x) => x !== undefined).length;
     if (given !== 1) throw new ToolError("Give exactly one of project, worktree or cwd.");
     const projects = await projectsOf();
-    // Names only among the Projects the Assistant may know.
-    const known = projects.filter((p) => access.levelOf(p.path) !== "none");
     let dir: string;
     if (a.cwd !== undefined) dir = a.cwd;
     else if (a.worktree !== undefined) {
-      const hits = abs(a.worktree) ? [] : known.flatMap((p) => p.worktrees.filter((w) => w.name === a.worktree).map((w) => w.path));
+      const hits = abs(a.worktree) ? [] : projects.flatMap((p) => p.worktrees.filter((w) => w.name === a.worktree).map((w) => w.path));
       if (hits.length > 1) throw new ToolError(`Several worktrees are named ${a.worktree}: give the path.`);
       dir = hits[0] ?? (abs(a.worktree) ? a.worktree : "");
     } else {
-      const named = abs(a.project!) ? [] : known.filter((p) => p.name === a.project);
-      if (named.length > 1) throw new ToolError(`Several projects are named ${a.project}: give the path (${named.filter((p) => access.levelOf(p.path) === "full").map((p) => p.path).join(", ") || "of a project you may use"})`);
+      const named = abs(a.project!) ? [] : projects.filter((p) => p.name === a.project);
+      if (named.length > 1) throw new ToolError(`Several projects are named ${a.project}: give the path (${named.map((p) => p.path).join(", ")})`);
       dir = named[0]?.path ?? (abs(a.project!) ? a.project! : "");
     }
     if (!dir) throw new ToolError(UNKNOWN);
     const scope = scopeOf(projects, dir);
     if (!scope) throw new ToolError(UNKNOWN);
-    access.need(scope.dir, "full", scope.project.name);
+    access.need(scope.dir, scope.project.name);
     if (!existsSync(dir) || !statSync(dir).isDirectory()) throw new ToolError(`Not a folder on this computer: ${dir}`);
     return { cwd: norm(dir), project: scope.project.name };
   }
@@ -163,7 +161,7 @@ export const driveTools: AssistantToolSet = (deps, access) => {
     },
     {
       name: "session_send",
-      description: "Send text to a session of a Full-access project: steers its running turn (`queued: true`), else starts a new turn. The text is marked as coming from you. The user approves this call.",
+      description: "Send text to a session of a project you have access to: steers its running turn (`queued: true`), else starts a new turn. The text is marked as coming from you. The user approves this call.",
       shape: { sessionId: id, text: z.string().min(1).max(100_000) },
       permission: "ask",
       alwaysLoad: true,
@@ -176,7 +174,7 @@ export const driveTools: AssistantToolSet = (deps, access) => {
     },
     {
       name: "session_command",
-      description: "Run a slash command (`/compact`, `/clear`, ...) in a session of a Full-access project. Commands that change the auto mode classifier are refused. The user approves this call.",
+      description: "Run a slash command (`/compact`, `/clear`, ...) in a session of a project you have access to. Commands that change the auto mode classifier are refused. The user approves this call.",
       shape: { sessionId: id, command: z.string().regex(/^\/?[A-Za-z0-9_.:-]{1,100}$/, "command is a slash command name"), args: z.string().max(10_000).optional() },
       permission: "ask",
       title: sendTitle("Run command in"),
@@ -189,7 +187,7 @@ export const driveTools: AssistantToolSet = (deps, access) => {
     },
     {
       name: "session_interrupt",
-      description: "Interrupt the running turn of a session of a Full-access project (its pending requests are cancelled).",
+      description: "Interrupt the running turn of a session of a project you have access to (its pending requests are cancelled).",
       shape: { sessionId: id },
       permission: "allow",
       run: async (_ctx, a: { sessionId: string }) => {
@@ -201,7 +199,7 @@ export const driveTools: AssistantToolSet = (deps, access) => {
     },
     {
       name: "session_close",
-      description: "Close the CLI process of a session of a Full-access project (a running turn is interrupted first). The transcript stays; session_send resumes it.",
+      description: "Close the CLI process of a session of a project you have access to (a running turn is interrupted first). The transcript stays; session_send resumes it.",
       shape: { sessionId: id },
       permission: "allow",
       run: async (_ctx, a: { sessionId: string }) => {
@@ -246,7 +244,7 @@ export const driveTools: AssistantToolSet = (deps, access) => {
     },
     {
       name: "session_fork",
-      description: "Fork a session of a Full-access project into a new session with the same history (Claude engine). The user approves this call.",
+      description: "Fork a session of a project you have access to into a new session with the same history (Claude engine). The user approves this call.",
       shape: { sessionId: id, title: z.string().trim().min(1).max(200).optional() },
       permission: "ask",
       title: async (_c, i) => `Fork "${await titleOf(String(i.sessionId))}"`,
@@ -268,7 +266,7 @@ export const driveTools: AssistantToolSet = (deps, access) => {
     },
     {
       name: "session_rewind",
-      description: "Rewind a session of a Full-access project to a user message (`userMessageId`, a `user_text` part id from session_read): code, conversation or both. The user approves this call.",
+      description: "Rewind a session of a project you have access to to a user message (`userMessageId`, a `user_text` part id from session_read): code, conversation or both. The user approves this call.",
       shape: { sessionId: id, userMessageId: z.string().min(1).max(200), mode: z.enum(REWIND_MODES) },
       permission: "ask",
       title: async (_c, i) => `Rewind "${await titleOf(String(i.sessionId))}" (${String(i.mode)})`,
@@ -287,7 +285,7 @@ export const driveTools: AssistantToolSet = (deps, access) => {
     },
     {
       name: "session_rename",
-      description: "Rename a session of a Full-access project.",
+      description: "Rename a session of a project you have access to.",
       shape: { sessionId: id, title: z.string().trim().min(1).max(200) },
       permission: "allow",
       run: async (_ctx, a: { sessionId: string; title: string }) => {
@@ -303,7 +301,7 @@ export const driveTools: AssistantToolSet = (deps, access) => {
     },
     {
       name: "session_archive",
-      description: "Archive (true) or restore (false) a session of a Full-access project.",
+      description: "Archive (true) or restore (false) a session of a project you have access to.",
       shape: { sessionId: id, archived: z.boolean() },
       permission: "allow",
       run: async (_ctx, a: { sessionId: string; archived: boolean }) => {

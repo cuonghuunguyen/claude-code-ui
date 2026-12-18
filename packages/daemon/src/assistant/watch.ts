@@ -78,15 +78,10 @@ export function createWatch(deps: AssistantDeps, access: Pick<Access, "levelOf" 
       return "session";
     }
   }
-  /** What the Assistant may see of an event now: None = nothing, Status = no text of the session. */
+  /** What the Assistant may see of an event now: nothing for a Project it has no access to. */
   function visible(e: Queued): WatchEvent | undefined {
-    const level = access.levelOf(e.cwd);
-    if (level === "none") return undefined;
+    if (access.levelOf(e.cwd) !== "full") return undefined;
     const { cwd: _, ...out } = e;
-    if (level === "status") {
-      delete out.result;
-      delete out.summary;
-    }
     return out;
   }
   const withTitles = (events: Queued[]) =>
@@ -151,7 +146,7 @@ export function createWatch(deps: AssistantDeps, access: Pick<Access, "levelOf" 
     schedule(assistant);
   }
   function emit(s: Session, assistant: string, type: EventType, extra: Partial<WatchEvent> = {}) {
-    if (access.levelOf(s.cwd) === "none") return;
+    if (access.levelOf(s.cwd) !== "full") return;
     push(assistant, { sessionId: s.id, type, at: Date.now(), cwd: s.cwd, ...extra });
   }
   const resultOf = (s: Session) => {
@@ -279,7 +274,7 @@ export function createWatch(deps: AssistantDeps, access: Pick<Access, "levelOf" 
 
   const norm = (p: string) => (deps.real(p) ?? p).replace(/[\\/]+$/, "");
   const within = (dir: string, p: string) => p === dir || p.startsWith(dir + sep) || p.startsWith(`${dir}/`);
-  /** A session of a Full-access Project that the Assistant may watch: not an Assistant session, not an Aside. Throws unknown / the request_access hint. */
+  /** A session of a Project the Assistant has access to that it may watch: not an Assistant session, not an Aside. Throws unknown / the request_access hint. */
   async function watchable(sessionId: string) {
     const link = linkOf(sessionId);
     const loc = link?.assistant || link?.ownerId || link?.forkOf || link?.inlineOf ? undefined : await deps.locate(sessionId);
@@ -288,12 +283,11 @@ export function createWatch(deps: AssistantDeps, access: Pick<Access, "levelOf" 
     const c = norm(loc.cwd);
     let best: { dir: string; name: string } | undefined;
     for (const path of list.projects) {
-      if (access.levelOf(path) === "none") continue;
       const dirs = [path, ...(list.worktrees?.[path] ?? []).filter((w) => !w.main && !w.outsideRoots && !w.removing).map((w) => w.path)];
       for (const d of dirs) if (within(norm(d), c) && (!best || norm(d).length > best.dir.length)) best = { dir: norm(d), name: basename(path) };
     }
     if (!best) throw new ToolError(UNKNOWN);
-    access.need(best.dir, "full", best.name);
+    access.need(best.dir, best.name);
     return loc;
   }
   const watched = (assistant: string) => [...deps.links.entries()].filter(([, l]) => l.watchedBy === assistant).map(([id]) => id);
@@ -302,7 +296,7 @@ export function createWatch(deps: AssistantDeps, access: Pick<Access, "levelOf" 
     {
       name: "watch",
       description:
-        "Watch a session: you get a notice when its turn ends, it asks the user a question or a permission, it fails or stalls. Only for a Project with Full access. A session you start is watched already (session_start `watch`). One Assistant watches a session: a new watch replaces the old one. You never answer for the session: the user does.",
+        "Watch a session: you get a notice when its turn ends, it asks the user a question or a permission, it fails or stalls. Only for a Project you have access to. A session you start is watched already (session_start `watch`). One Assistant watches a session: a new watch replaces the old one. You never answer for the session: the user does.",
       shape: { sessionId: z.string().min(1).max(200) },
       permission: "allow",
       run: async (ctx, a) => {
@@ -333,7 +327,7 @@ export function createWatch(deps: AssistantDeps, access: Pick<Access, "levelOf" 
     },
     {
       name: "session_wait",
-      description: `Wait for events of watched sessions: turn_end (\`result\`: first ${WATCH_LIMITS.result} characters of the reply), question and permission (\`summary\`: what the session asks; only the user answers it, tell them where), error, stalled (\`reason\`; a report only). Returns the unread events at once, else waits up to timeoutMs (default ${WATCH_LIMITS.defaultWaitMs}, max ${MAX_WAIT_MS}); an empty list on timeout. Call it after a notice, once per notice, never in a loop. A Status-only project's events carry no text.`,
+      description: `Wait for events of watched sessions: turn_end (\`result\`: first ${WATCH_LIMITS.result} characters of the reply), question and permission (\`summary\`: what the session asks; only the user answers it, tell them where), error, stalled (\`reason\`; a report only). Returns the unread events at once, else waits up to timeoutMs (default ${WATCH_LIMITS.defaultWaitMs}, max ${MAX_WAIT_MS}); an empty list on timeout. Call it after a notice, once per notice, never in a loop.`,
       shape: {
         sessionIds: z.array(z.string().min(1).max(200)).max(50).optional(),
         types: z.array(z.enum(WATCH_EVENT_TYPES)).max(WATCH_EVENT_TYPES.length).optional(),

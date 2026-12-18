@@ -1,27 +1,32 @@
 // @module-tag user-visible
-// What the Assistant may see of a Project (docs/spec.md "Assistant: access"): the override, the account default, symlinked and worktree paths, and the request_access card.
+// Whether the Assistant has access to a Project (docs/spec.md "Assistant: access"): full only when the stored override says so, symlinked and worktree paths, nesting, and the request_access card.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { ASSISTANT_NOTICE, LOCAL_SIDE, type Part } from "@claude-ui/protocol";
 import { createAccess } from "../src/assistant/access.ts";
-import { accessTools } from "../src/assistant/access-tools.ts";
+import { accessTools, requestsOf } from "../src/assistant/access-tools.ts";
+import type { AssistantDeps } from "../src/assistant/deps.ts";
 import { driveTools } from "../src/assistant/drive.ts";
 import { observeTools } from "../src/assistant/observe.ts";
-import type { AssistantDeps } from "../src/assistant/deps.ts";
 import { createSettings } from "../src/settings.ts";
 
 const tmp = (p: string) => realpathSync(mkdtempSync(join(tmpdir(), p)));
-const accountKey = (a: string) => (a === "" || a === "cli" || a === "acct" ? a : "");
 const ASSISTANT = tmp("asst-access-cfg-");
+const real = (p: string) => {
+  try {
+    return realpathSync(p);
+  } catch {
+    return undefined;
+  }
+};
 
-function setup(accountOfAssistant?: string) {
+function setup() {
   const root = tmp("asst-access-root-");
   const appSettings = createSettings();
-  if (accountOfAssistant !== undefined) appSettings.setProject(LOCAL_SIDE, ASSISTANT, { account: accountOfAssistant });
-  const access = createAccess({ allowed: (p) => (String(p).startsWith(root) || p === ASSISTANT ? String(p) : undefined), sideOf: () => undefined, real: (p) => { try { return realpathSync(p); } catch { return undefined; } }, appSettings, assistantDir: ASSISTANT, accountKey });
+  const access = createAccess({ allowed: (p) => (String(p).startsWith(root) || p === ASSISTANT ? String(p) : undefined), sideOf: () => undefined, real, appSettings });
   return { root, appSettings, access };
 }
 const repo = (root: string, name: string) => {
@@ -32,26 +37,17 @@ const repo = (root: string, name: string) => {
   return dir;
 };
 
-describe("access level of a Project", () => {
-  it("is Full by default; the stored override wins; a Project on another Claude account is Status", () => {
+describe("access to a Project", () => {
+  it("is none by default and full only when the stored override says full; the refusal names request_access", () => {
     const { root, appSettings, access } = setup();
     const a = repo(root, "a");
+    expect(access.levelOf(a)).toBe("none");
+    expect(() => access.need(a, "a")).toThrow(/No access to a: call request_access/);
+    appSettings.setProject(LOCAL_SIDE, a, { assistantAccess: "full" });
     expect(access.levelOf(a)).toBe("full");
+    expect(() => access.need(a, "a")).not.toThrow();
     appSettings.setProject(LOCAL_SIDE, a, { assistantAccess: "none" });
     expect(access.levelOf(a)).toBe("none");
-    appSettings.setProject(LOCAL_SIDE, a, { account: "acct" });
-    expect(access.levelOf(a)).toBe("status");
-    appSettings.setProject(LOCAL_SIDE, a, { account: "acct", assistantAccess: "full" });
-    expect(access.levelOf(a)).toBe("full");
-    expect(() => access.need(a, "full")).not.toThrow();
-  });
-
-  it("is Full when both run on the same non-default account", () => {
-    const { root, appSettings, access } = setup("acct");
-    const a = repo(root, "a");
-    expect(access.levelOf(a)).toBe("status");
-    appSettings.setProject(LOCAL_SIDE, a, { account: "acct" });
-    expect(access.levelOf(a)).toBe("full");
   });
 
   it("a linked worktree follows its Project", () => {
@@ -59,36 +55,37 @@ describe("access level of a Project", () => {
     const a = repo(root, "a");
     const wt = join(root, "a-feature");
     execFileSync("git", ["worktree", "add", "-q", "-b", "feature", wt], { cwd: a });
-    appSettings.setProject(LOCAL_SIDE, a, { assistantAccess: "status" });
-    expect(access.levelOf(wt)).toBe("status");
-    expect(() => access.need(wt, "full", "a")).toThrow(/Status only: call request_access/);
+    expect(access.levelOf(wt)).toBe("none");
+    appSettings.setProject(LOCAL_SIDE, a, { assistantAccess: "full" });
+    expect(access.levelOf(wt)).toBe("full");
   });
 
   it("a Project added through a symlink keeps its stored override when asked with the resolved path", () => {
     const { root, appSettings, access } = setup();
-    const real = repo(root, "real");
+    const target = repo(root, "real");
     const link = join(root, "link");
-    symlinkSync(real, link);
+    symlinkSync(target, link);
+    appSettings.setProject(LOCAL_SIDE, link, { assistantAccess: "full" });
+    expect(access.levelOf(target)).toBe("full");
+    expect(access.levelOf(link)).toBe("full");
     appSettings.setProject(LOCAL_SIDE, link, { assistantAccess: "none" });
-    expect(access.levelOf(real)).toBe("none");
-    expect(access.levelOf(link)).toBe("none");
-    appSettings.setProject(LOCAL_SIDE, link, { assistantAccess: "status" });
-    expect(access.levelOf(real)).toBe("status");
-    // The account default follows the same key.
-    appSettings.setProject(LOCAL_SIDE, link, { account: "acct" });
-    expect(access.levelOf(real)).toBe("status");
+    expect(access.levelOf(target)).toBe("none");
   });
 
-  it("settings refuse an access value that is not full, status or none", () => {
+  it("settings refuse a value that is not full or none; a stored legacy status reads as none and keeps the other overrides", () => {
     const { appSettings } = setup();
+    expect(() => appSettings.setProject(LOCAL_SIDE, "/x", { assistantAccess: "status" as never })).toThrow();
     expect(() => appSettings.setProject(LOCAL_SIDE, "/x", { assistantAccess: "all" as never })).toThrow();
-    expect(appSettings.setProject(LOCAL_SIDE, "/x", { assistantAccess: "none" }).projects.overrides[LOCAL_SIDE]!["/x"]).toEqual({ assistantAccess: "none" });
+    expect(appSettings.setProject(LOCAL_SIDE, "/x", { assistantAccess: "full" }).projects.overrides[LOCAL_SIDE]!["/x"]).toEqual({ assistantAccess: "full" });
+    const file = join(tmp("asst-access-file-"), "settings.json");
+    writeFileSync(file, JSON.stringify({ projects: { overrides: { [LOCAL_SIDE]: { "/legacy": { mode: "plan", assistantAccess: "status" } } } } }));
+    expect(createSettings({ file }).get().projects.overrides[LOCAL_SIDE]!["/legacy"]).toEqual({ mode: "plan", assistantAccess: "none" });
   });
 });
 
 describe("request_access", () => {
   function world() {
-    const { root, appSettings, access } = setup("acct");
+    const { root, appSettings, access } = setup();
     const proj = repo(root, "billing");
     const symlink = join(root, "billing-link");
     symlinkSync(proj, symlink);
@@ -100,30 +97,31 @@ describe("request_access", () => {
       sessions: new Map([["assistant-1", session]]),
       find: async () => undefined,
       list: async () => ({ projects: [symlink] }),
-      real: (p: string) => realpathSync(p),
+      real,
       broadcastSettings: vi.fn(),
       sendPrompt: async (_s: unknown, text: string) => (prompts.push(text), undefined),
     } as unknown as AssistantDeps;
     const tool = accessTools(deps, access)[0]!;
-    const settle = async (sessionId: string, requestId: string, approve: boolean) => (await import("../src/assistant/access-tools.ts")).requestsOf(deps, access).settle(sessionId, requestId, approve);
-    return { appSettings, access, emitted, prompts, tool, settle, deps, symlink, proj, broadcast: deps.broadcastSettings };
+    const settle = (sessionId: string, requestId: string, approve: boolean) => requestsOf(deps, access).settle(sessionId, requestId, approve);
+    return { appSettings, access, emitted, prompts, tool, settle, symlink, proj, broadcast: deps.broadcastSettings };
   }
+  const ask = (w: ReturnType<typeof world>, project: string, reason = "read the failing job") => w.tool.run({ sessionId: "assistant-1", cwd: ASSISTANT }, { project, reason }) as Promise<{ requestId: string; pending: boolean }>;
 
-  it("a Status project: the card is shown, Approve stores Full under the key the Project is listed by and tells the Assistant", async () => {
+  it("a project without access: the card is shown, Approve stores full under the key the Project is listed by and tells the Assistant", async () => {
     const w = world();
-    expect(w.access.levelOf(w.proj)).toBe("status");
-    const r = (await w.tool.run({ sessionId: "assistant-1", cwd: ASSISTANT }, { project: "billing-link", level: "full", reason: "read the failing job" })) as { requestId: string; pending: boolean };
+    expect(w.access.levelOf(w.proj)).toBe("none");
+    const r = await ask(w, "billing-link");
     expect(r.pending).toBe(true);
-    expect(w.emitted).toEqual([{ type: "access_request", id: r.requestId, project: basename(w.symlink), cwd: w.symlink, level: "full", reason: "read the failing job", settled: false }]);
+    expect(w.emitted).toEqual([{ type: "access_request", id: r.requestId, project: basename(w.symlink), cwd: w.symlink, reason: "read the failing job", settled: false }]);
     // Asking again returns the same card.
-    expect(await w.tool.run({ sessionId: "assistant-1", cwd: ASSISTANT }, { project: "billing-link", level: "full", reason: "again" })).toEqual(r);
+    expect(await ask(w, "billing-link", "again")).toEqual(r);
     expect(w.emitted).toHaveLength(1);
 
     expect(await w.settle("assistant-1", r.requestId, true)).toBeUndefined();
     expect(w.appSettings.get().projects.overrides[LOCAL_SIDE]![w.symlink]).toMatchObject({ assistantAccess: "full" });
     expect(w.access.levelOf(w.proj)).toBe("full");
     expect(w.emitted.at(-1)).toMatchObject({ id: r.requestId, settled: true, approved: true });
-    expect(w.prompts).toEqual([`${ASSISTANT_NOTICE} Access to ${basename(w.symlink)}: approved (full).`]);
+    expect(w.prompts).toEqual([`${ASSISTANT_NOTICE} Access to ${basename(w.symlink)}: approved.`]);
     expect(w.broadcast).toHaveBeenCalled();
     // The first answer wins.
     expect(await w.settle("assistant-1", r.requestId, false)).toMatchObject({ code: "not_found" });
@@ -131,38 +129,37 @@ describe("request_access", () => {
 
   it("Deny changes nothing and tells the Assistant", async () => {
     const w = world();
-    const r = (await w.tool.run({ sessionId: "assistant-1", cwd: ASSISTANT }, { project: w.symlink, level: "full", reason: "x" })) as { requestId: string };
+    const r = await ask(w, w.symlink, "x");
     await w.settle("assistant-1", r.requestId, false);
-    expect(w.access.levelOf(w.proj)).toBe("status");
+    expect(w.access.levelOf(w.proj)).toBe("none");
     expect(w.emitted.at(-1)).toMatchObject({ settled: true, approved: false });
     expect(w.prompts).toEqual([`${ASSISTANT_NOTICE} Access to ${basename(w.symlink)}: denied.`]);
   });
 
-  it("a project that is None looks unknown; one already at the level answers granted", async () => {
+  it("a project already with access answers granted; an unknown project is refused", async () => {
     const w = world();
-    w.appSettings.setProject(LOCAL_SIDE, w.symlink, { assistantAccess: "none" });
-    await expect(w.tool.run({ sessionId: "assistant-1", cwd: ASSISTANT }, { project: "billing-link", level: "full", reason: "x" })).rejects.toThrow("unknown project or session");
     w.appSettings.setProject(LOCAL_SIDE, w.symlink, { assistantAccess: "full" });
-    expect(await w.tool.run({ sessionId: "assistant-1", cwd: ASSISTANT }, { project: "billing-link", level: "full", reason: "x" })).toEqual({ granted: true, level: "full" });
+    expect(await w.tool.run({ sessionId: "assistant-1", cwd: ASSISTANT }, { project: "billing-link", reason: "x" })).toEqual({ granted: true });
     expect(w.emitted).toHaveLength(0);
+    await expect(ask(w, "nowhere")).rejects.toThrow("unknown project or session");
   });
 
   it("an answer for another session or an unknown request is refused", async () => {
     const w = world();
-    const r = (await w.tool.run({ sessionId: "assistant-1", cwd: ASSISTANT }, { project: w.symlink, level: "full", reason: "x" })) as { requestId: string };
+    const r = await ask(w, w.symlink, "x");
     expect(await w.settle("other", r.requestId, true)).toMatchObject({ code: "not_found" });
     expect(await w.settle("assistant-1", "nope", true)).toMatchObject({ code: "not_found" });
-    expect(w.access.levelOf(w.proj)).toBe("status");
+    expect(w.access.levelOf(w.proj)).toBe("none");
   });
 });
 
-describe("a None Project nested in a Full Project", () => {
-  it("stays hidden: its sessions are not listed under the parent, not readable, not driven", async () => {
+describe("a project without access nested in a project with access", () => {
+  it("stays refused: its sessions are not listed under the parent, not readable, not driven", async () => {
     const { root, appSettings, access } = setup();
     const outer = join(root, "mono");
     const inner = join(outer, "secret");
     mkdirSync(inner, { recursive: true });
-    appSettings.setProject(LOCAL_SIDE, inner, { assistantAccess: "none" });
+    appSettings.setProject(LOCAL_SIDE, outer, { assistantAccess: "full" });
     const sessions = [{ id: "s1", cwd: inner, state: "idle", title: "secret work", lastActivity: 0, engine: "claude", model: "x", archived: false }];
     const live = { id: "s1", info: () => ({ state: "idle" }), live: () => true, activity: () => ({ at: Date.now() }), subscribe: () => () => {} };
     const deps = {
@@ -176,12 +173,13 @@ describe("a None Project nested in a Full Project", () => {
     const observe = observeTools(deps, access);
     expect(access.levelOf(inner)).toBe("none");
     expect(((await call(observe, "sessions_list", {})) as { sessions: unknown[] }).sessions).toEqual([]);
-    expect(((await call(observe, "projects_list", {})) as { projects: { project: string; sessions: { idle: number } }[] }).projects.map((p) => [p.project, p.sessions.idle])).toEqual([["mono", 0]]);
-    await expect(call(observe, "session_read", { sessionId: "s1" })).rejects.toThrow("unknown project or session");
-    await expect(call(observe, "git_status", { path: inner })).rejects.toThrow("unknown project or session");
+    const { projects } = (await call(observe, "projects_list", {})) as { projects: { project: string; access: boolean; sessions?: unknown }[] };
+    expect(projects.map((p) => [p.project, p.access, "sessions" in p])).toEqual([["mono", true, true], ["secret", false, false]]);
+    await expect(call(observe, "session_read", { sessionId: "s1" })).rejects.toThrow("call request_access");
+    await expect(call(observe, "git_status", { path: inner })).rejects.toThrow("call request_access");
     const drive = driveTools(deps, access);
-    await expect(call(drive, "session_send", { sessionId: "s1", text: "hi" })).rejects.toThrow("unknown project or session");
-    await expect(call(drive, "session_start", { cwd: inner, prompt: "x" })).rejects.toThrow("unknown project or session");
+    await expect(call(drive, "session_send", { sessionId: "s1", text: "hi" })).rejects.toThrow("call request_access");
+    await expect(call(drive, "session_start", { cwd: inner, prompt: "x" })).rejects.toThrow("call request_access");
     expect(deps.sendPrompt).not.toHaveBeenCalled();
   });
 });

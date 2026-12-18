@@ -1,5 +1,5 @@
 // Assistant tool of slice "access" (docs/spec.md "Assistant: access"): `request_access` puts a card in the Assistant chat; the user's answer
-// (`assistant.access`) writes the Project's override and tells the Assistant. A card is not a permission request: it reaches the user in every mode.
+// (`assistant.access`) writes the Project's override (`full`) on Approve and tells the Assistant. A card is not a permission request: it reaches the user in every mode.
 import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
 import { z } from "zod";
@@ -17,9 +17,9 @@ const REASON_MAX = 300;
 function createRequests(deps: AssistantDeps, access: Access) {
   const pending = new Map<string, Pending>();
 
-  /** The Project of `project` (name or path) among those the Assistant may know (not None). */
+  /** The Project of `project` (name or path). */
   async function projectOf(project: string) {
-    const list = (await deps.list()).projects.filter((p) => access.levelOf(p) !== "none");
+    const list = (await deps.list()).projects;
     const canon = (p: string) => (deps.real(p) ?? p).replace(/[\\/]+$/, "");
     const named = list.filter((p) => basename(p) === project || canon(p) === canon(project));
     if (named.length > 1) throw new ToolError(`Several projects are named ${project}: give the path (${named.join(", ")})`);
@@ -27,16 +27,15 @@ function createRequests(deps: AssistantDeps, access: Access) {
     return named[0];
   }
 
-  const request = async (sessionId: string, a: { project: string; level: "full" | "status"; reason: string }) => {
+  const request = async (sessionId: string, a: { project: string; reason: string }) => {
     const path = await projectOf(a.project);
-    const current = access.levelOf(path);
-    if (access.covers(current, a.level)) return { granted: true, level: current };
+    if (access.levelOf(path) === "full") return { granted: true };
     const s = deps.sessions.get(sessionId);
     if (!s) throw new ToolError("This session is gone.");
-    const same = [...pending].find(([, p]) => p.sessionId === sessionId && p.path === path && p.card.level === a.level);
+    const same = [...pending].find(([, p]) => p.sessionId === sessionId && p.path === path);
     if (same) return { requestId: same[0], pending: true };
     if ([...pending.values()].filter((p) => p.sessionId === sessionId).length >= PENDING_MAX) throw new ToolError("Too many requests wait for the user: ask again after they answered.");
-    const card: Card = { type: "access_request", id: randomUUID(), project: basename(path), cwd: path, level: a.level, reason: a.reason.replace(/\s+/g, " ").trim().slice(0, REASON_MAX), settled: false };
+    const card: Card = { type: "access_request", id: randomUUID(), project: basename(path), cwd: path, reason: a.reason.replace(/\s+/g, " ").trim().slice(0, REASON_MAX), settled: false };
     pending.set(card.id, { sessionId, path, card });
     s.emit(card);
     return { requestId: card.id, pending: true };
@@ -52,7 +51,7 @@ function createRequests(deps: AssistantDeps, access: Access) {
     if (approve) {
       try {
         const { key, o } = access.entryOf(p.path);
-        deps.appSettings.setProject(LOCAL_SIDE, key ?? p.path, { ...o, assistantAccess: p.card.level });
+        deps.appSettings.setProject(LOCAL_SIDE, key ?? p.path, { ...o, assistantAccess: "full" });
         deps.broadcastSettings();
       } catch (e) {
         pending.set(requestId, p);
@@ -60,7 +59,7 @@ function createRequests(deps: AssistantDeps, access: Access) {
       }
     }
     s.emit({ ...p.card, settled: true, approved: approve });
-    const err = await deps.sendPrompt(s, `${ASSISTANT_NOTICE} Access to ${p.card.project}: ${approve ? `approved (${p.card.level})` : "denied"}.`);
+    const err = await deps.sendPrompt(s, `${ASSISTANT_NOTICE} Access to ${p.card.project}: ${approve ? `approved` : "denied"}.`);
     if (err) console.error(`assistant: access answer not delivered: ${err.message}`);
     return undefined;
   };
@@ -82,11 +81,11 @@ export const accessTools: AssistantToolSet = (deps, access) => {
     {
       name: "request_access",
       description:
-        "Ask the user for more access to a project that is on Status only (you see its name, sessions' titles and states, nothing else). A card in this chat asks the user to approve or deny; the answer arrives as an `[claude-ui assistant notice]`. Returns at once: do not wait for it, end your turn. `level`: full or status. If the access already covers it, the reply says granted.",
-      shape: { project: z.string().min(1).max(4096), level: z.enum(["full", "status"]), reason: z.string().trim().min(1).max(2000) },
+        "Ask the user for access to a project: you have none until they approve (see `access` in projects_list). A card in this chat asks them to approve or deny; the answer arrives as an `[claude-ui assistant notice]`. Returns at once: do not wait for it, end your turn. If you already have access the reply says granted.",
+      shape: { project: z.string().min(1).max(4096), reason: z.string().trim().min(1).max(2000) },
       permission: "allow",
-      searchHint: "access privacy status full project permission",
-      run: (ctx, a: { project: string; level: "full" | "status"; reason: string }) => requests.request(ctx.sessionId, a),
+      searchHint: "access privacy project permission request",
+      run: (ctx, a: { project: string; reason: string }) => requests.request(ctx.sessionId, a),
     },
   ];
 };

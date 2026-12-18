@@ -1785,7 +1785,6 @@ export function createDaemon(opts: {
     links: settings,
     appSettings,
     projects,
-    accountKey,
     broadcastSettings: () => broadcastSettings(),
     worktreesOf: projectWorktrees,
     allowed: (p) => allowed(p),

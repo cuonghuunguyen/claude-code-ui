@@ -1,5 +1,5 @@
 // Assistant tools of slice "observe" (docs/spec.md "Assistant"): what the Assistant sees of Projects, sessions, transcripts, git and usage.
-// Every tool asks `access` before it reads: None looks unknown, Status shows names and states only, content needs Full.
+// Every tool but projects_list asks `access` before it reads: a project without access is refused with the request_access hint; projects_list names them.
 import { basename, sep } from "node:path";
 import { z } from "zod";
 import { MIN_SEARCH_CHARS, type Part, type SessionListItem } from "@claude-ui/protocol";
@@ -22,7 +22,6 @@ const READ_TOOL = "session_read";
 type Proj = { name: string; path: string; worktrees: { name: string; path: string; branch?: string }[] };
 /** `dir`: the folder access is asked about: the linked worktree, else the Project (never a subfolder). */
 type Scope = { project: Proj; worktree?: string; dir: string };
-type Level = "full" | "status";
 
 export const observeTools: AssistantToolSet = (deps, access) => {
   const norm = (p: string) => (deps.real(p) ?? p).replace(/[\\/]+$/, "");
@@ -33,14 +32,13 @@ export const observeTools: AssistantToolSet = (deps, access) => {
     const list = await deps.list();
     const levels = new Map<string, string>();
     const levelOf = (cwd: string) => levels.get(cwd) ?? (levels.set(cwd, access.levelOf(cwd)), levels.get(cwd)!);
-    // Every Project, None ones too: a session of a None Project nested in a Full one must match its own (hidden) Project, not the parent.
+    // Every Project, ones without access too: a session of a no-access Project nested in a Full one must match its own Project, not the parent.
     const all: Proj[] = list.projects.map((path) => ({
       name: basename(path),
       path: norm(path),
       worktrees: (list.worktrees?.[path] ?? []).filter((w) => !w.main && !w.outsideRoots && !w.removing).map((w) => ({ name: basename(w.path), path: norm(w.path), ...(w.branch && { branch: w.branch }) })),
     }));
-    /** The Projects the Assistant may know (not None). */
-    const projects = all.filter((p) => levelOf(p.path) !== "none");
+    const projects = all;
     /** The Project (and linked worktree) a folder belongs to: the longest match. */
     const scopeOf = (cwd: string): Scope | undefined => {
       const c = norm(cwd);
@@ -57,31 +55,30 @@ export const observeTools: AssistantToolSet = (deps, access) => {
 
   /** The Project a `project` argument names: by name or path (a worktree path too). */
   function projectOf(m: Model, arg: string): Scope {
-    const levelOf = m.levelOf;
     const asPath = arg.startsWith("/") || /^[A-Za-z]:[\\/]/.test(arg);
     const byName = asPath ? [] : m.projects.filter((p) => p.name === arg);
-    if (byName.length > 1) throw new ToolError(`Several projects are named ${arg}: give the path (${byName.filter((p) => levelOf(p.path) === "full").map((p) => p.path).join(", ") || "of a project you may read"})`);
+    if (byName.length > 1) throw new ToolError(`Several projects are named ${arg}: give the path (${byName.map((p) => p.path).join(", ")})`);
     const scope: Scope | undefined = byName[0] ? { project: byName[0], dir: byName[0].path } : asPath ? m.scopeOf(arg) : undefined;
     if (!scope) throw new ToolError(UNKNOWN);
     return scope;
   }
 
-  /** The folder a git tool works in: `project` (name or path) or `path` (inside a Project or its worktree); needs Full. */
+  /** The folder a git tool works in: `project` (name or path) or `path` (inside a Project or its worktree); needs access. */
   async function gitDir(a: { project?: string; path?: string }) {
     if ((a.project === undefined) === (a.path === undefined)) throw new ToolError("Give one of project or path.");
     const m = await model();
     const scope = projectOf(m, (a.project ?? a.path)!);
-    access.need(scope.dir, "full", scope.project.name);
+    access.need(scope.dir, scope.project.name);
     return a.path !== undefined ? norm(a.path) : scope.dir;
   }
 
   /** A session of a visible Project the Assistant may read at `needed`; Assistant sessions and Asides look unknown. */
-  async function sessionOf(m: Model, sessionId: string, needed: Level) {
+  async function sessionOf(m: Model, sessionId: string) {
     const link = deps.links.get(sessionId);
     const loc = link?.assistant || link?.ownerId ? undefined : await deps.locate(sessionId);
     const scope = loc && m.scopeOf(loc.cwd);
     if (!loc || !scope) throw new ToolError(UNKNOWN);
-    access.need(scope.dir, needed, scope.project.name);
+    access.need(scope.dir, scope.project.name);
     return { scope, cwd: loc.cwd };
   }
   const liveOf = async (id: string) => {
@@ -95,23 +92,18 @@ export const observeTools: AssistantToolSet = (deps, access) => {
     const s = deps.sessions.get(id);
     return state === "running" && !!s?.live() && minutes > 0 && now - s.activity().at >= minutes * 60_000;
   };
-  const kinds = (id: string) => {
-    const s = deps.sessions.get(id);
-    const w = s ? waitingForUser(replay(s)) : [];
-    return { permission: w.filter((x) => x.kind === "permission").length, question: w.filter((x) => x.kind === "question").length };
-  };
-  /** Sessions the Assistant may list: not its own kind, not an Aside, inside a visible Project. */
+  /** Sessions the Assistant may list: not its own kind, not an Aside, inside a Project it has access to. */
   const visible = (m: Model, s: SessionListItem) => {
     const link = deps.links.get(s.id);
     if (s.assistant || link?.assistant || link?.ownerId) return undefined;
     const scope = m.scopeOf(s.cwd);
-    return scope && m.levelOf(scope.project.path) !== "none" ? scope : undefined;
+    return scope && m.levelOf(scope.project.path) === "full" ? scope : undefined;
   };
 
   const tools: AssistantTool[] = [
     {
       name: "projects_list",
-      description: "List the user's Projects (folders they added) of this computer with linked worktrees and how many sessions run, wait for the user or are idle. A project with Status-only access shows its name and counts only; hidden projects are not listed.",
+      description: "List the user's Projects (folders they added) of this computer, each with `access` true or false. A project you have access to shows its linked worktrees and how many sessions run, wait for the user or are idle; any other shows its name and path only: call request_access before you use it.",
       shape: {},
       permission: "allow",
       run: async () => {
@@ -129,9 +121,9 @@ export const observeTools: AssistantToolSet = (deps, access) => {
         }
         return {
           projects: m.projects.map((p) => {
-            const level = m.levelOf(p.path);
+            if (m.levelOf(p.path) !== "full") return { project: p.name, path: p.path, access: false };
             const sessions = count.get(p.path) ?? { running: 0, needsInput: 0, idle: 0 };
-            return level === "full" ? { project: p.name, path: p.path, access: level, worktrees: p.worktrees, sessions } : { project: p.name, access: level, sessions };
+            return { project: p.name, path: p.path, access: true, worktrees: p.worktrees, sessions };
           }),
         };
       },
@@ -139,7 +131,7 @@ export const observeTools: AssistantToolSet = (deps, access) => {
     {
       name: "sessions_list",
       description:
-        "List sessions of the user's Projects, newest first (your own and Aside sessions are left out). `needsLook`: waiting_for_user (a permission request or question only the user answers), error, or stalled (running and silent for a long time). A Status-only project shows title, state and pending counts only.",
+        "List sessions of the user's Projects, newest first (your own and Aside sessions are left out). `needsLook`: waiting_for_user (a permission request or question only the user answers), error, or stalled (running and silent for a long time). Only projects you have access to are listed.",
       shape: {
         project: z.string().min(1).max(500).optional(),
         state: z.enum(["running", "needs_input", "idle", "error"]).optional(),
@@ -149,7 +141,12 @@ export const observeTools: AssistantToolSet = (deps, access) => {
       alwaysLoad: true,
       run: async (ctx, a: { project?: string; state?: string; limit?: number }) => {
         const m = await model();
-        const only = a.project === undefined ? undefined : projectOf(m, a.project).project.path;
+        let only: string | undefined;
+        if (a.project !== undefined) {
+          const scope = projectOf(m, a.project);
+          access.need(scope.dir, scope.project.name);
+          only = scope.project.path;
+        }
         const rows = m.list.sessions.flatMap((s) => {
           const scope = visible(m, s);
           return scope && (only === undefined || scope.project.path === only) && (a.state === undefined || s.state === a.state) ? [{ s, scope }] : [];
@@ -158,7 +155,6 @@ export const observeTools: AssistantToolSet = (deps, access) => {
         const now = Date.now();
         const sessions = rows.slice(0, limit).map(({ s, scope }) => {
           const needsLook = s.state === "needs_input" ? "waiting_for_user" : s.state === "error" ? "error" : stalled(s.id, s.state, now) ? "stalled" : undefined;
-          if (m.levelOf(scope.dir) !== "full") return { sessionId: s.id, title: s.title, project: scope.project.name, state: s.state, ...(needsLook && { needsLook }), ...(s.state === "needs_input" && { pending: kinds(s.id) }) };
           return {
             sessionId: s.id,
             title: s.title,
@@ -179,7 +175,7 @@ export const observeTools: AssistantToolSet = (deps, access) => {
     },
     {
       name: "session_read",
-      description: `Read a session of a Full-access project. mode tail (default): its last lastN timeline entries as text, newest last (a long reply is cut: the entry names the call that reads the rest). part (a reply id) + offset: that reply, ${PAGE} characters per page (nextOffset). mode summary: title, state, first prompt, last reply, todos, turns, cost.`,
+      description: `Read a session of a project you have access to. mode tail (default): its last lastN timeline entries as text, newest last (a long reply is cut: the entry names the call that reads the rest). part (a reply id) + offset: that reply, ${PAGE} characters per page (nextOffset). mode summary: title, state, first prompt, last reply, todos, turns, cost.`,
       shape: {
         sessionId: z.string().min(1).max(100),
         mode: z.enum(["tail", "summary"]).optional(),
@@ -191,7 +187,7 @@ export const observeTools: AssistantToolSet = (deps, access) => {
       alwaysLoad: true,
       run: async (_ctx, a: { sessionId: string; mode?: "tail" | "summary"; lastN?: number; part?: string; offset?: number }) => {
         const m = await model();
-        await sessionOf(m, a.sessionId, "full");
+        await sessionOf(m, a.sessionId);
         const s = await liveOf(a.sessionId);
         const state = s.info().state;
         const parts = replay(s, true);
@@ -232,7 +228,7 @@ export const observeTools: AssistantToolSet = (deps, access) => {
     },
     {
       name: "transcripts_search",
-      description: `Search prompts and replies of past sessions of Full-access projects (case-insensitive text, at least ${MIN_SEARCH_CHARS} characters): up to ${MAX_HITS} sessions with one snippet each. \`project\` limits it to one project.`,
+      description: `Search prompts and replies of past sessions of projects you have access to (case-insensitive text, at least ${MIN_SEARCH_CHARS} characters): up to ${MAX_HITS} sessions with one snippet each. \`project\` limits it to one project.`,
       shape: { query: z.string().trim().min(MIN_SEARCH_CHARS).max(200), project: z.string().min(1).max(500).optional() },
       permission: "allow",
       run: async (ctx, a: { query: string; project?: string }) => {
@@ -240,7 +236,7 @@ export const observeTools: AssistantToolSet = (deps, access) => {
         let only: string | undefined;
         if (a.project !== undefined) {
           const scope = projectOf(m, a.project);
-          access.need(scope.dir, "full", scope.project.name);
+          access.need(scope.dir, scope.project.name);
           only = scope.project.path;
         }
         const files: (SearchFile & { lastModified: number })[] = [];
@@ -259,7 +255,7 @@ export const observeTools: AssistantToolSet = (deps, access) => {
     },
     {
       name: "git_status",
-      description: "Branch, commits ahead and behind the upstream, and changed files (status modified, added, deleted, renamed or untracked; at most 300) of a Full-access project or one of its worktrees. Give `project` (name or path) or `path`.",
+      description: "Branch, commits ahead and behind the upstream, and changed files (status modified, added, deleted, renamed or untracked; at most 300) of a project you have access to or one of its worktrees. Give `project` (name or path) or `path`.",
       shape: { project: z.string().min(1).max(500).optional(), path: z.string().min(1).max(4096).optional() },
       permission: "allow",
       run: async (_ctx, a: { project?: string; path?: string }) => {
@@ -274,7 +270,7 @@ export const observeTools: AssistantToolSet = (deps, access) => {
     },
     {
       name: "git_diff",
-      description: `The diff text of a Full-access project or worktree: staged and unstaged changes of tracked files against HEAD (\`staged\`: only the staged ones); \`file\`: one file, relative to the repository top. Cut at ${MAX_DIFF} characters (\`truncated\`). Untracked files are in git_status only.`,
+      description: `The diff text of a project or worktree you have access to: staged and unstaged changes of tracked files against HEAD (\`staged\`: only the staged ones); \`file\`: one file, relative to the repository top. Cut at ${MAX_DIFF} characters (\`truncated\`). Untracked files are in git_status only.`,
       shape: { project: z.string().min(1).max(500).optional(), path: z.string().min(1).max(4096).optional(), file: z.string().min(1).max(4096).optional(), staged: z.boolean().optional() },
       permission: "allow",
       run: async (_ctx, a: { project?: string; path?: string; file?: string; staged?: boolean }) => {
@@ -288,14 +284,14 @@ export const observeTools: AssistantToolSet = (deps, access) => {
     },
     {
       name: "usage",
-      description: "Plan usage of your Claude account (windows with percent and reset time). With `sessionId` (Full-access project): that session's summed turn cost and tokens.",
+      description: "Plan usage of your Claude account (windows with percent and reset time). With `sessionId` (project you have access to): that session's summed turn cost and tokens.",
       shape: { sessionId: z.string().min(1).max(100).optional() },
       permission: "allow",
       run: async (_ctx, a: { sessionId?: string }) => {
         const plan = deps.plans(deps.assistantDir).current() ?? null;
         if (a.sessionId === undefined) return { plan };
         const m = await model();
-        await sessionOf(m, a.sessionId, "full");
+        await sessionOf(m, a.sessionId);
         const results = [...replay(await liveOf(a.sessionId), true).values()].filter((p): p is Extract<Part, { type: "turn_result" }> => p.type === "turn_result");
         const sum = (f: (p: (typeof results)[number]) => number) => results.reduce((n, p) => n + f(p), 0);
         return {

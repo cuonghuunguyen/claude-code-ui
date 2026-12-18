@@ -109,19 +109,23 @@ it("each select field can be set: mode, model, history off, account", async () =
   expect(patches().at(-1)).toEqual({ local: { "/p": { mode: "acceptEdits", model: "opus", engine: "claude", history: { enabled: false }, account: "a1" } } });
 });
 
-it("Assistant access: the default follows the account, a choice is saved and reset", async () => {
-  const { patches } = await setup({ overrides: { local: { "/p": { account: "a1" } } } });
-  expect(q("project-assistant-access-select")!.textContent).toContain("Global (Status only)");
-  await choose("project-assistant-access", "none");
-  expect(patches().at(-1)).toEqual({ local: { "/p": { account: "a1", assistantAccess: "none" } } });
+it("Assistant access: off by default, the switch saves full, switching off or reset unsets it", async () => {
+  const { patches } = await setup({ overrides: { local: { "/p": { mode: "plan" } } } });
+  const sw = () => q("project-assistant-access-switch")!;
+  expect(sw().getAttribute("aria-checked")).toBe("false");
+  expect(sw().textContent).toContain("No access");
+  await click(sw());
+  expect(patches().at(-1)).toEqual({ local: { "/p": { mode: "plan", assistantAccess: "full" } } });
+  expect(sw().getAttribute("aria-checked")).toBe("true");
+  expect(sw().textContent).toContain("Has access");
+  await click(sw());
+  expect(patches().at(-1)).toEqual({ local: { "/p": { mode: "plan" } } });
+  await click(sw());
   await click(q("project-assistant-access-reset"));
-  expect(patches().at(-1)).toEqual({ local: { "/p": { account: "a1" } } });
-  expect(q("project-assistant-access-select")!.textContent).toContain("Global (Status only)");
+  expect(patches().at(-1)).toEqual({ local: { "/p": { mode: "plan" } } });
 });
 
-it("Assistant access: Full is the default of a Project on the global account; a Side's Project has no row", async () => {
-  await setup();
-  expect(q("project-assistant-access-select")!.textContent).toContain("Global (Full)");
+it("Assistant access: a Project on another Side has no row", async () => {
   await setup({ side: "wsl:Ubuntu" });
   expect(q("project-assistant-access")).toBeNull();
 });

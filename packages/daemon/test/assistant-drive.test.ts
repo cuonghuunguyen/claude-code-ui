@@ -25,14 +25,12 @@ const ME = "assistant-1";
 
 type FakeSession = { id: string; state: string; mode?: string };
 function setup(o: { sessions?: Record<string, FakeSession & { cwd: string }>; links?: Record<string, Record<string, unknown>>; mode?: string; sendError?: string } = {}) {
-  const levels: Record<string, AccessLevel> = { [FULL]: "full", [STATUS]: "status", [NONE]: "none", [WT]: "full" };
+  const levels: Record<string, AccessLevel> = { [FULL]: "full", [STATUS]: "none", [NONE]: "none", [WT]: "full" };
   const levelOf = (cwd: string): AccessLevel => levels[cwd] ?? "none";
   const access = {
     levelOf,
-    need(cwd: string, needed: "status" | "full", project = cwd) {
-      const l = levelOf(cwd);
-      if (l === "none") throw new ToolError("unknown project or session");
-      if (l === "status" && needed === "full") throw new ToolError(`Assistant access of ${project} is Status only: call request_access`);
+    need(cwd: string, project = cwd) {
+      if (levelOf(cwd) !== "full") throw new ToolError(`No access to ${project}: call request_access and wait for the user's answer.`);
     },
   };
   const links: Record<string, Record<string, unknown>> = { ...o.links };
@@ -116,8 +114,8 @@ describe("session_send", () => {
   });
   it("refuses Status, None, Assistant and Aside targets, and auto-mode commands", async () => {
     const { call, sent } = setup({ sessions: { ...target("s", STATUS), ...target("n", NONE), ...target("m", FULL), ...target("x", FULL), ...target("c", FULL) }, links: { m: { assistant: true }, x: { ownerId: "c" } } });
-    await expect(call("session_send", { sessionId: "s", text: "hi" })).rejects.toThrow("Status only: call request_access");
-    await expect(call("session_send", { sessionId: "n", text: "hi" })).rejects.toThrow("unknown project or session");
+    await expect(call("session_send", { sessionId: "s", text: "hi" })).rejects.toThrow("call request_access");
+    await expect(call("session_send", { sessionId: "n", text: "hi" })).rejects.toThrow("call request_access");
     await expect(call("session_send", { sessionId: "m", text: "hi" })).rejects.toThrow("unknown project or session");
     await expect(call("session_send", { sessionId: "x", text: "hi" })).rejects.toThrow("unknown project or session");
     await expect(call("session_send", { sessionId: "c", text: "/auto-mode-eval" })).rejects.toThrow();
@@ -173,8 +171,8 @@ describe("session_start", () => {
   });
   it("refuses a Status or hidden project, an unknown model and a missing or double target", async () => {
     const { call, created } = setup();
-    await expect(call("session_start", { project: "status-app", prompt: "x" })).rejects.toThrow("Status only: call request_access");
-    await expect(call("session_start", { project: "none-app", prompt: "x" })).rejects.toThrow("unknown project or session");
+    await expect(call("session_start", { project: "status-app", prompt: "x" })).rejects.toThrow("call request_access");
+    await expect(call("session_start", { project: "none-app", prompt: "x" })).rejects.toThrow("call request_access");
     await expect(call("session_start", { cwd: root, prompt: "x" })).rejects.toThrow("unknown project or session");
     await expect(call("session_start", { project: "full-app", prompt: "x", model: "nope" })).rejects.toThrow("Unknown model");
     await expect(call("session_start", { prompt: "x" })).rejects.toThrow("exactly one");
@@ -229,10 +227,10 @@ describe("management tools", () => {
     await expect(call("session_delete", { sessionId: "a" })).rejects.toThrow("interrupt it first");
     expect(await call("session_delete", { sessionId: "b" })).toEqual({ deleted: true });
   });
-  it("a Status project's session cannot be managed", async () => {
+  it("a session of a project without access cannot be managed", async () => {
     const { call, owner } = setup({ sessions: target("s", STATUS) });
-    await expect(call("session_rename", { sessionId: "s", title: "x" })).rejects.toThrow("Status only");
-    await expect(call("session_delete", { sessionId: "s" })).rejects.toThrow("Status only");
+    await expect(call("session_rename", { sessionId: "s", title: "x" })).rejects.toThrow("call request_access");
+    await expect(call("session_delete", { sessionId: "s" })).rejects.toThrow("call request_access");
     expect(owner.rename).not.toHaveBeenCalled();
   });
   it("ask tools name the session in their card title", async () => {

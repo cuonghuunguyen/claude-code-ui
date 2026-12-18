@@ -5,7 +5,7 @@ import type { Part } from "@claude-ui/protocol";
 import Card from "./access-request-card.svelte";
 
 type Access = Extract<Part, { type: "access_request" }>;
-const part: Access = { type: "access_request", id: "r1", project: "billing", cwd: "/work/billing", level: "full", reason: "read the failing job", settled: false };
+const part: Access = { type: "access_request", id: "r1", project: "billing", cwd: "/work/billing", reason: "read the failing job", settled: false };
 let app: Record<string, unknown> | undefined;
 const render = (props: { part: Access; answer?: (id: string, approve: boolean) => Promise<unknown> }) => {
   app = mount(Card, { target: document.body, props });
@@ -26,7 +26,7 @@ afterEach(() => {
 it("shows the project, level and reason; Approve and Deny send the answer for this request", async () => {
   const answer = vi.fn(async () => ({}));
   render({ part, answer });
-  expect(q("access-request-card")!.textContent).toContain("full access to billing");
+  expect(q("access-request-card")!.textContent).toContain("access to billing");
   expect(q("access-request-reason")!.textContent).toBe("read the failing job");
   q("access-request-approve")!.click();
   await settle();

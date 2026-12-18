@@ -7,6 +7,7 @@
   import { baseName } from "@web/paths.ts";
   import { jiraOf, jiraOriginOf, jiraTokenFor, overridesOf, overridesRequest } from "@web/project-settings.ts";
   import { EFFORT_LABEL, MODE_KEYS } from "@web/toolbar-options.ts";
+  import Switch from "@/components/app/switch.svelte";
   import Banner from "@/components/app/config-dialog-banner.svelte";
   import ConfigDialog from "@/components/app/config-dialog.svelte";
   import LabelIcon from "@/components/app/label-icon.svelte";
@@ -144,9 +145,6 @@
   const accountName = (id: string) => (id === "cli" ? t("app.plan.accountCli") : id === "" ? t("app.plan.accountDefault") : (accounts.find((a) => a.id === id)?.name ?? id));
   const accountOptions = $derived([...(envToken ? [{ value: DEFAULT_ACCOUNT, label: t("app.plan.accountDefault") }] : []), { value: "cli", label: t("app.plan.accountCli") }, ...accounts.map((a) => ({ value: a.id, label: a.name }))]);
   const modeNow = $derived(settings?.sessions.defaultMode);
-  // The Assistant sees a Project that runs on another Claude account than the global one as Status only, unless this row says otherwise (daemon: assistant/access.ts).
-  const ACCESS_LEVELS = ["full", "status", "none"] as const;
-  const assistantDefault = $derived(o.account !== undefined && o.account !== (settings?.claude?.account ?? ""));
   // Jira: the connection in effect, and who shares the token of its origin. Shown only when the daemon keeps a token per origin (`jiraTokens`).
   const jiraNow = $derived(settings?.jira ? jiraOf(all, side, cwd, settings.jira) : undefined);
   const jiraOrigin = $derived(jiraNow ? jiraOriginOf(jiraNow.url) : "");
@@ -227,14 +225,15 @@
         </Row>
         <Row {ui} id="project-assistant-access" label={t("projectSettings.assistantAccess.label")} hint={t("projectSettings.assistantAccess.hint")} set={o.assistantAccess !== undefined} reset={{ assistantAccess: undefined }}>
           {#snippet children(p)}
-            <Choice
-              {ui}
-              id="project-assistant-access"
-              {p}
-              value={o.assistantAccess}
-              globalValue={t(assistantDefault ? "projectSettings.assistantAccess.status" : "projectSettings.assistantAccess.full")}
-              options={ACCESS_LEVELS.map((v) => ({ value: v, label: t(`projectSettings.assistantAccess.${v}`) }))}
-              onChange={(v) => ui.save("project-assistant-access", { assistantAccess: v as ProjectOverrides["assistantAccess"] })}
+            <Switch
+              on={o.assistantAccess === "full"}
+              label={t("projectSettings.assistantAccess.label")}
+              held={ui.busy}
+              describedBy={p.describedBy}
+              testId="project-assistant-access-switch"
+              text={t(o.assistantAccess === "full" ? "projectSettings.assistantAccess.full" : "projectSettings.assistantAccess.none")}
+              title={t(o.assistantAccess === "full" ? "projectSettings.assistantAccess.switchOff" : "projectSettings.assistantAccess.switchOn")}
+              onToggle={(on) => ui.save("project-assistant-access", { assistantAccess: on ? "full" : undefined })}
             />
           {/snippet}
         </Row>
