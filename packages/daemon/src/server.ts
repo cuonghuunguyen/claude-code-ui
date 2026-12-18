@@ -442,6 +442,9 @@ export function createDaemon(opts: {
       track(heir);
       // Workers, queued events and the server's binding follow the live query (orchestration "/clear").
       orchestration.handOver(from.id, heir.id);
+      // An Assistant session stays one after /clear: the heir takes the link fields (it keeps its watches and its origin).
+      const link = settings.get(from.id);
+      if (link?.assistant || link?.assistantId || link?.watchedBy) saveSettings(() => settings.set(heir.id, { ...(link.assistant && { assistant: true as const }), ...(link.assistantId && { assistantId: link.assistantId }), ...(link.watchedBy && { watchedBy: link.watchedBy }) }));
       // GH-851: so are the coordinator's open questions (stored under the new id: a restart restores them there).
       from.handDetachedTo(heir);
       broadcast({ type: "sessions.changed" });
@@ -1903,7 +1906,7 @@ export function createDaemon(opts: {
     return {
       engines: catalogues.all.map((c) => c.entry()),
       projects: open,
-      recentProjects: projects.recent(listed.filter((s) => !s.assistant)).filter((r) => !shown.has(r.cwd)),
+      recentProjects: projects.recent(listed.filter((s) => !s.assistant && !isAssistantDir(s.cwd))).filter((r) => !shown.has(r.cwd)),
       assistant: { cwd: assistantDir },
       worktrees,
       origins,
