@@ -3,10 +3,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionListItem } from "@claude-ui/protocol";
 import { clearDrafts } from "@web/drafts.ts";
-import { loadGeometry, popupUrl } from "@web/popup-window.ts";
+import { refOf } from "@web/pane-ref.ts";
+import { loadGeometry, popupIdentity, popupUrl, registerPopup } from "@web/popup-window.ts";
 import { mount, unmount, flushSync } from "svelte";
 import PopupPending from "./popup-pending.svelte";
-import { renderApp, replies, resetFakeDaemon, sent, settle } from "./app-test-utils.svelte.ts";
+import { renderApp, replies, resetFakeDaemon, screen, sent, settle } from "./app-test-utils.svelte.ts";
 
 vi.mock("@web/client.ts", async (orig) => ({ ...(await orig<typeof import("@web/client.ts")>()), connect: (await import("./app-fake-daemon.ts")).fakeConnect }));
 
@@ -27,10 +28,12 @@ const open = async (url: string) => {
   page = renderApp();
   await settle();
 };
+const clickId = async (id: string) => (q(`[data-testid="${id}"]`)!.click(), settle());
 const q = <T extends Element = HTMLElement>(sel: string) => document.querySelector<T>(sel);
 
 beforeEach(() => {
   resetFakeDaemon();
+  screen.width = 1440;
   clearDrafts();
   localStorage.clear();
   posted.length = 0;
@@ -59,6 +62,8 @@ describe("Popup window page", () => {
     expect(document.title).toBe("Plan · Alpha");
     expect(q('[data-testid="tab-strip"]')).toBeNull();
     expect(q('[data-testid="sidebar"]')).toBeNull();
+    expect(q('[data-testid="side-panel"]')).toBeNull();
+    expect(q('[data-testid="bottom-panel"]')).toBeNull();
     for (const key of ["claude-ui.tabs", "claude-ui.pinned", "claude-ui.split", "claude-ui.docked", "claude-ui.closed"]) expect(localStorage.getItem(key), key).toBeNull();
   });
 
@@ -76,6 +81,73 @@ describe("Popup window page", () => {
     expect(Object.values(loadGeometry())).toMatchObject([{ w: 900, h: 700 }]);
   });
 
+  it("a session popup shows the side and bottom panel with the main window's panes, still no tabs bar or sidebar", async () => {
+    localStorage.setItem("claude-ui.popupDocks.layout", JSON.stringify({ side: "right", areas: { side: ["changes", "graph", "plan", "artifacts"], bottom: ["terminal", "files"], main: [], popup: [] } }));
+    localStorage.setItem("claude-ui.popupDocks.terminalOpen", "1");
+    await open(popupUrl(A, "main"));
+    await settle(200);
+    expect(q('[data-testid="side-panel"] [data-pane-tab="changes"]')).not.toBeNull();
+    expect(q('[data-testid="bottom-panel"] [data-pane-tab="files"]')).not.toBeNull();
+    expect(q('[data-testid="session-area"] textarea[aria-label="Prompt"]')).not.toBeNull();
+    expect(q('[data-testid="tab-strip"]')).toBeNull();
+    expect(q('[data-testid="sidebar"]')).toBeNull();
+    expect(q('[data-testid="titlebar"]')).toBeNull();
+    expect(q('[data-testid="popup-header"] [data-testid="panel-toggle"]')).not.toBeNull();
+  });
+
+  it("changing the session popup's dock layout leaves the main window keys untouched", async () => {
+    await open(popupUrl(A, "main"));
+    await settle(200);
+    await clickId("dock-menu-side");
+    q('[data-testid="dock-move"]')!.click();
+    await settle();
+    await clickId("panel-toggle");
+    expect(JSON.parse(localStorage.getItem("claude-ui.popupDocks.layout") ?? "null")?.areas?.bottom).toContain("files");
+    expect(localStorage.getItem("claude-ui.popupDocks.sidePanelHidden")).toBe("1");
+    for (const key of ["claude-ui.layout", "claude-ui.paneTabs", "claude-ui.sidePanelHidden", "claude-ui.terminalOpen", "claude-ui.terminalHeight", "claude-ui.tabs", "claude-ui.pinned", "claude-ui.split", "claude-ui.docked", "claude-ui.closed"]) expect(localStorage.getItem(key), key).toBeNull();
+    await clickId("dock-menu-bottom");
+    expect(q('[data-testid="dock-move-main"]')).toBeNull();
+  });
+
+  it("a pane of the owner shown in its own popup window shows the placeholder in the session popup's dock", async () => {
+    await open(popupUrl(A, "main"));
+    await settle(200);
+    const ref = refOf({ kind: "files", owner: A });
+    registerPopup(popupIdentity(ref, () => "/p/demo"), { target: ref, from: "side", owner: A }, Date.now());
+    window.dispatchEvent(new StorageEvent("storage", { key: "claude-ui.popups" }));
+    await settle();
+    expect(q('[data-testid="popup-placeholder"]')?.textContent).toContain("Shown in a popup window");
+  });
+
+  it("Open in tab of a file in a session popup moves it out of the popup's Files into its own window, asking before it drops unsaved changes", async () => {
+    const F = "/p/demo/a.ts";
+    localStorage.setItem("claude-ui.popupDocks.editorTabs", JSON.stringify({ v: 1, tabs: [{ path: F }], active: F, recent: [F] }));
+    sessionStorage.setItem("claude-ui.editorDrafts", JSON.stringify({ [F]: { draft: "unsaved", mtime: 1 } }));
+    const opened = vi.spyOn(window, "open").mockReturnValue({ closed: false, focus() {} } as unknown as Window);
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    try {
+      await open(popupUrl(A, "main"));
+      await settle(200);
+      const tabs = () => document.querySelectorAll('[data-testid="files-panel"] [data-testid="editor-tab"]').length;
+      await vi.waitFor(async () => (await settle(50), expect(q('[data-testid="files-panel"] [data-testid="open-in-tab"]')).not.toBeNull()), { timeout: 3000 });
+      expect(tabs()).toBe(1);
+      await clickId("open-in-tab");
+      // Cancel: the unsaved file stays in Files, no second editor opens.
+      expect(confirm).toHaveBeenCalled();
+      expect(opened).not.toHaveBeenCalled();
+      expect(tabs()).toBe(1);
+      confirm.mockReturnValue(true);
+      await clickId("open-in-tab");
+      expect(opened).toHaveBeenCalledTimes(1);
+      expect(String(opened.mock.calls[0]![0])).toContain("/popup?t=file");
+      expect(tabs()).toBe(0);
+    } finally {
+      opened.mockRestore();
+      confirm.mockRestore();
+      sessionStorage.clear();
+    }
+  });
+
   it("the Return button asks a main window to take the target back", async () => {
     await open(popupUrl(`plan:${A}`, "side"));
     q<HTMLButtonElement>('[data-testid="popup-return"]')!.click();
@@ -88,6 +160,8 @@ describe("Popup window page", () => {
     await open(popupUrl(ASIDE, "aside", { aside: { owner: A, from: "m1", title: "which file?" } }));
     expect(q('[data-testid="popup-title"]')?.textContent).toBe("Aside: which file?");
     expect(document.body.textContent).toContain("Read-only");
+    expect(q('[data-testid="side-panel"]')).toBeNull();
+    expect(q('[data-testid="bottom-panel"]')).toBeNull();
     expect(sent.some((m) => m.type === "session.subscribe" && m.sessionId === ASIDE)).toBe(true);
     q<HTMLButtonElement>('[data-testid="popup-close"]')!.click();
     await settle(80);

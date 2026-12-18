@@ -992,6 +992,7 @@ export default {
   "app.popup.return": "Quay về cửa sổ chính",
   "app.popup.close": "Đóng cửa sổ nổi",
   "app.popup.blocked": "Trình duyệt đã chặn cửa sổ nổi. Hãy cho phép cửa sổ bật lên cho trang này.",
+  "app.popup.tooNarrow": "Cửa sổ này quá hẹp để mở thêm cửa sổ nổi. Hãy mở rộng ít nhất 768 px.",
   "app.popup.shown": "Đang hiển thị trong cửa sổ nổi",
   "app.popup.focus": "Chuyển đến cửa sổ",
   "app.popup.returnHere": "Đưa về đây",

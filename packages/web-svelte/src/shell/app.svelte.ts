@@ -1,7 +1,8 @@
 // The shell state: `createApp()` builds the slices in the order of the React effects (docs: development-docs/GH-1153/shell-design.md 1.2, R2/R3).
 // A slice reads its siblings only inside functions, `$derived` and `$effect` (all lazy), so the order only decides the order of the effects.
 import { beginSlices, endSlices } from "./app-pre.svelte.ts";
-import type { PopupTarget } from "@web/popup-window.ts";
+import { setPopupScope } from "@web/popup-scope.ts";
+import { hasDocks, type PopupTarget } from "@web/popup-window.ts";
 import type { App } from "./app-types.ts";
 import { createActions } from "./app-actions.svelte.ts";
 import { createConn } from "./app-connection.svelte.ts";
@@ -26,6 +27,7 @@ import { createGuide } from "./app-guide.svelte.ts";
 export function createApp(opts: { popup?: PopupTarget } = {}): App {
   const app = {} as App;
   app.popup = opts.popup;
+  setPopupScope(hasDocks(opts.popup));
   beginSlices();
   app.ui = createUi(app);
   app.conn = createConn(app);

@@ -1,7 +1,7 @@
 // @module-tag user-visible
 // @vitest-environment jsdom
 import { afterEach, expect, it } from "vitest";
-import { GONE_KEY, asideTitle, parsePendingPopup, pendingAsideUrl, droppedOutside, isMainWindow, parsePopupDrag, popupDragData, claimMainWindow, livePopups, loadGeometry, markGone, parseGone, parsePopupUrl, popupIdentity, popupKind, popupUrl, registerPopup, saveGeometry, unregisterPopup, windowFeatures, windowName } from "./popup-window.ts";
+import { GONE_KEY, asideTitle, defaultSize, parsePendingPopup, pendingAsideUrl, droppedOutside, isMainWindow, parsePopupDrag, popupDragData, claimMainWindow, livePopups, loadGeometry, markGone, parseGone, parsePopupUrl, popupIdentity, popupKind, popupUrl, registerPopup, saveGeometry, unregisterPopup, windowFeatures, windowName } from "./popup-window.ts";
 import { artifactRef, fileRef, parseRef, refOf, standaloneOwner } from "./pane-ref.ts";
 
 afterEach(() => localStorage.clear());
@@ -43,6 +43,9 @@ it("a junk popup URL is the normal app", () => {
 it("window features clamp to the screen and centre by default; a stored geometry and a drop point win", () => {
   const screen = { availWidth: 1440, availHeight: 860 };
   expect(windowFeatures(undefined, screen)).toBe("popup,width=900,height=700,left=270,top=80");
+  // GH-1265: a session window opens wide enough for the docks.
+  expect(windowFeatures(undefined, screen, undefined, defaultSize("session"))).toBe("popup,width=1280,height=800,left=80,top=30");
+  expect(windowFeatures(undefined, screen, undefined, defaultSize("plan"))).toBe("popup,width=900,height=700,left=270,top=80");
   expect(windowFeatures({ x: 10, y: 20, w: 5000, h: 5000 }, screen)).toBe("popup,width=1440,height=860,left=0,top=0");
   expect(windowFeatures({ x: 100, y: 100, w: 600, h: 400 }, screen)).toBe("popup,width=600,height=400,left=100,top=100");
   expect(windowFeatures({ x: 100, y: 100, w: 600, h: 400 }, screen, { x: 2000, y: -50 })).toBe("popup,width=600,height=400,left=840,top=0");

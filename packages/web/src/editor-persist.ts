@@ -2,6 +2,7 @@
 // (this browser tab only). Every storage access is guarded: a blocked or full storage skips the write (the unload warning still guards unsaved edits).
 import type { Tab } from "./files.ts";
 import { isDirty } from "./files.ts";
+import { scopedKey } from "./popup-scope.ts";
 
 const LIST_KEY = "claude-ui.editorTabs";
 const DRAFTS_KEY = "claude-ui.editorDrafts";
@@ -86,13 +87,13 @@ const put = (a: Area | undefined, key: string, value: string): boolean => {
 
 export function loadSaved(): Saved {
   const { local, session } = areas();
-  return parseSaved(read(local, LIST_KEY), read(session, DRAFTS_KEY));
+  return parseSaved(read(local, scopedKey(LIST_KEY)), read(session, DRAFTS_KEY));
 }
 
 /** False when the drafts did not fit: the older drafts key goes too, so a stale draft never restores as the current one. */
 export function writeSaved(s: Saved): boolean {
   const { local, session } = areas();
-  put(local, LIST_KEY, JSON.stringify({ v: 1, tabs: s.tabs, active: s.active, recent: s.recent }));
+  put(local, scopedKey(LIST_KEY), JSON.stringify({ v: 1, tabs: s.tabs, active: s.active, recent: s.recent }));
   if (put(session, DRAFTS_KEY, JSON.stringify(s.drafts))) return true;
   try {
     session?.removeItem(DRAFTS_KEY);
@@ -105,7 +106,7 @@ export function writeSaved(s: Saved): boolean {
 /** Unpaired: the tabs and drafts of this browser go with its token. */
 export function clearSaved() {
   const { local, session } = areas();
-  for (const [a, k] of [[local, LIST_KEY], [session, DRAFTS_KEY]] as const) {
+  for (const [a, k] of [[local, scopedKey(LIST_KEY)], [session, DRAFTS_KEY]] as const) {
     try {
       a?.removeItem(k);
     } catch {

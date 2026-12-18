@@ -44,9 +44,11 @@
     onSessionCommand?: (id: string, c: DockedCommand) => void;
     /** GH-1243: a pane tab (`pane`) or docked session tab (`docked`) was dragged out of the window (dragend outside, no target): a Popup window. */
     onDragOut?: (what: { pane: PaneId } | { docked: string }, e: DragEvent) => void;
+    /** GH-1265: a Popup window has no main area: "Move to main area" is not offered. */
+    noMain?: boolean;
   }
 
-  let { area, panes, active, changes, side, onSelect, onMove, onFlipSide, onReset, extra, drag, dropAt, onDrag, onDropAt, accepts, onDropTab, onDragDocked, sessions, activeSession, onSelectSession, onSessionCommand, onDragOut }: Props = $props();
+  let { area, panes, active, changes, side, onSelect, onMove, onFlipSide, onReset, extra, drag, dropAt, onDrag, onDropAt, accepts, onDropTab, onDragDocked, sessions, activeSession, onSelectSession, onSessionCommand, onDragOut, noMain }: Props = $props();
 
   const other = $derived<DockArea>(area === "side" ? "bottom" : "side");
   // A menu that moved a pane does not return the focus (finalFocus false): App focuses the moved tab once the move is rendered.
@@ -179,7 +181,7 @@
         <ContextMenuItem class={ITEM} onclick={() => move(p)} data-testid="pane-move">
           {t("app.dock.moveTo", { area: AREA_LABEL[other].toLowerCase() })}
         </ContextMenuItem>
-        {#if canMain(p)}
+        {#if !noMain && canMain(p)}
           <ContextMenuItem class={ITEM} onclick={() => moveTo(p, "main")} data-testid="pane-move-main">
             {t("app.dock.moveToMain")}
           </ContextMenuItem>
@@ -219,7 +221,7 @@
           <MenuItem class={ITEM} onclick={() => move(active)} data-testid="dock-move">
             {t("app.dock.movePane", { pane: paneLabel(active), area: AREA_LABEL[other].toLowerCase() })}
           </MenuItem>
-          {#if canMain(active)}
+          {#if !noMain && canMain(active)}
             <MenuItem class={ITEM} onclick={() => moveTo(active, "main")} data-testid="dock-move-main">
               {t("app.dock.movePaneMain", { pane: paneLabel(active) })}
             </MenuItem>

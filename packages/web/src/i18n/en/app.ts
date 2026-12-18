@@ -990,6 +990,7 @@ export default {
   "app.popup.return": "Return to main window",
   "app.popup.close": "Close popup window",
   "app.popup.blocked": "The browser blocked the popup window. Allow popups for this site.",
+  "app.popup.tooNarrow": "This window is too narrow to open another popup window. Widen it to at least 768 px.",
   "app.popup.shown": "Shown in a popup window",
   "app.popup.focus": "Focus window",
   "app.popup.returnHere": "Return here",

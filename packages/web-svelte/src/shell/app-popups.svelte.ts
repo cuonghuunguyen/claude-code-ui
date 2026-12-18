@@ -10,6 +10,8 @@ import {
   POPUP_DRAG_TYPE,
   REGISTRY_KEY,
   claimMainWindow,
+  defaultSize,
+  hasDocks,
   isMainWindow,
   livePopups,
   loadGeometry,
@@ -38,7 +40,10 @@ const GONE_GRACE_MS = 5000;
 
 export function createPopups(app: App): PopupsSlice {
   const pageId = Math.random().toString(36).slice(2);
-  let live = $state.raw<Registry>(app.popup ? {} : livePopups(Date.now()));
+  /** GH-1265: a session Popup window has docks, so it reads the registry (panes popped out of it) too. */
+  const docksPage = hasDocks(app.popup);
+  const mainPage = !app.popup;
+  let live = $state.raw<Registry>(app.popup && !docksPage ? {} : livePopups(Date.now()));
   const opening = new Map<string, number>();
   /** The windows this page opened: focused through their handle (a window still loading reads as about:blank by name). */
   const handles = new Map<string, Window>();
@@ -48,17 +53,18 @@ export function createPopups(app: App): PopupsSlice {
   const identity = (target: string) => identityOf(target, cwdOf);
   /** The popup of `target` is open (also while it starts). A popup page itself never sees its own window as another one. */
   const isPopped = (target: string) => {
-    if (app.popup) return false;
+    if (app.popup && !docksPage) return false;
     const id = identity(target);
+    if (id === app.popup?.identity) return false;
     const at = opening.get(id);
     return id in live || (at !== undefined && Date.now() - at < OPENING_MS);
   };
   /** The dock pane `p` of the current session is shown in a popup. */
   const poppedPane = (p: PaneId) => {
     const owner = app.panels.paneOwner;
-    return !app.popup && !!owner && isPopped(refOf({ kind: p, owner }));
+    return (mainPage || docksPage) && !!owner && isPopped(refOf({ kind: p, owner }));
   };
-  const supported = () => !app.popup && app.ui.wide(768);
+  const supported = () => (mainPage || docksPage) && app.ui.wide(768);
 
   function focus(target: string) {
     const id = identity(target);
@@ -118,7 +124,7 @@ export function createPopups(app: App): PopupsSlice {
     if (isPopped(target)) return (focus(target), true);
     const f = from ?? fromOf(target);
     const kind = popupKind(target, f);
-    const features = windowFeatures(loadGeometry()[kind], window.screen, o.at);
+    const features = windowFeatures(loadGeometry()[kind], window.screen, o.at, defaultSize(kind));
     const w = window.open(popupUrl(target, f, { identity: id, aside: o.aside }), windowName(id), features);
     if (!w) return (app.ui.setToast(t("app.popup.blocked")), false);
     track(id, w, { target, from: f, owner: o.aside?.owner ?? ownerOf(target) });
@@ -172,11 +178,11 @@ export function createPopups(app: App): PopupsSlice {
 
   // ---- the registry follows the popups' heartbeats; the popups' messages reach the one main window.
   $effect(() => {
-    if (app.popup) return;
+    if (!mainPage && !docksPage) return;
     const timer = setInterval(refresh, REFRESH_MS);
     const onStorage = (e: StorageEvent) => {
       if (e.key === REGISTRY_KEY || e.key === null) refresh();
-      if (e.key === GONE_KEY) {
+      if (mainPage && e.key === GONE_KEY) {
         const g = parseGone(e.newValue);
         if (g && isMainWindow(pageId)) {
           // A popup that closed with an Aside not kept: gone for good unless its page comes back (a reload rewrites the entry within seconds).
@@ -188,6 +194,11 @@ export function createPopups(app: App): PopupsSlice {
       }
     };
     window.addEventListener("storage", onStorage);
+    if (!mainPage)
+      return () => {
+        clearInterval(timer);
+        window.removeEventListener("storage", onStorage);
+      };
     const claim = () => document.visibilityState === "visible" && claimMainWindow(pageId);
     claim();
     window.addEventListener("focus", claim);

@@ -1,5 +1,5 @@
 <script lang="ts">
-  // A Popup window's page (GH-1243, docs/spec.md "Popup window", ADR 0018): a slim header and one body, a session, an Aside or a pane. No tabs bar, sidebar or docks.
+  // A Popup window's page (GH-1243, docs/spec.md "Popup window", ADR 0018): a slim header and one body, a session, an Aside or a pane. No tabs bar or sidebar; a session window also has the side and bottom panel (GH-1265).
   import { untrack } from "svelte";
   import ArrowDownLeftIcon from "@lucide/svelte/icons/arrow-down-left";
   import FileTextIcon from "@lucide/svelte/icons/file-text";
@@ -15,7 +15,7 @@
   import { without } from "@web/app-shell.ts";
   import { isAddonPane } from "@web/layout.ts";
   import { kindOf } from "@web/pane-ref.ts";
-  import { POPUP_DRAG_TYPE, popupDragData } from "@web/popup-window.ts";
+  import { POPUP_DRAG_TYPE, hasDocks, popupDragData } from "@web/popup-window.ts";
   import { worktreeName } from "@web/sessions.ts";
   import type { OpenViewer } from "@web/viewer.ts";
   import { NO_LINKS } from "@web/workers.ts";
@@ -26,8 +26,15 @@
   import { FileLinkContext, PlanTabContext, QuoteContext, ViewerContext } from "@/lib/context";
   import { t } from "@/lib/runes/i18n.svelte";
   import { useApp } from "./app-context.ts";
+  import App from "../App.svelte";
   import { createPopupPage } from "./popup-page.svelte.ts";
+  import EditorSyncHost from "./editor-sync-host.svelte";
   import SessionTab from "./session-tab.svelte";
+  import ShellDock from "./shell-dock.svelte";
+  import ShellDockToggles from "./shell-dock-toggles.svelte";
+  import ShellDropStrip from "./shell-drop-strip.svelte";
+  import ShellPaneHosts from "./shell-pane-hosts.svelte";
+  import ShellTerminals from "./shell-terminals.svelte";
   import ShellFileDialogs from "./shell-file-dialogs.svelte";
   import ShellPaneTabBody from "./shell-pane-tab-body.svelte";
   import { watch } from "./runes.svelte.ts";
@@ -35,6 +42,8 @@
   const app = useApp();
   const page = createPopupPage(app);
   const popup = app.popup!;
+  /** GH-1265: a session window has the side and bottom panel (fixed at page load). */
+  const docks = hasDocks(popup);
   // The same contexts as the main area's session tabs.
   ViewerContext.set(((t, opener) => app.panels.openViewer(t, opener)) as OpenViewer);
   PlanTabContext.set(() => app.panels.showPlan());
@@ -82,51 +91,8 @@
   const dragEnd = (e: DragEvent) => void (e.dataTransfer?.dropEffect === "move" && page.dropped());
 </script>
 
-<div class="flex h-dvh min-h-0 flex-col bg-background text-foreground" data-testid="popup-window" data-popup-kind={page.kind}>
-  <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <header class="flex h-10 shrink-0 items-center gap-2 border-b px-3 max-md:h-11" data-testid="popup-header" draggable="true" ondragstart={dragStart} ondragend={dragEnd}>
-    <Icon class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-    <h1 class="min-w-0 flex-1 truncate font-medium text-sm" data-testid="popup-title">{header}</h1>
-    {#if aside}
-      <Badge variant="secondary">{t("session.asideOverlay.readOnly")}</Badge>
-      <Button type="button" variant="secondary" size="sm" class="max-md:h-11" onclick={() => void page.keep()}>{t("session.asideOverlay.keep")}</Button>
-    {/if}
-    <Button type="button" variant="ghost" size="icon-sm" class={btn} aria-label={t("app.popup.return")} title={t("app.popup.return")} data-testid="popup-return" onclick={page.giveBack}>
-      <ArrowDownLeftIcon />
-    </Button>
-    <Button type="button" variant="ghost" size="icon-sm" class={btn} aria-label={t("app.popup.close")} title={t("app.popup.close")} data-testid="popup-close" onclick={page.close}>
-      <XIcon />
-    </Button>
-  </header>
-  <main class="flex min-h-0 min-w-0 flex-1 flex-col">
-    {#if kind === "terminal" && ref}
-      {#if ownerCwd && app.conn.client}
-        {#await import("@/files/terminal-panel.svelte")}
-          <p class="m-auto text-muted-foreground text-sm">{t("app.main.loadingTerminal")}</p>
-        {:then m}
-          {@const TerminalPanel = m.default}
-          <section class="flex min-h-0 flex-1 flex-col" data-testid="terminal-panel" data-dock="popup">
-            <TerminalPanel
-              client={app.conn.client}
-              status={app.conn.status}
-              cwd={ownerCwd}
-              shown={true}
-              quiet={false}
-              ensure={true}
-              onEnsured={() => {}}
-              newTick={0}
-              focusReq={0}
-              onEmpty={() => window.close()}
-              onSend={(text: string) => (app.send.insert = text)}
-            />
-          </section>
-        {/await}
-      {:else}
-        <p class="m-auto text-muted-foreground text-sm">{t("app.popup.loading")}</p>
-      {/if}
-    {:else if ref}
-      <ShellPaneTabBody {ref} />
-    {:else if s && v && sid}
+{#snippet sessionBody()}
+    {#if s && v && sid}
       {#if aside}
         <SessionTab
           id={sid}
@@ -157,7 +123,105 @@
     {:else}
       <SessionSkeleton session={s} place={s && worktreeName(s.cwd, app.conn.worktrees)} />
     {/if}
+{/snippet}
+{#snippet sidePanel()}<ShellDock area="side" />{/snippet}
+{#snippet terminal()}<ShellDock area="bottom" />{/snippet}
+{#snippet sideDropStrip()}<ShellDropStrip area="side" />{/snippet}
+{#snippet bottomDropStrip()}<ShellDropStrip area="bottom" />{/snippet}
+{#snippet dockExtra()}
+  {#if app.panels.panelTarget && app.conn.client}
+    {#key app.conn.client}
+      <EditorSyncHost client={app.conn.client} />
+    {/key}
+  {/if}
+  <ShellPaneHosts />
+  <ShellTerminals />
+{/snippet}
+
+<div class="flex h-dvh min-h-0 flex-col bg-background text-foreground" data-testid="popup-window" data-popup-kind={page.kind}>
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <header class="flex h-10 shrink-0 items-center gap-2 border-b px-3 max-md:h-11" data-testid="popup-header" draggable="true" ondragstart={dragStart} ondragend={dragEnd}>
+    <Icon class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+    <h1 class="min-w-0 flex-1 truncate font-medium text-sm" data-testid="popup-title">{header}</h1>
+    {#if aside}
+      <Badge variant="secondary">{t("session.asideOverlay.readOnly")}</Badge>
+      <Button type="button" variant="secondary" size="sm" class="max-md:h-11" onclick={() => void page.keep()}>{t("session.asideOverlay.keep")}</Button>
+    {/if}
+    {#if docks}<ShellDockToggles />{/if}
+    <Button type="button" variant="ghost" size="icon-sm" class={btn} aria-label={t("app.popup.return")} title={t("app.popup.return")} data-testid="popup-return" onclick={page.giveBack}>
+      <ArrowDownLeftIcon />
+    </Button>
+    <Button type="button" variant="ghost" size="icon-sm" class={btn} aria-label={t("app.popup.close")} title={t("app.popup.close")} data-testid="popup-close" onclick={page.close}>
+      <XIcon />
+    </Button>
+  </header>
+  {#if docks}
+    <App
+      frameless
+      connection={app.conn.status}
+      panelHost={app.panels.panelHost}
+      panelTarget={!!app.panels.panelTarget}
+      panelWidth={app.panels.panelWidth}
+      onPanelWidth={(w) => (app.panels.panelWidth = w)}
+      sideShown={app.panels.sideShown}
+      bottomShown={app.panels.bottomShown}
+      bottomMax={app.panels.bottomMax}
+      terminalHeight={app.panels.terminalHeight}
+      onTerminalHeight={(h) => (app.panels.terminalHeight = h)}
+      hosted={!!app.ws.hosted}
+      panes={app.panels.narrowPanes}
+      pane={app.panels.narrowValue}
+      onPane={app.panels.switchPane}
+      changes={app.panels.changeCount}
+      loadingMain={app.ws.loadingMain}
+      mainShown={true}
+      sideDropClass={app.docks.dropCls("side")}
+      sideDropTarget={app.docks.dragging("side") && app.docks.dropAt?.area === "side"}
+      bottomDropClass={app.docks.dropCls("bottom")}
+      bottomDropTarget={app.docks.dragging("bottom") && app.docks.dropAt?.area === "bottom"}
+      bind:sideEl={app.docks.sideEl}
+      bind:bottomEl={app.docks.bottomEl}
+      main={sessionBody}
+      mainExtra={dockExtra}
+      {sidePanel}
+      {terminal}
+      {sideDropStrip}
+      {bottomDropStrip}
+    />
+  {:else}
+  <main class="flex min-h-0 min-w-0 flex-1 flex-col">
+    {#if kind === "terminal" && ref}
+      {#if ownerCwd && app.conn.client}
+        {#await import("@/files/terminal-panel.svelte")}
+          <p class="m-auto text-muted-foreground text-sm">{t("app.main.loadingTerminal")}</p>
+        {:then m}
+          {@const TerminalPanel = m.default}
+          <section class="flex min-h-0 flex-1 flex-col" data-testid="terminal-panel" data-dock="popup">
+            <TerminalPanel
+              client={app.conn.client}
+              status={app.conn.status}
+              cwd={ownerCwd}
+              shown={true}
+              quiet={false}
+              ensure={true}
+              onEnsured={() => {}}
+              newTick={0}
+              focusReq={0}
+              onEmpty={() => window.close()}
+              onSend={(text: string) => (app.send.insert = text)}
+            />
+          </section>
+        {/await}
+      {:else}
+        <p class="m-auto text-muted-foreground text-sm">{t("app.popup.loading")}</p>
+      {/if}
+    {:else if ref}
+      <ShellPaneTabBody {ref} />
+    {:else}
+      {@render sessionBody()}
+    {/if}
   </main>
+  {/if}
 </div>
 <ShellFileDialogs />
 {#if app.ui.toast}
