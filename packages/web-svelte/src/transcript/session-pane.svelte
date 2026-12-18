@@ -3,7 +3,7 @@
   import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
   import { capabilitiesOf, engineOf, type Effort, type GitStatus, type SessionListItem, type ModelInfo, type Part, type PermissionMode, type PromptResult, type RewindMode, type RewindPreview, type SearchHit, type SessionInfo } from "@claude-ui/protocol";
   import type { PointDraft } from "@web/aside.ts";
-  import { fromAssistant } from "@web/assistant-requests.ts";
+  import { promptPreview } from "@web/assistant-requests.ts";
   import type { Waiting } from "@web/focus.ts";
   import { markOf, turnReplies, foldBriefTurns } from "@web/back-marks.ts";
   import { clearing } from "@web/clear.ts";
@@ -16,7 +16,7 @@
   import { restoreImages } from "@web/media.ts";
   import { splitUploads } from "@web/mentions.ts";
   import { pendingKey, unechoed, type Pending } from "@web/optimistic.ts";
-  import { pasteTagId, summarizePasted } from "@web/pasted-text.ts";
+  import { pasteTagId } from "@web/pasted-text.ts";
   import { sessionArtifacts } from "@web/artifacts.ts";
   import { signalItems, type SignalItem } from "@web/signal.ts";
   import { awaitingPermission, bashRunning, pendingPermission, pendingQuestion, timeline, type SessionView } from "@web/store.ts";
@@ -514,7 +514,7 @@
         {reveal}
         sticky={(item) => {
           if (item.kind !== "part" || item.part.type !== "user_text" || foldedTag(item.part.text) || (coordinator && noticeMarker(item.part.text))) return;
-          const { text } = splitUploads(summarizePasted(fromAssistant(item.part.text) ?? item.part.text));
+          const { text } = splitUploads(promptPreview(item.part.text));
           const n = item.part.images.length;
           const label = text || `${n} image${n === 1 ? "" : "s"}`;
           return { label, content: n && text ? `${text} (${n} image${n === 1 ? "" : "s"})` : label };

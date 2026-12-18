@@ -2,7 +2,7 @@
 import { ASSISTANT_ORIGIN, type SessionListItem } from "@claude-ui/protocol";
 import { describe, expect, it } from "vitest";
 import type { Waiting } from "./focus.ts";
-import { fromAssistant, watchedRequests } from "./assistant-requests.ts";
+import { fromAssistant, promptPreview, watchedRequests } from "./assistant-requests.ts";
 
 const item = (id: string, over: Partial<SessionListItem> = {}): SessionListItem => ({ id, cwd: "/p", title: id, state: "idle", model: "m", permissionMode: "default", effort: "default", permissionModes: [], lastActivity: 0, archived: false, transcript: true, ...over });
 const wait = (sessionId: string, id: string): Waiting => ({ sessionId, part: { type: "question", id, requestId: id, questions: [] } as never, since: 1 });
@@ -21,5 +21,12 @@ describe("fromAssistant", () => {
     expect(fromAssistant(`${ASSISTANT_ORIGIN}run tests`)).toBe("run tests");
     expect(fromAssistant("run tests")).toBeUndefined();
     expect(fromAssistant(` ${ASSISTANT_ORIGIN}x`)).toBeUndefined();
+  });
+});
+
+describe("promptPreview", () => {
+  it("drops the Assistant marker and keeps ordinary prompts as they are", () => {
+    expect(promptPreview(`${ASSISTANT_ORIGIN}fix the build`)).toBe("fix the build");
+    expect(promptPreview("fix the build")).toBe("fix the build");
   });
 });

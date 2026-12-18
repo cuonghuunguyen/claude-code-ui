@@ -18,7 +18,7 @@ type State = { list: SessionListItem[]; views: Record<string, SessionView | unde
 const base = (): State => ({
   list: [item("a"), item("b"), item("c", { state: "running", lastActivity: 5 })],
   views: {
-    a: view([{ type: "user_text", id: "u", text: "run the auth tests", images: [] }, call("t0", "Read"), call("t1", "Read"), bash("ra", "npm run test -- auth", NOW - 90_000)]),
+    a: view([{ type: "user_text", id: "u", text: "[claude-ui from assistant] run the auth tests", images: [] }, call("t0", "Read"), call("t1", "Read"), bash("ra", "npm run test -- auth", NOW - 90_000)]),
     b: view([question("rb", NOW - 30_000)]),
     c: view([call("c1", "Edit", "running"), { type: "session_state", id: "st", state: "running" }]),
   },
@@ -66,6 +66,7 @@ describe("FocusPage", () => {
     render();
     expect(q("focus-title")!.textContent).toBe("Session a");
     expect(q("focus-context")!.textContent).toContain("run the auth tests");
+    expect(q("focus-context")!.textContent).not.toContain("claude-ui from assistant"); // a prompt sent by an Assistant shows without its marker
     expect(q("focus-context")!.textContent).toContain("2 tool calls · Read 2");
     expect(q("focus-waiting")!.textContent).toMatch(/^\s*waiting (\d+m )?\d+s$/);
     click(button("Open session"));
