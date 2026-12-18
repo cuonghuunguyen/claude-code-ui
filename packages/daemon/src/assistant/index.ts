@@ -1,6 +1,6 @@
 // The Assistant (docs/spec.md "Assistant"): an Assistant session is a Claude session whose cwd is the daemon's assistant folder.
 // It gets its own MCP server `assistant` (never the orchestration one), the user settings scope only, and its notes at each prompt.
-import { createDaemonMcp } from "../daemon-mcp.ts";
+import { createDaemonMcp, type DaemonToolCtx } from "../daemon-mcp.ts";
 import { MAX_WAIT_MS } from "../orchestration.ts";
 import { createAccess } from "./access.ts";
 import type { AssistantDeps } from "./deps.ts";
@@ -15,10 +15,12 @@ type Source = { name: string; source: string };
 export function createAssistant(deps: AssistantDeps) {
   const access = createAccess(deps);
   const watch = createWatch(deps, access);
+  // A /clear moves the conversation to a new session id while the live query keeps the old one: every tool acts for the heir.
+  const tools = assistantTools(deps, access, watch).map((t) => ({ ...t, run: (ctx: DaemonToolCtx, a: unknown) => t.run({ ...ctx, sessionId: watch.current(ctx.sessionId) }, a) }));
   const mcp = createDaemonMcp({
     name: ASSISTANT_SERVER,
     session: deps.session,
-    groups: [{ id: "assistant", enabled: () => true, instructions: ASSISTANT_INSTRUCTIONS, tools: assistantTools(deps, access, watch), timeoutMs: MAX_WAIT_MS + 60_000, engines: ["claude"] }],
+    groups: [{ id: "assistant", enabled: () => true, instructions: ASSISTANT_INSTRUCTIONS, tools, timeoutMs: MAX_WAIT_MS + 60_000, engines: ["claude"] }],
   });
   const isAssistant = (id: string) => !!deps.links.get(id)?.assistant;
   return {

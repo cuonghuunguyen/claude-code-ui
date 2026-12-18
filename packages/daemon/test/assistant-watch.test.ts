@@ -332,6 +332,10 @@ describe("/clear and delete", () => {
     watch.handOver(ME, "assistant-2");
     expect(links.a2!.watchedBy).toBe("assistant-2");
     expect((await call("session_wait", { timeoutMs: 0 }, { sessionId: "assistant-2" })).events.map((e: any) => e.sessionId)).toEqual(["a2"]);
+    // The live query keeps the id it started with: index.ts maps every tool call through current().
+    watch.handOver("assistant-2", "assistant-3");
+    expect(watch.current(ME)).toBe("assistant-3");
+    expect(watch.current("other")).toBe("other");
     watch.shutdown();
   });
 

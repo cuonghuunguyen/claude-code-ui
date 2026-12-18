@@ -55,6 +55,8 @@ export function createWatch(deps: AssistantDeps, access: Pick<Access, "levelOf" 
   const seen = new Set<string>();
   /** Sessions reported as stalled, with the CLI message count then: the next CLI message ends the stall. */
   const stalled = new Map<string, number>();
+  /** /clear hand-overs, old session id -> new one: the tools of a live query stay bound to the id it started with. Bounded. */
+  const aliases = new Map<string, string>();
 
   const linkOf = (id: string) => deps.links.get(id);
   const watcherOf = (id: string) => linkOf(id)?.watchedBy;
@@ -210,6 +212,8 @@ export function createWatch(deps: AssistantDeps, access: Pick<Access, "levelOf" 
 
   /** A /clear handed the conversation of `from` to `to`: as a watched session its events and watch follow; as an Assistant its queue, waiters and notices do. */
   function handOver(from: string, to: string) {
+    aliases.set(from, to);
+    if (aliases.size > 1000) aliases.delete(aliases.keys().next().value!);
     for (const q of queues.values()) for (const e of q) if (e.sessionId === from) e.sessionId = to;
     const text = lastText.get(from);
     if (text !== undefined) (lastText.delete(from), lastText.set(to, text));
@@ -243,6 +247,11 @@ export function createWatch(deps: AssistantDeps, access: Pick<Access, "levelOf" 
     // The sessions a deleted Assistant watched have nobody to tell.
     for (const [sid, l] of deps.links.entries()) if (l.watchedBy === id) deps.links.set(sid, { watchedBy: undefined }, ["watchedBy"]);
     for (const w of [...waiters]) if (w.assistant === id) w.done(new ToolError("The Assistant session was deleted."));
+  }
+  /** The session a tool call of `id` acts for: the heir after a /clear. */
+  function current(id: string) {
+    for (let i = 0; aliases.has(id) && i < 20; i++) id = aliases.get(id)!;
+    return id;
   }
   function shutdown() {
     clearInterval(timer);
@@ -354,6 +363,6 @@ export function createWatch(deps: AssistantDeps, access: Pick<Access, "levelOf" 
     },
   ];
 
-  return { tools, observe, handOver, forget, sweep, shutdown };
+  return { tools, observe, handOver, forget, sweep, shutdown, current };
 }
 export type Watch = ReturnType<typeof createWatch>;
