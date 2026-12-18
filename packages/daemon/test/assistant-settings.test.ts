@@ -1,6 +1,7 @@
 // @module-tag user-visible
 // The Assistant's settings, project, worktree and Side tools (docs/spec.md "Assistant: settings"): what it may read and change,
 // and what stays the user's (tokens, bypass modes, the access setting itself).
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -144,10 +145,19 @@ describe("project_add and project_remove", () => {
     await expect(call("project_add", { path: "relative/x" })).rejects.toThrow("absolute");
     expect(await call("project_add", { path: NEW })).toMatchObject({ added: false });
   });
-  it("adding a worktree folder leaves the main project's access alone", async () => {
-    const { call, access } = setup();
-    await call("project_add", { path: WT });
-    expect(access.entryOf(FULL).o.assistantAccess).toBe("full");
+  it("adding a linked worktree folder leaves the main project's access alone", async () => {
+    const repo = dir("wt-main");
+    const git = (...a: string[]) => execFileSync("git", ["-C", repo, "-c", "user.email=a@example.com", "-c", "user.name=a", ...a], { stdio: "ignore" });
+    git("init", "-q");
+    git("commit", "-q", "--allow-empty", "-m", "init");
+    const linked = join(root, "wt-linked");
+    git("worktree", "add", "-q", linked, "-b", "linked");
+    const { call, access, appSettings, deps } = setup();
+    appSettings.setProject(LOCAL_SIDE, repo, { assistantAccess: "full" });
+    (deps.projects.list as () => string[])().push(repo);
+    expect(access.entryOf(linked).key).toBe(repo);
+    expect(await call("project_add", { path: linked })).toMatchObject({ added: true, access: true });
+    expect(access.entryOf(repo).o.assistantAccess).toBe("full");
   });
   it("removes only a project with access, and a project added again starts without the old grant", async () => {
     const { call, deps, access } = setup();

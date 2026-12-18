@@ -233,7 +233,9 @@ export const settingsTools: AssistantToolSet = (deps, access) => {
           throw new ToolError(`Not added: ${(e as Error).message}`);
         }
         changed();
-        return { project: basename(cwd), path: norm(cwd), added: true, access: false, note: "No access yet: call request_access to use it." };
+        // A linked worktree of a Project with access takes that Project's access.
+        const has = access.levelOf(cwd) === "full";
+        return { project: basename(cwd), path: norm(cwd), added: true, access: has, ...(!has && { note: "No access yet: call request_access to use it." }) };
       },
     },
     {
