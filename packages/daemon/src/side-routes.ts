@@ -65,6 +65,7 @@ export const ROUTES: { readonly [T in ClientMessage["type"]]: Route } = {
   "fs.upload": SESSION_OR_PATH,
   "session.interrupt": SESSION,
   "session.cancelContinue": SESSION,
+  "session.clearInterrupted": SESSION,
   "session.enqueue": SESSION,
   "session.dequeue": SESSION,
   "session.sendQueued": SESSION,

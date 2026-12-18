@@ -1731,6 +1731,16 @@ describe("Session context usage", () => {
     expect(onLimitStop).not.toHaveBeenCalled();
   });
 
+  it("onBusyChange fires true when a turn starts and false when it settles (GH-1287)", { tags: ["regression"] }, async () => {
+    const onBusyChange = vi.fn();
+    const s = new Session("/tmp", { query: fakeQuery as never, onBusyChange });
+    const events: Event[] = [];
+    s.subscribe(0, (e) => events.push(e));
+    s.prompt("hello");
+    await until(events, (e) => e.part.type === "turn_result");
+    await vi.waitFor(() => expect(onBusyChange.mock.calls).toEqual([[s.id, true], [s.id, false]]));
+  });
+
   it("setLimitStop emits limit_stop, the next turn clears it, the snapshot carries it (GH-305)", { tags: ["regression"] }, async () => {
     const s = new Session("/tmp", { query: fakeQuery as never });
     const events: Event[] = [];

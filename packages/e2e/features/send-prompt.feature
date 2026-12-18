@@ -26,6 +26,7 @@ Feature: Send a prompt
     Then I see my prompt in the transcript
     When the daemon crashes and starts again
     Then the turn is still running
+    And no session shows it was interrupted
     And the same CLI process runs the session
     And I capture "turn-running-after-crash"
     When the fake CLI ends the turn with the suggestion ""
@@ -37,6 +38,26 @@ Feature: Send a prompt
     And the fake CLI ends the turn with the suggestion ""
     Then the turn has finished
     And the same CLI process runs the session
+
+  # GH-1287: a quit (SIGTERM, as a launcher script restart) ends the held CLI; the restarted daemon marks the session interrupted.
+  Scenario: A turn that a daemon quit ended is marked interrupted and resumes with one click
+    Given the viewport is 1440x900
+    And the app is open on a daemon whose Claude sessions run the fake CLI with a transcript
+    And I start a new Haiku session on the fake CLI
+    When I send "Run the next task"
+    And the fake CLI ends the turn with the suggestion ""
+    Then the turn has finished
+    When I send "Run the long task"
+    Then I see my prompt in the transcript
+    When the daemon quits and starts again
+    Then the session shows it was interrupted
+    And I capture "interrupted-after-quit"
+    When I resume the interrupted session from the toast
+    Then I see my prompt "continue" in the transcript
+    When the fake CLI ends the turn with the suggestion ""
+    Then the turn has finished
+    And no session shows it was interrupted
+    And I capture "resumed"
 
   Scenario: A pending permission request is asked again after a daemon crash
     Given the viewport is 1440x900

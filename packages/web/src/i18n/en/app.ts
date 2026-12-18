@@ -1,6 +1,9 @@
 export default {
   // toast.tsx / stale-toast.tsx / update.tsx
   "app.toast.dismiss": "Dismiss",
+  "app.interrupted.title": "Interrupted by a restart",
+  "app.interrupted.body": {"one": "{count} session stopped mid-turn when Claude UI restarted.", "other": "{count} sessions stopped mid-turn when Claude UI restarted."},
+  "app.interrupted.resume": "Resume",
   "app.stale.title": "The daemon runs older code",
   "app.update.failed": "Update failed",
   "app.update.installing": "Installing claude-ui {version}…",

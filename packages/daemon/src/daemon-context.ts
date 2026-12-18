@@ -10,6 +10,7 @@ import type { createJira } from "./jira.ts";
 import type { createWarmCommitMessage } from "./commit-message.ts";
 import type { Catalogues, EngineRequest } from "./engine-catalogue.ts";
 import type { createAutoContinue } from "./auto-continue.ts";
+import type { TurnMarks } from "./turn-marks.ts";
 import type { createCompactArchive } from "./compact-archive.ts";
 import type { PerfMonitor } from "./perf.ts";
 import type { createAddons } from "./addons.ts";
@@ -115,6 +116,7 @@ export type DaemonContext = {
   warmCommit: ReturnType<typeof createWarmCommitMessage>;
   catalogues: Catalogues;
   autoContinue: ReturnType<typeof createAutoContinue>;
+  turnMarks: TurnMarks;
   compactArchive: ReturnType<typeof createCompactArchive>;
   sessions: ReadonlyMap<string, Session>;
   perfMon: PerfMonitor;

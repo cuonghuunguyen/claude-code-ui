@@ -3,6 +3,9 @@ import type { Messages } from "../../i18n.ts";
 export default {
   // toast.tsx / stale-toast.tsx / update.tsx
   "app.toast.dismiss": "Bỏ qua",
+  "app.interrupted.title": "Bị gián đoạn do khởi động lại",
+  "app.interrupted.body": "{count} phiên đã dừng giữa lượt khi Claude UI khởi động lại.",
+  "app.interrupted.resume": "Tiếp tục",
   "app.stale.title": "Daemon đang chạy mã cũ hơn",
   "app.update.failed": "Cập nhật thất bại",
   "app.update.installing": "Đang cài claude-ui {version}…",

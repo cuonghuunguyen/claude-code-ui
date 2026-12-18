@@ -96,6 +96,8 @@ export type SessionOpts = Partial<Omit<SessionSettings, "agent">> & {
   onLimitStop?: (id: string, resetsAt: number | undefined, relative?: boolean) => void;
   /** A turn ended without a limit stop (OpenCode engines): ends the count of automatic continues after a relative limit stop. */
   onTurnEnded?: (id: string) => void;
+  /** GH-1287: the session became busy (running, needs_input, or idle with a background task of its own query) or settled. */
+  onBusyChange?: (id: string, busy: boolean) => void;
   /** Asks the CLI for a predicted next prompt after each turn (Settings › Focus › Next for you); read when the CLI starts. */
   promptSuggestions?: () => boolean;
   /** Claude in Chrome setting (GH-514); read at every query start. Workers never get it. */
@@ -765,6 +767,8 @@ export class Session {
     return false;
   }
 
+  private wasBusy = false;
+
   /** Engine use. */
   setState(state: SessionState) {
     if (state === "idle" && this.state !== "idle") this.idleAt = Date.now();
@@ -782,6 +786,11 @@ export class Session {
     const keepWarm = state === "idle" && this.keepWarmTurn;
     if (state === "idle") this.keepWarmTurn = false;
     this.emit({ type: "session_state", id: "session_state", state, ...(state === "idle" && this.working() ? { working: true as const } : {}), ...(keepWarm ? { keepWarm: true as const } : {}) });
+    const busy = state === "running" || state === "needs_input" || (state === "idle" && this.working());
+    if (busy !== this.wasBusy) {
+      this.wasBusy = busy;
+      this.opts.onBusyChange?.(this.id, busy);
+    }
     if (state === "idle") this.run.idle();
   }
 

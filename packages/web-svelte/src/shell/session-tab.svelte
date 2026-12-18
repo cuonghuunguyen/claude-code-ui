@@ -96,6 +96,9 @@
   onQueue={(text, images) => app.send.queueRequest({ type: "session.enqueue", sessionId: s.id, text, images })}
   onDequeue={(itemId) => app.send.queueRequest<{ text: string; images: string[]; bash?: boolean }>({ type: "session.dequeue", sessionId: s.id, itemId })}
   onSendQueued={(itemId) => app.send.queueRequest({ type: "session.sendQueued", sessionId: s.id, itemId })}
+  interrupted={app.conn.list.find((x) => x.id === s.id)?.interrupted}
+  onResume={() => void app.send.sendPrompt(s.id, "continue", []).catch((e) => (app.conn.error = (e as Error).message))}
+  onClearInterrupted={() => request({ type: "session.clearInterrupted", sessionId: s.id }).catch((e) => (app.conn.error = (e as Error).message))}
   onCancelContinue={() => request({ type: "session.cancelContinue", sessionId: s.id }).catch((e) => (app.conn.error = (e as Error).message))}
   onInterrupt={() => request({ type: "session.interrupt", sessionId: s.id }).catch((e) => (app.conn.error = (e as Error).message))}
   onRewindPreview={(userMessageId) => request<RewindPreview>({ type: "session.rewindPreview", sessionId: s.id, userMessageId })}

@@ -55,6 +55,7 @@
   import VirtualTimeline from "./virtual-timeline.svelte";
   import type { ArtifactPreviewLoader } from "./artifact-tab.types.ts";
   import ContinueDock from "../composer/continue-dock.svelte";
+  import InterruptedDock from "../composer/interrupted-dock.svelte";
   import ModePicker from "../composer/toolbar-mode-picker.svelte";
   import type { PermissionAnswer } from "../composer/permission.types.ts";
   import PermissionPanel from "../composer/permission.svelte";
@@ -154,6 +155,10 @@
     onInterrupt: () => void;
     /** Drops the scheduled continue after a usage limit. */
     onCancelContinue?: () => void;
+    /** GH-1287: when the session's turn ended with its daemon (ms); the dock offers Resume and Dismiss. */
+    interrupted?: number;
+    onResume?: () => void;
+    onClearInterrupted?: () => void;
     onRewindPreview: (userMessageId: string) => Promise<RewindPreview>;
     /** Loads a payload a snapshot or page left out (session.media). */
     onMedia?: MediaLoader;
@@ -248,6 +253,9 @@
     onSearch,
     onInterrupt,
     onCancelContinue,
+    interrupted,
+    onResume,
+    onClearInterrupted,
     onRewindPreview,
     onRewind,
     onMedia,
@@ -598,6 +606,7 @@
     {:else if current}
       <NotPromptable {view} run={current} onOpen={onOpenRun} onStop={stopRun} stopping={!!stopOf && !stopOf.error} error={stopOf?.error} />
     {:else}
+      {#if interrupted !== undefined && view.state !== "running"}<InterruptedDock onResume={() => onResume?.()} onDismiss={() => onClearInterrupted?.()} />{/if}
       {#if view.continueAt !== undefined}<ContinueDock at={view.continueAt} onCancel={() => onCancelContinue?.()} />{/if}
       <AddonBands sessionId={session.id} session={view} />
       <PromptBox

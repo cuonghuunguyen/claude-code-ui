@@ -40,6 +40,10 @@ export type Link = { coordinatorId?: string; name?: string; cwd?: string; port?:
   assistantId?: string;
   /** Assistant: the Assistant session that watches this session (one at a time; a new watch replaces it). */
   watchedBy?: string;
+  /** GH-1287: the daemon `pid` that runs a turn of this session (busy since `at`); removed when it settles. A dead claim at the next start = the turn ended with its daemon. */
+  busy?: QuestionClaim;
+  /** GH-1287: the session's turn ended with its daemon (quit, restart by a script): when the next daemon found it (ms). Cleared by the next turn or session.clearInterrupted. */
+  interrupted?: number;
 };
 /** `claimedBy` (GH-1077): the daemon delivering the answer; another daemon neither answers nor restores the question while that claim holds (`claimLive`). */
 export type StoredQuestion = Extract<Part, { type: "question" }> & { claimedBy?: QuestionClaim };
