@@ -25,6 +25,15 @@ export function parsePopupUrl(loc: { pathname: string; search: string }): PopupT
   const identity = q.get("i") || target;
   return f === "aside" && owner ? { target, from: f, identity, aside: { owner, from: q.get("q") ?? "", title: q.get("n") ?? "" } } : { target, from: f, identity };
 }
+/** GH-1264: the page a Popup window shows while its Aside is forked (`aside.open` not answered yet); the main window then navigates it to the Aside's URL. `title`: the question's first line. */
+export const pendingAsideUrl = (title: string): string => `${POPUP_PATH}?pending=aside&n=${encodeURIComponent(title)}`;
+export function parsePendingPopup(loc: { pathname: string; search: string }): { title: string } | undefined {
+  if (loc.pathname.replace(/\/+$/, "") !== POPUP_PATH) return undefined;
+  const q = new URLSearchParams(loc.search);
+  return q.get("pending") === "aside" ? { title: q.get("n") ?? "" } : undefined;
+}
+/** The Aside title the daemon gives a question (its first line, 80 characters): what the pending window shows. */
+export const asideTitle = (question: string): string => question.split("\n")[0]!.trim().slice(0, 80);
 const UUID = /^[0-9a-f-]{36}$/;
 /** A session id (uuid or an OpenCode `ses_…` id) or a pane ref. */
 const isTarget = (t: string): boolean => parseRef(t) !== undefined || UUID.test(t) || /^ses_[A-Za-z0-9]+$/.test(t);

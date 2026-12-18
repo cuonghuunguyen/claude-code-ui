@@ -241,7 +241,7 @@ A root coordinator, its workers, their workers, linked by `coordinatorId`; depth
 _Avoid_: hierarchy, manager chain
 
 **Aside**:
-A Session forked from an owner session with `/btw` (or palette Ask aside), shown in the **Aside overlay** over the owner, or in a Popup window. Read-only by default (no Edit, Write, NotebookEdit until the user changes its permission mode) and without the orchestration tools. Linked to its owner by `ownerId` in `sessions.json`; never listed; thrown away when its Aside overlay or Popup window closes, unless kept with Keep as session (then an ordinary Session). Forked at the owner's last complete main-thread message, so it works while the owner's turn runs.
+A Session forked from an owner session with `/btw` (or palette Ask aside), shown in a Popup window (wide screens) or the **Aside overlay** over the owner. Read-only by default (no Edit, Write, NotebookEdit until the user changes its permission mode) and without the orchestration tools. Linked to its owner by `ownerId` in `sessions.json`; never listed; thrown away when its Aside overlay or Popup window closes, unless kept with Keep as session (then an ordinary Session). Forked at the owner's last complete main-thread message, so it works while the owner's turn runs.
 _Avoid_: side question (Claude Code's tool-less `/btw`), side chat, branch, fork session. Not a Subagent run, not a Worker.
 
 **Assistant**:
@@ -288,7 +288,7 @@ A separate browser window without a tabs bar that shows one pane, a session or a
 _Avoid_: popup alone for in-page things, floating pane, pop-out window, PiP
 
 **Aside overlay**:
-The in-page floating box that shows an Aside over its owner session; its ↗ button moves the Aside to a Popup window.
+The in-page floating box that shows an Aside over its owner session (narrow screens, a blocked Popup window, or after ↙ Return); its ↗ button moves the Aside to a Popup window.
 _Avoid_: Aside popup
 
 **Viewer dialog**:

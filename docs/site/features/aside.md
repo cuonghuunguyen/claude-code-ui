@@ -1,12 +1,12 @@
 # Ask an aside
 
-Ask a side question about a session without touching it. An **aside** is a copy of the session that knows everything up to now. It answers in a floating popup while the session stays usable behind it.
+Ask a side question about a session without touching it. An **aside** is a copy of the session that knows everything up to now. It answers in its own popup window while the session stays usable. On a phone, or when the browser blocks popups, it answers in a floating box over the session.
 
 ## How to use
 
 1. In a session, type `/btw` and your question in the prompt box, then press <kbd>Enter</kbd>. Or run **Ask aside** in the [command palette](palette). While a permission or question panel replaces the prompt box, **Ask aside** shows a one-line input.
-2. The popup opens at once and starts to answer. It has its own timeline, a prompt box for follow-ups, and its own permission and question panels.
-3. Drag the popup by its header, resize it by its corner, or click **Minimize aside** to fold it into a chip at the bottom right.
+2. The popup window opens at once with a loading view, then starts to answer. It has its own timeline, a prompt box for follow-ups, and its own permission and question panels.
+3. In the floating box: drag it by its header, resize it by its corner, or click **Minimize aside** to fold it into a chip at the bottom right. In a popup window, **Return to main window** (↙) moves the aside back into the floating box.
 4. **Close aside** deletes the aside.
 5. **Keep as session** turns it into a normal session: it gets a title in the sidebar and opens as a tab, and the popup closes.
 

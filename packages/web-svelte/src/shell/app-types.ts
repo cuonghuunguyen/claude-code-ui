@@ -249,11 +249,15 @@ export interface DocksSlice { // S6, app-docks.svelte.ts
   dropCls(a: DockArea): string; dropPane(a: DockArea): (p: PaneId) => void;
 }
 
+/** GH-1264: an Aside's Popup window opened before the Aside exists. `land`: moves it to the Aside's popup page (false: the user closed it). */
+export type PendingPopup = { readonly closed: boolean; land(target: string, aside: import("@web/popup-window.ts").AsideInfo): boolean; cancel(): void };
+
 export interface PopupsSlice { // app-popups.svelte.ts (GH-1243)
   readonly live: Record<string, import("@web/popup-window.ts").PopupEntry>; readonly supported: boolean;
   isPopped(target: string): boolean; poppedPane(p: PaneId): boolean; focus(target: string): void;
   open(target: string, from?: import("@web/popup-window.ts").PopupFrom, o?: { at?: { x: number; y: number }; aside?: import("@web/popup-window.ts").AsideInfo }): boolean;
   openKind(p: PaneId, from?: import("@web/popup-window.ts").PopupFrom, at?: { x: number; y: number }): boolean; closeWindow(target: string): void;
+  openPending(title: string): PendingPopup | undefined;
   fromOf(target: string): import("@web/popup-window.ts").PopupFrom; takeBack(m: Extract<import("@web/popup-window.ts").PopupMsg, { type: "return" }>): void; refresh(): void;
 }
 

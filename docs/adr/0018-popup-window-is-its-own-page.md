@@ -13,3 +13,4 @@ A pane, session or Aside can move to a Popup window: a separate browser window t
 - Anything the popup needs from the main window (pane identity, return target, window geometry per pane kind) goes through the URL, browser storage or the Hub, never through a JS reference to the opener.
 - Popups are not reopened after a browser restart: browsers block opening a window without a user click.
 - Moving a pane back (↙ button or drag into the main window) is a message between two pages, not a DOM move.
+- An Aside opens in its popup before the Aside exists (GH-1264): the main window opens a pending page inside the user's gesture and, once `aside.open` answers, navigates that window to the Aside's popup URL. The URL stays the only carrier of identity; the pending page has no connection.

@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionListItem } from "@claude-ui/protocol";
 import { clearDrafts } from "@web/drafts.ts";
 import { loadGeometry, popupUrl } from "@web/popup-window.ts";
+import { mount, unmount, flushSync } from "svelte";
+import PopupPending from "./popup-pending.svelte";
 import { renderApp, replies, resetFakeDaemon, sent, settle } from "./app-test-utils.svelte.ts";
 
 vi.mock("@web/client.ts", async (orig) => ({ ...(await orig<typeof import("@web/client.ts")>()), connect: (await import("./app-fake-daemon.ts")).fakeConnect }));
@@ -106,4 +108,23 @@ describe("Popup window page", () => {
     await settle(200);
     expect(q(`[data-pane-tab-body="plan:${A}"]`)!.className).not.toBe("hidden");
   });
+});
+
+it("the pending Aside page shows the Aside header and a loading skeleton, and X closes the window", () => {
+  const close = vi.spyOn(window, "close").mockImplementation(() => {});
+  const target = document.createElement("div");
+  document.body.append(target);
+  const c = mount(PopupPending, { target, props: { title: "why?" } });
+  flushSync();
+  try {
+    expect(target.querySelector('[data-testid="popup-title"]')?.textContent).toBe("Aside: why?");
+    expect(document.title).toBe("Aside: why?");
+    expect(target.querySelector('[data-testid="session-skeleton"][aria-busy="true"]')).not.toBeNull();
+    target.querySelector<HTMLElement>('[data-testid="popup-close"]')!.click();
+    expect(close).toHaveBeenCalled();
+  } finally {
+    unmount(c);
+    target.remove();
+    close.mockRestore();
+  }
 });

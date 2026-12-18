@@ -4,9 +4,11 @@ import { startFrameCap } from "@web/frame-cap.ts";
 import { takeFirstUseSnapshot } from "@web/guide.ts";
 import { consumeLaunches } from "@web/launch-queue.ts";
 import { adoptToken } from "@web/pairing.ts";
+import { parsePendingPopup } from "@web/popup-window.ts";
 import { reloadOnStalePage } from "@web/preload-reload.ts";
 import { stallLog } from "@web/stall-log.ts";
 import { applyColorTheme, applyTheme, loadColorTheme, loadPref } from "@web/theme.ts";
+import PopupPending from "./shell/popup-pending.svelte";
 import App from "./shell/app-root.svelte";
 import "./index.css";
 
@@ -37,4 +39,6 @@ reloadOnStalePage();
 void navigator.serviceWorker?.register("/sw.js").catch((e) => console.error("service worker:", e));
 
 // A `#token=` fragment is adopted before the first connect (it may need one GET /auth); without a fragment this resolves at once.
-void adoptToken().finally(() => mount(App, { target: document.getElementById("root")! }));
+// GH-1264: a Popup window opened for an Aside still being forked shows only its loading page: no app, no connection (the main window navigates it).
+const pending = parsePendingPopup(location);
+void adoptToken().finally(() => (pending ? mount(PopupPending, { target: document.getElementById("root")!, props: pending }) : mount(App, { target: document.getElementById("root")! })));

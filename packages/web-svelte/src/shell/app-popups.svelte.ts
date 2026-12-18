@@ -15,6 +15,7 @@ import {
   loadGeometry,
   parseGone,
   parsePopupDrag,
+  pendingAsideUrl,
   popupKind,
   popupUrl,
   windowFeatures,
@@ -27,7 +28,7 @@ import {
 } from "@web/popup-window.ts";
 import { isSession } from "@web/split.ts";
 import { t } from "@/lib/runes/i18n.svelte";
-import type { App, PopupsSlice } from "./app-types.ts";
+import type { App, PendingPopup, PopupsSlice } from "./app-types.ts";
 
 const REFRESH_MS = 5000;
 /** A just opened popup has not written its registry entry yet: it counts as live for this long. */
@@ -82,6 +83,34 @@ export function createPopups(app: App): PopupsSlice {
     return home === "side" || home === "bottom" ? home : "main";
   }
 
+  /** A just opened window counts as live until its page writes its own registry entry. */
+  const track = (id: string, w: Window, e: Omit<PopupEntry, "at">) => {
+    opening.set(id, Date.now());
+    handles.set(id, w);
+    live = { ...live, [id]: { ...e, at: Date.now() } satisfies PopupEntry };
+  };
+
+  /** GH-1264: an Aside's Popup window opened before the Aside exists (inside the user's submit: `window.open` needs that activation). Undefined: no window (narrow, a popup page, blocked); the caller shows the overlay. */
+  function openPending(title: string): PendingPopup | undefined {
+    if (!supported()) return undefined;
+    const w = window.open(pendingAsideUrl(title), windowName(`pending:${Math.random().toString(36).slice(2)}`), windowFeatures(loadGeometry().aside, window.screen));
+    if (!w) return undefined;
+    return {
+      get closed() {
+        return w.closed;
+      },
+      land(target, aside) {
+        if (w.closed) return false;
+        const id = identity(target);
+        w.name = windowName(id);
+        w.location.replace(popupUrl(target, "aside", { identity: id, aside }));
+        track(id, w, { target, from: "aside", owner: aside.owner });
+        return true;
+      },
+      cancel: () => w.close(),
+    };
+  }
+
   /** Opens `target` in its popup window, or focuses the one that shows it. Runs inside the user's click, key or drag: `window.open` needs that activation. */
   function open(target: string, from?: PopupFrom, o: { at?: { x: number; y: number }; aside?: AsideInfo } = {}): boolean {
     if (!supported()) return false;
@@ -92,9 +121,7 @@ export function createPopups(app: App): PopupsSlice {
     const features = windowFeatures(loadGeometry()[kind], window.screen, o.at);
     const w = window.open(popupUrl(target, f, { identity: id, aside: o.aside }), windowName(id), features);
     if (!w) return (app.ui.setToast(t("app.popup.blocked")), false);
-    opening.set(id, Date.now());
-    handles.set(id, w);
-    live = { ...live, [id]: { target, from: f, owner: o.aside?.owner ?? ownerOf(target), at: Date.now() } satisfies PopupEntry };
+    track(id, w, { target, from: f, owner: o.aside?.owner ?? ownerOf(target) });
     // Move: the main tab closes (no Undo toast: the window is the new place), a docked session leaves its dock; a dock pane shows the placeholder.
     if (isSession(target) && app.ws.docked[target]) app.docks.undockSession(target);
     if (app.ws.store.get().tabs.includes(target)) app.ws.close(target);
@@ -209,6 +236,7 @@ export function createPopups(app: App): PopupsSlice {
     poppedPane,
     focus,
     open,
+    openPending,
     openKind,
     closeWindow,
     fromOf,
