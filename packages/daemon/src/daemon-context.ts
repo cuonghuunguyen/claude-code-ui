@@ -48,6 +48,10 @@ export type DaemonContext = {
   outsideGrants: OutsideGrants;
   /** Path callback of git.ts, git-write.ts and git-remote.ts: inside a root, symlinks resolved. */
   inside(p: string): boolean;
+  /** The Assistant's folder (docs/spec.md "Assistant"); `allowed` accepts exactly this folder. */
+  assistantDir: string;
+  /** Whether `p` is the Assistant's folder (symlinks resolved; false while the folder does not exist). */
+  isAssistantDir(p: string): boolean;
   /** A path a request must not reach (UNC outside the roots). */
   refused(p: string): boolean;
   /** The canonical roots. */

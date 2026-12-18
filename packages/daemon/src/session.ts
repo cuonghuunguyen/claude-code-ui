@@ -5,6 +5,7 @@ import { artifactFileOf, type ArtifactFile } from "./artifact-preview.ts";
 import {
   MAX_FROM_PARTS,
   ORCHESTRATION_KEEPWARM,
+  ASSISTANT_NOTICE,
   ORCHESTRATION_NOTICE,
   QUESTION_ANSWER,
   omitMedia,
@@ -129,6 +130,10 @@ export type SessionOpts = Partial<Omit<SessionSettings, "agent">> & {
   daemonMcp?: { openCodeRules: (name: string, ask: "ask" | "allow" | "deny") => { permission: string; pattern: string; action: "allow" | "ask" | "deny" }[]; timeoutMs: () => number };
   /** Tools removed from session `id`'s CLI (Aside: no edits while read-only, no orchestration tools); read at every query start. */
   disallowedTools?: (id: string) => string[] | undefined;
+  /** The Claude settings scopes session `id`'s CLI loads (Assistant: user only); undefined: user, project and local. Read at every query start. */
+  settingSources?: (id: string) => ("user" | "project" | "local")[] | undefined;
+  /** For a session whose prompts carry extra context (Assistant notes): the function that gives the text to add to the model's context at each prompt (UserPromptSubmit hook, Claude only; undefined or "" adds nothing). Read at every query start; undefined: no hook. */
+  promptContext?: (id: string) => (() => string | undefined) | undefined;
   /** Agent type the main thread of session `id` runs as (from the worker link); read at every query start. */
   agent?: (id: string) => string | undefined;
   /**
@@ -162,7 +167,7 @@ const hashOf = (p: Part): string => {
   return h;
 };
 
-const isNotice = (text: string) => [ORCHESTRATION_NOTICE, ORCHESTRATION_KEEPWARM, QUESTION_ANSWER].some((p) => text.startsWith(p));
+const isNotice = (text: string) => [ORCHESTRATION_NOTICE, ORCHESTRATION_KEEPWARM, QUESTION_ANSWER, ASSISTANT_NOTICE].some((p) => text.startsWith(p));
 
 export class Session {
   readonly id: string;
