@@ -20,7 +20,8 @@ const MAX_HITS = 20;
 const READ_TOOL = "session_read";
 
 type Proj = { name: string; path: string; worktrees: { name: string; path: string; branch?: string }[] };
-type Scope = { project: Proj; worktree?: string };
+/** `dir`: the folder access is asked about: the linked worktree, else the Project (never a subfolder). */
+type Scope = { project: Proj; worktree?: string; dir: string };
 type Level = "full" | "status";
 
 export const observeTools: AssistantToolSet = (deps, access) => {
@@ -44,8 +45,8 @@ export const observeTools: AssistantToolSet = (deps, access) => {
       const c = norm(cwd);
       let best: (Scope & { len: number }) | undefined;
       for (const project of projects) {
-        for (const w of project.worktrees) if (within(w.path, c) && (!best || w.path.length > best.len)) best = { project, worktree: w.name, len: w.path.length };
-        if (within(project.path, c) && (!best || project.path.length > best.len)) best = { project, len: project.path.length };
+        for (const w of project.worktrees) if (within(w.path, c) && (!best || w.path.length > best.len)) best = { project, worktree: w.name, dir: w.path, len: w.path.length };
+        if (within(project.path, c) && (!best || project.path.length > best.len)) best = { project, dir: project.path, len: project.path.length };
       }
       return best;
     };
@@ -55,10 +56,11 @@ export const observeTools: AssistantToolSet = (deps, access) => {
 
   /** The Project a `project` argument names: by name or path (a worktree path too). */
   function projectOf(m: Model, arg: string): Scope {
+    const levelOf = m.levelOf;
     const asPath = arg.startsWith("/") || /^[A-Za-z]:[\\/]/.test(arg);
     const byName = asPath ? [] : m.projects.filter((p) => p.name === arg);
-    if (byName.length > 1) throw new ToolError(`Several projects are named ${arg}: give the path (${byName.map((p) => p.path).join(", ")})`);
-    const scope = byName[0] ? { project: byName[0] } : asPath ? m.scopeOf(arg) : undefined;
+    if (byName.length > 1) throw new ToolError(`Several projects are named ${arg}: give the path (${byName.filter((p) => levelOf(p.path) === "full").map((p) => p.path).join(", ") || "of a project you may read"})`);
+    const scope: Scope | undefined = byName[0] ? { project: byName[0], dir: byName[0].path } : asPath ? m.scopeOf(arg) : undefined;
     if (!scope) throw new ToolError(UNKNOWN);
     return scope;
   }
@@ -68,9 +70,8 @@ export const observeTools: AssistantToolSet = (deps, access) => {
     if ((a.project === undefined) === (a.path === undefined)) throw new ToolError("Give one of project or path.");
     const m = await model();
     const scope = projectOf(m, (a.project ?? a.path)!);
-    const dir = a.path !== undefined ? norm(a.path) : scope.project.path;
-    access.need(dir, "full", scope.project.name);
-    return dir;
+    access.need(scope.dir, "full", scope.project.name);
+    return a.path !== undefined ? norm(a.path) : scope.dir;
   }
 
   /** A session of a visible Project the Assistant may read at `needed`; Assistant sessions and Asides look unknown. */
@@ -79,7 +80,7 @@ export const observeTools: AssistantToolSet = (deps, access) => {
     const loc = link?.assistant || link?.ownerId ? undefined : await deps.locate(sessionId);
     const scope = loc && m.scopeOf(loc.cwd);
     if (!loc || !scope) throw new ToolError(UNKNOWN);
-    access.need(loc.cwd, needed, scope.project.name);
+    access.need(scope.dir, needed, scope.project.name);
     return { scope, cwd: loc.cwd };
   }
   const liveOf = async (id: string) => {
@@ -155,7 +156,7 @@ export const observeTools: AssistantToolSet = (deps, access) => {
         const now = Date.now();
         const sessions = rows.slice(0, limit).map(({ s, scope }) => {
           const needsLook = s.state === "needs_input" ? "waiting_for_user" : s.state === "error" ? "error" : stalled(s.id, s.state, now) ? "stalled" : undefined;
-          if (m.levelOf(s.cwd) !== "full") return { sessionId: s.id, title: s.title, project: scope.project.name, state: s.state, ...(needsLook && { needsLook }), ...(s.state === "needs_input" && { pending: kinds(s.id) }) };
+          if (m.levelOf(scope.dir) !== "full") return { sessionId: s.id, title: s.title, project: scope.project.name, state: s.state, ...(needsLook && { needsLook }), ...(s.state === "needs_input" && { pending: kinds(s.id) }) };
           return {
             sessionId: s.id,
             title: s.title,
@@ -199,11 +200,12 @@ export const observeTools: AssistantToolSet = (deps, access) => {
           return { sessionId: a.sessionId, state, part: a.part, text: p.text.slice(o, o + PAGE), offset: o, total: p.text.length, ...(o + PAGE < p.text.length && { nextOffset: o + PAGE }) };
         }
         const all = [...parts.values()];
+        const lastOf = <T extends Part["type"]>(type: T) => all.filter((p): p is Extract<Part, { type: T }> => p.type === type).at(-1);
         if (a.mode === "summary") {
           const first = all.find((p): p is Extract<Part, { type: "user_text" }> => p.type === "user_text");
-          const last = all.findLast((p): p is Extract<Part, { type: "assistant_text" }> => p.type === "assistant_text");
+          const last = lastOf("assistant_text");
           const results = all.filter((p): p is Extract<Part, { type: "turn_result" }> => p.type === "turn_result");
-          const todos = all.findLast((p): p is Extract<Part, { type: "todo_update" }> => p.type === "todo_update");
+          const todos = lastOf("todo_update");
           const title = m.list.sessions.find((x) => x.id === a.sessionId)?.title;
           return {
             ...(title && { title }),
@@ -236,7 +238,7 @@ export const observeTools: AssistantToolSet = (deps, access) => {
         let only: string | undefined;
         if (a.project !== undefined) {
           const scope = projectOf(m, a.project);
-          access.need(scope.project.path, "full", scope.project.name);
+          access.need(scope.dir, "full", scope.project.name);
           only = scope.project.path;
         }
         const files: (SearchFile & { lastModified: number })[] = [];
@@ -244,7 +246,7 @@ export const observeTools: AssistantToolSet = (deps, access) => {
           const link = deps.links.get(t.sessionId);
           if (!t.cwd || link?.assistant || link?.ownerId) continue;
           const scope = m.scopeOf(t.cwd);
-          if (!scope || m.levelOf(t.cwd) !== "full" || (only !== undefined && scope.project.path !== only)) continue;
+          if (!scope || m.levelOf(scope.dir) !== "full" || (only !== undefined && scope.project.path !== only)) continue;
           files.push({ sessionId: t.sessionId, cwd: t.cwd, title: redact(t.summary), file: deps.transcriptFileOf(t.sessionId, t.cwd), lastModified: t.lastModified });
         }
         files.sort((x, y) => y.lastModified - x.lastModified);

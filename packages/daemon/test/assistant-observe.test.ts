@@ -31,8 +31,8 @@ type Fake = { parts?: Part[]; state?: string; at?: number; live?: boolean };
 function setup(o: { sessions?: SessionListItem[]; levels?: Record<string, AccessLevel>; live?: Record<string, Fake>; links?: Record<string, object>; transcripts?: unknown[] } = {}) {
   const levels: Record<string, AccessLevel> = { [FULL]: "full", [STATUS]: "status", [NONE]: "none", ...o.levels };
   const levelOf = (cwd: string): AccessLevel => {
-    const key = Object.keys(levels).find((k) => cwd === k || cwd.startsWith(`${k}/`));
-    return key ? levels[key]! : "none";
+    // Exact folders only, like projectOverrides: a subfolder is not its Project.
+    return levels[cwd] ?? "none";
   };
   const access = {
     levelOf,
@@ -142,6 +142,17 @@ describe("session_read", () => {
     await expect(call("session_read", { sessionId: "n" })).rejects.toThrow("unknown project or session");
     await expect(call("session_read", { sessionId: "m" })).rejects.toThrow("unknown project or session");
     await expect(call("session_read", { sessionId: "nope" })).rejects.toThrow("unknown project or session");
+  });
+});
+
+describe("access is asked about the Project folder, not a subfolder", () => {
+  it("a session or path in a subfolder of a Status project is still Status", async () => {
+    const sub = join(STATUS, "packages", "web");
+    const { call } = setup({ sessions: [item("s", sub)], live: { s: {} }, transcripts: [{ sessionId: "s", cwd: sub, summary: "x", lastModified: 1 }] });
+    await expect(call("session_read", { sessionId: "s" })).rejects.toThrow(/request_access/);
+    await expect(call("git_diff", { path: sub })).rejects.toThrow(/request_access/);
+    expect((await call("sessions_list")).sessions).toEqual([{ sessionId: "s", title: "title s", project: "status-app", state: "idle" }]);
+    expect((await call("transcripts_search", { query: "needle" })).hits).toEqual([]);
   });
 });
 
