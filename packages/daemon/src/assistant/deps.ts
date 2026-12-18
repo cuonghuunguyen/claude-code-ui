@@ -54,4 +54,6 @@ export type AssistantDeps = {
   buildInfo?: { version?: string; stale(): string | undefined };
   /** The transcript scan (content search input). */
   transcripts: () => ReturnType<typeof listSessions>;
+  /** The transcript file of session `id` whose transcript says cwd `cwd`. */
+  transcriptFileOf: (id: string, cwd: string) => string;
 };
