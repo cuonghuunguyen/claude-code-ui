@@ -1,6 +1,6 @@
 // Everything an Assistant tool may reach of the daemon (docs/spec.md "Assistant"). Built once in server.ts; the slice files
 // (observe.ts, drive.ts, ...) read only what they need, so a test fakes only that.
-import type { Effort, Engine, ListResult, ModelInfo, PermissionMode, ServerMessage, Worktree } from "@claude-ui/protocol";
+import type { Effort, Engine, ListResult, ModelInfo, PermissionMode, ProjectOverrides, ServerMessage, SettingsPatch, SettingsResult, Worktree } from "@claude-ui/protocol";
 import type { Session } from "../session.ts";
 import type { SessionSettingsStore } from "../session-settings.ts";
 import type { createSettings } from "../settings.ts";
@@ -56,8 +56,12 @@ export type AssistantDeps = {
   deleteSessionById: (id: string, force?: boolean) => Promise<{ code: string; message: string } | undefined>;
   createIn: (cwd: string, o?: Pick<CreateWorktreeOptions, "name" | "branch" | "base" | "checkout" | "onCreated">) => Promise<{ path: string; branch?: string }>;
   removeIn: (cwd: string, path: string, o: { expectSafe?: boolean; deleteBranch?: boolean }) => Promise<unknown>;
-  /** Settings slice: the extracted `settings.set` write; undefined until then. */
-  settingsWrite?: (patch: Record<string, unknown>) => unknown;
+  /** `settings.set` as the settings area runs it (validation and every follow-up); resolves to the error. Never from a browser on the daemon machine: `editor` is refused. */
+  settingsWrite: (patch: SettingsPatch) => { code: string; message: string } | undefined;
+  /** `settings.project` for the local Side: one Project's overrides (null removes them); resolves to the error. */
+  projectSettingsWrite: (cwd: string, overrides: ProjectOverrides | null) => { code: string; message: string } | undefined;
+  /** The settings as a client gets them: with whether a Jira token is saved and the Claude token accounts (names, never tokens). */
+  settingsReply: () => SettingsResult;
   addons?: ReturnType<typeof createAddons>;
   plugins: ReturnType<typeof createPlugins>;
   config: ReturnType<typeof createConfig>;
