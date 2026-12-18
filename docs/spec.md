@@ -314,6 +314,15 @@ Watch, digest notices and `session_wait`, `assistant/watch.ts`. A session is wat
 - /clear: of a watched session, its `watchedBy` link and queued events follow the heir; of an Assistant, its queue, waiters and the `watchedBy` of its watched sessions follow its heir (notices of the old conversation are reset). The live query of a cleared Assistant keeps its old session id, so every Assistant tool call acts for the heir (`watch.current`). A deleted session leaves no events; a deleted Assistant clears the `watchedBy` of its sessions.
 - Not covered: a quick compact into a new session does not move watches.
 
+#### Assistant: mods
+
+Tools for mods, MCP servers and skills, `assistant/mods.ts`. They reuse the handlers of the Settings dialogs (`addons.handle`, `plugins.handle`, `config.mcp`, `config.skills`) with `cwd` = the Assistant folder and scope `user` only; a `scope` argument other than `user` is refused ("Only the user scope ..."). Handler errors come back as `<code>: <message>`. The config handlers clear the slash command cache and broadcast `config.changed` as for the dialogs.
+
+- `mods_list {kind?: addon|plugin}` (allow) -> `{addons: [{name, state, version?, description?, themes?, capabilities?, source, note?, error?}], plugins: [{id, version?, enabled, updatable, description?}], available: [{id, marketplace, description?}] (at most 50, `availableTruncated` = the total), marketplaces}`. Only user-scope plugins are listed. Without a Hub `addons` is `[]`.
+- `mods_change {kind, action: install|uninstall|enable|disable|update, id?, source?}` (ask). Addon: `id` = name; `install` needs `source` (git url or absolute folder). An installed addon runs only after the user approves its capabilities in Settings › Mods: there is no approve tool. `update` checks, then updates to the checked version (`upToDate`, else the new state with `capabilitiesAdded` / `capabilitiesRemoved`). Plugin: `id` = `name@marketplace`, always scope user.
+- `mcp_list {scope?}` (allow) -> `{servers: [{name, status, scope?, type?, command?, url?, tools, error?}]}`; env values and headers never. `mcp_change {action: add|remove|enable|disable|reconnect, name, config?}` (ask): `add` needs `config` (stdio `{command, args, env[KEY=value]}` or http/sse `{url, headers[Name: value]}`); the reply carries the new list.
+- `skills_list {}` (allow) -> `{skills: [{name, source, state, description, lockedBy?}]}`. `skills_change {name, state: on|name-only|user-invocable-only|off}` (ask) -> `{name, state, confirmed}`. The override is written for the Assistant folder (as `skills.setState` does for any folder), so it changes what the Assistant sees, not the user's projects.
+
 ### Agent terminal access (GH-709)
 
 A session's agent lists, reads and runs commands in the terminals of the Terminal panel that belong to its project.
