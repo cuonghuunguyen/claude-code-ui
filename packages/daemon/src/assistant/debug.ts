@@ -8,6 +8,7 @@ import { z } from "zod";
 import { LOCAL_SIDE } from "@claude-ui/protocol";
 import { claudeBin } from "../claude-bin.ts";
 import { ToolError } from "../daemon-mcp.ts";
+import { cutText, wellFormed } from "../log-buffer.ts";
 import { redact } from "../plugins.ts";
 import type { AssistantTool, AssistantToolSet } from "./tools.ts";
 
@@ -28,7 +29,6 @@ const TOKEN_PATTERNS = [
 ];
 const QR_ROW = /[▀▄█▌▐]/;
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const cutText = (t: string, n: number) => (t.length > n ? `${t.slice(0, n)}…` : t);
 
 /** The version of the Agent SDK this daemon runs, from its package.json (the package does not export it). */
 function sdkVersion(): string | undefined {
@@ -59,7 +59,10 @@ export const debugTools: AssistantToolSet = (deps, access) => {
     }
     return [...out].filter(Boolean).sort((a, b) => b.length - a.length);
   }
-  const variants = (p: string) => [p, p.replace(/\//g, "\\"), p.replace(/\\/g, "/")];
+  const variants = (p: string) => {
+    const all = [p, p.replace(/\//g, "\\"), p.replace(/\\/g, "/")];
+    return [...all, ...all.filter((v) => home.length > 1 && v.startsWith(home)).map((v) => `~${v.slice(home.length)}`)];
+  };
   const names = () => [...new Set(deps.sides?.list().filter((s) => s.id !== LOCAL_SIDE).flatMap((s) => [s.label, s.id]).filter((n) => n.length >= 3))].sort((a, b) => b.length - a.length);
 
   /** Removes what must not leave: secrets, tokens, emails, IPs, the home folder, the names of other machines. */
@@ -71,6 +74,7 @@ export const debugTools: AssistantToolSet = (deps, access) => {
       .replace(/\b(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi, "$1[redacted]")
       .replace(/([?&#]token=)[^&\s"']+/gi, "$1[redacted]")
       .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g, "alice@example.com")
+      .replace(/\b[\w.-]+@[A-Za-z][\w-]*\b(?!\.[A-Za-z])/g, "user@host")
       .replace(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g, "0.0.0.0");
     for (const h of variants(home)) if (h.length > 1) t = t.split(h).join("~");
     t = t.replace(/(?:\/Users|\/home)\/[^/\s"']+|[A-Za-z]:\\Users\\[^\\\s"']+/g, "~");
@@ -192,21 +196,22 @@ export const debugTools: AssistantToolSet = (deps, access) => {
     permission: "allow",
     run: async (_ctx, a: { kind: "bug" | "feature"; title: string; body: string; diagnostics?: boolean }) => {
       const closed = await closedPaths();
-      const clean = (t: string) => scrub(maskClosed(t, withVariants(closed)));
+      const clean = (t: string) => scrub(maskClosed(wellFormed(t), withVariants(closed)));
       const title = cutText(clean(a.title).replace(/\s+/g, " ").trim(), TITLE_MAX) || "Feedback";
       let text = clean(a.body).trim();
       let logs = a.diagnostics === false ? undefined : (await logLines(DIAGNOSTIC_LINES)).lines;
-      const info = a.diagnostics === false ? undefined : await diagnosticInfo();
+      let info = a.diagnostics === false ? undefined : await diagnosticInfo();
       const labels = a.kind === "bug" ? "bug" : "enhancement";
       const compose = () => (info ? `${text}${text ? "\n\n" : ""}<details><summary>Diagnostics</summary>\n\n\`\`\`\n${info}${logs?.length ? `\n\nLast log lines:\n${logs.join("\n")}` : ""}\n\`\`\`\n\n</details>` : text);
       const link = (body: string) => `${FEEDBACK_REPO}/issues/new?title=${encodeURIComponent(title)}&labels=${labels}&body=${encodeURIComponent(body)}`;
       let truncated = false;
       let body = compose();
+      // Each pass makes the link shorter or gives something up, so it ends: log lines, then the end of the text, then the diagnostics.
       while (link(body).length > MAX_URL) {
         truncated = true;
         if (logs?.length) logs = logs.slice(Math.ceil(logs.length / 4));
-        else if (text.length > 0) text = `${text.slice(0, Math.floor(text.length * 0.8)).trimEnd()}…`;
-        else if (logs) logs = undefined;
+        else if (text.length > 0) text = text.length <= 8 ? "" : `${cutText(text, Math.floor(text.length * 0.8)).replace(/…$/, "").trimEnd()}…`;
+        else if (info) info = undefined;
         else break;
         body = compose();
       }

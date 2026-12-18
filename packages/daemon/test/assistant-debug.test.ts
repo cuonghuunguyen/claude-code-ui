@@ -12,7 +12,7 @@ const SECRET = "tok-1234567890-abcdef";
 
 function setup(o: { lines?: string[]; levels?: Record<string, "full" | "none">; stale?: string; live?: boolean } = {}) {
   const lines = o.lines ?? [];
-  const levels = o.levels ?? { "/work/open": "full", "/work/closed": "none" };
+  const levels = o.levels ?? { "/work/open": "full", "/work/closed": "none", [`${HOME}/work/closed2`]: "none" };
   const deps = {
     assistantDir: "/cfg/assistant",
     logs: { lines: (n?: number) => (n ? lines.slice(-n) : lines.slice()) },
@@ -124,6 +124,24 @@ describe("feedback_draft", () => {
     expect(r.body).toContain("/work/open/b.ts");
     expect(r.body).toContain("<project>");
     expect(r.body).toContain("/work/open/ok.ts");
+  });
+
+  it("also hides a closed project written home-relative (~/...)", async () => {
+    const { call } = setup({ lines: ["log read ~/work/closed2/secret.ts", `log read ${HOME}/work/closed2/x.ts`, "log ssh bob@devbox: refused"] });
+    const r = await call("feedback_draft", { kind: "bug", title: "t", body: "see ~/work/closed2/src/billing.ts" });
+    expect(`${r.body}${r.url}`).not.toMatch(/closed2|billing|secret|bob|devbox/);
+    expect(r.body).toContain("<project>");
+  });
+
+  it("survives emoji at a cut and a diagnostics block that alone is over the limit", async () => {
+    const { call } = setup({ lines: ["log 😀".repeat(900)] });
+    const big = await call("feedback_draft", { kind: "bug", title: "😀".repeat(300), body: "😀".repeat(5000) });
+    expect(big.url.length).toBeLessThanOrEqual(6000);
+    expect(() => decodeURIComponent(new URL(big.url).search.slice(1).replace(/&/g, ""))).not.toThrow();
+    const huge = setup({ stale: "s".repeat(7000) });
+    const r = await huge.call("feedback_draft", { kind: "bug", title: "t", body: "hello" });
+    expect(r.url.length).toBeLessThanOrEqual(6000);
+    expect(r.truncated).toBe(true);
   });
 
   it("cuts the body so the whole URL stays within 6000 characters", async () => {

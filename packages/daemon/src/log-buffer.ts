@@ -9,6 +9,11 @@ export type LogBuffer = {
   release(): void;
 };
 
+/** `t` without lone surrogates (they make encodeURIComponent throw). */
+export const wellFormed = (t: string) => t.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "\uFFFD");
+/** The first `n` chars of `t` (never half of a surrogate pair), then `…` when cut. */
+export const cutText = (t: string, n: number) => (t.length > n ? `${wellFormed(t.slice(0, n)).replace(/\uFFFD$/, "")}…` : t);
+
 const LEVELS = ["log", "warn", "error"] as const;
 const LINE_MAX = 2000;
 let shared: { ring: string[]; max: number; users: number; originals: Record<(typeof LEVELS)[number], (...a: unknown[]) => void> } | undefined;
@@ -23,7 +28,7 @@ export function acquireLogBuffer(max = 2000): LogBuffer {
         try {
           const at = new Date().toISOString();
           // One entry per output line: a multi-line print (stack, banner) must not count as one line or hide behind a cut.
-          for (const text of format(...args).replace(/\x1b\[[0-9;]*m/g, "").split(/\r?\n/)) if (text.trim()) s.ring.push(`${at} ${level} ${text.length > LINE_MAX ? `${text.slice(0, LINE_MAX)}…` : text}`);
+          for (const text of format(...args).replace(/\x1b\[[0-9;]*m/g, "").split(/\r?\n/)) if (text.trim()) s.ring.push(`${at} ${level} ${cutText(text, LINE_MAX)}`);
           if (s.ring.length > s.max) s.ring.splice(0, s.ring.length - s.max);
         } catch {}
         original.apply(console, args);
