@@ -119,6 +119,34 @@ describe("Popup window page", () => {
     expect(q('[data-testid="popup-placeholder"]')?.textContent).toContain("Shown in a popup window");
   });
 
+  it("Open in tab of a file in a session popup moves it out of the popup's Files into its own window, asking before it drops unsaved changes", async () => {
+    const F = "/p/demo/a.ts";
+    localStorage.setItem("claude-ui.popupDocks.editorTabs", JSON.stringify({ v: 1, tabs: [{ path: F }], active: F, recent: [F] }));
+    sessionStorage.setItem("claude-ui.editorDrafts", JSON.stringify({ [F]: { draft: "unsaved", mtime: 1 } }));
+    const opened = vi.spyOn(window, "open").mockReturnValue({ closed: false, focus() {} } as unknown as Window);
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    try {
+      await open(popupUrl(A, "main"));
+      await settle(200);
+      const tabs = () => document.querySelectorAll('[data-testid="files-panel"] [data-testid="editor-tab"]').length;
+      expect(tabs()).toBe(1);
+      await clickId("open-in-tab");
+      // Cancel: the unsaved file stays in Files, no second editor opens.
+      expect(confirm).toHaveBeenCalled();
+      expect(opened).not.toHaveBeenCalled();
+      expect(tabs()).toBe(1);
+      confirm.mockReturnValue(true);
+      await clickId("open-in-tab");
+      expect(opened).toHaveBeenCalledTimes(1);
+      expect(String(opened.mock.calls[0]![0])).toContain("/popup?t=file");
+      expect(tabs()).toBe(0);
+    } finally {
+      opened.mockRestore();
+      confirm.mockRestore();
+      sessionStorage.clear();
+    }
+  });
+
   it("the Return button asks a main window to take the target back", async () => {
     await open(popupUrl(`plan:${A}`, "side"));
     q<HTMLButtonElement>('[data-testid="popup-return"]')!.click();
