@@ -179,8 +179,10 @@ describe("session_start", () => {
     await expect(call("session_start", { project: "full-app", cwd: FULL, prompt: "x" })).rejects.toThrow("exactly one");
     expect(created).toEqual([]);
   });
-  it("refuses a cwd that is not a folder, and links nothing when the first prompt fails", async () => {
+  it("refuses a cwd that is not a folder or is a subfolder, and links nothing when the first prompt fails", async () => {
     const { call, created } = setup();
+    mkdirSync(join(FULL, "src"), { recursive: true });
+    await expect(call("session_start", { cwd: join(FULL, "src"), prompt: "x" })).rejects.toThrow(/Start in the project or one of its worktrees/);
     await expect(call("session_start", { cwd: join(FULL, "gone"), prompt: "x" })).rejects.toThrow(`Not a folder on this computer: ${join(FULL, "gone")}`);
     expect(created).toEqual([]);
     const f = setup({ sendError: "nope" });

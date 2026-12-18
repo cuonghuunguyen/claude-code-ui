@@ -72,6 +72,8 @@ export const driveTools: AssistantToolSet = (deps, access) => {
     if (!scope) throw new ToolError(UNKNOWN);
     access.need(scope.dir, scope.project.name);
     if (!existsSync(dir) || !statSync(dir).isDirectory()) throw new ToolError(`Not a folder on this computer: ${dir}`);
+    // A session runs in its folder and the app lists that folder as a Project of its own, without access: only a Project or a linked worktree is a start folder.
+    if (norm(dir) !== scope.dir) throw new ToolError(`Start in the project or one of its worktrees (${scope.dir}): a session in a subfolder would become a project of its own without your access.`);
     return { cwd: norm(dir), project: scope.project.name };
   }
 
@@ -129,7 +131,7 @@ export const driveTools: AssistantToolSet = (deps, access) => {
     {
       name: "session_start",
       description:
-        "Start a new session that runs `prompt` as its first turn. Exactly one target: `project` (main checkout, name or path), `worktree` (name or path of a linked worktree) or `cwd` (a folder inside a Project). Needs Full access. `mode`: default, acceptEdits, plan or auto (absent = your own mode; never bypass). `watch` (default true): you get its events. The user approves this call.",
+        "Start a new session that runs `prompt` as its first turn. Exactly one target: `project` (main checkout, name or path), `worktree` (name or path of a linked worktree) or `cwd` (the path of a Project or of a linked worktree). Needs Full access. `mode`: default, acceptEdits, plan or auto (absent = your own mode; never bypass). `watch` (default true): you get its events. The user approves this call.",
       shape: {
         project: z.string().min(1).max(4096).optional(),
         worktree: z.string().min(1).max(4096).optional(),
