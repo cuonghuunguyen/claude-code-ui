@@ -442,6 +442,8 @@ export function createDaemon(opts: {
       track(heir);
       // Workers, queued events and the server's binding follow the live query (orchestration "/clear").
       orchestration.handOver(from.id, heir.id);
+      // Watches (as the watched session and as the Assistant), queued events and notices follow the heir.
+      assistant.handOver(from.id, heir.id);
       // An Assistant session stays one after /clear: the heir takes the link fields (it keeps its watches and its origin).
       const link = settings.get(from.id);
       if (link?.assistant || link?.assistantId || link?.watchedBy) saveSettings(() => settings.set(heir.id, { ...(link.assistant && { assistant: true as const }), ...(link.assistantId && { assistantId: link.assistantId }), ...(link.watchedBy && { watchedBy: link.watchedBy }) }));
@@ -1512,6 +1514,7 @@ export function createDaemon(opts: {
     s.subscribe(Infinity, (e) => observeBrief(s, e));
     s.subscribe(Infinity, (e) => observeOutcome(s, e));
     s.subscribe(Infinity, (e) => orchestration.observe(s, e));
+    s.subscribe(Infinity, (e) => assistant.observe(s, e));
     s.subscribe(Infinity, (e) => compactArchive.observe(s, e));
     s.subscribe(Infinity, () => touched.set(s.id, Date.now()));
     compactArchive.restored(s);
@@ -1615,7 +1618,7 @@ export function createDaemon(opts: {
     if (!c) throw new Error("This daemon has no OpenCode engine");
     return c;
   };
-  /** A new session in `cwd` for a caller that writes its link right after (no await): orchestration's worker_start, the Assistant's session_start. */
+  /** A new session in `cwd` for a caller that links it afterwards: orchestration's worker_start right after (no await), the Assistant's session_start once its first prompt is taken. */
   async function createSessionAt(cwd: string, initial: Parameters<EngineCatalogue["create"]>[1], engine?: EngineName) {
     if (isRemoving(cwd)) throw new Error("This worktree is being removed");
     const s = await catalogues.byName(engine ?? DEFAULT_ENGINE)?.create(cwd, initial);
@@ -2002,6 +2005,7 @@ export function createDaemon(opts: {
     sessions.delete(id);
     syncRunning();
     orchestration.forget(id);
+    assistant.forget(id);
     touched.delete(id);
     try {
       await at.live?.close();
@@ -2055,6 +2059,7 @@ export function createDaemon(opts: {
     autoContinue.cancel(id);
     queue.drop(id);
     orchestration.forget(id);
+    assistant.forget(id);
     touched.delete(id);
     caches.delete(id);
     stamps.delete(id);
@@ -2863,7 +2868,7 @@ export function createDaemon(opts: {
       .catch((e) => console.error("uploads: sweep failed:", e));
   const firstSweep = sweepMs > 0 ? setTimeout(() => void sweepUploads(), opts.uploadSweepFirstMs ?? 60_000).unref() : undefined;
   const sweeper = sweepMs > 0 ? setInterval(() => void sweepUploads(), sweepMs).unref() : undefined;
-  http.on("close", () => (clearInterval(sleepTimer), addons?.close(), backReminders?.stop(), opts.keepAwake?.close(), orchestration.shutdown(), [...mcpRoutes.keys()].forEach(dropMcp), void Promise.all(catalogues.all.map((c) => c.close())), clearInterval(reaper), clearInterval(asideSweeper), clearTimeout(firstSweep), clearInterval(sweeper), perfMon.close(), warmCommit.stop()));
+  http.on("close", () => (clearInterval(sleepTimer), addons?.close(), backReminders?.stop(), opts.keepAwake?.close(), orchestration.shutdown(), assistant.shutdown(), [...mcpRoutes.keys()].forEach(dropMcp), void Promise.all(catalogues.all.map((c) => c.close())), clearInterval(reaper), clearInterval(asideSweeper), clearTimeout(firstSweep), clearInterval(sweeper), perfMon.close(), warmCommit.stop()));
   // transcriptCaches: sessions whose parsed transcript the daemon holds (tests). orchestration: its tools (tests).
   return Object.assign(http, {
     accept,

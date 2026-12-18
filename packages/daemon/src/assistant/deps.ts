@@ -41,7 +41,7 @@ export type AssistantDeps = {
   sendPrompt: (s: Session, text: string, images?: string[], stillWanted?: () => boolean) => Promise<{ code: string; message: string } | undefined>;
   /** Cancels a scheduled automatic continue of the session (a user's send or rewind does). */
   cancelContinue: (id: string) => void;
-  /** A new session in `cwd`; the caller writes its link right after, with no await. */
+  /** A new session in `cwd`; the caller links it afterwards (session_start: once its first prompt is taken). */
   createSession: (cwd: string, initial: { model?: string; permissionMode?: PermissionMode; effort?: Effort }, engine?: Engine) => Promise<Session>;
   /** The model list (value, resolvedModel, auto mode support). */
   models: () => ModelInfo[];

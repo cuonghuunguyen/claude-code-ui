@@ -9,6 +9,7 @@ import { afterAll, expect, it } from "vitest";
 import WebSocket from "ws";
 import { TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type ListResult, type ServerMessage } from "@claude-ui/protocol";
 import { createDaemon } from "../src/server.ts";
+import { createSessionSettings } from "../src/session-settings.ts";
 import { createSettings } from "../src/settings.ts";
 import { clearQuery } from "./fake-query.ts";
 
@@ -19,8 +20,9 @@ const root = tmp("r-root-");
 const assistantDir = join(tmp("r-cfg-"), "assistant");
 const claudeDir = tmp("r-claude-"); mkdirSync(join(claudeDir, "sessions"));
 const appSettings = createSettings();
+const settingsFile = join(tmp("r-links-"), "sessions.json");
 const daemon = createDaemon({ webRoot, roots: [root], token, assistantDir, claudeDir, appSettings, query: clearQuery as never,
-  settingsFile: join(tmp("r-links-"), "sessions.json"), listCache: false, modelListWaitMs: 0,
+  settingsFile, listCache: false, modelListWaitMs: 0,
   history: { listSessions: async () => [], getSessionInfo: async () => undefined, getSessionMessages: async () => [] } as never });
 await new Promise<void>((r) => daemon.listen(0, "127.0.0.1", r));
 const port = (daemon.address() as AddressInfo).port;
@@ -50,4 +52,18 @@ it("/clear in an Assistant session keeps the heir an Assistant session", async (
     const heirs = l.sessions.filter((s) => s.id !== id);
   expect(heirs.length).toBeGreaterThan(0);
   expect(heirs.every((s) => s.assistant)).toBe(true);
+});
+it("/clear hands the watch and the origin of a session to its heir", async () => {
+  const c = await request({ type: "session.create", cwd: assistantDir });
+  const id = c.result.session.id;
+  await request({ type: "session.subscribe", sessionId: id });
+  await request({ type: "session.prompt", sessionId: id, text: "hi" });
+  await new Promise((r) => setTimeout(r, 300));
+  // The file is shared by every daemon of the user: the daemon reads this link at its next access.
+  createSessionSettings({ file: settingsFile }).set(id, { watchedBy: "some-assistant", assistantId: "some-assistant" });
+  await request({ type: "session.prompt", sessionId: id, text: "/clear" });
+  await new Promise((r) => setTimeout(r, 800));
+  const l = (await request({ type: "session.list" })).result as ListResult;
+  const heir = l.sessions.find((s) => s.id !== id && s.assistant && s.watchedBy === "some-assistant");
+  expect(heir?.origin).toBe("assistant");
 });

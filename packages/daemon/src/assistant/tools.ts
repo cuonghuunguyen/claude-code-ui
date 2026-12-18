@@ -5,7 +5,7 @@ import type { AssistantDeps } from "./deps.ts";
 import { notesTools } from "./notes.ts";
 import { observeTools } from "./observe.ts";
 import { driveTools } from "./drive.ts";
-import { watchTools } from "./watch.ts";
+import type { Watch } from "./watch.ts";
 import { settingsTools } from "./settings.ts";
 import { modsTools } from "./mods.ts";
 import { helpTools } from "./help.ts";
@@ -16,11 +16,11 @@ export type AssistantTool = DaemonToolGroup["tools"][number];
 /** A slice module's tools. */
 export type AssistantToolSet = (deps: AssistantDeps, access: Access) => AssistantTool[];
 
-export const assistantTools = (deps: AssistantDeps, access: Access): AssistantTool[] => [
+export const assistantTools = (deps: AssistantDeps, access: Access, watch: Watch): AssistantTool[] => [
   ...notesTools(deps.assistantDir),
   ...observeTools(deps, access),
   ...driveTools(deps, access),
-  ...watchTools(deps, access),
+  ...watch.tools,
   ...settingsTools(deps, access),
   ...modsTools(deps, access),
   ...helpTools(deps, access),
