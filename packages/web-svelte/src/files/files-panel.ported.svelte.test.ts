@@ -319,11 +319,12 @@ it("breadcrumb: the folders of the path below cwd, the file last with aria-curre
   expect(collapse(nav.querySelector("[aria-current=page]")!.textContent)).toBe("c.ts");
   nav.querySelector("button")!.click(); await settle();
   expect(onToggleTree).toHaveBeenCalledOnce();
+  // A host that shows the tree a frame or more after the click (a loaded machine): the reveal waits for the tree, it is not dropped.
+  await new Promise((r) => requestAnimationFrame(r)); await new Promise((r) => setTimeout(r, 30));
   await t.show({ showTree: true });
-  // The reveal takes more than one frame when the machine is busy: wait for the result, not for one rAF.
   await vi.waitFor(
     async () => {
-      await ((await new Promise((r) => requestAnimationFrame(r)))); await settle();
+      await settle();
       expect(t.row("/p/src").getAttribute("aria-expanded")).toBe("true");
       expect(document.activeElement).toBe(t.row("/p/src"));
     },
