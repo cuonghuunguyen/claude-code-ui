@@ -110,6 +110,19 @@ describe("Assistant session", () => {
     expect((await c.callTool({ name: "notes_write", arguments: { text: "x".repeat(8001) } })).isError).toBe(true);
   });
 
+  it("logs_read shows the daemon's own console lines and feedback_draft links to a new issue, with the daemon token never in either", async () => {
+    const id: string = (await request({ type: "session.create", cwd: assistantDir })).result.session.id;
+    const options = await prompted(id);
+    const c = await connectTo((options.mcpServers!.assistant as unknown as { instance: never }).instance);
+    console.log(`debug-feedback marker ${token} end`);
+    const read = JSON.parse(((await c.callTool({ name: "logs_read", arguments: { grep: "debug-feedback marker" } })).content as { text: string }[])[0]!.text);
+    expect(read.lines).toHaveLength(1);
+    expect(read.lines[0]).toContain("debug-feedback marker [redacted] end");
+    const draft = JSON.parse(((await c.callTool({ name: "feedback_draft", arguments: { kind: "bug", title: "Slow sidebar", body: "It lags" } })).content as { text: string }[])[0]!.text);
+    expect(draft.url).toMatch(/^https:\/\/github\.com\/cuonghuunguyen\/claude-code-ui\/issues\/new\?title=Slow%20sidebar/);
+    expect(draft.url).not.toContain(token);
+  });
+
   it("an ordinary session keeps orchestration's server, all setting scopes and no notes hook", async () => {
     const id: string = (await request({ type: "session.create", cwd: project })).result.session.id;
     const options = await prompted(id);
