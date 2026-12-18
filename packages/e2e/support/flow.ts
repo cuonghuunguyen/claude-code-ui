@@ -66,7 +66,7 @@ export async function prepareHaikuSession(page: Page, projectName: string): Prom
   if (phone) await settings.click();
   const model = page.getByTestId("session-model");
   await model.click();
-  await page.getByRole("option", { name: "Haiku" }).click();
+  await page.locator('[role="option"][data-value="haiku"]').click();
   await expect(model).toContainText("Haiku");
   // The project's .claude/settings.json asks for "default" (Ask before edits); the owner's own "auto" must not leak in.
   await expect(page.getByTestId("mode-select")).toHaveAttribute("aria-label", /^Ask before edits/);
