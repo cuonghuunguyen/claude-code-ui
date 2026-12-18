@@ -10,7 +10,7 @@ import type { DaemonContext } from "./daemon-context.ts";
 import type { Area, Connection, Handlers, Msg, Respond } from "./dispatch.ts";
 import type { ArtifactAsset } from "./artifact-preview.ts";
 import { checkCarry, checkPoint, newPoint, openOf, pointFrame, total as discussionsTotal } from "./discussions.ts";
-import { coldOffer, lifetimeOverride, type ColdFacts, type ColdOffer } from "./cold-cache.ts";
+import { coldDecide, type ColdBase, type ColdOffer } from "./cold-cache.ts";
 import { checkSet, find as findMark, total as marksTotal, upsert as upsertMark } from "./back-marks.ts";
 import { transcriptFile } from "./claude-catalogue.ts";
 import { searchTranscripts } from "./content-search.ts";
@@ -263,17 +263,14 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     unsubscribes.delete(msg.sessionId);
     return r.reply({});
   };
-  /** The facts `coldOffer` reads, of one session (docs/spec.md "Quick compact" › "Cold cache"). */
-  const coldFacts = async (s: Session): Promise<ColdFacts> => {
-    const engine = await catalogues.ownerOf(s.id, s)?.coldCache?.(s).catch(() => undefined);
+  /** The facts `coldDecide` reads that need no Engine call, of one session (docs/spec.md "Quick compact" › "Cold cache"). */
+  const coldBase = (s: Session): ColdBase => {
     const usage = s.contextUsage();
     return {
-      inPlace: !!engine && !!s.info().capabilities?.quickCompactInPlace,
+      canInPlace: !!s.info().capabilities?.quickCompactInPlace,
       block: s.compactBlock() ?? (queue.items(s.id).length ? "Queued input" : undefined),
       idleSince: s.idleSince(),
-      lifetimeMs: lifetimeOverride() ?? engine?.lifetimeMs,
       ...(usage && { usage }),
-      window: engine?.window ?? 200_000,
       boundary: s.compactedSincePrompt(),
       coordinator: orchestration.waitingOnWorkers(s.id),
     };
@@ -305,7 +302,7 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     let refused: string | undefined;
     let offer: ColdOffer | undefined;
     if (cold === "compact" || (cold === "check" && appSettings.get().sessions.coldCacheCompact !== "never")) {
-      const d = coldOffer(await coldFacts(s), clock(), cold === "compact");
+      const d = await coldDecide(coldBase(s), () => catalogues.ownerOf(s.id, s)?.coldCache?.(s) ?? Promise.resolve(undefined), clock(), cold === "compact");
       // The user asked for the compact but it cannot run now: the prompt goes out and says why.
       if ("no" in d) refused = cold === "compact" ? d.no : undefined;
       else {

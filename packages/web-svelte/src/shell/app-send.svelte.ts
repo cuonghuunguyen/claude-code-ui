@@ -3,6 +3,7 @@ import { untrack } from "svelte";
 import { ALL_CAPABILITIES, SESSION_MODES, capabilitiesOf, engineCapabilities, engineOf, permissionModesFor, type CreateResult, type DefaultModeResult, type Engine, type FsSearchResult, type PermissionMode, type PromptResult, type RespondResult, type SearchHit, type SessionInfo, type SetModelResult, type UploadResult } from "@claude-ui/protocol";
 import type { Request } from "@web/client.ts";
 import { clearing } from "@web/clear.ts";
+import { coldReason } from "@web/cold-cache-reason.ts";
 import { NEW_TAB_DRAFT, saveDraft } from "@web/drafts.ts";
 import { sessionDiffChoice } from "@web/diff-mode.ts";
 import { firstSendMarks } from "@web/first-send.ts";
@@ -43,6 +44,16 @@ export function createSend(app: App): SendSlice {
   const signalOnly = signalOnlyRune();
   /** Cold-cache prompts in flight by session: `toast` = the Quick compact progress toast is shown for it. */
   const coldPending = new Map<string, { toast: boolean }>();
+  // A cold prompt whose link dropped before the client knew whether the daemon took it: a resend of the same text to the same session reuses its `once` key,
+  // so the daemon (sendOnce) answers with the first send's outcome instead of sending it twice.
+  const lostCold = new Map<string, { once: string; text: string; images: string[] }>();
+  // Not crypto.randomUUID (missing on plain http, `--lan`); not pendingKey alone (a per-page counter: two tabs or a reload would collide on the daemon's per-session key).
+  const onceKey = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}-${pendingKey()}`;
+  const sameImages = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
+  const reasonText = (r: string) => {
+    const k = coldReason(r);
+    return k ? t(k.key as never, k.params as never) : r;
+  };
 
   const status = () => app.conn.status;
   const client = () => app.conn.client!;
@@ -179,13 +190,15 @@ export function createSend(app: App): SendSlice {
     // The digest takes a while (a request has no timeout): the Quick compact progress toast shows from the pick, or, for a check that turns into a compact (Always), from the moment the session shows `compacting`.
     const wait = cold === "check" || cold === "compact" ? { toast: cold === "compact" } : undefined;
     if (wait) coldPending.set(id, wait);
+    const lost = lostCold.get(id);
+    const once = wait ? (lost && lost.text === text && sameImages(lost.images, images) ? lost.once : onceKey()) : undefined;
     if (wait?.toast) app.ui.setToast(t("app.quickCompact.opening"));
     let written = false;
     const settle = () => {
       if (wait && coldPending.get(id) === wait) coldPending.delete(id);
     };
     return client()
-      .request<PromptResult | undefined>({ type: "session.prompt", sessionId: id, text, images, ...(cold && { cold }) }, { onSent: () => (written = true) })
+      .request<PromptResult | undefined>({ type: "session.prompt", sessionId: id, text, images, ...(cold && { cold }), ...(once && { once }) }, { onSent: () => (written = true) })
       .then(
         (r) => {
           // The Engine ran the text as its own command (OpenCode /undo): nothing echoes it, the bubble goes.
@@ -193,7 +206,10 @@ export function createSend(app: App): SendSlice {
           if (r?.local || r?.cold) optimistic = dropPending(optimistic, id, key);
           // A Quick compact in place ran first, or was refused: the prompt went out either way.
           const c = r?.compacted;
-          if (c) app.ui.setToast("skipped" in c ? t("app.coldCache.skipped", { reason: c.skipped }) : t("app.coldCache.compacted", { tokens: c.tokens }));
+          // A resend deduped by the daemon (same `once` key as the lost first send): its echo belongs to the first send and is already in the view, so this bubble would stay pending forever.
+          if (lost && once === lost.once) optimistic = dropPending(optimistic, id, key);
+          lostCold.delete(id);
+          if (c) app.ui.setToast("skipped" in c ? t("app.coldCache.skipped", { reason: reasonText(c.skipped) }) : t("app.coldCache.compacted", { tokens: c.tokens }));
           else if (wait?.toast) app.ui.closeToast();
           settle();
           return r;
@@ -203,7 +219,10 @@ export function createSend(app: App): SendSlice {
           const compacting = !!wait?.toast;
           settle();
           // Only when the daemon got the prompt and is compacting for it: it sends after the compact. Else (an offer not shown yet, a request never written) the prompt is not sent: the text goes back.
-          if (written && compacting && !(e as { code?: string }).code && (e as Error).message === "disconnected") {
+          const dropped = written && !(e as { code?: string }).code && (e as Error).message === "disconnected";
+          if (wait && once && dropped && !compacting) lostCold.set(id, { once, text, images });
+          else lostCold.delete(id);
+          if (compacting && dropped) {
             app.ui.setToast(t("app.coldCache.lost"));
             return undefined;
           }
