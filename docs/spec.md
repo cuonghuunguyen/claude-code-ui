@@ -282,6 +282,18 @@ Read-only tools (all `allow`, no permission request), `assistant/observe.ts`. Ea
 - `git_status {project | path}` -> `{branch, ahead, behind, files: [{path, status: modified|added|deleted|renamed|untracked}], truncated?}` (at most 300 files). `git_diff {project | path, file?, staged?}` -> `{diff, truncated?}`: staged and unstaged changes of tracked files against HEAD (only the staged ones with `staged`), `file` relative to the repository top, cut at 20 000 characters; no external diff or textconv program runs. `path` is a folder inside a Project or one of its worktrees.
 - `usage {sessionId?}` -> `{plan}` (plan usage of the Assistant's account, `null` when plan limits do not apply) and with `sessionId` also `session: {turns, costUsd, inputTokens, outputTokens, cacheReadTokens, cacheCreationTokens}` summed over its turn results.
 
+#### Assistant: drive
+
+Tools that start, steer and manage sessions, `assistant/drive.ts`. Target rule for every tool: the session lives in a Project of this daemon's own Side with Full access (None looks like "unknown project or session", Status says "call request_access"), and is not an Assistant session and not an Aside. Tools marked ask take the normal permission flow with a card titled `Send to "<title>": <first 80 chars>`, `Start session in <project>: <first 80 chars>`, `Run command in "<title>": /<command>`, `Configure "<title>": model x, ...`, `Fork "<title>"`, `Rewind "<title>" (<mode>)` or `Delete session "<title>"`.
+
+- Origin: every prompt text sent is `ASSISTANT_ORIGIN` + text, and the target's link gets `assistantId = <Assistant session id>` (the list shows `origin: "assistant"`). A slash command (`session_command`) goes bare, without the prefix, so the CLI still reads it as a command; the link is set the same. `/auto-mode-eval` and `/auto-mode-improve` are refused (they read the user's decision log).
+- `session_start {project | worktree | cwd, prompt, model?, effort?, mode?, engine?, watch? (true)}` (ask) -> `{sessionId, cwd, project, mode, watched, modeNote?}`. Exactly one target: `project` (main checkout, name or path), `worktree` (linked worktree, name or path) or `cwd` (a folder inside a Project). `mode`: default, acceptEdits, plan or auto (never bypassPermissions or dontAsk); absent = the Assistant's own mode (bypass becomes auto), via `workerMode` (auto without model support runs in default, `modeNote`). `watch` sets the link `watchedBy` to the Assistant session (the watch slice delivers events).
+- `session_send {sessionId, text}` (ask) -> `{sessionId, queued}`; `queued: true` = the session was running or waiting and the text steers it. `session_command {sessionId, command, args?}` (ask) -> same.
+- `session_interrupt {sessionId}` -> `{state}`; `session_close {sessionId}` -> `{closed: true}` (interrupts a running turn, waits up to 10 s, then drops the CLI as a worker close; the transcript stays and `session_send` resumes it).
+- `session_configure {sessionId, model?, effort?, mode?, agent?}` (ask) -> `{model, effort, mode, agent?}` (the session must be live). `session_fork {sessionId, title?}` (ask) -> `{sessionId}`: the whole history as a new session (Claude engine only; `EngineCatalogue.fork`). `session_rewind {sessionId, userMessageId, mode: code|conversation|both}` (ask; idle sessions only) -> `{ok}`.
+- `session_rename {sessionId, title}` -> `{title}`; `session_archive {sessionId, archived}` -> `{archived}`; `session_delete {sessionId}` (ask) -> `{deleted: true}`, a running or waiting session is refused.
+- Plan approve and reject are not tools: only the user answers a permission request or plan.
+
 ### Agent terminal access (GH-709)
 
 A session's agent lists, reads and runs commands in the terminals of the Terminal panel that belong to its project.
