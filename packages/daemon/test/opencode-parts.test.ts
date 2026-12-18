@@ -63,6 +63,14 @@ describe("OpenCodeMapper (live)", () => {
     expect(m.delta("prt_unknown", "x")).toEqual([]);
   });
 
+  it("a streaming text of a child session keeps its call id in every delta (a Fork run's reply streams inside its card)", { tags: ["regression"] }, () => {
+    const m = ready();
+    m.adopt("ses_fork", "call_fork");
+    m.message({ id: "msg_f", role: "assistant" });
+    m.part({ id: "prt_f", messageID: "msg_f", sessionID: "ses_fork", type: "text", text: "", time: { start: 1 } });
+    expect(m.delta("prt_f", "Hel")).toEqual([{ type: "assistant_text", id: "prt_f", text: "Hel", streaming: true, parentId: "call_fork" }]);
+  });
+
   it("a denied call stays denied when its error update comes", () => {
     const m = ready();
     m.part(tool({ status: "running", input: { command: "pwd" } }));
