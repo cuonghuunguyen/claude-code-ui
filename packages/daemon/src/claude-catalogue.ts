@@ -309,6 +309,10 @@ export function createClaudeCatalogue(ctx: CatalogueContext, d: ClaudeDeps): Eng
       // The owner's transcript is only read: a running owner turn and an external turn are not touched.
       return { id: (await history.forkSession(owner.id, { dir, upToMessageId: at, title: name })).sessionId };
     },
+    fork: async (owner, title) => {
+      if (owner.untitled()) return { unavailable: "The session has no messages to fork yet" };
+      return { id: (await history.forkSession(owner.id, { dir: d.transcriptCwd(owner.id, owner.cwd), ...(title && { title }) })).sessionId };
+    },
     quickCompact: async (source) => {
       // In place (`quickCompactInPlace`): the session keeps its ID, so its workers and background tasks keep reporting to it.
       const busy = (reason: string) => Object.assign(new Error(reason), { code: "quick_compact_busy" });

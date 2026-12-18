@@ -1,6 +1,6 @@
 // Everything an Assistant tool may reach of the daemon (docs/spec.md "Assistant"). Built once in server.ts; the slice files
 // (observe.ts, drive.ts, ...) read only what they need, so a test fakes only that.
-import type { ListResult, ServerMessage, Worktree } from "@claude-ui/protocol";
+import type { Effort, Engine, ListResult, ModelInfo, PermissionMode, ServerMessage, Worktree } from "@claude-ui/protocol";
 import type { Session } from "../session.ts";
 import type { SessionSettingsStore } from "../session-settings.ts";
 import type { createSettings } from "../settings.ts";
@@ -39,6 +39,10 @@ export type AssistantDeps = {
   broadcast: (m: ServerMessage) => void;
   /** Sends a prompt to a session (Steering while it runs); resolves to an error. */
   sendPrompt: (s: Session, text: string, images?: string[], stillWanted?: () => boolean) => Promise<{ code: string; message: string } | undefined>;
+  /** A new session in `cwd`; the caller writes its link right after, with no await. */
+  createSession: (cwd: string, initial: { model?: string; permissionMode?: PermissionMode; effort?: Effort }, engine?: Engine) => Promise<Session>;
+  /** The model list (value, resolvedModel, auto mode support). */
+  models: () => ModelInfo[];
   catalogues: Catalogues;
   deleteSessionById: (id: string, force?: boolean) => Promise<{ code: string; message: string } | undefined>;
   createIn: (cwd: string, o?: Pick<CreateWorktreeOptions, "name" | "branch" | "base" | "checkout" | "onCreated">) => Promise<{ path: string; branch?: string }>;

@@ -1615,6 +1615,15 @@ export function createDaemon(opts: {
     if (!c) throw new Error("This daemon has no OpenCode engine");
     return c;
   };
+  /** A new session in `cwd` for a caller that writes its link right after (no await): orchestration's worker_start, the Assistant's session_start. */
+  async function createSessionAt(cwd: string, initial: Parameters<EngineCatalogue["create"]>[1], engine?: EngineName) {
+    if (isRemoving(cwd)) throw new Error("This worktree is being removed");
+    const s = await catalogues.byName(engine ?? DEFAULT_ENGINE)?.create(cwd, initial);
+    if (!s) throw new Error("This worktree is being removed");
+    addProject(cwd);
+    queueMicrotask(() => broadcast({ type: "sessions.changed" }));
+    return s;
+  }
   const orchestration = createOrchestration({
     links: settings,
     held: (id) => !!holds.get(id),
@@ -1622,15 +1631,7 @@ export function createDaemon(opts: {
     ...(opts.orchestrationLimits && { limits: opts.orchestrationLimits }),
     sessions,
     find: findSession,
-    create: async (cwd, initial, engine) => {
-      if (isRemoving(cwd)) throw new Error("This worktree is being removed");
-      const s = await catalogues.byName(engine ?? DEFAULT_ENGINE)?.create(cwd, initial);
-      if (!s) throw new Error("This worktree is being removed");
-      addProject(cwd);
-      // worker_start writes the link right after this call (no await): the refresh lists the worker with it.
-      queueMicrotask(() => broadcast({ type: "sessions.changed" }));
-      return s;
-    },
+    create: createSessionAt,
     // A notice during a quick compact in place waits in the session queue (sent when the compact ends): a refused one would be sent again only with the next worker event.
     prompt: async (s, text, stillWanted) => {
       autoContinue.cancel(s.id);
@@ -1786,6 +1787,8 @@ export function createDaemon(opts: {
     },
     broadcast,
     sendPrompt,
+    createSession: createSessionAt,
+    models: () => knownModels(),
     catalogues,
     deleteSessionById,
     createIn,

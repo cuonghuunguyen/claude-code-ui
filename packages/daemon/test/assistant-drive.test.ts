@@ -1,0 +1,217 @@
+// @module-tag user-visible
+// The Assistant's driving tools (docs/spec.md "Assistant: drive"): what it may start, send and manage, and how its prompts are marked.
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { ASSISTANT_ORIGIN, type ListResult } from "@claude-ui/protocol";
+import { afterAll, describe, expect, it, vi } from "vitest";
+import { ToolError, type DaemonToolCtx } from "../src/daemon-mcp.ts";
+import type { AccessLevel } from "../src/assistant/access.ts";
+import type { AssistantDeps } from "../src/assistant/deps.ts";
+import { driveTools } from "../src/assistant/drive.ts";
+
+const root = realpathSync(mkdtempSync(join(tmpdir(), "drive-")));
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+const dir = (name: string) => {
+  const p = join(root, name);
+  mkdirSync(p, { recursive: true });
+  return p;
+};
+const FULL = dir("full-app");
+const STATUS = dir("status-app");
+const NONE = dir("none-app");
+const WT = join(FULL, ".claude", "worktrees", "feature");
+const ME = "assistant-1";
+
+type FakeSession = { id: string; state: string; mode?: string };
+function setup(o: { sessions?: Record<string, FakeSession & { cwd: string }>; links?: Record<string, Record<string, unknown>>; mode?: string } = {}) {
+  const levels: Record<string, AccessLevel> = { [FULL]: "full", [STATUS]: "status", [NONE]: "none", [WT]: "full" };
+  const levelOf = (cwd: string): AccessLevel => levels[cwd] ?? "none";
+  const access = {
+    levelOf,
+    need(cwd: string, needed: "status" | "full", project = cwd) {
+      const l = levelOf(cwd);
+      if (l === "none") throw new ToolError("unknown project or session");
+      if (l === "status" && needed === "full") throw new ToolError(`Assistant access of ${project} is Status only: call request_access`);
+    },
+  };
+  const links: Record<string, Record<string, unknown>> = { ...o.links };
+  const calls: Record<string, unknown[][]> = {};
+  const rec = (name: string) => (...args: unknown[]) => ((calls[name] ??= []).push(args), undefined);
+  const make = (f: FakeSession & { cwd: string }) => ({
+    id: f.id,
+    cwd: f.cwd,
+    info: () => ({ state: f.state, model: "sonnet", effort: "high", permissionMode: f.mode ?? "default" }),
+    isLive: () => true,
+    live: () => true,
+    untitled: () => false,
+    interrupt: async () => ((calls.interrupt ??= []).push([f.id]), (f.state = "idle")),
+    restartQuery: rec("restartQuery"),
+    setModel: async (m: string) => rec("setModel")(m),
+    setEffort: async (m: string) => rec("setEffort")(m),
+    setPermissionMode: async (m: string) => rec("setPermissionMode")(m),
+    setAgent: async (m: string) => rec("setAgent")(m),
+    rewind: async (...a: unknown[]) => rec("rewind")(...a),
+  });
+  const live = new Map<string, ReturnType<typeof make>>(Object.entries({ [ME]: { id: ME, cwd: join(root, "assistant"), state: "idle", mode: o.mode ?? "acceptEdits" }, ...o.sessions }).map(([id, f]) => [id, make(f)]));
+  const list = async (): Promise<ListResult> =>
+    ({ sessions: [], projects: [FULL, STATUS, NONE], worktrees: { [FULL]: [{ path: FULL, main: true }, { path: WT, main: false, branch: "feature" }] }, recentProjects: [], permissionModes: [] }) as unknown as ListResult;
+  const sent: { id: string; text: string }[] = [];
+  const created: { cwd: string; initial: unknown; engine?: string }[] = [];
+  const owner = {
+    title: async () => "Fix login",
+    rename: vi.fn(async () => {}),
+    archive: vi.fn(async () => {}),
+    fork: vi.fn(async () => ({ id: "forked-1" })),
+  };
+  const deps = {
+    assistantDir: join(root, "assistant"),
+    list,
+    sessions: live,
+    find: async (id: string) => live.get(id),
+    locate: async (id: string) => {
+      const s = live.get(id);
+      return s && { cwd: s.cwd, live: s };
+    },
+    links: {
+      get: (id: string) => links[id],
+      set: (id: string, patch: Record<string, unknown>) => void (links[id] = { ...links[id], ...patch }),
+    },
+    real: (p: string) => p,
+    sideOf: () => undefined,
+    broadcast: vi.fn(),
+    sendPrompt: async (s: { id: string }, text: string) => (sent.push({ id: s.id, text }), undefined),
+    createSession: async (cwd: string, initial: unknown, engine?: string) => {
+      created.push({ cwd, initial, engine });
+      const s = make({ id: "new-1", cwd, state: "idle" });
+      live.set("new-1", s);
+      return s;
+    },
+    models: () => [
+      { value: "default", supportsAutoMode: true },
+      { value: "sonnet", supportsAutoMode: true },
+      { value: "haiku", supportsAutoMode: false },
+    ],
+    catalogues: { ownerOf: () => owner },
+    deleteSessionById: vi.fn(async (id: string) => (live.get(id)?.info().state === "running" ? { code: "session_running", message: "stop" } : undefined)),
+  } as unknown as AssistantDeps;
+  const tools = driveTools(deps, access as never);
+  const call = (name: string, args: Record<string, unknown> = {}, ctx: Partial<DaemonToolCtx> = {}) => tools.find((t) => t.name === name)!.run({ sessionId: ME, cwd: join(root, "assistant"), ...ctx }, args) as Promise<any>;
+  return { call, tools, links, sent, created, calls, owner, deps };
+}
+const target = (id: string, cwd: string, state = "idle") => ({ [id]: { id, cwd, state } });
+
+describe("session_send", () => {
+  it("marks the prompt as the Assistant's, links the session, and says queued when it steers a running turn", async () => {
+    const { call, sent, links } = setup({ sessions: { ...target("a", FULL), ...target("b", WT, "running") } });
+    expect(await call("session_send", { sessionId: "a", text: "run the tests" })).toEqual({ sessionId: "a", queued: false });
+    expect(await call("session_send", { sessionId: "b", text: "also lint" })).toEqual({ sessionId: "b", queued: true });
+    expect(sent).toEqual([
+      { id: "a", text: `${ASSISTANT_ORIGIN}run the tests` },
+      { id: "b", text: `${ASSISTANT_ORIGIN}also lint` },
+    ]);
+    expect(links.a).toMatchObject({ assistantId: ME });
+    expect(links.b).toMatchObject({ assistantId: ME });
+  });
+  it("refuses Status, None, Assistant and Aside targets, and auto-mode commands", async () => {
+    const { call, sent } = setup({ sessions: { ...target("s", STATUS), ...target("n", NONE), ...target("m", FULL), ...target("x", FULL), ...target("c", FULL) }, links: { m: { assistant: true }, x: { ownerId: "c" } } });
+    await expect(call("session_send", { sessionId: "s", text: "hi" })).rejects.toThrow("Status only: call request_access");
+    await expect(call("session_send", { sessionId: "n", text: "hi" })).rejects.toThrow("unknown project or session");
+    await expect(call("session_send", { sessionId: "m", text: "hi" })).rejects.toThrow("unknown project or session");
+    await expect(call("session_send", { sessionId: "x", text: "hi" })).rejects.toThrow("unknown project or session");
+    await expect(call("session_send", { sessionId: "c", text: "/auto-mode-eval" })).rejects.toThrow();
+    expect(sent).toEqual([]);
+  });
+});
+
+describe("session_command", () => {
+  it("sends the slash command bare (a prefix would stop the CLI reading it) and still links the session; auto-mode commands are refused", async () => {
+    const { call, sent, links } = setup({ sessions: target("a", FULL) });
+    await call("session_command", { sessionId: "a", command: "compact", args: "keep the plan" });
+    expect(sent).toEqual([{ id: "a", text: "/compact keep the plan" }]);
+    expect(links.a).toMatchObject({ assistantId: ME });
+    await expect(call("session_command", { sessionId: "a", command: "auto-mode-eval" })).rejects.toThrow("decision log");
+  });
+});
+
+describe("session_start", () => {
+  it("starts in a Full project with the origin prefix, links and watches it, and caps the mode (bypass becomes auto)", async () => {
+    const { call, sent, created, links } = setup({ mode: "bypassPermissions" });
+    const r = await call("session_start", { project: "full-app", prompt: "fix it" });
+    expect(r).toMatchObject({ sessionId: "new-1", cwd: FULL, project: "full-app", mode: "auto", watched: true });
+    expect(created[0]).toMatchObject({ cwd: FULL, initial: { permissionMode: "auto" }, engine: "claude" });
+    expect(sent).toEqual([{ id: "new-1", text: `${ASSISTANT_ORIGIN}fix it` }]);
+    expect(links["new-1"]).toEqual({ assistantId: ME, watchedBy: ME });
+  });
+  it("starts in a linked worktree by name, without watching when asked; auto falls back to default for a model without it", async () => {
+    const { call, links, created } = setup({ mode: "auto" });
+    const r = await call("session_start", { worktree: "feature", prompt: "go", watch: false, model: "haiku" });
+    expect(r).toMatchObject({ cwd: WT, mode: "default", watched: false });
+    expect(r.modeNote).toContain("auto is not available");
+    expect(created[0]!.cwd).toBe(WT);
+    expect(links["new-1"]).toEqual({ assistantId: ME });
+  });
+  it("refuses a Status or hidden project, an unknown model and a missing or double target", async () => {
+    const { call, created } = setup();
+    await expect(call("session_start", { project: "status-app", prompt: "x" })).rejects.toThrow("Status only: call request_access");
+    await expect(call("session_start", { project: "none-app", prompt: "x" })).rejects.toThrow("unknown project or session");
+    await expect(call("session_start", { cwd: root, prompt: "x" })).rejects.toThrow("unknown project or session");
+    await expect(call("session_start", { project: "full-app", prompt: "x", model: "nope" })).rejects.toThrow("Unknown model");
+    await expect(call("session_start", { prompt: "x" })).rejects.toThrow("exactly one");
+    await expect(call("session_start", { project: "full-app", cwd: FULL, prompt: "x" })).rejects.toThrow("exactly one");
+    expect(created).toEqual([]);
+  });
+  it("never offers bypassPermissions or dontAsk", () => {
+    const { tools } = setup();
+    const shape = tools.find((t) => t.name === "session_start")!.shape as unknown as { mode: { safeParse: (v: unknown) => { success: boolean } } };
+    expect(shape.mode.safeParse("bypassPermissions").success).toBe(false);
+    expect(shape.mode.safeParse("dontAsk").success).toBe(false);
+    expect(shape.mode.safeParse("plan").success).toBe(true);
+  });
+});
+
+describe("management tools", () => {
+  it("interrupt and close stop a running turn; close drops the CLI", async () => {
+    const { call, calls } = setup({ sessions: target("a", FULL, "running") });
+    expect(await call("session_interrupt", { sessionId: "a" })).toEqual({ state: "idle" });
+    const r = setup({ sessions: target("b", FULL, "running") });
+    expect(await r.call("session_close", { sessionId: "b" })).toEqual({ closed: true });
+    expect(r.calls.interrupt).toEqual([["b"]]);
+    expect(r.calls.restartQuery).toEqual([[]]);
+    expect(calls.interrupt).toEqual([["a"]]);
+  });
+  it("configure sets what is given; rewind and rename and archive and fork reach the session or its Engine", async () => {
+    const { call, calls, owner, links } = setup({ sessions: target("a", FULL) });
+    await call("session_configure", { sessionId: "a", model: "haiku", effort: "low", mode: "plan" });
+    expect(calls.setModel).toEqual([["haiku"]]);
+    expect(calls.setEffort).toEqual([["low"]]);
+    expect(calls.setPermissionMode).toEqual([["plan"]]);
+    await call("session_rewind", { sessionId: "a", userMessageId: "u1", mode: "both" });
+    expect(calls.rewind).toEqual([["u1", "both"]]);
+    expect(await call("session_rename", { sessionId: "a", title: "New name" })).toEqual({ title: "New name" });
+    expect(owner.rename).toHaveBeenCalledWith("a", FULL, "New name");
+    await call("session_archive", { sessionId: "a", archived: true });
+    expect(owner.archive).toHaveBeenCalledWith("a", FULL, true);
+    expect(await call("session_fork", { sessionId: "a" })).toEqual({ sessionId: "forked-1" });
+    expect(links["forked-1"]).toEqual({ assistantId: ME });
+  });
+  it("delete refuses a running session and deletes an idle one", async () => {
+    const { call } = setup({ sessions: { ...target("a", FULL, "running"), ...target("b", FULL) } });
+    await expect(call("session_delete", { sessionId: "a" })).rejects.toThrow("interrupt it first");
+    expect(await call("session_delete", { sessionId: "b" })).toEqual({ deleted: true });
+  });
+  it("a Status project's session cannot be managed", async () => {
+    const { call, owner } = setup({ sessions: target("s", STATUS) });
+    await expect(call("session_rename", { sessionId: "s", title: "x" })).rejects.toThrow("Status only");
+    await expect(call("session_delete", { sessionId: "s" })).rejects.toThrow("Status only");
+    expect(owner.rename).not.toHaveBeenCalled();
+  });
+  it("ask tools name the session in their card title", async () => {
+    const { tools } = setup({ sessions: target("a", FULL) });
+    const t = (n: string) => tools.find((x) => x.name === n)!;
+    expect(await t("session_send").title!({ sessionId: ME, cwd: "" }, { sessionId: "a", text: "run  the\ntests" })).toBe('Send to "Fix login": run the tests');
+    expect(await t("session_delete").title!({ sessionId: ME, cwd: "" }, { sessionId: "a" })).toBe('Delete session "Fix login"');
+    expect(await t("session_start").title!({ sessionId: ME, cwd: "" }, { project: "full-app", prompt: "fix it" })).toBe("Start session in full-app: fix it");
+    expect(tools.filter((x) => x.permission === "ask").map((x) => x.name).sort()).toEqual(["session_command", "session_configure", "session_delete", "session_fork", "session_rewind", "session_send", "session_start"]);
+  });
+});
