@@ -314,7 +314,8 @@ const server = createServer(async (req, res) => {
     if (url.pathname === "/__zombie") (Server.prototype.close.call(server), (zombie = true));
     if (url.pathname === "/__drop") (clients.forEach((c) => c.end()), clients.clear());
     // The process stays, the server is gone (a dead server whose exit the daemon has not seen): no new connection, every open one dropped.
-    if (url.pathname === "/__dying") return void res.end(JSON.stringify({ ok: true }), () => (dying = true));
+    // `dying` is set before the reply is written: set in the end() callback, a connection that arrives right after the client has the reply (CI load) met the live server.
+    if (url.pathname === "/__dying") return void ((dying = true), res.end(JSON.stringify({ ok: true })));
     if (url.pathname === "/__deaf") return void (res.end(), setTimeout(() => (server.close(), sockets.forEach((c) => c.destroy()), setInterval(() => {}, 1e9)), 50));
     return json(200, { ok: true });
   }
