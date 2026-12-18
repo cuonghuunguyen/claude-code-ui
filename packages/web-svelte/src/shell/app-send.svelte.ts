@@ -220,7 +220,7 @@ export function createSend(app: App): SendSlice {
           settle();
           // Only when the daemon got the prompt and is compacting for it: it sends after the compact. Else (an offer not shown yet, a request never written) the prompt is not sent: the text goes back.
           const dropped = written && !(e as { code?: string }).code && (e as Error).message === "disconnected";
-          if (wait && once && dropped) lostCold.set(id, { once, text, images });
+          if (wait && once && dropped && !compacting) lostCold.set(id, { once, text, images });
           else lostCold.delete(id);
           if (compacting && dropped) {
             app.ui.setToast(t("app.coldCache.lost"));

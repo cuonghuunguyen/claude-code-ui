@@ -355,6 +355,32 @@ describe("later prompts", () => {
     expect(visible('[data-testid="user-message"][data-pending]')).toHaveLength(0);
   });
 
+  it("cold-cache: a deliberate repeat after a drop during the compact gets a new once key", { tags: ["regression"] }, async () => {
+    let n = 0;
+    replies["session.prompt"] = async () => {
+      if (++n > 1) return {};
+      emit({ type: "event", sessionId: OLD, seq: 1, part: { type: "quick_compact", id: "quick_compact", running: true } });
+      await settle();
+      throw new Error("disconnected");
+    };
+    await open();
+    await type("continue");
+    await enter();
+    await settle();
+    emit({ type: "event", sessionId: OLD, seq: 2, part: { type: "quick_compact", id: "quick_compact", running: false } });
+    emit({ type: "event", sessionId: OLD, seq: 3, part: { type: "user_text", id: "u1", text: "continue", images: [] } });
+    emit({ type: "event", sessionId: OLD, seq: 4, part: { type: "session_state", id: "st", state: "running" } });
+    emit({ type: "event", sessionId: OLD, seq: 5, part: { type: "turn_result", id: "r1", durationMs: 1, usage: {}, isError: false } });
+    emit({ type: "event", sessionId: OLD, seq: 6, part: { type: "session_state", id: "st", state: "idle" } });
+    await settle();
+    await type("continue");
+    await enter();
+    await settle();
+    const p = sent.filter((m) => m.type === "session.prompt");
+    expect(p).toHaveLength(2);
+    expect(p[1]!.once).not.toBe(p[0]!.once);
+  });
+
   it("the same text sent twice shows two bubbles until both echoes arrive", async () => {
     replies["session.prompt"] = () => new Promise(() => {});
     await open();
