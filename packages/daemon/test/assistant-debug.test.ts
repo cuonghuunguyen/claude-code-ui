@@ -134,7 +134,7 @@ describe("feedback_draft", () => {
   });
 
   it("survives emoji at a cut and a diagnostics block that alone is over the limit", async () => {
-    const { call } = setup({ lines: ["log 😀".repeat(900)] });
+    const { call } = setup({ lines: ["log 😀".repeat(900), `log half ${"😀".slice(0, 1)} emoji`] });
     const big = await call("feedback_draft", { kind: "bug", title: "😀".repeat(300), body: "😀".repeat(5000) });
     expect(big.url.length).toBeLessThanOrEqual(6000);
     expect(() => decodeURIComponent(new URL(big.url).search.slice(1).replace(/&/g, ""))).not.toThrow();

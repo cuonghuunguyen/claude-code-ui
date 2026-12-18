@@ -101,7 +101,7 @@ export const debugTools: AssistantToolSet = (deps, access) => {
         omitted++;
         continue;
       }
-      const clean = scrub(line);
+      const clean = scrub(wellFormed(line));
       if (grep && !grep.test(clean)) continue;
       kept.unshift(clean);
     }
