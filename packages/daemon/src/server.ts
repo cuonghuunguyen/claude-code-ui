@@ -11,7 +11,7 @@ import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { WebSocketServer, type RawData, type WebSocket } from "ws";
-import { DISCUSSION_CARRY_MAX, DISCUSSION_OUTCOME_MAX, OUTCOME_TAG, type Discussion, type DiscussionPoint, DEFAULT_ENGINE, EFFORTS, type Effort, createAdapter, type Settings, editorLabel, type Engine as EngineName, type PromptResult, type EditorId, imageBlock, LOCAL_SIDE, MAX_UPLOAD_BYTES, TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type ArtifactPreviewResult, type BackMark, BACK_BRIEF_MAX, BACK_TAG, type ClientMessage, type ListResult, type MediaReadResult, type ModelInfo, type ServerMessage, type SessionListItem, type SlashCommand, type Worktree } from "@claude-ui/protocol";
+import { DISCUSSION_CARRY_MAX, DISCUSSION_OUTCOME_MAX, OUTCOME_TAG, type Discussion, type DiscussionPoint, DEFAULT_ENGINE, EFFORTS, type Effort, createAdapter, type Settings, type SettingsPatch, type SettingsResult, editorLabel, type Engine as EngineName, type PromptResult, type EditorId, imageBlock, LOCAL_SIDE, MAX_UPLOAD_BYTES, TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type ArtifactPreviewResult, type BackMark, BACK_BRIEF_MAX, BACK_TAG, type ClientMessage, type ListResult, type MediaReadResult, type ModelInfo, type ServerMessage, type SessionListItem, type SlashCommand, type Worktree } from "@claude-ui/protocol";
 import { deleteSession, forkSession, getSessionInfo, getSessionMessages, getSubagentMessages, listSessions, listSubagents, renameSession, tagSession, type query as sdkQuery, type SessionMessage } from "@anthropic-ai/claude-agent-sdk";
 import { ARTIFACT_ASSET_HEADERS, ARTIFACT_PREVIEW_MAX, artifactHeaders, assetKey, assetRequestAllowed, assetType, scratchpadBases, scratchpadOf, sideArtifactUrl } from "./artifact-preview.ts";
 import { configDir } from "./token.ts";
@@ -72,6 +72,7 @@ import { createUpdater, type Updater } from "./update.ts";
 import { createOrchestration, SERVER as ORCHESTRATION_SERVER, type OrchestrationDeps } from "./orchestration.ts";
 import { createDaemonMcp, DAEMON_SERVER, ToolError } from "./daemon-mcp.ts";
 import { createAssistant } from "./assistant/index.ts";
+import { writeSettings } from "./area-settings.ts";
 import { cliLoggedIn } from "./assistant/help.ts";
 import { acquireLogBuffer } from "./log-buffer.ts";
 import { createAgentTerminals, terminalPort } from "./agent-terminals.ts";
@@ -1807,6 +1808,16 @@ export function createDaemon(opts: {
     deleteSessionById,
     createIn,
     removeIn,
+    settingsWrite: (patch) => {
+      const r = writeSettings(ctx, { sameHost: false, fromHub: false }, patch, () => appSettings.set(patch));
+      return "code" in r ? r : undefined;
+    },
+    projectSettingsWrite: (cwd, overrides) => {
+      const patch = { projects: { overrides: Object.fromEntries([[LOCAL_SIDE, Object.fromEntries([[cwd, overrides ?? {}]])]]) } } as SettingsPatch;
+      const r = writeSettings(ctx, { sameHost: false, fromHub: false }, patch, () => appSettings.setProject(LOCAL_SIDE, cwd, overrides));
+      return "code" in r ? r : undefined;
+    },
+    settingsReply: () => settingsReply() as SettingsResult,
     addons,
     plugins,
     config,

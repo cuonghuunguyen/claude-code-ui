@@ -45,6 +45,56 @@ export type SettingsAreaContext = Pick<
   | "covered"
 > & { opts: Pick<DaemonContext["opts"], "keepAwake" | "push" | "shortcut"> };
 
+/**
+ * `patch`: what the change sets (the checks and follow-ups read it); `write` saves it and returns the new settings. The settings area and the
+ * Assistant's settings tools (assistant/settings.ts) both save through it, so a follow-up (account, warm commit, Jira tokens) never differs.
+ */
+export function writeSettings(ctx: SettingsAreaContext, conn: Pick<Connection, "sameHost" | "fromHub">, patch: SettingsPatch | undefined, write: () => Settings): { settings: Settings } | { code: string; message: string } {
+  const { appSettings, secrets, opts } = ctx;
+  // The command runs on the daemon machine's desktop: a remote browser must not plant it for the local user's next click.
+  if (patch?.editor !== undefined && !conn.sameHost) return { code: "not_local", message: "Only a browser on the daemon machine can change the editor command" };
+  try {
+    const picked = patch?.claude?.account;
+    if (picked !== undefined && picked !== "" && picked !== "cli" && !secrets.claudeAccounts().some((a) => a.id === picked)) return { code: "bad_settings", message: "Claude account: unknown account" };
+    const unknown = overrideAccounts(patch?.projects?.overrides ?? {}).find((a) => a !== "" && a !== "cli" && !secrets.claudeAccounts().some((x) => x.id === a));
+    if (unknown !== undefined) return { code: "bad_settings", message: "Claude account: unknown account" };
+    const before = appSettings.get().claude.account;
+    const settingsBefore = appSettings.get();
+    const settings = write();
+    // GH-984: a new global model or engine restarts the ready process (or ends it: the engine is OpenCode).
+    const g = patch?.git;
+    if (g && (g.commitMessageWarm !== undefined || g.commitMessageEngine !== undefined || g.commitMessageModel !== undefined)) {
+      ctx.warmCommit.stop();
+      if (warmWanted(settings)) ctx.warmCommit.prewarm();
+    }
+    for (const c of ctx.catalogues.all) c.settingsChanged?.(settingsBefore, settings);
+    if (settings.claude.account !== before) (ctx.applyAccountToken(), ctx.claudeLoginChanged());
+    else ctx.projectAccountsChanged(settingsBefore);
+    const origin = jiraOrigin(settings.jira.url);
+    const urlPatched = patch?.jira?.url !== undefined;
+    // GH-487: a token saved without URL takes the first URL set here, in one write: only when the URL before was empty, so never a URL a hand edit
+    // or a Hub sync set (GH-915). Dropped (cleanup, never sent anyway): the token of an origin this change stops using (neither the global URL nor a
+    // Project override names it any more), and the token saved without URL once the global URL is set.
+    // GH-915: never on another computer's Hub's sync: its settings name its own sites, not those this machine's own users saved tokens for; and only
+    // origins this change stops using, so a later change here keeps the tokens whose URLs a sync replaced.
+    if (!conn.fromHub) {
+      if (urlPatched && origin && !jiraOrigin(settingsBefore.jira.url)) secrets.bindJiraToken(origin);
+      const now = jiraOriginsInUse(settings);
+      secrets.pruneJiraTokens([...jiraOriginsInUse(settingsBefore), ""].filter((o) => !now.includes(o)), origin);
+      if (urlPatched && !origin) secrets.endJiraTokenReset();
+    }
+    if (!settings.usageLimit.autoContinue) ctx.autoContinue.clear();
+    if (!settings.focus.nextForYou) for (const s of ctx.sessions.values()) s.clearSuggestion();
+    ctx.perfMon.setEnabled(settings.performance.monitor);
+    if (!settings.power.keepAwake) opts.keepAwake?.reset();
+    ctx.syncRunning();
+    ctx.broadcastSettings(settings);
+    return { settings };
+  } catch (err) {
+    return { code: "bad_settings", message: (err as Error).message };
+  }
+}
+
 export function createSettingsArea(ctx: SettingsAreaContext, conn: Pick<Connection, "ws" | "sameHost" | "fromHub">): Area<SettingsTypes> {
   const { appSettings, secrets, jira, opts } = ctx;
 
@@ -121,50 +171,9 @@ export function createSettingsArea(ctx: SettingsAreaContext, conn: Pick<Connecti
     }
   };
 
-  /** `patch`: what the change sets (the checks and follow-ups read it); `write` saves it and returns the new settings. */
   const settingsWrite = async (patch: SettingsPatch | undefined, write: () => Settings, { reply, fail }: Respond) => {
-    // The command runs on the daemon machine's desktop: a remote browser must not plant it for the local user's next click.
-    if (patch?.editor !== undefined && !conn.sameHost) return fail("not_local", "Only a browser on the daemon machine can change the editor command");
-    try {
-      const picked = patch?.claude?.account;
-      if (picked !== undefined && picked !== "" && picked !== "cli" && !secrets.claudeAccounts().some((a) => a.id === picked)) return fail("bad_settings", "Claude account: unknown account");
-      const unknown = overrideAccounts(patch?.projects?.overrides ?? {}).find((a) => a !== "" && a !== "cli" && !secrets.claudeAccounts().some((x) => x.id === a));
-      if (unknown !== undefined) return fail("bad_settings", "Claude account: unknown account");
-      const before = appSettings.get().claude.account;
-      const settingsBefore = appSettings.get();
-      const settings = write();
-      // GH-984: a new global model or engine restarts the ready process (or ends it: the engine is OpenCode).
-      const g = patch?.git;
-      if (g && (g.commitMessageWarm !== undefined || g.commitMessageEngine !== undefined || g.commitMessageModel !== undefined)) {
-        ctx.warmCommit.stop();
-        if (warmWanted(settings)) ctx.warmCommit.prewarm();
-      }
-      for (const c of ctx.catalogues.all) c.settingsChanged?.(settingsBefore, settings);
-      if (settings.claude.account !== before) (ctx.applyAccountToken(), ctx.claudeLoginChanged());
-      else ctx.projectAccountsChanged(settingsBefore);
-      const origin = jiraOrigin(settings.jira.url);
-      const urlPatched = patch?.jira?.url !== undefined;
-      // GH-487: a token saved without URL takes the first URL set here, in one write: only when the URL before was empty, so never a URL a hand edit
-      // or a Hub sync set (GH-915). Dropped (cleanup, never sent anyway): the token of an origin this change stops using (neither the global URL nor a
-      // Project override names it any more), and the token saved without URL once the global URL is set.
-      // GH-915: never on another computer's Hub's sync: its settings name its own sites, not those this machine's own users saved tokens for; and only
-      // origins this change stops using, so a later change here keeps the tokens whose URLs a sync replaced.
-      if (!conn.fromHub) {
-        if (urlPatched && origin && !jiraOrigin(settingsBefore.jira.url)) secrets.bindJiraToken(origin);
-        const now = jiraOriginsInUse(settings);
-        secrets.pruneJiraTokens([...jiraOriginsInUse(settingsBefore), ""].filter((o) => !now.includes(o)), origin);
-        if (urlPatched && !origin) secrets.endJiraTokenReset();
-      }
-      if (!settings.usageLimit.autoContinue) ctx.autoContinue.clear();
-      if (!settings.focus.nextForYou) for (const s of ctx.sessions.values()) s.clearSuggestion();
-      ctx.perfMon.setEnabled(settings.performance.monitor);
-      if (!settings.power.keepAwake) opts.keepAwake?.reset();
-      ctx.syncRunning();
-      ctx.broadcastSettings(settings);
-      return reply(ctx.settingsReply(settings));
-    } catch (err) {
-      return fail("bad_settings", (err as Error).message);
-    }
+    const r = writeSettings(ctx, conn, patch, write);
+    return "code" in r ? fail(r.code, r.message) : reply(ctx.settingsReply(r.settings));
   };
 
   const settingsSet = (msg: Msg<"settings.set">, r: Respond) => settingsWrite(msg.patch, () => appSettings.set(msg.patch), r);
