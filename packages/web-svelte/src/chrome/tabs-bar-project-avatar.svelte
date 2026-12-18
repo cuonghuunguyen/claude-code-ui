@@ -2,8 +2,9 @@
   // 16px project initial on the project's color (OpenCode project-avatar-v2).
   import { cn } from "@web/lib/utils";
   import BotIcon from "@lucide/svelte/icons/bot";
-  import { avatarColor, isAssistantCwd, projectName } from "@web/tabs.ts";
+  import { avatarColor, projectName } from "@web/tabs.ts";
   import { AvatarColors } from "@/lib/context";
+  import { assistantCwd } from "@/lib/runes/assistant-cwd.svelte";
   import { labels } from "@/lib/runes/labels.svelte";
   import LabelIcon from "@/components/app/label-icon.svelte";
 
@@ -16,7 +17,8 @@
   const colors = AvatarColors.get();
   const stored = labels();
   const c = $derived(avatarColor(cwd, colors.current));
-  const assistant = $derived(isAssistantCwd(cwd));
+  const folder = assistantCwd();
+  const assistant = $derived(folder.current === cwd);
   const icon = $derived(stored.current.projects[cwd]?.icon);
 </script>
 

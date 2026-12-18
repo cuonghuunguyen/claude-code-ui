@@ -1001,5 +1001,4 @@ export default {
   // Assistant (sidebar entry)
   "assistant.name": "Trợ lý",
   "assistant.entry.newSession": "Phiên Trợ lý mới",
-  "assistant.entry.sessions": "Các phiên Trợ lý",
 } satisfies Partial<Messages>;

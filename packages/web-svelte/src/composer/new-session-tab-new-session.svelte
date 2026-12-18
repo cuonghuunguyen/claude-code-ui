@@ -9,7 +9,7 @@
   import { ENGINE_NAME } from "@web/engine-name.ts";
   import { agentOfDraft, draftEngine, isEngineStartError } from "@web/new-session.ts";
   import { byRow, projectOf, worktreeName } from "@web/sessions.ts";
-  import { isAssistantCwd, projectName } from "@web/tabs.ts";
+  import { projectName } from "@web/tabs.ts";
   import { GHOST, ROW } from "@web/toolbar-logic.ts";
   import { t } from "@/lib/runes/i18n.svelte";
   import { Button } from "@/components/ui/button";
@@ -21,6 +21,7 @@
   import GitBranchPlusIcon from "@lucide/svelte/icons/git-branch-plus";
   import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
   import MonitorIcon from "@lucide/svelte/icons/monitor";
+  import { assistantCwd } from "@/lib/runes/assistant-cwd.svelte";
   import ProjectPicker from "./project-picker.svelte";
   import PromptBox from "./prompt-box.svelte";
   import EngineIcon from "./new-session-tab-engine-icon.svelte";
@@ -74,7 +75,8 @@
 
   type ShownError = Error & { shown?: boolean };
   const engine = $derived(draftEngine(draft));
-  const assistant = $derived(isAssistantCwd(cwd));
+  const folder = assistantCwd();
+  const assistant = $derived(!!cwd && folder.current === cwd);
   // A failed start of the OpenCode engine shows under the chips with the way to fix it.
   // `engine`: the Engine of the failed start (the draft may be switched meanwhile); the settings button opens its group.
   let engineError = $state<{ message: string; engine: Engine }>();

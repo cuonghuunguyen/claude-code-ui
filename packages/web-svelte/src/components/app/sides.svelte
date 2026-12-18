@@ -1,14 +1,15 @@
 <script lang="ts">
   // SideBadge. `short`: the short form, full label as tooltip, for narrow rows like the sidebar. `iconOnly`: the Side's icon alone (the short form when it has none), for tab leads.
   import { cn } from "@web/lib/utils";
-  import { isAssistantCwd } from "@web/tabs.ts";
+  import { assistantCwd } from "@/lib/runes/assistant-cwd.svelte";
   import { SideLabel } from "@/lib/context";
   import LabelIcon from "./label-icon.svelte";
 
   let { cwd, short = false, iconOnly = false }: { cwd: string; short?: boolean; iconOnly?: boolean } = $props();
   const labelOf = SideLabel.get();
   // The Assistant folder is no project of any Side.
-  const b = $derived(isAssistantCwd(cwd) ? undefined : labelOf(cwd));
+  const folder = assistantCwd();
+  const b = $derived(folder.current === cwd ? undefined : labelOf(cwd));
 </script>
 
 {#if b && iconOnly && b.icon}

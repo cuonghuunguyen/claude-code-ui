@@ -194,7 +194,14 @@ export const runHash = (id: string, run?: string) => tabHash(id) + (run ? `/agen
 
 let assistantFolder: string | undefined;
 /** The Assistant folder from session.list (`ListResult.assistant.cwd`); it is no project, so its sessions name it "Assistant". */
-export const setAssistantCwd = (cwd: string | undefined) => void (assistantFolder = cwd);
+const assistantSubs = new Set<() => void>();
+export const setAssistantCwd = (cwd: string | undefined) => {
+  if (cwd === assistantFolder) return;
+  assistantFolder = cwd;
+  assistantSubs.forEach((f) => f());
+};
+export const getAssistantCwd = () => assistantFolder;
+export const subscribeAssistantCwd = (f: () => void) => (assistantSubs.add(f), () => void assistantSubs.delete(f));
 export const isAssistantCwd = (cwd: string | undefined) => !!cwd && cwd === assistantFolder;
 
 /** The project's custom name (GH-515), else its folder name; the Assistant folder is "Assistant". */

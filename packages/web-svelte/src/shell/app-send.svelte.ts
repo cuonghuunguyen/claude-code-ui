@@ -65,7 +65,7 @@ export function createSend(app: App): SendSlice {
   const draftOverrides = $derived(overridesOf(app.conn.settingsView?.projectOverrides, app.conn.cwdSides, draftProject, app.conn.worktrees));
   // Under the overrides, the Project's last choice (daemon Settings projects.lastUsed), then the global last Engine.
   // The Assistant runs on Claude only: its draft is forced to the Claude Engine (the daemon refuses another one there).
-  const start = $derived(draftStart(draftOverrides, app.conn.lastEngine, isAssistantCwd(draftProject) ? { ...pick, engine: "claude" } : pick, lastUsedOf(app.conn.settingsView?.projectLastUsed, app.conn.cwdSides, draftProject, app.conn.worktrees)));
+  const start = $derived(draftStart(draftOverrides, app.conn.lastEngine, isAssistantCwd(draftProject) ? { ...pick, engine: "claude", ...(pick.engine && pick.engine !== "claude" && { model: undefined, effort: undefined }) } : pick, lastUsedOf(app.conn.settingsView?.projectLastUsed, app.conn.cwdSides, draftProject, app.conn.worktrees)));
   const draftEngine = $derived(start.engine);
   const engineEntry = $derived(app.conn.enginesOf(draftProject).find((e) => e.engine === draftEngine));
   // An Engine whose modes include auto (it depends on the model): the start modes follow the model and the daemon config; another: the modes it lists.

@@ -999,5 +999,4 @@ export default {
   // Assistant (sidebar entry)
   "assistant.name": "Assistant",
   "assistant.entry.newSession": "New Assistant session",
-  "assistant.entry.sessions": "Assistant sessions",
 } as const;
