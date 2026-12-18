@@ -1797,6 +1797,7 @@ export function createDaemon(opts: {
     plans: (cwd) => plans.ensure(accountKeyOf(cwd)),
     buildInfo: opts.buildInfo,
     transcripts,
+    transcriptFileOf: (id, cwd) => transcriptFile(projectsDir, transcriptCwd(id, cwd), id),
   });
   /** Requests only one Engine answers, by message type. */
   const engineRequests = new Map<string, EngineRequest>(catalogues.all.flatMap((c) => Object.entries(c.requests ?? {}) as [string, EngineRequest][]));

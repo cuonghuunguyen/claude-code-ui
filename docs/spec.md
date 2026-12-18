@@ -269,6 +269,18 @@ Tools by slice (each slice fills its own file under `assistant/`; this table gro
 | Slice | Tools |
 |---|---|
 | core | `notes_write` |
+| observe | `projects_list`, `sessions_list`, `session_read`, `transcripts_search`, `git_status`, `git_diff`, `usage` |
+
+#### Assistant: observe
+
+Read-only tools (all `allow`, no permission request), `assistant/observe.ts`. Each asks `access` first: None looks like "unknown project or session"; Status shows project name, session id, title, state and pending counts only and refuses content with "Assistant access of <p> is Status only: call request_access"; content (transcripts, git, search, usage of a session) needs Full. A session in no added Project, an Assistant session and an Aside look unknown. Projects and sessions come from the `session.list` result (`deps.list()`), so a worktree's sessions belong to their Project; a project argument is a name (several with one name: give the path) or a path.
+
+- `projects_list {}` -> `{projects: [{project, path, access, worktrees: [{name, path, branch?}], sessions: {running, needsInput, idle, error?}}]}`; a Status project has no `path` and no `worktrees`.
+- `sessions_list {project?, state?: running|needs_input|idle|error, limit? (1-100, 50)}` -> `{sessions, truncated?}`, newest first. Full: `{sessionId, title, project, worktree?, state, needsLook?, lastActivity (ISO), engine, model, live, watched, origin?}`. Status: `{sessionId, title, project, state, needsLook?, pending?: {permission, question}}`. `needsLook`: `waiting_for_user` (state needs_input), `error`, `stalled` (running, live, no CLI message for `ORCHESTRATION_LIMITS.stallMinutes`).
+- `session_read {sessionId, mode?: tail|summary, lastN? (1-200, 20), part?, offset?}`: tail -> `{sessionId, state, entries}` with the lines of `worker_read` (`session-text.ts`, shared with orchestration; entries cut at 4000 characters naming the `session_read` call that reads the rest, total 20 000); `part` + `offset` -> `{sessionId, state, part, text, offset, total, nextOffset?}` (16 000 per page); summary -> `{title?, state, firstPrompt (500), lastResult (1500), todos, turns, costUsd}`.
+- `transcripts_search {query (2-200), project?}` -> `{hits: [{sessionId, title, snippet}], stopped?}`: the content search of the sidebar (`content-search.ts`, redacted snippets) over transcripts of Full projects, one hit per session, at most 20 sessions.
+- `git_status {project | path}` -> `{branch, ahead, behind, files: [{path, status: modified|added|deleted|renamed|untracked}], truncated?}` (at most 300 files). `git_diff {project | path, file?, staged?}` -> `{diff, truncated?}`: staged and unstaged changes of tracked files against HEAD (only the staged ones with `staged`), `file` relative to the repository top, cut at 20 000 characters; no external diff or textconv program runs. `path` is a folder inside a Project or one of its worktrees.
+- `usage {sessionId?}` -> `{plan}` (plan usage of the Assistant's account, `null` when plan limits do not apply) and with `sessionId` also `session: {turns, costUsd, inputTokens, outputTokens, cacheReadTokens, cacheCreationTokens}` summed over its turn results.
 
 ### Agent terminal access (GH-709)
 

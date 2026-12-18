@@ -2085,3 +2085,29 @@ export async function listRepos(cwd: string, o: ListReposOptions): Promise<GitRe
   }
   return { repos, ...((truncated.scan || truncated.submodules) && { truncated }) };
 }
+
+/** Commits of `HEAD` not on its upstream (`ahead`) and the reverse (`behind`); 0/0 without an upstream. null outside a work tree. */
+export function gitAheadBehind(cwd: string, allowed: (p: string) => boolean): Promise<{ ahead: number; behind: number } | null> {
+  return pinScope(async () => {
+    const top = await topIn(cwd, allowed);
+    if (!top) return null;
+    const out = await g(top, ["rev-list", "--left-right", "--count", "@{upstream}...HEAD"]).catch(() => "");
+    const [behind, ahead] = out.trim().split(/\s+/).map(Number);
+    return { ahead: ahead || 0, behind: behind || 0 };
+  });
+}
+
+/**
+ * The text of the work tree's diff (the Assistant's git_diff): staged and unstaged changes of tracked files against HEAD, or only the staged ones with `staged`;
+ * `path` limits it to one file (relative to the top). No external diff or textconv program runs. `patch` is cut at `max` characters. null outside a work tree.
+ */
+export function gitPatch(cwd: string, o: { allowed: (p: string) => boolean; path?: string; staged?: boolean; max: number }): Promise<{ patch: string; truncated: boolean } | null> {
+  return pinScope(async () => {
+    const top = await topIn(cwd, o.allowed);
+    if (!top) return null;
+    const p = o.path === undefined ? undefined : repoPath(o.path);
+    const head = await gok(top, "rev-parse", "--verify", "-q", "HEAD");
+    const out = await g(top, ["diff", "--no-ext-diff", "--no-textconv", "--no-color", ...(o.staged ? ["--cached"] : head ? ["HEAD"] : []), "--", ...(p ? [p] : [])]);
+    return { patch: out.slice(0, o.max), truncated: out.length > o.max };
+  });
+}

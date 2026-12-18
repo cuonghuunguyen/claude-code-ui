@@ -7,6 +7,7 @@ import { createSdkMcpServer, tool, type McpSdkServerConfigWithInstance } from "@
 import { z } from "zod";
 import { EFFORTS, ENGINES, ORCHESTRATION_KEEPWARM, ORCHESTRATION_NOTICE, type Engine, type Event, type ModelInfo, type Part, type PermissionMode, type Settings, type Worktree } from "@claude-ui/protocol";
 import { basename } from "node:path";
+import { MAX_READ, MAX_TEXT, PAGE, cut, partText, readMore, replay } from "./session-text.ts";
 import { WorktreeError, type CreateWorktreeOptions } from "./git.ts";
 import { OPENCODE_MODES } from "./opencode-engine.ts";
 import type { Session, SessionSettings } from "./session.ts";
@@ -19,12 +20,6 @@ export const MAX_WAIT_MS = 30 * 60_000;
 const DEFAULT_WAIT_MS = 5 * 60_000;
 /** Undelivered events kept per coordinator; the oldest go first. */
 const MAX_QUEUE = 200;
-/** Longest text field in a tool result (result text, a part in worker_read, a permission input). */
-const MAX_TEXT = 4000;
-/** One `worker_read` page of a reply part. */
-const PAGE = 16_000;
-/** Longest worker_read result. */
-const MAX_READ = 20_000;
 const NAME = /^[a-z0-9-]{1,40}$/;
 /** An agent type name: a project or user agent, or a plugin agent as plugin:agent. */
 const PATH = /^[a-z0-9-]{1,40}(\/[a-z0-9-]{1,40}){1,9}$/;
@@ -104,9 +99,6 @@ const USER_TEXT: Record<string, string> = {
 };
 const ok = (v: unknown): Result => ({ content: [{ type: "text", text: JSON.stringify(v, null, 1) }] });
 const fail = (message: string): Result => ({ content: [{ type: "text", text: message }], isError: true });
-const cut = (s: string, max = MAX_TEXT, more = "") => (s.length > max ? `${s.slice(0, max)}… [${s.length - max} more characters]${more && ` ${more}`}` : s);
-/** Names the call that reads what `cut` dropped. */
-const readMore = (name: string, part: string, offset = MAX_TEXT) => `read them: worker_read ${JSON.stringify({ name, part, offset })}`;
 
 const name = z.string().regex(NAME, "name must be 1 to 40 characters: a-z, 0-9 and -");
 const text = (what: string) => z.string().trim().min(1, `${what} must not be empty`).max(100_000);
@@ -1198,15 +1190,6 @@ export function createOrchestration(deps: OrchestrationDeps) {
   };
 }
 
-/** The latest state of every part of a session (by id); `main`: without a subagent's parts. */
-function replay(s: Session, main = false) {
-  const parts = new Map<string, Part>();
-  s.subscribe(0, (e) => {
-    if (!main || !e.part.parentId) parts.set(e.part.id, e.part);
-  })();
-  return parts;
-}
-
 export type WaitingForUser = { kind: "permission" | "question"; requestId: string; tool?: string; summary: string };
 const SUMMARY_MAX = 200;
 
@@ -1222,26 +1205,4 @@ export function waitingForUser(parts: Iterable<Part> | Map<string, Part>): Waiti
     }
   }
   return out;
-}
-
-/** One timeline line of a main-thread part; none for parts with nothing to read. */
-function partText(p: Part, name: string): string[] {
-  switch (p.type) {
-    case "user_text":
-      return [`prompt: ${cut(p.text)}`];
-    case "assistant_text":
-      return [`reply: ${cut(p.text, MAX_TEXT, readMore(name, p.id))}`];
-    case "tool_call":
-      return [`tool ${p.tool} (${p.status}): ${cut(JSON.stringify(p.input) ?? "", 300)}`];
-    case "question":
-      return [`question ${p.requestId} (${p.settled ? (p.answers ? `answered: ${cut(JSON.stringify(p.answers), 500)}` : "cancelled") : "pending, waiting for the user"}): ${cut(p.questions.map((q) => q.question).join(" | "), 1000)}`];
-    case "permission_request":
-      return [`permission request ${p.requestId} for ${p.tool} (${p.settled ? `${p.decision ?? "settled"}` : "pending, waiting for the user"})`];
-    case "turn_result":
-      return [`turn ended${p.isError ? " with an error" : ""}`];
-    case "turn_interrupted":
-      return ["turn interrupted"];
-    default:
-      return [];
-  }
 }
