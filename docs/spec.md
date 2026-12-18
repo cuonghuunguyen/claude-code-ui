@@ -303,6 +303,17 @@ The sidebar shows the Assistant as a pinned group directly under the Focus row, 
 - Sessions: the list items with `assistant: true`, newest first, the same rows as a project; the archived view lists the archived ones. A text search narrows them by title; a tag search hides the group. `groupByCwd` never puts them in a project group.
 - Draft tab: the project chip shows the bot avatar and "Assistant"; the Engine chip is hidden and the draft Engine is Claude (the daemon refuses another one). Model, effort and mode pickers work as in any draft. The tab title is "Assistant". A session tab of an Assistant session names its project "Assistant" and has no Side badge.
 
+#### Assistant: watch
+
+Watch, digest notices and `session_wait`, `assistant/watch.ts`. A session is watched by the Assistant session named in its link `watchedBy` (one Assistant per session; a new `watch` replaces it; `session_start` with `watch` sets it). Assistant sessions and Asides cannot be watched; the Project needs Full access (None: "unknown project or session", Status: "call request_access").
+
+- `watch {sessionId}` -> `{sessionId, watched: true}`; `unwatch {sessionId}` -> `{sessionId, watched: false}` (drops the queued events of that session; only the watcher may unwatch). `session_wait {sessionIds?, types?, timeoutMs? (5 min, at most 30 min)}` -> `{events: [{sessionId, title, type, at, result?, summary?, reason?, interrupted?, isError?}]}`; it returns the unread events at once, else waits (a new event resolves it at once, with no notice), and returns an empty list on timeout. `sessionIds` must be watched by the caller. All three are allowed without a request. No tool answers a question or permission request: the event carries `summary` and the instructions tell the Assistant to point the user to the session.
+- Events: `turn_end` (turn_result or turn_interrupted; `result` = the last main-thread reply, first 1500 chars; `interrupted`, `isError`), `question` and `permission` (an unsettled request, once; `summary` as the orchestration `waitingForUser` line; a plan card is a permission), `error` (session state error), `stalled` (running with no output for `ORCHESTRATION_LIMITS.stallMinutes` (55), reported once until the CLI sends again; checked every 15 s).
+- Queue and digest: per Assistant, 200 events (oldest dropped). The notice `[claude-ui assistant notice] <n> events: "<title>" turn end, ... Call session_wait.` is sent 3 s after the last event of a burst or 15 s after the first unnotified one, whichever comes first (Steering while the Assistant runs). Titles are cut to 40 chars on one line, up to 5 are listed. One notice per batch until the next `session_wait`; an Assistant without a live CLI gets none: its next turn end with unread events sends one (once; a second turn end after that notice sends no more until `session_wait`).
+- Access is checked per event when it happens and again when it is read: None drops it, Status keeps type and title but removes `result` and `summary`.
+- /clear: of a watched session, its `watchedBy` link and queued events follow the heir; of an Assistant, its queue, waiters and the `watchedBy` of its watched sessions follow its heir (notices of the old conversation are reset). A deleted session leaves no events; a deleted Assistant clears the `watchedBy` of its sessions.
+- Not covered: a quick compact into a new session does not move watches.
+
 ### Agent terminal access (GH-709)
 
 A session's agent lists, reads and runs commands in the terminals of the Terminal panel that belong to its project.
