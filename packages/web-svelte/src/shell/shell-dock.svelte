@@ -61,6 +61,7 @@
 {/snippet}
 
 <DockHeader
+  noMain={!!app.popup}
   {area}
   {panes}
   active={pn.activeOf(area)}

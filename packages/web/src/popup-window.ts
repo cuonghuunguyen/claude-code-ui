@@ -1,5 +1,5 @@
 // Popup window (docs/spec.md "Popup window", ADR 0018): a browser window with its own page and Hub connection that shows one session, pane or item. Pure helpers: the URL, window features and geometry, and the registry the main window reads to know which popups live.
-import { identityOf, parseRef } from "./pane-ref.ts";
+import { identityOf, isPaneRef, parseRef } from "./pane-ref.ts";
 
 /** Where a popup returns to: a main tab, the side or bottom dock, or the Aside overlay (an Aside popup). */
 export type PopupFrom = "main" | "side" | "bottom" | "aside";
@@ -7,6 +7,8 @@ export type PopupFrom = "main" | "side" | "bottom" | "aside";
 export type AsideInfo = { owner: string; from: string; title: string };
 /** `identity`: what "already open" compares (the main window computes it: `terminal@/folder`, the session id), also the window name and registry key. */
 export type PopupTarget = { target: string; from: PopupFrom; identity: string; aside?: AsideInfo };
+/** GH-1265: a session Popup window has the side and bottom panel; pane and Aside windows do not. */
+export const hasDocks = (p: PopupTarget | undefined): boolean => !!p && !p.aside && p.from !== "aside" && !isPaneRef(p.target);
 export const POPUP_PATH = "/popup";
 const FROMS: readonly PopupFrom[] = ["main", "side", "bottom", "aside"];
 
@@ -51,13 +53,16 @@ export const windowName = (identity: string): string => `claude-ui-popup:${ident
 
 export type Geometry = { x: number; y: number; w: number; h: number };
 export const DEFAULT_SIZE = { w: 900, h: 700 };
+/** GH-1265: a session window opens wide enough for the docks (1024 px and up) the first time. */
+export const SESSION_SIZE = { w: 1280, h: 800 };
+export const defaultSize = (kind: string): { w: number; h: number } => (kind === "session" ? SESSION_SIZE : DEFAULT_SIZE);
 const MIN = { w: 320, h: 240 };
 type ScreenBox = { availWidth: number; availHeight: number; availLeft?: number; availTop?: number };
 
 /** `window.open` features: a stored or default size, clamped to the screen, centred when there is no stored position. `at`: a drop point (drag-out) that overrides the position. */
-export function windowFeatures(geom: Geometry | undefined, screen: ScreenBox, at?: { x: number; y: number }): string {
-  const w = Math.round(Math.min(Math.max(geom?.w ?? DEFAULT_SIZE.w, MIN.w), screen.availWidth));
-  const h = Math.round(Math.min(Math.max(geom?.h ?? DEFAULT_SIZE.h, MIN.h), screen.availHeight));
+export function windowFeatures(geom: Geometry | undefined, screen: ScreenBox, at?: { x: number; y: number }, size = DEFAULT_SIZE): string {
+  const w = Math.round(Math.min(Math.max(geom?.w ?? size.w, MIN.w), screen.availWidth));
+  const h = Math.round(Math.min(Math.max(geom?.h ?? size.h, MIN.h), screen.availHeight));
   const left0 = screen.availLeft ?? 0;
   const top0 = screen.availTop ?? 0;
   const px = at?.x ?? geom?.x ?? left0 + (screen.availWidth - w) / 2;

@@ -8,6 +8,7 @@ import { t as tt } from "@web/i18n.ts";
 import { sessionArtifacts } from "@web/artifacts.ts";
 import { sessionChanges } from "@web/changes.ts";
 import { paneIdsOf, enabledAddons, paneTitlesOf } from "@web/addons.ts";
+import { scopedKey } from "@web/popup-scope.ts";
 import { FILE_TREE_HIDDEN_KEY, PANEL_HIDDEN_KEY, TERMINAL_HEIGHT_KEY, TERMINAL_KEY, loadFlag, loadNumber, saveFlag } from "@web/app-shell.ts";
 import { resolveBareName } from "@web/file-refs.ts";
 import { focusCommit } from "@web/graph-focus.ts";
@@ -68,19 +69,24 @@ export function createPanels(app: App): PanelsSlice {
   });
 
   let panelWidth = $state(480);
-  let panel = $state(!loadFlag(PANEL_HIDDEN_KEY));
-  watch(() => panel, () => saveFlag(PANEL_HIDDEN_KEY, !panel));
-  let fileTree = $state(!loadFlag(FILE_TREE_HIDDEN_KEY));
-  watch(() => fileTree, () => saveFlag(FILE_TREE_HIDDEN_KEY, !fileTree));
+  // GH-1265: a session Popup window keeps these under its own keys (the scope is fixed per page).
+  const panelKey = scopedKey(PANEL_HIDDEN_KEY);
+  const fileTreeKey = scopedKey(FILE_TREE_HIDDEN_KEY);
+  const terminalKey = scopedKey(TERMINAL_KEY);
+  const terminalHeightKey = scopedKey(TERMINAL_HEIGHT_KEY);
+  let panel = $state(!loadFlag(panelKey));
+  watch(() => panel, () => saveFlag(panelKey, !panel));
+  let fileTree = $state(!loadFlag(fileTreeKey));
+  watch(() => fileTree, () => saveFlag(fileTreeKey, !fileTree));
   // Wide screens: the bottom panel shown (the key keeps its name so saved state carries over); kept per browser across reloads.
-  let bottomOpen = $state(loadFlag(TERMINAL_KEY));
-  watch(() => bottomOpen, () => saveFlag(TERMINAL_KEY, bottomOpen));
-  let terminalHeight = $state(loadNumber(TERMINAL_HEIGHT_KEY, 280));
+  let bottomOpen = $state(loadFlag(terminalKey));
+  watch(() => bottomOpen, () => saveFlag(terminalKey, bottomOpen));
+  let terminalHeight = $state(loadNumber(terminalHeightKey, 280));
   watch(
     () => terminalHeight,
     () => {
       try {
-        localStorage.setItem(TERMINAL_HEIGHT_KEY, String(terminalHeight));
+        localStorage.setItem(terminalHeightKey, String(terminalHeight));
       } catch {
         // Storage blocked: the height lasts until the page reloads.
       }

@@ -9,6 +9,7 @@ import { ensureReadable, type Readable } from "@web/open-path.ts";
 import { inDir } from "@web/paths.ts";
 import { artifactRef, identityOf, isItem, isPaneRef, isStandalone, kindOf, ownerOf, paneTabFor, partIdOf, pathOf, refOf, standaloneOwner } from "@web/pane-ref.ts";
 import { isSession } from "@web/split.ts";
+import { hasDocks } from "@web/popup-window.ts";
 import { openFromHash } from "@web/tabs.ts";
 import { latestPlan } from "@web/viewer.ts";
 import { LOCAL_SIDE } from "@claude-ui/protocol";
@@ -82,6 +83,8 @@ export function createPaneTab(app: App): PaneTabSlice {
     const cwd = owner ? app.ws.cwdOfOwner(owner) : undefined;
     if (!owner || !cwd || !inDir(path, cwd)) return;
     const ref = paneTabFor(app.ws.store.get().tabs, "file", owner, app.ws.cwdOfOwner, path);
+    // GH-1265: a session Popup window has no main area: the file opens in its own Popup window.
+    if (hasDocks(app.popup)) return void app.popups.open(ref, "main");
     // A file not loaded yet is read by its tab (a reload does the same). The item flag first: the Files editor parks its cursor and undo history before the tab mounts.
     app.panels.editors.toItem(path);
     app.panels.fileDialog = undefined;
@@ -190,6 +193,7 @@ export function createPaneTab(app: App): PaneTabSlice {
   const openPaneTab = (ref: string, focus = true) => {
     // The pane shows in a Popup window already: that window comes forward, never a second copy (GH-1243).
     if (app.popups.isPopped(ref)) return (app.popups.focus(ref), ref);
+    if (hasDocks(app.popup)) return (app.popups.open(ref, "main"), ref);
     app.ws.openUi(ref);
     app.ws.store.dispatch({ type: "openPane", ref });
     if (focus) focusTabOf(ref);

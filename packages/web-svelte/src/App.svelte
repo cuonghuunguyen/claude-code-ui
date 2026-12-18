@@ -19,6 +19,8 @@
   import ToastRegion from "./components/app/toast-region.svelte";
 
   interface Props {
+    /** GH-1265: a session Popup window: only the work area, under the popup's own header; no titlebar, sidebar, dialogs, overlays, status or toasts. */
+    frameless?: boolean;
     /** Daemon connection; "unauthorized" swaps the main area for `pairing` and hides the tabs. */
     connection?: ConnectionStatus;
     /** An error line at the top of the sidebar. */
@@ -104,6 +106,7 @@
   }
 
   let {
+    frameless = false,
     connection = "reconnecting",
     error,
     drawer = false,
@@ -195,7 +198,8 @@
 {#if preview && connection !== "unauthorized"}
   {@render preview()}
 {:else}
-  <div class="flex h-dvh flex-col bg-background text-foreground">
+  <div class={frameless ? "flex min-h-0 flex-1 flex-col bg-background text-foreground" : "flex h-dvh flex-col bg-background text-foreground"}>
+    {#if !frameless}
     {@render backdrop?.()}
     <header class="flex h-9 shrink-0 items-center gap-1.5 px-2 max-md:h-11 max-md:gap-2 md:pr-3 md:pl-4" data-testid="titlebar" data-part="titlebar">
       <IconButton class="md:hidden" label={t("app.main.sessions")} onClick={() => onDrawer(true)} testId="open-drawer">
@@ -209,7 +213,9 @@
       </div>
     </header>
     {@render dialogs?.()}
-    <div class="flex min-h-0 flex-1 gap-2 px-2 pb-2">
+    {/if}
+    <div class={`flex min-h-0 flex-1 gap-2 px-2 pb-2 ${frameless ? "pt-2" : ""}`}>
+      {#if !frameless}
       {#if drawer}
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
         <div class="fixed inset-0 z-30 bg-overlay md:hidden" onclick={() => onDrawer(false)} aria-hidden="true"></div>
@@ -226,6 +232,7 @@
       </aside>
       {#if sidebarShown}
         <SidebarResizer width={sidebarWidth} onResize={onSidebarWidth} />
+      {/if}
       {/if}
       <div class="flex min-h-0 min-w-0 flex-1 flex-col" style={`--terminal-h: ${terminalHeight}px`} data-testid="work-area" data-part="work-area">
         <main class={`flex min-h-0 min-w-0 flex-1 flex-col gap-2 lg:flex-row lg:gap-0 ${bottomMax && panelHost ? "hidden" : ""}`}>
@@ -295,6 +302,7 @@
         {/if}
       </div>
     </div>
+    {#if !frameless}
     <div role="status" aria-live="polite" class="sr-only" data-testid="attention-status">
       {@render status?.()}
     </div>
@@ -302,5 +310,6 @@
     <ToastRegion>
       {@render toasts?.()}
     </ToastRegion>
+    {/if}
   </div>
 {/if}

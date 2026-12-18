@@ -1,5 +1,6 @@
 // Pane layout per browser (docs/spec.md "Layout"): which dock area holds each pane on wide screens, their order and the side panel's side; plus the pane last selected per dock area (GH-381).
 import { t } from "./i18n.ts";
+import { scopedKey } from "./popup-scope.ts";
 
 export type BuiltinPaneId = "changes" | "files" | "graph" | "terminal" | "plan" | "artifacts";
 /** `addon:<addon name>:<view id>` (GH-516): a pane view an addon declares. */
@@ -141,8 +142,8 @@ const listeners = new Set<() => void>();
 /** Snapshot for useSyncExternalStore: the same object while the stored strings are equal. */
 export function loadLayout(): Layout {
   try {
-    const raw = localStorage.getItem(LAYOUT_KEY);
-    const legacy = localStorage.getItem(DOCK_KEY);
+    const raw = localStorage.getItem(scopedKey(LAYOUT_KEY));
+    const legacy = localStorage.getItem(scopedKey(DOCK_KEY));
     if (!cache || cache.raw !== raw || cache.legacy !== legacy) cache = { raw, legacy, layout: parseLayout(raw, legacy) };
     return cache.layout;
   } catch {
@@ -154,9 +155,9 @@ export function saveLayout(l: Layout) {
   const json = JSON.stringify(l);
   memory = json === DEFAULT_JSON ? DEFAULT_LAYOUT : l;
   try {
-    if (json === DEFAULT_JSON) localStorage.removeItem(LAYOUT_KEY);
-    else localStorage.setItem(LAYOUT_KEY, json);
-    localStorage.removeItem(DOCK_KEY);
+    if (json === DEFAULT_JSON) localStorage.removeItem(scopedKey(LAYOUT_KEY));
+    else localStorage.setItem(scopedKey(LAYOUT_KEY), json);
+    localStorage.removeItem(scopedKey(DOCK_KEY));
   } catch {
     // See `memory`.
   }
@@ -184,7 +185,7 @@ let tabsCache: { raw: string | null; tabs: PaneTabs } | undefined;
 /** The stored tabs; the same object while the stored string is equal. A page reads them once at load (no storage-event sync: another browser tab's picks must not change what this one shows). */
 export function loadPaneTabs(): PaneTabs {
   try {
-    const raw = localStorage.getItem(TABS_KEY);
+    const raw = localStorage.getItem(scopedKey(TABS_KEY));
     if (!tabsCache || tabsCache.raw !== raw) tabsCache = { raw, tabs: parsePaneTabs(raw) };
     return tabsCache.tabs;
   } catch {
@@ -195,8 +196,8 @@ export function loadPaneTabs(): PaneTabs {
 export function savePaneTabs(t: PaneTabs) {
   tabsMemory = Object.keys(t).length ? t : NO_TABS;
   try {
-    if (Object.keys(t).length) localStorage.setItem(TABS_KEY, JSON.stringify(t));
-    else localStorage.removeItem(TABS_KEY);
+    if (Object.keys(t).length) localStorage.setItem(scopedKey(TABS_KEY), JSON.stringify(t));
+    else localStorage.removeItem(scopedKey(TABS_KEY));
   } catch {
     // See `tabsMemory`.
   }
@@ -221,7 +222,7 @@ export const resetLayout = () => (savePaneTabs(NO_TABS), saveLayout(DEFAULT_LAYO
 export function subscribeLayout(l: () => void) {
   listeners.add(l);
   // Another tab of this browser moved a pane.
-  const onStorage = (e: StorageEvent) => (e.key === LAYOUT_KEY || e.key === DOCK_KEY || e.key === null) && l();
+  const onStorage = (e: StorageEvent) => (e.key === scopedKey(LAYOUT_KEY) || e.key === scopedKey(DOCK_KEY) || e.key === null) && l();
   window.addEventListener("storage", onStorage);
   return () => {
     listeners.delete(l);
