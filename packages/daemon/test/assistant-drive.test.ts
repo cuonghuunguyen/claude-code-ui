@@ -20,11 +20,11 @@ const dir = (name: string) => {
 const FULL = dir("full-app");
 const STATUS = dir("status-app");
 const NONE = dir("none-app");
-const WT = join(FULL, ".claude", "worktrees", "feature");
+const WT = dir(join("full-app", ".claude", "worktrees", "feature"));
 const ME = "assistant-1";
 
 type FakeSession = { id: string; state: string; mode?: string };
-function setup(o: { sessions?: Record<string, FakeSession & { cwd: string }>; links?: Record<string, Record<string, unknown>>; mode?: string } = {}) {
+function setup(o: { sessions?: Record<string, FakeSession & { cwd: string }>; links?: Record<string, Record<string, unknown>>; mode?: string; sendError?: string } = {}) {
   const levels: Record<string, AccessLevel> = { [FULL]: "full", [STATUS]: "status", [NONE]: "none", [WT]: "full" };
   const levelOf = (cwd: string): AccessLevel => levels[cwd] ?? "none";
   const access = {
@@ -80,7 +80,8 @@ function setup(o: { sessions?: Record<string, FakeSession & { cwd: string }>; li
     real: (p: string) => p,
     sideOf: () => undefined,
     broadcast: vi.fn(),
-    sendPrompt: async (s: { id: string }, text: string) => (sent.push({ id: s.id, text }), undefined),
+    cancelContinue: (id: string) => void rec("cancelContinue")(id),
+    sendPrompt: async (s: { id: string }, text: string) => (sent.push({ id: s.id, text }), o.sendError ? { code: "session_busy", message: o.sendError } : undefined),
     createSession: async (cwd: string, initial: unknown, engine?: string) => {
       created.push({ cwd, initial, engine });
       const s = make({ id: "new-1", cwd, state: "idle" });
@@ -124,6 +125,25 @@ describe("session_send", () => {
   });
 });
 
+describe("session_send, regression: the driven session's state", () => {
+  it("cancels a scheduled automatic continue, as a user's send does", async () => {
+    const { call, calls } = setup({ sessions: target("a", FULL) });
+    await call("session_send", { sessionId: "a", text: "go" });
+    expect(calls.cancelContinue).toEqual([["a"]]);
+  });
+  it("links the session only when the prompt was taken", async () => {
+    const { call, links } = setup({ sessions: target("a", FULL), sendError: "Quick compact running" });
+    await expect(call("session_send", { sessionId: "a", text: "go" })).rejects.toThrow("Not sent: Quick compact running");
+    expect(links.a).toBeUndefined();
+  });
+  it("refuses hidden OpenCode fork and inline sessions like Asides", async () => {
+    const { call, sent } = setup({ sessions: { ...target("f", FULL), ...target("i", FULL) }, links: { f: { forkOf: { sessionId: "p", callId: "c", prefix: 0 } }, i: { inlineOf: { sessionId: "p", callId: "c" } } } });
+    await expect(call("session_send", { sessionId: "f", text: "x" })).rejects.toThrow("unknown project or session");
+    await expect(call("session_send", { sessionId: "i", text: "x" })).rejects.toThrow("unknown project or session");
+    expect(sent).toEqual([]);
+  });
+});
+
 describe("session_command", () => {
   it("sends the slash command bare (a prefix would stop the CLI reading it) and still links the session; auto-mode commands are refused", async () => {
     const { call, sent, links } = setup({ sessions: target("a", FULL) });
@@ -161,6 +181,14 @@ describe("session_start", () => {
     await expect(call("session_start", { project: "full-app", cwd: FULL, prompt: "x" })).rejects.toThrow("exactly one");
     expect(created).toEqual([]);
   });
+  it("refuses a cwd that is not a folder, and links nothing when the first prompt fails", async () => {
+    const { call, created } = setup();
+    await expect(call("session_start", { cwd: join(FULL, "gone"), prompt: "x" })).rejects.toThrow(`Not a folder on this computer: ${join(FULL, "gone")}`);
+    expect(created).toEqual([]);
+    const f = setup({ sendError: "nope" });
+    await expect(f.call("session_start", { project: "full-app", prompt: "x" })).rejects.toThrow("first prompt failed: nope");
+    expect(f.links["new-1"]).toBeUndefined();
+  });
   it("never offers bypassPermissions or dontAsk", () => {
     const { tools } = setup();
     const shape = tools.find((t) => t.name === "session_start")!.shape as unknown as { mode: { safeParse: (v: unknown) => { success: boolean } } };
@@ -187,6 +215,7 @@ describe("management tools", () => {
     expect(calls.setEffort).toEqual([["low"]]);
     expect(calls.setPermissionMode).toEqual([["plan"]]);
     await call("session_rewind", { sessionId: "a", userMessageId: "u1", mode: "both" });
+    expect(calls.cancelContinue).toEqual([["a"]]);
     expect(calls.rewind).toEqual([["u1", "both"]]);
     expect(await call("session_rename", { sessionId: "a", title: "New name" })).toEqual({ title: "New name" });
     expect(owner.rename).toHaveBeenCalledWith("a", FULL, "New name");

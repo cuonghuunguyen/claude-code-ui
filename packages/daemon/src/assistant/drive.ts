@@ -1,5 +1,6 @@
 // Assistant tools of slice "drive" (docs/spec.md "Assistant: drive"): start, steer and manage sessions of Full-access Projects.
 // Every prompt carries ASSISTANT_ORIGIN and links the target to the Assistant session; content only goes to Full projects.
+import { existsSync, statSync } from "node:fs";
 import { basename, sep } from "node:path";
 import { z } from "zod";
 import { ASSISTANT_ORIGIN, EFFORTS, ENGINES, type Effort, type PermissionMode } from "@claude-ui/protocol";
@@ -71,13 +72,14 @@ export const driveTools: AssistantToolSet = (deps, access) => {
     const scope = scopeOf(projects, dir);
     if (!scope) throw new ToolError(UNKNOWN);
     access.need(scope.dir, "full", scope.project.name);
+    if (!existsSync(dir) || !statSync(dir).isDirectory()) throw new ToolError(`Not a folder on this computer: ${dir}`);
     return { cwd: norm(dir), project: scope.project.name };
   }
 
   /** A session of a Full-access Project: not an Assistant session, not an Aside. */
   async function target(sessionId: string) {
     const link = deps.links.get(sessionId);
-    const loc = link?.assistant || link?.ownerId ? undefined : await deps.locate(sessionId);
+    const loc = link?.assistant || link?.ownerId || link?.forkOf || link?.inlineOf ? undefined : await deps.locate(sessionId);
     if (!loc) throw new ToolError(UNKNOWN);
     const scope = await fullScope(loc.cwd);
     return { ...scope, cwd: loc.cwd, live: loc.live };
@@ -107,9 +109,12 @@ export const driveTools: AssistantToolSet = (deps, access) => {
   async function deliver(s: Session, text: string, from: string, prefix = true) {
     if (matchAutoModeCommand(text)) throw new ToolError(AGENT_COMMAND_REFUSAL);
     const steering = busy(s);
-    mark(s.id, from);
+    // As a user's send does: a scheduled automatic continue would otherwise follow the Assistant's text.
+    deps.cancelContinue(s.id);
     const err = await deps.sendPrompt(s, (prefix ? ASSISTANT_ORIGIN : "") + text);
     if (err) throw new ToolError(`Not sent: ${err.message}`);
+    // Only a prompt that was taken marks the session as driven.
+    mark(s.id, from);
     changed();
     return steering;
   }
@@ -147,12 +152,11 @@ export const driveTools: AssistantToolSet = (deps, access) => {
         const model = a.model === undefined ? undefined : (modelRow(a.model)?.value ?? a.model);
         const { mode, note } = workerMode(assistantMode(ctx.sessionId), a.mode, engine === "opencode" || !!modelRow(model)?.supportsAutoMode, deps.models().length > 0, false, engine === "opencode");
         const s = await deps.createSession(dir.cwd, { model, permissionMode: mode, effort: a.effort }, engine);
-        // No await from the create to the link: the next session list has the origin.
         const watched = a.watch !== false;
-        mark(s.id, ctx.sessionId, watched);
         const err = await deps.sendPrompt(s, ASSISTANT_ORIGIN + a.prompt);
-        changed();
         if (err) throw new ToolError(`Session ${s.id} was created but its first prompt failed: ${err.message}`);
+        mark(s.id, ctx.sessionId, watched);
+        changed();
         return { sessionId: s.id, cwd: dir.cwd, project: dir.project, mode, watched, ...(note && { modeNote: note }) };
       },
     },
@@ -270,6 +274,7 @@ export const driveTools: AssistantToolSet = (deps, access) => {
       run: async (_ctx, a: { sessionId: string; userMessageId: string; mode: (typeof REWIND_MODES)[number] }) => {
         const s = await live(a.sessionId);
         if (busy(s)) throw new ToolError(`Session ${s.id} is ${s.info().state}: interrupt it first.`);
+        deps.cancelContinue(s.id);
         try {
           await s.rewind(a.userMessageId, a.mode);
         } catch (e) {

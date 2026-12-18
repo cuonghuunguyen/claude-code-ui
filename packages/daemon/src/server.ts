@@ -1788,6 +1788,7 @@ export function createDaemon(opts: {
     broadcast,
     sendPrompt,
     createSession: createSessionAt,
+    cancelContinue: (id) => autoContinue.cancel(id),
     models: () => knownModels(),
     catalogues,
     deleteSessionById,
