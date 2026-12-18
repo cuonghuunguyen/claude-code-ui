@@ -29,6 +29,14 @@ describe("log buffer", () => {
     expect(console.error).toBe(before.error);
   });
 
+  it("keeps a multi-line print as one entry per line and skips blank lines", () => {
+    console.log = console.warn = console.error = vi.fn();
+    const buf = acquireLogBuffer(10);
+    console.log("a\n\nb\r\nc");
+    expect(buf.lines().map((l) => l.replace(/^\S+ /, ""))).toEqual(["log a", "log b", "log c"]);
+    buf.release();
+  });
+
   it("is shared by daemons of one process: console is restored by the last release", () => {
     const a = acquireLogBuffer(5);
     const wrapped = console.log;

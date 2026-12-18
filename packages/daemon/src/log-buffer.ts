@@ -3,7 +3,7 @@
 import { format } from "node:util";
 
 export type LogBuffer = {
-  /** The last `n` lines (all kept lines without `n`), oldest first: `<ISO time> <level> <text>`. */
+  /** The last `n` lines (all kept lines without `n`), oldest first: `<ISO time> <level> <text>`, one per output line. */
   lines(n?: number): string[];
   /** Stops using the buffer; console is restored when the last user released it. */
   release(): void;
@@ -21,8 +21,9 @@ export function acquireLogBuffer(max = 2000): LogBuffer {
       const original = s.originals[level];
       console[level] = (...args: unknown[]) => {
         try {
-          const text = format(...args);
-          s.ring.push(`${new Date().toISOString()} ${level} ${text.length > LINE_MAX ? `${text.slice(0, LINE_MAX)}…` : text}`);
+          const at = new Date().toISOString();
+          // One entry per output line: a multi-line print (stack, banner) must not count as one line or hide behind a cut.
+          for (const text of format(...args).split(/\r?\n/)) if (text.trim()) s.ring.push(`${at} ${level} ${text.length > LINE_MAX ? `${text.slice(0, LINE_MAX)}…` : text}`);
           if (s.ring.length > s.max) s.ring.splice(0, s.ring.length - s.max);
         } catch {}
         original.apply(console, args);

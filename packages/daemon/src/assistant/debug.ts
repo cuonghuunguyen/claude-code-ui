@@ -26,6 +26,7 @@ const TOKEN_PATTERNS = [
   /\bxox[abprs]-[A-Za-z0-9-]{10,}/g,
   /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]*/g,
 ];
+const QR_ROW = /[▀▄█▌▐]{4,}/;
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const cutText = (t: string, n: number) => (t.length > n ? `${t.slice(0, n)}…` : t);
 
@@ -90,6 +91,8 @@ export const debugTools: AssistantToolSet = (deps, access) => {
     let omitted = 0;
     for (let i = raw.length - 1; i >= 0 && kept.length < n; i--) {
       const line = raw[i]!;
+      // The start-up QR code encodes the pairing URL with the daemon token: never shown, not counted.
+      if (QR_ROW.test(line)) continue;
       if (mentions(line, closed)) {
         omitted++;
         continue;
@@ -105,7 +108,7 @@ export const debugTools: AssistantToolSet = (deps, access) => {
     return Promise.all(
       deps.catalogues.all.map(async (c) => {
         const status = c.requests?.["opencode.status"];
-        const row: Record<string, unknown> = { engine: c.engine };
+        const row: Record<string, unknown> = { engine: c.entry().engine };
         if (!status) return row;
         try {
           const s = await new Promise<Record<string, unknown>>((resolve, reject) => {

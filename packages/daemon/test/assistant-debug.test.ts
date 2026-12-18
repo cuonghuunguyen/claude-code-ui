@@ -21,7 +21,7 @@ function setup(o: { lines?: string[]; levels?: Record<string, "full" | "none">; 
     sessions: new Map(o.live === false ? [] : [["me", { claudeQuery: () => ({}) }]]),
     projects: { list: () => Object.keys(levels) },
     worktreesOf: async (p: string) => (p === "/work/closed" ? [{ name: "wt", path: "/wt/closed-wt", branch: "x" }] : []),
-    catalogues: { all: [{ engine: "claude", requests: undefined }, { engine: "opencode", requests: { "opencode.status": async (_m: unknown, reply: (r: unknown) => void) => reply({ state: "missing", message: `not found in ${HOME}/bin` }) } }] },
+    catalogues: { all: [{ entry: () => ({ engine: "claude" }), requests: undefined }, { entry: () => ({ engine: "opencode" }), requests: { "opencode.status": async (_m: unknown, reply: (r: unknown) => void) => reply({ state: "missing", message: `not found in ${HOME}/bin` }) } }] },
     sides: { list: () => [{ id: "local", label: "Mac", state: "ready" }, { id: "ssh:box", label: "buildbox.internal", state: "error", message: "ssh buildbox.internal failed" }] },
     config: { mcp: async () => ({ servers: [{ name: "s1", status: "connected" }] }) },
   } as unknown as AssistantDeps;
@@ -41,6 +41,7 @@ describe("logs_read", () => {
         `log auth Bearer abcdefghijklmnop and ${SECRET} and https://user:pw@host.test/x and #token=zzzz1234`,
         "log connect buildbox.internal ok",
         "log fine /work/open/a.ts",
+        "2026-01-01T00:00:00Z log █▀▀▀▀▀█ ▄▀▄▀ █▀▀▀▀▀█",
       ],
     });
     const r = await call("logs_read", {});
@@ -57,6 +58,7 @@ describe("logs_read", () => {
     expect(text).not.toContain("zzzz1234");
     expect(text).not.toContain("buildbox.internal");
     expect(text).toContain("/work/open/a.ts");
+    expect(text).not.toMatch(/[█▀▄]/);
     expect(r.omitted).toBe(2);
   });
 
@@ -100,6 +102,8 @@ describe("feedback_draft", () => {
     expect(body).toBe(r.body);
     expect(body).toContain("Seen in ~/code/app, mail alice@example.com");
     expect(body).toContain("1.2.3");
+    expect(body).toContain("engines: claude, opencode");
+    expect(body).not.toContain("[object");
     expect(body).not.toContain(HOME);
     expect(body).not.toContain("corp.test");
     expect(body).not.toContain(SECRET);
