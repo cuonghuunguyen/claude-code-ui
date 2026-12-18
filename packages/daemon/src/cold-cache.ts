@@ -39,6 +39,24 @@ export function coldOffer(f: ColdFacts, now: number, force = false): ColdOffer |
   return { tokens: f.usage.totalTokens, cap: Math.min(f.usage.totalTokens, capOf(f.window)) };
 }
 
+const DEFAULT_WINDOW = 200_000;
+
+/** The facts that need no Engine call; `canInPlace` = the session's `quickCompactInPlace` capability. */
+export type ColdBase = Omit<ColdFacts, "inPlace" | "lifetimeMs" | "window"> & { canInPlace: boolean };
+export type ColdEngine = { lifetimeMs: number; window: number } | undefined;
+
+/**
+ * coldOffer with the cheap checks first: a pass with the shortest known lifetime (API_KEY_CACHE_MS; a session warm under it is warm under any longer one) and no Engine call.
+ * The Engine's lookup (OpenCode 1: provider list + context limit over HTTP) runs only when that pass offers. An Engine with a shorter lifetime than the shortest known one would be missed.
+ */
+export async function coldDecide(base: ColdBase, engine: () => Promise<ColdEngine>, now: number, force = false, lifetime = lifetimeOverride()): Promise<ColdOffer | { no: string }> {
+  const { canInPlace, ...rest } = base;
+  const pre = coldOffer({ ...rest, inPlace: canInPlace, lifetimeMs: lifetime ?? API_KEY_CACHE_MS, window: DEFAULT_WINDOW }, now, force);
+  if ("no" in pre) return pre;
+  const e = await engine().catch(() => undefined);
+  return coldOffer({ ...rest, inPlace: canInPlace && !!e, lifetimeMs: lifetime ?? e?.lifetimeMs, window: e?.window ?? DEFAULT_WINDOW }, now, force);
+}
+
 /** Test-only: `CLAUDE_UI_CACHE_LIFETIME_MS` replaces the lifetime of every account. */
 export const lifetimeOverride = () => Number(process.env.CLAUDE_UI_CACHE_LIFETIME_MS) || undefined;
 export const SUBSCRIPTION_CACHE_MS = 3_600_000;

@@ -315,6 +315,26 @@ describe("later prompts", () => {
     expect(box().value).toBe("after the pause");
   });
 
+  it("cold-cache check: a resend of the same text after a dropped link carries the first send's once key; other text a new one", { tags: ["regression"] }, async () => {
+    let n = 0;
+    replies["session.prompt"] = () => (++n === 1 ? Promise.reject(new Error("disconnected")) : Promise.resolve({}));
+    await open();
+    await type("after the pause");
+    await enter();
+    await settle();
+    expect(box().value).toBe("after the pause");
+    await enter();
+    await settle();
+    await type("other");
+    await enter();
+    await settle();
+    const p = sent.filter((m) => m.type === "session.prompt");
+    expect(p).toHaveLength(3);
+    expect(p[0]!.once).toEqual(expect.any(String));
+    expect(p[1]!.once).toBe(p[0]!.once);
+    expect(p[2]!.once).not.toBe(p[0]!.once);
+  });
+
   it("the same text sent twice shows two bubbles until both echoes arrive", async () => {
     replies["session.prompt"] = () => new Promise(() => {});
     await open();

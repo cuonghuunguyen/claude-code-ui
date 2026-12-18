@@ -1,6 +1,6 @@
 // @module-tag user-visible
-import { describe, expect, it } from "vitest";
-import { coldOffer, type ColdFacts } from "../src/cold-cache.ts";
+import { describe, expect, it, vi } from "vitest";
+import { coldDecide, coldOffer, type ColdBase, type ColdFacts } from "../src/cold-cache.ts";
 
 const HOUR = 3_600_000;
 const now = 10 * HOUR;
@@ -35,5 +35,34 @@ describe("coldOffer", () => {
     const warm = { ...cold, idleSince: now, usage: { totalTokens: 10, maxTokens: 200_000, percentage: 1 } };
     expect(coldOffer(warm, now, true)).toHaveProperty("tokens");
     expect(coldOffer({ ...warm, block: "Turn running" }, now, true)).toHaveProperty("no");
+  });
+});
+
+describe("coldDecide", () => {
+  const { inPlace, lifetimeMs: _l, window: _w, ...rest } = cold;
+  const base: ColdBase = { ...rest, canInPlace: inPlace };
+  const engineOf = (lifetimeMs = HOUR) => vi.fn(async () => ({ lifetimeMs, window: 200_000 }));
+  it("a warm session never asks the Engine", async () => {
+    const engine = engineOf();
+    expect(await coldDecide({ ...base, idleSince: now - 60_000 }, engine, now, false, undefined)).toHaveProperty("no");
+    expect(engine).not.toHaveBeenCalled();
+  });
+  it("busy, no usage or a boundary never ask the Engine", async () => {
+    const engine = engineOf();
+    expect(await coldDecide({ ...base, block: "Turn running" }, engine, now, false, undefined)).toEqual({ no: "Turn running" });
+    expect(await coldDecide({ ...base, usage: undefined }, engine, now, false, undefined)).toEqual({ no: "no context usage" });
+    expect(await coldDecide({ ...base, boundary: true }, engine, now, false, undefined)).toHaveProperty("no");
+    expect(engine).not.toHaveBeenCalled();
+  });
+  it("past the shortest lifetime the Engine decides: a 1 hour lifetime keeps a 10-minute idle session warm", async () => {
+    const engine = engineOf();
+    expect(await coldDecide({ ...base, idleSince: now - 600_000 }, engine, now, false, undefined)).toEqual({ no: "cache warm" });
+    expect(engine).toHaveBeenCalledTimes(1);
+  });
+  it("cold under the Engine's lifetime offers with its window", async () => {
+    expect(await coldDecide({ ...base, idleSince: now - HOUR - 1 }, engineOf(), now, false, undefined)).toEqual({ tokens: 150_000, cap: 60_000 });
+  });
+  it("no Engine info: not in place", async () => {
+    expect(await coldDecide(base, async () => undefined, now, false, undefined)).toEqual({ no: "not in place" });
   });
 });

@@ -219,6 +219,17 @@ describe("session.prompt cold cache (docs/spec.md \"Quick compact\" › \"Cold c
     expect(await t.ids()).toEqual(before);
   });
 
+  it("a resend with the same once key while the compact runs is not sent twice", { tags: ["regression"] }, async () => {
+    const { t, file } = await coldSession();
+    const [a, b] = await Promise.all([1, 2].map(() => t.request({ type: "session.prompt", sessionId: OWNER, text: "only once", cold: "check", once: "k-cold" })));
+    expect(a).toMatchObject({ type: "reply", result: { compacted: { tokens: expect.any(Number) } } });
+    expect((b as { result: unknown }).result).toEqual((a as { result: unknown }).result);
+    await until(() => sent("only once"));
+    await new Promise((r) => setTimeout(r, 60));
+    expect(inputs.filter((i) => i.message.content === "only once")).toHaveLength(1);
+    expect(rowsOf(file).filter((x) => x.isCompactSummary)).toHaveLength(1);
+  });
+
   it("Send: the prompt goes out unchanged, nothing is compacted", async () => {
     const { t, file } = await coldSession();
     expect(await t.request({ type: "session.prompt", sessionId: OWNER, text: "just send", cold: "send" })).toMatchObject({ type: "reply" });
