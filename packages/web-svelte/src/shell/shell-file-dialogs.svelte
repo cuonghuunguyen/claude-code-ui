@@ -2,6 +2,9 @@
   // The `overlays` part 4 (App.tsx 5067-5106): the popup viewer and the file dialog, mounted from their first open.
   import type { GitRepo } from "@claude-ui/protocol";
   import { projectOf } from "@web/sessions.ts";
+  import { NEW_TAB } from "@web/tabs.ts";
+  import { EMPTY_VIEW } from "@web/app-shell.ts";
+  import { t } from "@/lib/runes/i18n.svelte";
   import OnFirstOpen from "@/components/app/lazy-dialog.svelte";
   import { useApp } from "./app-context.ts";
 
@@ -24,7 +27,8 @@
       opener: viewer?.opener,
       client,
       cwd: vcwd,
-      view: viewer ? app.conn.views[viewer.sessionId] : undefined,
+      view: viewer ? (app.conn.views[viewer.sessionId] ?? (viewer.sessionId === NEW_TAB ? EMPTY_VIEW : undefined)) : undefined,
+      emptyText: viewer?.sessionId === NEW_TAB ? t("app.changes.empty") : undefined,
       sessionId: viewer?.sessionId,
       repos: vcwd === pn.panelCwd ? pn.repoList : undefined,
       ignoreSubmodules: app.conn.ignoreSubmodules,
@@ -67,7 +71,7 @@
       onCopy: (text: string, what: string) => app.ui.copyText(text, what),
       onShowChanges: dlg?.owner ? undefined : (path: string) => ((pn.fileDialog = undefined), (pn.changesReveal = { path, seq: (pn.changesReveal?.seq ?? 0) + 1 }), pn.reveal("changes")),
       onOpenInFiles: dlg?.owner ? undefined : () => ((pn.fileDialog = undefined), pn.reveal("files")),
-      onOpenTab: (p: string) => app.paneTab.openFileTab(p, dlg?.owner?.id),
+      onOpenTab: dlg?.owner || pn.paneOwner ? (p: string) => app.paneTab.openFileTab(p, dlg?.owner?.id) : undefined,
       onItem: (path: string) => app.paneTab.focusFileTab(path),
     }}
   />

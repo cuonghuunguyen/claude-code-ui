@@ -4375,6 +4375,79 @@ describe("GH-430: panels on the new-session tab", () => {
       }
     });
   });
+
+  // GH-1278: the panel actions of the New session tab act for its project, not for the session shown before.
+  describe("GH-1278: owner of the New session tab's panel actions", () => {
+    const MAINTERM = JSON.stringify({ side: "right", areas: { side: ["changes", "files", "graph"], bottom: [], main: ["terminal"] } });
+    const opened: string[] = [];
+    const lists = { "git.repos": { repos: [] }, "fs.search": { paths: [] }, "fs.read": { content: "x", mtime: 1 }, "terminal.list": { terminals: [{ id: "t1", title: "Terminal 1" }] }, "terminal.create": { terminal: { id: "t2", title: "Terminal 2" } } };
+    const withPopups = async (run: () => Promise<void>) => {
+      opened.length = 0;
+      const spy = vi.spyOn(window, "open").mockImplementation(((url?: string) => (url ? (opened.push(url), { focus() {}, close() {}, closed: false } as never) : null)) as never);
+      try {
+        await run();
+      } finally {
+        spy.mockRestore();
+      }
+    };
+    const pickProject = (name: string) => pickOption('[data-testid="new-session-tab"] [data-testid="project-chip"]', name);
+    const bySess = (m: { sessionId: string }) => ({ logEpoch: "e1", session: [session, other].find((x) => x.id === m.sessionId) ?? session });
+
+    it("GH-1278 S2: after a session of another project, the New session tab's pop-out, Changes viewer and Ctrl+` act for the picked project", async () => {
+      localStorage.setItem("claude-ui.layout", MAINTERM);
+      localStorage.setItem("claude-ui.paneTabs", JSON.stringify({ side: "files" }));
+      location.hash = `#${ID}`;
+      const restore = await remount({ "session.list": TWO, "session.subscribe": bySess, ...lists });
+      try {
+        await withPopups(async () => {
+          await openNewTab();
+          await pickProject("Oother/p/other");
+          await pickSide(/files/i);
+          q("popup-open")!.click(); await settleDom();
+          expect.soft(opened[0] ?? "", "pop-out Files").toContain(encodeURIComponent(OTHER_ID));
+          expect.soft(opened[0] ?? "", "pop-out Files not the shown session").not.toContain(ID);
+          await pickSide(/changes/i);
+          expect.soft(q("popup-open"), "no Changes pop-out").toBeNull();
+          expect.soft(q("changes-popout"), "Changes viewer button").not.toBeNull();
+          q("changes-popout")?.click(); await settleDom(); await settle();
+          expect.soft(document.body.textContent, "Changes viewer").toContain("No changes yet");
+          await press({ key: "Escape" });
+          await press({ key: "`", code: "Backquote", ctrlKey: true }); await settleDom();
+          expect.soft(toastEl()?.textContent ?? "", "Ctrl+` no toast").not.toContain("Open a session");
+          expect.soft(tabIds(), "Ctrl+` tab").toContain(`terminal:${OTHER_ID}`);
+          expect.soft(tabIds(), "Ctrl+` not the shown session's").not.toContain(`terminal:${ID}`);
+        });
+      } finally {
+        restore();
+      }
+    });
+
+    it("GH-1278 S1: a fresh load on the New session tab acts for its project; a project without a session hides the actions", async () => {
+      localStorage.setItem("claude-ui.layout", MAINTERM);
+      localStorage.setItem("claude-ui.paneTabs", JSON.stringify({ side: "files" }));
+      location.hash = "#new";
+      const restore = await remount({ "session.list": { sessions: [session], projects: ["/p/demo", "/p/other"] }, "session.subscribe": bySess, ...lists });
+      try {
+        await withPopups(async () => {
+          await openNewTab();
+          await pickSide(/files/i);
+          q("popup-open")!.click(); await settleDom();
+          expect.soft(opened[0] ?? "", "pop-out Files").toContain(encodeURIComponent(ID));
+          await press({ key: "`", code: "Backquote", ctrlKey: true }); await settleDom();
+          expect.soft(tabIds(), "Ctrl+` tab").toContain(`terminal:${ID}`);
+          await hashTo("new");
+          await pickProject("Oother/p/other");
+          expect.soft(q("popup-open"), "no pop-out without a session of the folder").toBeNull();
+          expect.soft(q("open-in-tab"), "no Open in tab").toBeNull();
+          await press({ key: "`", code: "Backquote", ctrlKey: true }); await settleDom();
+          expect.soft(toastEl()?.textContent ?? "", "Ctrl+` toast").toContain("Open a session to show Terminal.");
+          expect.soft(location.hash, "stays on New session").toBe("#new");
+        });
+      } finally {
+        restore();
+      }
+    });
+  });
 });
 
 describe("GH-395 Plan pane", () => {
