@@ -10,11 +10,11 @@ import { flipSide, saveLayout } from "@web/layout.ts";
 import { LEADER_MS, leaderStep } from "@web/leader.ts";
 import { markKeyUsed, resetAllKeyTips } from "@web/key-tips.ts";
 import { paletteOrder, statusIcon, statusLabel } from "@web/mcp.ts";
+import { promptPreview } from "@web/assistant-requests.ts";
 import { noticeMarker } from "@web/notice-marker.ts";
 import { askPanel } from "@web/panel-ask.ts";
 import { inDir } from "@web/paths.ts";
 import { isPaneRef } from "@web/pane-ref.ts";
-import { summarizePasted } from "@web/pasted-text.ts";
 import type { PaletteItem } from "@web/palette-types.ts";
 import { GLOBAL_ROW } from "@web/plan-meter-logic.ts";
 import { accountScopeOf, overridesOf, overridesRequest } from "@web/project-settings.ts";
@@ -295,7 +295,7 @@ export function createCmds(app: App): CmdsSlice {
               modes: modesOf(shown.permissionModes, view?.model ?? shown.model, conn.modelsOf(engineOf(shown), shown.cwd), capabilitiesOf(shown)),
               capabilities: capabilitiesOf(shown),
               running: view?.state === "running" || view?.state === "needs_input" || (view?.state === "idle" && !!view.working && !view.externalTurn && engineOf(shown) === "opencode"),
-              prompts: timeline(view!).flatMap((i) => (i.kind === "part" && i.part.type === "user_text" && !(ws.isCoordinator(shown.id) && noticeMarker(i.part.text)) && !quickCompactOf(i.part.text) ? [{ id: i.part.id, text: summarizePasted(i.part.text) }] : [])),
+              prompts: timeline(view!).flatMap((i) => (i.kind === "part" && i.part.type === "user_text" && !((ws.isCoordinator(shown.id) || !!conn.list.find((x) => x.id === shown.id)?.assistant) && noticeMarker(i.part.text)) && !quickCompactOf(i.part.text) ? [{ id: i.part.id, text: promptPreview(i.part.text) }] : [])),
             }
           : undefined,
       runInBackground:

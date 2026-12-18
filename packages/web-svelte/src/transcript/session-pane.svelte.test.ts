@@ -1,7 +1,7 @@
 // @module-tag user-visible
 // The session pane (App.tsx SessionPane): header, timeline rows, Thinking row, Esc stops the running turn, a pending prompt before its echo.
 import { flushSync, mount, unmount } from "svelte";
-import type { Part } from "@claude-ui/protocol";
+import { ASSISTANT_NOTICE, ASSISTANT_ORIGIN, type Part, type SessionListItem } from "@claude-ui/protocol";
 import { applyEvent, emptySession, type SessionView } from "@web/store.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import SessionPane from "./session-pane.svelte";
@@ -117,5 +117,52 @@ describe("SessionPane", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+  describe("Assistant origin", () => {
+    const fromAssistantTurn: Part[] = [
+      { type: "user_text", id: "u1", text: `${ASSISTANT_ORIGIN}run the tests`, images: [] },
+      { type: "assistant_text", id: "a1", text: "ok", streaming: false },
+    ];
+
+    it("a prompt from an Assistant shows without its marker, under a \"from Assistant\" caption; the header names the Assistant", async () => {
+      await show({ view: view(fromAssistantTurn), assistantOrigin: true });
+      const bubble = q('[data-testid="user-message"]')!;
+      expect(bubble.textContent).toContain("run the tests");
+      expect(bubble.textContent).not.toContain("claude-ui from assistant");
+      expect(q('[data-testid="assistant-origin"]')!.textContent).toContain("from Assistant");
+      expect(q('[data-testid="assistant-origin-badge"]')!.textContent).toContain("Assistant");
+    });
+
+    it("a normal prompt has no caption and no chip", async () => {
+      await show({ view: view(turn) });
+      expect(q('[data-testid="assistant-origin"]')).toBeNull();
+      expect(q('[data-testid="assistant-origin-badge"]')).toBeNull();
+    });
+
+    it("an Assistant session shows the requests of its watched sessions above the prompt box; the user answers there", async () => {
+      const onRespond = vi.fn();
+      const req = { type: "permission_request", id: "p1", requestId: "req-1", toolUseId: "tu1", tool: "Bash", input: { command: "npm test" }, suggestions: [], settled: false, at: 1 } as never;
+      const list = [{ id: "w1", cwd: "/tmp/demo", title: "Fix login", state: "needs_input", lastActivity: 0, archived: false, transcript: true, watchedBy: "s1" } as SessionListItem];
+      await show({ view: view(turn), onRespond, watched: { waiting: [{ sessionId: "w1", part: req, since: 1 }], list, onOpenSession: noop } });
+      const strip = q('[data-testid="assistant-watched-requests"]')!;
+      expect(strip.querySelector('[data-testid="assistant-watched-heading"]')!.textContent).toContain("Waiting for you in watched sessions (1)");
+      expect(strip.textContent).toContain("Fix login");
+      const allow = [...strip.querySelectorAll("button")].find((b) => /^allow once$/i.test(b.textContent?.trim() ?? ""));
+      expect(allow).toBeTruthy();
+      allow!.click();
+      expect(onRespond).toHaveBeenCalledWith("req-1", expect.objectContaining({ decision: "allow" }));
+    });
+
+    it("an Assistant notice is a chip whose hidden label says Assistant, an orchestration notice keeps its own", async () => {
+      const notice = (id: string, text: string): Part => ({ type: "user_text", id, text, images: [] });
+      await show({ coordinator: true, view: view([notice("n1", `${ASSISTANT_NOTICE} 2 events. Call session_wait.`), notice("n2", "[claude-ui orchestration notice] worker done")]) });
+      const chips = [...document.querySelectorAll('[data-testid="orchestration-notice"] .sr-only')].map((e) => e.textContent?.trim());
+      expect(chips).toEqual(["Assistant notice:", "Orchestration notice:"]);
+    });
+
+    it("no strip without watched requests", async () => {
+      await show({ view: view(turn), watched: { waiting: [], list: [], onOpenSession: noop } });
+      expect(q('[data-testid="assistant-watched-requests"]')).toBeNull();
+    });
   });
 });

@@ -4,6 +4,7 @@
   import type { ComponentProps } from "svelte";
   import type { GitStatusResult, MediaResult, ArtifactPreviewResult, RewindPreview, SessionInfo } from "@claude-ui/protocol";
   import { capabilitiesOf, engineOf } from "@claude-ui/protocol";
+  import { watchedRequests } from "@web/assistant-requests.ts";
   import { askCommitBox } from "@web/commit-ask.ts";
   import { noteRefs } from "@web/git-refs.ts";
   import type { Pending } from "@web/optimistic.ts";
@@ -75,6 +76,8 @@
   onRewindShown={() => (app.send.rewindTo = undefined)}
   session={s}
   coordinator={app.ws.isCoordinator(id) || !!app.conn.list.find((x) => x.id === id)?.assistant}
+  assistantOrigin={app.conn.list.find((x) => x.id === id)?.origin === "assistant"}
+  watched={app.conn.list.find((x) => x.id === id)?.assistant ? { waiting: watchedRequests(app.conn.list, app.alerts.waiting, id), list: app.conn.list, onOpenSession: (sid) => app.ws.open(sid) } : undefined}
   place={worktreeName(s.cwd, app.conn.worktrees)}
   view={v}
   pending={pend}

@@ -1,9 +1,11 @@
 <script lang="ts">
+  import BotIcon from "@lucide/svelte/icons/bot";
   import RotateCcwIcon from "@lucide/svelte/icons/rotate-ccw";
   import UsersIcon from "@lucide/svelte/icons/users";
-  import { capabilitiesOf, quickCompactOf, type Discussion, type DiscussionPoint, type Part, type RewindMode, type RewindPreview, type SessionInfo, type Settings } from "@claude-ui/protocol";
+  import { ASSISTANT_NOTICE, capabilitiesOf, quickCompactOf, type Discussion, type DiscussionPoint, type Part, type RewindMode, type RewindPreview, type SessionInfo, type Settings } from "@claude-ui/protocol";
   import { markFields, markOf, staleTurns, type ReplyFields } from "@web/back-marks.ts";
   import { carriedOf, discussionsOfPart, foldedTag, openDiscussion, pointTag, questionOf } from "@web/discussions.ts";
+  import { fromAssistant } from "@web/assistant-requests.ts";
   import { splitUploads } from "@web/mentions.ts";
   import { stripPasted } from "@web/pasted-text.ts";
   import type { SignalItem } from "@web/signal.ts";
@@ -84,8 +86,13 @@
   {:else if item.part.type === "user_text" && coordinator && noticeMarker(item.part.text)}
     <div class="flex {index ? 'mt-3' : ''}" data-testid="orchestration-notice">
       <span class="inline-flex max-w-full items-center gap-1.5 rounded-full bg-secondary px-2 py-0.5 text-muted-foreground text-xs">
-        <UsersIcon class="size-3.5 shrink-0" aria-hidden="true" />
-        <span class="sr-only">{t("app.prompt.orchestration")} </span>
+        {#if item.part.text.startsWith(ASSISTANT_NOTICE)}
+          <BotIcon class="size-3.5 shrink-0" aria-hidden="true" />
+          <span class="sr-only">{t("assistant.origin.notice")} </span>
+        {:else}
+          <UsersIcon class="size-3.5 shrink-0" aria-hidden="true" />
+          <span class="sr-only">{t("app.prompt.orchestration")} </span>
+        {/if}
         <span class="min-w-0 [overflow-wrap:anywhere]">{item.part.text.slice(noticeMarker(item.part.text)!.length).trim()}</span>
       </span>
     </div>
@@ -106,7 +113,8 @@
       <BriefRow answer={answers.get(item.part.id)} />
     {/if}
   {:else if item.part.type === "user_text"}
-    {@const p = item.part}
+    {@const origin = fromAssistant(item.part.text)}
+    {@const p = origin === undefined ? item.part : { ...item.part, text: origin }}
     {#snippet actions()}
       <CopyAction text={stripPasted(p.text)} />
       <QuoteAction text={splitUploads(stripPasted(p.text)).text} />
@@ -121,7 +129,7 @@
         </UnsupportedAction>
       {/if}
     {/snippet}
-    <UserMessage part={pointTag(p.text) ? { ...p, text: questionOf(p.text) } : p} {view} {index} {actions}>
+    <UserMessage part={pointTag(p.text) ? { ...p, text: questionOf(p.text) } : p} {view} {index} {actions} fromAssistant={origin !== undefined}>
       <!-- Closed while a turn runs: the daemon rejects a rewind until the session is idle. -->
       {#if rewinding === p.id && !turnRunning}
         <RewindPanel cwd={session.cwd} preview={() => onRewindPreview(p.id)} rewind={(mode) => onRewindRun(p, mode)} onCancel={() => onRewinding(undefined)} />

@@ -212,7 +212,7 @@ export function nowLine(view: SessionView, cwd = ""): string {
   return t("app.focus.writing");
 }
 
-const rowOfRequest = (w: Waiting, cwd: string): AttentionRow => {
+export const rowOfRequest = (w: Waiting, cwd: string): AttentionRow => {
   const { part } = w;
   const ask = part.type === "question" ? t("app.focus.answer", { question: part.questions[0]?.question ?? "" }) : undefined;
   const escalated = !!part.escalated;

@@ -1,5 +1,6 @@
 // "I'll be back" (docs/spec.md): the Back marks of the daemon's `back` setting in one module store, plus the pure rules the panel,
 // the timeline and Focus share: interval parsing, brief parsing, the brief written without the model, the tag, the stale count.
+import { fromAssistant } from "./assistant-requests.ts";
 import { foldedTag } from "./discussions.ts";
 import { BACK_REMIND_MAX_MS, BACK_REMIND_MIN_MS, BACK_TAG, type BackMark, type Part, type Settings } from "@claude-ui/protocol";
 
@@ -129,7 +130,7 @@ export function markFields(items: readonly Item[], index: number): { partId: str
     const p = items[i]!.kind === "part" ? items[i]!.part : undefined;
     if (!p) continue;
     if (p.type === "user_text" || p.type === "bash") {
-      if (p.type === "user_text") prompt = lineOf(p.text);
+      if (p.type === "user_text") prompt = lineOf(fromAssistant(p.text) ?? p.text);
       break;
     }
     if (!reply && p.type === "assistant_text" && p.text.trim()) reply = p;

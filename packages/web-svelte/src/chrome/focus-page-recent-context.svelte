@@ -1,7 +1,7 @@
 <script lang="ts">
   import { awaitingPermission, timeline, type SessionView } from "@web/store.ts";
   import { foldDescriptions, foldLabel, lastParagraph, signalItems, turnSummary } from "@web/signal.ts";
-  import { summarizePasted } from "@web/pasted-text.ts";
+  import { promptPreview } from "@web/assistant-requests.ts";
   import { toolSummary } from "@web/tools.ts";
   import { t } from "@/lib/runes/i18n.svelte";
 
@@ -58,7 +58,7 @@
         {:else if item.kind === "part"}
           {@const part = item.part}
           {#if part.type === "user_text"}
-            <li class="line-clamp-2 w-fit max-w-full rounded-lg bg-secondary px-2.5 py-1 text-sm [overflow-wrap:anywhere]">{summarizePasted(part.text)}</li>
+            <li class="line-clamp-2 w-fit max-w-full rounded-lg bg-secondary px-2.5 py-1 text-sm [overflow-wrap:anywhere]">{promptPreview(part.text)}</li>
           {:else if part.type === "assistant_text"}
             <li class="line-clamp-4 whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{lastParagraph(part.text)}</li>
           {:else if part.type === "tool_call"}

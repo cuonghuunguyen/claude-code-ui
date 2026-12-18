@@ -491,6 +491,16 @@ describe("Assistant entry", () => {
     expect(group()!.querySelector('[data-testid="group-toggle"]')!.getAttribute("aria-expanded")).toBe("false");
   });
 
+  it("a session started by the Assistant shows a bot badge that is also in the row's accessible name", () => {
+    render({ list: [{ ...item("o1", "/home/u/web", "From assistant", 4), origin: "assistant" }, item("o2", "/home/u/web", "Own", 6)] });
+    const rows = [...document.querySelectorAll<HTMLElement>('[data-testid="session-item"]')];
+    const driven = rows.find((r) => r.dataset.sessionId === "o1")!;
+    const own = rows.find((r) => r.dataset.sessionId === "o2")!;
+    expect(driven.querySelector('[data-testid="assistant-origin-icon"]')).not.toBeNull();
+    expect(driven.getAttribute("aria-label")).toContain("Started or driven by Assistant");
+    expect(own.querySelector('[data-testid="assistant-origin-icon"]')).toBeNull();
+  });
+
   it("is absent when the daemon names no Assistant folder", () => {
     render({ list: [...LIST, mine("x1", "Setup help", 2)] });
     expect(group()).toBeNull();
