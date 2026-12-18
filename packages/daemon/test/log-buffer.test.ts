@@ -32,7 +32,7 @@ describe("log buffer", () => {
   it("keeps a multi-line print as one entry per line and skips blank lines", () => {
     console.log = console.warn = console.error = vi.fn();
     const buf = acquireLogBuffer(10);
-    console.log("a\n\nb\r\nc");
+    console.log("a\n\nb\r\n\x1b[31mc\x1b[0m");
     expect(buf.lines().map((l) => l.replace(/^\S+ /, ""))).toEqual(["log a", "log b", "log c"]);
     buf.release();
   });

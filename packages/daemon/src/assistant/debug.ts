@@ -26,7 +26,7 @@ const TOKEN_PATTERNS = [
   /\bxox[abprs]-[A-Za-z0-9-]{10,}/g,
   /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]*/g,
 ];
-const QR_ROW = /[▀▄█▌▐]{4,}/;
+const QR_ROW = /[▀▄█▌▐]/;
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const cutText = (t: string, n: number) => (t.length > n ? `${t.slice(0, n)}…` : t);
 

@@ -23,7 +23,7 @@ export function acquireLogBuffer(max = 2000): LogBuffer {
         try {
           const at = new Date().toISOString();
           // One entry per output line: a multi-line print (stack, banner) must not count as one line or hide behind a cut.
-          for (const text of format(...args).split(/\r?\n/)) if (text.trim()) s.ring.push(`${at} ${level} ${text.length > LINE_MAX ? `${text.slice(0, LINE_MAX)}…` : text}`);
+          for (const text of format(...args).replace(/\x1b\[[0-9;]*m/g, "").split(/\r?\n/)) if (text.trim()) s.ring.push(`${at} ${level} ${text.length > LINE_MAX ? `${text.slice(0, LINE_MAX)}…` : text}`);
           if (s.ring.length > s.max) s.ring.splice(0, s.ring.length - s.max);
         } catch {}
         original.apply(console, args);
