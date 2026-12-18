@@ -1,7 +1,7 @@
 // @module-tag user-visible
 // @vitest-environment jsdom
 import { afterEach, expect, it } from "vitest";
-import { GONE_KEY, droppedOutside, isMainWindow, parsePopupDrag, popupDragData, claimMainWindow, livePopups, loadGeometry, markGone, parseGone, parsePopupUrl, popupIdentity, popupKind, popupUrl, registerPopup, saveGeometry, unregisterPopup, windowFeatures, windowName } from "./popup-window.ts";
+import { GONE_KEY, asideTitle, parsePendingPopup, pendingAsideUrl, droppedOutside, isMainWindow, parsePopupDrag, popupDragData, claimMainWindow, livePopups, loadGeometry, markGone, parseGone, parsePopupUrl, popupIdentity, popupKind, popupUrl, registerPopup, saveGeometry, unregisterPopup, windowFeatures, windowName } from "./popup-window.ts";
 import { artifactRef, fileRef, parseRef, refOf, standaloneOwner } from "./pane-ref.ts";
 
 afterEach(() => localStorage.clear());
@@ -105,4 +105,13 @@ it("drag back: the popup header's payload reads back; junk does not", () => {
   expect(parsePopupDrag("nope")).toBeUndefined();
   expect(parsePopupDrag(JSON.stringify({ target: "x", from: "main" }))).toBeUndefined();
   expect(parsePopupDrag(undefined)).toBeUndefined();
+});
+
+it("the pending Aside page URL round-trips its title and is not a popup target", () => {
+  expect(parsePendingPopup(loc(pendingAsideUrl("why? & how")))).toEqual({ title: "why? & how" });
+  expect(parsePopupUrl(loc(pendingAsideUrl("x")))).toBeUndefined();
+  expect(parsePendingPopup(loc(`/popup?t=${ID}`))).toBeUndefined();
+  expect(parsePendingPopup(loc("/?pending=aside"))).toBeUndefined();
+  expect(asideTitle("  first line \nsecond")).toBe("first line");
+  expect(asideTitle("x".repeat(100))).toHaveLength(80);
 });

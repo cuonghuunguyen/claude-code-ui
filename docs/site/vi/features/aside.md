@@ -1,12 +1,12 @@
 # Đặt câu hỏi bên lề {#ask-an-aside}
 
-Đặt một câu hỏi bên lề về một phiên mà không ảnh hưởng đến phiên. **Câu hỏi bên lề** là một bản sao của phiên, biết mọi thứ cho đến thời điểm hiện tại. Nó trả lời trong một cửa sổ nổi trong khi phiên vẫn dùng được ở phía sau.
+Đặt một câu hỏi bên lề về một phiên mà không ảnh hưởng đến phiên. **Câu hỏi bên lề** là một bản sao của phiên, biết mọi thứ cho đến thời điểm hiện tại. Nó trả lời trong một cửa sổ riêng trong khi phiên vẫn dùng được. Trên điện thoại, hoặc khi trình duyệt chặn cửa sổ bật lên, nó trả lời trong một cửa sổ nổi phía trên phiên.
 
 ## Cách dùng {#how-to-use}
 
 1. Trong một phiên, nhập `/btw` và câu hỏi của bạn vào ô nhập prompt, rồi nhấn <kbd>Enter</kbd>. Hoặc chạy **Hỏi bên lề** trong [bảng lệnh](palette). Khi bảng quyền hoặc bảng câu hỏi thay thế ô nhập prompt, **Hỏi bên lề** hiện một ô nhập một dòng.
-2. Cửa sổ nổi mở ngay và bắt đầu trả lời. Nó có dòng thời gian riêng, ô nhập prompt cho các câu hỏi tiếp theo, và bảng quyền cùng bảng câu hỏi riêng.
-3. Kéo cửa sổ bằng phần đầu, đổi kích thước bằng góc, hoặc bấm **Thu nhỏ câu hỏi bên lề** để gập nó thành một nhãn ở góc dưới bên phải.
+2. Cửa sổ riêng mở ngay với màn hình đang tải, rồi bắt đầu trả lời. Nó có dòng thời gian riêng, ô nhập prompt cho các câu hỏi tiếp theo, và bảng quyền cùng bảng câu hỏi riêng.
+3. Với cửa sổ nổi: kéo cửa sổ bằng phần đầu, đổi kích thước bằng góc, hoặc bấm **Thu nhỏ câu hỏi bên lề** để gập nó thành một nhãn ở góc dưới bên phải. Trong cửa sổ riêng, **Quay về cửa sổ chính** (↙) đưa câu hỏi bên lề về cửa sổ nổi.
 4. **Đóng câu hỏi bên lề** xóa câu hỏi bên lề.
 5. **Giữ làm phiên** biến nó thành một phiên bình thường: nó có tiêu đề trong thanh bên và mở thành một tab, còn cửa sổ nổi đóng lại.
 

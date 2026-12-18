@@ -6,6 +6,7 @@ import type { RequestError } from "@web/client.ts";
 import { asideItem, clampRect, raise, setMinimized, type AsideState, type PointDraft, type Rect } from "@web/aside.ts";
 import { getDiscussions, outcomeStale, setPointStale } from "@web/discussions.ts";
 import { cleanTitle } from "@web/pasted-text.ts";
+import { asideTitle } from "@web/popup-window.ts";
 import { quickCompactOutcome } from "@web/quick-compact-outcome.ts";
 import { quickCompactGate } from "@web/store.ts";
 import { back } from "@/lib/runes/back-marks.svelte";
@@ -60,13 +61,27 @@ export function createAsides(app: App): AsidesSlice {
   /** The Focus page also lists the Aside overlays (their sessions). */
   const focusList = $derived(asides.length ? [...app.conn.list, ...asides.flatMap((a) => (app.conn.infos[a.id] ? [asideItem(a, app.conn.infos[a.id]!)] : []))] : app.conn.list);
 
-  /** /btw: the daemon forks `ownerId` into an Aside and sends the question there; the popup shows its timeline from that question. */
+  /** /btw: the daemon forks `ownerId` into an Aside and sends the question there. Wide screens: it shows in its own Popup window, opened here before the first await (GH-1264); else (narrow, blocked) in the overlay, from that question. */
   async function openAside(ownerId: string, question: string) {
     if (app.conn.status !== "connected") throw down();
-    const r = await client().request<AsideOpenResult>({ type: "aside.open", sessionId: ownerId, text: question });
+    const win = app.popups.openPending(asideTitle(question));
+    let r: AsideOpenResult;
+    try {
+      r = await client().request<AsideOpenResult>({ type: "aside.open", sessionId: ownerId, text: question });
+    } catch (e) {
+      win?.cancel();
+      throw e;
+    }
     const id = r.session.id;
     app.conn.infos = { ...app.conn.infos, [id]: r.session };
     app.conn.titles = { ...app.conn.titles, [id]: cleanTitle(r.title) };
+    if (win) {
+      if (win.land(id, { owner: ownerId, from: r.from, title: r.title })) return;
+      // The user closed the waiting window: the Aside is not wanted.
+      return void client()
+        .request({ type: "aside.close", sessionId: id })
+        .catch((e) => (app.conn.error = (e as Error).message));
+    }
     asides = [...asides, { id, ownerId, title: r.title, from: r.from, minimized: false, readOnly: true }];
     asideFocused = id;
     void app.conn.follows.show(id, { startAt: r.from });

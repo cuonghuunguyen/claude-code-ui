@@ -8,6 +8,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { clearDrafts, loadDraftImages } from "@web/drafts.ts";
 import type { SessionListItem } from "@claude-ui/protocol";
 import { saveDiffMode } from "@web/diff-mode.ts";
+import { popupUrl } from "@web/popup-window.ts";
 import { resetPageForTests } from "@web/recommendations.ts";
 
 Element.prototype.scrollIntoView ??= () => {};
@@ -5136,6 +5137,53 @@ describe("Aside overlay (GH-465)", () => {
     replies["session.subscribe"] = (m: { sessionId: string }) => ({ logEpoch: "e1", session: m.sessionId === AS ? asInfo : session });
   });
   afterEach(() => (delete replies["aside.open"], delete replies["aside.close"], delete replies["aside.keep"], (replies["session.subscribe"] = { logEpoch: "e1", session })));
+  // GH-1264: on a wide screen /btw opens a Popup window; jsdom has none, so the overlay tests run the blocked path.
+  let openSpy: ReturnType<typeof vi.spyOn>;
+  const fakeWin = (o: { closed?: boolean } = {}) => ({ closed: o.closed ?? false, name: "", location: { replace: vi.fn() }, close: vi.fn(), focus: vi.fn() });
+  beforeEach(() => void (openSpy = vi.spyOn(window, "open").mockReturnValue(null)));
+  afterEach(() => openSpy.mockRestore());
+
+  it("on a wide screen /btw opens the Aside's Popup window before aside.open is sent, then moves that window to the Aside's popup page; no overlay, no subscribe here", async () => {
+    const win = fakeWin();
+    let askedBefore: boolean | undefined;
+    openSpy.mockImplementation(() => ((askedBefore = sent.some((m) => m.type === "aside.open")), win as never));
+    await typeInto("/btw which file?");
+    expect(askedBefore).toBe(false);
+    expect(openSpy.mock.calls[0]![0]).toBe("/popup?pending=aside&n=which%20file%3F");
+    expect(openSpy.mock.calls[0]![2]).toMatch(/^popup,width=\d+,height=\d+,left=\d+,top=\d+$/);
+    expect(win.location.replace).toHaveBeenCalledWith(popupUrl(AS, "aside", { aside: { owner: ID, from: "q1", title: "which file?" } }));
+    expect(win.name).toBe(`claude-ui-popup:${AS}`);
+    expect(popup()).toBeNull();
+    expect(sent.some((m) => m.type === "session.subscribe" && (m as { sessionId?: string }).sessionId === AS)).toBe(false);
+  });
+
+  it("/btw with the popup window blocked shows the Aside overlay and no blocked toast", async () => {
+    await typeInto("/btw which file?");
+    expect(openSpy).toHaveBeenCalled();
+    expect(popup()?.getAttribute("aria-label")).toBe("Aside: which file?");
+    expect(el.textContent).not.toContain("blocked the popup");
+  });
+
+  it("aside.open refused: the waiting window closes and the prompt box shows the error", async () => {
+    const win = fakeWin();
+    openSpy.mockReturnValue(win as never);
+    replies["aside.open"] = () => {
+      throw Object.assign(new Error("no reply yet"), { code: "aside_unavailable" });
+    };
+    await typeInto("/btw which file?");
+    expect(win.close).toHaveBeenCalled();
+    expect(el.querySelector('[data-testid="prompt-error"]')?.textContent).toContain("Aside not opened: no reply yet");
+    expect(popup()).toBeNull();
+  });
+
+  it("the waiting window closed before aside.open answered: the Aside is discarded", async () => {
+    const win = fakeWin({ closed: true });
+    openSpy.mockReturnValue(win as never);
+    await typeInto("/btw which file?");
+    expect(sent.find((m) => m.type === "aside.close")).toMatchObject({ sessionId: AS });
+    expect(win.location.replace).not.toHaveBeenCalled();
+    expect(popup()).toBeNull();
+  });
 
   it("/btw <question> forks the shown session into a popup that subscribes from the question; nothing is sent as a prompt", async () => {
     await typeInto("/btw which file?");
