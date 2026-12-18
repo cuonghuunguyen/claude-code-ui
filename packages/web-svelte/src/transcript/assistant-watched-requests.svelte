@@ -31,6 +31,8 @@
   const titleOf = (id: string) => displayTitle(sessionOf(id)?.title ?? "") || t("app.focusPage.untitled");
   const rows = $derived(waiting.map((w) => rowOfRequest(w, sessionOf(w.sessionId)?.cwd ?? "")));
   const session = $derived(current && sessionOf(current.sessionId));
+  // The engine of the current request's session; Claude Code when the session is not in the list.
+  const engine = $derived(session ? engineOf(session) : "claude");
 </script>
 
 {#if current}
@@ -44,7 +46,7 @@
     {#key current.part.id}
       {@const part = current.part}
       {#if part.type === "permission_request"}
-        <FocusPageSessionEngine engine={session ? engineOf(session) : "claude"}>
+        <FocusPageSessionEngine {engine}>
           <PermissionPanel {part} tier={part.tier ?? "high"} onRespond={(a) => onRespond(part.requestId, a)} />
         </FocusPageSessionEngine>
       {:else}
