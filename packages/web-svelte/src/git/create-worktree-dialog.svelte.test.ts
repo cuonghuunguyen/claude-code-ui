@@ -52,6 +52,7 @@ const confirm = () => q<HTMLButtonElement>("create-worktree-confirm")!;
 it("Name: the normalized branch and its folder show live; Create sends the branch; empty disables Create", async () => {
   const { calls, onCreated } = await mount();
   expect(q("create-worktree-tab-name")!.getAttribute("aria-selected")).toBe("true");
+  expect(document.activeElement).toBe(q("create-worktree-name"));
   expect(confirm().disabled).toBe(true);
   await typeInto(q<HTMLInputElement>("create-worktree-name"), "Fix Login Ü");
   expect(q("create-worktree-branch")!.textContent).toBe("fix-login-u");
@@ -78,6 +79,7 @@ it("a daemon error shows in the modal, which stays open", async () => {
 it("Branch: rows with Local / Remote, a branch in another worktree is disabled, the filter narrows, a remote one checks out", async () => {
   const { calls, onCreated } = await mount();
   await click(q("create-worktree-tab-branch"));
+  expect(document.activeElement).toBe(q("create-worktree-filter"));
   const rows = () => [...document.querySelectorAll<HTMLElement>('[data-testid="create-worktree-branch-row"]')];
   expect(rows().map((r) => r.textContent?.replace(/\s+/g, " ").trim())).toEqual(["main in worktree repo", "feat/remote Remote", "busy in worktree busy", "feature/PRJ-2-old-try Remote"]);
   expect(rows()[0]!.getAttribute("aria-disabled")).toBe("true");
@@ -110,6 +112,7 @@ it("Ticket without Jira: a link to Settings › Jira", async () => {
 it("Ticket with Jira: lists tickets; picking one proposes the branch name", async () => {
   await mount({ jira: true });
   expect(q("create-worktree-tab-ticket")!.getAttribute("aria-selected")).toBe("true");
+  expect(document.activeElement).toBe(q("create-worktree-ticket-search"));
   const rows = [...document.querySelectorAll<HTMLElement>('[data-testid="create-worktree-ticket-row"]')];
   expect(rows.map((r) => r.dataset.key)).toEqual(["PRJ-1", "PRJ-2"]);
   await click(rows[0]!);

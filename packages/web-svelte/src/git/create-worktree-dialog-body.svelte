@@ -14,6 +14,7 @@
   import ConfigDialog from "@/components/app/config-dialog.svelte";
   import { Button } from "@/components/ui/button";
   import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+  import { focusOnMount } from "@/lib/focus-on-mount";
   import { t } from "@/lib/runes/i18n.svelte";
 
   type Props = {
@@ -305,8 +306,7 @@
     {#if source === "name"}
       <label class="flex flex-col gap-1 text-sm">
         {t("sidebar.cw.name")}
-        <!-- svelte-ignore a11y_autofocus -->
-        <input bind:value={name} onkeydown={enter} placeholder={t("sidebar.cw.namePlaceholder")} maxlength={200} autofocus class={INPUT} data-testid="create-worktree-name" />
+        <input bind:value={name} onkeydown={enter} placeholder={t("sidebar.cw.namePlaceholder")} maxlength={200} {@attach focusOnMount} class={INPUT} data-testid="create-worktree-name" />
         <span class="text-muted-foreground text-xs">{t("sidebar.cw.nameHelp")}</span>
       </label>
       {@render basePicker()}
@@ -314,8 +314,7 @@
       {@render hint()}
     {/if}
     {#if source === "branch"}
-      <!-- svelte-ignore a11y_autofocus -->
-      <input bind:value={filter} placeholder={t("sidebar.cw.filterPlaceholder")} aria-label={t("sidebar.cw.filterAria")} autofocus class={INPUT} data-testid="create-worktree-filter" />
+      <input bind:value={filter} placeholder={t("sidebar.cw.filterPlaceholder")} aria-label={t("sidebar.cw.filterAria")} {@attach focusOnMount} class={INPUT} data-testid="create-worktree-filter" />
       {#if prNote}
         <p role={prNote.error ? "alert" : "status"} class={cn("text-xs", prNote.error ? "text-destructive" : "text-muted-foreground")} data-testid="create-worktree-pr">
           {prNote.text}
@@ -361,8 +360,7 @@
           </button>
         </p>
       {:else}
-        <!-- svelte-ignore a11y_autofocus -->
-        <input bind:value={query} placeholder={t("sidebar.cw.ticketPlaceholder")} aria-label={t("sidebar.cw.searchTickets")} autofocus class={INPUT} data-testid="create-worktree-ticket-search" />
+        <input bind:value={query} placeholder={t("sidebar.cw.ticketPlaceholder")} aria-label={t("sidebar.cw.searchTickets")} {@attach focusOnMount} class={INPUT} data-testid="create-worktree-ticket-search" />
         {#if ticketError}<Banner kind="error">{ticketError}</Banner>{/if}
         <div role="listbox" tabindex="-1" aria-label={t("sidebar.cw.tickets")} class="flex max-h-48 flex-col overflow-y-auto rounded-md border" data-testid="create-worktree-tickets">
           {#if searching && !tickets}<p class="px-3 py-2 text-muted-foreground text-sm">{t("sidebar.cw.searching")}</p>{/if}
