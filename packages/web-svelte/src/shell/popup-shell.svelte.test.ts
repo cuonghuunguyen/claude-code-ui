@@ -129,6 +129,7 @@ describe("Popup window page", () => {
       await open(popupUrl(A, "main"));
       await settle(200);
       const tabs = () => document.querySelectorAll('[data-testid="files-panel"] [data-testid="editor-tab"]').length;
+      await vi.waitFor(async () => (await settle(50), expect(q('[data-testid="files-panel"] [data-testid="open-in-tab"]')).not.toBeNull()), { timeout: 3000 });
       expect(tabs()).toBe(1);
       await clickId("open-in-tab");
       // Cancel: the unsaved file stays in Files, no second editor opens.
