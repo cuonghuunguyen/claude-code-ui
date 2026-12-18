@@ -79,6 +79,8 @@ const overridesOk = (o: unknown): o is ProjectOverrides => {
     // A mode of the daemon's list (SESSION_MODES has no bypassPermissions): the daemon's allow-bypass flag is never an override.
     mode: CHECKS.sessions.defaultMode.valid,
     account: CHECKS.claude.account.valid,
+    // Whether the Assistant has access to the Project (docs/spec.md "Assistant: access"); unset = none.
+    assistantAccess: (v) => v === "full" || v === "none",
   };
   const groups: Record<string, Record<string, (v: unknown) => boolean>> = {
     inlineTask: { model: overrideText(CHECKS.inlineTask.model), openCodeModel: overrideText(CHECKS.inlineTask.openCodeModel) },
@@ -115,6 +117,14 @@ const overridesMap = (v: Record<string, unknown>, keep: (o: unknown) => boolean)
       .map(([side, projects]) => [side, Object.fromEntries(Object.entries(projects as Record<string, unknown>).filter(([cwd, o]) => keyOk(cwd) && keep(o)).slice(0, LABEL_ENTRIES_MAX).map(([cwd, o]) => [cwd, pruneOverrides(o as ProjectOverrides)]).filter((e): e is [string, ProjectOverrides] => !!e[1]))] as const)
       .filter(([, projects]) => Object.keys(projects).length),
   );
+/** A file written while the Assistant had a "status" level reads as "none" (the level is gone: access is full or none). */
+const legacyAccess = (v: Record<string, unknown>): Record<string, unknown> =>
+  Object.fromEntries(
+    Object.entries(v).map(([side, projects]) => [
+      side,
+      isObj(projects) ? Object.fromEntries(Object.entries(projects).map(([cwd, o]) => [cwd, isObj(o) && o.assistantAccess === "status" ? { ...o, assistantAccess: "none" } : o])) : projects,
+    ]),
+  );
 // A settings.set patch replaces the whole map (old clients); `setProject` merges one Project's entry (GH-903).
 const overrides = (label: string): Check => ({
   valid: (v) =>
@@ -130,7 +140,7 @@ const overrides = (label: string): Check => ({
   rule: `at most ${PROJECT_OVERRIDES_SIDES_MAX} machines with at most ${LABEL_ENTRIES_MAX} projects each, a project holding only known fields of valid values`,
   // A hand-edited entry that fails drops alone; the others stay.
   // The rule of a new value too: the whole map is written back on every change, and one entry a patch would refuse would refuse every later write (overrides have no legacy values).
-  stored: (v) => (isObj(v) ? overridesMap(v, (o) => overridesOk(o)) : undefined),
+  stored: (v) => (isObj(v) ? overridesMap(legacyAccess(v), (o) => overridesOk(o)) : undefined),
   normalize: (v) => overridesMap(v as Record<string, unknown>, () => true),
 });
 type LastUsedMap = Record<string, Record<string, LastUsed>>;

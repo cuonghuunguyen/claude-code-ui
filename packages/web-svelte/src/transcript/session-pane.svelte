@@ -26,7 +26,7 @@
   import { showTodoDock } from "@web/todo-dock-logic.ts";
   import { NO_LINKS, type AgentLinks } from "@web/workers.ts";
   import { Conversation, ConversationContent, ConversationScrollButton } from "@/components/ai-elements/conversation";
-  import { AgentLinksContext, AllowDeniedContext, AlwaysAllowDeniedContext, ArtifactConnectedContext, ArtifactOpenedContext, ArtifactPreviewContext, ArtifactTabContext, ArtifactUrlContext, BackgroundShellContext, CwdContext, FileImageContext, InlineMoveContext, LocalSettingsFileContext, MediaContext, OpenRunContext, SessionEngineContext, StopRunContext } from "@/lib/context";
+  import { AgentLinksContext, AllowDeniedContext, AlwaysAllowDeniedContext, AssistantAccessContext, ArtifactConnectedContext, ArtifactOpenedContext, ArtifactPreviewContext, ArtifactTabContext, ArtifactUrlContext, BackgroundShellContext, CwdContext, FileImageContext, InlineMoveContext, LocalSettingsFileContext, MediaContext, OpenRunContext, SessionEngineContext, StopRunContext } from "@/lib/context";
   import { back } from "@/lib/runes/back-marks.svelte";
   import { discussions } from "@/lib/runes/discussions.svelte";
   import { hideOnScroll } from "@/lib/runes/hide-on-scroll.svelte";
@@ -80,6 +80,8 @@
     onStopRun?: (id: string) => Promise<unknown>;
     /** Run in background of a Bash card (GH-440); rejects with the daemon's error. Undefined: no button. */
     onBackgroundShell?: (toolUseId: string) => Promise<unknown>;
+    /** The answer to an Assistant `access_request` card (Approve or Deny); absent = no buttons. */
+    onAssistantAccess?: (requestId: string, approve: boolean) => Promise<unknown>;
     /** The engine can move a running inline task to the background (Claude): its card shows Run in background (GH-1075). */
     canMoveInline?: boolean;
     /** Allow and retry (GH-711) of an auto-mode-denied tool card; absent = no button. */
@@ -201,6 +203,7 @@
     onOpenSession = () => {},
     onStopRun = async () => {},
     onBackgroundShell,
+    onAssistantAccess,
     canMoveInline,
     onAllowDenied,
     onAlwaysAllowDenied,
@@ -433,6 +436,7 @@
   OpenRunContext.set((id) => onOpenRun(id));
   StopRunContext.set((id) => onStopRun(id));
   BackgroundShellContext.set(given(() => onBackgroundShell, () => forward(() => onBackgroundShell)));
+  AssistantAccessContext.set(given(() => onAssistantAccess, () => forward(() => onAssistantAccess)));
   InlineMoveContext.set({ get current() { return !!canMoveInline; } });
   SessionEngineContext.set({ get current() { return engine; } });
   AllowDeniedContext.set(given(() => onAllowDenied, () => forward(() => onAllowDenied)));

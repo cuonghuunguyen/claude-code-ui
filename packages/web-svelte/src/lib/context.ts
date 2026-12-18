@@ -73,6 +73,8 @@ export const ClaudeLoginContext = context<() => void>("ClaudeLogin");
 export const QuoteContext = context<(quote: string) => void>("Quote");
 export type QuickCompactSource = { open: (id: string) => void; title: (id: string) => string | undefined };
 export const QuickCompactSourceContext = context<QuickCompactSource>("QuickCompactSource");
+/** The user's answer to an Assistant `access_request` card of this session (docs/spec.md "Assistant: access"); undefined: no buttons. */
+export const AssistantAccessContext = context<(requestId: string, approve: boolean) => Promise<unknown>>("AssistantAccess");
 export const OpenRunContext = context<(id?: string) => void>("OpenRun");
 export const AgentLinksContext = context<Ref<{ links: AgentLinks; onOpenSession: (id: string) => void }>>("AgentLinks", constant({ links: { workers: [], closed: [] }, onOpenSession: () => {} }));
 

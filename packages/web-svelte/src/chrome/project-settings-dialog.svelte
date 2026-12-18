@@ -7,6 +7,7 @@
   import { baseName } from "@web/paths.ts";
   import { jiraOf, jiraOriginOf, jiraTokenFor, overridesOf, overridesRequest } from "@web/project-settings.ts";
   import { EFFORT_LABEL, MODE_KEYS } from "@web/toolbar-options.ts";
+  import Switch from "@/components/app/switch.svelte";
   import Banner from "@/components/app/config-dialog-banner.svelte";
   import ConfigDialog from "@/components/app/config-dialog.svelte";
   import LabelIcon from "@/components/app/label-icon.svelte";
@@ -219,6 +220,20 @@
               globalValue={accountName(s.claude?.account ?? "")}
               options={accountOptions}
               onChange={(v) => ui.save("project-account", { account: v === undefined ? undefined : v === DEFAULT_ACCOUNT ? "" : v })}
+            />
+          {/snippet}
+        </Row>
+        <Row {ui} id="project-assistant-access" label={t("projectSettings.assistantAccess.label")} hint={t("projectSettings.assistantAccess.hint")} set={o.assistantAccess !== undefined} reset={{ assistantAccess: undefined }}>
+          {#snippet children(p)}
+            <Switch
+              on={o.assistantAccess === "full"}
+              label={t("projectSettings.assistantAccess.label")}
+              held={ui.busy}
+              describedBy={p.describedBy}
+              testId="project-assistant-access-switch"
+              text={t(o.assistantAccess === "full" ? "projectSettings.assistantAccess.full" : "projectSettings.assistantAccess.none")}
+              title={t(o.assistantAccess === "full" ? "projectSettings.assistantAccess.switchOff" : "projectSettings.assistantAccess.switchOn")}
+              onToggle={(on) => ui.save("project-assistant-access", { assistantAccess: on ? "full" : undefined })}
             />
           {/snippet}
         </Row>

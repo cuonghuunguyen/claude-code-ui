@@ -1265,8 +1265,8 @@ export type ProjectOverrides = {
   commitMessage?: { engine?: Engine; model?: string; openCodeModel?: string };
   history?: { enabled?: boolean };
   jira?: { url?: string; email?: string; jql?: string; template?: string };
-  /** What the Assistant may read of this Project (docs/spec.md "Assistant"); unset: Full, or Status when the Project's Claude account differs from the Assistant's. */
-  assistantAccess?: "full" | "status" | "none";
+  /** Whether the Assistant has access to this Project (docs/spec.md "Assistant: access"); `full` after the user switched it or approved a request, else (unset, `none`) no access. */
+  assistantAccess?: "full" | "none";
 };
 /** A Project as `projects.overrides` keys it: its Side id and its own folder (never a Worktree path). */
 export type ProjectRef = { side: string; cwd: string };

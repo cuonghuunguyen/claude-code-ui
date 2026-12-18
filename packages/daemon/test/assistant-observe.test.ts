@@ -29,17 +29,15 @@ const item = (id: string, cwd: string, extra: Partial<SessionListItem> = {}): Se
 
 type Fake = { parts?: Part[]; state?: string; at?: number; live?: boolean };
 function setup(o: { sessions?: SessionListItem[]; levels?: Record<string, AccessLevel>; live?: Record<string, Fake>; links?: Record<string, object>; transcripts?: unknown[] } = {}) {
-  const levels: Record<string, AccessLevel> = { [FULL]: "full", [STATUS]: "status", [NONE]: "none", ...o.levels };
+  const levels: Record<string, AccessLevel> = { [FULL]: "full", [STATUS]: "none", [NONE]: "none", ...o.levels };
   const levelOf = (cwd: string): AccessLevel => {
     // Exact folders only, like projectOverrides: a subfolder is not its Project.
     return levels[cwd] ?? "none";
   };
   const access = {
     levelOf,
-    need(cwd: string, needed: "status" | "full", project = cwd) {
-      const l = levelOf(cwd);
-      if (l === "none") throw new ToolError("unknown project or session");
-      if (l === "status" && needed === "full") throw new ToolError(`Assistant access of ${project} is Status only: call request_access`);
+    need(cwd: string, project = cwd) {
+      if (levelOf(cwd) !== "full") throw new ToolError(`No access to ${project}: call request_access and wait for the user's answer.`);
     },
   };
   const sessions = o.sessions ?? [];
@@ -85,17 +83,18 @@ function setup(o: { sessions?: SessionListItem[]; levels?: Record<string, Access
 const text = (id: string, t: string): Part => ({ type: "assistant_text", id, text: t }) as Part;
 
 describe("projects_list", () => {
-  it("hides None projects and shows Status ones by name and counts only", async () => {
+  it("lists every project by name and path; only a project with access shows worktrees and session counts", async () => {
     const { call } = setup({ sessions: [item("a", FULL, { state: "running" }), item("b", WT, { state: "needs_input" }), item("c", STATUS), item("d", NONE)] });
     const { projects } = await call("projects_list");
-    expect(projects.map((p: { project: string }) => p.project)).toEqual(["full-app", "status-app"]);
-    expect(projects[0]).toMatchObject({ path: FULL, access: "full", worktrees: [{ name: "feature", path: WT, branch: "feature" }], sessions: { running: 1, needsInput: 1, idle: 0 } });
-    expect(projects[1]).toEqual({ project: "status-app", access: "status", sessions: { running: 0, needsInput: 0, idle: 1 } });
+    expect(projects.map((p: { project: string }) => p.project)).toEqual(["full-app", "status-app", "none-app"]);
+    expect(projects[0]).toEqual({ project: "full-app", path: FULL, access: true, worktrees: [{ name: "feature", path: WT, branch: "feature" }], sessions: { running: 1, needsInput: 1, idle: 0 } });
+    expect(projects[1]).toEqual({ project: "status-app", path: STATUS, access: false });
+    expect(projects[2]).toEqual({ project: "none-app", path: NONE, access: false });
   });
 });
 
 describe("sessions_list", () => {
-  it("lists by access level: Full with details, Status with title and state only, None absent; Assistant and Aside sessions never", async () => {
+  it("lists the sessions of projects with access only; Assistant and Aside sessions never", async () => {
     const { call } = setup({
       sessions: [item("a", FULL), item("b", STATUS, { state: "running" }), item("c", NONE), item("m", join(root, "assistant"), { assistant: true }), item("x", FULL)],
       links: { x: { ownerId: "a" } },
@@ -103,21 +102,19 @@ describe("sessions_list", () => {
     const { sessions } = await call("sessions_list");
     expect(sessions).toEqual([
       { sessionId: "a", title: "title a", project: "full-app", state: "idle", lastActivity: "2026-12-18T10:00:00.000Z", engine: "claude", model: "sonnet", live: true, watched: false },
-      { sessionId: "b", title: "title b", project: "status-app", state: "running" },
     ]);
   });
   it("flags what needs a look: waiting for the user, error, stalled; filters by state and project", async () => {
     const old = Date.now() - 56 * 60_000;
     const perm = { type: "permission_request", id: "p1", requestId: "r1", tool: "Bash", input: { command: "ls" }, settled: false } as Part;
     const { call } = setup({
-      sessions: [item("w", FULL, { state: "needs_input" }), item("e", FULL, { state: "error" }), item("s", FULL, { state: "running" }), item("r", FULL, { state: "running" }), item("t", STATUS, { state: "needs_input" })],
-      live: { w: { state: "needs_input", parts: [perm] }, s: { state: "running", at: old }, r: { state: "running" }, t: { state: "needs_input", parts: [perm] } },
+      sessions: [item("w", FULL, { state: "needs_input" }), item("e", FULL, { state: "error" }), item("s", FULL, { state: "running" }), item("r", FULL, { state: "running" })],
+      live: { w: { state: "needs_input", parts: [perm] }, s: { state: "running", at: old }, r: { state: "running" } },
     });
     const all = (await call("sessions_list")).sessions as { sessionId: string; needsLook?: string; pending?: unknown }[];
-    expect(Object.fromEntries(all.map((s) => [s.sessionId, s.needsLook]))).toEqual({ w: "waiting_for_user", e: "error", s: "stalled", r: undefined, t: "waiting_for_user" });
-    expect(all.find((s) => s.sessionId === "t")).toMatchObject({ pending: { permission: 1, question: 0 } });
+    expect(Object.fromEntries(all.map((s) => [s.sessionId, s.needsLook]))).toEqual({ w: "waiting_for_user", e: "error", s: "stalled", r: undefined });
     expect((await call("sessions_list", { state: "running" })).sessions.map((s: { sessionId: string }) => s.sessionId)).toEqual(["s", "r"]);
-    expect((await call("sessions_list", { project: "status-app" })).sessions.map((s: { sessionId: string }) => s.sessionId)).toEqual(["t"]);
+    await expect(call("sessions_list", { project: "status-app" })).rejects.toThrow("call request_access");
     expect((await call("sessions_list", { limit: 2 })).truncated).toBe(true);
   });
 });
@@ -136,22 +133,22 @@ describe("session_read", () => {
     const { call } = setup({ sessions: [item("a", FULL)], live: { a: { parts } } });
     expect(await call("session_read", { sessionId: "a", mode: "summary" })).toMatchObject({ title: "title a", state: "idle", firstPrompt: "fix the bug", turns: 1, costUsd: 0.25 });
   });
-  it("a Status project asks for request_access, a None project and an Assistant session look unknown", async () => {
+  it("a project without access asks for request_access; an Assistant session looks unknown", async () => {
     const { call } = setup({ sessions: [item("s", STATUS), item("n", NONE), item("m", join(root, "assistant"))], links: { m: { assistant: true } }, live: { s: {}, n: {}, m: {} } });
-    await expect(call("session_read", { sessionId: "s" })).rejects.toThrow(/Status only: call request_access/);
-    await expect(call("session_read", { sessionId: "n" })).rejects.toThrow("unknown project or session");
+    await expect(call("session_read", { sessionId: "s" })).rejects.toThrow(/call request_access/);
+    await expect(call("session_read", { sessionId: "n" })).rejects.toThrow("call request_access");
     await expect(call("session_read", { sessionId: "m" })).rejects.toThrow("unknown project or session");
     await expect(call("session_read", { sessionId: "nope" })).rejects.toThrow("unknown project or session");
   });
 });
 
 describe("access is asked about the Project folder, not a subfolder", () => {
-  it("a session or path in a subfolder of a Status project is still Status", async () => {
+  it("a session or path in a subfolder of a project without access is refused", async () => {
     const sub = join(STATUS, "packages", "web");
     const { call } = setup({ sessions: [item("s", sub)], live: { s: {} }, transcripts: [{ sessionId: "s", cwd: sub, summary: "x", lastModified: 1 }] });
     await expect(call("session_read", { sessionId: "s" })).rejects.toThrow(/request_access/);
     await expect(call("git_diff", { path: sub })).rejects.toThrow(/request_access/);
-    expect((await call("sessions_list")).sessions).toEqual([{ sessionId: "s", title: "title s", project: "status-app", state: "idle" }]);
+    expect((await call("sessions_list")).sessions).toEqual([]);
     expect((await call("transcripts_search", { query: "needle" })).hits).toEqual([]);
   });
 });
@@ -184,7 +181,7 @@ describe("git_status and git_diff", () => {
     expect(d.diff).toContain("+two");
     expect((await call("git_diff", { project: "full-app", staged: true })).diff).toBe("");
     await expect(call("git_status", { project: "status-app" })).rejects.toThrow(/request_access/);
-    await expect(call("git_diff", { project: "none-app" })).rejects.toThrow("unknown project or session");
+    await expect(call("git_diff", { project: "none-app" })).rejects.toThrow("call request_access");
     await expect(call("git_diff", { project: "full-app", file: "../x" })).rejects.toThrow();
   });
 });

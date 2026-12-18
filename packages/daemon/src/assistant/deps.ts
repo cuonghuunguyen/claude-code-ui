@@ -31,6 +31,8 @@ export type AssistantDeps = {
   links: SessionSettingsStore;
   appSettings: ReturnType<typeof createSettings>;
   projects: Projects;
+  /** Sends the settings to every client (after the Assistant changed a Project's access). */
+  broadcastSettings: () => void;
   worktreesOf: (cwd: string) => Promise<Worktree[] | undefined>;
   /** The canonical path when inside the allowed roots (or the Assistant folder). */
   allowed: (path: unknown) => string | undefined;

@@ -20,14 +20,12 @@ const ME = "assistant-1";
 
 type Fake = { id: string; cwd: string; state: string; at: number; received: number; up: boolean; parts: unknown[] };
 function setup(o: { levels?: Record<string, AccessLevel>; assistantLive?: boolean } = {}) {
-  const levels: Record<string, AccessLevel> = { [FULL]: "full", [STATUS]: "status", [NONE]: "none", ...o.levels };
+  const levels: Record<string, AccessLevel> = { [FULL]: "full", [STATUS]: "none", [NONE]: "none", ...o.levels };
   const levelOf = (cwd: string): AccessLevel => levels[cwd] ?? "none";
   const access = {
     levelOf,
-    need(cwd: string, needed: "status" | "full", project = cwd) {
-      const l = levelOf(cwd);
-      if (l === "none") throw new ToolError("unknown project or session");
-      if (l === "status" && needed === "full") throw new ToolError(`Assistant access of ${project} is Status only: call request_access`);
+    need(cwd: string, project = cwd) {
+      if (levelOf(cwd) !== "full") throw new ToolError(`No access to ${project}: call request_access and wait for the user's answer.`);
     },
   };
   const links: Record<string, Record<string, unknown>> = { [ME]: { assistant: true } };
@@ -207,13 +205,13 @@ describe("events", () => {
     watch.shutdown();
   });
 
-  it("drops events of a project that is None and strips the text of a Status project", async () => {
+  it("drops the events of a project without access", async () => {
     const { watch, add, turnEnd, call } = setup();
     turnEnd(add("n", NONE));
     turnEnd(add("s", STATUS));
+    turnEnd(add("a", FULL));
     const { events } = await call("session_wait", { timeoutMs: 0 });
-    expect(events).toEqual([expect.objectContaining({ sessionId: "s", type: "turn_end", title: "Session s" })]);
-    expect(events[0]).not.toHaveProperty("result");
+    expect(events).toEqual([expect.objectContaining({ sessionId: "a", type: "turn_end" })]);
     watch.shutdown();
   });
 
@@ -316,7 +314,7 @@ describe("tools", () => {
     add("s", STATUS, {}, {});
     add("n", NONE, {}, {});
     await expect(call("watch", { sessionId: "s" })).rejects.toThrow("call request_access");
-    await expect(call("watch", { sessionId: "n" })).rejects.toThrow("unknown project or session");
+    await expect(call("watch", { sessionId: "n" })).rejects.toThrow("call request_access");
     await expect(call("watch", { sessionId: ME })).rejects.toThrow("unknown project or session");
     links.a = { watchedBy: "other-assistant" };
     expect(await call("watch", { sessionId: "a" })).toEqual({ sessionId: "a", watched: true });

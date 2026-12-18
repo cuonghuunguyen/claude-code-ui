@@ -30,6 +30,7 @@ import type { createPlugins } from "./plugins.ts";
 import type { createListVersions } from "./list-versions.ts";
 import type { createPromptQueue } from "./prompt-queue.ts";
 import type { createSessionSettings } from "./session-settings.ts";
+import type { Assistant } from "./assistant/index.ts";
 import type { createOrchestration } from "./orchestration.ts";
 import type { Projects } from "./projects.ts";
 import type { Engine as EngineName, ListResult, PromptResult } from "@claude-ui/protocol";
@@ -172,6 +173,7 @@ export type DaemonContext = {
   settings: ReturnType<typeof createSessionSettings>;
   saveSettings(change: () => void): void;
   orchestration: ReturnType<typeof createOrchestration>;
+  assistant: Assistant;
   deleteSessionById(id: string, force?: boolean): Promise<{ code: string; message: string } | undefined>;
   broadcast(m: ServerMessage): void;
   clock: () => number;
