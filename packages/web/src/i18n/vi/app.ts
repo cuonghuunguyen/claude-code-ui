@@ -999,4 +999,7 @@ export default {
   "app.popup.noMain": "Hãy mở Claude UI trong một tab trước",
   "app.popup.title": "{pane} · {owner}",
   "app.popup.loading": "Đang tải…",
+  // Assistant (sidebar entry)
+  "assistant.name": "Trợ lý",
+  "assistant.entry.newSession": "Phiên Trợ lý mới",
 } satisfies Partial<Messages>;

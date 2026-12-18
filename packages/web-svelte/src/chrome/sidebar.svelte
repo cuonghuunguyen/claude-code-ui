@@ -45,6 +45,7 @@
   import { emptySearch, lastSegment, OVERLAY, PAD, type Depth } from "./sidebar.ts";
   import SidebarOptions from "./sidebar-options.svelte";
   import SessionRow from "./sidebar-session-row.svelte";
+  import AssistantGroup from "./sidebar-assistant-group.svelte";
   import RowContextMenu from "./sidebar-menus-row-context-menu.svelte";
   import RowMenu from "./sidebar-menus-row-menu.svelte";
   import type { SideIconRef } from "./sidebar-menus.ts";
@@ -107,10 +108,14 @@
     onCopy?: (text: string, what: string) => void;
     /** Archive idle sessions older than `days` in `where` (a project or worktree name); the app confirms first. */
     onArchiveIdle?: (ids: string[], where: string, days: number) => void;
+    /** The Assistant folder (session.list `assistant.cwd`): the pinned Assistant group shows only when the daemon names it. */
+    assistantCwd?: string;
+    /** "+" of the Assistant group: a new Assistant session. */
+    onNewAssistant?: () => void;
   }
 
 
-  let { list, projects, worktrees, origins, sideOrder, state: stateOf, compactGate, titleLoading, unread, activeId, onOpen, onNew, onRemove, onNewWorktree, onRemoveWorktree, onWarmWorktree, removing, onCleanUp, onEditProject, onProjectSettings, onOpenProject, renaming, renamingFromMenu, onAction, onRenamed, search, reveal: revealSeq, openTabs, onWorkers, onCopy, onArchiveIdle }: Props = $props();
+  let { list, projects, worktrees, origins, sideOrder, state: stateOf, compactGate, titleLoading, unread, activeId, onOpen, onNew, onRemove, onNewWorktree, onRemoveWorktree, onWarmWorktree, removing, onCleanUp, onEditProject, onProjectSettings, onOpenProject, renaming, renamingFromMenu, onAction, onRenamed, search, reveal: revealSeq, openTabs, onWorkers, onCopy, onArchiveIdle, assistantCwd, onNewAssistant }: Props = $props();
 
   const emptyId = $props.id();
   const loc = locale();
@@ -209,6 +214,14 @@
     focusId = undefined;
   });
   const nested = $derived(nestWorkers(list, archived));
+  // The pinned Assistant group: its sessions (newest first, same archived view as the projects); a text search narrows them by title, a tag search hides them.
+  const ASSISTANT_KEY = "assistant";
+  const assistantSessions = $derived.by(() => {
+    const own = list.filter((s) => s.assistant && s.archived === archived).sort((a, b) => b.lastActivity - a.lastActivity);
+    if (query.tags.length) return [];
+    const q = query.text.toLowerCase();
+    return q ? own.filter((s) => s.title.toLowerCase().includes(q)) : own;
+  });
   const workersAction = (id: string, a: SessionAction) => {
     if (a === "cleanup-workers") return onCleanUp?.({ kind: "coordinator", id, title: list.find((x) => x.id === id)?.title ?? "" });
     if (a !== "close-finished" && a !== "remove-closed") return onAction(id, a);
@@ -585,8 +598,19 @@
   {/if}
 {/snippet}
 
+{#snippet assistantGroup()}
+  {#if assistantCwd && onNewAssistant && (!searching && !archived ? true : assistantSessions.length > 0)}
+    <AssistantGroup cwd={assistantCwd} open={isOpen(ASSISTANT_KEY)} onToggle={() => toggle(ASSISTANT_KEY)} onNew={onNewAssistant}>
+      {#snippet sessions()}
+        {@render days(assistantSessions, 0, ASSISTANT_KEY, t("assistant.name"))}
+      {/snippet}
+    </AssistantGroup>
+  {/if}
+{/snippet}
+
 {#if !projects.length}
   <div class="flex flex-col gap-2">
+    {@render assistantGroup()}
     {@render header()}
     <p class="px-1.5 text-muted-foreground text-sm">{t("sidebar.noProjects")}</p>
     <Button variant="secondary" size="sm" class="mx-1.5 self-start max-md:h-11" onclick={onOpenProject} data-testid="empty-open-project">
@@ -595,6 +619,7 @@
   </div>
 {:else}
   <div class="flex min-h-0 flex-col gap-2">
+    {@render assistantGroup()}
     {@render header()}
     <div class="flex items-center gap-1 max-md:gap-2">
       <SessionSearch

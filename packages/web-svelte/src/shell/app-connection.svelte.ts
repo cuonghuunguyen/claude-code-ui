@@ -13,7 +13,7 @@ import { cleanTitle } from "@web/pasted-text.ts";
 import { accountScopeOf } from "@web/project-settings.ts";
 import { pushSubscription, sendSubscription } from "@web/push.ts";
 import { sideLookup } from "@web/side-info.ts";
-import { staleTabs } from "@web/tabs.ts";
+import { setAssistantCwd, staleTabs } from "@web/tabs.ts";
 import { ownerOf } from "@web/pane-ref.ts";
 import { agentLinks, sameLinks, type AgentLinks } from "@web/workers.ts";
 import { projectCwd } from "@web/sessions.ts";
@@ -46,6 +46,7 @@ export function createConn(app: App): ConnSlice {
   let listLoaded = $state.raw(false);
   let listCached = $state.raw(false);
   let projects = $state.raw<string[]>([]);
+  let assistantCwd = $state.raw<string>();
   let recentProjects = $state.raw<RecentProject[]>([]);
   let sides = $state.raw<ListResult["sides"]>();
   let docker = $state.raw<ListResult["docker"]>();
@@ -162,6 +163,8 @@ export function createConn(app: App): ConnSlice {
     }
     list = sessions.map((s) => ({ ...s, title: cleanTitle(s.title) }));
     projects = listedProjects;
+    assistantCwd = reply.assistant?.cwd;
+    setAssistantCwd(assistantCwd);
     if (gen !== undefined) app.guide.decide(listedProjects.length);
     recentProjects = listedRecent;
     sides = listedSides;
@@ -399,6 +402,9 @@ export function createConn(app: App): ConnSlice {
     },
     set projects(v) {
       projects = v;
+    },
+    get assistantCwd() {
+      return assistantCwd;
     },
     get recentProjects() {
       return recentProjects;

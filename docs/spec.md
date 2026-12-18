@@ -294,6 +294,15 @@ Tools that start, steer and manage sessions, `assistant/drive.ts`. Target rule f
 - `session_rename {sessionId, title}` -> `{title}`; `session_archive {sessionId, archived}` -> `{archived}`; `session_delete {sessionId}` (ask) -> `{deleted: true}`, a running or waiting session is refused.
 - Plan approve and reject are not tools: only the user answers a permission request or plan.
 
+#### Assistant: entry
+
+The sidebar shows the Assistant as a pinned group directly under the Focus row, above the Projects header (shown when `ListResult.assistant` names the folder).
+
+- Header like a project row: bot avatar on `bg-primary/15`, label "Assistant", chevron. No Side badge, no Project settings, no rename, no remove. The group collapses like a project group (the same stored collapsed set, key `assistant`).
+- "+" (`data-testid="assistant-new-session"`) starts a draft tab in the Assistant folder; always visible below `md` and on touch screens (44 px target), on hover or focus above. The context menu has New session only.
+- Sessions: the list items with `assistant: true`, newest first, the same rows as a project; the archived view lists the archived ones. A text search narrows them by title; a tag search hides the group. `groupByCwd` never puts them in a project group.
+- Draft tab: the project chip shows the bot avatar and "Assistant"; the Engine chip is hidden and the draft Engine is Claude (the daemon refuses another one). Model, effort and mode pickers work as in any draft. The tab title is "Assistant". A session tab of an Assistant session names its project "Assistant" and has no Side badge.
+
 ### Agent terminal access (GH-709)
 
 A session's agent lists, reads and runs commands in the terminals of the Terminal panel that belong to its project.

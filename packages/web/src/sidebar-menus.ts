@@ -123,6 +123,9 @@ export function groupEntries(o: {
   return tidy(e);
 }
 
+/** Menu of the Assistant group: New session only (it is no project: no settings, no remove, no rename). */
+export const assistantEntries = (prefix: string, newSession: () => void): MenuEntry[] => [{ kind: "item", id: `${prefix}new-session`, label: t("sidebar.menu.newSession"), onSelect: newSession }];
+
 /** Bulk worker actions of a coordinator (the N workers row); `finished` / `closed` are the ids workerCounts returned. */
 export function workerEntries(prefix: string, c: { finished: string[]; closed: string[] }, on: { close: () => void; remove: () => void; cleanUp?: () => void }): MenuEntry[] {
   return [

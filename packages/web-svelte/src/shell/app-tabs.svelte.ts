@@ -16,7 +16,7 @@ import { autoCloseDue, autoCloseTargets, cleanupMenu as buildCleanupMenu, cleanu
 import { loadTabCompact, loadTabGrouping, saveTabCompact, saveTabGrouping, tabGroup, type TabGrouping } from "@web/tab-grouping.ts";
 import type { TabCommand } from "@web/tab-menu.ts";
 import { loadUsed, pruneUsed, saveUsed, seedUsed, stampUsed } from "@web/tab-used.ts";
-import { NEW_TAB, keysFinal as tabKeysFinal, closeTargets, projectName } from "@web/tabs.ts";
+import { NEW_TAB, isAssistantCwd, keysFinal as tabKeysFinal, closeTargets, projectName } from "@web/tabs.ts";
 import { artifactTitle } from "@web/tools.ts";
 import { isUnread, loadSeen, loadShownActivity, pruneShownActivity, saveSeen, saveShownActivity, seenNow, tabUnread, type Seen } from "@web/unread.ts";
 import { reopenable, stripOf } from "@web/workspace-layout.ts";
@@ -163,7 +163,7 @@ export function createTabs(app: App): TabsSlice {
   /** What the tabs bar draws for tab `id`. */
   function tabInfo(id: string) {
     const s = app.ws.sessionOf(ownerOf(id));
-    if (id === NEW_TAB) return { title: t("app.main.newSession"), unread: false, titleLoading: !!app.send.optimistic[NEW_TAB]?.length };
+    if (id === NEW_TAB) return { title: isAssistantCwd(app.send.draftProject) ? t("assistant.name") : t("app.main.newSession"), unread: false, titleLoading: !!app.send.optimistic[NEW_TAB]?.length };
     const g = tabGroup(s?.cwd, grouping, app.conn.worktrees, tabMerge);
     const groupInfo = keysFinal ? { group: g.key, groupLabel: g.label || undefined, groupSub: g.sub, groupColor: g.color || undefined, groupSides: g.multiSide } : { group: "" };
     const pk = kindOf(id);

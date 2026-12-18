@@ -59,6 +59,14 @@ describe("groupByCwd", () => {
   });
 });
 
+describe("groupByCwd with Assistant sessions", () => {
+  it("keeps an Assistant session out of every project group, with or without known projects", () => {
+    const list = [item("a", "/p/x", 10), { ...item("as", "/cfg/assistant", 50), assistant: true as const }];
+    expect(groupByCwd(list).map((g) => g.cwd)).toEqual(["/p/x"]);
+    expect(groupByCwd(list, "", ["/p/x"]).flatMap((g) => g.sessions.map((s) => s.id))).toEqual(["a"]);
+  });
+});
+
 describe("groupByCwd with projects", () => {
   it("one group per project in the daemon's order, empty projects too; sessions outside the projects are dropped", () => {
     const groups = groupByCwd([item("a", "/p/x", 30), item("b", "/p/gone", 20)], "", ["/p/new", "/p/x"]);

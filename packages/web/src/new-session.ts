@@ -28,3 +28,16 @@ export const agentOfDraft = (caps: EngineCapabilities | undefined, pick: string 
 
 /** Key of a timeline item (a part, or a signal-only fold). */
 export const timelineKey = (item: SignalItem) => (item.kind === "part" ? item.part.id : item.id);
+
+/**
+ * The folder a new-session draft starts in. An explicit `cwd` wins (only the Assistant group's "+" passes the Assistant folder); otherwise the
+ * active session's folder when startable, else the draft's current one. The Assistant folder is never a default: the generic New session starts in a project.
+ */
+export const defaultDraftCwd = (o: { cwd?: string; activeCwd?: string; startable: string[]; assistantCwd?: string; current?: string }): string | undefined =>
+  o.cwd ?? (o.activeCwd && o.activeCwd !== o.assistantCwd && o.startable.includes(o.activeCwd) ? o.activeCwd : undefined) ?? (o.current !== o.assistantCwd ? o.current : undefined);
+
+/** The picks of an Assistant draft: Claude only; a model or effort picked for another Engine is dropped (it would not exist on Claude). */
+export function assistantPick<T extends { engine?: Engine; model?: string; effort?: Effort }>(pick: T): T {
+  if (!pick.engine || pick.engine === "claude") return { ...pick, engine: "claude" };
+  return { ...pick, engine: "claude", model: undefined, effort: undefined };
+}

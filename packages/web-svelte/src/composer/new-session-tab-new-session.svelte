@@ -21,6 +21,7 @@
   import GitBranchPlusIcon from "@lucide/svelte/icons/git-branch-plus";
   import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
   import MonitorIcon from "@lucide/svelte/icons/monitor";
+  import { assistantCwd } from "@/lib/runes/assistant-cwd.svelte";
   import ProjectPicker from "./project-picker.svelte";
   import PromptBox from "./prompt-box.svelte";
   import EngineIcon from "./new-session-tab-engine-icon.svelte";
@@ -74,6 +75,8 @@
 
   type ShownError = Error & { shown?: boolean };
   const engine = $derived(draftEngine(draft));
+  const folder = assistantCwd();
+  const assistant = $derived(!!cwd && folder.current === cwd);
   // A failed start of the OpenCode engine shows under the chips with the way to fix it.
   // `engine`: the Engine of the failed start (the draft may be switched meanwhile); the settings button opens its group.
   let engineError = $state<{ message: string; engine: Engine }>();
@@ -178,6 +181,8 @@
   {#if cwd}
     <!-- Project chip: searchable Combobox (ProjectPicker); "Open project…" is pinned below the list. -->
     <div class="flex min-w-0 max-w-full flex-wrap items-center justify-center gap-1">
+      <!-- The Assistant runs on Claude only: no Engine chip in its draft. -->
+      {#if !assistant}
       <Select value={engine} onValueChange={(v) => v && onDraft({ ...draft, engine: v as Engine })}>
         <SelectTrigger aria-label={t("app.main.engineNamed", { name: ENGINE_NAME[engine] })} data-testid="engine-chip" class="{GHOST} max-md:h-11! text-foreground hover:bg-secondary">
           <span class="text-muted-foreground">{t("app.main.engine")}</span>
@@ -193,6 +198,7 @@
           {/each}
         </SelectContent>
       </Select>
+      {/if}
       <ProjectPicker {projects} value={project} onChange={onCwd} {onOpenProject} {onNewProject} {onCloneRepo} {trigger} />
       {#if runIn.length > 1 || (onNewWorktree && runIn.length > 0)}
         <span class="inline-flex min-w-0 max-w-full items-center gap-1">

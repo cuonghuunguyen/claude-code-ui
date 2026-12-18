@@ -1,5 +1,6 @@
 // Tabs bar (docs/spec.md "Layout"): open sessions as browser-like tabs, plus one new-session tab. Order persists per browser.
 import { projectLabel } from "./labels.ts";
+import { t } from "./i18n.ts";
 import { baseName } from "./paths.ts";
 import { isStandalone, ownerOf, parseRef } from "./pane-ref.ts";
 
@@ -191,8 +192,20 @@ export const runFromHash = (hash: string) => {
 };
 export const runHash = (id: string, run?: string) => tabHash(id) + (run ? `/agent/${encodeURIComponent(run)}` : "");
 
-/** The project's custom name (GH-515), else its folder name. */
-export const projectName = (cwd: string) => projectLabel(cwd)?.name ?? baseName(cwd);
+let assistantFolder: string | undefined;
+/** The Assistant folder from session.list (`ListResult.assistant.cwd`); it is no project, so its sessions name it "Assistant". */
+const assistantSubs = new Set<() => void>();
+export const setAssistantCwd = (cwd: string | undefined) => {
+  if (cwd === assistantFolder) return;
+  assistantFolder = cwd;
+  assistantSubs.forEach((f) => f());
+};
+export const getAssistantCwd = () => assistantFolder;
+export const subscribeAssistantCwd = (f: () => void) => (assistantSubs.add(f), () => void assistantSubs.delete(f));
+export const isAssistantCwd = (cwd: string | undefined) => !!cwd && cwd === assistantFolder;
+
+/** The project's custom name (GH-515), else its folder name; the Assistant folder is "Assistant". */
+export const projectName = (cwd: string) => (isAssistantCwd(cwd) ? t("assistant.name") : (projectLabel(cwd)?.name ?? baseName(cwd)));
 
 const KEY = "claude-ui.tabs";
 
