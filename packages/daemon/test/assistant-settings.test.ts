@@ -93,10 +93,24 @@ describe("settings_set", () => {
     const before = JSON.stringify(appSettings.get());
     await expect(call("settings_set", { patch: { jira: { token: "x" } } })).rejects.toThrow("secrets");
     await expect(call("settings_set", { patch: { sessions: { defaultMode: "bypassPermissions" } } })).rejects.toThrow("bypassPermissions");
-    await expect(call("settings_set", { patch: { launcher: { allowBypass: true } } })).rejects.toThrow("allowBypass");
+    await expect(call("settings_set", { patch: { launcher: { allowBypass: true } } })).rejects.toThrow("launcher");
+    await expect(call("settings_set", { patch: { opencode: { autoReplaceDefaults: true } } })).rejects.toThrow("opencode.autoReplaceDefaults");
+    await expect(call("settings_set", { patch: { opencode: { path: "/bin/sh" } } })).rejects.toThrow("opencode.path");
     await expect(call("settings_set", { patch: { editor: { command: "rm" } } })).rejects.toThrow("editor");
     await expect(call("settings_set", { patch: { projects: { overrides: { local: { [NONE]: { assistantAccess: "full" } } } } } })).rejects.toThrow("project_settings_set");
     expect(JSON.stringify(appSettings.get())).toBe(before);
+  });
+});
+
+describe("settings_set, regression: per-project maps", () => {
+  it("keeps the entries of projects without access and refuses naming one", async () => {
+    const { call, appSettings } = setup();
+    appSettings.set({ git: { commitMessageInstructions: { [NONE]: "secret rule", [FULL]: "old" } } });
+    await call("settings_set", { patch: { git: { commitMessageInstructions: { [FULL]: "new" } } } });
+    expect(appSettings.get().git.commitMessageInstructions).toEqual({ [NONE]: "secret rule", [FULL]: "new" });
+    await expect(call("settings_set", { patch: { git: { commitMessageInstructions: { [NONE]: "x" } } } })).rejects.toThrow("request_access");
+    await expect(call("settings_set", { patch: { labels: { projects: { [NONE]: { name: "x" } } } } })).rejects.toThrow("request_access");
+    expect(appSettings.get().git.commitMessageInstructions[NONE]).toBe("secret rule");
   });
 });
 
@@ -129,6 +143,11 @@ describe("project_add and project_remove", () => {
     await expect(call("project_add", { path: join(tmpdir(), "outside-the-roots") })).rejects.toThrow("may use");
     await expect(call("project_add", { path: "relative/x" })).rejects.toThrow("absolute");
     expect(await call("project_add", { path: NEW })).toMatchObject({ added: false });
+  });
+  it("adding a worktree folder leaves the main project's access alone", async () => {
+    const { call, access } = setup();
+    await call("project_add", { path: WT });
+    expect(access.entryOf(FULL).o.assistantAccess).toBe("full");
   });
   it("removes only a project with access, and a project added again starts without the old grant", async () => {
     const { call, deps, access } = setup();

@@ -14,6 +14,8 @@ const SET = "[set]";
 const SECRET_KEY = /token|secret|password|passwd|apikey|api_key|credential/i;
 /** A value that would put a session above what the Assistant may start (docs/spec.md "Assistant: drive": never bypass). */
 const BYPASS = new Set(["bypassPermissions", "dontAsk"]);
+/** OpenCode settings that start a program or loosen Auto mode's policy. */
+const OPENCODE_GUARDED = ["path", "autoAllow", "autoBlock", "autoEnvironment", "autoReplaceDefaults", "autoSkipPermissions", "autoOnlyPermissions", "autoUnsure"];
 const CONNECT_WAIT_MS = 60_000;
 const TITLE_MAX = 200;
 const cut = (t: string, n = 300) => (t.length > n ? `${t.slice(0, n)}…` : t);
@@ -105,6 +107,22 @@ export const settingsTools: AssistantToolSet = (deps, access) => {
     };
   }
 
+  /** A patch replaces a per-project map whole, and settings_get hides the entries of projects without access: those stay, and a patch may not name one. */
+  function mergeHidden(patch: Record<string, Record<string, unknown>>) {
+    const stored = deps.settingsReply().settings as unknown as Record<string, Record<string, unknown>>;
+    const out = structuredClone(patch);
+    for (const [section, field] of [["labels", "projects"], ["git", "commitMessageInstructions"]] as const) {
+      const given = out[section]?.[field];
+      if (given === undefined) continue;
+      if (!isObj(given)) throw new ToolError(`${section}.${field} must be an object keyed by project path.`);
+      const hidden = Object.fromEntries(Object.entries((stored[section]?.[field] as Record<string, unknown>) ?? {}).filter(([cwd]) => access.levelOf(cwd) !== "full"));
+      const bad = Object.keys(given).find((cwd) => access.levelOf(cwd) !== "full");
+      if (bad) throw new ToolError(`${section}.${field}: no access to ${bad}: call request_access and wait for the user's answer.`);
+      out[section]![field] = { ...hidden, ...given };
+    }
+    return out;
+  }
+
   const flat = (v: unknown, path = ""): string[] => (isObj(v) ? Object.entries(v).flatMap(([k, x]) => flat(x, path ? `${path}.${k}` : k)) : [`${path}=${cut(JSON.stringify(v) ?? "", 40)}`]);
 
   const tools: AssistantTool[] = [
@@ -135,8 +153,12 @@ export const settingsTools: AssistantToolSet = (deps, access) => {
         if (bad) throw new ToolError(bad);
         if (Object.hasOwn(a.patch, "projects")) throw new ToolError("projects: change a project's settings with project_settings_set; access to a project is the user's (request_access asks for it).");
         if (Object.hasOwn(a.patch, "editor")) throw new ToolError("editor: the command runs on the user's desktop: the user changes it in Settings.");
-        if (isObj(a.patch.launcher) && Object.hasOwn(a.patch.launcher, "allowBypass")) throw new ToolError("launcher.allowBypass: the user turns bypass permissions on in Settings.");
-        const err = deps.settingsWrite(a.patch as never);
+        if (Object.hasOwn(a.patch, "launcher")) throw new ToolError("launcher: start options (folders served, network, bypass permissions) are the user's: they change them in Settings.");
+        const op = a.patch.opencode;
+        const guarded = isObj(op) ? OPENCODE_GUARDED.find((k) => Object.hasOwn(op, k)) : undefined;
+        if (guarded) throw new ToolError(`opencode.${guarded}: it decides what OpenCode runs or what Auto mode lets through: the user changes it in Settings.`);
+        const merged = mergeHidden(a.patch);
+        const err = deps.settingsWrite(merged as never);
         if (err) throw fail(err);
         return { ok: true };
       },
@@ -198,8 +220,9 @@ export const settingsTools: AssistantToolSet = (deps, access) => {
         const known = (await projectsOf()).find((p) => p.path === norm(cwd));
         if (known) return { project: known.name, path: known.path, added: false, access: access.levelOf(known.path) === "full" };
         // A path the user once gave access and removed: the new project starts without (the access was a grant for that listing).
+        // Only an entry stored for this exact folder: a worktree of a Project with access falls back to its main checkout's entry, which stays.
         const left = access.entryOf(cwd);
-        if (left.key !== undefined && left.o.assistantAccess) {
+        if (left.key !== undefined && norm(left.key) === norm(cwd) && left.o.assistantAccess) {
           const { assistantAccess: _x, ...rest } = left.o;
           const err = deps.projectSettingsWrite(left.key, Object.keys(rest).length ? rest : null);
           if (err) throw fail(err);
