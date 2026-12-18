@@ -40,6 +40,7 @@ try {
   assert(files.includes("dist/cli.js") && files.includes("dist/launcher.js") && files.includes("dist/cli-holder.js") && files.includes("dist/web/index.html"), "tarball holds dist/cli.js, dist/launcher.js, dist/cli-holder.js and dist/web/index.html");
   assert(["dist", "dist/side"].every((b) => ["skills/visualize/SKILL.md", ".claude-plugin/plugin.json", "hooks/hooks.json", "hooks/session-start.mjs"].every((f) => files.includes(`${b}/plugins/visualize/${f}`))), "tarball holds the visualize plugin in dist/ and dist/side/");
   assert(["dist", "dist/side"].every((b) => ["response-format.md", ".claude-plugin/plugin.json", "hooks/hooks.json", "hooks/session-start.mjs"].every((f) => files.includes(`${b}/plugins/markdown-style/${f}`))), "tarball holds the markdown-style plugin in dist/ and dist/side/");
+  assert(["guide/faq.md", "features/git.md", "reference/shortcuts.md"].every((f) => files.includes(`dist/docs/${f}`)) && !files.some((f) => f.startsWith("dist/docs/") && !f.endsWith(".md")), "tarball holds the Assistant's built-in docs (dist/docs, Markdown only)");
   assert(files.includes("README.md") && files.includes("LICENSE") && files.includes("THIRD_PARTY_NOTICES.md") && files.includes("dist/web/THIRD_PARTY_LICENSES.txt"), "tarball holds README, LICENSE, the third-party notices and bundled license texts");
 
   step("npm install <tarball> in a temp dir");

@@ -37,6 +37,10 @@ export type AssistantDeps = {
   /** The label of the Side a path belongs to; undefined for this daemon's own. */
   sideOf: (path: string) => string | undefined;
   broadcast: (m: ServerMessage) => void;
+  /** Connected clients (browser tabs, apps) that a broadcast reaches. */
+  clients: () => number;
+  /** The Claude account of the Assistant's sessions, as configuration says (no turn is run): `kind` default | CLI login | token account. */
+  claudeAccount: () => { kind: "default" | "cli" | "token"; name?: string; /** A Claude token is set in the daemon environment. */ envToken: boolean; /** A CLI login is stored on this computer. */ cliLogin: boolean };
   /** Sends a prompt to a session (Steering while it runs); resolves to an error. */
   sendPrompt: (s: Session, text: string, images?: string[], stillWanted?: () => boolean) => Promise<{ code: string; message: string } | undefined>;
   /** Cancels a scheduled automatic continue of the session (a user's send or rewind does). */
