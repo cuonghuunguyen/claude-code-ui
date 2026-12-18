@@ -72,6 +72,7 @@ import { createUpdater, type Updater } from "./update.ts";
 import { createOrchestration, SERVER as ORCHESTRATION_SERVER, type OrchestrationDeps } from "./orchestration.ts";
 import { createDaemonMcp, DAEMON_SERVER, ToolError } from "./daemon-mcp.ts";
 import { createAssistant } from "./assistant/index.ts";
+import { cliLoggedIn } from "./assistant/help.ts";
 import { createAgentTerminals, terminalPort } from "./agent-terminals.ts";
 import { createForkGroups } from "./fork-guidance.ts";
 import { createInlineTask } from "./inline-task.ts";
@@ -1789,6 +1790,11 @@ export function createDaemon(opts: {
       return id && id !== LOCAL_SIDE ? opts.sides!.list().find((x) => x.id === id)?.label ?? id : undefined;
     },
     broadcast,
+    clients: () => connections.size,
+    claudeAccount: () => {
+      const key = accountKeyOf(assistantDir);
+      return { kind: key === "cli" ? "cli" : key ? "token" : "default", ...(key && key !== "cli" && { name: accountNameOf(key) }), envToken: usesOauthToken(process.env), cliLogin: cliLoggedIn() };
+    },
     sendPrompt,
     createSession: createSessionAt,
     cancelContinue: (id) => autoContinue.cancel(id),

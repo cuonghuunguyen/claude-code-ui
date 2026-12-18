@@ -13,7 +13,8 @@ import { cleanTitle } from "@web/pasted-text.ts";
 import { accountScopeOf } from "@web/project-settings.ts";
 import { pushSubscription, sendSubscription } from "@web/push.ts";
 import { sideLookup } from "@web/side-info.ts";
-import { setAssistantCwd, staleTabs } from "@web/tabs.ts";
+import { openAssistantTarget } from "@web/assistant-open.ts";
+import { FOCUS_TAB, setAssistantCwd, staleTabs } from "@web/tabs.ts";
 import { ownerOf } from "@web/pane-ref.ts";
 import { agentLinks, sameLinks, type AgentLinks } from "@web/workers.ts";
 import { projectCwd } from "@web/sessions.ts";
@@ -285,6 +286,17 @@ export function createConn(app: App): ConnSlice {
         if (m.kind === "models") return void c.request<ModelsResult>({ type: "models.list" }).then((r) => catalogue.setDaemonList(r.models), () => {});
         configChanged = { ...configChanged, [m.cwd]: (configChanged[m.cwd] ?? 0) + 1 };
         reloadFailed = nextReloadFailed(reloadFailed, m.reloadFailed);
+      },
+      // The Assistant's ui_open (GH-726): the main window opens the place; a Popup window leaves it to the main one.
+      onAssistantOpen: (m) => {
+        if (app.popup) return;
+        openAssistantTarget(m.target, {
+          openSettingsGroup: (g) => app.cmds.openSettingsGroup(g),
+          openSettings: () => (app.cmds.settingsOpen = true),
+          openSession: (id) => (app.ws.open(id), app.ws.bumpScroll(id)),
+          openFocus: () => app.ws.open(FOCUS_TAB),
+          openProjectSettings: (cwd) => (app.actions.projectSettings = { open: true, cwd }),
+        });
       },
       onOpen: (hello) => {
         // Clean up tabs (GH-378): every session tab is "loading" until this connection's first list reply. Per-connection resets and the cache-independent

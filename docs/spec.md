@@ -332,6 +332,15 @@ How the web client shows that an Assistant session started or drives a session, 
 - Watched-requests strip: in an Assistant session, above the prompt box, one Focus attention row per unsettled permission request, plan approval or question of a session whose list item has `watchedBy` = this session, header "Waiting for you in watched sessions (n)". The oldest (or the picked) row shows its answer card; answering sends `permission.respond` / `question.respond` for that request. No Assistant tool answers them (answer authority). Archived sessions are left out.
 - The Assistant notice chip (`ASSISTANT_NOTICE`) also hides in the rewind prompt list of an Assistant session.
 
+#### Assistant: help
+
+Built-in docs, opening a place of the app and a setup check, `assistant/help.ts`. All `allow`. None returns content of a Project: a Project without Assistant access is named or opened only.
+
+- Docs folder: `CLAUDE_UI_DOCS_DIR`, else `docs/` next to the bundled `cli.js` (`dist/docs`: the build copies the Markdown pages of `docs/site/{guide,features,reference}`, no images, no `vi/`; `pack-check` asserts it), else the repo's `docs/site` (source checkout). Without one the tools answer "The built-in docs are not installed with this build."
+- `help_topics {}` -> `{topics: [{topic: "<section>/<page>", title}]}`. `help_read {topic, offset?}` -> `{topic, title, text, offset, total, next?}`: the page without front matter, comments and image lines, 16 000 characters per call (cut at a line end), `next` = offset of the next page. Only a listed topic is read; anything else: "Unknown topic <t>: call help_topics for the list."
+- `ui_open {target}` broadcasts `assistant.open {target}` to every connected client and returns `{opened: <clients>}`; it shows the Assistant nothing. Targets: `{kind: "settings", section?}` (a Settings group id; an older section id such as `keyboard` opens the group that holds it), `{kind: "session", sessionId}` (unknown id: "unknown project or session"), `{kind: "focus"}`, `{kind: "projectSettings", project}` (name or path of a Project of this computer; sent to the clients as its path). The web app's main window opens it (a Popup window ignores it): Settings via `openSettingsGroup`, the session tab, the Focus tab, the Project settings dialog.
+- `setup_check {}` -> `{steps: [{step, ok, detail, fix?}]}` for `claude_cli` (the SDK's CLI package), `login` (a token in the environment, a token account, or a CLI login: `.credentials.json` or an `oauthAccount` key, never read as a value), `account`, `first_project`, `opencode` (status only; off or not installed is ok, optional), `sides`. It runs no turn.
+
 ### Agent terminal access (GH-709)
 
 A session's agent lists, reads and runs commands in the terminals of the Terminal panel that belong to its project.

@@ -1,4 +1,194 @@
-// Assistant tools of slice "help": filled by its own ticket (docs/spec.md "Assistant"); core pre-wires the stub.
-import type { AssistantToolSet } from "./tools.ts";
+// Assistant tools of slice "help" (docs/spec.md "Assistant: help"): the built-in claude-ui docs, opening a place of the app for the
+// user, and a read-only check of the setup. None reads project content: a no-access project is only named or opened, never described.
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { z } from "zod";
+import type { ServerMessage } from "@claude-ui/protocol";
+import { claudeBin } from "../claude-bin.ts";
+import { ToolError } from "../daemon-mcp.ts";
+import type { EngineRequest } from "../engine-catalogue.ts";
+import type { AssistantTool, AssistantToolSet } from "./tools.ts";
 
-export const helpTools: AssistantToolSet = () => [];
+/** One help_read page. */
+export const HELP_PAGE = 16_000;
+const SECTIONS = ["guide", "features", "reference"] as const;
+const TOPIC = /^(guide|features|reference)\/[A-Za-z0-9_-]+$/;
+
+/**
+ * The docs folder: `CLAUDE_UI_DOCS_DIR`, else `docs/` next to the bundled cli.js (dist/docs, copied by the build), else the repo's
+ * `docs/site` (a source checkout). undefined when none exists.
+ */
+export function docsRoot(env: NodeJS.ProcessEnv = process.env, here = import.meta.url): string | undefined {
+  const base = dirname(fileURLToPath(here));
+  const candidates = [env.CLAUDE_UI_DOCS_DIR, join(base, "docs"), join(base, "..", "..", "..", "..", "docs", "site")];
+  return candidates.find((p): p is string => !!p && SECTIONS.some((s) => existsSync(join(p, s))));
+}
+
+/** A page without its front matter and image lines (the model cannot see them; they cost tokens). */
+export function pageText(raw: string): { title: string; text: string } {
+  const front = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(raw);
+  const body = (front ? raw.slice(front[0].length) : raw).replace(/^!\[[^\]]*\]\([^)]*\)\s*$/gm, "").replace(/<!--[\s\S]*?-->/g, "").replace(/\n{3,}/g, "\n\n").trim();
+  const title = /^title:\s*(.+)$/m.exec(front?.[1] ?? "")?.[1]?.trim().replace(/^["']|["']$/g, "") ?? /^#\s+(.+)$/m.exec(body)?.[1]?.trim();
+  return { title: title ?? "", text: body };
+}
+
+/** A CLI login is stored: `.credentials.json` in the Claude config dir, or an `oauthAccount` in `.claude.json` (only the key is looked at, never a token). */
+export function cliLoggedIn(env: NodeJS.ProcessEnv = process.env, home = homedir()): boolean {
+  const dir = env.CLAUDE_CONFIG_DIR || join(home, ".claude");
+  if (existsSync(join(dir, ".credentials.json"))) return true;
+  try {
+    const raw = readFileSync(env.CLAUDE_CONFIG_DIR ? join(dir, ".claude.json") : join(home, ".claude.json"), "utf8");
+    return !!(JSON.parse(raw) as { oauthAccount?: unknown }).oauthAccount;
+  } catch {
+    return false;
+  }
+}
+
+type Topic = { topic: string; title: string };
+/** Every topic of the docs folder: `<section>/<page>`, sorted. */
+export function topicsOf(root: string): Topic[] {
+  return SECTIONS.flatMap((s) => {
+    let names: string[] = [];
+    try {
+      names = readdirSync(join(root, s)).filter((f) => f.endsWith(".md"));
+    } catch {}
+    return names.sort().map((f) => {
+      const id = f.slice(0, -3);
+      let title = id;
+      try {
+        title = pageText(readFileSync(join(root, s, f), "utf8")).title || id;
+      } catch {}
+      return { topic: `${s}/${id}`, title };
+    });
+  });
+}
+
+/** Cuts at a line end when one is near the end of the page. */
+const pageEnd = (text: string, from: number) => {
+  if (from + HELP_PAGE >= text.length) return text.length;
+  const nl = text.lastIndexOf("\n", from + HELP_PAGE);
+  return nl > from + HELP_PAGE / 2 ? nl + 1 : from + HELP_PAGE;
+};
+
+type Step = { step: string; ok: boolean; detail: string; fix?: string };
+
+export const helpTools: AssistantToolSet = (deps) => {
+  const needDocs = () => {
+    const root = docsRoot();
+    if (!root) throw new ToolError("The built-in docs are not installed with this build.");
+    return root;
+  };
+
+  /** Where a `ui_open` project argument points: a Project of this computer by name or path. */
+  async function projectPath(arg: string) {
+    const list = await deps.list();
+    const own = list.projects.filter((p) => !deps.sideOf(p));
+    const asPath = arg.startsWith("/") || /^[A-Za-z]:[\\/]/.test(arg);
+    const hits = asPath ? own.filter((p) => (deps.real(p) ?? p) === (deps.real(arg) ?? arg)) : own.filter((p) => p.split(/[\\/]/).filter(Boolean).pop() === arg);
+    if (hits.length > 1) throw new ToolError(`Several projects are named ${arg}: give the path (${hits.join(", ")})`);
+    if (!hits[0]) throw new ToolError("unknown project or session");
+    return hits[0];
+  }
+
+  /** The OpenCode status through the catalogue that answers `opencode.status`; undefined when OpenCode is off. */
+  async function openCodeStatus(): Promise<{ state?: string; version?: string; message?: string } | undefined> {
+    const request = deps.catalogues.all.map((c) => c.requests?.["opencode.status"]).find((r): r is EngineRequest => !!r);
+    if (!request) return undefined;
+    let result: unknown;
+    let failed: string | undefined;
+    await request({ type: "opencode.status" } as Parameters<EngineRequest>[0], (r) => (result = r), (_code, message) => (failed = message));
+    return failed ? { state: "failed", message: failed } : (result as { state?: string; version?: string; message?: string });
+  }
+
+  const tools: AssistantTool[] = [
+    {
+      name: "help_topics",
+      description: "List the built-in claude-ui docs (guide, features, reference): one `topic` id and title per page. Read a page with help_read. Use these docs before answering how claude-ui works; do not answer from memory.",
+      shape: {},
+      permission: "allow",
+      run: async () => ({ topics: topicsOf(needDocs()) }),
+    },
+    {
+      name: "help_read",
+      description: `Read one built-in docs page (a \`topic\` of help_topics) as text, ${HELP_PAGE} characters per call; \`next\` is the offset of the next page.`,
+      shape: { topic: z.string().max(100), offset: z.number().int().min(0).optional() },
+      permission: "allow",
+      alwaysLoad: true,
+      run: async (_ctx, a: { topic: string; offset?: number }) => {
+        const root = needDocs();
+        // Only a listed topic is read: the id never reaches the file system unchecked.
+        const known = TOPIC.test(a.topic) && topicsOf(root).find((t) => t.topic === a.topic);
+        if (!known) throw new ToolError(`Unknown topic ${a.topic}: call help_topics for the list.`);
+        const { text } = pageText(readFileSync(join(root, `${a.topic}.md`), "utf8"));
+        const from = Math.min(a.offset ?? 0, text.length);
+        const end = pageEnd(text, from);
+        return { topic: known.topic, title: known.title, text: text.slice(from, end), offset: from, total: text.length, ...(end < text.length && { next: end }) };
+      },
+    },
+    {
+      name: "ui_open",
+      description:
+        "Open a place of the app for the user (all their open claude-ui windows): Settings (optional `section`: a group id such as appearance, general, layout, sessions, orchestration, engines, jira, files, sides, launcher, help; the older section ids keyboard, notifications, addons, account, opencode also work), one session, the Focus tab, or the Project settings of a project. It only opens the view: it shows you nothing, so tell the user what they will see. A project or session without Assistant access is opened the same way; its content is never returned.",
+      shape: {
+        target: z.discriminatedUnion("kind", [
+          z.object({ kind: z.literal("settings"), section: z.string().max(40).optional() }),
+          z.object({ kind: z.literal("session"), sessionId: z.string().max(100) }),
+          z.object({ kind: z.literal("focus") }),
+          z.object({ kind: z.literal("projectSettings"), project: z.string().max(1000) }),
+        ]),
+      },
+      permission: "allow",
+      run: async (_ctx, { target }: { target: Extract<ServerMessage, { type: "assistant.open" }>["target"] }) => {
+        let t = target;
+        if (t.kind === "session" && !(await deps.locate(t.sessionId))) throw new ToolError("unknown project or session");
+        if (t.kind === "projectSettings") t = { kind: "projectSettings", project: await projectPath(t.project) };
+        deps.broadcast({ type: "assistant.open", target: t });
+        return { opened: deps.clients() };
+      },
+    },
+    {
+      name: "setup_check",
+      description: "Check the claude-ui setup without running a turn: the Claude CLI, the login and account, a first project, OpenCode, Sides. Each step has `ok`, a `detail` and, when not ok, a `fix` to tell the user. Run it first when the user says something does not work.",
+      shape: {},
+      permission: "allow",
+      run: async () => {
+        const steps: Step[] = [];
+        try {
+          claudeBin();
+          steps.push({ step: "claude_cli", ok: true, detail: "The Claude CLI of the Agent SDK is installed." });
+        } catch (e) {
+          steps.push({ step: "claude_cli", ok: false, detail: (e as Error).message, fix: "Reinstall claude-ui (npm install -g claude-ui) so the Claude CLI package for this platform is installed." });
+        }
+        const acc = deps.claudeAccount();
+        const loggedIn = acc.envToken || acc.kind === "token" || acc.cliLogin;
+        steps.push(
+          loggedIn
+            ? { step: "login", ok: true, detail: acc.envToken ? "A Claude token is set in the daemon environment." : acc.kind === "token" ? `The token account ${acc.name ?? ""} is selected.`.replace("  ", " ") : "The CLI login of this computer is present." }
+            : { step: "login", ok: false, detail: "No Claude login was found.", fix: "Run `claude` in a terminal and sign in with /login, or add a token account in Settings > Engines." },
+        );
+        steps.push({ step: "account", ok: true, detail: acc.kind === "token" ? `Sessions run on the token account ${acc.name ?? ""}.`.replace("  ", " ") : acc.kind === "cli" ? "Sessions run on the CLI login." : "Sessions run on the default account." });
+        const list = await deps.list();
+        const own = list.projects.filter((p) => !deps.sideOf(p));
+        steps.push(own.length ? { step: "first_project", ok: true, detail: `${own.length} project${own.length === 1 ? "" : "s"} added.` } : { step: "first_project", ok: false, detail: "No project is added.", fix: "Open a folder from the + of the sidebar (a git repository works best)." });
+        try {
+          const oc = await openCodeStatus();
+          if (!oc) steps.push({ step: "opencode", ok: true, detail: "OpenCode is off (optional)." });
+          else if (oc.state === "missing") steps.push({ step: "opencode", ok: true, detail: "OpenCode is not installed (optional).", fix: "Only needed for OpenCode sessions: install OpenCode or set its path in Settings > Engines." });
+          else if (oc.state === "old" || oc.state === "failed") steps.push({ step: "opencode", ok: false, detail: oc.message ?? `OpenCode is ${oc.state}.`, fix: "Update OpenCode or restart it in Settings > Engines." });
+          else steps.push({ step: "opencode", ok: true, detail: `OpenCode ${oc.version ?? ""} is ${oc.state ?? "available"}.`.replace("  ", " ") });
+        } catch (e) {
+          steps.push({ step: "opencode", ok: false, detail: (e as Error).message, fix: "Restart OpenCode in Settings > Engines." });
+        }
+        const sides = deps.sides?.list() ?? [];
+        const bad = sides.filter((s) => s.state === "error");
+        steps.push(
+          !sides.length ? { step: "sides", ok: true, detail: "No Sides configured (optional)." } : bad.length ? { step: "sides", ok: false, detail: `${bad.map((s) => `${s.label}: ${s.message ?? "error"}`).join("; ")}`, fix: "Open Settings > Sides and read the message of the Side." } : { step: "sides", ok: true, detail: sides.map((s) => `${s.label} ${s.state}`).join(", ") },
+        );
+        return { steps };
+      },
+    },
+  ];
+  return tools;
+};

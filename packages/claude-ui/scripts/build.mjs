@@ -61,4 +61,6 @@ cpSync(at("../../web-svelte/dist"), at("../dist/web"), { recursive: true });
 for (const d of ["../dist/plugins/visualize", "../dist/side/plugins/visualize"]) cpSync(at("../../../plugins/visualize"), at(d), { recursive: true });
 // The markdown-style rule (GH-1052): always loaded, same two copies.
 for (const d of ["../dist/plugins/markdown-style", "../dist/side/plugins/markdown-style"]) cpSync(at("../../../plugins/markdown-style"), at(d), { recursive: true });
+// The built-in docs of the Assistant's help tools (GH-726): guide, features and reference pages as Markdown, no images, no translations.
+for (const s of ["guide", "features", "reference"]) cpSync(at(`../../../docs/site/${s}`), at(`../dist/docs/${s}`), { recursive: true, filter: (src) => !/\.[A-Za-z0-9]+$/.test(src) || src.endsWith(".md") });
 for (const f of ["README.md", "LICENSE", "THIRD_PARTY_NOTICES.md"]) copyFileSync(at(`../../../${f}`), at(`../${f}`));
