@@ -336,6 +336,9 @@ describe("/clear and delete", () => {
     watch.handOver("assistant-2", "assistant-3");
     expect(watch.current(ME)).toBe("assistant-3");
     expect(watch.current("other")).toBe("other");
+    // A new query of the old id (its conversation resumed) acts for itself again.
+    watch.release(ME);
+    expect(watch.current(ME)).toBe(ME);
     watch.shutdown();
   });
 

@@ -33,7 +33,12 @@ export function createAssistant(deps: AssistantDeps) {
     forget: watch.forget,
     shutdown: watch.shutdown,
     /** The `assistant` server for a query of session `id`; only an Assistant session has it. */
-    mcpServers: (id: string) => (isAssistant(id) ? mcp.mcpServers(id, "claude") : undefined),
+    mcpServers: (id: string) => {
+      if (!isAssistant(id)) return undefined;
+      // A query that starts for `id` acts for `id`, also when an earlier /clear handed its conversation over.
+      watch.release(id);
+      return mcp.mcpServers(id, "claude");
+    },
     toolPolicy: (tool: string, src?: Source) => mcp.toolPolicy(tool, src),
     // Sync undefined for any other server: the caller chains `??` with orchestration's and the daemon server's cards.
     permissionCard: (id: string, tool: string, input: Record<string, unknown>, src?: Source) => (src?.source === "sdk" && src.name === ASSISTANT_SERVER ? mcp.permissionCard(id, tool, input, src) : undefined),

@@ -58,6 +58,14 @@ export function createWatch(deps: AssistantDeps, access: Pick<Access, "levelOf" 
   /** /clear hand-overs, old session id -> new one: the tools of a live query stay bound to the id it started with. Bounded. */
   const aliases = new Map<string, string>();
 
+  /** A failed save keeps the change in memory (session-settings.ts) and must not break /clear or a delete: log it, go on. */
+  const save = (change: () => void) => {
+    try {
+      change();
+    } catch (err) {
+      console.error("assistant: saving a watch link failed:", err);
+    }
+  };
   const linkOf = (id: string) => deps.links.get(id);
   const watcherOf = (id: string) => linkOf(id)?.watchedBy;
   const isAssistant = (id: string) => !!linkOf(id)?.assistant;
@@ -117,7 +125,7 @@ export function createWatch(deps: AssistantDeps, access: Pick<Access, "levelOf" 
     if (!a?.isLive() || !a.live()) return;
     notified.add(assistant);
     const epoch = epochs.get(assistant) ?? 0;
-    const names = await Promise.all(q.slice(0, WATCH_LIMITS.noticeListed).map(async (e) => `"${oneLine(await titleOf(e.sessionId), WATCH_LIMITS.noticeTitle)}" ${LABEL[e.type]}`));
+    const names = await Promise.all(q.slice(0, WATCH_LIMITS.noticeListed).map(async (e) => `"${oneLine(await titleOf(e.sessionId), WATCH_LIMITS.noticeTitle).replaceAll('"', "'")}" ${LABEL[e.type]}`));
     if ((epochs.get(assistant) ?? 0) !== epoch) return;
     const more = q.length > names.length ? `, +${q.length - names.length} more` : "";
     const text = `${ASSISTANT_NOTICE} ${q.length} event${q.length === 1 ? "" : "s"}: ${names.join(", ")}${more}. Call session_wait.`;
@@ -218,7 +226,7 @@ export function createWatch(deps: AssistantDeps, access: Pick<Access, "levelOf" 
     const text = lastText.get(from);
     if (text !== undefined) (lastText.delete(from), lastText.set(to, text));
     // The watches of an Assistant follow its heir (the heir's own link is copied by server.ts onCleared).
-    for (const [id, l] of deps.links.entries()) if (l.watchedBy === from) deps.links.set(id, { watchedBy: to }, ["watchedBy"]);
+    for (const [id, l] of deps.links.entries()) if (l.watchedBy === from) save(() => deps.links.set(id, { watchedBy: to }, ["watchedBy"]));
     epochs.set(from, (epochs.get(from) ?? 0) + 1);
     const q = queues.get(from);
     if (q) {
@@ -245,7 +253,12 @@ export function createWatch(deps: AssistantDeps, access: Pick<Access, "levelOf" 
     epochs.delete(id);
     clearPending(id);
     // The sessions a deleted Assistant watched have nobody to tell.
-    for (const [sid, l] of deps.links.entries()) if (l.watchedBy === id) deps.links.set(sid, { watchedBy: undefined }, ["watchedBy"]);
+    for (const [sid, l] of deps.links.entries()) {
+      if (l.watchedBy !== id) continue;
+      save(() => deps.links.set(sid, { watchedBy: undefined }, ["watchedBy"]));
+      lastText.delete(sid);
+      stalled.delete(sid);
+    }
     for (const w of [...waiters]) if (w.assistant === id) w.done(new ToolError("The Assistant session was deleted."));
   }
   /** The session a tool call of `id` acts for: the heir after a /clear. */
@@ -253,6 +266,8 @@ export function createWatch(deps: AssistantDeps, access: Pick<Access, "levelOf" 
     for (let i = 0; aliases.has(id) && i < 20; i++) id = aliases.get(id)!;
     return id;
   }
+  /** A new query of `id` starts: it acts for itself again (a resumed conversation of a cleared Assistant). */
+  const release = (id: string) => void aliases.delete(id);
   function shutdown() {
     clearInterval(timer);
     for (const p of pending.values()) clearTimeout(p.timer);
@@ -354,6 +369,7 @@ export function createWatch(deps: AssistantDeps, access: Pick<Access, "levelOf" 
             },
           };
           const timeout = setTimeout(() => w.done({ events: [] }), a.timeoutMs ?? WATCH_LIMITS.defaultWaitMs);
+          if (ctx.signal?.aborted) return queueMicrotask(() => w.done(new ToolError("session_wait was cancelled.")));
           const abort = () => w.done(new ToolError("session_wait was cancelled."));
           ctx.signal?.addEventListener("abort", abort, { once: true });
           waiters.add(w);
@@ -363,6 +379,6 @@ export function createWatch(deps: AssistantDeps, access: Pick<Access, "levelOf" 
     },
   ];
 
-  return { tools, observe, handOver, forget, sweep, shutdown, current };
+  return { tools, observe, handOver, forget, sweep, shutdown, current, release };
 }
 export type Watch = ReturnType<typeof createWatch>;
