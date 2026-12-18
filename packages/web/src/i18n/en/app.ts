@@ -802,6 +802,13 @@ export default {
   // commands.ts / split.ts / copy-text.ts
   "app.slash.quickCompact": "Digest this session into a new one, no model call",
   "app.session.quickCompact": "Quick compact",
+  "assistant.access.title": "The Assistant asks for {level} access to {project}",
+  "assistant.access.level.full": "full",
+  "assistant.access.level.status": "status-only",
+  "assistant.access.approve": "Approve {level} access",
+  "assistant.access.deny": "Deny",
+  "assistant.access.approved": "Approved",
+  "assistant.access.denied": "Denied",
   "app.quickCompact.label": "Quick compact",
   "app.quickCompact.from": "from {title}",
   "app.quickCompact.tokens": "~{n} tokens",

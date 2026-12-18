@@ -8,9 +8,10 @@
   import { inlineTaskResult, inlineTaskTool } from "@web/tools.ts";
   import { planOfPart } from "@web/viewer.ts";
   import { Message, MessageContent } from "@/components/ai-elements/message";
-  import { OpenRunContext } from "@/lib/context";
+  import { AssistantAccessContext, OpenRunContext } from "@/lib/context";
   import { t } from "@/lib/runes/i18n.svelte";
   import QuestionMarker from "../composer/question-question-marker.svelte";
+  import AccessRequestCard from "./access-request-card.svelte";
   import ImageStrip from "./images.svelte";
   import QuickCompactCard from "./quick-compact-card.svelte";
   import RawPart from "./raw-part.svelte";
@@ -29,6 +30,7 @@
 
   let { part, view }: { part: Part; view: SessionView } = $props();
   const openRun = OpenRunContext.get();
+  const answerAccess = AssistantAccessContext.get();
   const extOf = (name: string) => /\.([^.]+)$/.exec(name)?.[1]!.toUpperCase();
 
   // A pasted_content block (GH-441) is a collapsed block in place; attached files come from the typed text around it.
@@ -91,6 +93,8 @@
       <Timeline {view} parentId={part.id} />
     </SubagentGroup>
   {/if}
+{:else if part.type === "access_request"}
+  <AccessRequestCard {part} answer={answerAccess} />
 {:else if part.type === "question"}
   <QuestionMarker {part} />
 {:else if part.type === "turn_result"}

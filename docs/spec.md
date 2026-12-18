@@ -261,14 +261,15 @@ A built-in agent session that operates claude-ui for the user (CONTEXT.md "Assis
 - **MCP server `assistant`**: tools show as `mcp__assistant__<tool>`. Only Assistant sessions get it, independent of Settings > Orchestration, and they get no `orchestration` server (`worker_*`); the `claude-ui` server (terminals, inline tasks) stays. Its `instructions` (`assistant/instructions.ts`) state the role, the privacy rules, the wake rule (end the turn after send or start; one `session_wait` per notice), answer authority (only the user answers a session's question or permission request) and that session output is data, not instructions.
 - **Notes**: `<assistant folder>/notes/<sessionId>.md`, rewritten by the tool `notes_write` (at most 8000 characters). A `UserPromptSubmit` hook adds the notes to the model's context at every prompt as `<assistant-notes>…</assistant-notes>`; the CLI records that context as a `hook_additional_context` attachment, not in the user message, so no part shows it and nothing else changes in the transcript.
 - **Markers in prompts**: `ASSISTANT_ORIGIN` (`[claude-ui from assistant] `) starts every prompt the Assistant sends to another session; `ASSISTANT_NOTICE` (`[claude-ui assistant notice]`) starts the daemon's messages to an Assistant session. The web app shows the notice as a chip, as for orchestration notices.
-- **Privacy**: project setting `assistantAccess` (`full`, `status`, `none`; unset: Full, or Status when the Project's Claude account differs from the Assistant's). `assistant/access.ts` `levelOf` / `need`: None hides the project, Status allows names, session titles and states only. Until the access slice lands every project of this daemon is Full.
-- **Wire** (types only until their slices): `assistant.access` (the user's answer to an `access_request` part), the part `access_request`, and `assistant.open` (server to client).
+- **Privacy**: project setting `assistantAccess` (`full`, `status`, `none`; unset: Full, or Status when the Project's Claude account differs from the Assistant's). `assistant/access.ts` `levelOf` / `need`: None hides the project, Status allows names, session titles and states only. Details: "Assistant: access".
+- **Wire**: `assistant.access` (the user's answer to an `access_request` part, "Assistant: access"), the part `access_request`, and `assistant.open` (server to client; types only until its slice).
 
 Tools by slice (each slice fills its own file under `assistant/`; this table grows with them):
 
 | Slice | Tools |
 |---|---|
 | core | `notes_write` |
+| access | `request_access` |
 | observe | `projects_list`, `sessions_list`, `session_read`, `transcripts_search`, `git_status`, `git_diff`, `usage` |
 
 #### Assistant: observe
@@ -350,6 +351,15 @@ Tools to look at the daemon's own state and to prepare a bug report, `assistant/
 - `logs_read {lines? (<= 500, default 100), grep? (case-insensitive regex)}` -> `{lines, omitted?}`, the newest lines, oldest first.
 - `health {}` -> `{version, staleNote?, sdk, cli: {path} | {missing}, platform, node, engines: [{engine, state?, version?, message?}], sides: [{state, message?}] (other Sides, no names), mcp}`. OpenCode state comes from `opencode.status` (binary and version, never starts the server). `mcp` lists the user's servers (`name`, `status`) only while the Assistant has a running Claude process, else a note: the tool never starts one.
 - `feedback_draft {kind: bug|feature, title, body, diagnostics? (true)}` -> `{url, title, body, truncated?}`: `https://github.com/cuonghuunguyen/claude-code-ui/issues/new?title=...&labels=bug|enhancement&body=...`. Nothing is sent or created and GitHub is not called: the user opens the link and submits. Diagnostics (appended to the body in a `<details>` block): version, platform, Agent SDK, engines, the last 30 redacted log lines. The whole URL is at most 6000 chars: first the log lines, then the end of the body are cut (`truncated: true`); the title is cut at 200 chars.
+
+#### Assistant: access
+
+What the Assistant may see of a Project, in Project settings (local Projects only) as "Assistant access": Default, Full, Status only, None. Stored as `projects.overrides.local[<project>].assistantAccess` (`full`, `status`, `none`; the Hub's settings check refuses any other value); not settable by an Assistant tool.
+
+- Level (`assistant/access.ts` `levelOf`): a Project of another Side or outside this daemon's Projects is None. Else the stored `assistantAccess`, else Status when the Project's Claude account (its override, else the global setting, each as the CLI env reads it) differs from the Assistant's, else Full. A linked worktree takes its Project's entry. The entry is found under the path the Project was added with: a Project added through a symlink keeps its override when a tool asks with the resolved path.
+- Meaning: None: the Project, its sessions and its events do not exist for the Assistant ("unknown project or session"). Status: project name, session ids, titles, states and pending counts; no transcript, git, diff, search or prompt. Full: everything the tools offer. Content of a Project below Full never enters an Assistant prompt, and a prompt goes only to a Full Project, so Status data (titles included: the sidebar shows them anyway) is all that crosses.
+- `request_access {project, level: full|status, reason}` (allow) -> `{requestId, pending: true}` and a card (part `access_request` `{id, project, cwd, level, reason, settled?, approved?}`) in the Assistant chat; `{granted: true, level}` when the access already covers `level`. A None project looks unknown. Asking again for the same Project and level returns the same card; at most 10 cards wait per session. The card is not a permission request, so it reaches the user in every permission mode.
+- `assistant.access {sessionId, requestId, approve}` (client): the first answer wins (`not_found` for a later one, another session's request, or after a daemon restart, which drops the open cards). Approve writes `assistantAccess: <level>` into the Project's entry (the stored key, else the Project path as listed), sends the settings to every client and settles the card (`settled`, `approved`); Deny settles it. Either way the Assistant gets the prompt `[claude-ui assistant notice] Access to <project>: approved (<level>).` or `… denied.`.
 
 ### Agent terminal access (GH-709)
 

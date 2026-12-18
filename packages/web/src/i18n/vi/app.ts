@@ -804,6 +804,13 @@ export default {
   // commands.ts / split.ts / copy-text.ts
   "app.slash.quickCompact": "Tóm tắt phiên này thành phiên mới, không gọi mô hình",
   "app.session.quickCompact": "Nén nhanh",
+  "assistant.access.title": "Trợ lý xin quyền {level} vào {project}",
+  "assistant.access.level.full": "đầy đủ",
+  "assistant.access.level.status": "chỉ trạng thái",
+  "assistant.access.approve": "Cho phép quyền {level}",
+  "assistant.access.deny": "Từ chối",
+  "assistant.access.approved": "Đã cho phép",
+  "assistant.access.denied": "Đã từ chối",
   "app.quickCompact.label": "Nén nhanh",
   "app.quickCompact.from": "từ {title}",
   "app.quickCompact.tokens": "~{n} token",

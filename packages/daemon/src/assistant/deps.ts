@@ -31,6 +31,10 @@ export type AssistantDeps = {
   links: SessionSettingsStore;
   appSettings: ReturnType<typeof createSettings>;
   projects: Projects;
+  /** A Claude account setting as the CLI env takes it (`""` Default, `"cli"`, an account id; an unknown id is Default). */
+  accountKey: (account: string) => string;
+  /** Sends the settings to every client (after the Assistant changed a Project's access). */
+  broadcastSettings: () => void;
   worktreesOf: (cwd: string) => Promise<Worktree[] | undefined>;
   /** The canonical path when inside the allowed roots (or the Assistant folder). */
   allowed: (path: unknown) => string | undefined;

@@ -3,6 +3,7 @@
 import { createDaemonMcp, type DaemonToolCtx } from "../daemon-mcp.ts";
 import { MAX_WAIT_MS } from "../orchestration.ts";
 import { createAccess } from "./access.ts";
+import { requestsOf } from "./access-tools.ts";
 import type { AssistantDeps } from "./deps.ts";
 import { ASSISTANT_INSTRUCTIONS } from "./instructions.ts";
 import { notesContext } from "./notes.ts";
@@ -22,6 +23,7 @@ export function createAssistant(deps: AssistantDeps) {
     session: deps.session,
     groups: [{ id: "assistant", enabled: () => true, instructions: ASSISTANT_INSTRUCTIONS, tools, timeoutMs: MAX_WAIT_MS + 60_000, engines: ["claude"] }],
   });
+  const requests = requestsOf(deps, access);
   const isAssistant = (id: string) => !!deps.links.get(id)?.assistant;
   return {
     dir: deps.assistantDir,
@@ -42,6 +44,8 @@ export function createAssistant(deps: AssistantDeps) {
     toolPolicy: (tool: string, src?: Source) => mcp.toolPolicy(tool, src),
     // Sync undefined for any other server: the caller chains `??` with orchestration's and the daemon server's cards.
     permissionCard: (id: string, tool: string, input: Record<string, unknown>, src?: Source) => (src?.source === "sdk" && src.name === ASSISTANT_SERVER ? mcp.permissionCard(id, tool, input, src) : undefined),
+    /** The user's answer to an `access_request` card of Assistant session `sessionId`. Resolves to an error. */
+    settleAccess: (sessionId: string, requestId: string, approve: boolean) => (isAssistant(sessionId) ? requests.settle(sessionId, requestId, approve) : Promise.resolve({ code: "not_found", message: "Not an Assistant session." })),
     notesContext: (id: string) => (isAssistant(id) ? notesContext(deps.assistantDir, id) : undefined),
   };
 }

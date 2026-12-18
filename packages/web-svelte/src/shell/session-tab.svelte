@@ -69,6 +69,7 @@
   syncing={!!app.conn.syncing[s.id]}
   onStopRun={(subagentId) => request({ type: "session.stopSubagent", sessionId: s.id, subagentId })}
   onBackgroundShell={(toolUseId) => request({ type: "session.backgroundShell", sessionId: s.id, toolUseId })}
+  onAssistantAccess={(requestId, approve) => request({ type: "assistant.access", sessionId: s.id, requestId, approve })}
   canMoveInline={engineOf(s) === "claude"}
   onAllowDenied={capabilitiesOf(s).deniedRetry ? (toolUseId) => request({ type: "session.allowDenied", sessionId: s.id, toolUseId }) : undefined}
   onLocalSettingsFile={() => request({ type: "session.localSettingsFile", sessionId: s.id }).then((r) => (r as { file: string }).file)}

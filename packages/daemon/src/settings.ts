@@ -79,6 +79,8 @@ const overridesOk = (o: unknown): o is ProjectOverrides => {
     // A mode of the daemon's list (SESSION_MODES has no bypassPermissions): the daemon's allow-bypass flag is never an override.
     mode: CHECKS.sessions.defaultMode.valid,
     account: CHECKS.claude.account.valid,
+    // What the Assistant may see of the Project (docs/spec.md "Assistant: access"); unset = Full, or Status when the Project runs on another Claude account.
+    assistantAccess: (v) => v === "full" || v === "status" || v === "none",
   };
   const groups: Record<string, Record<string, (v: unknown) => boolean>> = {
     inlineTask: { model: overrideText(CHECKS.inlineTask.model), openCodeModel: overrideText(CHECKS.inlineTask.openCodeModel) },
