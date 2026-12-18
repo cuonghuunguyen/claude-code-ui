@@ -363,9 +363,12 @@ describe("session search filters", () => {
   it("@ lists the filter names; Enter picks one and lists its values; Enter makes a chip that filters the list", async () => {
     const { rows } = render();
     const input = typeAt("@");
-    await wait();
     const options = () => [...document.querySelectorAll('[data-testid="search-suggestion"]')].map(txt);
-    expect(options()[0]).toContain("@project");
+    // The suggestion logic is a lazy chunk (dynamic import): its load time is not bounded by a fixed number of ticks.
+    await vi.waitFor(() => {
+      flushSync();
+      expect(options()[0]).toContain("@project");
+    });
     for (let i = 0; i < 5 && !options().some((o) => o?.startsWith("@status")); i++) key(input, "ArrowDown");
     typeAt("@project=");
     await wait();
