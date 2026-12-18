@@ -73,6 +73,7 @@ import { createOrchestration, SERVER as ORCHESTRATION_SERVER, type Orchestration
 import { createDaemonMcp, DAEMON_SERVER, ToolError } from "./daemon-mcp.ts";
 import { createAssistant } from "./assistant/index.ts";
 import { cliLoggedIn } from "./assistant/help.ts";
+import { acquireLogBuffer } from "./log-buffer.ts";
 import { createAgentTerminals, terminalPort } from "./agent-terminals.ts";
 import { createForkGroups } from "./fork-guidance.ts";
 import { createInlineTask } from "./inline-task.ts";
@@ -333,6 +334,8 @@ export function createDaemon(opts: {
   /** Update checks and installs (update.ts); none: no update_available, update.* fail. Checks start with the daemon. */
   update?: Omit<Parameters<typeof createUpdater>[0], "busy" | "broadcast">;
 }) {
+  /** The last console lines, for the Assistant's logs_read and feedback_draft; released when the server closes. */
+  const logBuffer = acquireLogBuffer();
   const hostnames = new Set([...LOCAL_HOSTNAMES, ...(opts.hostnames ?? [])]);
   const logEpoch = randomUUID();
   const daemonId = opts.daemonId ?? randomUUID();
@@ -1811,6 +1814,8 @@ export function createDaemon(opts: {
     buildInfo: opts.buildInfo,
     transcripts,
     transcriptFileOf: (id, cwd) => transcriptFile(projectsDir, transcriptCwd(id, cwd), id),
+    logs: logBuffer,
+    secretValues: () => [opts.token, ...secrets.values()],
   });
   /** Requests only one Engine answers, by message type. */
   const engineRequests = new Map<string, EngineRequest>(catalogues.all.flatMap((c) => Object.entries(c.requests ?? {}) as [string, EngineRequest][]));
@@ -2874,7 +2879,7 @@ export function createDaemon(opts: {
       .catch((e) => console.error("uploads: sweep failed:", e));
   const firstSweep = sweepMs > 0 ? setTimeout(() => void sweepUploads(), opts.uploadSweepFirstMs ?? 60_000).unref() : undefined;
   const sweeper = sweepMs > 0 ? setInterval(() => void sweepUploads(), sweepMs).unref() : undefined;
-  http.on("close", () => (clearInterval(sleepTimer), addons?.close(), backReminders?.stop(), opts.keepAwake?.close(), orchestration.shutdown(), assistant.shutdown(), [...mcpRoutes.keys()].forEach(dropMcp), void Promise.all(catalogues.all.map((c) => c.close())), clearInterval(reaper), clearInterval(asideSweeper), clearTimeout(firstSweep), clearInterval(sweeper), perfMon.close(), warmCommit.stop()));
+  http.on("close", () => (clearInterval(sleepTimer), addons?.close(), backReminders?.stop(), opts.keepAwake?.close(), orchestration.shutdown(), assistant.shutdown(), [...mcpRoutes.keys()].forEach(dropMcp), void Promise.all(catalogues.all.map((c) => c.close())), clearInterval(reaper), clearInterval(asideSweeper), clearTimeout(firstSweep), clearInterval(sweeper), perfMon.close(), warmCommit.stop(), logBuffer.release()));
   // transcriptCaches: sessions whose parsed transcript the daemon holds (tests). orchestration: its tools (tests).
   return Object.assign(http, {
     accept,

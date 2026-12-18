@@ -13,6 +13,7 @@ import type { createAddons } from "../addons.ts";
 import type { Sides } from "../sides.ts";
 import type { PlanTracker } from "../plan-usage.ts";
 import type { listSessions } from "@anthropic-ai/claude-agent-sdk";
+import type { LogBuffer } from "../log-buffer.ts";
 
 export type AssistantDeps = {
   /** `<config dir>/assistant`: the cwd of every Assistant session. */
@@ -66,4 +67,8 @@ export type AssistantDeps = {
   transcripts: () => ReturnType<typeof listSessions>;
   /** The transcript file of session `id` whose transcript says cwd `cwd`. */
   transcriptFileOf: (id: string, cwd: string) => string;
+  /** The daemon's last console lines (debug slice: logs_read, feedback_draft). */
+  logs: Pick<LogBuffer, "lines">;
+  /** Every secret this daemon holds (token, Jira and account tokens): never shown, whatever a log line says. */
+  secretValues: () => string[];
 };
