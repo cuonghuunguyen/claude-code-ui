@@ -21,7 +21,7 @@ claude-code-ui runs a small local server (the **daemon**) on your computer. You 
 4. Click **Open project** and pick a folder. To start from nothing, use **New project…** or **Clone repository…** in the project chip of the New session tab (see [Projects](../features/projects#new-project-and-clone)).
 5. Type a prompt and press <kbd>Enter</kbd>.
 
-Then add the launcher: **Settings › Launcher › Launcher shortcut** puts Claude UI in the Start menu (Windows), Applications (macOS) or the app menu (Linux). A click opens claude-ui in the browser when it runs, else starts it in a terminal window. See [Settings › Launcher](../reference/settings#launcher).
+Then add the launcher: **Settings › Launcher › Launcher shortcut** (or run `claude-ui launcher install`) puts Claude UI in the Start menu (Windows), Applications (macOS) or the app menu (Linux). A click opens claude-ui in the browser when it runs, else starts it in a terminal window. See [Settings › Launcher](../reference/settings#launcher).
 
 A short **guided tour** shows you around the first time. Skip it, or restart it later in **Settings › Help & diagnostics › Guide**.
 

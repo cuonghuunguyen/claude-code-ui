@@ -35,7 +35,9 @@ Run `claude-ui open`. It opens the web UI in the user's browser and pairs that b
 
 ## 5. Tell the user
 
+Run `claude-ui launcher install`. It adds Claude UI to the Start menu (Windows), Applications (macOS) or the app menu (Linux); exit 0 means done. If it exits 1, give the user its message and the manual path: **Settings › Launcher › Launcher shortcut**.
+
 - Open a project with **Open project**, then type a prompt.
-- Add the launcher: **Settings › Launcher › Launcher shortcut** puts Claude UI in the Start menu (Windows), Applications (macOS) or the app menu (Linux). A click opens it in the browser when it runs, else starts it. No terminal needed after that.
+- Claude UI is now in the Start menu (Windows), Applications (macOS) or the app menu (Linux). A click opens it in the browser when it runs, else starts it. No terminal needed after that.
 - Phone access: start it with `claude-ui --tailscale`.
 - Docs: https://claudecodeui.cuonghuunguyen.app/ · Troubleshooting: https://claudecodeui.cuonghuunguyen.app/reference/troubleshooting

@@ -13,11 +13,11 @@ const vi = computed(() => lang.value.startsWith("vi"));
     <pre><code><span class="p">$</span> npm install -g claude-code-ui
 <span class="p">$</span> claude-ui</code></pre>
     <p v-if="vi">
-      Mở liên kết được in ra. Sau đó bật <b>Cài đặt › Trình khởi chạy › Lối tắt khởi chạy</b> để mở từ menu Start / Applications, không cần terminal.
+      Mở liên kết được in ra. Sau đó bật <b>Cài đặt › Trình khởi chạy › Lối tắt khởi chạy</b> (hoặc chạy <code>claude-ui launcher install</code>) để mở từ menu Start / Applications, không cần terminal.
       <a :href="withBase('/vi/guide/install')">Chi tiết</a>
     </p>
     <p v-else>
-      Open the printed link. Then turn on <b>Settings › Launcher › Launcher shortcut</b> to start it from the Start menu or Applications, no terminal needed.
+      Open the printed link. Then turn on <b>Settings › Launcher › Launcher shortcut</b> (or run <code>claude-ui launcher install</code>) to start it from the Start menu or Applications, no terminal needed.
       <a :href="withBase('/guide/install')">Details</a>
     </p>
   </div>

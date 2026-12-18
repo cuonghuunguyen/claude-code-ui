@@ -44,7 +44,7 @@ You need Node.js 22+ and Claude Code logged in (`claude login`).
    claude-ui
    ```
 2. It prints a link and a QR code. Open the link.
-3. Add the launcher: **Settings › Launcher › Launcher shortcut** puts Claude UI in the Start menu (Windows), Applications (macOS) or the app menu (Linux). Next time, start it from there, no terminal needed.
+3. Add the launcher: **Settings › Launcher › Launcher shortcut** (or run `claude-ui launcher install`) puts Claude UI in the Start menu (Windows), Applications (macOS) or the app menu (Linux). Next time, start it from there, no terminal needed.
 
 Just trying it? `npx claude-code-ui` runs it without installing. [More details](/guide/install).
 

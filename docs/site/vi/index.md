@@ -44,7 +44,7 @@ Bạn cần Node.js 22+ và Claude Code đã đăng nhập (`claude login`).
    claude-ui
    ```
 2. Lệnh in ra một liên kết và mã QR. Mở liên kết.
-3. Thêm trình khởi chạy: **Cài đặt › Trình khởi chạy › Lối tắt khởi chạy** đưa Claude UI vào menu Start (Windows), Applications (macOS) hoặc menu ứng dụng (Linux). Lần sau mở từ đó, không cần terminal.
+3. Thêm trình khởi chạy: **Cài đặt › Trình khởi chạy › Lối tắt khởi chạy** (hoặc chạy `claude-ui launcher install`) đưa Claude UI vào menu Start (Windows), Applications (macOS) hoặc menu ứng dụng (Linux). Lần sau mở từ đó, không cần terminal.
 
 Chỉ muốn thử? `npx claude-code-ui` chạy mà không cần cài. [Chi tiết hơn](/vi/guide/install).
 

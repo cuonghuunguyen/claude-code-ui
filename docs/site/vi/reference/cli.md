@@ -31,6 +31,18 @@ Mã thoát: `0` thành công, `1` daemon từ chối (ví dụ session id không
 
 Sau `claude-ui update`, lệnh `claude-ui` toàn cục vẫn là bản cũ: chạy `npm i -g claude-code-ui` để có launcher mới. Launcher cũ coi một lệnh thất bại trong vòng 10 giây (ví dụ `status` khi không có daemon chạy) là bản mới bị lỗi.
 
+### Lối tắt khởi chạy {#launcher-shortcut}
+
+Các lệnh này chạy được khi không có daemon.
+
+| Lệnh | Chức năng |
+| --- | --- |
+| `launcher install` | Thêm Claude UI vào menu Start (Windows), Applications (macOS) hoặc menu ứng dụng (Linux). Giống bật Cài đặt › Trình khởi chạy › Lối tắt khởi chạy |
+| `launcher uninstall` | Gỡ lối tắt. Mục trùng tên do claude-ui không tạo sẽ không bao giờ bị thay hoặc xóa |
+| `launcher status` | Đã cài hay chưa, và ở đâu |
+
+`--json` in `{"installed", "path"}`. Mã thoát: `0` thành công, `1` thất bại (thông báo trên stderr; cũng khi hệ thống không được hỗ trợ), `2` dùng sai.
+
 Chưa có: `new`, `send`, `tail`, `interrupt`, `doctor`, `logs`, `stop` (tên được giữ chỗ). Không thể truy cập daemon trên Windows từ WSL; hãy chạy `claude-ui` trong PowerShell.
 
 ## Cờ {#flags}
