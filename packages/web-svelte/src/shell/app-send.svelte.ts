@@ -206,6 +206,8 @@ export function createSend(app: App): SendSlice {
           if (r?.local || r?.cold) optimistic = dropPending(optimistic, id, key);
           // A Quick compact in place ran first, or was refused: the prompt went out either way.
           const c = r?.compacted;
+          // A resend deduped by the daemon (same `once` key as the lost first send): its echo belongs to the first send and is already in the view, so this bubble would stay pending forever.
+          if (lost && once === lost.once) optimistic = dropPending(optimistic, id, key);
           lostCold.delete(id);
           if (c) app.ui.setToast("skipped" in c ? t("app.coldCache.skipped", { reason: reasonText(c.skipped) }) : t("app.coldCache.compacted", { tokens: c.tokens }));
           else if (wait?.toast) app.ui.closeToast();

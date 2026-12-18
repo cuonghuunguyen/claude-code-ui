@@ -335,6 +335,26 @@ describe("later prompts", () => {
     expect(p[2]!.once).not.toBe(p[0]!.once);
   });
 
+  it("cold-cache check: a resend deduped after the first send finished leaves no pending bubble", { tags: ["regression"] }, async () => {
+    let n = 0;
+    replies["session.prompt"] = () => (++n === 1 ? Promise.reject(new Error("disconnected")) : Promise.resolve({}));
+    await open();
+    await type("after the pause");
+    await enter();
+    await settle();
+    emit({ type: "event", sessionId: OLD, seq: 1, part: { type: "user_text", id: "u1", text: "after the pause", images: [] } });
+    emit({ type: "event", sessionId: OLD, seq: 2, part: { type: "session_state", id: "st", state: "running" } });
+    emit({ type: "event", sessionId: OLD, seq: 3, part: { type: "turn_result", id: "r1", durationMs: 1, usage: {}, isError: false } });
+    emit({ type: "event", sessionId: OLD, seq: 4, part: { type: "session_state", id: "st", state: "idle" } });
+    await settle();
+    await enter();
+    await settle();
+    const p = sent.filter((m) => m.type === "session.prompt");
+    expect(p[1]!.once).toBe(p[0]!.once);
+    expect(visible('[data-testid="user-message"]')).toHaveLength(1);
+    expect(visible('[data-testid="user-message"][data-pending]')).toHaveLength(0);
+  });
+
   it("the same text sent twice shows two bubbles until both echoes arrive", async () => {
     replies["session.prompt"] = () => new Promise(() => {});
     await open();
