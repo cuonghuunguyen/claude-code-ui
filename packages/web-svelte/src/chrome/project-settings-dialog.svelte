@@ -223,23 +223,23 @@
             />
           {/snippet}
         </Row>
-        <Row {ui} id="project-assistant-access" label={t("projectSettings.assistantAccess.label")} hint={t("projectSettings.assistantAccess.hint")} set={o.assistantAccess !== undefined} reset={{ assistantAccess: undefined }}>
-          {#snippet children(p)}
-            <Switch
-              on={o.assistantAccess === "full"}
-              label={t("projectSettings.assistantAccess.label")}
-              held={ui.busy}
-              describedBy={p.describedBy}
-              testId="project-assistant-access-switch"
-              text={t(o.assistantAccess === "full" ? "projectSettings.assistantAccess.full" : "projectSettings.assistantAccess.none")}
-              title={t(o.assistantAccess === "full" ? "projectSettings.assistantAccess.switchOff" : "projectSettings.assistantAccess.switchOn")}
-              onToggle={(on) => ui.save("project-assistant-access", { assistantAccess: on ? "full" : undefined })}
-            />
-          {/snippet}
-        </Row>
       {:else}
         <p class="border-t py-2 text-muted-foreground text-xs" data-testid="project-account-side">{t("projectSettings.account.side")}</p>
       {/if}
+      <Row {ui} id="project-assistant-access" label={t("projectSettings.assistantAccess.label")} hint={t("projectSettings.assistantAccess.hint")} set={o.assistantAccess !== undefined} reset={{ assistantAccess: undefined }}>
+        {#snippet children(p)}
+          <Switch
+            on={o.assistantAccess === "full"}
+            label={t("projectSettings.assistantAccess.label")}
+            held={ui.busy}
+            describedBy={p.describedBy}
+            testId="project-assistant-access-switch"
+            text={t(o.assistantAccess === "full" ? "projectSettings.assistantAccess.full" : "projectSettings.assistantAccess.none")}
+            title={t(o.assistantAccess === "full" ? "projectSettings.assistantAccess.switchOff" : "projectSettings.assistantAccess.switchOn")}
+            onToggle={(on) => ui.save("project-assistant-access", { assistantAccess: on ? "full" : undefined })}
+          />
+        {/snippet}
+      </Row>
     </Section>
     <Section id="inline" title={t("projectSettings.group.inline")}>
       <Row {ui} id="project-inline-model" label={t("projectSettings.inlineModel.label")} hint={t("projectSettings.inlineModel.hint")} set={o.inlineTask?.model !== undefined} reset={{ inlineTask: { model: undefined } }}>

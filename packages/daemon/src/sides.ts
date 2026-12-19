@@ -672,6 +672,7 @@ export function createSides(opts: {
   const changed = () => changeListeners.forEach((l) => l());
   const runningListeners = new Set<() => void>();
   let nextConn = 1;
+  let nextCall = 0;
   /** Sides with "Start with Claude UI" on: they start again with the next daemon start (a saved ID not seen yet stays saved). */
   const saved = new Map((opts.saved ?? []).map((e) => [e.id, e]));
   const persist = () => opts.save?.([...saved.values()]);
@@ -1326,6 +1327,27 @@ export function createSides(opts: {
     sshAvailable: !!opts.addSshHost,
     posixLocal: !!opts.posixLocal,
     open,
+    /** One request to a ready Side on its own short connection (the Assistant's cross-side tools): its reply or error; `side_not_ready` when it is not ready, `side_timeout` after `timeoutMs`. Never rejects. */
+    call(id: string, msg: ClientMessage, timeoutMs = LOOKUP_TIMEOUT_MS): Promise<ServerMessage> {
+      const label = sides.get(id)?.label ?? id;
+      const fail = (code: string, message: string): ServerMessage => ({ type: "error", reqId: msg.reqId, code, message }) as ServerMessage;
+      const reqId = `hub-call:${++nextCall}`;
+      return new Promise((resolve) => {
+        let timer: NodeJS.Timeout | undefined;
+        let conn: Conn | undefined;
+        const done = (m: ServerMessage) => {
+          clearTimeout(timer);
+          conn?.close();
+          resolve(m);
+        };
+        conn = open(id, (m) => {
+          if ((m as { reqId?: string }).reqId === reqId) done({ ...m, reqId: msg.reqId } as ServerMessage);
+        });
+        if (!conn) return resolve(fail("side_not_ready", `${label} is not running`));
+        timer = setTimeout(() => done(fail("side_timeout", `${label} did not answer in ${timeoutMs} ms`)), timeoutMs);
+        conn.send({ ...msg, reqId } as ClientMessage);
+      });
+    },
     learn,
     requestSide,
     noteRequest,
@@ -1385,6 +1407,17 @@ type Router = { attach(id: string): void; detach(id: string): void };
 type LocalCall = (msg: ClientMessage) => Promise<ServerMessage>;
 
 type ListLike = { engines?: unknown[]; sessions: { id: string; cwd: string; lastActivity: number }[]; projects: string[]; recentProjects: { cwd: string; lastActivity: number }[]; worktrees?: Record<string, { path: string }[]>; origins?: Record<string, string> };
+
+/** Session IDs a side has, through `ask` (one request to that side): `session.ids`; an older side without it: the IDs of its list (added projects only). None on error or timeout. */
+export async function sessionIdsOf(ask: (msg: ClientMessage, timeoutMs: number) => Promise<ServerMessage>, timeoutMs: number): Promise<Set<string>> {
+  const a = await ask({ type: "session.ids", reqId: "" } as ClientMessage, timeoutMs);
+  const r = a.type === "reply" ? (a.result as { ids?: unknown } | null) : undefined;
+  if (Array.isArray(r?.ids)) return new Set(r.ids.filter((x): x is string => typeof x === "string"));
+  if (a.type !== "error" || a.code !== "unknown_type") return new Set();
+  const l = await ask({ type: "session.list", reqId: "" } as ClientMessage, timeoutMs);
+  const rows = l.type === "reply" ? (l.result as ListLike | null)?.sessions : undefined;
+  return new Set(Array.isArray(rows) ? rows.flatMap((x) => (typeof x?.id === "string" ? [x.id] : [])) : []);
+}
 
 /**
  * Per browser connection: forwards each request to its side and merges the answers that span sides. `local` handles a
@@ -1603,17 +1636,8 @@ export function createRouter(opts: {
     }
     return out;
   }
-  /** Session IDs side `id` has: `session.ids`; an older side without it: the IDs of its list (added projects only). None on error or timeout. */
-  async function idsOf(id: string): Promise<Set<string>> {
-    const t = opts.lookupTimeoutMs ?? LOOKUP_TIMEOUT_MS;
-    const a = await sideCall(id, { type: "session.ids", reqId: "" } as ClientMessage, t);
-    const r = a.type === "reply" ? (a.result as { ids?: unknown } | null) : undefined;
-    if (Array.isArray(r?.ids)) return new Set(r.ids.filter((x): x is string => typeof x === "string"));
-    if (a.type !== "error" || a.code !== "unknown_type") return new Set();
-    const l = await sideCall(id, { type: "session.list", reqId: "" } as ClientMessage, t);
-    const rows = l.type === "reply" ? (l.result as ListLike | null)?.sessions : undefined;
-    return new Set(Array.isArray(rows) ? rows.flatMap((x) => (typeof x?.id === "string" ? [x.id] : [])) : []);
-  }
+  /** Session IDs side `id` has (see `sessionIdsOf`). */
+  const idsOf = (id: string) => sessionIdsOf((m, t) => sideCall(id, m, t), opts.lookupTimeoutMs ?? LOOKUP_TIMEOUT_MS);
   let round: Promise<Map<string, Set<string>>> | undefined;
   /** Every side's session IDs; one round at a time, shared by concurrent lookups. */
   const idsRound = () => (round ??= Promise.all([...conns.keys()].map(async (id) => [id, await idsOf(id)] as const)).then((e) => new Map(e)).finally(() => (round = undefined)));

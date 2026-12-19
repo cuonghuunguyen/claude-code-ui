@@ -806,6 +806,7 @@ export default {
   "app.slash.quickCompact": "Digest this session into a new one, no model call",
   "app.session.quickCompact": "Quick compact",
   "assistant.access.title": "The Assistant asks for access to {project}",
+  "assistant.access.titleSide": "The Assistant asks for access to {project} on {side}",
   "assistant.access.approve": "Approve",
   "assistant.access.deny": "Deny",
   "assistant.access.approved": "Approved",

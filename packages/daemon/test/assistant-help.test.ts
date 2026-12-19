@@ -29,23 +29,32 @@ afterAll(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-function setup(o: { projects?: string[]; located?: boolean; sides?: unknown[]; openCode?: unknown; account?: Partial<ReturnType<AssistantDeps["claudeAccount"]>> } = {}) {
+const SSH = { id: "ssh:example-host", label: "SSH: example-host", state: "ready" };
+const WSL = { id: "wsl:dev", label: "WSL: dev", state: "ready" };
+
+function setup(o: { projects?: string[]; located?: boolean | ((id: string) => boolean); sides?: unknown[]; sideIds?: Record<string, string[] | "silent" | "old">; known?: Record<string, string>; contested?: string[]; openCode?: unknown; account?: Partial<ReturnType<AssistantDeps["claudeAccount"]>> } = {}) {
   const broadcast = vi.fn<(m: ServerMessage) => void>();
+  const sideCall = vi.fn(async (id: string, m: { type: string; reqId: string }) => {
+    const v = o.sideIds?.[id];
+    if (v === "silent" || v === undefined) return { type: "error", reqId: m.reqId, code: "side_timeout", message: "x" };
+    if (v === "old") return m.type === "session.ids" ? { type: "error", reqId: m.reqId, code: "unknown_type", message: "x" } : { type: "reply", reqId: m.reqId, result: { sessions: [{ id: "side-1" }], projects: [], recentProjects: [] } };
+    return { type: "reply", reqId: m.reqId, result: { ids: v } };
+  });
   const deps = {
     assistantDir: join(root, "assistant"),
     list: async () => ({ projects: o.projects ?? [proj, SECRET], sessions: [], worktrees: {}, recentProjects: [], permissionModes: [] }),
-    locate: async (id: string) => (o.located === false ? undefined : { cwd: id === "s-secret" ? SECRET : proj }),
+    locate: async (id: string) => ((typeof o.located === "function" ? !o.located(id) : o.located === false) ? undefined : { cwd: id === "s-secret" ? SECRET : proj }),
     real: (p: string) => p,
     sideOf: () => undefined,
     broadcast,
     clients: () => 2,
     claudeAccount: () => ({ kind: "default", envToken: false, cliLogin: true, ...o.account }),
-    sides: { list: () => o.sides ?? [] },
+    sides: { list: () => o.sides ?? [], sessionSide: new Map(Object.entries(o.known ?? {})), contested: new Set(o.contested ?? []), call: sideCall },
     catalogues: { all: o.openCode === undefined ? [] : [{ requests: { "opencode.status": async (_m: unknown, reply: (r: unknown) => void) => reply(o.openCode) } }] },
   } as unknown as AssistantDeps;
   const tools = helpTools(deps, {} as never);
   const call = (name: string, args: Record<string, unknown> = {}) => tools.find((t) => t.name === name)!.run({ sessionId: "me", cwd: deps.assistantDir } as DaemonToolCtx, args) as Promise<any>;
-  return { call, broadcast };
+  return { call, broadcast, sideCall };
 }
 
 describe("help_topics / help_read", () => {
@@ -119,6 +128,49 @@ describe("ui_open", () => {
     const { call, broadcast } = setup({ located: false });
     await expect(call("ui_open", { target: { kind: "session", sessionId: "gone" } })).rejects.toThrow("unknown project or session");
     expect(broadcast).not.toHaveBeenCalled();
+  });
+  const open = (call: (n: string, a?: Record<string, unknown>) => Promise<any>, sessionId: string) => call("ui_open", { target: { kind: "session", sessionId } });
+  it("opens a Side session by its bare or Side-prefixed id: the clients get the bare id, the reply names only the Side", async () => {
+    for (const extra of [{ sideIds: { [SSH.id]: ["side-1"], [WSL.id]: [] } }, { known: { "side-1": SSH.id } }]) {
+      const { call, broadcast, sideCall } = setup({ located: false, sides: [SSH, WSL], ...extra });
+      for (const sessionId of ["side-1", "ssh:example-host:side-1", "SSH: example-host:side-1", "example-host:side-1", "SSH: EXAMPLE-HOST: side-1"]) {
+        expect(await open(call, sessionId)).toEqual({ opened: 2, side: "SSH: example-host" });
+        expect(broadcast).toHaveBeenLastCalledWith({ type: "assistant.open", target: { kind: "session", sessionId: "side-1" } });
+      }
+      if (extra.known) expect(sideCall).not.toHaveBeenCalled();
+    }
+  });
+  it("a name shared by two Sides tries both: the session is found on the second", { tags: ["regression"] }, async () => {
+    const SSH_DEV = { id: "ssh:dev", label: "SSH: dev", state: "ready" };
+    const { call, broadcast } = setup({ located: false, sides: [SSH_DEV, WSL], sideIds: { [SSH_DEV.id]: [], [WSL.id]: ["side-1"] } });
+    expect(await open(call, "dev:side-1")).toEqual({ opened: 2, side: "WSL: dev" });
+    expect(broadcast).toHaveBeenLastCalledWith({ type: "assistant.open", target: { kind: "session", sessionId: "side-1" } });
+    expect(await open(call, "wsl:dev:side-1")).toEqual({ opened: 2, side: "WSL: dev" });
+    await expect(open(call, "ssh:dev:side-1")).rejects.toThrow("unknown project or session");
+  });
+  it("an unknown id stays unknown with or without a prefix, and nothing is broadcast", async () => {
+    const { call, broadcast } = setup({ located: (id) => id === "loc-1", sides: [SSH, WSL], sideIds: { [SSH.id]: ["side-1"], [WSL.id]: [] } });
+    for (const id of ["nope", "ssh:example-host:nope", "ssh:example-host:", "wsl:dev:side-1", "ssh:example-host:loc-1"]) await expect(open(call, id)).rejects.toThrow("unknown project or session");
+    const silent = setup({ located: false, sides: [SSH], sideIds: { [SSH.id]: "silent" } });
+    await expect(open(silent.call, "side-1")).rejects.toThrow("unknown project or session");
+    expect(broadcast).not.toHaveBeenCalled();
+    expect(silent.broadcast).not.toHaveBeenCalled();
+  });
+  it("a Side that is not running is named", async () => {
+    const off = { ...SSH, state: "off" };
+    await expect(open(setup({ located: false, sides: [off] }).call, "ssh:example-host:side-1")).rejects.toThrow(/SSH: example-host is not running/);
+    await expect(open(setup({ located: false, sides: [off], known: { "side-1": SSH.id } }).call, "side-1")).rejects.toThrow(/SSH: example-host is not running/);
+  });
+  it("an id two Sides have is refused", async () => {
+    for (const o of [{ sideIds: { [SSH.id]: ["side-1"], [WSL.id]: ["side-1"] } }, { contested: ["side-1"] }]) {
+      const { call, broadcast } = setup({ located: false, sides: [SSH, WSL], ...o });
+      await expect(open(call, "side-1")).rejects.toThrow(/More than one Side/);
+      expect(broadcast).not.toHaveBeenCalled();
+    }
+  });
+  it("an older Side without session.ids is asked for its list", async () => {
+    const { call } = setup({ located: false, sides: [SSH], sideIds: { [SSH.id]: "old" } });
+    expect(await open(call, "side-1")).toEqual({ opened: 2, side: "SSH: example-host" });
   });
 });
 

@@ -428,19 +428,19 @@ it("projects.overrides: one invalid stored entry is dropped, the others stay", (
   expect(checkPatch(sideSettings(stored, "ssh:box"))).toBeUndefined();
 });
 
-it("sideSettings: a Side gets only its own project overrides as local, never the Claude account or another Side's entries (contract)", () => {
+it("sideSettings: a Side gets only its own project overrides as local, never the Claude account, the Assistant access or another Side's entries (contract)", () => {
   const s = parseSettings({
     projects: {
       overrides: {
         local: { "/hub": { mode: "plan", account: "hub-token" } },
-        "ssh:box": { "/box": { mode: "acceptEdits", account: "hub-token", history: { enabled: false } }, "/only-account": { account: "cli" } },
+        "ssh:box": { "/box": { mode: "acceptEdits", account: "hub-token", assistantAccess: "full", history: { enabled: false } }, "/only-account": { account: "cli" }, "/only-access": { assistantAccess: "full" } },
         "wsl:Ubuntu": { "/wsl": { engine: "opencode" } },
       },
     },
   });
   const patch = sideSettings(s, "ssh:box") as { projects: unknown; claude?: unknown };
   expect(patch.projects).toEqual({ overrides: { local: { "/box": { mode: "acceptEdits", history: { enabled: false } } } } });
-  expect(JSON.stringify(patch)).not.toMatch(/hub-token|"\/hub"|\/wsl|\/only-account/);
+  expect(JSON.stringify(patch)).not.toMatch(/hub-token|"\/hub"|\/wsl|\/only-account|\/only-access|assistantAccess/);
   expect(patch.claude).toBeUndefined();
   expect(sideSettings(s, "docker:none")).toMatchObject({ projects: { overrides: {} } });
   expect(checkPatch(patch)).toBeUndefined();

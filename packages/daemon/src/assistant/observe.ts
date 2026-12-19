@@ -9,6 +9,7 @@ import { ToolError } from "../daemon-mcp.ts";
 import { gitAheadBehind, gitDiff, gitPatch, gitStatus, pinScope } from "../git.ts";
 import { ORCHESTRATION_LIMITS, waitingForUser } from "../orchestration.ts";
 import { MAX_READ, PAGE, cut, partText, replay } from "../session-text.ts";
+import { sideScopeOf } from "./side-scope.ts";
 import type { AssistantTool, AssistantToolSet } from "./tools.ts";
 
 const UNKNOWN = "unknown project or session";
@@ -102,7 +103,7 @@ export const observeTools: AssistantToolSet = (deps, access) => {
   const tools: AssistantTool[] = [
     {
       name: "projects_list",
-      description: "List the user's Projects (folders they added) of this computer, each with `access` true or false. A project you have access to shows its linked worktrees and how many sessions run, wait for the user or are idle; any other shows its name and path only: call request_access before you use it.",
+      description: "List the user's Projects (folders they added) of this computer and of its connected Sides (WSL, Docker, SSH: `side` names the Side), each with `access` true or false; `unreachable` names Sides that did not answer. A project you have access to shows its linked worktrees and how many sessions run, wait for the user or are idle; any other shows its name and path only: call request_access before you use it.",
       shape: {},
       permission: "allow",
       run: async () => {
@@ -118,13 +119,28 @@ export const observeTools: AssistantToolSet = (deps, access) => {
           else c.idle++;
           count.set(scope.project.path, c);
         }
-        return {
-          projects: m.projects.map((p) => {
-            if (m.levelOf(p.path) !== "full") return { project: p.name, path: p.path, access: false };
-            const sessions = count.get(p.path) ?? { running: 0, needsInput: 0, idle: 0 };
-            return { project: p.name, path: p.path, access: true, worktrees: p.worktrees, sessions };
-          }),
-        };
+        const lists = await sideScopeOf(deps).sideLists();
+        const local = m.projects.map((p) => {
+          if (m.levelOf(p.path) !== "full") return { project: p.name, path: p.path, access: false };
+          const sessions = count.get(p.path) ?? { running: 0, needsInput: 0, idle: 0 };
+          return { project: p.name, path: p.path, access: true, worktrees: p.worktrees, sessions };
+        });
+        const onSide = lists.projects.map((p) => {
+          if (access.sideLevelOf(p.sideId, p.path) !== "full") return { project: p.name, path: p.path, side: p.side, access: false };
+          // A session belongs to the longest Project or worktree of its Side that holds its cwd (a nested Project keeps its own).
+          const sessions = { running: 0, needsInput: 0, idle: 0, error: 0 };
+          for (const s of lists.sessions) {
+            if (s.sideId !== p.sideId) continue;
+            const owner = lists.projects.filter((q) => q.sideId === p.sideId).flatMap((q) => [q.path, ...q.worktrees.map((w) => w.path)].filter((d) => within(d, s.cwd)).map((d) => ({ q, len: d.length }))).sort((x, y) => y.len - x.len)[0]?.q;
+            if (owner !== p) continue;
+            if (s.state === "running") sessions.running++;
+            else if (s.state === "needs_input") sessions.needsInput++;
+            else if (s.state === "error") sessions.error++;
+            else sessions.idle++;
+          }
+          return { project: p.name, path: p.path, side: p.side, access: true, worktrees: p.worktrees, sessions: { running: sessions.running, needsInput: sessions.needsInput, idle: sessions.idle, ...(sessions.error && { error: sessions.error }) } };
+        });
+        return { projects: [...local, ...onSide], ...(lists.unreachable.length && { unreachable: lists.unreachable }) };
       },
     },
     {

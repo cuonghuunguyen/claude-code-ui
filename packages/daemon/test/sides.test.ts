@@ -1193,6 +1193,31 @@ function scriptedSide(answer: (m: { type: string }) => unknown): SideProcess {
   return { stdin, stdout, stderr: new PassThrough(), kill: () => {}, on: (e, l) => exit.on(e, l) };
 }
 
+/** A side that is ready and never answers a request. */
+function silentSide(): SideProcess {
+  const stdout = new PassThrough();
+  stdout.write(JSON.stringify({ ready: true, schema: [1, 1], version: "1.0.0" }) + "\n");
+  return { stdin: new PassThrough(), stdout, stderr: new PassThrough(), kill: () => {}, on: () => {} };
+}
+
+describe("call", () => {
+  it("answers one request of a ready side on its own connection", async () => {
+    const result = { projects: ["/y"], sessions: [], recentProjects: [] };
+    const s = createSides({ targets: [wslSide("Ubuntu")], discoverMs: 0, discover: async () => [], spawn: () => scriptedSide((m) => (m.type === "session.list" ? result : {})) });
+    await s.refresh();
+    await s.start("wsl:Ubuntu");
+    expect(await s.call("wsl:Ubuntu", { type: "session.list", reqId: "r" } as never)).toEqual({ type: "reply", reqId: "r", result });
+  });
+
+  it("a side that is not ready answers side_not_ready; one that stays silent answers side_timeout", async () => {
+    const s = createSides({ targets: [wslSide("Ubuntu")], discoverMs: 0, discover: async () => [], spawn: () => silentSide() });
+    await s.refresh();
+    expect(await s.call("wsl:Ubuntu", { type: "session.list", reqId: "r" } as never)).toMatchObject({ type: "error", reqId: "r", code: "side_not_ready" });
+    await s.start("wsl:Ubuntu");
+    expect(await s.call("wsl:Ubuntu", { type: "session.list", reqId: "r" } as never, 50)).toMatchObject({ type: "error", reqId: "r", code: "side_timeout" });
+  });
+});
+
 describe("local cwds on a POSIX hub", () => {
   const hostCwd = "/work/host";
   const list = (cwd: string) => ({ sessions: [{ id: "s1", cwd, lastActivity: 1 }], projects: [cwd], recentProjects: [] });

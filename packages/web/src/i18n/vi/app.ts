@@ -808,6 +808,7 @@ export default {
   "app.slash.quickCompact": "Tóm tắt phiên này thành phiên mới, không gọi mô hình",
   "app.session.quickCompact": "Nén nhanh",
   "assistant.access.title": "Trợ lý xin quyền truy cập {project}",
+  "assistant.access.titleSide": "Trợ lý xin quyền truy cập {project} trên {side}",
   "assistant.access.approve": "Cho phép",
   "assistant.access.deny": "Từ chối",
   "assistant.access.approved": "Đã cho phép",

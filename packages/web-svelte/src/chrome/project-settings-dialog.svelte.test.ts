@@ -125,9 +125,11 @@ it("Assistant access: off by default, the switch saves full, switching off or re
   expect(patches().at(-1)).toEqual({ local: { "/p": { mode: "plan" } } });
 });
 
-it("Assistant access: a Project on another Side has no row", async () => {
-  await setup({ side: "wsl:Ubuntu" });
-  expect(q("project-assistant-access")).toBeNull();
+it("Assistant access: a Project on another Side has the switch and saves under that Side", async () => {
+  const { patches } = await setup({ side: "wsl:Ubuntu" });
+  expect(q("project-account")).toBeNull();
+  await click(q("project-assistant-access-switch")!);
+  expect(patches().at(-1)).toEqual({ "wsl:Ubuntu": { "/p": { assistantAccess: "full" } } });
 });
 
 it("changing the Engine clears the model and effort of the Project", async () => {
