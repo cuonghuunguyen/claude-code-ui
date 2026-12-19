@@ -55,6 +55,12 @@ describe("OpenCodeMapper (live)", () => {
     return m;
   };
 
+  it("a reasoning part carries its duration once it has ended (start to end time)", () => {
+    const m = ready();
+    expect(m.part({ id: "prt_r", messageID: "msg_a", type: "reasoning", text: "", time: { start: 1000 } })).toEqual([{ type: "thinking", id: "prt_r", text: "", streaming: true }]);
+    expect(m.part({ id: "prt_r", messageID: "msg_a", type: "reasoning", text: "hm", time: { start: 1000, end: 5000 } })).toEqual([{ type: "thinking", id: "prt_r", text: "hm", streaming: false, durationMs: 4000 }]);
+  });
+
   it("a text part streams: deltas extend it, its end time finishes it", () => {
     const m = ready();
     expect(m.part({ id: "prt_x", messageID: "msg_a", type: "text", text: "", time: { start: 1 } })).toEqual([{ type: "assistant_text", id: "prt_x", text: "", streaming: true }]);

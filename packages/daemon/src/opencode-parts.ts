@@ -265,7 +265,7 @@ export class OpenCodeMapper {
       if (!p.text && !streaming) return [];
       // The call id of a child session's text is kept here too: a delta carries it, or the streaming reply shows outside the card.
       const parentId = this.parentOf(p.sessionID);
-      const part = { type: p.type === "text" ? ("assistant_text" as const) : ("thinking" as const), id: p.id, text: p.text ?? "", streaming, ...(parentId && { parentId }) };
+      const part = { type: p.type === "text" ? ("assistant_text" as const) : ("thinking" as const), id: p.id, text: p.text ?? "", streaming, ...(parentId && { parentId }), ...(p.type === "reasoning" && p.time?.start && p.time.end && { durationMs: p.time.end - p.time.start }) };
       this.texts.set(p.id, part);
       return [part];
     }

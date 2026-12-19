@@ -112,6 +112,8 @@ const ABORTED = new Set(["aborted_streaming", "aborted_tools"]);
 export function createAdapter(opts: { resumed?: boolean } = {}) {
   let streamingMessageId = "";
   const streamedText = new Map<string, string>();
+  // Start time of a streamed thinking block, for its duration (history has no clock).
+  const thinkStart = new Map<string, number>();
   const blocksSeen = new Map<string, number>();
   const calls = new Map<string, Call>();
   const denied = new Set<string>();
@@ -302,6 +304,7 @@ export function createAdapter(opts: { resumed?: boolean } = {}) {
           calls.set(id, call);
           return [call];
         }
+        if (e.type === "content_block_start" && e.content_block.type === "thinking") thinkStart.set(`${streamingMessageId}:${e.index}`, now);
         if (e.type !== "content_block_delta") return [];
         const id = `${streamingMessageId}:${e.index}`;
         if (e.delta.type === "text_delta") {
@@ -311,6 +314,7 @@ export function createAdapter(opts: { resumed?: boolean } = {}) {
         }
         if (e.delta.type === "thinking_delta") {
           const text = (streamedText.get(id) ?? "") + e.delta.thinking;
+          if (!thinkStart.has(id)) thinkStart.set(id, now);
           streamedText.set(id, text);
           // With thinking display "omitted" the deltas are empty; nothing to show.
           return text ? [{ type: "thinking", id, text, streaming: true }] : [];
@@ -330,7 +334,9 @@ export function createAdapter(opts: { resumed?: boolean } = {}) {
           }
           if (block.type === "thinking") {
             streamedText.delete(id);
-            return block.thinking ? [{ type: "thinking", id, text: block.thinking, streaming: false }] : [];
+            const t0 = thinkStart.get(id);
+            thinkStart.delete(id);
+            return block.thinking ? [{ type: "thinking", id, text: block.thinking, streaming: false, ...(t0 !== undefined && { durationMs: Math.max(0, now - t0) }) }] : [];
           }
           if (block.type === "redacted_thinking") return [];
           if (block.type === "tool_use") {

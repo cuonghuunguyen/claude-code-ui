@@ -104,7 +104,7 @@ describe("adapter on recorded tool session", () => {
       const finals = last("thinking");
       expect(finals).toHaveLength(2);
       expect(thinking.filter((p) => p.id === finals[0]!.id).length).toBeGreaterThan(2);
-      expect(finals[0]).toMatchObject({ streaming: false, text: expect.stringContaining("parallel") });
+      expect(finals[0]).toMatchObject({ streaming: false, text: expect.stringContaining("parallel"), durationMs: expect.any(Number) });
     }
     {
       const calls = parts.filter((p) => p.type === "tool_call");
@@ -135,7 +135,11 @@ describe("adapter on recorded tool session", () => {
       const final = (ps: Part[]) =>
         [...new Map(ps.filter((p) => ["thinking", "tool_call", "tool_result"].includes(p.type)).map((p) => [p.id, p])).values()]
           .sort((a, b) => a.id.localeCompare(b.id));
-      expect(final(run(messages.filter((m) => m.type !== "stream_event")))).toEqual(final(parts));
+      // Thinking time comes from the stream clock: history has none.
+      const noClock = (ps: Part[]) => ps.map((p) => (p.type === "thinking" ? { ...p, durationMs: undefined } : p));
+      const history = final(run(messages.filter((m) => m.type !== "stream_event")));
+      expect(history.filter((p) => p.type === "thinking").every((p) => !("durationMs" in p))).toBe(true);
+      expect(noClock(history)).toEqual(noClock(final(parts)));
     }
     {
       expect(parts.filter((p) => p.type === "raw")).toEqual([]);

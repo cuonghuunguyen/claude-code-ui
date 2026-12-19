@@ -106,6 +106,8 @@ export class OpenCode2Mapper {
   /** Shell calls OpenCode moved to the background (result seen), so a re-read keeps them background. */
   private readonly moved = new Set<string>();
   private readonly texts = new Map<string, Part & { type: "assistant_text" | "thinking" }>();
+  /** Start (daemon clock) of a live reasoning block, for its duration. */
+  private readonly reasonStart = new Map<string, number>();
   private readonly calls = new Map<string, Part & { type: "tool_call" | "subagent" }>();
   private readonly denied = new Set<string>();
   /** OpenCode auto mode's verdict notes (`denial`) by call id: memory only, shown on every later re-emit of the call. */
@@ -451,6 +453,7 @@ export class OpenCode2Mapper {
       case "session.text.started":
         return this.text(`${d.assistantMessageID}:text:${d.ordinal}`, "assistant_text", "", true);
       case "session.reasoning.started":
+        this.reasonStart.set(`${d.assistantMessageID}:reasoning:${d.ordinal}`, Date.now());
         return this.text(`${d.assistantMessageID}:reasoning:${d.ordinal}`, "thinking", "", true);
       case "session.text.delta":
         return this.delta(`${d.assistantMessageID}:text:${d.ordinal}`, d.delta);
@@ -500,7 +503,9 @@ export class OpenCode2Mapper {
     return [next];
   }
   private ended(id: string, type: "assistant_text" | "thinking", text: string): Part[] {
-    const part = { type, id, text: text ?? this.texts.get(id)?.text ?? "", streaming: false };
+    const t0 = this.reasonStart.get(id);
+    this.reasonStart.delete(id);
+    const part = { type, id, text: text ?? this.texts.get(id)?.text ?? "", streaming: false, ...(type === "thinking" && t0 !== undefined && { durationMs: Date.now() - t0 }) };
     this.texts.set(id, part);
     return part.text ? [part] : [];
   }

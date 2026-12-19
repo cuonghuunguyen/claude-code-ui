@@ -34,6 +34,9 @@ it("a turn has the same part ids live and from storage: reasoning, text and tool
   const ids = (parts: Part[]) => [...new Set(parts.map((p) => p.id))].sort();
   expect(ids(stored2)).toEqual(ids(liveParts));
   expect(ids(stored2)).toEqual(["call_1", "call_1:result", `${A}:reasoning:0`, `${A}:text:0`]);
+  // Thinking time: only the live read has a clock.
+  expect(liveParts.find((p) => p.type === "thinking" && !p.streaming)).toMatchObject({ durationMs: expect.any(Number) });
+  expect(stored2.find((p) => p.type === "thinking")).not.toHaveProperty("durationMs");
   // The Claude card shape of OpenCode 2's `read` (`path` is `file_path`).
   expect(stored2.find((p) => p.id === "call_1")).toMatchObject({ tool: "Read", input: { file_path: "a.txt" }, status: "done" });
   expect([...liveParts].reverse().find((p) => p.id === "call_1")).toMatchObject({ tool: "Read", input: { file_path: "a.txt" }, status: "done" });
