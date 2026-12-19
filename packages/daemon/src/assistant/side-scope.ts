@@ -84,12 +84,16 @@ export function createSideScope(deps: Pick<AssistantDeps, "sides" | "list" | "re
     return hits[0];
   }
 
-  /** A `<Side id, label or name>:` prefix of a session argument: the Side and the rest (trimmed); undefined when none matches. */
-  function sidePrefix(arg: string): { side: SessionSide; rest: string } | undefined {
+  /** A `<Side id, label or name>:` prefix of a session argument: every Side it names (a name can be shared, `ssh:dev` and `wsl:dev`) and the rest (trimmed); undefined when none matches. */
+  function sidePrefix(arg: string): { sides: SessionSide[]; rest: string } | undefined {
     const cands = (deps.sides?.list() ?? []).filter((s) => s.id !== LOCAL_SIDE).flatMap((s) => [s.id, s.label, nameOf(s.id)].map((p) => ({ s, p })));
-    cands.sort((a, b) => b.p.length - a.p.length);
-    const hit = cands.find(({ p }) => arg.length > p.length && arg[p.length] === ":" && arg.slice(0, p.length).toLowerCase() === p.toLowerCase());
-    return hit && { side: { sideId: hit.s.id, side: hit.s.label, ready: hit.s.state === "ready" }, rest: arg.slice(hit.p.length + 1).trim() };
+    const hits = cands.filter(({ p }) => arg.length > p.length && arg[p.length] === ":" && arg.slice(0, p.length).toLowerCase() === p.toLowerCase());
+    // The longest prefix wins (a name is a suffix of the id); Sides that match at that length are all named.
+    const len = Math.max(0, ...hits.map(({ p }) => p.length));
+    const best = hits.filter(({ p }) => p.length === len);
+    if (!best.length) return undefined;
+    const sides = [...new Map(best.map(({ s }) => [s.id, { sideId: s.id, side: s.label, ready: s.state === "ready" }] as const)).values()];
+    return { sides, rest: arg.slice(len + 1).trim() };
   }
 
   /** The Side that has session `id`, read only (no claim, no contest): the hub's known owner, else each ready Side's `session.ids` in parallel. null: two or more Sides have it; undefined: none. Local ids are the caller's check. */

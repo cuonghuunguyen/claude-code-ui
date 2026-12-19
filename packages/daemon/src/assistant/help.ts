@@ -84,7 +84,6 @@ export const helpTools: AssistantToolSet = (deps) => {
     return root;
   };
 
-  /** Where a `ui_open` project argument points: a Project of this computer by name or path. */
   /** Where a `ui_open` session argument points: a session of this computer, else of a Side (an optional `<side>:` prefix names it). The clients get the bare id; `side` is the Side's label. */
   async function sessionTarget(arg: string): Promise<{ sessionId: string; side?: string }> {
     if (await deps.locate(arg)) return { sessionId: arg };
@@ -95,12 +94,13 @@ export const helpTools: AssistantToolSet = (deps) => {
     const at = await scope.sessionSideOf(id);
     if (at === null) throw new ToolError("More than one Side has this session id: open it from the sidebar.");
     const notRunning = (label: string) => new ToolError(`${label} is not running: connect it with side_connect, then retry.`);
-    if (!at) throw pre && !pre.side.ready ? notRunning(pre.side.side) : new ToolError(UNKNOWN);
-    if (pre && at.sideId !== pre.side.sideId) throw new ToolError(UNKNOWN);
+    if (!at) throw pre && pre.sides.every((x) => !x.ready) ? notRunning(pre.sides.map((x) => x.side).join(" and ")) : new ToolError(UNKNOWN);
+    if (pre && !pre.sides.some((x) => x.sideId === at.sideId)) throw new ToolError(UNKNOWN);
     if (!at.ready) throw notRunning(at.side);
     return { sessionId: id, side: at.side };
   }
 
+  /** Where a `ui_open` project argument points: a Project of this computer by name or path. */
   async function projectPath(arg: string) {
     const list = await deps.list();
     const own = list.projects.filter((p) => !deps.sideOf(p));

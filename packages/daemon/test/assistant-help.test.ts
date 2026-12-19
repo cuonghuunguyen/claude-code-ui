@@ -140,6 +140,14 @@ describe("ui_open", () => {
       if (extra.known) expect(sideCall).not.toHaveBeenCalled();
     }
   });
+  it("a name shared by two Sides tries both: the session is found on the second", { tags: ["regression"] }, async () => {
+    const SSH_DEV = { id: "ssh:dev", label: "SSH: dev", state: "ready" };
+    const { call, broadcast } = setup({ located: false, sides: [SSH_DEV, WSL], sideIds: { [SSH_DEV.id]: [], [WSL.id]: ["side-1"] } });
+    expect(await open(call, "dev:side-1")).toEqual({ opened: 2, side: "WSL: dev" });
+    expect(broadcast).toHaveBeenLastCalledWith({ type: "assistant.open", target: { kind: "session", sessionId: "side-1" } });
+    expect(await open(call, "wsl:dev:side-1")).toEqual({ opened: 2, side: "WSL: dev" });
+    await expect(open(call, "ssh:dev:side-1")).rejects.toThrow("unknown project or session");
+  });
   it("an unknown id stays unknown with or without a prefix, and nothing is broadcast", async () => {
     const { call, broadcast } = setup({ located: (id) => id === "loc-1", sides: [SSH, WSL], sideIds: { [SSH.id]: ["side-1"], [WSL.id]: [] } });
     for (const id of ["nope", "ssh:example-host:nope", "ssh:example-host:", "wsl:dev:side-1", "ssh:example-host:loc-1"]) await expect(open(call, id)).rejects.toThrow("unknown project or session");
