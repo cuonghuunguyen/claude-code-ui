@@ -109,6 +109,7 @@ export function openCodeCommands(c: OpenCodeRowsCtx): CommandRow[] {
     row("share", "share", () => t("app.slash.share"), un(c.share ? undefined : unsupported)),
     row("unshare", "unshare", () => t("app.slash.unshare"), un(c.share ? undefined : unsupported)),
     row("thinking", "thinking", () => t(c.thinking ? "app.slash.thinkingHide" : "app.slash.thinkingShow"), { aliases: ["toggle-thinking"] }),
+    row("timestamps", "timestamps", () => t(c.timestamps ? "app.slash.timestampsHide" : "app.slash.timestampsShow"), { aliases: ["toggle-timestamps"] }),
     row("status", "status", () => t("app.slash.status")),
     row("themes", "themes", () => t("app.slash.themes")),
     row("help", "skills", () => t("app.slash.help")),

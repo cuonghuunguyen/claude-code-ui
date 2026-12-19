@@ -30,6 +30,7 @@ import { saveDraft, saveDraftImages } from "@web/drafts.ts";
 import { FOCUS_TAB, NEW_TAB, closeTargets, projectName } from "@web/tabs.ts";
 import { modesOf } from "@web/toolbar-logic.ts";
 import { toggleThinking } from "@web/thinking.ts";
+import { toggleTimestamps } from "@web/timestamps.ts";
 import { downloadText } from "@web/download.ts";
 import { exportFileName, transcriptMarkdown } from "@web/transcript-export.ts";
 import { canSplit } from "@web/workspace-layout.ts";
@@ -265,6 +266,8 @@ export function createCmds(app: App): CmdsSlice {
       case "share":
       case "unshare":
         return void (sid && shareSession(sid, d === "share"));
+      case "timestamps":
+        return setToast(t(toggleTimestamps() ? "app.slash.timestampsShown" : "app.slash.timestampsHidden"));
       case "fork":
         return openPalettePage("session.fork");
       case "themes":

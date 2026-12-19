@@ -726,7 +726,7 @@ class OpenCodeSession implements EngineSession {
     const messageID = ascending("msg");
     this.mapper.own.add(messageID);
     this.revertAt = undefined;
-    this.session.emit({ type: "user_text", id: messageID, text, images });
+    this.session.emit({ type: "user_text", id: messageID, text, images, at: Date.now() });
     const start = () => this.start(messageID, text, images);
     if (!afterStop) start();
     else void Promise.race([this.turnEnd?.done, new Promise((r) => setTimeout(r, TURN_END_WAIT_MS))]).then(start);
@@ -813,7 +813,7 @@ class OpenCodeSession implements EngineSession {
       const messageID = ascending("msg");
       this.mapper.own.add(messageID);
       this.revertAt = undefined;
-      this.session.emit({ type: "user_text", id: messageID, text, images: [] });
+      this.session.emit({ type: "user_text", id: messageID, text, images: [], at: Date.now() });
       this.directives.set(messageID, r.directive);
       this.start(messageID, text, []);
     } catch (err) {

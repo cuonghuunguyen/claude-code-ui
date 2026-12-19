@@ -6,6 +6,8 @@
   import { t } from "@/lib/runes/i18n.svelte";
   import { MessageActions } from "@/components/ai-elements/message";
   import { landing } from "@/lib/runes/flight.svelte";
+  import { stampText } from "@web/timestamps.ts";
+  import { timestampsShown } from "@/lib/runes/timestamps.svelte";
   import PartView from "./timeline-part-view.svelte";
 
   interface Props {
@@ -32,6 +34,9 @@
     </span>
   {/if}
   <PartView {part} {view} />
+  {#if timestampsShown.current && part.at}
+    <time datetime={new Date(part.at).toISOString()} class="ml-auto text-muted-foreground text-xs tabular-nums" data-testid="prompt-time">{stampText(part.at)}</time>
+  {/if}
   <!-- Shown on hover or keyboard focus (OpenCode user bubble). -->
   <MessageActions
     class={pending ? "invisible ml-auto" : "ml-auto opacity-0 transition-opacity motion-reduce:transition-none group-focus-within:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100"}

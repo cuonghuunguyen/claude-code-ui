@@ -35,6 +35,7 @@
   import { t } from "@/lib/runes/i18n.svelte";
   import { phone } from "@/lib/runes/narrow.svelte";
   import { thinkingShown } from "@/lib/runes/thinking.svelte";
+  import { timestampsShown } from "@/lib/runes/timestamps.svelte";
   import { sendMode } from "@/lib/runes/send-mode.svelte";
   import AddonBands from "@/markdown/addon-bands.svelte";
   import AsideAsk from "./aside-ask.svelte";
@@ -343,7 +344,7 @@
           prompts: items.filter((i) => i.kind === "part" && i.part.type === "user_text").length,
           empty: view.order.length === 0 && !view.older,
           thinking: thinkingShown.current,
-          timestamps: false,
+          timestamps: timestampsShown.current,
         })
       : undefined,
   );

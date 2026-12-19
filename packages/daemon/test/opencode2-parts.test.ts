@@ -221,3 +221,8 @@ it("a running foreground shell call of the main session carries shell foreground
   // The session's other mappers never flag.
   expect(call(new OpenCode2Mapper(), "c", "shell", { command: "sleep 3" })[0]).not.toHaveProperty("shell");
 });
+
+it("a stored user message carries its creation time as user_text.at (GH-1310)", () => {
+  const parts = new OpenCode2Mapper().history([{ id: "msg_u1", type: "user", text: "hi", time: { created: 1_700_000_000_000 } } as OpenCode2Message]);
+  expect(parts).toEqual([{ type: "user_text", id: "msg_u1", text: "hi", images: [], at: 1_700_000_000_000 }]);
+});

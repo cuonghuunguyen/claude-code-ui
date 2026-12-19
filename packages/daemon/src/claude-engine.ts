@@ -952,7 +952,7 @@ export class ClaudeSession implements EngineSession {
     this.own.add(uuid);
     this.timeline.push(uuid);
     this.checkpoints.set(uuid, this.lastAssistant);
-    this.session.emit({ type: "user_text", id: uuid, text, images });
+    this.session.emit({ type: "user_text", id: uuid, text, images, at: Date.now() });
     this.session.setState(this.session.pendingCount() ? "needs_input" : "running");
     if (!this.query) this.start();
     const content = images.length

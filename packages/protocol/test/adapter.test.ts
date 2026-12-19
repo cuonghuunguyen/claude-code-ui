@@ -1255,3 +1255,13 @@ describe("background inline task (GH-1075)", () => {
     expect(adapter.endInline()).toEqual([]);
   });
 });
+
+it("a user message of the transcript carries its timestamp as at; a live one carries none (GH-1310)", () => {
+  const stamp = "2026-10-05T10:00:00.000Z";
+  const parts = run([
+    { type: "user", parent_tool_use_id: null, timestamp: stamp, message: { role: "user", content: "hello" } },
+    { type: "user", parent_tool_use_id: null, timestamp: stamp, message: { role: "user", content: [{ type: "text", text: "with blocks" }] } },
+    { type: "user", parent_tool_use_id: null, message: { role: "user", content: "live" } },
+  ]).filter((p) => p.type === "user_text") as { text: string; at?: number }[];
+  expect(parts.map((p) => [p.text, p.at])).toEqual([["hello", Date.parse(stamp)], ["with blocks", Date.parse(stamp)], ["live", undefined]]);
+});

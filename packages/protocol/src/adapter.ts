@@ -91,11 +91,11 @@ function commandPrompt(text: string): string | undefined {
 const HIDDEN_COMMANDS = new Set(["/model", "/clear", "/reset", "/new"]);
 
 /** A user message's string content as parts; the /model and /clear records are dropped. */
-function userString(id: string, content: string): Part[] {
+function userString(id: string, content: string, at?: number): Part[] {
   if (CLI_OUTPUT.test(content) || NUDGE.test(content)) return [];
   const command = commandPrompt(content);
   if (HIDDEN_COMMANDS.has(command?.split(" ")[0] ?? "")) return [];
-  return [{ type: "user_text", id, text: command ?? content, images: [] }];
+  return [{ type: "user_text", id, text: command ?? content, images: [], ...(at !== undefined && { at }) }];
 }
 const NOTICE_STATUS = { completed: "done", failed: "error", stopped: "stopped", limit: "limit", denied: "denied" } as const;
 /** The title of an `inline_task` call: the first line of its prompt, at most 60 chars (as the daemon makes it). */
@@ -398,7 +398,7 @@ export function createAdapter(opts: { resumed?: boolean } = {}) {
             }
             return [part];
           }
-          return userString(id, content);
+          return userString(id, content, stamp);
         }
         const parts: Part[] = [];
         const rest = content.filter((b) => {
@@ -451,7 +451,7 @@ export function createAdapter(opts: { resumed?: boolean } = {}) {
           const images = rest.flatMap((b) =>
             b.type === "image" && b.source.type === "base64" ? [`data:${b.source.media_type};base64,${b.source.data}`] : [],
           );
-          return [...parts, { type: "user_text", id, text, images }];
+          return [...parts, { type: "user_text", id, text, images, ...(stamp !== undefined && { at: stamp }) }];
         }
         return [...parts, { type: "raw", id, message: m }];
       }

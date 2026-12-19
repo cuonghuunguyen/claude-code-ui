@@ -10,7 +10,7 @@ const history = JSON.parse(readFileSync(new URL("./fixtures/opencode/history.jso
 describe("openCodeParts", () => {
   it("maps a user message to one user_text with the message id, text, reasoning and tool parts with Claude card names; skips the other part types", () => {
     expect(openCodeParts(history)).toEqual([
-      { type: "user_text", id: "msg_u1", text: "list the files", images: [] },
+      { type: "user_text", id: "msg_u1", text: "list the files", images: [], at: 1 },
       { type: "thinking", id: "prt_a1", text: "I should run ls", streaming: false },
       { type: "tool_call", id: "call_1", toolUseId: "call_1", tool: "Bash", input: { command: "ls" }, status: "done", startedAt: 1, endedAt: 2 },
       { type: "tool_result", id: "call_1:result", toolUseId: "call_1", output: "a.txt\nb.txt", isError: false },

@@ -913,7 +913,7 @@ class OpenCode2Session implements EngineSession {
     // OpenCode commits a staged revert at the next prompt: the cut messages are gone.
     this.posted(messageID);
     this.mapper.own.add(messageID);
-    this.session.emit({ type: "user_text", id: messageID, text, images });
+    this.session.emit({ type: "user_text", id: messageID, text, images, at: Date.now() });
     const steer = this.session.currentState() !== "idle";
     const stops = this.stops;
     const start = () => {
