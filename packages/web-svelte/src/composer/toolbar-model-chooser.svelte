@@ -36,8 +36,10 @@
   const groups = $derived(runs(items.filter((i) => matches(i, search))));
   const empty = $derived(groups.length === 0);
   const close = () => setOpen(false);
+  // Only a request that arrives after this mounted opens it: a chooser that mounts again (model change, layout switch) must not open by itself.
+  let seen = untrack(() => openSeq);
   $effect(() => {
-    if (openSeq !== undefined) untrack(() => (open = true));
+    if (openSeq !== undefined && openSeq !== seen) untrack(() => ((seen = openSeq), (open = true)));
   });
   const setOpen = (o: boolean) => {
     open = o;

@@ -1,6 +1,6 @@
 // @module-tag user-visible
 import { describe, expect, it } from "vitest";
-import { ASIDE_COMMAND, QUICK_COMPACT_COMMAND, isQuickCompact, activeCommand, asideOf, choose, insertSlash, dialogArg, dialogOf, matchCommands, openCodeCommands, rowOf, withDialogCommands } from "./commands.ts";
+import { ASIDE_COMMAND, QUICK_COMPACT_COMMAND, isQuickCompact, activeCommand, asideOf, choose, insertSlash, dialogArg, dialogOf, matchCommands, openCodeCommands, rowOf, sessionCwd, withDialogCommands } from "./commands.ts";
 
 const cmd = (name: string, argumentHint = "") => ({ name, description: `${name} desc`, argumentHint });
 const all = [cmd("review", "<pr>"), cmd("compact"), cmd("code-review"), cmd("init")];
@@ -207,4 +207,10 @@ describe("OpenCode session rows (GH-1310)", () => {
     expect(rows.find((r) => r.name === "thinking")!.description).toBe("Hide thinking");
     expect(openCodeCommands({ ...ctx, thinking: false }).find((r) => r.name === "thinking")!.description).toBe("Show thinking");
   });
+});
+
+it("/status finds the folder of a session from the list, else from its info, else none (GH-1310)", () => {
+  expect(sessionCwd("a", [{ id: "a", cwd: "/p" }], {})).toBe("/p");
+  expect(sessionCwd("b", [{ id: "a", cwd: "/p" }], { b: { cwd: "/q" } })).toBe("/q");
+  expect(sessionCwd("c", [], {})).toBeUndefined();
 });

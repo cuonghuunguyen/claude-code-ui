@@ -119,6 +119,9 @@ export function openCodeCommands(c: OpenCodeRowsCtx): CommandRow[] {
   ];
 }
 
+/** The folder of session `id` for `/status`: its list row, else its session info; undefined when neither is known. */
+export const sessionCwd = (id: string, list: readonly { id: string; cwd: string }[], infos: Record<string, { cwd: string } | undefined>): string | undefined => list.find((x) => x.id === id)?.cwd ?? infos[id]?.cwd;
+
 const has = (commands: SlashCommand[], name: string) => commands.some((c) => c.name === name || c.aliases?.includes(name));
 
 /** The picker's rows: the session's commands plus the dialog commands (a CLI row of the same name gives way to `always` ones) plus `extra` rows that a session command of the same name or alias beats. */

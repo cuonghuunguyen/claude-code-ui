@@ -2,7 +2,7 @@
 import { LOCAL_SIDE, capabilitiesOf, engineOf, quickCompactOf, type FsGrepResult, type FsReplaceResult, type McpListResult, type PermissionMode, type PlanUsage, type SessionForkResult, type SessionShareResult, type SlashCommand } from "@claude-ui/protocol";
 import { appCommands, shortcutFor } from "@web/app-commands.ts";
 import { askCommitBox } from "@web/commit-ask.ts";
-import { choose, dialogArg, dialogOf, withDialogCommands, type DialogName } from "@web/commands.ts";
+import { choose, dialogArg, dialogOf, sessionCwd, withDialogCommands, type DialogName } from "@web/commands.ts";
 import { fileMention } from "@web/files.ts";
 import { selectionQuery } from "@web/find-in-files.ts";
 import { isImeKey } from "@web/ime.ts";
@@ -260,8 +260,10 @@ export function createCmds(app: App): CmdsSlice {
       case "export":
         return void (sid && transcriptCommand(sid, d));
       case "status": {
-        const cwd = sid && app.conn.list.find((x) => x.id === sid)?.cwd;
-        return void (sid && cwd && (statusDialog = { open: true, cwd, sessionId: sid }));
+        const cwd = sid ? sessionCwd(sid, app.conn.list, app.conn.infos) : undefined;
+        if (!sid || !cwd) return setToast(t("app.status.noSession"));
+        statusDialog = { open: true, cwd, sessionId: sid };
+        return;
       }
       case "share":
       case "unshare":

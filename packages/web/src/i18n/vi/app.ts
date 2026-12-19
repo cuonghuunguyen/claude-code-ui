@@ -898,6 +898,7 @@ export default {
   "app.slash.export": "Xuất bản ghi phiên ra Markdown",
   "app.slash.status": "Xem trạng thái OpenCode, MCP và nhà cung cấp",
   "app.status.title": "Trạng thái",
+  "app.status.noSession": "Phiên này chưa có trong danh sách",
   "app.status.opencode": "OpenCode",
   "app.status.mcp": "Máy chủ MCP",
   "app.status.providers": "Nhà cung cấp",

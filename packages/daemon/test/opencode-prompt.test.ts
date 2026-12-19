@@ -1373,6 +1373,15 @@ describe("OpenCode Aside and session management", { timeout: TEST_MS }, () => {
     expect(await d.request({ type: "session.fork", sessionId: "ses_own", messageId: 5 })).toMatchObject({ type: "error", code: "bad_request" });
   });
 
+  it("session.fork without a message cuts like an Aside: before an unfinished assistant step; a session without messages cannot be forked (GH-1310)", async () => {
+    const running = { role: "assistant", time: { created: 1 } };
+    const d = await owned([msg("msg_u1", { role: "user" }), msg("msg_a1", done), msg("msg_u2", { role: "user" }), msg("msg_a2", running)]);
+    await d.ok({ type: "session.fork", sessionId: "ses_own" });
+    expect(d.requests("POST", "/session/ses_own/fork").at(-1)!.body).toEqual({ messageID: "msg_a2" });
+    const empty = await owned([]);
+    expect(await empty.request({ type: "session.fork", sessionId: "ses_own" })).toMatchObject({ type: "error", code: "fork_unavailable" });
+  });
+
   it("session.share returns OpenCode's link, the same link a second time, unshare removes it; a refused share fails with OpenCode's message", async () => {
     const d = await owned([msg("msg_u1", { role: "user" }), msg("msg_a1", done)]);
     const first = await d.ok({ type: "session.share", sessionId: "ses_own", on: true });

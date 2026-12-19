@@ -896,6 +896,7 @@ export default {
   "app.slash.export": "Export the transcript as Markdown",
   "app.slash.status": "Show OpenCode, MCP and provider status",
   "app.status.title": "Status",
+  "app.status.noSession": "This session is not in the list yet",
   "app.status.opencode": "OpenCode",
   "app.status.mcp": "MCP servers",
   "app.status.providers": "Providers",

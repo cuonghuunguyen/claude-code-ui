@@ -988,6 +988,15 @@ describe("OpenCode 2 sessions: rename, archive, delete and Aside", { timeout: TE
     expect((await d.ok({ type: "session.list" })).sessions.find((x: any) => x.id === "ses_own").capabilities.share).toBeFalsy();
   });
 
+  it("session.fork without a message cuts like an Aside: before an unfinished assistant step; a session without messages cannot be forked (GH-1310)", async () => {
+    const d = await owned([msg("msg_u1", "user"), msg("msg_a1", "assistant", done), msg("msg_u2", "user"), msg("msg_a2", "assistant", { time: { created: 1 } })]);
+    await d.ok({ type: "session.subscribe", sessionId: "ses_own", sinceSeq: 0 });
+    await d.ok({ type: "session.fork", sessionId: "ses_own" });
+    expect(d.requests("POST", "/api/session/ses_own/fork").at(-1)!.body).toMatchObject({ before: "msg_a2" });
+    const empty = await owned([]);
+    expect(await empty.request({ type: "session.fork", sessionId: "ses_own" })).toMatchObject({ type: "error", code: "fork_unavailable" });
+  });
+
   it("a Fork run's fork is hidden from the list, restores under its call with its assistant steps only, and is deleted with its parent", async () => {
     const call = { type: "tool", id: "call_fork", name: "claude-ui-ownxxxxxxx_fork", state: { status: "completed", input: { description: "probe fork", prompt: "count" }, content: [{ type: "text", text: "fork answer" }] }, time: { ran: 2, completed: 3 } };
     const parent = [msg("msg_u1", "user"), msg("msg_a1", "assistant", { ...done, content: [call] })];

@@ -541,7 +541,14 @@ export function createOpenCodeCatalogue(ctx: CatalogueContext, o: OpenCodeCatalo
     },
     fork: async (owner, opts) => {
       const at = { directory: owner.cwd };
-      const row = await openCode.request<{ id: string; title?: string }>(`/session/${owner.id}/fork`, { ...at, method: "POST", body: opts?.before ? { messageID: opts.before } : {} });
+      // Without a message: the cut of an Aside (before a running step, or a rewind's revert point), never a copy of an unfinished turn.
+      let row: { id: string; title?: string };
+      if (opts?.before) row = await openCode.request<{ id: string; title?: string }>(`/session/${owner.id}/fork`, { ...at, method: "POST", body: { messageID: opts.before } });
+      else {
+        const cut = await forkAt(openCode, owner, "A fork");
+        if ("unavailable" in cut) return cut;
+        row = { id: cut.id };
+      }
       openCodeMeta.set(row.id, { cwd: owner.cwd, title: opts?.title ?? row.title ?? "New session" });
       if (opts?.title) await openCode.request(`/session/${row.id}`, { ...at, method: "PATCH", body: { title: opts.title } });
       return { id: row.id };

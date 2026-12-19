@@ -153,3 +153,46 @@ it("send button: idle with no input is disabled; with input it sends", () => {
   q2("send")!.click();
   expect(onSend).toHaveBeenCalledTimes(1);
 });
+
+it("a slash command opens a chooser once: one that mounts again later does not open by itself (GH-1310)", async () => {
+  const withEffort = { value: "a", displayName: "A", description: "", supportsEffort: true, supportedEffortLevels: ["low", "high"] };
+  const plain = { value: "b", displayName: "B", description: "" };
+  const props = $state<Record<string, unknown>>({
+    models: [withEffort, plain],
+    caps: { ...OPENCODE, effort: true },
+    model: "a",
+    onModel: () => {},
+    effort: "default",
+    onEffort: () => {},
+    mode: "default",
+    modes: ["default"],
+    onMode: () => {},
+    onAttach: () => {},
+    state: "idle",
+    hasInput: false,
+    onSend: () => {},
+    onStop: () => {},
+    onFocusLost: () => {},
+    openPicker: { which: "variants", seq: 1 },
+  });
+  app = mount(Toolbar, { target: document.body, props: props as never });
+  await tick();
+  const effort = () => document.querySelector<HTMLElement>('[data-testid="effort-select"]');
+  // The request existed before this chooser mounted: it is not for it.
+  expect(effort()!.getAttribute("aria-expanded")).not.toBe("true");
+  props.openPicker = { which: "variants", seq: 2 };
+  await tick();
+  expect(effort()!.getAttribute("aria-expanded")).toBe("true");
+  key(document.body, "Escape");
+  await tick();
+  // The model has no variants (the chooser unmounts), then has them again (it mounts again).
+  props.model = "b";
+  await tick();
+  expect(effort()).toBeNull();
+  props.model = "a";
+  await tick();
+  expect(effort()!.getAttribute("aria-expanded")).not.toBe("true");
+});
+function key(el: Element, k: string) {
+  el.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true }));
+}

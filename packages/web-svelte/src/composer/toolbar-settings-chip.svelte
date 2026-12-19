@@ -44,8 +44,10 @@
     `${t("app.toolbar.sessionSettingsLabel", { visible, mode: t(MODE_LABEL[mode].label), model: name })}${efforts.length ? t("app.toolbar.sessionSettingsEffort", { effort: t(EFFORT_LABEL[effort]) }) : ""}${showAgents ? t("app.toolbar.sessionSettingsAgent", { agent: agentLabel(agent) }) : ""}`,
   );
   let open = $state(false);
+  // Only a request that arrives after this mounted opens it: a chooser that mounts again (model change, layout switch) must not open by itself.
+  let seen = untrack(() => openSeq);
   $effect(() => {
-    if (openSeq !== undefined) untrack(() => (open = true));
+    if (openSeq !== undefined && openSeq !== seen) untrack(() => ((seen = openSeq), (open = true)));
   });
   const wide = "w-full max-w-none justify-start max-sm:h-11!";
 </script>
