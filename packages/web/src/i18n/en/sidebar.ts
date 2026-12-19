@@ -4,6 +4,7 @@ export default {
   "sidebar.action.unarchive": "Unarchive",
   "sidebar.action.archive": "Archive",
   "sidebar.action.copySessionId": "Copy session ID",
+  "sidebar.action.unwatch": "Stop Assistant watch",
   "sidebar.action.closeTab": "Close tab",
   "sidebar.action.closeFinished": "Close finished workers ({count})",
   "sidebar.action.removeClosed": "Remove closed workers… ({count})",

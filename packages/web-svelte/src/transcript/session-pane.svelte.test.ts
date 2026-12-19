@@ -143,7 +143,7 @@ describe("SessionPane", () => {
       const onRespond = vi.fn();
       const req = { type: "permission_request", id: "p1", requestId: "req-1", toolUseId: "tu1", tool: "Bash", input: { command: "npm test" }, suggestions: [], settled: false, at: 1 } as never;
       const list = [{ id: "w1", cwd: "/tmp/demo", title: "Fix login", state: "needs_input", lastActivity: 0, archived: false, transcript: true, watchedBy: "s1" } as SessionListItem];
-      await show({ view: view(turn), onRespond, watched: { waiting: [{ sessionId: "w1", part: req, since: 1 }], list, onOpenSession: noop } });
+      await show({ view: view(turn), onRespond, watched: { waiting: [{ sessionId: "w1", part: req, since: 1 }], list, onOpenSession: noop, sessions: list, stateOf: (x: SessionListItem) => x.state, onUnwatch: async () => {} } });
       const strip = q('[data-testid="assistant-watched-requests"]')!;
       expect(strip.querySelector('[data-testid="assistant-watched-heading"]')!.textContent).toContain("Waiting for you in watched sessions (1)");
       expect(strip.textContent).toContain("Fix login");
@@ -160,8 +160,19 @@ describe("SessionPane", () => {
       expect(chips).toEqual(["Assistant notice:", "Orchestration notice:"]);
     });
 
+    it("a watched session shows the Watched chip; its popover names the Assistant and Unwatch sends", async () => {
+      const onUnwatch = vi.fn(async () => {});
+      await show({ view: view(turn), watchedBy: { assistantTitle: "Helper", onOpenAssistant: noop, onUnwatch } });
+      q('[data-testid="assistant-watched-badge"]')!.click();
+      await new Promise((r) => setTimeout(r));
+      flushSync();
+      expect(document.body.textContent).toContain("Watched by Helper");
+      document.querySelector<HTMLElement>('[data-testid="assistant-watched-unwatch"]')!.click();
+      expect(onUnwatch).toHaveBeenCalledTimes(1);
+    });
+
     it("no strip without watched requests", async () => {
-      await show({ view: view(turn), watched: { waiting: [], list: [], onOpenSession: noop } });
+      await show({ view: view(turn), watched: { waiting: [], list: [], onOpenSession: noop, sessions: [], stateOf: (x: SessionListItem) => x.state, onUnwatch: async () => {} } });
       expect(q('[data-testid="assistant-watched-requests"]')).toBeNull();
     });
   });

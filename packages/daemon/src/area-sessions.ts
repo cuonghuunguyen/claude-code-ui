@@ -993,8 +993,16 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     // The user's answer to an `access_request` card of an Assistant session (docs/spec.md "Assistant: access").
     "assistant.access": async (msg: Msg<"assistant.access">, r: Respond) => {
       if (typeof msg.sessionId !== "string" || typeof msg.requestId !== "string" || typeof msg.approve !== "boolean") return r.fail("bad_request", "sessionId and requestId must be strings and approve a boolean");
-      const err = await assistant.settleAccess(msg.sessionId, msg.requestId, msg.approve);
+      if (msg.items !== undefined && !(Array.isArray(msg.items) && msg.items.length <= 50 && msg.items.every((x) => typeof x === "string"))) return r.fail("bad_request", "items must be an array of at most 50 strings");
+      const err = await assistant.settleAccess(msg.sessionId, msg.requestId, msg.approve, msg.items);
       return err ? r.fail(err.code, err.message) : r.reply({});
+    },
+    // The user stops watches of an Assistant session (docs/spec.md "Assistant: watch").
+    "assistant.unwatch": async (msg: Msg<"assistant.unwatch">, r: Respond) => {
+      const ids = msg.sessionIds;
+      if (typeof msg.sessionId !== "string" || (ids !== undefined && !(Array.isArray(ids) && ids.length <= 200 && ids.every((id) => typeof id === "string")))) return r.fail("bad_request", "sessionId must be a string and sessionIds an array of at most 200 strings");
+      const res = assistant.unwatch(msg.sessionId, ids);
+      return "code" in res ? r.fail(res.code, res.message) : r.reply(res);
     },
   } satisfies Handlers<SessionsTypes>;
   return {

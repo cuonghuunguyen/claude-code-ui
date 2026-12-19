@@ -155,6 +155,10 @@ export function createActions(app: App): ActionsSlice {
       if (act === "quick-compact") return void app.asides.requestQuickCompact(sessionId).catch((e: Error) => setError(t("app.prompt.quickCompactFailed", { message: e.message })));
       if (act === "copy-id") return app.ui.copyText(sessionId, "session ID");
       if (act === "close-tab") return void app.ws.close(sessionId);
+      if (act === "unwatch") {
+        const by = app.conn.list.find((x) => x.id === sessionId)?.watchedBy;
+        return void (by && unwatch(by, [sessionId]).catch(() => {}));
+      }
       if (act === "close-worker") return void runWorkers([sessionId], "close");
       if (act === "remove-worker") return void askRemoveWorker(sessionId);
       // The sidebar resolves the bulk actions to worker ids (onWorkers).
@@ -165,6 +169,14 @@ export function createActions(app: App): ActionsSlice {
         .request({ type: "session.archive", sessionId, archived: act === "archive" })
         .catch((e: Error) => (setError(e.message), void app.conn.refreshList()));
     };
+  }
+
+  /** The user stops Assistant `assistantId` watching `ids` (absent: all it watches). Shown at once; a failed request restores the list, shows the error and rejects. */
+  function unwatch(assistantId: string, ids?: string[]): Promise<unknown> {
+    app.conn.list = ids ? ids.reduce((l, id) => patchSession(l, id, { watchedBy: undefined }), app.conn.list) : app.conn.list.map((s) => (s.watchedBy === assistantId ? { ...s, watchedBy: undefined } : s));
+    return client()
+      .request({ type: "assistant.unwatch", sessionId: assistantId, ...(ids && { sessionIds: ids }) })
+      .catch((e: Error) => (setError(e.message), void app.conn.refreshList(), Promise.reject(e)));
   }
 
   function renamed(sessionId: string, title: string | undefined) {
@@ -387,6 +399,7 @@ export function createActions(app: App): ActionsSlice {
       projectSettings = v;
     },
     sessionAction,
+    unwatch,
     renamed,
     deleteSession,
     removeProject,

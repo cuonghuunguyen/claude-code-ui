@@ -85,6 +85,7 @@ export default {
   "session.permission.rule.allEdits": "all edits this session",
   "session.permission.rule.mode": "mode {mode}",
   "session.permission.allowOnce": "Allow once",
+  "session.permission.batchCount": "{ticked} of {total} selected",
   // question.tsx
   "session.question.label": "Question",
   "session.question.page": "{page} of {total} questions",

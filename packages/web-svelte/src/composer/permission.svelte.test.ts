@@ -172,3 +172,59 @@ describe("edit before accept", () => {
     expect((await render({ part: request() })).querySelector("textarea")).toBeNull();
   });
 });
+
+describe("batch card (GH-1288)", () => {
+  const rows = [{ id: "a", label: "Fix login" }, { id: "b", label: "Docs" }, { id: "c", label: "API" }];
+  const batch = (over: Partial<PermissionRequest> = {}) =>
+    request({ tool: "mcp__assistant__session_send", input: { sessionIds: ["a", "b", "c"], text: "go" }, title: "Send to 3 sessions: go", batch: { key: "sessionIds", rows }, suggestions: [], ...over });
+  const boxes = (el: HTMLElement) => [...el.querySelectorAll<HTMLInputElement>('[data-testid="permission-batch-row"]')];
+  const click = (el: HTMLElement, label: string) => flushSync(() => [...el.querySelectorAll("button")].find((b) => b.textContent!.trim() === label)!.click());
+
+  it("lists a ticked row per item instead of the raw input; Allow once with every row sends no updatedInput", async () => {
+    const answers: PermissionAnswer[] = [];
+    const el = await render({ part: batch(), onRespond: (a: PermissionAnswer) => answers.push(a) });
+    expect(boxes(el).map((b) => b.checked)).toEqual([true, true, true]);
+    expect(el.querySelector("pre")).toBeNull();
+    expect(el.textContent).toContain("Fix login");
+    click(el, "Allow once");
+    expect(answers).toEqual([{ decision: "allow", updatedInput: undefined }]);
+  });
+
+  it("unticked rows are dropped from the input and named in unticked", async () => {
+    const answers: PermissionAnswer[] = [];
+    const el = await render({ part: batch(), onRespond: (a: PermissionAnswer) => answers.push(a) });
+    flushSync(() => boxes(el)[1]!.click());
+    expect(el.querySelector('[data-testid="permission-batch-count"]')!.textContent).toBe("2 of 3 selected");
+    click(el, "Allow once");
+    expect(answers).toEqual([{ decision: "allow", updatedInput: { sessionIds: ["a", "c"], text: "go", unticked: ["b"] } }]);
+  });
+
+  it("the card's token goes back with the unticked rows, so the daemon knows the user set them", async () => {
+    const answers: PermissionAnswer[] = [];
+    const part = batch({ batch: { key: "sessionIds", rows, token: "tok" } });
+    const el = await render({ part, onRespond: (a: PermissionAnswer) => answers.push(a) });
+    flushSync(() => boxes(el)[2]!.click());
+    click(el, "Allow once");
+    expect(answers).toEqual([{ decision: "allow", updatedInput: { sessionIds: ["a", "b"], text: "go", unticked: ["c"], untickedToken: "tok" } }]);
+  });
+
+  it("with no row ticked only Deny is possible", async () => {
+    const el = await render({ part: batch({ suggestions: [bash] }) });
+    for (const b of boxes(el)) flushSync(() => b.click());
+    const allow = [...el.querySelectorAll("button")].filter((b) => ["Allow once", "Allow always"].includes(b.textContent!.trim()));
+    expect(allow.length).toBe(2);
+    expect(allow.every((b) => b.disabled)).toBe(true);
+    expect([...el.querySelectorAll("button")].find((b) => b.textContent!.trim() === "Deny")!.disabled).toBe(false);
+  });
+
+  it("the messages form shows each text and drops the unticked message", async () => {
+    const answers: PermissionAnswer[] = [];
+    const messages = [{ sessionId: "a", text: "one" }, { sessionId: "b", text: "two" }];
+    const part = batch({ input: { messages }, batch: { key: "messages", rows: [{ id: "a", label: "Fix login", detail: "one" }, { id: "b", label: "Docs", detail: "two" }] } });
+    const el = await render({ part, onRespond: (a: PermissionAnswer) => answers.push(a) });
+    expect(el.textContent).toContain("two");
+    flushSync(() => boxes(el)[0]!.click());
+    click(el, "Allow once");
+    expect(answers).toEqual([{ decision: "allow", updatedInput: { messages: [messages[1]], unticked: ["a"] } }]);
+  });
+});

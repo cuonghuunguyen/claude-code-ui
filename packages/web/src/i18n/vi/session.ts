@@ -87,6 +87,7 @@ export default {
   "session.permission.rule.allEdits": "mọi chỉnh sửa trong phiên này",
   "session.permission.rule.mode": "chế độ {mode}",
   "session.permission.allowOnce": "Cho phép một lần",
+  "session.permission.batchCount": "Đã chọn {ticked}/{total}",
   // question.tsx
   "session.question.label": "Câu hỏi",
   "session.question.page": "{page} trên {total} câu hỏi",

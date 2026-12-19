@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
-  import { capabilitiesOf, engineOf, type Effort, type GitStatus, type SessionListItem, type ModelInfo, type Part, type PermissionMode, type PromptResult, type RewindMode, type RewindPreview, type SearchHit, type SessionInfo } from "@claude-ui/protocol";
+  import { capabilitiesOf, engineOf, type Effort, type GitStatus, type SessionListItem, type ModelInfo, type Part, type PermissionMode, type PromptResult, type RewindMode, type RewindPreview, type SearchHit, type SessionInfo, type SessionState } from "@claude-ui/protocol";
   import type { PointDraft } from "@web/aside.ts";
   import { promptPreview } from "@web/assistant-requests.ts";
   import type { Waiting } from "@web/focus.ts";
@@ -41,6 +41,7 @@
   import BackPanel from "./back-panel.svelte";
   import { discussionParts } from "./discussion-parts.svelte";
   import RetryRow from "./retry-row.svelte";
+  import AssistantWatchedSessions from "@/components/app/assistant-watched-sessions.svelte";
   import AssistantWatchedRequests from "./assistant-watched-requests.svelte";
   import SessionPaneHeader from "./session-pane-header.svelte";
   import SessionSyncing from "./session-syncing.svelte";
@@ -82,7 +83,7 @@
     /** Run in background of a Bash card (GH-440); rejects with the daemon's error. Undefined: no button. */
     onBackgroundShell?: (toolUseId: string) => Promise<unknown>;
     /** The answer to an Assistant `access_request` card (Approve or Deny); absent = no buttons. */
-    onAssistantAccess?: (requestId: string, approve: boolean) => Promise<unknown>;
+    onAssistantAccess?: (requestId: string, approve: boolean, items?: string[]) => Promise<unknown>;
     /** The engine can move a running inline task to the background (Claude): its card shows Run in background (GH-1075). */
     canMoveInline?: boolean;
     /** Allow and retry (GH-711) of an auto-mode-denied tool card; absent = no button. */
@@ -123,7 +124,9 @@
     /** The session was started or driven by an Assistant session: its header shows the chip. */
     assistantOrigin?: boolean;
     /** Assistant session: the unsettled requests of the sessions it watches (answered here by the user), and the list they are named from. */
-    watched?: { waiting: Waiting[]; list: SessionListItem[]; onOpenSession: (id: string) => void };
+    watched?: { waiting: Waiting[]; list: SessionListItem[]; onOpenSession: (id: string) => void; sessions: SessionListItem[]; stateOf: (s: SessionListItem) => SessionState; onUnwatch: (ids?: string[]) => Promise<unknown> };
+    /** An Assistant watches this session: its header chip offers Unwatch. */
+    watchedBy?: { assistantTitle: string; onOpenAssistant: () => void; onUnwatch: () => Promise<unknown> };
     view: SessionView;
     /** Optimistic prompts not yet echoed (GH-133). */
     pending?: Pending[];
@@ -201,6 +204,7 @@
     coordinator,
     assistantOrigin,
     watched,
+    watchedBy,
     scrollKey,
     run,
     onOpenRun = () => {},
@@ -275,6 +279,7 @@
     docked = false,
     signalOnly = false,
   }: Props = $props();
+  const watching = $derived(watched?.sessions.length ? { sessions: watched.sessions, stateOf: watched.stateOf, onOpen: watched.onOpenSession, onUnwatch: watched.onUnwatch } : undefined);
 
   type UserTextPart = Extract<Part, { type: "user_text" }>;
   const isPhone = phone();
@@ -502,11 +507,14 @@
   {#if current}
     <SubagentBar {view} run={current} onOpen={onOpenRun} />
   {:else if !isPhone.current}
-    <SessionPaneHeader {session} {view} {place} {syncing} fromAssistant={assistantOrigin} />
+    <SessionPaneHeader {session} {view} {place} {syncing} fromAssistant={assistantOrigin} watching={watching} {watchedBy} />
   {/if}
   <!-- Phone: the header is hidden, the indicator is a row of its own above the conversation (an empty flex row has no height while not syncing). -->
   {#if isPhone.current && !current}
     <SessionSyncing {syncing} class="flex shrink-0 justify-center" />
+    {#if watching}
+      <div class="flex shrink-0 justify-end border-b px-3 py-1"><AssistantWatchedSessions {...watching} /></div>
+    {/if}
   {/if}
   {#if current}
     {#key `${scrollKey}:${current.id}`}

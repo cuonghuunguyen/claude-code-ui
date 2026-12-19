@@ -5,81 +5,158 @@ import { z } from "zod";
 import { ASSISTANT_NOTICE, type ClientMessage, type Part } from "@claude-ui/protocol";
 import { ToolError } from "../daemon-mcp.ts";
 import type { Access } from "./access.ts";
+import { BATCH, eachItem, exactlyOne } from "./batch.ts";
 import { sideScopeOf } from "./side-scope.ts";
+import type { Session } from "../session.ts";
 import type { AssistantDeps } from "./deps.ts";
 import type { AssistantToolSet } from "./tools.ts";
 
+/** A project of `request_access` `projects`: a name or path, or with the Side it is on. */
+type ProjectArg = string | { project: string; side?: string };
 type Card = Extract<Part, { type: "access_request" }>;
-type Pending = { sessionId: string; sideId: string; /** The Side's label; absent: this computer. */ side?: string; /** The Project path as the app lists it: the key a new override is stored under. */ path: string; card: Card; /** The Side is checking the grant: a second answer is refused meanwhile. */ settling?: boolean };
+/** One project of a card (a single card has one, with the card's id). */
+type Row = { id: string; sideId: string; /** The Side's label; absent: this computer. */ side?: string; /** The Project path as the app lists it: the key a new override is stored under. */ path: string; project: string };
+type Pending = { sessionId: string; rows: Row[]; card: Card; /** The Side is checking the grant: a second answer is refused meanwhile. */ settling?: boolean };
+type Grant = { ok: true } | { ok: false; code: "side_not_ready" | "side_error" | "side_refused" | "bad_settings"; message: string };
 const PENDING_MAX = 10;
 const REASON_MAX = 300;
 
 function createRequests(deps: AssistantDeps, access: Access) {
   const pending = new Map<string, Pending>();
 
+  /** The id of a waiting card of this session that already asks for this project. */
+  const waiting = (sessionId: string, ref: { sideId: string; path: string }) => [...pending].find(([, p]) => p.sessionId === sessionId && p.rows.some((r) => r.sideId === ref.sideId && r.path === ref.path));
+
   const request = async (sessionId: string, a: { project: string; side?: string; reason: string }) => {
     const ref = await sideScopeOf(deps).projectRef(a.project, a.side);
     if (access.sideLevelOf(ref.sideId, ref.path) === "full") return { granted: true };
     const s = deps.sessions.get(sessionId);
     if (!s) throw new ToolError("This session is gone.");
-    const same = [...pending].find(([, p]) => p.sessionId === sessionId && p.sideId === ref.sideId && p.path === ref.path);
+    const same = waiting(sessionId, ref);
     if (same) return { requestId: same[0], pending: true };
     if ([...pending.values()].filter((p) => p.sessionId === sessionId).length >= PENDING_MAX) throw new ToolError("Too many requests wait for the user: ask again after they answered.");
     const card: Card = { type: "access_request", id: randomUUID(), project: ref.name, cwd: ref.path, ...(ref.side && { side: ref.side }), reason: a.reason.replace(/\s+/g, " ").trim().slice(0, REASON_MAX), settled: false };
-    pending.set(card.id, { sessionId, sideId: ref.sideId, ...(ref.side && { side: ref.side }), path: ref.path, card });
+    pending.set(card.id, { sessionId, rows: [{ id: card.id, sideId: ref.sideId, ...(ref.side && { side: ref.side }), path: ref.path, project: ref.name }], card });
     s.emit(card);
     return { requestId: card.id, pending: true };
   };
 
-  /** The user answered a card: the first answer wins. Resolves to an error. */
-  const settle = async (sessionId: string, requestId: string, approve: boolean): Promise<{ code: string; message: string } | undefined> => {
+  /** Several projects in one card (GH-1288), each local or of a Side: per-project results; granted and already-asked projects stay off the card. */
+  const requestMany = async (sessionId: string, a: { projects: ProjectArg[]; reason: string }) => {
+    const s = deps.sessions.get(sessionId);
+    if (!s) throw new ToolError("This session is gone.");
+    const scope = sideScopeOf(deps);
+    const lists = await scope.sideLists();
+    const rows: Row[] = [];
+    const results = await eachItem(a.projects.map((p) => (typeof p === "string" ? p : p.project)), "project", async (name, i) => {
+      const given = a.projects[i]!;
+      const ref = await scope.projectRef(name, typeof given === "string" ? undefined : given.side, lists);
+      if (access.sideLevelOf(ref.sideId, ref.path) === "full") return { granted: true };
+      const same = waiting(sessionId, ref);
+      if (same) return { pending: true, requestId: same[0] };
+      // Two names of one project: one row.
+      if (!rows.some((r) => r.sideId === ref.sideId && r.path === ref.path)) rows.push({ id: randomUUID(), sideId: ref.sideId, ...(ref.side && { side: ref.side }), path: ref.path, project: ref.name });
+      return { pending: true };
+    }, "request_access", [], true);
+    if (!rows.length) return { results };
+    if ([...pending.values()].filter((p) => p.sessionId === sessionId).length >= PENDING_MAX) throw new ToolError("Too many requests wait for the user: ask again after they answered.");
+    const first = rows[0]!;
+    const card: Card = {
+      type: "access_request",
+      id: randomUUID(),
+      project: first.project,
+      cwd: first.path,
+      ...(first.side && { side: first.side }),
+      reason: a.reason.replace(/\s+/g, " ").trim().slice(0, REASON_MAX),
+      settled: false,
+      items: rows.map((r) => ({ id: r.id, project: r.project, cwd: r.path, ...(r.side && { side: r.side }) })),
+    };
+    pending.set(card.id, { sessionId, rows, card });
+    s.emit(card);
+    for (const r of results) if (r.ok && r.pending && r.requestId === undefined) r.requestId = card.id;
+    return { requestId: card.id, results };
+  };
+
+  /** Grants one project: a Side's own roots are its policy, so the Side is asked whether it lets Claude UI use the folder before the Hub stores the grant. Does not broadcast the settings: the caller does. */
+  async function grantRow(row: Row): Promise<Grant> {
+    if (row.side) {
+      const r = await deps.sides!.call(row.sideId, { type: "fs.list", path: row.path, reqId: "" } as ClientMessage, 10_000);
+      if (r.type === "error" && (r.code === "side_not_ready" || r.code === "side_timeout")) return { ok: false, code: "side_not_ready", message: `${row.side} is not running: start it, then approve again.` };
+      // Only `cwd_not_allowed` is the Side's roots; `path_not_allowed` of fs.list is "changed during the request" (a race): retry, not a refusal.
+      if (r.type === "error" && r.code !== "cwd_not_allowed") return { ok: false, code: "side_error", message: `${row.side} could not check ${row.path}: ${r.message}` };
+      if (r.type === "error") return { ok: false, code: "side_refused", message: `${row.side} does not allow ${row.path}: it is outside the folders Claude UI may use there.` };
+    }
+    try {
+      const { key, o } = row.side ? access.sideEntryOf(row.sideId, row.path) : access.entryOf(row.path);
+      deps.appSettings.setProject(row.sideId, key ?? row.path, { ...o, assistantAccess: "full" });
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, code: "bad_settings", message: (e as Error).message };
+    }
+  }
+
+  const notify = async (s: Session, text: string) => {
+    const err = await deps.sendPrompt(s, `${ASSISTANT_NOTICE} ${text}`);
+    if (err) console.error(`assistant: access answer not delivered: ${err.message}`);
+  };
+
+  /** A card with items: each ticked row goes through the single path's grant (Side check included) on its own, a failed one does not stop the others; one notice. */
+  async function settleMany(s: Session, requestId: string, p: Pending, ticked: string[]) {
+    const items: NonNullable<Card["items"]> = [];
+    let wrote = false;
+    for (const it of p.card.items!) {
+      const row = p.rows.find((r) => r.id === it.id)!;
+      if (!ticked.includes(it.id)) {
+        items.push({ ...it, approved: false });
+        continue;
+      }
+      const g = await grantRow(row);
+      if (g.ok) wrote = true;
+      items.push(g.ok ? { ...it, approved: true } : { ...it, approved: false, error: g.message });
+    }
+    if (wrote) deps.broadcastSettings();
+    pending.delete(requestId);
+    s.emit({ ...p.card, settled: true, approved: items.some((i) => i.approved), items });
+    const text = items.map((i) => `${i.project}${i.side ? ` (${i.side})` : ""} ${i.error ? `not granted (${i.error})` : i.approved ? "approved" : "denied"}`).join(", ");
+    await notify(s, `Access: ${text}.`);
+    return undefined;
+  }
+
+  /** The user answered a card: the first answer wins. `items`: the ids of the approved rows of a card with items (absent with `approve`: all). Resolves to an error. */
+  const settle = async (sessionId: string, requestId: string, approve: boolean, items?: string[]): Promise<{ code: string; message: string } | undefined> => {
     const p = pending.get(requestId);
     if (!p || p.sessionId !== sessionId) return { code: "not_found", message: "This request is already answered or its session was restarted." };
     if (p.settling) return { code: "not_found", message: "This request is already answered." };
+    if (p.card.items && items?.some((i) => !p.rows.some((r) => r.id === i))) return { code: "bad_request", message: "unknown item" };
     p.settling = true;
     const s = deps.sessions.get(sessionId) ?? (await deps.find(sessionId));
     if (!s) {
       p.settling = false;
       return { code: "not_found", message: "The Assistant session is gone." };
     }
-    const where = p.side ? ` (${p.side})` : "";
-    if (approve && p.side) {
-      // A Side's own roots are its policy: ask it whether it lets Claude UI use the folder before the Hub stores the grant.
-      const r = await deps.sides!.call(p.sideId, { type: "fs.list", path: p.path, reqId: "" } as ClientMessage, 10_000);
-      if (r.type === "error" && (r.code === "side_not_ready" || r.code === "side_timeout")) {
-        p.settling = false;
-        return { code: "side_not_ready", message: `${p.side} is not running: start it, then approve again.` };
-      }
-      // Only `cwd_not_allowed` is the Side's roots; `path_not_allowed` of fs.list is "changed during the request" (a race): retry, not a refusal.
-      if (r.type === "error" && r.code !== "cwd_not_allowed") {
-        p.settling = false;
-        return { code: "side_error", message: `${p.side} could not check ${p.path}: ${r.message}` };
-      }
-      if (r.type === "error") {
+    if (p.card.items) return settleMany(s, requestId, p, approve ? (items ?? p.rows.map((r) => r.id)) : []);
+    const row = p.rows[0]!;
+    const where = row.side ? ` (${row.side})` : "";
+    if (approve) {
+      const g = await grantRow(row);
+      if (!g.ok && g.code === "side_refused") {
         pending.delete(requestId);
         s.emit({ ...p.card, settled: true, approved: false });
-        const err = await deps.sendPrompt(s, `${ASSISTANT_NOTICE} Access to ${p.card.project}${where}: refused by ${p.side}: outside the folders Claude UI may use there.`);
-        if (err) console.error(`assistant: access answer not delivered: ${err.message}`);
-        return { code: "side_refused", message: `${p.side} does not allow ${p.path}: it is outside the folders Claude UI may use there.` };
+        await notify(s, `Access to ${p.card.project}${where}: refused by ${row.side}: outside the folders Claude UI may use there.`);
+        return { code: g.code, message: g.message };
       }
-    }
-    if (approve) {
-      try {
-        const { key, o } = p.side ? access.sideEntryOf(p.sideId, p.path) : access.entryOf(p.path);
-        deps.appSettings.setProject(p.sideId, key ?? p.path, { ...o, assistantAccess: "full" });
-        deps.broadcastSettings();
-      } catch (e) {
+      if (!g.ok) {
         p.settling = false;
-        return { code: "bad_settings", message: (e as Error).message };
+        return { code: g.code, message: g.message };
       }
+      deps.broadcastSettings();
     }
     pending.delete(requestId);
     s.emit({ ...p.card, settled: true, approved: approve });
-    const err = await deps.sendPrompt(s, `${ASSISTANT_NOTICE} Access to ${p.card.project}${where}: ${approve ? `approved` : "denied"}.`);
-    if (err) console.error(`assistant: access answer not delivered: ${err.message}`);
+    await notify(s, `Access to ${p.card.project}${where}: ${approve ? "approved" : "denied"}.`);
     return undefined;
   };
-  return { request, settle };
+  return { request, requestMany, settle };
 }
 type Requests = ReturnType<typeof createRequests>;
 
@@ -97,11 +174,24 @@ export const accessTools: AssistantToolSet = (deps, access) => {
     {
       name: "request_access",
       description:
-        "Ask the user for access to a project: you have none until they approve (see `access` in projects_list). A card in this chat asks them to approve or deny; the answer arrives as an `[claude-ui assistant notice]`. Returns at once: do not wait for it, end your turn. If you already have access the reply says granted. A project of a Side (WSL, Docker, SSH) is named by projects_list with its `side`: pass that `side` when a name or path is on several Sides.",
-      shape: { project: z.string().min(1).max(4096), side: z.string().min(1).max(200).optional(), reason: z.string().trim().min(1).max(2000) },
+        "Ask the user for access to a project: you have none until they approve (see `access` in projects_list). A card in this chat asks them to approve or deny; the answer arrives as an `[claude-ui assistant notice]`. Returns at once: do not wait for it, end your turn. If you already have access the reply says granted. A project of a Side (WSL, Docker, SSH) is named by projects_list with its `side`: pass that `side` when a name or path is on several Sides. Several projects in one card, on this computer or on Sides: `projects` (at most 20; each a name or path, or `{project, side}`); the user ticks which to approve; the reply lists each project (`granted`, `pending` or `error`).",
+      shape: {
+        project: z.string().min(1).max(4096).optional(),
+        side: z.string().min(1).max(200).optional(),
+        projects: z
+          .array(z.union([z.string().min(1).max(4096), z.object({ project: z.string().min(1).max(4096), side: z.string().min(1).max(200).optional() })]))
+          .min(1)
+          .max(BATCH.access, `At most ${BATCH.access} projects per call: split the list.`)
+          .optional(),
+        reason: z.string().trim().min(1).max(2000),
+      },
       permission: "allow",
       searchHint: "access privacy project permission request",
-      run: (ctx, a: { project: string; side?: string; reason: string }) => requests.request(ctx.sessionId, a),
+      run: (ctx, a: { project?: string; side?: string; projects?: ProjectArg[]; reason: string }) => {
+        exactlyOne(a, ["project", "projects"], "Give exactly one of project or projects.");
+        if (a.projects && a.side !== undefined) throw new ToolError("side goes inside each entry of projects: {project, side}.");
+        return a.projects ? requests.requestMany(ctx.sessionId, { projects: a.projects, reason: a.reason }) : requests.request(ctx.sessionId, { project: a.project!, ...(a.side !== undefined && { side: a.side }), reason: a.reason });
+      },
     },
   ];
 };

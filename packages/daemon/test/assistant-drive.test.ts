@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ASSISTANT_ORIGIN, type ListResult } from "@claude-ui/protocol";
 import { afterAll, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import { ToolError, type DaemonToolCtx } from "../src/daemon-mcp.ts";
 import type { AccessLevel } from "../src/assistant/access.ts";
 import type { AssistantDeps } from "../src/assistant/deps.ts";
@@ -242,5 +243,84 @@ describe("management tools", () => {
     expect(await t("session_delete").title!({ sessionId: ME, cwd: "" }, { sessionId: "a" })).toBe('Delete session "Fix login"');
     expect(await t("session_start").title!({ sessionId: ME, cwd: "" }, { project: "full-app", prompt: "fix it" })).toBe("Start session in full-app: fix it");
     expect(tools.filter((x) => x.permission === "ask").map((x) => x.name).sort()).toEqual(["session_command", "session_configure", "session_delete", "session_fork", "session_rewind", "session_send", "session_start"]);
+  });
+});
+
+describe("session_send to many sessions (GH-1288)", () => {
+  const two = () => setup({ sessions: { ...target("a", FULL), ...target("b", WT, "running"), ...target("n", NONE) } });
+  it("sends one text to each listed session; one refused session does not stop the others", async () => {
+    const { call, sent, links } = two();
+    expect(await call("session_send", { sessionIds: ["a", "n", "b"], text: "rebase" })).toEqual({
+      results: [
+        { sessionId: "a", ok: true, queued: false },
+        { sessionId: "n", ok: false, error: expect.stringContaining("call request_access") },
+        { sessionId: "b", ok: true, queued: true },
+      ],
+    });
+    expect(sent).toEqual([{ id: "a", text: `${ASSISTANT_ORIGIN}rebase` }, { id: "b", text: `${ASSISTANT_ORIGIN}rebase` }]);
+    expect(links.a).toMatchObject({ assistantId: ME });
+    expect(links.b).toMatchObject({ assistantId: ME });
+    expect(links.n).toBeUndefined();
+  });
+  it("messages send each session its own text, in order", async () => {
+    const { call, sent } = two();
+    const r = await call("session_send", { messages: [{ sessionId: "a", text: "one" }, { sessionId: "b", text: "two" }] });
+    expect(r.results.map((x: { ok: boolean }) => x.ok)).toEqual([true, true]);
+    expect(sent.map((x) => x.text)).toEqual([`${ASSISTANT_ORIGIN}one`, `${ASSISTANT_ORIGIN}two`]);
+  });
+  it("unticked sessions of the user's card edit come back as unticked and get nothing", async () => {
+    const { call, sent, tools } = two();
+    const card = await tools.find((x) => x.name === "session_send")!.batch!({ sessionId: ME, cwd: "" }, { sessionIds: ["a", "b"], text: "x" });
+    expect(card!.token).toEqual(expect.any(String));
+    expect(await call("session_send", { sessionIds: ["a"], text: "x", unticked: ["b"], untickedToken: card!.token })).toEqual({
+      results: [{ sessionId: "a", ok: true, queued: false }, { sessionId: "b", ok: false, error: "Unticked by the user." }],
+    });
+    expect(sent.map((x) => x.id)).toEqual(["a"]);
+    // The token is used once.
+    expect((await call("session_send", { sessionIds: ["a"], text: "x", unticked: ["b"], untickedToken: card!.token })).results).toHaveLength(1);
+  });
+  it("an unticked list the model sets itself is ignored: no card token, or a made-up one", { tags: ["regression"] }, async () => {
+    const { call, sent } = two();
+    expect((await call("session_send", { sessionIds: ["a", "b"], text: "x", unticked: ["b"] })).results.map((r: { ok: boolean }) => r.ok)).toEqual([true, true]);
+    expect((await call("session_send", { sessionIds: ["a", "b"], text: "x", unticked: ["b"], untickedToken: "guess" })).results.map((r: { ok: boolean }) => r.ok)).toEqual([true, true]);
+    expect(sent.map((x) => x.id)).toEqual(["a", "b", "a", "b"]);
+  });
+  it("one session twice in messages is refused before anything is sent", { tags: ["regression"] }, async () => {
+    const { call, sent } = two();
+    await expect(call("session_send", { messages: [{ sessionId: "a", text: "one" }, { sessionId: "b", text: "x" }, { sessionId: "a", text: "two" }] })).rejects.toThrow("Session a is listed twice in messages: put its texts in one message.");
+    expect(sent).toEqual([]);
+  });
+  it("needs exactly one of sessionId, sessionIds or messages, and text where it belongs; a listed-twice id is refused", async () => {
+    const { call } = two();
+    const one = "Give exactly one of sessionId, sessionIds or messages.";
+    await expect(call("session_send", { text: "x" })).rejects.toThrow(one);
+    await expect(call("session_send", { sessionId: "a", sessionIds: ["b"], text: "x" })).rejects.toThrow(one);
+    await expect(call("session_send", { messages: [{ sessionId: "a", text: "x" }], text: "y" })).rejects.toThrow("text goes inside each message");
+    await expect(call("session_send", { sessionIds: ["a"] })).rejects.toThrow("text is required.");
+    const r = await call("session_send", { sessionIds: ["a", "a"], text: "x" });
+    expect(r.results[1]).toEqual({ sessionId: "a", ok: false, error: "Listed twice." });
+  });
+  it("the card lists one row per session and the title counts them", async () => {
+    const { tools } = two();
+    const t = tools.find((x) => x.name === "session_send")!;
+    const c = { sessionId: ME, cwd: "" };
+    expect(await t.batch!(c, { sessionIds: ["a", "zz"], text: "go" })).toEqual({ key: "sessionIds", token: expect.any(String), rows: [{ id: "a", label: "Fix login" }, { id: "zz", label: "zz" }] });
+    expect(await t.batch!(c, { messages: [{ sessionId: "a", text: "do  this" }] })).toEqual({ key: "messages", token: expect.any(String), rows: [{ id: "a", label: "Fix login", detail: "do this" }] });
+    expect(await t.batch!(c, { sessionId: "a", text: "go" })).toBeUndefined();
+    expect(await t.title!(c, { sessionIds: ["a", "b"], text: "go" })).toBe("Send to 2 sessions: go");
+    expect(await t.title!(c, { messages: [{ sessionId: "a", text: "x" }, { sessionId: "b", text: "y" }] })).toBe("Send to 2 sessions");
+  });
+  it("refuses more than 20 sessions with a clear message", () => {
+    const { tools } = two();
+    const r = z.object(tools.find((x) => x.name === "session_send")!.shape).safeParse({ sessionIds: Array(21).fill("a"), text: "x" });
+    expect(r.success).toBe(false);
+    expect(r.error!.issues[0]!.message).toBe("At most 20 sessions per call: split the list.");
+  });
+  it("delete, rewind, fork, command, start and configure stay one target per call", () => {
+    const { tools } = two();
+    for (const n of ["session_delete", "session_rewind", "session_fork", "session_command", "session_start", "session_configure"]) {
+      const keys = Object.keys(tools.find((x) => x.name === n)!.shape);
+      expect(keys.filter((k) => ["sessionIds", "messages", "projects"].includes(k))).toEqual([]);
+    }
   });
 });

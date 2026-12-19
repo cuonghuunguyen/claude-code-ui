@@ -313,7 +313,9 @@ export type ClientMessage = { reqId: string; side?: string } & (
   /** Removes the transcript. Refused while a turn runs or input is pending: stop it first. */
   | { type: "session.delete"; sessionId: string }
   /** Assistant: the user's answer to an `access_request` part of the Assistant session `sessionId`. Handler: access slice. */
-  | { type: "assistant.access"; sessionId: string; requestId: string; approve: boolean }
+  | { type: "assistant.access"; sessionId: string; requestId: string; approve: boolean; /** A card with items (GH-1288): the ids of the approved rows (absent with approve: all rows). */ items?: string[] }
+  /** Assistant watch (docs/spec.md "Assistant: watch"): the user stops watches of the Assistant session `sessionId`; `sessionIds` absent = every session it watches. Same path as the `unwatch` tool (link cleared, queued events dropped); ids it does not watch are skipped. Reply AssistantUnwatchResult; broadcasts `sessions.changed` when one changed. Errors bad_request, not_found. */
+  | { type: "assistant.unwatch"; sessionId: string; sessionIds?: string[] }
   /** Web app Close worker (docs/spec.md "Orchestration"): as `worker_close` for the worker's own coordinator. Reply `{}`; errors not_worker, unknown_worker, unknown_session, held_elsewhere, stop_timeout, has_workers. */
   | { type: "worker.close"; sessionId: string }
   /** /btw (docs/spec.md "Aside"): forks the session into an Aside and sends `text` there. Reply AsideOpenResult; errors bad_prompt, unknown_session, aside_unavailable, aside_failed. */
@@ -731,6 +733,8 @@ export type PromptResult = {
   /** The prompt was sent after a Quick compact in place (`tokens` of the digest), or after the compact was refused (`skipped`: the reason). */
   compacted?: { tokens: number; summarised: boolean } | { skipped: string };
 };
+/** assistant.unwatch reply: the ids whose watch was cleared. */
+export type AssistantUnwatchResult = { unwatched: string[] };
 export type AsideOpenResult = { session: SessionInfo; title: string; from: string };
 /** discussion.point reply: the Discussion and Point as stored, the Point's Aside session and `from` (the id of its first `user_text`, as `AsideOpenResult`). */
 export type DiscussionPointResult = { discussion: Discussion; point: DiscussionPoint; session: SessionInfo; from: string };

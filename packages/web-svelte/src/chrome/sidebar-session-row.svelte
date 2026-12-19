@@ -5,6 +5,7 @@
   import type { QuickCompactGate } from "@web/store.ts";
   import { displayTitle, stateName } from "@web/sessions.ts";
   import AssistantOriginBadge from "@/components/app/assistant-origin-badge.svelte";
+  import AssistantWatchedBadge from "@/components/app/assistant-watched-badge.svelte";
   import EngineTag from "@/components/app/engine-tag.svelte";
   import RenameInput from "@/components/app/session-actions-rename-input.svelte";
   import SessionContextMenu from "@/components/app/session-actions-session-context-menu.svelte";
@@ -68,12 +69,13 @@
     compactGate,
     copyId: true,
     tab,
+    watched: !!s.watchedBy,
     worker: workerName ? { closed: st === "closed" } : undefined,
     coordinator: coordinator ? { finished, closed: closedN, cleanUp: cleanable } : undefined,
   });
   const act = (a: SessionAction) => onAction(s.id, a);
   const ariaLabel = $derived(
-    (workerName ? [workerName, t("sidebar.worker"), stateName(st), place, unread && t("sidebar.unread"), s.interrupted && t("sidebar.interrupted")] : [title, stateText ?? label, branch && t("sidebar.branchNamed", { branch }), sideName, s.origin === "assistant" && t("assistant.origin.badge"), unread && t("sidebar.unread"), s.interrupted && t("sidebar.interrupted")]).filter(Boolean).join(", "),
+    (workerName ? [workerName, t("sidebar.worker"), stateName(st), place, unread && t("sidebar.unread"), s.interrupted && t("sidebar.interrupted")] : [title, stateText ?? label, branch && t("sidebar.branchNamed", { branch }), sideName, s.origin === "assistant" && t("assistant.origin.badge"), s.watchedBy && t("assistant.watch.badge"), unread && t("sidebar.unread"), s.interrupted && t("sidebar.interrupted")]).filter(Boolean).join(", "),
   );
   const tip = $derived(workerName ? `${title}\n${s.cwd}` : stateText ? `${title} (${[stateText, branch, sideName].filter(Boolean).join(", ")})` : label ? `${title} (${label})` : title);
 </script>
@@ -104,6 +106,7 @@
         >
           <EngineTag engine={s.engine} />
           {#if s.origin === "assistant"}<AssistantOriginBadge />{/if}
+          {#if s.watchedBy}<AssistantWatchedBadge variant="icon" />{/if}
           {#if workerName}
             <span class="flex min-w-0 flex-1 flex-col">
               <span class="truncate font-medium text-foreground">{workerName}</span>

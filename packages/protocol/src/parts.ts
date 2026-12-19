@@ -130,6 +130,8 @@ export type Part = { parentId?: string } & (
       title?: string;
       /** The Engine cannot run an edited input (OpenCode): the panel hides "Edit content"; the diff stays. */
       noEdit?: true;
+      /** A batch tool's card (Assistant session_send, GH-1288): `input[key]` is an array and `rows[i]` names its item i. The user unticks rows; the answer's `updatedInput` keeps the ticked items and lists the dropped row ids in `unticked`. */
+      batch?: { key: string; rows: { id: string; label: string; detail?: string; side?: string }[]; /** Issued with the card: the answer echoes it as `untickedToken` in `updatedInput`, else the daemon ignores `unticked` (the model cannot set it). */ token?: string };
       suggestions: PermissionUpdate[];
       settled: boolean;
       decision?: PermissionDecision;
@@ -167,7 +169,7 @@ export type Part = { parentId?: string } & (
     }
   /** `working`: only with `idle`; a background task (subagent run, background shell) of the session's own query still runs (Session.working()). */
   /** Assistant `request_access`: a card in the Assistant session the user approves (access to the project) or denies (`assistant.access`). `settled` once answered; `approved` then tells which. */
-  | { type: "access_request"; id: string; project: string; cwd: string; /** The Side's label ("SSH: example-host"); absent: this computer. */ side?: string; reason: string; settled?: boolean; approved?: boolean }
+  | { type: "access_request"; id: string; project: string; cwd: string; /** The Side's label ("SSH: example-host"); absent: this computer. */ side?: string; reason: string; settled?: boolean; approved?: boolean; /** request_access with `projects` (GH-1288): one row per project; `project`/`cwd` are the first row's. Settled rows carry `approved` and, when the grant failed, `error`. */ items?: { id: string; project: string; cwd: string; side?: string; approved?: boolean; error?: string }[] }
   | { type: "session_state"; id: string; state: SessionState; working?: true; /** The idle that ends a keep-warm tick turn (the daemon's own): it makes no session unread and no finished notification. */ keepWarm?: true }
   /** Model switched with session.setModel. `model` is a `ModelInfo.value`; "default" = the SDK default. */
   | { type: "session_model"; id: string; model: string }
