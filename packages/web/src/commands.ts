@@ -106,6 +106,8 @@ export function openCodeCommands(c: OpenCodeRowsCtx): CommandRow[] {
     row("fork", "fork", () => t("app.slash.fork"), un(noPrompts)),
     row("export", "export", () => t("app.slash.export"), un(emptySession)),
     row("copy", "copy", () => t("app.slash.copy"), un(emptySession)),
+    row("share", "share", () => t("app.slash.share"), un(c.share ? undefined : unsupported)),
+    row("unshare", "unshare", () => t("app.slash.unshare"), un(c.share ? undefined : unsupported)),
     row("thinking", "thinking", () => t(c.thinking ? "app.slash.thinkingHide" : "app.slash.thinkingShow"), { aliases: ["toggle-thinking"] }),
     row("status", "status", () => t("app.slash.status")),
     row("themes", "themes", () => t("app.slash.themes")),

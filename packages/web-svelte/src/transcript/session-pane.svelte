@@ -339,7 +339,7 @@
       ? openCodeCommands({
           variants: effortOptions(models, view.model ?? session.model, caps).length > 0,
           agents: !!caps.agents,
-          share: false,
+          share: !!caps.share,
           prompts: items.filter((i) => i.kind === "part" && i.part.type === "user_text").length,
           empty: view.order.length === 0 && !view.older,
           thinking: thinkingShown.current,

@@ -449,7 +449,7 @@ const server = createServer(async (req, res) => {
     sessions.push(s);
     return json(200, s);
   }
-  const m = /^\/session\/([^/]+)(\/message|\/command|\/summarize|\/shell|\/prompt_async|\/abort|\/revert|\/unrevert|\/fork)?$/.exec(url.pathname);
+  const m = /^\/session\/([^/]+)(\/message|\/command|\/summarize|\/shell|\/prompt_async|\/abort|\/revert|\/unrevert|\/fork|\/share)?$/.exec(url.pathname);
   const s = m && sessions.find((x) => x.id === m[1]);
   if (m && s && m[2] === "/revert" && req.method === "POST") {
     if (busy.has(s.id)) return json(400, { name: "SessionBusyError", data: { message: "busy" } });
@@ -459,6 +459,15 @@ const server = createServer(async (req, res) => {
     return json(200, s);
   }
   // Fork: a copy with new ids of the messages before `messageID` (all when absent); the permission is not copied.
+  // Share (GH-1310): the link is stored on the session; /__fail makes a POST refuse like OpenCode's "Sharing is disabled in configuration".
+  if (m && s && m[2] === "/share" && req.method === "POST") {
+    s.share = { url: `https://example.com/s/${s.id}` };
+    return json(200, s);
+  }
+  if (m && s && m[2] === "/share" && req.method === "DELETE") {
+    delete s.share;
+    return json(200, s);
+  }
   if (m && s && m[2] === "/fork" && req.method === "POST") {
     const now = Date.now();
     const f = { id: `ses_fake${String(++counter).padStart(4, "0")}`, slug: `fake-${counter}`, projectID: "global", directory: s.directory, title: `${s.title} (fork #1)`, version: "1.18.34", time: { created: now, updated: now } };

@@ -158,6 +158,11 @@ export function createOpenCodeCatalogues(ctx: CatalogueContext, o: OpenCodeCatal
         console.error(`session ${id}: removing its OpenCode adapter record failed:`, (err as Error).message);
       }
     },
+    share: async (id, cwd, on) => {
+      const inner = await forId(id);
+      if (!inner.share) throw new EngineError("share_unsupported", "This engine cannot share a session");
+      return inner.share(id, cwd, on);
+    },
     fork: async (owner, opts) => (await forId(owner.id)).fork!(owner, opts),
     forkForAside: async (owner, title) => (await forId(owner.id)).forkForAside(owner, title),
     quickCompact: async (source) => (await forId(source.id)).quickCompact(source),

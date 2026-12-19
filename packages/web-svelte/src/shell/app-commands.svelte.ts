@@ -1,5 +1,5 @@
 // Commands slice: the command list, palette, shortcuts, prefix key, quick open, find in files, config dialogs, plan meter (App.tsx App(): 368-395, 528, 640, 720-727, 1591-1599, 2037-2042, 2955-2990, 3379-3392, 3428-3430, 3482-3520, 3585-3776, 3805-3860).
-import { LOCAL_SIDE, capabilitiesOf, engineOf, quickCompactOf, type FsGrepResult, type FsReplaceResult, type McpListResult, type PermissionMode, type PlanUsage, type SessionForkResult, type SlashCommand } from "@claude-ui/protocol";
+import { LOCAL_SIDE, capabilitiesOf, engineOf, quickCompactOf, type FsGrepResult, type FsReplaceResult, type McpListResult, type PermissionMode, type PlanUsage, type SessionForkResult, type SessionShareResult, type SlashCommand } from "@claude-ui/protocol";
 import { appCommands, shortcutFor } from "@web/app-commands.ts";
 import { askCommitBox } from "@web/commit-ask.ts";
 import { choose, dialogArg, dialogOf, withDialogCommands, type DialogName } from "@web/commands.ts";
@@ -214,6 +214,20 @@ export function createCmds(app: App): CmdsSlice {
     downloadText(name, md, "text/markdown");
     setToast(t("app.main.exported", { name }));
   }
+  /** `/share` turns OpenCode's share link on (copied, with an Open action) or off (`/unshare`). */
+  async function shareSession(sessionId: string, on: boolean) {
+    try {
+      const r = await client().request<SessionShareResult>({ type: "session.share", sessionId, on });
+      if (!on || !r.url) return setToast(t("app.share.stopped"));
+      const url = r.url;
+      const action = { label: t("app.share.open"), onClick: () => void window.open(url, "_blank", "noopener") };
+      const shown = (key: "app.share.copied" | "app.share.link") => setToast({ message: t(key, { url }), action });
+      if (!navigator.clipboard) return shown("app.share.link");
+      navigator.clipboard.writeText(url).then(() => shown("app.share.copied"), () => shown("app.share.link"));
+    } catch (e) {
+      setToast(t("app.share.failed", { message: (e as Error).message }));
+    }
+  }
   /** `/fork`: a new session of the history before the prompt, opened with that prompt in its box. */
   async function forkSession(sessionId: string, promptId: string) {
     const view = app.conn.views[sessionId];
@@ -248,6 +262,9 @@ export function createCmds(app: App): CmdsSlice {
         const cwd = sid && app.conn.list.find((x) => x.id === sid)?.cwd;
         return void (sid && cwd && (statusDialog = { open: true, cwd, sessionId: sid }));
       }
+      case "share":
+      case "unshare":
+        return void (sid && shareSession(sid, d === "share"));
       case "fork":
         return openPalettePage("session.fork");
       case "themes":

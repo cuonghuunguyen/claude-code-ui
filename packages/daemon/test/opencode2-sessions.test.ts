@@ -982,6 +982,12 @@ describe("OpenCode 2 sessions: rename, archive, delete and Aside", { timeout: TE
     expect((await d.ok({ type: "session.list" })).sessions.map((s: any) => s.id)).toContain(r.session.id);
   });
 
+  it("session.share on OpenCode 2 is share_unsupported and its session has no share capability", async () => {
+    const d = await owned([msg("msg_u1", "user")]);
+    expect(await d.request({ type: "session.share", sessionId: "ses_own", on: true })).toMatchObject({ type: "error", code: "share_unsupported" });
+    expect((await d.ok({ type: "session.list" })).sessions.find((x: any) => x.id === "ses_own").capabilities.share).toBeFalsy();
+  });
+
   it("a Fork run's fork is hidden from the list, restores under its call with its assistant steps only, and is deleted with its parent", async () => {
     const call = { type: "tool", id: "call_fork", name: "claude-ui-ownxxxxxxx_fork", state: { status: "completed", input: { description: "probe fork", prompt: "count" }, content: [{ type: "text", text: "fork answer" }] }, time: { ran: 2, completed: 3 } };
     const parent = [msg("msg_u1", "user"), msg("msg_a1", "assistant", { ...done, content: [call] })];

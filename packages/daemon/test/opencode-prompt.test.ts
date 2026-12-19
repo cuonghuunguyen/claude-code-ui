@@ -1373,6 +1373,21 @@ describe("OpenCode Aside and session management", { timeout: TEST_MS }, () => {
     expect(await d.request({ type: "session.fork", sessionId: "ses_own", messageId: 5 })).toMatchObject({ type: "error", code: "bad_request" });
   });
 
+  it("session.share returns OpenCode's link, the same link a second time, unshare removes it; a refused share fails with OpenCode's message", async () => {
+    const d = await owned([msg("msg_u1", { role: "user" }), msg("msg_a1", done)]);
+    const first = await d.ok({ type: "session.share", sessionId: "ses_own", on: true });
+    expect(first.url).toBe("https://example.com/s/ses_own");
+    expect((await d.ok({ type: "session.share", sessionId: "ses_own", on: true })).url).toBe(first.url);
+    expect(d.requests("POST", "/session/ses_own/share")).toHaveLength(1);
+    expect(await d.ok({ type: "session.share", sessionId: "ses_own", on: false })).toEqual({});
+    expect(d.requests("DELETE", "/session/ses_own/share")).toHaveLength(1);
+    await d.fake("/__fail", { path: "POST /session/ses_own/share" });
+    expect(await d.request({ type: "session.share", sessionId: "ses_own", on: true })).toMatchObject({ type: "error", code: "share_failed", message: expect.stringContaining("failed on purpose") });
+    expect(await d.request({ type: "session.share", sessionId: "ses_own", on: "yes" })).toMatchObject({ type: "error", code: "bad_request" });
+    expect(await d.request({ type: "session.share", sessionId: "ses_none", on: true })).toMatchObject({ type: "error", code: "unknown_session" });
+    expect((await d.ok({ type: "session.list" })).sessions.find((x: any) => x.id === "ses_own").capabilities.share).toBe(true);
+  });
+
   it("quick compact creates a session with the digest as a message that gets no reply and may read its files", async () => {
     vi.stubEnv("XDG_CONFIG_HOME", mkdtempSync(join(tmpdir(), "qc-cfg-")));
     try {

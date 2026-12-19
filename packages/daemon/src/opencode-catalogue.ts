@@ -530,6 +530,15 @@ export function createOpenCodeCatalogue(ctx: CatalogueContext, o: OpenCodeCatalo
       const res = await compactIntoNew(source);
       return "unavailable" in res ? res : { ...res, fallback: target.reason };
     },
+    share: async (id, cwd, on) => {
+      const at = { directory: cwd };
+      if (!on) return void (await openCode.request(`/session/${id}/share`, { ...at, method: "DELETE" }));
+      const cur = await openCode.request<{ share?: { url?: string } }>(`/session/${id}`, at);
+      if (cur.share?.url) return cur.share.url;
+      const row = await openCode.request<{ share?: { url?: string } }>(`/session/${id}/share`, { ...at, method: "POST" });
+      if (!row.share?.url) throw new Error("OpenCode returned no share link");
+      return row.share.url;
+    },
     fork: async (owner, opts) => {
       const at = { directory: owner.cwd };
       const row = await openCode.request<{ id: string; title?: string }>(`/session/${owner.id}/fork`, { ...at, method: "POST", body: opts?.before ? { messageID: opts.before } : {} });
