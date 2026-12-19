@@ -674,6 +674,8 @@ export default {
   "projectSettings.assistantAccess.none": "Không có quyền",
   "projectSettings.assistantAccess.switchOff": "Tắt quyền của Trợ lý",
   "projectSettings.assistantAccess.switchOn": "Cho Trợ lý quyền truy cập",
+  "projectSettings.assistantProviders.label": "Engine có quyền",
+  "projectSettings.assistantProviders.hint": "Trợ lý chỉ dùng dự án này khi chạy trên engine và nhà cung cấp được chọn. Nội dung dự án được gửi tới nhà cung cấp đó.",
   "projectSettings.account.side": "Dự án này chạy trên máy khác: các phiên dùng đăng nhập Claude trên máy đó.",
   "projectSettings.inlineModel.label": "Model Claude",
   "projectSettings.inlineModel.hint": "Model của tác vụ nội tuyến trong phiên Claude của dự án này: bí danh (haiku, sonnet) hoặc id model.",

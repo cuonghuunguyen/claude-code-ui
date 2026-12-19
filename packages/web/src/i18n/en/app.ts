@@ -814,6 +814,7 @@ export default {
   "assistant.access.deny": "Deny",
   "assistant.access.approved": "Approved",
   "assistant.access.denied": "Denied",
+  "assistant.access.provider": "For {provider}",
   "app.quickCompact.label": "Quick compact",
   "app.quickCompact.from": "from {title}",
   "app.quickCompact.tokens": "~{n} tokens",

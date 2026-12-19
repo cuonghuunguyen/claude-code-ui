@@ -360,6 +360,10 @@ export function createOpenCode2Catalogue(ctx: CatalogueContext, o: OpenCode2Cata
       return { agents: both.primary.map(info), subagents: both.subagents.map(info) };
     },
     models: (cwd) => engine.modelInfos(cwd),
+    defaultModel: async (cwd) => {
+      const d = await engine.defaultModel(cwd);
+      return d && `${d.providerID}/${d.id}`;
+    },
     oneShot: async (r) => oneShot2(await server.client().catch((err) => Promise.reject(failure(err))), r),
   };
 }

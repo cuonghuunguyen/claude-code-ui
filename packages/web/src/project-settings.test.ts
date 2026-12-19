@@ -34,6 +34,10 @@ describe("setOverride", () => {
     expect(setOverride(map("local", "/a", { model: "m" }), "local", "/a", { model: undefined })).toEqual({});
     expect(setOverride({ local: { "/a": { model: "m" }, "/b": { effort: "low" } } }, "local", "/a", { model: undefined })).toEqual({ local: { "/b": { effort: "low" } } });
   });
+  it("a list value replaces the stored list, never merges into it", () => {
+    const o = { assistantAccess: "full" as const, assistantProviders: ["claude", "opencode/a"] };
+    expect(setOverride(map("local", "/a", o), "local", "/a", { assistantProviders: ["opencode/b"] })).toEqual(map("local", "/a", { assistantAccess: "full", assistantProviders: ["opencode/b"] }));
+  });
   it("an emptied group is removed, a sibling field stays", () => {
     const o = { inlineTask: { model: "haiku", openCodeModel: "p/m" } };
     expect(setOverride(map("local", "/a", o), "local", "/a", { inlineTask: { openCodeModel: undefined } })).toEqual(map("local", "/a", { inlineTask: { model: "haiku" } }));

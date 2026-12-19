@@ -45,7 +45,7 @@ export function setOverride(all: OverrideMap | undefined, side: string, cwd: str
   const prev = own(own(all, side), cwd) ?? {};
   const next: Record<string, unknown> = { ...prev };
   for (const [key, value] of Object.entries(change)) {
-    if (value !== null && typeof value === "object") {
+    if (value !== null && typeof value === "object" && !Array.isArray(value)) {
       const group = Object.fromEntries(Object.entries({ ...(prev as Record<string, Record<string, unknown>>)[key], ...value }).filter(([, v]) => v !== undefined));
       if (Object.keys(group).length) next[key] = group;
       else delete next[key];

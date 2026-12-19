@@ -11,7 +11,7 @@ import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { WebSocketServer, type RawData, type WebSocket } from "ws";
-import { DISCUSSION_CARRY_MAX, DISCUSSION_OUTCOME_MAX, OUTCOME_TAG, type Discussion, type DiscussionPoint, DEFAULT_ENGINE, EFFORTS, type Effort, createAdapter, type Settings, type SettingsPatch, type SettingsResult, editorLabel, type Engine as EngineName, type PromptResult, type EditorId, imageBlock, LOCAL_SIDE, MAX_UPLOAD_BYTES, TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type ArtifactPreviewResult, type BackMark, BACK_BRIEF_MAX, BACK_TAG, type ClientMessage, type ListResult, type MediaReadResult, type ModelInfo, type ServerMessage, type SessionListItem, type SlashCommand, type Worktree } from "@claude-ui/protocol";
+import { assistantProviderKey, DISCUSSION_CARRY_MAX, DISCUSSION_OUTCOME_MAX, OUTCOME_TAG, type Discussion, type DiscussionPoint, DEFAULT_ENGINE, EFFORTS, type Effort, createAdapter, type Settings, type SettingsPatch, type SettingsResult, editorLabel, type Engine as EngineName, type PromptResult, type EditorId, imageBlock, LOCAL_SIDE, MAX_UPLOAD_BYTES, TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type ArtifactPreviewResult, type BackMark, BACK_BRIEF_MAX, BACK_TAG, type ClientMessage, type ListResult, type MediaReadResult, type ModelInfo, type ServerMessage, type SessionListItem, type SlashCommand, type Worktree } from "@claude-ui/protocol";
 import { deleteSession, forkSession, getSessionInfo, getSessionMessages, getSubagentMessages, listSessions, listSubagents, renameSession, tagSession, type query as sdkQuery, type SessionMessage } from "@anthropic-ai/claude-agent-sdk";
 import { ARTIFACT_ASSET_HEADERS, ARTIFACT_PREVIEW_MAX, artifactHeaders, assetKey, assetRequestAllowed, assetType, scratchpadBases, scratchpadOf, sideArtifactUrl } from "./artifact-preview.ts";
 import { configDir } from "./token.ts";
@@ -1780,8 +1780,26 @@ export function createDaemon(opts: {
     ],
   );
   /** The Assistant (assistant/index.ts): its sessions' own MCP server, user settings scope and notes; its tool slices read `deps`. */
+  // The access key of an OpenCode `default` model is the provider of OpenCode's default model; learned by resolveProvider, read by providerKey.
+  const defaultKeys = new Map<string, string>();
+  const providerKey = (id: string): string | undefined => {
+    const live = sessions.get(id);
+    const engine = live ? live.info().engine : catalogues.all.find((c) => c.ownsId(id))?.engine.name;
+    if (!engine) return undefined;
+    const model = live ? live.info().model : settings.get(id)?.model ?? "default";
+    return assistantProviderKey(engine, model) ?? defaultKeys.get(id);
+  };
   const assistant = createAssistant({
     assistantDir,
+    providerKey,
+    resolveProvider: async (id) => {
+      const known = providerKey(id);
+      if (known !== undefined) return known;
+      const model = await catalogues.byName("opencode")?.defaultModel?.(assistantDir).catch(() => undefined);
+      const key = model ? assistantProviderKey("opencode", model) : undefined;
+      if (key) defaultKeys.set(id, key);
+      return key;
+    },
     session: (id) => {
       const s = sessions.get(id);
       return s && { cwd: s.cwd };

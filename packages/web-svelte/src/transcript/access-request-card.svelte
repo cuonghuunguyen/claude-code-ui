@@ -1,6 +1,6 @@
 <script lang="ts">
   import ShieldCheckIcon from "@lucide/svelte/icons/shield-check";
-  import type { Part } from "@claude-ui/protocol";
+  import { assistantProviderLabel, type Part } from "@claude-ui/protocol";
   import { Button } from "@/components/ui/button";
   import { t } from "@/lib/runes/i18n.svelte";
 
@@ -40,6 +40,7 @@
     <ShieldCheckIcon class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
     <span class="min-w-0 font-medium [overflow-wrap:anywhere]">{items ? t("assistant.access.titleMany", { count: items.length }) : part.side ? t("assistant.access.titleSide", { project: part.project, side: part.side }) : t("assistant.access.title", { project: part.project })}</span>
   </div>
+  {#if part.provider && part.provider !== "claude"}<p class="text-xs" data-testid="access-request-provider">{t("assistant.access.provider", { provider: assistantProviderLabel(part.provider) })}</p>{/if}
   {#if part.reason}<p class="text-muted-foreground text-xs [overflow-wrap:anywhere]" data-testid="access-request-reason">{part.reason}</p>{/if}
   {#if items}
     <ul class="flex flex-col rounded-md border" data-testid="access-request-rows">

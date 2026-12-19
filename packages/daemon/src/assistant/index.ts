@@ -17,7 +17,15 @@ export function createAssistant(deps: AssistantDeps) {
   const access = createAccess(deps);
   const watch = createWatch(deps, access);
   // A /clear moves the conversation to a new session id while the live query keeps the old one: every tool acts for the heir.
-  const tools = assistantTools(deps, access, watch).map((t) => ({ ...t, run: (ctx: DaemonToolCtx, a: unknown) => t.run({ ...ctx, sessionId: watch.current(ctx.sessionId) }, a) }));
+  // Every tool runs as the Assistant's engine and provider (access.ts): resolved here, at each call, so a model switch applies at once.
+  const tools = assistantTools(deps, access, watch).map((t) => ({
+    ...t,
+    run: async (ctx: DaemonToolCtx, a: unknown) => {
+      const id = watch.current(ctx.sessionId);
+      await deps.resolveProvider(id);
+      return access.runAs(id, () => t.run({ ...ctx, sessionId: id }, a));
+    },
+  }));
   const mcp = createDaemonMcp({
     name: ASSISTANT_SERVER,
     session: deps.session,
@@ -39,6 +47,7 @@ export function createAssistant(deps: AssistantDeps) {
       if (!isAssistant(id)) return undefined;
       // A query that starts for `id` acts for `id`, also when an earlier /clear handed its conversation over.
       watch.release(id);
+      void deps.resolveProvider(id);
       return mcp.mcpServers(id, "claude");
     },
     toolPolicy: (tool: string, src?: Source) => mcp.toolPolicy(tool, src),

@@ -2,7 +2,7 @@
 // (`assistant.access`) writes the Project's override (`full`) on Approve and tells the Assistant. A card is not a permission request: it reaches the user in every mode.
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { ASSISTANT_NOTICE, type ClientMessage, type Part } from "@claude-ui/protocol";
+import { ASSISTANT_NOTICE, assistantProviderLabel, assistantProvidersOf, type ClientMessage, type Part } from "@claude-ui/protocol";
 import { ToolError } from "../daemon-mcp.ts";
 import type { Access } from "./access.ts";
 import { BATCH, eachItem, exactlyOne } from "./batch.ts";
@@ -15,7 +15,7 @@ import type { AssistantToolSet } from "./tools.ts";
 type ProjectArg = string | { project: string; side?: string };
 type Card = Extract<Part, { type: "access_request" }>;
 /** One project of a card (a single card has one, with the card's id). */
-type Row = { id: string; sideId: string; /** The Side's label; absent: this computer. */ side?: string; /** The Project path as the app lists it: the key a new override is stored under. */ path: string; project: string };
+type Row = { id: string; sideId: string; /** The Side's label; absent: this computer. */ side?: string; /** The Project path as the app lists it: the key a new override is stored under. */ path: string; project: string; /** The engine/provider key the grant is for (`claude`, `opencode/<provider>`). */ key: string };
 type Pending = { sessionId: string; rows: Row[]; card: Card; /** The Side is checking the grant: a second answer is refused meanwhile. */ settling?: boolean };
 type Grant = { ok: true } | { ok: false; code: "side_not_ready" | "side_error" | "side_refused" | "bad_settings"; message: string };
 const PENDING_MAX = 10;
@@ -25,18 +25,27 @@ function createRequests(deps: AssistantDeps, access: Access) {
   const pending = new Map<string, Pending>();
 
   /** The id of a waiting card of this session that already asks for this project. */
-  const waiting = (sessionId: string, ref: { sideId: string; path: string }) => [...pending].find(([, p]) => p.sessionId === sessionId && p.rows.some((r) => r.sideId === ref.sideId && r.path === ref.path));
+  const waiting = (sessionId: string, ref: { sideId: string; path: string }, key: string) => [...pending].find(([, p]) => p.sessionId === sessionId && p.rows.some((r) => r.sideId === ref.sideId && r.path === ref.path && r.key === key));
+  /** The engine/provider key of the asking Assistant; a request without one is refused (fail closed). */
+  const keyOf = (sessionId: string): string => {
+    const key = access.providerOf(sessionId);
+    if (!key) throw new ToolError("The provider of your model is not known: pick a model with a provider, then ask again.");
+    return key;
+  };
+  /** The provider part of a card or row: absent for Claude. */
+  const providerField = (key: string) => (key === "claude" ? {} : { provider: key });
 
   const request = async (sessionId: string, a: { project: string; side?: string; reason: string }) => {
     const ref = await sideScopeOf(deps).projectRef(a.project, a.side);
-    if (access.sideLevelOf(ref.sideId, ref.path) === "full") return { granted: true };
+    if (access.sideLevelOf(ref.sideId, ref.path, sessionId) === "full") return { granted: true };
+    const key = keyOf(sessionId);
     const s = deps.sessions.get(sessionId);
     if (!s) throw new ToolError("This session is gone.");
-    const same = waiting(sessionId, ref);
+    const same = waiting(sessionId, ref, key);
     if (same) return { requestId: same[0], pending: true };
     if ([...pending.values()].filter((p) => p.sessionId === sessionId).length >= PENDING_MAX) throw new ToolError("Too many requests wait for the user: ask again after they answered.");
-    const card: Card = { type: "access_request", id: randomUUID(), project: ref.name, cwd: ref.path, ...(ref.side && { side: ref.side }), reason: a.reason.replace(/\s+/g, " ").trim().slice(0, REASON_MAX), settled: false };
-    pending.set(card.id, { sessionId, rows: [{ id: card.id, sideId: ref.sideId, ...(ref.side && { side: ref.side }), path: ref.path, project: ref.name }], card });
+    const card: Card = { type: "access_request", id: randomUUID(), project: ref.name, cwd: ref.path, ...(ref.side && { side: ref.side }), ...providerField(key), reason: a.reason.replace(/\s+/g, " ").trim().slice(0, REASON_MAX), settled: false };
+    pending.set(card.id, { sessionId, rows: [{ id: card.id, sideId: ref.sideId, ...(ref.side && { side: ref.side }), path: ref.path, project: ref.name, key }], card });
     s.emit(card);
     return { requestId: card.id, pending: true };
   };
@@ -45,17 +54,18 @@ function createRequests(deps: AssistantDeps, access: Access) {
   const requestMany = async (sessionId: string, a: { projects: ProjectArg[]; reason: string }) => {
     const s = deps.sessions.get(sessionId);
     if (!s) throw new ToolError("This session is gone.");
+    const key = keyOf(sessionId);
     const scope = sideScopeOf(deps);
     const lists = await scope.sideLists();
     const rows: Row[] = [];
     const results = await eachItem(a.projects.map((p) => (typeof p === "string" ? p : p.project)), "project", async (name, i) => {
       const given = a.projects[i]!;
       const ref = await scope.projectRef(name, typeof given === "string" ? undefined : given.side, lists);
-      if (access.sideLevelOf(ref.sideId, ref.path) === "full") return { granted: true };
-      const same = waiting(sessionId, ref);
+      if (access.sideLevelOf(ref.sideId, ref.path, sessionId) === "full") return { granted: true };
+      const same = waiting(sessionId, ref, key);
       if (same) return { pending: true, requestId: same[0] };
       // Two names of one project: one row.
-      if (!rows.some((r) => r.sideId === ref.sideId && r.path === ref.path)) rows.push({ id: randomUUID(), sideId: ref.sideId, ...(ref.side && { side: ref.side }), path: ref.path, project: ref.name });
+      if (!rows.some((r) => r.sideId === ref.sideId && r.path === ref.path)) rows.push({ id: randomUUID(), sideId: ref.sideId, ...(ref.side && { side: ref.side }), path: ref.path, project: ref.name, key });
       return { pending: true };
     }, "request_access", [], true);
     if (!rows.length) return { results };
@@ -67,6 +77,7 @@ function createRequests(deps: AssistantDeps, access: Access) {
       project: first.project,
       cwd: first.path,
       ...(first.side && { side: first.side }),
+      ...providerField(key),
       reason: a.reason.replace(/\s+/g, " ").trim().slice(0, REASON_MAX),
       settled: false,
       items: rows.map((r) => ({ id: r.id, project: r.project, cwd: r.path, ...(r.side && { side: r.side }) })),
@@ -87,8 +98,11 @@ function createRequests(deps: AssistantDeps, access: Access) {
       if (r.type === "error") return { ok: false, code: "side_refused", message: `${row.side} does not allow ${row.path}: it is outside the folders Claude UI may use there.` };
     }
     try {
-      const { key, o } = row.side ? access.sideEntryOf(row.sideId, row.path) : access.entryOf(row.path);
-      deps.appSettings.setProject(row.sideId, key ?? row.path, { ...o, assistantAccess: "full" });
+      const { key: stored, o } = row.side ? access.sideEntryOf(row.sideId, row.path) : access.entryOf(row.path);
+      // The providers already granted stay; a Project with no access starts with this one only.
+      const next = [...new Set([...assistantProvidersOf(o), row.key])];
+      const claudeOnly = next.length === 1 && next[0] === "claude";
+      deps.appSettings.setProject(row.sideId, stored ?? row.path, { ...o, assistantAccess: "full", assistantProviders: claudeOnly ? undefined : next });
       return { ok: true };
     } catch (e) {
       return { ok: false, code: "bad_settings", message: (e as Error).message };
@@ -117,7 +131,8 @@ function createRequests(deps: AssistantDeps, access: Access) {
     if (wrote) deps.broadcastSettings();
     pending.delete(requestId);
     s.emit({ ...p.card, settled: true, approved: items.some((i) => i.approved), items });
-    const text = items.map((i) => `${i.project}${i.side ? ` (${i.side})` : ""} ${i.error ? `not granted (${i.error})` : i.approved ? "approved" : "denied"}`).join(", ");
+    const via = p.rows[0]!.key === "claude" ? "" : ` for ${assistantProviderLabel(p.rows[0]!.key)}`;
+    const text = items.map((i) => `${i.project}${i.side ? ` (${i.side})` : ""}${via} ${i.error ? `not granted (${i.error})` : i.approved ? "approved" : "denied"}`).join(", ");
     await notify(s, `Access: ${text}.`);
     return undefined;
   }
@@ -136,7 +151,7 @@ function createRequests(deps: AssistantDeps, access: Access) {
     }
     if (p.card.items) return settleMany(s, requestId, p, approve ? (items ?? p.rows.map((r) => r.id)) : []);
     const row = p.rows[0]!;
-    const where = row.side ? ` (${row.side})` : "";
+    const where = `${row.side ? ` (${row.side})` : ""}${row.key === "claude" ? "" : ` for ${assistantProviderLabel(row.key)}`}`;
     if (approve) {
       const g = await grantRow(row);
       if (!g.ok && g.code === "side_refused") {

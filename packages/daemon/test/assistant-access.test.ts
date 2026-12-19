@@ -29,8 +29,10 @@ function setup(listed: (root: string) => string[] = () => []) {
   const root = tmp("asst-access-root-");
   const appSettings = createSettings();
   const projects = { list: () => listed(root) } as never;
-  const access = createAccess({ allowed: (p) => (String(p).startsWith(root) || p === ASSISTANT ? String(p) : undefined), sideOf: () => undefined, real, appSettings, projects });
-  return { root, appSettings, access };
+  // The access key of the Assistant the tests act as; `undefined` = unknown.
+  const provider: { key: string | undefined } = { key: "claude" };
+  const access = createAccess({ allowed: (p) => (String(p).startsWith(root) || p === ASSISTANT ? String(p) : undefined), sideOf: () => undefined, real, appSettings, projects, providerKey: () => provider.key });
+  return { root, appSettings, access, provider };
 }
 const repo = (root: string, name: string) => {
   const dir = join(root, name);
@@ -102,30 +104,30 @@ describe("access to a Project", () => {
   });
 });
 
+function world() {
+  const { root, appSettings, access, provider } = setup();
+  const proj = repo(root, "billing");
+  const symlink = join(root, "billing-link");
+  symlinkSync(proj, symlink);
+  const api = repo(root, "api");
+  const emitted: Part[] = [];
+  const prompts: string[] = [];
+  const session = { emit: (p: Part) => emitted.push(p) } as never;
+  const deps = {
+    appSettings, assistantDir: ASSISTANT,
+    sessions: new Map([["assistant-1", session]]),
+    find: async () => undefined,
+    list: async () => ({ projects: [symlink, api] }),
+    real,
+    sideOf: () => undefined,
+    broadcastSettings: vi.fn(),
+    sendPrompt: async (_s: unknown, text: string) => (prompts.push(text), undefined),
+  } as unknown as AssistantDeps;
+  const tool = accessTools(deps, access)[0]!;
+  const settle = (sessionId: string, requestId: string, approve: boolean, items?: string[]) => requestsOf(deps, access).settle(sessionId, requestId, approve, items);
+  return { appSettings, access, provider, emitted, prompts, tool, settle, symlink, proj, api, broadcast: deps.broadcastSettings };
+}
 describe("request_access", () => {
-  function world() {
-    const { root, appSettings, access } = setup();
-    const proj = repo(root, "billing");
-    const symlink = join(root, "billing-link");
-    symlinkSync(proj, symlink);
-    const api = repo(root, "api");
-    const emitted: Part[] = [];
-    const prompts: string[] = [];
-    const session = { emit: (p: Part) => emitted.push(p) } as never;
-    const deps = {
-      appSettings, assistantDir: ASSISTANT,
-      sessions: new Map([["assistant-1", session]]),
-      find: async () => undefined,
-      list: async () => ({ projects: [symlink, api] }),
-      real,
-      sideOf: () => undefined,
-      broadcastSettings: vi.fn(),
-      sendPrompt: async (_s: unknown, text: string) => (prompts.push(text), undefined),
-    } as unknown as AssistantDeps;
-    const tool = accessTools(deps, access)[0]!;
-    const settle = (sessionId: string, requestId: string, approve: boolean, items?: string[]) => requestsOf(deps, access).settle(sessionId, requestId, approve, items);
-    return { appSettings, access, emitted, prompts, tool, settle, symlink, proj, api, broadcast: deps.broadcastSettings };
-  }
   const ask = (w: ReturnType<typeof world>, project: string, reason = "read the failing job") => w.tool.run({ sessionId: "assistant-1", cwd: ASSISTANT }, { project, reason }) as Promise<{ requestId: string; pending: boolean }>;
 
   it("a project without access: the card is shown, Approve stores full under the key the Project is listed by and tells the Assistant", async () => {
@@ -407,6 +409,63 @@ describe("Side projects", () => {
       });
       expect(w.emitted).toHaveLength(1);
     });
+  });
+});
+
+describe("access per engine and provider (GH-1289)", () => {
+  const stored = (w: ReturnType<typeof world>) => w.appSettings.get().projects.overrides[LOCAL_SIDE]![w.symlink];
+
+  it("a stored full without providers covers Claude only; the refusal for another provider names it", () => {
+    const w = world();
+    w.appSettings.setProject(LOCAL_SIDE, w.symlink, { assistantAccess: "full" });
+    expect(w.access.levelOf(w.proj)).toBe("full");
+    w.provider.key = "opencode/deepseek";
+    expect(w.access.levelOf(w.proj)).toBe("none");
+    expect(() => w.access.need(w.proj, "billing")).toThrow("No access to billing for OpenCode · deepseek: call request_access");
+  });
+
+  it("the providers list decides, and an unknown provider has no access", () => {
+    const w = world();
+    w.appSettings.setProject(LOCAL_SIDE, w.symlink, { assistantAccess: "full", assistantProviders: ["opencode/deepseek"] });
+    w.provider.key = "opencode/deepseek";
+    expect(w.access.levelOf(w.proj)).toBe("full");
+    w.provider.key = "claude";
+    expect(w.access.levelOf(w.proj)).toBe("none");
+    w.provider.key = "opencode/openai";
+    expect(w.access.levelOf(w.proj)).toBe("none");
+    w.provider.key = undefined;
+    expect(w.access.levelOf(w.proj)).toBe("none");
+    expect(() => w.access.need(w.proj, "billing")).toThrow("provider of your model is not known");
+  });
+
+  it("settings refuse a list that is empty, has a bad or repeated key, or is no array", () => {
+    const { appSettings } = setup();
+    for (const bad of [[], ["x"], ["claude", "claude"], "claude", ["opencode/"]]) expect(() => appSettings.setProject(LOCAL_SIDE, "/x", { assistantAccess: "full", assistantProviders: bad as never })).toThrow();
+    expect(appSettings.setProject(LOCAL_SIDE, "/x", { assistantAccess: "full", assistantProviders: ["claude", "opencode/deepseek"] }).projects.overrides[LOCAL_SIDE]!["/x"]).toEqual({ assistantAccess: "full", assistantProviders: ["claude", "opencode/deepseek"] });
+  });
+
+  it("a request from another provider on a Claude-granted project shows a card naming it; Approve adds it", async () => {
+    const w = world();
+    w.appSettings.setProject(LOCAL_SIDE, w.symlink, { assistantAccess: "full" });
+    w.provider.key = "opencode/deepseek";
+    const r = (await w.tool.run({ sessionId: "assistant-1", cwd: ASSISTANT }, { project: "billing-link", reason: "x" })) as { requestId: string };
+    expect(w.emitted[0]).toMatchObject({ type: "access_request", provider: "opencode/deepseek" });
+    await w.settle("assistant-1", r.requestId, true);
+    expect(stored(w)).toEqual({ assistantAccess: "full", assistantProviders: ["claude", "opencode/deepseek"] });
+    expect(w.prompts).toEqual([`${ASSISTANT_NOTICE} Access to ${basename(w.symlink)} for OpenCode · deepseek: approved.`]);
+  });
+
+  it("Approve from OpenCode on a project without access grants that provider only; from Claude it stores no providers", async () => {
+    const w = world();
+    w.provider.key = "opencode/deepseek";
+    const r = (await w.tool.run({ sessionId: "assistant-1", cwd: ASSISTANT }, { project: "billing-link", reason: "x" })) as { requestId: string };
+    await w.settle("assistant-1", r.requestId, true);
+    expect(stored(w)).toEqual({ assistantAccess: "full", assistantProviders: ["opencode/deepseek"] });
+    const c = world();
+    const q = (await c.tool.run({ sessionId: "assistant-1", cwd: ASSISTANT }, { project: "billing-link", reason: "x" })) as { requestId: string };
+    expect(c.emitted[0]).not.toHaveProperty("provider");
+    await c.settle("assistant-1", q.requestId, true);
+    expect(stored(c)).toEqual({ assistantAccess: "full" });
   });
 });
 

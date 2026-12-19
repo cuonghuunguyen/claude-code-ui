@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from "svelte";
-  import { DEFAULT_COMMIT_INSTRUCTION, DEFAULT_ENGINE, EFFORTS, jiraIsCloud, LOCAL_SIDE, SESSION_MODES, type ClaudeAccountInfo, type Effort, type Engine, type Label, type ModelInfo, type ProjectOverrides, type Settings, type SettingsResult } from "@claude-ui/protocol";
+  import { assistantProviderLabel, assistantProvidersOf, DEFAULT_COMMIT_INSTRUCTION, DEFAULT_ENGINE, EFFORTS, jiraIsCloud, LOCAL_SIDE, SESSION_MODES, type ClaudeAccountInfo, type Effort, type Engine, type Label, type ModelInfo, type ProjectOverrides, type Settings, type SettingsResult } from "@claude-ui/protocol";
   import type { Request } from "@web/client.ts";
   import { ENGINE_NAME } from "@web/engine-name.ts";
   import { setLabels, withLabel } from "@web/labels.ts";
@@ -93,6 +93,21 @@
     const e = engine;
     if (open && hasSettings) untrack(() => loadModels(e));
   });
+
+  // The Assistant's access keys (docs/spec.md "Assistant: access"): Claude, each OpenCode provider that has a model here, and any stored key that is no longer listed.
+  const accessFull = $derived(o.assistantAccess === "full");
+  $effect(() => {
+    if (open && hasSettings && accessFull && engines.includes("opencode")) untrack(() => loadModels("opencode"));
+  });
+  const providerKeys = $derived.by(() => {
+    const listed = engines.includes("opencode") ? modelsOf("opencode").flatMap((m) => (m.value.includes("/") ? [`opencode/${m.value.split("/")[0]}`] : [])) : [];
+    return [...new Set(["claude", ...listed, ...assistantProvidersOf(o)])];
+  });
+  const saveProviders = (key: string, on: boolean) => {
+    const next = providerKeys.filter((k) => (k === key ? on : assistantProvidersOf(o).includes(k)));
+    if (!next.length) return ui.save("project-assistant-access", { assistantAccess: undefined, assistantProviders: undefined });
+    return ui.save("project-assistant-providers", { assistantProviders: next.length === 1 && next[0] === "claude" ? undefined : next });
+  };
 
   const save = async (id: string, change: Change): Promise<boolean> => {
     busy = true;
@@ -226,7 +241,7 @@
       {:else}
         <p class="border-t py-2 text-muted-foreground text-xs" data-testid="project-account-side">{t("projectSettings.account.side")}</p>
       {/if}
-      <Row {ui} id="project-assistant-access" label={t("projectSettings.assistantAccess.label")} hint={t("projectSettings.assistantAccess.hint")} set={o.assistantAccess !== undefined} reset={{ assistantAccess: undefined }}>
+      <Row {ui} id="project-assistant-access" label={t("projectSettings.assistantAccess.label")} hint={t("projectSettings.assistantAccess.hint")} set={o.assistantAccess !== undefined || o.assistantProviders !== undefined} reset={{ assistantAccess: undefined, assistantProviders: undefined }}>
         {#snippet children(p)}
           <Switch
             on={o.assistantAccess === "full"}
@@ -236,10 +251,22 @@
             testId="project-assistant-access-switch"
             text={t(o.assistantAccess === "full" ? "projectSettings.assistantAccess.full" : "projectSettings.assistantAccess.none")}
             title={t(o.assistantAccess === "full" ? "projectSettings.assistantAccess.switchOff" : "projectSettings.assistantAccess.switchOn")}
-            onToggle={(on) => ui.save("project-assistant-access", { assistantAccess: on ? "full" : undefined })}
+            onToggle={(on) => ui.save("project-assistant-access", { assistantAccess: on ? "full" : undefined, ...(!on && { assistantProviders: undefined }) })}
           />
         {/snippet}
       </Row>
+      {#if accessFull}
+        <Row {ui} id="project-assistant-providers" label={t("projectSettings.assistantProviders.label")} hint={t("projectSettings.assistantProviders.hint")} set={o.assistantProviders !== undefined} reset={{ assistantProviders: undefined }}>
+          {#snippet children(p)}
+            <div class="flex flex-col gap-2" role="group" aria-describedby={p.describedBy}>
+              {#each providerKeys as key (key)}
+                {@const on = assistantProvidersOf(o).includes(key)}
+                <Switch {on} label={assistantProviderLabel(key)} held={ui.busy} testId={`project-assistant-provider-${key.replace("/", "-")}`} text={assistantProviderLabel(key)} title={assistantProviderLabel(key)} onToggle={(v) => saveProviders(key, v)} />
+              {/each}
+            </div>
+          {/snippet}
+        </Row>
+      {/if}
     </Section>
     <Section id="inline" title={t("projectSettings.group.inline")}>
       <Row {ui} id="project-inline-model" label={t("projectSettings.inlineModel.label")} hint={t("projectSettings.inlineModel.hint")} set={o.inlineTask?.model !== undefined} reset={{ inlineTask: { model: undefined } }}>

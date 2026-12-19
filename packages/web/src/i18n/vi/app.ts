@@ -816,6 +816,7 @@ export default {
   "assistant.access.deny": "Từ chối",
   "assistant.access.approved": "Đã cho phép",
   "assistant.access.denied": "Đã từ chối",
+  "assistant.access.provider": "Cho {provider}",
   "app.quickCompact.label": "Nén nhanh",
   "app.quickCompact.from": "từ {title}",
   "app.quickCompact.tokens": "~{n} token",

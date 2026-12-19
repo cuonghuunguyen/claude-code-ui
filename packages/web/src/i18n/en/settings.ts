@@ -672,6 +672,8 @@ export default {
   "projectSettings.assistantAccess.none": "No access",
   "projectSettings.assistantAccess.switchOff": "Turn Assistant access off",
   "projectSettings.assistantAccess.switchOn": "Give the Assistant access",
+  "projectSettings.assistantProviders.label": "Engines with access",
+  "projectSettings.assistantProviders.hint": "The Assistant uses this project only when it runs on a checked engine and provider. Project content goes to that provider.",
   "projectSettings.account.side": "This project runs on another machine: its sessions use the Claude login there.",
   "projectSettings.inlineModel.label": "Claude model",
   "projectSettings.inlineModel.hint": "Model of an inline task in a Claude session of this project: an alias (haiku, sonnet) or a model id.",

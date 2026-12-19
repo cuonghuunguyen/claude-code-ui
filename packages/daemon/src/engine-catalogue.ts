@@ -87,6 +87,8 @@ export interface EngineCatalogue {
   commands(cwd: string): Promise<SlashCommand[]>;
   agents(cwd: string): Promise<{ agents: { name: string; description?: string }[]; subagents?: { name: string; description?: string }[] }>;
   models(cwd?: string): Promise<ModelInfo[]>;
+  /** The model a `default` session in `cwd` runs on, as `provider/model`; undefined = unknown or the Engine has one model. */
+  defaultModel?(cwd: string): Promise<string | undefined>;
   /** One tool-less prompt in a temporary session of `cwd` that is deleted afterwards (GH-984, the commit message generator). Resolves with the reply text; rejects on a failure; `signal` aborts it. */
   oneShot?(o: OneShotRequest): Promise<string>;
   /** One of the Engine's sessions went idle, was closed by a worktree remove, or was deleted. */
