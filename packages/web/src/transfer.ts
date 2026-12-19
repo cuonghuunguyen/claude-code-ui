@@ -4,7 +4,6 @@
 // 2-4 chunks in flight, or a Hub-side job, when users copy big trees between Sides over a slow link.
 // shortcut: closing the tab mid-copy leaves the hidden staging name `.<name>.partial-<hex>` in the target folder; delete it by hand (docs/spec.md).
 import { CHUNK_BYTES, copyName, TRANSFER_MAX_BYTES, TRANSFER_MAX_ENTRIES, type FsChunkResult, type FsPathResult, type FsWalkEntry, type FsWalkResult } from "@claude-ui/protocol";
-import { Zip, ZipPassThrough } from "fflate";
 import { isWinPath, joinPath, sepOf } from "./paths.ts";
 
 /** One request to the Daemon named by `msg.side`. */
@@ -317,6 +316,8 @@ export async function readFileBlob(send: Send, side: string, path: string): Prom
  */
 export async function readFolderZip(send: Send, side: string, path: string, name: string): Promise<Blob> {
   const { entries } = await send<FsWalkResult>({ type: "fs.walk", side, path });
+  // Lazy: fflate (~30 KB) is only needed by a folder download; a static import would put it in the first load (GH-1324).
+  const { Zip, ZipPassThrough } = await import("fflate");
   const parts: Uint8Array<ArrayBuffer>[] = [];
   let failure: unknown;
   const zip = new Zip((err, chunk) => {

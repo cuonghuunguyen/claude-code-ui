@@ -3,7 +3,6 @@
   // A fenced code block (React Streamdown `MarkdownCode`, block branch): a fence renderer for its language first, then mermaid, else the code block.
   import type { Element } from "hast";
   import SdCodeBlock from "./sd-code-block.svelte";
-  import SdMermaid from "./sd-mermaid.svelte";
   import { BlockIncompleteContext, buttonOn, kindOn, MarkdownRenderContext } from "./context";
   import { classOf, textOf } from "./hast";
 
@@ -26,7 +25,10 @@
   {@const Renderer = renderer.component}
   <Renderer {code} isIncomplete={incomplete.current} {language} {meta} />
 {:else if language === "mermaid" && r.plugins.mermaid}
-  <SdMermaid chart={code} />
+  {#await import("./sd-mermaid.svelte") then m}
+    {@const SdMermaid = m.default}
+    <SdMermaid chart={code} />
+  {/await}
 {:else}
   <SdCodeBlock class={classOf(node)} {code} {language} isIncomplete={incomplete.current} {lineNumbers} {startLine} actions={kindOn(r.controls, "code")} download={buttonOn(r.controls, "code", "download")} copy={buttonOn(r.controls, "code", "copy")} />
 {/if}
