@@ -2,7 +2,7 @@
 // Ported from packages/web/src/guide-app.test.tsx by scripts/codemods/react-test-to-svelte.ts.
 // App wiring of the guided tour (docs/spec.md "First-use guide"), with a fake daemon connection.
 import { act, collapse, createRoot, settle } from "@/lib/test-root.svelte.ts";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionListItem } from "@claude-ui/protocol";
 import { setFreshBrowser, GUIDE_KEY } from "@web/guide.ts";
 import { adapt, STEPS, type GuideStep } from "@web/guide-steps.ts";
@@ -75,6 +75,8 @@ async function mount() {
   await act(async () => {});
 }
 const unmount = () => (act(() => root.unmount()), el.remove());
+// The tour is a lazy chunk (GH-1324): load it once so a test does not wait for the first transform.
+beforeAll(() => import("@/chrome/guide-tour.svelte"));
 beforeEach(() => {
   width = 1440;
   localStorage.clear();
