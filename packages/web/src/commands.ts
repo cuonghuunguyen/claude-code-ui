@@ -23,13 +23,13 @@ export function insertSlash(text: string, t: CommandToken, name: string) {
 }
 
 /** Matching commands for the `/name-prefix` at the caret; undefined when the picker is closed. */
-export function matchCommands(commands: SlashCommand[], text: string, caret = text.length): SlashCommand[] | undefined {
+export function matchCommands<T extends SlashCommand>(commands: T[], text: string, caret = text.length): T[] | undefined {
   const m = activeCommand(text, caret);
   if (!m) return undefined;
   const q = m.query.toLowerCase();
-  const names = (c: SlashCommand) => [c.name, ...(c.aliases ?? [])].map((n) => n.toLowerCase());
+  const names = (c: T) => [c.name, ...(c.aliases ?? [])].map((n) => n.toLowerCase());
   // 0 exact, 1 prefix, 2 substring, 3 no match; Enter picks the first row, so an exact name wins.
-  const rank = (c: SlashCommand) =>
+  const rank = (c: T) =>
     names(c).includes(q) ? 0 : names(c).some((n) => n.startsWith(q)) ? 1 : c.name.toLowerCase().includes(q) ? 2 : 3;
   return commands
     .map((c) => ({ c, r: rank(c) }))
@@ -42,7 +42,7 @@ export function matchCommands(commands: SlashCommand[], text: string, caret = te
  * Choosing a command sends it, unless it takes arguments and was not typed in full: then the prompt box gets `/name ` to type them.
  * `typed`: the prompt box text; `/name` typed in full sends at once, as Enter does in Claude Code.
  */
-export function choose(c: SlashCommand, typed = ""): { send: string } | { text: string } {
+export function choose<T extends SlashCommand>(c: T, typed = ""): { send: string } | { text: string } {
   const full = [c.name, ...(c.aliases ?? [])].some((n) => typed.toLowerCase() === `/${n.toLowerCase()}`);
   return c.argumentHint && !full ? { text: `/${c.name} ` } : { send: `/${c.name}` };
 }
@@ -57,15 +57,21 @@ export const isQuickCompact = (text: string) => text.trim() === "/quick-compact"
 /** The picker row of /quick-compact. */
 export const QUICK_COMPACT_COMMAND: SlashCommand = { name: "quick-compact", get description() { return t("app.slash.quickCompact"); }, argumentHint: "" };
 
+/** OpenCode session commands the web app runs itself (GH-1310). */
+export type SessionCommand = "models" | "variants" | "agents" | "connect" | "rename" | "timeline" | "fork" | "export" | "copy" | "share" | "unshare" | "thinking" | "timestamps" | "status" | "themes" | "diff" | "open" | "terminal";
+
 /** The dialogs the web app opens itself. */
-export type DialogName = "mcp" | "skills" | "plugins" | "addons" | "resume" | "shells";
+export type DialogName = "mcp" | "skills" | "plugins" | "addons" | "resume" | "shells" | SessionCommand;
+
+/** A picker row the web app handles; `unavailable`: why it cannot run now (dimmed row, the reason shows on Enter). `args`: text after the name is passed on (`/rename <title>`). */
+export type CommandRow = SlashCommand & { dialog: DialogName; always?: boolean; unavailable?: string; args?: true };
 
 /**
  * Commands the web app handles itself, like the VS Code extension: typed alone they open a dialog and are not sent.
  * `always`: also when the CLI has a command of that name (`/mcp`); the others only without one (the CLI's own command wins).
  */
-export const DIALOG_COMMANDS: (SlashCommand & { dialog: DialogName; always?: boolean })[] = [
-  { name: "mcp", get description() { return t("app.slash.mcp"); }, argumentHint: "", dialog: "mcp", always: true },
+export const DIALOG_COMMANDS: CommandRow[] = [
+  { name: "mcp", aliases: ["mcps"], get description() { return t("app.slash.mcp"); }, argumentHint: "", dialog: "mcp", always: true },
   { name: "skills", get description() { return t("app.slash.skills"); }, argumentHint: "", dialog: "skills" },
   { name: "plugins", aliases: ["plugin", "marketplace"], get description() { return t("app.slash.plugins"); }, argumentHint: "", dialog: "plugins" },
   { name: "addons", get description() { return t("app.slash.addons"); }, argumentHint: "", dialog: "addons" },
@@ -73,25 +79,65 @@ export const DIALOG_COMMANDS: (SlashCommand & { dialog: DialogName; always?: boo
   { name: "resume", get description() { return t("app.slash.resume"); }, argumentHint: "", dialog: "resume", always: true },
 ];
 
+/** What decides which OpenCode rows are available and how they read. */
+export type OpenCodeRowsCtx = { variants: boolean; agents: boolean; share: boolean; prompts: number; empty: boolean; thinking: boolean; timestamps: boolean };
+
+/** The OpenCode session rows (GH-1310). Not `always`: a server command of the same name or alias wins. */
+export function openCodeCommands(c: OpenCodeRowsCtx): CommandRow[] {
+  const row = (name: string, dialog: DialogName, description: () => string, more: Partial<CommandRow> = {}): CommandRow => ({
+    name,
+    get description() { return description(); },
+    argumentHint: "",
+    dialog,
+    ...more,
+  });
+  const noPrompts = c.prompts === 0 ? t("app.slash.noPrompts") : undefined;
+  const emptySession = c.empty ? t("app.slash.emptySession") : undefined;
+  const unsupported = t("engine.unsupported");
+  const un = (reason: string | undefined) => (reason ? { unavailable: reason } : {});
+  return [
+    row("models", "models", () => t("app.slash.models"), { aliases: ["mo", "model"] }),
+    row("variants", "variants", () => t("app.slash.variants"), { aliases: ["effort"], ...un(c.variants ? undefined : t("app.slash.noVariants")) }),
+    row("agents", "agents", () => t("app.slash.agents"), { aliases: ["agent"], ...un(c.agents ? undefined : unsupported) }),
+    row("sessions", "resume", () => t("app.slash.sessions"), { aliases: ["continue"] }),
+    row("connect", "connect", () => t("app.slash.connect")),
+    row("rename", "rename", () => t("app.slash.rename"), { args: true }),
+    row("timeline", "timeline", () => t("app.slash.timeline"), un(noPrompts)),
+    row("thinking", "thinking", () => t(c.thinking ? "app.slash.thinkingHide" : "app.slash.thinkingShow"), { aliases: ["toggle-thinking"] }),
+    row("themes", "themes", () => t("app.slash.themes")),
+    row("help", "skills", () => t("app.slash.help")),
+    row("diff", "diff", () => t("app.slash.diff")),
+    row("open", "open", () => t("app.slash.open")),
+    row("terminal", "terminal", () => t("app.slash.terminal")),
+  ];
+}
+
 const has = (commands: SlashCommand[], name: string) => commands.some((c) => c.name === name || c.aliases?.includes(name));
 
-/** The picker's rows: the session's commands plus the dialog commands (a CLI row of the same name gives way to `always` ones). */
-export const withDialogCommands = (commands: SlashCommand[]): SlashCommand[] => [
+/** The picker's rows: the session's commands plus the dialog commands (a CLI row of the same name gives way to `always` ones) plus `extra` rows that a session command of the same name or alias beats. */
+export const withDialogCommands = (commands: SlashCommand[], extra: CommandRow[] = []): (SlashCommand & { unavailable?: string })[] => [
   ...commands.filter((c) => c.name !== ASIDE_COMMAND.name && c.name !== QUICK_COMPACT_COMMAND.name && !DIALOG_COMMANDS.some((d) => d.always && d.name === c.name)),
   ...DIALOG_COMMANDS.filter((d) => d.always || !has(commands, d.name)),
+  ...extra.filter((d) => !has(commands, d.name) && !(d.aliases ?? []).some((a) => has(commands, a))),
   ASIDE_COMMAND,
   QUICK_COMPACT_COMMAND,
 ];
 
-/** The dialog a prompt opens instead of being sent: `/mcp`, `/tasks`, `/bashes` alone; `/resume` alone or with text; `/skills`, `/help`, `/plugins`, `/plugin`, `/marketplace` alone unless the CLI has a command of that name. */
-export function dialogOf(text: string, commands: SlashCommand[] = []): DialogName | undefined {
+/** The row a prompt is for, when the web app handles it itself (see `dialogOf`). */
+export function rowOf(text: string, commands: SlashCommand[] = [], extra: CommandRow[] = []): CommandRow | undefined {
   const m = /^\/(\S+)(\s+\S[\s\S]*)?$/.exec(text.trim());
   const name = m?.[1];
   if (!name) return undefined;
-  const d = DIALOG_COMMANDS.find((d) => d.name === name || d.aliases?.includes(name) || (name === "help" && d.dialog === "skills"));
+  const byName = (d: CommandRow) => d.name === name || d.aliases?.includes(name);
+  const x = extra.find(byName);
+  if (x) return (m[2] && !x.args && x.dialog !== "resume") || has(commands, name) ? undefined : x;
+  const d = DIALOG_COMMANDS.find((d) => byName(d) || (name === "help" && d.dialog === "skills"));
   if (!d || (m[2] && d.dialog !== "resume")) return undefined;
-  return d.always || !has(commands, name) ? d.dialog : undefined;
+  return d.always || !has(commands, name) ? d : undefined;
 }
 
-/** The text after `/resume`, which goes into the session search; undefined without any. */
-export const dialogArg = (text: string) => /^\/resume\s+(\S[\s\S]*)$/.exec(text.trim())?.[1];
+/** The dialog a prompt opens instead of being sent: `/mcp`, `/tasks`, `/bashes` alone; `/resume` alone or with text; `/skills`, `/help`, `/plugins`, `/plugin`, `/marketplace` alone unless the CLI has a command of that name; OpenCode rows (`extra`) alone, `/rename` with a title. */
+export const dialogOf = (text: string, commands: SlashCommand[] = [], extra: CommandRow[] = []): DialogName | undefined => rowOf(text, commands, extra)?.dialog;
+
+/** The text after the command name (`/resume` and `/rename` take it); undefined without any. */
+export const dialogArg = (text: string) => /^\/\S+\s+(\S[\s\S]*)$/.exec(text.trim())?.[1];

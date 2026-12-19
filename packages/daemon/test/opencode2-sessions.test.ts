@@ -1193,6 +1193,7 @@ describe("OpenCode 2 sessions: rewind, /undo, /redo, /compact, bash mode and que
     expect(names).toEqual(expect.arrayContaining(["compact", "undo", "redo"]));
     // An open session's slash menu reads its `commands` part.
     expect(s.find("commands")?.commands.map((c) => c.name)).toEqual(expect.arrayContaining(["compact", "undo", "redo"]));
+    expect(s.find("commands")?.commands.find((c) => c.name === "compact")?.aliases).toContain("summarize");
     expect(await s.prompt("/undo")).toMatchObject({ local: true, draft: { text: "three", images: [] } });
     expect(await s.prompt("/undo")).toMatchObject({ local: true, draft: { text: "two" } });
     expect(stages(d)).toEqual([{ messageID: "msg_u3", files: false }, { messageID: "msg_u2", files: true }]);

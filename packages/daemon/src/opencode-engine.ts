@@ -287,7 +287,7 @@ const ABORT_WAIT_MS = 3000;
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 /** Commands the daemon itself runs for an OpenCode session (OpenCode's web app has them as session commands, not server commands). */
 export const LOCAL_COMMANDS: SlashCommand[] = [
-  { name: "compact", description: "Summarize the conversation to free context", argumentHint: "" },
+  { name: "compact", aliases: ["summarize"], description: "Summarize the conversation to free context", argumentHint: "" },
   { name: "undo", description: "Undo the last message and its file changes", argumentHint: "" },
   { name: "redo", description: "Redo the last undone message", argumentHint: "" },
   { name: "clear", description: "Start a new session; this one stays in the history (also /new, /reset)", argumentHint: "" },
@@ -295,7 +295,7 @@ export const LOCAL_COMMANDS: SlashCommand[] = [
 ];
 /** `/new` and `/reset` are `/clear` (as in Claude's list); a server command of any of these names is shadowed. */
 export const CLEAR_ALIASES = ["clear", "new", "reset"];
-const LOCAL_NAMES = [...LOCAL_COMMANDS.map((c) => c.name), ...CLEAR_ALIASES];
+const LOCAL_NAMES = [...LOCAL_COMMANDS.map((c) => c.name), ...CLEAR_ALIASES, "summarize"];
 /** Makes the new OpenCode session of a /clear in the folder with the settings of the old one (not tracked: `onCleared` tracks it); undefined when the folder is being removed. */
 export type CreateHeir = (cwd: string, settings: SessionSettings) => Promise<Session | undefined>;
 /**
@@ -710,7 +710,9 @@ class OpenCodeSession implements EngineSession {
     if (this.clearing) return void ((this.localRun = undefined), this.notice(`local:${ascending("msg")}`, "Starting a new session; send again in a moment"));
     const autoCmd = !images.length ? matchAutoModeCommand(text) : undefined;
     if (autoCmd) return void ((this.localRun = undefined), void this.runAutoMode(text, autoCmd));
-    const local = !images.length && /^\/(compact|undo|redo)$/.exec(text.trim())?.[1];
+    const typed = !images.length ? /^\/(compact|summarize|undo|redo)$/.exec(text.trim())?.[1] : undefined;
+    // `/summarize` is OpenCode's own name of `/compact`.
+    const local = typed === "summarize" ? "compact" : typed;
     if (local) {
       // Only /undo is awaited by its reply (the undone prompt goes back to the box); /compact and /redo run on their own.
       const run = this.runLocal(local as "compact" | "undo" | "redo");

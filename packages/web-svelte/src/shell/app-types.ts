@@ -313,7 +313,7 @@ export interface CmdsSlice { // S9, app-commands.svelte.ts
   mcp: DialogOf<{ cwd: string; sessionId?: string; server?: string }>; skillsDialog: DialogOf<{ cwd: string; sessionId?: string }>;
   shellsDialog: DialogOf<{ sessionId?: string }>; plugins: DialogOf<{ cwd: string; sessionId?: string }>;
   settingsOpen: boolean; addonsOpen: boolean; openSettingsGroup(id: string): void;
-  openDialog(d: import("@web/commands.ts").DialogName, arg?: string): void; openMcp(server?: string): void; openPlugins(): void; openSkills(): void; openShells(sessionId?: string): void; openResume(arg?: string): void;
+  openDialog(d: import("@web/commands.ts").DialogName, arg?: string, sessionId?: string): void; openMcp(server?: string): void; openPlugins(): void; openSkills(): void; openShells(sessionId?: string): void; openResume(arg?: string): void;
   readonly skillsCommands: SlashCommand[]; runCommand(r: ReturnType<typeof import("@web/commands.ts").choose>): void; mcpRows(): Promise<import("@web/palette-types.ts").PaletteItem[]>;
   resumeSearch: { text: string; seq: number } | undefined;
   readonly planProject: PlanProject | undefined; readonly meterSwitcher: PlanAccounts | undefined; readonly meterUsage: PlanUsage | null; readonly switcherActive: string | undefined;

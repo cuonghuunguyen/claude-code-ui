@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Snippet } from "svelte";
+  import { untrack, type Snippet } from "svelte";
   import CheckIcon from "@lucide/svelte/icons/check";
   import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
   import SearchIcon from "@lucide/svelte/icons/search";
@@ -19,9 +19,11 @@
     class?: string;
     /** GH-679: below the list, pinned outside the scroll area, also while the search finds nothing; gets a function that closes the popup. */
     footer?: Snippet<[() => void]>;
+    /** `/models` (GH-1310): each new number opens the popup. */
+    openSeq?: number;
   }
 
-  let { label, value, items, onChange, testId, class: className = "", footer }: Props = $props();
+  let { label, value, items, onChange, testId, class: className = "", footer, openSeq }: Props = $props();
   let open = $state(false);
   // The text of the search field (bits-ui does not filter: the matching rows are rendered here).
   let search = $state("");
@@ -34,6 +36,9 @@
   const groups = $derived(runs(items.filter((i) => matches(i, search))));
   const empty = $derived(groups.length === 0);
   const close = () => setOpen(false);
+  $effect(() => {
+    if (openSeq !== undefined) untrack(() => (open = true));
+  });
   const setOpen = (o: boolean) => {
     open = o;
     // The field starts empty on each open.
@@ -42,7 +47,7 @@
 </script>
 
 {#if items.length < SEARCH_FROM}
-  <Chooser {label} {value} {items} {onChange} {testId} class={className} {footer} />
+  <Chooser {label} {value} {items} {onChange} {testId} class={className} {footer} {openSeq} />
 {:else}
   <Combobox {open} onOpenChange={setOpen} {value} inputValue={search} onValueChange={(v) => v && v !== value && onChange(v)}>
     <ComboboxTrigger aria-expanded={open} aria-label={`${visible}, ${label}`} title={`${label}: ${current?.label ?? value}`} data-testid={testId} class="{GHOST} flex min-w-0 items-center justify-between {className}">

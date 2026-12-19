@@ -3,6 +3,7 @@ import { flushSync, mount, unmount } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ModelInfo } from "@claude-ui/protocol";
 import { clearDrafts } from "@web/drafts.ts";
+import { openCodeCommands } from "@web/commands.ts";
 import PromptBox from "./prompt-box.svelte";
 
 Element.prototype.scrollIntoView ??= () => {};
@@ -185,6 +186,26 @@ describe("prompt box", () => {
     type(box, "/btw");
     key(box, { key: "Enter" });
     expect(byId("prompt-error")).not.toBeNull();
+  });
+
+  it("/models in an OpenCode session opens the model chooser and sends nothing; /variants on a model without variants shows the reason and a dimmed row (GH-1310)", async () => {
+    const onPrompt = vi.fn(async () => {});
+    const onDialog = vi.fn();
+    const extraCommands = openCodeCommands({ variants: false, agents: false, share: false, prompts: 1, empty: false, thinking: true, timestamps: false });
+    const { box, byId } = render({ onPrompt, onDialog, extraCommands });
+    type(box, "/models");
+    key(box, { key: "Enter" });
+    await tick();
+    expect(onPrompt).not.toHaveBeenCalled();
+    expect(onDialog).not.toHaveBeenCalled();
+    expect(box.value).toBe("");
+    expect(byId("session-model")!.getAttribute("aria-expanded")).toBe("true");
+    type(box, "/vari");
+    expect(document.querySelector('#command-picker [aria-disabled="true"]')?.textContent).toContain("This model has no reasoning variants");
+    type(box, "/variants");
+    key(box, { key: "Enter" });
+    expect(byId("prompt-error")!.textContent).toContain("This model has no reasoning variants");
+    expect(onPrompt).not.toHaveBeenCalled();
   });
 
   it("an unsent prompt comes back after a remount and is gone once sent", () => {

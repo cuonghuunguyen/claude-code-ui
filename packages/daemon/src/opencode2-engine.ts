@@ -114,7 +114,7 @@ export const denialsOf2 = (rules: readonly Rule2[]): Rule2[] => {
     return denies.some((d) => wild(d, r.action));
   });
 };
-const LOCAL_NAMES = [...LOCAL_COMMANDS.map((c) => c.name), ...CLEAR_ALIASES];
+const LOCAL_NAMES = [...LOCAL_COMMANDS.map((c) => c.name), ...CLEAR_ALIASES, "summarize"];
 /** How often, and how many times, an agent list is read again while OpenCode has not loaded the folder (2.3.0 lists no agent then). */
 const AGENT_POLL_MS = 250;
 /** How many times a model list is read again while OpenCode has not loaded the folder (2.6.4 lists no model and no default then, ~0.3 s): 5 s at AGENT_POLL_MS. */
@@ -878,7 +878,9 @@ class OpenCode2Session implements EngineSession {
     if (this.clearing) return void ((this.localRun = undefined), this.notice(`local:${ascending("msg")}`, "Starting a new session; send again in a moment"));
     const autoCmd = !images.length ? matchAutoModeCommand(text) : undefined;
     if (autoCmd) return void ((this.localRun = undefined), void this.runAutoMode(text, autoCmd));
-    const local = !images.length && /^\/(compact|undo|redo)$/.exec(text.trim())?.[1];
+    const typed = !images.length ? /^\/(compact|summarize|undo|redo)$/.exec(text.trim())?.[1] : undefined;
+    // `/summarize` is OpenCode's own name of `/compact`.
+    const local = typed === "summarize" ? "compact" : typed;
     if (local) {
       // Only /undo is awaited by its reply (the undone prompt goes back to the box); /compact and /redo run on their own.
       const run = this.runLocal(local as "compact" | "undo" | "redo");

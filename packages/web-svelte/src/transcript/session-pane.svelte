@@ -8,7 +8,8 @@
   import { markOf, turnReplies, foldBriefTurns } from "@web/back-marks.ts";
   import { clearing } from "@web/clear.ts";
   import type { RequestError } from "@web/client.ts";
-  import type { DialogName } from "@web/commands.ts";
+  import { openCodeCommands, type DialogName } from "@web/commands.ts";
+  import { effortOptions } from "@web/toolbar-options.ts";
   import { bannerDiscussions, foldedTag, openDiscussion } from "@web/discussions.ts";
   import { ENGINE_NAME } from "@web/engine-name.ts";
   import { entryMention } from "@web/files.ts";
@@ -332,6 +333,20 @@
     });
   });
   const items = $derived(timeline(view, undefined, { thinking: thinkingShown.current }));
+  // OpenCode session commands (GH-1310): slash rows the web app runs itself.
+  const extraCommands = $derived(
+    engine === "opencode" && onDialog
+      ? openCodeCommands({
+          variants: effortOptions(models, view.model ?? session.model, caps).length > 0,
+          agents: !!caps.agents,
+          share: false,
+          prompts: items.filter((i) => i.kind === "part" && i.part.type === "user_text").length,
+          empty: view.order.length === 0 && !view.older,
+          thinking: thinkingShown.current,
+          timestamps: false,
+        })
+      : undefined,
+  );
   const baseItems = $derived<SignalItem[]>(signalOnly ? signalItems(items, (c) => awaitingPermission(view).has(c.toolUseId)) : items);
   // GH-622: a brief turn (tagged prompt) shows as one collapsed row; its own text and tools are folded into it.
   const folded = $derived(foldBriefTurns(baseItems));
@@ -617,6 +632,7 @@
         cwd={session.cwd}
         commands={view.commands}
         {onDialog}
+        {extraCommands}
         {onAside}
         {onQuickCompact}
         {models}

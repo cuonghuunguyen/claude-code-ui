@@ -3,7 +3,7 @@
   // The prompt box: text with / commands and @ mentions, images, attach and the toolbar. Session view and new-session tab.
   import { untrack, type Snippet } from "svelte";
   import { isPromptImage, MAX_UPLOAD_BYTES, type SlashCommand, type ModelInfo, type Effort, type PermissionMode, type EngineCapabilities, type AgentInfo, type ContextUsage, type TodoItem, type PromptResult } from "@claude-ui/protocol";
-  import { activeCommand, asideOf, choose, isQuickCompact, dialogArg, dialogOf, insertSlash, matchCommands, withDialogCommands, type DialogName } from "@web/commands.ts";
+  import { activeCommand, asideOf, choose, isQuickCompact, dialogArg, insertSlash, matchCommands, rowOf, withDialogCommands, type CommandRow, type DialogName } from "@web/commands.ts";
   import { activeMention, insertAtCaret, matchAgents, insertCommand, insertMention, mentionPath } from "@web/mentions.ts";
   import { addonCommandOf, commandRows, enabledAddons } from "@web/addons.ts";
   import { backspaceToken, collapsePasted, dedupePasteTokens, deleteToken, expandPastes, healDeletion, isLargePaste, nextPasteId, normalizePaste, type Pastes, pasteRefs, pasteTagId, pasteToken, prunePastes } from "@web/pasted-text.ts";
@@ -42,6 +42,8 @@
     commands: SlashCommand[];
     /** Given: the dialog commands (`/mcp`, `/skills`, `/plugins`, `/resume`) are in the picker and open their dialog instead of being sent. */
     onDialog?: (dialog: DialogName, arg?: string) => void;
+    /** OpenCode session commands (GH-1310; `/models`, `/rename`...): rows after the dialog commands; only with `onDialog`. */
+    extraCommands?: CommandRow[];
     /** /btw typed in the prompt box (docs/spec.md "Aside"): opens the Aside; rejects with the reason it did not. */
     onAside?: (question: string) => Promise<unknown>;
     onQuickCompact?: () => Promise<unknown>;
@@ -113,7 +115,7 @@
     inputRef?: HTMLTextAreaElement | null /* bindable: ref -> $bindable element */;
   }
 
-  let { cwd, commands, models, modelFooter, model, onModel, effort, onEffort, mode, modes, caps, onMode, agent, agentList, subagents, onAgent, agentsFailed, onRetryAgents, onUpload, onPrompt, onColdSetting, onQueue, takeBack, onTaken, onBash, onSearch, insert, onInserted, treeRing, draft, draftKey, pasteTag, state: sendState = "idle", onInterrupt, usage, stats, todos, agents, label, placeholder, autoFocus, disabled, blocked, blockedIcon, queueing, inputRef = $bindable(null), onDialog, onAside, onQuickCompact }: Props = $props();
+  let { cwd, commands, models, modelFooter, model, onModel, effort, onEffort, mode, modes, caps, onMode, agent, agentList, subagents, onAgent, agentsFailed, onRetryAgents, onUpload, onPrompt, onColdSetting, onQueue, takeBack, onTaken, onBash, onSearch, insert, onInserted, treeRing, draft, draftKey, pasteTag, state: sendState = "idle", onInterrupt, usage, stats, todos, agents, label, placeholder, autoFocus, disabled, blocked, blockedIcon, queueing, inputRef = $bindable(null), onDialog, extraCommands = [], onAside, onQuickCompact }: Props = $props();
 
   /** An error whose message the screen already shows elsewhere (the prompt box adds no line for it). */
   type ShownError = Error & { shown?: boolean };
@@ -185,7 +187,7 @@
   const addonRows = $derived(sessionKey ? commandRows(enabledAddons(addons.current.addons), commands) : []);
   const listed = $derived(addonRows.length ? [...commands, ...addonRows] : commands);
   // Dialog commands are actions, not text: only when the slash is the whole prompt.
-  const matches = $derived(token && matchCommands((onDialog || onAside || onQuickCompact) && token.lead ? withDialogCommands(listed) : listed, text, caret));
+  const matches = $derived(token && matchCommands((onDialog || onAside || onQuickCompact) && token.lead ? withDialogCommands(listed, onDialog ? extraCommands : []) : listed, text, caret));
   const mention = $derived(dismissed || bash || matches ? undefined : activeMention(text, caret));
   const mentionQuery = $derived(mention?.query);
   // Only results for the query being typed, so Enter never picks a stale path.
@@ -362,9 +364,12 @@
       onQuickCompact().catch((e: Error) => (sendError = tr("app.prompt.quickCompactFailed", { message: e.message })));
       return void ((pastes = {}), edit(""));
     }
-    const dialog = onDialog && dialogOf(body, commands);
-    if (dialog && (!images.length || dialog === "resume")) {
-      const arg = dialogArg(body);
+    const row = onDialog && rowOf(body, commands, extraCommands);
+    if (row?.unavailable && !images.length) return void ((sendError = row.unavailable), (pastes = {}), edit(""));
+    const dialog = row?.dialog;
+    if (onDialog && dialog && (!images.length || dialog === "resume")) {
+      const arg = dialog === "resume" || row.args ? dialogArg(body) : undefined;
+      if (dialog === "models" || dialog === "variants" || dialog === "agents") return void (openPicker(dialog), (pastes = {}), edit(""));
       return void (arg ? onDialog(dialog, arg) : onDialog(dialog), (pastes = {}), edit(""));
     }
     const addonCmd = sessionKey && addonCommandOf(body, addonRows);
@@ -427,6 +432,9 @@
   $effect(() => {
     if (sendState !== "idle") coldOffer = undefined;
   });
+  // A slash command asks a toolbar chooser to open (GH-1310): a new `seq` each time, so the same chooser opens again.
+  let pickerRequest = $state<{ which: "models" | "variants" | "agents"; seq: number }>();
+  const openPicker = (which: "models" | "variants" | "agents") => (pickerRequest = { which, seq: (pickerRequest?.seq ?? 0) + 1 });
   const pick = (i: number) => {
     if (!matches?.length) {
       const r = insertMention(text, mention!, i < agentRows.length ? agentRows[i]!.name : paths[i - agentRows.length]!);
@@ -679,7 +687,8 @@
           role="option"
           aria-selected={i === selected}
           {@attach scrollTo(i === selected)}
-          class="flex cursor-pointer gap-2 rounded-md px-2 py-1.5 {i === selected ? 'bg-muted' : ''}"
+          aria-disabled={(c as CommandRow).unavailable ? "true" : undefined}
+          class="flex gap-2 rounded-md px-2 py-1.5 {(c as CommandRow).unavailable ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'} {i === selected ? 'bg-muted' : ''}"
           onmousedown={(e) => e.preventDefault()}
           onmouseenter={() => (selected = i)}
           onclick={() => pick(i)}
@@ -687,7 +696,7 @@
           <span class="shrink-0 font-mono">
             {@render slash()}{c.name}{#if c.argumentHint}<span class="ml-1 text-muted-foreground">{c.argumentHint}</span>{/if}
           </span>
-          <span class="truncate text-muted-foreground">{c.description}</span>
+          <span class="truncate text-muted-foreground">{(c as CommandRow).unavailable ?? c.description}</span>
         </li>
       {/each}
     </ul>
@@ -723,6 +732,7 @@
       {onpaste}
     ></textarea>
     <PromptToolbar
+      openPicker={pickerRequest}
       {models}
       {modelFooter}
       {caps}

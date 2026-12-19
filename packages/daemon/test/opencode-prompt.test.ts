@@ -1270,6 +1270,17 @@ describe("OpenCode rewind", { timeout: TEST_MS }, () => {
     const names = (r.seen().filter((p) => p.type === "commands").at(-1) as { commands: { name: string }[] }).commands.map((c) => c.name);
     expect(names.slice(0, 3)).toEqual(["compact", "undo", "redo"]);
     expect(names).toContain("review");
+    // OpenCode's own name of /compact (GH-1310).
+    expect((r.seen().filter((p) => p.type === "commands").at(-1) as { commands: { name: string; aliases?: string[] }[] }).commands[0]!.aliases).toContain("summarize");
+  });
+
+  it("/summarize is /compact", async () => {
+    const d = await boot({ script: ["compact"] });
+    const s = await d.open();
+    expect(await s.prompt("/summarize")).toEqual({ local: true });
+    await until(() => !!s.find("turn_result") && s.states().at(-1) === "idle");
+    expect(d.requests("POST", `/session/${s.id}/summarize`)).toHaveLength(1);
+    expect(d.requests("POST", `/session/${s.id}/prompt_async`)).toHaveLength(0);
   });
 
   it("/visualize is listed while the setting is on, not when off, and not when OpenCode has its own (that one runs as a server command)", { tags: ["regression"] }, async () => {
