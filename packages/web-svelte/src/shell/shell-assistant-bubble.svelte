@@ -44,7 +44,7 @@
     };
   });
   watch(
-    () => [app.ws.activeId, app.split.visibleIds.join(), app.ui.sidebar, app.panels.sideShown, app.panels.bottomShown],
+    () => [app.ws.activeId, app.split.visibleIds.join(), app.ui.sidebar, app.panels.sideShown, app.panels.bottomShown, app.asides.asides],
     () => void requestAnimationFrame(() => rescan?.()),
   );
   $effect(() => {
@@ -54,6 +54,12 @@
   });
 
 
+  // The overlay and its pane load lazily: try on each frame (about 1 s) until the prompt box, or the empty state's button, exists.
+  function focusOverlay(tries = 60) {
+    const box = document.querySelector<HTMLElement>('[data-assistant-overlay] [data-testid="prompt-box"] textarea, [data-assistant-overlay] [data-testid="assistant-bubble-empty"] button');
+    if (box) return box.focus();
+    if (tries > 0 && app.bubble.open) requestAnimationFrame(() => focusOverlay(tries - 1));
+  }
   // Focus: into the overlay's prompt box on open; back to the bubble on close when it was inside.
   let button = $state<HTMLButtonElement>();
   let wasOpen = false;
@@ -63,7 +69,7 @@
       const open = app.bubble.open;
       if (open) {
         wasOpen = true;
-        requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('[data-assistant-overlay] [data-testid="prompt-box"] textarea')?.focus());
+        focusOverlay();
       } else if (wasOpen) {
         wasOpen = false;
         if (!document.activeElement || document.activeElement === document.body || document.querySelector("[data-assistant-overlay]")?.contains(document.activeElement)) button?.focus();
@@ -149,7 +155,7 @@
     title={label}
     aria-haspopup="dialog"
     aria-expanded={app.bubble.open}
-    class="fixed right-4 z-30 flex size-11 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-floating transition-transform focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 active:scale-95 motion-reduce:transition-none max-sm:hidden"
+    class="fixed right-4 z-[41] flex size-11 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-floating transition-transform focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 active:scale-95 motion-reduce:transition-none max-sm:hidden"
     style="bottom: {bottom}px"
     onclick={() => app.bubble.toggle()}
     onpointerenter={() => void loadOverlay()}

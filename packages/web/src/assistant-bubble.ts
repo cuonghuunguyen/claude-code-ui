@@ -1,6 +1,6 @@
 // Assistant bubble (docs/spec.md "Assistant: bubble"): target, badge, placement, per-browser prefs.
 import type { SessionListItem } from "@claude-ui/protocol";
-import { clampRect, type Rect } from "./aside.ts";
+import { ASIDE_MIN, clampRect, type Rect } from "./aside.ts";
 import type { Waiting } from "./focus.ts";
 
 export type BubblePrefs = { hidden?: boolean; target?: string; rect?: Rect };
@@ -61,4 +61,11 @@ export function overlayRect(viewport: { w: number; h: number }, bubbleTop: numbe
   const w = Math.min(420, viewport.w - 32);
   const h = Math.min(640, viewport.h - bubbleTop - 24);
   return clampRect({ x: viewport.w - w - 16, y: viewport.h - bubbleTop - BUBBLE.gap - h, w, h }, viewport);
+}
+
+/** `r` moved and shrunk to lie wholly inside the viewport (a rect stored on a bigger screen), never below ASIDE_MIN. */
+export function fitRect(r: Rect, viewport: { w: number; h: number }): Rect {
+  const w = Math.min(Math.max(r.w, ASIDE_MIN.w), viewport.w);
+  const h = Math.min(Math.max(r.h, ASIDE_MIN.h), viewport.h);
+  return { w, h, x: Math.min(Math.max(r.x, 0), viewport.w - w), y: Math.min(Math.max(r.y, 0), viewport.h - h) };
 }

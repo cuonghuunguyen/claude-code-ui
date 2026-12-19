@@ -1,8 +1,7 @@
 <script lang="ts">
   // The Assistant bubble's overlay (docs/spec.md "Assistant: bubble"), loaded on the first open or hover so the entry chunk keeps only the button.
   import type { Snippet } from "svelte";
-  import { BUBBLE, overlayRect } from "@web/assistant-bubble.ts";
-  import { clampRect } from "@web/aside.ts";
+  import { BUBBLE, fitRect, overlayRect } from "@web/assistant-bubble.ts";
   import { isImeKey } from "@web/ime.ts";
   import { shownState } from "@web/store.ts";
   import { displayTitle } from "@web/sessions.ts";
@@ -24,8 +23,15 @@
   const id = $derived(app.bubble.target);
   const v = $derived(id ? app.ws.viewOf(id) : undefined);
   const title = $derived(displayTitle(app.conn.list.find((x) => x.id === id)?.title ?? "") || t("assistant.bubble.label"));
-  const viewport = () => ({ w: window.innerWidth, h: window.innerHeight });
-  const rect = $derived(app.bubble.rect ? clampRect(app.bubble.rect, viewport()) : overlayRect(viewport(), lift + BUBBLE.size));
+  // The whole window stays inside the viewport, also after the window shrinks (a rect stored on a bigger screen).
+  let vp = $state({ w: window.innerWidth, h: window.innerHeight });
+  const rect = $derived(fitRect(app.bubble.rect ?? overlayRect(vp, lift + BUBBLE.size), vp));
+
+  $effect(() => {
+    const resize = () => (vp = { w: window.innerWidth, h: window.innerHeight });
+    window.addEventListener("resize", resize);
+    return () => window.removeEventListener("resize", resize);
+  });
 
   const onKeydown = (e: KeyboardEvent) => {
     if (e.key !== "Escape" || isImeKey(e) || e.defaultPrevented || document.querySelector('[aria-modal="true"]')) return;

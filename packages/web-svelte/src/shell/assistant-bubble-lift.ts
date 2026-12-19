@@ -2,6 +2,8 @@
 import { bubbleBottom } from "@web/assistant-bubble.ts";
 
 const PROMPT = '[data-testid="prompt-box"]';
+/** Restored Aside overlays (not the bubble's own) float over the corner too. */
+const ASIDE = "[data-aside-overlay]:not([data-assistant-overlay])";
 const touchesPrompt = (n: Node) => n instanceof Element && (n.matches(PROMPT) || n.querySelector(PROMPT) !== null);
 
 /** Reports the bubble's bottom offset on resize, when a prompt box resizes and when a prompt box is added or removed (never for other DOM changes, e.g. streamed text); one measure per animation frame. */
@@ -11,7 +13,7 @@ export function startLift(onBottom: (bottom: number) => void): { rescan: () => v
   const measure = () => {
     frame = 0;
     const area = document.querySelector('[data-testid="work-area"]');
-    const boxes = [...(area ?? document).querySelectorAll<HTMLElement>(PROMPT)].map((el) => el.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0);
+    const boxes = [...(area ?? document).querySelectorAll<HTMLElement>(PROMPT), ...document.querySelectorAll<HTMLElement>(ASIDE)].map((el) => el.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0);
     const next = bubbleBottom({ w: window.innerWidth, h: window.innerHeight }, boxes);
     if (next !== last) onBottom((last = next));
   };
@@ -21,7 +23,7 @@ export function startLift(onBottom: (bottom: number) => void): { rescan: () => v
   const ro = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(schedule);
   const observe = () => {
     ro?.disconnect();
-    for (const el of document.querySelectorAll(PROMPT)) ro?.observe(el);
+    for (const el of document.querySelectorAll(`${PROMPT},${ASIDE}`)) ro?.observe(el);
     schedule();
   };
   // Panes (a split, a lazy pane) come and go inside the work area: only a prompt box among the changed nodes counts.

@@ -2,7 +2,7 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it } from "vitest";
 import type { SessionListItem } from "@claude-ui/protocol";
-import { badgeText, BUBBLE_KEY, bubbleBadge, bubbleBottom, loadBubblePrefs, overlayRect, pickTarget } from "./assistant-bubble.ts";
+import { badgeText, BUBBLE_KEY, bubbleBadge, bubbleBottom, fitRect, loadBubblePrefs, overlayRect, pickTarget } from "./assistant-bubble.ts";
 import type { Waiting } from "./focus.ts";
 
 const s = (id: string, o: Partial<SessionListItem> = {}): SessionListItem => ({ id, cwd: "/p", state: "idle", model: "default", permissionMode: "default", effort: "default", permissionModes: ["default"], title: id, lastActivity: 0, archived: false, transcript: true, ...o });
@@ -42,6 +42,13 @@ describe("assistant bubble", () => {
     const small = overlayRect({ w: 360, h: 640 }, 68);
     expect(small.w).toBeGreaterThanOrEqual(320);
     expect(small.x).toBeGreaterThanOrEqual(0);
+  });
+
+  it("a rect stored on a bigger screen is moved and shrunk wholly into the viewport", { tags: ["regression"] }, () => {
+    expect(fitRect({ x: 1000, y: 100, w: 420, h: 700 }, { w: 1280, h: 800 })).toEqual({ x: 860, y: 100, w: 420, h: 700 });
+    expect(fitRect({ x: 1000, y: 300, w: 420, h: 700 }, { w: 1280, h: 800 })).toEqual({ x: 860, y: 100, w: 420, h: 700 });
+    expect(fitRect({ x: -50, y: -9, w: 2000, h: 2000 }, { w: 1000, h: 700 })).toEqual({ x: 0, y: 0, w: 1000, h: 700 });
+    expect(fitRect({ x: 0, y: 0, w: 100, h: 100 }, { w: 1000, h: 700 })).toMatchObject({ w: 320, h: 240 });
   });
 
   describe("prefs", () => {

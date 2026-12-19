@@ -58,6 +58,16 @@ describe("assistant bubble", () => {
       expect(bubble()!.getAttribute("aria-expanded")).toBe("true");
     });
 
+    it("focus moves into the overlay on open, so Esc closes it at once; closing returns the focus to the bubble", { tags: ["regression"] }, async () => {
+      bubble()!.focus();
+      bubble()!.click();
+      await settle(400);
+      expect(overlay()!.contains(document.activeElement)).toBe(true);
+      await press({ key: "Escape" }, document.activeElement!);
+      expect(overlay()).toBeNull();
+      expect(document.activeElement).toBe(bubble());
+    });
+
     it("Esc closes the idle overlay; Open as tab opens it as a tab and closes the overlay", async () => {
       bubble()!.click();
       await settle(250);
@@ -106,6 +116,13 @@ describe("assistant bubble", () => {
     await settle(250);
     expect(overlay()).toBeNull();
     expect(document.querySelector('[data-testid="new-session"], [data-testid="engine-chip"]')).not.toBeNull();
+  });
+
+  it("the empty state takes the focus on open", { tags: ["regression"] }, async () => {
+    await start([item(A, "Alpha")]);
+    bubble()!.click();
+    await settle(400);
+    expect(overlay()!.contains(document.activeElement)).toBe(true);
   });
 
   it("is not shown without an Assistant folder", async () => {
