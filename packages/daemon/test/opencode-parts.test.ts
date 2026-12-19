@@ -220,7 +220,7 @@ describe("permission blocks", () => {
   });
 
   it("config: a new-session block has no tool rules; a later one re-applies the agent's rules after every earlier block", () => {
-    expect(modeBlock("config", [], [], { agent: "build" }).map((r) => `${r.permission}:${r.pattern}`)).toEqual(["claude-ui:mode:config", "claude-ui:agent:build", "claude-ui-*:*", "orchestration-*:*", "claude-ui:always"]);
+    expect(modeBlock("config", [], [], { agent: "build" }).map((r) => `${r.permission}:${r.pattern}`)).toEqual(["claude-ui:mode:config", "claude-ui:agent:build", "claude-ui-*:*", "assistant-*:*", "orchestration-*:*", "claude-ui:always"]);
     const last = (rules: { permission: string; pattern: string; action: string }[], perm: string, pat: string) => [...rules].reverse().find((r) => (r.permission === "*" || r.permission === perm) && (r.pattern === "*" || r.pattern === pat))?.action ?? "ask";
     const A = [rule("*", "*"), rule("external_directory", "*", "ask")];
     const after = (earlier: ReturnType<typeof modeBlock>, cfg = A) => [...cfg, ...earlier, ...modeBlock("config", [], [], { agent: "build", config: cfg })];
@@ -247,8 +247,10 @@ describe("permission blocks", () => {
     const own = [rule("claude-ui-abcdefghij_terminal_list", "*"), rule("claude-ui-abcdefghij_terminal_run", "*", "ask")];
     const block = modeBlock("default", [], [], { daemon: own });
     const at = block.findIndex((r) => r.permission === "claude-ui-*");
-    expect(block.slice(at, at + 4)).toEqual([rule("claude-ui-*", "*", "deny"), ...own, rule("orchestration-*", "*", "deny")]);
+    expect(block.slice(at, at + 5)).toEqual([rule("claude-ui-*", "*", "deny"), ...own, rule("assistant-*", "*", "deny"), rule("orchestration-*", "*", "deny")]);
     expect(mapTool("claude-ui-abcdefghij_terminal_run", { command: "ls" })).toEqual({ tool: "mcp__claude-ui__terminal_run", input: { command: "ls" } });
+    // The Assistant's own tools (GH-1289).
+    expect(mapTool("assistant-abcdefghij_projects_list", {})).toEqual({ tool: "mcp__assistant__projects_list", input: {} });
   });
 });
 

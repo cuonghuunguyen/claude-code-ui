@@ -1,15 +1,19 @@
 // Whether the Assistant has access to a Project (docs/spec.md "Assistant: access"): two levels. A Project has access only when its
-// `assistantAccess` override is `full` (the user switched it, or approved a `request_access` card); every other Project has none.
+// `assistantAccess` override is `full` (the user switched it, or approved a `request_access` card) and the engine/provider the Assistant runs on
+// is one of its `assistantProviders` (default Claude); every other Project has none.
 // A Project of a Side (WSL, Docker, SSH) is stored on the Hub under that Side's id (`sideLevelOf`); never on the Side itself.
+import { AsyncLocalStorage } from "node:async_hooks";
 import { dirname } from "node:path";
-import { LOCAL_SIDE, type ProjectOverrides } from "@claude-ui/protocol";
+import { assistantProviderLabel, assistantProvidersOf, LOCAL_SIDE, type ProjectOverrides } from "@claude-ui/protocol";
 import { ToolError } from "../daemon-mcp.ts";
 import { projectFolderOf } from "../project-overrides.ts";
 import type { AssistantDeps } from "./deps.ts";
 
 export type AccessLevel = "full" | "none";
 
-export function createAccess(deps: Pick<AssistantDeps, "allowed" | "sideOf" | "real" | "appSettings" | "projects">) {
+export function createAccess(deps: Pick<AssistantDeps, "allowed" | "sideOf" | "real" | "appSettings" | "projects" | "providerKey">) {
+  // The Assistant a tool call runs for: set by index.ts around every tool; watch events pass their Assistant explicitly.
+  const current = new AsyncLocalStorage<string>();
   type Entries = Record<string, ProjectOverrides>;
   const entries = (): Entries => {
     const m = deps.appSettings.get().projects.overrides;
@@ -48,12 +52,24 @@ export function createAccess(deps: Pick<AssistantDeps, "allowed" | "sideOf" | "r
     return cwd;
   };
 
-  /** The level for `cwd` (a Project, one of its worktrees or a folder inside them): none unless the stored override of its Project says full. A nested Project is its own: it never takes its parent's access. */
-  const levelOf = (cwd: string): AccessLevel => (deps.sideOf(cwd) || !deps.allowed(cwd) ? "none" : entryOf(projectOf(cwd)).o.assistantAccess === "full" ? "full" : "none");
-  /** Throws a ToolError naming request_access unless the Assistant has access to `cwd`. */
-  const need = (cwd: string, project = cwd) => {
-    if (levelOf(cwd) !== "full") throw new ToolError(`No access to ${project}: call request_access and wait for the user's answer.`);
+  /** The access key of Assistant `assistantId` (default: the one the running tool acts for): its engine and model's provider; undefined when unknown. */
+  const providerOf = (assistantId?: string) => deps.providerKey(assistantId ?? current.getStore() ?? "");
+  /** The level for `cwd` (a Project, one of its worktrees or a folder inside them): none unless the stored override of its Project says full for the Assistant's engine and provider. A nested Project is its own: it never takes its parent's access. */
+  const levelOf = (cwd: string, assistantId?: string): AccessLevel => {
+    if (deps.sideOf(cwd) || !deps.allowed(cwd)) return "none";
+    const key = providerOf(assistantId);
+    return key !== undefined && assistantProvidersOf(entryOf(projectOf(cwd)).o).includes(key) ? "full" : "none";
   };
+  /** Throws a ToolError naming request_access unless the Assistant has access to `cwd`. */
+  const need = (cwd: string, project = cwd, assistantId?: string) => {
+    if (levelOf(cwd, assistantId) === "full") return;
+    const key = providerOf(assistantId);
+    if (key === undefined) throw new ToolError("No access: the provider of your model is not known; pick a model with a provider.");
+    const other = assistantProvidersOf(entryOf(projectOf(cwd)).o).length > 0;
+    throw new ToolError(`No access to ${project}${other ? ` for ${assistantProviderLabel(key)}` : ""}: call request_access and wait for the user's answer.`);
+  };
+  /** Runs `fn` as the tool of Assistant `assistantId`: `levelOf` and `need` default to it. */
+  const runAs = <T>(assistantId: string, fn: () => T): T => current.run(assistantId, fn);
   const sideEntries = (sideId: string): Entries => {
     const m = deps.appSettings.get().projects.overrides;
     return Object.hasOwn(m, sideId) ? m[sideId]! : {};
@@ -66,7 +82,11 @@ export function createAccess(deps: Pick<AssistantDeps, "allowed" | "sideOf" | "r
     return key === undefined ? { o: {} } : { key, o: m[key]! };
   };
   /** The level of a Project on Side `sideId` at `path`: this computer's rules for LOCAL_SIDE, else full only when the Hub's entry for that Side says so. */
-  const sideLevelOf = (sideId: string, path: string): AccessLevel => (sideId === LOCAL_SIDE ? levelOf(path) : sideEntryOf(sideId, path).o.assistantAccess === "full" ? "full" : "none");
-  return { levelOf, need, entryOf, sideLevelOf, sideEntryOf };
+  const sideLevelOf = (sideId: string, path: string, assistantId?: string): AccessLevel => {
+    if (sideId === LOCAL_SIDE) return levelOf(path, assistantId);
+    const key = providerOf(assistantId);
+    return key !== undefined && assistantProvidersOf(sideEntryOf(sideId, path).o).includes(key) ? "full" : "none";
+  };
+  return { levelOf, need, entryOf, sideLevelOf, sideEntryOf, providerOf, runAs };
 }
 export type Access = ReturnType<typeof createAccess>;

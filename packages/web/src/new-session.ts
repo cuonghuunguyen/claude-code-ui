@@ -35,9 +35,3 @@ export const timelineKey = (item: SignalItem) => (item.kind === "part" ? item.pa
  */
 export const defaultDraftCwd = (o: { cwd?: string; activeCwd?: string; startable: string[]; assistantCwd?: string; current?: string }): string | undefined =>
   o.cwd ?? (o.activeCwd && o.activeCwd !== o.assistantCwd && o.startable.includes(o.activeCwd) ? o.activeCwd : undefined) ?? (o.current !== o.assistantCwd ? o.current : undefined);
-
-/** The picks of an Assistant draft: Claude only; a model or effort picked for another Engine is dropped (it would not exist on Claude). */
-export function assistantPick<T extends { engine?: Engine; model?: string; effort?: Effort }>(pick: T): T {
-  if (!pick.engine || pick.engine === "claude") return { ...pick, engine: "claude" };
-  return { ...pick, engine: "claude", model: undefined, effort: undefined };
-}

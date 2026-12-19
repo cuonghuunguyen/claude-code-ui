@@ -2,8 +2,10 @@
   import type { Settings } from "@claude-ui/protocol";
   import type { Request } from "@web/client.ts";
   import { enabledAddons } from "@web/addons.ts";
+  import { BUBBLE_EVENT, loadBubblePrefs, saveBubblePrefs } from "@web/assistant-bubble.ts";
   import { getThemeOptions, setColorTheme, setThemeOption } from "@web/theme.ts";
   import { addonThemes, THEMES, type ThemeId } from "@web/themes.ts";
+  import Switch from "@/components/app/switch.svelte";
   import Banner from "@/components/app/config-dialog-banner.svelte";
   import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
   import { AddonsContext } from "@/lib/context";
@@ -26,6 +28,13 @@
   const options = $derived.by(() => {
     void optionsRev;
     return getThemeOptions(list.find((th) => th.id === id));
+  });
+  // The Assistant bubble (per browser): the overlay stays reachable by Ctrl+Alt+A while it is hidden.
+  let bubble = $state(loadBubblePrefs());
+  $effect(() => {
+    const sync = () => (bubble = loadBubblePrefs());
+    window.addEventListener(BUBBLE_EVENT, sync);
+    return () => window.removeEventListener(BUBBLE_EVENT, sync);
   });
   const items = $derived(list.map((th) => ({ value: th.id, label: th.name })));
 </script>
@@ -62,6 +71,12 @@
   {#each options as o (o.id)}
     <OptionRow {o} onSet={(v) => (setThemeOption(id, o.id, v), optionsRev++)} />
   {/each}
+  <div class="flex items-center gap-3 border-t py-2 max-md:min-h-11">
+    <div class="min-w-0 flex-1">
+      <span id="settings-assistant-bubble-label" class="block text-sm">{t("settings.appearance.assistantBubble")}</span>
+    </div>
+    <Switch on={!bubble.hidden} label={t("settings.appearance.assistantBubble")} held={false} onToggle={(on) => saveBubblePrefs({ ...loadBubblePrefs(), hidden: on ? undefined : true })} title={t("settings.appearance.assistantBubble")} testId="settings-assistant-bubble" />
+  </div>
   <LanguageRow />
   {#if app}<AppIconRow {request} />{/if}
   {#if id === "dracula" && !dark.current}

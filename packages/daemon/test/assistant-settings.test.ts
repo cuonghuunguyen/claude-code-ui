@@ -49,6 +49,7 @@ function setup() {
     real: (p: string) => p,
     allowed: (p: string) => (p.startsWith(root) ? p : undefined),
     sideOf: () => undefined,
+    providerKey: () => "claude",
     projects: { list: () => listed, open: vi.fn((p: string) => void listed.push(p)), remove: vi.fn((p: string) => void listed.splice(listed.indexOf(p), 1)) },
   };
   const access = createAccess(base as never);
@@ -119,6 +120,7 @@ describe("project_settings_set", () => {
   it("never writes assistantAccess and names request_access, for any project", async () => {
     const { call, access } = setup();
     for (const project of ["none-app", "full-app"]) await expect(call("project_settings_set", { project, overrides: { assistantAccess: "full" } })).rejects.toThrow("request_access");
+    await expect(call("project_settings_set", { project: "full-app", overrides: { assistantProviders: ["claude"] } })).rejects.toThrow("request_access");
     expect(access.levelOf(NONE)).toBe("none");
   });
   it("is refused without access and, with access, merges: a named field replaces, null removes, the rest stays", async () => {
@@ -160,12 +162,14 @@ describe("project_add and project_remove", () => {
     expect(access.entryOf(repo).o.assistantAccess).toBe("full");
   });
   it("removes only a project with access, and a project added again starts without the old grant", async () => {
-    const { call, deps, access } = setup();
+    const { call, deps, access, appSettings } = setup();
+    appSettings.setProject(LOCAL_SIDE, FULL, { assistantAccess: "full", assistantProviders: ["claude", "opencode/deepseek"], model: "sonnet" });
     await expect(call("project_remove", { project: "none-app" })).rejects.toThrow("request_access");
     await expect(call("project_remove", { project: WT })).rejects.toThrow("inside full-app");
     expect(await call("project_remove", { project: "full-app" })).toEqual({ removed: "full-app", path: FULL });
     expect(deps.projects.remove).toHaveBeenCalledWith(FULL);
     expect(access.entryOf(FULL).o.assistantAccess).toBeUndefined();
+    expect(access.entryOf(FULL).o.assistantProviders).toBeUndefined();
     expect(await call("project_add", { path: FULL })).toMatchObject({ added: true, access: false });
   });
 });

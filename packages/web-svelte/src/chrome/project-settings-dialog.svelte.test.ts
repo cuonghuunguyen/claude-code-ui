@@ -13,6 +13,7 @@ afterEach(() => view?.unmount());
 const MODELS: ModelInfo[] = [
   { value: "default", displayName: "Default (recommended)", description: "" },
   { value: "opus", displayName: "Opus", description: "" },
+  { value: "deepseek/v4", displayName: "DeepSeek V4", description: "", group: "DeepSeek" },
 ];
 
 async function setup({ side = "local", overrides = {}, refuse, tokens, hold, refuseWhen, projectPatch }: { projectPatch?: boolean; side?: string; overrides?: Settings["projects"]["overrides"]; refuse?: string; tokens?: string[]; hold?: string; refuseWhen?: string } = {}) {
@@ -123,6 +124,25 @@ it("Assistant access: off by default, the switch saves full, switching off or re
   await click(sw());
   await click(q("project-assistant-access-reset"));
   expect(patches().at(-1)).toEqual({ local: { "/p": { mode: "plan" } } });
+});
+
+it("Assistant access per engine: Claude is on by default, an OpenCode provider is added by its switch, the last one off removes the access", async () => {
+  const { patches, q } = await setup({ overrides: { local: { "/p": { mode: "plan", assistantAccess: "full" } } } });
+  expect(q("project-assistant-provider-claude")!.getAttribute("aria-checked")).toBe("true");
+  expect(q("project-assistant-provider-opencode-deepseek")!.getAttribute("aria-checked")).toBe("false");
+  await click(q("project-assistant-provider-opencode-deepseek"));
+  expect(patches().at(-1)).toEqual({ local: { "/p": { mode: "plan", assistantAccess: "full", assistantProviders: ["claude", "opencode/deepseek"] } } });
+  await click(q("project-assistant-provider-claude"));
+  expect(patches().at(-1)).toEqual({ local: { "/p": { mode: "plan", assistantAccess: "full", assistantProviders: ["opencode/deepseek"] } } });
+  await click(q("project-assistant-provider-opencode-deepseek"));
+  expect(patches().at(-1)).toEqual({ local: { "/p": { mode: "plan" } } });
+});
+
+it("Assistant access: switching the access off drops the engines too, and no engines row shows without access", async () => {
+  const { patches, q } = await setup({ overrides: { local: { "/p": { assistantAccess: "full", assistantProviders: ["opencode/deepseek"] } } } });
+  await click(q("project-assistant-access-switch"));
+  expect(patches().at(-1)).toEqual({});
+  expect(q("project-assistant-providers")).toBeNull();
 });
 
 it("Assistant access: a Project on another Side has the switch and saves under that Side", async () => {

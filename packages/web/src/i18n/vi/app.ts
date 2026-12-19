@@ -823,6 +823,7 @@ export default {
   "assistant.access.deny": "Từ chối",
   "assistant.access.approved": "Đã cho phép",
   "assistant.access.denied": "Đã từ chối",
+  "assistant.access.provider": "Cho {provider}",
   "app.quickCompact.label": "Nén nhanh",
   "app.quickCompact.from": "từ {title}",
   "app.quickCompact.tokens": "~{n} token",
@@ -1100,4 +1101,10 @@ export default {
   "assistant.watch.chip": "Theo dõi",
   "assistant.watch.by": "Được {title} theo dõi",
   "assistant.watch.openAssistant": "Mở Trợ lý",
+  "assistant.openCodeNote": "Trên OpenCode, Trợ lý cần quyền riêng cho từng dự án, theo từng nhà cung cấp. Các công cụ mod, MCP và skill của Trợ lý thay đổi cài đặt của Claude Code, không phải của OpenCode.",
+  "assistant.bubble.label": "Trợ lý",
+  "assistant.bubble.labelCount": "Trợ lý, {count} mục cần bạn xử lý",
+  "assistant.bubble.newConversation": "Cuộc trò chuyện mới",
+  "assistant.bubble.empty": "Chưa có cuộc trò chuyện nào với Trợ lý.",
+  "assistant.bubble.clearInTab": "Mở Trợ lý thành tab để dùng /clear",
 } satisfies Partial<Messages>;

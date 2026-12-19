@@ -5,7 +5,7 @@ import { isAbsolute, relative, resolve } from "node:path";
 import { z } from "zod";
 import { randomBytes } from "node:crypto";
 import { inlinePlaceholder } from "@claude-ui/protocol";
-import { DAEMON_SERVER, ToolError, type DaemonTool, type DaemonToolCtx, type DaemonToolGroup } from "./daemon-mcp.ts";
+import { ASSISTANT_SERVER, DAEMON_SERVER, ToolError, type DaemonTool, type DaemonToolCtx, type DaemonToolGroup } from "./daemon-mcp.ts";
 import { INLINE_BUILTINS, INLINE_DEFAULT_TOOLS, INLINE_MAX_PER_SESSION, INLINE_TIMEOUT_MS, type InlineBuiltin, type InlineResult, type InlineSpec, type InlineTaskOutput } from "./inline-types.ts";
 
 export const INLINE_INSTRUCTIONS = `inline_task is a filter: raw input and output stay in the run, the part matching your criterion comes back. Reach for it before Agent (Explore, haiku, general-purpose) when you can name the criterion.
@@ -30,7 +30,7 @@ Set run_in_background for runs of minutes (tests, build, e2e) when you have othe
 /** Bytes of `files` appended to the prompt. Assumption: the smallest default run context is 200k tokens; minus output, system and tools, and at 2-3 bytes per token for dense input (minified JSON, base64), 250,000 bytes stay inside it. A file that does not fit is not appended; the run reads it with Read or Grep. */
 export const INLINE_FILES_BUDGET_BYTES = 250_000;
 export const PROMPT_MAX = 20_000;
-const REFUSED_SERVERS = [DAEMON_SERVER, "orchestration"];
+const REFUSED_SERVERS = [DAEMON_SERVER, "orchestration", ASSISTANT_SERVER];
 const TITLE_CHARS = 60;
 
 export type InlineTaskDeps = {

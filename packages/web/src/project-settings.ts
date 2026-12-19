@@ -1,6 +1,6 @@
 // Project overrides in the web app (docs/spec.md "Project settings"): lookup, whole-map writes and the draft defaults. The daemon applies the
 // Permission mode, Claude account, inline task model and local history itself; the new-session tab reads Engine, model and effort here.
-import { LOCAL_SIDE, type Effort, type Engine, type LastUsed, type ProjectOverrides, type Settings, type SettingsResult, type Worktree } from "@claude-ui/protocol";
+import { DEFAULT_ENGINE, LOCAL_SIDE, type Effort, type Engine, type LastUsed, type ProjectOverrides, type Settings, type SettingsResult, type Worktree } from "@claude-ui/protocol";
 import type { Request } from "./client.ts";
 import { projectOf } from "./sessions.ts";
 
@@ -45,7 +45,7 @@ export function setOverride(all: OverrideMap | undefined, side: string, cwd: str
   const prev = own(own(all, side), cwd) ?? {};
   const next: Record<string, unknown> = { ...prev };
   for (const [key, value] of Object.entries(change)) {
-    if (value !== null && typeof value === "object") {
+    if (value !== null && typeof value === "object" && !Array.isArray(value)) {
       const group = Object.fromEntries(Object.entries({ ...(prev as Record<string, Record<string, unknown>>)[key], ...value }).filter(([, v]) => v !== undefined));
       if (Object.keys(group).length) next[key] = group;
       else delete next[key];
@@ -92,6 +92,9 @@ export function draftStart(o: ProjectOverrides, globalEngine: Engine, picked: { 
   const of = <K extends "model" | "effort">(k: K) => picked[k] ?? (same ? o[k] : undefined) ?? (lastSame ? last![k] : undefined);
   return { engine, model: of("model") ?? "default", effort: of("effort") ?? "default" };
 }
+
+/** The Engine, model and effort of an Assistant draft (docs/spec.md "Assistant: entry"): the picked, else the Assistant folder's own last choice, else Claude with Default. The global last Engine and the Project overrides never apply to it. */
+export const assistantDraftStart = (picked: { engine?: Engine; model?: string; effort?: Effort }, last?: LastUsed) => draftStart({}, DEFAULT_ENGINE, picked, last);
 
 /** The origin (scheme, host, port) a Jira token belongs to; "" for no URL or one that is not a URL. */
 export function jiraOriginOf(url: string): string {

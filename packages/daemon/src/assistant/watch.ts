@@ -80,8 +80,8 @@ export function createWatch(deps: AssistantDeps, access: Pick<Access, "levelOf" 
     }
   }
   /** What the Assistant may see of an event now: nothing for a Project it has no access to. */
-  function visible(e: Queued): WatchEvent | undefined {
-    if (access.levelOf(e.cwd) !== "full") return undefined;
+  function visible(e: Queued, assistant?: string): WatchEvent | undefined {
+    if (access.levelOf(e.cwd, assistant) !== "full") return undefined;
     const { cwd: _, ...out } = e;
     return out;
   }
@@ -114,7 +114,7 @@ export function createWatch(deps: AssistantDeps, access: Pick<Access, "levelOf" 
   /** One notice for the queued events: titles and types only. The titles are the session's text, so they are short and one line. */
   async function digest(assistant: string) {
     pending.delete(assistant);
-    const q = (queues.get(assistant) ?? []).flatMap((e) => (visible(e) ? [e] : []));
+    const q = (queues.get(assistant) ?? []).flatMap((e) => (visible(e, assistant) ? [e] : []));
     if (!q.length || notified.has(assistant)) return;
     const a = deps.sessions.get(assistant);
     // No notice that would start a CLI nobody asked for: the events wait for the Assistant's next turn end (observe).
@@ -147,7 +147,7 @@ export function createWatch(deps: AssistantDeps, access: Pick<Access, "levelOf" 
     schedule(assistant);
   }
   function emit(s: Session, assistant: string, type: EventType, extra: Partial<WatchEvent> = {}) {
-    if (access.levelOf(s.cwd) !== "full") return;
+    if (access.levelOf(s.cwd, assistant) !== "full") return;
     push(assistant, { sessionId: s.id, type, at: Date.now(), cwd: s.cwd, ...extra });
   }
   const resultOf = (s: Session) => {

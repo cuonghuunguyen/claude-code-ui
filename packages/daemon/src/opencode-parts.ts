@@ -58,6 +58,9 @@ export function mapTool(name: string, input: Record<string, unknown> = {}): { to
   // Likewise the claude-ui server's tools (`claude-ui-<last 10 of the id>_<tool>`).
   const daemon = /^claude-ui-[\w-]{10}_(\w+)$/.exec(name);
   if (daemon) return { tool: `mcp__claude-ui__${daemon[1]}`, input };
+  // The Assistant's own tools (`assistant-<last 10 of the id>_<tool>`).
+  const asst = /^assistant-[\w-]{10}_(\w+)$/.exec(name);
+  if (asst) return { tool: `mcp__assistant__${asst[1]}`, input };
   const rule = RENAME[name];
   if (!rule) return { tool: name, input };
   const mapped = Object.fromEntries(Object.entries(input).map(([k, v]) => [rule[1][k] ?? k, v]));

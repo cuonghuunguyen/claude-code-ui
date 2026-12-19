@@ -1,7 +1,7 @@
 // @module-tag user-visible
 import { describe, expect, it } from "vitest";
 import type { ProjectOverrides } from "@claude-ui/protocol";
-import { accountKeyOf, accountScopeOf, draftStart, jiraOf, lastUsedOf, jiraOriginOf, jiraTokenFor, overridesOf, setOverride } from "./project-settings.ts";
+import { assistantDraftStart, accountKeyOf, accountScopeOf, draftStart, jiraOf, lastUsedOf, jiraOriginOf, jiraTokenFor, overridesOf, setOverride } from "./project-settings.ts";
 
 const map = (side: string, cwd: string, o: ProjectOverrides) => ({ [side]: { [cwd]: o } });
 
@@ -33,6 +33,10 @@ describe("setOverride", () => {
   it("unsetting the last field removes the Project and the empty Side", () => {
     expect(setOverride(map("local", "/a", { model: "m" }), "local", "/a", { model: undefined })).toEqual({});
     expect(setOverride({ local: { "/a": { model: "m" }, "/b": { effort: "low" } } }, "local", "/a", { model: undefined })).toEqual({ local: { "/b": { effort: "low" } } });
+  });
+  it("a list value replaces the stored list, never merges into it", () => {
+    const o = { assistantAccess: "full" as const, assistantProviders: ["claude", "opencode/a"] };
+    expect(setOverride(map("local", "/a", o), "local", "/a", { assistantProviders: ["opencode/b"] })).toEqual(map("local", "/a", { assistantAccess: "full", assistantProviders: ["opencode/b"] }));
   });
   it("an emptied group is removed, a sibling field stays", () => {
     const o = { inlineTask: { model: "haiku", openCodeModel: "p/m" } };
@@ -70,6 +74,18 @@ describe("draftStart", () => {
   it("a picked Engine: the last model and effort apply only when it is the last Engine", () => {
     expect(draftStart({}, "claude", { engine: "claude" }, last)).toEqual({ engine: "claude", model: "default", effort: "default" });
     expect(draftStart({}, "claude", { engine: "opencode", model: "x/y" }, last)).toEqual({ engine: "opencode", model: "x/y", effort: "high" });
+  });
+});
+
+describe("assistantDraftStart (GH-1289)", () => {
+  it("starts on Claude and Default when nothing was picked or created before", () => {
+    expect(assistantDraftStart({})).toEqual({ engine: "claude", model: "default", effort: "default" });
+  });
+  it("starts on the Assistant's own last choice; a pick wins, and the model of another Engine is not mixed in", () => {
+    const last = { engine: "opencode" as const, model: "deepseek/v4", effort: "high" as const };
+    expect(assistantDraftStart({}, last)).toEqual({ engine: "opencode", model: "deepseek/v4", effort: "high" });
+    expect(assistantDraftStart({ model: "openai/gpt" }, last)).toEqual({ engine: "opencode", model: "openai/gpt", effort: "high" });
+    expect(assistantDraftStart({ engine: "claude" }, last)).toEqual({ engine: "claude", model: "default", effort: "default" });
   });
 });
 

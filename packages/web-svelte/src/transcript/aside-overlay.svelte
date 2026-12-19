@@ -12,27 +12,34 @@
 
   interface Props {
     title: string;
-    readOnly: boolean;
+    readOnly?: boolean;
     minimized: boolean;
     rect: Rect;
     /** Stacking index: chips of minimized popups stack by it. */
     index: number;
     id: string;
     onRect: (r: Rect) => void;
-    onMinimize: () => void;
-    onRestore: () => void;
+    /** Absent (the Assistant bubble's overlay): no minimize button. */
+    onMinimize?: () => void;
+    onRestore?: () => void;
     onClose: () => void;
-    onKeep: () => void;
+    /** Absent: no Keep button. */
+    onKeep?: () => void;
     /** GH-1243: moves the Aside into its own Popup window (wide screens; absent: no button). */
     onPopOut?: () => void;
     /** Pointer or focus entered the popup: raise it and make it the one Esc applies to. */
     onFocus: () => void;
     /** Discussion Point mode (docs/spec.md "Discussion mode"): the header says "Point: <excerpt>", the quote sits under it, no Keep as session, the footer holds Done and the outcome. */
     point?: { heading: string; quote?: string; footer?: Snippet };
+    /** The Assistant bubble's overlay (docs/spec.md "Assistant: bubble"): own heading, test id and key handler, buttons before Close. */
+    kind?: "aside" | "assistant";
+    heading?: string;
+    actions?: Snippet;
+    onKeydown?: (e: KeyboardEvent) => void;
     children: Snippet;
   }
 
-  let { title, readOnly, minimized, rect, index, id, onRect, onMinimize, onRestore, onClose, onKeep, onPopOut, onFocus, point, children }: Props = $props();
+  let { title, readOnly, minimized, rect, index, id, onRect, onMinimize, onRestore, onClose, onKeep, onPopOut, onFocus, point, kind = "aside", heading: headingOverride, actions, onKeydown, children }: Props = $props();
 
   /** Resize handles: 6 px strips on the edges, 12 px squares on the corners (corners last: on top). */
   const EDGES: [ResizeEdge, string][] = [
@@ -50,14 +57,14 @@
   const phoneState = phoneRune();
   const phone = $derived(phoneState.current);
   let quoteOpen = $state(false);
-  const heading = $derived(point ? point.heading : t("session.asideOverlay.title", { title }));
+  const heading = $derived(headingOverride ?? (point ? point.heading : t("session.asideOverlay.title", { title })));
   let drag: { x: number; y: number; from: Rect } | undefined;
   let resize: { x: number; y: number; from: Rect; edge: ResizeEdge } | undefined;
   const btn = "max-md:size-11";
 </script>
 
 {#if minimized}
-  <Button type="button" variant="secondary" size="sm" data-aside-chip="true" data-aside-id={id} class="fixed right-3 z-40 max-w-64 max-md:h-11" style="bottom: {12 + index * 40}px" onclick={onRestore}>
+  <Button type="button" variant="secondary" size="sm" data-aside-chip="true" data-aside-id={id} class="fixed right-3 z-40 max-w-64 max-md:h-11" style="bottom: calc({12 + index * 40}px + var(--assistant-bubble-top, 0px))" onclick={onRestore}>
     <span class="truncate">{heading}</span>
   </Button>
 {:else}
@@ -69,6 +76,8 @@
     data-aside-overlay="true"
     data-point-popup={point ? "" : undefined}
     data-aside-id={id}
+    data-assistant-overlay={kind === "assistant" ? "" : undefined}
+    onkeydown={onKeydown}
     onpointerdowncapture={onFocus}
     onfocuscapture={onFocus}
     class={phone ? "fixed inset-0 z-40 flex flex-col overflow-hidden bg-background" : "fixed z-40 flex min-h-60 min-w-80 flex-col overflow-hidden rounded-lg border bg-background shadow-lg"}
@@ -94,7 +103,7 @@
       {#if readOnly && !point}
         <Badge variant="secondary">{t("session.asideOverlay.readOnly")}</Badge>
       {/if}
-      {#if !point}
+      {#if !point && onKeep}
         <Button type="button" variant="secondary" size="sm" class="max-md:ml-auto max-md:h-11" onclick={onKeep}>
           {t("session.asideOverlay.keep")}
         </Button>
@@ -104,10 +113,13 @@
           <SquareArrowOutUpRightIcon />
         </Button>
       {/if}
-      <Button type="button" variant="ghost" size="icon-sm" class={btn} aria-label={t("session.asideOverlay.minimizeLabel")} title={t("session.asideOverlay.minimize")} onclick={onMinimize}>
-        <MinusIcon />
-      </Button>
-      <Button type="button" variant="ghost" size="icon-sm" class={btn} aria-label={point ? t("session.point.closeLabel") : t("session.asideOverlay.closeLabel")} title={point ? t("session.point.close") : t("session.asideOverlay.close")} onclick={onClose}>
+      {@render actions?.()}
+      {#if onMinimize}
+        <Button type="button" variant="ghost" size="icon-sm" class={btn} aria-label={t("session.asideOverlay.minimizeLabel")} title={t("session.asideOverlay.minimize")} onclick={onMinimize}>
+          <MinusIcon />
+        </Button>
+      {/if}
+      <Button type="button" variant="ghost" size="icon-sm" class={btn} aria-label={kind === "assistant" ? t("session.asideOverlay.close") : point ? t("session.point.closeLabel") : t("session.asideOverlay.closeLabel")} title={point ? t("session.point.close") : t("session.asideOverlay.close")} onclick={onClose}>
         <XIcon />
       </Button>
     </header>

@@ -249,7 +249,7 @@ A Session forked from an owner session with `/btw` (or palette Ask aside), shown
 _Avoid_: side question (Claude Code's tool-less `/btw`), side chat, branch, fork session. Not a Subagent run, not a Worker.
 
 **Assistant**:
-A built-in agent session that operates claude-ui for the user: it reads and changes settings, projects, mods and sessions, watches sessions, explains the app and drafts bug reports. Its cwd is `<config dir>/assistant/` (never a **Project**); it gets its own `assistant` MCP server instead of the `worker_*` tools, and the user settings scope only. A session it starts or drives stays a normal session (no worker link).
+A built-in agent session that operates claude-ui for the user: it reads and changes settings, projects, mods and sessions, watches sessions, explains the app and drafts bug reports. Its cwd is `<config dir>/assistant/` (never a **Project**); it gets its own `assistant` MCP server instead of the `worker_*` tools, and the user settings scope only (on OpenCode: OpenCode's global config). It runs on Claude or OpenCode, and its access to a **Project** is granted per engine and provider. A session it starts or drives stays a normal session (no worker link).
 _Avoid_: super session, orchestrator, manager, PM session. "Coordinator" stays the `worker_*` term.
 
 **Discussion**:
@@ -290,6 +290,10 @@ Where a pane kind shows in this browser: side panel, bottom panel, main area or 
 **Popup window**:
 A separate browser window without a tabs bar that shows one pane, a session or an Item. A session window also has the side and bottom panel, with a layout of its own. Its owner is fixed; it does not follow the current session. Its own page with its own Hub connection: it keeps working when the main window reloads or closes. Opened with the top-right ↗ button, the tab context menu, a tab dragged out of the window, or a kind home set to Popup window.
 _Avoid_: popup alone for in-page things, floating pane, pop-out window, PiP
+
+**Assistant bubble**:
+The round button in the bottom-right corner that opens the latest Assistant session in an overlay over the current page.
+_Avoid_: chat widget, FAB
 
 **Aside overlay**:
 The in-page floating box that shows an Aside over its owner session (narrow screens, a blocked Popup window, or after ↙ Return); its ↗ button moves the Aside to a Popup window.

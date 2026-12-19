@@ -130,6 +130,8 @@ export type SessionOpts = Partial<Omit<SessionSettings, "agent">> & {
   /** `engine`: the OpenCode engine asks which servers its route attaches (a tool group may be Claude-only); default Claude. */
   mcpServers?: (id: string, engine?: "claude" | "opencode") => Options["mcpServers"];
   /** The claude-ui MCP server's OpenCode side (daemon-mcp.ts): rules of the session's own server in a mode block, and the MCP client timeout. */
+  /** The Assistant's own server for an OpenCode session (same shape as `daemonMcp`). */
+  assistantMcp?: { openCodeRules: (name: string, ask: "ask" | "allow" | "deny") => { permission: string; pattern: string; action: "allow" | "ask" | "deny" }[]; timeoutMs: () => number };
   daemonMcp?: { openCodeRules: (name: string, ask: "ask" | "allow" | "deny") => { permission: string; pattern: string; action: "allow" | "ask" | "deny" }[]; timeoutMs: () => number };
   /** Tools removed from session `id`'s CLI (Aside: no edits while read-only, no orchestration tools); read at every query start. */
   disallowedTools?: (id: string) => string[] | undefined;

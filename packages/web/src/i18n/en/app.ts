@@ -821,6 +821,7 @@ export default {
   "assistant.access.deny": "Deny",
   "assistant.access.approved": "Approved",
   "assistant.access.denied": "Denied",
+  "assistant.access.provider": "For {provider}",
   "app.quickCompact.label": "Quick compact",
   "app.quickCompact.from": "from {title}",
   "app.quickCompact.tokens": "~{n} tokens",
@@ -1098,4 +1099,10 @@ export default {
   "assistant.watch.chip": "Watched",
   "assistant.watch.by": "Watched by {title}",
   "assistant.watch.openAssistant": "Open Assistant",
+  "assistant.openCodeNote": "On OpenCode the Assistant needs its own access to each project, per provider. Its mods, MCP and skills tools change Claude Code's settings, not OpenCode's.",
+  "assistant.bubble.label": "Assistant",
+  "assistant.bubble.labelCount": "Assistant, {count} need attention",
+  "assistant.bubble.newConversation": "New conversation",
+  "assistant.bubble.empty": "No Assistant conversation yet.",
+  "assistant.bubble.clearInTab": "Open the Assistant as a tab to use /clear",
 } as const;

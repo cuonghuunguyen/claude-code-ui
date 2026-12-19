@@ -7,11 +7,11 @@ import { coldReason } from "@web/cold-cache-reason.ts";
 import { NEW_TAB_DRAFT, saveDraft } from "@web/drafts.ts";
 import { sessionDiffChoice } from "@web/diff-mode.ts";
 import { firstSendMarks } from "@web/first-send.ts";
-import { NEW_DRAFT, assistantPick, autoUnavailable, defaultDraftCwd, draftStartMode, type DraftPick, type FirstMessage, type StartOptions } from "@web/new-session.ts";
+import { NEW_DRAFT, autoUnavailable, defaultDraftCwd, draftStartMode, type DraftPick, type FirstMessage, type StartOptions } from "@web/new-session.ts";
 import { addPending, dropPending, movePending, pendingKey, promptedIds, pruneEchoed, type Pending } from "@web/optimistic.ts";
 import { ownerOf } from "@web/pane-ref.ts";
 import type { PermissionAnswer } from "@web/permission-logic.ts";
-import { draftStart, lastUsedOf, overridesOf } from "@web/project-settings.ts";
+import { assistantDraftStart, draftStart, lastUsedOf, overridesOf } from "@web/project-settings.ts";
 import { readDataUrl } from "@web/read-images.ts";
 import { offer, streak } from "@web/recommendations.ts";
 import { shownState, type SessionView } from "@web/store.ts";
@@ -75,8 +75,9 @@ export function createSend(app: App): SendSlice {
   // Project settings (GH-894): the draft's project may set Engine, model and effort of a new session.
   const draftOverrides = $derived(overridesOf(app.conn.settingsView?.projectOverrides, app.conn.cwdSides, draftProject, app.conn.worktrees));
   // Under the overrides, the Project's last choice (daemon Settings projects.lastUsed), then the global last Engine.
-  // The Assistant runs on Claude only: its draft is forced to the Claude Engine (the daemon refuses another one there).
-  const start = $derived(draftStart(draftOverrides, app.conn.lastEngine, isAssistantCwd(draftProject) ? assistantPick(pick) : pick, lastUsedOf(app.conn.settingsView?.projectLastUsed, app.conn.cwdSides, draftProject, app.conn.worktrees)));
+  // The Assistant draft picks its Engine like New session but starts on the Assistant folder's own last choice, else Claude: never the global last Engine or a Project's overrides.
+  const lastOfDraft = $derived(lastUsedOf(app.conn.settingsView?.projectLastUsed, app.conn.cwdSides, draftProject, app.conn.worktrees));
+  const start = $derived(isAssistantCwd(draftProject) ? assistantDraftStart(pick, lastOfDraft) : draftStart(draftOverrides, app.conn.lastEngine, pick, lastOfDraft));
   const draftEngine = $derived(start.engine);
   const engineEntry = $derived(app.conn.enginesOf(draftProject).find((e) => e.engine === draftEngine));
   // An Engine whose modes include auto (it depends on the model): the start modes follow the model and the daemon config; another: the modes it lists.

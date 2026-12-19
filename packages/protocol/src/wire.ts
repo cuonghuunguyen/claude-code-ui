@@ -93,6 +93,16 @@ export const ORCHESTRATION_NOTICE = "[claude-ui orchestration notice]";
 export const ASSISTANT_ORIGIN = "[claude-ui from assistant] ";
 /** Prefix of the user message the daemon sends an Assistant session (watch digest, access result); the web app shows it as a chip. */
 export const ASSISTANT_NOTICE = "[claude-ui assistant notice]";
+/** The providers an Assistant access without `assistantProviders` covers. */
+export const ASSISTANT_PROVIDER_DEFAULT = ["claude"] as const;
+/** The access key of the engine and model an Assistant runs on: `claude`, `opencode/<providerID>`; undefined when unknown (OpenCode `default` model). */
+export const assistantProviderKey = (engine: Engine, model: string): string | undefined => (engine === "claude" ? "claude" : model !== "default" && model.includes("/") ? `opencode/${model.split("/")[0]}` : undefined);
+/** A valid key of `ProjectOverrides.assistantProviders`. */
+export const ASSISTANT_PROVIDER_KEY = /^(claude|opencode\/[A-Za-z0-9._@-]{1,100})$/;
+/** The name of an access key for the user. */
+export const assistantProviderLabel = (key: string): string => (key === "claude" ? "Claude Code" : `OpenCode · ${key.slice("opencode/".length)}`);
+/** The keys a Project's overrides grant the Assistant: none unless `assistantAccess` is `full`; then the stored list, else Claude. */
+export const assistantProvidersOf = (o: Pick<ProjectOverrides, "assistantAccess" | "assistantProviders">): string[] => (o.assistantAccess === "full" ? [...(o.assistantProviders ?? ASSISTANT_PROVIDER_DEFAULT)] : []);
 /** First line prefix of the first message of a quick-compacted session (docs/spec.md "Quick compact"): `[claude-ui quick compact] source=<id>[ summarised]`. */
 export const QUICK_COMPACT_MARKER = "[claude-ui quick compact]";
 /** The source session id and summary flag of a quick-compact digest message; undefined for any other text. */
@@ -1285,6 +1295,8 @@ export type ProjectOverrides = {
   jira?: { url?: string; email?: string; jql?: string; template?: string };
   /** Whether the Assistant has access to this Project (docs/spec.md "Assistant: access"); `full` after the user switched it or approved a request, else (unset, `none`) no access. */
   assistantAccess?: "full" | "none";
+  /** The engines/providers the Assistant access covers (docs/spec.md "Assistant: access"): `claude`, `opencode/<provider>`; absent = ["claude"]. */
+  assistantProviders?: string[];
 };
 /** A Project as `projects.overrides` keys it: its Side id and its own folder (never a Worktree path). */
 export type ProjectRef = { side: string; cwd: string };

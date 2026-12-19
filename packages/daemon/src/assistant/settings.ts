@@ -1,5 +1,5 @@
 // Assistant tools of slice "settings" (docs/spec.md "Assistant: settings"): the app's settings, Projects, worktrees and Sides.
-// Secrets (tokens) are never returned and never set here. `assistantAccess` is the user's: no tool writes it (request_access asks for it).
+// Secrets (tokens) are never returned and never set here. `assistantAccess` and `assistantProviders` are the user's: no tool writes them (request_access asks for it).
 // Project tools need access like every other tool; project_add needs none (a new Project starts without).
 import { lstatSync, statSync } from "node:fs";
 import { basename, sep } from "node:path";
@@ -165,7 +165,7 @@ export const settingsTools: AssistantToolSet = (deps, access) => {
     },
     {
       name: "project_settings_get",
-      description: "Read the settings of one project you have access to: engine, model, effort, mode, account, inline task, commit message, history, Jira overrides, and `assistantAccess`. `project`: name or path.",
+      description: "Read the settings of one project you have access to: engine, model, effort, mode, account, inline task, commit message, history, Jira overrides, `assistantAccess` and `assistantProviders`. `project`: name or path.",
       shape: { project: z.string().min(1).max(4096) },
       permission: "allow",
       searchHint: "project settings overrides",
@@ -177,14 +177,14 @@ export const settingsTools: AssistantToolSet = (deps, access) => {
     {
       name: "project_settings_set",
       description:
-        "Change settings of one project you have access to. `overrides` is merged into the project's: each field named replaces that field (a group like `commitMessage` is replaced whole); `null` removes a field. Fields: engine, model, effort, mode, account, inlineTask, commitMessage, history, jira. `assistantAccess` is never set here: only the user (Project settings) or request_access. The user approves this call.",
+        "Change settings of one project you have access to. `overrides` is merged into the project's: each field named replaces that field (a group like `commitMessage` is replaced whole); `null` removes a field. Fields: engine, model, effort, mode, account, inlineTask, commitMessage, history, jira. `assistantAccess` and `assistantProviders` are never set here: only the user (Project settings) or request_access. The user approves this call.",
       shape: { project: z.string().min(1).max(4096), overrides: z.record(z.string(), z.unknown()) },
       permission: "ask",
       searchHint: "project settings overrides model engine mode",
       title: (_c, i) => cut(`Change settings of project ${String(i.project)}: ${flat(i.overrides).slice(0, 4).join(", ")}`, TITLE_MAX),
       run: async (_ctx, a: { project: string; overrides: Record<string, unknown> }) => {
         // Before anything is looked up: the refusal names the way in, whatever the project.
-        if (Object.hasOwn(a.overrides, "assistantAccess")) throw new ToolError("assistantAccess is the user's: it is never set by a tool. Call request_access and the user approves it, or they set it in Project settings.");
+        if (Object.hasOwn(a.overrides, "assistantAccess") || Object.hasOwn(a.overrides, "assistantProviders")) throw new ToolError("assistantAccess and assistantProviders are the user's: they are never set by a tool. Call request_access and the user approves it, or they set it in Project settings.");
         const bad = forbiddenInPatch(a.overrides);
         if (bad) throw new ToolError(bad);
         const p = await fullProject(a.project);
@@ -223,7 +223,7 @@ export const settingsTools: AssistantToolSet = (deps, access) => {
         // Only an entry stored for this exact folder: a worktree of a Project with access falls back to its main checkout's entry, which stays.
         const left = access.entryOf(cwd);
         if (left.key !== undefined && norm(left.key) === norm(cwd) && left.o.assistantAccess) {
-          const { assistantAccess: _x, ...rest } = left.o;
+          const { assistantAccess: _x, assistantProviders: _p, ...rest } = left.o;
           const err = deps.projectSettingsWrite(left.key, Object.keys(rest).length ? rest : null);
           if (err) throw fail(err);
         }
@@ -256,7 +256,7 @@ export const settingsTools: AssistantToolSet = (deps, access) => {
         }
         // The access was the user's grant for this listing: adding the folder again starts without it.
         if (key !== undefined && o.assistantAccess) {
-          const { assistantAccess: _x, ...rest } = o;
+          const { assistantAccess: _x, assistantProviders: _p, ...rest } = o;
           const err = deps.projectSettingsWrite(key, Object.keys(rest).length ? rest : null);
           if (err) console.error(`assistant: access of a removed project not cleared: ${err.message}`);
         }

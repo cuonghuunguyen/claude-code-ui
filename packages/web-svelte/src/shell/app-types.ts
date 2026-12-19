@@ -289,6 +289,13 @@ export interface AsidesSlice { // S7, app-asides.svelte.ts
   setDraftText(id: string, text: string): void; unlock(id: string): void; confirmSwitch(): void;
 }
 
+export interface BubbleSlice { // app-bubble.svelte.ts (GH-1308)
+  /** The Assistant session the overlay shows (docs/spec.md "Assistant: bubble"). */
+  readonly target: string | undefined; readonly open: boolean; readonly shownId: string | undefined; focused: boolean; readonly hidden: boolean; readonly badge: number;
+  rect: Rect | undefined;
+  toggle(): void; show(): void; close(): void; openAsTab(): void; newConversation(): void;
+}
+
 export interface AlertsSlice { // S8, app-alerts.svelte.ts
   focusSel: string | undefined; readonly waiting: ReturnType<typeof import("@web/focus.ts").waitingRequests>; readonly waitingN: number; readonly everWaiting: boolean;
   readonly inApp: boolean; readonly cards: Card[]; readonly cardItems: CardItem[]; readonly cardsNow: number; cardFocus: number; dismissCard(sessionId: string): void;
@@ -346,5 +353,5 @@ export interface App {
   /** Set on a Popup window's page (GH-1243): its one target; the page never writes the main window's workspace keys. */
   popup: import("@web/popup-window.ts").PopupTarget | undefined;
   ui: UiSlice; conn: ConnSlice; ws: WsSlice; send: SendSlice; tabs: TabsSlice; actions: ActionsSlice; panels: PanelsSlice; paneTab: PaneTabSlice; term: TermSlice;
-  docks: DocksSlice; popups: PopupsSlice; split: SplitSlice; asides: AsidesSlice; alerts: AlertsSlice; cmds: CmdsSlice; addons: AddonsSlice; guide: GuideSlice; cache: CacheSlice;
+  docks: DocksSlice; popups: PopupsSlice; split: SplitSlice; asides: AsidesSlice; bubble: BubbleSlice; alerts: AlertsSlice; cmds: CmdsSlice; addons: AddonsSlice; guide: GuideSlice; cache: CacheSlice;
 }

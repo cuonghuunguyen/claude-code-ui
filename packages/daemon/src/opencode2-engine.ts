@@ -12,7 +12,7 @@ import { buildPolicyPrompt } from "./auto-mode-prompt.ts";
 import { decisionLogOn, logDir, readDecisionLog, type DecisionLog } from "./auto-mode-log.ts";
 import { AutoMode, BlockHold, blockMessage, blockReason, classifierDir, DEFAULT_OPTIONS, type AutoOptions, type AutoVerdict } from "./opencode-auto-mode.ts";
 import { readProjectInstructions } from "./auto-mode-instructions.ts";
-import { DAEMON_SERVER } from "./daemon-mcp.ts";
+import { ASSISTANT_SERVER, DAEMON_SERVER } from "./daemon-mcp.ts";
 import { DeniedRetryError, NO_AUTO_MODE } from "./denied-retry.ts";
 import { gap, type Engine, type EngineSession, type Reply, type Restored } from "./engine.ts";
 import { INLINE_BACKGROUND_TIMEOUT_MS, INLINE_ENDED_KEEP, INLINE_ENDED_KEEP_MS, INLINE_TIMEOUT_MS, withDenials, type ForkResult, type ForkSpec, type InlineHooks, type InlineResult, type InlineSpec, type InlineTaskOutput } from "./inline-types.ts";
@@ -72,9 +72,9 @@ const MARK_AUTO: Rule2 = { action: "claude-ui-mode", resource: "auto", effect: "
 /** Last, so it wins (OpenCode 2 applies the last matching rule): a read-only Aside changes no file. `edit` is also the action of the `write` tool (checked on 2.3.0). */
 const READ_ONLY: Rule2 = rule("edit", "deny");
 /** The session's own daemon MCP servers in OpenCode, when attached: `orchestration` = its orchestration server's name, `daemon` = its claude-ui server's tool rules. */
-export type McpRules = { orchestration?: string; daemon?: Rule2[] };
+export type McpRules = { orchestration?: string; daemon?: Rule2[]; /** Its Assistant server's tool rules. */ assistant?: Rule2[] };
 /** Whether a rule is one of the daemon MCP servers' (every session's servers are attached to the folder; a session's rules hide the others'). */
-const isDaemonMcp = (r: Rule2) => r.action.startsWith(`${DAEMON_SERVER}-`) || r.action.startsWith("orchestration-");
+const isDaemonMcp = (r: Rule2) => r.action.startsWith(`${DAEMON_SERVER}-`) || r.action.startsWith(`${ASSISTANT_SERVER}-`) || r.action.startsWith("orchestration-");
 /**
  * The daemon MCP servers' rules (as OpenCode 1's mode block, opencode-engine.ts modeBlock): every session's claude-ui and orchestration tools hidden but the own ones;
  * the own claude-ui tools as `daemon` says, the own orchestration tools allowed, `worker_start` asking (the user's gate on new workers) except in bypass.
@@ -82,6 +82,8 @@ const isDaemonMcp = (r: Rule2) => r.action.startsWith(`${DAEMON_SERVER}-`) || r.
 export const mcpRules = (mode: PermissionMode, mcp: McpRules = {}): Rule2[] => [
   rule(`${DAEMON_SERVER}-*`, "deny"),
   ...(mcp.daemon ?? []),
+  rule(`${ASSISTANT_SERVER}-*`, "deny"),
+  ...(mcp.assistant ?? []),
   rule("orchestration-*", "deny"),
   ...(mcp.orchestration ? [rule(`${mcp.orchestration}_*`, "allow"), ...(mode === "bypassPermissions" ? [] : [rule(`${mcp.orchestration}_worker_start`, mode === "dontAsk" ? "deny" : "ask")])] : []),
 ];
@@ -138,6 +140,7 @@ const EARLY_STEPS = 500;
 const INLINE_TOOL = `mcp__${DAEMON_SERVER}__inline_task`;
 /** The instruction entry that carries the visualize skill's text while the setting is on (docs/spec.md "Inline visualizations"). */
 const VISUALIZE_ENTRY = "claude-ui-visualize";
+const NOTES_ENTRY = "claude-ui-assistant-notes";
 /** The instruction entry that carries the answer-first response format rule (always on, GH-1052). */
 const MARKDOWN_STYLE_ENTRY = "claude-ui-markdown-style";
 
@@ -809,7 +812,8 @@ class OpenCode2Session implements EngineSession {
   private ownMcp(mode: PermissionMode): McpRules {
     const name = mcpName(this.id, DAEMON_SERVER);
     const daemon = this.mcpOn.has(DAEMON_SERVER) ? this.opts.daemonMcp?.openCodeRules(name, mode === "bypassPermissions" ? "allow" : mode === "dontAsk" ? "deny" : "ask") : undefined;
-    return { ...(this.mcpOn.has("orchestration") && { orchestration: mcpName(this.id) }), ...(daemon && { daemon: [...daemon.map((r) => rule(r.permission, r.action))] }) };
+    const assistant = this.mcpOn.has(ASSISTANT_SERVER) ? this.opts.assistantMcp?.openCodeRules(mcpName(this.id, ASSISTANT_SERVER), mode === "bypassPermissions" ? "allow" : mode === "dontAsk" ? "deny" : "ask") : undefined;
+    return { ...(this.mcpOn.has("orchestration") && { orchestration: mcpName(this.id) }), ...(daemon && { daemon: [...daemon.map((r) => rule(r.permission, r.action))] }), ...(assistant && { assistant: assistant.map((r) => rule(r.permission, r.action)) }) };
   }
 
   /**
@@ -1105,6 +1109,7 @@ class OpenCode2Session implements EngineSession {
     if (!live()) return false;
     await this.applyModel(client);
     await this.syncVisualize(client);
+    await this.syncNotes(client);
     return live();
   }
 
@@ -1155,6 +1160,22 @@ class OpenCode2Session implements EngineSession {
   /** The visualize text as an instruction entry of the session: put when it changed since the last put, removed once when the setting went off (a run that did not put it lists the entries to know an earlier run's). */
   private visualized: string | null | undefined;
   private markdownPut: string | undefined;
+  /** The Assistant's notes (docs/spec.md "Assistant") as the instruction entry `claude-ui-assistant-notes`: put when they changed, removed once when they became empty. */
+  private notesPut: string | null | undefined;
+  private async syncNotes(client: OpenCodeClient) {
+    const promptContext = this.opts.promptContext?.(this.id);
+    if (!promptContext) return;
+    const notes = promptContext() ?? null;
+    if (notes === this.notesPut || (notes === null && this.notesPut === undefined)) return;
+    try {
+      if (notes !== null) await client.experimental.session.instructions.entry.put({ sessionID: this.id, key: NOTES_ENTRY, value: notes });
+      else await client.experimental.session.instructions.entry.remove({ sessionID: this.id, key: NOTES_ENTRY });
+      this.notesPut = notes;
+    } catch (err) {
+      // Tried again at the next prompt; the prompt itself goes on.
+      console.error("OpenCode 2 Assistant notes instruction failed:", (err as Error).message);
+    }
+  }
   private async syncVisualize(client: OpenCodeClient) {
     const style = markdownStyleSystem(this.opts.markdownStylePlugin?.());
     if (style && style !== this.markdownPut) {

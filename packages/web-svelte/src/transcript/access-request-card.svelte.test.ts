@@ -41,6 +41,15 @@ it("a Side project's card names the Side", () => {
   expect(q("access-request-card")!.textContent).toContain("access to billing on SSH: example-host");
 });
 
+it("a request from an OpenCode provider names it; a Claude request shows no provider line", () => {
+  render({ part: { ...part, provider: "opencode/deepseek" }, answer: vi.fn() });
+  expect(q("access-request-provider")!.textContent).toBe("For OpenCode · deepseek");
+  unmount(app!);
+  document.body.innerHTML = "";
+  render({ part, answer: vi.fn() });
+  expect(q("access-request-provider")).toBeNull();
+});
+
 it("a settled card shows the outcome and no buttons", () => {
   render({ part: { ...part, settled: true, approved: true }, answer: vi.fn() });
   expect(q("access-request-result")!.textContent).toBe("Approved");

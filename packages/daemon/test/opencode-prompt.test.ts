@@ -56,7 +56,7 @@ const cleanups: (() => void)[] = [];
 afterEach(() => cleanups.splice(0).forEach((c) => c()));
 
 type Boot = Awaited<ReturnType<typeof boot>>;
-async function boot(o: { script?: string[]; allowBypass?: boolean; data?: object; root?: string; env?: Record<string, string>; autoContinue?: { graceMs?: number; gapMs?: number; retryMs?: number } } = {}) {
+async function boot(o: { /** Gives the daemon an Assistant folder under the root (never the real config dir). */ assistant?: boolean; script?: string[]; allowBypass?: boolean; data?: object; root?: string; env?: Record<string, string>; autoContinue?: { graceMs?: number; gapMs?: number; retryMs?: number } } = {}) {
   const root = o.root ?? realpathSync(mkdtempSync(join(tmpdir(), "ocp-")));
   const project = join(root, "project");
   mkdirSync(project, { recursive: true });
@@ -67,9 +67,11 @@ async function boot(o: { script?: string[]; allowBypass?: boolean; data?: object
   // Terminal access (GH-709) attaches a second MCP server to every session: off here; "OpenCode claude-ui tools" turns it on.
   const appSettings = createSettings();
   appSettings.set({ terminalAccess: { enabled: false }, inlineTask: { enabled: false }, fork: { enabled: false } } as never);
+  const assistantDir = o.assistant ? join(root, "assistant") : undefined;
   const http = createDaemon({
     webRoot: root,
     roots: [root],
+    ...(assistantDir && { assistantDir }),
     query: fakeQuery as never,
     token,
     projects: (() => {
@@ -131,7 +133,7 @@ async function boot(o: { script?: string[]; allowBypass?: boolean; data?: object
     const states = () => parts().filter((p) => p.type === "session_state").map((p) => (p as { state: string }).state);
     return { id, parts, last, find, states, prompt: (text: string, images?: string[]) => ok({ type: "session.prompt", sessionId: id, text, images }) };
   };
-  return { root, project, http, ws, inbox, request, ok, log, requests, fake, open };
+  return { root, project, assistantDir: assistantDir!, http, ws, inbox, request, ok, log, requests, fake, open };
 }
 
 describe("OpenCode prompting", { timeout: TEST_MS }, () => {
@@ -701,13 +703,13 @@ describe("OpenCode prompting", { timeout: TEST_MS }, () => {
     const d = await boot({ script: ["text"] });
     const s = await d.open();
     const flat = (rules: { permission: string; pattern: string; action: string }[]) => rules.map((r) => `${r.permission}:${r.pattern}:${r.action}`);
-    expect(flat(d.requests("POST", "/session")[0]!.body.permission)).toEqual(["claude-ui:mode:config:allow", "claude-ui:agent:build:allow", "claude-ui-*:*:deny", "orchestration-*:*:deny", "claude-ui:always:allow"]);
+    expect(flat(d.requests("POST", "/session")[0]!.body.permission)).toEqual(["claude-ui:mode:config:allow", "claude-ui:agent:build:allow", "claude-ui-*:*:deny", "assistant-*:*:deny", "orchestration-*:*:deny", "claude-ui:always:allow"]);
     expect((await d.ok({ type: "session.subscribe", sessionId: s.id, sinceSeq: 0 })).session).toMatchObject({ permissionMode: "config", permissionModes: ["config", "default", "acceptEdits", "auto", "dontAsk"] });
     for (const mode of ["bypassPermissions"]) expect(await d.request({ type: "session.setPermissionMode", sessionId: s.id, mode })).toMatchObject({ type: "error" });
     const switchedAt = Date.now();
     const reply = await d.ok({ type: "session.setPermissionMode", sessionId: s.id, mode: "plan" });
     expect(reply.session).toMatchObject({ permissionMode: "config", agent: "plan" });
-    expect(flat(d.requests("PATCH", `/session/${s.id}`).at(-1)!.body.permission)).toEqual(["claude-ui:mode:config:allow", "claude-ui:agent:plan:allow", "edit:*:deny", "edit:.opencode/plans/*.md:allow", "edit:*:deny", "edit:.opencode/plans/*.md:allow", "claude-ui-*:*:deny", "orchestration-*:*:deny", "claude-ui:always:allow"]);
+    expect(flat(d.requests("PATCH", `/session/${s.id}`).at(-1)!.body.permission)).toEqual(["claude-ui:mode:config:allow", "claude-ui:agent:plan:allow", "edit:*:deny", "edit:.opencode/plans/*.md:allow", "edit:*:deny", "edit:.opencode/plans/*.md:allow", "claude-ui-*:*:deny", "assistant-*:*:deny", "orchestration-*:*:deny", "claude-ui:always:allow"]);
     await s.prompt("plan it");
     await until(() => s.states().at(-1) === "idle" && !!s.find("turn_result"));
     expect(d.requests("POST", `/session/${s.id}/prompt_async`)[0]!.body.agent).toBe("plan");
@@ -738,7 +740,7 @@ describe("OpenCode prompting", { timeout: TEST_MS }, () => {
     await d.ok({ type: "session.setPermissionMode", sessionId: s.id, mode: "default" });
     expect(flat(d.requests("PATCH", `/session/${s.id}`).at(-1)!.body.permission)).toContain("bash:*:ask");
     await d.ok({ type: "session.setPermissionMode", sessionId: s.id, mode: "config" });
-    expect(flat(d.requests("PATCH", `/session/${s.id}`).at(-1)!.body.permission)).toEqual(["claude-ui:mode:config:allow", "claude-ui:agent:build:allow", "*:*:allow", "external_directory:*:ask", "claude-ui-*:*:deny", "orchestration-*:*:deny", "claude-ui:always:allow"]);
+    expect(flat(d.requests("PATCH", `/session/${s.id}`).at(-1)!.body.permission)).toEqual(["claude-ui:mode:config:allow", "claude-ui:agent:build:allow", "*:*:allow", "external_directory:*:ask", "claude-ui-*:*:deny", "assistant-*:*:deny", "orchestration-*:*:deny", "claude-ui:always:allow"]);
   });
 
   it("agents: the agents part lists build, docs and plan; setAgent writes a block with the agent's denials and prompts as it; an unknown or subagent name is refused", async () => {
@@ -750,7 +752,7 @@ describe("OpenCode prompting", { timeout: TEST_MS }, () => {
     await d.ok({ type: "session.setPermissionMode", sessionId: s.id, mode: "default" });
     expect((await d.ok({ type: "session.setAgent", sessionId: s.id, agent: "docs" })).session.agent).toBe("docs");
     expect(s.find("session_agent")?.agent).toBe("docs");
-    expect(flat(d.requests("PATCH", `/session/${s.id}`).at(-1)!.body.permission)).toEqual(["claude-ui:mode:default:allow", "claude-ui:agent:docs:allow", "bash:*:ask", "edit:*:ask", "webfetch:*:ask", "websearch:*:ask", "edit:*:deny", "claude-ui-*:*:deny", "orchestration-*:*:deny", "claude-ui:always:allow"]);
+    expect(flat(d.requests("PATCH", `/session/${s.id}`).at(-1)!.body.permission)).toEqual(["claude-ui:mode:default:allow", "claude-ui:agent:docs:allow", "bash:*:ask", "edit:*:ask", "webfetch:*:ask", "websearch:*:ask", "edit:*:deny", "claude-ui-*:*:deny", "assistant-*:*:deny", "orchestration-*:*:deny", "claude-ui:always:allow"]);
     // Edit automatically: the agent's denial still comes after the allow.
     await d.ok({ type: "session.setPermissionMode", sessionId: s.id, mode: "acceptEdits" });
     expect(flat(d.requests("PATCH", `/session/${s.id}`).at(-1)!.body.permission).filter((r) => r.startsWith("edit:"))).toEqual(["edit:*:allow", "edit:*:deny"]);
@@ -2135,6 +2137,75 @@ describe("OpenCode claude-ui tools (GH-709)", { timeout: TEST_MS }, () => {
     await until(() => !!s.find("permission_request"));
     expect(s.last("call_tr")).toMatchObject({ type: "tool_call", tool: "mcp__claude-ui__terminal_run" });
     expect(s.find("permission_request")).toMatchObject({ tool: "mcp__claude-ui__terminal_run", input: { terminal: "Terminal 9", command: "ls" }, suggestions: [expect.objectContaining({ type: "addRules" })] });
+  });
+});
+
+describe("OpenCode Assistant (GH-1289)", { timeout: TEST_MS }, () => {
+  const attached = async (d: Boot, id: string) => {
+    await until(() => d.requests("POST", "/mcp").some((r) => r.body.name === mcpName(id, "assistant")));
+    return d.requests("POST", "/mcp").find((r) => r.body.name === mcpName(id, "assistant"))!.body;
+  };
+  const mcpClient = async (url: string, bearer: string) => {
+    const c = new Client({ name: "test", version: "1" });
+    await c.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers: { authorization: bearer } } }));
+    cleanups.push(() => void c.close());
+    return c;
+  };
+
+  it("an Assistant session on OpenCode attaches the assistant server and no orchestration one; its route serves the tools; the mode block allows, asks and hides other sessions' tools", async () => {
+    const d = await boot({ assistant: true, script: ["text"] });
+    const s = await d.open({ cwd: d.assistantDir });
+    // The session is linked as an Assistant after the create: the first prompt attaches the server.
+    await s.prompt("hi");
+    const body = await attached(d, s.id);
+    const name = mcpName(s.id, "assistant");
+    expect(name).toBe(`assistant-${s.id.slice(-10)}`);
+    expect(d.requests("POST", "/mcp").map((r) => r.body.name)).not.toContain(mcpName(s.id));
+    const c = await mcpClient(body.config.url, body.config.headers.authorization);
+    const listed = (await c.listTools()).tools.map((t) => t.name);
+    expect(listed).toEqual(expect.arrayContaining(["projects_list", "session_send", "request_access"]));
+    await until(() => s.states().at(-1) === "idle" && !!s.find("turn_result"));
+    const block = d.requests("PATCH", `/session/${s.id}`)[0]!.body.permission as Rule[];
+    const at = (r: object) => block.findIndex((x) => JSON.stringify(x) === JSON.stringify(r));
+    const deny = at({ permission: "assistant-*", pattern: "*", action: "deny" });
+    expect(deny).toBeGreaterThan(-1);
+    expect(at({ permission: `${name}_projects_list`, pattern: "*", action: "allow" })).toBeGreaterThan(deny);
+    expect(at({ permission: `${name}_session_send`, pattern: "*", action: "ask" })).toBeGreaterThan(deny);
+  });
+
+  it("a session_send permission request shows as the assistant tool with the Assistant card title", async () => {
+    const d = await boot({ assistant: true, script: ["text"] });
+    const s = await d.open({ cwd: d.assistantDir });
+    const name = mcpName(s.id, "assistant");
+    await s.prompt("hi");
+    await attached(d, s.id);
+    await until(() => s.states().at(-1) === "idle" && !!s.find("turn_result"));
+    const call = { id: "prt_as", sessionID: s.id, messageID: "msg_as", type: "tool", callID: "call_as", tool: `${name}_session_send`, state: { status: "pending", input: { sessionId: "ses_x", text: "hello" } } };
+    await d.fake("/__emit", { directory: d.assistantDir, events: [{ type: "message.part.updated", properties: { part: call } }, { type: "permission.asked", properties: { id: "per_as", sessionID: s.id, permission: call.tool, patterns: ["*"], always: ["*"], metadata: {}, tool: { messageID: "msg_as", callID: "call_as" } } }] });
+    await until(() => !!s.find("permission_request"));
+    expect(s.last("call_as")).toMatchObject({ type: "tool_call", tool: "mcp__assistant__session_send" });
+    expect(s.find("permission_request")).toMatchObject({ tool: "mcp__assistant__session_send" });
+  });
+
+  it("the Assistant's notes reach the model in the message's system text", async () => {
+    const d = await boot({ assistant: true, script: ["text"] });
+    const s = await d.open({ cwd: d.assistantDir });
+    await s.prompt("hi");
+    const body = await attached(d, s.id);
+    await until(() => s.states().at(-1) === "idle" && !!s.find("turn_result"));
+    const c = await mcpClient(body.config.url, body.config.headers.authorization);
+    await c.callTool({ name: "notes_write", arguments: { text: "remember the milk" } });
+    await s.prompt("again");
+    await until(() => d.requests("POST", `/session/${s.id}/prompt_async`).length > 1);
+    expect(d.requests("POST", `/session/${s.id}/prompt_async`)[1]!.body.system).toContain("<assistant-notes>\nremember the milk\n</assistant-notes>");
+  });
+
+  it("an ordinary OpenCode session gets no assistant server", async () => {
+    const d = await boot({ assistant: true, script: ["text"] });
+    const s = await d.open();
+    await s.prompt("hi");
+    await until(() => s.states().at(-1) === "idle" && !!s.find("turn_result"));
+    expect(d.requests("POST", "/mcp").map((r) => r.body.name)).not.toContain(mcpName(s.id, "assistant"));
   });
 });
 

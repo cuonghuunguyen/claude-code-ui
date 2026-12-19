@@ -1,5 +1,6 @@
 <script lang="ts">
   // The `sidebar` snippet, S3 complete, S8: Focus row and drawer keep-awake; drawer search (App.tsx 4398-4460, below the connection badge and the error line): drawer tools, the session list, the settings button.
+  import BotIcon from "@lucide/svelte/icons/bot";
   import MonitorIcon from "@lucide/svelte/icons/monitor";
   import MoonIcon from "@lucide/svelte/icons/moon";
   import SearchIcon from "@lucide/svelte/icons/search";
@@ -40,6 +41,18 @@
       testId="drawer-quick-open"
     >
       <SearchIcon />
+    </IconButton>
+  {/if}
+  {#if app.conn.assistantCwd}
+    <IconButton
+      label={app.bubble.badge > 0 ? t("assistant.bubble.labelCount", { count: app.bubble.badge }) : t("assistant.bubble.label")}
+      onClick={() => {
+        app.ui.drawer = false;
+        app.bubble.show();
+      }}
+      testId="drawer-assistant"
+    >
+      <BotIcon />
     </IconButton>
   {/if}
   <KeepAwakeButton status={app.alerts.awake.status} error={app.alerts.awake.error} onToggle={app.alerts.toggleScreen} testId="drawer-keep-awake" />

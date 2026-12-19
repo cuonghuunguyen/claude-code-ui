@@ -1571,15 +1571,20 @@ it("an Aside pane shows no Ask aside input behind its own permission card (no ne
   expect(d.byId("permission-panel")).not.toBeNull();
 });
 
-it("Esc stops the turn of an Aside pane only from inside its popup, and of an owner pane only from outside", async () => {
+it("Esc stops the turn of an Aside pane only from inside its popup, and of an owner pane only from outside", { tags: ["regression"] }, async () => {
   const running = applyEvent(emptySession(), { type: "event", sessionId: "s1", seq: 1, part: { type: "session_state", id: "session_state", state: "running" } as never });
   const run = { id: "s1", cwd: "/tmp", state: "running" as const, model: "default", permissionMode: "default" as const, effort: "default" as const, permissionModes: ["default" as const] };
   const esc = (t: EventTarget) => act(async () => void t.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Escape" })));
   const inAside = vi.fn();
   const a = await render({ aside: true, onInterrupt: inAside, session: run }, running);
   a.el.setAttribute("data-aside-overlay", "");
+  a.el.setAttribute("data-aside-id", "s1");
   await esc(document.body);
   expect(inAside).not.toHaveBeenCalled();
+  await esc(a.el);
+  expect(inAside).toHaveBeenCalledOnce();
+  // Another overlay (the Assistant bubble beside an Aside): its Esc is not this pane's.
+  a.el.setAttribute("data-aside-id", "other");
   await esc(a.el);
   expect(inAside).toHaveBeenCalledOnce();
   unmount();

@@ -573,6 +573,10 @@ export function createOpenCodeCatalogue(ctx: CatalogueContext, o: OpenCodeCatalo
       return { agents: both.primary.map(info), subagents: both.subagents.map(info) };
     },
     models: (cwd) => openCodeModelsRepaired(cwd),
+    defaultModel: async (cwd) => {
+      const d = await openCodeEngine.defaultModel(cwd);
+      return d && `${d.providerID}/${d.modelID}`;
+    },
     // The temporary session holds a restart of the server (it would be lost) like a session creation does; a restart that waited for it runs after.
     oneShot: async (r) => {
       openCodeCreating++;

@@ -53,6 +53,10 @@ export type AssistantDeps = {
   /** The model list (value, resolvedModel, auto mode support). */
   models: () => ModelInfo[];
   catalogues: Catalogues;
+  /** The access key (docs/spec.md "Assistant: access") of Assistant session `id`: its engine and model's provider, as far as known now; undefined = unknown (fail closed). */
+  providerKey: (id: string) => string | undefined;
+  /** Learns the key of an OpenCode `default` model (asks the Engine for its default model of the Assistant folder); `providerKey` answers it afterwards. */
+  resolveProvider: (id: string) => Promise<string | undefined>;
   deleteSessionById: (id: string, force?: boolean) => Promise<{ code: string; message: string } | undefined>;
   createIn: (cwd: string, o?: Pick<CreateWorktreeOptions, "name" | "branch" | "base" | "checkout" | "onCreated">) => Promise<{ path: string; branch?: string }>;
   removeIn: (cwd: string, path: string, o: { expectSafe?: boolean; deleteBranch?: boolean }) => Promise<unknown>;

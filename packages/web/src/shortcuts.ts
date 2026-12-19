@@ -21,6 +21,7 @@ export const SHORTCUTS: Shortcut[] = [
   { id: "settings.open", title: "Open settings", group: "General", key: "mod+," },
   { id: "shortcuts.open", title: "Keyboard shortcuts", group: "General", key: "mod+/" },
   { id: "notifications.focus", title: "Go to notifications", group: "General", key: "mod+alt+n" },
+  { id: "assistant.toggle", title: "Toggle Assistant", group: "General", key: "mod+alt+a" },
   // No default key: listed in Keyboard shortcuts as "Not set" so the user can bind them (the key promoter offers it).
   { id: "focus.open", title: "Open Focus", group: "General" },
   { id: "awake.toggle", title: "Toggle keep screen awake", group: "General" },
