@@ -20,7 +20,7 @@ import { GLOBAL_ROW } from "@web/plan-meter-logic.ts";
 import { accountScopeOf, overridesOf, overridesRequest } from "@web/project-settings.ts";
 import { offer } from "@web/recommendations.ts";
 import { foregroundShells } from "@web/status-totals.ts";
-import { resumeSearchText, projectOf } from "@web/sessions.ts";
+import { displayTitle, resumeSearchText, projectOf } from "@web/sessions.ts";
 import { OPEN_SETTINGS_EVENT, saveGroup as saveSettingsGroup } from "@web/settings-group.ts";
 import { matchesKey } from "@web/shortcuts.ts";
 import { loadSignalOnly, saveSignalOnly } from "@web/signal.ts";
@@ -29,6 +29,8 @@ import { shownState, timeline } from "@web/store.ts";
 import { FOCUS_TAB, NEW_TAB, closeTargets, projectName } from "@web/tabs.ts";
 import { modesOf } from "@web/toolbar-logic.ts";
 import { toggleThinking } from "@web/thinking.ts";
+import { downloadText } from "@web/download.ts";
+import { exportFileName, transcriptMarkdown } from "@web/transcript-export.ts";
 import { canSplit } from "@web/workspace-layout.ts";
 import { checkError } from "@web/update.ts";
 import type { FindQuery, FindReplace } from "@/files/find-in-files.types.ts";
@@ -56,6 +58,7 @@ export function createCmds(app: App): CmdsSlice {
   let mcp = $state.raw<CmdsSlice["mcp"]>();
   let skillsDialog = $state.raw<CmdsSlice["skillsDialog"]>();
   let shellsDialog = $state.raw<CmdsSlice["shellsDialog"]>();
+  let statusDialog = $state.raw<CmdsSlice["statusDialog"]>();
   let plugins = $state.raw<CmdsSlice["plugins"]>();
   let settingsOpen = $state.raw(false);
   let addonsOpen = $state.raw(false);
@@ -194,6 +197,22 @@ export function createCmds(app: App): CmdsSlice {
     app.ui.drawer = true;
     app.actions.sessionAction("list")(sessionId, "rename");
   }
+  /** Every older page of the session loads first (a capped loop), so the transcript is whole. */
+  async function fullView(sessionId: string) {
+    for (let i = 0; i < 500 && app.conn.follows.views()[sessionId]?.older; i++) await app.conn.follows.loadOlder(sessionId);
+    return app.conn.follows.views()[sessionId];
+  }
+  /** `/copy` puts the Markdown transcript on the clipboard; `/export` downloads it as a file. */
+  async function transcriptCommand(sessionId: string, what: "copy" | "export") {
+    const v = await fullView(sessionId);
+    if (!v) return;
+    const title = displayTitle(app.conn.titles[sessionId] ?? app.conn.list.find((x) => x.id === sessionId)?.title ?? "");
+    const md = transcriptMarkdown(title, timeline(v));
+    if (what === "copy") return app.ui.copyText(md, "transcript");
+    const name = exportFileName(title, sessionId);
+    downloadText(name, md, "text/markdown");
+    setToast(t("app.main.exported", { name }));
+  }
   /** A palette page by id (`/timeline`, `/fork`): the palette opens on it. */
   function openPalettePage(id: string) {
     paletteOpener = document.activeElement;
@@ -207,6 +226,13 @@ export function createCmds(app: App): CmdsSlice {
     switch (d) {
       case "connect":
         return openSettingsGroup("engines");
+      case "copy":
+      case "export":
+        return void (sid && transcriptCommand(sid, d));
+      case "status": {
+        const cwd = sid && app.conn.list.find((x) => x.id === sid)?.cwd;
+        return void (sid && cwd && (statusDialog = { open: true, cwd, sessionId: sid }));
+      }
       case "themes":
         return openSettingsGroup("appearance");
       case "rename":
@@ -597,6 +623,12 @@ export function createCmds(app: App): CmdsSlice {
     },
     set skillsDialog(v) {
       skillsDialog = v;
+    },
+    get statusDialog() {
+      return statusDialog;
+    },
+    set statusDialog(v) {
+      statusDialog = v;
     },
     get shellsDialog() {
       return shellsDialog;

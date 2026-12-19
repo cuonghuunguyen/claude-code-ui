@@ -201,6 +201,7 @@ describe("OpenCode session rows (GH-1310)", () => {
     expect(rowOf("/variants", [], rows)!.unavailable).toBeUndefined();
     expect(rowOf("/variants", [], openCodeCommands({ ...ctx, variants: false }))!.unavailable).toBe("This model has no reasoning variants");
     expect(rowOf("/timeline", [], openCodeCommands({ ...ctx, prompts: 0 }))!.unavailable).toBe("No messages in this session yet");
+    expect(["/copy", "/export"].map((t) => rowOf(t, [], openCodeCommands({ ...ctx, empty: true }))!.unavailable)).toEqual(["This session has no messages yet", "This session has no messages yet"]);
     expect(rows.find((r) => r.name === "thinking")!.description).toBe("Hide thinking");
     expect(openCodeCommands({ ...ctx, thinking: false }).find((r) => r.name === "thinking")!.description).toBe("Show thinking");
   });

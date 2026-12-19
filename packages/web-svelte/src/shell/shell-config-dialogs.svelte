@@ -107,6 +107,13 @@
     }}
   />
 {/if}
+{#if cmds.statusDialog}
+  <OnFirstOpen
+    open={cmds.statusDialog.open}
+    load={() => import("@/composer/status-dialog.svelte")}
+    props={{ open: cmds.statusDialog.open, cwd: cmds.statusDialog.cwd, sessionId: cmds.statusDialog.sessionId, request, onClose: () => (cmds.statusDialog = { ...cmds.statusDialog!, open: false }) }}
+  />
+{/if}
 {#if cmds.shellsDialog}
   <OnFirstOpen
     open={cmds.shellsDialog.open}
