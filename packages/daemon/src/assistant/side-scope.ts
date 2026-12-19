@@ -1,8 +1,11 @@
 // What the Assistant sees of the Sides (WSL, Docker, SSH): their Projects and sessions, asked of each ready Side with `Sides.call`
-// (docs/spec.md "Assistant: access"). The helper the cross-side tools share: a Project argument resolved over this computer and every Side.
+// (docs/spec.md "Assistant: access"). The helper the cross-side tools share: a Project argument resolved over this computer and every Side,
+// and the Side of a session id (ui_open).
 import { basename, posix } from "node:path";
 import { LOCAL_SIDE, type ListResult, type SessionListItem } from "@claude-ui/protocol";
 import { ToolError } from "../daemon-mcp.ts";
+import { nameOf } from "../side-kinds.ts";
+import { LOOKUP_TIMEOUT_MS, sessionIdsOf } from "../sides.ts";
 import type { AssistantDeps } from "./deps.ts";
 
 export type SideRef = { sideId: string; /** The Side's label: "SSH: example-host". */ side: string };
@@ -16,6 +19,9 @@ export type SideLists = {
 };
 /** A project argument resolved on this computer (`sideId` LOCAL_SIDE, no `side`) or on a Side. */
 export type ProjectRef = { sideId: string; side?: string; name: string; path: string };
+
+/** A Side session's Side; `ready` false when the Side is not running. */
+export type SessionSide = SideRef & { ready: boolean };
 
 const LIST_TIMEOUT_MS = 5_000;
 const trim = (p: string) => (p.length > 1 ? p.replace(/[\\/]+$/, "") : p);
@@ -77,7 +83,31 @@ export function createSideScope(deps: Pick<AssistantDeps, "sides" | "list" | "re
     if (!hits[0]) throw new ToolError(l?.unreachable.length ? `unknown project or session (${l.unreachable.join(", ")} did not answer: try again)` : "unknown project or session");
     return hits[0];
   }
-  return { sideLists, sideArg, projectRef };
+
+  /** A `<Side id, label or name>:` prefix of a session argument: the Side and the rest (trimmed); undefined when none matches. */
+  function sidePrefix(arg: string): { side: SessionSide; rest: string } | undefined {
+    const cands = (deps.sides?.list() ?? []).filter((s) => s.id !== LOCAL_SIDE).flatMap((s) => [s.id, s.label, nameOf(s.id)].map((p) => ({ s, p })));
+    cands.sort((a, b) => b.p.length - a.p.length);
+    const hit = cands.find(({ p }) => arg.length > p.length && arg[p.length] === ":" && arg.slice(0, p.length).toLowerCase() === p.toLowerCase());
+    return hit && { side: { sideId: hit.s.id, side: hit.s.label, ready: hit.s.state === "ready" }, rest: arg.slice(hit.p.length + 1).trim() };
+  }
+
+  /** The Side that has session `id`, read only (no claim, no contest): the hub's known owner, else each ready Side's `session.ids` in parallel. null: two or more Sides have it; undefined: none. Local ids are the caller's check. */
+  async function sessionSideOf(id: string): Promise<SessionSide | null | undefined> {
+    const sides = deps.sides;
+    if (!sides || !id) return undefined;
+    const info = (sideId: string): SessionSide => {
+      const s = sides.list().find((x) => x.id === sideId);
+      return { sideId, side: s?.label ?? sideId, ready: s?.state === "ready" };
+    };
+    const known = sides.sessionSide.get(id);
+    if (known) return info(known);
+    if (sides.contested.has(id)) return null;
+    const ready = sides.list().filter((s) => s.id !== LOCAL_SIDE && s.state === "ready");
+    const having = (await Promise.all(ready.map(async (s) => ((await sessionIdsOf((m, t) => sides.call(s.id, m, t), LOOKUP_TIMEOUT_MS)).has(id) ? s.id : undefined)))).filter((x): x is string => !!x);
+    return having.length > 1 ? null : having[0] ? info(having[0]) : undefined;
+  }
+  return { sideLists, sideArg, projectRef, sidePrefix, sessionSideOf };
 }
 export type SideScope = ReturnType<typeof createSideScope>;
 

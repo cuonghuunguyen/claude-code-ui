@@ -9,7 +9,10 @@ import type { ServerMessage } from "@claude-ui/protocol";
 import { claudeBin } from "../claude-bin.ts";
 import { ToolError } from "../daemon-mcp.ts";
 import type { EngineRequest } from "../engine-catalogue.ts";
+import { sideScopeOf } from "./side-scope.ts";
 import type { AssistantTool, AssistantToolSet } from "./tools.ts";
+
+const UNKNOWN = "unknown project or session";
 
 /** One help_read page. */
 export const HELP_PAGE = 16_000;
@@ -82,13 +85,29 @@ export const helpTools: AssistantToolSet = (deps) => {
   };
 
   /** Where a `ui_open` project argument points: a Project of this computer by name or path. */
+  /** Where a `ui_open` session argument points: a session of this computer, else of a Side (an optional `<side>:` prefix names it). The clients get the bare id; `side` is the Side's label. */
+  async function sessionTarget(arg: string): Promise<{ sessionId: string; side?: string }> {
+    if (await deps.locate(arg)) return { sessionId: arg };
+    const scope = sideScopeOf(deps);
+    const pre = scope.sidePrefix(arg);
+    const id = pre?.rest ?? arg;
+    if (!id || (pre && (await deps.locate(id)))) throw new ToolError(UNKNOWN);
+    const at = await scope.sessionSideOf(id);
+    if (at === null) throw new ToolError("More than one Side has this session id: open it from the sidebar.");
+    const notRunning = (label: string) => new ToolError(`${label} is not running: connect it with side_connect, then retry.`);
+    if (!at) throw pre && !pre.side.ready ? notRunning(pre.side.side) : new ToolError(UNKNOWN);
+    if (pre && at.sideId !== pre.side.sideId) throw new ToolError(UNKNOWN);
+    if (!at.ready) throw notRunning(at.side);
+    return { sessionId: id, side: at.side };
+  }
+
   async function projectPath(arg: string) {
     const list = await deps.list();
     const own = list.projects.filter((p) => !deps.sideOf(p));
     const asPath = arg.startsWith("/") || /^[A-Za-z]:[\\/]/.test(arg);
     const hits = asPath ? own.filter((p) => (deps.real(p) ?? p) === (deps.real(arg) ?? arg)) : own.filter((p) => p.split(/[\\/]/).filter(Boolean).pop() === arg);
     if (hits.length > 1) throw new ToolError(`Several projects are named ${arg}: give the path (${hits.join(", ")})`);
-    if (!hits[0]) throw new ToolError("unknown project or session");
+    if (!hits[0]) throw new ToolError(UNKNOWN);
     return hits[0];
   }
 
@@ -130,11 +149,11 @@ export const helpTools: AssistantToolSet = (deps) => {
     {
       name: "ui_open",
       description:
-        "Open a place of the app for the user (all their open claude-ui windows): Settings (optional `section`: a group id such as appearance, general, layout, sessions, orchestration, engines, jira, files, sides, launcher, help; the older section ids keyboard, notifications, addons, account, opencode also work), one session, the Focus tab, or the Project settings of a project. It only opens the view: it shows you nothing, so tell the user what they will see. A project or session without Assistant access is opened the same way; its content is never returned.",
+        "Open a place of the app for the user (all their open claude-ui windows): Settings (optional `section`: a group id such as appearance, general, layout, sessions, orchestration, engines, jira, files, sides, launcher, help; the older section ids keyboard, notifications, addons, account, opencode also work), one session, the Focus tab, or the Project settings of a project. A session of a Side (WSL, Docker, SSH) opens by its id, bare or with a `<side>:` prefix (the Side's id or label from sides_list); the reply names the Side. It only opens the view: it shows you nothing, so tell the user what they will see. A project or session without Assistant access is opened the same way; its content is never returned.",
       shape: {
         target: z.discriminatedUnion("kind", [
           z.object({ kind: z.literal("settings"), section: z.string().max(40).optional() }),
-          z.object({ kind: z.literal("session"), sessionId: z.string().max(100) }),
+          z.object({ kind: z.literal("session"), sessionId: z.string().min(1).max(300) }),
           z.object({ kind: z.literal("focus") }),
           z.object({ kind: z.literal("projectSettings"), project: z.string().max(1000) }),
         ]),
@@ -142,10 +161,15 @@ export const helpTools: AssistantToolSet = (deps) => {
       permission: "allow",
       run: async (_ctx, { target }: { target: Extract<ServerMessage, { type: "assistant.open" }>["target"] }) => {
         let t = target;
-        if (t.kind === "session" && !(await deps.locate(t.sessionId))) throw new ToolError("unknown project or session");
+        let side: string | undefined;
+        if (t.kind === "session") {
+          const r = await sessionTarget(t.sessionId);
+          t = { kind: "session", sessionId: r.sessionId };
+          side = r.side;
+        }
         if (t.kind === "projectSettings") t = { kind: "projectSettings", project: await projectPath(t.project) };
         deps.broadcast({ type: "assistant.open", target: t });
-        return { opened: deps.clients() };
+        return { opened: deps.clients(), ...(side && { side }) };
       },
     },
     {

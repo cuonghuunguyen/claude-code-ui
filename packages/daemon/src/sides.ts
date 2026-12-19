@@ -1408,6 +1408,17 @@ type LocalCall = (msg: ClientMessage) => Promise<ServerMessage>;
 
 type ListLike = { engines?: unknown[]; sessions: { id: string; cwd: string; lastActivity: number }[]; projects: string[]; recentProjects: { cwd: string; lastActivity: number }[]; worktrees?: Record<string, { path: string }[]>; origins?: Record<string, string> };
 
+/** Session IDs a side has, through `ask` (one request to that side): `session.ids`; an older side without it: the IDs of its list (added projects only). None on error or timeout. */
+export async function sessionIdsOf(ask: (msg: ClientMessage, timeoutMs: number) => Promise<ServerMessage>, timeoutMs: number): Promise<Set<string>> {
+  const a = await ask({ type: "session.ids", reqId: "" } as ClientMessage, timeoutMs);
+  const r = a.type === "reply" ? (a.result as { ids?: unknown } | null) : undefined;
+  if (Array.isArray(r?.ids)) return new Set(r.ids.filter((x): x is string => typeof x === "string"));
+  if (a.type !== "error" || a.code !== "unknown_type") return new Set();
+  const l = await ask({ type: "session.list", reqId: "" } as ClientMessage, timeoutMs);
+  const rows = l.type === "reply" ? (l.result as ListLike | null)?.sessions : undefined;
+  return new Set(Array.isArray(rows) ? rows.flatMap((x) => (typeof x?.id === "string" ? [x.id] : [])) : []);
+}
+
 /**
  * Per browser connection: forwards each request to its side and merges the answers that span sides. `local` handles a
  * message in this daemon and sends to the browser; `localCall` returns the local answer instead. `isLocalSession`: this
@@ -1625,17 +1636,8 @@ export function createRouter(opts: {
     }
     return out;
   }
-  /** Session IDs side `id` has: `session.ids`; an older side without it: the IDs of its list (added projects only). None on error or timeout. */
-  async function idsOf(id: string): Promise<Set<string>> {
-    const t = opts.lookupTimeoutMs ?? LOOKUP_TIMEOUT_MS;
-    const a = await sideCall(id, { type: "session.ids", reqId: "" } as ClientMessage, t);
-    const r = a.type === "reply" ? (a.result as { ids?: unknown } | null) : undefined;
-    if (Array.isArray(r?.ids)) return new Set(r.ids.filter((x): x is string => typeof x === "string"));
-    if (a.type !== "error" || a.code !== "unknown_type") return new Set();
-    const l = await sideCall(id, { type: "session.list", reqId: "" } as ClientMessage, t);
-    const rows = l.type === "reply" ? (l.result as ListLike | null)?.sessions : undefined;
-    return new Set(Array.isArray(rows) ? rows.flatMap((x) => (typeof x?.id === "string" ? [x.id] : [])) : []);
-  }
+  /** Session IDs side `id` has (see `sessionIdsOf`). */
+  const idsOf = (id: string) => sessionIdsOf((m, t) => sideCall(id, m, t), opts.lookupTimeoutMs ?? LOOKUP_TIMEOUT_MS);
   let round: Promise<Map<string, Set<string>>> | undefined;
   /** Every side's session IDs; one round at a time, shared by concurrent lookups. */
   const idsRound = () => (round ??= Promise.all([...conns.keys()].map(async (id) => [id, await idsOf(id)] as const)).then((e) => new Map(e)).finally(() => (round = undefined)));
