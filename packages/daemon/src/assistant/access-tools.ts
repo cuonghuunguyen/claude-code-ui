@@ -50,7 +50,8 @@ function createRequests(deps: AssistantDeps, access: Access) {
         p.settling = false;
         return { code: "side_not_ready", message: `${p.side} is not running: start it, then approve again.` };
       }
-      if (r.type === "error" && r.code !== "cwd_not_allowed" && r.code !== "path_not_allowed") {
+      // Only `cwd_not_allowed` is the Side's roots; `path_not_allowed` of fs.list is "changed during the request" (a race): retry, not a refusal.
+      if (r.type === "error" && r.code !== "cwd_not_allowed") {
         p.settling = false;
         return { code: "side_error", message: `${p.side} could not check ${p.path}: ${r.message}` };
       }

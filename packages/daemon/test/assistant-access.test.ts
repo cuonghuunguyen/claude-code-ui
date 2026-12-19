@@ -235,15 +235,24 @@ describe("Side projects", () => {
   });
 
   it("a Side whose settings forbid the project refuses the grant with a clear error", async () => {
-    for (const code of ["cwd_not_allowed", "path_not_allowed"]) {
-      const w = world();
-      const r = await w.ask({ project: "app" });
-      w.setFs(() => ({ type: "error", code, message: "no" }));
-      expect(await w.settle(r.requestId, true)).toMatchObject({ code: "side_refused", message: expect.stringMatching(/SSH: box does not allow \/srv\/app/) });
-      expect(w.appSettings.get().projects.overrides[BOX]).toBeUndefined();
-      expect(w.emitted.at(-1)).toMatchObject({ settled: true, approved: false });
-      expect(w.prompts[0]).toContain("refused by SSH: box");
-    }
+    const w = world();
+    const r = await w.ask({ project: "app" });
+    w.setFs(() => ({ type: "error", code: "cwd_not_allowed", message: "no" }));
+    expect(await w.settle(r.requestId, true)).toMatchObject({ code: "side_refused", message: expect.stringMatching(/SSH: box does not allow \/srv\/app/) });
+    expect(w.appSettings.get().projects.overrides[BOX]).toBeUndefined();
+    expect(w.emitted.at(-1)).toMatchObject({ settled: true, approved: false });
+    expect(w.prompts[0]).toContain("refused by SSH: box");
+  });
+
+  it("a folder that changed while the Side checks (path_not_allowed) keeps the card waiting, not denied", { tags: ["regression"] }, async () => {
+    const w = world();
+    const r = await w.ask({ project: "app" });
+    w.setFs(() => ({ type: "error", code: "path_not_allowed", message: "changed during the request" }));
+    expect(await w.settle(r.requestId, true)).toMatchObject({ code: "side_error", message: expect.stringContaining("changed during the request") });
+    expect(w.emitted).toHaveLength(1);
+    expect(w.prompts).toEqual([]);
+    w.setFs(() => ({ type: "reply", result: {} }));
+    expect(await w.settle(r.requestId, true)).toBeUndefined();
   });
 
   it("a Side error other than its roots keeps the card waiting and says why", { tags: ["regression"] }, async () => {
