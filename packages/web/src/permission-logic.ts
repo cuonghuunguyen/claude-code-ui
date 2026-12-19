@@ -25,6 +25,15 @@ export function editedInput(part: PermissionRequest, draft: string): Record<stri
   return old === undefined || draft === old ? undefined : { ...(part.input as Record<string, unknown>), [field]: draft };
 }
 
+/** A batch card's answer input (GH-1288): undefined when every row is ticked (a plain Yes); else the input with only the ticked items and the dropped row ids in `unticked`. */
+export function pickedInput(part: PermissionRequest, ticked: boolean[]): Record<string, unknown> | undefined {
+  const b = part.batch;
+  const input = part.input as Record<string, unknown>;
+  const all = input?.[b?.key ?? ""];
+  if (!b || !Array.isArray(all) || ticked.every(Boolean)) return undefined;
+  return { ...input, [b.key]: all.filter((_, i) => ticked[i]), unticked: b.rows.filter((_, i) => !ticked[i]).map((r) => r.id) };
+}
+
 /** A suggested rule as Claude Code writes it, e.g. `Bash(npm test:*)`. */
 export function ruleLabel(s: PermissionUpdate, t: typeof tr = tr): string {
   switch (s.type) {

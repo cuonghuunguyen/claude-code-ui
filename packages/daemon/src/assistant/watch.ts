@@ -9,6 +9,7 @@ import { MAX_WAIT_MS, ORCHESTRATION_LIMITS, waitingForUser } from "../orchestrat
 import type { Session } from "../session.ts";
 import { cut, replay } from "../session-text.ts";
 import type { Access } from "./access.ts";
+import { BATCH, eachItem, exactlyOne } from "./batch.ts";
 import type { AssistantDeps } from "./deps.ts";
 import type { AssistantTool } from "./tools.ts";
 
@@ -292,37 +293,60 @@ export function createWatch(deps: AssistantDeps, access: Pick<Access, "levelOf" 
   }
   const watched = (assistant: string) => [...deps.links.entries()].filter(([, l]) => l.watchedBy === assistant).map(([id]) => id);
 
+  /** Watches `sessionId` for `assistant` (no broadcast: the caller does). */
+  async function watchOne(assistant: string, sessionId: string) {
+    await watchable(sessionId);
+    // The previous watcher no longer hears of this session.
+    const prev = watcherOf(sessionId);
+    if (prev && prev !== assistant) queues.set(prev, (queues.get(prev) ?? []).filter((e) => e.sessionId !== sessionId));
+    deps.links.set(sessionId, { watchedBy: assistant }, ["watchedBy"]);
+    return { watched: true };
+  }
+  /** Stops `assistant` watching `sessionId` and drops its queued events (no broadcast: the caller does). */
+  function unwatchOne(assistant: string, sessionId: string): { watched: false } {
+    if (watcherOf(sessionId) !== assistant) throw new ToolError(`You do not watch session ${sessionId}.`);
+    deps.links.set(sessionId, { watchedBy: undefined }, ["watchedBy"]);
+    const q = queues.get(assistant);
+    if (q) queues.set(assistant, q.filter((e) => e.sessionId !== sessionId));
+    lastText.delete(sessionId);
+    stalled.delete(sessionId);
+    return { watched: false };
+  }
+
   const tools: AssistantTool[] = [
     {
       name: "watch",
       description:
-        "Watch a session: you get a notice when its turn ends, it asks the user a question or a permission, it fails or stalls. Only for a Project you have access to. A session you start is watched already (session_start `watch`). One Assistant watches a session: a new watch replaces the old one. You never answer for the session: the user does.",
-      shape: { sessionId: z.string().min(1).max(200) },
+        "Watch a session: you get a notice when its turn ends, it asks the user a question or a permission, it fails or stalls. Only for a Project you have access to. A session you start is watched already (session_start `watch`). One Assistant watches a session: a new watch replaces the old one. You never answer for the session: the user does. `sessionIds` (at most 50) watches many at once: `results: [{sessionId, ok, watched | error}]`.",
+      shape: { sessionId: z.string().min(1).max(200).optional(), sessionIds: z.array(z.string().min(1).max(200)).min(1).max(BATCH.watch, `At most ${BATCH.watch} sessions per call: split the list.`).optional() },
       permission: "allow",
-      run: async (ctx, a) => {
-        await watchable(a.sessionId);
-        // The previous watcher no longer hears of this session.
-        const prev = watcherOf(a.sessionId);
-        if (prev && prev !== ctx.sessionId) queues.set(prev, (queues.get(prev) ?? []).filter((e) => e.sessionId !== a.sessionId));
-        deps.links.set(a.sessionId, { watchedBy: ctx.sessionId }, ["watchedBy"]);
+      run: async (ctx, a: { sessionId?: string; sessionIds?: string[] }) => {
+        exactlyOne(a, ["sessionId", "sessionIds"], "Give exactly one of sessionId or sessionIds.");
+        if (a.sessionId !== undefined) {
+          const r = await watchOne(ctx.sessionId, a.sessionId);
+          deps.broadcast({ type: "sessions.changed" });
+          return { sessionId: a.sessionId, ...r };
+        }
+        const results = await eachItem(a.sessionIds!, "sessionId", (sid) => watchOne(ctx.sessionId, sid), "watch");
         deps.broadcast({ type: "sessions.changed" });
-        return { sessionId: a.sessionId, watched: true };
+        return { results };
       },
     },
     {
       name: "unwatch",
-      description: "Stop watching a session. Its queued events are dropped.",
-      shape: { sessionId: z.string().min(1).max(200) },
+      description: "Stop watching a session. Its queued events are dropped. `sessionIds` (at most 50) stops many at once: `results: [{sessionId, ok, watched | error}]`.",
+      shape: { sessionId: z.string().min(1).max(200).optional(), sessionIds: z.array(z.string().min(1).max(200)).min(1).max(BATCH.watch, `At most ${BATCH.watch} sessions per call: split the list.`).optional() },
       permission: "allow",
-      run: async (ctx, a) => {
-        if (watcherOf(a.sessionId) !== ctx.sessionId) throw new ToolError(`You do not watch session ${a.sessionId}.`);
-        deps.links.set(a.sessionId, { watchedBy: undefined }, ["watchedBy"]);
-        const q = queues.get(ctx.sessionId);
-        if (q) queues.set(ctx.sessionId, q.filter((e) => e.sessionId !== a.sessionId));
-        lastText.delete(a.sessionId);
-        stalled.delete(a.sessionId);
+      run: async (ctx, a: { sessionId?: string; sessionIds?: string[] }) => {
+        exactlyOne(a, ["sessionId", "sessionIds"], "Give exactly one of sessionId or sessionIds.");
+        if (a.sessionId !== undefined) {
+          const r = unwatchOne(ctx.sessionId, a.sessionId);
+          deps.broadcast({ type: "sessions.changed" });
+          return { sessionId: a.sessionId, ...r };
+        }
+        const results = await eachItem(a.sessionIds!, "sessionId", async (sid) => unwatchOne(ctx.sessionId, sid), "unwatch");
         deps.broadcast({ type: "sessions.changed" });
-        return { sessionId: a.sessionId, watched: false };
+        return { results };
       },
     },
     {
@@ -373,6 +397,6 @@ export function createWatch(deps: AssistantDeps, access: Pick<Access, "levelOf" 
     },
   ];
 
-  return { tools, observe, handOver, forget, sweep, shutdown, current, release };
+  return { tools, observe, handOver, forget, sweep, shutdown, current, release, /** Stops `assistant` watching a session (the `unwatch` tool's path); throws ToolError when it does not watch it. Does not broadcast. */ unwatchOne };
 }
 export type Watch = ReturnType<typeof createWatch>;

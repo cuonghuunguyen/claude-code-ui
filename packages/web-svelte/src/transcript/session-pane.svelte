@@ -82,7 +82,7 @@
     /** Run in background of a Bash card (GH-440); rejects with the daemon's error. Undefined: no button. */
     onBackgroundShell?: (toolUseId: string) => Promise<unknown>;
     /** The answer to an Assistant `access_request` card (Approve or Deny); absent = no buttons. */
-    onAssistantAccess?: (requestId: string, approve: boolean) => Promise<unknown>;
+    onAssistantAccess?: (requestId: string, approve: boolean, items?: string[]) => Promise<unknown>;
     /** The engine can move a running inline task to the background (Claude): its card shows Run in background (GH-1075). */
     canMoveInline?: boolean;
     /** Allow and retry (GH-711) of an auto-mode-denied tool card; absent = no button. */

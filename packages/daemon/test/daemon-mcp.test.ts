@@ -20,6 +20,7 @@ function group(over: Partial<DaemonToolGroup> = {}): DaemonToolGroup {
         shape: {},
         permission: "ask",
         title: (_c, input) => (input.fail ? undefined : `Run ${String(input.what)}`),
+        batch: (_c, input) => (Array.isArray(input.many) ? { key: "many", rows: input.many.map((id: string) => ({ id, label: id })) } : undefined),
         run: async () => {
           throw new ToolError("busy");
         },
@@ -104,6 +105,11 @@ describe("createDaemonMcp", () => {
     expect(await mcp.permissionCard("s", "mcp__claude-ui__demo_run", { fail: true }, SDK)).toBeUndefined();
     expect(await mcp.permissionCard("s", "mcp__claude-ui__demo_read", {}, SDK)).toBeUndefined();
     expect(await mcp.permissionCard("s", "mcp__claude-ui__demo_run", { what: "x" }, { name: DAEMON_SERVER, source: "user" })).toBeUndefined();
+  });
+
+  it("permissionCard carries a batch tool's rows", async () => {
+    const mcp = make([group()]);
+    expect(await mcp.permissionCard("s", "mcp__claude-ui__demo_run", { what: "x", many: ["a", "b"] }, SDK)).toEqual({ input: { what: "x", many: ["a", "b"] }, title: "Run x", batch: { key: "many", rows: [{ id: "a", label: "a" }, { id: "b", label: "b" }] } });
   });
 
   it("openCodeRules: allow-tools allow, ask-tools take the mode's action", () => {

@@ -2,12 +2,15 @@
 // Claude sessions get it as an SDK server at each query start; OpenCode sessions reach the same tools through `/opencode-mcp`.
 import { createSdkMcpServer, tool, type McpSdkServerConfigWithInstance } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
+import type { Part } from "@claude-ui/protocol";
 
 export const DAEMON_SERVER = "claude-ui";
 
 /** A tool's own error: its text goes back to the agent as a tool error result. */
 export class ToolError extends Error {}
 
+/** The rows of a batch tool's approval card (permission_request.batch). */
+export type PermissionBatch = NonNullable<Extract<Part, { type: "permission_request" }>["batch"]>;
 export type DaemonToolCtx = { sessionId: string; cwd: string; signal?: AbortSignal; /** Claude: the SDK tool_use id of this call. */ toolUseId?: string };
 export type DaemonTool<S extends z.ZodRawShape = z.ZodRawShape> = {
   name: string;
@@ -17,6 +20,8 @@ export type DaemonTool<S extends z.ZodRawShape = z.ZodRawShape> = {
   permission: "allow" | "ask";
   /** The card title of an "ask" tool; undefined keeps the engine's own. */
   title?: (ctx: Pick<DaemonToolCtx, "sessionId" | "cwd">, input: Record<string, unknown>) => Promise<string | undefined> | string | undefined;
+  /** A batch "ask" tool's card rows (permission_request.batch); undefined: the plain card. */
+  batch?: (ctx: Pick<DaemonToolCtx, "sessionId" | "cwd">, input: Record<string, unknown>) => Promise<PermissionBatch | undefined> | PermissionBatch | undefined;
   run: (ctx: DaemonToolCtx, args: z.infer<z.ZodObject<S>>) => Promise<unknown>;
   /** Claude: keep the full schema in the first prompt instead of behind tool search (the OpenCode route ignores it). */
   alwaysLoad?: boolean;
@@ -88,13 +93,15 @@ export function createDaemonMcp(deps: { /** The MCP server name (tools show as `
       return find(toolName.slice(prefix.length))?.permission === "allow" ? "allow" : undefined;
     },
     /** The card of an "ask" tool: its title (the input stays). */
-    async permissionCard(id: string, toolName: string, input: Record<string, unknown>, mcpServer?: Source): Promise<{ input: Record<string, unknown>; title: string } | undefined> {
+    async permissionCard(id: string, toolName: string, input: Record<string, unknown>, mcpServer?: Source): Promise<{ input: Record<string, unknown>; title: string; batch?: PermissionBatch } | undefined> {
       if (!own(mcpServer) || !toolName.startsWith(prefix)) return undefined;
       const t = find(toolName.slice(prefix.length));
       const s = deps.session(id);
       if (!t?.title || !s) return undefined;
       const title = await t.title({ sessionId: id, cwd: s.cwd }, input);
-      return title === undefined ? undefined : { input, title };
+      if (title === undefined) return undefined;
+      const batch = await t.batch?.({ sessionId: id, cwd: s.cwd }, input);
+      return { input, title, ...(batch && { batch }) };
     },
     /** OpenCode's rules for the session's own server `name` (its tool keys are `<name>_<tool>`): allow-tools allow, ask-tools take the mode's action. */
     openCodeRules(name: string, askAction: "ask" | "allow" | "deny"): Rule[] {

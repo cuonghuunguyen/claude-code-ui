@@ -590,6 +590,7 @@ export class ClaudeSession implements EngineSession {
               input: card?.input ?? input,
               ...this.planField(tool, toolUseID, input),
               ...(title ? { title } : {}),
+              ...(card?.batch && { batch: card.batch }),
               suggestions: tool === "ExitPlanMode" && !suggestions.length ? [ACCEPT_EDITS] : suggestions,
               settled: false,
               at: Date.now(),

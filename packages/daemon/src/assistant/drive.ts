@@ -8,6 +8,7 @@ import { AGENT_COMMAND_REFUSAL, matchAutoModeCommand } from "../auto-mode-comman
 import { ToolError } from "../daemon-mcp.ts";
 import { workerMode } from "../orchestration.ts";
 import type { Session } from "../session.ts";
+import { BATCH, eachItem, exactlyOne } from "./batch.ts";
 import type { AssistantTool, AssistantToolSet } from "./tools.ts";
 
 const UNKNOWN = "unknown project or session";
@@ -163,15 +164,48 @@ export const driveTools: AssistantToolSet = (deps, access) => {
     },
     {
       name: "session_send",
-      description: "Send text to a session of a project you have access to: steers its running turn (`queued: true`), else starts a new turn. The text is marked as coming from you. The user approves this call.",
-      shape: { sessionId: id, text: z.string().min(1).max(100_000) },
+      description:
+        "Send text to a session of a project you have access to: steers its running turn (`queued: true`), else starts a new turn. The text is marked as coming from you. The user approves this call. Many sessions in one call: `sessionIds` with one `text`, or `messages: [{sessionId, text}]` (at most 20); one approval card lists them and the user may untick some; the reply is `results: [{sessionId, ok, queued | error}]`, one failing session does not stop the others.",
+      shape: {
+        sessionId: id.optional(),
+        sessionIds: z.array(id).min(1).max(BATCH.send, `At most ${BATCH.send} sessions per call: split the list.`).optional(),
+        messages: z.array(z.object({ sessionId: id, text: z.string().min(1).max(100_000) })).min(1).max(BATCH.send, `At most ${BATCH.send} sessions per call: split the list.`).optional(),
+        text: z.string().min(1).max(100_000).optional(),
+        unticked: z.array(id).max(BATCH.send).optional().describe("Set by the user's approval card. Never set it yourself."),
+      },
       permission: "ask",
       alwaysLoad: true,
-      title: sendTitle("Send to"),
-      run: async (ctx, a: { sessionId: string; text: string }) => {
-        const s = await live(a.sessionId);
-        const queued = await deliver(s, a.text, ctx.sessionId);
-        return { sessionId: s.id, queued };
+      title: async (c, i) => {
+        const n = Array.isArray(i.sessionIds) ? i.sessionIds.length : Array.isArray(i.messages) ? i.messages.length : 0;
+        if (Array.isArray(i.sessionIds)) return `Send to ${n} sessions: ${head(String(i.text ?? ""))}`;
+        if (Array.isArray(i.messages)) return `Send to ${n} sessions`;
+        return sendTitle("Send to")(c, i);
+      },
+      batch: async (_c, i) => {
+        const row = async (sid: string, detail?: string) => {
+          const label = await titleOf(sid);
+          return { id: sid, label: label === "session" ? sid : label, ...(detail !== undefined && { detail }) };
+        };
+        if (Array.isArray(i.sessionIds)) return { key: "sessionIds", rows: await Promise.all((i.sessionIds as string[]).map((sid) => row(sid))) };
+        if (Array.isArray(i.messages)) return { key: "messages", rows: await Promise.all((i.messages as { sessionId: string; text: string }[]).map((m) => row(m.sessionId, head(m.text)))) };
+        return undefined;
+      },
+      run: async (ctx, a: { sessionId?: string; sessionIds?: string[]; messages?: { sessionId: string; text: string }[]; text?: string; unticked?: string[] }) => {
+        exactlyOne(a, ["sessionId", "sessionIds", "messages"], "Give exactly one of sessionId, sessionIds or messages.");
+        if (a.messages && a.text !== undefined) throw new ToolError("text goes inside each message with messages.");
+        if (!a.messages && a.text === undefined) throw new ToolError("text is required.");
+        if (a.sessionId !== undefined) {
+          const s = await live(a.sessionId);
+          const queued = await deliver(s, a.text!, ctx.sessionId);
+          return { sessionId: s.id, queued };
+        }
+        const items = a.messages ?? a.sessionIds!.map((sessionId) => ({ sessionId, text: a.text! }));
+        return {
+          results: await eachItem(items.map((m) => m.sessionId), "sessionId", async (sid, i) => {
+            const s = await live(sid);
+            return { queued: await deliver(s, items[i]!.text, ctx.sessionId) };
+          }, "session_send", a.unticked, !!a.messages),
+        };
       },
     },
     {

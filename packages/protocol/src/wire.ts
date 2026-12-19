@@ -313,7 +313,7 @@ export type ClientMessage = { reqId: string; side?: string } & (
   /** Removes the transcript. Refused while a turn runs or input is pending: stop it first. */
   | { type: "session.delete"; sessionId: string }
   /** Assistant: the user's answer to an `access_request` part of the Assistant session `sessionId`. Handler: access slice. */
-  | { type: "assistant.access"; sessionId: string; requestId: string; approve: boolean }
+  | { type: "assistant.access"; sessionId: string; requestId: string; approve: boolean; /** A card with items (GH-1288): the ids of the approved rows (absent with approve: all rows). */ items?: string[] }
   /** Web app Close worker (docs/spec.md "Orchestration"): as `worker_close` for the worker's own coordinator. Reply `{}`; errors not_worker, unknown_worker, unknown_session, held_elsewhere, stop_timeout, has_workers. */
   | { type: "worker.close"; sessionId: string }
   /** /btw (docs/spec.md "Aside"): forks the session into an Aside and sends `text` there. Reply AsideOpenResult; errors bad_prompt, unknown_session, aside_unavailable, aside_failed. */

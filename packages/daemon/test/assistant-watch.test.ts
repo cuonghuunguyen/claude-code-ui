@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ASSISTANT_NOTICE, type ListResult } from "@claude-ui/protocol";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import { ToolError } from "../src/daemon-mcp.ts";
 import type { AccessLevel } from "../src/assistant/access.ts";
 import type { AssistantDeps } from "../src/assistant/deps.ts";
@@ -323,6 +324,32 @@ describe("tools", () => {
     expect(await call("unwatch", { sessionId: "a" })).toEqual({ sessionId: "a", watched: false });
     expect(links.a!.watchedBy).toBeUndefined();
     await expect(call("unwatch", { sessionId: "a" })).rejects.toThrow("You do not watch");
+    watch.shutdown();
+  });
+});
+
+describe("watch and unwatch with a list (GH-1288)", () => {
+  it("take a list: per-item results, one broadcast each call; the cap is 50", async () => {
+    const { watch, add, call, links, deps } = setup();
+    add("a", FULL, {}, {});
+    add("b", FULL, {}, {});
+    const broadcast = deps.broadcast as ReturnType<typeof vi.fn>;
+    broadcast.mockClear();
+    expect(await call("watch", { sessionIds: ["a", ME, "b"] })).toEqual({
+      results: [{ sessionId: "a", ok: true, watched: true }, { sessionId: ME, ok: false, error: "unknown project or session" }, { sessionId: "b", ok: true, watched: true }],
+    });
+    expect(broadcast).toHaveBeenCalledTimes(1);
+    expect(links.a).toMatchObject({ watchedBy: ME });
+    expect(links.b).toMatchObject({ watchedBy: ME });
+    links.b = { watchedBy: "other" };
+    expect(await call("unwatch", { sessionIds: ["a", "b"] })).toEqual({
+      results: [{ sessionId: "a", ok: true, watched: false }, { sessionId: "b", ok: false, error: "You do not watch session b." }],
+    });
+    await expect(call("watch", { sessionId: "a", sessionIds: ["b"] })).rejects.toThrow("Give exactly one of sessionId or sessionIds.");
+    for (const n of ["watch", "unwatch"]) {
+      const r = z.object(watch.tools.find((t) => t.name === n)!.shape).safeParse({ sessionIds: Array(51).fill("a") });
+      expect(r.error!.issues[0]!.message).toBe("At most 50 sessions per call: split the list.");
+    }
     watch.shutdown();
   });
 });

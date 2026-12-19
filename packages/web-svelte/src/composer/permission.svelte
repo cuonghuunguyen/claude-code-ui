@@ -10,7 +10,7 @@
   import TriangleAlertIcon from "@lucide/svelte/icons/triangle-alert";
   import { type Snippet, untrack } from "svelte";
   import { ENGINE_NAME } from "@web/engine-name.ts";
-  import { DOCK, editedInput, inputText, planOf, proposed, ruleLabel, TRAY } from "@web/permission-logic.ts";
+  import { DOCK, editedInput, inputText, pickedInput, planOf, proposed, ruleLabel, TRAY } from "@web/permission-logic.ts";
   import type { PermissionRequest } from "@web/store.ts";
   import { Button } from "@/components/ui/button";
   import { PlanTabContext, SessionEngineContext, ViewerContext } from "@/lib/context";
@@ -35,6 +35,11 @@
   let draft = $state<string | undefined>(untrack(() => proposed(part)));
   let editing = $state(false);
   const updatedInput = $derived(draft === undefined ? undefined : editedInput(part, draft));
+  // A batch tool's card (GH-1288): one ticked row per item; the answer keeps the ticked items.
+  let ticked = $state<boolean[]>(untrack(() => part.batch?.rows.map(() => true) ?? []));
+  const picked = $derived(part.batch ? pickedInput(part, ticked) : undefined);
+  const none = $derived(!!part.batch && !ticked.some(Boolean));
+  const answerInput = $derived(part.batch ? picked : updatedInput);
   const plan = $derived(planOf(part));
   // Absent outside a session tab (the Focus page): no popup button there.
   const openViewer = ViewerContext.get();
@@ -93,6 +98,24 @@
       <div class="max-h-80 overflow-auto rounded-md bg-muted p-3" data-testid="plan">
         <MessageResponse children={plan} />
       </div>
+    {:else if part.batch}
+      <p class="text-muted-foreground text-xs" data-testid="permission-batch-count">{t("session.permission.batchCount", { ticked: ticked.filter(Boolean).length, total: part.batch.rows.length })}</p>
+      <ul class="flex max-h-64 flex-col overflow-y-auto rounded-md border" data-testid="permission-batch">
+        {#each part.batch.rows as row, i (i)}
+          <li>
+            <label class="flex min-h-9 cursor-pointer items-start gap-2 px-2 py-1.5 hover:bg-muted max-md:min-h-11 pointer-coarse:min-h-11">
+              <input type="checkbox" class="mt-0.5 size-4 shrink-0 accent-primary" bind:checked={ticked[i]} data-testid="permission-batch-row" />
+              <span class="flex min-w-0 flex-col">
+                <span class="flex flex-wrap items-center gap-1.5">
+                  <span class="font-medium [overflow-wrap:anywhere]">{row.label}</span>
+                  {#if row.side}<span class="rounded bg-muted px-1.5 text-xs">{row.side}</span>{/if}
+                </span>
+                {#if row.detail}<span class="truncate text-muted-foreground text-xs">{row.detail}</span>{/if}
+              </span>
+            </label>
+          </li>
+        {/each}
+      </ul>
     {:else if draft === undefined}
       <pre class="max-h-48 overflow-auto rounded-md bg-muted p-2 font-mono text-xs">{inputText(part.input)}</pre>
     {:else}
@@ -135,11 +158,11 @@
         {plan !== undefined ? t("session.permission.keepPlanning") : t("session.permission.deny")}
       </Button>
       {#if always}
-        <Button type="button" variant="outline" class="max-md:h-11 pointer-coarse:h-11" onclick={() => onRespond({ decision: "allow_always", updatedInput })}>
+        <Button type="button" variant="outline" class="max-md:h-11 pointer-coarse:h-11" disabled={none} onclick={() => onRespond({ decision: "allow_always", updatedInput: answerInput })}>
           {plan !== undefined ? t("session.permission.autoAccept") : t("session.permission.allowAlways")}
         </Button>
       {/if}
-      <Button type="button" class="max-md:h-11 pointer-coarse:h-11" onclick={() => onRespond({ decision: "allow", updatedInput })}>
+      <Button type="button" class="max-md:h-11 pointer-coarse:h-11" disabled={none} onclick={() => onRespond({ decision: "allow", updatedInput: answerInput })}>
         {plan !== undefined ? t("session.permission.manualApprove") : t("session.permission.allowOnce")}
       </Button>
     </div>

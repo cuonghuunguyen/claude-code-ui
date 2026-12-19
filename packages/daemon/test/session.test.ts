@@ -527,7 +527,7 @@ describe("Session", () => {
   it("an async permission card: the request waits for it and shows its title", async () => {
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
-    const permissionCard = () => gate.then(() => ({ input: { x: 1 }, title: "Card title" }));
+    const permissionCard = () => gate.then(() => ({ input: { x: 1 }, title: "Card title", batch: { key: "x", rows: [{ id: "r", label: "R" }] } }));
     const s = new Session("/tmp", { query: permissionQuery as never, permissionCard });
     const events: Event[] = [];
     s.subscribe(0, (e) => events.push(e));
@@ -536,7 +536,7 @@ describe("Session", () => {
     expect(events.some((e) => e.part.type === "permission_request")).toBe(false);
     release();
     await until(events, (e) => e.part.type === "permission_request");
-    expect(events.find((e) => e.part.type === "permission_request")!.part).toMatchObject({ title: "Card title", input: { x: 1 } });
+    expect(events.find((e) => e.part.type === "permission_request")!.part).toMatchObject({ title: "Card title", input: { x: 1 }, batch: { key: "x", rows: [{ id: "r", label: "R" }] } });
   });
 
   it("an abort while the permission card resolves denies without a pending request", async () => {

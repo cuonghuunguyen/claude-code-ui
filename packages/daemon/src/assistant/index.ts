@@ -45,7 +45,7 @@ export function createAssistant(deps: AssistantDeps) {
     // Sync undefined for any other server: the caller chains `??` with orchestration's and the daemon server's cards.
     permissionCard: (id: string, tool: string, input: Record<string, unknown>, src?: Source) => (src?.source === "sdk" && src.name === ASSISTANT_SERVER ? mcp.permissionCard(id, tool, input, src) : undefined),
     /** The user's answer to an `access_request` card of Assistant session `sessionId`. Resolves to an error. */
-    settleAccess: (sessionId: string, requestId: string, approve: boolean) => (isAssistant(sessionId) ? requests.settle(sessionId, requestId, approve) : Promise.resolve({ code: "not_found", message: "Not an Assistant session." })),
+    settleAccess: (sessionId: string, requestId: string, approve: boolean, items?: string[]) => (isAssistant(sessionId) ? requests.settle(sessionId, requestId, approve, items) : Promise.resolve({ code: "not_found", message: "Not an Assistant session." })),
     notesContext: (id: string) => (isAssistant(id) ? notesContext(deps.assistantDir, id) : undefined),
   };
 }
