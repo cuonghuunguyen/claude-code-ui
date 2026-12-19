@@ -10,7 +10,7 @@
 // POST …/compact: a compaction turn (`summary` stored; a session without messages fails "Nothing to compact yet"). POST …/shell {id, command}: answers when the
 // command ends (FAKE_OPENCODE2_SHELL_START_MS delays `session.shell.started`); output `out:<command>`, `exit <n>` in the command = that exit code, `sleep` in it runs until DELETE /api/shell/:sh (killed). GET /api/shell/:sh/output.
 // Forms: GET …/form, GET /api/form, POST …/form/:fid/reply {answer}, DELETE …/form/:fid (cancel: the turn ends interrupted, as 2.3.0).
-// Agents and commands (as 2.3.0): GET /api/agent (FAKE_OPENCODE2_COLD_AGENTS: the first n reads list none, a folder not loaded yet), GET /api/command, GET /api/config
+// Agents and commands (as 2.3.0): GET /api/agent (FAKE_OPENCODE2_COLD_AGENTS: the first n reads list none, a folder not loaded yet), GET /api/model (FAKE_OPENCODE2_COLD_MODELS: same for the model list, GH-1309), GET /api/command, GET /api/config
 // (the config documents: `data.config`), POST …/agent {agent} (`session.agent.selected`; an unknown agent is taken too), POST …/command {name, text}: the
 // command's template is stored as the user prompt and runs a turn (a command `fail` answers 500 CommandExecutionError, `noturn` runs none, an unknown one 404
 // CommandNotFoundError; FAKE_OPENCODE2_COMMAND_MS delays it). FAKE_OPENCODE2_COMMAND_LIST_MS delays GET /api/command.
@@ -159,6 +159,8 @@ const integrations = [
 const credentials = new Map();
 const attempts = new Map();
 let integrationReads = 0;
+let modelReads = 0;
+let modelsListed = false;
 const connectionsOf = (i) => [...[...credentials.values()].filter((c) => c.integrationID === i.id).map((c) => ({ type: "credential", id: c.id, label: i.name, method: c.method })), ...(i.id === "envprov" ? [{ type: "env", name: "ENVPROV_API_KEY" }] : [])];
 const credit = (integrationID, method) => {
   const c = { id: id("cred"), integrationID, method };
@@ -501,8 +503,13 @@ const server = createServer((req, res) => {
     const dir = url.searchParams.get("location[directory]") ?? "";
     // FAKE_OPENCODE2_MODEL_DELAY: ms the model routes wait (a prompt is being prepared while they run).
     const later = (f) => setTimeout(f, Number(process.env.FAKE_OPENCODE2_MODEL_DELAY ?? 0));
-    if (p === "/api/model") return later(() => json(res, 200, { location: { directory: dir }, data: models }));
-    if (p === "/api/model/default") return later(() => json(res, 200, { location: { directory: dir }, data: defaultModel }));
+    // FAKE_OPENCODE2_COLD_MODELS: the first n reads of GET /api/model list none and GET /api/model/default answers null until a read listed models (a folder 2.6.4 has not loaded yet).
+    if (p === "/api/model") {
+      const cold = ++modelReads <= Number(process.env.FAKE_OPENCODE2_COLD_MODELS ?? 0);
+      if (!cold) modelsListed = true;
+      return later(() => json(res, 200, { location: { directory: dir }, data: cold ? [] : models }));
+    }
+    if (p === "/api/model/default") return later(() => json(res, 200, { location: { directory: dir }, data: process.env.FAKE_OPENCODE2_COLD_MODELS && !modelsListed ? null : defaultModel }));
 
     // FAKE_OPENCODE2_PARTIAL_AGENTS: the next n reads (after the cold ones) list all but the last agent, as 2.3.0 lists a folder's built-ins before its own agents.
     if (projectMode && p === "/api/location/reload" && req.method === "POST") {

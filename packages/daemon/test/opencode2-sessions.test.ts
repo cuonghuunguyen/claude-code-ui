@@ -391,6 +391,13 @@ describe("OpenCode 2 sessions", { timeout: TEST_MS }, () => {
     expect(models.slice(1)).toMatchObject([{ value: "fake/m", displayName: "Fake M", group: "fake", supportedEffortLevels: ["low", "high"] }, { value: "fake/n", displayName: "Fake N", group: "fake" }]);
     expect(models[2].supportsEffort).toBeUndefined();
   });
+
+  it("models.list of a folder OpenCode has not loaded yet waits for its models (GH-1309)", { tags: ["regression"] }, async () => {
+    const d = await boot({ env: { FAKE_OPENCODE2_COLD_MODELS: "2" } });
+    const models = (await d.ok({ type: "models.list", cwd: d.project, engine: "opencode" })).models;
+    expect(models[0]).toMatchObject({ value: "default", displayName: "Default (fake Fake M)" });
+    expect(models.map((m: { value: string }) => m.value)).toEqual(["default", "fake/m", "fake/n"]);
+  });
 });
 
 describe("OpenCode 2 sessions: list and restore", { timeout: TEST_MS }, () => {

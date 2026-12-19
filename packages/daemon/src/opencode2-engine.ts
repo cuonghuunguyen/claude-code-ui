@@ -117,6 +117,8 @@ export const denialsOf2 = (rules: readonly Rule2[]): Rule2[] => {
 const LOCAL_NAMES = [...LOCAL_COMMANDS.map((c) => c.name), ...CLEAR_ALIASES];
 /** How often, and how many times, an agent list is read again while OpenCode has not loaded the folder (2.3.0 lists no agent then). */
 const AGENT_POLL_MS = 250;
+/** How many times a model list is read again while OpenCode has not loaded the folder (2.6.4 lists no model and no default then, ~0.3 s): 5 s at AGENT_POLL_MS. */
+const MODEL_POLLS = 20;
 const SETTLE_MS = 500;
 /** The longest wait for a folder to list again after a location reload. */
 const RELOAD_SETTLE_MS = 5_000;
@@ -2469,7 +2471,7 @@ class OpenCode2EngineImpl implements Engine {
     return c;
   };
 
-  /** `GET /api/model` and `GET /api/model/default` of a folder (providers and the default can differ per folder), read once per provider set. Rejects when it fails. */
+  /** `GET /api/model` and `GET /api/model/default` of a folder (providers and the default can differ per folder), read once per provider set. A folder OpenCode has not loaded yet lists no model (2.6.4): read again for up to 5 s; a list that stays empty is not cached. Rejects when it fails. */
   models(cwd?: string): Promise<Models> {
     const key = cwd ?? "";
     let hit = this.modelLists.get(key);
@@ -2477,11 +2479,17 @@ class OpenCode2EngineImpl implements Engine {
       const location = { location: { ...(cwd && { directory: cwd }) } };
       const read = (async () => {
         const c = await this.server.client();
-        const [list, def] = await Promise.all([c.model.list({ ...location, types: ["chat"] }), c.model.default(location)]);
-        return { list: list.data as unknown as ModelRow[], def: (def.data ?? undefined) as unknown as ModelRow | undefined };
+        for (let i = 0; ; i++) {
+          const [list, def] = await Promise.all([c.model.list({ ...location, types: ["chat"] }), c.model.default(location)]);
+          const rows = list.data as unknown as ModelRow[];
+          // A cold folder lists none and no default (GH-1309): read again; one that still lists none after MODEL_POLLS has no provider.
+          if (rows.length || i >= MODEL_POLLS) return { list: rows, def: (def.data ?? undefined) as unknown as ModelRow | undefined };
+          await new Promise((r) => setTimeout(r, AGENT_POLL_MS));
+        }
       })();
       this.modelLists.set(key, (hit = read));
-      read.catch(() => this.modelLists.get(key) === read && this.modelLists.delete(key));
+      // A failure, or a list that stayed empty, is read again next time.
+      read.then((m) => m.list.length || (this.modelLists.get(key) === read && this.modelLists.delete(key)), () => this.modelLists.get(key) === read && this.modelLists.delete(key));
     }
     return hit;
   }
