@@ -184,7 +184,7 @@ export const settingsTools: AssistantToolSet = (deps, access) => {
       title: (_c, i) => cut(`Change settings of project ${String(i.project)}: ${flat(i.overrides).slice(0, 4).join(", ")}`, TITLE_MAX),
       run: async (_ctx, a: { project: string; overrides: Record<string, unknown> }) => {
         // Before anything is looked up: the refusal names the way in, whatever the project.
-        if (Object.hasOwn(a.overrides, "assistantAccess") || Object.hasOwn(a.overrides, "assistantProviders")) throw new ToolError("assistantAccess and assistantProviders are the user's: it is never set by a tool. Call request_access and the user approves it, or they set it in Project settings.");
+        if (Object.hasOwn(a.overrides, "assistantAccess") || Object.hasOwn(a.overrides, "assistantProviders")) throw new ToolError("assistantAccess and assistantProviders are the user's: they are never set by a tool. Call request_access and the user approves it, or they set it in Project settings.");
         const bad = forbiddenInPatch(a.overrides);
         if (bad) throw new ToolError(bad);
         const p = await fullProject(a.project);
