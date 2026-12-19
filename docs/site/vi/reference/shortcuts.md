@@ -30,6 +30,7 @@ Phím tắt hoạt động ở mọi nơi trong ứng dụng, kể cả ô promp
 | Mở cài đặt | <kbd>Ctrl</kbd>+<kbd>,</kbd> | <kbd>⌘</kbd> <kbd>,</kbd> |
 | Phím tắt | <kbd>Ctrl</kbd>+<kbd>/</kbd> | <kbd>⌘</kbd> <kbd>/</kbd> |
 | Đến thông báo | <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>N</kbd> | <kbd>⌘</kbd> <kbd>⌥</kbd> <kbd>N</kbd> |
+| Bật/tắt Trợ lý | <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>A</kbd> | <kbd>⌘</kbd> <kbd>⌥</kbd> <kbd>A</kbd> |
 
 ## Tab {#tabs}
 
@@ -133,6 +134,7 @@ Nhấn <kbd>Alt</kbd>+<kbd>A</kbd> (giống tmux), thả ra, rồi nhấn thêm 
 | <kbd>g</kbd> | Thay đổi |
 | <kbd>s</kbd> | Thanh bên |
 | <kbd>z</kbd> | Chuyển đến ô prompt |
+| <kbd>a</kbd> | Trợ lý |
 | <kbd>,</kbd> | Cài đặt |
 | <kbd>?</kbd> | Phím tắt |
 | <kbd>:</kbd> | Bảng lệnh |

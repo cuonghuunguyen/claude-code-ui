@@ -21,7 +21,7 @@ export type FollowHost = {
   listed(id: string): SessionListItem | undefined;
   /** The side of the Session's cwd is the local side. */
   isLocal(id: string): boolean;
-  shownAs(id: string): "hash" | "aside" | "tab" | undefined;
+  shownAs(id: string): "hash" | "aside" | "bubble" | "tab" | undefined;
   hashId(): string | undefined;
   unread(id: string): boolean;
   pageVisible(): boolean;
@@ -448,7 +448,7 @@ export function createSessionFollow(host: FollowHost) {
       };
       const background: string[] = [];
       // The visible tab goes first, then asides (an open popup), then the other open tabs: on a slow link the daemon sends their backlogs in this order (GH-767).
-      const rank = (id: string) => (id === h ? 0 : host.shownAs(id) === "aside" ? 1 : 2);
+      const rank = (id: string) => (id === h ? 0 : host.shownAs(id) === "aside" || host.shownAs(id) === "bubble" ? 1 : 2);
       for (const id of Object.keys(views).sort((x, y) => rank(x) - rank(y))) {
         if (host.shownAs(id) !== undefined) settle.push(subscribe(id));
         else if (live(id)) background.push(id);

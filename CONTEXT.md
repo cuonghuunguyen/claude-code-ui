@@ -291,6 +291,10 @@ Where a pane kind shows in this browser: side panel, bottom panel, main area or 
 A separate browser window without a tabs bar that shows one pane, a session or an Item. A session window also has the side and bottom panel, with a layout of its own. Its owner is fixed; it does not follow the current session. Its own page with its own Hub connection: it keeps working when the main window reloads or closes. Opened with the top-right ↗ button, the tab context menu, a tab dragged out of the window, or a kind home set to Popup window.
 _Avoid_: popup alone for in-page things, floating pane, pop-out window, PiP
 
+**Assistant bubble**:
+The round button in the bottom-right corner that opens the latest Assistant session in an overlay over the current page.
+_Avoid_: chat widget, FAB
+
 **Aside overlay**:
 The in-page floating box that shows an Aside over its owner session (narrow screens, a blocked Popup window, or after ↙ Return); its ↗ button moves the Aside to a Popup window.
 _Avoid_: Aside popup

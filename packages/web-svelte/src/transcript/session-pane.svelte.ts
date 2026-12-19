@@ -21,7 +21,7 @@ export function escapeStops(h: { stops: () => boolean; active: () => boolean; as
       // A dock tab button counts as inside its docked session.
       // Focus on the body (a click on timeline text): the last pointer press says where the user is.
       const zone = (e.target === document.body ? pointerZone : (e.target as Element | null)?.closest?.(ZONE))?.closest?.(ZONE);
-      if (h.aside() ? zone?.hasAttribute("data-aside-overlay") : h.docked() ? (zone?.getAttribute("data-docked-session") ?? zone?.getAttribute("data-docked-tab")) === h.sessionId() : !zone) untrack(h.onEscape);
+      if (h.aside() ? zone?.hasAttribute("data-aside-overlay") && zone.getAttribute("data-aside-id") === h.sessionId() : h.docked() ? (zone?.getAttribute("data-docked-session") ?? zone?.getAttribute("data-docked-tab")) === h.sessionId() : !zone) untrack(h.onEscape);
     };
     window.addEventListener("keydown", onEsc);
     return () => window.removeEventListener("keydown", onEsc);

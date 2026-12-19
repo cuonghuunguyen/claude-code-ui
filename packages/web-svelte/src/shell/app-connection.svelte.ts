@@ -108,7 +108,7 @@ export function createConn(app: App): ConnSlice {
     client: () => client,
     listed: (id) => list.find((s) => s.id === id),
     isLocal: (id) => (sideOf.sideOf(list.find((x) => x.id === id)?.cwd ?? infos[id]?.cwd ?? "") ?? LOCAL_SIDE) === LOCAL_SIDE,
-    shownAs: (id) => (shownHashId() === id ? "hash" : app.asides.asides.some((a) => a.id === id) ? "aside" : app.ws.store.get().tabs.includes(id) ? "tab" : undefined),
+    shownAs: (id) => (shownHashId() === id ? "hash" : app.asides.asides.some((a) => a.id === id) ? "aside" : app.bubble?.shownId === id ? "bubble" : app.ws.store.get().tabs.includes(id) ? "tab" : undefined),
     hashId: () => shownHashId(),
     unread: (id) => app.tabs.unread.has(id),
     pageVisible: () => document.visibilityState === "visible",

@@ -313,6 +313,16 @@ it("Go to notifications is listed only while a card shows, on Ctrl+Alt+N (GH-158
   expect(KEYS["notifications.focus"]).not.toMatch(/escape/);
 });
 
+it("Toggle Assistant is listed only with an Assistant folder, on Ctrl+Alt+A", () => {
+  const toggleAssistant = vi.fn();
+  expect(appCommands(ctx()).some((i) => i.id === "assistant.toggle")).toBe(false);
+  const c = ctx({ toggleAssistant });
+  expect(appCommands(c).find((i) => i.id === "assistant.toggle")?.title).toBe("Toggle Assistant");
+  run(c, "assistant.toggle");
+  expect(toggleAssistant).toHaveBeenCalledOnce();
+  expect(shortcutFor(appCommands(c), ev("a", { ctrlKey: true, altKey: true }))?.id).toBe("assistant.toggle");
+});
+
 it("lists Show guide without a shortcut and runs startGuide", () => {
   const c = ctx();
   const row = run(c, "guide.start");

@@ -399,6 +399,7 @@ export function createCmds(app: App): CmdsSlice {
       rewind: (id) => ((send.rewindTo = id), pn.showSession()),
       stop: () => void client().request({ type: "session.interrupt", sessionId: shown!.id }).catch((e: Error) => setError(e.message)),
       openFocus: () => ws.open(FOCUS_TAB),
+      toggleAssistant: conn.assistantCwd && !app.popup ? () => app.bubble.toggle() : undefined,
       focusNotifications: alerts.cards.length ? () => (alerts.cardFocus += 1) : undefined,
       nextWaiting: alerts.waiting.length ? nextWaiting : undefined,
       toggleSignalOnly: () => saveSignalOnly(!loadSignalOnly()),

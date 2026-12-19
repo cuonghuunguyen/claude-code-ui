@@ -123,6 +123,8 @@ export type CommandContext = {
   nextWaiting?: () => void;
   /** Moves focus to the newest in-app notification card; none while no card shows (GH-158). */
   focusNotifications?: () => void;
+  /** The Assistant bubble's overlay (docs/spec.md "Assistant: bubble"); absent without an Assistant folder. */
+  toggleAssistant?: () => void;
   /** Toggles Signal only, the browser-wide setting (GH-205). */
   toggleSignalOnly: () => void;
   /** Set only where the Screen Wake Lock API works (HTTPS or localhost). */
@@ -225,6 +227,7 @@ export function appCommands(c: CommandContext): PaletteItem[] {
     c.openFocus && cmd("focus.open", t("app.cmd.focusOpen"), c.openFocus),
     c.nextWaiting && cmd("focus.next", t("app.cmd.focusNext"), c.nextWaiting),
     c.focusNotifications && cmd("notifications.focus", t("app.cmd.notificationsFocus"), c.focusNotifications),
+    c.toggleAssistant && cmd("assistant.toggle", t("app.cmd.assistantToggle"), c.toggleAssistant),
     cmd("settings.open", t("app.cmd.settingsOpen"), c.openSettings),
     c.checkUpdate && cmd("update.check", t("app.cmd.checkUpdate"), c.checkUpdate),
     cmd("guide.start", t("app.cmd.guideStart"), c.startGuide),

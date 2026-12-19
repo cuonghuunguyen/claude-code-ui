@@ -66,7 +66,7 @@ export function createTabs(app: App): TabsSlice {
 
   // GH-378: a view of another daemon run than the seen mark, and a tab of a session not loaded in this run (no view), also count output after the lastActivity this browser last showed.
   // Content-stable: the sidebar rows and tabs re-render when a mark changes, not when an event leaves the marks as they were.
-  const unread = stable(() => new Set(app.conn.list.filter((s) => (app.conn.views[s.id] || (!followed(s) && app.ws.tabs.includes(s.id))) && tabUnread(app.conn.views[s.id], seen[s.id], s.lastActivity, shownActivity[s.id]) === true).map((s) => s.id)), sameSet);
+  const unread = stable(() => new Set(app.conn.list.filter((s) => (app.conn.views[s.id] || (!followed(s) && app.ws.tabs.includes(s.id)) || s.id === app.bubble?.target) && tabUnread(app.conn.views[s.id], seen[s.id], s.lastActivity, shownActivity[s.id]) === true).map((s) => s.id)), sameSet);
 
   const changeGrouping = (g: TabGrouping) => {
     grouping = g;
@@ -82,13 +82,15 @@ export function createTabs(app: App): TabsSlice {
   };
 
   // Every session on screen (both splits) counts as seen.
-  const seenKey = $derived(app.split.visibleIds.map((id) => `${id}:${id ? app.conn.views[id]?.lastSeq : ""}`).join());
+  // The Assistant bubble's overlay shows its session too (docs/spec.md "Assistant: bubble").
+  const onScreenIds = () => [...app.split.visibleIds, app.bubble?.shownId];
+  const seenKey = $derived(onScreenIds().map((id) => `${id}:${id ? app.conn.views[id]?.lastSeq : ""}`).join());
   watch(
     () => [app.ui.focused, seenKey],
     () => {
       if (!app.ui.focused) return;
       let next = seen;
-      for (const id of app.split.visibleIds) {
+      for (const id of onScreenIds()) {
         const v = id ? app.conn.views[id] : undefined;
         if (id && v && isUnread(v, next[id])) next = { ...next, [id]: seenNow(v) };
       }
@@ -99,13 +101,13 @@ export function createTabs(app: App): TabsSlice {
   );
   // Clean up tabs (GH-378): the list's lastActivity each session on screen had, for its unread state once the daemon no longer holds it.
   const lastActivityOf = (id: string | undefined) => (id && app.conn.views[id] ? app.conn.list.find((s) => s.id === id)?.lastActivity : undefined);
-  const shownKey = $derived(app.split.visibleIds.map((id) => `${id}:${lastActivityOf(id)}`).join());
+  const shownKey = $derived(onScreenIds().map((id) => `${id}:${lastActivityOf(id)}`).join());
   watch(
     () => [app.ui.focused, shownKey],
     () => {
       if (!app.ui.focused) return;
       let next = shownActivity;
-      for (const id of app.split.visibleIds) {
+      for (const id of onScreenIds()) {
         const at = lastActivityOf(id);
         if (id && at !== undefined && (next[id] ?? -Infinity) < at) next = { ...next, [id]: at };
       }
@@ -128,7 +130,7 @@ export function createTabs(app: App): TabsSlice {
   watch(
     () => [app.ws.tabs, app.ws.closedTabs],
     () => {
-      const keep = new Set([...app.ws.tabs, ...app.ws.closedTabs.map((c) => c.id)]);
+      const keep = new Set([...app.ws.tabs, ...app.ws.closedTabs.map((c) => c.id), ...(app.bubble?.target ? [app.bubble.target] : [])]);
       used = pruneUsed(seedUsed(used, app.ws.tabs, Date.now()), keep);
       shownActivity = pruneShownActivity(shownActivity, keep);
     },
