@@ -8,7 +8,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import WebSocket from "ws";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type ListResult, type ServerMessage } from "@claude-ui/protocol";
+import { LOCAL_SIDE, TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type ListResult, type ServerMessage } from "@claude-ui/protocol";
 import { ASSISTANT_INSTRUCTIONS } from "../src/assistant/instructions.ts";
 import { createDaemon } from "../src/server.ts";
 import { createSettings } from "../src/settings.ts";
@@ -131,10 +131,13 @@ describe("Assistant session", () => {
     expect(options.hooks).not.toHaveProperty("UserPromptSubmit");
   });
 
-  it("the Assistant runs on Claude only", async () => {
-    const r = await request({ type: "session.create", cwd: assistantDir, engine: "opencode" });
-    expect(r.type).toBe("error");
-    expect(r.code).toBe("assistant_engine");
+  it("an Assistant session may run on another engine: the folder keeps its own last choice and the global engine stays", async () => {
+    const before = appSettings.get().sessions.engine;
+    const r = await request({ type: "session.create", cwd: assistantDir, model: "sonnet" });
+    expect(r.result.session.assistant).toBe(true);
+    const used = appSettings.get().projects.lastUsed as Record<string, Record<string, unknown>>;
+    expect(used[LOCAL_SIDE]?.[assistantDir]).toEqual({ engine: "claude", model: "sonnet" });
+    expect(appSettings.get().sessions.engine).toBe(before);
   });
 
   it("assistant.access answers only an Assistant session's own request", async () => {

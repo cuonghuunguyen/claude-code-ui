@@ -249,7 +249,7 @@ A Session forked from an owner session with `/btw` (or palette Ask aside), shown
 _Avoid_: side question (Claude Code's tool-less `/btw`), side chat, branch, fork session. Not a Subagent run, not a Worker.
 
 **Assistant**:
-A built-in agent session that operates claude-ui for the user: it reads and changes settings, projects, mods and sessions, watches sessions, explains the app and drafts bug reports. Its cwd is `<config dir>/assistant/` (never a **Project**); it gets its own `assistant` MCP server instead of the `worker_*` tools, and the user settings scope only. A session it starts or drives stays a normal session (no worker link).
+A built-in agent session that operates claude-ui for the user: it reads and changes settings, projects, mods and sessions, watches sessions, explains the app and drafts bug reports. Its cwd is `<config dir>/assistant/` (never a **Project**); it gets its own `assistant` MCP server instead of the `worker_*` tools, and the user settings scope only (on OpenCode: OpenCode's global config). It runs on Claude or OpenCode, and its access to a **Project** is granted per engine and provider. A session it starts or drives stays a normal session (no worker link).
 _Avoid_: super session, orchestrator, manager, PM session. "Coordinator" stays the `worker_*` term.
 
 **Discussion**:

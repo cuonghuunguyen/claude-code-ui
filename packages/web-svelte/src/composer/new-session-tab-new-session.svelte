@@ -181,8 +181,6 @@
   {#if cwd}
     <!-- Project chip: searchable Combobox (ProjectPicker); "Open project…" is pinned below the list. -->
     <div class="flex min-w-0 max-w-full flex-wrap items-center justify-center gap-1">
-      <!-- The Assistant runs on Claude only: no Engine chip in its draft. -->
-      {#if !assistant}
       <Select value={engine} onValueChange={(v) => v && onDraft({ ...draft, engine: v as Engine })}>
         <SelectTrigger aria-label={t("app.main.engineNamed", { name: ENGINE_NAME[engine] })} data-testid="engine-chip" class="{GHOST} max-md:h-11! text-foreground hover:bg-secondary">
           <span class="text-muted-foreground">{t("app.main.engine")}</span>
@@ -198,7 +196,6 @@
           {/each}
         </SelectContent>
       </Select>
-      {/if}
       <ProjectPicker {projects} value={project} onChange={onCwd} {onOpenProject} {onNewProject} {onCloneRepo} {trigger} />
       {#if runIn.length > 1 || (onNewWorktree && runIn.length > 0)}
         <span class="inline-flex min-w-0 max-w-full items-center gap-1">
@@ -234,6 +231,9 @@
         <p role="alert" class="w-full text-center text-destructive text-sm" data-testid="worktree-error">
           {t("app.main.worktreeNotCreated", { message: worktreeJob.error })}
         </p>
+      {/if}
+      {#if assistant && engine === "opencode"}
+        <p class="w-full text-center text-muted-foreground text-xs" data-testid="assistant-opencode-note">{t("assistant.openCodeNote")}</p>
       {/if}
       {#if engineError}
         <div role="alert" class="flex w-full flex-col items-center gap-1 text-center text-destructive text-sm" data-testid="engine-error">

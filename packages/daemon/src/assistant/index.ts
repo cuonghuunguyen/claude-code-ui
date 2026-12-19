@@ -1,6 +1,6 @@
 // The Assistant (docs/spec.md "Assistant"): an Assistant session is a Claude session whose cwd is the daemon's assistant folder.
 // It gets its own MCP server `assistant` (never the orchestration one), the user settings scope only, and its notes at each prompt.
-import { createDaemonMcp, type DaemonToolCtx } from "../daemon-mcp.ts";
+import { ASSISTANT_SERVER, createDaemonMcp, type DaemonToolCtx } from "../daemon-mcp.ts";
 import { MAX_WAIT_MS } from "../orchestration.ts";
 import { createAccess } from "./access.ts";
 import { requestsOf } from "./access-tools.ts";
@@ -10,7 +10,7 @@ import { notesContext } from "./notes.ts";
 import { assistantTools } from "./tools.ts";
 import { createWatch } from "./watch.ts";
 
-export const ASSISTANT_SERVER = "assistant";
+export { ASSISTANT_SERVER };
 type Source = { name: string; source: string };
 
 export function createAssistant(deps: AssistantDeps) {
@@ -29,7 +29,7 @@ export function createAssistant(deps: AssistantDeps) {
   const mcp = createDaemonMcp({
     name: ASSISTANT_SERVER,
     session: deps.session,
-    groups: [{ id: "assistant", enabled: () => true, instructions: ASSISTANT_INSTRUCTIONS, tools, timeoutMs: MAX_WAIT_MS + 60_000, engines: ["claude"] }],
+    groups: [{ id: "assistant", enabled: () => true, instructions: ASSISTANT_INSTRUCTIONS, tools, timeoutMs: MAX_WAIT_MS + 60_000, engines: ["claude", "opencode"] }],
   });
   const requests = requestsOf(deps, access);
   const isAssistant = (id: string) => !!deps.links.get(id)?.assistant;
@@ -43,13 +43,22 @@ export function createAssistant(deps: AssistantDeps) {
     forget: watch.forget,
     shutdown: watch.shutdown,
     /** The `assistant` server for a query of session `id`; only an Assistant session has it. */
-    mcpServers: (id: string) => {
+    mcpServers: (id: string, engine: "claude" | "opencode" = "claude") => {
       if (!isAssistant(id)) return undefined;
-      // A query that starts for `id` acts for `id`, also when an earlier /clear handed its conversation over.
+      // A query that starts for `id` acts for `id`, also when an earlier /clear handed its conversation over. OpenCode asks before each prompt: its route's initialize releases (`mcpServerFor`).
+      if (engine === "claude") watch.release(id);
+      void deps.resolveProvider(id);
+      return mcp.mcpServers(id, engine);
+    },
+    /** A new server instance for the OpenCode route of Assistant session `id`. */
+    mcpServerFor: (id: string) => {
+      if (!isAssistant(id)) return undefined;
       watch.release(id);
       void deps.resolveProvider(id);
-      return mcp.mcpServers(id, "claude");
+      return mcp.mcpServerFor(id);
     },
+    openCodeRules: (name: string, ask: "ask" | "allow" | "deny") => mcp.openCodeRules(name, ask),
+    timeoutMs: () => mcp.timeoutMs(),
     toolPolicy: (tool: string, src?: Source) => mcp.toolPolicy(tool, src),
     // Sync undefined for any other server: the caller chains `??` with orchestration's and the daemon server's cards.
     permissionCard: (id: string, tool: string, input: Record<string, unknown>, src?: Source) => (src?.source === "sdk" && src.name === ASSISTANT_SERVER ? mcp.permissionCard(id, tool, input, src) : undefined),

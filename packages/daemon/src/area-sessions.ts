@@ -69,7 +69,6 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     // The Assistant's folder (docs/spec.md "Assistant"): created on first use, so the first session of a fresh install finds it.
     if (typeof msg.cwd === "string" && isAbsolute(msg.cwd) && resolve(msg.cwd) === resolve(assistantDir)) mkdirSync(join(assistantDir, "notes"), { recursive: true });
     const assistant = typeof msg.cwd === "string" && isAssistantDir(msg.cwd);
-    if (assistant && msg.engine !== undefined && msg.engine !== "claude") return r.fail("assistant_engine", "The Assistant runs on the Claude engine only");
     if (typeof msg.cwd === "string" && refused(msg.cwd)) return r.fail("cwd_not_allowed", `outside the allowlisted roots: ${msg.cwd}`);
     if (typeof msg.cwd !== "string" || !existsSync(msg.cwd) || !statSync(msg.cwd).isDirectory())
       return r.fail("bad_cwd", `not a directory: ${msg.cwd}`);
@@ -105,7 +104,8 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     if (!s) return r.fail("worktree_removing", "This worktree is being removed");
     if (draft) remember(firstSend.byDraft, draft, s.id);
     if (assistant) {
-      // No await since the create: the next session.list already has the link. Its folder keeps no engine or last-used choice (it is no Project).
+      // No await since the create: the next session.list already has the link. The folder keeps its own last-used choice (the Assistant draft starts on it), never the global Engine (it is no Project).
+      if (!conn.fromHub) rememberLastUsed(LOCAL_SIDE, cwd, catalogue.engine.name, msg.model, msg.effort);
       saveSettings(() => settings.set(s!.id, { assistant: true as const }));
       broadcast({ type: "sessions.changed" });
       return r.reply({ session: { ...s.info(), assistant: true } });

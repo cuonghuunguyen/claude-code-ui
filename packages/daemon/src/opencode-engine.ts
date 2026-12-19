@@ -14,7 +14,7 @@ import { readProjectInstructions } from "./auto-mode-instructions.ts";
 import type { OneShotRequest } from "./opencode-oneshot.ts";
 import { DeniedRetryError, NO_AUTO_MODE } from "./denied-retry.ts";
 import { type CompactPlan, type Engine, type EngineSession, type Reply, type Restored } from "./engine.ts";
-import { DAEMON_SERVER, ToolError } from "./daemon-mcp.ts";
+import { ASSISTANT_SERVER, DAEMON_SERVER, ToolError } from "./daemon-mcp.ts";
 import { findCall, isDaemonCardTool, MCP_KEYS, mcpKeys, mcpName, mcpTimeoutMs, showDaemonCard, WORKER_START, wild, type McpServerKey } from "./opencode-shared.ts";
 import { errorKey, errorText, firstLine } from "./opencode-errors.ts";
 import { ascending } from "./opencode-id.ts";
@@ -101,7 +101,7 @@ export const DONT_ASK = "Don't ask mode: this call is not pre-approved";
  * `config` has no tool rules of its own: OpenCode's config and the agent decide (GH-705).
  * shortcut: every mode change appends one block; fine for hundreds of switches.
  */
-export function modeBlock(mode: PermissionMode, always: Rule[], agentRules: Rule[], { readOnly = false, mcp, daemon, agent, config, agentAsks = [] }: { /** `dontAsk` mode: the agent's own `ask` rules, which become denials. */ agentAsks?: Rule[]; /** The session's own claude-ui server's rules (`DaemonMcp.openCodeRules`), when attached. */ daemon?: Rule[]; /** `config` mode: the agent's whole ruleset, re-applied to undo an earlier block's tool rules; absent on create. */ config?: Rule[]; readOnly?: boolean; /** The session's own orchestration MCP server name, when attached. */ mcp?: string; /** The agent the block was written for. */ agent?: string } = {}): Rule[] {
+export function modeBlock(mode: PermissionMode, always: Rule[], agentRules: Rule[], { readOnly = false, mcp, daemon, assistant, agent, config, agentAsks = [] }: { /** `dontAsk` mode: the agent's own `ask` rules, which become denials. */ agentAsks?: Rule[]; /** The session's own claude-ui server's rules (`DaemonMcp.openCodeRules`), when attached. */ daemon?: Rule[]; /** The Assistant's own server's rules, when attached. */ assistant?: Rule[]; /** `config` mode: the agent's whole ruleset, re-applied to undo an earlier block's tool rules; absent on create. */ config?: Rule[]; readOnly?: boolean; /** The session's own orchestration MCP server name, when attached. */ mcp?: string; /** The agent the block was written for. */ agent?: string } = {}): Rule[] {
   const asks = [star("webfetch", "ask"), star("websearch", "ask")];
   const rules =
     mode === "config" ? (config ?? [])
@@ -113,7 +113,7 @@ export function modeBlock(mode: PermissionMode, always: Rule[], agentRules: Rule
     : [star("bash", "ask"), star("edit", "ask"), ...asks];
   // Orchestration MCP servers are attached per folder: hide every session's tools but the own ones; worker_start asks (the user's gate on new workers).
   // The claude-ui servers are per session too: every session's tools are hidden but the own ones.
-  const orchestration = [star(`${DAEMON_SERVER}-*`, "deny"), ...(daemon ?? []), star("orchestration-*", "deny"), ...(mcp ? [star(`${mcp}_*`, "allow"), ...(mode === "bypassPermissions" ? [] : [star(`${mcp}_worker_start`, mode === "dontAsk" ? "deny" : "ask")])] : [])];
+  const orchestration = [star(`${DAEMON_SERVER}-*`, "deny"), ...(daemon ?? []), star(`${ASSISTANT_SERVER}-*`, "deny"), ...(assistant ?? []), star("orchestration-*", "deny"), ...(mcp ? [star(`${mcp}_*`, "allow"), ...(mode === "bypassPermissions" ? [] : [star(`${mcp}_worker_start`, mode === "dontAsk" ? "deny" : "ask")])] : [])];
   // A read-only Aside: the last matching rule hides edit, write and apply_patch, whatever the mode allows.
   return [marker(`mode:${mode}`), ...(agent ? [marker(`agent:${agent}`)] : []), ...rules, ...agentRules, ...orchestration, ...(readOnly ? [star("edit", "deny")] : []), marker("always"), ...always, ...denialTail(always, agentRules, readOnly)];
 }
@@ -661,8 +661,9 @@ class OpenCodeSession implements EngineSession {
     const own = await this.agentPermission(agent);
     // The claude-ui tools that ask follow the mode's bash action (`config` too: OpenCode would allow an MCP tool by default).
     const daemon = mcp.has(DAEMON_SERVER) ? this.opts.daemonMcp?.openCodeRules(mcpName(this.id, DAEMON_SERVER), mode === "bypassPermissions" ? "allow" : mode === "dontAsk" ? "deny" : "ask") : undefined;
+    const assistant = mcp.has(ASSISTANT_SERVER) ? this.opts.assistantMcp?.openCodeRules(mcpName(this.id, ASSISTANT_SERVER), mode === "bypassPermissions" ? "allow" : mode === "dontAsk" ? "deny" : "ask") : undefined;
     // shortcut: a config block copies the agent's rules as GET /agent gave them (cached 60 s), so later opencode.json edits reach this session after the next block write; upgrade: track whether the session ruleset has anything to undo.
-    const permission = modeBlock(mode, this.always, denialsOf(own), { agent, readOnly: this.readOnly(), ...(mcp.has("orchestration") && { mcp: mcpName(this.id) }), ...(daemon && { daemon }), ...(mode === "config" && { config: own }), ...(mode === "dontAsk" && { agentAsks: own.filter((a) => a.action === "ask") }) });
+    const permission = modeBlock(mode, this.always, denialsOf(own), { agent, readOnly: this.readOnly(), ...(mcp.has("orchestration") && { mcp: mcpName(this.id) }), ...(daemon && { daemon }), ...(assistant && { assistant }), ...(mode === "config" && { config: own }), ...(mode === "dontAsk" && { agentAsks: own.filter((a) => a.action === "ask") }) });
     await this.server.request(`/session/${this.id}`, { method: "PATCH", directory: this.cwd, body: { permission } });
     this.written = mode;
     this.writtenAgent = agent;
@@ -933,7 +934,9 @@ class OpenCodeSession implements EngineSession {
       // No caller timeout: a slow answer (a cold folder) is not a failed prompt; the turn runs whatever the answer's delay.
       // A Stop meanwhile leaves this wait as it is: OpenCode may run the turn already (interrupt() tells by its status).
       const viz0 = visualizeSystem(this.opts.visualizePlugin?.(), "opencode"); // per prompt: the setting applies from the next one
-      const system = [markdownStyleSystem(this.opts.markdownStylePlugin?.()), viz0].filter(Boolean).join("\n\n") || undefined;
+      // The Assistant's notes (docs/spec.md "Assistant"): Claude gets them from a hook, OpenCode in the message's system text.
+      const notes = this.opts.promptContext?.(this.id)?.();
+      const system = [markdownStyleSystem(this.opts.markdownStylePlugin?.()), viz0, notes].filter(Boolean).join("\n\n") || undefined;
       // `/visualize [what]` while on (and no server command of that name): the typed text plus a hidden directive part (synthetic: the history shows the typed text only).
       const viz = viz0 && !this.commandNames.has("visualize") ? /^\/visualize(?:\s+([\s\S]*))?$/.exec(text.trim()) : null;
       if (viz && !synthetic) parts.push({ id: ascending("prt"), type: "text", text: viz[1]?.trim() ? `Answer this with a visualize fence: ${viz[1].trim()}` : "Draw your last answer, or the current topic, as a visualize fence.", synthetic: true });
@@ -1280,7 +1283,7 @@ class OpenCodeSession implements EngineSession {
       const agent = await this.agentName();
       const own = await this.agentPermission(agent).catch(() => [] as Rule[]);
       // The parent's mode, agent denials and "always" rules; no `task`, and the claude-ui and orchestration tools denied last (an "always" rule of the parent must not allow them again): a fork does not nest.
-      const permission = [...modeBlock(this.permissionMode, this.always, denialsOf(own), { agent, readOnly: this.readOnly(), ...(this.permissionMode === "config" && { config: own }), ...(this.permissionMode === "dontAsk" && { agentAsks: own.filter((a) => a.action === "ask") }) }), { permission: "task", pattern: "*", action: "deny" as const }, ...["claude-ui-*", "orchestration-*"].map((permission) => ({ permission, pattern: "*", action: "deny" as const }))];
+      const permission = [...modeBlock(this.permissionMode, this.always, denialsOf(own), { agent, readOnly: this.readOnly(), ...(this.permissionMode === "config" && { config: own }), ...(this.permissionMode === "dontAsk" && { agentAsks: own.filter((a) => a.action === "ask") }) }), { permission: "task", pattern: "*", action: "deny" as const }, ...["claude-ui-*", "assistant-*", "orchestration-*"].map((permission) => ({ permission, pattern: "*", action: "deny" as const }))];
       const levels = this.effort !== "default" ? await this.engine.effortLevels(this.model, this.cwd) : [];
       const point = await forkAt(this.server, { id: this.id, cwd: this.cwd }, "A fork");
       if ("unavailable" in point) return result({ status: "error", error: point.unavailable });

@@ -1048,4 +1048,5 @@ export default {
   "assistant.watch.chip": "Theo dõi",
   "assistant.watch.by": "Được {title} theo dõi",
   "assistant.watch.openAssistant": "Mở Trợ lý",
+  "assistant.openCodeNote": "Trên OpenCode, Trợ lý cần quyền riêng cho từng dự án, theo từng nhà cung cấp. Các công cụ mod, MCP và skill của Trợ lý thay đổi cài đặt của Claude Code, không phải của OpenCode.",
 } satisfies Partial<Messages>;

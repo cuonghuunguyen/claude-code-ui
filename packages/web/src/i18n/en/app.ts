@@ -1046,4 +1046,5 @@ export default {
   "assistant.watch.chip": "Watched",
   "assistant.watch.by": "Watched by {title}",
   "assistant.watch.openAssistant": "Open Assistant",
+  "assistant.openCodeNote": "On OpenCode the Assistant needs its own access to each project, per provider. Its mods, MCP and skills tools change Claude Code's settings, not OpenCode's.",
 } as const;

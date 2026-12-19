@@ -92,6 +92,7 @@ describe("OpenCode agents", () => {
       "websearch:*:ask",
       "edit:*:deny",
       "claude-ui-*:*:deny",
+      "assistant-*:*:deny",
       "orchestration-*:*:deny",
       "claude-ui:always:allow",
     ]);
@@ -118,6 +119,7 @@ describe("OpenCode agents", () => {
       "edit:*:deny",
       "claude-ui-*:*:deny",
       "claude-ui-abc_terminal_run:*:deny",
+      "assistant-*:*:deny",
       "orchestration-*:*:deny",
       "orchestration-abc_*:*:allow",
       "orchestration-abc_worker_start:*:deny",

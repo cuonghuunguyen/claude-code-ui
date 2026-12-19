@@ -5,6 +5,8 @@ import { z } from "zod";
 import type { Part } from "@claude-ui/protocol";
 
 export const DAEMON_SERVER = "claude-ui";
+/** The Assistant's own MCP server (assistant/index.ts). */
+export const ASSISTANT_SERVER = "assistant";
 
 /** A tool's own error: its text goes back to the agent as a tool error result. */
 export class ToolError extends Error {}

@@ -57,7 +57,7 @@ afterEach(() => cleanups.splice(0).forEach((c) => c()));
 /** A stored OpenCode 2 session row of the fake. */
 const row = (id: string, directory: string, title: string, updated: number, extra = {}) => ({ id, directory, title, time: { created: 1, updated }, ...extra });
 
-async function boot(o: { script?: string[]; data?: object; env?: Record<string, string>; sessionsJson?: object; allowBypass?: boolean; /** The binary (default: the fake OpenCode 2). */ bin?: string; /** The adapter record on disk before the start. */ adapters?: object; /** A folder where the record file should be: a save of the record fails. */ adaptersBroken?: boolean; /** "PROJECT" in `data` stands for the project folder. */ projectDirInData?: boolean } = {}) {
+async function boot(o: { /** Gives the daemon an Assistant folder under the root. */ assistant?: boolean; script?: string[]; data?: object; env?: Record<string, string>; sessionsJson?: object; allowBypass?: boolean; /** The binary (default: the fake OpenCode 2). */ bin?: string; /** The adapter record on disk before the start. */ adapters?: object; /** A folder where the record file should be: a save of the record fails. */ adaptersBroken?: boolean; /** "PROJECT" in `data` stands for the project folder. */ projectDirInData?: boolean } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "oc2-")));
   const project = join(root, "project");
   const other = join(root, "other");
@@ -74,9 +74,11 @@ async function boot(o: { script?: string[]; data?: object; env?: Record<string, 
   const env: Record<string, string> = { FAKE_OPENCODE_LOG: logFile, FAKE_OPENCODE2_DATA: dataFile, FAKE_OPENCODE2_SCRIPT: (o.script ?? []).map(turn).join(","), FAKE_OPENCODE_DATA: dataFile, ...o.env };
   const appSettings = createSettings();
   appSettings.set({ terminalAccess: { enabled: false }, inlineTask: { enabled: false }, fork: { enabled: false } } as never);
+  const assistantDir = o.assistant ? join(root, "assistant") : undefined;
   const http = createDaemon({
     webRoot: root,
     roots: [root],
+    ...(assistantDir && { assistantDir }),
     query: fakeQuery as never,
     token,
     projects: (() => {
@@ -141,7 +143,7 @@ async function boot(o: { script?: string[]; data?: object; env?: Record<string, 
   };
   cleanups.push(() => (ws.close(), http.close()));
   const recorded = () => (existsSync(adaptersFile) && !o.adaptersBroken ? JSON.parse(readFileSync(adaptersFile, "utf8")) : {}) as Record<string, number>;
-  return { root, project, other, recorded, http, ws, inbox, request, ok, log, requests, fake, open, view, appSettings };
+  return { root, project, assistantDir: assistantDir!, other, recorded, http, ws, inbox, request, ok, log, requests, fake, open, view, appSettings };
 }
 
 /** The fake's `build` agent denials: the rules of a mode end with them. */
@@ -1941,6 +1943,35 @@ describe("OpenCode 2 sessions: the daemon's MCP servers (orchestration, claude-u
     await until(() => d.requests("DELETE", /^\/api\/experimental\/mcp\//).length === 2);
     expect(d.requests("DELETE", /^\/api\/experimental\/mcp\//).map((r) => r.path).sort()).toEqual([`/api/experimental/mcp/${cui}`, `/api/experimental/mcp/${orch}`].sort());
     expect((await fetch(o!.body.config.url, { method: "POST", headers: { authorization: o!.body.config.headers.authorization, "content-type": "application/json" }, body: "{}" })).status).toBe(401);
+  });
+
+  it("an Assistant session attaches the assistant server, hides other sessions' assistant tools and puts its notes as the instruction entry claude-ui-assistant-notes (removed when they are empty)", async () => {
+    const d = await boot({ assistant: true });
+    const s = await d.open({ cwd: d.assistantDir });
+    await s.prompt("hi");
+    await until(() => s.states().at(-1) === "idle" && !!s.find("turn_result"));
+    const asst = mcpName(s.id, "assistant");
+    const [a] = adds(d, asst);
+    expect(a!.body.config).toMatchObject({ type: "remote", oauth: false, codemode: false });
+    expect(adds(d, mcpName(s.id))).toEqual([]);
+    const rules = d.requests("PATCH", `/api/session/${s.id}`).filter((r) => r.body.permissions).at(-1)!.body.permissions as { action: string; effect: string }[];
+    const at = (action: string, effect: string) => rules.findIndex((r) => r.action === action && r.effect === effect);
+    expect(at("assistant-*", "deny")).toBeGreaterThan(-1);
+    expect(at(`${asst}_projects_list`, "allow")).toBeGreaterThan(at("assistant-*", "deny"));
+    expect(at(`${asst}_session_send`, "ask")).toBeGreaterThan(at("assistant-*", "deny"));
+    const c = await mcpClient(a!.body.config.url, a!.body.config.headers.authorization);
+    expect((await c.listTools()).tools.map((t) => t.name)).toEqual(expect.arrayContaining(["projects_list", "notes_write"]));
+    const entry = () => d.log().filter((l) => l.type === "request" && l.path === `/api/experimental/session/${s.id}/instructions/entries/claude-ui-assistant-notes`);
+    expect(entry()).toEqual([]);
+    await c.callTool({ name: "notes_write", arguments: { text: "remember the milk" } });
+    await s.prompt("again");
+    await until(() => entry().length === 1);
+    expect(entry()[0]).toMatchObject({ method: "PUT", body: { value: "<assistant-notes>\nremember the milk\n</assistant-notes>" } });
+    await until(() => s.states().at(-1) === "idle" && s.parts().filter((p) => p.type === "turn_result").length === 2);
+    await c.callTool({ name: "notes_write", arguments: { text: "" } });
+    await s.prompt("third");
+    await until(() => entry().length === 2);
+    expect(entry().map((r) => r.method)).toEqual(["PUT", "DELETE"]);
   });
 
   it("worker_start asks with the orchestration card and no always-allow; Allow replies once", async () => {

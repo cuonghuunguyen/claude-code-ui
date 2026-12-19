@@ -70,8 +70,9 @@ import { claimLive } from "./coordinator-question.ts";
 import { createUploads } from "./uploads.ts";
 import { createFirstSend } from "./first-send.ts";
 import { createUpdater, type Updater } from "./update.ts";
+import type { McpServerKey } from "./opencode-shared.ts";
 import { createOrchestration, SERVER as ORCHESTRATION_SERVER, type OrchestrationDeps } from "./orchestration.ts";
-import { createDaemonMcp, DAEMON_SERVER, ToolError } from "./daemon-mcp.ts";
+import { ASSISTANT_SERVER, createDaemonMcp, DAEMON_SERVER, ToolError } from "./daemon-mcp.ts";
 import { createAssistant } from "./assistant/index.ts";
 import { writeSettings } from "./area-settings.ts";
 import { cliLoggedIn } from "./assistant/help.ts";
@@ -468,7 +469,7 @@ export function createDaemon(opts: {
       // An Assistant session gets its own server, never the orchestration one.
       if (assistant.isAssistant(id)) {
         const d = daemonMcp.mcpServers(id, engine);
-        const a = assistant.mcpServers(id);
+        const a = assistant.mcpServers(id, engine ?? "claude");
         return d || a ? { ...d, ...a } : undefined;
       }
       const o = orchestration.mcpServers(id);
@@ -478,6 +479,7 @@ export function createDaemon(opts: {
     agent: (id: string) => settings.get(id)?.agent,
     disallowedTools: (id: string) => asideDisallowed(settings.get(id)),
     daemonMcp: { openCodeRules: (name: string, ask: "ask" | "allow" | "deny") => daemonMcp.openCodeRules(name, ask), timeoutMs: () => daemonMcp.timeoutMs() },
+    assistantMcp: { openCodeRules: (name: string, ask: "ask" | "allow" | "deny") => assistant.openCodeRules(name, ask), timeoutMs: () => assistant.timeoutMs() },
     toolPolicy: (tool: string, mcpServer?: { name: string; source: string }) => assistant.toolPolicy(tool, mcpServer) ?? orchestration.toolPolicy(tool, mcpServer) ?? daemonMcp.toolPolicy(tool, mcpServer),
     settingSources: (id: string) => (assistant.isAssistant(id) ? (["user"] as ("user" | "project" | "local")[]) : undefined),
     promptContext: (id: string) => (assistant.isAssistant(id) ? () => assistant.notesContext(id) : undefined),
@@ -498,7 +500,7 @@ export function createDaemon(opts: {
    * Orchestration MCP of OpenCode sessions (docs/spec.md "Orchestration"): OpenCode connects to `/opencode-mcp` of this daemon with a
    * per-session bearer token (token -> session id); one stateful transport and server per token, a new `initialize` replaces both.
    */
-  const mcpRoutes = new Map<string, { id: string; server: typeof ORCHESTRATION_SERVER | typeof DAEMON_SERVER; live?: { transport: StreamableHTTPServerTransport; server: McpServer }; init?: Promise<boolean> }>();
+  const mcpRoutes = new Map<string, { id: string; server: McpServerKey; live?: { transport: StreamableHTTPServerTransport; server: McpServer }; init?: Promise<boolean> }>();
   const dropMcp = (token: string) => {
     void mcpRoutes.get(token)?.live?.server.close().catch(() => {});
     mcpRoutes.delete(token);
@@ -530,7 +532,7 @@ export function createDaemon(opts: {
         // OpenCode connects again (its restart, a dispose): a new MCP session.
         void route.live?.server.close().catch(() => {});
         route.live = undefined;
-        const server = route.server === DAEMON_SERVER ? daemonMcp.mcpServerFor(route.id) : orchestration.mcpServerFor(route.id);
+        const server = route.server === DAEMON_SERVER ? daemonMcp.mcpServerFor(route.id) : route.server === ASSISTANT_SERVER ? assistant.mcpServerFor(route.id) : orchestration.mcpServerFor(route.id);
         if (!server) return false;
         const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: () => randomUUID() });
         await server.connect(transport);

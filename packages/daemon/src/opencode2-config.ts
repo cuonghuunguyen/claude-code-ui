@@ -4,7 +4,7 @@ import { dirname, join, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { OpenCodeClient } from "@opencode/client";
 import type { InstalledPlugin, McpAddConfig, McpAuthResult, McpListResult, McpServerInfo, PluginsListResult, PluginUpdateResult, PluginWriteResult, SkillRow, SkillsResult, SkillsSetStateResult, SkillState } from "@claude-ui/protocol";
-import { DAEMON_SERVER } from "./daemon-mcp.ts";
+import { ASSISTANT_SERVER, DAEMON_SERVER } from "./daemon-mcp.ts";
 import { EngineError, type EngineConfig } from "./engine-catalogue.ts";
 import { ConfigFileError, displayPath, docsOf, editFileAt, editFiles, editLists, editProjectFile, editProjectList, fileShape, globalDir, listsOf, globalFiles, globalWriteTarget, projectDocs, readProjectValue, shapeOf, writeTarget } from "./opencode-config-file.ts";
 import { MCP_WAIT_MS, NAME, mapStatus, pairs } from "./opencode-config-mcp.ts";
@@ -34,8 +34,8 @@ type Doc = { path?: string; info: { mcp?: { servers?: Record<string, { type?: st
 export const documents = async (client: OpenCodeClient, cwd: string): Promise<Doc[]> =>
   ((await client.config.get({ location: { directory: cwd } })) as unknown as { type: string; path?: string; info?: unknown }[]).filter((d) => d.type === "document" && isObject(d.info)) as unknown as Doc[];
 
-/** The daemon's own servers in OpenCode (`orchestration-<id>`, `claude-ui-<id>`): never listed. */
-const daemonServer = (name: string) => name.startsWith(`${DAEMON_SERVER}-`) || name.startsWith("orchestration-");
+/** The daemon's own servers in OpenCode (`orchestration-<id>`, `claude-ui-<id>`, `assistant-<id>`): never listed. */
+const daemonServer = (name: string) => name.startsWith(`${DAEMON_SERVER}-`) || name.startsWith(`${ASSISTANT_SERVER}-`) || name.startsWith("orchestration-");
 
 /** Waits for `p` at most `ms`; `p` itself is never cut off. "late": still running. */
 const raced = async <T>(p: Promise<T>, ms: number): Promise<{ value: T } | "late"> => {

@@ -1,13 +1,13 @@
 // What the OpenCode 1 and OpenCode 2 adapters share (ADR 0015): the daemon's MCP servers a session attaches to OpenCode (their names, which apply, their
 // timeouts), the permission cards of their tools and the wait for a running call. Only code that is the same for both versions lives here.
 import { ASIDE_NO_WORKERS } from "./aside.ts";
-import { DAEMON_SERVER } from "./daemon-mcp.ts";
+import { ASSISTANT_SERVER, DAEMON_SERVER } from "./daemon-mcp.ts";
 import { MAX_WAIT_MS } from "./orchestration.ts";
 import type { SessionOpts } from "./session.ts";
 
-/** The daemon's MCP servers a session attaches to OpenCode: orchestration, and `claude-ui` (daemon-mcp.ts). */
-export type McpServerKey = "orchestration" | typeof DAEMON_SERVER;
-export const MCP_KEYS: McpServerKey[] = ["orchestration", DAEMON_SERVER];
+/** The daemon's MCP servers a session attaches to OpenCode: orchestration, `claude-ui` (daemon-mcp.ts) and the Assistant's own `assistant`. */
+export type McpServerKey = "orchestration" | typeof DAEMON_SERVER | typeof ASSISTANT_SERVER;
+export const MCP_KEYS: McpServerKey[] = ["orchestration", DAEMON_SERVER, ASSISTANT_SERVER];
 /** The name of a session's MCP server in OpenCode; its tool keys are `<name>_<tool>` (fit OpenCode's tool name limit). */
 export const mcpName = (id: string, server: McpServerKey = "orchestration") => `${server}-${id.slice(-10)}`;
 export const WORKER_START = "mcp__orchestration__worker_start";
@@ -19,10 +19,10 @@ export function mcpKeys(opts: SessionOpts, id: string): McpServerKey[] {
   return Object.keys(opts.mcpServers?.(id, "opencode") ?? {}).filter((k): k is McpServerKey => (MCP_KEYS as string[]).includes(k) && !(k === "orchestration" && noWorkers));
 }
 /** OpenCode's MCP client timeout for a server's calls (`worker_wait` waits up to MAX_WAIT_MS). */
-export const mcpTimeoutMs = (key: McpServerKey, opts: SessionOpts) => (key === "orchestration" ? MAX_WAIT_MS + 60_000 : (opts.daemonMcp?.timeoutMs() ?? 120_000));
+export const mcpTimeoutMs = (key: McpServerKey, opts: SessionOpts) => (key === "orchestration" ? MAX_WAIT_MS + 60_000 : key === ASSISTANT_SERVER ? (opts.assistantMcp?.timeoutMs() ?? MAX_WAIT_MS + 60_000) : (opts.daemonMcp?.timeoutMs() ?? 120_000));
 
-/** The tools whose asks `showDaemonCard` handles: worker_start and the claude-ui server's. Auto mode never decides them (the user's gate on workers; cards with side effects). */
-export const isDaemonCardTool = (tool: string) => tool === WORKER_START || tool.startsWith(`mcp__${DAEMON_SERVER}__`);
+/** The tools whose asks `showDaemonCard` handles: worker_start and the claude-ui and assistant servers'. Auto mode never decides them (the user's gate on workers; cards with side effects). */
+export const isDaemonCardTool = (tool: string) => tool === WORKER_START || tool.startsWith(`mcp__${DAEMON_SERVER}__`) || tool.startsWith(`mcp__${ASSISTANT_SERVER}__`);
 
 /**
  * The card of a permission request for a daemon tool (`tool` as Claude names it): a claude-ui tool that asks gets its card title (terminal and command);
@@ -34,7 +34,7 @@ export function showDaemonCard(o: { opts: SessionOpts; id: string; tool: string;
   if (!isDaemonCardTool(tool)) return false;
   const daemon = tool !== WORKER_START;
   if (!daemon && opts.preflight?.(id, tool, input, ORCHESTRATION) !== undefined) return (o.allowOnce(), true);
-  void Promise.resolve(opts.permissionCard?.(id, tool, input, daemon ? { name: DAEMON_SERVER, source: "sdk" } : ORCHESTRATION))
+  void Promise.resolve(opts.permissionCard?.(id, tool, input, daemon ? { name: tool.startsWith(`mcp__${ASSISTANT_SERVER}__`) ? ASSISTANT_SERVER : DAEMON_SERVER, source: "sdk" } : ORCHESTRATION))
     .catch(() => undefined)
     .then((card) => o.pending() && o.show(card?.title, card?.onAllow));
   return true;

@@ -66,7 +66,7 @@ describe("OpenCode Fork run", () => {
     expect(patch.title).toBe("Fork: map the modules");
     expect(patch.permission).toContainEqual({ permission: "task", pattern: "*", action: "deny" });
     // denied after every rule of the parent (an "always" rule must not allow them again)
-    expect(patch.permission.slice(-3)).toEqual([{ permission: "task", pattern: "*", action: "deny" }, { permission: "claude-ui-*", pattern: "*", action: "deny" }, { permission: "orchestration-*", pattern: "*", action: "deny" }]);
+    expect(patch.permission.slice(-4)).toEqual([{ permission: "task", pattern: "*", action: "deny" }, { permission: "claude-ui-*", pattern: "*", action: "deny" }, { permission: "assistant-*", pattern: "*", action: "deny" }, { permission: "orchestration-*", pattern: "*", action: "deny" }]);
     const prompt = r.sent("POST", "/session/ses_fork/prompt_async")[0]!.body;
     expect(prompt).toMatchObject({ agent: "build", model: { providerID: "acme", modelID: "big" } });
     expect(prompt.tools).toBeUndefined();
