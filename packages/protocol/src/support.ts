@@ -9,7 +9,7 @@ import type { EngineCapabilities } from "./wire.ts";
  */
 export type Feature =
   | "shell" | "permissions" | "questions" | "interrupt" | "deniedRetry" | "subagents" | "backgroundSubagents" | "inlineTask" | "forkRun" | "rewind" | "fileRewind" | "steering"
-  | "effort" | "aside" | "agents" | "contextUsage" | "planMeter" | "account" | "providers" | "slashCommands" | "quickCompactInPlace" | "quickCompactKeepsTasks";
+  | "effort" | "aside" | "agents" | "contextUsage" | "planMeter" | "account" | "providers" | "slashCommands" | "quickCompactInPlace" | "quickCompactKeepsTasks" | "share";
 
 /** `supported`: the adapter has it and the conformance suite proves it. `gap`: it does not, with the reason it does not. */
 export type Support = "supported" | { gap: string };
@@ -24,7 +24,7 @@ export const gapReason = (s: Support): string | undefined => (isSupported(s) ? u
 
 /** The wire flag a feature sets; a feature without one is table-only. Every boolean flag of `EngineCapabilities` is the value of one entry. */
 export const FLAG_OF = {
-  shell: "shell", deniedRetry: "deniedRetry", rewind: "rewind", steering: "steering", effort: "effort", aside: "fork", agents: "agents", contextUsage: "contextUsage", planMeter: "planMeter", account: "account", providers: "providers", slashCommands: "slashCommands", quickCompactInPlace: "quickCompactInPlace", quickCompactKeepsTasks: "quickCompactKeepsTasks",
+  shell: "shell", deniedRetry: "deniedRetry", rewind: "rewind", steering: "steering", effort: "effort", aside: "fork", share: "share", agents: "agents", contextUsage: "contextUsage", planMeter: "planMeter", account: "account", providers: "providers", slashCommands: "slashCommands", quickCompactInPlace: "quickCompactInPlace", quickCompactKeepsTasks: "quickCompactKeepsTasks",
 } as const satisfies Partial<Record<Feature, keyof EngineCapabilities>>;
 type DerivedFlag = (typeof FLAG_OF)[keyof typeof FLAG_OF];
 

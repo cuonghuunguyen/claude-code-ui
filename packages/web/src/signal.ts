@@ -1,4 +1,4 @@
-// Signal only (docs/spec.md "Session view UX"): a run of tool cards folds into one line; prompts, text, errors and pending requests stay.
+// Signal only (docs/spec.md "Session view UX"): a run of tool cards folds into one line; prompts, text, errors and pending requests stay; thinking rows are dropped.
 import type { TimelineItem, ToolCall } from "./store.ts";
 import { t } from "./i18n.ts";
 import { toolSummary } from "./tools.ts";
@@ -68,6 +68,8 @@ export function signalItems(items: TimelineItem[], awaiting: (call: ToolCall) =>
   };
   const out: SignalItem[] = [];
   for (const item of items) {
+    // Thinking rows are no signal; between two tool calls one would split the fold.
+    if (item.kind === "part" && item.part.type === "thinking") continue;
     const calls = callsOf(item);
     if (!calls) {
       out.push(item);

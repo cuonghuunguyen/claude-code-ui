@@ -294,7 +294,7 @@ export const driveTools: AssistantToolSet = (deps, access) => {
     },
     {
       name: "session_fork",
-      description: "Fork a session of a project you have access to into a new session with the same history (Claude engine). The user approves this call.",
+      description: "Fork a session of a project you have access to into a new session with the same history. The user approves this call.",
       shape: { sessionId: id, title: z.string().trim().min(1).max(200).optional() },
       permission: "ask",
       title: async (_c, i) => `Fork "${await titleOf(String(i.sessionId))}"`,
@@ -304,12 +304,14 @@ export const driveTools: AssistantToolSet = (deps, access) => {
         if (!owner?.fork) throw new ToolError("This engine cannot fork a session.");
         let forked: Awaited<ReturnType<NonNullable<typeof owner.fork>>>;
         try {
-          forked = await owner.fork(s, a.title);
+          forked = await owner.fork(s, a.title ? { title: a.title } : undefined);
         } catch (e) {
           throw new ToolError(`Not forked: ${(e as Error).message}`);
         }
         if ("unavailable" in forked) throw new ToolError(forked.unavailable);
-        mark(forked.id, ctx.sessionId);
+        // The fork starts with the settings of its source, as `session.fork` does.
+        const src = s.info();
+        deps.links.set(forked.id, { assistantId: ctx.sessionId, model: src.model, permissionMode: src.permissionMode, effort: src.effort, ...(src.agent && { agent: src.agent }) });
         changed();
         return { sessionId: forked.id };
       },

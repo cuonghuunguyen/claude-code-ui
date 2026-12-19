@@ -10,6 +10,7 @@
   import { Message, MessageContent } from "@/components/ai-elements/message";
   import { AssistantAccessContext, OpenRunContext } from "@/lib/context";
   import { t } from "@/lib/runes/i18n.svelte";
+  import { thinkingShown } from "@/lib/runes/thinking.svelte";
   import QuestionMarker from "../composer/question-question-marker.svelte";
   import AccessRequestCard from "./access-request-card.svelte";
   import ImageStrip from "./images.svelte";
@@ -21,6 +22,7 @@
   import BashCard from "./timeline-bash-card.svelte";
   import CompactionDivider from "./timeline-compaction-divider.svelte";
   import PastedBlock from "@/composer/pasted-text.svelte";
+  import ThinkingBlock from "./timeline-thinking-block.svelte";
   import TurnFooter from "./timeline-turn-footer.svelte";
   import { pastedBlockId } from "@web/pasted-block-id.ts";
   import { resultOf } from "./timeline.ts";
@@ -67,10 +69,12 @@
   {/if}
 {:else if part.type === "assistant_text"}
   <AssistantText text={part.text} streaming={part.streaming} />
+{:else if part.type === "thinking"}
+  <ThinkingBlock {part} />
 {:else if part.type === "tool_call"}
   {#if inlineTaskTool(part.tool)}
     <!-- GH-734: the inline task's steps are the child parts of its call. -->
-    {@const items = timeline(view, part.toolUseId)}
+    {@const items = timeline(view, part.toolUseId, { thinking: thinkingShown.current })}
     <!-- The card shows the result text once: not also as the last assistant text step. -->
     {@const res = resultOf(view, part)}
     {@const out = res && inlineTaskResult(res.output)}
@@ -83,7 +87,7 @@
 {:else if part.type === "subagent"}
   {#if part.agentType === "fork"}
     <!-- GH-718: a Fork run's steps are the child parts of its call; its result is its last text step, shown once in the card. -->
-    {@const items = timeline(view, part.id)}
+    {@const items = timeline(view, part.id, { thinking: thinkingShown.current })}
     {@const text = part.status === "running" || part.status === "pending" ? "" : lastTextOf(items)}
     {@const stepItems = text ? withoutResultText(items, text) : items}
     {#snippet steps()}<Timeline {view} items={stepItems} />{/snippet}

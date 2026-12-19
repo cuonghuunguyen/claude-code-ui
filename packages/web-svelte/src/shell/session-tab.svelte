@@ -112,7 +112,7 @@
   onArtifactTab={(partId) => (app.paneTab.openArtifactTab(s.id, partId), offer("artifactsPane", { artifacts: sessionArtifacts(app.conn.follows.views()[s.id] ?? v).length, paneSeen: recSeen("artifactsPane") > 0 }, () => app.panels.showArtifacts(s.id)))}
   onRespond={(requestId, answer) => app.send.respond(requestId, answer)}
   onSearch={app.send.search(s.cwd)}
-  onDialog={(d, arg) => app.cmds.openDialog(d, arg)}
+  onDialog={(d, arg) => app.cmds.openDialog(d, arg, s.id)}
   onAside={capabilitiesOf(s).fork ? (q) => app.asides.openAside(s.id, q) : undefined}
   onQuickCompact={() => app.asides.requestQuickCompact(s.id)}
   quickCompacting={app.asides.compactingIds.has(s.id) || !!v.compacting}

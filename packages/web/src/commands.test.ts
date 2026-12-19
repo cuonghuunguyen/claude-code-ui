@@ -1,6 +1,6 @@
 // @module-tag user-visible
 import { describe, expect, it } from "vitest";
-import { ASIDE_COMMAND, QUICK_COMPACT_COMMAND, isQuickCompact, activeCommand, asideOf, choose, insertSlash, dialogArg, dialogOf, matchCommands, withDialogCommands } from "./commands.ts";
+import { ASIDE_COMMAND, QUICK_COMPACT_COMMAND, isQuickCompact, activeCommand, asideOf, choose, insertSlash, dialogArg, dialogOf, matchCommands, openCodeCommands, rowOf, sessionCwd, withDialogCommands } from "./commands.ts";
 
 const cmd = (name: string, argumentHint = "") => ({ name, description: `${name} desc`, argumentHint });
 const all = [cmd("review", "<pr>"), cmd("compact"), cmd("code-review"), cmd("init")];
@@ -72,7 +72,6 @@ describe("dialog commands", () => {
     expect(dialogOf("/resume", [cmd("resume")])).toBe("resume");
     expect(dialogArg("/resume login  bug ")).toBe("login  bug");
     expect(dialogArg("/resume")).toBeUndefined();
-    expect(dialogArg("/mcp x")).toBeUndefined();
     expect(withDialogCommands([cmd("resume")]).filter((c) => c.name === "resume")).toEqual([expect.objectContaining({ description: "Resume a previous session" })]);
   });
 
@@ -166,4 +165,52 @@ describe("/btw", () => {
     expect(rows.filter((c) => c.name === "btw")).toEqual([ASIDE_COMMAND]);
     expect(choose(ASIDE_COMMAND)).toEqual({ text: "/btw " });
   });
+});
+
+describe("OpenCode session rows (GH-1310)", () => {
+  const ctx = { variants: true, agents: true, share: true, prompts: 2, empty: false, thinking: true, timestamps: false };
+  const rows = openCodeCommands(ctx);
+
+  it("/mo and /model open models, /effort variants, /continue resumes, /mcps opens MCP", () => {
+    expect(["/mo", "/model", "/models"].map((t) => dialogOf(t, [], rows))).toEqual(["models", "models", "models"]);
+    expect(dialogOf("/effort", [], rows)).toBe("variants");
+    expect(dialogOf("/agent", [], rows)).toBe("agents");
+    expect(dialogOf("/continue", [], rows)).toBe("resume");
+    expect(dialogOf("/sessions login", [], rows)).toBe("resume");
+    expect(dialogOf("/mcps", [], rows)).toBe("mcp");
+    expect(dialogOf("/models", [])).toBeUndefined();
+  });
+
+  it("a row gives way to a server command of the same name or alias", () => {
+    const server = [cmd("status"), { ...cmd("shown"), aliases: ["diff"] }];
+    const status = openCodeCommands(ctx).concat({ name: "status", description: "", argumentHint: "", dialog: "status" });
+    expect(withDialogCommands(server, status).filter((c) => c.name === "status")).toHaveLength(1);
+    expect(withDialogCommands(server, status).some((c) => c.name === "diff")).toBe(false);
+    expect(dialogOf("/status", [cmd("status")], status)).toBeUndefined();
+    expect(dialogOf("/diff", server, rows)).toBeUndefined();
+  });
+
+  it("/rename takes its title; other rows with text are not commands", () => {
+    expect(dialogOf("/rename New title", [], rows)).toBe("rename");
+    expect(dialogArg("/rename New title")).toBe("New title");
+    expect(dialogOf("/rename", [], rows)).toBe("rename");
+    expect(dialogOf("/models x", [], rows)).toBeUndefined();
+  });
+
+  it("/variants is unavailable with a reason when the model has none; /thinking says Hide or Show", () => {
+    expect(rowOf("/variants", [], rows)!.unavailable).toBeUndefined();
+    expect(rowOf("/variants", [], openCodeCommands({ ...ctx, variants: false }))!.unavailable).toBe("This model has no reasoning variants");
+    expect(rowOf("/timeline", [], openCodeCommands({ ...ctx, prompts: 0 }))!.unavailable).toBe("No messages in this session yet");
+    expect(["/copy", "/export"].map((t) => rowOf(t, [], openCodeCommands({ ...ctx, empty: true }))!.unavailable)).toEqual(["This session has no messages yet", "This session has no messages yet"]);
+    expect(["/share", "/unshare"].map((t) => rowOf(t, [], openCodeCommands({ ...ctx, share: false }))!.unavailable)).toEqual(["Not supported by this session's engine", "Not supported by this session's engine"]);
+    expect(rowOf("/share", [], rows)!.unavailable).toBeUndefined();
+    expect(rows.find((r) => r.name === "thinking")!.description).toBe("Hide thinking");
+    expect(openCodeCommands({ ...ctx, thinking: false }).find((r) => r.name === "thinking")!.description).toBe("Show thinking");
+  });
+});
+
+it("/status finds the folder of a session from the list, else from its info, else none (GH-1310)", () => {
+  expect(sessionCwd("a", [{ id: "a", cwd: "/p" }], {})).toBe("/p");
+  expect(sessionCwd("b", [{ id: "a", cwd: "/p" }], { b: { cwd: "/q" } })).toBe("/q");
+  expect(sessionCwd("c", [], {})).toBeUndefined();
 });

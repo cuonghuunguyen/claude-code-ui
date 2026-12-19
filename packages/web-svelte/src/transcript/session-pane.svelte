@@ -8,7 +8,8 @@
   import { markOf, turnReplies, foldBriefTurns } from "@web/back-marks.ts";
   import { clearing } from "@web/clear.ts";
   import type { RequestError } from "@web/client.ts";
-  import type { DialogName } from "@web/commands.ts";
+  import { openCodeCommands, type DialogName } from "@web/commands.ts";
+  import { effortOptions } from "@web/toolbar-options.ts";
   import { bannerDiscussions, foldedTag, openDiscussion } from "@web/discussions.ts";
   import { ENGINE_NAME } from "@web/engine-name.ts";
   import { entryMention } from "@web/files.ts";
@@ -21,6 +22,7 @@
   import { signalItems, type SignalItem } from "@web/signal.ts";
   import { awaitingPermission, bashRunning, pendingPermission, pendingQuestion, timeline, type SessionView } from "@web/store.ts";
   import { totals } from "@web/status-totals.ts";
+  import { endsInLiveThinking } from "@web/thinking.ts";
   import { isEntriesDrag, readEntriesDrag } from "@web/tree-drag.ts";
   import { inRun, isRunning, runOf } from "@web/agents-runs.ts";
   import { showTodoDock } from "@web/todo-dock-logic.ts";
@@ -32,6 +34,8 @@
   import { hideOnScroll } from "@/lib/runes/hide-on-scroll.svelte";
   import { t } from "@/lib/runes/i18n.svelte";
   import { phone } from "@/lib/runes/narrow.svelte";
+  import { thinkingShown } from "@/lib/runes/thinking.svelte";
+  import { timestampsShown } from "@/lib/runes/timestamps.svelte";
   import { sendMode } from "@/lib/runes/send-mode.svelte";
   import AddonBands from "@/markdown/addon-bands.svelte";
   import AsideAsk from "./aside-ask.svelte";
@@ -334,7 +338,21 @@
       onRewindShown?.();
     });
   });
-  const items = $derived(timeline(view));
+  const items = $derived(timeline(view, undefined, { thinking: thinkingShown.current }));
+  // OpenCode session commands (GH-1310): slash rows the web app runs itself.
+  const extraCommands = $derived(
+    engine === "opencode" && onDialog
+      ? openCodeCommands({
+          variants: effortOptions(models, view.model ?? session.model, caps).length > 0,
+          agents: !!caps.agents,
+          share: !!caps.share,
+          prompts: items.filter((i) => i.kind === "part" && i.part.type === "user_text").length,
+          empty: view.order.length === 0 && !view.older,
+          thinking: thinkingShown.current,
+          timestamps: timestampsShown.current,
+        })
+      : undefined,
+  );
   const baseItems = $derived<SignalItem[]>(signalOnly ? signalItems(items, (c) => awaitingPermission(view).has(c.toolUseId)) : items);
   // GH-622: a brief turn (tagged prompt) shows as one collapsed row; its own text and tools are folded into it.
   const folded = $derived(foldBriefTurns(baseItems));
@@ -358,11 +376,11 @@
     reveal: (key) => (reveal = { key }),
     openRun,
   });
-  // Reasoning text stays hidden (OpenCode default); this row shows the turn (or the shown run) is working.
+  // Reasoning shows as Thinking blocks (Settings > Timeline > Show thinking); this row shows the turn (or the shown run) is working, except while the last block is a streaming one.
   // GH-133: a sent prompt shows its bubble and the Thinking row before the daemon's own state arrives.
   const shownPending = $derived(current ? [] : unechoed(pending, view));
   // GH-683: while OpenCode waits to retry a failed model call, the retry line (why, and when) stands in for Thinking.
-  const thinking = $derived((view.state === "running" && (!current || current.status === "running")) || shownPending.length > 0);
+  const thinking = $derived(((view.state === "running" && (!current || current.status === "running")) || shownPending.length > 0) && !(shownPending.length === 0 && !current && endsInLiveThinking(shownItems)));
   const showsRetry = $derived(!!view.retry && view.state === "running" && !current);
   const thinkingTurn = $derived(shownPending.length ? shownPending[shownPending.length - 1]!.key : [...view.order].reverse().find((pid) => view.parts.get(pid)?.type === "user_text"));
   let draft = $state.raw<{ text: string; images: string[] }>();
@@ -623,6 +641,7 @@
         cwd={session.cwd}
         commands={view.commands}
         {onDialog}
+        {extraCommands}
         {onAside}
         {onQuickCompact}
         {models}

@@ -67,6 +67,31 @@ describe("timeline hidden parts", () => {
   });
 });
 
+describe("timeline thinking", () => {
+  const think = (id: string, text = "plan", streaming = false): Part => ({ type: "thinking", id, text, streaming });
+  const items = (parts: Part[], state?: "running", parentId?: string) => timeline({ ...view(parts), ...(state && { state }) }, parentId, { thinking: true });
+  const ids = (its: ReturnType<typeof items>) => its.map((it) => (it.kind === "context" ? "context" : it.part.id));
+  const streamingOf = (its: ReturnType<typeof items>, id: string) => its.flatMap((it) => (it.kind === "part" && it.part.type === "thinking" && it.part.id === id ? [it.part.streaming] : []))[0];
+
+  it("shows thinking items at their position only with opts.thinking; empty thinking is never an item", () => {
+    const parts = [call("a", "Read"), think("k"), call("b", "Read")];
+    expect(shape(parts)).toEqual(["context(a,b)"]);
+    expect(ids(items(parts))).toEqual(["a", "k", "b"]);
+    expect(ids(items([think("e", "  \n"), text("t")]))).toEqual(["t"]);
+  });
+
+  it("settles a streaming thinking item once a later item follows or the turn is not running", () => {
+    expect(streamingOf(items([think("k", "x", true), text("t")], "running"), "k")).toBe(false);
+    expect(streamingOf(items([think("k", "x", true)], "running"), "k")).toBe(true);
+    expect(streamingOf(items([think("k", "x", true)]), "k")).toBe(false);
+  });
+
+  it("a subagent's timeline shows its thinking children with opts.thinking", () => {
+    const sub: Part = { type: "subagent", id: "s", toolUseId: "s", description: "Scan", status: "running", startedAt: 0 };
+    expect(ids(items([sub, { ...think("k"), parentId: "s" }, think("top")], undefined, "s"))).toEqual(["k"]);
+  });
+});
+
 describe("editFiles", () => {
   it("Edit: old_string -> new_string as whole lines, named by file path", () => {
     expect(editFiles("Edit", { file_path: "/p/a.ts", old_string: "b = 2", new_string: "b = 3" })).toEqual({

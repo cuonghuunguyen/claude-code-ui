@@ -10,9 +10,11 @@
     effort: Effort;
     onEffort: (e: Effort) => void;
     class?: string;
+    /** `/variants` (GH-1310): each new number opens the chooser. */
+    openSeq?: number;
   }
 
-  let { efforts, effort, onEffort, class: className = "shrink-0" }: Props = $props();
+  let { efforts, effort, onEffort, class: className = "shrink-0", openSeq }: Props = $props();
 </script>
 
-<Chooser label={t("app.toolbar.thinkingEffort")} testId="effort-select" value={effort} onChange={onEffort} icon={BrainIcon} items={efforts.map((e) => ({ value: e, label: t(EFFORT_LABEL[e]) }))} class={className} />
+<Chooser label={t("app.toolbar.thinkingEffort")} testId="effort-select" value={effort} onChange={onEffort} icon={BrainIcon} items={efforts.map((e) => ({ value: e, label: t(EFFORT_LABEL[e]) }))} class={className} {openSeq} />

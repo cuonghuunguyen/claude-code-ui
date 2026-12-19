@@ -106,6 +106,8 @@ export class OpenCode2Mapper {
   /** Shell calls OpenCode moved to the background (result seen), so a re-read keeps them background. */
   private readonly moved = new Set<string>();
   private readonly texts = new Map<string, Part & { type: "assistant_text" | "thinking" }>();
+  /** Start (daemon clock) of a live reasoning block, for its duration. */
+  private readonly reasonStart = new Map<string, number>();
   private readonly calls = new Map<string, Part & { type: "tool_call" | "subagent" }>();
   private readonly denied = new Set<string>();
   /** OpenCode auto mode's verdict notes (`denial`) by call id: memory only, shown on every later re-emit of the call. */
@@ -300,11 +302,11 @@ export class OpenCode2Mapper {
     for (const m of messages) if (m.type === "synthetic" && m.metadata?.source === "shell") this.shellNotice({ ...m.metadata, output: noticeOutput(m.text ?? "") }, m.time?.created);
     // The subagent notices too: a call that returned (the child runs on) ends with the notice.
     for (const m of messages) if (m.type === "synthetic" && m.metadata?.source === "subagent") this.subagentNotice(m.metadata, m.text ?? "", m.time?.created);
-    return messages.flatMap((m) => {
+    return messages.flatMap((m): Part[] => {
       if (m.type === "user") return this.user(m);
       if (m.type === "synthetic" && (m.metadata?.source === "inline-task" || m.text?.startsWith("<task-notification>"))) return this.inlineEnd(m.text ?? "") ?? [];
       // A quick-compact digest (docs/spec.md "Quick compact"): the first message of the session, shown as the digest card.
-      if (m.type === "synthetic" && m.metadata?.source === "quick-compact") return [{ type: "user_text", id: m.id, text: m.text ?? "", images: [] }];
+      if (m.type === "synthetic" && m.metadata?.source === "quick-compact") return [{ type: "user_text", id: m.id, text: m.text ?? "", images: [], ...(m.time?.created !== undefined && { at: m.time.created }) }];
       if (m.type === "shell" && m.shellID) return [bashPart({ id: m.shellID, command: m.command ?? "", status: m.status ?? "exited", exit: m.exit }, m.output?.output ?? "")];
       if (m.type === "compaction") return m.status === "running" ? [] : compactionParts(m.id, m.reason, m.summary, m.error);
       if (m.type !== "assistant") return [];
@@ -326,7 +328,7 @@ export class OpenCode2Mapper {
     if (this.own.has(m.id)) return [];
     if (this.forgotten.delete(m.id)) this.own.add(m.id);
     const images = (m.files ?? []).filter((f) => f.mime?.startsWith("image/") && f.data).map((f) => `data:${f.mime};base64,${f.data}`);
-    return m.text || images.length ? [{ type: "user_text", id: m.id, text: m.text ?? "", images }] : [];
+    return m.text || images.length ? [{ type: "user_text", id: m.id, text: m.text ?? "", images, ...(m.time?.created !== undefined && { at: m.time.created }) }] : [];
   }
 
   /** A prompt of this turn that came from elsewhere (OpenCode's own UI): `session.inbox.enqueued`. */
@@ -337,7 +339,7 @@ export class OpenCode2Mapper {
     if (item?.type === "synthetic" && item.payload?.metadata?.source === "subagent") return this.subagentNotice(item.payload.metadata, String(item.payload.text ?? ""), Date.now());
     if (item?.type === "synthetic" && (item.payload?.metadata?.source === "inline-task" || String(item.payload?.text ?? "").startsWith("<task-notification>"))) return this.inlineEnd(String(item.payload?.text ?? "")) ?? [];
     if (item?.type !== "user" || this.own.has(data.inboxID)) return [];
-    return [{ type: "user_text", id: data.inboxID, text: String(item.payload?.text ?? ""), images: [] }];
+    return [{ type: "user_text", id: data.inboxID, text: String(item.payload?.text ?? ""), images: [], at: Date.now() }];
   }
 
   private text(id: string, type: "assistant_text" | "thinking", text: string, streaming: boolean): Part[] {
@@ -451,6 +453,7 @@ export class OpenCode2Mapper {
       case "session.text.started":
         return this.text(`${d.assistantMessageID}:text:${d.ordinal}`, "assistant_text", "", true);
       case "session.reasoning.started":
+        this.reasonStart.set(`${d.assistantMessageID}:reasoning:${d.ordinal}`, Date.now());
         return this.text(`${d.assistantMessageID}:reasoning:${d.ordinal}`, "thinking", "", true);
       case "session.text.delta":
         return this.delta(`${d.assistantMessageID}:text:${d.ordinal}`, d.delta);
@@ -500,7 +503,9 @@ export class OpenCode2Mapper {
     return [next];
   }
   private ended(id: string, type: "assistant_text" | "thinking", text: string): Part[] {
-    const part = { type, id, text: text ?? this.texts.get(id)?.text ?? "", streaming: false };
+    const t0 = this.reasonStart.get(id);
+    this.reasonStart.delete(id);
+    const part = { type, id, text: text ?? this.texts.get(id)?.text ?? "", streaming: false, ...(type === "thinking" && t0 !== undefined && { durationMs: Date.now() - t0 }) };
     this.texts.set(id, part);
     return part.text ? [part] : [];
   }

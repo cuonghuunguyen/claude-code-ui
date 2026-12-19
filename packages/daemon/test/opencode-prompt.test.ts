@@ -1270,6 +1270,17 @@ describe("OpenCode rewind", { timeout: TEST_MS }, () => {
     const names = (r.seen().filter((p) => p.type === "commands").at(-1) as { commands: { name: string }[] }).commands.map((c) => c.name);
     expect(names.slice(0, 3)).toEqual(["compact", "undo", "redo"]);
     expect(names).toContain("review");
+    // OpenCode's own name of /compact (GH-1310).
+    expect((r.seen().filter((p) => p.type === "commands").at(-1) as { commands: { name: string; aliases?: string[] }[] }).commands[0]!.aliases).toContain("summarize");
+  });
+
+  it("/summarize is /compact", async () => {
+    const d = await boot({ script: ["compact"] });
+    const s = await d.open();
+    expect(await s.prompt("/summarize")).toEqual({ local: true });
+    await until(() => !!s.find("turn_result") && s.states().at(-1) === "idle");
+    expect(d.requests("POST", `/session/${s.id}/summarize`)).toHaveLength(1);
+    expect(d.requests("POST", `/session/${s.id}/prompt_async`)).toHaveLength(0);
   });
 
   it("/visualize is listed while the setting is on, not when off, and not when OpenCode has its own (that one runs as a server command)", { tags: ["regression"] }, async () => {
@@ -1346,6 +1357,44 @@ describe("OpenCode Aside and session management", { timeout: TEST_MS }, () => {
     await until(() => d.requests("DELETE", `/session/${session.id}`).length > 0);
     expect(d.requests("DELETE", `/session/${session.id}`)).toHaveLength(1);
     expect((await d.ok({ type: "session.list" })).sessions.map((s: any) => s.id)).toEqual(["ses_own"]);
+  });
+
+  it("session.fork at a prompt makes a listed session of the history before it, with this session's settings; without a message it copies all; an unknown message id is OpenCode's failure", async () => {
+    const d = await owned([msg("msg_u1", { role: "user" }), msg("msg_a1", done), msg("msg_u2", { role: "user" }), msg("msg_a2", done)]);
+    const r = await d.ok({ type: "session.fork", sessionId: "ses_own", messageId: "msg_u2" });
+    expect(r.session.id).not.toBe("ses_own");
+    expect(d.requests("POST", "/session/ses_own/fork").at(-1)!.body).toEqual({ messageID: "msg_u2" });
+    expect(link(d, r.session.id)).toBeDefined();
+    expect((await d.ok({ type: "session.list" })).sessions.map((s: any) => s.id)).toContain(r.session.id);
+    const all = await d.ok({ type: "session.fork", sessionId: "ses_own" });
+    expect(d.requests("POST", "/session/ses_own/fork").at(-1)!.body).toEqual({});
+    expect(all.session.id).not.toBe(r.session.id);
+    expect(await d.request({ type: "session.fork", sessionId: "ses_none", messageId: "msg_u2" })).toMatchObject({ type: "error", code: "unknown_session" });
+    expect(await d.request({ type: "session.fork", sessionId: "ses_own", messageId: 5 })).toMatchObject({ type: "error", code: "bad_request" });
+  });
+
+  it("session.fork without a message cuts like an Aside: before an unfinished assistant step; a session without messages cannot be forked (GH-1310)", async () => {
+    const running = { role: "assistant", time: { created: 1 } };
+    const d = await owned([msg("msg_u1", { role: "user" }), msg("msg_a1", done), msg("msg_u2", { role: "user" }), msg("msg_a2", running)]);
+    await d.ok({ type: "session.fork", sessionId: "ses_own" });
+    expect(d.requests("POST", "/session/ses_own/fork").at(-1)!.body).toEqual({ messageID: "msg_a2" });
+    const empty = await owned([]);
+    expect(await empty.request({ type: "session.fork", sessionId: "ses_own" })).toMatchObject({ type: "error", code: "fork_unavailable" });
+  });
+
+  it("session.share returns OpenCode's link, the same link a second time, unshare removes it; a refused share fails with OpenCode's message", async () => {
+    const d = await owned([msg("msg_u1", { role: "user" }), msg("msg_a1", done)]);
+    const first = await d.ok({ type: "session.share", sessionId: "ses_own", on: true });
+    expect(first.url).toBe("https://example.com/s/ses_own");
+    expect((await d.ok({ type: "session.share", sessionId: "ses_own", on: true })).url).toBe(first.url);
+    expect(d.requests("POST", "/session/ses_own/share")).toHaveLength(1);
+    expect(await d.ok({ type: "session.share", sessionId: "ses_own", on: false })).toEqual({});
+    expect(d.requests("DELETE", "/session/ses_own/share")).toHaveLength(1);
+    await d.fake("/__fail", { path: "POST /session/ses_own/share" });
+    expect(await d.request({ type: "session.share", sessionId: "ses_own", on: true })).toMatchObject({ type: "error", code: "share_failed", message: expect.stringContaining("failed on purpose") });
+    expect(await d.request({ type: "session.share", sessionId: "ses_own", on: "yes" })).toMatchObject({ type: "error", code: "bad_request" });
+    expect(await d.request({ type: "session.share", sessionId: "ses_none", on: true })).toMatchObject({ type: "error", code: "unknown_session" });
+    expect((await d.ok({ type: "session.list" })).sessions.find((x: any) => x.id === "ses_own").capabilities.share).toBe(true);
   });
 
   it("quick compact creates a session with the digest as a message that gets no reply and may read its files", async () => {

@@ -34,6 +34,9 @@ it("a turn has the same part ids live and from storage: reasoning, text and tool
   const ids = (parts: Part[]) => [...new Set(parts.map((p) => p.id))].sort();
   expect(ids(stored2)).toEqual(ids(liveParts));
   expect(ids(stored2)).toEqual(["call_1", "call_1:result", `${A}:reasoning:0`, `${A}:text:0`]);
+  // Thinking time: only the live read has a clock.
+  expect(liveParts.find((p) => p.type === "thinking" && !p.streaming)).toMatchObject({ durationMs: expect.any(Number) });
+  expect(stored2.find((p) => p.type === "thinking")).not.toHaveProperty("durationMs");
   // The Claude card shape of OpenCode 2's `read` (`path` is `file_path`).
   expect(stored2.find((p) => p.id === "call_1")).toMatchObject({ tool: "Read", input: { file_path: "a.txt" }, status: "done" });
   expect([...liveParts].reverse().find((p) => p.id === "call_1")).toMatchObject({ tool: "Read", input: { file_path: "a.txt" }, status: "done" });
@@ -217,4 +220,9 @@ it("a running foreground shell call of the main session carries shell foreground
   expect(sub.find((p) => p.id === "b")).not.toHaveProperty("shell");
   // The session's other mappers never flag.
   expect(call(new OpenCode2Mapper(), "c", "shell", { command: "sleep 3" })[0]).not.toHaveProperty("shell");
+});
+
+it("a stored user message carries its creation time as user_text.at (GH-1310)", () => {
+  const parts = new OpenCode2Mapper().history([{ id: "msg_u1", type: "user", text: "hi", time: { created: 1_700_000_000_000 } } as OpenCode2Message]);
+  expect(parts).toEqual([{ type: "user_text", id: "msg_u1", text: "hi", images: [], at: 1_700_000_000_000 }]);
 });

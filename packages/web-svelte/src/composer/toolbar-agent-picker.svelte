@@ -15,10 +15,12 @@
     onRetry?: () => void;
     class?: string;
     shortcut?: boolean;
+    /** `/agents` (GH-1310): each new number opens the chooser. */
+    openSeq?: number;
   }
 
   const RETRY = "\0retry";
-  let { agent, agents, onAgent, onRetry, class: className = "shrink-0", shortcut = true }: Props = $props();
+  let { agent, agents, onAgent, onRetry, class: className = "shrink-0", shortcut = true, openSeq }: Props = $props();
   const all = $derived<{ name: string; description?: string }[]>(agents.some((a) => a.name === agent) ? agents : [{ name: agent }, ...agents]);
   const items = $derived([...all.map((a) => ({ value: a.name, label: agentLabel(a.name), description: a.description })), ...(onRetry ? [{ value: RETRY, label: t("app.toolbar.agentRetry") }] : [])]);
 </script>
@@ -31,4 +33,5 @@
   icon={BotIcon}
   {items}
   class={className}
+  {openSeq}
 />

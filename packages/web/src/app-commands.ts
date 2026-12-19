@@ -116,6 +116,10 @@ export type CommandContext = {
   setEffort: (effort: Effort) => void;
   setMode: (mode: PermissionMode) => void;
   rewind: (userMessageId: string) => void;
+  /** Scrolls the transcript to a prompt (`/timeline`, GH-1310); absent where the session is not on screen. */
+  jumpTo?: (promptId: string) => void;
+  /** Forks the session before a prompt (`/fork`, GH-1310); absent outside OpenCode sessions. */
+  forkAt?: (promptId: string) => void;
   stop: () => void;
   /** Opens the Focus page (GH-159). */
   openFocus?: () => void;
@@ -310,6 +314,17 @@ export function appCommands(c: CommandContext): PaletteItem[] {
         t("app.cmd.rewindWhich"),
         [...s.prompts].reverse().map((p) => ({ id: `rewind:${p.id}`, ...grp("app.cmd.groupNewest"), title: firstLine(p.text), run: () => c.rewind(p.id) })),
       ),
+    // `/timeline` (GH-1310): the same prompts as Rewind, a pick scrolls the transcript to it.
+    s &&
+      !s.draft &&
+      c.jumpTo &&
+      s.prompts.length > 0 &&
+      page("session.timeline", t("app.cmd.timeline"), t("app.cmd.timelineWhich"), [...s.prompts].reverse().map((p) => ({ id: `timeline:${p.id}`, ...grp("app.cmd.groupNewest"), title: firstLine(p.text), run: () => c.jumpTo!(p.id) }))),
+    s &&
+      !s.draft &&
+      c.forkAt &&
+      s.prompts.length > 0 &&
+      page("session.fork", t("app.cmd.fork"), t("app.cmd.forkWhich"), [...s.prompts].reverse().map((p) => ({ id: `fork:${p.id}`, ...grp("app.cmd.groupNewest"), title: firstLine(p.text), run: () => c.forkAt!(p.id) }))),
     s?.running && { ...cmd("session.stop", t("app.cmd.sessionStop"), c.stop), keys: "escape" },
     c.runInBackground && cmd("shell.background", t("app.cmd.shellBackground"), c.runInBackground),
     c.openShells && { id: "shells.open", ...grp("app.cmd.groupSession"), keys: specOf("shells.open"), title: t("app.cmd.shells"), description: t("app.cmd.shellsDesc"), run: c.openShells },

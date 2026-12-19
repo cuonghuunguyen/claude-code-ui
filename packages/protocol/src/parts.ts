@@ -89,9 +89,9 @@ export type TodoItem = { content: string; status: "pending" | "in_progress" | "c
 
 /** `parentId` = the subagent part id when the part comes from inside that subagent. */
 export type Part = { parentId?: string } & (
-  | { type: "user_text"; id: string; text: string; images: string[] }
+  | { type: "user_text"; id: string; text: string; images: string[]; /** When it was sent (ms): the transcript or OpenCode message time, else the daemon clock. Absent in older logs. */ at?: number }
   | { type: "assistant_text"; id: string; text: string; streaming: boolean }
-  | { type: "thinking"; id: string; text: string; streaming: boolean }
+  | { type: "thinking"; id: string; text: string; streaming: boolean; /** Thinking time (ms) where the source has a clock: OpenCode 1 part times, live Claude / OpenCode 2 (daemon clock). */ durationMs?: number }
   /**
    * `id` = `toolUseId`; re-emitted on every status change. `editedByUser`: `input` is the user's edit of Claude's input, accepted in the permission panel.
    * `shell` (Bash calls only; GH-440): "foreground" = the CLI registered the call's task in the foreground (task_started

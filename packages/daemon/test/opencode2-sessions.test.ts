@@ -391,6 +391,26 @@ describe("OpenCode 2 sessions", { timeout: TEST_MS }, () => {
     expect(models.slice(1)).toMatchObject([{ value: "fake/m", displayName: "Fake M", group: "fake", supportedEffortLevels: ["low", "high"] }, { value: "fake/n", displayName: "Fake N", group: "fake" }]);
     expect(models[2].supportsEffort).toBeUndefined();
   });
+
+  it("models.list of a folder OpenCode has not loaded yet waits for its models (GH-1309)", { tags: ["regression"] }, async () => {
+    const d = await boot({ env: { FAKE_OPENCODE2_COLD_MODELS: "2" } });
+    const models = (await d.ok({ type: "models.list", cwd: d.project, engine: "opencode" })).models;
+    expect(models[0]).toMatchObject({ value: "default", displayName: "Default (fake Fake M)" });
+    expect(models.map((m: { value: string }) => m.value)).toEqual(["default", "fake/m", "fake/n"]);
+  });
+});
+
+describe("OpenCode 2 models of a folder with no provider", { timeout: TEST_MS }, () => {
+  it("a folder that stays empty after the polls is remembered: the next call does not wait again (GH-1309)", { tags: ["regression"] }, async () => {
+    const d = await boot({ env: { FAKE_OPENCODE2_COLD_MODELS: "100000" } });
+    await d.ok({ type: "models.list", cwd: d.project, engine: "opencode" });
+    const reads = d.requests("GET", "/api/model").length;
+    expect(reads).toBeGreaterThan(5);
+    const t0 = Date.now();
+    await d.ok({ type: "models.list", cwd: d.project, engine: "opencode" });
+    expect(Date.now() - t0).toBeLessThan(2000);
+    expect(d.requests("GET", "/api/model")).toHaveLength(reads);
+  });
 });
 
 describe("OpenCode 2 sessions: list and restore", { timeout: TEST_MS }, () => {
@@ -965,6 +985,31 @@ describe("OpenCode 2 sessions: rename, archive, delete and Aside", { timeout: TE
     expect((await d.ok({ type: "session.list" })).sessions.map((s: any) => s.id)).toEqual(["ses_own"]);
   });
 
+  it("session.fork at a prompt makes a listed session before it, sending OpenCode 2's before", async () => {
+    const d = await owned([msg("msg_u1", "user"), msg("msg_a1", "assistant", done), msg("msg_u2", "user"), msg("msg_a2", "assistant", done)]);
+    await d.ok({ type: "session.subscribe", sessionId: "ses_own", sinceSeq: 0 });
+    const r = await d.ok({ type: "session.fork", sessionId: "ses_own", messageId: "msg_u2" });
+    expect(r.session.id).not.toBe("ses_own");
+    expect(d.requests("POST", "/api/session/ses_own/fork").at(-1)!.body).toMatchObject({ before: "msg_u2" });
+    expect(d.recorded()[r.session.id]).toBe(2);
+    expect((await d.ok({ type: "session.list" })).sessions.map((s: any) => s.id)).toContain(r.session.id);
+  });
+
+  it("session.share on OpenCode 2 is share_unsupported and its session has no share capability", async () => {
+    const d = await owned([msg("msg_u1", "user")]);
+    expect(await d.request({ type: "session.share", sessionId: "ses_own", on: true })).toMatchObject({ type: "error", code: "share_unsupported" });
+    expect((await d.ok({ type: "session.list" })).sessions.find((x: any) => x.id === "ses_own").capabilities.share).toBeFalsy();
+  });
+
+  it("session.fork without a message cuts like an Aside: before an unfinished assistant step; a session without messages cannot be forked (GH-1310)", async () => {
+    const d = await owned([msg("msg_u1", "user"), msg("msg_a1", "assistant", done), msg("msg_u2", "user"), msg("msg_a2", "assistant", { time: { created: 1 } })]);
+    await d.ok({ type: "session.subscribe", sessionId: "ses_own", sinceSeq: 0 });
+    await d.ok({ type: "session.fork", sessionId: "ses_own" });
+    expect(d.requests("POST", "/api/session/ses_own/fork").at(-1)!.body).toMatchObject({ before: "msg_a2" });
+    const empty = await owned([]);
+    expect(await empty.request({ type: "session.fork", sessionId: "ses_own" })).toMatchObject({ type: "error", code: "fork_unavailable" });
+  });
+
   it("a Fork run's fork is hidden from the list, restores under its call with its assistant steps only, and is deleted with its parent", async () => {
     const call = { type: "tool", id: "call_fork", name: "claude-ui-ownxxxxxxx_fork", state: { status: "completed", input: { description: "probe fork", prompt: "count" }, content: [{ type: "text", text: "fork answer" }] }, time: { ran: 2, completed: 3 } };
     const parent = [msg("msg_u1", "user"), msg("msg_a1", "assistant", { ...done, content: [call] })];
@@ -1186,6 +1231,7 @@ describe("OpenCode 2 sessions: rewind, /undo, /redo, /compact, bash mode and que
     expect(names).toEqual(expect.arrayContaining(["compact", "undo", "redo"]));
     // An open session's slash menu reads its `commands` part.
     expect(s.find("commands")?.commands.map((c) => c.name)).toEqual(expect.arrayContaining(["compact", "undo", "redo"]));
+    expect(s.find("commands")?.commands.find((c) => c.name === "compact")?.aliases).toContain("summarize");
     expect(await s.prompt("/undo")).toMatchObject({ local: true, draft: { text: "three", images: [] } });
     expect(await s.prompt("/undo")).toMatchObject({ local: true, draft: { text: "two" } });
     expect(stages(d)).toEqual([{ messageID: "msg_u3", files: false }, { messageID: "msg_u2", files: true }]);

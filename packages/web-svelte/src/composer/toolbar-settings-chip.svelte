@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { AgentInfo, Effort, ModelInfo, PermissionMode } from "@claude-ui/protocol";
-  import type { Snippet } from "svelte";
+  import { untrack, type Snippet } from "svelte";
   import { DEFAULT_AGENT, GHOST, agentLabel, shortModel } from "@web/toolbar-logic.ts";
   import { EFFORT_LABEL } from "@web/toolbar-options.ts";
   import { t } from "@/lib/runes/i18n.svelte";
@@ -31,9 +31,11 @@
     onAgent?: (a: string) => void;
     agentsFailed?: boolean;
     onRetryAgents?: () => void;
+    /** `/models`, `/variants`, `/agents` (GH-1310): each new number opens the popup that stacks the choosers. */
+    openSeq?: number;
   }
 
-  let { modelFooter, models, model, mode, modes, onMode, onModel, onEffort, efforts, effort, modelItems, showAgents, agent = DEFAULT_AGENT, agentList = [], onAgent, agentsFailed, onRetryAgents }: Props = $props();
+  let { modelFooter, models, model, mode, modes, onMode, onModel, onEffort, efforts, effort, modelItems, showAgents, agent = DEFAULT_AGENT, agentList = [], onAgent, agentsFailed, onRetryAgents, openSeq }: Props = $props();
   const Mode = $derived(MODE_LABEL[mode].Icon);
   const name = $derived(models.find((m) => m.value === model)?.displayName ?? model);
   const visible = $derived(`${showAgents ? `${agentLabel(agent)} · ` : ""}${t(MODE_LABEL[mode].short)} · ${shortModel(name)}`);
@@ -41,10 +43,16 @@
   const label = $derived(
     `${t("app.toolbar.sessionSettingsLabel", { visible, mode: t(MODE_LABEL[mode].label), model: name })}${efforts.length ? t("app.toolbar.sessionSettingsEffort", { effort: t(EFFORT_LABEL[effort]) }) : ""}${showAgents ? t("app.toolbar.sessionSettingsAgent", { agent: agentLabel(agent) }) : ""}`,
   );
+  let open = $state(false);
+  // Only a request that arrives after this mounted opens it: a chooser that mounts again (model change, layout switch) must not open by itself.
+  let seen = untrack(() => openSeq);
+  $effect(() => {
+    if (openSeq !== undefined && openSeq !== seen) untrack(() => ((seen = openSeq), (open = true)));
+  });
   const wide = "w-full max-w-none justify-start max-sm:h-11!";
 </script>
 
-<Popover>
+<Popover bind:open>
   <PopoverTrigger aria-label={label} title={label} data-testid="session-settings" class="{GHOST} flex min-w-0 shrink items-center">
     <Mode aria-hidden="true" class="size-4 shrink-0" />
     <span class="truncate">{visible}</span>

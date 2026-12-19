@@ -1,8 +1,8 @@
 // Commands slice: the command list, palette, shortcuts, prefix key, quick open, find in files, config dialogs, plan meter (App.tsx App(): 368-395, 528, 640, 720-727, 1591-1599, 2037-2042, 2955-2990, 3379-3392, 3428-3430, 3482-3520, 3585-3776, 3805-3860).
-import { LOCAL_SIDE, capabilitiesOf, engineOf, quickCompactOf, type FsGrepResult, type FsReplaceResult, type McpListResult, type PermissionMode, type PlanUsage, type SlashCommand } from "@claude-ui/protocol";
+import { LOCAL_SIDE, capabilitiesOf, engineOf, quickCompactOf, type FsGrepResult, type FsReplaceResult, type McpListResult, type PermissionMode, type PlanUsage, type SessionForkResult, type SessionShareResult, type SlashCommand } from "@claude-ui/protocol";
 import { appCommands, shortcutFor } from "@web/app-commands.ts";
 import { askCommitBox } from "@web/commit-ask.ts";
-import { choose, dialogArg, dialogOf, withDialogCommands, type DialogName } from "@web/commands.ts";
+import { choose, dialogArg, dialogOf, sessionCwd, withDialogCommands, type DialogName } from "@web/commands.ts";
 import { fileMention } from "@web/files.ts";
 import { selectionQuery } from "@web/find-in-files.ts";
 import { isImeKey } from "@web/ime.ts";
@@ -20,14 +20,19 @@ import { GLOBAL_ROW } from "@web/plan-meter-logic.ts";
 import { accountScopeOf, overridesOf, overridesRequest } from "@web/project-settings.ts";
 import { offer } from "@web/recommendations.ts";
 import { foregroundShells } from "@web/status-totals.ts";
-import { resumeSearchText, projectOf } from "@web/sessions.ts";
+import { displayTitle, resumeSearchText, projectOf } from "@web/sessions.ts";
 import { OPEN_SETTINGS_EVENT, saveGroup as saveSettingsGroup } from "@web/settings-group.ts";
 import { matchesKey } from "@web/shortcuts.ts";
 import { loadSignalOnly, saveSignalOnly } from "@web/signal.ts";
 import { isSession, nextSplit } from "@web/split.ts";
-import { shownState, timeline } from "@web/store.ts";
+import { promptDraft, shownState, timeline } from "@web/store.ts";
+import { saveDraft, saveDraftImages } from "@web/drafts.ts";
 import { FOCUS_TAB, NEW_TAB, closeTargets, projectName } from "@web/tabs.ts";
 import { modesOf } from "@web/toolbar-logic.ts";
+import { toggleThinking } from "@web/thinking.ts";
+import { toggleTimestamps } from "@web/timestamps.ts";
+import { downloadText } from "@web/download.ts";
+import { exportFileName, transcriptMarkdown } from "@web/transcript-export.ts";
 import { canSplit } from "@web/workspace-layout.ts";
 import { checkError } from "@web/update.ts";
 import type { FindQuery, FindReplace } from "@/files/find-in-files.types.ts";
@@ -55,6 +60,7 @@ export function createCmds(app: App): CmdsSlice {
   let mcp = $state.raw<CmdsSlice["mcp"]>();
   let skillsDialog = $state.raw<CmdsSlice["skillsDialog"]>();
   let shellsDialog = $state.raw<CmdsSlice["shellsDialog"]>();
+  let statusDialog = $state.raw<CmdsSlice["statusDialog"]>();
   let plugins = $state.raw<CmdsSlice["plugins"]>();
   let settingsOpen = $state.raw(false);
   let addonsOpen = $state.raw(false);
@@ -185,7 +191,107 @@ export function createCmds(app: App): CmdsSlice {
     resumeSearch = { text: resumeSearchText(name, arg), seq: (resumeSearch?.seq ?? 0) + 1 };
   }
   const openAddons = () => (addonsOpen = true);
-  const openDialog = (d: DialogName, arg?: string) => (d === "mcp" ? openMcp() : d === "plugins" ? openPlugins() : d === "addons" ? openAddons() : d === "resume" ? openResume(arg) : d === "shells" ? openShells() : openSkills());
+  /** `/rename` (GH-1310): with a title it renames at once, alone it edits the name inline (tab from 768px, the sidebar row in the drawer below). */
+  function renameSession(sessionId: string, arg?: string) {
+    const title = arg?.trim().slice(0, 200);
+    if (title) return app.actions.renamed(sessionId, title);
+    if (app.ui.wide(768)) return app.actions.sessionAction("tab")(sessionId, "rename");
+    app.ui.drawer = true;
+    app.actions.sessionAction("list")(sessionId, "rename");
+  }
+  /** Every older page of the session loads first (a capped loop), so the transcript is whole. */
+  async function fullView(sessionId: string) {
+    for (let i = 0; i < 500 && app.conn.follows.views()[sessionId]?.older; i++) await app.conn.follows.loadOlder(sessionId);
+    return app.conn.follows.views()[sessionId];
+  }
+  /** `/copy` puts the Markdown transcript on the clipboard; `/export` downloads it as a file. */
+  async function transcriptCommand(sessionId: string, what: "copy" | "export") {
+    const v = await fullView(sessionId);
+    if (!v) return;
+    const title = displayTitle(app.conn.titles[sessionId] ?? app.conn.list.find((x) => x.id === sessionId)?.title ?? "");
+    const md = transcriptMarkdown(title, timeline(v));
+    if (what === "copy") return app.ui.copyText(md, "transcript");
+    const name = exportFileName(title, sessionId);
+    downloadText(name, md, "text/markdown");
+    setToast(t("app.main.exported", { name }));
+  }
+  /** `/share` turns OpenCode's share link on (copied, with an Open action) or off (`/unshare`). */
+  async function shareSession(sessionId: string, on: boolean) {
+    try {
+      const r = await client().request<SessionShareResult>({ type: "session.share", sessionId, on });
+      if (!on || !r.url) return setToast(t("app.share.stopped"));
+      const url = r.url;
+      const action = { label: t("app.share.open"), onClick: () => void window.open(url, "_blank", "noopener") };
+      const shown = (key: "app.share.copied" | "app.share.link") => setToast({ message: t(key, { url }), action });
+      if (!navigator.clipboard) return shown("app.share.link");
+      navigator.clipboard.writeText(url).then(() => shown("app.share.copied"), () => shown("app.share.link"));
+    } catch (e) {
+      setToast(t("app.share.failed", { message: (e as Error).message }));
+    }
+  }
+  /** `/fork`: a new session of the history before the prompt, opened with that prompt in its box. */
+  async function forkSession(sessionId: string, promptId: string) {
+    const view = app.conn.views[sessionId];
+    const draft = view && promptDraft(view, promptId);
+    try {
+      const r = await client().request<SessionForkResult>({ type: "session.fork", sessionId, messageId: promptId });
+      if (draft) (saveDraft(r.session.id, draft.text), saveDraftImages(r.session.id, draft.images));
+      app.conn.infos = { ...app.conn.infos, [r.session.id]: r.session };
+      await app.conn.refreshList();
+      app.ws.open(r.session.id);
+    } catch (e) {
+      setToast(t("app.fork.failed", { message: (e as Error).message }));
+    }
+  }
+  /** A palette page by id (`/timeline`, `/fork`): the palette opens on it. */
+  function openPalettePage(id: string) {
+    paletteOpener = document.activeElement;
+    palette = { start: id };
+  }
+  /** `/diff`: the Changes panel when panels exist, else the Changes viewer (the palette's Changes rows). */
+  const showChanges = () => (app.panels.panelHost ? (app.panels.inSight("changes") ? undefined : app.panels.reveal("changes")) : app.panels.openViewer({ kind: "changes" }));
+  /** The web app's own commands (OpenCode sessions, GH-1310); `/models`, `/variants` and `/agents` open the toolbar chooser in the prompt box and never get here. */
+  function openSessionCommand(d: DialogName, arg: string | undefined, sessionId: string | undefined) {
+    const sid = sessionId ?? projectSession();
+    switch (d) {
+      case "connect":
+        return openSettingsGroup("engines");
+      case "copy":
+      case "export":
+        return void (sid && transcriptCommand(sid, d));
+      case "status": {
+        const cwd = sid ? sessionCwd(sid, app.conn.list, app.conn.infos) : undefined;
+        if (!sid || !cwd) return setToast(t("app.status.noSession"));
+        statusDialog = { open: true, cwd, sessionId: sid };
+        return;
+      }
+      case "share":
+      case "unshare":
+        return void (sid && shareSession(sid, d === "share"));
+      case "timestamps":
+        return setToast(t(toggleTimestamps() ? "app.slash.timestampsShown" : "app.slash.timestampsHidden"));
+      case "fork":
+        return openPalettePage("session.fork");
+      case "themes":
+        return openSettingsGroup("appearance");
+      case "rename":
+        return void (sid && renameSession(sid, arg));
+      case "timeline":
+        return openPalettePage("session.timeline");
+      case "thinking":
+        return setToast(t(toggleThinking() === "show" ? "app.slash.thinkingShown" : "app.slash.thinkingHidden"));
+      case "diff":
+        return showChanges();
+      case "open":
+        return canQuickOpen ? showQuickOpen() : undefined;
+      case "terminal":
+        return app.term.toggleTerminal();
+      default:
+        return undefined;
+    }
+  }
+  const openDialog = (d: DialogName, arg?: string, sessionId?: string) =>
+    d === "mcp" ? openMcp() : d === "plugins" ? openPlugins() : d === "addons" ? openAddons() : d === "resume" ? openResume(arg) : d === "shells" ? openShells() : d === "skills" ? openSkills() : openSessionCommand(d, arg, sessionId);
   // The dialog lists the commands of its session (none on the new-session tab), plus the ones the web app handles itself.
   const dialogSession = $derived(skillsDialog?.sessionId ? app.conn.views[skillsDialog.sessionId] : undefined);
   const skillsCommands = $derived<SlashCommand[]>(dialogSession?.commands.length ? withDialogCommands(dialogSession.commands) : []);
@@ -397,6 +503,8 @@ export function createCmds(app: App): CmdsSlice {
       setEffort: (effort) => (draftShown ? (send.pick = { ...send.pick, effort, engine: send.draftEngine }) : void send.configure({ type: "session.setEffort", sessionId: shown!.id, effort })),
       setMode: (mode) => (draftShown ? (send.pick = { ...send.pick, mode }) : void send.configure({ type: "session.setPermissionMode", sessionId: shown!.id, mode: mode as PermissionMode })),
       rewind: (id) => ((send.rewindTo = id), pn.showSession()),
+      forkAt: shown && ownerOnScreen && !draftShown && engineOf(shown) === "opencode" ? (id) => void forkSession(shown.id, id) : undefined,
+      jumpTo: shown && ownerOnScreen && !draftShown ? (id) => ((send.revealHit = { sessionId: shown.id, hit: { messageId: id, role: "user", snippet: "" }, query: "" }), pn.showSession()) : undefined,
       stop: () => void client().request({ type: "session.interrupt", sessionId: shown!.id }).catch((e: Error) => setError(e.message)),
       openFocus: () => ws.open(FOCUS_TAB),
       focusNotifications: alerts.cards.length ? () => (alerts.cardFocus += 1) : undefined,
@@ -555,6 +663,12 @@ export function createCmds(app: App): CmdsSlice {
     },
     set skillsDialog(v) {
       skillsDialog = v;
+    },
+    get statusDialog() {
+      return statusDialog;
+    },
+    set statusDialog(v) {
+      statusDialog = v;
     },
     get shellsDialog() {
       return shellsDialog;

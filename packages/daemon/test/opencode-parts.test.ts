@@ -10,7 +10,7 @@ const history = JSON.parse(readFileSync(new URL("./fixtures/opencode/history.jso
 describe("openCodeParts", () => {
   it("maps a user message to one user_text with the message id, text, reasoning and tool parts with Claude card names; skips the other part types", () => {
     expect(openCodeParts(history)).toEqual([
-      { type: "user_text", id: "msg_u1", text: "list the files", images: [] },
+      { type: "user_text", id: "msg_u1", text: "list the files", images: [], at: 1 },
       { type: "thinking", id: "prt_a1", text: "I should run ls", streaming: false },
       { type: "tool_call", id: "call_1", toolUseId: "call_1", tool: "Bash", input: { command: "ls" }, status: "done", startedAt: 1, endedAt: 2 },
       { type: "tool_result", id: "call_1:result", toolUseId: "call_1", output: "a.txt\nb.txt", isError: false },
@@ -54,6 +54,12 @@ describe("OpenCodeMapper (live)", () => {
     m.message({ id: "msg_a", role: "assistant" });
     return m;
   };
+
+  it("a reasoning part carries its duration once it has ended (start to end time)", () => {
+    const m = ready();
+    expect(m.part({ id: "prt_r", messageID: "msg_a", type: "reasoning", text: "", time: { start: 1000 } })).toEqual([{ type: "thinking", id: "prt_r", text: "", streaming: true }]);
+    expect(m.part({ id: "prt_r", messageID: "msg_a", type: "reasoning", text: "hm", time: { start: 1000, end: 5000 } })).toEqual([{ type: "thinking", id: "prt_r", text: "hm", streaming: false, durationMs: 4000 }]);
+  });
 
   it("a text part streams: deltas extend it, its end time finishes it", () => {
     const m = ready();

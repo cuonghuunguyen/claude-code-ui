@@ -223,7 +223,8 @@ describe("management tools", () => {
     await call("session_archive", { sessionId: "a", archived: true });
     expect(owner.archive).toHaveBeenCalledWith("a", FULL, true);
     expect(await call("session_fork", { sessionId: "a" })).toEqual({ sessionId: "forked-1" });
-    expect(links["forked-1"]).toEqual({ assistantId: ME });
+    // The fork starts with its source's settings (as session.fork does) and is linked to the Assistant.
+    expect(links["forked-1"]).toEqual({ assistantId: ME, model: "sonnet", permissionMode: "default", effort: "high" });
   });
   it("delete refuses a running session and deletes an idle one", async () => {
     const { call } = setup({ sessions: { ...target("a", FULL, "running"), ...target("b", FULL) } });

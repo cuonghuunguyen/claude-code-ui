@@ -28,6 +28,7 @@ export const PROOFS: Record<Feature, Proof> = {
   agents: { check: CHECKS.agents },
   effort: { check: CHECKS.effort },
   contextUsage: { check: CHECKS.contextUsage },
+  share: { flagOnly: "Sharing is a catalogue call to OpenCode's share service, not a Session behaviour." },
   aside: { flagOnly: "The Aside is a forked Session the daemon opens (aside.open, the catalogue's forkForAside), not a call of the running EngineSession." },
   planMeter: { flagOnly: "Plan usage is read per Claude account by the daemon (plan-usage.ts), not by a Session." },
   account: { flagOnly: "The account is a daemon setting chosen when a query starts, not a Session behaviour." },

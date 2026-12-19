@@ -104,7 +104,7 @@ describe("adapter on recorded tool session", () => {
       const finals = last("thinking");
       expect(finals).toHaveLength(2);
       expect(thinking.filter((p) => p.id === finals[0]!.id).length).toBeGreaterThan(2);
-      expect(finals[0]).toMatchObject({ streaming: false, text: expect.stringContaining("parallel") });
+      expect(finals[0]).toMatchObject({ streaming: false, text: expect.stringContaining("parallel"), durationMs: expect.any(Number) });
     }
     {
       const calls = parts.filter((p) => p.type === "tool_call");
@@ -135,7 +135,11 @@ describe("adapter on recorded tool session", () => {
       const final = (ps: Part[]) =>
         [...new Map(ps.filter((p) => ["thinking", "tool_call", "tool_result"].includes(p.type)).map((p) => [p.id, p])).values()]
           .sort((a, b) => a.id.localeCompare(b.id));
-      expect(final(run(messages.filter((m) => m.type !== "stream_event")))).toEqual(final(parts));
+      // Thinking time comes from the stream clock: history has none.
+      const noClock = (ps: Part[]) => ps.map((p) => (p.type === "thinking" ? { ...p, durationMs: undefined } : p));
+      const history = final(run(messages.filter((m) => m.type !== "stream_event")));
+      expect(history.filter((p) => p.type === "thinking").every((p) => !("durationMs" in p))).toBe(true);
+      expect(noClock(history)).toEqual(noClock(final(parts)));
     }
     {
       expect(parts.filter((p) => p.type === "raw")).toEqual([]);
@@ -1250,4 +1254,14 @@ describe("background inline task (GH-1075)", () => {
     adapter.convert({ ...placeholderMsg, message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_bg", content: [{ type: "text", text: JSON.stringify(final) }] }] } } as never);
     expect(adapter.endInline()).toEqual([]);
   });
+});
+
+it("a user message of the transcript carries its timestamp as at; a live one carries none (GH-1310)", () => {
+  const stamp = "2026-10-05T10:00:00.000Z";
+  const parts = run([
+    { type: "user", parent_tool_use_id: null, timestamp: stamp, message: { role: "user", content: "hello" } },
+    { type: "user", parent_tool_use_id: null, timestamp: stamp, message: { role: "user", content: [{ type: "text", text: "with blocks" }] } },
+    { type: "user", parent_tool_use_id: null, message: { role: "user", content: "live" } },
+  ]).filter((p) => p.type === "user_text") as { text: string; at?: number }[];
+  expect(parts.map((p) => [p.text, p.at])).toEqual([["hello", Date.parse(stamp)], ["with blocks", Date.parse(stamp)], ["live", undefined]]);
 });

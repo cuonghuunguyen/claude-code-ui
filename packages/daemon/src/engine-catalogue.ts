@@ -79,7 +79,9 @@ export interface EngineCatalogue {
   /** A fork of the session for an Aside, or the reason there is none. Throws when the fork failed. */
   forkForAside(owner: Session, title: string): Promise<{ id: string } | { unavailable: string }>;
   /** A fork of the whole session as a new session (the Assistant's session_fork); absent = the Engine cannot. Throws when the fork failed. */
-  fork?(owner: Session, title?: string): Promise<{ id: string } | { unavailable: string }>;
+  /** Share link on (the URL; an existing one is reused) or off (undefined). Absent = the Engine cannot. Throws OpenCode's message on a failure. */
+  share?(id: string, cwd: string, on: boolean): Promise<string | undefined>;
+  fork?(owner: Session, opts?: { title?: string; /** A user message id: the fork holds the history before it (OpenCode only). */ before?: string }): Promise<{ id: string } | { unavailable: string }>;
   /** Quick compact (docs/spec.md "Quick compact"): a new session whose first message is the digest of `source`, or, when the Engine has `quickCompactInPlace`, the digest written into `source` itself (the returned `id` is `source.id`; OpenCode 1 makes a new session with `fallback` when its database does not match); the reason there is none otherwise. Throws when it failed; `code: "quick_compact_busy"` for a refusal with a reason. */
   quickCompact(source: Session, opts?: { inPlaceOnly?: boolean }): Promise<{ id: string; tokens: number; summarised: boolean; /** In place was not possible on this install: why (a new session was made). */ fallback?: string } | { unavailable: string }>;
   /** Cold cache (docs/spec.md "Quick compact" › "Cold cache"): the prompt cache lifetime of the session's account (ms) and the window its quick compact digests for; undefined = no offer for this session (no in-place compact, or a provider whose cache is not known). */

@@ -109,6 +109,8 @@ const READY_KEPT = 500;
 
 export class OpenCodeMapper {
   private readonly roles = new Map<string, "user" | "assistant">();
+  /** When each user message was created (its `info.time.created`), for `user_text.at`. */
+  private readonly userTimes = new Map<string, number>();
   /** Parts whose message role is not known yet (a part before its message.updated). */
   private readonly early = new Map<string, OpenCodePart[]>();
   private readonly userParts = new Map<string, Map<string, OpenCodePart>>();
@@ -237,6 +239,7 @@ export class OpenCodeMapper {
 
   message(info: OpenCodeMessage["info"], live = true): Part[] {
     this.roles.set(info.id, info.role);
+    if (info.role === "user" && info.time?.created !== undefined) this.userTimes.set(info.id, info.time.created);
     if (info.role === "assistant" && info.parentID && info.summary === true) this.summaries.set(info.id, info.parentID);
     const early = this.early.get(info.id);
     this.early.delete(info.id);
@@ -265,7 +268,7 @@ export class OpenCodeMapper {
       if (!p.text && !streaming) return [];
       // The call id of a child session's text is kept here too: a delta carries it, or the streaming reply shows outside the card.
       const parentId = this.parentOf(p.sessionID);
-      const part = { type: p.type === "text" ? ("assistant_text" as const) : ("thinking" as const), id: p.id, text: p.text ?? "", streaming, ...(parentId && { parentId }) };
+      const part = { type: p.type === "text" ? ("assistant_text" as const) : ("thinking" as const), id: p.id, text: p.text ?? "", streaming, ...(parentId && { parentId }), ...(p.type === "reasoning" && p.time?.start && p.time.end && { durationMs: p.time.end - p.time.start }) };
       this.texts.set(p.id, part);
       return [part];
     }
@@ -297,7 +300,8 @@ export class OpenCodeMapper {
     const all = [...parts.values()];
     const text = all.filter((x) => x.type === "text" && !x.synthetic && !x.ignored).map((x) => x.text ?? "").join("\n");
     const images = all.filter((x) => x.type === "file" && x.mime?.startsWith("image/") && x.url).map((x) => x.url!);
-    return text || images.length ? [{ type: "user_text", id, text, images }] : [];
+    const at = this.userTimes.get(id);
+    return text || images.length ? [{ type: "user_text", id, text, images, ...(at !== undefined && { at }) }] : [];
   }
 
   /** The relay of Bash call `callId` registered: while the call runs it can be moved. Any session's call (the event may come before its part). */

@@ -223,6 +223,19 @@ export function createOpenCode2Catalogue(ctx: CatalogueContext, o: OpenCode2Cata
     return ctx.track(Session.restore(id, cwd, history as never, sessionOpts({ model, permissionMode, effort })));
   }
 
+  /** `/fork` (GH-1310): a copy of the history before `before` (all without), titled like OpenCode titles it. */
+  async function forkAtMessage(owner: Session, opts?: { title?: string; before?: string }): Promise<{ id: string } | { unavailable: string }> {
+    const client = await server.client();
+    // Without a message: the cut of an Aside (before a running step, or a rewind's revert point), never a copy of an unfinished turn.
+    const cut = opts?.before ? { before: opts.before } : await forkCut(client, owner.id);
+    if (!cut) return { unavailable: "The session has no messages to fork yet" };
+    const row = await client.session.fork({ sessionID: owner.id, ...cut });
+    meta.set(row.id, { cwd: owner.cwd, title: opts?.title ?? row.title ?? "New session" });
+    if (opts?.title) await client.session.update({ sessionID: row.id, title: opts.title });
+    o.record?.(row.id);
+    return { id: row.id };
+  }
+
   async function forkForAside(owner: Session, title: string): Promise<{ id: string } | { unavailable: string }> {
     const client = await server.client();
     const cut = await forkCut(client, owner.id);
@@ -351,6 +364,7 @@ export function createOpenCode2Catalogue(ctx: CatalogueContext, o: OpenCode2Cata
         ctx.saveSettings(() => settings.delete(forks));
       }
     },
+    fork: (owner, opts) => forkAtMessage(owner, opts).catch((err) => Promise.reject(failure(err))),
     forkForAside: (owner, title) => forkForAside(owner, title).catch((err) => Promise.reject(failure(err))),
     quickCompact: (source) => quickCompact(source).catch((err) => Promise.reject(failure(err))),
     commands: (cwd) => engine.commands(cwd),

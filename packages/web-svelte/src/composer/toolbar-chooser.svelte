@@ -1,5 +1,5 @@
 <script lang="ts" generics="T extends string">
-  import type { Component, Snippet } from "svelte";
+  import { untrack, type Component, type Snippet } from "svelte";
   import { GHOST, runs } from "@web/toolbar-logic.ts";
   import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
   import type { ChooserItem } from "./toolbar.types.ts";
@@ -15,14 +15,21 @@
     class?: string;
     /** Below the groups, not an option (GH-679: the model picker's link to the providers); gets a function that closes the popup. */
     footer?: Snippet<[() => void]>;
+    /** A slash command (/models, /variants, /agents; GH-1310) asks the popup to open: each new number opens it. */
+    openSeq?: number;
   }
 
-  let { label, value, items, onChange, icon: Icon, testId, class: className = "", footer }: Props = $props();
+  let { label, value, items, onChange, icon: Icon, testId, class: className = "", footer, openSeq }: Props = $props();
   const current = $derived(items.find((i) => i.value === value));
   // The name starts with the visible text (WCAG 2.5.3 Label in Name), then says what the control sets.
   const visible = $derived(current?.label ?? value);
   let open = $state(false);
   const close = () => (open = false);
+  // Only a request that arrives after this mounted opens it: a chooser that mounts again (model change, layout switch) must not open by itself.
+  let seen = untrack(() => openSeq);
+  $effect(() => {
+    if (openSeq !== undefined && openSeq !== seen) untrack(() => ((seen = openSeq), (open = true)));
+  });
   const groups = $derived(runs(items));
 </script>
 

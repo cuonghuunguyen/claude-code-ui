@@ -606,6 +606,34 @@ it("Signal only is a per-browser switch in the Timeline group, off by default, t
   expect(q("settings-signal-only")!.getAttribute("aria-checked")).toBe("false");
 });
 
+it("Show timestamps is a per-browser switch in the Timeline group, off by default, that saves at once and sends no settings.set (GH-1310)", async () => {
+  localStorage.clear();
+  const { q, calls } = await render({ group: "timeline" });
+  const sw = q("settings-show-timestamps")!;
+  expect(sw.getAttribute("role")).toBe("switch");
+  expect(sw.getAttribute("aria-checked")).toBe("false");
+  sw.click(); await settle();
+  expect(sw.getAttribute("aria-checked")).toBe("true");
+  expect(localStorage.getItem("claude-ui.timestamps")).toBe("show");
+  expect(calls.some((c) => c.type === "settings.set")).toBe(false);
+  sw.click(); await settle();
+  expect(localStorage.getItem("claude-ui.timestamps")).toBeNull();
+});
+
+it("Show thinking is a per-browser switch in the Timeline group, on by default, that saves at once and sends no settings.set (GH-1311)", async () => {
+  localStorage.clear();
+  const { q, calls } = await render({ group: "timeline" });
+  const sw = q("settings-show-thinking")!;
+  expect(sw.getAttribute("role")).toBe("switch");
+  expect(sw.getAttribute("aria-checked")).toBe("true");
+  sw.click(); await settle();
+  expect(sw.getAttribute("aria-checked")).toBe("false");
+  expect(localStorage.getItem("claude-ui.thinking")).toBe("hide");
+  expect(calls.some((c) => c.type === "settings.set")).toBe(false);
+  sw.click(); await settle();
+  expect(localStorage.getItem("claude-ui.thinking")).toBeNull();
+});
+
 it("the Signal only key hint is the live binding of signal.toggle and follows a rebinding", async () => {
   localStorage.clear();
   resetAll();

@@ -10,7 +10,7 @@ export type Question = { question: string; header: string; options: { label: str
 export type Part = { parentId?: string } & (
   | { type: "user_text"; id: string; text: string; images: string[] }
   | { type: "assistant_text"; id: string; text: string; streaming: boolean }
-  | { type: "thinking"; id: string; text: string; streaming: boolean }
+  | { type: "thinking"; id: string; text: string; streaming: boolean; durationMs?: number }
   /** `id` = `toolUseId`; sent again on every status change. */
   | { type: "tool_call"; id: string; toolUseId: string; tool: string; input: unknown; status: ToolStatus; editedByUser?: boolean; shell?: "foreground" | "background"; startedAt?: number; endedAt?: number; exitCode?: number }
   /** `id` = `<toolUseId>:result`. */

@@ -166,6 +166,28 @@ it("rewind lists prompts newest first; hidden while a turn runs, when Stop shows
   expect(running.find((i) => i.id === "session.stop")?.keys).toBe("escape");
 });
 
+it("Jump to message lists prompts newest first and jumps to the picked one; absent without jumpTo (GH-1310)", () => {
+  const jumpTo = vi.fn();
+  const page = appCommands(ctx({ jumpTo })).find((i) => i.id === "session.timeline")!;
+  const rows = "page" in page ? page.page.items : [];
+  expect(rows.map((i) => i.title)).toEqual(["second", "first"]);
+  const second = rows[0]!;
+  "run" in second && second.run();
+  expect(jumpTo).toHaveBeenCalledWith(expect.any(String));
+  expect(appCommands(ctx()).some((i) => i.id === "session.timeline")).toBe(false);
+});
+
+it("Fork from message is offered only with forkAt and forks the picked prompt (GH-1310)", () => {
+  const forkAt = vi.fn();
+  const page = appCommands(ctx({ forkAt })).find((i) => i.id === "session.fork")!;
+  const rows = "page" in page ? page.page.items : [];
+  expect(rows.map((i) => i.title)).toEqual(["second", "first"]);
+  const first = rows[1]!;
+  "run" in first && first.run();
+  expect(forkAt).toHaveBeenCalledOnce();
+  expect(appCommands(ctx()).some((i) => i.id === "session.fork")).toBe(false);
+});
+
 it("without a shown session only the app-level commands remain", () => {
   const items = appCommands(ctx({ session: undefined, panels: false, canQuickOpen: false, tabs: ["new"], activeId: "new", sessions: [] }));
   expect(items.map((i) => i.id)).toEqual(["session.new", "file.openPath", "tab.close", "tab.goto1", "tab.gotoLast", "shortcuts.open", "settings.open", "guide.start", "tips.reset", "sidebar.toggle", "signal.toggle", "layout.reset"]);
