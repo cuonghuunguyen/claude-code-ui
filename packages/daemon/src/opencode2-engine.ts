@@ -120,6 +120,8 @@ const LOCAL_NAMES = [...LOCAL_COMMANDS.map((c) => c.name), ...CLEAR_ALIASES, "su
 const AGENT_POLL_MS = 250;
 /** How many times a model list is read again while OpenCode has not loaded the folder (2.6.4 lists no model and no default then, ~0.3 s): 5 s at AGENT_POLL_MS. */
 const MODEL_POLLS = 20;
+/** How long a model list that stayed empty after MODEL_POLLS is remembered (a provider change drops it sooner). */
+const EMPTY_MODELS_MS = 30_000;
 const SETTLE_MS = 500;
 /** The longest wait for a folder to list again after a location reload. */
 const RELOAD_SETTLE_MS = 5_000;
@@ -2491,8 +2493,9 @@ class OpenCode2EngineImpl implements Engine {
         }
       })();
       this.modelLists.set(key, (hit = read));
-      // A failure, or a list that stayed empty, is read again next time.
-      read.then((m) => m.list.length || (this.modelLists.get(key) === read && this.modelLists.delete(key)), () => this.modelLists.get(key) === read && this.modelLists.delete(key));
+      const forget = () => this.modelLists.get(key) === read && this.modelLists.delete(key);
+      // A failure is read again next time. A list that stayed empty after the polls is kept for EMPTY_MODELS_MS (every call would wait the polls again), then read again.
+      read.then((m) => m.list.length || void setTimeout(forget, EMPTY_MODELS_MS).unref(), forget);
     }
     return hit;
   }

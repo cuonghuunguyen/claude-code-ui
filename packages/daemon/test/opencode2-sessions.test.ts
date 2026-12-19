@@ -400,6 +400,19 @@ describe("OpenCode 2 sessions", { timeout: TEST_MS }, () => {
   });
 });
 
+describe("OpenCode 2 models of a folder with no provider", { timeout: TEST_MS }, () => {
+  it("a folder that stays empty after the polls is remembered: the next call does not wait again (GH-1309)", { tags: ["regression"] }, async () => {
+    const d = await boot({ env: { FAKE_OPENCODE2_COLD_MODELS: "100000" } });
+    await d.ok({ type: "models.list", cwd: d.project, engine: "opencode" });
+    const reads = d.requests("GET", "/api/model").length;
+    expect(reads).toBeGreaterThan(5);
+    const t0 = Date.now();
+    await d.ok({ type: "models.list", cwd: d.project, engine: "opencode" });
+    expect(Date.now() - t0).toBeLessThan(2000);
+    expect(d.requests("GET", "/api/model")).toHaveLength(reads);
+  });
+});
+
 describe("OpenCode 2 sessions: list and restore", { timeout: TEST_MS }, () => {
   const stored = [
     { id: "msg_u1", type: "user", time: { created: 1 }, text: "list files" },
