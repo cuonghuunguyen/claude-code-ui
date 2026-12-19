@@ -252,7 +252,7 @@ describe("Side projects", () => {
     } as unknown as AssistantDeps;
     const call = (tools: ReturnType<typeof observeTools>, name: string, args: object) => tools.find((t) => t.name === name)!.run({ sessionId: "assistant-1", cwd: ASSISTANT }, args);
     const ask = (args: object) => call(accessTools(deps, access), "request_access", { reason: "look", ...args }) as Promise<{ requestId: string }>;
-    const settle = (id: string, approve: boolean) => requestsOf(deps, access).settle("assistant-1", id, approve);
+    const settle = (id: string, approve: boolean, items?: string[]) => requestsOf(deps, access).settle("assistant-1", id, approve, items);
     return { appSettings, emitted, prompts, ask, settle, calls, setFs: (f: typeof fs) => (fs = f), setOther: (o: unknown) => (other = o), projectsList: () => call(observeTools(deps, access), "projects_list", {}) as Promise<{ projects: object[]; unreachable?: string[] }> };
   }
 
@@ -355,6 +355,58 @@ describe("Side projects", () => {
     expect(w.emitted.at(-1)).toMatchObject({ cwd: "/home/me/app" });
     expect(w.emitted.at(-1)).not.toHaveProperty("side");
     await expect(w.ask({ project: "app", side: "nowhere" })).rejects.toThrow(/Unknown side nowhere/);
+  });
+
+  describe("several projects, local and Side (GH-1288)", () => {
+    const local = basename(ASSISTANT);
+    const ids = (w: ReturnType<typeof world>) => (w.emitted[0] as Extract<Part, { type: "access_request" }>).items!.map((x) => x.id);
+
+    it("one card names the Side per row; Approve grants every ticked row through the Side's own check", async () => {
+      const w = world([ASSISTANT]);
+      const r = (await w.ask({ projects: [ASSISTANT, { project: "app", side: "SSH: box" }] })) as any;
+      expect(r.results).toEqual([{ project: ASSISTANT, ok: true, pending: true, requestId: r.requestId }, { project: "app", ok: true, pending: true, requestId: r.requestId }]);
+      expect(w.emitted).toHaveLength(1);
+      expect(w.emitted[0]).toMatchObject({ items: [{ project: local, cwd: ASSISTANT }, { project: "app", cwd: "/srv/app", side: "SSH: box" }] });
+      expect(await w.settle(r.requestId, true)).toBeUndefined();
+      expect(w.calls.filter((c) => c.type === "fs.list")).toEqual([{ id: BOX, type: "fs.list", path: "/srv/app" }]);
+      expect(w.appSettings.get().projects.overrides[BOX]!["/srv/app"]).toMatchObject({ assistantAccess: "full" });
+      expect(w.appSettings.get().projects.overrides[LOCAL_SIDE]![ASSISTANT]).toMatchObject({ assistantAccess: "full" });
+      expect(w.prompts).toEqual([`${ASSISTANT_NOTICE} Access: ${local} approved, app (SSH: box) approved.`]);
+    });
+
+    it("a Side row its Side refuses is not granted and says why; the other rows are still granted and the card settles", async () => {
+      const w = world([ASSISTANT]);
+      const r = (await w.ask({ projects: [{ project: "app", side: "SSH: box" }, ASSISTANT] })) as any;
+      w.setFs(() => ({ type: "error", code: "cwd_not_allowed", message: "no" }));
+      expect(await w.settle(r.requestId, true)).toBeUndefined();
+      expect(w.appSettings.get().projects.overrides[BOX]).toBeUndefined();
+      expect(w.appSettings.get().projects.overrides[LOCAL_SIDE]![ASSISTANT]).toMatchObject({ assistantAccess: "full" });
+      expect(w.emitted.at(-1)).toMatchObject({ settled: true, approved: true, items: [{ approved: false, error: expect.stringMatching(/SSH: box does not allow \/srv\/app/) }, { approved: true }] });
+      expect(w.prompts[0]).toMatch(/^\[claude-ui assistant notice\] Access: app \(SSH: box\) not granted \(SSH: box does not allow/);
+    });
+
+    it("an unticked Side row is never sent to its Side; a Side that is not running fails only its row", async () => {
+      const w = world([ASSISTANT]);
+      const r = (await w.ask({ projects: [ASSISTANT, { project: "app", side: "SSH: box" }] })) as any;
+      expect(await w.settle(r.requestId, true, [ids(w)[0]!])).toBeUndefined();
+      expect(w.calls.some((c) => c.type === "fs.list")).toBe(false);
+      expect(w.appSettings.get().projects.overrides[BOX]).toBeUndefined();
+      const d = world([ASSISTANT]);
+      const r2 = (await d.ask({ projects: [{ project: "app", side: "SSH: box" }] })) as any;
+      d.setFs(() => ({ type: "error", code: "side_not_ready", message: "x" }));
+      expect(await d.settle(r2.requestId, true)).toBeUndefined();
+      expect(d.emitted.at(-1)).toMatchObject({ settled: true, items: [{ approved: false, error: expect.stringContaining("SSH: box is not running") }] });
+    });
+
+    it("a Side project already granted or already asked stays off the card; an unknown name is its own error", async () => {
+      const w = world([ASSISTANT]);
+      w.appSettings.setProject(BOX, "/srv/app", { assistantAccess: "full" });
+      const first = (await w.ask({ project: ASSISTANT })) as any;
+      expect(await w.ask({ projects: [{ project: "app", side: "SSH: box" }, ASSISTANT, "nowhere"] })).toEqual({
+        results: [{ project: "app", ok: true, granted: true }, { project: ASSISTANT, ok: true, pending: true, requestId: first.requestId }, { project: "nowhere", ok: false, error: "unknown project or session (SSH: other did not answer: try again)" }],
+      });
+      expect(w.emitted).toHaveLength(1);
+    });
   });
 });
 

@@ -199,6 +199,15 @@ describe("batch card (GH-1288)", () => {
     expect(answers).toEqual([{ decision: "allow", updatedInput: { sessionIds: ["a", "c"], text: "go", unticked: ["b"] } }]);
   });
 
+  it("the card's token goes back with the unticked rows, so the daemon knows the user set them", async () => {
+    const answers: PermissionAnswer[] = [];
+    const part = batch({ batch: { key: "sessionIds", rows, token: "tok" } });
+    const el = await render({ part, onRespond: (a: PermissionAnswer) => answers.push(a) });
+    flushSync(() => boxes(el)[2]!.click());
+    click(el, "Allow once");
+    expect(answers).toEqual([{ decision: "allow", updatedInput: { sessionIds: ["a", "b"], text: "go", unticked: ["c"], untickedToken: "tok" } }]);
+  });
+
   it("with no row ticked only Deny is possible", async () => {
     const el = await render({ part: batch({ suggestions: [bash] }) });
     for (const b of boxes(el)) flushSync(() => b.click());

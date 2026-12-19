@@ -31,7 +31,7 @@ export function pickedInput(part: PermissionRequest, ticked: boolean[]): Record<
   const input = part.input as Record<string, unknown>;
   const all = input?.[b?.key ?? ""];
   if (!b || !Array.isArray(all) || ticked.every(Boolean)) return undefined;
-  return { ...input, [b.key]: all.filter((_, i) => ticked[i]), unticked: b.rows.filter((_, i) => !ticked[i]).map((r) => r.id) };
+  return { ...input, [b.key]: all.filter((_, i) => ticked[i]), unticked: b.rows.filter((_, i) => !ticked[i]).map((r) => r.id), ...(b.token && { untickedToken: b.token }) };
 }
 
 /** A suggested rule as Claude Code writes it, e.g. `Bash(npm test:*)`. */

@@ -268,12 +268,27 @@ describe("session_send to many sessions (GH-1288)", () => {
     expect(r.results.map((x: { ok: boolean }) => x.ok)).toEqual([true, true]);
     expect(sent.map((x) => x.text)).toEqual([`${ASSISTANT_ORIGIN}one`, `${ASSISTANT_ORIGIN}two`]);
   });
-  it("unticked sessions come back as unticked and get nothing", async () => {
-    const { call, sent } = two();
-    expect(await call("session_send", { sessionIds: ["a"], text: "x", unticked: ["b"] })).toEqual({
+  it("unticked sessions of the user's card edit come back as unticked and get nothing", async () => {
+    const { call, sent, tools } = two();
+    const card = await tools.find((x) => x.name === "session_send")!.batch!({ sessionId: ME, cwd: "" }, { sessionIds: ["a", "b"], text: "x" });
+    expect(card!.token).toEqual(expect.any(String));
+    expect(await call("session_send", { sessionIds: ["a"], text: "x", unticked: ["b"], untickedToken: card!.token })).toEqual({
       results: [{ sessionId: "a", ok: true, queued: false }, { sessionId: "b", ok: false, error: "Unticked by the user." }],
     });
     expect(sent.map((x) => x.id)).toEqual(["a"]);
+    // The token is used once.
+    expect((await call("session_send", { sessionIds: ["a"], text: "x", unticked: ["b"], untickedToken: card!.token })).results).toHaveLength(1);
+  });
+  it("an unticked list the model sets itself is ignored: no card token, or a made-up one", { tags: ["regression"] }, async () => {
+    const { call, sent } = two();
+    expect((await call("session_send", { sessionIds: ["a", "b"], text: "x", unticked: ["b"] })).results.map((r: { ok: boolean }) => r.ok)).toEqual([true, true]);
+    expect((await call("session_send", { sessionIds: ["a", "b"], text: "x", unticked: ["b"], untickedToken: "guess" })).results.map((r: { ok: boolean }) => r.ok)).toEqual([true, true]);
+    expect(sent.map((x) => x.id)).toEqual(["a", "b", "a", "b"]);
+  });
+  it("one session twice in messages is refused before anything is sent", { tags: ["regression"] }, async () => {
+    const { call, sent } = two();
+    await expect(call("session_send", { messages: [{ sessionId: "a", text: "one" }, { sessionId: "b", text: "x" }, { sessionId: "a", text: "two" }] })).rejects.toThrow("Session a is listed twice in messages: put its texts in one message.");
+    expect(sent).toEqual([]);
   });
   it("needs exactly one of sessionId, sessionIds or messages, and text where it belongs; a listed-twice id is refused", async () => {
     const { call } = two();
@@ -289,8 +304,8 @@ describe("session_send to many sessions (GH-1288)", () => {
     const { tools } = two();
     const t = tools.find((x) => x.name === "session_send")!;
     const c = { sessionId: ME, cwd: "" };
-    expect(await t.batch!(c, { sessionIds: ["a", "zz"], text: "go" })).toEqual({ key: "sessionIds", rows: [{ id: "a", label: "Fix login" }, { id: "zz", label: "zz" }] });
-    expect(await t.batch!(c, { messages: [{ sessionId: "a", text: "do  this" }] })).toEqual({ key: "messages", rows: [{ id: "a", label: "Fix login", detail: "do this" }] });
+    expect(await t.batch!(c, { sessionIds: ["a", "zz"], text: "go" })).toEqual({ key: "sessionIds", token: expect.any(String), rows: [{ id: "a", label: "Fix login" }, { id: "zz", label: "zz" }] });
+    expect(await t.batch!(c, { messages: [{ sessionId: "a", text: "do  this" }] })).toEqual({ key: "messages", token: expect.any(String), rows: [{ id: "a", label: "Fix login", detail: "do this" }] });
     expect(await t.batch!(c, { sessionId: "a", text: "go" })).toBeUndefined();
     expect(await t.title!(c, { sessionIds: ["a", "b"], text: "go" })).toBe("Send to 2 sessions: go");
     expect(await t.title!(c, { messages: [{ sessionId: "a", text: "x" }, { sessionId: "b", text: "y" }] })).toBe("Send to 2 sessions");

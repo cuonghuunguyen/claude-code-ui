@@ -1,5 +1,6 @@
 // Assistant tools of slice "drive" (docs/spec.md "Assistant: drive"): start, steer and manage sessions of Projects with access.
 // Every prompt carries ASSISTANT_ORIGIN and links the target to the Assistant session; content only goes to projects with access.
+import { randomUUID } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
 import { basename, sep } from "node:path";
 import { z } from "zod";
@@ -128,6 +129,9 @@ export const driveTools: AssistantToolSet = (deps, access) => {
   const id = z.string().min(1).max(100);
   const sendTitle = (verb: string) => async (_c: unknown, i: Record<string, unknown>) => `${verb} "${await titleOf(String(i.sessionId))}": ${head(String(i.text ?? i.command ?? ""))}`;
 
+  /** Tokens of the open batch cards (see `batch`). */
+  const cardTokens = new Set<string>();
+
   const tools: AssistantTool[] = [
     {
       name: "session_start",
@@ -172,6 +176,7 @@ export const driveTools: AssistantToolSet = (deps, access) => {
         messages: z.array(z.object({ sessionId: id, text: z.string().min(1).max(100_000) })).min(1).max(BATCH.send, `At most ${BATCH.send} sessions per call: split the list.`).optional(),
         text: z.string().min(1).max(100_000).optional(),
         unticked: z.array(id).max(BATCH.send).optional().describe("Set by the user's approval card. Never set it yourself."),
+        untickedToken: z.string().max(100).optional().describe("Set by the user's approval card. Never set it yourself."),
       },
       permission: "ask",
       alwaysLoad: true,
@@ -182,18 +187,27 @@ export const driveTools: AssistantToolSet = (deps, access) => {
         return sendTitle("Send to")(c, i);
       },
       batch: async (_c, i) => {
+        // The card's token marks `unticked` as the user's: run ignores one without a live token (a model's own value).
+        const token = randomUUID();
+        cardTokens.add(token);
+        if (cardTokens.size > 200) cardTokens.delete(cardTokens.values().next().value!);
         const row = async (sid: string, detail?: string) => {
           const label = await titleOf(sid);
           return { id: sid, label: label === "session" ? sid : label, ...(detail !== undefined && { detail }) };
         };
-        if (Array.isArray(i.sessionIds)) return { key: "sessionIds", rows: await Promise.all((i.sessionIds as string[]).map((sid) => row(sid))) };
-        if (Array.isArray(i.messages)) return { key: "messages", rows: await Promise.all((i.messages as { sessionId: string; text: string }[]).map((m) => row(m.sessionId, head(m.text)))) };
+        if (Array.isArray(i.sessionIds)) return { key: "sessionIds", token, rows: await Promise.all((i.sessionIds as string[]).map((sid) => row(sid))) };
+        if (Array.isArray(i.messages)) return { key: "messages", token, rows: await Promise.all((i.messages as { sessionId: string; text: string }[]).map((m) => row(m.sessionId, head(m.text)))) };
         return undefined;
       },
-      run: async (ctx, a: { sessionId?: string; sessionIds?: string[]; messages?: { sessionId: string; text: string }[]; text?: string; unticked?: string[] }) => {
+      run: async (ctx, a: { sessionId?: string; sessionIds?: string[]; messages?: { sessionId: string; text: string }[]; text?: string; unticked?: string[]; untickedToken?: string }) => {
         exactlyOne(a, ["sessionId", "sessionIds", "messages"], "Give exactly one of sessionId, sessionIds or messages.");
         if (a.messages && a.text !== undefined) throw new ToolError("text goes inside each message with messages.");
         if (!a.messages && a.text === undefined) throw new ToolError("text is required.");
+        const dup = a.messages?.find((m, i) => a.messages!.findIndex((x) => x.sessionId === m.sessionId) !== i);
+        if (dup) throw new ToolError(`Session ${dup.sessionId} is listed twice in messages: put its texts in one message.`);
+        // Only the user's card edit marks rows unticked: its token is live and used once.
+        const user = a.untickedToken !== undefined && cardTokens.delete(a.untickedToken);
+        const unticked = user ? a.unticked : undefined;
         if (a.sessionId !== undefined) {
           const s = await live(a.sessionId);
           const queued = await deliver(s, a.text!, ctx.sessionId);
@@ -204,7 +218,7 @@ export const driveTools: AssistantToolSet = (deps, access) => {
           results: await eachItem(items.map((m) => m.sessionId), "sessionId", async (sid, i) => {
             const s = await live(sid);
             return { queued: await deliver(s, items[i]!.text, ctx.sessionId) };
-          }, "session_send", a.unticked, !!a.messages),
+          }, "session_send", unticked),
         };
       },
     },

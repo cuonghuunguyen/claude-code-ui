@@ -131,7 +131,7 @@ export type Part = { parentId?: string } & (
       /** The Engine cannot run an edited input (OpenCode): the panel hides "Edit content"; the diff stays. */
       noEdit?: true;
       /** A batch tool's card (Assistant session_send, GH-1288): `input[key]` is an array and `rows[i]` names its item i. The user unticks rows; the answer's `updatedInput` keeps the ticked items and lists the dropped row ids in `unticked`. */
-      batch?: { key: string; rows: { id: string; label: string; detail?: string; side?: string }[] };
+      batch?: { key: string; rows: { id: string; label: string; detail?: string; side?: string }[]; /** Issued with the card: the answer echoes it as `untickedToken` in `updatedInput`, else the daemon ignores `unticked` (the model cannot set it). */ token?: string };
       suggestions: PermissionUpdate[];
       settled: boolean;
       decision?: PermissionDecision;
