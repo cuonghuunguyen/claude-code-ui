@@ -972,6 +972,16 @@ describe("OpenCode 2 sessions: rename, archive, delete and Aside", { timeout: TE
     expect((await d.ok({ type: "session.list" })).sessions.map((s: any) => s.id)).toEqual(["ses_own"]);
   });
 
+  it("session.fork at a prompt makes a listed session before it, sending OpenCode 2's before", async () => {
+    const d = await owned([msg("msg_u1", "user"), msg("msg_a1", "assistant", done), msg("msg_u2", "user"), msg("msg_a2", "assistant", done)]);
+    await d.ok({ type: "session.subscribe", sessionId: "ses_own", sinceSeq: 0 });
+    const r = await d.ok({ type: "session.fork", sessionId: "ses_own", messageId: "msg_u2" });
+    expect(r.session.id).not.toBe("ses_own");
+    expect(d.requests("POST", "/api/session/ses_own/fork").at(-1)!.body).toMatchObject({ before: "msg_u2" });
+    expect(d.recorded()[r.session.id]).toBe(2);
+    expect((await d.ok({ type: "session.list" })).sessions.map((s: any) => s.id)).toContain(r.session.id);
+  });
+
   it("a Fork run's fork is hidden from the list, restores under its call with its assistant steps only, and is deleted with its parent", async () => {
     const call = { type: "tool", id: "call_fork", name: "claude-ui-ownxxxxxxx_fork", state: { status: "completed", input: { description: "probe fork", prompt: "count" }, content: [{ type: "text", text: "fork answer" }] }, time: { ran: 2, completed: 3 } };
     const parent = [msg("msg_u1", "user"), msg("msg_a1", "assistant", { ...done, content: [call] })];

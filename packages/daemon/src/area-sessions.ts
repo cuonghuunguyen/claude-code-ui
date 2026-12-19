@@ -4,7 +4,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
-import { DEFAULT_ENGINE, ENGINES, EFFORTS, imageBlock, KNOWN_HASH_MAX, LOCAL_SIDE, KNOWN_ID_MAX, KNOWN_MAX, MAX_SEARCH_CHARS, MIN_SEARCH_CHARS, isSupported, MAX_UPLOAD_BYTES, PERMISSION_MODES, BACK_MARKS_MAX, DISCUSSION_MAX, DISCUSSION_OUTCOME_MAX, DISCUSSION_POINTS_MAX, type AsideOpenResult, type Discussion, type DiscussionPoint, type DiscussionPointResult, type PromptResult, type QuickCompactResult, type RewindMode, type SessionIdsResult } from "@claude-ui/protocol";
+import { DEFAULT_ENGINE, ENGINES, EFFORTS, imageBlock, KNOWN_HASH_MAX, LOCAL_SIDE, KNOWN_ID_MAX, KNOWN_MAX, MAX_SEARCH_CHARS, MIN_SEARCH_CHARS, isSupported, MAX_UPLOAD_BYTES, PERMISSION_MODES, BACK_MARKS_MAX, DISCUSSION_MAX, DISCUSSION_OUTCOME_MAX, DISCUSSION_POINTS_MAX, type AsideOpenResult, type Discussion, type DiscussionPoint, type DiscussionPointResult, type PromptResult, type QuickCompactResult, type RewindMode, type SessionForkResult, type SessionIdsResult } from "@claude-ui/protocol";
 import type { SessionsTypes } from "./areas.ts";
 import type { DaemonContext } from "./daemon-context.ts";
 import type { Area, Connection, Handlers, Msg, Respond } from "./dispatch.ts";
@@ -832,6 +832,32 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     const out = await spawnAside(owner, title, text);
     return "code" in out ? r.fail(out.code, out.message) : r.reply({ session: out.session, title, from: out.from } satisfies AsideOpenResult);
   };
+  /** `/fork` (GH-1310): a new session with the history before a message, the settings of the source; allowed while a turn runs (the stored messages are copied). */
+  const fork = async (msg: Msg<"session.fork">, r: Respond) => {
+    const source = await find(r, msg.sessionId);
+    if (!source) return;
+    if (msg.messageId !== undefined && typeof msg.messageId !== "string") return r.fail("bad_request", "messageId must be a string");
+    const catalogue = catalogues.ownerOf(source.id, source);
+    if (!catalogue?.fork) return r.fail("fork_unavailable", "This engine cannot fork a session");
+    let id: string | undefined;
+    try {
+      const res = await catalogue.fork(source, msg.messageId ? { before: msg.messageId } : undefined);
+      if ("unavailable" in res) return r.fail("fork_unavailable", res.unavailable);
+      id = res.id;
+      const oi = source.info();
+      saveSettings(() => settings.set(id!, { port: port(), model: oi.model, permissionMode: oi.permissionMode, effort: oi.effort, ...(oi.agent && { agent: oi.agent }) }));
+      const s = await findSession(id);
+      if (!s) throw new Error("the new session could not be restored");
+      broadcast({ type: "sessions.changed" });
+      return r.reply({ session: s.info() } satisfies SessionForkResult);
+    } catch (e) {
+      if (id) {
+        const err = await deleteSessionById(id, true).catch(() => undefined);
+        if (err?.code === "unknown_session" || !(await locate(id))) saveSettings(() => settings.delete([id!]));
+      }
+      return r.fail("fork_failed", (e as Error).message);
+    }
+  };
   const quickCompact = async (msg: Msg<"session.quickCompact">, r: Respond) => {
     const source = await find(r, msg.sessionId);
     if (!source) return;
@@ -983,6 +1009,7 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     "session.delete": del,
     "aside.open": asideOpen,
     "session.quickCompact": quickCompact,
+    "session.fork": fork,
     "aside.close": asideClose,
     "aside.keep": asideKeep,
     "worker.close": worker,

@@ -1,5 +1,5 @@
 // Commands slice: the command list, palette, shortcuts, prefix key, quick open, find in files, config dialogs, plan meter (App.tsx App(): 368-395, 528, 640, 720-727, 1591-1599, 2037-2042, 2955-2990, 3379-3392, 3428-3430, 3482-3520, 3585-3776, 3805-3860).
-import { LOCAL_SIDE, capabilitiesOf, engineOf, quickCompactOf, type FsGrepResult, type FsReplaceResult, type McpListResult, type PermissionMode, type PlanUsage, type SlashCommand } from "@claude-ui/protocol";
+import { LOCAL_SIDE, capabilitiesOf, engineOf, quickCompactOf, type FsGrepResult, type FsReplaceResult, type McpListResult, type PermissionMode, type PlanUsage, type SessionForkResult, type SlashCommand } from "@claude-ui/protocol";
 import { appCommands, shortcutFor } from "@web/app-commands.ts";
 import { askCommitBox } from "@web/commit-ask.ts";
 import { choose, dialogArg, dialogOf, withDialogCommands, type DialogName } from "@web/commands.ts";
@@ -25,7 +25,8 @@ import { OPEN_SETTINGS_EVENT, saveGroup as saveSettingsGroup } from "@web/settin
 import { matchesKey } from "@web/shortcuts.ts";
 import { loadSignalOnly, saveSignalOnly } from "@web/signal.ts";
 import { isSession, nextSplit } from "@web/split.ts";
-import { shownState, timeline } from "@web/store.ts";
+import { promptDraft, shownState, timeline } from "@web/store.ts";
+import { saveDraft, saveDraftImages } from "@web/drafts.ts";
 import { FOCUS_TAB, NEW_TAB, closeTargets, projectName } from "@web/tabs.ts";
 import { modesOf } from "@web/toolbar-logic.ts";
 import { toggleThinking } from "@web/thinking.ts";
@@ -213,6 +214,20 @@ export function createCmds(app: App): CmdsSlice {
     downloadText(name, md, "text/markdown");
     setToast(t("app.main.exported", { name }));
   }
+  /** `/fork`: a new session of the history before the prompt, opened with that prompt in its box. */
+  async function forkSession(sessionId: string, promptId: string) {
+    const view = app.conn.views[sessionId];
+    const draft = view && promptDraft(view, promptId);
+    try {
+      const r = await client().request<SessionForkResult>({ type: "session.fork", sessionId, messageId: promptId });
+      if (draft) (saveDraft(r.session.id, draft.text), saveDraftImages(r.session.id, draft.images));
+      app.conn.infos = { ...app.conn.infos, [r.session.id]: r.session };
+      await app.conn.refreshList();
+      app.ws.open(r.session.id);
+    } catch (e) {
+      setToast(t("app.fork.failed", { message: (e as Error).message }));
+    }
+  }
   /** A palette page by id (`/timeline`, `/fork`): the palette opens on it. */
   function openPalettePage(id: string) {
     paletteOpener = document.activeElement;
@@ -233,6 +248,8 @@ export function createCmds(app: App): CmdsSlice {
         const cwd = sid && app.conn.list.find((x) => x.id === sid)?.cwd;
         return void (sid && cwd && (statusDialog = { open: true, cwd, sessionId: sid }));
       }
+      case "fork":
+        return openPalettePage("session.fork");
       case "themes":
         return openSettingsGroup("appearance");
       case "rename":
@@ -464,6 +481,7 @@ export function createCmds(app: App): CmdsSlice {
       setEffort: (effort) => (draftShown ? (send.pick = { ...send.pick, effort, engine: send.draftEngine }) : void send.configure({ type: "session.setEffort", sessionId: shown!.id, effort })),
       setMode: (mode) => (draftShown ? (send.pick = { ...send.pick, mode }) : void send.configure({ type: "session.setPermissionMode", sessionId: shown!.id, mode: mode as PermissionMode })),
       rewind: (id) => ((send.rewindTo = id), pn.showSession()),
+      forkAt: shown && ownerOnScreen && !draftShown && engineOf(shown) === "opencode" ? (id) => void forkSession(shown.id, id) : undefined,
       jumpTo: shown && ownerOnScreen && !draftShown ? (id) => ((send.revealHit = { sessionId: shown.id, hit: { messageId: id, role: "user", snippet: "" }, query: "" }), pn.showSession()) : undefined,
       stop: () => void client().request({ type: "session.interrupt", sessionId: shown!.id }).catch((e: Error) => setError(e.message)),
       openFocus: () => ws.open(FOCUS_TAB),

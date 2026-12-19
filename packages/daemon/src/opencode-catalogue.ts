@@ -530,6 +530,13 @@ export function createOpenCodeCatalogue(ctx: CatalogueContext, o: OpenCodeCatalo
       const res = await compactIntoNew(source);
       return "unavailable" in res ? res : { ...res, fallback: target.reason };
     },
+    fork: async (owner, opts) => {
+      const at = { directory: owner.cwd };
+      const row = await openCode.request<{ id: string; title?: string }>(`/session/${owner.id}/fork`, { ...at, method: "POST", body: opts?.before ? { messageID: opts.before } : {} });
+      openCodeMeta.set(row.id, { cwd: owner.cwd, title: opts?.title ?? row.title ?? "New session" });
+      if (opts?.title) await openCode.request(`/session/${row.id}`, { ...at, method: "PATCH", body: { title: opts.title } });
+      return { id: row.id };
+    },
     forkForAside: async (owner, title) => {
       const at = await forkAt(openCode, owner, "An aside");
       if ("unavailable" in at) return at;

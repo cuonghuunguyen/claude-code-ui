@@ -294,6 +294,12 @@ const HIDDEN = new Set<Part["type"]>(["tool_result", "permission_request"]);
 
 const isContextCall = (p: Part): p is ToolCall => p.type === "tool_call" && CONTEXT_TOOLS.has(p.tool);
 
+/** The text and images of prompt `id` (`/fork` puts them back into the new session's box); undefined when it is not loaded. */
+export function promptDraft(s: SessionView, id: string): { text: string; images: string[] } | undefined {
+  const p = s.parts.get(id);
+  return p?.type === "user_text" ? { text: p.text, images: p.images } : undefined;
+}
+
 /** Timeline key of a content search hit: a prompt by its uuid; an answer by its API message id, the text block that has the query (else its first). Undefined until loaded. */
 export function hitKey(items: TimelineItem[], hit: SearchHit, query: string): string | undefined {
   const parts = items.flatMap((i) => (i.kind === "part" ? [i.part] : []));

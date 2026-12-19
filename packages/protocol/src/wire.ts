@@ -320,6 +320,8 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "aside.open"; sessionId: string; text: string }
   /** Quick compact (docs/spec.md "Quick compact"): digests the session into a new one on the same Engine, or in place (the reply's `session.id` is the source's) when its `quickCompactInPlace` flag is set. A new session archives the source session (at once, or when its background tasks end: reply `source`). Reply QuickCompactResult; errors unknown_session, quick_compact_busy (a turn or background task runs, a terminal CLI has the session open; `message` is the reason), quick_compact_unavailable, quick_compact_failed. */
   | { type: "session.quickCompact"; sessionId: string }
+  /** /fork (GH-1310, OpenCode): a new session with the history before user message `messageId` (all of it without one), the settings of this one. Reply SessionForkResult; errors unknown_session, fork_unavailable, fork_failed, bad_request. */
+  | { type: "session.fork"; sessionId: string; messageId?: string }
   /** Closes the Aside overlay: stops its CLI, deletes its transcript and link. Reply `{}`; errors not_an_aside. */
   | { type: "aside.close"; sessionId: string }
   /** Keep as session: the Aside becomes a listed Session (link to its owner dropped). Reply `{}`; errors unknown_session, not_an_aside. */
@@ -737,6 +739,8 @@ export type DiscussionPointResult = { discussion: Discussion; point: DiscussionP
 /** Reply of `session.quickCompact`: the new session, the digest's size (~chars/4) and whether a model condensed the oldest part. */
 /** `fallback`: the Engine compacts in place, but could not here (e.g. an untested OpenCode version): why `session` is a new one. */
 /** `source` (new-session results only): what became of the source session: `archived` (no background task: archived now), `waiting` (a background task runs: the daemon archives it when the last one ends). Absent: the archive failed, the source stays listed. */
+/** session.fork. */
+export type SessionForkResult = { session: SessionInfo };
 export type QuickCompactResult = { session: SessionInfo; tokens: number; summarised: boolean; fallback?: string; source?: "archived" | "waiting" };
 /**
  * `logEpoch` differs from the one the client sent: its store belongs to an earlier daemon run and the events are a full replay.

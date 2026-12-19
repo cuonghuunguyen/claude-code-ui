@@ -158,6 +158,7 @@ export function createOpenCodeCatalogues(ctx: CatalogueContext, o: OpenCodeCatal
         console.error(`session ${id}: removing its OpenCode adapter record failed:`, (err as Error).message);
       }
     },
+    fork: async (owner, opts) => (await forId(owner.id)).fork!(owner, opts),
     forkForAside: async (owner, title) => (await forId(owner.id)).forkForAside(owner, title),
     quickCompact: async (source) => (await forId(source.id)).quickCompact(source),
     commands: async (cwd) => (await known()).commands(cwd),

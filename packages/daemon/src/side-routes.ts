@@ -118,6 +118,7 @@ export const ROUTES: { readonly [T in ClientMessage["type"]]: Route } = {
   "worker.close": SESSION,
   "aside.open": SESSION,
   "session.quickCompact": SESSION,
+  "session.fork": SESSION,
   "aside.close": SESSION,
   "aside.keep": SESSION,
   "worker.remove": SESSION,

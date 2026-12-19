@@ -256,7 +256,7 @@ export const driveTools: AssistantToolSet = (deps, access) => {
         if (!owner?.fork) throw new ToolError("This engine cannot fork a session.");
         let forked: Awaited<ReturnType<NonNullable<typeof owner.fork>>>;
         try {
-          forked = await owner.fork(s, a.title);
+          forked = await owner.fork(s, a.title ? { title: a.title } : undefined);
         } catch (e) {
           throw new ToolError(`Not forked: ${(e as Error).message}`);
         }

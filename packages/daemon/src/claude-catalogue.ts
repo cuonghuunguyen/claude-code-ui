@@ -309,7 +309,9 @@ export function createClaudeCatalogue(ctx: CatalogueContext, d: ClaudeDeps): Eng
       // The owner's transcript is only read: a running owner turn and an external turn are not touched.
       return { id: (await history.forkSession(owner.id, { dir, upToMessageId: at, title: name })).sessionId };
     },
-    fork: async (owner, title) => {
+    fork: async (owner, opts) => {
+      if (opts?.before) return { unavailable: "Fork at a message is not supported for Claude sessions" };
+      const title = opts?.title;
       if (owner.untitled()) return { unavailable: "The session has no messages to fork yet" };
       return { id: (await history.forkSession(owner.id, { dir: d.transcriptCwd(owner.id, owner.cwd), ...(title && { title }) })).sessionId };
     },

@@ -103,6 +103,7 @@ export function openCodeCommands(c: OpenCodeRowsCtx): CommandRow[] {
     row("connect", "connect", () => t("app.slash.connect")),
     row("rename", "rename", () => t("app.slash.rename"), { args: true }),
     row("timeline", "timeline", () => t("app.slash.timeline"), un(noPrompts)),
+    row("fork", "fork", () => t("app.slash.fork"), un(noPrompts)),
     row("export", "export", () => t("app.slash.export"), un(emptySession)),
     row("copy", "copy", () => t("app.slash.copy"), un(emptySession)),
     row("thinking", "thinking", () => t(c.thinking ? "app.slash.thinkingHide" : "app.slash.thinkingShow"), { aliases: ["toggle-thinking"] }),

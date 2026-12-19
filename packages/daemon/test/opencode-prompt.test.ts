@@ -1359,6 +1359,20 @@ describe("OpenCode Aside and session management", { timeout: TEST_MS }, () => {
     expect((await d.ok({ type: "session.list" })).sessions.map((s: any) => s.id)).toEqual(["ses_own"]);
   });
 
+  it("session.fork at a prompt makes a listed session of the history before it, with this session's settings; without a message it copies all; an unknown message id is OpenCode's failure", async () => {
+    const d = await owned([msg("msg_u1", { role: "user" }), msg("msg_a1", done), msg("msg_u2", { role: "user" }), msg("msg_a2", done)]);
+    const r = await d.ok({ type: "session.fork", sessionId: "ses_own", messageId: "msg_u2" });
+    expect(r.session.id).not.toBe("ses_own");
+    expect(d.requests("POST", "/session/ses_own/fork").at(-1)!.body).toEqual({ messageID: "msg_u2" });
+    expect(link(d, r.session.id)).toBeDefined();
+    expect((await d.ok({ type: "session.list" })).sessions.map((s: any) => s.id)).toContain(r.session.id);
+    const all = await d.ok({ type: "session.fork", sessionId: "ses_own" });
+    expect(d.requests("POST", "/session/ses_own/fork").at(-1)!.body).toEqual({});
+    expect(all.session.id).not.toBe(r.session.id);
+    expect(await d.request({ type: "session.fork", sessionId: "ses_none", messageId: "msg_u2" })).toMatchObject({ type: "error", code: "unknown_session" });
+    expect(await d.request({ type: "session.fork", sessionId: "ses_own", messageId: 5 })).toMatchObject({ type: "error", code: "bad_request" });
+  });
+
   it("quick compact creates a session with the digest as a message that gets no reply and may read its files", async () => {
     vi.stubEnv("XDG_CONFIG_HOME", mkdtempSync(join(tmpdir(), "qc-cfg-")));
     try {
