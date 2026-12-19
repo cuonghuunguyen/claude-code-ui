@@ -1,9 +1,12 @@
 <script lang="ts">
   import type { SessionInfo } from "@claude-ui/protocol";
+  import type { ComponentProps } from "svelte";
   import { shownState, type SessionView } from "@web/store.ts";
   import { projectName } from "@web/tabs.ts";
   import EngineTag from "@/components/app/engine-tag.svelte";
   import AssistantOriginBadge from "@/components/app/assistant-origin-badge.svelte";
+  import AssistantWatchedBadge from "@/components/app/assistant-watched-badge.svelte";
+  import AssistantWatchedSessions from "@/components/app/assistant-watched-sessions.svelte";
   import SideBadge from "@/components/app/sides.svelte";
   import SessionSyncing from "./session-syncing.svelte";
   import ProjectAvatar from "../chrome/tabs-bar-project-avatar.svelte";
@@ -17,9 +20,13 @@
     syncing?: boolean;
     /** The session was started or driven by an Assistant session. */
     fromAssistant?: boolean;
+    /** Assistant session: its Watched sessions popover. */
+    watching?: ComponentProps<typeof AssistantWatchedSessions>;
+    /** An Assistant watches the session: the Watched chip. */
+    watchedBy?: { assistantTitle: string; onOpenAssistant: () => void; onUnwatch: () => Promise<unknown> };
   }
 
-  let { session, view, place, syncing = false, fromAssistant = false }: Props = $props();
+  let { session, view, place, syncing = false, fromAssistant = false, watching, watchedBy }: Props = $props();
   const state = $derived(shownState(view));
 </script>
 
@@ -32,6 +39,8 @@
   <SideBadge cwd={session.cwd} />
   <EngineTag engine={session.engine} />
   {#if fromAssistant}<AssistantOriginBadge variant="chip" />{/if}
+  {#if watching}<AssistantWatchedSessions {...watching} />{/if}
+  {#if watchedBy}<AssistantWatchedBadge variant="chip" {...watchedBy} />{/if}
   <span class="min-w-0 truncate text-muted-foreground" title={session.cwd}>
     {session.cwd}
   </span>

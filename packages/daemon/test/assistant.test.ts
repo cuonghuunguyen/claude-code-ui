@@ -145,6 +145,14 @@ describe("Assistant session", () => {
     expect((await request({ type: "assistant.access", sessionId: asst, requestId: "r", approve: "yes" })).code).toBe("bad_request");
   });
 
+  it("assistant.unwatch answers only an Assistant session and checks its input", async () => {
+    const plain: string = (await request({ type: "session.create", cwd: project })).result.session.id;
+    const asst: string = (await request({ type: "session.create", cwd: assistantDir })).result.session.id;
+    expect((await request({ type: "assistant.unwatch", sessionId: plain })).code).toBe("not_found");
+    expect((await request({ type: "assistant.unwatch", sessionId: asst, sessionIds: "x" })).code).toBe("bad_request");
+    expect((await request({ type: "assistant.unwatch", sessionId: asst })).result).toEqual({ unwatched: [] });
+  });
+
   it("creates the folder on first use", async () => {
     const fresh = join(tmp("asst-fresh-"), "assistant");
     const d = createDaemon({ webRoot, roots: [root], token, assistantDir: fresh, claudeDir, appSettings, query: fakeQuery as never, settingsFile: join(tmp("asst-l2-"), "sessions.json"), history: { listSessions: async () => [], getSessionInfo: async () => undefined, getSessionMessages: async () => [] } as never });

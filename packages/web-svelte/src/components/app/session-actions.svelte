@@ -49,6 +49,12 @@
     {t("sidebar.action.closeTab")}
   </Item>
 {/if}
+{#if target.watched}
+  <Separator class="-mx-1 my-1 h-px bg-border" />
+  <Item class={ITEM} onSelect={() => onAction("unwatch")} data-testid="action-unwatch">
+    {t("sidebar.action.unwatch")}
+  </Item>
+{/if}
 {#if target.coordinator}
   <Separator class="-mx-1 my-1 h-px bg-border" />
   <Item class={ITEM} disabled={!target.coordinator.finished} onSelect={() => onAction("close-finished")} data-testid="action-close-finished">

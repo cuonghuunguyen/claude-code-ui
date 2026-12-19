@@ -6,6 +6,7 @@ export default {
   "sidebar.action.unarchive": "Bỏ lưu trữ",
   "sidebar.action.archive": "Lưu trữ",
   "sidebar.action.copySessionId": "Sao chép ID phiên",
+  "sidebar.action.unwatch": "Dừng Trợ lý theo dõi",
   "sidebar.action.closeTab": "Đóng tab",
   "sidebar.action.closeFinished": "Đóng worker đã xong ({count})",
   "sidebar.action.removeClosed": "Gỡ worker đã đóng… ({count})",

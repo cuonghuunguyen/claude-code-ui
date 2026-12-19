@@ -313,6 +313,20 @@ export function createWatch(deps: AssistantDeps, access: Pick<Access, "levelOf" 
     return { watched: false };
   }
 
+  /** The user's Unwatch (`assistant.unwatch`): `ids` absent = every session `assistant` watches. Skips ids it does not watch; broadcasts once. Returns the ids cleared. */
+  function unwatchByUser(assistant: string, ids?: string[]): string[] {
+    const cleared = (ids ?? watched(assistant)).filter((id) => {
+      try {
+        unwatchOne(assistant, id);
+        return true;
+      } catch {
+        return false;
+      }
+    });
+    if (cleared.length) deps.broadcast({ type: "sessions.changed" });
+    return cleared;
+  }
+
   const tools: AssistantTool[] = [
     {
       name: "watch",
@@ -397,6 +411,6 @@ export function createWatch(deps: AssistantDeps, access: Pick<Access, "levelOf" 
     },
   ];
 
-  return { tools, observe, handOver, forget, sweep, shutdown, current, release, /** Stops `assistant` watching a session (the `unwatch` tool's path); throws ToolError when it does not watch it. Does not broadcast. */ unwatchOne };
+  return { tools, observe, handOver, forget, sweep, shutdown, current, release, /** Stops `assistant` watching a session (the `unwatch` tool's path); throws ToolError when it does not watch it. Does not broadcast. */ unwatchOne, unwatchByUser };
 }
 export type Watch = ReturnType<typeof createWatch>;

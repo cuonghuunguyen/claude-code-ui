@@ -115,6 +115,7 @@ export const ROUTES: { readonly [T in ClientMessage["type"]]: Route } = {
   "session.archive": SESSION,
   "session.delete": SESSION,
   "assistant.access": SESSION,
+  "assistant.unwatch": SESSION,
   "worker.close": SESSION,
   "aside.open": SESSION,
   "session.quickCompact": SESSION,

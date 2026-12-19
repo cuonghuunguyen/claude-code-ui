@@ -328,6 +328,29 @@ describe("tools", () => {
   });
 });
 
+describe("the user's unwatch (GH-1307)", () => {
+  it("clears one or all watches of the Assistant, drops their queued events, and broadcasts once per change", async () => {
+    const { watch, add, call, links, deps, turnEnd } = setup();
+    const a = add("a", FULL);
+    add("b", FULL);
+    add("c", FULL, {}, { watchedBy: "other-assistant" });
+    turnEnd(a, "x");
+    const broadcast = deps.broadcast as ReturnType<typeof vi.fn>;
+    broadcast.mockClear();
+    expect(watch.unwatchByUser(ME, ["a", "c"])).toEqual(["a"]);
+    expect(links.a!.watchedBy).toBeUndefined();
+    expect(links.c).toMatchObject({ watchedBy: "other-assistant" });
+    expect((await call("session_wait", { timeoutMs: 0 })).events.some((e: { sessionId: string }) => e.sessionId === "a")).toBe(false);
+    expect(broadcast).toHaveBeenCalledTimes(1);
+    expect(broadcast).toHaveBeenCalledWith({ type: "sessions.changed" });
+    expect(watch.unwatchByUser(ME)).toEqual(["b"]);
+    expect(broadcast).toHaveBeenCalledTimes(2);
+    expect(watch.unwatchByUser(ME)).toEqual([]);
+    expect(broadcast).toHaveBeenCalledTimes(2);
+    watch.shutdown();
+  });
+});
+
 describe("watch and unwatch with a list (GH-1288)", () => {
   it("take a list: per-item results, one broadcast each call; the cap is 50", async () => {
     const { watch, add, call, links, deps } = setup();
