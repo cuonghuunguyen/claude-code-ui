@@ -778,6 +778,7 @@ export default {
   "app.prompt.copyMessage": "Sao chép tin nhắn",
   "app.prompt.label": "Prompt",
   "app.timeline.thinking": "Đang suy nghĩ",
+  "app.timeline.thinkingToggle": "Hiện hoặc ẩn suy nghĩ",
   "app.timeline.retryIn": "Thử lại sau {time} · lần {attempt}",
   "app.timeline.retryNow": "Đang thử lại · lần {attempt}",
   "app.timeline.retryAction": "{label} (mở trong tab mới)",

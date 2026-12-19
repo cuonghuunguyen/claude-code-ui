@@ -19,6 +19,12 @@ describe("signalItems", () => {
     expect(shape(items)).toEqual(["u", "4 tool calls · Read 3 · Grep 1", "t1", "2 tool calls · Edit 2", "b1", "1 tool call · Edit 1", "t2"]);
   });
 
+  it("drops thinking items: a tool run around them stays one fold", () => {
+    const think: Part = { type: "thinking", id: "k", text: "plan", streaming: false };
+    const items = signalItems(timeline(view([call("r1", "Read"), think, call("b1", "Bash")]), undefined, { thinking: true }), () => false);
+    expect(shape(items)).toEqual(["2 tool calls · Read 1 · Bash 1"]);
+  });
+
   it("a call awaiting a permission answer breaks the run and stays expanded", () => {
     const items = fold([call("a", "Edit"), call("b", "Bash", "running"), call("c", "Edit")], (c) => c.id === "b");
     expect(shape(items)).toEqual(["1 tool call · Edit 1", "b", "1 tool call · Edit 1"]);

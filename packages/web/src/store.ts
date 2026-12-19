@@ -290,7 +290,7 @@ export function wholeParts(s: SessionView): Part[] {
   return s.aux.length ? [...s.aux.filter((a) => !s.parts.has(a.part.id)).map((a) => a.part), ...loaded] : loaded;
 }
 
-const HIDDEN = new Set<Part["type"]>(["tool_result", "thinking", "permission_request"]);
+const HIDDEN = new Set<Part["type"]>(["tool_result", "permission_request"]);
 
 const isContextCall = (p: Part): p is ToolCall => p.type === "tool_call" && CONTEXT_TOOLS.has(p.tool);
 
@@ -304,14 +304,15 @@ export function hitKey(items: TimelineItem[], hit: SearchHit, query: string): st
 }
 
 /**
- * Render order: tool_result parts fold into their tool card; thinking and permission_request parts are not shown; consecutive read/search calls form one context group.
+ * Render order: tool_result parts fold into their tool card; permission_request parts are not shown; thinking parts are shown only with `opts.thinking` (never when empty); consecutive read/search calls form one context group.
  * Top level by default; with `parentId`, the child parts of that subagent.
  */
-export function timeline(s: SessionView, parentId?: string): TimelineItem[] {
+export function timeline(s: SessionView, parentId?: string, opts: { thinking?: boolean } = {}): TimelineItem[] {
   const items: TimelineItem[] = [];
   for (const id of s.order) {
     const part = s.parts.get(id)!;
-    // Results fold into their card; reasoning is hidden; a permission request is marked by its tool card.
+    // Results fold into their card; reasoning shows only when asked, and not empty; a permission request is marked by its tool card.
+    if (part.type === "thinking" && (!opts.thinking || !part.text.trim())) continue;
     if (HIDDEN.has(part.type) || part.parentId !== parentId) continue;
     const prev = items.at(-1);
     if (isContextCall(part) && prev?.kind === "context") prev.calls.push(part);
@@ -319,7 +320,10 @@ export function timeline(s: SessionView, parentId?: string): TimelineItem[] {
       items[items.length - 1] = { kind: "context", id: prev.part.id, calls: [prev.part, part] };
     else items.push({ kind: "part", part });
   }
-  return items;
+  // A thinking block streams only while it is the last item of a running view: a later item, or a turn that is over, settles it (OpenCode 2 sends no final part for an empty end).
+  return items.map((it, i) =>
+    it.kind === "part" && it.part.type === "thinking" && it.part.streaming && (i < items.length - 1 || s.state !== "running") ? { kind: "part", part: { ...it.part, streaming: false } } : it,
+  );
 }
 
 /** A run card shows its result text once: the run's last assistant text step is dropped when it is exactly that text. A truncated result (tail only) keeps the step: its head would be lost. */

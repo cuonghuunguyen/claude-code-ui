@@ -776,6 +776,7 @@ export default {
   "app.prompt.copyMessage": "Copy message",
   "app.prompt.label": "Prompt",
   "app.timeline.thinking": "Thinking",
+  "app.timeline.thinkingToggle": "Show or hide thinking",
   "app.timeline.retryIn": "Retrying in {time} · attempt {attempt}",
   "app.timeline.retryNow": "Retrying now · attempt {attempt}",
   "app.timeline.retryAction": "{label} (opens in a new tab)",

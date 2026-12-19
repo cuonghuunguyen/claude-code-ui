@@ -102,9 +102,9 @@ it("an Edit/Write card with a pending permission stays collapsed (the panel show
   }
 });
 
-it("reasoning text is hidden; a Thinking row shows only while the turn runs", async () => {
+it("a settled thinking block keeps its text out of the page; the footer Thinking row shows only while the turn runs", async () => {
   const parts: Part[] = [
-    { type: "thinking", id: "k1", text: "secret plan", streaming: true },
+    { type: "thinking", id: "k1", text: "title\n\nsecret plan", streaming: false },
     { type: "session_state", id: "st", state: "running" },
   ];
   await render(view(parts));

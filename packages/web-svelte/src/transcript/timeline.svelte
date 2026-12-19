@@ -1,6 +1,7 @@
 <script lang="ts">
   import { awaitingPermission, timeline, type SessionView, type TimelineItem } from "@web/store.ts";
   import { itemKey } from "@/lib/session.svelte";
+  import { thinkingShown } from "@/lib/runes/thinking.svelte";
   import ContextGroup from "./tool-card-context-group.svelte";
   import PartView from "./timeline-part-view.svelte";
   import { resultOf } from "./timeline.ts";
@@ -13,7 +14,7 @@
 
   let { view, parentId, items }: Props = $props();
   // Top-level parts, or with `parentId` the child parts of that subagent.
-  const shown = $derived(items ?? timeline(view, parentId));
+  const shown = $derived(items ?? timeline(view, parentId, { thinking: thinkingShown.current }));
 </script>
 
 {#each shown as item (itemKey(item))}
