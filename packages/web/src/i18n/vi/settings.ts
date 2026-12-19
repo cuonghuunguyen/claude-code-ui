@@ -100,7 +100,6 @@ export default {
   "settings.theme.label": "Chủ đề",
   "settings.theme.hint": "Màu của ứng dụng, trình soạn thảo, diff và terminal. Sáng, tối hoặc hệ thống: nút chủ đề trên thanh tiêu đề. Lưu trong trình duyệt này.",
   "settings.appearance.assistantBubble": "Bong bóng Trợ lý",
-  "settings.appearance.assistantBubbleHint": "Nút ở góc dưới bên phải mở Trợ lý ngay trên trang hiện tại. Ctrl+Alt+A cũng mở được. Lưu trong trình duyệt này.",
   "settings.theme.darkOnly": "chỉ tối",
   "settings.theme.draculaWarning": "Dracula không có màu sáng: chế độ sáng hiển thị Default.",
   "settings.appIcon.label": "Tên và biểu tượng ứng dụng",

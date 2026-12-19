@@ -8,18 +8,15 @@ export const BUBBLE_KEY = "claude-ui.assistant-bubble";
 export const BUBBLE_EVENT = "assistant-bubble-change";
 export const BUBBLE = { size: 44, inset: 16, gap: 8 } as const;
 
-const finite = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n);
-
 /** Stored prefs; unreadable storage or a bad field yields an empty value for that field. */
 export function loadBubblePrefs(): BubblePrefs {
   try {
-    const v = JSON.parse(localStorage.getItem(BUBBLE_KEY) ?? "{}") as Record<string, unknown> | null;
-    if (!v || typeof v !== "object") return {};
-    const r = v.rect as Record<string, unknown> | undefined;
+    const v = JSON.parse(localStorage.getItem(BUBBLE_KEY) ?? "{}") as { hidden?: unknown; target?: unknown; rect?: Record<string, unknown> } | null;
+    const { x, y, w, h } = v?.rect ?? {};
     return {
-      ...(v.hidden === true && { hidden: true }),
-      ...(typeof v.target === "string" && v.target && { target: v.target }),
-      ...(r && finite(r.x) && finite(r.y) && finite(r.w) && finite(r.h) && { rect: { x: r.x, y: r.y, w: r.w, h: r.h } }),
+      ...(v?.hidden === true && { hidden: true }),
+      ...(typeof v?.target === "string" && v.target && { target: v.target }),
+      ...([x, y, w, h].every(Number.isFinite) && { rect: { x, y, w, h } as Rect }),
     };
   } catch {
     return {};
@@ -38,15 +35,13 @@ export function saveBubblePrefs(p: BubblePrefs): void {
 /** The Assistant session the bubble shows: the stored one while listed and not archived, else the newest not archived one. */
 export function pickTarget(list: SessionListItem[], stored?: string): string | undefined {
   const open = list.filter((s) => s.assistant && !s.archived);
-  if (stored && open.some((s) => s.id === stored)) return stored;
-  return open.reduce<SessionListItem | undefined>((best, s) => (!best || s.lastActivity > best.lastActivity ? s : best), undefined)?.id;
+  return (open.find((s) => s.id === stored) ?? open.sort((a, b) => b.lastActivity - a.lastActivity)[0])?.id;
 }
 
 /** Requests of sessions an Assistant watches (not archived) plus Assistant sessions with unread output. */
 export function bubbleBadge(list: SessionListItem[], waiting: Waiting[], unread: ReadonlySet<string>): number {
   const watched = new Set(list.filter((s) => s.watchedBy && !s.archived).map((s) => s.id));
-  const requests = waiting.filter((w) => watched.has(w.sessionId)).length;
-  return requests + list.filter((s) => s.assistant && !s.archived && unread.has(s.id)).length;
+  return waiting.filter((w) => watched.has(w.sessionId)).length + list.filter((s) => s.assistant && !s.archived && unread.has(s.id)).length;
 }
 
 export const badgeText = (n: number) => (n > 99 ? "99+" : String(n));

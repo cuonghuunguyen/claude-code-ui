@@ -1,7 +1,7 @@
 // Assistant bubble slice (docs/spec.md "Assistant: bubble"): the overlay's open state, its target session, the badge and the per-browser prefs.
 import { hashId } from "@web/app-shell.ts";
-import { clampRect, type Rect } from "@web/aside.ts";
-import { BUBBLE_EVENT, BUBBLE_KEY, bubbleBadge, loadBubblePrefs, pickTarget, saveBubblePrefs } from "@web/assistant-bubble.ts";
+import type { Rect } from "@web/aside.ts";
+import { BUBBLE_EVENT, bubbleBadge, loadBubblePrefs, pickTarget, saveBubblePrefs } from "@web/assistant-bubble.ts";
 import type { App, BubbleSlice } from "./app-types.ts";
 import { watch } from "./runes.svelte.ts";
 
@@ -12,18 +12,12 @@ export function createBubble(app: App): BubbleSlice {
   // `alerts` is created after this slice: read it inside getters and deriveds only.
   const target = $derived(app.conn.assistantCwd ? pickTarget(app.conn.list, prefs.target) : undefined);
   const badge = $derived(bubbleBadge(app.conn.list, app.alerts.waiting, app.tabs.unread));
-  const onScreen = (id: string) => app.split.visibleIds.includes(id);
   const isTab = (id: string) => app.ws.tabs.includes(id) || hashId() === id;
 
   const syncPrefs = () => (prefs = loadBubblePrefs());
   $effect(() => {
-    const onStorage = (e: StorageEvent) => e.key === BUBBLE_KEY && syncPrefs();
     window.addEventListener(BUBBLE_EVENT, syncPrefs);
-    window.addEventListener("storage", onStorage);
-    return () => {
-      window.removeEventListener(BUBBLE_EVENT, syncPrefs);
-      window.removeEventListener("storage", onStorage);
-    };
+    return () => window.removeEventListener(BUBBLE_EVENT, syncPrefs);
   });
 
   // The Assistant session the user shows as the active tab becomes the target.
@@ -54,7 +48,7 @@ export function createBubble(app: App): BubbleSlice {
   };
   const show = () => {
     if (!app.conn.assistantCwd) return;
-    if (target && onScreen(target)) {
+    if (target && app.split.visibleIds.includes(target)) {
       if (app.split.visibleIds.length > 1) app.split.focusSplit(target);
       return app.ws.focusShownPrompt(target);
     }
@@ -64,9 +58,9 @@ export function createBubble(app: App): BubbleSlice {
   };
   // The target became visible in the main area (Open as tab, a sidebar click): the overlay would show it twice.
   watch(
-    () => [open, target && onScreen(target)],
+    () => [open, target && app.split.visibleIds.includes(target)],
     () => {
-      if (open && target && onScreen(target)) close();
+      if (open && target && app.split.visibleIds.includes(target)) close();
     },
   );
 
@@ -96,7 +90,7 @@ export function createBubble(app: App): BubbleSlice {
       return prefs.rect;
     },
     set rect(r: Rect | undefined) {
-      saveBubblePrefs({ ...loadBubblePrefs(), rect: r && clampRect(r, { w: window.innerWidth, h: window.innerHeight }) });
+      saveBubblePrefs({ ...loadBubblePrefs(), rect: r });
     },
     toggle: () => (open ? close() : show()),
     show,

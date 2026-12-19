@@ -98,7 +98,6 @@ export default {
   "settings.theme.label": "Theme",
   "settings.theme.hint": "Colors of the app, the editor, diffs and the terminal. Light, dark or system: the theme button in the titlebar. Kept in this browser.",
   "settings.appearance.assistantBubble": "Assistant bubble",
-  "settings.appearance.assistantBubbleHint": "A button in the bottom-right corner opens the Assistant over the current page. Ctrl+Alt+A opens it too. Kept in this browser.",
   "settings.theme.darkOnly": "dark only",
   "settings.theme.draculaWarning": "Dracula has no light colors: light mode shows Default.",
   "settings.appIcon.label": "App name and icon",

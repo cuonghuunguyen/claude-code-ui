@@ -227,7 +227,7 @@ export function appCommands(c: CommandContext): PaletteItem[] {
     c.openFocus && cmd("focus.open", t("app.cmd.focusOpen"), c.openFocus),
     c.nextWaiting && cmd("focus.next", t("app.cmd.focusNext"), c.nextWaiting),
     c.focusNotifications && cmd("notifications.focus", t("app.cmd.notificationsFocus"), c.focusNotifications),
-    c.toggleAssistant && cmd("assistant.toggle", t("app.cmd.assistantToggle"), c.toggleAssistant),
+    c.toggleAssistant && cmd("assistant.toggle", t("shortcut.assistant.toggle"), c.toggleAssistant),
     cmd("settings.open", t("app.cmd.settingsOpen"), c.openSettings),
     c.checkUpdate && cmd("update.check", t("app.cmd.checkUpdate"), c.checkUpdate),
     cmd("guide.start", t("app.cmd.guideStart"), c.startGuide),

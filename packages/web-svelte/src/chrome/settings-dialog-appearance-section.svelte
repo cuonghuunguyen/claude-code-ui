@@ -74,9 +74,8 @@
   <div class="flex items-center gap-3 border-t py-2 max-md:min-h-11">
     <div class="min-w-0 flex-1">
       <span id="settings-assistant-bubble-label" class="block text-sm">{t("settings.appearance.assistantBubble")}</span>
-      <span id="settings-assistant-bubble-hint" class="block text-muted-foreground text-xs">{t("settings.appearance.assistantBubbleHint")}</span>
     </div>
-    <Switch on={!bubble.hidden} label={t("settings.appearance.assistantBubble")} held={false} onToggle={(on) => saveBubblePrefs({ ...loadBubblePrefs(), hidden: on ? undefined : true })} title={t("settings.appearance.assistantBubble")} describedBy="settings-assistant-bubble-hint" testId="settings-assistant-bubble" />
+    <Switch on={!bubble.hidden} label={t("settings.appearance.assistantBubble")} held={false} onToggle={(on) => saveBubblePrefs({ ...loadBubblePrefs(), hidden: on ? undefined : true })} title={t("settings.appearance.assistantBubble")} testId="settings-assistant-bubble" />
   </div>
   <LanguageRow />
   {#if app}<AppIconRow {request} />{/if}

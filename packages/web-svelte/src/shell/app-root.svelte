@@ -21,7 +21,7 @@
   import ShellDialogs from "./shell-dialogs.svelte";
   import ShellHeaderActions from "./shell-header-actions.svelte";
   import ShellOverlays from "./shell-overlays.svelte";
-  import ShellAssistantBubble from "./shell-assistant-bubble.svelte";
+  import ShellAssistantBubble from "./shell-assistant-bubble-loader.svelte";
   import ShellPickers from "./shell-pickers.svelte";
   import ShellPrefixHint from "./shell-prefix-hint.svelte";
   import ShellMain from "./shell-main.svelte";

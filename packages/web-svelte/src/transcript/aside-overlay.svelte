@@ -64,7 +64,7 @@
 </script>
 
 {#if minimized}
-  <Button type="button" variant="secondary" size="sm" data-aside-chip="true" data-aside-id={id} class="fixed right-3 z-40 max-w-64 max-md:h-11" style="bottom: calc({12 + index * 40}px + var(--assistant-bubble-top, 0px))" onclick={onRestore ?? (() => {})}>
+  <Button type="button" variant="secondary" size="sm" data-aside-chip="true" data-aside-id={id} class="fixed right-3 z-40 max-w-64 max-md:h-11" style="bottom: calc({12 + index * 40}px + var(--assistant-bubble-top, 0px))" onclick={onRestore}>
     <span class="truncate">{heading}</span>
   </Button>
 {:else}
@@ -100,7 +100,7 @@
       onpointercancel={() => (drag = undefined)}
     >
       <span class="min-w-0 flex-1 truncate font-medium text-sm {point ? '' : 'max-md:basis-full'}">{heading}</span>
-      {#if readOnly && !point && kind === "aside"}
+      {#if readOnly && !point}
         <Badge variant="secondary">{t("session.asideOverlay.readOnly")}</Badge>
       {/if}
       {#if !point && onKeep}
@@ -119,7 +119,7 @@
           <MinusIcon />
         </Button>
       {/if}
-      <Button type="button" variant="ghost" size="icon-sm" class={btn} aria-label={kind === "assistant" ? t("assistant.bubble.close") : point ? t("session.point.closeLabel") : t("session.asideOverlay.closeLabel")} title={kind === "assistant" ? t("assistant.bubble.close") : point ? t("session.point.close") : t("session.asideOverlay.close")} data-testid={kind === "assistant" ? "assistant-bubble-close" : undefined} onclick={onClose}>
+      <Button type="button" variant="ghost" size="icon-sm" class={btn} aria-label={kind === "assistant" ? t("session.asideOverlay.close") : point ? t("session.point.closeLabel") : t("session.asideOverlay.closeLabel")} title={point ? t("session.point.close") : t("session.asideOverlay.close")} onclick={onClose}>
         <XIcon />
       </Button>
     </header>
