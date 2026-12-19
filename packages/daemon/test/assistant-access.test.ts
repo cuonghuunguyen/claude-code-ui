@@ -226,7 +226,7 @@ describe("Side projects", () => {
   const BOX = "ssh:box";
   const row = (id: string, cwd: string) => ({ id, cwd, state: "idle", title: "t", lastActivity: 0, engine: "claude", model: "x", archived: false });
   function world(local: string[] = []) {
-    const { appSettings, access } = setup();
+    const { appSettings, access, provider } = setup();
     const emitted: Part[] = [];
     const prompts: string[] = [];
     let fs: (path: string) => unknown | Promise<unknown> = () => ({ type: "reply", result: {} });
@@ -255,7 +255,7 @@ describe("Side projects", () => {
     const call = (tools: ReturnType<typeof observeTools>, name: string, args: object) => tools.find((t) => t.name === name)!.run({ sessionId: "assistant-1", cwd: ASSISTANT }, args);
     const ask = (args: object) => call(accessTools(deps, access), "request_access", { reason: "look", ...args }) as Promise<{ requestId: string }>;
     const settle = (id: string, approve: boolean, items?: string[]) => requestsOf(deps, access).settle("assistant-1", id, approve, items);
-    return { appSettings, emitted, prompts, ask, settle, calls, setFs: (f: typeof fs) => (fs = f), setOther: (o: unknown) => (other = o), projectsList: () => call(observeTools(deps, access), "projects_list", {}) as Promise<{ projects: object[]; unreachable?: string[] }> };
+    return { appSettings, provider, emitted, prompts, ask, settle, calls, setFs: (f: typeof fs) => (fs = f), setOther: (o: unknown) => (other = o), projectsList: () => call(observeTools(deps, access), "projects_list", {}) as Promise<{ projects: object[]; unreachable?: string[] }> };
   }
 
   it("projects_list shows a connected Side's project with its side; with access it counts the sessions; a Side that does not answer is named", async () => {
@@ -282,6 +282,38 @@ describe("Side projects", () => {
     await d.settle(r2.requestId, false);
     expect(d.appSettings.get().projects.overrides[BOX]).toBeUndefined();
     expect(d.prompts).toEqual([`${ASSISTANT_NOTICE} Access to app (SSH: box): denied.`]);
+  });
+
+  it("an OpenCode Assistant: the card names Side and provider, the Side is still checked, Approve stores that provider under the Side; Claude has none there", async () => {
+    const w = world();
+    w.provider.key = "opencode/deepseek";
+    const r = await w.ask({ project: "app" });
+    expect(w.emitted).toEqual([{ type: "access_request", id: r.requestId, project: "app", cwd: "/srv/app", side: "SSH: box", provider: "opencode/deepseek", reason: "look", settled: false }]);
+    // The Side refuses: nothing stored.
+    w.setFs(() => ({ type: "error", code: "cwd_not_allowed", message: "no" }));
+    expect(await w.settle(r.requestId, true)).toMatchObject({ code: "side_refused" });
+    expect(w.appSettings.get().projects.overrides[BOX]).toBeUndefined();
+    const r2 = await w.ask({ project: "app" });
+    w.setFs(() => ({ type: "reply", result: {} }));
+    expect(await w.settle(r2.requestId, true)).toBeUndefined();
+    expect(w.calls.filter((c) => c.type === "fs.list")).toHaveLength(2);
+    expect(w.appSettings.get().projects.overrides[BOX]!["/srv/app"]).toEqual({ assistantAccess: "full", assistantProviders: ["opencode/deepseek"] });
+    expect(w.prompts.at(-1)).toBe(`${ASSISTANT_NOTICE} Access to app (SSH: box) for OpenCode · deepseek: approved.`);
+    expect(await w.ask({ project: "app" })).toEqual({ granted: true });
+    w.provider.key = "claude";
+    expect(await w.ask({ project: "app" })).toMatchObject({ pending: true });
+  });
+
+  it("a batch from an OpenCode Assistant: one card with the provider; each ticked row adds the provider to what the project already has", async () => {
+    const w = world([ASSISTANT]);
+    w.appSettings.setProject(BOX, "/srv/app", { assistantAccess: "full" });
+    w.provider.key = "opencode/deepseek";
+    const r = (await w.ask({ projects: [{ project: "app", side: "SSH: box" }, ASSISTANT] })) as any;
+    expect(w.emitted[0]).toMatchObject({ provider: "opencode/deepseek", items: [expect.objectContaining({ cwd: "/srv/app" }), expect.objectContaining({ cwd: ASSISTANT })] });
+    expect(await w.settle(r.requestId, true)).toBeUndefined();
+    expect(w.appSettings.get().projects.overrides[BOX]!["/srv/app"]).toEqual({ assistantAccess: "full", assistantProviders: ["claude", "opencode/deepseek"] });
+    expect(w.appSettings.get().projects.overrides[LOCAL_SIDE]![ASSISTANT]).toEqual({ assistantAccess: "full", assistantProviders: ["opencode/deepseek"] });
+    expect(w.prompts.at(-1)).toContain("for OpenCode · deepseek");
   });
 
   it("a Side whose settings forbid the project refuses the grant with a clear error", async () => {
