@@ -6,7 +6,7 @@
 // Needs Node.js >= 22.18 (reads the pins from the TypeScript source of the daemon) and a `tar` that reads .tar.gz and .zip (bsdtar, Windows 10+ tar.exe).
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -79,6 +79,18 @@ try {
   cpSync(join(src, "prebuilds", target.platform), join(dst, "prebuilds", target.platform), { recursive: true });
 } finally {
   rmSync(unpacked, { recursive: true, force: true });
+}
+
+// 2b. macOS, APPLE_SIGNING_IDENTITY set ("-" is an ad-hoc signature): the native files of node-pty are signed here with the hardened runtime and the entitlements of
+// Node (src-tauri/Entitlements.plist). Tauri signs the app and the sidecar itself but not Mach-O files inside resources, and notarization refuses unsigned ones.
+const identity = process.env.APPLE_SIGNING_IDENTITY;
+if (target.platform.startsWith("darwin") && identity) {
+  const natives = join(res, "node_modules", PTY.name, "prebuilds", target.platform);
+  for (const f of readdirSync(natives)) {
+    const adhoc = identity === "-";
+    execFileSync("codesign", ["--force", "--sign", identity, "--options", "runtime", "--timestamp" + (adhoc ? "=none" : ""), "--entitlements", join(tauri, "Entitlements.plist"), join(natives, f)], { stdio: "inherit" });
+  }
+  console.log(`stage: signed the native files of ${PTY.name} (${identity === "-" ? "ad-hoc" : "Developer ID"})`);
 }
 
 // 3. Node.js: the sidecar binary and its license.

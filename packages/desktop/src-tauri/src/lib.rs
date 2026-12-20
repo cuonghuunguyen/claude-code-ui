@@ -10,6 +10,7 @@ mod shell_env;
 mod smoke;
 mod sidecar;
 mod tray;
+mod updater;
 mod windows;
 
 use tauri::{Manager, RunEvent, WindowEvent};
@@ -39,6 +40,8 @@ pub fn run() {
         // Only the main window keeps its geometry; popups get theirs from the page that opens them.
         .plugin(tauri_plugin_window_state::Builder::new().with_filter(|label| label == "main").build())
         .plugin(tauri_plugin_shell::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(daemon::Shared::default());
     // Smoke test build only (packages/desktop/smoke): a WebDriver server that starts when TAURI_WEBDRIVER_PORT is set. Release builds never enable the feature.
     #[cfg(feature = "webdriver")]
@@ -63,7 +66,8 @@ pub fn run() {
                 smoke::raise_main(&handle);
                 smoke::watch_quit_file(handle.clone());
             }
-            daemon::watch(handle);
+            daemon::watch(handle.clone());
+            updater::check_at_start(&handle);
             Ok(())
         })
         .on_window_event(|window, event| {

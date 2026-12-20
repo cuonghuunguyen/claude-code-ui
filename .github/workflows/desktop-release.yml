@@ -1,0 +1,242 @@
+name: Desktop release
+
+# docs/desktop-release.md: builds the installers of the desktop app on Linux, macOS and Windows.
+#  - a push of a tag `desktop-v<version>` (the version of packages/claude-ui/package.json) builds, then creates a DRAFT GitHub Release with every asset and
+#    the updater manifest `latest.json`. Publishing the draft (by hand) makes the update available: the `manifest` job copies its `latest.json` to the
+#    release `desktop-latest`, the fixed address the installed apps read (packages/desktop/src-tauri/tauri.conf.json).
+#  - a manual run (workflow_dispatch) builds only and keeps the installers as workflow artifacts; it never creates a release unless it runs on a `desktop-v*` tag
+#    and `build_only` is switched off.
+# Signing needs secrets and is off without them: macOS builds are ad-hoc signed, Windows builds unsigned. The updater signature (TAURI_SIGNING_PRIVATE_KEY) is always required.
+on:
+  push:
+    tags:
+      - "desktop-v*"
+  workflow_dispatch:
+    inputs:
+      build_only:
+        description: "Build only: keep the installers as workflow artifacts, create no release (a release needs a run on a desktop-v* tag)"
+        type: boolean
+        default: true
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: build (${{ matrix.name }})
+    if: github.event_name != 'release'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux
+            os: ubuntu-22.04
+            targets: x86_64-unknown-linux-gnu
+            bundles: appimage,deb
+          - name: macos
+            os: macos-latest
+            targets: aarch64-apple-darwin x86_64-apple-darwin
+            bundles: app,dmg
+          - name: windows
+            os: windows-2022
+            targets: x86_64-pc-windows-msvc
+            bundles: msi,nsis
+    defaults:
+      run:
+        shell: bash
+    env:
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Version
+        id: version
+        run: |
+          version="$(node -p "require('./packages/claude-ui/package.json').version")"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_REF" == refs/tags/desktop-v* && "$GITHUB_REF_NAME" != "desktop-v$version" ]]; then
+            echo "::error::the tag $GITHUB_REF_NAME does not match the version $version of packages/claude-ui/package.json"
+            exit 1
+          fi
+      - name: Updater signing key
+        run: |
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ] || [ -z "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" ]; then
+            echo "::error::the repository secrets TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD are needed: the updater bundles are signed with them (docs/desktop-release.md)"
+            exit 1
+          fi
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22 # engines: node >=22 (packages/claude-ui/package.json); the stage script reads TypeScript, so >= 22.18
+          cache: npm
+      # The toolchain of packages/desktop/src-tauri/rust-toolchain.toml, with the targets this job builds. No toolchain action: rustup is on every runner image.
+      - name: Rust toolchain
+        working-directory: packages/desktop/src-tauri
+        run: |
+          rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
+          for t in ${{ matrix.targets }}; do rustup target add "$t"; done
+          rustup show active-toolchain
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: packages/desktop/src-tauri
+          key: release-${{ matrix.name }}
+      - name: "Linux: WebKitGTK, tray and AppImage libraries"
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev patchelf libfuse2 file
+      # The stage script downloads Node.js and node-pty (checked against pinned checksums).
+      - uses: actions/cache@v4
+        with:
+          path: packages/desktop/.cache
+          key: desktop-stage-${{ runner.os }}-${{ hashFiles('packages/daemon/src/side-bundle.ts') }}
+      - run: npm ci
+      - run: npm run build -w @claude-ui/web-svelte
+
+      # macOS signing. With the Apple secrets: Developer ID certificate in a temporary keychain, then Tauri signs and notarizes. Without: ad-hoc signature ("-").
+      - name: "macOS: signing identity"
+        if: runner.os == 'macOS'
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY_SECRET: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY_SECRET: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER_SECRET: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          if [ -z "$APPLE_CERTIFICATE" ] || [ -z "$APPLE_SIGNING_IDENTITY_SECRET" ]; then
+            echo "No Apple certificate: the app is signed ad-hoc (users open it with right-click > Open)."
+            echo "APPLE_SIGNING_IDENTITY=-" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          keychain="$RUNNER_TEMP/release.keychain-db"
+          password="$(openssl rand -base64 24)"
+          echo "$APPLE_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain"
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          rm -f "$RUNNER_TEMP/certificate.p12"
+          echo "APPLE_SIGNING_IDENTITY=$APPLE_SIGNING_IDENTITY_SECRET" >> "$GITHUB_ENV"
+          # Notarization with an App Store Connect API key, when all three secrets exist.
+          if [ -n "$APPLE_API_KEY_P8" ] && [ -n "$APPLE_API_KEY_SECRET" ] && [ -n "$APPLE_API_ISSUER_SECRET" ]; then
+            printf '%s' "$APPLE_API_KEY_P8" > "$RUNNER_TEMP/AuthKey.p8"
+            echo "APPLE_API_KEY_PATH=$RUNNER_TEMP/AuthKey.p8" >> "$GITHUB_ENV"
+            echo "APPLE_API_KEY=$APPLE_API_KEY_SECRET" >> "$GITHUB_ENV"
+            echo "APPLE_API_ISSUER=$APPLE_API_ISSUER_SECRET" >> "$GITHUB_ENV"
+          else
+            echo "::warning::Developer ID signing without notarization (APPLE_API_KEY, APPLE_API_ISSUER or APPLE_API_KEY_P8 missing): Gatekeeper still warns"
+          fi
+
+      # Windows signing, only with a certificate: Tauri calls signtool with the thumbprint of the imported certificate (for the app and the installers).
+      - name: "Windows: signing certificate"
+        if: runner.os == 'Windows'
+        env:
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          if [ -z "$WINDOWS_CERTIFICATE" ]; then
+            echo "No Windows certificate: the installers are not signed (SmartScreen warns: More info > Run anyway)."
+            exit 0
+          fi
+          printf '%s' "$WINDOWS_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificate.pfx"
+          thumbprint="$(powershell -NoProfile -Command '$p = ConvertTo-SecureString -String $env:WINDOWS_CERTIFICATE_PASSWORD -AsPlainText -Force; (Import-PfxCertificate -FilePath "$env:RUNNER_TEMP\certificate.pfx" -CertStoreLocation Cert:\CurrentUser\My -Password $p).Thumbprint' | tr -d '\r')"
+          rm -f "$RUNNER_TEMP/certificate.pfx"
+          echo "TAURI_CONFIG={\"bundle\":{\"windows\":{\"certificateThumbprint\":\"$thumbprint\",\"digestAlgorithm\":\"sha256\",\"timestampUrl\":\"http://timestamp.digicert.com\"}}}" >> "$GITHUB_ENV"
+
+      - name: Build the installers
+        id: build
+        run: |
+          mkdir -p release-assets
+          for t in ${{ matrix.targets }}; do
+            if ! npm run tauri -w @claude-ui/desktop -- build --target "$t" --bundles ${{ matrix.bundles }}; then
+              if [ "$RUNNER_OS" != "macOS" ]; then exit 1; fi
+              # Tauri's DMG step drives the Finder (AppleScript) and fails without a GUI session: build the DMG from the app with hdiutil.
+              echo "::warning::Tauri's DMG step failed for $t; building the DMG with hdiutil"
+              npm run tauri -w @claude-ui/desktop -- build --target "$t" --bundles app
+              bash packages/desktop/scripts/dmg-fallback.sh "$t" "${{ steps.version.outputs.version }}"
+            fi
+            node packages/desktop/scripts/release-assets.mjs collect "$t" "packages/desktop/src-tauri/target/$t/release/bundle" release-assets "${{ steps.version.outputs.version }}"
+          done
+          ls -l release-assets
+
+      - name: "macOS: check the signatures"
+        if: runner.os == 'macOS'
+        run: |
+          for t in ${{ matrix.targets }}; do
+            app="packages/desktop/src-tauri/target/$t/release/bundle/macos/Claude UI.app"
+            codesign --verify --deep --strict --verbose=2 "$app"
+            codesign -dv "$app" 2>&1 | grep -E "Identifier|flags|Signature|Authority" || true
+            # The sidecar runs V8: it needs the JIT entitlements of src-tauri/Entitlements.plist.
+            codesign -d --entitlements - "$app/Contents/MacOS/node" 2>&1 | grep -q "allow-jit"
+            if [ "$APPLE_SIGNING_IDENTITY" != "-" ]; then
+              codesign -dv "$app/Contents/MacOS/node" 2>&1 | grep -q "runtime"
+              if [ -n "$APPLE_API_KEY" ]; then
+                xcrun stapler validate "$app"
+                spctl --assess --type execute --verbose=2 "$app"
+              fi
+            fi
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.name }}
+          path: release-assets
+          if-no-files-found: error
+
+  # A tag, or a run on a tag with build_only off: the draft release with every asset and latest.json.
+  release:
+    name: draft release
+    needs: build
+    if: ${{ startsWith(github.ref, 'refs/tags/desktop-v') && (github.event_name == 'push' || inputs.build_only == false) }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: desktop-*
+          path: assets
+          merge-multiple: true
+      - name: Draft release
+        run: |
+          version="${GITHUB_REF_NAME#desktop-v}"
+          node packages/desktop/scripts/release-assets.mjs manifest assets "$version" "$GITHUB_REF_NAME" "$GITHUB_REPOSITORY" > latest.json
+          cat latest.json
+          rm -f assets/updater-*.json
+          printf 'Claude UI desktop app %s.\n\nUnsigned builds: macOS opens with right-click > Open, Windows SmartScreen with More info > Run anyway (docs/desktop-release.md).\n' "$version" > notes.md
+          gh release create "$GITHUB_REF_NAME" --draft --latest=false --verify-tag --title "Claude UI desktop $version" --notes-file notes.md
+          gh release upload "$GITHUB_REF_NAME" assets/* latest.json --clobber
+
+  # The owner published the draft: the installed apps read latest.json at the fixed release `desktop-latest` (the repository's latest release is the npm package).
+  manifest:
+    name: update manifest
+    if: ${{ github.event_name == 'release' && startsWith(github.event.release.tag_name, 'desktop-v') }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - name: Point the updater at this release
+        run: |
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern latest.json
+          if ! gh release view desktop-latest --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create desktop-latest --repo "$GITHUB_REPOSITORY" --target "${{ github.event.repository.default_branch }}" --prerelease --latest=false \
+              --title "Desktop update manifest" --notes "Fixed address of latest.json for the update check of the desktop app. Not a download: see the desktop-v releases."
+          fi
+          gh release upload desktop-latest latest.json --repo "$GITHUB_REPOSITORY" --clobber

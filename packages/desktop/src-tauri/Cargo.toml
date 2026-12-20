@@ -20,6 +20,9 @@ tauri-plugin-opener = "=2.7.3"
 tauri-plugin-shell = "=2.6.0"
 tauri-plugin-deep-link = "=2.6.3"
 tauri-plugin-window-state = "=2.5.1"
+# App updates (src/updater.rs): the updater reads latest.json of the desktop release; the dialog asks before an install.
+tauri-plugin-updater = "=2.12.0"
+tauri-plugin-dialog = "=2.9.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 url = "2"
