@@ -19,13 +19,6 @@ pub fn config_dir(env: &dyn Fn(&str) -> Option<String>, home: &Path, windows: bo
     xdg
 }
 
-/// The config directory of this process, the one the daemon of this user and environment uses.
-pub fn current() -> PathBuf {
-    let env = |key: &str| std::env::var(key).ok();
-    let home = env("HOME").or_else(|| env("USERPROFILE")).map(PathBuf::from).unwrap_or_default();
-    config_dir(&env, &home, cfg!(windows), &|p| p.exists())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

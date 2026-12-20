@@ -42,12 +42,12 @@ pub fn without_stripped(mut env: HashMap<String, String>) -> HashMap<String, Str
     env
 }
 
-/// The environment of the daemon: `env` with `XDG_CONFIG_HOME` set so the daemon uses the config directory the app looks in (a login shell may set its own).
-pub fn daemon_env(mut env: HashMap<String, String>, config_dir: &std::path::Path) -> HashMap<String, String> {
-    if let Some(parent) = config_dir.parent() {
-        env.insert("XDG_CONFIG_HOME".into(), parent.to_string_lossy().into_owned());
-    }
-    env
+/// The config directory a `claude-ui` started from this environment uses (the same rule as the daemon's `configDir()`): with the login shell's
+/// environment the app, its daemon and a terminal `claude-ui` agree, even when the shell's rc files set `XDG_CONFIG_HOME`.
+pub fn config_dir_of(env: &HashMap<String, String>) -> std::path::PathBuf {
+    let get = |key: &str| env.get(key).cloned();
+    let home = get("HOME").or_else(|| get("USERPROFILE")).map(std::path::PathBuf::from).unwrap_or_default();
+    crate::config_dir::config_dir(&get, &home, cfg!(windows), &|p| p.exists())
 }
 
 #[cfg(unix)]
@@ -140,10 +140,10 @@ mod tests {
     }
 
     #[test]
-    fn the_daemon_uses_the_config_dir_the_app_looks_in_whatever_the_login_shell_sets() {
-        let env = daemon_env(HashMap::from([("XDG_CONFIG_HOME".into(), "/from/zshrc".into()), ("HOME".into(), "/h".into())]), std::path::Path::new("/h/.config/claude-ui"));
-        assert_eq!(env["XDG_CONFIG_HOME"], "/h/.config");
-        assert_eq!(env["HOME"], "/h");
+    fn the_config_dir_follows_the_login_shells_environment() {
+        let env = HashMap::from([("XDG_CONFIG_HOME".to_string(), "/from/zshrc".to_string()), ("HOME".to_string(), "/h".to_string())]);
+        assert_eq!(config_dir_of(&env), std::path::Path::new("/from/zshrc").join("claude-ui"));
+        assert_eq!(config_dir_of(&HashMap::from([("HOME".to_string(), "/h".to_string())])), std::path::Path::new("/h/.config/claude-ui"));
     }
 
     #[test]

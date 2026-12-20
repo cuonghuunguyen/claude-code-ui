@@ -108,14 +108,13 @@ const LOST_AFTER: Duration = Duration::from_secs(10);
 
 /// Finds a live daemon or starts the bundled one (ADR 0019): a daemon of this config directory is attached to, whoever started it; else the bundled
 /// one is started and owned. Err: a sentence for the loader.
-fn acquire(app: &AppHandle, dir: &Path, env: &mut Option<HashMap<String, String>>) -> Result<(DaemonInfo, String), String> {
+fn acquire(app: &AppHandle, dir: &Path, env: &HashMap<String, String>) -> Result<(DaemonInfo, String), String> {
     if let Some(found) = find(dir) {
         sidecar::mark("attached to the running daemon");
         return Ok(found);
     }
     let shared = app.state::<Shared>();
     set_status(app, "Starting Claude UI…", false);
-    let env = env.get_or_insert_with(|| shell_env::daemon_env(shell_env::resolve(&|m| sidecar::log_line(&format!("[app] {m}"))), dir)).clone();
     let mut any_port = false;
     loop {
         let (tx, rx) = mpsc::channel();
@@ -153,9 +152,16 @@ fn acquire(app: &AppHandle, dir: &Path, env: &mut Option<HashMap<String, String>
                 sidecar::mark("daemon.json seen");
                 // Ours only when its parent is our wrapper; else a daemon of the user's terminal came up meanwhile (attached, not owned).
                 #[cfg(unix)]
-                if let Some(owned) = shared.owned.lock().unwrap().as_mut() {
-                    if sidecar::parent_of(found.0.pid) == Some(owned.pid) {
-                        owned.claim(found.0.pid);
+                {
+                    let mut guard = shared.owned.lock().unwrap();
+                    if let Some(owned) = guard.as_mut() {
+                        if sidecar::parent_of(found.0.pid) == Some(owned.pid) {
+                            owned.claim(found.0.pid);
+                        } else if let Some(ours) = guard.take() {
+                            // Not ours: our startup process only lost the race for the port; end it so it is not mistaken for the Hub later.
+                            drop(guard);
+                            sidecar::stop(ours);
+                        }
                     }
                 }
                 return Ok(found);
@@ -199,13 +205,15 @@ fn wait_for_attach(app: &AppHandle, dir: &Path) -> Option<(DaemonInfo, String)> 
 /// `LOST_AFTER`, the app's own at once, at most 3 restarts in 60 s). The page shows its own reconnect state meanwhile.
 pub fn watch(app: AppHandle) {
     std::thread::spawn(move || {
-        let dir = crate::config_dir::current();
+        // The login shell's environment first: its config dir (an `XDG_CONFIG_HOME` of the rc files) is the one a terminal `claude-ui` uses too.
+        let env = shell_env::resolve(&|m| eprintln!("claude-ui: {m}"));
+        let dir = shell_env::config_dir_of(&env);
         sidecar::set_log_dir(&dir);
+        sidecar::mark(&format!("environment read, config dir {}", dir.display()));
         let shared = app.state::<Shared>();
-        let mut env = None;
         let mut restarts: Vec<Instant> = Vec::new();
         loop {
-            let found = match acquire(&app, &dir, &mut env) {
+            let found = match acquire(&app, &dir, &env) {
                 Ok(found) => found,
                 Err(message) => {
                     if shared.quitting.load(Ordering::SeqCst) {

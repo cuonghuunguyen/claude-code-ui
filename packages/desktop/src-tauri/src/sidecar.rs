@@ -45,10 +45,12 @@ pub struct Owned {
     pub pid: u32,
     exited: Arc<AtomicBool>,
     /// The daemon this wrapper started, once seen (daemon.rs `claim`): Quit signals this pid and no other.
+    #[cfg_attr(not(unix), allow(dead_code))]
     daemon: Option<u32>,
 }
 
 impl Owned {
+    #[cfg_attr(not(unix), allow(dead_code))]
     pub fn claim(&mut self, daemon_pid: u32) {
         self.daemon = Some(daemon_pid);
     }
