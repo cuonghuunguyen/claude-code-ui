@@ -30,6 +30,7 @@ Shortcuts work anywhere in the app, including the prompt box, except as noted un
 | Open settings | <kbd>Ctrl</kbd>+<kbd>,</kbd> | <kbd>⌘</kbd> <kbd>,</kbd> |
 | Keyboard shortcuts | <kbd>Ctrl</kbd>+<kbd>/</kbd> | <kbd>⌘</kbd> <kbd>/</kbd> |
 | Go to notifications | <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>N</kbd> | <kbd>⌘</kbd> <kbd>⌥</kbd> <kbd>N</kbd> |
+| Toggle Assistant | <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>A</kbd> | <kbd>⌘</kbd> <kbd>⌥</kbd> <kbd>A</kbd> |
 
 ## Tabs
 
@@ -43,6 +44,8 @@ Shortcuts work anywhere in the app, including the prompt box, except as noted un
 | Reopen closed tab | <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd> | <kbd>⌃</kbd> <kbd>⇧</kbd> <kbd>T</kbd> |
 | Go to tab 1 to 8 | <kbd>Alt</kbd>+<kbd>1</kbd> … <kbd>Alt</kbd>+<kbd>8</kbd> | <kbd>⌃</kbd> <kbd>1</kbd> … <kbd>⌃</kbd> <kbd>8</kbd> |
 | Go to last tab | <kbd>Alt</kbd>+<kbd>9</kbd> | <kbd>⌃</kbd> <kbd>9</kbd> |
+
+In the desktop app: Close tab <kbd>Ctrl</kbd>+<kbd>W</kbd>, New session <kbd>Ctrl</kbd>+<kbd>T</kbd>, Reopen closed tab <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd>, Previous tab <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Tab</kbd>, Next tab <kbd>Ctrl</kbd>+<kbd>Tab</kbd>, and <kbd>Ctrl</kbd>+<kbd>1</kbd> … <kbd>Ctrl</kbd>+<kbd>9</kbd> (⌘ on a Mac) go to tab 1 to 9.
 
 ## Panels
 
@@ -133,6 +136,7 @@ Press <kbd>Alt</kbd>+<kbd>A</kbd> (like tmux), let go, then press one more key w
 | <kbd>g</kbd> | Changes |
 | <kbd>s</kbd> | Sidebar |
 | <kbd>z</kbd> | Focus prompt |
+| <kbd>a</kbd> | Assistant |
 | <kbd>,</kbd> | Settings |
 | <kbd>?</kbd> | Shortcuts |
 | <kbd>:</kbd> | Command palette |

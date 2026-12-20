@@ -45,6 +45,8 @@ Phím tắt hoạt động ở mọi nơi trong ứng dụng, kể cả ô promp
 | Đến tab 1 đến 8 | <kbd>Alt</kbd>+<kbd>1</kbd> … <kbd>Alt</kbd>+<kbd>8</kbd> | <kbd>⌃</kbd> <kbd>1</kbd> … <kbd>⌃</kbd> <kbd>8</kbd> |
 | Đến tab cuối | <kbd>Alt</kbd>+<kbd>9</kbd> | <kbd>⌃</kbd> <kbd>9</kbd> |
 
+Trong ứng dụng desktop: Đóng tab <kbd>Ctrl</kbd>+<kbd>W</kbd>, Phiên mới <kbd>Ctrl</kbd>+<kbd>T</kbd>, Mở lại tab đã đóng <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd>, Tab trước <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Tab</kbd>, Tab sau <kbd>Ctrl</kbd>+<kbd>Tab</kbd>, và <kbd>Ctrl</kbd>+<kbd>1</kbd> … <kbd>Ctrl</kbd>+<kbd>9</kbd> (⌘ trên Mac) đến tab 1 đến 9.
+
 ## Bảng {#panels}
 
 | Thao tác | Windows / Linux | macOS |

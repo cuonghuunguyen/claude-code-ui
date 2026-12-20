@@ -64,6 +64,22 @@ it("registry: ids are unique, no default is browser-reserved, no two defaults co
   }
 });
 
+it("desktop app: the combos a browser keeps are the defaults, no two collide, the browser defaults stay", () => {
+  const want = { "tab.close": "mod+w", "session.new": "mod+t", "tab.reopen": "mod+shift+t", "tab.next": "ctrl+tab", "tab.prev": "ctrl+shift+tab", "tab.goto1": "mod+1", "tab.goto8": "mod+8", "tab.gotoLast": "mod+9" };
+  for (const mac of [false, true]) {
+    for (const [id, spec] of Object.entries(want)) {
+      const s = SHORTCUTS.find((x) => x.id === id)!;
+      expect(defaultSpec(s, mac, true), id).toBe(spec);
+      expect(defaultSpec(s, mac, false), id).not.toBe(spec);
+    }
+    const specs = SHORTCUTS.filter((s) => defaultSpec(s, mac, true)).map((s) => canon(defaultSpec(s, mac, true)!, mac));
+    expect(new Set(specs).size).toBe(specs.length);
+    for (const s of SHORTCUTS) if (s.key && !(mac && s.id === "leader")) expect(bindingError(defaultSpec(s, mac, true)!, mac, true), s.id).toBeUndefined();
+  }
+  expect(bindingError("mod+w", false, true)).toBeUndefined();
+  expect(bindingError("mod+w", false, false)).toBe("The browser keeps this shortcut");
+});
+
 it("Go to notifications is Ctrl/Cmd+Alt+N: a modifier, not Escape, no clash (GH-158)", () => {
   const spec = KEYS["notifications.focus"]!;
   expect(spec).toBe("mod+alt+n");

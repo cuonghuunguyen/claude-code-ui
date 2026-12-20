@@ -12,6 +12,10 @@ _Avoid_: server, backend
 The Daemon the browser connects to. It routes each request to itself or to the Side that owns the session, terminal or path.
 _Avoid_: main daemon, host daemon
 
+**Desktop app**:
+The Tauri shell (`packages/desktop`) that shows the web app of the Daemon of this machine in its own window. It finds the Daemon through `daemon.json`; it is a browser on the Daemon machine, not a Side.
+_Avoid_: Electron app, native client
+
 **Routing class**:
 How the Hub finds the destination of one client message type: `hub` (the Hub only), `session`, `sessionOrPath`, `path`, `terminal`, `named` (a Side by its `side` field), `request` (the Side that raised the request) or `fanOut` (every ready Side, answers merged). Every message type has exactly one, declared in `packages/daemon/src/side-routes.ts`; a class reads only its own field.
 _Avoid_: route type, target kind

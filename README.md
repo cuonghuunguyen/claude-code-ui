@@ -57,6 +57,10 @@ Read more:
 
 For AI assistants: [install.md](https://claudecodeui.cuonghuunguyen.app/install.md) (install steps for an agent), [llms.txt](https://claudecodeui.cuonghuunguyen.app/llms.txt) (index) and [llms-full.txt](https://claudecodeui.cuonghuunguyen.app/llms-full.txt) (all docs in one file).
 
+## Desktop app (preview)
+
+`packages/desktop` is a Tauri window on the web app of the running daemon, with a tray icon and the tab keys a browser keeps for itself (Cmd/Ctrl+W, T, 1..9). It is built from source for now: see [packages/desktop/README.md](packages/desktop/README.md).
+
 ## FAQ
 
 **Is this a GUI for Claude Code?** Yes: a free, open-source web UI. `npm install -g claude-code-ui`, run `claude-ui`, open the printed link, and use Claude Code in the browser.

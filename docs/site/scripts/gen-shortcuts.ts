@@ -50,6 +50,15 @@ const prefix = (lang: Lang) =>
     return `| <kbd>${p.key === "1-9" ? "1</kbd> … <kbd>9" : p.key}</kbd> | ${does} |`;
   }).join("\n");
 
+/** The desktop app (packages/desktop) is not a browser: its tab keys are the ones a browser keeps for itself. */
+const desktopTabs = (lang: Lang) => {
+  const keys = ["tab.close", "session.new", "tab.reopen", "tab.prev", "tab.next"].map((id) => SHORTCUTS.find((s) => s.id === id)!);
+  const list = keys.map((s) => `${title(lang, `shortcut.${s.id}`, s.title)} ${kbd(s.desktop!, false)}`).join(", ");
+  return lang === "vi"
+    ? `Trong ứng dụng desktop: ${list}, và ${kbd("mod+1", false)} … ${kbd("mod+9", false)} (⌘ trên Mac) đến tab 1 đến 9.`
+    : `In the desktop app: ${list}, and ${kbd("mod+1", false)} … ${kbd("mod+9", false)} (⌘ on a Mac) go to tab 1 to 9.`;
+};
+
 const PAGES: Record<Lang, string> = {
   en: `---
 title: Keyboard shortcuts
@@ -79,6 +88,8 @@ ${table("en", "General")}
 ## Tabs
 
 ${table("en", "Tabs")}
+
+${desktopTabs("en")}
 
 ## Panels
 
@@ -150,6 +161,8 @@ ${table("vi", "General")}
 ## Tab {#tabs}
 
 ${table("vi", "Tabs")}
+
+${desktopTabs("vi")}
 
 ## Bảng {#panels}
 

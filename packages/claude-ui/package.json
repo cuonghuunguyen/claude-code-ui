@@ -29,6 +29,7 @@
   ],
   "files": [
     "dist",
+    "!dist/desktop-boot.js",
     "LICENSE",
     "THIRD_PARTY_NOTICES.md"
   ],

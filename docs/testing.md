@@ -93,8 +93,9 @@ Every test carries at least one keep-group tag. `vitest.config.ts` declares the 
 |---|---|
 | Pull request | `npm run typecheck`, then `vitest run --changed origin/<base>` (same selection as `test:branch`; a `forceRerunTriggers` file in the diff, the workflow file included, runs the full suite) |
 | Push to a `release-*` branch, a `v*` tag, manual run | `npm run typecheck`, then `npm test` (full suite) |
+| Pull request touching `packages/desktop/**` (and the daemon files the app bundles), manual run | `.github/workflows/desktop.yml`: builds the desktop app (debug, `webdriver` feature) and runs its smoke test (`packages/desktop/smoke`, journey 13) on Linux, macOS and Windows; the Rust unit tests on Linux |
 
-No nightly full run. E2E (`npm run e2e`) does not run in CI.
+No nightly full run. E2E (`npm run e2e`) does not run in CI; the desktop smoke test is the one exception.
 
 ## Critical user journeys (E2E scope)
 
@@ -110,6 +111,7 @@ No nightly full run. E2E (`npm run e2e`) does not run in CI.
 10. OpenCode engine: provider login, pick a model, prompt, permissions.
 11. Orchestration: start a worker, answer its question, read its result.
 12. Narrow layout (390×844): the journeys above stay usable.
+13. Desktop app: the app starts, connects to the daemon, opens a session; Quit stops only the daemon it started. A first-run and platform-specific flow, so it qualifies although it is rarely used. Its E2E is the WebdriverIO smoke test in `packages/desktop/smoke` (the real app window against a test daemon, no browser runner), run by `desktop.yml`; the part a CI runner cannot do is listed in that folder's README. The per-webview UI checklist (WKWebView, WebView2, WebKitGTK; screenshots on demand, manual rows) is `docs/desktop-webviews.md`.
 
 A scenario that maps to none of these journeys is moved to a unit test or deleted. A ticket's acceptance criterion outside these journeys is verified by the UI tester's run and screenshots; its scenario is deleted before commit.
 

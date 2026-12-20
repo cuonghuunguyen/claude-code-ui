@@ -1,4 +1,5 @@
 // The user's keybindings (docs/spec.md "Keyboard shortcuts"): overrides of the defaults in shortcuts.ts, kept per browser.
+import { IS_DESKTOP } from "./desktop.ts";
 import { IS_MAC, SHORTCUTS, altGrChar, canon, isAltCode, matchesKey, parseSpec, defaultSpec, shortcutById, type Shortcut } from "./shortcuts.ts";
 import { FORMAT_KEYS } from "./markdown-format.ts";
 import { t, type Key } from "./i18n.ts";
@@ -34,7 +35,7 @@ const editingKey = (spec: string, mac: boolean) => {
 };
 
 /** Why `spec` cannot be a binding, or undefined when it can. */
-export function bindingError(spec: string, mac = IS_MAC) {
+export function bindingError(spec: string, mac = IS_MAC, app = IS_DESKTOP) {
   const { key, mods: set } = parseSpec(spec);
   const mods = [...set];
   // Older builds stored "dead": it fires on every dead key.
@@ -48,7 +49,8 @@ export function bindingError(spec: string, mac = IS_MAC) {
   if (!mac && ctrl && set.has("alt") && !meta && [...key].length === 1 && !/^[a-z0-9+\-*/.]$/.test(key)) return t("keymap.altGrType");
   // Option (+Shift) on a printing key types a character on macOS (Option+L is "@" on a German layout).
   if (mac && set.has("alt") && !ctrl && !meta && typable) return t("keymap.optionType");
-  if (RESERVED.some((r) => canon(r, mac) === canon(spec, mac))) return t("keymap.reserved");
+  // The desktop app is not a browser: the page gets these combos.
+  if (!app && RESERVED.some((r) => canon(r, mac) === canon(spec, mac))) return t("keymap.reserved");
   const editing = editingKey(spec, mac);
   if (editing) return t("keymap.promptUses", { what: editing });
   return undefined;
