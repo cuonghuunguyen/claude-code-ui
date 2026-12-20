@@ -3,7 +3,7 @@
 // (checked against the registry's integrity, like the Sides' bundle) into a per-version runtime folder of the user's cache, then runs the
 // daemon from there. Run by the bundled Node: `node <resources>/app/dist/desktop-boot.js [daemon args]`.
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { claudePackage, ensureParts, sideCacheDir, type BundleTarget, type Part } from "./side-bundle.ts";
 
@@ -44,6 +44,25 @@ export function layoutPlan(res: string, app: string): LayoutOp[] {
   ];
 }
 
+const linkTo = (from: string, to: string, platform: NodeJS.Platform = process.platform) => symlinkSync(from, to, platform === "win32" ? "junction" : "dir");
+
+/** Points the data links of a ready runtime at `res` again when they point elsewhere (the app was moved). */
+export function relink(res: string, app: string, platform?: NodeJS.Platform) {
+  for (const step of layoutPlan(res, app)) {
+    if (step.op !== "link") continue;
+    let current: string | undefined;
+    try {
+      current = readlinkSync(step.to);
+    } catch {
+      // Missing or not a link.
+    }
+    if (current === step.from) continue;
+    rmSync(step.to, { recursive: true, force: true });
+    mkdirSync(dirname(step.to), { recursive: true });
+    linkTo(step.from, step.to, platform);
+  }
+}
+
 function untar(file: string, into: string) {
   // bsdtar (macOS, Windows 10+ tar.exe) and GNU tar both read a .tgz with -xzf; the C: of a Windows path is not a remote host for tar.exe.
   const r = spawnSync("tar", ["-xzf", file, "-C", into], { encoding: "utf8", windowsHide: true });
@@ -75,7 +94,11 @@ export type PrepareOptions = {
 /** Makes the runtime of this build ready (see module comment) and returns its app folder. Nothing is fetched when it is ready already. */
 export async function prepareRuntime(o: PrepareOptions): Promise<string> {
   const runtime = runtimeDir(o.cache, o.appVersion, o.sdkVersion);
-  if (runtimeReady(runtime)) return runtimeApp(runtime);
+  if (runtimeReady(runtime)) {
+    // The links point into the app's folder, which moves (DMG, Downloads, /Applications) or is replaced by an update of the same version.
+    relink(o.res, runtimeApp(runtime), o.platform);
+    return runtimeApp(runtime);
+  }
   const root = desktopRoot(o.cache);
   mkdirSync(root, { recursive: true });
   const partsDir = join(root, `parts-${o.sdkVersion}`);
@@ -86,7 +109,7 @@ export async function prepareRuntime(o: PrepareOptions): Promise<string> {
     for (const step of layoutPlan(o.res, app)) {
       mkdirSync(dirname(step.to), { recursive: true });
       if (step.op === "copy") cpSync(step.from, step.to, { recursive: true });
-      else symlinkSync(step.from, step.to, (o.platform ?? process.platform) === "win32" ? "junction" : "dir");
+      else linkTo(step.from, step.to, o.platform);
     }
     for (const [file, name] of [[got["sdk.tgz"]!, "claude-agent-sdk"], [got["claude.tgz"]!, packageOf(o.target)]] as const) {
       const tmp = mkdtempSync(join(work, "unpack-"));
@@ -150,7 +173,7 @@ export async function main(argv: string[], here: string): Promise<number> {
     setTimeout(() => pruneRuntimes(cache, `${appVersion}-${sdkVersion}`), 30_000).unref();
     return await new Promise<number>((resolve) => {
       child.on("error", (err) => (say(`error=${err.message}`), resolve(3)));
-      child.on("exit", (code, signal) => resolve(code ?? (signal ? 128 : 1)));
+      child.on("exit", (code, signal) => resolve(code ?? (signal === "SIGTERM" ? 143 : signal === "SIGINT" ? 130 : signal === "SIGHUP" ? 129 : 1)));
     });
   } catch (e) {
     say(`error=${(e as Error).message.replace(/\s+/g, " ").replace(/\.$/, "")}`);

@@ -101,7 +101,8 @@ fn set_status(app: &AppHandle, text: &str, error: bool) {
 
 const START_WAIT: Duration = Duration::from_secs(30);
 /// While `desktop-boot.js` downloads the SDK and Claude Code (first start only).
-const DOWNLOAD_WAIT: Duration = Duration::from_secs(180);
+/// The download has its own limits (15 min per file in `ensureParts`); this only stops a hung start.
+const DOWNLOAD_WAIT: Duration = Duration::from_secs(20 * 60);
 /// A daemon this app only attached to must be gone this long before the app starts its own.
 const LOST_AFTER: Duration = Duration::from_secs(10);
 
@@ -114,7 +115,7 @@ fn acquire(app: &AppHandle, dir: &Path, env: &mut Option<HashMap<String, String>
     }
     let shared = app.state::<Shared>();
     set_status(app, "Starting Claude UI…", false);
-    let env = env.get_or_insert_with(|| shell_env::resolve(&|m| sidecar::log_line(&format!("[app] {m}")))).clone();
+    let env = env.get_or_insert_with(|| shell_env::daemon_env(shell_env::resolve(&|m| sidecar::log_line(&format!("[app] {m}"))), dir)).clone();
     let mut any_port = false;
     loop {
         let (tx, rx) = mpsc::channel();
@@ -150,17 +151,24 @@ fn acquire(app: &AppHandle, dir: &Path, env: &mut Option<HashMap<String, String>
             }
             if let Some(found) = find(dir) {
                 sidecar::mark("daemon.json seen");
+                // Ours only when its parent is our wrapper; else a daemon of the user's terminal came up meanwhile (attached, not owned).
+                #[cfg(unix)]
+                if let Some(owned) = shared.owned.lock().unwrap().as_mut() {
+                    if sidecar::parent_of(found.0.pid) == Some(owned.pid) {
+                        owned.claim(found.0.pid);
+                    }
+                }
                 return Ok(found);
             }
             if Instant::now() > deadline {
                 if let Some(owned) = shared.owned.lock().unwrap().take() {
-                    sidecar::stop(owned, dir);
+                    sidecar::stop(owned);
                 }
                 return Err(boot_error.unwrap_or_else(|| format!("Claude UI did not start in time.{}", log_hint())));
             }
         };
         drop(shared.owned.lock().unwrap().take());
-        if !any_port && tail.iter().any(|l| l.contains("EADDRINUSE") || l.contains("already in use")) {
+        if !any_port && sidecar::port_in_use(tail.iter()) {
             sidecar::mark("the saved port is in use: starting again on a free port");
             any_port = true;
             continue;
@@ -268,7 +276,7 @@ pub fn quit(app: &AppHandle) {
     let app = app.clone();
     std::thread::spawn(move || {
         if let Some(owned) = owned {
-            sidecar::stop(owned, &crate::config_dir::current());
+            sidecar::stop(owned);
         }
         app.exit(0);
     });
@@ -280,7 +288,7 @@ pub fn stop_now(app: &AppHandle) {
     shared.quitting.store(true, Ordering::SeqCst);
     let owned = shared.owned.lock().unwrap().take();
     if let Some(owned) = owned {
-        sidecar::stop(owned, &crate::config_dir::current());
+        sidecar::stop(owned);
     }
 }
 

@@ -110,6 +110,12 @@ describe.skipIf(!hasTar)("first start", () => {
     await prepareRuntime({ ...o, fetch: fakeRegistry({}, log), onDownload: () => phases.push("again") });
     expect(log).toEqual([]);
     expect(phases).toEqual(["download"]);
+
+    // The app is moved (DMG -> /Applications): the next start points the links at the new place, still without a download.
+    const moved = bundledApp();
+    await prepareRuntime({ ...o, res: moved, fetch: fakeRegistry({}, log) });
+    expect(log).toEqual([]);
+    expect(realpathSync(join(app, "dist", "web", "index.html"))).toBe(realpathSync(join(moved, "dist", "web", "index.html")));
   });
 
   it("a checksum mismatch stops the start with a sentence and leaves no runtime", async () => {

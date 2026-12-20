@@ -44,9 +44,15 @@ pub struct Owned {
     child: CommandChild,
     pub pid: u32,
     exited: Arc<AtomicBool>,
+    /// The daemon this wrapper started, once seen (daemon.rs `claim`): Quit signals this pid and no other.
+    daemon: Option<u32>,
 }
 
 impl Owned {
+    pub fn claim(&mut self, daemon_pid: u32) {
+        self.daemon = Some(daemon_pid);
+    }
+
     pub fn exited(&self) -> bool {
         self.exited.load(Ordering::SeqCst)
     }
@@ -131,17 +137,17 @@ pub fn start(app: &AppHandle, env: HashMap<String, String>, any_port: bool, tx: 
             }
         }
     });
-    Ok(Owned { child, pid, exited })
+    Ok(Owned { child, pid, exited, daemon: None })
 }
 
 /// Quit: ends the daemon this app started. Unix: SIGTERM to the wrapper (it passes it on; the daemon closes its CLIs and removes daemon.json),
-/// 10 s to end; if the wrapper is gone and the daemon of `config_dir` still runs (it is ours), SIGTERM to it; after the 10 s a kill of both.
-/// Windows: the wrapper is killed and the daemon, which watches its parent chain, ends with it.
-pub fn stop(owned: Owned, config_dir: &Path) {
+/// 10 s to end; if the wrapper is gone and its daemon (claimed by pid, never read from daemon.json: that may be a daemon of the user's terminal)
+/// still runs, SIGTERM to it; after the 10 s a kill of both. Windows: the wrapper is killed and the daemon, which watches its parent chain, ends with it.
+pub fn stop(owned: Owned) {
     mark("stopping the daemon");
-    let daemon = crate::daemon::read_daemon_file(config_dir).map(|i| i.pid);
     #[cfg(unix)]
     {
+        let daemon = owned.daemon;
         let alive = |o: &Owned| !o.exited() || daemon.is_some_and(crate::daemon::pid_alive);
         if !owned.exited() {
             unsafe { libc::kill(owned.pid as i32, libc::SIGTERM) };
@@ -161,15 +167,33 @@ pub fn stop(owned: Owned, config_dir: &Path) {
     }
     #[cfg(not(unix))]
     {
-        let _ = daemon;
         let _ = owned.child.kill();
     }
     mark("the daemon is stopped");
 }
 
+/// The parent pid of `pid` (`ps`), to tell the daemon of this app's wrapper from one the user started meanwhile.
+#[cfg(unix)]
+pub fn parent_of(pid: u32) -> Option<u32> {
+    let out = std::process::Command::new("ps").args(["-o", "ppid=", "-p", &pid.to_string()]).output().ok()?;
+    String::from_utf8_lossy(&out.stdout).trim().parse().ok()
+}
+
+/// Whether the daemon's output says the port was taken (the retry on a free port).
+pub fn port_in_use<'a>(mut lines: impl Iterator<Item = &'a String>) -> bool {
+    lines.any(|l| l.contains("EADDRINUSE") || l.contains("already in use"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_taken_port_is_recognised_in_the_daemons_output() {
+        let lines = vec!["claude-ui daemon: uncaughtException: Error: listen EADDRINUSE: address already in use 127.0.0.1:4280".to_string()];
+        assert!(port_in_use(lines.iter()));
+        assert!(!port_in_use(["Error: spawn ENOENT".to_string()].iter()));
+    }
 
     #[test]
     fn parses_the_lines_of_the_boot_script() {
