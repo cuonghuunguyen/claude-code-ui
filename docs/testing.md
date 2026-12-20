@@ -111,7 +111,7 @@ No nightly full run. E2E (`npm run e2e`) does not run in CI; the desktop smoke t
 10. OpenCode engine: provider login, pick a model, prompt, permissions.
 11. Orchestration: start a worker, answer its question, read its result.
 12. Narrow layout (390×844): the journeys above stay usable.
-13. Desktop app: the app starts, connects to the daemon, opens a session; Quit stops only the daemon it started. A first-run and platform-specific flow, so it qualifies although it is rarely used. Its E2E is the WebdriverIO smoke test in `packages/desktop/smoke` (the real app window against a test daemon, no browser runner), run by `desktop.yml`; the part a CI runner cannot do is listed in that folder's README.
+13. Desktop app: the app starts, connects to the daemon, opens a session; Quit stops only the daemon it started. A first-run and platform-specific flow, so it qualifies although it is rarely used. Its E2E is the WebdriverIO smoke test in `packages/desktop/smoke` (the real app window against a test daemon, no browser runner), run by `desktop.yml`; the part a CI runner cannot do is listed in that folder's README. The per-webview UI checklist (WKWebView, WebView2, WebKitGTK; screenshots on demand, manual rows) is `docs/desktop-webviews.md`.
 
 A scenario that maps to none of these journeys is moved to a unit test or deleted. A ticket's acceptance criterion outside these journeys is verified by the UI tester's run and screenshots; its scenario is deleted before commit.
 

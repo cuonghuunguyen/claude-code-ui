@@ -2,7 +2,7 @@
 // the app (a debug build with the `webdriver` feature) attached to it through WebdriverIO, then the daemon lifecycle checks (lifecycle.mjs).
 // Everything it starts is stopped by pid; the scratch folder is removed. Exit code 0 only when every step passed.
 //   node run.mjs [--only smoke|lifecycle]
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { appBinary, here, otherApps, scratch, startTestDaemon, win } from "./lib.mjs";
@@ -29,12 +29,27 @@ if (others.length) {
   process.exit(2);
 }
 
+function seedWebviewProject(dir) {
+  const write = (rel, text) => (mkdirSync(join(dir, rel, ".."), { recursive: true }), writeFileSync(join(dir, rel), text));
+  const git = (...args) => execFileSync("git", ["-c", "user.name=smoke", "-c", "user.email=smoke@example.com", "-c", "commit.gpgsign=false", ...args], { cwd: dir, stdio: "ignore" });
+  write("src/a.ts", "export const a = 1;\nexport const b = 2;\n");
+  write("src/edit.ts", "export const edit = 1;\n");
+  write("long.txt", Array.from({ length: 600 }, (_, i) => `line ${i + 1}`).join("\n") + "\n");
+  write("notes.md", ["# Notes", "", "Inline math $E = mc^2$ and a block:", "", "$$", "\\int_0^1 x^2 dx = \\frac{1}{3}", "$$", "", "```mermaid", "graph TD", "  A[Start] --> B[End]", "```", "", "```visualize", '<div style="padding:12px">visualize frame</div>', "```", ""].join("\n"));
+  git("init", "-q");
+  git("add", "-A");
+  git("commit", "-q", "-m", "seed");
+  write("src/a.ts", "export const a = 1;\nexport const b = 3;\nexport const c = 4;\n"); // the change the Changes pane shows
+}
+
 const tmp = scratch("smoke");
 const projects = join(tmp.dir, "projects");
 const project = join(projects, "smoke-project");
 mkdirSync(project, { recursive: true });
 const projectReal = realpathSync(project);
 writeFileSync(join(project, "README.md"), "smoke\n");
+// The webview checklist (test/webviews.e2e.ts) needs a git project with a committed file that has a change, a Markdown file and a long file.
+if ((process.env.SMOKE_SPECS ?? "").includes("webviews")) seedWebviewProject(projectReal);
 let daemon;
 let failed = false;
 try {

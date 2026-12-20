@@ -11,6 +11,11 @@ on:
       - "packages/e2e/support/fake-claude-cli.mjs"
       - ".github/workflows/desktop.yml"
   workflow_dispatch:
+    inputs:
+      webviews:
+        description: "Also run the webview checklist (docs/desktop-webviews.md): screenshots of the UI rows on this system's webview"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -76,6 +81,17 @@ jobs:
           else
             node packages/desktop/smoke/run.mjs
           fi
+      - name: Webview checklist
+        if: ${{ !cancelled() && inputs.webviews }}
+        env:
+          SMOKE_SPECS: test/webviews.e2e.ts
+          SMOKE_EVIDENCE: ${{ github.workspace }}/webviews-evidence
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run -a dbus-run-session -- node packages/desktop/smoke/run.mjs --only smoke
+          else
+            node packages/desktop/smoke/run.mjs --only smoke
+          fi
       - name: Rust unit tests
         if: ${{ !cancelled() && runner.os == 'Linux' }}
         run: npm test -w @claude-ui/desktop
@@ -85,4 +101,11 @@ jobs:
         with:
           name: smoke-${{ matrix.os }}
           path: smoke-evidence
+          if-no-files-found: ignore
+      - name: Webview evidence
+        if: ${{ always() && inputs.webviews }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: webviews-${{ matrix.os }}
+          path: webviews-evidence
           if-no-files-found: ignore
