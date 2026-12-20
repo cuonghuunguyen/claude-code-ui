@@ -125,7 +125,7 @@ export function createAgentTerminals(deps: AgentTerminalsDeps): DaemonToolGroup 
     const named = scope.terminals.filter((t) => t.title === ref);
     const hits = named.length ? named : scope.terminals.filter((t) => t.title.toLowerCase() === ref.toLowerCase());
     if (hits.length > 1) throw new ToolError(`More than one terminal is named ${ref}: use the id (${hits.map((t) => t.id).join(", ")}).`);
-    if (!hits[0]) throw new ToolError(scope.terminals.length ? `No terminal ${ref}. terminal_list lists them.` : `No terminal ${ref}: none is open in this project. Ask the user to open one in the Terminal panel.`);
+    if (!hits[0]) throw new ToolError(scope.terminals.length ? `No terminal ${ref}. terminal_list lists them.` : `No terminal ${ref}: none is open in this project. Open one with terminal_open.`);
     return { ...scope, term: hits[0] };
   }
   const clean = (raw: string, context = "") => {
