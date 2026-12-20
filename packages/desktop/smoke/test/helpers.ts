@@ -1,6 +1,7 @@
 // Shared by the specs that run on this harness (the smoke spec now, the webview checklist of the desktop app later).
 import { spawn } from "node:child_process";
 import { mkdirSync } from "node:fs";
+import { basename } from "node:path";
 import { join } from "node:path";
 import { Key } from "webdriverio";
 import { appBinary } from "../wdio.conf.ts";
@@ -8,6 +9,8 @@ import { appBinary } from "../wdio.conf.ts";
 export const PLATFORM = process.platform;
 /** Cmd on macOS, Ctrl elsewhere: the `mod` of the web app's shortcuts. */
 export const MOD = PLATFORM === "darwin" ? Key.Command : Key.Ctrl;
+/** The Control key itself on every system (`Key.Ctrl` of WebdriverIO means Cmd on macOS): the terminal shortcut is Ctrl+` everywhere. */
+export const CONTROL = "\uE009";
 export const EVIDENCE = process.env.SMOKE_EVIDENCE || join(import.meta.dirname, "..", "evidence");
 
 /** Selectors of the web app; the same test ids packages/e2e uses. */
@@ -78,9 +81,41 @@ export function launchWith(link: string): Promise<number | null> {
 export async function run<A extends unknown[], R>(fn: (...args: A) => R, ...args: A): Promise<R> {
   for (let attempt = 1; ; attempt++) {
     try {
-      return (await browser.execute(fn, ...args)) as R;
+      return (await browser.execute(fn as never, ...(args as unknown as never[]))) as R;
     } catch (e) {
       if (attempt >= 3 || !/timed out|timeout/i.test(String(e))) throw e;
     }
   }
+}
+
+const PROMPT = '[role="combobox"][aria-label="First prompt"]';
+
+/**
+ * Opens `project` in the page the way `claude-ui open` does (the link `#open-folder=`) and starts a session with the fake Claude CLI;
+ * returns the address hash of the session. The first-run tour is marked as offered, as it is for a returning user.
+ */
+export async function startSession(project: string): Promise<string> {
+  await run(() => localStorage.setItem("claude-ui.guide", JSON.stringify({ v: 1, origin: "existing", basics: "offered", session: "offered" })));
+  await browser.refresh();
+  await waitConnected();
+  // The link is handled against the project list: wait until the page has it (the folder is an added project, see run.mjs).
+  await until("the project is listed", () => browser.execute((n) => document.body.innerText.includes(n), basename(project)), (v) => v, 30_000);
+  // The page handles the link once, against the project list it has by then; if it was not ready the link is sent again.
+  for (let attempt = 1; ; attempt++) {
+    await run((p) => (location.hash = `#open-folder=${encodeURIComponent(p)}`), project);
+    try {
+      await waitShown(ID.newSessionTab, "the new-session tab shows after opening the project", attempt < 3 ? 15_000 : 60_000);
+      break;
+    } catch (e) {
+      if (attempt >= 3) throw e;
+    }
+  }
+  await waitShown(PROMPT, "the first prompt box shows");
+  await focus(PROMPT);
+  await browser.keys([..."Reply with exactly: OK"]);
+  await until("the send button is enabled", () => browser.execute((s) => !(document.querySelector(s) as HTMLButtonElement | null)?.disabled, ID.send), (v) => v, 10_000);
+  await click(ID.send);
+  const sessionHash = await until("the session id in the address", hash, (h) => /^#[A-Za-z0-9_-]{8,}$/.test(h), 60_000);
+  await waitShown('[role="combobox"][aria-label="Prompt"]', "the session's prompt box shows");
+  return sessionHash;
 }

@@ -1,12 +1,10 @@
 // Smoke test of the desktop app (journey 13, docs/testing.md): the real app window, a test daemon (run.mjs), no Claude login (a fake Claude CLI).
 // Each `it` is one step and bails the run on failure. What a CI runner cannot do is listed in README.md.
-import { basename } from "node:path";
-import { ID, MOD, PLATFORM, click, count, focus, hash, launchWith, origin, run, screenshot, until, waitConnected, waitGone, waitShown } from "./helpers.ts";
+import { ID, MOD, PLATFORM, count, hash, launchWith, origin, run, screenshot, startSession, until, waitConnected, waitGone, waitShown } from "./helpers.ts";
 
 const project = process.env.SMOKE_PROJECT!;
 let daemonOrigin = "";
 let sessionHash = "";
-const PROMPT = '[role="combobox"][aria-label="First prompt"]';
 
 describe("desktop app", () => {
   before(() => browser.setTimeout({ script: 10_000 }));
@@ -32,29 +30,7 @@ describe("desktop app", () => {
   });
 
   it("a project opens (the link of `claude-ui open`) and a session starts", async () => {
-    // The first-run tour is marked as offered, as it is for a returning user (packages/e2e/support/flow.ts openApp).
-    await run(() => localStorage.setItem("claude-ui.guide", JSON.stringify({ v: 1, origin: "existing", basics: "offered", session: "offered" })));
-    await browser.refresh();
-    await waitConnected();
-    // The link is handled against the project list: wait until the page has it (the folder is an added project, see run.mjs).
-    await until("the project is listed", () => browser.execute((n) => document.body.innerText.includes(n), basename(project)), (v) => v, 30_000);
-    // The page handles the link once, against the project list it has by then; if it was not ready the link is sent again.
-    for (let attempt = 1; ; attempt++) {
-      await run((p) => (location.hash = `#open-folder=${encodeURIComponent(p)}`), project);
-      try {
-        await waitShown(ID.newSessionTab, "the new-session tab shows after opening the project", attempt < 3 ? 15_000 : 60_000);
-        break;
-      } catch (e) {
-        if (attempt >= 3) throw e;
-      }
-    }
-    await waitShown(PROMPT, "the first prompt box shows");
-    await focus(PROMPT);
-    await browser.keys([..."Reply with exactly: OK"]);
-    await until("the send button is enabled", () => browser.execute((s) => !(document.querySelector(s) as HTMLButtonElement | null)?.disabled, ID.send), (v) => v, 10_000);
-    await click(ID.send);
-    sessionHash = await until("the session id in the address", hash, (h) => /^#[A-Za-z0-9_-]{8,}$/.test(h), 60_000);
-    await waitShown('[role="combobox"][aria-label="Prompt"]', "the session's prompt box shows");
+    sessionHash = await startSession(project);
     await screenshot("smoke");
   });
 
@@ -107,9 +83,12 @@ describe("desktop app", () => {
       a.id = "smoke-popup";
       a.href = `${location.origin}/#popup`;
       a.target = "_blank";
+      a.textContent = "popup";
+      a.style.cssText = "position:fixed;top:0;left:0;z-index:99999;background:#fff;padding:8px";
       document.body.append(a);
-      a.click();
     });
+    // A script click is not a user gesture and WebKitGTK blocks that popup too: the driver's own click is one.
+    await $("#smoke-popup").click();
     const handles = await until("a second window", () => browser.getWindowHandles(), (h) => h.length === 2);
     await browser.switchToWindow(handles.find((h) => h !== main)!);
     await until("the popup shows the daemon", origin, (o) => o === daemonOrigin);

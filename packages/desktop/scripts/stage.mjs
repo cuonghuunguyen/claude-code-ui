@@ -49,7 +49,9 @@ async function fetchChecked(url, file, check) {
   renameSync(partial, file);
   return file;
 }
-const untar = (file, into, ...members) => execFileSync("tar", ["-xf", file, "-C", into, ...members], { stdio: "inherit" });
+// On Windows the tar of Git Bash (GNU tar) reads `D:\...` as a host name: the system bsdtar is used (it also reads .zip).
+const TAR = process.platform === "win32" ? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe") : "tar";
+const untar = (file, into, ...members) => execFileSync(TAR, ["-xf", file, "-C", into, ...members], { stdio: "inherit" });
 
 // 1. The daemon JS, web app, plugins and docs.
 if (!process.env.CLAUDE_UI_STAGE_SKIP_BUILD) execFileSync("npm", ["run", "build", "-w", "claude-code-ui"], { cwd: repo, stdio: "inherit", shell: process.platform === "win32" });

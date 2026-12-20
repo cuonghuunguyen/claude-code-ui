@@ -4,7 +4,8 @@
   "type": "module",
   "description": "Desktop app smoke test (WebdriverIO + the Tauri service). Not an npm workspace: its dependencies stay out of the root `npm ci`.",
   "scripts": {
-    "smoke": "node run.mjs"
+    "smoke": "node run.mjs",
+    "typecheck": "../../../node_modules/.bin/tsc --noEmit"
   },
   "devDependencies": {
     "@wdio/cli": "10.2.0",

@@ -27,7 +27,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, macos-14, windows-2022]
+        os: [ubuntu-22.04, macos-latest, windows-2022]
     defaults:
       run:
         shell: bash
@@ -63,6 +63,8 @@ jobs:
           key: desktop-stage-${{ runner.os }}-${{ hashFiles('packages/daemon/src/side-bundle.ts') }}
       - run: npm ci
       - run: npm ci --prefix packages/desktop/smoke
+      - name: Typecheck the smoke test
+        run: npm run typecheck --prefix packages/desktop/smoke
       - run: npm run build -w @claude-ui/web-svelte
       - name: Build the app (debug, no installer, WebDriver server compiled in)
         run: npm run tauri -w @claude-ui/desktop -- build --debug --no-bundle --features webdriver
@@ -75,7 +77,7 @@ jobs:
             node packages/desktop/smoke/run.mjs
           fi
       - name: Rust unit tests
-        if: runner.os == 'Linux'
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
         run: npm test -w @claude-ui/desktop
       - name: Evidence
         if: always()
