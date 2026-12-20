@@ -35,7 +35,7 @@ Owner or ui-tester checks on a real desktop:
 - A popup window on macOS: WKWebView opens a window only for a user gesture, which a script cannot make. The classification of links is unit-tested (`src-tauri/src/windows.rs`).
 - A deep link on macOS: the OS delivers it to the installed bundle by an open-url event, not to a second launch of the binary. The link forms are unit-tested (`deep_link.rs`); the bundle is the owner's manual check.
 - Whether the window is hidden: the close step uses the WebDriver close and only proves the page and the app stay alive afterwards; WebDriver cannot read the native visibility, and the native close button is a manual check.
-- A Claude turn with a real login, OS notifications, drag and drop from the OS, IME, the signed and notarized bundle, the updater (GH-1299).
+- A Claude turn with a real login, OS notifications, drag and drop from the OS, IME, the signed and notarized bundle, the updater (`docs/desktop-release.md`: the release workflow builds the installers; the update from an older build is checked by hand with a local manifest).
 - The WebView2 and WebKitGTK versions of a user's machine: the runner has one version each.
 
 ## Run it locally

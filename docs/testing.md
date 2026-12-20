@@ -93,6 +93,7 @@ Every test carries at least one keep-group tag. `vitest.config.ts` declares the 
 |---|---|
 | Pull request | `npm run typecheck`, then `vitest run --changed origin/<base>` (same selection as `test:branch`; a `forceRerunTriggers` file in the diff, the workflow file included, runs the full suite) |
 | Push to a `release-*` branch, a `v*` tag, manual run | `npm run typecheck`, then `npm test` (full suite) |
+| Tag `desktop-v*`, manual run | `.github/workflows/desktop-release.yml` (`docs/desktop-release.md`): builds the installers on Linux, macOS and Windows; a tag also creates the draft release with `latest.json`. No tests run there: the check is that the three builds and the macOS signature checks pass |
 | Pull request touching `packages/desktop/**` (and the daemon files the app bundles), manual run | `.github/workflows/desktop.yml`: builds the desktop app (debug, `webdriver` feature) and runs its smoke test (`packages/desktop/smoke`, journey 13) on Linux, macOS and Windows; the Rust unit tests on Linux |
 
 No nightly full run. E2E (`npm run e2e`) does not run in CI; the desktop smoke test is the one exception.

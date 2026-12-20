@@ -271,22 +271,30 @@ pub fn watch(app: AppHandle) {
     });
 }
 
-/// Quit: ends the daemon this app started (an attached one keeps running), then exits. The windows go first so the app feels closed.
-pub fn quit(app: &AppHandle) {
+/// Ends the daemon this app started (an attached one keeps running) and keeps the app from starting another: the windows go first so the app feels closed.
+/// Blocks up to the stop timeout of `sidecar::stop`; call it from a worker thread. False: a Quit or another stop is already running.
+pub fn stop_owned(app: &AppHandle) -> bool {
     let shared = app.state::<Shared>();
     if shared.quitting.swap(true, Ordering::SeqCst) {
-        return;
+        return false;
     }
     for window in app.webview_windows().values() {
         let _ = window.hide();
     }
     let owned = shared.owned.lock().unwrap().take();
+    if let Some(owned) = owned {
+        sidecar::stop(owned);
+    }
+    true
+}
+
+/// Quit: ends the daemon this app started (an attached one keeps running), then exits.
+pub fn quit(app: &AppHandle) {
     let app = app.clone();
     std::thread::spawn(move || {
-        if let Some(owned) = owned {
-            sidecar::stop(owned);
+        if stop_owned(&app) {
+            app.exit(0);
         }
-        app.exit(0);
     });
 }
 
