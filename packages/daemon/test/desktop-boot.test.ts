@@ -5,7 +5,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { desktopTarget, layoutPlan, prepareRuntime, pruneRuntimes, runtimeDir, runtimeParts, runtimeReady } from "../src/desktop-boot.ts";
+import { desktopTarget, layoutPlan, tarCommand, prepareRuntime, pruneRuntimes, runtimeDir, runtimeParts, runtimeReady } from "../src/desktop-boot.ts";
 
 const tmp = (p: string) => mkdtempSync(join(tmpdir(), p));
 const hasTar = spawnSync("tar", ["--version"]).status === 0 && process.platform !== "win32";
@@ -149,5 +149,13 @@ describe("pruning", () => {
     mk("1.3.0-1.partial-young", 0, false);
     pruneRuntimes(cache, "1.3.0-1", 1);
     expect(readdirSync(root).sort()).toEqual(["1.2.0-1", "1.3.0-1", "1.3.0-1.partial-young"]);
+  });
+});
+
+describe("tar command", () => {
+  it("is the system tar.exe on Windows (a GNU tar of Git for Windows reads C: as a host), tar elsewhere", () => {
+    expect(tarCommand("win32", "C:\\Windows", () => true)).toMatch(/System32[\\/]tar\.exe$/);
+    expect(tarCommand("win32", "C:\\Windows", () => false)).toBe("tar");
+    expect(tarCommand("linux", undefined, () => true)).toBe("tar");
   });
 });

@@ -161,10 +161,21 @@ mod tests {
         path.to_string_lossy().into_owned()
     }
 
+    /// `login::ask`, again when the kernel says the script is still open for writing by a thread of another test that forked meanwhile (ETXTBSY).
+    fn ask(shell: &str, timeout: Duration) -> Result<Vec<u8>, String> {
+        for _ in 0..20 {
+            match login::ask(shell, timeout) {
+                Err(e) if e.contains("Text file busy") => std::thread::sleep(Duration::from_millis(50)),
+                other => return other,
+            }
+        }
+        login::ask(shell, timeout)
+    }
+
     #[test]
     fn asks_a_login_shell_and_reads_its_environment() {
         let shell = fake_shell(r#"printf 'motd\n'; printf '\0__CUI_ENV__\0PATH=/from/shell\0FOO=bar\0'"#);
-        let out = login::ask(&shell, Duration::from_secs(5)).unwrap();
+        let out = ask(&shell, Duration::from_secs(5)).unwrap();
         assert_eq!(parse_env(&out).unwrap()["PATH"], "/from/shell");
     }
 
@@ -172,7 +183,7 @@ mod tests {
     fn a_shell_that_hangs_is_killed_at_the_timeout() {
         let shell = fake_shell("sleep 30");
         let start = std::time::Instant::now();
-        assert!(login::ask(&shell, Duration::from_millis(300)).unwrap_err().contains("did not answer"));
+        assert!(ask(&shell, Duration::from_millis(300)).unwrap_err().contains("did not answer"));
         assert!(start.elapsed() < Duration::from_secs(5));
     }
 }

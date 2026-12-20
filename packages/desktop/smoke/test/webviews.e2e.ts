@@ -108,7 +108,11 @@ describe("webview checklist", () => {
     await click('[data-testid="md-view-preview"]');
     await waitShown('[data-testid="md-preview"] .katex', "KaTeX renders the math", 60_000);
     await waitShown('[data-testid="md-preview"] [data-streamdown="mermaid-block"] svg', "Mermaid renders the diagram", 60_000);
-    await waitShown('[data-testid="md-preview"] [data-testid="visualize-frame"]', "the visualize frame shows", 60_000);
+    // A small window shows the top of the preview only: the frame is drawn once it is scrolled into view.
+    await until("the visualize frame shows", () => run(() => {
+      document.querySelector('[data-testid="md-preview"]')?.lastElementChild?.scrollIntoView({ block: "end" });
+      return document.querySelectorAll('[data-testid="md-preview"] [data-testid="visualize-frame"]').length;
+    }), (n) => n > 0, 60_000);
     // The sandboxed frame must be loaded from the daemon (the navigation policy of the shell lets it through) and have a height.
     const frame = await run(() => {
       const f = document.querySelector<HTMLIFrameElement>('[data-testid="visualize-frame"]');

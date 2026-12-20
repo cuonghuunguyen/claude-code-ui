@@ -63,9 +63,16 @@ export function relink(res: string, app: string, platform?: NodeJS.Platform) {
   }
 }
 
+/** On Windows the system bsdtar: a `tar` of Git for Windows earlier on the PATH is GNU tar, which reads the `C:` of a path as a remote host. */
+export const tarCommand = (platform = process.platform, root = process.env.SystemRoot, exists = existsSync) => {
+  if (platform !== "win32") return "tar";
+  const system = join(root || "C:\\Windows", "System32", "tar.exe");
+  return exists(system) ? system : "tar";
+};
+
 function untar(file: string, into: string) {
-  // bsdtar (macOS, Windows 10+ tar.exe) and GNU tar both read a .tgz with -xzf; the C: of a Windows path is not a remote host for tar.exe.
-  const r = spawnSync("tar", ["-xzf", file, "-C", into], { encoding: "utf8", windowsHide: true });
+  // bsdtar (macOS, Windows 10+ tar.exe) and GNU tar both read a .tgz with -xzf.
+  const r = spawnSync(tarCommand(), ["-xzf", file, "-C", into], { encoding: "utf8", windowsHide: true });
   if (r.status !== 0) throw new Error(`could not unpack ${file} (${(r.stderr || r.error?.message || `tar exit ${r.status}`).trim().split("\n")[0]})`);
 }
 
