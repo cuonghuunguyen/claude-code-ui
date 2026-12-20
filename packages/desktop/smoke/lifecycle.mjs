@@ -126,6 +126,8 @@ async function movedApp({ dir, runtime, step }) {
 
 /** Runs the lifecycle checks; `step(name)` records a passed one. Throws at the first failure. */
 export async function lifecycle({ dir, daemon, step }) {
+  // The app of the WebdriverIO run ends with its session; a slow system (Windows) is given time, then the single-instance rule would forward the launch.
+  await until("the app of the WebdriverIO run has ended", () => otherApps().length === 0, 30_000, 500).catch(() => undefined);
   const others = otherApps();
   if (others.length) throw new Error(`another Claude UI app is running (${others.map((p) => p.pid)}): the single-instance rule would forward this launch to it`);
   await attachQuit({ dir, daemon, step });

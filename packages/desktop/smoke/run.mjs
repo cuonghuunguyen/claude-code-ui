@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { appBinary, here, otherApps, scratch, startTestDaemon, win } from "./lib.mjs";
 import { lifecycle } from "./lifecycle.mjs";
 
+const webviews = (process.env.SMOKE_SPECS ?? "").includes("webviews");
 const only = process.argv.includes("--only") ? process.argv[process.argv.indexOf("--only") + 1] : undefined;
 const evidence = process.env.SMOKE_EVIDENCE || join(here, "evidence");
 rmSync(evidence, { recursive: true, force: true });
@@ -49,10 +50,15 @@ mkdirSync(project, { recursive: true });
 const projectReal = realpathSync(project);
 writeFileSync(join(project, "README.md"), "smoke\n");
 // The webview checklist (test/webviews.e2e.ts) needs a git project with a committed file that has a change, a Markdown file and a long file.
-if ((process.env.SMOKE_SPECS ?? "").includes("webviews")) seedWebviewProject(projectReal);
+if (webviews) seedWebviewProject(projectReal);
 let daemon;
 let failed = false;
 try {
+  // The checklist's Markdown preview draws a `visualize` fence only when the setting is on (off by default).
+  if (webviews) {
+    mkdirSync(join(tmp.dir, "config", "claude-ui"), { recursive: true });
+    writeFileSync(join(tmp.dir, "config", "claude-ui", "settings.json"), JSON.stringify({ chat: { visualize: true } }));
+  }
   daemon = await startTestDaemon(tmp.dir, projects, [projectReal]);
   console.log(`smoke: test daemon on port ${daemon.port}, config ${daemon.env.XDG_CONFIG_HOME}`);
   if (only !== "lifecycle") {
