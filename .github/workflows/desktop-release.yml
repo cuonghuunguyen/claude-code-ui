@@ -53,9 +53,6 @@ jobs:
     defaults:
       run:
         shell: bash
-    env:
-      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
       - name: Version
@@ -68,6 +65,10 @@ jobs:
             exit 1
           fi
       - name: Updater signing key
+        # The key is in the environment of this step and of the build step only, not of `npm ci` and the cache actions.
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ] || [ -z "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" ]; then
             echo "::error::the repository secrets TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD are needed: the updater bundles are signed with them (docs/desktop-release.md)"
@@ -156,6 +157,9 @@ jobs:
 
       - name: Build the installers
         id: build
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           mkdir -p release-assets
           for t in ${{ matrix.targets }}; do
@@ -197,7 +201,7 @@ jobs:
   release:
     name: draft release
     needs: build
-    if: ${{ startsWith(github.ref, 'refs/tags/desktop-v') && (github.event_name == 'push' || inputs.build_only == false) }}
+    if: ${{ github.event_name != 'release' && startsWith(github.ref, 'refs/tags/desktop-v') && (github.event_name == 'push' || inputs.build_only == false) }}
     runs-on: ubuntu-22.04
     timeout-minutes: 20
     permissions:
@@ -218,7 +222,8 @@ jobs:
           cat latest.json
           rm -f assets/updater-*.json
           printf 'Claude UI desktop app %s.\n\nUnsigned builds: macOS opens with right-click > Open, Windows SmartScreen with More info > Run anyway (docs/desktop-release.md).\n' "$version" > notes.md
-          gh release create "$GITHUB_REF_NAME" --draft --latest=false --verify-tag --title "Claude UI desktop $version" --notes-file notes.md
+          # A re-run after a failed upload reuses the draft.
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --draft --latest=false --verify-tag --title "Claude UI desktop $version" --notes-file notes.md
           gh release upload "$GITHUB_REF_NAME" assets/* latest.json --clobber
 
   # The owner published the draft: the installed apps read latest.json at the fixed release `desktop-latest` (the repository's latest release is the npm package).

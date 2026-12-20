@@ -25,7 +25,7 @@ Plus `latest.json`, the manifest the updater reads (one entry per platform: URL 
    ```
 
 4. The workflow builds the three systems and creates a **draft** release `desktop-v<version>` with every installer, every `.sig` and `latest.json`. Nothing is public yet.
-5. Open the draft, test an installer (on macOS: open the DMG, start the app), edit the notes, then **Publish release**. The job `update manifest` runs and copies `latest.json` to the release `desktop-latest` (created on the first run, a prerelease, never "latest"). That file is the address installed apps read, so **publishing is the moment installed apps are offered the update**.
+5. Open the draft, test an installer (on macOS: open the DMG, start the app), edit the notes, then **Publish release**. The job `update manifest` runs and copies `latest.json` to the release `desktop-latest` (created on the first run, a prerelease, never "latest"). That file is the address installed apps read, so **publishing is the moment installed apps are offered the update**. Leave "Set as the latest release" unticked: the repository's latest release stays the npm package.
 6. A release that must not be offered: do not publish it, or delete it and run `gh release upload desktop-latest <older latest.json> --clobber`.
 
 Why `desktop-latest`: the repository's "latest release" is the npm package (`v*`), so `releases/latest/download/latest.json` would point at the wrong release.

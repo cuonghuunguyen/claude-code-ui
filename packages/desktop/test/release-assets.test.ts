@@ -9,17 +9,21 @@ it("names the updater bundle of each macOS architecture apart and keeps the DMG"
   const arm = pick("aarch64-apple-darwin", "1.10.0", mac);
   const intel = pick("x86_64-apple-darwin", "1.10.0", mac);
   expect(arm.map((p: { to: string }) => p.to)).toEqual(["Claude-UI_1.10.0_aarch64.dmg", "Claude-UI_1.10.0_aarch64.app.tar.gz"]);
-  expect(intel.find((p: { updater: boolean }) => p.updater).to).toBe("Claude-UI_1.10.0_x64.app.tar.gz");
+  expect(intel.find((p: { keys: string[] }) => p.keys.length).to).toBe("Claude-UI_1.10.0_x64.app.tar.gz");
 });
 
 it("picks the installers and the one bundle the updater installs on Linux and Windows", () => {
   const linux = pick("x86_64-unknown-linux-gnu", "1.10.0", ["appimage/Claude UI_1.10.0_amd64.AppImage", "deb/Claude UI_1.10.0_amd64.deb", "appimage/Claude UI.AppDir/AppRun"]);
-  expect(linux.map((p: { to: string; updater: boolean }) => [p.to, p.updater])).toEqual([
-    ["Claude-UI_1.10.0_amd64.AppImage", true],
-    ["Claude-UI_1.10.0_amd64.deb", false],
+  expect(linux.map((p: { to: string; keys: string[] }) => [p.to, p.keys])).toEqual([
+    ["Claude-UI_1.10.0_amd64.AppImage", ["linux-x86_64"]],
+    ["Claude-UI_1.10.0_amd64.deb", []],
   ]);
   const win = pick("x86_64-pc-windows-msvc", "1.10.0", ["msi/Claude UI_1.10.0_x64_en-US.msi", "nsis/Claude UI_1.10.0_x64-setup.exe"]);
-  expect(win.filter((p: { updater: boolean }) => p.updater).map((p: { to: string }) => p.to)).toEqual(["Claude-UI_1.10.0_x64-setup.exe"]);
+  // An app installed from the MSI is updated with the MSI, one from the setup program with the setup program.
+  expect(win.map((p: { to: string; keys: string[] }) => [p.to, p.keys])).toEqual([
+    ["Claude-UI_1.10.0_x64_en-US.msi", ["windows-x86_64-msi"]],
+    ["Claude-UI_1.10.0_x64-setup.exe", ["windows-x86_64", "windows-x86_64-nsis"]],
+  ]);
 });
 
 it("writes the static manifest of the updater with a signed url per platform", () => {

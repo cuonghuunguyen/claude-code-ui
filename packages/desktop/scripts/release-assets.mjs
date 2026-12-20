@@ -20,25 +20,26 @@ const clean = (name) => name.replace(/\s+/g, "-");
 
 /**
  * What to publish from the bundle folder of one target. `files` are paths relative to that folder (forward slashes).
- * Returns [{ from, to, updater }]: `updater` is true for the bundle the updater installs (its `.sig` is read next to it).
+ * Returns [{ from, to, keys }]: `keys` are the platform keys of latest.json the file is the updater bundle for (its `.sig` is read next to it); empty: an installer only.
+ * The updater looks for `<os>-<arch>-<installer>` first and then `<os>-<arch>`: an app installed from the MSI must get the MSI, not the NSIS setup program.
  */
 export function pick(triple, version, files) {
   const t = TARGETS[triple];
   if (!t) throw new Error(`release-assets: no desktop release for the target ${triple}`);
   const out = [];
-  const add = (from, to, updater = false) => out.push({ from, to: clean(to), updater });
+  const add = (from, to, keys = []) => out.push({ from, to: clean(to), keys });
   for (const f of files) {
     const name = basename(f);
     if (triple.endsWith("apple-darwin")) {
       if (f.startsWith("dmg/") && name.endsWith(".dmg")) add(f, name);
       // Tauri names the updater bundle after the app only: both architectures would collide.
-      if (f.startsWith("macos/") && name.endsWith(".app.tar.gz")) add(f, `Claude UI_${version}_${t.arch}.app.tar.gz`, true);
+      if (f.startsWith("macos/") && name.endsWith(".app.tar.gz")) add(f, `Claude UI_${version}_${t.arch}.app.tar.gz`, [t.platform]);
     } else if (triple.endsWith("linux-gnu")) {
-      if (f.startsWith("appimage/") && name.endsWith(".AppImage")) add(f, name, true);
+      if (f.startsWith("appimage/") && name.endsWith(".AppImage")) add(f, name, [t.platform]);
       if (f.startsWith("deb/") && name.endsWith(".deb")) add(f, name);
     } else {
-      if (f.startsWith("msi/") && name.endsWith(".msi")) add(f, name);
-      if (f.startsWith("nsis/") && name.endsWith("-setup.exe")) add(f, name, true);
+      if (f.startsWith("msi/") && name.endsWith(".msi")) add(f, name, [`${t.platform}-msi`]);
+      if (f.startsWith("nsis/") && name.endsWith("-setup.exe")) add(f, name, [t.platform, `${t.platform}-nsis`]);
     }
   }
   return out;
@@ -69,16 +70,16 @@ function main(argv) {
     if (!version) throw new Error("usage: collect <target triple> <bundle dir> <out dir> <version>");
     mkdirSync(outDir, { recursive: true });
     const picked = pick(triple, version, walk(bundle));
-    if (!picked.some((p) => p.updater)) throw new Error(`release-assets: no updater bundle in ${bundle}`);
+    if (!picked.some((p) => p.keys.length)) throw new Error(`release-assets: no updater bundle in ${bundle}`);
     for (const p of picked) {
       copyFileSync(join(bundle, p.from), join(outDir, p.to));
       const sig = join(bundle, `${p.from}.sig`);
       if (!existsSync(sig)) {
-        if (p.updater) throw new Error(`release-assets: ${p.from} has no .sig: set TAURI_SIGNING_PRIVATE_KEY`);
+        if (p.keys.length) throw new Error(`release-assets: ${p.from} has no .sig: set TAURI_SIGNING_PRIVATE_KEY`);
         continue;
       }
       copyFileSync(sig, join(outDir, `${p.to}.sig`));
-      if (p.updater) writeFileSync(join(outDir, `updater-${TARGETS[triple].platform}.json`), JSON.stringify({ platform: TARGETS[triple].platform, file: p.to, signature: readFileSync(sig, "utf8").trim() }));
+      for (const key of p.keys) writeFileSync(join(outDir, `updater-${key}.json`), JSON.stringify({ platform: key, file: p.to, signature: readFileSync(sig, "utf8").trim() }));
     }
     console.log(`release-assets: ${picked.map((p) => p.to).join(", ")}`);
   } else if (cmd === "manifest") {
