@@ -139,10 +139,7 @@ describe("webview checklist", () => {
     const before = await count(FILE_TAB);
     await browser.keys([MOD, "w"]);
     await until("a tab closed", () => count(FILE_TAB), (n) => n === before - 1);
-    await browser.keys([CONTROL, "`"]);
-    await waitShown(TERMINAL, "Ctrl+` opens the terminal");
-    await browser.keys([CONTROL, "`"]);
-    await until("Ctrl+` closes the terminal", () => count(TERMINAL), (n) => n === 0);
+    // Ctrl+` (open in row 01, close at its end) is not repeated here.
   });
 
   it("11 fonts, scrolling and virtualized lists: a long file scrolls and renders the lines that come into view", async () => {

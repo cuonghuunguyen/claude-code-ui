@@ -18,7 +18,7 @@ Status per row: **auto** = the WebdriverIO spec `packages/desktop/smoke/test/web
 | 03 | Diff view (`@pierre/diffs`): Changes pane lists the modified file and shows its hunk | auto | a hunk control is shown | `03-diff` |
 | 04 | Markdown preview: KaTeX math and a Mermaid diagram render | auto | `.katex` and the Mermaid `svg` exist | `04-markdown-math-mermaid-visualize` |
 | 05 | Visualize frame (sandboxed iframe loaded from the daemon) | auto | the frame has `/visualize` as source and a height | same screenshot as 04 |
-| 06 | Shortcuts: Cmd/Ctrl+K palette, Cmd/Ctrl+P Quick open, Cmd/Ctrl+W closes a tab, Ctrl+\` terminal | auto | each opens or closes its UI | `06-palette` |
+| 06 | Shortcuts: Cmd/Ctrl+K palette, Cmd/Ctrl+P Quick open, Cmd/Ctrl+W closes a tab (Ctrl+\` is row 01) | auto | each opens or closes its UI | `06-palette` |
 | 11 | Fonts, scrolling, virtualized list: fonts load, a long file scrolls and renders the lines in view | auto | `document.fonts` has loaded faces, scroll position moves, a middle line is rendered | `11-scroll-fonts` |
 | 12 | Popup window (a link with `target=_blank` to a page of the daemon) | manual on all three. The step in `smoke.e2e.ts` is off (`SMOKE_POPUP=1` runs it): in CI neither a script click nor the driver's click opened a popup on WebView2 or WebKitGTK, with no error in the app log; whether a real click does is the check | a second window with the daemon's origin | none |
 | 07 | IME: Vietnamese (Telex) and Japanese in the composer; Enter during a composition does not send | manual | | |

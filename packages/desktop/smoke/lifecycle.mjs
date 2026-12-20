@@ -88,7 +88,10 @@ async function ownedQuit({ dir, step }) {
     await quitAndWait(app, "owned-quit");
     await until("owned-quit: the app's daemon ended", () => !alive(daemon.pid), 30_000);
     if (!win && daemonFile(env.XDG_CONFIG_HOME)) throw new Error("owned-quit: daemon.json is still there after Quit");
-    const left = processList().filter((p) => p.pid !== process.pid && p.cmd.includes(marker));
+    // The Claude Code process of a session ends when its stdin closes with the daemon: give it a moment.
+    const leftNow = () => processList().filter((p) => p.pid !== process.pid && p.cmd.includes(marker));
+    await until("owned-quit: the runtime's processes end", () => leftNow().length === 0, 10_000, 500).catch(() => undefined);
+    const left = leftNow();
     if (left.length) throw new Error(`owned-quit: processes of the app's runtime outlive Quit: ${JSON.stringify(left)}`);
     step("Quit stops the daemon the app started and leaves no process of its runtime");
     return { runtime: runtimes[0], cache };
