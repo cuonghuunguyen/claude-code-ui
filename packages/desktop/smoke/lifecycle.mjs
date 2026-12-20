@@ -103,7 +103,7 @@ async function movedApp({ dir, runtime, step }) {
   cpSync(join(from, node), join(to, node));
   cpSync(join(from, "app"), join(to, "app"), { recursive: true });
   const run = await ownedStart({ dir, tag: "moved-run", bin: join(to, basename(appBinary())), wait: 120_000 });
-  const { app, daemon } = run;
+  const { app, env, daemon } = run;
   try {
     if (/phase=download/.test(app.log())) throw new Error("moved-app: the second start downloaded the runtime again");
     const link = readlinkSync(join(runtime, "app", "dist", "web")).replace(/^\\\\\?\\/, "");
