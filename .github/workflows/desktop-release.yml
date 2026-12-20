@@ -9,7 +9,6 @@ name: Desktop release
 # Signing needs secrets and is off without them: macOS builds are ad-hoc signed, Windows builds unsigned. The updater signature (TAURI_SIGNING_PRIVATE_KEY) is always required.
 on:
   push:
-    branches: [GH-1299-desktop-release] # TEMP: a workflow dispatch needs the file on the default branch; removed before the pull request
     tags:
       - "desktop-v*"
   workflow_dispatch:
