@@ -701,6 +701,8 @@ export type ServerMessage =
   | { type: "terminal.output"; terminalId: string; data: string }
   /** The terminal's shell exited (or it was closed); sent to every attached connection. The terminal is gone. */
   | { type: "terminal.exit"; terminalId: string; exitCode: number }
+  /** To every connection: an agent opened a terminal (terminal_open) with this start folder. A panel of that folder lists it; it is not attached yet. */
+  | { type: "terminal.opened"; cwd: string; terminal: TerminalInfo }
   /** To every connection when OpenCode read a changed provider set (after a login or logout): its model list is stale. */
   | { type: "opencode.providersChanged" }
   /** To every connection of this daemon after `settings.set`. */

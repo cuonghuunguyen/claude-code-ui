@@ -35,12 +35,12 @@ export function connect(opts: Opts): Client {
   const { replies, events = [], status } = data;
   const warned = new Set<string>();
   const fs = new Set<(m: Extract<ServerMessage, { type: "fs.changed" }>) => void>();
-  const terminal = new Set<(m: Extract<ServerMessage, { type: "terminal.output" | "terminal.exit" }>) => void>();
+  const terminal = new Set<(m: Extract<ServerMessage, { type: "terminal.output" | "terminal.exit" | "terminal.opened" }>) => void>();
 
   const dispatch = (m: ServerMessage) => {
     if (m.type === "event") return opts.onEvents ? opts.onEvents([m]) : opts.onEvent?.(m);
     if (m.type === "fs.changed") return fs.forEach((l) => l(m));
-    if (m.type === "terminal.output" || m.type === "terminal.exit") return terminal.forEach((l) => l(m));
+    if (m.type === "terminal.output" || m.type === "terminal.exit" || m.type === "terminal.opened") return terminal.forEach((l) => l(m));
     if (m.type === "sessions.changed") return opts.onSessionsChanged?.(m);
     if (m.type === "plan_usage") return opts.onPlanUsage?.(m.usage);
     if (m.type === "account_usage") return opts.onAccountUsage?.(m.key, m.usage);

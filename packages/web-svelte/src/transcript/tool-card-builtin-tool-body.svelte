@@ -36,7 +36,7 @@
     if (!terminal || !done) return undefined;
     // The terminal tools (GH-709): the same box as a shell command; a read shows the text, a list one line per terminal.
     const r = done as Record<string, unknown>;
-    const body = terminal === "terminal_list" ? (Array.isArray(done) ? (done as { title?: string; cwd?: string }[]) : []).map((x) => `${x.title ?? ""}  ${x.cwd ?? ""}`).join("\n") || t("session.toolCard.noTerminals") : String(r.output ?? r.text ?? "");
+    const body = terminal === "terminal_list" ? (Array.isArray(done) ? (done as { title?: string; cwd?: string }[]) : []).map((x) => `${x.title ?? ""}  ${x.cwd ?? ""}`).join("\n") || t("session.toolCard.noTerminals") : terminal === "terminal_open" ? `${r.title ?? ""}  ${r.cwd ?? ""}` : terminal === "terminal_close" ? String(r.title ?? "") : String(r.output ?? r.text ?? "");
     const notes = [r.truncated === true && t("session.toolCard.terminalTruncated"), typeof r.redacted === "number" && r.redacted > 0 && t("session.toolCard.terminalRedacted", { count: r.redacted }), terminal === "terminal_run" && r.quiet === false && t("session.toolCard.terminalStillRunning"), typeof r.exited === "number" && t("session.toolCard.terminalExited", { code: r.exited })].filter(Boolean);
     return { body, notes };
   });

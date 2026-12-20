@@ -11,9 +11,10 @@ export const CONTEXT_TOOLS = new Set(["Read", "Grep", "Glob"]);
 // Input fields that best describe a call, most telling first.
 const SUMMARY_KEYS = ["file_path", "notebook_path", "pattern", "command", "path", "url", "query", "description", "prompt"];
 
-const TERMINAL_TOOL = /^mcp__claude-ui__(terminal_(?:list|read|run))$/;
+export type TerminalTool = "terminal_list" | "terminal_read" | "terminal_run" | "terminal_open" | "terminal_close";
+const TERMINAL_TOOL = /^mcp__claude-ui__(terminal_(?:list|read|run|open|close))$/;
 /** The claude-ui terminal tool (GH-709) a call is, else undefined. OpenCode's keys are mapped to the same names by the daemon. */
-export const terminalTool = (tool: string) => TERMINAL_TOOL.exec(tool)?.[1] as "terminal_list" | "terminal_read" | "terminal_run" | undefined;
+export const terminalTool = (tool: string) => TERMINAL_TOOL.exec(tool)?.[1] as TerminalTool | undefined;
 
 /** The JSON a terminal tool returned (its result text), else undefined (an error text, a result still missing). */
 export function terminalResult(output: unknown): Record<string, unknown> | unknown[] | undefined {
@@ -26,12 +27,12 @@ export function terminalResult(output: unknown): Record<string, unknown> | unkno
   }
 }
 
-/** Header summary of a terminal call: run `<terminal> $ <command>`, read `<terminal>`, list none. The terminal's title comes from the result once it is there. */
-export function terminalSummary(tool: "terminal_list" | "terminal_read" | "terminal_run", input: unknown, output?: unknown): string {
+/** Header summary of a terminal call: run `<terminal> $ <command>`, read and close `<terminal>`, open the title it got (else the one asked for), list none. The terminal's title comes from the result once it is there. */
+export function terminalSummary(tool: TerminalTool, input: unknown, output?: unknown): string {
   if (tool === "terminal_list") return "";
   const i = (input ?? {}) as Record<string, unknown>;
   const r = terminalResult(output);
-  const title = !Array.isArray(r) && typeof r?.title === "string" ? r.title : typeof i.terminal === "string" ? i.terminal : "";
+  const title = !Array.isArray(r) && typeof r?.title === "string" ? r.title : typeof i.terminal === "string" ? i.terminal : typeof i.title === "string" ? i.title : "";
   return tool === "terminal_run" && typeof i.command === "string" ? `${title} $ ${i.command.split("\n")[0]}` : title;
 }
 

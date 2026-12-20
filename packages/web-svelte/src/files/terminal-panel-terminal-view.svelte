@@ -168,7 +168,7 @@
         // Paste: the browser's paste event, which xterm turns into input (bracketed paste when the shell asks).
         return !(mod && k === "v");
       });
-      const off = client.onTerminal((m) => m.terminalId === id && m.type === "terminal.output" && tm.write(m.data));
+      const off = client.onTerminal((m) => m.type === "terminal.output" && m.terminalId === id && tm.write(m.data));
       const ro = new ResizeObserver(show);
       ro.observe(el);
       return () => {

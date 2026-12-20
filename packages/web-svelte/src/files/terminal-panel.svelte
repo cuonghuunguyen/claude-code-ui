@@ -209,7 +209,16 @@
 
   $effect(() => {
     const c = client;
-    return c.onTerminal((m) => m.type === "terminal.exit" && untrack(() => remove(m.terminalId)));
+    return c.onTerminal((m) => {
+      if (m.type === "terminal.exit") untrack(() => remove(m.terminalId));
+      // An agent's terminal_open (GH-1328): listed like one the user opened; the selection and the focus stay where they are.
+      else if (m.type === "terminal.opened")
+        untrack(() => {
+          if (m.cwd !== shownCwd || !loaded || terminals.some((x) => x.id === m.terminal.id)) return;
+          terminals = [...terminals, m.terminal];
+          activeId ??= m.terminal.id;
+        });
+    });
   });
 
   const focusable = $derived(terminals.some((x) => x.id === activeId) ? activeId : terminals[0]?.id);

@@ -400,4 +400,13 @@ describe("terminal tools (GH-709)", () => {
     expect(q(failed, "terminal-result")).toBeNull();
     expect(failed.textContent).toContain("No terminal x");
   });
+
+  it("body of an open shows the new terminal's title and folder, of a close its title (GH-1328)", () => {
+    const open = done("mcp__claude-ui__terminal_open", { cwd: "packages/web" });
+    const el = body(open, out({ terminal: "id1", title: "Terminal 2", cwd: "packages/web" }));
+    expect(q(el, "terminal-result")).not.toBeNull();
+    expect(el.textContent).toContain("Terminal 2");
+    expect(el.textContent).toContain("packages/web");
+    expect(body(done("mcp__claude-ui__terminal_close", { terminal: "Terminal 2" }), out({ closed: "id1", title: "Terminal 2" })).textContent).toContain("Terminal 2");
+  });
 });

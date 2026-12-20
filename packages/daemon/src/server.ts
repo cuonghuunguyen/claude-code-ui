@@ -1591,7 +1591,8 @@ export function createDaemon(opts: {
     },
     groups: [
       createAgentTerminals({
-        terminals: terminalPort(terminals),
+        terminals: terminalPort(terminals, (cwd, terminal) => broadcast({ type: "terminal.opened", cwd, terminal })),
+        isDir: (p) => statSync(p, { throwIfNoEntry: false })?.isDirectory() ?? false,
         worktrees: (cwd) => worktreesOf(cwd),
         real: (p) => real(p) ?? p,
         known: () => [opts.token, ...secrets.values()],
