@@ -31,7 +31,8 @@ For a Docker container, claude-code-ui downloads these on the user's computer, c
   ```
 
 - **node-pty** (https://github.com/microsoft/node-pty), the npm package with its Linux prebuilds, MIT License: the text under "node-pty" below; the package's `LICENSE` is copied into the container with it.
-- **Claude Agent SDK and Claude Code** (`@anthropic-ai/claude-agent-sdk`, `@anthropic-ai/claude-agent-sdk-linux-<arch>`): © Anthropic PBC, under Anthropic's terms (https://code.claude.com/docs/en/legal-and-compliance). Fetched from the npm registry by the user's computer; not redistributed by this project.
+- **Desktop app** (`packages/desktop`): the installer contains the Node.js runtime (https://nodejs.org, MIT License with the notices of its bundled dependencies: Node's `LICENSE` is copied into the app as `NODE_LICENSE`) and node-pty (MIT, as above). The Claude Agent SDK and Claude Code are not in it: the app downloads them from the npm registry on the user's computer on first start.
+- **Claude Agent SDK and Claude Code** (`@anthropic-ai/claude-agent-sdk`, `@anthropic-ai/claude-agent-sdk-<os>-<arch>`): © Anthropic PBC, under Anthropic's terms (https://code.claude.com/docs/en/legal-and-compliance). Fetched from the npm registry by the user's computer; not redistributed by this project.
 
 ## Auto mode policy prompt
 

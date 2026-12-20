@@ -12,6 +12,8 @@
   main { max-width: 28rem; padding: 1.5rem; text-align: center; }
   h1 { margin: 0 0 .5rem; font-size: 1.1rem; font-weight: 600; }
   p { margin: 0; color: var(--muted); }
+  p.error { color: #c2410c; }
+  @media (prefers-color-scheme: dark) { p.error { color: #fb923c; } }
   code { font: 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 </style>
 </head>
@@ -21,8 +23,12 @@
   <p id="status">Looking for Claude UI…</p>
 </main>
 <script>
-  // Rust calls this while it looks for the daemon (daemon.rs).
-  window.setStatus = (text) => { document.getElementById("status").textContent = text; };
+  // Rust calls this while it looks for or starts the daemon (daemon.rs); `error`: show the text as a problem.
+  window.setStatus = (text, error) => {
+    const el = document.getElementById("status");
+    el.textContent = text;
+    el.className = error ? "error" : "";
+  };
 </script>
 </body>
 </html>

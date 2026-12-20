@@ -26,6 +26,8 @@ export const NODE = {
     "darwin-arm64": "89c682593d76cd44233fa53b1563264e7de9cbb189cad169135c5b4fadfbc0a7",
   } satisfies Record<BundleTarget, string>,
 };
+/** SHA-256 of `node-v<NODE.version>-win-x64.zip` (SHASUMS256.txt), used only by the desktop app's staging script (packages/desktop/scripts/stage.mjs): the Sides have no Windows bundle. */
+export const NODE_WIN_X64_ZIP_SHA256 = "d2046d28c2c3dcd211ac5145c0bf30e2047ef9dfb306693c8c6e2eccd8b95fa5";
 /** node-pty with Linux (N-API, glibc 2.28+) and macOS prebuilds in its npm tarball; the hub's own node-pty 1.1.0 has none for Linux. */
 export const PTY = { name: "node-pty", version: "1.2.0-beta.15", integrity: "sha512-vORSzHXi4Ofl7HemVWpuudLqCPdaQb4LfpRCUpE5HPxhp4JYscl8zZwxh11p26v2wvW24WMwnMfLjhRLixrfxA==" };
 /** Oldest glibc the Node.js and node-pty binaries run on. */

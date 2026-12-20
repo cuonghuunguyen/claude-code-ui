@@ -17,7 +17,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
         .show_menu_on_left_click(cfg!(target_os = "macos"))
         .on_menu_event(|app, event| match event.id().as_ref() {
             "open" => crate::windows::show_main(app),
-            "quit" => app.exit(0),
+            "quit" => crate::daemon::quit(app),
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {

@@ -41,6 +41,18 @@ const side = await build({
   metafile: true,
   logLevel: "warning",
 });
+// The desktop app's launcher (desktop-boot.ts, ADR 0019): run by the app's bundled Node, so everything is inlined. Not in the npm package (package.json "files").
+await build({
+  entryPoints: { "desktop-boot": at("../../daemon/src/desktop-boot-main.ts") },
+  outdir: at("../dist"),
+  bundle: true,
+  platform: "node",
+  format: "esm",
+  target: `node${pkg.engines.node.replace(/^>=\s*/, "").split(".")[0]}`,
+  alias,
+  banner: { js: "import { createRequire as __cuiRequire } from 'node:module'; const require = __cuiRequire(import.meta.url);" },
+  logLevel: "warning",
+});
 const roots = new Set();
 for (const id of Object.keys(side.metafile.inputs)) {
   const m = /^(.*node_modules\/(?:@[^/]+\/)?[^/]+)\//.exec(id.replaceAll("\\", "/"));

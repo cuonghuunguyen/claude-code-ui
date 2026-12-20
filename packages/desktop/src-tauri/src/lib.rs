@@ -5,10 +5,12 @@ mod daemon;
 mod deep_link;
 #[cfg(target_os = "macos")]
 mod menu;
+mod shell_env;
+mod sidecar;
 mod tray;
 mod windows;
 
-use tauri::{RunEvent, WindowEvent};
+use tauri::{Manager, RunEvent, WindowEvent};
 use tauri_plugin_deep_link::DeepLinkExt;
 
 fn urls_of(args: &[String]) -> Vec<url::Url> {
@@ -31,12 +33,14 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         // Only the main window keeps its geometry; popups get theirs from the page that opens them.
         .plugin(tauri_plugin_window_state::Builder::new().with_filter(|label| label == "main").build())
+        .plugin(tauri_plugin_shell::init())
         .manage(daemon::Shared::default());
     #[cfg(target_os = "macos")]
     let builder = builder.enable_macos_default_menu(false).menu(menu::build);
 
     let app = builder
         .setup(|app| {
+            sidecar::mark_start();
             let handle = app.handle().clone();
             windows::main_window(&handle)?;
             tray::build(&handle)?;
@@ -62,6 +66,18 @@ pub fn run() {
         .expect("error while building the Claude UI desktop app");
 
     app.run(|app, event| {
+        // Cmd+Q, the menu and the tray: the daemon this app started ends first (daemon::quit exits again when it is done).
+        if let RunEvent::Exit = &event {
+            sidecar::mark("exit");
+            daemon::stop_now(app);
+        }
+        if let RunEvent::ExitRequested { api, code, .. } = &event {
+            sidecar::mark(&format!("exit requested (code {code:?})"));
+            if !app.state::<daemon::Shared>().quitting.load(std::sync::atomic::Ordering::SeqCst) {
+                api.prevent_exit();
+                daemon::quit(app);
+            }
+        }
         // macOS: a click on the Dock icon shows the window again.
         #[cfg(target_os = "macos")]
         if let RunEvent::Reopen { .. } = event {

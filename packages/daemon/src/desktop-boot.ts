@@ -1,0 +1,159 @@
+// The desktop app's daemon launcher (docs/spec.md "Desktop app", ADR 0019). The app ships Node.js, this build's daemon JS and node-pty;
+// the Agent SDK and the Claude Code binary are NOT in the installer: on the first start this script fetches them from the npm registry
+// (checked against the registry's integrity, like the Sides' bundle) into a per-version runtime folder of the user's cache, then runs the
+// daemon from there. Run by the bundled Node: `node <resources>/app/dist/desktop-boot.js [daemon args]`.
+import { spawn, spawnSync } from "node:child_process";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { claudePackage, ensureParts, sideCacheDir, type BundleTarget, type Part } from "./side-bundle.ts";
+
+/** The platforms the app is built for. `win32-x64` has Node.js in the app too, so it needs no Node part. */
+export type DesktopTarget = BundleTarget | "win32-x64";
+
+/** The npm platform package of the target's Claude Code binary (`claude-agent-sdk-<target>`). */
+const packageOf = (target: DesktopTarget) => claudePackage(target as BundleTarget);
+
+/** The target of this machine, or an error sentence (the loader shows it). */
+export function desktopTarget(platform: string, arch: string): DesktopTarget {
+  const t = `${platform}-${arch}`;
+  if (t === "darwin-arm64" || t === "darwin-x64" || t === "linux-x64" || t === "linux-arm64" || t === "win32-x64") return t;
+  throw new Error(`this computer (${platform}, ${arch}) is not supported by the desktop app (macOS, Linux x64/arm64, Windows x64)`);
+}
+
+/** `<cache>/desktop`: runtime folders and nothing else. `cache` is the hub's cache root (`$XDG_CACHE_HOME/claude-ui`, Windows `%LOCALAPPDATA%\claude-ui\cache`). */
+export const desktopRoot = (cache: string) => join(cache, "desktop");
+/** One runtime per app build and SDK version: the folder name carries both, so an update never edits a runtime a running daemon uses. */
+export const runtimeDir = (cache: string, appVersion: string, sdkVersion: string) => join(desktopRoot(cache), `${appVersion}-${sdkVersion}`);
+/** `<runtime>/ready` is written last, inside the folder that is renamed into place: present means complete. */
+export const runtimeReady = (runtime: string) => existsSync(join(runtime, "ready"));
+/** The folder whose `node_modules` holds the SDK: cli.js must be a real file in it (Node resolves modules from the real path). */
+export const runtimeApp = (runtime: string) => join(runtime, "app");
+
+export type LayoutOp = { op: "copy" | "link"; from: string; to: string };
+/**
+ * What the runtime app folder holds from the read-only bundled copy (`res` = `<resources>/app`, `app` = the runtime's app folder):
+ * the JS and node-pty are real copies (module resolution follows the real path), data folders are links (a junction on Windows).
+ */
+export function layoutPlan(res: string, app: string): LayoutOp[] {
+  return [
+    { op: "copy", from: join(res, "dist", "side", "cli.js"), to: join(app, "dist", "cli.js") },
+    { op: "copy", from: join(res, "dist", "side", "cli-holder.js"), to: join(app, "dist", "cli-holder.js") },
+    ...["web", "plugins", "docs", "side"].map((d) => ({ op: "link" as const, from: join(res, "dist", d), to: join(app, "dist", d) })),
+    { op: "copy", from: join(res, "package.json"), to: join(app, "package.json") },
+    { op: "copy", from: join(res, "node_modules", "node-pty"), to: join(app, "node_modules", "node-pty") },
+  ];
+}
+
+function untar(file: string, into: string) {
+  // bsdtar (macOS, Windows 10+ tar.exe) and GNU tar both read a .tgz with -xzf; the C: of a Windows path is not a remote host for tar.exe.
+  const r = spawnSync("tar", ["-xzf", file, "-C", into], { encoding: "utf8", windowsHide: true });
+  if (r.status !== 0) throw new Error(`could not unpack ${file} (${(r.stderr || r.error?.message || `tar exit ${r.status}`).trim().split("\n")[0]})`);
+}
+
+/** The two registry parts of the runtime: the Agent SDK and the Claude Code binary of the SDK version this build was made with. */
+export function runtimeParts(target: DesktopTarget, sdkVersion: string): Part[] {
+  return [
+    { file: "sdk.tgz", label: "the Claude Agent SDK", registryPackage: { name: "@anthropic-ai/claude-agent-sdk", version: sdkVersion } },
+    { file: "claude.tgz", label: "Claude Code", registryPackage: { name: `@anthropic-ai/${packageOf(target)}`, version: sdkVersion } },
+  ];
+}
+
+export type PrepareOptions = {
+  /** `<resources>/app` of the bundle. */
+  res: string;
+  cache: string;
+  target: DesktopTarget;
+  appVersion: string;
+  sdkVersion: string;
+  registry?: string;
+  fetch?: typeof fetch;
+  platform?: NodeJS.Platform;
+  /** Called once, before the first download. */
+  onDownload?: () => void;
+};
+
+/** Makes the runtime of this build ready (see module comment) and returns its app folder. Nothing is fetched when it is ready already. */
+export async function prepareRuntime(o: PrepareOptions): Promise<string> {
+  const runtime = runtimeDir(o.cache, o.appVersion, o.sdkVersion);
+  if (runtimeReady(runtime)) return runtimeApp(runtime);
+  const root = desktopRoot(o.cache);
+  mkdirSync(root, { recursive: true });
+  const partsDir = join(root, `parts-${o.sdkVersion}`);
+  const got = await ensureParts({ dir: partsDir, parts: runtimeParts(o.target, o.sdkVersion), registry: o.registry, fetch: o.fetch, onDownload: o.onDownload });
+  const work = mkdtempSync(join(root, `${o.appVersion}-${o.sdkVersion}.partial-`));
+  try {
+    const app = runtimeApp(work);
+    for (const step of layoutPlan(o.res, app)) {
+      mkdirSync(dirname(step.to), { recursive: true });
+      if (step.op === "copy") cpSync(step.from, step.to, { recursive: true });
+      else symlinkSync(step.from, step.to, (o.platform ?? process.platform) === "win32" ? "junction" : "dir");
+    }
+    for (const [file, name] of [[got["sdk.tgz"]!, "claude-agent-sdk"], [got["claude.tgz"]!, packageOf(o.target)]] as const) {
+      const tmp = mkdtempSync(join(work, "unpack-"));
+      untar(file, tmp);
+      const to = join(app, "node_modules", "@anthropic-ai", name);
+      mkdirSync(dirname(to), { recursive: true });
+      renameSync(join(tmp, "package"), to);
+      rmSync(tmp, { recursive: true, force: true });
+    }
+    if ((o.platform ?? process.platform) !== "win32") chmodSync(join(app, "node_modules", "@anthropic-ai", packageOf(o.target), "claude"), 0o755);
+    writeFileSync(join(work, "ready"), `${o.appVersion} ${o.sdkVersion}\n`);
+    // A folder without `ready` is a leftover of a killed run: replace it.
+    rmSync(runtime, { recursive: true, force: true });
+    renameSync(work, runtime);
+  } catch (e) {
+    rmSync(work, { recursive: true, force: true });
+    throw e;
+  }
+  // The verified tarballs are not needed after the unpack (Claude Code alone is ~200 MB).
+  rmSync(partsDir, { recursive: true, force: true });
+  return runtimeApp(runtime);
+}
+
+/** Removes runtime folders (and leftovers of killed runs) except `current` and the `keep` newest other ready ones (the previous build). */
+export function pruneRuntimes(cache: string, current: string, keep = 1) {
+  const root = desktopRoot(cache);
+  let names: string[];
+  try {
+    names = readdirSync(root);
+  } catch {
+    return;
+  }
+  const ready = names.filter((n) => n !== current && !n.includes(".partial-") && !n.startsWith("parts-") && runtimeReady(join(root, n))).map((n) => ({ n, t: statSync(join(root, n)).mtimeMs })).sort((a, b) => b.t - a.t);
+  const stay = new Set([current, ...ready.slice(0, keep).map((r) => r.n)]);
+  for (const n of names) {
+    if (stay.has(n)) continue;
+    const dir = join(root, n);
+    // A partial of a live run is young; a killed run's is older than an hour.
+    if (n.includes(".partial-") && Date.now() - statSync(dir).mtimeMs < 3_600_000) continue;
+    if (n.startsWith("parts-") && Date.now() - statSync(dir).mtimeMs < 3_600_000) continue;
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const SIGNALS: NodeJS.Signals[] = process.platform === "win32" ? ["SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"] : ["SIGINT", "SIGTERM", "SIGHUP"];
+
+/** The entry of `dist/desktop-boot.js`: prints `CLAUDE_UI_DESKTOP phase=download|start` and `error=<sentence>` lines for the app, then runs the daemon. Resolves to the exit code. */
+export async function main(argv: string[], here: string): Promise<number> {
+  const say = (s: string) => process.stdout.write(`CLAUDE_UI_DESKTOP ${s}\n`);
+  try {
+    const res = join(here, "..");
+    const target = desktopTarget(process.platform, process.arch);
+    const sdkVersion: string = JSON.parse(readFileSync(join(res, "dist", "side", "side.json"), "utf8")).sdk;
+    const appVersion: string = JSON.parse(readFileSync(join(res, "package.json"), "utf8")).version;
+    const cache = dirname(sideCacheDir());
+    const app = await prepareRuntime({ res, cache, target, appVersion, sdkVersion, onDownload: () => say("phase=download") });
+    say("phase=start");
+    const child = spawn(process.execPath, [join(app, "dist", "cli.js"), ...argv], { stdio: "inherit", windowsHide: true });
+    const forward = (sig: NodeJS.Signals) => child.kill(sig);
+    SIGNALS.forEach((s) => process.on(s, forward));
+    setTimeout(() => pruneRuntimes(cache, `${appVersion}-${sdkVersion}`), 30_000).unref();
+    return await new Promise<number>((resolve) => {
+      child.on("error", (err) => (say(`error=${err.message}`), resolve(3)));
+      child.on("exit", (code, signal) => resolve(code ?? (signal ? 128 : 1)));
+    });
+  } catch (e) {
+    say(`error=${(e as Error).message.replace(/\s+/g, " ").replace(/\.$/, "")}`);
+    return 3;
+  }
+}

@@ -1,0 +1,147 @@
+// @module-tag user-visible
+import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { desktopTarget, layoutPlan, prepareRuntime, pruneRuntimes, runtimeDir, runtimeParts, runtimeReady } from "../src/desktop-boot.ts";
+
+const tmp = (p: string) => mkdtempSync(join(tmpdir(), p));
+const hasTar = spawnSync("tar", ["--version"]).status === 0 && process.platform !== "win32";
+
+describe("desktop target", () => {
+  it("supports macOS, Linux x64/arm64 and Windows x64; any other computer gets a sentence for the loader", () => {
+    for (const [p, a] of [["darwin", "arm64"], ["darwin", "x64"], ["linux", "x64"], ["linux", "arm64"], ["win32", "x64"]]) expect(desktopTarget(p!, a!)).toBe(`${p}-${a}`);
+    expect(() => desktopTarget("win32", "arm64")).toThrow(/win32, arm64.*not supported/);
+    expect(() => desktopTarget("freebsd", "x64")).toThrow(/freebsd/);
+  });
+
+  it("downloads the SDK and the platform package of this target at the SDK version of the build", () => {
+    expect(runtimeParts("darwin-arm64", "0.3.1").map((p) => p.registryPackage)).toEqual([
+      { name: "@anthropic-ai/claude-agent-sdk", version: "0.3.1" },
+      { name: "@anthropic-ai/claude-agent-sdk-darwin-arm64", version: "0.3.1" },
+    ]);
+    expect(runtimeParts("win32-x64", "0.3.1")[1]!.registryPackage!.name).toBe("@anthropic-ai/claude-agent-sdk-win32-x64");
+  });
+});
+
+describe("runtime layout", () => {
+  it("cli.js, cli-holder.js, package.json and node-pty are real copies (Node resolves modules from the real path); web, plugins, docs and side are links", () => {
+    const plan = layoutPlan("/res/app", "/run/app");
+    const op = (to: string) => plan.find((s) => s.to === to)?.op;
+    expect(op("/run/app/dist/cli.js")).toBe("copy");
+    expect(plan.find((s) => s.to === "/run/app/dist/cli.js")!.from).toBe("/res/app/dist/side/cli.js");
+    expect(op("/run/app/dist/cli-holder.js")).toBe("copy");
+    expect(op("/run/app/package.json")).toBe("copy");
+    expect(op("/run/app/node_modules/node-pty")).toBe("copy");
+    for (const d of ["web", "plugins", "docs", "side"]) expect(op(`/run/app/dist/${d}`)).toBe("link");
+  });
+
+  it("the runtime folder name carries the app and the SDK version, and is not ready without its marker", () => {
+    const dir = tmp("rt-");
+    expect(runtimeDir(dir, "1.10.0", "0.3.2")).toBe(join(dir, "desktop", "1.10.0-0.3.2"));
+    mkdirSync(runtimeDir(dir, "1.10.0", "0.3.2"), { recursive: true });
+    expect(runtimeReady(runtimeDir(dir, "1.10.0", "0.3.2"))).toBe(false);
+  });
+});
+
+/** A `.tgz` of `package/package.json` (+ `package/claude` when `bin`), as npm makes them. */
+function tgz(dir: string, name: string, bin = false) {
+  const src = join(dir, `src-${name}`, "package");
+  mkdirSync(src, { recursive: true });
+  writeFileSync(join(src, "package.json"), JSON.stringify({ name }));
+  if (bin) writeFileSync(join(src, "claude"), "#!/bin/sh\necho claude\n", { mode: 0o644 });
+  const file = join(dir, `${name.replace(/\W/g, "_")}.tgz`);
+  expect(spawnSync("tar", ["-czf", file, "-C", join(dir, `src-${name}`), "package"]).status).toBe(0);
+  return readFileSync(file);
+}
+
+/** A registry that serves two packages: metadata at `<registry>/<name>/<version>`, tarballs at `https://t/<name>`. */
+function fakeRegistry(files: Record<string, Buffer>, log: string[]): typeof fetch {
+  return (async (url: string) => {
+    log.push(url);
+    const meta = /^https:\/\/r\/(.+)\/0\.3\.2$/.exec(url);
+    if (meta) {
+      const name = decodeURIComponent(meta[1]!);
+      return new Response(JSON.stringify({ dist: { tarball: `https://t/${name}`, integrity: `sha512-${createHash("sha512").update(files[name]!).digest("base64")}` } }));
+    }
+    const body = files[decodeURIComponent(url.replace("https://t/", ""))];
+    return body ? new Response(new Uint8Array(body)) : new Response("no", { status: 404 });
+  }) as unknown as typeof fetch;
+}
+
+function bundledApp() {
+  const res = join(tmp("res-"), "app");
+  mkdirSync(join(res, "dist", "side"), { recursive: true });
+  for (const d of ["web", "plugins", "docs"]) mkdirSync(join(res, "dist", d), { recursive: true });
+  writeFileSync(join(res, "dist", "web", "index.html"), "<html>");
+  writeFileSync(join(res, "dist", "side", "cli.js"), "// cli");
+  writeFileSync(join(res, "dist", "side", "cli-holder.js"), "// holder");
+  writeFileSync(join(res, "package.json"), JSON.stringify({ version: "1.10.0", type: "module" }));
+  mkdirSync(join(res, "node_modules", "node-pty"), { recursive: true });
+  writeFileSync(join(res, "node_modules", "node-pty", "package.json"), "{}");
+  return res;
+}
+
+describe.skipIf(!hasTar)("first start", () => {
+  it("downloads the SDK and Claude Code once, verifies them, builds a runtime the daemon runs from, and a second start fetches nothing", async () => {
+    const cache = tmp("cache-");
+    const work = tmp("tg-");
+    const files = { "@anthropic-ai/claude-agent-sdk": tgz(work, "sdk"), "@anthropic-ai/claude-agent-sdk-darwin-arm64": tgz(work, "claude", true) };
+    const log: string[] = [];
+    const phases: string[] = [];
+    const o = { res: bundledApp(), cache, target: "darwin-arm64" as const, appVersion: "1.10.0", sdkVersion: "0.3.2", registry: "https://r", platform: "linux" as const };
+    const app = await prepareRuntime({ ...o, fetch: fakeRegistry(files, log), onDownload: () => phases.push("download") });
+    expect(phases).toEqual(["download"]);
+    expect(app).toBe(join(runtimeDir(cache, "1.10.0", "0.3.2"), "app"));
+    expect(runtimeReady(runtimeDir(cache, "1.10.0", "0.3.2"))).toBe(true);
+    // cli.js is a real file (not a link to the read-only bundle), next to the node_modules that hold the SDK and its claude binary.
+    expect(lstatSync(join(app, "dist", "cli.js")).isFile()).toBe(true);
+    expect(lstatSync(join(app, "dist", "web")).isSymbolicLink()).toBe(true);
+    expect(realpathSync(join(app, "dist", "web", "index.html"))).toBe(realpathSync(join(o.res, "dist", "web", "index.html")));
+    expect(JSON.parse(readFileSync(join(app, "node_modules", "@anthropic-ai", "claude-agent-sdk", "package.json"), "utf8")).name).toBe("sdk");
+    expect(lstatSync(join(app, "node_modules", "@anthropic-ai", "claude-agent-sdk-darwin-arm64", "claude")).mode & 0o111).not.toBe(0);
+    expect(existsSync(join(app, "node_modules", "node-pty", "package.json"))).toBe(true);
+    // The verified tarballs are not kept after the unpack, and no partial folder is left.
+    expect(readdirSync(join(cache, "desktop"))).toEqual(["1.10.0-0.3.2"]);
+
+    log.length = 0;
+    await prepareRuntime({ ...o, fetch: fakeRegistry({}, log), onDownload: () => phases.push("again") });
+    expect(log).toEqual([]);
+    expect(phases).toEqual(["download"]);
+  });
+
+  it("a checksum mismatch stops the start with a sentence and leaves no runtime", async () => {
+    const cache = tmp("cache-");
+    const work = tmp("tg-");
+    const files = { "@anthropic-ai/claude-agent-sdk": tgz(work, "sdk"), "@anthropic-ai/claude-agent-sdk-linux-x64": tgz(work, "claude", true) };
+    const evil: typeof fetch = (async (url: string) => {
+      const r = await fakeRegistry(files, [])(url);
+      return url.startsWith("https://t/") ? new Response("tampered") : r;
+    }) as unknown as typeof fetch;
+    await expect(prepareRuntime({ res: bundledApp(), cache, target: "linux-x64", appVersion: "1.10.0", sdkVersion: "0.3.2", registry: "https://r", fetch: evil, platform: "linux" })).rejects.toThrow(/does not match its checksum/);
+    expect(runtimeReady(runtimeDir(cache, "1.10.0", "0.3.2"))).toBe(false);
+  });
+});
+
+describe("pruning", () => {
+  it("keeps the current and the previous runtime, removes older ones and old leftovers, never a young partial", () => {
+    const cache = tmp("cache-");
+    const root = join(cache, "desktop");
+    const mk = (name: string, ageH: number, ready = true) => {
+      mkdirSync(join(root, name), { recursive: true });
+      if (ready) writeFileSync(join(root, name, "ready"), "");
+      const t = new Date(Date.now() - ageH * 3_600_000);
+      utimesSync(join(root, name), t, t);
+    };
+    mk("1.0.0-1", 100);
+    mk("1.1.0-1", 50);
+    mk("1.2.0-1", 1);
+    mk("1.3.0-1", 0);
+    mk("1.0.0-1.partial-old", 5, false);
+    mk("1.3.0-1.partial-young", 0, false);
+    pruneRuntimes(cache, "1.3.0-1", 1);
+    expect(readdirSync(root).sort()).toEqual(["1.2.0-1", "1.3.0-1", "1.3.0-1.partial-young"]);
+  });
+});
