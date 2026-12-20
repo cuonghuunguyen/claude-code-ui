@@ -20,7 +20,7 @@ Status per row: **auto** = the WebdriverIO spec `packages/desktop/smoke/test/web
 | 05 | Visualize frame (sandboxed iframe loaded from the daemon) | auto | the frame has `/visualize` as source and a height | same screenshot as 04 |
 | 06 | Shortcuts: Cmd/Ctrl+K palette, Cmd/Ctrl+P Quick open, Cmd/Ctrl+W closes a tab, Ctrl+\` terminal | auto | each opens or closes its UI | `06-palette` |
 | 11 | Fonts, scrolling, virtualized list: fonts load, a long file scrolls and renders the lines in view | auto | `document.fonts` has loaded faces, scroll position moves, a middle line is rendered | `11-scroll-fonts` |
-| 12 | Popup window (a link with `target=_blank` to a page of the daemon) | auto on Windows (`smoke.e2e.ts`), manual on macOS and Linux (WebKitGTK did not open it in the first CI run, cause not found) | a second window with the daemon's origin | none |
+| 12 | Popup window (a link with `target=_blank` to a page of the daemon) | manual on all three. The step in `smoke.e2e.ts` is off (`SMOKE_POPUP=1` runs it): in CI neither a script click nor the driver's click opened a popup on WebView2 or WebKitGTK, with no error in the app log; whether a real click does is the check | a second window with the daemon's origin | none |
 | 07 | IME: Vietnamese (Telex) and Japanese in the composer; Enter during a composition does not send | manual | | |
 | 08 | Clipboard: the copy buttons, Cmd/Ctrl+C and V in the composer and the terminal, paste from another app | manual | | |
 | 09 | Drag and drop a file from Finder / Explorer / Files into the composer | manual | | |
