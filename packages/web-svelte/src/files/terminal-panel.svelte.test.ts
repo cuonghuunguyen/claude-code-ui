@@ -182,6 +182,17 @@ it("opens Terminal 1 in the project when none runs and an open is requested (ens
   expect(client.sent()).toContainEqual({ type: "terminal.resize", terminalId: "t1", cols: 100, rows: 30 });
 });
 
+it("a terminal an agent opened in this folder appears as a tab without taking the selection; another folder's and a repeat do not", async () => {
+  const client = fakeClient([{ id: "t1", title: "Terminal 1" }]);
+  await render(client);
+  await flush();
+  await client.emit({ type: "terminal.opened", cwd: "/p", terminal: { id: "a1", title: "Dev server" } }); await settle();
+  await client.emit({ type: "terminal.opened", cwd: "/p", terminal: { id: "a1", title: "Dev server" } }); await settle();
+  await client.emit({ type: "terminal.opened", cwd: "/elsewhere", terminal: { id: "a2", title: "Other" } }); await settle();
+  expect(tabs()).toEqual(["Terminal 1", "Dev server"]);
+  expect(el.querySelector("[data-testid=terminal-tab][aria-selected=true]")?.textContent).toBe("Terminal 1");
+});
+
 it("shows the terminals already running, a + opens another, closing the last one calls onEmpty", async () => {
   const client = fakeClient([{ id: "t1", title: "Terminal 1" }]);
   const onEmpty = vi.fn();

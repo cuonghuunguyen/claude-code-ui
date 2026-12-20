@@ -216,8 +216,8 @@ export function createTerminals(root = nodePtyRoot(), platform = process.platfor
   const terminals = new Map<string, Terminal>();
   fixSpawnHelper(root, platform, process.arch, chmod);
 
-  /** `owner`: the creating connection, for MAX_TERMINALS_PER_CLIENT. */
-  function create(cwd: string, cols: number, rows: number, owner: object, command?: TerminalCommand): TerminalInfo {
+  /** `owner`: the creating connection, for MAX_TERMINALS_PER_CLIENT. `name`: the tab title instead of "Terminal <n>" (the agent's terminal_open). */
+  function create(cwd: string, cols: number, rows: number, owner: object, command?: TerminalCommand, name?: string): TerminalInfo {
     const used = new Set([...terminals.values()].filter((t) => t.cwd === cwd).map((t) => t.title));
     let n = 1;
     while (used.has(`Terminal ${n}`)) n++;
@@ -249,7 +249,7 @@ export function createTerminals(root = nodePtyRoot(), platform = process.platfor
     let exited!: () => void;
     const t: Terminal = {
       id: randomUUID(),
-      title: command?.title ?? `Terminal ${n}`,
+      title: command?.title ?? name ?? `Terminal ${n}`,
       ...(command && { login: true as const }),
       cwd,
       owner,

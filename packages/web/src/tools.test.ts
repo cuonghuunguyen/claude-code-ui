@@ -260,6 +260,14 @@ describe("terminal tools (GH-709)", () => {
     expect(terminalSummary("terminal_read", { terminal: "Terminal 1" })).toBe("Terminal 1");
     expect(terminalSummary("terminal_list", {})).toBe("");
   });
+  it("terminal_open and terminal_close show the terminal's title (GH-1328)", async () => {
+    const { terminalSummary, terminalTool } = await import("./tools.ts");
+    expect(terminalTool("mcp__claude-ui__terminal_open")).toBe("terminal_open");
+    expect(terminalTool("mcp__claude-ui__terminal_close")).toBe("terminal_close");
+    expect(terminalSummary("terminal_open", { title: "Dev" })).toBe("Dev");
+    expect(terminalSummary("terminal_open", {}, '{"terminal":"x","title":"Terminal 3","cwd":"."}')).toBe("Terminal 3");
+    expect(terminalSummary("terminal_close", { terminal: "Dev" })).toBe("Dev");
+  });
 });
 
 describe("inline task helpers (GH-734)", () => {

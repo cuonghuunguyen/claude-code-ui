@@ -1,13 +1,14 @@
 // @module-tag user-visible
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createAgentTerminals, QUIET_MS, RESULT_CHARS, type TerminalPort } from "../src/agent-terminals.ts";
+import { createAgentTerminals, QUIET_MS, RESULT_CHARS, terminalPort, type TerminalPort } from "../src/agent-terminals.ts";
+import type { Terminals } from "../src/terminals.ts";
 import { ToolError, type DaemonToolCtx } from "../src/daemon-mcp.ts";
 
 type T = { id: string; title: string; cwd: string; login: boolean; buffer: string };
 const ROOT = "/work/app";
 const term = (id: string, title: string, cwd = ROOT, extra: Partial<T> = {}): T => ({ id, title, cwd, login: false, buffer: "", ...extra });
 
-function setup(terms: T[], { worktrees = [{ path: ROOT }] as { path: string }[] | null, enabled = true, known = [] as string[] } = {}) {
+function setup(terms: T[], { worktrees = [{ path: ROOT }] as { path: string }[] | null, enabled = true, known = [] as string[], dirs = [ROOT, `${ROOT}/sub`, `${ROOT}/.claude/worktrees/x`, "/work/other"] } = {}) {
   const listeners = new Map<string, { output: (d: string) => void; exit: (c: number) => void }>();
   const written: string[] = [];
   let writeError: ReturnType<TerminalPort["write"]>;
@@ -16,11 +17,22 @@ function setup(terms: T[], { worktrees = [{ path: ROOT }] as { path: string }[] 
     buffer: (id) => terms.find((t) => t.id === id)?.buffer,
     write: (id, data) => (writeError ? writeError : (written.push(`${id}:${data}`), undefined)),
     attach: (id, l) => (terms.some((t) => t.id === id) ? (listeners.set(id, l), () => void listeners.delete(id)) : undefined),
+    open: (cwd, title) => {
+      if (openError) return { error: openError };
+      const n = terms.length + 1;
+      const t = term(`new${n}`, title ?? `Terminal ${n}`, cwd);
+      terms.push(t);
+      opened.push({ cwd, title });
+      return { id: t.id, title: t.title };
+    },
+    close: (id) => void terms.splice(0, terms.length, ...terms.filter((t) => t.id !== id)),
   };
-  const group = createAgentTerminals({ terminals: port, worktrees: async () => worktrees, known: () => known, enabled: () => enabled });
+  const opened: { cwd: string; title?: string }[] = [];
+  let openError: string | undefined;
+  const group = createAgentTerminals({ terminals: port, worktrees: async () => worktrees, known: () => known, enabled: () => enabled, isDir: (p) => dirs.includes(p) });
   const call = (name: string, args: Record<string, unknown> = {}, ctx: Partial<DaemonToolCtx> = {}) =>
     group.tools.find((t) => t.name === name)!.run({ sessionId: "s", cwd: ROOT, ...ctx }, args) as Promise<any>;
-  return { group, call, listeners, written, failWrite: (e: typeof writeError) => (writeError = e) };
+  return { group, call, listeners, written, opened, failWrite: (e: typeof writeError) => (writeError = e), failOpen: (e: string) => (openError = e) };
 }
 
 describe("terminal_list", () => {
@@ -215,13 +227,109 @@ describe("terminal_run", () => {
 });
 
 describe("group", () => {
-  it("allows list and read without a card, asks for run, and follows the setting", () => {
+  it("allows list, read, open and close without a card, asks for run, and follows the setting", () => {
     const { group } = setup([]);
     expect(group.tools.map((t) => [t.name, t.permission])).toEqual([
       ["terminal_list", "allow"],
       ["terminal_read", "allow"],
       ["terminal_run", "ask"],
+      ["terminal_open", "allow"],
+      ["terminal_close", "allow"],
     ]);
     expect(group.enabled()).toBe(true);
+  });
+});
+
+describe("terminal_open", () => {
+  it("opens a terminal in the session folder and returns an id terminal_run accepts at once", async () => {
+    const { call, opened } = setup([]);
+    const r = await call("terminal_open");
+    expect(opened).toEqual([{ cwd: ROOT, title: undefined }]);
+    expect(r).toEqual({ terminal: "new1", title: "Terminal 1", cwd: "." });
+    expect((await call("terminal_list")).map((t: { terminal: string }) => t.terminal)).toEqual(["new1"]);
+  });
+  it("takes a folder below the project (relative or absolute) and a title", async () => {
+    const { call, opened } = setup([]);
+    expect(await call("terminal_open", { cwd: "sub", title: "Dev server" })).toMatchObject({ title: "Dev server", cwd: "sub" });
+    await call("terminal_open", { cwd: `${ROOT}/sub`, title: "Watcher" });
+    expect(opened.map((o) => o.cwd)).toEqual([`${ROOT}/sub`, `${ROOT}/sub`]);
+  });
+  it.each([["/work/other"], ["../other"], [`${ROOT}/.claude/worktrees/x`], [`${ROOT}/missing`]])("refuses a folder outside the project, in a nested worktree or missing (%s)", async (cwd) => {
+    const { call, opened } = setup([], { worktrees: [{ path: ROOT }, { path: `${ROOT}/.claude/worktrees/x` }] });
+    await expect(call("terminal_open", { cwd })).rejects.toThrow(/project|folder/);
+    expect(opened).toEqual([]);
+  });
+  it("a session in a linked worktree opens inside that worktree only", async () => {
+    const wt = `${ROOT}/.claude/worktrees/x`;
+    const { call } = setup([], { worktrees: [{ path: ROOT }, { path: wt }] });
+    expect(await call("terminal_open", {}, { cwd: wt })).toMatchObject({ cwd: "." });
+    await expect(call("terminal_open", { cwd: ROOT }, { cwd: wt })).rejects.toThrow(/project/);
+  });
+  it("caps the terminals the agent opened per project at 4 and says so; the user's own do not count", async () => {
+    const { call } = setup([term("u1", "Terminal 1"), term("u2", "Terminal 2")]);
+    for (let i = 0; i < 4; i++) await call("terminal_open");
+    await expect(call("terminal_open")).rejects.toThrow(/at most 4.*terminal_close/i);
+  });
+  it("frees a slot when an agent terminal is closed", async () => {
+    const { call } = setup([]);
+    const ids: string[] = [];
+    for (let i = 0; i < 4; i++) ids.push((await call("terminal_open")).terminal);
+    await call("terminal_close", { terminal: ids[0] });
+    await expect(call("terminal_open")).resolves.toHaveProperty("terminal");
+  });
+  it("refuses a title already used in the project and a long one", async () => {
+    const { call } = setup([term("a", "Server")]);
+    await expect(call("terminal_open", { title: "server" })).rejects.toThrow(/already/);
+    await expect(call("terminal_open", { title: "x".repeat(41) })).rejects.toThrow(/title/);
+  });
+  it("passes the daemon's refusal (too many terminals) on as a tool error", async () => {
+    const { call, failOpen } = setup([]);
+    failOpen("at most 32 terminals run at once; close one");
+    await expect(call("terminal_open")).rejects.toThrow(/at most 32/);
+  });
+  it("is refused while the setting is off", async () => {
+    const { call } = setup([], { enabled: false });
+    await expect(call("terminal_open")).rejects.toBeInstanceOf(ToolError);
+  });
+});
+
+describe("terminal_close", () => {
+  it("closes a terminal the agent opened", async () => {
+    const { call } = setup([]);
+    const { terminal } = await call("terminal_open", { title: "Dev" });
+    expect(await call("terminal_close", { terminal: "Dev" })).toEqual({ closed: terminal, title: "Dev" });
+    expect(await call("terminal_list")).toEqual([]);
+  });
+  it("refuses a terminal the user opened and leaves it open", async () => {
+    const { call } = setup([term("a", "Terminal 1")]);
+    await expect(call("terminal_close", { terminal: "a" })).rejects.toThrow(/did not open/);
+    expect(await call("terminal_list")).toHaveLength(1);
+  });
+  it("does not reveal a terminal outside the scope", async () => {
+    const { call } = setup([term("o", "Terminal 1", "/work/other")]);
+    await expect(call("terminal_close", { terminal: "o" })).rejects.toThrow(/No terminal o/);
+  });
+});
+
+describe("terminalPort.open", () => {
+  const fake = (limit?: string) => {
+    const created: unknown[][] = [];
+    const t = { limit: () => limit, create: (...a: unknown[]) => (created.push(a), { id: "n1", title: (a[5] as string) ?? "Terminal 1" }) } as unknown as Terminals;
+    return { t, created };
+  };
+  it("creates the terminal like the panel does, names it, and announces it to the clients", () => {
+    const { t, created } = fake();
+    const seen: unknown[] = [];
+    expect(terminalPort(t, (cwd, terminal) => seen.push({ cwd, terminal })).open("/work/app", "Dev")).toEqual({ id: "n1", title: "Dev" });
+    expect(created[0]!.slice(0, 3)).toEqual(["/work/app", 80, 24]);
+    expect(created[0]![4]).toBeUndefined();
+    expect(seen).toEqual([{ cwd: "/work/app", terminal: { id: "n1", title: "Dev" } }]);
+  });
+  it("returns the daemon's limit as an error and announces nothing", () => {
+    const { t, created } = fake("at most 32 terminals run at once; close one");
+    const seen: unknown[] = [];
+    expect(terminalPort(t, () => seen.push(1)).open("/work/app")).toEqual({ error: "at most 32 terminals run at once; close one" });
+    expect(created).toEqual([]);
+    expect(seen).toEqual([]);
   });
 });

@@ -58,6 +58,13 @@ export function createTerm(app: App): TermSlice {
       activeOpen = false;
     },
   );
+  // GH-1328: an agent opened a terminal (terminal_open): its folder has a running shell now, so the Terminal pane shows without a click.
+  $effect(() => {
+    const client = app.conn.status === "connected" ? app.conn.client : undefined;
+    return client?.onTerminal((m) => {
+      if (m.type === "terminal.opened" && !hasShells[m.cwd]) hasShells = { ...hasShells, [m.cwd]: true };
+    });
+  });
   const unwant = (cwd: string) => void (termWanted.has(cwd) && (termWanted = new Set([...termWanted].filter((c) => c !== cwd))));
   const wantTerminal = (cwd: string) => void (termWanted.has(cwd) || (termWanted = new Set(termWanted).add(cwd)));
   /** An active open (Toggle terminal, New terminal, a click on the Terminal pane tab): the terminal shows and starts a shell if the folder has none. */

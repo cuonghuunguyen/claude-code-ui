@@ -12,7 +12,7 @@ type SearchResultMessage = Extract<ServerMessage, { type: "sessions.search.resul
 /** The server messages that stream before the reply of their request, tagged with its `reqId`. */
 type StreamMessage = Extract<ServerMessage, { type: "sessions.search.result" | "project.clone.progress" }>;
 export type CloneProgressMessage = Extract<ServerMessage, { type: "project.clone.progress" }>;
-export type TerminalMessage = Extract<ServerMessage, { type: "terminal.output" | "terminal.exit" }>;
+export type TerminalMessage = Extract<ServerMessage, { type: "terminal.output" | "terminal.exit" | "terminal.opened" }>;
 
 /** "unauthorized": the daemon rejected this browser's token (or it has none); no redial until it is paired. */
 /** A daemon `error` reply; `code` as the daemon sent it (e.g. unknown_session). */
@@ -157,7 +157,7 @@ export function connect(opts: {
   function dispatch(m: Exclude<ServerMessage, Event>): boolean {
     if (m.type === "daemon_hello") return announce?.({ daemonId: m.daemonId, logEpoch: m.logEpoch }), false;
     if (m.type === "fs.changed") return fsListeners.forEach((l) => l(m)), false;
-    if (m.type === "terminal.output" || m.type === "terminal.exit") return terminalListeners.forEach((l) => l(m)), false;
+    if (m.type === "terminal.output" || m.type === "terminal.exit" || m.type === "terminal.opened") return terminalListeners.forEach((l) => l(m)), false;
     if (m.type === "sessions.changed") return opts.onSessionsChanged?.(m), false;
     if (m.type === "plan_usage") return opts.onPlanUsage?.(m.usage), false;
     if (m.type === "account_usage") return opts.onAccountUsage?.(m.key, m.usage), false;

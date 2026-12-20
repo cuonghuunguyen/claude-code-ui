@@ -2026,7 +2026,7 @@ describe("OpenCode claude-ui tools (GH-709)", { timeout: TEST_MS }, () => {
     expect(body.config).toMatchObject({ type: "remote", oauth: false, timeout: 150_000 });
     expect(d.requests("POST", "/mcp").map((r) => r.body.name)).not.toContain(mcpName(s.id));
     const c = await mcpClient(body.config.url, body.config.headers.authorization);
-    expect((await c.listTools()).tools.map((t) => t.name)).toEqual(["terminal_list", "terminal_read", "terminal_run"]);
+    expect((await c.listTools()).tools.map((t) => t.name)).toEqual(["terminal_list", "terminal_read", "terminal_run", "terminal_open", "terminal_close"]);
     expect(JSON.parse(((await c.callTool({ name: "terminal_list", arguments: {} })) as any).content[0].text)).toEqual([]);
     await s.prompt("hi");
     await until(() => s.states().at(-1) === "idle" && !!s.find("turn_result"));
@@ -2037,6 +2037,8 @@ describe("OpenCode claude-ui tools (GH-709)", { timeout: TEST_MS }, () => {
     expect(at({ permission: `${name}_terminal_list`, pattern: "*", action: "allow" })).toBeGreaterThan(deny);
     expect(at({ permission: `${name}_terminal_read`, pattern: "*", action: "allow" })).toBeGreaterThan(deny);
     expect(at({ permission: `${name}_terminal_run`, pattern: "*", action: "ask" })).toBeGreaterThan(deny);
+    expect(at({ permission: `${name}_terminal_open`, pattern: "*", action: "allow" })).toBeGreaterThan(deny);
+    expect(at({ permission: `${name}_terminal_close`, pattern: "*", action: "allow" })).toBeGreaterThan(deny);
     // The attach went in before the prompt.
     const log = d.log().filter((l) => l.type === "request").map((l) => `${l.method} ${l.path}`);
     expect(log.indexOf("POST /mcp")).toBeLessThan(log.indexOf(`POST /session/${s.id}/prompt_async`));
