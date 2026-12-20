@@ -24,4 +24,5 @@ To try it without touching your own install, start a daemon and the app with the
 - `scripts/stage.mjs`: what the build bundles. `src-tauri/src/sidecar.rs`, `shell_env.rs`: start, log and stop the bundled daemon; the login shell environment. The launcher it runs is `packages/daemon/src/desktop-boot.ts`.
 - `src-tauri/src/config_dir.rs`, `daemon.rs`: where the daemon is (mirror of `configDir()` and `daemon.json`).
 - `windows.rs`: main window, popups, link policy. `deep_link.rs`, `menu.rs`, `tray.rs`, `lib.rs`: the rest.
+- `smoke/`: the CI smoke test (WebdriverIO, own `package.json`; see its README). `src-tauri/src/smoke.rs` and the optional dependency `tauri-plugin-wdio-webdriver` exist only behind the Cargo feature `webdriver`, which release builds never enable.
 - `src-tauri/capabilities/default.json`: IPC for the loader page only; the web app of the daemon gets none.

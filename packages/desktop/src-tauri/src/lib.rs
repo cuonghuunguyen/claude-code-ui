@@ -6,6 +6,8 @@ mod deep_link;
 #[cfg(target_os = "macos")]
 mod menu;
 mod shell_env;
+#[cfg(feature = "webdriver")]
+mod smoke;
 mod sidecar;
 mod tray;
 mod windows;
@@ -35,6 +37,9 @@ pub fn run() {
         .plugin(tauri_plugin_window_state::Builder::new().with_filter(|label| label == "main").build())
         .plugin(tauri_plugin_shell::init())
         .manage(daemon::Shared::default());
+    // Smoke test build only (packages/desktop/smoke): a WebDriver server that starts when TAURI_WEBDRIVER_PORT is set. Release builds never enable the feature.
+    #[cfg(feature = "webdriver")]
+    let builder = builder.plugin(tauri_plugin_wdio_webdriver::init());
     #[cfg(target_os = "macos")]
     let builder = builder.enable_macos_default_menu(false).menu(menu::build);
 
@@ -49,6 +54,11 @@ pub fn run() {
             // A launch by a link (Windows and Linux: argv; macOS gets an open-url event instead).
             if let Ok(Some(urls)) = app.deep_link().get_current() {
                 deep_link::handle(&handle, urls);
+            }
+            #[cfg(feature = "webdriver")]
+            {
+                smoke::raise_main(&handle);
+                smoke::watch_quit_file(handle.clone());
             }
             daemon::watch(handle);
             Ok(())

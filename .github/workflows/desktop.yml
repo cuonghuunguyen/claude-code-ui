@@ -1,0 +1,86 @@
+name: Desktop
+
+# docs/testing.md › CI: a pull request that touches the desktop app builds it (a debug build with the `webdriver` feature) on Linux, macOS and Windows
+# and runs the smoke test of packages/desktop/smoke (journey 13). No secrets: nothing is signed or published here.
+on:
+  pull_request:
+    paths:
+      - "packages/desktop/**"
+      - "packages/daemon/src/desktop-boot*.ts"
+      - "packages/daemon/src/side-bundle.ts"
+      - "packages/e2e/support/fake-claude-cli.mjs"
+      - ".github/workflows/desktop.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    name: smoke (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, macos-14, windows-2022]
+    defaults:
+      run:
+        shell: bash
+    env:
+      SMOKE_EVIDENCE: ${{ github.workspace }}/smoke-evidence
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22 # engines: node >=22 (packages/claude-ui/package.json); the stage script reads TypeScript, so >= 22.18
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            packages/desktop/smoke/package-lock.json
+      # The toolchain of packages/desktop/src-tauri/rust-toolchain.toml. rustup does not install it by itself on every runner image.
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
+          rustup show active-toolchain
+        working-directory: packages/desktop/src-tauri
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: packages/desktop/src-tauri
+      - name: "Linux: WebKitGTK, tray and virtual display libraries"
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev patchelf xvfb dbus-x11
+      # The stage script downloads Node.js and node-pty (checked against pinned checksums).
+      - uses: actions/cache@v4
+        with:
+          path: packages/desktop/.cache
+          key: desktop-stage-${{ runner.os }}-${{ hashFiles('packages/daemon/src/side-bundle.ts') }}
+      - run: npm ci
+      - run: npm ci --prefix packages/desktop/smoke
+      - run: npm run build -w @claude-ui/web-svelte
+      - name: Build the app (debug, no installer, WebDriver server compiled in)
+        run: npm run tauri -w @claude-ui/desktop -- build --debug --no-bundle --features webdriver
+      - name: Smoke test
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            # The app needs a display and, for its single-instance lock and deep links, a session bus.
+            xvfb-run -a dbus-run-session -- node packages/desktop/smoke/run.mjs
+          else
+            node packages/desktop/smoke/run.mjs
+          fi
+      - name: Rust unit tests
+        if: runner.os == 'Linux'
+        run: npm test -w @claude-ui/desktop
+      - name: Evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-${{ matrix.os }}
+          path: smoke-evidence
+          if-no-files-found: ignore

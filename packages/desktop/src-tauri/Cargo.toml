@@ -23,6 +23,8 @@ tauri-plugin-window-state = "=2.5.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 url = "2"
+# Smoke test only (packages/desktop/smoke): a WebDriver server inside the app. Release builds never enable the feature.
+tauri-plugin-wdio-webdriver = { version = "=2.0.0", optional = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
@@ -35,3 +37,6 @@ tauri-plugin-single-instance = { version = "=2.5.5", features = ["deep-link"] }
 
 [dev-dependencies]
 tempfile = "3"
+
+[features]
+webdriver = ["dep:tauri-plugin-wdio-webdriver"]
