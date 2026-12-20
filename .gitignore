@@ -25,3 +25,7 @@ CLAUDE.local.md
 .vitest/
 .worktrees/
 .env
+
+# Desktop app (Tauri)
+packages/desktop/src-tauri/target/
+packages/desktop/src-tauri/gen/

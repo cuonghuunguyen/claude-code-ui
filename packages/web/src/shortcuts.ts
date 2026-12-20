@@ -1,11 +1,13 @@
 // App keyboard shortcuts, OpenCode's default keybinds (`mod` = Cmd on macOS, Ctrl elsewhere) where a browser lets the page have them.
 
+import { IS_DESKTOP } from "./desktop.ts";
+
 export const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 
 export type ShortcutGroup = "General" | "Tabs" | "Panels" | "Session" | "Prefix";
-export type Shortcut = { id: string; title: string; group: ShortcutGroup; /** Default spec; none: an unbound command the user may bind (key promoter, GH-234). */ key?: string; mac?: string };
+export type Shortcut = { id: string; title: string; group: ShortcutGroup; /** Default spec; none: an unbound command the user may bind (key promoter, GH-234). */ key?: string; mac?: string; /** Default in the desktop app, where the page receives the combos a browser keeps for its own tabs. */ desktop?: string };
 
-const gotoTab = (n: number): Shortcut => ({ id: `tab.goto${n}`, title: `Go to tab ${n}`, group: "Tabs", key: `alt+${n}`, mac: `ctrl+${n}` });
+const gotoTab = (n: number): Shortcut => ({ id: `tab.goto${n}`, title: `Go to tab ${n}`, group: "Tabs", key: `alt+${n}`, mac: `ctrl+${n}`, desktop: `mod+${n}` });
 
 /**
  * Every app shortcut with its default (`mod` = Cmd on macOS, Ctrl elsewhere; `mac`: the macOS default when it differs). Ids are the palette command ids.
@@ -31,11 +33,11 @@ export const SHORTCUTS: Shortcut[] = [
   { id: "shells.open", title: "Background tasks", group: "Session" },
   { id: "plugins.open", title: "Manage plugins", group: "General" },
   { id: "addons.open", title: "Manage addons", group: "General" },
-  { id: "session.new", title: "New session", group: "Tabs", key: "mod+shift+s" },
+  { id: "session.new", title: "New session", group: "Tabs", key: "mod+shift+s", desktop: "mod+t" },
   // The browser keeps Ctrl+Tab and Ctrl+W (OpenCode's other tab keys) for its own tabs.
-  { id: "tab.prev", title: "Previous tab", group: "Tabs", key: "mod+alt+arrowleft" },
-  { id: "tab.next", title: "Next tab", group: "Tabs", key: "mod+alt+arrowright" },
-  { id: "tab.close", title: "Close tab", group: "Tabs", key: "mod+alt+w" },
+  { id: "tab.prev", title: "Previous tab", group: "Tabs", key: "mod+alt+arrowleft", desktop: "ctrl+shift+tab" },
+  { id: "tab.next", title: "Next tab", group: "Tabs", key: "mod+alt+arrowright", desktop: "ctrl+tab" },
+  { id: "tab.close", title: "Close tab", group: "Tabs", key: "mod+alt+w", desktop: "mod+w" },
   { id: "tab.closeGroup", title: "Close tab group", group: "Tabs", key: "mod+alt+shift+w" },
   // No default key (VS Code's are chords, the free combos are taken here): "Not set" in Keyboard shortcuts, bindable (GH-359).
   { id: "tab.closeOthers", title: "Close other tabs", group: "Tabs" },
@@ -57,10 +59,10 @@ export const SHORTCUTS: Shortcut[] = [
   { id: "split.next", title: "Focus next split", group: "Panels", key: "mod+alt+arrowup" },
   { id: "split.prev", title: "Focus previous split", group: "Panels" },
   { id: "split.join", title: "Join splits", group: "Panels" },
-  { id: "tab.reopen", title: "Reopen closed tab", group: "Tabs", key: "alt+shift+t", mac: "ctrl+shift+t" },
+  { id: "tab.reopen", title: "Reopen closed tab", group: "Tabs", key: "alt+shift+t", mac: "ctrl+shift+t", desktop: "mod+shift+t" },
   // Ctrl/Cmd+1..9 belong to the browser's tabs; Alt+digit is free on Windows and Linux, Ctrl+digit on macOS.
   ...[1, 2, 3, 4, 5, 6, 7, 8].map(gotoTab),
-  { id: "tab.gotoLast", title: "Go to last tab", group: "Tabs", key: "alt+9", mac: "ctrl+9" },
+  { id: "tab.gotoLast", title: "Go to last tab", group: "Tabs", key: "alt+9", mac: "ctrl+9", desktop: "mod+9" },
   { id: "focus.next", title: "Next waiting request", group: "Session", key: "mod+alt+arrowdown" },
   { id: "sidebar.toggle", title: "Toggle sidebar", group: "Panels", key: "mod+b" },
   { id: "panel.toggle", title: "Toggle side panel", group: "Panels", key: "mod+shift+r" },
@@ -96,7 +98,8 @@ export const SHORTCUTS: Shortcut[] = [
 ];
 
 export const shortcutById = (id: string) => SHORTCUTS.find((s) => s.id === id);
-export const defaultSpec = (s: Shortcut, mac = IS_MAC) => (mac && s.mac) || s.key;
+/** The default spec on a platform; `app`: the desktop app (desktop.ts), where the page gets Cmd/Ctrl+W, T, 1..9 and Ctrl+Tab. */
+export const defaultSpec = (s: Shortcut, mac = IS_MAC, app = IS_DESKTOP) => (app && s.desktop) || (mac && s.mac) || s.key;
 
 /** Bound default specs by id on this platform (labels and tests); the user's own bindings are in keymap.ts. */
 export const KEYS = Object.fromEntries(SHORTCUTS.flatMap((s) => { const k = defaultSpec(s); return k ? [[s.id, k]] : []; })) as Record<string, string>;
