@@ -28,7 +28,8 @@ export function pick(triple, version, files) {
   if (!t) throw new Error(`release-assets: no desktop release for the target ${triple}`);
   const out = [];
   const add = (from, to, keys = []) => out.push({ from, to: clean(to), keys });
-  for (const f of files) {
+  // Only the files directly in a bundle folder: the AppImage folder also holds the build tools (appimage/tools/linuxdeploy-*.AppImage).
+  for (const f of files.filter((f) => f.split("/").length === 2)) {
     const name = basename(f);
     if (triple.endsWith("apple-darwin")) {
       if (f.startsWith("dmg/") && name.endsWith(".dmg")) add(f, name);

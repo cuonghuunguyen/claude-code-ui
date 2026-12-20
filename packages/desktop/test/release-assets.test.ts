@@ -13,7 +13,7 @@ it("names the updater bundle of each macOS architecture apart and keeps the DMG"
 });
 
 it("picks the installers and the one bundle the updater installs on Linux and Windows", () => {
-  const linux = pick("x86_64-unknown-linux-gnu", "1.10.0", ["appimage/Claude UI_1.10.0_amd64.AppImage", "deb/Claude UI_1.10.0_amd64.deb", "appimage/Claude UI.AppDir/AppRun"]);
+  const linux = pick("x86_64-unknown-linux-gnu", "1.10.0", ["appimage/Claude UI_1.10.0_amd64.AppImage", "deb/Claude UI_1.10.0_amd64.deb", "appimage/Claude UI.AppDir/AppRun", "appimage/tools/linuxdeploy-07333c6-x86_64.AppImage"]);
   expect(linux.map((p: { to: string; keys: string[] }) => [p.to, p.keys])).toEqual([
     ["Claude-UI_1.10.0_amd64.AppImage", ["linux-x86_64"]],
     ["Claude-UI_1.10.0_amd64.deb", []],
