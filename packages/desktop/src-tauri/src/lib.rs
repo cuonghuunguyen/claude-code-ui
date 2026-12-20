@@ -19,6 +19,9 @@ fn urls_of(args: &[String]) -> Vec<url::Url> {
     args.iter().filter(|a| a.starts_with("claude-ui://")).filter_map(|a| a.parse().ok()).collect()
 }
 
+#[cfg(all(feature = "webdriver", not(debug_assertions)))]
+compile_error!("the `webdriver` feature opens a WebDriver server: debug (smoke test) builds only");
+
 pub fn run() {
     let builder = tauri::Builder::default();
     // First plugin: a second launch (Windows and Linux pass a deep link in argv) forwards to this process and exits.

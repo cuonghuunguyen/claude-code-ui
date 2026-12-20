@@ -70,8 +70,15 @@ export const otherApps = () => processList().filter((p) => p.pid !== process.pid
 
 /** A scratch folder (real path: Tauri finds the resources of a build without a bundle only when the app runs from a path with no symlink, /var on macOS); removed by `cleanup`. */
 export function scratch(tag) {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), `claude-ui-${tag}-`)));
-  return { dir, cleanup: () => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 }) };
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), `claude-ui-${tag}-`)));
+  return { dir, cleanup: () => {
+      try {
+        rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
+      } catch (e) {
+        console.error(`smoke: could not remove ${dir}: ${e.message}`);
+      }
+    },
+  };
 }
 
 /** The environment of a test daemon and of an app that finds it: a scratch config dir, no Claude login, the fake Claude CLI of packages/e2e. */

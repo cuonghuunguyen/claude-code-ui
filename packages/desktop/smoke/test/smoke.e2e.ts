@@ -38,8 +38,16 @@ describe("desktop app", () => {
     await waitConnected();
     // The link is handled against the project list: wait until the page has it (the folder is an added project, see run.mjs).
     await until("the project is listed", () => browser.execute((n) => document.body.innerText.includes(n), basename(project)), (v) => v, 30_000);
-    await run((p) => (location.hash = `#open-folder=${encodeURIComponent(p)}`), project);
-    await waitShown(ID.newSessionTab, "the new-session tab shows after opening the project", 60_000);
+    // The page handles the link once, against the project list it has by then; if it was not ready the link is sent again.
+    for (let attempt = 1; ; attempt++) {
+      await run((p) => (location.hash = `#open-folder=${encodeURIComponent(p)}`), project);
+      try {
+        await waitShown(ID.newSessionTab, "the new-session tab shows after opening the project", attempt < 3 ? 15_000 : 60_000);
+        break;
+      } catch (e) {
+        if (attempt >= 3) throw e;
+      }
+    }
     await waitShown(PROMPT, "the first prompt box shows");
     await focus(PROMPT);
     await browser.keys([..."Reply with exactly: OK"]);

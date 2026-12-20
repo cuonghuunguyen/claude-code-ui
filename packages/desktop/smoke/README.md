@@ -14,7 +14,7 @@ Not an npm workspace: its dependencies (WebdriverIO, the Tauri service) have the
 | marker | `window.__CLAUDE_UI_DESKTOP__` has the app version and platform |
 | project, session | the `claude-ui open` link opens a project; a prompt starts a session (a screenshot is kept) |
 | Cmd/Ctrl+T, W, K | the keys reach the web app: new session tab, close tab (the window stays), command palette |
-| external link | a link to another site (`_blank` and `_self`) does not navigate the app window and opens no window |
+| external link | a script-clicked link to another site does not navigate the app window (`_self`) and opens no window. On macOS the `_blank` case is blocked by the webview before the app's link policy runs, so it proves little there; the policy itself is unit-tested (`windows.rs`) |
 | popup | a `target=_blank` link to a page of the daemon opens a popup window of the app (Windows, Linux) |
 | close, deep link | the close button hides the window, the app keeps running; a second launch with `claude-ui://session/<id>` shows it again and opens the session (Windows, Linux) |
 
@@ -34,7 +34,7 @@ Owner or ui-tester checks on a real desktop:
 - That the default browser really opens an external link (the runner has one, the test only proves the app did not navigate; `mailto:` and `_blank` links are blocked by the webview itself on macOS when a script clicks them).
 - A popup window on macOS: WKWebView opens a window only for a user gesture, which a script cannot make. The classification of links is unit-tested (`src-tauri/src/windows.rs`).
 - A deep link on macOS: the OS delivers it to the installed bundle by an open-url event, not to a second launch of the binary. The link forms are unit-tested (`deep_link.rs`); the bundle is the owner's manual check.
-- Whether the window is hidden: the page stays alive when the close button is used, but WebDriver cannot read the native visibility.
+- Whether the window is hidden: the close step uses the WebDriver close and only proves the page and the app stay alive afterwards; WebDriver cannot read the native visibility, and the native close button is a manual check.
 - A Claude turn with a real login, OS notifications, drag and drop from the OS, IME, the signed and notarized bundle, the updater (GH-1299).
 - The WebView2 and WebKitGTK versions of a user's machine: the runner has one version each.
 

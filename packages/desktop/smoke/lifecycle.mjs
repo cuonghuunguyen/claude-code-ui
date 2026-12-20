@@ -19,6 +19,17 @@ const readyRuntimes = (cache) => {
   return existsSync(root) ? readdirSync(root).filter((d) => existsSync(join(root, d, "ready"))).map((d) => join(root, d)) : [];
 };
 
+/** After a failed step: the app is killed (SIGTERM does not stop its daemon), so the daemon of its scratch config dir is stopped by the pid in that dir's daemon.json. */
+function killRun(app, configHome, keep = []) {
+  app.kill();
+  const d = daemonFile(configHome);
+  if (d && !keep.includes(d.pid) && alive(d.pid)) {
+    try {
+      process.kill(d.pid);
+    } catch {}
+  }
+}
+
 async function quitAndWait(app, what) {
   app.quit();
   await until(`${what}: the app exits after Quit`, () => app.exited(), 60_000);
@@ -35,7 +46,7 @@ async function attachQuit({ dir, daemon, step }) {
     if (!alive(daemon.pid) || !(await reachable(daemon.port))) throw new Error("attach-quit: Quit stopped a daemon the app did not start");
     step("Quit leaves a daemon the app did not start running");
   } finally {
-    app.kill();
+    app.kill(); // attached to the test daemon: that one is the harness's, stopped by run.mjs
   }
 }
 
@@ -53,7 +64,7 @@ async function ownedStart({ dir, tag, bin, wait = APP_WAIT }) {
     await until(`${tag}: the window navigated`, () => marks(app).includes("navigated the main window"), 30_000);
   } catch (e) {
     // Never leave the app running, and say what it said.
-    app.kill();
+    killRun(app, env.XDG_CONFIG_HOME);
     throw new Error(`${e.message}\n--- app output (tail) ---\n${app.log().slice(-3000)}`);
   }
   return { app, env, daemon: file(), config: env.XDG_CONFIG_HOME };
@@ -76,7 +87,7 @@ async function ownedQuit({ dir, step }) {
     step("Quit stops the daemon the app started and leaves no process of its runtime");
     return { runtime: runtimes[0], cache };
   } finally {
-    app.kill();
+    killRun(app, env.XDG_CONFIG_HOME);
   }
 }
 
@@ -96,13 +107,14 @@ async function movedApp({ dir, runtime, step }) {
   try {
     if (/phase=download/.test(app.log())) throw new Error("moved-app: the second start downloaded the runtime again");
     const link = readlinkSync(join(runtime, "app", "dist", "web")).replace(/^\\\\\?\\/, "");
-    if (!link.startsWith(to)) throw new Error(`moved-app: the runtime's web link still points at ${link}, not into ${to}`);
+    const norm = (p) => (win ? p.toLowerCase() : p);
+    if (!norm(link).startsWith(norm(to))) throw new Error(`moved-app: the runtime's web link still points at ${link}, not into ${to}`);
     if (!(await reachable(daemon.port))) throw new Error("moved-app: the daemon does not serve the web app through the relinked folder");
     step("a moved app reuses its runtime and relinks it");
     await quitAndWait(app, "moved-app");
     await until("moved-app: the app's daemon ended", () => !alive(daemon.pid), 30_000);
   } finally {
-    app.kill();
+    killRun(app, env.XDG_CONFIG_HOME);
   }
 }
 

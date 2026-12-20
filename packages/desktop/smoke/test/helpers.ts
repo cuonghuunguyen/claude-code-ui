@@ -64,8 +64,10 @@ export async function screenshot(name: string): Promise<string> {
 export function launchWith(link: string): Promise<number | null> {
   return new Promise((resolve, reject) => {
     const child = spawn(appBinary, [link], { stdio: "ignore", env: process.env, windowsHide: true });
-    child.once("error", reject);
-    child.once("exit", (code) => resolve(code));
+    // The second process should hand the link over and exit at once; one that does not is killed.
+    const timer = setTimeout(() => child.kill(), 30_000);
+    child.once("error", (e) => (clearTimeout(timer), reject(e)));
+    child.once("exit", (code) => (clearTimeout(timer), resolve(code)));
   });
 }
 
