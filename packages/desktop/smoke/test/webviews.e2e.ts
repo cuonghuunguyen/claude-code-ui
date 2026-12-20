@@ -44,6 +44,9 @@ describe("webview checklist", () => {
     await browser.setTimeout({ script: 10_000 });
     // The wide layout of a desktop window (the app opens smaller on some systems).
     await browser.setWindowSize(1280, 860);
+    // The terminal is closed again: the next rows need the room (a small screen, a macOS runner, shows little else), row 06 toggles it once more.
+    await browser.keys([CONTROL, "`"]);
+    await until("the terminal closes", () => count(TERMINAL), (n) => n === 0);
   });
 
   afterEach(async function () {
@@ -110,7 +113,7 @@ describe("webview checklist", () => {
     await waitShown('[data-testid="md-preview"] [data-streamdown="mermaid-block"] svg', "Mermaid renders the diagram", 60_000);
     // A small window shows the top of the preview only: the frame is drawn once it is scrolled into view.
     await until("the visualize frame shows", () => run(() => {
-      document.querySelector('[data-testid="md-preview"]')?.lastElementChild?.scrollIntoView({ block: "end" });
+      for (let e: HTMLElement | null = document.querySelector('[data-testid="md-preview"]'); e; e = e.parentElement) if (e.scrollHeight > e.clientHeight) e.scrollTop = e.scrollHeight;
       return document.querySelectorAll('[data-testid="md-preview"] [data-testid="visualize-frame"]').length;
     }), (n) => n > 0, 60_000);
     // The sandboxed frame must be loaded from the daemon (the navigation policy of the shell lets it through) and have a height.
@@ -137,7 +140,9 @@ describe("webview checklist", () => {
     await browser.keys([MOD, "w"]);
     await until("a tab closed", () => count(FILE_TAB), (n) => n === before - 1);
     await browser.keys([CONTROL, "`"]);
-    await until("the terminal toggles", () => count(TERMINAL), (n) => n === 0);
+    await waitShown(TERMINAL, "Ctrl+` opens the terminal");
+    await browser.keys([CONTROL, "`"]);
+    await until("Ctrl+` closes the terminal", () => count(TERMINAL), (n) => n === 0);
   });
 
   it("11 fonts, scrolling and virtualized lists: a long file scrolls and renders the lines that come into view", async () => {
