@@ -5,7 +5,7 @@
 //                 after Quit the daemon and every process started from its runtime are gone (Windows: the CLI holder cleanup of the ADR).
 //   moved-app   : the app folder is copied elsewhere and started again: the runtime of the first start is reused (no download) and its
 //                 data links (junctions on Windows) point into the copy again.
-import { cpSync, existsSync, mkdirSync, readdirSync, readlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, readlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, basename } from "node:path";
 import { alive, appBinary, daemonFile, otherApps, processList, reachable, sleep, startApp, testEnv, until, win } from "./lib.mjs";
 
@@ -58,6 +58,8 @@ async function ownedStart({ dir, tag, bin, wait = APP_WAIT }) {
   try {
     await until(`${tag}: the app started its own daemon`, async () => {
       if (app.exited()) throw new Error(`${tag}: the app exited (${app.exitCode()}) before its daemon was up`);
+      // The daemon of a first start runs for minutes (download), it does not end: do not wait out the time limit for one that did.
+      if (/the daemon ended/.test(app.log())) throw new Error(`${tag}: the app's daemon ended before it was up`);
       const d = file();
       return d && alive(d.pid) && (await reachable(d.port)) ? d : undefined;
     }, wait, 500);
@@ -65,7 +67,11 @@ async function ownedStart({ dir, tag, bin, wait = APP_WAIT }) {
   } catch (e) {
     // Never leave the app running, and say what it said.
     killRun(app, env.XDG_CONFIG_HOME);
-    throw new Error(`${e.message}\n--- app output (tail) ---\n${app.log().slice(-3000)}`);
+    let daemonLog = "";
+    try {
+      daemonLog = readFileSync(join(env.XDG_CONFIG_HOME, "claude-ui", "desktop-daemon.log"), "utf8").slice(-4000);
+    } catch {}
+    throw new Error(`${e.message}\n--- app output (tail) ---\n${app.log().slice(-3000)}\n--- desktop-daemon.log (tail) ---\n${daemonLog}`);
   }
   return { app, env, daemon: file(), config: env.XDG_CONFIG_HOME };
 }

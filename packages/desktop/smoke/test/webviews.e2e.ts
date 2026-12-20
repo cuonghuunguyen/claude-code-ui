@@ -24,11 +24,18 @@ async function openFileTab(name: string) {
   await waitShown(EDITOR, `the editor of ${name} shows`);
 }
 
+/** Keys of a text: WebDriver types a space only as its own key code (a " " is dropped by xterm and by the editor on some webviews). */
+const typed = (t: string) => [...t].map((c) => (c === " " ? Key.Space : c));
+
 /** The text of the visible rows of the terminal and of the editor lines. */
 const text = (sel: string) => run((s) => [...document.querySelectorAll<HTMLElement>(s)].map((e) => e.innerText).join("\n"), sel);
 
 describe("webview checklist", () => {
-  before(() => browser.setTimeout({ script: 10_000 }));
+  before(async () => {
+    await browser.setTimeout({ script: 10_000 });
+    // The wide layout of a desktop window (the app opens smaller on some systems).
+    await browser.setWindowSize(1280, 860);
+  });
 
   afterEach(async function () {
     console.log(`row "${this.currentTest?.title}": ${this.currentTest?.state} in ${this.currentTest?.duration} ms`);
@@ -48,20 +55,23 @@ describe("webview checklist", () => {
         await browser.keys([CONTROL, "`"]);
     await waitShown(TERMINAL, "the terminal (xterm) shows", 60_000);
     await focus(`${TERMINAL} textarea`);
-    await browser.keys([..."echo webview-ok", Key.Enter]);
+    await browser.keys([...typed("echo webview-ok"), Key.Enter]);
     await until("the output is in the terminal", () => text('[data-testid="terminal-view"] .xterm-rows'), (t) => (t.match(/webview-ok/g) ?? []).length >= 2, 30_000);
     // Colors: the output of the colored line is checked on the screenshot (the escape codes would show as text when the renderer failed).
-    await browser.keys([..."echo done", Key.Enter]);
-    const size = await browser.getWindowSize();
-    await browser.setWindowSize(Math.max(900, size.width - 200), Math.max(600, size.height - 150));
-    await waitShown(TERMINAL, "the terminal stays after the resize");
+    await browser.keys([...typed("echo done"), Key.Enter]);
+    await until("the second command ran", () => text('[data-testid="terminal-view"] .xterm-rows'), (t) => (t.match(/done/g) ?? []).length >= 2, 30_000);
     await screenshot("01-terminal");
+    // Resize: a smaller window keeps the terminal, the size is restored for the next rows.
+    await browser.setWindowSize(1000, 700);
+    await waitShown(TERMINAL, "the terminal stays after the resize");
+    await screenshot("01-terminal-resized");
+    await browser.setWindowSize(1280, 860);
   });
 
   it("02 editor: a file opens in CodeMirror, typing and find work", async () => {
     await openFileTab("edit.ts");
     await focus(EDITOR);
-    await browser.keys([..."// x"]);
+    await browser.keys(typed("// x"));
     await until("the typed text is in the editor", () => text(EDITOR), (t) => t.includes("// x"));
     await browser.keys([MOD, "f"]);
     await waitShown(".cm-search", "the find panel shows");
