@@ -11,9 +11,10 @@ import { brotliCompressSync, constants } from "node:zlib";
  * (budgets 1,100,000 / 262,000); the whole first load (the entry and every chunk dist/index.html links to as a module script or
  * modulepreload) 2,365,929 raw (budget 2,485,000). The entry is bigger than React's (912 KiB) because main.ts mounts the app statically,
  * where React lazy-loaded App into a preloaded chunk: the first load is what the user waits for, and it is 1% smaller than React's.
+ * GH-725: first load budget 2,485,000 -> 2,490,000 (+5 KB): the Continue on Side strings (en and vi, about 65 keys, always in the entry like every message) and its two small transcript cards; the dialog itself is a lazy chunk.
  * Raise a budget only with a reason in the commit; prefer a lazy import.
  */
-export const BUDGET = { raw: 1_100_000, br: 262_000, initial: 2_485_000 };
+export const BUDGET = { raw: 1_100_000, br: 262_000, initial: 2_490_000 };
 
 export function entryOf(dist) {
   const html = readFileSync(join(dist, "index.html"), "utf8");

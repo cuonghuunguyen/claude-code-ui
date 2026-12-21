@@ -57,7 +57,7 @@ Moves the work of a session to a new session on another Side (a WSL distro, a Do
 
 1. **Target**: pick a ready Side. Claude UI finds the same project there by its repository (else by its Label). Without one, it offers to clone the repository to a folder you choose.
 2. **Handoff**: the agent writes a handoff (goal, done, left, decisions, open questions, files, how to verify). Read it, edit it, regenerate it.
-3. **Materials**: your uncommitted files are committed and the branch is pushed so the other Side can get it. Nothing is committed or pushed until you click **Commit and push** (unless the session runs in Bypass permissions mode); the dialog shows the exact command.
+3. **Materials**: your uncommitted files are committed and the branch is pushed so the other Side can get it. Nothing is committed or pushed until you click **Commit and push** (the click is always needed; Bypass permissions mode only changes the text); the dialog shows the exact command.
 4. **Start**: the branch is checked out on the Side (a new worktree when the main checkout is busy or has changes), a session starts there, files the handoff names are copied, and the handoff is sent as its first message.
 
 Both sessions link to each other: the new one starts with a card **Continued from …**, the old one shows **Continued on …** at the handoff. The old session keeps running; nothing in it is stopped or closed.

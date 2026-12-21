@@ -58,15 +58,17 @@ describe("Continue on Side: Start", () => {
     liveIn: () => false,
     ...over,
   });
-  const target = (over: Record<string, (m: any) => unknown> = {}) =>
-    fake({
+  // The branch does not exist on the target until it is checked out (then it is at the pushed head).
+  const target = (over: Record<string, (m: any) => unknown> = {}) => {
+    let made = false;
+    return fake({
       "git.remoteUrl": () => ({ url: "u", remote: "origin" }),
       "git.fetch": () => ({ remote: { output: "", refs: null } }),
-      "git.branch": () => Promise.reject(new Error("Unknown branch")),
+      "git.branch": () => (made ? { branch: { ref: "refs/heads/feat", local: HEAD } } : Promise.reject(new Error("Unknown branch"))),
       "git.status": () => ({ status: { branch: "main", added: 0, removed: 0 } }),
       "git.diff": () => ({ diff: { prefix: "", files: [] } }),
-      "git.checkout": () => ({ written: { output: "", refs: null } }),
-      "worktree.create": () => ({ path: "/t/wt", branch: "feat" }),
+      "git.checkout": () => ((made = true), { written: { output: "", refs: null } }),
+      "worktree.create": () => ((made = true), { path: "/t/wt", branch: "feat" }),
       "session.create": () => ({ session: { id: "new", permissionMode: "default", permissionModes: ["default", "acceptEdits"] } }),
       "session.setPermissionMode": () => ({}),
       "uploads.export": (m) => ({ files: [{ path: m.paths[0], name: "shot.png", data: "eA==" }], skipped: [] }),
@@ -75,12 +77,13 @@ describe("Continue on Side: Start", () => {
       "session.continued": () => ({}),
       ...over,
     });
+  };
 
   it("checks out, creates the session, copies files, sends the first prompt, then links, all on the target Side", async () => {
     const f = target();
     const rows: string[] = [];
     const r = await startOnTarget(f.req, input(), (row, s) => s === "done" && rows.push(row), () => 7, () => "once-1");
-    expect(f.types()).toEqual(["git.remoteUrl", "git.fetch", "git.branch", "git.status", "git.diff", "git.checkout", "session.create", "session.setPermissionMode", "uploads.export", "fs.upload", "fs.upload", "session.prompt", "session.continued"]);
+    expect(f.types()).toEqual(["git.remoteUrl", "git.fetch", "git.branch", "git.status", "git.diff", "git.checkout", "git.branch", "session.create", "session.setPermissionMode", "uploads.export", "fs.upload", "fs.upload", "session.prompt", "session.continued"]);
     expect(rows).toEqual(["branch", "session", "files", "prompt", "link"]);
     expect(f.sent.filter((m) => m.type !== "uploads.export" && m.type !== "session.continued").every((m) => m.side === "ssh:box")).toBe(true);
     expect(f.sent.find((m) => m.type === "git.checkout")).toMatchObject({ cwd: "/t/app", ref: "refs/remotes/origin/feat" });
@@ -100,12 +103,18 @@ describe("Continue on Side: Start", () => {
     await expect(startOnTarget(g.req, input(), () => {})).rejects.toMatchObject({ message: expect.stringContaining("commits that are not on origin"), row: "branch" });
     expect(g.types()).not.toContain("session.create");
   });
+  it("stops when the branch on the target is not at the pushed commit", async () => {
+    const f = target({ "git.checkout": () => ({ written: { output: "", refs: null } }), "git.branch": () => Promise.reject(new Error("Unknown branch")) });
+    await expect(startOnTarget(f.req, input(), () => {})).rejects.toMatchObject({ message: expect.stringContaining("not at the pushed commit"), row: "branch" });
+    expect(f.types()).not.toContain("session.create");
+  });
   it("a failed prompt names its row, and a retry reuses the created session", async () => {
     let n = 0;
     const f = target({ "session.prompt": () => (n++ ? {} : Promise.reject(new Error("not live"))) });
-    const e = await startOnTarget(f.req, input(), () => {}).catch((x) => x);
+    const e = await startOnTarget(f.req, input({ once: "k" }), () => {}).catch((x) => x);
     expect(e).toMatchObject({ message: "not live", row: "prompt" });
-    await startOnTarget(f.req, input({ created: "new" }), () => {});
+    await startOnTarget(f.req, input({ created: "new", once: "k" }), () => {});
+    expect(f.sent.filter((m) => m.type === "session.prompt").map((m: any) => m.once)).toEqual(["k", "k"]);
     expect(f.types().filter((t) => t === "session.create")).toHaveLength(1);
   });
 });

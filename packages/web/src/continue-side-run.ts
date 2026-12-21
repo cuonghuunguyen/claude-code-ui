@@ -91,6 +91,8 @@ export type StartInput = {
   created?: string;
   /** The new session exists: a Retry passes it back as `created`. */
   onSession?: (id: string) => void;
+  /** The idempotency key of the first prompt: the same on every Retry, so a prompt that arrived is not sent twice. */
+  once?: string;
 };
 export type StartRow = "branch" | "session" | "files" | "prompt" | "link";
 export type StartProgress = (row: StartRow, state: "run" | "done", note?: string) => void;
@@ -119,12 +121,19 @@ export async function prepareBranch(req: Req, o: Pick<StartInput, "target" | "br
   const dirty = ((await req<GitDiffResult>(on({ type: "git.diff", cwd: p, base: "head" }))).diff?.files.length ?? 0) > 0;
   const plan: CheckoutPlan = checkoutPlan({ project: p, branch: o.branch, remote, mainBranch: status?.branch, mainClean: !dirty, mainBusy: o.liveIn(p), worktrees: o.worktrees, localExists: !!local, diverged });
   if (plan.kind === "stop") return fail(plan.why, "stop");
-  if (plan.kind === "use") return plan.cwd;
-  if (plan.kind === "switch") {
+  let cwd: string;
+  if (plan.kind === "use") {
+    // A worktree already on the branch: its uncommitted work would mix into the new session.
+    if (plan.cwd !== p && ((await req<GitDiffResult>(on({ type: "git.diff", cwd: plan.cwd, base: "head" }))).diff?.files.length ?? 0) > 0) return fail(`${plan.cwd} has uncommitted changes`, "stop");
+    cwd = plan.cwd;
+  } else if (plan.kind === "switch") {
     await req(on({ type: "git.checkout", cwd: p, ref: plan.ref }));
-    return p;
-  }
-  return (await req<WorktreeCreateResult>(on({ type: "worktree.create", cwd: p, checkout: plan.checkout }))).path;
+    cwd = p;
+  } else cwd = (await req<WorktreeCreateResult>(on({ type: "worktree.create", cwd: p, checkout: plan.checkout }))).path;
+  // The session must work on exactly what was pushed: a remote-tracking ref of another remote, or a stale one, would start it on an old commit.
+  const now = await readBranch((m) => req(on(m)), cwd, o.branch).catch(() => undefined);
+  if (!now || now.local !== o.head) return fail(`Branch ${o.branch} on ${o.target.sideLabel} is not at the pushed commit; update it there and retry`, "stop");
+  return cwd;
 }
 
 /** Step 4: the branch on the target, the session, the copied files, the first prompt, the link on the source. A thrown error names the row in `row`. */
@@ -174,7 +183,7 @@ export async function startOnTarget(req: Req, o: StartInput, progress: StartProg
     }
     return firstPrompt({ sourceId: o.source.sessionId, side, handoff: body, handoffPath });
   });
-  await row("prompt", () => req(on({ type: "session.prompt", sessionId, text: text, once: nonce() })));
+  await row("prompt", () => req(on({ type: "session.prompt", sessionId, text: text, once: o.once ?? nonce() })));
   const to: ContinuedLink = { sessionId, side, sideLabel: o.target.sideLabel, cwd, at: now() };
   await row("link", async () => {
     try {

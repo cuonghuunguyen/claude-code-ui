@@ -199,6 +199,7 @@
   let rowState = $state<Record<string, "pending" | "run" | "done" | "failed">>({ branch: "pending", session: "pending", files: "pending", prompt: "pending", link: "pending" });
   let startError = $state<string>();
   let created = $state<string>();
+  const once = crypto.randomUUID();
   let result = $state<{ sessionId: string; cwd: string; warnings: string[] }>();
   async function start() {
     startError = undefined;
@@ -217,6 +218,7 @@
           worktrees: wt,
           liveIn: (cwd) => app.conn.list.some((s) => s.cwd === cwd && s.live !== false && s.state !== "closed"),
           created,
+          once,
           onSession: (id) => (created = id),
         },
         (row, st) => (rowState[row] = st === "run" ? "run" : "done"),
