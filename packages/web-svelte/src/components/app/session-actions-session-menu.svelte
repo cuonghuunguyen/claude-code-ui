@@ -1,6 +1,7 @@
 <script lang="ts">
   import EllipsisIcon from "@lucide/svelte/icons/ellipsis";
   import { cn } from "@web/lib/utils";
+  import { displayTitle } from "@web/sessions.ts";
   import { POPUP, type ActionTarget, type SessionAction } from "@web/session-action.ts";
   import { Menu, MenuContent, MenuTrigger } from "@/components/ui/menu";
   import TriggerProps from "@/components/ui/trigger-props.svelte";
@@ -26,7 +27,7 @@
 <button
   type="button"
   {...attrs}
-  aria-label={t("sidebar.actionsFor", { name: target.title })}
+  aria-label={t("sidebar.actionsFor", { name: displayTitle(target.title) })}
   title={t("sidebar.actions")}
   class={cn(
     "grid size-6 shrink-0 cursor-pointer place-items-center rounded-sm text-faint outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring max-md:size-11 [&_svg]:size-4",

@@ -10,7 +10,7 @@ import type { OpenExternal } from "@web/open-external-menu.ts";
 import type { ThemeSlots } from "@web/themes.ts";
 import type { OpenViewer } from "@web/viewer.ts";
 import type { AgentLinks } from "@web/workers.ts";
-import type { Engine, SideInfo } from "@claude-ui/protocol";
+import type { ContinuedLink, Engine, SideInfo } from "@claude-ui/protocol";
 import { getContext, hasContext, setContext } from "svelte";
 
 /** A value that changes over time. Provide `{ get current() { return state; } }`. */
@@ -71,7 +71,8 @@ export const FileImageContext = context<(path: string, cwd: string) => Promise<s
 export const StopRunContext = context<(id: string) => Promise<unknown> | void>("StopRun");
 export const ClaudeLoginContext = context<() => void>("ClaudeLogin");
 export const QuoteContext = context<(quote: string) => void>("Quote");
-export type QuickCompactSource = { open: (id: string) => void; title: (id: string) => string | undefined };
+/** `link`: where session `sessionId` was continued with handoff `handoffId` (Continue on Side), if it was. */
+export type QuickCompactSource = { open: (id: string) => void; title: (id: string) => string | undefined; link?: (sessionId: string, handoffId: string) => ContinuedLink | undefined };
 export const QuickCompactSourceContext = context<QuickCompactSource>("QuickCompactSource");
 /** The user's answer to an Assistant `access_request` card of this session (docs/spec.md "Assistant: access"); undefined: no buttons. */
 export const AssistantAccessContext = context<(requestId: string, approve: boolean, items?: string[]) => Promise<unknown>>("AssistantAccess");

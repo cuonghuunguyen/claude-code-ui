@@ -1,8 +1,9 @@
 // Commands slice: the command list, palette, shortcuts, prefix key, quick open, find in files, config dialogs, plan meter (App.tsx App(): 368-395, 528, 640, 720-727, 1591-1599, 2037-2042, 2955-2990, 3379-3392, 3428-3430, 3482-3520, 3585-3776, 3805-3860).
-import { LOCAL_SIDE, capabilitiesOf, engineOf, quickCompactOf, type FsGrepResult, type FsReplaceResult, type McpListResult, type PermissionMode, type PlanUsage, type SessionForkResult, type SessionShareResult, type SlashCommand } from "@claude-ui/protocol";
+import { LOCAL_SIDE, capabilitiesOf, continuedOf, engineOf, quickCompactOf, type FsGrepResult, type FsReplaceResult, type McpListResult, type PermissionMode, type PlanUsage, type SessionForkResult, type SessionShareResult, type SlashCommand } from "@claude-ui/protocol";
 import { appCommands, shortcutFor } from "@web/app-commands.ts";
 import { askCommitBox } from "@web/commit-ask.ts";
 import { choose, dialogArg, dialogOf, sessionCwd, withDialogCommands, type DialogName } from "@web/commands.ts";
+import { foldedTag } from "@web/discussions.ts";
 import { fileMention } from "@web/files.ts";
 import { selectionQuery } from "@web/find-in-files.ts";
 import { isImeKey } from "@web/ime.ts";
@@ -401,7 +402,7 @@ export function createCmds(app: App): CmdsSlice {
               modes: modesOf(shown.permissionModes, view?.model ?? shown.model, conn.modelsOf(engineOf(shown), shown.cwd), capabilitiesOf(shown)),
               capabilities: capabilitiesOf(shown),
               running: view?.state === "running" || view?.state === "needs_input" || (view?.state === "idle" && !!view.working && !view.externalTurn && engineOf(shown) === "opencode"),
-              prompts: timeline(view!).flatMap((i) => (i.kind === "part" && i.part.type === "user_text" && !((ws.isCoordinator(shown.id) || !!conn.list.find((x) => x.id === shown.id)?.assistant) && noticeMarker(i.part.text)) && !quickCompactOf(i.part.text) ? [{ id: i.part.id, text: promptPreview(i.part.text) }] : [])),
+              prompts: timeline(view!).flatMap((i) => (i.kind === "part" && i.part.type === "user_text" && !((ws.isCoordinator(shown.id) || !!conn.list.find((x) => x.id === shown.id)?.assistant) && noticeMarker(i.part.text)) && !quickCompactOf(i.part.text) && !continuedOf(i.part.text) && foldedTag(i.part.text) !== "handoff" ? [{ id: i.part.id, text: promptPreview(i.part.text) }] : [])),
             }
           : undefined,
       runInBackground:

@@ -1,10 +1,10 @@
 // fs.upload storage: one private folder per session under a stable parent (docs/spec.md "Uploads").
 import { DRAFT_TOKEN } from "@claude-ui/protocol";
 import { randomUUID } from "node:crypto";
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, readFileSync, realpathSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { lstat, readdir, rm, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join, win32 } from "node:path";
+import { basename, join, sep, win32 } from "node:path";
 import { configDir } from "./token.ts";
 
 /** A session id as a folder name: lowercase only (Windows and macOS file systems ignore case). */
@@ -73,6 +73,43 @@ export function createUploads(o: { dir?: string; now?: () => number; uid?: numbe
       const file = join(mkdtempSync(join(dir, "u-")), basename(name).replace(/^\.+/, "") || "file");
       writeFileSync(file, data, { mode: 0o600 });
       return file;
+    },
+    /**
+     * GH-725: the files of `paths` that lie inside <parent>/<id> (symlinks resolved: no escape), at most `maxFiles` and `maxBytes` in total; the rest with the reason.
+     * Reads only what `store` wrote (`<id>/u-XXXXXX/<name>`).
+     */
+    exportFiles(id: string, paths: string[], maxFiles: number, maxBytes: number): { files: { path: string; name: string; data: Buffer }[]; skipped: { path: string; why: "outside" | "missing" | "too_large" }[] } {
+      const base = (() => {
+        try {
+          return realpathSync(check(id));
+        } catch {
+          return undefined;
+        }
+      })();
+      const files: { path: string; name: string; data: Buffer }[] = [];
+      const skipped: { path: string; why: "outside" | "missing" | "too_large" }[] = [];
+      let total = 0;
+      for (const path of paths) {
+        let real: string;
+        try {
+          real = realpathSync(path);
+        } catch {
+          skipped.push({ path, why: base && path.startsWith(base + sep) ? "missing" : "outside" });
+          continue;
+        }
+        if (!base || !real.startsWith(base + sep) || !lstatSync(real).isFile()) {
+          skipped.push({ path, why: "outside" });
+          continue;
+        }
+        const size = lstatSync(real).size;
+        if (files.length >= maxFiles || total + size > maxBytes) {
+          skipped.push({ path, why: "too_large" });
+          continue;
+        }
+        total += size;
+        files.push({ path, name: basename(real), data: readFileSync(real) });
+      }
+      return { files, skipped };
     },
     /** The id behind a draft token, made on first use. Synchronous: concurrent uploads of one attach share the id. */
     ownerOfDraft(token: string): string | undefined {

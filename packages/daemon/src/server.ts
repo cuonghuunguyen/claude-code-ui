@@ -49,6 +49,7 @@ import { TEST_ARGS, TEST_TIMEOUT_MS, testOutcome } from "./claude-test.ts";
 import { createPlanTrackers, RESET_GRACE_MS, usesOauthToken } from "./plan-usage.ts";
 import { createPromptQueue } from "./prompt-queue.ts";
 import { briefPrompt, find as findMark } from "./back-marks.ts";
+import { cleanLinks } from "./handoff.ts";
 import { announceText, changedSinceSent, includable, outcomePrompt, updateText } from "./discussions.ts";
 import { createBackReminders, TICK_MS as BACK_TICK_MS, type Due } from "./back-reminders.ts";
 import { createTurnMarks } from "./turn-marks.ts";
@@ -1915,6 +1916,7 @@ export function createDaemon(opts: {
             ...(l?.assistantId && { origin: "assistant" as const }),
             ...(l?.watchedBy && { watchedBy: l.watchedBy }),
             ...(l?.interrupted && { interrupted: l.interrupted }),
+            ...(cleanLinks(l?.continuedTo) && { continuedTo: cleanLinks(l?.continuedTo)! }),
           };
         };
         return { linked, links };

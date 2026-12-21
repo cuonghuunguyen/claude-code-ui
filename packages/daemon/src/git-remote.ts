@@ -263,6 +263,29 @@ export async function branchInfo(top: string, ref: string, env: NodeJS.ProcessEn
   return info;
 }
 
+/**
+ * GH-725 Continue on Side: the URL of a remote as configured (a clone needs it as is; never logged). `remote` absent: the current branch's push
+ * remote, else its upstream remote, else the only remote, else origin (the choice of `branchInfo`). `url` null without a remote; null result outside a work tree.
+ */
+export async function gitRemoteUrl(cwd: string, o: RemoteOptions & { remote?: string }): Promise<{ url: string | null; remote?: string } | null> {
+  const top = await topIn(cwd, o.allowed);
+  if (!top) return null;
+  const { names } = await remoteConfigOf(top);
+  const env = { ...process.env, ...(await ceilingEnv(top)), GIT_TERMINAL_PROMPT: "0" };
+  let name = o.remote;
+  if (name !== undefined && !names.has(name)) throw new WorktreeError("bad_request", "Unknown remote");
+  if (name === undefined) {
+    const head = (await local(top, ["symbolic-ref", "-q", "HEAD"], env)).out;
+    const row = head ? (await local(top, ["for-each-ref", "--format=%(upstream:remotename)%1f%(push:remotename)", "--", head], env)).out.split("\x1f") : [];
+    const [upRemote = "", pushRemote = ""] = row;
+    const only = names.size === 1 ? [...names][0] : undefined;
+    name = [pushRemote, upRemote !== "." ? upRemote : "", only, names.has("origin") ? "origin" : undefined].find((r) => r && names.has(r));
+  }
+  if (!name) return { url: null };
+  const url = (await local(top, ["remote", "get-url", name], env)).out;
+  return { url: url || null, remote: name };
+}
+
 /** Menu data of a local branch; null outside a work tree. */
 export async function gitBranch(cwd: string, ref: string, o: RemoteOptions): Promise<GitBranchResult["branch"]> {
   const r = branchRef(ref);

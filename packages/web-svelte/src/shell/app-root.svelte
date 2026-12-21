@@ -46,7 +46,7 @@
     },
   });
   VisualizeReadContext.set((path, cwd) => app.conn.visualizeRead(path, cwd));
-  QuickCompactSourceContext.set({ open: (id) => app.ws.open(id), title: (id) => app.conn.list.find((s) => s.id === id)?.title });
+  QuickCompactSourceContext.set({ open: (id) => app.ws.open(id), title: (id) => app.conn.list.find((s) => s.id === id)?.title, link: (id, handoff) => app.conn.list.find((s) => s.id === id)?.continuedTo?.[handoff] });
   AddonsContext.set({
     get current() {
       return app.addons.addons;

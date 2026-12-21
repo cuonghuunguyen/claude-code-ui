@@ -362,6 +362,10 @@ _Avoid_: toast (the component), alert, banner
 A browser-wide timeline setting (Settings > General > Timeline, palette, Ctrl+Alt+S; one value for every session) that folds each run of tool cards into one line ("4 tool calls · Read 3 · Grep 1"); prompts, text, errors and pending requests stay expanded.
 _Avoid_: compact mode
 
+**Handoff**:
+The text the agent writes when the user continues a Session on another Side: fixed Markdown sections (Goal, Done, Left, Decisions, Open questions, Files and commands, How to verify); the user edits it, then it is the first message of the new Session and `handoff.md` in its uploads. The turn that writes it is folded in the source Session, which keeps a link to the new one.
+_Avoid_: summary, brief (that is a Back mark's)
+
 **Quick compact**:
 Shrinking a Session in place (Claude Code, OpenCode 1; the Session keeps its id) or into a new Session (OpenCode 2) whose first message is a digest the Daemon builds from the transcript with code: user and assistant text and tool inputs kept, tool outputs in files, the recent tail verbatim; a small model condenses only the oldest part, and only over the cap (30 % of the model's context window). A new source Session stays untouched. Not the Engine's own `/compact` (a model rewrite), not **Signal only** (a display setting).
 _Avoid_: compact mode, fast compact, digest session

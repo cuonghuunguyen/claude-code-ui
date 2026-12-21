@@ -1,5 +1,5 @@
 // Discussion mode (docs/spec.md "Discussion mode"): the Discussions of the daemon's `discussion` setting in one module store, plus the pure rules the panel, the timeline and Focus share.
-import { BACK_TAG, DISCUSSION_TAG, OUTCOME_TAG, POINT_TAG, type Discussion, type DiscussionPoint, type Settings } from "@claude-ui/protocol";
+import { BACK_TAG, DISCUSSION_TAG, HANDOFF_TAG, OUTCOME_TAG, POINT_TAG, type Discussion, type DiscussionPoint, type Settings } from "@claude-ui/protocol";
 
 type ByOwner = Settings["discussion"]["byOwner"];
 const EMPTY: ByOwner = {};
@@ -88,9 +88,9 @@ export const subscribePointStale = (f: () => void) => (staleSubs.add(f), () => v
 export const pointStaleOf = (sessionId: string): boolean | undefined => staleBy.get(sessionId);
 
 /** A turn the daemon sent that the timeline folds into one row (brief, outcome or announce turn). */
-export const foldedTag = (text: string): "brief" | "outcome" | "discussion" | undefined => {
+export const foldedTag = (text: string): "brief" | "outcome" | "discussion" | "handoff" | undefined => {
   const line = text.split("\n")[0] ?? "";
-  return BACK_TAG.test(line) ? "brief" : OUTCOME_TAG.test(line) ? "outcome" : DISCUSSION_TAG.test(line) ? "discussion" : undefined;
+  return BACK_TAG.test(line) ? "brief" : OUTCOME_TAG.test(line) ? "outcome" : DISCUSSION_TAG.test(line) ? "discussion" : HANDOFF_TAG.test(line) ? "handoff" : undefined;
 };
 
 /** The message the user typed with an announce turn (the `User message:` block), or undefined. */

@@ -53,7 +53,7 @@
     (action === "send" ? onSendNow : action === "edit" ? onEdit : onDelete)(id);
   };
   const shownOf = (item: QueuedPrompt) =>
-    item.brief ? t("app.back.queueChip") : item.outcome ? t("session.point.queueChip") : item.discussion ? t(item.discussion.waiting ? "app.discussion.queueWaiting" : "app.discussion.banner", { count: item.discussion.waiting ? item.discussion.pending : item.discussion.points }) : summarizePasted(item.text);
+    item.brief ? t("app.back.queueChip") : item.handoff ? t("app.continue.queueChip") : item.outcome ? t("session.point.queueChip") : item.discussion ? t(item.discussion.waiting ? "app.discussion.queueWaiting" : "app.discussion.banner", { count: item.discussion.waiting ? item.discussion.pending : item.discussion.points }) : summarizePasted(item.text);
 </script>
 
 {#if items.length}
@@ -75,7 +75,7 @@
           {#if item.imageCount > 0}
             <span class="shrink-0 rounded-md bg-secondary px-1.5 text-muted-foreground text-xs">+{t("session.queue.images", { count: item.imageCount })}</span>
           {/if}
-          {#if !item.brief && !item.outcome && !item.discussion}
+          {#if !item.brief && !item.handoff && !item.outcome && !item.discussion}
             <button
               type="button"
               data-action="send"
@@ -88,7 +88,7 @@
               <ArrowUpIcon aria-hidden="true" />
             </button>
           {/if}
-          {#if !item.brief && !item.outcome && !item.discussion}
+          {#if !item.brief && !item.handoff && !item.outcome && !item.discussion}
             <button type="button" data-action="edit" class={BTN} aria-label={t("session.queue.editLabel", { label })} title={t("session.queue.edit")} onclick={() => run("edit", i, item.id)}>
               <PencilIcon aria-hidden="true" />
             </button>

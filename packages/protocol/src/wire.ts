@@ -112,6 +112,15 @@ export const quickCompactOf = (text: string): { sourceId: string; summarised: bo
   const m = /^\[claude-ui quick compact\] source=(\S+)( summarised)?\r?(?:\n|$)/.exec(text);
   return m ? { sourceId: m[1]!, summarised: !!m[2] } : undefined;
 };
+/** First line of the handoff turn's prompt in the source session (GH-725); the web app folds a user_text that starts with it. */
+export const HANDOFF_TAG = /^<claude-ui-handoff id="([0-9a-f]{12})"\/>$/;
+/** First line prefix of the first message of a session continued from another Side (GH-725): `[claude-ui continued] source=<id> side=<side id>`; the handoff follows on the next lines. */
+export const CONTINUED_MARKER = "[claude-ui continued]";
+/** The source session id, its Side and the handoff text of a continued session's first message; undefined for any other text. */
+export const continuedOf = (text: string): { sourceId: string; side: string; body: string } | undefined => {
+  const m = /^\[claude-ui continued\] source=(\S+) side=(\S*)\r?(?:\n|$)/.exec(text);
+  return m ? { sourceId: m[1]!, side: m[2]!, body: text.slice(m[0].length) } : undefined;
+};
 /** Prefix of the one-line message the daemon sends an idle coordinator to keep its prompt cache warm; shown like a notice. */
 export const ORCHESTRATION_KEEPWARM = "[claude-ui keep-warm]";
 /** Prefix of the message the daemon sends a coordinator with the user's answer to its detached question (`question.detached`); shown like a notice. */
@@ -148,7 +157,9 @@ export type SessionListItem = SessionInfo & { title: string; lastActivity: numbe
   /** The session was started or driven by an Assistant session. */ origin?: "assistant";
   /** The Assistant session that watches this session. */ watchedBy?: string;
   /** GH-1287: the session's turn ended with its daemon (quit, restart by a script): when that daemon found it (ms). Cleared by the next turn or session.clearInterrupted. */
-  interrupted?: number };
+  interrupted?: number;
+  /** GH-725: the sessions this one was continued in on another Side, per handoff id (sessions.json). */
+  continuedTo?: Record<string, ContinuedLink> };
 export type FsEntry = { name: string; path: string; isDir: boolean };
 
 /**
@@ -342,6 +353,14 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "session.fork"; sessionId: string; messageId?: string }
   /** /share and /unshare (GH-1310, OpenCode 1): turns the session's share link on (an existing link is reused) or off. Reply SessionShareResult (`url` when on); errors unknown_session, bad_request, share_unsupported, share_failed (`message` is OpenCode's, e.g. "Sharing is disabled in configuration"). */
   | { type: "session.share"; sessionId: string; on: boolean }
+  /** Continue on another Side (GH-725, docs/spec.md "Continue on another Side"): sends the tagged handoff turn (`handoffPrompt`) to the session through its prompt queue. Reply `{ id }` (the handoff id, 12 hex; the tag line of the turn names it). Errors unknown_session, session_busy (not idle), bad_request (an Inline, Aside or read-only session). */
+  | { type: "session.handoff"; sessionId: string; /** The target Side's name for the prompt (at most 100 characters). */ to?: string }
+  /** Continue on another Side: saves the outgoing link of the source session (`SessionListItem.continuedTo`). Reply `{}`; errors unknown_session, bad_request. */
+  | { type: "session.continued"; sessionId: string; handoffId: string; to: ContinuedLink }
+  /** Continue on another Side: the files of the session's own upload folder (`paths` as `fs.upload` returned them), base64. At most CONTINUE_EXPORT_FILES files and MAX_UPLOAD_BYTES in total; others come back in `skipped`. Reply UploadsExportResult; errors unknown_session, bad_request. */
+  | { type: "uploads.export"; sessionId: string; paths: string[] }
+  /** Continue on another Side: the URL of a remote of `cwd`'s repository, as configured (the clone needs it as is; it leaves the daemon only in this reply). `remote` absent: the push remote, else the upstream remote, else the only remote, else origin. Reply GitRemoteUrlResult. */
+  | { type: "git.remoteUrl"; cwd: string; exact?: true; remote?: string }
   /** Closes the Aside overlay: stops its CLI, deletes its transcript and link. Reply `{}`; errors not_an_aside. */
   | { type: "aside.close"; sessionId: string }
   /** Keep as session: the Aside becomes a listed Session (link to its owner dropped). Reply `{}`; errors unknown_session, not_an_aside. */
@@ -769,6 +788,11 @@ export type DiscussionPointResult = { discussion: Discussion; point: DiscussionP
 export type SessionShareResult = { url?: string };
 /** session.fork. */
 export type SessionForkResult = { session: SessionInfo };
+/** Continue on another Side (GH-725): where a session went on. */
+export type ContinuedLink = { sessionId: string; side: string; sideLabel: string; cwd: string; title?: string; at: number };
+export const CONTINUE_EXPORT_FILES = 20;
+export type UploadsExportResult = { files: { path: string; name: string; data: string }[]; skipped: { path: string; why: "outside" | "missing" | "too_large" }[] };
+export type GitRemoteUrlResult = { url: string | null; remote?: string };
 export type QuickCompactResult = { session: SessionInfo; tokens: number; summarised: boolean; fallback?: string; source?: "archived" | "waiting" };
 /**
  * `logEpoch` differs from the one the client sent: its store belongs to an earlier daemon run and the events are a full replay.
