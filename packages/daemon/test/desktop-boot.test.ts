@@ -5,7 +5,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { desktopTarget, layoutPlan, tarCommand, prepareRuntime, pruneRuntimes, runtimeDir, runtimeParts, runtimeReady } from "../src/desktop-boot.ts";
+import { appBundle, clearQuarantine, desktopTarget, layoutPlan, tarCommand, prepareRuntime, pruneRuntimes, runtimeDir, runtimeParts, runtimeReady, translocated } from "../src/desktop-boot.ts";
 
 const tmp = (p: string) => mkdtempSync(join(tmpdir(), p));
 const hasTar = spawnSync("tar", ["--version"]).status === 0 && process.platform !== "win32";
@@ -157,5 +157,26 @@ describe("tar command", () => {
     expect(tarCommand("win32", "C:\\Windows", () => true)).toMatch(/System32[\\/]tar\.exe$/);
     expect(tarCommand("win32", "C:\\Windows", () => false)).toBe("tar");
     expect(tarCommand("linux", undefined, () => true)).toBe("tar");
+  });
+});
+
+describe("macOS quarantine (unsigned build: Gatekeeper blocked pty.node and the daemon exited)", () => {
+  it("finds the app bundle of the resources folder and tells a translocated app", () => {
+    expect(appBundle("/Applications/Claude UI.app/Contents/Resources/app")).toBe("/Applications/Claude UI.app");
+    expect(appBundle("/repo/packages/claude-ui")).toBeUndefined();
+    expect(translocated("/private/var/folders/x/T/AppTranslocation/ABC/d/Claude UI.app")).toBe(true);
+    expect(translocated("/Applications/Claude UI.app")).toBe(false);
+  });
+
+  it.runIf(process.platform === "darwin")("removes the quarantine flag from every file of a folder", () => {
+    const dir = tmp("quarantine-");
+    mkdirSync(join(dir, "build", "Release"), { recursive: true });
+    const pty = join(dir, "build", "Release", "pty.node");
+    writeFileSync(pty, "x");
+    spawnSync("xattr", ["-w", "com.apple.quarantine", "0081;00000000;Safari;", pty]);
+    const flagged = () => spawnSync("xattr", ["-p", "com.apple.quarantine", pty]).status === 0;
+    expect(flagged()).toBe(true);
+    clearQuarantine([dir, join(dir, "missing")]);
+    expect(flagged()).toBe(false);
   });
 });

@@ -18,7 +18,7 @@ Download the installer for your system from the [release `desktop-v1.10.0`](http
 
 The first start needs one extra step because the builds are unsigned:
 
-- **macOS:** right-click (Control-click) the app, **Open**, **Open**. Or System Settings › Privacy & Security › **Open Anyway**. Once only.
+- **macOS:** right-click (Control-click) the app, **Open**, **Open**. Or System Settings › Privacy & Security › **Open Anyway**. Once only. Drag the app to Applications first: started from the DMG or Downloads, macOS runs a read-only copy and the app asks you to move it.
 - **Windows:** SmartScreen shows "Windows protected your PC": **More info** › **Run anyway**.
 - **Linux:** AppImage: `chmod +x Claude-UI_*.AppImage`, then run it. `.deb`: `sudo apt install ./Claude-UI_*.deb`.
 

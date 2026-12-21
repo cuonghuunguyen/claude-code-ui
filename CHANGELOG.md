@@ -2,6 +2,12 @@
 
 All notable changes to `claude-code-ui` (npm). Versions follow [Semantic Versioning](https://semver.org/).
 
+## 1.11.1 - 2026-12-21
+
+### Fixed
+
+- **Desktop app (macOS)**: the daemon no longer stops with exit code 1 after the first start of a downloaded DMG. Gatekeeper blocked node-pty's `pty.node` ("Apple could not verify pty.node"); the app now removes the download's quarantine flag from its own files on every start. Started from the DMG or Downloads, it asks to be moved to Applications.
+
 ## 1.11.0 - 2026-12-21
 
 ### Added
