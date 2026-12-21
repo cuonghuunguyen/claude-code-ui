@@ -13,7 +13,7 @@ import { onDaemonMachine } from "@web/open-external-menu.ts";
 import { ownerOf } from "@web/pane-ref.ts";
 import { count, offer, offerAfterTurn, promptBusy, setRecommendationHost } from "@web/recommendations.ts";
 import { reopenMenu, sessionRow } from "@web/rec-highlight.ts";
-import { worktreeName } from "@web/sessions.ts";
+import { displayTitle, worktreeName } from "@web/sessions.ts";
 import { FOCUS_TAB, NEW_TAB, projectName } from "@web/tabs.ts";
 import { keyText } from "@web/shortcuts.ts";
 import { isSession } from "@web/split.ts";
@@ -151,7 +151,7 @@ export function createAlerts(app: App): AlertsSlice {
     const s = app.conn.list.find((x) => x.id === card.sessionId);
     const d = describeCard(card, app.conn.views[card.sessionId], s?.cwd ?? "");
     const keys = specOf("notifications.focus");
-    return cardText({ kind: d.kind, title: s?.title || t("app.palette.untitled"), body: d.summary }) + (n.hint && keys ? ` ${t("app.main.notificationsHint", { key: keyText(keys) })}` : "");
+    return cardText({ kind: d.kind, title: s?.title ? displayTitle(s.title) : t("app.palette.untitled"), body: d.summary }) + (n.hint && keys ? ` ${t("app.main.notificationsHint", { key: keyText(keys) })}` : "");
   });
   // The note holds for the count it was said with; another count takes over with the plain count text.
   watch(
@@ -165,7 +165,7 @@ export function createAlerts(app: App): AlertsSlice {
     notify.cards.map((card) => {
       const s = app.conn.list.find((x) => x.id === card.sessionId);
       const cwd = s?.cwd ?? "";
-      return { card, d: describeCard(card, app.conn.views[card.sessionId], cwd), title: s?.title || t("app.palette.untitled"), place: cwd ? (worktreeName(cwd, app.conn.worktrees) ?? projectName(cwd)) : "", cwd: cwd || undefined };
+      return { card, d: describeCard(card, app.conn.views[card.sessionId], cwd), title: s?.title ? displayTitle(s.title) : t("app.palette.untitled"), place: cwd ? (worktreeName(cwd, app.conn.worktrees) ?? projectName(cwd)) : "", cwd: cwd || undefined };
     }),
   );
 
