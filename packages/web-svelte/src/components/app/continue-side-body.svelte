@@ -4,7 +4,7 @@
   import { LOCAL_SIDE, type Effort, type Engine, type GitBranchInfo, type GitCommitMessageResult, type GitFileChange, type PermissionMode, type ProjectOpenResult, type Part } from "@claude-ui/protocol";
   import type { CloneProgressMessage } from "@web/client.ts";
   import { handoffMissing, handoffOf, matchProjects, sideChoices } from "@web/continue-side.ts";
-  import { commitAndPush, pathsOf, pushKind, readMaterials, startOnTarget, type Materials, type Req, type StartRow } from "@web/continue-side-run.ts";
+  import { commitAndPush, pathsOf, pushKind, randomKey, readMaterials, startOnTarget, type Materials, type Req, type StartRow } from "@web/continue-side-run.ts";
   import { trapTab } from "@web/focus-trap.ts";
   import { getLabels } from "@web/labels.ts";
   import { repoFolderName } from "@web/repo-name.ts";
@@ -97,7 +97,7 @@
     if (!url || !sideId) return;
     cloneState = { running: true };
     try {
-      const r = await app.conn.client!.stream<ProjectOpenResult, CloneProgressMessage>({ type: "project.clone", path: cloneParent, url, name: cloneName, id: crypto.randomUUID(), side: sideId }, (p) => (cloneState = { running: true, line: p.line, percent: p.percent }));
+      const r = await app.conn.client!.stream<ProjectOpenResult, CloneProgressMessage>({ type: "project.clone", path: cloneParent, url, name: cloneName, id: randomKey(), side: sideId }, (p) => (cloneState = { running: true, line: p.line, percent: p.percent }));
       await app.conn.refreshList();
       cloned = r.cwd;
       cloneState = { running: false };
@@ -199,7 +199,7 @@
   let rowState = $state<Record<string, "pending" | "run" | "done" | "failed">>({ branch: "pending", session: "pending", files: "pending", prompt: "pending", link: "pending" });
   let startError = $state<string>();
   let created = $state<string>();
-  const once = crypto.randomUUID();
+  const once = randomKey();
   let result = $state<{ sessionId: string; cwd: string; warnings: string[] }>();
   async function start() {
     startError = undefined;

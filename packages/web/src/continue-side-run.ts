@@ -4,6 +4,8 @@ import type { ContinuedLink, Effort, Engine, GitBranchInfo, GitBranchResult, Git
 import type { Request } from "./client.ts";
 import { checkoutPlan, firstPrompt, rewritePaths, uploadPaths, type CheckoutPlan } from "./continue-side.ts";
 
+/** A random key from crypto.getRandomValues (randomUUID is missing on plain http). */
+export const randomKey = (): string => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
 export type Req = <T>(msg: Request) => Promise<T>;
 export type StepError = Error & { code?: string };
 const branchRef = (b: string) => `refs/heads/${b}`;
@@ -137,7 +139,7 @@ export async function prepareBranch(req: Req, o: Pick<StartInput, "target" | "br
 }
 
 /** Step 4: the branch on the target, the session, the copied files, the first prompt, the link on the source. A thrown error names the row in `row`. */
-export async function startOnTarget(req: Req, o: StartInput, progress: StartProgress, now: () => number = Date.now, nonce: () => string = () => crypto.randomUUID()): Promise<StartResult> {
+export async function startOnTarget(req: Req, o: StartInput, progress: StartProgress, now: () => number = Date.now, nonce: () => string = randomKey): Promise<StartResult> {
   const side = o.target.side;
   const on = <M extends Request>(m: M) => ({ ...m, side }) as M;
   const warnings: string[] = [];
