@@ -1,6 +1,7 @@
 // @module-tag user-visible
 import { describe, expect, it } from "vitest";
 import type { Part, SideInfo, Worktree } from "@claude-ui/protocol";
+import { displayTitle } from "./sessions.ts";
 import { HANDOFF_SECTIONS, checkoutPlan, continuedOf, firstPrompt, handoffMissing, handoffOf, matchProjects, rewritePaths, sideChoices, uploadPaths } from "./continue-side.ts";
 
 const side = (id: string, state: SideInfo["state"], extra: Partial<SideInfo> = {}): SideInfo => ({ id, label: id.toUpperCase(), state, ...extra });
@@ -65,6 +66,13 @@ describe("first prompt", () => {
   it("handoffMissing names the absent headings", () => {
     expect(handoffMissing(HANDOFF_SECTIONS.map((h) => `## ${h}`).join("\n"))).toEqual([]);
     expect(handoffMissing("## Goal\n## Done")).toEqual(["Left", "Decisions", "Open questions", "Files and commands", "How to verify"]);
+  });
+});
+
+describe("title", () => {
+  it("a continued session shows its handoff, not the marker line", () => {
+    expect(displayTitle("[claude-ui continued] source=abc-1 side=ssh:box ## Goal Ship it")).toBe("Continued: Goal Ship it");
+    expect(displayTitle("Plain")).toBe("Plain");
   });
 });
 

@@ -398,7 +398,7 @@
                 {#if picked_files.length < mat.files.length}<p class="text-muted-foreground text-xs">{t("app.continue.filesLeft", { side: side?.label ?? "" })}</p>{/if}
               </fieldset>
               <label class="flex flex-col gap-1 text-xs">{t("app.continue.message")}
-                <input class={FIELD} bind:value={message} disabled={running} />
+                <textarea class={cn(FIELD, "resize-y")} rows="3" bind:value={message} disabled={running} data-testid="continue-message"></textarea>
               </label>
             {/if}
             <div class="flex flex-col gap-1 rounded-md border p-3 text-sm" data-testid="continue-push">
@@ -407,7 +407,7 @@
               {:else if kind?.kind === "new"}
                 <p>{t("app.continue.pushNew", { branch: mat.branch, remote: mat.info.remote ?? "" })}</p>
               {:else if kind?.kind === "ahead"}
-                <p>{t("app.continue.pushAhead", { n: kind.n, branch: mat.branch, remote: mat.info.remote ?? "" })}</p>
+                <p>{t(kind.n === 1 ? "app.continue.pushAhead1" : "app.continue.pushAhead", { n: kind.n, branch: mat.branch, remote: mat.info.remote ?? "" })}</p>
               {/if}
               {#if mat.info.push && !nothing}
                 <p class="text-muted-foreground text-xs">{t("app.continue.command")}: <code class="[overflow-wrap:anywhere]">git {mat.info.push.join(" ")}</code></p>

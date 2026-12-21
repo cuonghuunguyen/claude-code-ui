@@ -1174,5 +1174,7 @@ export default {
   "app.continue.onUntitled": "phiên mới",
   "app.continue.notSent": "Chưa gửi",
   "app.continue.queueChip": "Bàn giao",
+  "app.continue.titled": "Tiếp tục: {text}",
+  "app.continue.pushAhead1": "Push 1 commit của {branch} lên {remote}.",
   "app.continue.wip": "WIP: tiếp tục trên {side}",
 } satisfies Partial<Messages>;

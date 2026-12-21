@@ -1172,5 +1172,7 @@ export default {
   "app.continue.onUntitled": "the new session",
   "app.continue.notSent": "Not sent",
   "app.continue.queueChip": "Handoff",
+  "app.continue.titled": "Continued: {text}",
+  "app.continue.pushAhead1": "Pushes 1 commit of {branch} to {remote}.",
   "app.continue.wip": "WIP: continue on {side}",
 } as const;

@@ -508,4 +508,7 @@ export function saveSidebarView(view: SidebarView) {
 }
 
 /** The daemon's placeholder titles ("New session", "Untitled") in the app language; any other title as is. */
-export const displayTitle = (raw: string) => (raw === "Untitled" ? t("app.palette.untitled") : raw === "New session" ? t("app.main.newSession") : raw);
+/** GH-725: a session continued from another Side has its first prompt (marker line + handoff) as title until one is made: the marker is dropped. */
+const CONTINUED_TITLE = /^\[claude-ui continued\] source=\S+ side=\S*\s*/;
+export const displayTitle = (raw: string) =>
+  raw === "Untitled" ? t("app.palette.untitled") : raw === "New session" ? t("app.main.newSession") : CONTINUED_TITLE.test(raw) ? t("app.continue.titled", { text: raw.replace(CONTINUED_TITLE, "").replace(/^#+\s*/, "") }) : raw;
