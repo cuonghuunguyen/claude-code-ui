@@ -633,7 +633,7 @@ export function createOrchestration(deps: OrchestrationDeps) {
       // A CLI that ended in the middle of a turn: no result will come.
       if (p.type === "session_state" && p.state === "closed" && open.has(s.id) && !quiet.has(s.id) && !stallOf(s.id)) stall(s, "ended_without_result");
       // The CLI of a waiting worker ended by itself.
-      if (p.type === "session_state" && p.state === "closed") dropped(s);
+      if (p.type === "session_state" && p.state === "closed" && isLocal(s)) dropped(s);
       open.delete(s.id);
       noStart.delete(s.id);
     }
@@ -705,7 +705,7 @@ export function createOrchestration(deps: OrchestrationDeps) {
         // Already inside the ordered step: route would queue the event behind this worker's later ones.
         deliver(resolve(linkOf(s.id)?.coordinatorId ?? captured), e);
       });
-    if (e.type === "turn_end") setImmediate(() => markWaiting(s));
+    if (e.type === "turn_end" && isLocal(s)) setImmediate(() => markWaiting(s));
     route(s.id, captured, e);
   }
 

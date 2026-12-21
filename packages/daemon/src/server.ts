@@ -63,7 +63,7 @@ import { MAX_THEME_CSS, scopeCss } from "./addon-css.ts";
 import { cliHolders, cliTurnRunning, JsonlTail, parseJsonl, transcriptEnd, withoutForkPrefix } from "./transcript.ts";
 import type { KeepAwake } from "./keep-awake.ts";
 import { EDITORS, type Launcher, type OpenCommand } from "./open-external.ts";
-import { createRouter, type Sides } from "./sides.ts";
+import { createRouter, SIDE_GRACE_MINUTES, type Sides } from "./sides.ts";
 import { createSideWorkers } from "./side-workers.ts";
 import { createListVersions } from "./list-versions.ts";
 import { createSessionSettings } from "./session-settings.ts";
@@ -1661,7 +1661,7 @@ export function createDaemon(opts: {
     : undefined;
   const orchestration = createOrchestration({
     links: settings,
-    remote: sideWorkers && opts.sides && { workers: sideWorkers, graceMs: (id) => opts.sideGraceMs ?? opts.sides!.graceMin(id) * 60_000, pathSide: (path) => { const id = opts.sides!.pathSide(path); return id && id !== LOCAL_SIDE ? id : undefined; } },
+    remote: sideWorkers && opts.sides && { workers: sideWorkers, graceMs: () => opts.sideGraceMs ?? SIDE_GRACE_MINUTES * 60_000, pathSide: (path) => { const id = opts.sides!.pathSide(path); return id && id !== LOCAL_SIDE ? id : undefined; } },
     changed: () => broadcast({ type: "sessions.changed" }),
     held: (id) => !!holds.get(id),
     settings: () => appSettings.get().orchestration,
