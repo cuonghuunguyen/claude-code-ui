@@ -6,7 +6,7 @@
   import { badgeText, BUBBLE } from "@web/assistant-bubble.ts";
   import { Button } from "@/components/ui/button";
   import { without } from "@web/app-shell.ts";
-  import { isClearCommand } from "@web/clear.ts";
+  import { heirView } from "@web/clear.ts";
   import { NO_LINKS } from "@web/workers.ts";
   import type SessionSkeleton from "@/transcript/session-skeleton.svelte";
   import type SessionTab from "./session-tab.svelte";
@@ -76,6 +76,13 @@
       }
     },
   );
+  // A new conversation: the focus goes into the new session's prompt box.
+  watch(
+    () => app.bubble.focusSeq,
+    () => {
+      if (app.bubble.open) focusOverlay();
+    },
+  );
   $effect(() => {
     if (!app.bubble.open) return;
     const outside = (e: Event) => {
@@ -107,7 +114,8 @@
 
 {#snippet body()}
   {@const id = app.bubble.target}
-  {@const v = id ? app.ws.viewOf(id) : undefined}
+  {@const h = app.bubble.heir}
+  {@const v = id ? (app.ws.viewOf(id) ?? (h?.to === id ? heirView(app.conn.views[h.from]) : undefined)) : undefined}
   {@const s = id ? app.ws.sessionOf(id) : undefined}
   {#if id && s && v}
         <Tab
@@ -130,7 +138,7 @@
             onAside: notHere,
             onQuickCompact: undefined,
             onMode: (mode) => app.send.configure({ type: "session.setPermissionMode", sessionId: id, mode }),
-            onPrompt: (text, images) => (isClearCommand(text) ? Promise.reject(new Error(t("assistant.bubble.clearInTab"))) : app.send.sendPrompt(id, text, images)),
+            onPrompt: (text, images) => app.send.sendPrompt(id, text, images),
           }}
         />
       {:else if id && app.conn.failedTabs.has(id)}

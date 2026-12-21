@@ -40,5 +40,5 @@ The **Assistant** is a built-in session that operates claude-ui for you: it look
 - The Assistant has its own folder in the [config folder](../reference/cli#files) and reads only your user-level Claude settings, skills, plugins and MCP servers, not a project's `CLAUDE.md`.
 - It keeps notes between turns (`notes_write`) so a long conversation stays on track.
 - The Assistant button hides in **Settings › Appearance › Assistant bubble**. It is not shown in a popup window or on a screen narrower than 640 px (use the drawer button there).
-- `/clear` works in the Assistant as a tab, not in the overlay. `/btw` does not work in it.
+- `/clear` works in the overlay as in a tab: it shows the new session. New conversation starts a new Assistant session in the overlay. `/btw` does not work in it.
 - On OpenCode, the tools for mods, MCP servers and skills change Claude Code's settings, not OpenCode's.

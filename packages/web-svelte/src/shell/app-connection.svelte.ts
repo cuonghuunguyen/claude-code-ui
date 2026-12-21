@@ -252,7 +252,7 @@ export function createConn(app: App): ConnSlice {
   /** Performs what the follow module's event rules decided for a batch. */
   function perform(effects: Effect[]) {
     for (const f of effects) {
-      if (f.type === "clearMoved") app.ws.follow(f.from, f.to);
+      if (f.type === "clearMoved") (app.ws.follow(f.from, f.to), app.bubble.followClear(f.from, f.to));
       else if (f.type === "notify" || f.type === "offerPush" || f.type === "offerContextBreakdown") app.alerts.effect(f);
       else void refreshList();
     }

@@ -1106,5 +1106,5 @@ export default {
   "assistant.bubble.labelCount": "Trợ lý, {count} mục cần bạn xử lý",
   "assistant.bubble.newConversation": "Cuộc trò chuyện mới",
   "assistant.bubble.empty": "Chưa có cuộc trò chuyện nào với Trợ lý.",
-  "assistant.bubble.clearInTab": "Mở Trợ lý thành tab để dùng /clear",
+  "assistant.bubble.newFailed": "Không thể bắt đầu cuộc trò chuyện mới",
 } satisfies Partial<Messages>;
