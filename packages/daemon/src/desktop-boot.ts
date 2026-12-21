@@ -161,6 +161,19 @@ export function pruneRuntimes(cache: string, current: string, keep = 1) {
   }
 }
 
+/** macOS: the `.app` folder that holds `res` (`<App>.app/Contents/Resources/app`), or undefined (not a bundle: a dev build). */
+export const appBundle = (res: string) => /^(.*?\.app)\/Contents\//.exec(res)?.[1];
+/** macOS runs a quarantined app that was not moved (opened from the DMG or Downloads) from a read-only random copy: App Translocation. */
+export const translocated = (path: string) => path.includes("/AppTranslocation/");
+/**
+ * macOS, unsigned build (docs/desktop-release.md): a downloaded DMG gives every file of the app the quarantine flag. "Open Anyway" clears the
+ * check for the app, not for node-pty's `pty.node` that Node loads later: Gatekeeper blocks it and the daemon exits. Every start removes the flag
+ * from the app's own files and from the runtime copy of node-pty (copied with the flag). Errors are ignored: a folder of another owner keeps it.
+ */
+export function clearQuarantine(paths: string[], run = (p: string) => spawnSync("xattr", ["-dr", "com.apple.quarantine", p], { stdio: "ignore" })) {
+  for (const p of paths) if (existsSync(p)) run(p);
+}
+
 const SIGNALS: NodeJS.Signals[] = process.platform === "win32" ? ["SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"] : ["SIGINT", "SIGTERM", "SIGHUP"];
 
 /** The entry of `dist/desktop-boot.js`: prints `CLAUDE_UI_DESKTOP phase=download|start` and `error=<sentence>` lines for the app, then runs the daemon. Resolves to the exit code. */
@@ -172,7 +185,11 @@ export async function main(argv: string[], here: string): Promise<number> {
     const sdkVersion: string = JSON.parse(readFileSync(join(res, "dist", "side", "side.json"), "utf8")).sdk;
     const appVersion: string = JSON.parse(readFileSync(join(res, "package.json"), "utf8")).version;
     const cache = dirname(sideCacheDir());
+    const bundle = process.platform === "darwin" ? appBundle(res) : undefined;
+    if (bundle && translocated(bundle)) throw new Error("macOS runs Claude UI from a read-only copy: move Claude UI to the Applications folder and open it from there");
+    if (bundle) clearQuarantine([bundle]);
     const app = await prepareRuntime({ res, cache, target, appVersion, sdkVersion, onDownload: () => say("phase=download") });
+    if (bundle) clearQuarantine([join(app, "node_modules", "node-pty")]);
     say("phase=start");
     const child = spawn(process.execPath, [join(app, "dist", "cli.js"), ...argv], { stdio: "inherit", windowsHide: true });
     const forward = (sig: NodeJS.Signals) => child.kill(sig);

@@ -18,7 +18,7 @@ Tải bộ cài cho hệ thống của bạn từ [bản phát hành `desktop-v1
 
 Lần chạy đầu cần thêm một bước vì bản dựng chưa được ký:
 
-- **macOS:** bấm chuột phải (Control-click) vào ứng dụng, **Open**, **Open**. Hoặc System Settings › Privacy & Security › **Open Anyway**. Chỉ một lần.
+- **macOS:** bấm chuột phải (Control-click) vào ứng dụng, **Open**, **Open**. Hoặc System Settings › Privacy & Security › **Open Anyway**. Chỉ một lần. Hãy kéo ứng dụng vào Applications trước: chạy thẳng từ DMG hoặc Downloads, macOS chạy một bản sao chỉ đọc và ứng dụng sẽ yêu cầu bạn di chuyển nó.
 - **Windows:** SmartScreen hiện "Windows protected your PC": **More info** › **Run anyway**.
 - **Linux:** AppImage: `chmod +x Claude-UI_*.AppImage`, rồi chạy. `.deb`: `sudo apt install ./Claude-UI_*.deb`.
 
