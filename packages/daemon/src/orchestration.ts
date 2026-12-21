@@ -198,8 +198,8 @@ export type OrchestrationDeps = {
     /** The Side (SideInfo.id) a path belongs to; undefined for this daemon's own paths. */
     pathSide: (path: string) => string | undefined;
   };
-  /** The session list changed (a remote worker was added or removed). */
-  changed?: () => void;
+  /** The session list changed (a remote worker was added or removed); `deleted`: the worker's session was deleted on its Side. */
+  changed?: (deleted?: string) => void;
 };
 
 /** Resolves true once `s` is neither running nor waiting for input, false after `ms`. */
@@ -925,21 +925,21 @@ export function createOrchestration(deps: OrchestrationDeps) {
     if (w.side) {
       // Its Side is away and gave up on it: only the Hub's link can go; the session stays on the Side.
       const r = deps.remote?.workers.get(w.id);
-      if (r && !r.reachable && r.state === "closed") return dropRemote(w.id);
+      if (r && !r.reachable && r.state === "closed") return dropRemote(w.id, false);
       try {
         await guard(() => deps.remote!.workers.call(w.side!, { type: "worker.remove", sessionId: w.id }));
       } catch (e) {
         if (e instanceof ToolError) throw new ToolError(e.code === "session_running" ? busy : `Worker ${n} was not removed: ${e.message}`, e.code);
         throw e;
       }
-      dropRemote(w.id);
+      dropRemote(w.id, true);
       return;
     }
     const err = await deps.remove(w.id);
     if (err) throw new ToolError(err.code === "session_running" ? busy : `Worker ${n} was not removed: ${err.message}`, err.code);
   }
-  /** A worker on a Side is gone there: the Hub's link, subscription and state go. */
-  function dropRemote(id: string) {
+  /** A worker on a Side is gone there: the Hub's link, subscription and state go. `deleted`: its session was deleted on the Side. */
+  function dropRemote(id: string, deleted: boolean) {
     try {
       if (linkOf(id)) deps.links.delete([id]);
     } catch (e) {
@@ -947,7 +947,8 @@ export function createOrchestration(deps: OrchestrationDeps) {
     }
     deps.remote?.workers.forget(id);
     forgetState(id);
-    deps.changed?.();
+    // The Hub's browsers learn the deletion from the Hub: its own Side connection drops the session's route before their router forwards the Side's `deleted`.
+    deps.changed?.(deleted ? id : undefined);
   }
 
   /**
@@ -1554,7 +1555,7 @@ export function createOrchestration(deps: OrchestrationDeps) {
     /** A deleted session leaves no state behind. */
     forget: forgetState,
     /** The Side deleted a worker's session (the web app's Remove worker): the Hub's link and state go. */
-    droppedRemote: dropRemote,
+    droppedRemote: (id: string) => dropRemote(id, true),
     /** A Side's pipe dropped or came back for a worker (side-workers.ts): `unreachable` and `back` events, `ended` after a Side restart or a stay past the grace period. */
     remoteState,
     sweep,

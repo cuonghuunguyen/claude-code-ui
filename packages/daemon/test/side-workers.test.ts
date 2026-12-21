@@ -172,6 +172,19 @@ describe("a Hub coordinator drives workers on a Side", () => {
     expect((await run("worker_list", {})).workers).toEqual([]);
   }, 40000);
 
+  it("a Hub browser hears that a worker removed by worker_remove is deleted, so its tab closes", async () => {
+    const ws = new WebSocket(`ws://127.0.0.1:${hubPort}/ws`, [WS_PROTOCOL, `${TOKEN_PROTOCOL_PREFIX}${token}`], { origin: `http://127.0.0.1:${hubPort}` });
+    const inbox: ServerMessage[] = [];
+    ws.on("message", (d) => inbox.push(JSON.parse(String(d))));
+    await new Promise((r) => ws.once("open", r));
+    const w = await run("worker_start", { name: "wdel", project: repo, prompt: "hi", side: LABEL });
+    await wait({ names: ["wdel"] });
+    await run("worker_close", { name: "wdel" });
+    expect(await run("worker_remove", { name: "wdel" })).toEqual({ name: "wdel", removed: true });
+    await vi.waitFor(() => expect(inbox).toContainEqual({ type: "sessions.changed", deleted: w.sessionId }), { timeout: 5000 });
+    ws.close();
+  }, 40000);
+
   it("a new branch gets its worktree on the Side", async () => {
     const w = await run("worker_start", { name: "w2", project: repo, branch: "feat-x", prompt: "hello", side: LABEL });
     expect(w).toMatchObject({ name: "w2", side: LABEL, project: "app", branch: "feat-x" });

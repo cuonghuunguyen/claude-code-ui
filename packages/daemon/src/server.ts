@@ -1663,7 +1663,7 @@ export function createDaemon(opts: {
   const orchestration = createOrchestration({
     links: settings,
     remote: sideWorkers && opts.sides && { workers: sideWorkers, graceMs: () => opts.sideGraceMs ?? SIDE_GRACE_MINUTES * 60_000, pathSide: (path) => { const id = opts.sides!.pathSide(path); return id && id !== LOCAL_SIDE ? id : undefined; } },
-    changed: () => broadcast({ type: "sessions.changed" }),
+    changed: (deleted) => broadcast({ type: "sessions.changed", ...(deleted && { deleted }) }),
     held: (id) => !!holds.get(id),
     settings: () => appSettings.get().orchestration,
     ...(opts.orchestrationLimits && { limits: opts.orchestrationLimits }),
