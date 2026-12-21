@@ -1,5 +1,5 @@
 // Continue on another Side (docs/spec.md "Continue on another Side"): pure rules of the dialog: Side choices, project matching, the checkout plan, the handoff turn, paths.
-import { CONTINUED_MARKER, HANDOFF_TAG, continuedOf, type Label, type Part, type SideInfo, type Worktree } from "@claude-ui/protocol";
+import { CONTINUED_MARKER, HANDOFF_TAG, continuedOf, type Engine, type Label, type Part, type PermissionMode, type SideInfo, type Worktree } from "@claude-ui/protocol";
 
 export { continuedOf };
 /** The headings of a handoff (the daemon's prompt asks for them in this order). */
@@ -46,6 +46,27 @@ export function checkoutPlan(o: { project: string; branch: string; remote: strin
   if (o.mainBranch === o.branch) return o.mainClean ? { kind: "use", cwd: o.project } : { kind: "stop", why: `${o.project} has uncommitted changes` };
   if (o.mainClean && !o.mainBusy) return { kind: "switch", cwd: o.project, ref };
   return { kind: "worktree", cwd: o.project, checkout: ref };
+}
+
+/** The modes offered for the picked engine and model: the engine's list, plus the source session's own mode when the pick is the session's own engine and model (a mode such as Auto follows the model, the list is for the default one). */
+export function modesFor(offer: Offer, engine: Engine, model: string, source: { engine: Engine; model: string; mode: PermissionMode }): PermissionMode[] {
+  const list = [...(offer.find((o) => o.engine === engine)?.permissionModes ?? [])];
+  return engine === source.engine && model === source.model && !list.includes(source.mode) && offer.some((o) => o.engine === engine) ? [...list, source.mode] : list;
+}
+type Offer = { engine: Engine; permissionModes: readonly PermissionMode[] }[];
+/**
+ * The engine, model and permission mode the dialog shows: `current` (what the user picked) while the target still offers it, else the source session's value, else the first offered.
+ * A changed engine re-picks model and mode from the source/first.
+ */
+export function pickTarget(offer: Offer, modelsOf: (engine: Engine) => string[], source: { engine: Engine; model: string; mode: PermissionMode }, current?: { engine: Engine; model: string; mode: PermissionMode }): { engine: Engine; model: string; mode: PermissionMode } {
+  const first = offer[0];
+  const engine = [current?.engine, source.engine].find((e) => e && offer.some((o) => o.engine === e)) ?? first?.engine ?? source.engine;
+  const same = current?.engine === engine;
+  const models = modelsOf(engine);
+  const model = [same ? current?.model : undefined, source.model].find((m) => m && models.includes(m)) ?? models[0] ?? "default";
+  const modes = modesFor(offer, engine, model, source);
+  const mode = [same ? current?.mode : undefined, source.mode].find((m) => m && modes.includes(m)) ?? modes[0] ?? source.mode;
+  return { engine, model, mode };
 }
 
 /** The headings of HANDOFF_SECTIONS that the text lacks (a `## ` line). */

@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import type { Part, SideInfo, Worktree } from "@claude-ui/protocol";
 import { displayTitle } from "./sessions.ts";
-import { HANDOFF_SECTIONS, checkoutPlan, continuedOf, firstPrompt, handoffMissing, handoffOf, matchProjects, rewritePaths, sideChoices, uploadPaths } from "./continue-side.ts";
+import { HANDOFF_SECTIONS, checkoutPlan, pickTarget, continuedOf, firstPrompt, handoffMissing, handoffOf, matchProjects, rewritePaths, sideChoices, uploadPaths } from "./continue-side.ts";
 
 const side = (id: string, state: SideInfo["state"], extra: Partial<SideInfo> = {}): SideInfo => ({ id, label: id.toUpperCase(), state, ...extra });
 const user = (id: string, text: string): Part => ({ type: "user_text", id, text, images: [] });
@@ -66,6 +66,25 @@ describe("first prompt", () => {
   it("handoffMissing names the absent headings", () => {
     expect(handoffMissing(HANDOFF_SECTIONS.map((h) => `## ${h}`).join("\n"))).toEqual([]);
     expect(handoffMissing("## Goal\n## Done")).toEqual(["Left", "Decisions", "Open questions", "Files and commands", "How to verify"]);
+  });
+});
+
+describe("pickTarget", () => {
+  const offer = [{ engine: "claude" as const, permissionModes: ["default", "acceptEdits", "auto"] as const }, { engine: "opencode" as const, permissionModes: ["default"] as const }];
+  const models = (e: string) => (e === "claude" ? ["default", "opus", "haiku"] : ["default", "x/y"]);
+  const src = { engine: "claude" as const, model: "opus", mode: "auto" as const };
+  it("starts from the source session's engine, model and permission mode, not the list's first entries", () => {
+    expect(pickTarget(offer as never, models, src)).toEqual({ engine: "claude", model: "opus", mode: "auto" });
+  });
+  it("offers the source's own mode (Auto follows the model) when the pick is its engine and model", () => {
+    const narrow = [{ engine: "claude" as const, permissionModes: ["default", "acceptEdits"] as const }];
+    expect(pickTarget(narrow as never, models, src)).toEqual({ engine: "claude", model: "opus", mode: "auto" });
+    expect(pickTarget(narrow as never, models, src, { engine: "claude", model: "haiku", mode: "auto" })).toEqual({ engine: "claude", model: "haiku", mode: "default" });
+  });
+  it("falls back to the first offered value, keeps a still-valid choice, and an engine change re-picks the rest", () => {
+    expect(pickTarget([offer[1]!] as never, models, src)).toEqual({ engine: "opencode", model: "default", mode: "default" });
+    expect(pickTarget(offer as never, models, src, { engine: "claude", model: "haiku", mode: "acceptEdits" })).toEqual({ engine: "claude", model: "haiku", mode: "acceptEdits" });
+    expect(pickTarget(offer as never, models, src, { engine: "opencode", model: "haiku", mode: "auto" })).toEqual({ engine: "opencode", model: "default", mode: "default" });
   });
 });
 

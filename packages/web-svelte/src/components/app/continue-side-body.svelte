@@ -3,7 +3,7 @@
   import { SvelteSet } from "svelte/reactivity";
   import { LOCAL_SIDE, type Effort, type Engine, type GitBranchInfo, type GitCommitMessageResult, type GitFileChange, type PermissionMode, type ProjectOpenResult, type Part } from "@claude-ui/protocol";
   import type { CloneProgressMessage } from "@web/client.ts";
-  import { handoffMissing, handoffOf, matchProjects, sideChoices } from "@web/continue-side.ts";
+  import { handoffMissing, handoffOf, matchProjects, modesFor, pickTarget, sideChoices } from "@web/continue-side.ts";
   import { commitAndPush, pathsOf, pushKind, randomKey, readMaterials, startOnTarget, type Materials, type Req, type StartRow } from "@web/continue-side-run.ts";
   import { trapTab } from "@web/focus-trap.ts";
   import { getLabels } from "@web/labels.ts";
@@ -50,12 +50,17 @@
   const repoKey = $derived(app.conn.origins[sourceCwd] ?? remoteUrl()?.replace(/^.*?[:/](?:\/)?/, ""));
   const cloneName = $derived(repoFolderName(remoteUrl() ?? ""));
   const clonePath = $derived(`${cloneParent.replace(/[\\/]+$/, "")}${cloneParent.includes("\\") ? "\\" : "/"}${cloneName}`);
-  let engine = $state<Engine>("claude");
-  let model = $state("default");
-  let mode = $state<PermissionMode>("default");
+  // Engine, model and permission mode: the session's own where the target offers them (pickTarget); a pick of the user wins while it stays valid.
+  let choice = $state<{ engine: Engine; model: string; mode: PermissionMode }>();
   const engines = $derived(project ? app.conn.enginesOf(project) : []);
+  const modelValues = (e: Engine) => (project ? app.conn.modelsOf(e, project).map((m) => m.value) : []);
+  const picked_ = $derived(pickTarget(engines, modelValues, { engine: info?.engine ?? "claude", model: app.conn.views[sessionId]?.model ?? info?.model ?? "default", mode: modeNow }, choice));
+  const engine = $derived(picked_.engine);
+  const model = $derived(picked_.model);
+  const mode = $derived(picked_.mode);
   const models = $derived(project ? app.conn.modelsOf(engine, project) : []);
-  const modes = $derived(engines.find((e) => e.engine === engine)?.permissionModes ?? []);
+  const modes = $derived(modesFor(engines, engine, model, { engine: info?.engine ?? "claude", model: app.conn.views[sessionId]?.model ?? info?.model ?? "default", mode: modeNow }));
+  const pick = (over: Partial<{ engine: Engine; model: string; mode: PermissionMode }>) => (choice = { engine, model, mode, ...over });
 
   $effect(() => {
     untrack(() => {
@@ -74,24 +79,6 @@
       req<{ entries: { path: string }[] }>({ type: "fs.list", side: s }).then((r) => (cloneParent = r.entries[0]?.path ?? ""), () => (cloneParent = ""));
     });
   });
-  // Engine, model and mode follow the session until the user picks: the session's values where the target offers them.
-  $effect(() => {
-    const list = engines;
-    if (!list.length) return;
-    untrack(() => {
-      const want = info?.engine ?? "claude";
-      if (!list.some((e) => e.engine === engine)) engine = (list.find((e) => e.engine === want) ?? list[0]!).engine;
-    });
-  });
-  $effect(() => {
-    const ms = models;
-    const ok = modes;
-    untrack(() => {
-      if (ms.length && !ms.some((m) => m.value === model)) model = ms.some((m) => m.value === info?.model) ? info!.model : (ms[0]?.value ?? "default");
-      if (ok.length && !ok.includes(mode)) mode = ok.includes(modeNow) ? modeNow : ok[0]!;
-    });
-  });
-
   async function clone() {
     const url = remoteUrl();
     if (!url || !sideId) return;
@@ -339,13 +326,13 @@
           {#if project && engines.length}
             <div class="grid grid-cols-1 gap-2 sm:grid-cols-3">
               <label class="flex flex-col gap-1 text-xs">{t("app.continue.engine")}
-                <select class={SELECT} bind:value={engine}>{#each engines as e (e.engine)}<option value={e.engine}>{e.engine}</option>{/each}</select>
+                <select class={SELECT} value={engine} onchange={(e) => pick({ engine: e.currentTarget.value as Engine })}>{#each engines as e (e.engine)}<option value={e.engine}>{e.engine}</option>{/each}</select>
               </label>
               <label class="flex flex-col gap-1 text-xs">{t("app.continue.model")}
-                <select class={SELECT} bind:value={model}>{#each models as m (m.value)}<option value={m.value}>{m.displayName ?? m.value}</option>{/each}</select>
+                <select class={SELECT} value={model} onchange={(e) => pick({ model: e.currentTarget.value })}>{#each models as m (m.value)}<option value={m.value}>{m.displayName ?? m.value}</option>{/each}</select>
               </label>
               <label class="flex flex-col gap-1 text-xs">{t("app.continue.mode")}
-                <select class={SELECT} bind:value={mode}>{#each modes as m (m)}<option value={m}>{m}</option>{/each}</select>
+                <select class={SELECT} value={mode} onchange={(e) => pick({ mode: e.currentTarget.value as PermissionMode })}>{#each modes as m (m)}<option value={m}>{m}</option>{/each}</select>
               </label>
             </div>
           {/if}
