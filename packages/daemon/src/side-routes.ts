@@ -259,6 +259,10 @@ export const ROUTES: { readonly [T in ClientMessage["type"]]: Route } = {
   "update.install": HUB,
   "update.restart": HUB,
   "launcher.shortcut": HUB,
+  "session.handoff": SESSION,
+  "session.continued": SESSION,
+  "uploads.export": SESSION,
+  "git.remoteUrl": PATH,
 };
 
 /**

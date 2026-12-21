@@ -30,6 +30,7 @@ Hover a session row and click `⋯`:
 | Rename | Changes the title. |
 | Archive / Unarchive | Hides the session from the list without deleting it. |
 | Quick compact | Digests the session into a new one ([Quick compact](#quick-compact)). Off until the session has a transcript. |
+| Continue on Side… | Moves the work to a new session on another Side ([Continue on Side](#continue-on-side)). Listed with more than one Side; off while a turn runs. |
 | Copy session ID | Copies the ID. |
 | Close tab | Closes its tab, while one is open. |
 | Delete… | Deletes the session and its history for good (asks first). |
@@ -49,6 +50,17 @@ Shrinks a long session without asking a model to rewrite it (the Engine's own `/
 - A progress toast shows while the digest is built and ends with the run, also for a project in a deep folder path. A failure shows **Quick compact failed** with the reason, and no half-made session stays.
 
 **On a cold cache.** A prompt to a session that has been idle past its prompt cache (1 hour on a subscription, 5 minutes with an API key) rewrites the whole context into the cache. When the context is also over 70 %, and the session is idle and has not been compacted since your last prompt, the prompt box can compact in place first (Claude Code, and OpenCode 1 with an Anthropic model). With the setting **Quick compact on a cold cache** on **Ask**, a choice shows above the box: "Cache expired. Quick compact first?" with **Compact and send** and **Send** (Esc sends). Tick **Don't ask again** to turn the pick into the setting. If the compact is busy or fails, the prompt is still sent and the toast gives the reason.
+
+## Continue on Side {#continue-on-side}
+
+Moves the work of a session to a new session on another Side (a WSL distro, a Docker container, an SSH host), on the same branch. Choose **Continue on Side…** in the session menu. The dialog has four steps:
+
+1. **Target**: pick a ready Side. Claude UI finds the same project there by its repository (else by its Label). Without one, it offers to clone the repository to a folder you choose.
+2. **Handoff**: the agent writes a handoff (goal, done, left, decisions, open questions, files, how to verify). Read it, edit it, regenerate it.
+3. **Materials**: your uncommitted files are committed and the branch is pushed so the other Side can get it. Nothing is committed or pushed until you click **Commit and push** (unless the session runs in Bypass permissions mode); the dialog shows the exact command.
+4. **Start**: the branch is checked out on the Side (a new worktree when the main checkout is busy or has changes), a session starts there, files the handoff names are copied, and the handoff is sent as its first message.
+
+Both sessions link to each other: the new one starts with a card **Continued from …**, the old one shows **Continued on …** at the handoff. The old session keeps running; nothing in it is stopped or closed.
 
 ## Tabs
 

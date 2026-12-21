@@ -10,12 +10,18 @@
   import { ContextMenuItem, ContextMenuSeparator } from "@/components/ui/context-menu";
   import { MenuItem, MenuSeparator } from "@/components/ui/menu";
   import { t } from "@/lib/runes/i18n.svelte";
+  import { AppContext } from "@/shell/app-context.ts";
 
   let { kind, target, onAction }: { kind: "menu" | "context"; target: ActionTarget; onAction: (a: SessionAction) => void } = $props();
   const Item = $derived(kind === "menu" ? MenuItem : ContextMenuItem);
   const Separator = $derived(kind === "menu" ? MenuSeparator : ContextMenuSeparator);
   const reasonId = $props.id();
   const compactOff = $derived(target.compactGate === "turn" || target.compactGate === "task");
+  // Continue on Side (GH-725): offered when another Side is listed; the item reads the app's Sides itself (an Items without an app shows nothing).
+  const app = AppContext.get();
+  const continueShown = $derived((app?.conn.sides?.length ?? 0) > 1);
+  const continueOff = $derived(!target.transcript || target.busy);
+  const continueReason = $derived(target.busy ? t("app.continue.turnRunning") : !target.transcript ? t("app.continue.notAvailable") : undefined);
 </script>
 
 <Item class={ITEM} disabled={!target.transcript} onSelect={() => onAction("rename")} data-testid="action-rename">
@@ -38,6 +44,20 @@
     </span>
   {/if}
 </Item>
+{#if continueShown}
+  <Item
+    class={cn(ITEM, continueOff && "h-auto min-h-8 flex-col items-start justify-center py-1 max-md:min-h-11")}
+    disabled={continueOff}
+    onSelect={() => onAction("continue-side")}
+    aria-describedby={continueOff ? `${reasonId}-continue` : undefined}
+    data-testid="action-continue-side"
+  >
+    {t("app.continue.menu")}
+    {#if continueOff}
+      <span id={`${reasonId}-continue`} class="text-muted-foreground text-xs" data-testid="continue-side-reason">{continueReason}</span>
+    {/if}
+  </Item>
+{/if}
 {#if target.copyId || target.tab}<Separator class="-mx-1 my-1 h-px bg-border" />{/if}
 {#if target.copyId}
   <Item class={ITEM} onSelect={() => onAction("copy-id")} data-testid="action-copy-id">

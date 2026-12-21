@@ -7,7 +7,7 @@ import type { DaemonContext } from "./daemon-context.ts";
 import type { Area, Msg, Respond } from "./dispatch.ts";
 import { GitRequestError, NOT_TOP, answer, gitRequest, read as gitRead, write as gitWrite } from "./git-request.ts";
 import { WorktreeError, gitBlame, gitDiff, gitFileAt, gitLog, gitOperationOf, gitRefs, gitShow, isHash } from "./git.ts";
-import { gitBranch, gitFetch, gitPull, gitPush, gitTagDelete, gitTagRemote } from "./git-remote.ts";
+import { gitBranch, gitFetch, gitRemoteUrl, gitPull, gitPush, gitTagDelete, gitTagRemote } from "./git-remote.ts";
 import { COMMIT_SYSTEM, DEFAULT_COMMIT_MODEL, generateCommitMessage, generateConfig, instructionFor, promptFor, unfence, warmWanted } from "./commit-message.ts";
 import { commitMessageSettings } from "./project-overrides.ts";
 import { gitAbort, gitBranchCreate, gitCheckout, gitCommitAction, gitCommitDiff, gitCommitFiles, gitCommitMenu, gitContinue, gitMergeRebase, gitReword, gitRollback, gitRollbackHunk, gitRollbackPreview, gitStash, gitStashList, gitStashPush, gitTag, gitTagCreate, gitTagSigning } from "./git-write.ts";
@@ -211,6 +211,12 @@ export function createGitArea(ctx: GitAreaContext): Area<GitTypes> {
   };
   const branch = async (msg: Msg<"git.branch">, r: Respond) =>
     answer(r, await gitRequest(git, msg, gitRead(async (cwd, inside) => ({ branch: await gitBranch(cwd, msg.ref, { allowed: inside }) }))));
+  // The URL leaves the daemon only in this reply (a URL may hold a token): never logged.
+  const remoteUrl = async (msg: Msg<"git.remoteUrl">, r: Respond) =>
+    answer(r, await gitRequest(git, msg, gitRead(async (cwd, inside) => {
+      if (msg.remote !== undefined && (typeof msg.remote !== "string" || msg.remote.length > 255 || msg.remote.startsWith("-"))) throw new GitRequestError("bad_request", "remote must be a remote name");
+      return (await gitRemoteUrl(cwd, { allowed: inside, remote: msg.remote })) ?? { url: null };
+    })));
   const pushPull = async (msg: Msg<"git.push" | "git.pull">, r: Respond) =>
     answer(r, await gitRequest(git, msg, gitWrite(async (cwd, inside) => {
       if (typeof msg.ref !== "string" || !isHash(msg.local) || !Array.isArray(msg.argv) || !msg.argv.every((a) => typeof a === "string") || (msg.type === "git.push" && msg.lease !== undefined && !isHash(msg.lease))) throw new GitRequestError("bad_request", "ref, local, lease and argv must be a branch, full commit hashes and the shown command");
@@ -261,6 +267,7 @@ export function createGitArea(ctx: GitAreaContext): Area<GitTypes> {
       "git.commitMessageCancel": commitMessageCancel,
       "git.commitMessage": commitMessage,
       "git.branch": branch,
+      "git.remoteUrl": remoteUrl,
       "git.push": pushPull,
       "git.pull": pushPull,
     },

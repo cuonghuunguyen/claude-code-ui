@@ -166,6 +166,8 @@ export interface TabsSlice { // S2, app-tabs.svelte.ts
 export interface ActionsSlice { // S3, app-actions.svelte.ts
   renaming: { id: string; in: "list" | "tab"; menu: boolean } | undefined; deleting: string | undefined;
   removing: string | undefined; removingAll: string[] | undefined;
+  /** Continue on Side: the session whose dialog is open. */
+  continuing: string | undefined;
   sessionAction(where: "list" | "tab"): (sessionId: string, a: string) => void; unwatch(assistantId: string, ids?: string[]): Promise<unknown>; renamed(sessionId: string, title: string | undefined): void;
   deleteSession(sessionId: string): void; removeProject(cwd: string, all?: string[]): Promise<void>;
   openingProject: false | ProjectMode; openProject(path: string, side?: string): Promise<void>;

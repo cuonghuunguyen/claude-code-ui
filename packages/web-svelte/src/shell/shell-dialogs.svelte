@@ -38,6 +38,11 @@
     void app.asides.quickCompact(id).catch((e: Error) => (app.conn.error = t("app.prompt.quickCompactFailed", { message: e.message })));
   }}
 />
+<OnFirstOpen
+  open={act.continuing !== undefined}
+  load={() => import("@/components/app/continue-side-dialog.svelte")}
+  props={{ sessionId: act.continuing, onClose: () => (act.continuing = undefined) }}
+/>
 <DeleteDialog title={deletingTitle} onConfirm={() => act.deleteSession(act.deleting!)} onCancel={() => (act.deleting = undefined)} />
 {#snippet cleanupFallback()}<DialogFallback size="cleanup" />{/snippet}
 <OnFirstOpen

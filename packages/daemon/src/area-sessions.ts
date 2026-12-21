@@ -4,7 +4,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
-import { DEFAULT_ENGINE, ENGINES, EFFORTS, imageBlock, KNOWN_HASH_MAX, LOCAL_SIDE, KNOWN_ID_MAX, KNOWN_MAX, MAX_SEARCH_CHARS, MIN_SEARCH_CHARS, isSupported, MAX_UPLOAD_BYTES, PERMISSION_MODES, BACK_MARKS_MAX, DISCUSSION_MAX, DISCUSSION_OUTCOME_MAX, DISCUSSION_POINTS_MAX, type AsideOpenResult, type Discussion, type DiscussionPoint, type DiscussionPointResult, type PromptResult, type QuickCompactResult, type RewindMode, type SessionForkResult, type SessionIdsResult, type SessionShareResult } from "@claude-ui/protocol";
+import { DEFAULT_ENGINE, ENGINES, EFFORTS, imageBlock, KNOWN_HASH_MAX, LOCAL_SIDE, KNOWN_ID_MAX, KNOWN_MAX, MAX_SEARCH_CHARS, MIN_SEARCH_CHARS, isSupported, MAX_UPLOAD_BYTES, CONTINUE_EXPORT_FILES, PERMISSION_MODES, BACK_MARKS_MAX, DISCUSSION_MAX, DISCUSSION_OUTCOME_MAX, DISCUSSION_POINTS_MAX, type AsideOpenResult, type Discussion, type DiscussionPoint, type DiscussionPointResult, type PromptResult, type QuickCompactResult, type UploadsExportResult, type RewindMode, type SessionForkResult, type SessionIdsResult, type SessionShareResult } from "@claude-ui/protocol";
 import type { SessionsTypes } from "./areas.ts";
 import type { DaemonContext } from "./daemon-context.ts";
 import type { Area, Connection, Handlers, Msg, Respond } from "./dispatch.ts";
@@ -26,6 +26,8 @@ import { trim } from "./projects.ts";
 import { clearSearchCache } from "./search.ts";
 import type { Session } from "./session.ts";
 import { SESSION_DIR } from "./uploads.ts";
+import { HANDOFF_ID, cleanLinks, handoffPrompt, linkOk } from "./handoff.ts";
+import { randomBytes } from "node:crypto";
 import { remember, sendOnce } from "./first-send.ts";
 import { MEDIA_CHUNK, MEDIA_TTL_MS } from "./media.ts";
 
@@ -460,6 +462,47 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     } catch (err) {
       return r.fail("fs_error", String(err));
     }
+  };
+  // ---- GH-725 Continue on another Side (docs/spec.md "Continue on another Side") ----
+  /** The handoff turn: the tagged prompt goes through the queue like a brief (it waits behind a usage-limit pause). The web app derives the handoff from the parts. */
+  const handoff = async (msg: Msg<"session.handoff">, r: Respond) => {
+    if (typeof msg.sessionId !== "string" || (msg.to !== undefined && (typeof msg.to !== "string" || msg.to.length > 100))) return r.fail("bad_request", "sessionId and to must be strings");
+    const s = await find(r, msg.sessionId);
+    if (!s) return;
+    const link = settings.get(s.id);
+    if (link?.readOnly || link?.ownerId || link?.inlineOf || link?.forkOf || link?.assistant) return r.fail("bad_request", "Continue on Side is not available for this session");
+    if (s.info().state !== "idle" || s.externalTurnRunning()) return r.fail("session_busy", "Wait for the turn to finish.");
+    const id = randomBytes(6).toString("hex");
+    const res = queue.enqueue(s.id, { text: handoffPrompt(id, { side: msg.to?.trim() || "another Side" }), images: [], handoff: id });
+    if (typeof res !== "string") return r.fail(res.code, res.message);
+    queue.setNotLive(s.id, !s.isLive());
+    return r.reply({ id });
+  };
+  /** The outgoing link of the source session; shown as a card in its transcript. */
+  const continued = async (msg: Msg<"session.continued">, r: Respond) => {
+    if (typeof msg.sessionId !== "string" || typeof msg.handoffId !== "string" || !HANDOFF_ID.test(msg.handoffId) || !linkOk(msg.to)) return r.fail("bad_request", "sessionId, handoffId and to must be a session, a handoff id and a link");
+    const s = await find(r, msg.sessionId);
+    if (!s) return;
+    const old = cleanLinks(settings.get(s.id)?.continuedTo) ?? {};
+    const to = { sessionId: msg.to.sessionId, side: msg.to.side, sideLabel: msg.to.sideLabel, cwd: msg.to.cwd, ...(msg.to.title !== undefined && { title: msg.to.title }), at: msg.to.at };
+    const next = cleanLinks({ ...old, [msg.handoffId]: to }) ?? { [msg.handoffId]: to };
+    try {
+      saveSettings(() => settings.set(s.id, { continuedTo: next }, ["continuedTo"]));
+    } catch (e) {
+      return r.fail("save_failed", (e as Error).message);
+    }
+    broadcast({ type: "sessions.changed" });
+    return r.reply({});
+  };
+  /** The files of this session's upload folder for the new session on another Side. */
+  const exportUploads = async (msg: Msg<"uploads.export">, r: Respond) => {
+    if (typeof msg.sessionId !== "string" || !Array.isArray(msg.paths) || msg.paths.length > 200 || !msg.paths.every((p) => typeof p === "string" && p.length <= 4096)) return r.fail("bad_request", "sessionId and paths must be a session and at most 200 paths");
+    const s = await find(r, msg.sessionId);
+    if (!s) return;
+    const owner = sessions.get(s.id)?.uploadOwner ?? s.id;
+    if (!SESSION_DIR.test(owner)) return r.reply({ files: [], skipped: msg.paths.map((path) => ({ path, why: "outside" as const })) } satisfies UploadsExportResult);
+    const { files, skipped } = uploads.exportFiles(owner, msg.paths, CONTINUE_EXPORT_FILES, MAX_UPLOAD_BYTES);
+    return r.reply({ files: files.map((f) => ({ path: f.path, name: f.name, data: f.data.toString("base64") })), skipped } satisfies UploadsExportResult);
   };
   const cancelContinue = async (msg: Msg<"session.cancelContinue">, r: Respond) => {
     // No find(): a cancel must not restore a session.
@@ -1015,6 +1058,9 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     "session.setPermissionMode": setModeOrEffort,
     "session.setEffort": setModeOrEffort,
     "fs.upload": upload,
+    "session.handoff": handoff,
+    "session.continued": continued,
+    "uploads.export": exportUploads,
     "session.cancelContinue": cancelContinue,
     "session.clearInterrupted": clearInterrupted,
     "session.interrupt": interrupt,

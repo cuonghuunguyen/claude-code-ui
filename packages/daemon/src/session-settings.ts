@@ -1,6 +1,6 @@
 // sessions.json: each session's model, permission mode and effort for a restore after a restart (docs/spec.md "Sessions").
 import { createJsonFile } from "./json-file.ts";
-import type { Part } from "@claude-ui/protocol";
+import type { ContinuedLink, Part } from "@claude-ui/protocol";
 import type { SessionSettings } from "./session.ts";
 import type { QuestionClaim } from "./coordinator-question.ts";
 
@@ -50,6 +50,8 @@ export type Link = { coordinatorId?: string; name?: string; cwd?: string; port?:
   side?: string;
   /** GH-575, on a Side: the worker's depth in the Hub's tree, where the walk along `coordinatorId` ends (the Hub coordinator has no link here). */
   depth?: number;
+  /** GH-725 Continue on Side: the sessions this one was continued in on another Side, per handoff id. */
+  continuedTo?: Record<string, ContinuedLink>;
 };
 /** `claimedBy` (GH-1077): the daemon delivering the answer; another daemon neither answers nor restores the question while that claim holds (`claimLive`). */
 export type StoredQuestion = Extract<Part, { type: "question" }> & { claimedBy?: QuestionClaim };

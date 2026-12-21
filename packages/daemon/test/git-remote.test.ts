@@ -9,7 +9,7 @@ import { gitLog, gitRefs } from "../src/git.ts";
 import { setGitRunner, threadRunner, type GitRunOptions } from "../src/git-runner.ts";
 import { endProcessTrees } from "../src/git-runner.ts";
 import { BATCH_SSH } from "../src/git-runner.ts";
-import { checkedOutOf, FETCH_ARGS, gitBranch, gitFetch, gitPull, gitPush, localRemotePath, redactUrls, remoteConfig, remoteEnv, tidy } from "../src/git-remote.ts";
+import { checkedOutOf, FETCH_ARGS, gitBranch, gitRemoteUrl, gitFetch, gitPull, gitPush, localRemotePath, redactUrls, remoteConfig, remoteEnv, tidy } from "../src/git-remote.ts";
 
 if (process.platform === "win32") vi.setConfig({ testTimeout: 120_000 });
 const posix = process.platform !== "win32";
@@ -394,6 +394,18 @@ describe("remote operations per repository (GH-391)", () => {
     expect(f.tracking(f.sup)).toBe(f.supTip);
     expect(f.tracking(f.sub)).toBe(f.libC1);
     expect(argv[0]).toContain("--no-recurse-submodules");
+  });
+
+  it.skipIf(!posix)("git.remoteUrl returns the remote URL as configured, the named one on request, and null without a remote", async () => {
+    const f = remoteRepo();
+    const url = join(f.root, "r.git");
+    expect(await gitRemoteUrl(f.a, { allowed: f.inside })).toEqual({ url, remote: "origin" });
+    run(f.a, "remote", "add", "other", "https://example.com/x/y.git");
+    expect(await gitRemoteUrl(f.a, { allowed: f.inside, remote: "other" })).toEqual({ url: "https://example.com/x/y.git", remote: "other" });
+    await expect(gitRemoteUrl(f.a, { allowed: f.inside, remote: "nope" })).rejects.toMatchObject({ code: "bad_request" });
+    const bare = realpathSync(mkdtempSync(join(tmpdir(), "gnorem-")));
+    run(bare, "init", "-q", "-b", "main");
+    expect(await gitRemoteUrl(bare, { allowed: (p) => p.startsWith(bare) })).toEqual({ url: null });
   });
 
   it.skipIf(!posix)("a superproject pull does not update or fetch the submodule", async () => {

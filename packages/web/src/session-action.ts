@@ -1,7 +1,7 @@
 // Pure session action types and menu classes (no React); session-actions.tsx re-exports them.
 import type { QuickCompactGate } from "./store.ts";
 
-export type SessionAction = "rename" | "rename-inline" | "quick-compact" | "archive" | "unarchive" | "delete" | "copy-id" | "close-tab" | "close-worker" | "remove-worker" | "close-finished" | "remove-closed" | "cleanup-workers" | "unwatch";
+export type SessionAction = "rename" | "rename-inline" | "quick-compact" | "continue-side" | "archive" | "unarchive" | "delete" | "copy-id" | "close-tab" | "close-worker" | "remove-worker" | "close-finished" | "remove-closed" | "cleanup-workers" | "unwatch";
 
 /**
  * `busy`: running or needs input; it must be stopped before it can be deleted. `transcript`: false before the first prompt, nothing to rename or archive.

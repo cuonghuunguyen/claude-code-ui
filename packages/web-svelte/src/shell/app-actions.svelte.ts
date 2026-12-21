@@ -20,6 +20,7 @@ type RemovingWorker = NonNullable<ActionsSlice["removingWorker"]>;
 export function createActions(app: App): ActionsSlice {
   let renaming = $state.raw<ActionsSlice["renaming"]>();
   let deleting = $state.raw<string>();
+  let continuing = $state.raw<string>();
   let removing = $state.raw<string>();
   let removingAll = $state.raw<string[]>();
   let openingProject = $state.raw<false | ProjectMode>(false);
@@ -152,6 +153,7 @@ export function createActions(app: App): ActionsSlice {
       setError(undefined);
       if (act === "rename" || act === "rename-inline") return void (renaming = { id: sessionId, in: where, menu: act === "rename" });
       if (act === "delete") return void (deleting = sessionId);
+      if (act === "continue-side") return void (continuing = sessionId);
       if (act === "quick-compact") return void app.asides.requestQuickCompact(sessionId).catch((e: Error) => setError(t("app.prompt.quickCompactFailed", { message: e.message })));
       if (act === "copy-id") return app.ui.copyText(sessionId, "session ID");
       if (act === "close-tab") return void app.ws.close(sessionId);
@@ -331,6 +333,12 @@ export function createActions(app: App): ActionsSlice {
     },
     set removingAll(v) {
       removingAll = v;
+    },
+    get continuing() {
+      return continuing;
+    },
+    set continuing(v) {
+      continuing = v;
     },
     get openingProject() {
       return openingProject;
