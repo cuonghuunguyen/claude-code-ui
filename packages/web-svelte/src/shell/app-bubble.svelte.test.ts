@@ -3,7 +3,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Part, SessionListItem } from "@claude-ui/protocol";
 import { clearDrafts } from "@web/drafts.ts";
-import { emit, press, renderApp, replies, resetFakeDaemon, sent, settle } from "./app-test-utils.svelte.ts";
+import { emit, press, renderApp, replies, resetFakeDaemon, sent, settle, toast } from "./app-test-utils.svelte.ts";
 
 vi.mock("@web/client.ts", async (orig) => ({ ...(await orig<typeof import("@web/client.ts")>()), connect: (await import("./app-fake-daemon.ts")).fakeConnect }));
 
@@ -81,6 +81,19 @@ describe("assistant bubble", () => {
       expect(location.hash).toBe(`#${ASST}`);
     });
 
+    it("the Assistant opened as a tab closes like any session tab", { tags: ["regression"] }, async () => {
+      bubble()!.click();
+      await settle(250);
+      document.querySelector<HTMLElement>('[data-testid="assistant-bubble-open-tab"]')!.click();
+      await settle(250);
+      const strip = () => [...document.querySelectorAll<HTMLElement>('[data-testid="tab-strip"] [data-testid="tab"]')].map((t) => t.dataset.tabId);
+      expect(strip()).toContain(ASST);
+      document.querySelector<HTMLElement>(`[data-testid="tab-strip"] [data-tab-id="${ASST}"] [data-testid="tab-close"]`)!.click();
+      await settle(250);
+      expect(strip()).not.toContain(ASST);
+      expect(location.hash).not.toBe(`#${ASST}`);
+    });
+
     it("Ctrl+Alt+A toggles the overlay; the setting hides the bubble but the shortcut still opens it", async () => {
       await press({ key: "a", code: "KeyA", ctrlKey: true, altKey: true });
       await settle(250);
@@ -107,15 +120,59 @@ describe("assistant bubble", () => {
     expect(bubble()!.getAttribute("aria-label")).toContain("1 need attention");
   });
 
-  it("with no Assistant session the overlay offers New conversation, which opens the Assistant draft tab", async () => {
+  it("New conversation starts an Assistant session inside the overlay, not the New session panel", { tags: ["regression"] }, async () => {
     await start([item(A, "Alpha")]);
+    const NEW = "bbbbbbbb-2222-3333-4444-555555555555";
+    const created = item(NEW, "New session", { cwd: "/cfg/assistant", assistant: true, lastActivity: 9 });
+    replies["session.create"] = { session: created };
     bubble()!.click();
     await settle(250);
     expect(document.querySelector('[data-testid="assistant-bubble-empty"]')).not.toBeNull();
+    // The new session is listed by the time the list is refreshed.
+    replies["session.list"] = { sessions: [item(A, "Alpha"), created], projects: ["/p/demo"], assistant: { cwd: "/cfg/assistant" } };
     document.querySelector<HTMLElement>('[data-testid="assistant-bubble-empty"] button')!.click();
+    await settle(400);
+    expect(sent).toContainEqual(expect.objectContaining({ type: "session.create", cwd: "/cfg/assistant" }));
+    expect(overlay()?.getAttribute("data-aside-id")).toBe(NEW);
+    expect(overlay()!.contains(document.activeElement)).toBe(true);
+    expect(document.querySelector('[data-testid="new-session"]')).toBeNull();
+    expect(location.hash).toBe(`#${A}`);
+    // The header's New conversation starts another one the same way.
+    const NEXT = "cccccccc-2222-3333-4444-555555555555";
+    const next = item(NEXT, "New session", { cwd: "/cfg/assistant", assistant: true, lastActivity: 10 });
+    replies["session.create"] = { session: next };
+    replies["session.list"] = { sessions: [item(A, "Alpha"), created, next], projects: ["/p/demo"], assistant: { cwd: "/cfg/assistant" } };
+    document.querySelector<HTMLElement>('[data-testid="assistant-bubble-new"]')!.click();
+    await settle(400);
+    expect(overlay()?.getAttribute("data-aside-id")).toBe(NEXT);
+    expect(location.hash).toBe(`#${A}`);
+  });
+
+  it("/clear in the overlay works: the overlay follows session_cleared to the new session and keeps the prompt box", { tags: ["regression"] }, async () => {
+    const NEXT = "dddddddd-2222-3333-4444-555555555555";
+    await start([item(A, "Alpha"), asst()]);
+    replies["session.subscribe"] = (m: { sessionId: string }) => ({ logEpoch: "e1", seq: 1, session: m.sessionId === NEXT ? item(NEXT, "New session", { cwd: "/cfg/assistant", assistant: true }) : asst() });
+    bubble()!.click();
+    await settle(400);
+    const box = () => overlay()!.querySelector<HTMLTextAreaElement>("textarea")!;
+    const el = box();
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(el, "/clear");
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    await settle(0);
+    sent.length = 0;
+    el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
     await settle(250);
-    expect(overlay()).toBeNull();
-    expect(document.querySelector('[data-testid="new-session"], [data-testid="engine-chip"]')).not.toBeNull();
+    expect(sent).toContainEqual(expect.objectContaining({ type: "session.prompt", sessionId: ASST, text: "/clear" }));
+    expect(toast(document.body)).toBeNull();
+    // The daemon lists the session the CLI goes on in.
+    replies["session.list"] = { sessions: [item(A, "Alpha"), asst(), item(NEXT, "New session", { cwd: "/cfg/assistant", assistant: true, lastActivity: 9 })], projects: ["/p/demo"], assistant: { cwd: "/cfg/assistant" } };
+    emit({ type: "event", sessionId: ASST, seq: 2, part: { type: "session_cleared", id: "c1", sessionId: NEXT } });
+    await settle(400);
+    expect(overlay()?.getAttribute("data-aside-id")).toBe(NEXT);
+    expect(sent).toContainEqual(expect.objectContaining({ type: "session.subscribe", sessionId: NEXT }));
+    expect(location.hash).toBe(`#${A}`);
+    expect(JSON.parse(localStorage.getItem("claude-ui.assistant-bubble")!).target).toBe(NEXT);
+    expect(box()).toBe(el);
   });
 
   it("the empty state takes the focus on open", { tags: ["regression"] }, async () => {

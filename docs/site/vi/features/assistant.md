@@ -40,5 +40,5 @@
 - Assistant có thư mục riêng trong [thư mục cấu hình](../reference/cli#files) và chỉ đọc cài đặt, skill, plugin và máy chủ MCP cấp người dùng của Claude, không đọc `CLAUDE.md` của dự án.
 - Nó ghi chú giữa các lượt (`notes_write`) để cuộc trò chuyện dài không lạc hướng.
 - Ẩn nút Assistant trong **Cài đặt › Giao diện › Bong bóng Assistant**. Nút không hiện trong cửa sổ popup hoặc trên màn hình hẹp hơn 640 px (dùng nút trong ngăn kéo).
-- `/clear` dùng được khi mở Assistant thành tab, không dùng được trong lớp phủ. `/btw` không dùng được ở đó.
+- `/clear` dùng được trong lớp phủ như trong tab: lớp phủ chuyển sang phiên mới. Cuộc trò chuyện mới bắt đầu một phiên Assistant mới ngay trong lớp phủ. `/btw` không dùng được ở đó.
 - Với OpenCode, các công cụ mod, máy chủ MCP và skill đổi cài đặt của Claude Code, không phải của OpenCode.

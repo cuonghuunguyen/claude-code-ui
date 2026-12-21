@@ -293,7 +293,9 @@ export interface BubbleSlice { // app-bubble.svelte.ts (GH-1308)
   /** The Assistant session the overlay shows (docs/spec.md "Assistant: bubble"). */
   readonly target: string | undefined; readonly open: boolean; readonly shownId: string | undefined; focused: boolean; readonly hidden: boolean; readonly badge: number;
   rect: Rect | undefined;
-  toggle(): void; show(): void; close(): void; openAsTab(): void; newConversation(): void;
+  toggle(): void; show(): void; close(): void; openAsTab(): void; newConversation(): Promise<void>;
+  /** The session the overlay's /clear handed over to, until its view arrives; and the count of new conversations (the overlay focuses its prompt box on each). */
+  followClear(from: string, to: string): void; readonly heir: { from: string; to: string } | undefined; readonly focusSeq: number;
 }
 
 export interface AlertsSlice { // S8, app-alerts.svelte.ts

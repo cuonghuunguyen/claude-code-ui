@@ -1104,5 +1104,5 @@ export default {
   "assistant.bubble.labelCount": "Assistant, {count} need attention",
   "assistant.bubble.newConversation": "New conversation",
   "assistant.bubble.empty": "No Assistant conversation yet.",
-  "assistant.bubble.clearInTab": "Open the Assistant as a tab to use /clear",
+  "assistant.bubble.newFailed": "New conversation failed",
 } as const;
