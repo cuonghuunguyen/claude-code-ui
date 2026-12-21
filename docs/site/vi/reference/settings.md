@@ -22,6 +22,7 @@ Phần lớn cài đặt của Ứng dụng chỉ **được lưu trong trình d
 | Chủ đề | Default, Catppuccin, Tokyo Night, Solarized, Nord, Dracula, One, Neon. Đổi màu cùng lúc cho ứng dụng, trình soạn thảo, diff, terminal và đồ thị git. Dracula không có màu sáng: ở chế độ sáng nó hiện Default. Được lưu trong trình duyệt này. |
 | Công tắc của chủ đề | Một chủ đề có thể có công tắc bật/tắt, hiện dưới danh sách chủ đề và chỉ cho chủ đề đang chọn (Neon: **Rain**, **Light rain**). Thay đổi áp dụng ngay và được lưu trong trình duyệt này theo từng chủ đề. |
 | Tên và biểu tượng ứng dụng | Tên và biểu tượng riêng của bạn (emoji hoặc ảnh) cho thẻ trình duyệt và ứng dụng đã cài. **Thay đổi…** mở trình chỉnh sửa; tên trống nghĩa là "Claude UI". Lưu trong daemon: áp dụng cho mọi trình duyệt dùng Claude UI này. Thẻ trình duyệt đổi ngay. Ứng dụng đã cài nhận khi trình duyệt kiểm tra cập nhật lần tới (tối đa một ngày) hoặc sau khi cài lại. |
+| Bong bóng Assistant | Hiện nút tròn [Assistant](../features/assistant) ở góc dưới bên phải (mặc định bật; chỉ áp dụng cho trình duyệt này). Phím tắt <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>A</kbd> vẫn dùng được khi nút bị ẩn. |
 
 Nút chủ đề ở góc trên bên phải vẫn chuyển lần lượt Hệ thống, Sáng và Tối bên trong chủ đề.
 
@@ -38,6 +39,7 @@ Nút chủ đề ở góc trên bên phải vẫn chuyển lần lượt Hệ th
 | Cài đặt | Chức năng |
 | --- | --- |
 | Chỉ tín hiệu | Gộp mỗi chuỗi lệnh gọi công cụ thành một dòng, như "4 lệnh gọi công cụ · Read 3 · Grep 1". Prompt của bạn, văn bản của Claude, lỗi và yêu cầu đang chờ vẫn hiện. Cũng có thể dùng <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>S</kbd>. |
+| Hiện suy nghĩ | Hiện phần suy nghĩ của Claude và OpenCode thành một dòng **Thinking** gập lại, có xem trước một dòng và thời lượng. Mặc định tắt; chỉ áp dụng cho trình duyệt này. Xem [Đọc một phiên](../features/timeline#thinking). |
 
 ### Màn hình {#screen}
 

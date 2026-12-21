@@ -30,3 +30,6 @@ A session can run on [OpenCode](https://opencode.ai) instead of Claude. The prom
 - OpenCode keeps the history and the provider logins of its sessions; claude-ui keeps neither. The daemon starts one `opencode serve` on the first OpenCode session. It listens on `127.0.0.1` only, behind a random password.
 - A [side](wsl-docker) runs its own OpenCode (its PATH, or its own path setting). Settings › Engines › OpenCode edits the local daemon only.
 - Settings › Engines › OpenCode › **Restart OpenCode** is refused while an OpenCode session runs.
+- OpenCode 2: the model picker also lists the models of providers that a project defines in its `opencode.json`.
+- OpenCode sessions open the app's own choosers and panels from slash commands: `/models`, `/variants` (`/effort`), `/agents`, `/sessions`, `/connect`, `/rename`, `/timeline`, `/thinking`, `/themes`, `/help`, `/diff`, `/open`, `/terminal`, `/mcps`, `/summarize`, `/copy`, `/export`, `/status`, `/fork` (at a message), `/share` and `/unshare` (OpenCode 1) and `/timestamps` (shows the time of each prompt). A command that is not available is greyed out with the reason.
+- A [Fork](fork-subagents) or subagent run by OpenCode streams its reply inside its own card, not below it.

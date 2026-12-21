@@ -50,6 +50,8 @@ A pane, a session or an [aside](aside) can open in its own browser window withou
 - A popup holds one pane. It has its own connection to the daemon and stays when you reload or close the main window. A reload restores the same pane. Opening a pane that is already in a popup brings that popup forward.
 - **↙** returns the pane to the main window, **X** closes the popup. For an aside in a popup, **X** discards it and **Keep as session** keeps it.
 - The popup remembers its size per kind. Under 768 px wide there is no popup entry point.
+- A session popup also shows the side panel and the bottom panel (Changes, Files, Git graph, Plan, Terminal, Artifacts), scoped to that session; they have their own state, apart from the main window. A pane popped out of it shows "Shown in a popup window" there. It opens at 1280×800 the first time; other popups at 900×700.
+- An [aside](aside) opens in a popup window at once on a screen of 768 px or wider.
 
 ## Good to know
 

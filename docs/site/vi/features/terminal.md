@@ -32,3 +32,4 @@ Với Git Bash trên Windows, đặt `SHELL` thành `C:\Program Files\Git\bin\ba
 - Tối đa 8 terminal mỗi tab trình duyệt, tổng cộng 32.
 - Biểu tượng Nerd Font (nhiều prompt shell dùng) hiển thị đúng.
 - Trên Linux và WSL, terminal cần bộ công cụ C++ khi cài đặt. Xem [Cài đặt](../guide/install).
+- Agent có thể mở một terminal trong bảng này cho dự án của nó (`terminal_open`) và đóng các terminal nó đã mở (`terminal_close`). Tab mới không lấy vùng chọn hay tiêu điểm. Cả hai không chạy lệnh nên không hiện thẻ xin quyền; `terminal_run` vẫn hỏi. Nó dùng cùng shell với terminal bạn mở, tối đa 4 cái cho mỗi dự án.

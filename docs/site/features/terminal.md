@@ -32,3 +32,4 @@ For Git Bash on Windows, set `SHELL` to `C:\Program Files\Git\bin\bash.exe` befo
 - Up to 8 terminals per browser tab, 32 in total.
 - Nerd Font icons (as used by many shell prompts) display correctly.
 - On Linux and WSL the terminal needs a C++ toolchain at install time. See [Install](../guide/install).
+- An agent can open a terminal in this panel for its project (`terminal_open`) and close the ones it opened (`terminal_close`). The new tab does not take the selection or the focus. Neither runs a command, so no permission card shows; `terminal_run` still asks. It gets the same shell as a terminal you open, at most 4 per project.

@@ -60,6 +60,10 @@ Bạn cũng có thể chạy “Tua lại” từ [bảng lệnh](palette). Khô
 - Menu của một hàng có **So sánh với hiện tại**, **So sánh với bản trước**, và với hàng Lịch sử cục bộ có **Khôi phục**, **Đổi tên** và **Xóa**. **Khôi phục** trước tiên yêu cầu bạn lưu hoặc bỏ các thay đổi.
 - Giữ tối đa 50 bản và 256 KB mỗi tệp, trong thư mục cấu hình của daemon. **Cài đặt › Tệp & Git › Lịch sử cục bộ** tắt nó và liệt kê **Đường dẫn bị loại trừ** (mẫu glob, ví dụ `**/dist/**`). Xem [Cài đặt](../reference/settings#local-history).
 
+## Suy nghĩ {#thinking}
+
+Claude và OpenCode có thể suy nghĩ trước khi trả lời. Mặc định dòng thời gian ẩn phần này. Bật **Cài đặt › Chung › Dòng thời gian › Hiện suy nghĩ** (chỉ trình duyệt này) và mỗi lần suy nghĩ hiện thành một dòng **Thinking** gập lại, có xem trước một dòng và thời lượng khi biết. Dòng mở trong lúc suy nghĩ đang chạy và đóng khi kết thúc. **Chỉ tín hiệu** cũng ẩn nó. Trong phiên OpenCode, `/thinking` đổi cài đặt này.
+
 ## Cần biết {#good-to-know}
 
 - **Chỉ tín hiệu** áp dụng cho mọi phiên trong trình duyệt này. Prompt của bạn, văn bản của Claude, lỗi và các yêu cầu đang chờ bạn luôn hiển thị.

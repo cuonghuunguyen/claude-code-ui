@@ -29,3 +29,6 @@ Một phiên có thể chạy trên [OpenCode](https://opencode.ai) thay cho Cla
 - OpenCode giữ lịch sử và thông tin đăng nhập nhà cung cấp của các phiên; claude-ui không giữ cái nào. Daemon khởi động một `opencode serve` khi có phiên OpenCode đầu tiên. Nó chỉ lắng nghe trên `127.0.0.1`, sau một mật khẩu ngẫu nhiên.
 - [Môi trường](wsl-docker) (side) chạy OpenCode riêng (PATH của nó, hoặc cài đặt đường dẫn riêng). Cài đặt › Engine › OpenCode chỉ sửa daemon cục bộ.
 - Cài đặt › Engine › OpenCode › **Khởi động lại OpenCode** bị từ chối khi có phiên OpenCode đang chạy.
+- OpenCode 2: bộ chọn model còn liệt kê model của các nhà cung cấp mà dự án khai báo trong `opencode.json`.
+- Phiên OpenCode mở các bộ chọn và bảng của ứng dụng bằng lệnh slash: `/models`, `/variants` (`/effort`), `/agents`, `/sessions`, `/connect`, `/rename`, `/timeline`, `/thinking`, `/themes`, `/help`, `/diff`, `/open`, `/terminal`, `/mcps`, `/summarize`, `/copy`, `/export`, `/status`, `/fork` (tại một tin nhắn), `/share` và `/unshare` (OpenCode 1) và `/timestamps` (hiện giờ của từng prompt). Lệnh không dùng được bị làm mờ kèm lý do.
+- [Fork](fork-subagents) hoặc subagent do OpenCode chạy phát trực tiếp câu trả lời trong thẻ của nó, không phải bên dưới thẻ.

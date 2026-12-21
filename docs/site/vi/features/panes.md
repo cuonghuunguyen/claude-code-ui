@@ -50,6 +50,8 @@ Một khung, một phiên hoặc một [câu hỏi bên lề](aside) có thể m
 - Một popup chứa một khung. Nó có kết nối riêng tới daemon và vẫn còn khi bạn tải lại hoặc đóng cửa sổ chính. Tải lại sẽ khôi phục đúng khung đó. Mở một khung đã nằm trong popup sẽ đưa popup đó lên trước.
 - **↙** trả khung về cửa sổ chính, **X** đóng popup. Với câu hỏi bên lề trong popup, **X** bỏ nó và **Giữ làm phiên** giữ nó lại.
 - Popup nhớ kích thước theo từng loại. Dưới 768 px chiều rộng không có lối vào popup.
+- Popup của một phiên cũng hiện bảng bên và bảng dưới (Thay đổi, Tệp, Đồ thị git, Kế hoạch, Terminal, Artifact) theo phiên đó; trạng thái riêng, tách khỏi cửa sổ chính. Khung được tách ra từ nó hiện "Shown in a popup window" ở đó. Lần đầu nó mở ở 1280×800; popup khác 900×700.
+- [Câu hỏi bên lề](aside) mở ngay trong cửa sổ popup trên màn hình rộng từ 768 px.
 
 ## Cần biết {#good-to-know}
 

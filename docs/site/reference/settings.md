@@ -23,6 +23,7 @@ Most App settings are **kept in this browser** only. Sessions, Orchestration, En
 | Theme switches | A theme may have on/off switches, shown under the theme list for the picked theme only (Neon: **Rain**, **Light rain**). A change applies at once and is kept in this browser per theme. |
 
 | App name and icon | Your own name and icon (an emoji or an image) for the browser tab and the installed app. **Change…** opens the editor; an empty name means "Claude UI". Saved in the daemon: it applies to every browser of this Claude UI. The tab changes at once. An installed app takes it when the browser next checks for updates (up to a day) or after you reinstall it. |
+| Assistant bubble | Shows the round [Assistant](../features/assistant) button at the bottom right (on by default; this browser only). The shortcut <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>A</kbd> works while it is hidden. |
 
 The theme button at the top right still cycles System, Light and Dark inside the theme.
 
@@ -39,6 +40,7 @@ The theme button at the top right still cycles System, Light and Dark inside the
 | Setting | Does |
 | --- | --- |
 | Signal only | Folds each run of tool calls into one line, like "4 tool calls · Read 3 · Grep 1". Your prompts, Claude's text, errors and waiting requests stay. Also <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>S</kbd>. |
+| Show thinking | Shows Claude's and OpenCode's thinking as a collapsed **Thinking** row with a one-line preview and its duration. Off by default; this browser only. See [Reading a session](../features/timeline#thinking). |
 
 ### Screen
 
