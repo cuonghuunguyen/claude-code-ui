@@ -44,6 +44,12 @@ export type Link = { coordinatorId?: string; name?: string; cwd?: string; port?:
   busy?: QuestionClaim;
   /** GH-1287: the session's turn ended with its daemon (quit, restart by a script): when the next daemon found it (ms). Cleared by the next turn or session.clearInterrupted. */
   interrupted?: number;
+  /** GH-575, on a Side: a worker a Hub's coordinator started here (`coordinatorId` is the Hub's session ID, unknown on this daemon). Nothing here delivers events for it; this daemon only runs its CLI lifecycle. */
+  remote?: true;
+  /** GH-575, on a Hub: the Side (SideInfo.id) that runs this worker. The session ID is in no local catalogue, so `prune` keeps it. */
+  side?: string;
+  /** GH-575, on a Side: the worker's depth in the Hub's tree, where the walk along `coordinatorId` ends (the Hub coordinator has no link here). */
+  depth?: number;
 };
 /** `claimedBy` (GH-1077): the daemon delivering the answer; another daemon neither answers nor restores the question while that claim holds (`claimLive`). */
 export type StoredQuestion = Extract<Part, { type: "question" }> & { claimedBy?: QuestionClaim };
@@ -90,10 +96,10 @@ export function createSessionSettings({ file, max = MAX_SETTINGS, now = Date.now
       });
     },
     delete: remove,
-    /** Removes the entries `keep` rejects (no transcript, not live here) that were saved before the grace period. */
+    /** Removes the entries `keep` rejects (no transcript, not live here) that were saved before the grace period; never a Hub link to a worker on a Side (`side`). */
     prune(keep: (id: string) => boolean) {
       const old = now() - PRUNE_GRACE_MS;
-      const stale = Object.entries(store.get()).filter(([id, e]) => !keep(id) && !((e.saved ?? 0) > old)).map(([id]) => id);
+      const stale = Object.entries(store.get()).filter(([id, e]) => !keep(id) && !e.side && !((e.saved ?? 0) > old)).map(([id]) => id);
       if (stale.length) remove(stale);
     },
   };

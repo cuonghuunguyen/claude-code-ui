@@ -14,7 +14,7 @@ export const cut = (s: string, max = MAX_TEXT, more = "") => (s.length > max ? `
 export const readMore = (name: string, part: string, offset = MAX_TEXT, tool = "worker_read") => `read them: ${tool} ${JSON.stringify(tool === "worker_read" ? { name, part, offset } : { sessionId: name, part, offset })}`;
 
 /** The latest state of every part of a session (by id); `main`: without a subagent's parts. */
-export function replay(s: Session, main = false) {
+export function replay(s: Pick<Session, "subscribe">, main = false) {
   const parts = new Map<string, Part>();
   s.subscribe(0, (e) => {
     if (!main || !e.part.parentId) parts.set(e.part.id, e.part);

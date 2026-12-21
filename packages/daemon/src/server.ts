@@ -63,7 +63,8 @@ import { MAX_THEME_CSS, scopeCss } from "./addon-css.ts";
 import { cliHolders, cliTurnRunning, JsonlTail, parseJsonl, transcriptEnd, withoutForkPrefix } from "./transcript.ts";
 import type { KeepAwake } from "./keep-awake.ts";
 import { EDITORS, type Launcher, type OpenCommand } from "./open-external.ts";
-import { createRouter, type Sides } from "./sides.ts";
+import { createRouter, SIDE_GRACE_MINUTES, type Sides } from "./sides.ts";
+import { createSideWorkers } from "./side-workers.ts";
 import { createListVersions } from "./list-versions.ts";
 import { createSessionSettings } from "./session-settings.ts";
 import { claimLive } from "./coordinator-question.ts";
@@ -113,6 +114,9 @@ void ((w: WebSocket): Conn => w);
 
 /** ws maxPayload (default 100 MiB): a prompt with two images at MAX_UPLOAD_BYTES as base64, plus the JSON around them. */
 export const MAX_FRAME_BYTES = 64 * 1024 * 1024;
+
+/** `daemon_hello.caps` of this build (GH-575): a Hub starts workers on a Side only when it lists remoteWorkers. */
+export const DAEMON_CAPS = ["remoteWorkers"];
 
 /** Transcript restores running at once. */
 const MAX_RESTORES = 2;
@@ -335,6 +339,8 @@ export function createDaemon(opts: {
   perf?: PerfMonitor;
   /** How long worker_stop and worker_close wait for a stopped worker to leave running/needs_input (orchestration.ts); tests shorten it. */
   stopWaitMs?: number;
+  /** How long a Side may stay away before the workers on it are reported ended (default: the Side's grace period); tests shorten it. */
+  sideGraceMs?: number;
   /** GH-553: the OS launcher shortcut (shortcut.ts); none: launcher.shortcut fails (a side, another OS). */
   shortcut?: { installed(): boolean; set(on: boolean): Promise<boolean> };
   /** Update checks and installs (update.ts); none: no update_available, update.* fail. Checks start with the daemon. */
@@ -1643,8 +1649,21 @@ export function createDaemon(opts: {
     queueMicrotask(() => broadcast({ type: "sessions.changed" }));
     return s;
   }
+  // GH-575: this Hub's coordinators drive workers on its Sides (side-workers.ts). Its events go through orchestration like a local worker's.
+  const sideWorkers = opts.sides
+    ? createSideWorkers({
+        sides: opts.sides,
+        isLocal: (id) => sessions.has(id),
+        links: () => settings.entries().flatMap(([id, l]) => (l.side ? [{ id, cwd: l.cwd ?? "", side: l.side }] : [])),
+        onEvent: (w, e) => orchestration.observe(w, e),
+        onGone: (id) => orchestration.droppedRemote(id),
+        onReach: (w, change) => orchestration.remoteState(w, change),
+      })
+    : undefined;
   const orchestration = createOrchestration({
     links: settings,
+    remote: sideWorkers && opts.sides && { workers: sideWorkers, graceMs: () => opts.sideGraceMs ?? SIDE_GRACE_MINUTES * 60_000, pathSide: (path) => { const id = opts.sides!.pathSide(path); return id && id !== LOCAL_SIDE ? id : undefined; } },
+    changed: (deleted) => broadcast({ type: "sessions.changed", ...(deleted && { deleted }) }),
     held: (id) => !!holds.get(id),
     settings: () => appSettings.get().orchestration,
     ...(opts.orchestrationLimits && { limits: opts.orchestrationLimits }),
@@ -2753,7 +2772,7 @@ export function createDaemon(opts: {
     ws.on("pong", () => (stat.ponged = true));
     ws.on("message", () => (stat.recvMsgs++, (stat.lastRecvAt = Date.now())));
     // First: the page reads the daemon's identity and epoch before anything else (GH-771).
-    send(ws, { type: "daemon_hello", daemonId, logEpoch });
+    send(ws, { type: "daemon_hello", daemonId, logEpoch, caps: DAEMON_CAPS });
     syncAccounts();
     const global = plans.get(globalAccount())?.current();
     if (global !== undefined) send(ws, { type: "plan_usage", usage: global });
@@ -2919,7 +2938,7 @@ export function createDaemon(opts: {
       .catch((e) => console.error("uploads: sweep failed:", e));
   const firstSweep = sweepMs > 0 ? setTimeout(() => void sweepUploads(), opts.uploadSweepFirstMs ?? 60_000).unref() : undefined;
   const sweeper = sweepMs > 0 ? setInterval(() => void sweepUploads(), sweepMs).unref() : undefined;
-  http.on("close", () => (clearInterval(sleepTimer), addons?.close(), backReminders?.stop(), opts.keepAwake?.close(), orchestration.shutdown(), assistant.shutdown(), [...mcpRoutes.keys()].forEach(dropMcp), void Promise.all(catalogues.all.map((c) => c.close())), clearInterval(reaper), clearInterval(asideSweeper), clearTimeout(firstSweep), clearInterval(sweeper), perfMon.close(), warmCommit.stop(), logBuffer.release()));
+  http.on("close", () => (clearInterval(sleepTimer), addons?.close(), backReminders?.stop(), opts.keepAwake?.close(), orchestration.shutdown(), sideWorkers?.close(), assistant.shutdown(), [...mcpRoutes.keys()].forEach(dropMcp), void Promise.all(catalogues.all.map((c) => c.close())), clearInterval(reaper), clearInterval(asideSweeper), clearTimeout(firstSweep), clearInterval(sweeper), perfMon.close(), warmCommit.stop(), logBuffer.release()));
   // transcriptCaches: sessions whose parsed transcript the daemon holds (tests). orchestration: its tools (tests).
   return Object.assign(http, {
     accept,
