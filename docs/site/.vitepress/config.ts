@@ -59,10 +59,10 @@ const nav = (prefix: string, l: Labels): DefaultTheme.NavItem[] => [
 const SIDEBAR: [string, [string, string][]][] = [
   ["Getting started", [["Install & first run", "/guide/install"], ["A quick tour", "/guide/tour"], ["Video demo", "/demo"], ["FAQ", "/guide/faq"], ["How it compares", "/guide/compare"]]],
   ["Working in a session", [["The prompt box", "/features/prompt-box"], ["Permissions & modes", "/features/permissions"], ["Reading a session", "/features/timeline"], ["Usage & context", "/features/usage"], ["Ask an aside (/btw)", "/features/aside"], ["Discussion mode", "/features/discussion"], ["Background shells", "/features/background-shells"], ["Inline tasks", "/features/inline-tasks"], ["Fork subagents", "/features/fork-subagents"]]],
-  ["Many sessions", [["Projects & worktrees", "/features/projects"], ["Focus page", "/features/focus"], ["Notifications", "/features/notifications"], ["Orchestration (workers)", "/features/orchestration"]]],
+  ["Many sessions", [["Projects & worktrees", "/features/projects"], ["Focus page", "/features/focus"], ["Notifications", "/features/notifications"], ["Orchestration (workers)", "/features/orchestration"], ["Assistant", "/features/assistant"]]],
   ["Workspace & layout", [["Sessions & tabs", "/features/sessions"], ["Panes & layout", "/features/panes"], ["Split view", "/features/split-view"], ["Context menus", "/features/context-menus"], ["Clean up", "/features/clean-up"], ["Command palette", "/features/palette"], ["Keep screen awake", "/features/keep-awake"]]],
   ["Code & git", [["Files", "/features/files"], ["Changes & diffs", "/features/changes"], ["Git operations", "/features/git"], ["Git graph", "/features/git-graph"], ["Terminal", "/features/terminal"]]],
-  ["Setup & access", [["Phone & remote access", "/features/remote-access"], ["WSL, Docker & SSH", "/features/wsl-docker"], ["MCP, skills & plugins", "/features/config-dialogs"], ["Addons", "/features/addons"], ["Addon parts", "/features/addon-parts"], ["OpenCode engine", "/features/opencode"], ["Inline visualizations", "/features/visualize"], ["Updates", "/features/updates"]]],
+  ["Setup & access", [["Phone & remote access", "/features/remote-access"], ["WSL, Docker & SSH", "/features/wsl-docker"], ["MCP, skills & plugins", "/features/config-dialogs"], ["Addons", "/features/addons"], ["Addon parts", "/features/addon-parts"], ["OpenCode engine", "/features/opencode"], ["Inline visualizations", "/features/visualize"], ["Updates", "/features/updates"], ["Desktop app (experimental)", "/features/desktop"]]],
   ["Reference", [["Keyboard shortcuts", "/reference/shortcuts"], ["Settings", "/reference/settings"], ["CLI flags", "/reference/cli"], ["Troubleshooting & FAQ", "/reference/troubleshooting"], ["Privacy", "/reference/privacy"]]],
 ];
 const sidebar = (prefix: string, l: Labels): DefaultTheme.SidebarItem[] =>
@@ -93,6 +93,7 @@ const VI: Labels = {
   "Focus page": "Trang Focus",
   Notifications: "Thông báo",
   "Orchestration (workers)": "Điều phối (worker)",
+  Assistant: "Assistant",
   "Workspace & layout": "Không gian làm việc và bố cục",
   "Sessions & tabs": "Phiên và tab",
   "Panes & layout": "Khung và bố cục",
@@ -116,6 +117,7 @@ const VI: Labels = {
   "OpenCode engine": "Engine OpenCode",
   "Inline visualizations": "Hình minh họa trong trò chuyện",
   Updates: "Cập nhật",
+  "Desktop app (experimental)": "Ứng dụng desktop (thử nghiệm)",
   Reference: "Tham khảo",
   "Keyboard shortcuts": "Phím tắt",
   Settings: "Cài đặt",

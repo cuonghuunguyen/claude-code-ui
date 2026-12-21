@@ -34,3 +34,4 @@ Lần khởi động tiếp theo chạy phiên bản mới.
 - Bản mã nguồn tải về (`npm start`) không tự cập nhật.
 - Tắt việc kiểm tra bằng `--no-update-check`. Dùng bản mirror của registry với `CLAUDE_UI_UPDATE_REGISTRY=https://npm.example.com`.
 - Việc kiểm tra chỉ hỏi npm số phiên bản mới nhất. Không có thông tin nào về bạn hay các phiên của bạn được gửi đi.
+- Lượt Claude bị ngắt vì claude-ui thoát (SIGTERM) hiện là **Interrupted** sau lần khởi động kế tiếp: có dấu trên thanh bên, một thanh phía trên ô prompt với **Resume** và **Dismiss**, và một thông báo liệt kê mọi phiên bị ngắt. **Resume** gửi `continue`. Lượt đã kết thúc bình thường, hoặc còn được giữ sau một sự cố, không bị đánh dấu.

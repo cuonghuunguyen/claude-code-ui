@@ -2,6 +2,35 @@
 
 All notable changes to `claude-code-ui` (npm). Versions follow [Semantic Versioning](https://semver.org/).
 
+## 1.11.0 - 2026-12-21
+
+### Added
+
+- **Assistant**: a built-in session that operates claude-ui for you. A pinned **Assistant** group in the sidebar (**+** starts a conversation), a round bubble at the bottom right (<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>A</kbd>, setting **Assistant bubble**) that opens it over any page, and an engine and model picker (Claude or OpenCode). It lists projects and sessions, reads transcripts, git status and usage, starts, steers and manages sessions, watches them and is woken when one finishes, asks or fails, changes settings, projects, worktrees, Sides, mods, MCP servers and skills, reads the built-in docs, opens a Settings page or a session for you, checks your setup, reads the daemon log and drafts a redacted GitHub issue link. It has no access to a project until you approve it (Project settings **Assistant access**, or an Approve / Deny card; per provider on OpenCode). Sessions it drives show a **from Assistant** caption, a bot badge and an **Assistant** chip; requests of watched sessions are answered in its chat; **Watching N** lists and stops its watches. It works on many sessions or projects in one call, with one card where you untick rows, and on the projects and sessions of a Side ([#726](https://github.com/cuonghuunguyen/claude-code-ui/issues/726), [#1285](https://github.com/cuonghuunguyen/claude-code-ui/issues/1285), [#1286](https://github.com/cuonghuunguyen/claude-code-ui/issues/1286), [#1288](https://github.com/cuonghuunguyen/claude-code-ui/issues/1288), [#1289](https://github.com/cuonghuunguyen/claude-code-ui/issues/1289), [#1307](https://github.com/cuonghuunguyen/claude-code-ui/issues/1307), [#1308](https://github.com/cuonghuunguyen/claude-code-ui/issues/1308)).
+- **Desktop app (experimental)**: a Tauri app that opens the UI in its own window and runs its own daemon, with Node.js bundled, when none runs. Tray, `claude-ui://` links, self-update. Installers for Linux (AppImage, `.deb`), macOS (Apple silicon, Intel) and Windows (MSI, setup) on the release `desktop-v1.10.0`. The builds are unsigned and not tested by hand on every system ([#1297](https://github.com/cuonghuunguyen/claude-code-ui/issues/1297), [#1298](https://github.com/cuonghuunguyen/claude-code-ui/issues/1298), [#1299](https://github.com/cuonghuunguyen/claude-code-ui/issues/1299), [#1300](https://github.com/cuonghuunguyen/claude-code-ui/issues/1300), [#1301](https://github.com/cuonghuunguyen/claude-code-ui/issues/1301)).
+- Thinking shows as a collapsed **Thinking** row with a preview and its duration, for Claude and OpenCode. Setting **Show thinking** (Settings › General › Timeline) ([#1311](https://github.com/cuonghuunguyen/claude-code-ui/issues/1311)).
+- OpenCode sessions open the model, variant and agent pickers, settings and panels from slash commands: `/models`, `/variants` (`/effort`), `/agents`, `/sessions`, `/connect`, `/rename`, `/timeline`, `/thinking`, `/themes`, `/help`, `/diff`, `/open`, `/terminal`, `/mcps`, `/summarize`, `/copy`, `/export`, `/status`, `/fork`, `/share`, `/unshare` and `/timestamps`. A command that is not available is greyed out with the reason ([#1310](https://github.com/cuonghuunguyen/claude-code-ui/issues/1310)).
+- OpenCode 2 model picker lists the models of providers a project defines in its `opencode.json` ([#1309](https://github.com/cuonghuunguyen/claude-code-ui/issues/1309)).
+- `claude-ui launcher install|uninstall|status [--json]` manages the launcher shortcut from the command line, without a running daemon ([#1152](https://github.com/cuonghuunguyen/claude-code-ui/issues/1152)).
+- An agent can open a terminal in the Terminal panel (`terminal_open`) and close the ones it opened (`terminal_close`) ([#1328](https://github.com/cuonghuunguyen/claude-code-ui/issues/1328)).
+- A Claude turn that a quit of claude-ui ended shows as **Interrupted** after the next start: sidebar marker, a dock above the prompt box with **Resume** and **Dismiss**, and a toast listing every interrupted session ([#1287](https://github.com/cuonghuunguyen/claude-code-ui/issues/1287)).
+- A session in a Popup window shows the side and bottom panels (Changes, Files, Git graph, Plan, Terminal, Artifacts) for that session ([#1265](https://github.com/cuonghuunguyen/claude-code-ui/issues/1265)).
+
+### Changed
+
+- An Aside opens in a Popup window by default on a screen of 768 px or wider; the floating box stays for a phone, a blocked popup and a popup window ([#1264](https://github.com/cuonghuunguyen/claude-code-ui/issues/1264)).
+- Show thinking is off by default: the timeline hides thinking rows until you turn the setting on.
+- The Files, Graph and Terminal actions of the New session tab act for its picked project ([#1278](https://github.com/cuonghuunguyen/claude-code-ui/issues/1278)).
+- Sidebar session rows mount their menus on first open: about half the DOM nodes per row, a lighter page with many sessions ([#1156](https://github.com/cuonghuunguyen/claude-code-ui/issues/1156)).
+- The first page load is lighter again: the guide tour, the Mermaid block and the zip library load on first use ([#1324](https://github.com/cuonghuunguyen/claude-code-ui/issues/1324)).
+
+### Fixed
+
+- An OpenCode Fork or subagent reply streams inside its card instead of below it ([#1261](https://github.com/cuonghuunguyen/claude-code-ui/issues/1261)).
+- The "Not compacted" reasons of Quick compact are translated, and a resend after a dropped link is not sent twice ([#1188](https://github.com/cuonghuunguyen/claude-code-ui/issues/1188)).
+- A click on a breadcrumb folder reveals and focuses it also when the Files tree shows late ([#1155](https://github.com/cuonghuunguyen/claude-code-ui/issues/1155)).
+- The create-worktree dialog puts the caret in its input on open ([#1154](https://github.com/cuonghuunguyen/claude-code-ui/issues/1154)).
+
 ## 1.10.0 - 2026-12-17
 
 ### Added

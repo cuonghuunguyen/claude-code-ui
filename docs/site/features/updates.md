@@ -34,3 +34,4 @@ The next start runs the new version.
 - A source checkout (`npm start`) does not update itself.
 - Turn the check off with `--no-update-check`. Use a registry mirror with `CLAUDE_UI_UPDATE_REGISTRY=https://npm.example.com`.
 - The check only asks npm for the latest version number. Nothing about you or your sessions is sent.
+- A Claude turn that a quit of claude-ui ended (SIGTERM) shows as **Interrupted** after the next start: a marker in the sidebar, a dock above the prompt box with **Resume** and **Dismiss**, and a notice listing every interrupted session. **Resume** sends `continue`. A turn that ended normally, or one still held after a crash, is not marked.

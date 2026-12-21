@@ -60,6 +60,10 @@ Not to be confused with the session timeline above: the **Timeline** section und
 - A row menu offers **Compare with current**, **Compare with previous**, and for Local history rows **Restore**, **Rename** and **Delete**. **Restore** first asks you to save or discard your edits.
 - Up to 50 entries and 256 KB per file are kept, in the daemon's config folder. **Settings › Files & Git › Local history** turns it off and lists **Excluded paths** (glob patterns, for example `**/dist/**`). See [Settings](../reference/settings#local-history).
 
+## Thinking {#thinking}
+
+Claude and OpenCode can think before they answer. By default the timeline hides it. Turn on **Settings › General › Timeline › Show thinking** (this browser only) and each thought shows as a collapsed **Thinking** row with a one-line preview and, when known, how long it took. The row is open while the thinking streams and closes when it ends. **Signal only** hides it too. In an OpenCode session `/thinking` flips the setting.
+
 ## Good to know
 
 - **Signal only** applies to every session in this browser. Your prompts, Claude's text, errors and requests waiting for you always stay visible.
