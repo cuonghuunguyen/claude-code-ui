@@ -3,15 +3,15 @@ import type { Part } from "@claude-ui/protocol";
 
 export type ThinkingMode = "show" | "hide";
 
-/** Key of the preference; "hide" when hidden, absent when shown (the default). GH-1310's `/thinking` flips it with `toggleThinking`. */
+/** Key of the preference; "show" when shown, absent when hidden (the default). GH-1310's `/thinking` flips it with `toggleThinking`. */
 export const THINKING_KEY = "claude-ui.thinking";
 const listeners = new Set<() => void>();
 // Storage blocked: the choice lasts while the page is open.
-let memory: ThinkingMode = "show";
+let memory: ThinkingMode = "hide";
 
 export function loadThinking(): ThinkingMode {
   try {
-    return localStorage.getItem(THINKING_KEY) === "hide" ? "hide" : "show";
+    return localStorage.getItem(THINKING_KEY) === "show" ? "show" : "hide";
   } catch {
     return memory;
   }
@@ -20,7 +20,7 @@ export function loadThinking(): ThinkingMode {
 export function saveThinking(mode: ThinkingMode) {
   memory = mode;
   try {
-    if (mode === "hide") localStorage.setItem(THINKING_KEY, "hide");
+    if (mode === "show") localStorage.setItem(THINKING_KEY, "show");
     else localStorage.removeItem(THINKING_KEY);
   } catch {
     // See `memory`.

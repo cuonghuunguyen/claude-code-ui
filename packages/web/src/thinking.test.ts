@@ -6,20 +6,20 @@ import { endsInLiveThinking, loadThinking, saveThinking, subscribeThinking, THIN
 beforeEach(() => localStorage.clear());
 
 describe("Show thinking preference", () => {
-  it("shows by default; hide saves claude-ui.thinking=hide and notifies; toggleThinking flips and returns the mode", () => {
-    expect(loadThinking()).toBe("show");
+  it("hides by default; show saves claude-ui.thinking=show and notifies; toggleThinking flips and returns the mode", () => {
+    expect(loadThinking()).toBe("hide");
     const listener = vi.fn();
     const off = subscribeThinking(listener);
-    saveThinking("hide");
-    expect(localStorage.getItem(THINKING_KEY)).toBe("hide");
+    saveThinking("show");
+    expect(localStorage.getItem(THINKING_KEY)).toBe("show");
     expect(listener).toHaveBeenCalledTimes(1);
-    expect(toggleThinking()).toBe("show");
-    expect(localStorage.getItem(THINKING_KEY)).toBeNull();
     expect(toggleThinking()).toBe("hide");
-    expect(loadThinking()).toBe("hide");
+    expect(localStorage.getItem(THINKING_KEY)).toBeNull();
+    expect(toggleThinking()).toBe("show");
+    expect(loadThinking()).toBe("show");
     expect(listener).toHaveBeenCalledTimes(3);
     off();
-    saveThinking("show");
+    saveThinking("hide");
     expect(listener).toHaveBeenCalledTimes(3);
   });
 });
