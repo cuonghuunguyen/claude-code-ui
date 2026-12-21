@@ -1,6 +1,7 @@
 <script lang="ts">
   import { HANDOFF_TAG } from "@claude-ui/protocol";
   import ArrowRightLeft from "@lucide/svelte/icons/arrow-right-left";
+  import { displayTitle } from "@web/sessions.ts";
   import { QuickCompactSourceContext } from "@/lib/context";
   import { t } from "@/lib/runes/i18n.svelte";
 
@@ -9,7 +10,7 @@
   const source = QuickCompactSourceContext.get();
   const id = $derived(HANDOFF_TAG.exec(text.split("\n")[0] ?? "")?.[1]);
   const to = $derived(id ? source?.link?.(sessionId, id) : undefined);
-  const target = $derived(to ? (source?.title(to.sessionId) ?? to.title ?? t("app.continue.onUntitled")) : undefined);
+  const target = $derived(to ? displayTitle(source?.title(to.sessionId) ?? to.title ?? t("app.continue.onUntitled")) : undefined);
 </script>
 
 <div class="my-3 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border bg-card px-3 py-2 text-card-foreground text-sm" data-testid="handoff-row">

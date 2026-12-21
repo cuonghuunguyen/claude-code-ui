@@ -37,6 +37,12 @@ it("the handoff row shows Continued on with the target and opens it, or says Not
   expect(open).toHaveBeenCalledWith("new");
   unmount(app!);
   document.body.innerHTML = "";
+  // The target's title is its first prompt until one is made: the marker line is not shown.
+  render({ text: tag, row: true, source: { open, title: () => "[claude-ui continued] source=abc side=ssh:box ## Goal Ship it", link: () => link } });
+  expect(q("continued-on")!.textContent).toContain("Continued on SSH: box in Continued: Goal Ship it");
+  expect(q("continued-on")!.textContent).not.toContain("[claude-ui continued]");
+  unmount(app!);
+  document.body.innerHTML = "";
   render({ text: tag, row: true, source: { open, title: () => undefined } });
   expect(q("handoff-not-sent")).not.toBeNull();
 });

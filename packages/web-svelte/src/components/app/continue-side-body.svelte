@@ -12,6 +12,7 @@
   import { Button } from "@/components/ui/button";
   import { DialogBackdrop, DialogDescription, DialogPopup, DialogPortal, DialogTitle } from "@/components/ui/dialog";
   import { t } from "@/lib/runes/i18n.svelte";
+  import { MODE_LABEL } from "@/composer/toolbar-mode-label.ts";
   import { useApp } from "@/shell/app-context.ts";
   import CheckIcon from "@lucide/svelte/icons/check";
   import CircleIcon from "@lucide/svelte/icons/circle";
@@ -332,7 +333,7 @@
                 <select class={SELECT} value={model} onchange={(e) => pick({ model: e.currentTarget.value })}>{#each models as m (m.value)}<option value={m.value}>{m.displayName ?? m.value}</option>{/each}</select>
               </label>
               <label class="flex flex-col gap-1 text-xs">{t("app.continue.mode")}
-                <select class={SELECT} value={mode} onchange={(e) => pick({ mode: e.currentTarget.value as PermissionMode })}>{#each modes as m (m)}<option value={m}>{m}</option>{/each}</select>
+                <select class={SELECT} value={mode} onchange={(e) => pick({ mode: e.currentTarget.value as PermissionMode })}>{#each modes as m (m)}<option value={m}>{t(MODE_LABEL[m].label)}</option>{/each}</select>
               </label>
             </div>
           {/if}
