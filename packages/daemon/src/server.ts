@@ -115,9 +115,10 @@ void ((w: WebSocket): Conn => w);
 /** ws maxPayload (default 100 MiB): a prompt with two images at MAX_UPLOAD_BYTES as base64, plus the JSON around them. */
 export const MAX_FRAME_BYTES = 64 * 1024 * 1024;
 
-/** Transcript restores running at once. */
 /** `daemon_hello.caps` of this build (GH-575): a Hub starts workers on a Side only when it lists remoteWorkers. */
 export const DAEMON_CAPS = ["remoteWorkers"];
+
+/** Transcript restores running at once. */
 const MAX_RESTORES = 2;
 
 /** Idle close of unheld sessions (docs/spec.md "Idle close"): the one place of the timeout and the scan interval. */

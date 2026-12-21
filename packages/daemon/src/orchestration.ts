@@ -108,6 +108,7 @@ export type WorkerEvent = {
   /**
    * stalled: ended_without_result (the CLI ended in the middle of a turn), no_start (a new turn got no CLI message), silent (running, no CLI message for the stall time),
    * idle_waiting (idle, its last turn ended while work of its own ran, that work ended and no turn followed for the stall time), closed_idle (the CLI of such a waiting worker closed without the coordinator asking; `result` is its last reply text).
+   * side_restarted, side_unreachable: only on `ended` (a worker on a Side that restarted or stayed away too long).
    * Report only: the worker is not stopped.
    */
   reason?: "ended_without_result" | "no_start" | "silent" | "idle_waiting" | "closed_idle" | "side_restarted" | "side_unreachable";
