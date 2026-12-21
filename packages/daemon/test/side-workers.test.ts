@@ -1,3 +1,4 @@
+// @module-tag user-visible
 // GH-575: a Hub's coordinator starts and drives workers that run on a Side. A real Hub daemon and a real Side daemon (in process, no WSL or
 // Docker, so it runs on Windows too) joined by createSides; the Side's CLI is a fake. No browser is connected unless a test opens one.
 import { EventEmitter } from "node:events";
