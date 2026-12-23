@@ -9,7 +9,7 @@ import { ToolError } from "../daemon-mcp.ts";
 import { gitAheadBehind, gitDiff, gitPatch, gitStatus, pinScope } from "../git.ts";
 import { ORCHESTRATION_LIMITS, waitingForUser } from "../orchestration.ts";
 import { MAX_READ, PAGE, cut, partText, replay } from "../session-text.ts";
-import { sideScopeOf } from "./side-scope.ts";
+import { sideScopeOf, type SideLists, type SideProject } from "./side-scope.ts";
 import type { AssistantTool, AssistantToolSet } from "./tools.ts";
 
 const UNKNOWN = "unknown project or session";
@@ -19,6 +19,7 @@ const MAX_FILES = 300;
 const MAX_DIFF = 20_000;
 const MAX_HITS = 20;
 const READ_TOOL = "session_read";
+const SEARCH_TIMEOUT_MS = 20_000;
 
 type Proj = { name: string; path: string; worktrees: { name: string; path: string; branch?: string }[] };
 /** `dir`: the folder access is asked about: the linked worktree, else the Project (never a subfolder). */
@@ -61,6 +62,45 @@ export const observeTools: AssistantToolSet = (deps, access) => {
     const scope: Scope | undefined = byName[0] ? { project: byName[0], dir: byName[0].path } : asPath ? m.scopeOf(arg) : undefined;
     if (!scope) throw new ToolError(UNKNOWN);
     return scope;
+  }
+
+  /** The Project of a Side that holds `cwd`: the longest Project or worktree path of that Side (a nested Project keeps its own). */
+  const sideOwner = (lists: SideLists, sideId: string, cwd: string): { project: SideProject; worktree?: string } | undefined => {
+    let best: { project: SideProject; worktree?: string; len: number } | undefined;
+    for (const q of lists.projects) {
+      if (q.sideId !== sideId) continue;
+      for (const w of q.worktrees) if (within(w.path, cwd) && (!best || w.path.length > best.len)) best = { project: q, worktree: w.name, len: w.path.length };
+      if (within(q.path, cwd) && (!best || q.path.length > best.len)) best = { project: q, len: q.path.length };
+    }
+    return best && { project: best.project, ...(best.worktree && { worktree: best.worktree }) };
+  };
+
+  /** The Project a `project` argument names, on this computer or (with `side`, or when no local Project matches) on a Side. */
+  async function targetOf(arg: string, side: string | undefined): Promise<{ local: Scope; side?: undefined } | { local?: undefined; side: SideProject; worktree?: string }> {
+    const sc = sideScopeOf(deps);
+    const want = side === undefined ? undefined : sc.sideArg(side);
+    if (want === undefined || want === "local") {
+      try {
+        return { local: projectOf(await model(), arg) };
+      } catch (e) {
+        if (want === "local" || !(e instanceof ToolError) || e.message !== UNKNOWN) throw e;
+      }
+    }
+    const lists = await sc.sideLists();
+    const asPath = arg.startsWith("/") || /^[A-Za-z]:[\\/]/.test(arg);
+    const hits = new Map<string, { project: SideProject; worktree?: string }>();
+    for (const sideId of new Set(lists.projects.map((q) => q.sideId))) {
+      if (want && want.sideId !== sideId) continue;
+      const found = asPath ? sideOwner(lists, sideId, arg.replace(/[\\/]+$/, "")) : undefined;
+      if (found) hits.set(`${sideId}\0${found.project.path}`, found);
+      if (!asPath) for (const q of lists.projects) if (q.sideId === sideId && q.name === arg) hits.set(`${sideId}\0${q.path}`, { project: q });
+    }
+    const all = [...hits.values()];
+    if (all.length > 1) throw new ToolError(`Several projects are named ${arg}: give side and path (${all.map((h) => `${h.project.side} ${h.project.path}`).join(", ")})`);
+    if (!all[0]) throw new ToolError(lists.unreachable.length ? `${UNKNOWN} (${lists.unreachable.join(", ")} did not answer: try again)` : UNKNOWN);
+    const { project, worktree } = all[0];
+    if (access.sideLevelOf(project.sideId, project.path) !== "full") throw new ToolError(`No access to ${project.name} on ${project.side}: call request_access with side "${project.side}" and wait for the user's answer.`);
+    return { side: project, ...(worktree && { worktree }) };
   }
 
   /** The folder a git tool works in: `project` (name or path) or `path` (inside a Project or its worktree); needs access. */
@@ -131,7 +171,7 @@ export const observeTools: AssistantToolSet = (deps, access) => {
           const sessions = { running: 0, needsInput: 0, idle: 0, error: 0 };
           for (const s of lists.sessions) {
             if (s.sideId !== p.sideId) continue;
-            const owner = lists.projects.filter((q) => q.sideId === p.sideId).flatMap((q) => [q.path, ...q.worktrees.map((w) => w.path)].filter((d) => within(d, s.cwd)).map((d) => ({ q, len: d.length }))).sort((x, y) => y.len - x.len)[0]?.q;
+            const owner = sideOwner(lists, p.sideId, s.cwd)?.project;
             if (owner !== p) continue;
             if (s.state === "running") sessions.running++;
             else if (s.state === "needs_input") sessions.needsInput++;
@@ -146,46 +186,67 @@ export const observeTools: AssistantToolSet = (deps, access) => {
     {
       name: "sessions_list",
       description:
-        "List sessions of the user's Projects, newest first (your own and Aside sessions are left out). `needsLook`: waiting_for_user (a permission request or question only the user answers), error, or stalled (running and silent for a long time). Only projects you have access to are listed.",
+        "List sessions of the user's Projects of this computer and of its connected Sides (WSL, Docker, SSH), newest first (your own and Aside sessions are left out). `project` (name or path) limits it to one project; `side` (a Side label from projects_list, or \"local\") to one Side and tells apart projects of one name. A session of a Side shows `side`. `needsLook`: waiting_for_user (a permission request or question only the user answers), error, or stalled (running and silent for a long time; this computer only). `unreachable` names Sides that did not answer. Only projects you have access to are listed.",
       shape: {
         project: z.string().min(1).max(500).optional(),
+        side: z.string().min(1).max(200).optional(),
         state: z.enum(["running", "needs_input", "idle", "error"]).optional(),
         limit: z.number().int().min(1).max(100).optional(),
       },
       permission: "allow",
       alwaysLoad: true,
-      run: async (ctx, a: { project?: string; state?: string; limit?: number }) => {
-        const m = await model();
-        let only: string | undefined;
-        if (a.project !== undefined) {
-          const scope = projectOf(m, a.project);
-          access.need(scope.dir, scope.project.name);
-          only = scope.project.path;
+      run: async (ctx, a: { project?: string; side?: string; state?: string; limit?: number }) => {
+        const sc = sideScopeOf(deps);
+        const want = a.side === undefined ? undefined : sc.sideArg(a.side);
+        const t = a.project === undefined ? undefined : await targetOf(a.project, a.side);
+        if (t?.local) access.need(t.local.dir, t.local.project.name);
+        const useLocal = t ? !!t.local : want === undefined || want === "local";
+        const useSide = t ? !!t.side : want !== "local";
+        type Row = { s: SessionListItem; project: string; worktree?: string; side?: string; at: number };
+        const rows: Row[] = [];
+        if (useLocal) {
+          const m = await model();
+          const only = t?.local?.project.path;
+          for (const s of m.list.sessions) {
+            const scope = visible(m, s);
+            if (scope && (only === undefined || scope.project.path === only) && (a.state === undefined || s.state === a.state)) rows.push({ s, project: scope.project.name, ...(scope.worktree && { worktree: scope.worktree }), at: s.lastActivity });
+          }
         }
-        const rows = m.list.sessions.flatMap((s) => {
-          const scope = visible(m, s);
-          return scope && (only === undefined || scope.project.path === only) && (a.state === undefined || s.state === a.state) ? [{ s, scope }] : [];
-        });
+        let unreachable: string[] = [];
+        if (useSide) {
+          const lists = await sc.sideLists();
+          unreachable = want && want !== "local" ? lists.unreachable.filter((l) => l === want.side) : lists.unreachable;
+          let added = false;
+          for (const s of lists.sessions) {
+            if ((want && want !== "local" && s.sideId !== want.sideId) || (t?.side && s.sideId !== t.side.sideId) || (a.state !== undefined && s.state !== a.state)) continue;
+            const owner = sideOwner(lists, s.sideId, s.cwd);
+            if (!owner || (t?.side && owner.project.path !== t.side.path) || access.sideLevelOf(s.sideId, owner.project.path) !== "full") continue;
+            rows.push({ s, project: owner.project.name, ...(owner.worktree && { worktree: owner.worktree }), side: s.side, at: s.lastActivity });
+            added = true;
+          }
+          if (added) rows.sort((x, y) => y.at - x.at);
+        }
         const limit = a.limit ?? 50;
         const now = Date.now();
-        const sessions = rows.slice(0, limit).map(({ s, scope }) => {
-          const needsLook = s.state === "needs_input" ? "waiting_for_user" : s.state === "error" ? "error" : stalled(s.id, s.state, now) ? "stalled" : undefined;
+        const sessions = rows.slice(0, limit).map(({ s, project, worktree, side }) => {
+          const needsLook = s.state === "needs_input" ? "waiting_for_user" : s.state === "error" ? "error" : !side && stalled(s.id, s.state, now) ? "stalled" : undefined;
           return {
             sessionId: s.id,
             title: s.title,
-            project: scope.project.name,
-            ...(scope.worktree && { worktree: scope.worktree }),
+            project,
+            ...(side && { side }),
+            ...(worktree && { worktree }),
             state: s.state,
             ...(needsLook && { needsLook }),
             lastActivity: new Date(s.lastActivity).toISOString(),
             engine: s.engine ?? "claude",
             model: s.model,
             live: s.live !== false,
-            watched: s.watchedBy === ctx.sessionId,
+            watched: !side && s.watchedBy === ctx.sessionId,
             ...(s.origin && { origin: s.origin }),
           };
         });
-        return { sessions, ...(rows.length > limit && { truncated: true }) };
+        return { sessions, ...(rows.length > limit && { truncated: true }), ...(unreachable.length && { unreachable }) };
       },
     },
     {
@@ -243,29 +304,59 @@ export const observeTools: AssistantToolSet = (deps, access) => {
     },
     {
       name: "transcripts_search",
-      description: `Search prompts and replies of past sessions of projects you have access to (case-insensitive text, at least ${MIN_SEARCH_CHARS} characters): up to ${MAX_HITS} sessions with one snippet each. \`project\` limits it to one project.`,
-      shape: { query: z.string().trim().min(MIN_SEARCH_CHARS).max(200), project: z.string().min(1).max(500).optional() },
+      description: `Search prompts and replies of past sessions of projects you have access to, on this computer and its connected Sides (case-insensitive text, at least ${MIN_SEARCH_CHARS} characters): up to ${MAX_HITS} sessions with one snippet each (\`side\` names the Side of a hit). \`project\` limits it to one project; \`side\` (a Side label, or "local") to one Side and tells apart projects of one name. \`unreachable\` names Sides that did not answer.`,
+      shape: { query: z.string().trim().min(MIN_SEARCH_CHARS).max(200), project: z.string().min(1).max(500).optional(), side: z.string().min(1).max(200).optional() },
       permission: "allow",
-      run: async (ctx, a: { query: string; project?: string }) => {
-        const m = await model();
-        let only: string | undefined;
-        if (a.project !== undefined) {
-          const scope = projectOf(m, a.project);
-          access.need(scope.dir, scope.project.name);
-          only = scope.project.path;
+      run: async (ctx, a: { query: string; project?: string; side?: string }) => {
+        const sc = sideScopeOf(deps);
+        const want = a.side === undefined ? undefined : sc.sideArg(a.side);
+        const t = a.project === undefined ? undefined : await targetOf(a.project, a.side);
+        if (t?.local) access.need(t.local.dir, t.local.project.name);
+        const useLocal = t ? !!t.local : want === undefined || want === "local";
+        const useSide = t ? !!t.side : want !== "local";
+        const hits: { sessionId: string; title: string; snippet: string; side?: string }[] = [];
+        let stopped: string | undefined;
+        if (useLocal) {
+          const m = await model();
+          const only = t?.local?.project.path;
+          const files: (SearchFile & { lastModified: number })[] = [];
+          for (const x of await deps.transcripts()) {
+            const link = deps.links.get(x.sessionId);
+            if (!x.cwd || link?.assistant || link?.ownerId) continue;
+            const scope = m.scopeOf(x.cwd);
+            if (!scope || m.levelOf(scope.dir) !== "full" || (only !== undefined && scope.project.path !== only)) continue;
+            files.push({ sessionId: x.sessionId, cwd: x.cwd, title: redact(x.summary), file: deps.transcriptFileOf(x.sessionId, x.cwd), lastModified: x.lastModified });
+          }
+          files.sort((x, y) => y.lastModified - x.lastModified);
+          const done = await searchTranscripts(files, a.query, (r) => r.hits[0] && hits.push({ sessionId: r.sessionId, title: r.title, snippet: r.hits[0].snippet }), { signal: ctx.signal ?? new AbortController().signal, limits: { sessions: MAX_HITS } });
+          if (done.stopped && done.stopped !== "sessions") stopped = done.stopped;
         }
-        const files: (SearchFile & { lastModified: number })[] = [];
-        for (const t of await deps.transcripts()) {
-          const link = deps.links.get(t.sessionId);
-          if (!t.cwd || link?.assistant || link?.ownerId) continue;
-          const scope = m.scopeOf(t.cwd);
-          if (!scope || m.levelOf(scope.dir) !== "full" || (only !== undefined && scope.project.path !== only)) continue;
-          files.push({ sessionId: t.sessionId, cwd: t.cwd, title: redact(t.summary), file: deps.transcriptFileOf(t.sessionId, t.cwd), lastModified: t.lastModified });
+        const unreachable = new Set<string>();
+        if (useSide && deps.sides && hits.length < MAX_HITS) {
+          const sides = deps.sides;
+          const lists = await sc.sideLists();
+          for (const l of want && want !== "local" ? lists.unreachable.filter((x) => x === want.side) : lists.unreachable) unreachable.add(l);
+          // Only Projects with access are asked, folder by folder (the Project and its worktrees): the Side's search takes an exact folder, so no other Project's transcript is ever read.
+          const targets = lists.projects.filter((p) => (t?.side ? p.sideId === t.side.sideId && p.path === t.side.path : !want || want === "local" || p.sideId === want.sideId) && access.sideLevelOf(p.sideId, p.path) === "full");
+          const found = await Promise.all(
+            targets.flatMap((p) =>
+              [p.path, ...p.worktrees.map((w) => w.path)].map(async (cwd) => {
+                const got: { sessionId: string; title: string; snippet: string; cwd: string }[] = [];
+                const r = await sides.call(p.sideId, { type: "sessions.search", query: a.query, cwd, reqId: "" } as never, SEARCH_TIMEOUT_MS, (m) => {
+                  if (m.type !== "sessions.search.result") return;
+                  const h = m.hits[0];
+                  // A session of a nested Project (or one the Side lists elsewhere) is not this Project's.
+                  if (h && sideOwner(lists, p.sideId, m.cwd)?.project === p) got.push({ sessionId: m.sessionId, title: redact(m.title), snippet: h.snippet, cwd: m.cwd });
+                });
+                if (r.type === "error") unreachable.add(p.side);
+                return got.map(({ sessionId, title, snippet }) => ({ sessionId, title, snippet, side: p.side }));
+              }),
+            ),
+          );
+          const seen = new Set(hits.map((h) => h.sessionId));
+          for (const h of found.flat()) if (hits.length < MAX_HITS && !seen.has(h.sessionId)) (seen.add(h.sessionId), hits.push(h));
         }
-        files.sort((x, y) => y.lastModified - x.lastModified);
-        const hits: { sessionId: string; title: string; snippet: string }[] = [];
-        const done = await searchTranscripts(files, a.query, (r) => r.hits[0] && hits.push({ sessionId: r.sessionId, title: r.title, snippet: r.hits[0].snippet }), { signal: ctx.signal ?? new AbortController().signal, limits: { sessions: MAX_HITS } });
-        return { hits, ...(done.stopped && done.stopped !== "sessions" && { stopped: done.stopped }) };
+        return { hits, ...(stopped && { stopped }), ...(unreachable.size && { unreachable: [...unreachable] }) };
       },
     },
     {

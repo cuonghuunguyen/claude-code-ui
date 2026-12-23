@@ -1177,7 +1177,7 @@ describe("a side that crashes while starting (GH-263; a ready side that drops is
 });
 
 /** A side that speaks the frame protocol by hand: `answer` returns the result of each request. */
-function scriptedSide(answer: (m: { type: string }) => unknown): SideProcess {
+function scriptedSide(answer: (m: { type: string }) => unknown, streamed: (m: { type: string }) => object[] = () => []): SideProcess {
   const stdin = new PassThrough();
   const stdout = new PassThrough();
   const exit = new EventEmitter();
@@ -1188,6 +1188,7 @@ function scriptedSide(answer: (m: { type: string }) => unknown): SideProcess {
     buf = parts.pop()!;
     for (const line of parts) {
       const f = JSON.parse(line) as { c: number; m?: { type: string; reqId: string } };
+      if (f.m) for (const x of streamed(f.m)) stdout.write(JSON.stringify({ c: f.c, m: { ...x, reqId: f.m.reqId } }) + "\n");
       if (f.m) stdout.write(JSON.stringify({ c: f.c, m: { type: "reply", reqId: f.m.reqId, result: answer(f.m) } }) + "\n");
     }
   });
@@ -1209,6 +1210,21 @@ describe("call", () => {
     await s.refresh();
     await s.start("wsl:Ubuntu");
     expect(await s.call("wsl:Ubuntu", { type: "session.list", reqId: "r" } as never)).toEqual({ type: "reply", reqId: "r", result });
+  });
+
+  it("a streaming request hands each streamed message to onStream and resolves with the reply; without onStream the first one answers (GH-1350)", { tags: ["regression"] }, async () => {
+    const hit = { type: "sessions.search.result", sessionId: "a", cwd: "/y", title: "t", hits: [] };
+    const make = async () => {
+      const s = createSides({ targets: [wslSide("Ubuntu")], discoverMs: 0, discover: async () => [], spawn: () => scriptedSide(() => ({ scannedFiles: 2 }), () => [hit, { ...hit, sessionId: "b" }]) });
+      await s.refresh();
+      await s.start("wsl:Ubuntu");
+      return s;
+    };
+    const got: string[] = [];
+    const r = await (await make()).call("wsl:Ubuntu", { type: "sessions.search", query: "q", reqId: "r" } as never, 1000, (m) => got.push(`${(m as { sessionId: string }).sessionId}@${(m as { reqId: string }).reqId}`));
+    expect(got).toEqual(["a@r", "b@r"]);
+    expect(r).toEqual({ type: "reply", reqId: "r", result: { scannedFiles: 2 } });
+    expect(await (await make()).call("wsl:Ubuntu", { type: "sessions.search", query: "q", reqId: "r" } as never)).toMatchObject({ type: "sessions.search.result", sessionId: "a" });
   });
 
   it("a side that is not ready answers side_not_ready; one that stays silent answers side_timeout", async () => {
