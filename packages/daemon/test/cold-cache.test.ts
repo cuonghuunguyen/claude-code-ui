@@ -1,6 +1,6 @@
 // @module-tag user-visible
 import { describe, expect, it, vi } from "vitest";
-import { coldDecide, coldOffer, type ColdBase, type ColdFacts } from "../src/cold-cache.ts";
+import { coldDecide, coldOffer, skipsColdCheck, type ColdBase, type ColdFacts } from "../src/cold-cache.ts";
 
 const HOUR = 3_600_000;
 const now = 10 * HOUR;
@@ -64,5 +64,14 @@ describe("coldDecide", () => {
   });
   it("no Engine info: not in place", async () => {
     expect(await coldDecide(base, async () => undefined, now, false, undefined)).toEqual({ no: "not in place" });
+  });
+});
+
+describe("skipsColdCheck", { tags: ["regression"] }, () => {
+  it.each(["/compact", "/compact keep the API notes", " /clear", "/summarize", "/model opus", "/undo"])("skipped: %s", (text) => {
+    expect(skipsColdCheck(text)).toBe(true);
+  });
+  it.each(["fix the bug", "/my-skill run", "/compactor", "please /compact", "/review-pr 12"])("checked: %s", (text) => {
+    expect(skipsColdCheck(text)).toBe(false);
   });
 });

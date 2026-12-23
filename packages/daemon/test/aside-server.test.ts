@@ -237,6 +237,20 @@ describe("session.prompt cold cache (docs/spec.md \"Quick compact\" › \"Cold c
     expect(rowsOf(file).some((x) => x.isCompactSummary)).toBe(false);
   });
 
+  it("Always: /compact is sent as is, no Quick compact first", { tags: ["regression"] }, async () => {
+    const { t, file } = await coldSession();
+    const r = await t.request({ type: "session.prompt", sessionId: OWNER, text: "/compact", cold: "check" });
+    expect((r as { result: object }).result).not.toHaveProperty("compacted");
+    await until(() => sent("/compact"));
+    expect(rowsOf(file).some((x) => x.isCompactSummary)).toBe(false);
+  });
+
+  it("Ask: /clear gets no offer, it is sent at once", { tags: ["regression"] }, async () => {
+    const { t } = await coldSession({}, "30", "ask");
+    const r = await t.request({ type: "session.prompt", sessionId: OWNER, text: "/clear", cold: "check" });
+    expect((r as { result: object }).result).not.toHaveProperty("cold");
+  });
+
   it("a warm session, and a request without the field, are sent at once", async () => {
     const { t } = await coldSession({}, "3600000");
     expect(await t.request({ type: "session.prompt", sessionId: OWNER, text: "warm", cold: "check" })).toMatchObject({ type: "reply", result: {} });

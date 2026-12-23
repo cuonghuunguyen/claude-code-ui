@@ -57,6 +57,15 @@ export async function coldDecide(base: ColdBase, engine: () => Promise<ColdEngin
   return coldOffer({ ...rest, inPlace: canInPlace && !!e, lifetimeMs: lifetime ?? e?.lifetimeMs, window: e?.window ?? DEFAULT_WINDOW }, now, force);
 }
 
+/**
+ * Commands that compact, clear or run without the model reading the context: a Quick compact before them is wasted work
+ * (`/compact` would summarise the digest, `/clear` drops it). Custom and skill commands are not here: they expand into a prompt.
+ */
+const NO_CONTEXT_COMMANDS = new Set(["compact", "summarize", "clear", "reset", "new", "undo", "redo", "model", "cost", "context", "usage", "status", "help"]);
+
+/** The prompt is one of `NO_CONTEXT_COMMANDS` (with or without arguments): the cold-cache check is skipped. */
+export const skipsColdCheck = (text: string) => NO_CONTEXT_COMMANDS.has(/^\/([\w-]+)(?:\s|$)/.exec(text.trim())?.[1] ?? "");
+
 /** Test-only: `CLAUDE_UI_CACHE_LIFETIME_MS` replaces the lifetime of every account. */
 export const lifetimeOverride = () => Number(process.env.CLAUDE_UI_CACHE_LIFETIME_MS) || undefined;
 export const SUBSCRIPTION_CACHE_MS = 3_600_000;
