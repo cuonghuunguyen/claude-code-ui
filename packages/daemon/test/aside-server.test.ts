@@ -249,6 +249,7 @@ describe("session.prompt cold cache (docs/spec.md \"Quick compact\" › \"Cold c
     const { t } = await coldSession({}, "30", "ask");
     const r = await t.request({ type: "session.prompt", sessionId: OWNER, text: "/clear", cold: "check" });
     expect((r as { result: object }).result).not.toHaveProperty("cold");
+    await until(() => sent("/clear"));
   });
 
   it("a warm session, and a request without the field, are sent at once", async () => {
