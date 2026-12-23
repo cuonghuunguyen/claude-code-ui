@@ -10,7 +10,7 @@ import type { DaemonContext } from "./daemon-context.ts";
 import type { Area, Connection, Handlers, Msg, Respond } from "./dispatch.ts";
 import type { ArtifactAsset } from "./artifact-preview.ts";
 import { checkCarry, checkPoint, newPoint, openOf, pointFrame, total as discussionsTotal } from "./discussions.ts";
-import { coldDecide, type ColdBase, type ColdOffer } from "./cold-cache.ts";
+import { coldDecide, skipsColdCheck, type ColdBase, type ColdOffer } from "./cold-cache.ts";
 import { checkSet, find as findMark, total as marksTotal, upsert as upsertMark } from "./back-marks.ts";
 import { transcriptFile } from "./claude-catalogue.ts";
 import { searchTranscripts } from "./content-search.ts";
@@ -323,7 +323,8 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     let compact = false;
     let refused: string | undefined;
     let offer: ColdOffer | undefined;
-    if (cold === "compact" || (cold === "check" && appSettings.get().sessions.coldCacheCompact !== "never")) {
+    // A command that compacts, clears or never reads the context gains nothing from a compact first (GH-1345).
+    if (!skipsColdCheck(msg.text) && (cold === "compact" || (cold === "check" && appSettings.get().sessions.coldCacheCompact !== "never"))) {
       const d = await coldDecide(coldBase(s), () => catalogues.ownerOf(s.id, s)?.coldCache?.(s) ?? Promise.resolve(undefined), clock(), cold === "compact");
       // The user asked for the compact but it cannot run now: the prompt goes out and says why.
       if ("no" in d) refused = cold === "compact" ? d.no : undefined;
