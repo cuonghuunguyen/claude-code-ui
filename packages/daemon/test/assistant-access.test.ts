@@ -225,19 +225,25 @@ describe("request_access", () => {
 describe("Side projects", () => {
   const BOX = "ssh:box";
   const row = (id: string, cwd: string) => ({ id, cwd, state: "idle", title: "t", lastActivity: 0, engine: "claude", model: "x", archived: false });
-  function world(local: string[] = []) {
+  function world(local: string[] = [], listed: { projects: string[]; sessions: ReturnType<typeof row>[] } = { projects: ["/srv/app"], sessions: [row("s1", "/srv/app")] }) {
     const { appSettings, access, provider } = setup();
     const emitted: Part[] = [];
     const prompts: string[] = [];
     let fs: (path: string) => unknown | Promise<unknown> = () => ({ type: "reply", result: {} });
     let other: unknown = { type: "error", code: "side_timeout", message: "x" };
-    const calls: { id: string; type: string; path?: string }[] = [];
+    const calls: { id: string; type: string; path?: string; cwd?: string }[] = [];
+    // `sessions.search` of a Side: the streamed hits per folder (`cwd`), then the reply.
+    let found: Record<string, { sessionId: string; cwd: string; title: string; snippet: string }[]> = {};
     const sides = {
       list: () => [{ id: LOCAL_SIDE, label: "Linux", state: "ready" }, { id: BOX, label: "SSH: box", state: "ready" }, { id: "ssh:other", label: "SSH: other", state: "ready" }, { id: "ssh:off", label: "SSH: off", state: "off" }],
-      call: async (id: string, m: { type: string; reqId: string; path?: string }) => {
-        calls.push({ id, type: m.type, path: m.path });
+      call: async (id: string, m: { type: string; reqId: string; path?: string; cwd?: string }, _ms?: number, onStream?: (m: unknown) => void) => {
+        calls.push({ id, type: m.type, path: m.path, cwd: m.cwd });
         if (id === "ssh:other") return other;
-        if (m.type === "session.list") return { type: "reply", reqId: m.reqId, result: { projects: ["/srv/app"], sessions: [row("s1", "/srv/app")], recentProjects: [], worktrees: {} } };
+        if (m.type === "session.list") return { type: "reply", reqId: m.reqId, result: { projects: listed.projects, sessions: listed.sessions, recentProjects: [], worktrees: {} } };
+        if (m.type === "sessions.search") {
+          for (const h of found[m.cwd!] ?? []) onStream?.({ type: "sessions.search.result", reqId: m.reqId, sessionId: h.sessionId, cwd: h.cwd, title: h.title, hits: [{ messageId: "m", role: "user", snippet: h.snippet }] });
+          return { type: "reply", reqId: m.reqId, result: { scannedFiles: 1, scannedBytes: 1, ms: 1 } };
+        }
         return { reqId: m.reqId, ...((await fs(m.path!)) as object) };
       },
     };
@@ -248,6 +254,7 @@ describe("Side projects", () => {
       find: async () => undefined,
       list: async () => ({ projects: local, sessions: [], worktrees: {} }),
       links: { get: () => undefined },
+      transcripts: async () => [],
       real: (p: string) => p, sideOf: () => undefined,
       broadcastSettings: vi.fn(),
       sendPrompt: async (_s: unknown, text: string) => (prompts.push(text), undefined),
@@ -255,7 +262,7 @@ describe("Side projects", () => {
     const call = (tools: ReturnType<typeof observeTools>, name: string, args: object) => tools.find((t) => t.name === name)!.run({ sessionId: "assistant-1", cwd: ASSISTANT }, args);
     const ask = (args: object) => call(accessTools(deps, access), "request_access", { reason: "look", ...args }) as Promise<{ requestId: string }>;
     const settle = (id: string, approve: boolean, items?: string[]) => requestsOf(deps, access).settle("assistant-1", id, approve, items);
-    return { appSettings, provider, emitted, prompts, ask, settle, calls, setFs: (f: typeof fs) => (fs = f), setOther: (o: unknown) => (other = o), projectsList: () => call(observeTools(deps, access), "projects_list", {}) as Promise<{ projects: object[]; unreachable?: string[] }> };
+    return { appSettings, provider, emitted, prompts, ask, settle, calls, setFs: (f: typeof fs) => (fs = f), setOther: (o: unknown) => (other = o), setFound: (f: typeof found) => (found = f), observe: (name: string, args: object = {}) => call(observeTools(deps, access), name, args) as Promise<any>, projectsList: () => call(observeTools(deps, access), "projects_list", {}) as Promise<{ projects: object[]; unreachable?: string[] }> };
   }
 
   it("projects_list shows a connected Side's project with its side; with access it counts the sessions; a Side that does not answer is named", async () => {
@@ -264,6 +271,72 @@ describe("Side projects", () => {
     w.appSettings.setProject(BOX, "/srv/app", { assistantAccess: "full" });
     expect((await w.projectsList()).projects).toEqual([{ project: "app", path: "/srv/app", side: "SSH: box", access: true, worktrees: [], sessions: { running: 0, needsInput: 0, idle: 1 } }]);
     expect(w.calls.some((c) => c.id === "ssh:off")).toBe(false);
+  });
+
+  describe("sessions_list and transcripts_search over Side projects (GH-1350)", { tags: ["regression"] }, () => {
+    const at = (ms: number) => ({ lastActivity: ms });
+    const sessions = [
+      { ...row("s-old", "/srv/app"), ...at(1_000), state: "running" },
+      { ...row("s-new", "/srv/app/.claude/worktrees/feat"), ...at(3_000) },
+      { ...row("s-nested", "/srv/app/lib"), ...at(2_000) },
+      { ...row("s-other", "/srv/other"), ...at(4_000) },
+      { ...row("s-sub", "/srv/app/packages/web"), ...at(500) },
+    ];
+    const listed = { projects: ["/srv/app", "/srv/app/lib", "/srv/other"], sessions };
+    const ids = (r: { sessions: { sessionId: string }[] }) => r.sessions.map((s) => s.sessionId);
+
+    it("lists the sessions projects_list counts: by name with side, by path, unfiltered; newest first with the Side label", async () => {
+      const w = world([], listed);
+      w.appSettings.setProject(BOX, "/srv/app", { assistantAccess: "full" });
+      w.appSettings.setProject(BOX, "/srv/app/lib", { assistantAccess: "full" });
+      const byName = await w.observe("sessions_list", { project: "app", side: "SSH: box" });
+      expect(ids(byName)).toEqual(["s-new", "s-old", "s-sub"]);
+      expect(byName.sessions[0]).toMatchObject({ project: "app", side: "SSH: box", state: "idle", lastActivity: "1970-01-01T00:00:03.000Z" });
+      expect(byName.unreachable).toBeUndefined();
+      expect(ids(await w.observe("sessions_list", { project: "/srv/app" }))).toEqual(["s-new", "s-old", "s-sub"]);
+      expect(ids(await w.observe("sessions_list", { project: "/srv/app/.claude/worktrees/feat" }))).toEqual(["s-new", "s-old", "s-sub"]);
+      const all = await w.observe("sessions_list", {});
+      expect(ids(all)).toEqual(["s-new", "s-nested", "s-old", "s-sub"]);
+      expect(all.unreachable).toEqual(["SSH: other"]);
+      expect(ids(await w.observe("sessions_list", { state: "running" }))).toEqual(["s-old"]);
+      expect(ids(await w.observe("sessions_list", { side: "local" }))).toEqual([]);
+      expect(ids(await w.observe("sessions_list", { limit: 1 }))).toEqual(["s-new"]);
+    });
+
+    it("a name that is on this computer and on a Side, or on two Sides, is ambiguous like request_access; a path or side resolves it", async () => {
+      const w = world(["/home/u/app"], listed);
+      w.appSettings.setProject(BOX, "/srv/app", { assistantAccess: "full" });
+      for (const tool of ["sessions_list", "transcripts_search"]) await expect(w.observe(tool, { query: "ticket", project: "app" })).rejects.toThrow("Several projects are named app: give side and path (this computer /home/u/app, SSH: box /srv/app)");
+      expect(ids(await w.observe("sessions_list", { project: "app", side: "SSH: box" }))).toEqual(["s-new", "s-old", "s-sub"]);
+      expect(ids(await w.observe("sessions_list", { project: "/srv/app" }))).toEqual(["s-new", "s-old", "s-sub"]);
+    });
+
+    it("a Side project without access is not listed and a project argument naming it asks for request_access with the side", async () => {
+      const w = world([], listed);
+      w.appSettings.setProject(BOX, "/srv/app", { assistantAccess: "full" });
+      expect(ids(await w.observe("sessions_list", {}))).toEqual(["s-new", "s-old", "s-sub"]);
+      await expect(w.observe("sessions_list", { project: "other", side: "SSH: box" })).rejects.toThrow('No access to other on SSH: box: call request_access with side "SSH: box"');
+      await expect(w.observe("sessions_list", { project: "nope", side: "SSH: box" })).rejects.toThrow("unknown project or session");
+    });
+
+    it("transcripts_search returns the hits of Side projects with access (folder by folder, redacted title, side named); a Project without access is never searched", async () => {
+      const w = world([], listed);
+      w.appSettings.setProject(BOX, "/srv/app", { assistantAccess: "full" });
+      w.setFound({
+        "/srv/app": [{ sessionId: "s-old", cwd: "/srv/app", title: "ticket one", snippet: "the ticket" }, { sessionId: "s-nested", cwd: "/srv/app/lib", title: "not mine", snippet: "ticket" }],
+        "/srv/app/.claude/worktrees/feat": [],
+        "/srv/app/packages/web": [{ sessionId: "s-sub", cwd: "/srv/app/packages/web", title: "sub", snippet: "ticket in a subfolder" }],
+        "/srv/other": [{ sessionId: "s-other", cwd: "/srv/other", title: "secret", snippet: "ticket" }],
+      });
+      const r = await w.observe("transcripts_search", { query: "ticket" });
+      expect(r.hits).toEqual([
+        { sessionId: "s-old", title: "ticket one", snippet: "the ticket", side: "SSH: box" },
+        { sessionId: "s-sub", title: "sub", snippet: "ticket in a subfolder", side: "SSH: box" },
+      ]);
+      expect(w.calls.filter((c) => c.type === "sessions.search").map((c) => c.cwd).sort()).toEqual(["/srv/app", "/srv/app/.claude/worktrees/feat", "/srv/app/packages/web"]);
+      expect((await w.observe("transcripts_search", { query: "ticket", project: "app", side: "SSH: box" })).hits.map((h: { sessionId: string }) => h.sessionId)).toEqual(["s-old", "s-sub"]);
+      await expect(w.observe("transcripts_search", { query: "ticket", project: "other", side: "SSH: box" })).rejects.toThrow("call request_access");
+    });
   });
 
   it("request_access names the Side on the card; Approve stores full under the Side and tells the Assistant; Deny stores nothing", async () => {
