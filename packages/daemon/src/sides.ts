@@ -1328,7 +1328,7 @@ export function createSides(opts: {
     posixLocal: !!opts.posixLocal,
     open,
     /** One request to a ready Side on its own short connection (the Assistant's cross-side tools): its reply or error; `side_not_ready` when it is not ready, `side_timeout` after `timeoutMs`. Never rejects. `onStream`: a request that streams (`sessions.search`) hands each streamed message to it and resolves with the reply or error; without it the first streamed message resolves the call. */
-    call(id: string, msg: ClientMessage, timeoutMs = LOOKUP_TIMEOUT_MS, onStream?: (m: ServerMessage) => void): Promise<ServerMessage> {
+    call(id: string, msg: ClientMessage, timeoutMs = LOOKUP_TIMEOUT_MS, onStream?: (m: ServerMessage) => void, signal?: AbortSignal): Promise<ServerMessage> {
       const label = sides.get(id)?.label ?? id;
       const fail = (code: string, message: string): ServerMessage => ({ type: "error", reqId: msg.reqId, code, message }) as ServerMessage;
       const reqId = `hub-call:${++nextCall}`;
@@ -1348,6 +1348,9 @@ export function createSides(opts: {
         if (!conn) return resolve(fail("side_not_ready", `${label} is not running`));
         timer = setTimeout(() => done(fail("side_timeout", `${label} did not answer in ${timeoutMs} ms`)), timeoutMs);
         conn.send({ ...msg, reqId } as ClientMessage);
+        // An aborted caller closes the connection (the Side stops its scan).
+        if (signal?.aborted) done(fail("aborted", "aborted"));
+        else signal?.addEventListener("abort", () => done(fail("aborted", "aborted")), { once: true });
       });
     },
     learn,

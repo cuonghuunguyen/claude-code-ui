@@ -280,6 +280,7 @@ describe("Side projects", () => {
       { ...row("s-new", "/srv/app/.claude/worktrees/feat"), ...at(3_000) },
       { ...row("s-nested", "/srv/app/lib"), ...at(2_000) },
       { ...row("s-other", "/srv/other"), ...at(4_000) },
+      { ...row("s-sub", "/srv/app/packages/web"), ...at(500) },
     ];
     const listed = { projects: ["/srv/app", "/srv/app/lib", "/srv/other"], sessions };
     const ids = (r: { sessions: { sessionId: string }[] }) => r.sessions.map((s) => s.sessionId);
@@ -289,23 +290,31 @@ describe("Side projects", () => {
       w.appSettings.setProject(BOX, "/srv/app", { assistantAccess: "full" });
       w.appSettings.setProject(BOX, "/srv/app/lib", { assistantAccess: "full" });
       const byName = await w.observe("sessions_list", { project: "app", side: "SSH: box" });
-      expect(ids(byName)).toEqual(["s-new", "s-old"]);
+      expect(ids(byName)).toEqual(["s-new", "s-old", "s-sub"]);
       expect(byName.sessions[0]).toMatchObject({ project: "app", side: "SSH: box", state: "idle", lastActivity: "1970-01-01T00:00:03.000Z" });
       expect(byName.unreachable).toBeUndefined();
-      expect(ids(await w.observe("sessions_list", { project: "/srv/app" }))).toEqual(["s-new", "s-old"]);
-      expect(ids(await w.observe("sessions_list", { project: "/srv/app/.claude/worktrees/feat" }))).toEqual(["s-new", "s-old"]);
+      expect(ids(await w.observe("sessions_list", { project: "/srv/app" }))).toEqual(["s-new", "s-old", "s-sub"]);
+      expect(ids(await w.observe("sessions_list", { project: "/srv/app/.claude/worktrees/feat" }))).toEqual(["s-new", "s-old", "s-sub"]);
       const all = await w.observe("sessions_list", {});
-      expect(ids(all)).toEqual(["s-new", "s-nested", "s-old"]);
+      expect(ids(all)).toEqual(["s-new", "s-nested", "s-old", "s-sub"]);
       expect(all.unreachable).toEqual(["SSH: other"]);
       expect(ids(await w.observe("sessions_list", { state: "running" }))).toEqual(["s-old"]);
       expect(ids(await w.observe("sessions_list", { side: "local" }))).toEqual([]);
       expect(ids(await w.observe("sessions_list", { limit: 1 }))).toEqual(["s-new"]);
     });
 
+    it("a name that is on this computer and on a Side, or on two Sides, is ambiguous like request_access; a path or side resolves it", async () => {
+      const w = world(["/home/u/app"], listed);
+      w.appSettings.setProject(BOX, "/srv/app", { assistantAccess: "full" });
+      for (const tool of ["sessions_list", "transcripts_search"]) await expect(w.observe(tool, { query: "ticket", project: "app" })).rejects.toThrow("Several projects are named app: give side and path (this computer /home/u/app, SSH: box /srv/app)");
+      expect(ids(await w.observe("sessions_list", { project: "app", side: "SSH: box" }))).toEqual(["s-new", "s-old", "s-sub"]);
+      expect(ids(await w.observe("sessions_list", { project: "/srv/app" }))).toEqual(["s-new", "s-old", "s-sub"]);
+    });
+
     it("a Side project without access is not listed and a project argument naming it asks for request_access with the side", async () => {
       const w = world([], listed);
       w.appSettings.setProject(BOX, "/srv/app", { assistantAccess: "full" });
-      expect(ids(await w.observe("sessions_list", {}))).toEqual(["s-new", "s-old"]);
+      expect(ids(await w.observe("sessions_list", {}))).toEqual(["s-new", "s-old", "s-sub"]);
       await expect(w.observe("sessions_list", { project: "other", side: "SSH: box" })).rejects.toThrow('No access to other on SSH: box: call request_access with side "SSH: box"');
       await expect(w.observe("sessions_list", { project: "nope", side: "SSH: box" })).rejects.toThrow("unknown project or session");
     });
@@ -316,12 +325,16 @@ describe("Side projects", () => {
       w.setFound({
         "/srv/app": [{ sessionId: "s-old", cwd: "/srv/app", title: "ticket one", snippet: "the ticket" }, { sessionId: "s-nested", cwd: "/srv/app/lib", title: "not mine", snippet: "ticket" }],
         "/srv/app/.claude/worktrees/feat": [],
+        "/srv/app/packages/web": [{ sessionId: "s-sub", cwd: "/srv/app/packages/web", title: "sub", snippet: "ticket in a subfolder" }],
         "/srv/other": [{ sessionId: "s-other", cwd: "/srv/other", title: "secret", snippet: "ticket" }],
       });
       const r = await w.observe("transcripts_search", { query: "ticket" });
-      expect(r.hits).toEqual([{ sessionId: "s-old", title: "ticket one", snippet: "the ticket", side: "SSH: box" }]);
-      expect(w.calls.filter((c) => c.type === "sessions.search").map((c) => c.cwd)).toEqual(["/srv/app"]);
-      expect((await w.observe("transcripts_search", { query: "ticket", project: "app", side: "SSH: box" })).hits.map((h: { sessionId: string }) => h.sessionId)).toEqual(["s-old"]);
+      expect(r.hits).toEqual([
+        { sessionId: "s-old", title: "ticket one", snippet: "the ticket", side: "SSH: box" },
+        { sessionId: "s-sub", title: "sub", snippet: "ticket in a subfolder", side: "SSH: box" },
+      ]);
+      expect(w.calls.filter((c) => c.type === "sessions.search").map((c) => c.cwd).sort()).toEqual(["/srv/app", "/srv/app/.claude/worktrees/feat", "/srv/app/packages/web"]);
+      expect((await w.observe("transcripts_search", { query: "ticket", project: "app", side: "SSH: box" })).hits.map((h: { sessionId: string }) => h.sessionId)).toEqual(["s-old", "s-sub"]);
       await expect(w.observe("transcripts_search", { query: "ticket", project: "other", side: "SSH: box" })).rejects.toThrow("call request_access");
     });
   });

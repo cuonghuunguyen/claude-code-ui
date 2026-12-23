@@ -20,6 +20,7 @@ const MAX_DIFF = 20_000;
 const MAX_HITS = 20;
 const READ_TOOL = "session_read";
 const SEARCH_TIMEOUT_MS = 20_000;
+const SEARCH_PARALLEL = 4;
 
 type Proj = { name: string; path: string; worktrees: { name: string; path: string; branch?: string }[] };
 /** `dir`: the folder access is asked about: the linked worktree, else the Project (never a subfolder). */
@@ -79,22 +80,27 @@ export const observeTools: AssistantToolSet = (deps, access) => {
   async function targetOf(arg: string, side: string | undefined): Promise<{ local: Scope; side?: undefined } | { local?: undefined; side: SideProject; worktree?: string }> {
     const sc = sideScopeOf(deps);
     const want = side === undefined ? undefined : sc.sideArg(side);
+    const asPath = arg.startsWith("/") || /^[A-Za-z]:[\\/]/.test(arg);
+    let local: Scope | undefined;
     if (want === undefined || want === "local") {
       try {
-        return { local: projectOf(await model(), arg) };
+        local = projectOf(await model(), arg);
       } catch (e) {
         if (want === "local" || !(e instanceof ToolError) || e.message !== UNKNOWN) throw e;
       }
     }
+    // A path names one folder: this computer wins. A name can be on this computer and on Sides: the same rule as request_access.
+    if (local && (want === "local" || asPath)) return { local };
     const lists = await sc.sideLists();
-    const asPath = arg.startsWith("/") || /^[A-Za-z]:[\\/]/.test(arg);
     const hits = new Map<string, { project: SideProject; worktree?: string }>();
     for (const sideId of new Set(lists.projects.map((q) => q.sideId))) {
-      if (want && want.sideId !== sideId) continue;
+      if (want && want !== "local" && want.sideId !== sideId) continue;
       const found = asPath ? sideOwner(lists, sideId, arg.replace(/[\\/]+$/, "")) : undefined;
       if (found) hits.set(`${sideId}\0${found.project.path}`, found);
       if (!asPath) for (const q of lists.projects) if (q.sideId === sideId && q.name === arg) hits.set(`${sideId}\0${q.path}`, { project: q });
     }
+    if (local && hits.size) throw new ToolError(`Several projects are named ${arg}: give side and path (this computer ${local.project.path}, ${[...hits.values()].map((h) => `${h.project.side} ${h.project.path}`).join(", ")})`);
+    if (local) return { local };
     const all = [...hits.values()];
     if (all.length > 1) throw new ToolError(`Several projects are named ${arg}: give side and path (${all.map((h) => `${h.project.side} ${h.project.path}`).join(", ")})`);
     if (!all[0]) throw new ToolError(lists.unreachable.length ? `${UNKNOWN} (${lists.unreachable.join(", ")} did not answer: try again)` : UNKNOWN);
@@ -338,23 +344,32 @@ export const observeTools: AssistantToolSet = (deps, access) => {
           for (const l of want && want !== "local" ? lists.unreachable.filter((x) => x === want.side) : lists.unreachable) unreachable.add(l);
           // Only Projects with access are asked, folder by folder (the Project and its worktrees): the Side's search takes an exact folder, so no other Project's transcript is ever read.
           const targets = lists.projects.filter((p) => (t?.side ? p.sideId === t.side.sideId && p.path === t.side.path : !want || want === "local" || p.sideId === want.sideId) && access.sideLevelOf(p.sideId, p.path) === "full");
-          const found = await Promise.all(
-            targets.flatMap((p) =>
-              [p.path, ...p.worktrees.map((w) => w.path)].map(async (cwd) => {
-                const got: { sessionId: string; title: string; snippet: string; cwd: string }[] = [];
-                const r = await sides.call(p.sideId, { type: "sessions.search", query: a.query, cwd, reqId: "" } as never, SEARCH_TIMEOUT_MS, (m) => {
-                  if (m.type !== "sessions.search.result") return;
-                  const h = m.hits[0];
-                  // A session of a nested Project (or one the Side lists elsewhere) is not this Project's.
-                  if (h && sideOwner(lists, p.sideId, m.cwd)?.project === p) got.push({ sessionId: m.sessionId, title: redact(m.title), snippet: h.snippet, cwd: m.cwd });
-                });
-                if (r.type === "error") unreachable.add(p.side);
-                return got.map(({ sessionId, title, snippet }) => ({ sessionId, title, snippet, side: p.side }));
-              }),
-            ),
-          );
-          const seen = new Set(hits.map((h) => h.sessionId));
-          for (const h of found.flat()) if (hits.length < MAX_HITS && !seen.has(h.sessionId)) (seen.add(h.sessionId), hits.push(h));
+          // Folders: the Project, its worktrees and each distinct cwd of its sessions (a subfolder): exact folders, never another Project's.
+          const jobs = targets.flatMap((p) => {
+            const dirs = new Set([p.path, ...p.worktrees.map((w) => w.path), ...lists.sessions.filter((x) => x.sideId === p.sideId && sideOwner(lists, p.sideId, x.cwd)?.project === p).map((x) => x.cwd)]);
+            return [...dirs].map((cwd) => ({ p, cwd }));
+          });
+          const found: { sessionId: string; title: string; snippet: string; side: string; at: number }[] = [];
+          const seenIds = new Set<string>();
+          const at = new Map(lists.sessions.map((x) => [`${x.sideId}\0${x.id}`, x.lastActivity]));
+          let next = 0;
+          const worker = async () => {
+            while (next < jobs.length && found.length < MAX_HITS && !ctx.signal?.aborted) {
+              const { p, cwd } = jobs[next++]!;
+              const r = await sides.call(p.sideId, { type: "sessions.search", query: a.query, cwd, reqId: "" } as never, SEARCH_TIMEOUT_MS, (m) => {
+                if (m.type !== "sessions.search.result") return;
+                const h = m.hits[0];
+                // A session of a nested Project (or one the Side lists elsewhere) is not this Project's.
+                if (h && sideOwner(lists, p.sideId, m.cwd)?.project === p && !seenIds.has(`${p.sideId}\0${m.sessionId}`)) (seenIds.add(`${p.sideId}\0${m.sessionId}`), found.push({ sessionId: m.sessionId, title: redact(m.title), snippet: h.snippet, side: p.side, at: at.get(`${p.sideId}\0${m.sessionId}`) ?? 0 }));
+              }, ctx.signal);
+              if (r.type === "error" && (r.code === "side_not_ready" || r.code === "side_timeout")) unreachable.add(p.side);
+            }
+          };
+          await Promise.all(Array.from({ length: Math.min(SEARCH_PARALLEL, jobs.length) }, worker));
+          found.sort((x, y) => y.at - x.at);
+          const room = MAX_HITS - hits.length;
+          if (found.length > room) stopped ??= "sessions";
+          for (const h of found.slice(0, room)) hits.push({ sessionId: h.sessionId, title: h.title, snippet: h.snippet, side: h.side });
         }
         return { hits, ...(stopped && { stopped }), ...(unreachable.size && { unreachable: [...unreachable] }) };
       },
