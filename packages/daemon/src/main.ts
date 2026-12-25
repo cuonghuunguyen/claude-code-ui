@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import QRCode from "qrcode";
 import { HELP, PHONE_HINT, USAGE_HINT, autoOpen, isDaemonRun, parseCli } from "./cli.ts";
 import { createSettings } from "./settings.ts";
-import { createShortcut } from "./shortcut.ts";
+import { createShortcut, OPEN_RUNNING_ENV } from "./shortcut.ts";
 import { runShortcutCommand } from "./ctl/shortcut-cmd.ts";
 import { createSecrets } from "./secrets.ts";
 import { createProjects } from "./projects.ts";
@@ -32,7 +32,7 @@ import type { DockerState, SidePhase, SideSetup } from "@claude-ui/protocol";
 import { exitOnSignal, logExit } from "./exit-log.ts";
 import { readProcessTable, watchChain, wrapperChain } from "./ancestors.ts";
 import { startServe, tailscalePreflight } from "./tailscale.ts";
-import { askUpdate, isWsl, runClient, updateLiveHub } from "./ctl/commands.ts";
+import { askUpdate, isWsl, openRunning, runClient, type ClientIo, updateLiveHub } from "./ctl/commands.ts";
 import { openApp } from "./pwa-launch.ts";
 import { pidAlive, readToken, tokenPath } from "./ctl/connect.ts";
 import { retireAttachHub } from "./ctl/retire.ts";
@@ -49,6 +49,9 @@ const startedBy = process.env.CLAUDE_UI_STARTED_BY === "attach" ? ("attach" as c
 delete process.env.CLAUDE_UI_STARTED_BY;
 const quitOnStdin = process.env[QUIT_ON_STDIN] === "1";
 delete process.env[QUIT_ON_STDIN];
+// GH-1355: set by the launcher shortcut's custom start command; not inherited by sessions, terminals or Sides.
+const openIfRunning = process.env[OPEN_RUNNING_ENV] === "1";
+delete process.env[OPEN_RUNNING_ENV];
 const appSettings = createSettings({ file: join(configDir(), "settings.json") });
 const argv = process.argv.slice(2);
 // Saved Settings › Launcher options: a daemon start of the user only (not a client command, not a Hub another computer's attach started).
@@ -75,11 +78,17 @@ const bundledWeb = new URL("./web", import.meta.url);
 // CLAUDE_UI_WEB_ROOT serves another build of the web app instead.
 const webRoot = process.env.CLAUDE_UI_WEB_ROOT ? resolve(process.env.CLAUDE_UI_WEB_ROOT) : fileURLToPath(existsSync(bundledWeb) ? bundledWeb : new URL("../../web-svelte/dist", import.meta.url));
 /** The launcher shortcut of this machine (docs/spec.md "Launcher shortcut"); none from a Hub another computer's attach started. The daemon and `launcher` pass the same inputs. */
-const makeShortcut = () => (startedBy ? undefined : createShortcut({ platform: process.platform, env: process.env, home: homedir(), configDir: configDir(), webRoot, shell: userInfo().shell ?? undefined }));
+const makeShortcut = () => (startedBy ? undefined : createShortcut({ platform: process.platform, env: process.env, home: homedir(), configDir: configDir(), webRoot, shell: userInfo().shell ?? undefined, command: () => appSettings.get().launcher.command }));
 if (cli.kind === "launcher") process.exit(await runShortcutCommand(cli, { shortcut: makeShortcut(), platform: process.platform, stdout: (s) => process.stdout.write(s), stderr: (s) => process.stderr.write(s) }));
+const clientIo: ClientIo = { env: process.env, dir: configDir(), stdout: (s) => process.stdout.write(s), stderr: (s) => process.stderr.write(s), openUrl: (u) => openApp(u) };
 if (cli.kind === "client") {
   // A client command only talks to a running daemon: no token creation, sides or update check. Never exits 75.
-  process.exit(await runClient(cli, { env: process.env, dir: configDir(), stdout: (s) => process.stdout.write(s), stderr: (s) => process.stderr.write(s), openUrl: (u) => openApp(u) }));
+  process.exit(await runClient(cli, clientIo));
+}
+// GH-1355: the shortcut's command found a running claude-ui (its `claude-ui` is not on PATH): open it, start nothing.
+if (cli.kind === "run" && !startedBy && openIfRunning) {
+  const code = await openRunning(clientIo);
+  if (code !== undefined) process.exit(code);
 }
 if (cli.kind === "attach") {
   // The bridge to the Hub of this machine (side-attach.ts); `--start` first starts a detached Hub (this same build) when none runs.

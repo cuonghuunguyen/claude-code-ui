@@ -37,7 +37,7 @@ These work without a running daemon.
 
 | Command | Does |
 | --- | --- |
-| `launcher install` | Add Claude UI to the Start menu (Windows), Applications (macOS) or the app menu (Linux). Same as turning on Settings › Launcher › Launcher shortcut |
+| `launcher install` | Add Claude UI to the Start menu (Windows), Applications (macOS) or the app menu (Linux). Same as turning on Settings › Launcher › Launcher shortcut; uses Settings › Launcher › Start command |
 | `launcher uninstall` | Remove it. An entry with that name that claude-ui did not make is never replaced or removed |
 | `launcher status` | Whether it is installed, and where |
 

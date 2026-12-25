@@ -41,6 +41,7 @@
   import ChangesSection from "./settings-dialog-changes-section.svelte";
   import KeyboardSection from "./settings-dialog-keyboard-section.svelte";
   import LauncherShortcutRow from "./settings-dialog-launcher-shortcut-row.svelte";
+  import StartCommandRow from "./settings-dialog-start-command-row.svelte";
   import NotificationsSection from "./settings-dialog-notifications-section.svelte";
   import OverriddenMarker from "./settings-dialog-overridden-marker.svelte";
   import RecommendationsSection from "./settings-dialog-recommendations-section.svelte";
@@ -432,6 +433,9 @@
         {@render loading()}
         {#if daemon?.shortcut}
           <LauncherShortcutRow installed={daemon.shortcut.installed} {request} onInstalled={(installed) => daemon && (daemon = { ...daemon, shortcut: { installed } })} onError={(m) => (error = m || undefined)} />
+          {#if settings?.launcher?.command !== undefined}
+            <StartCommandRow command={settings.launcher.command} readOnly={!onDaemonMachine()} {saving} {request} onResult={(r) => ((settings = r.settings), (daemon = r.daemon), (error = undefined))} onError={(m) => (error = m)} />
+          {/if}
         {/if}
         {@render daemonSection(SECTIONS.launcher, launcherExtra)}
       {:else if selected.id === "help"}

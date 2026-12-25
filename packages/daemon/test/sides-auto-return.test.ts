@@ -333,7 +333,7 @@ function hub(sides: ReturnType<typeof createSides>) {
     sides,
     send: (m) => void sent.push(m),
     local: async () => {},
-    localCall: async (m) => ({ type: "reply", reqId: m.reqId, result: m.type === "settings.get" ? { settings: { orchestration: { enabled: true }, launcher: { port: 4999 }, claude: { account: "cli" }, app: { name: "Hub App", icon: "H" }, labels: { projects: {}, sides: { local: { name: "Hub" }, "wsl:A": { icon: "🐧" }, "ssh:B": { name: "B" } } }, projects: { overrides: { local: { "/hub": { mode: "plan" } }, "wsl:A": { "/a": { mode: "acceptEdits", account: "tok" } }, "ssh:B": { "/b": { mode: "plan" } } } } } } : { sessions: [], projects: [], recentProjects: [] } }),
+    localCall: async (m) => ({ type: "reply", reqId: m.reqId, result: m.type === "settings.get" ? { settings: { orchestration: { enabled: true }, launcher: { port: 4999, command: "npx claude-code-ui" }, claude: { account: "cli" }, app: { name: "Hub App", icon: "H" }, labels: { projects: {}, sides: { local: { name: "Hub" }, "wsl:A": { icon: "🐧" }, "ssh:B": { name: "B" } } }, projects: { overrides: { local: { "/hub": { mode: "plan" } }, "wsl:A": { "/a": { mode: "acceptEdits", account: "tok" } }, "ssh:B": { "/b": { mode: "plan" } } } } } } : { sessions: [], projects: [], recentProjects: [] } }),
     isLocalSession: async () => false,
   });
   const ask = async (msg: object) => {

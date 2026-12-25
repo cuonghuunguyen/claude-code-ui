@@ -7,7 +7,7 @@ import { createSecrets } from "../src/secrets.ts";
 import { createSettings } from "../src/settings.ts";
 
 // The settings area with a fake context: no port, no socket, no config dir.
-const setup = (sameHost: boolean) => {
+const setup = (sameHost: boolean, shortcut?: SettingsAreaContext["opts"]["shortcut"]) => {
   const appSettings = createSettings();
   const secrets = createSecrets();
   const sent: ServerMessage[] = [];
@@ -32,7 +32,7 @@ const setup = (sameHost: boolean) => {
     updater: undefined,
     focused: new Map(),
     covered: new Map(),
-    opts: {},
+    opts: { shortcut },
   };
   const area = createSettingsArea(ctx, { ws: {} as never, sameHost, fromHub: false });
   /** The reply or error a handler gives, in the shape of dispatch.ts. */
@@ -50,6 +50,29 @@ describe("settings area", () => {
     const { ctx, call } = setup(false);
     expect(await call("settings.set", { patch: { editor: { command: "evil" } } })).toMatchObject({ type: "error", code: "not_local" });
     expect(ctx.appSettings.get().editor.command).toBe("");
+  });
+
+  it("a start command from a browser on another machine is refused and not saved (GH-1355)", async () => {
+    const { ctx, call } = setup(false);
+    expect(await call("settings.set", { patch: { launcher: { command: "evil" } } })).toMatchObject({ type: "error", code: "not_local" });
+    expect(ctx.appSettings.get().launcher.command).toBe("");
+  });
+
+  it("a new start command rewrites an installed shortcut only; a failed rewrite keeps the value and says so (GH-1355)", async () => {
+    let installed = true;
+    const written: string[] = [];
+    let fail: Error | undefined;
+    const t = setup(true, { installed: () => installed, set: async (on) => { if (fail) throw fail; written.push(`${on} ${t.ctx.appSettings.get().launcher.command}`); return true; } });
+    const save = (command: string) => t.call("settings.set", { patch: { launcher: { command } } });
+    expect(await save("a")).toMatchObject({ type: "reply", result: { settings: { launcher: { command: "a" } } } });
+    expect(written).toEqual(["true a"]);
+    installed = false;
+    await save("b");
+    expect(written).toEqual(["true a"]);
+    installed = true;
+    fail = new Error("no PowerShell");
+    expect(await save("c")).toMatchObject({ type: "error", code: "shortcut_failed", message: expect.stringContaining("no PowerShell") });
+    expect(t.ctx.appSettings.get().launcher.command).toBe("c");
   });
 
   it("picking an unknown Claude account is refused and keeps the current account", async () => {

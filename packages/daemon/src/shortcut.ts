@@ -35,10 +35,15 @@ export function ico(png: Buffer, size: number): Buffer {
 
 export const shQuote = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
 
+/** Set for a custom start command: a daemon start opens a running claude-ui instead of starting a second one (main.ts, ctl/commands.ts openRunning). */
+export const OPEN_RUNNING_ENV = "CLAUDE_UI_OPEN_RUNNING";
+/** /bin/sh text that replaces itself with the user's command, unchanged, as one argument of their login shell. */
+const posixStart = (shell: string, command: string) => `export ${OPEN_RUNNING_ENV}=1; exec ${shQuote(shell)} -ilc ${shQuote(command)}`;
+
 type File = { path: string; content: string; mode?: number };
 
 /** The files of the macOS app, relative to the bundle; the writer adds Contents/Resources/icon.icns. */
-export function macApp(shell: string): File[] {
+export function macApp(shell: string, command = ""): File[] {
   const plist = (k: string, v: string) => `  <key>${k}</key>\n  <string>${v}</string>\n`;
   return [
     {
@@ -50,25 +55,32 @@ export function macApp(shell: string): File[] {
       mode: 0o755,
       content: `#!/bin/sh\n# Finder starts this without a terminal: a running claude-ui opens in the browser, else claude-ui starts in Terminal (closing the window stops it).\n${shQuote(shell)} -ilc 'claude-ui open' >/dev/null 2>&1 </dev/null || exec open -a Terminal "$(dirname "$0")/../Resources/start.command"\n`,
     },
-    { path: "Contents/Resources/start.command", mode: 0o755, content: "#!/bin/sh\nexec claude-ui\n" },
+    { path: "Contents/Resources/start.command", mode: 0o755, content: `#!/bin/sh\n${command ? posixStart(shell, command) : "exec claude-ui"}\n` },
   ];
 }
 
 /** One Exec argument in double quotes (Desktop Entry spec): escape " ` $ \ with \, double every \ for the string value, % -> %%. */
 const desktopArg = (s: string) => `"${s.replace(/["`$\\]/g, "\\$&").replaceAll("\\", "\\\\").replaceAll("%", "%%")}"`;
 
-export function desktopEntry(shell: string, icon: string): string {
-  return `[Desktop Entry]\nType=Application\nName=${NAME}\nComment=Start Claude UI, or open it when it runs\nExec=${desktopArg(shell)} -ilc "claude-ui open >/dev/null 2>&1 || exec claude-ui"\nIcon=${icon}\nTerminal=true\nCategories=Development;\nX-ClaudeUI-Shortcut=${MARK}\n`;
+export function desktopEntry(shell: string, icon: string, command = ""): string {
+  // A custom command: an outer /bin/sh, so fish or tcsh as the login shell never parse our own quoting.
+  const exec = command
+    ? `/bin/sh -c ${desktopArg(`${shQuote(shell)} -ilc 'claude-ui open' >/dev/null 2>&1 || { ${posixStart(shell, command)}; }`)}`
+    : `${desktopArg(shell)} -ilc "claude-ui open >/dev/null 2>&1 || exec claude-ui"`;
+  return `[Desktop Entry]\nType=Application\nName=${NAME}\nComment=Start Claude UI, or open it when it runs\nExec=${exec}\nIcon=${icon}\nTerminal=true\nCategories=Development;\nX-ClaudeUI-Shortcut=${MARK}\n`;
 }
 
 /** PowerShell that writes the .lnk (a binary .lnk is not hand-built). */
-export function windowsScript(o: { lnk: string; comspec: string; icon: string; cwd: string }): string {
-  const q = (s: string) => `'${s.replaceAll("'", "''")}'`;
+export function windowsScript(o: { lnk: string; comspec: string; icon: string; cwd: string; command?: string }): string {
+  // PowerShell also ends a '…' string at a typographic quote.
+  const q = (s: string) => `'${s.replace(/['\u2018\u2019\u201a\u201b]/g, "$&$&")}'`;
+  // A custom command stands last and alone: its own &, ||, ) or odd quote cannot change our part. `&& exit` ends cmd when a running one was opened.
+  const args = o.command ? `/c call claude-ui open >nul 2>&1 && exit & set "${OPEN_RUNNING_ENV}=1"& ${o.command}` : "/c call claude-ui open >nul 2>&1 || claude-ui";
   return [
     `$s = (New-Object -ComObject WScript.Shell).CreateShortcut(${q(o.lnk)})`,
     `$s.TargetPath = ${q(o.comspec)}`,
     // `call`: a .cmd run from a `cmd /c` line otherwise may not return to `||`.
-    `$s.Arguments = '/c call claude-ui open >nul 2>&1 || claude-ui'`,
+    `$s.Arguments = ${q(args)}`,
     `$s.WorkingDirectory = ${q(o.cwd)}`,
     `$s.IconLocation = ${q(`${o.icon},0`)}`,
     `$s.Description = 'Start Claude UI, or open it when it runs (${MARK})'`,
@@ -90,7 +102,7 @@ const defaultExec = async (file: string, args: string[]) => void (await run(file
 
 export type Shortcut = { path: string; installed(): boolean; set(on: boolean): Promise<boolean> };
 
-export function createShortcut(o: { platform: NodeJS.Platform; env: NodeJS.ProcessEnv; home: string; configDir: string; webRoot: string; shell?: string; exec?: (file: string, args: string[]) => Promise<void> }): Shortcut | undefined {
+export function createShortcut(o: { platform: NodeJS.Platform; env: NodeJS.ProcessEnv; home: string; configDir: string; webRoot: string; shell?: string; command?: () => string; exec?: (file: string, args: string[]) => Promise<void> }): Shortcut | undefined {
   const path = shortcutPath(o.platform, o.env, o.home);
   if (!path) return undefined;
   const shell = o.shell || "/bin/sh";
@@ -123,18 +135,19 @@ export function createShortcut(o: { platform: NodeJS.Platform; env: NodeJS.Proce
         if (o.platform !== "darwin") rmSync(icon, { force: true });
         return installed();
       }
+      const command = o.command?.() ?? "";
       if (o.platform === "darwin") {
         rmSync(path, { recursive: true, force: true });
-        for (const f of macApp(shell)) write(join(path, f.path), f.content, f.mode);
+        for (const f of macApp(shell, command)) write(join(path, f.path), f.content, f.mode);
         write(join(path, "Contents/Resources/icon.icns"), icns(readFileSync(join(o.webRoot, "icon-512.png"))));
       } else if (o.platform === "linux") {
         mkdirSync(o.configDir, { recursive: true });
         copyFileSync(join(o.webRoot, "icon-512.png"), icon);
-        write(path, desktopEntry(shell, icon), 0o644);
+        write(path, desktopEntry(shell, icon, command), 0o644);
       } else {
         write(icon, ico(readFileSync(join(o.webRoot, "icon-192.png")), 192));
         mkdirSync(dirname(path), { recursive: true });
-        const script = windowsScript({ lnk: path, comspec: o.env.ComSpec ?? "cmd.exe", icon, cwd: o.home });
+        const script = windowsScript({ lnk: path, comspec: o.env.ComSpec ?? "cmd.exe", icon, cwd: o.home, command });
         await (o.exec ?? defaultExec)("powershell.exe", ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")]);
       }
       return installed();

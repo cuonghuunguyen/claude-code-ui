@@ -254,6 +254,7 @@ Tùy chọn khởi động của claude-ui trên máy của daemon. Áp dụng t
 | Cài đặt | Chức năng |
 | --- | --- |
 | Lối tắt khởi chạy | Thêm Claude UI vào Applications (macOS), menu ứng dụng (Linux) hoặc menu Start (Windows). Khi claude-ui đang chạy, nhấp mở nó trong ứng dụng (PWA) đã cài nếu có, nếu không thì trong trình duyệt; khi chưa chạy thì chạy nó trong cửa sổ terminal. Tương đương `claude-ui launcher install` / `uninstall` trong terminal. |
+| Lệnh khởi động | Lệnh mà lối tắt khởi chạy dùng để chạy claude-ui, trong shell của bạn. Ví dụ: `npx claude-code-ui`, `~/bin/start-claude-ui.sh`. Để trống: `claude-ui`. Lưu sẽ cập nhật lối tắt đã cài. Một dòng tối đa 500 ký tự; dài hơn thì dùng script. Chỉ đổi được từ trình duyệt trên máy đó. Lệnh được lưu dạng văn bản thường: không đặt bí mật vào đó. |
 | Cổng | Cổng của giao diện web. Mặc định 4280. |
 | Thư mục gốc | Các thư mục claude-ui được mở. Để trống: thư mục home. |
 | Mở trình duyệt khi khởi động | Mở giao diện web trong ứng dụng (PWA) đã cài của máy này nếu có, nếu không thì trong trình duyệt của máy, khi khởi động. |

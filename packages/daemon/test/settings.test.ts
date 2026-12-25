@@ -354,6 +354,13 @@ it("launcher defaults and validation; a file without launcher loads with default
   expect(s.get().launcher).toEqual(DEFAULTS.launcher);
   expect(s.set({ launcher: { port: 4999, lan: true } }).launcher).toEqual({ ...DEFAULTS.launcher, port: 4999, lan: true });
   expect(createSettings({ file: f }).get().launcher).toMatchObject({ port: 4999, lan: true });
+  // GH-1355: the start command is one line.
+  expect(DEFAULTS.launcher.command).toBe("");
+  expect(s.set({ launcher: { command: "  npx claude-code-ui  " } }).launcher.command).toBe("npx claude-code-ui");
+  expect(checkPatch({ launcher: { command: "x".repeat(500) } })).toBeUndefined();
+  for (const command of ["x".repeat(501), "a\nb", "a\rb", "a\0", 5]) expect(checkPatch({ launcher: { command: command as never } })).toBe("Start command must be one line of at most 500 characters");
+  writeFileSync(f, JSON.stringify({ launcher: { command: "a\nb" } }));
+  expect(createSettings({ file: f }).get().launcher.command).toBe("");
 });
 
 it("commit message instructions: saved, read back, the default is not stored; bad values are refused", () => {

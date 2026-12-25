@@ -255,6 +255,7 @@ Start options of claude-ui on the daemon's computer. They apply from the next st
 | Setting | Does |
 | --- | --- |
 | Launcher shortcut | Adds Claude UI to Applications (macOS), the app menu (Linux) or the Start menu (Windows). A click opens claude-ui in the installed app (PWA) when there is one, else in the browser, when it runs; else it starts in a terminal window. Same as `claude-ui launcher install` / `uninstall` in a terminal. |
+| Start command | The command the launcher shortcut starts claude-ui with, run in your shell. Examples: `npx claude-code-ui`, `~/bin/start-claude-ui.sh`. Empty: `claude-ui`. Saving updates an installed shortcut. One line of at most 500 characters; for more, use a script. It can be changed only from a browser on that computer. It is stored as plain text: put no secrets in it. |
 | Port | Port of the web UI. Default 4280. |
 | Roots | Directories claude-ui may open. Empty: the home directory. |
 | Open browser at start | Opens the web UI in this computer's installed app (PWA) if there is one, else in its browser, at start. |

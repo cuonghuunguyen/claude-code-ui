@@ -11,7 +11,7 @@ import type { ListResult, SessionListItem } from "@claude-ui/protocol";
 import { parseCli, type Cli } from "../src/cli.ts";
 import { claimDaemonFile, daemonFile, readDaemonFile, removeDaemonFile, writeDaemonFile } from "../src/ctl/daemon-file.ts";
 import { readToken, resolvePort, request } from "../src/ctl/connect.ts";
-import { runClient, runOpener, updateLiveHub, type ClientIo } from "../src/ctl/commands.ts";
+import { openRunning, runClient, runOpener, updateLiveHub, type ClientIo } from "../src/ctl/commands.ts";
 import { createProjects } from "../src/projects.ts";
 import { createDaemon } from "../src/server.ts";
 import { fakeQuery } from "./fake-query.ts";
@@ -248,6 +248,24 @@ describe("workers grouping, worker tree", () => {
     expect(lines[w1]).toContain("worker fix-a of c1");
     expect(lines.slice(c1, w1).join("\n")).toContain("fix-a");
     expect(lines.slice(w1).join("\n")).toContain("rev");
+  });
+});
+
+describe("openRunning: a start by the launcher shortcut's custom command (GH-1355)", () => {
+  it("opens a running claude-ui and ends; no daemon: start; a failed opener: exit 2", async () => {
+    const call = async (env: NodeJS.ProcessEnv, openUrl?: ClientIo["openUrl"]) => {
+      const opened: string[] = [];
+      let out = "";
+      let err = "";
+      const code = await openRunning({ env, dir, stdout: (s) => (out += s), stderr: (s) => (err += s), openUrl: openUrl ?? (async (u) => void opened.push(u)) });
+      return { code, out, err, opened };
+    };
+    const running = await call({ PORT: String(port) });
+    expect([running.code, running.opened.length]).toEqual([0, 1]);
+    expect(await call({ PORT: "1" })).toEqual({ code: undefined, out: "", err: "", opened: [] });
+    const failed = await call({ PORT: String(port) }, () => Promise.reject(new Error("no browser")));
+    expect(failed.code).toBe(2); // not 1: the launcher would mark an installed version as failed
+    expect(failed.err).toContain("no browser");
   });
 });
 

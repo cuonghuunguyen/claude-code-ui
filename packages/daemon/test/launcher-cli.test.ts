@@ -1,6 +1,6 @@
 // @module-tag contract
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -58,6 +58,15 @@ describe("claude-ui launcher (GH-1152)", () => {
     r = await cli("status", "--json");
     expect.soft(JSON.parse(r.out), "foreign status").toEqual({ installed: false, path, foreign: true });
     expect.soft(readFileSync(file, "utf8"), "foreign entry untouched").toBe("the user's own");
+  });
+
+  it.skipIf(process.platform === "win32")("install writes the saved start command (GH-1355)", { timeout: 60_000 }, async () => {
+    mkdirSync(join(tmp, "config", "claude-ui"), { recursive: true });
+    writeFileSync(join(tmp, "config", "claude-ui", "settings.json"), JSON.stringify({ launcher: { command: "npx claude-code-ui" } }));
+    rmSync(path, { recursive: true, force: true });
+    const r = await cli("install");
+    expect(r.code, r.err).toBe(0);
+    expect(readFileSync(process.platform === "darwin" ? join(path, "Contents/Resources/start.command") : path, "utf8")).toContain("npx claude-code-ui");
   });
 
   it("an unsupported platform exits 1 with a message", async () => {
