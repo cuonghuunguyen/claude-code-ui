@@ -34,6 +34,7 @@
   import ListSetting from "./list-setting.svelte";
   import OpenAppSection from "./open-app-settings.svelte";
   import OpenCodeSection from "./opencode-settings.svelte";
+  import CodexSection from "./codex-settings.svelte";
   import PerformanceSection from "./perf-settings.svelte";
   import AdvancedBlock from "./settings-advanced.svelte";
   import AddonsSection from "./settings-dialog-addons-section.svelte";
@@ -70,6 +71,8 @@
     onAddons?: () => void;
     /** An Engine's login or logout happened: its model lists are stale. */
     onProvidersChanged?: (engine: Engine) => void;
+    /** The daemon has the Codex engine (an `engines` row): its Settings section shows. */
+    codexOffered?: boolean;
     onRestartGuide?: () => void;
     /** Opens the Project settings dialog of `project` (the Settings dialog closes). */
     onProjectSettings?: () => void;
@@ -83,7 +86,7 @@
     /** The project shown: its own commit message instruction gets a row in Settings › Files & Git. */
     project?: { cwd: string; name: string; /** Side id of the Project; absent = `local`. */ side?: string };
   };
-  let { open, changed = 0, request, onClose, tabGrouping, onTabGrouping, tabCompact = false, onTabCompact, tabAutoClose = "off", onTabAutoClose, onShortcuts, onAddons, onProvidersChanged, onLogin, onRestartGuide, onProjectSettings, push, sides, docker: _docker, update, onCheckUpdate, project }: Props = $props();
+  let { open, changed = 0, request, onClose, tabGrouping, onTabGrouping, tabCompact = false, onTabCompact, tabAutoClose = "off", onTabAutoClose, onShortcuts, onAddons, onProvidersChanged, codexOffered = false, onLogin, onRestartGuide, onProjectSettings, push, sides, docker: _docker, update, onCheckUpdate, project }: Props = $props();
 
   let settings = $state.raw<Settings>();
   let error = $state<string>();
@@ -411,6 +414,8 @@
           {#if settings.opencode}<OpenCodeSection opencode={settings.opencode} {saving} {save} {request} onProviders={() => onProvidersChanged?.("opencode")} />{/if}
           <!-- An older daemon has no Auto mode options: no block. -->
           {#if settings.opencode?.autoUnsure !== undefined}{@render daemonSection(SECTIONS.openCodeAutoMode)}{/if}
+          <!-- Only a daemon with the experimental Codex engine. -->
+          {#if codexOffered && settings.codex}<CodexSection codex={settings.codex} {saving} {save} {request} />{/if}
         {:else}
           {@render loading()}
         {/if}

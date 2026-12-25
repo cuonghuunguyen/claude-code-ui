@@ -193,5 +193,6 @@
     onShortcuts: () => ((cmds.settingsOpen = false), (cmds.shortcutsOpen = true)),
     onAddons: () => ((cmds.settingsOpen = false), (cmds.addonsOpen = true)),
     onProvidersChanged: app.conn.catalogue.providersChanged,
+    codexOffered: app.conn.enginesOf().some((e) => e.engine === "codex"),
   }}
 />

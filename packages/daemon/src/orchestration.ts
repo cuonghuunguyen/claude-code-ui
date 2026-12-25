@@ -5,10 +5,11 @@ import { AGENT_COMMAND_REFUSAL, matchAutoModeCommand } from "./auto-mode-command
 import { statSync } from "node:fs";
 import { createSdkMcpServer, tool, type McpSdkServerConfigWithInstance } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
-import { EFFORTS, ENGINES, ORCHESTRATION_KEEPWARM, ORCHESTRATION_NOTICE, type AgentInfo, type Engine, type Event, type ModelInfo, type Part, type PermissionMode, type SessionListItem, type SessionState, type Settings, type Worktree, type WorktreeCreateResult } from "@claude-ui/protocol";
+import { EFFORTS, WORKER_ENGINES, ORCHESTRATION_KEEPWARM, ORCHESTRATION_NOTICE, type AgentInfo, type Engine, type Event, type ModelInfo, type Part, type PermissionMode, type SessionListItem, type SessionState, type Settings, type Worktree, type WorktreeCreateResult } from "@claude-ui/protocol";
 import { basename } from "node:path";
 import { MAX_READ, MAX_TEXT, PAGE, cut, partText, readMore, replay } from "./session-text.ts";
 import { WorktreeError, type CreateWorktreeOptions } from "./git.ts";
+import { BackgroundRunningError } from "./engine.ts";
 import { OPENCODE_MODES } from "./opencode-engine.ts";
 import type { Session, SessionSettings } from "./session.ts";
 import type { Link, SessionSettingsStore } from "./session-settings.ts";
@@ -129,6 +130,7 @@ class ToolError extends Error {
 /** The web app's text for errors whose tool text names tools. */
 const USER_TEXT: Record<string, string> = {
   session_running: "The worker is running or waiting for input: close it first",
+  background_running: "The worker still runs background work (a subagent or a shell command): wait for it or stop it in the worker's session, then try again",
 };
 const ok = (v: unknown): Result => ({ content: [{ type: "text", text: JSON.stringify(v, null, 1) }] });
 const fail = (message: string): Result => ({ content: [{ type: "text", text: message }], isError: true });
@@ -374,7 +376,10 @@ export function createOrchestration(deps: OrchestrationDeps) {
   const unknownModel = (m: string | undefined, list = deps.models()) => m !== undefined && list.length > 0 && !modelRow(m, list);
   const coordMode = (id: string): PermissionMode => deps.sessions.get(id)?.info().permissionMode ?? "default";
   /** The worker's Engine: `given`, else the coordinator's own. */
-  const engineOf = (id: string, given: unknown): Engine => ((ENGINES as readonly unknown[]).includes(given) ? (given as Engine) : (deps.sessions.get(id)?.info().engine ?? "claude"));
+  const engineOf = (id: string, given: unknown): Engine => {
+    const e = (WORKER_ENGINES as readonly unknown[]).includes(given) ? (given as Engine) : deps.sessions.get(id)?.info().engine;
+    return e && (WORKER_ENGINES as readonly Engine[]).includes(e) ? e : "claude";
+  };
   /** A call to a Side as a tool error. */
   const guard = async <T>(f: () => Promise<T> | T): Promise<T> => {
     try {
@@ -878,6 +883,9 @@ export function createOrchestration(deps: OrchestrationDeps) {
       }
     });
 
+  const backgroundBusy = (n: string) =>
+    new ToolError(`Worker ${n} still runs background work (a subagent or a shell command); its CLI stays open. Wait for its turn_end, or ask it with worker_send to stop that work, then try again. If nothing runs there any more, call worker_stop first.`, "background_running");
+
   /** worker_close and the web app's Close worker. */
   async function closeWorker(coordinator: string, n: string, silent = false) {
     const s = await worker(coordinator, n);
@@ -898,17 +906,24 @@ export function createOrchestration(deps: OrchestrationDeps) {
       try {
         await s.interrupt();
         if (!(await settled(s, stopWait))) throw new ToolError(`Worker ${n} did not stop within ${stopWait / 1000} s; try worker_close again.`, "stop_timeout");
+        // A foreground run the interrupt ended may still count as work: Stop on the idle session drops it (claude-engine.ts resetWorking).
+        if (s.working()) await s.interrupt();
       } finally {
         quiet.delete(s.id);
       }
     }
-    waiting.delete(s.id);
     closing.add(s.id);
     try {
       if (s.live()) s.restartQuery();
+    } catch (e) {
+      if (!(e instanceof BackgroundRunningError)) throw e;
+      // An interrupted turn was quiet, so nothing watches this worker yet.
+      if (isLocal(s) && !waiting.has(s.id)) markWaiting(s);
+      throw backgroundBusy(n);
     } finally {
       closing.delete(s.id);
     }
+    waiting.delete(s.id);
     wake(s.id);
   }
 
@@ -918,6 +933,8 @@ export function createOrchestration(deps: OrchestrationDeps) {
     if (!w) throw new ToolError(`No worker named ${n}. worker_list lists them.`, "unknown_worker");
     if (!w.side) refuseHeldElsewhere(w, n);
     const busy = `Worker ${n} is still running or waiting for input. Close it with worker_close first, then call worker_remove.`;
+    const h = handle(w.id);
+    if (h && !starting.has(w.id) && h.info().state === "idle" && h.working()) throw backgroundBusy(n);
     if (ownBusy(w.id)) throw new ToolError(busy, "session_running");
     // Any worker below, live or not: removing the parent would leave their links pointing at a deleted session, out of every tool's reach.
     const below = descendants(w.id);
@@ -1058,7 +1075,7 @@ export function createOrchestration(deps: OrchestrationDeps) {
           mode: z.enum(MODES).optional(),
           effort: z.enum(EFFORTS as [string, ...string[]]).optional(),
           keepOpen: z.boolean().optional(),
-          engine: z.enum(ENGINES).optional(),
+          engine: z.enum(WORKER_ENGINES).optional(),
           side: z.string().min(1).max(200).optional(),
         },
         async (a) => {
@@ -1340,7 +1357,7 @@ export function createOrchestration(deps: OrchestrationDeps) {
       ),
       def(
         "worker_close",
-        "Close a worker's CLI process (it stops counting toward the cap). Finished workers close by themselves unless kept open.",
+        "Close a worker's CLI process (it stops counting toward the cap). Finished workers close by themselves unless kept open. Refused while an idle worker runs background work (a subagent or a shell command); a running worker is interrupted first, which also stops its background subagents.",
         { name },
         async (a) => {
           await closeWorker(cur(), a.name, true);

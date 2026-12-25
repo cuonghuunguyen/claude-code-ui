@@ -669,3 +669,31 @@ SOFTWARE.
 ## Svelte markdown renderer (packages/web-svelte/src/markdown)
 
 - **Streamdown** 2.7 (https://github.com/vercel/streamdown), Apache License 2.0, Copyright Vercel, Inc. The files `blocks.ts`, `pipeline.ts`, `elements.ts`, `icons.ts`, `extensions.ts`, `table-export.ts`, `mermaid-svg.ts` and the `sd-*.svelte` components are a port of its block splitting, remark/rehype pipeline, element classes, icons and toolbars from React to Svelte. Changes: rendering of the hast tree by recursive Svelte components instead of React elements. The package ships no NOTICE file; its Apache License 2.0 text is the one printed above for Tokyo Night and in `node_modules/streamdown/LICENSE`.
+
+## Desktop app (packages/desktop)
+
+The installers contain Electron and Chromium (their license files `LICENSE.electron.txt` and `LICENSES.chromium.html`), Node.js (`node/LICENSE` in the app's resources) and `@noble/hashes`, compiled into the app:
+
+```
+The MIT License (MIT)
+
+Copyright (c) 2022 Paul Miller (https://paulmillr.com)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the “Software”), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```

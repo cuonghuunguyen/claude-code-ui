@@ -7,6 +7,7 @@ import { join } from "node:path";
 import type { OpenCodeMessage } from "./opencode-parts.ts";
 import type { OpenCode2Message } from "./opencode2-parts.ts";
 import type { OpenCodeServer } from "./opencode-server.ts";
+import { HIDDEN_PARENT } from "./opencode-oneshot.ts";
 import { foldDigest, stripText, summarySystem, type DigestEvent, type Summarise } from "./quick-compact.ts";
 
 /** The folder of a quick-compacted OpenCode session's tool output files (`uploads.dirFor` takes Claude's UUID ids only). */
@@ -102,7 +103,7 @@ export const SUMMARY_TIMEOUT_MS = 120_000;
 export function openCode1Summarise(server: OpenCodeServer, o: { cwd: string; fallback?: { providerID: string; modelID: string } }): Summarise {
   return async (input, maxTokens) => {
     const at = { directory: o.cwd };
-    const row = await server.request<{ id: string }>("/session", { ...at, method: "POST", timeoutMs: SUMMARY_TIMEOUT_MS, body: { permission: [{ permission: "*", pattern: "*", action: "deny" }] } });
+    const row = await server.request<{ id: string }>("/session", { ...at, method: "POST", timeoutMs: SUMMARY_TIMEOUT_MS, body: { parentID: HIDDEN_PARENT, permission: [{ permission: "*", pattern: "*", action: "deny" }] } });
     try {
       const model = (await smallModel(server, o.cwd)) ?? o.fallback;
       const reply = await server.request<{ parts?: { type: string; text?: string }[] }>(`/session/${row.id}/message`, {

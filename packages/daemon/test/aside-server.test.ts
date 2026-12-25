@@ -475,6 +475,49 @@ describe("listing, close and keep", () => {
   });
 });
 
+describe("aside and background work", () => {
+  it("a mode change while a background task runs keeps the CLI, and replaces it when the task ended (GH-146)", { tags: ["regression"] }, async () => {
+    const id = randomUUID;
+    let push: ((m: unknown) => void) | undefined;
+    const bgQuery = (a: Parameters<typeof closableQuery>[0]) => {
+      const out: unknown[] = [];
+      let wake = () => {};
+      let closed = false;
+      const emit = (m: unknown) => (out.push(m), wake());
+      void (async () => {
+        for await (const m of a.prompt) {
+          if ((m.message.content as string) !== "bg") continue;
+          push = emit;
+          emit({ type: "system", subtype: "task_started", uuid: id(), session_id: "x", task_id: "bg1", tool_use_id: "bgcall", description: "bg" });
+          emit({ type: "result", subtype: "success", uuid: id(), session_id: "x", is_error: false, duration_ms: 1, total_cost_usd: 0, result: "", usage: { input_tokens: 0, output_tokens: 0 }, permission_denials: [] });
+        }
+      })();
+      const q = closableQuery(a);
+      const events = (async function* () {
+        while (!closed) {
+          while (out.length) yield out.shift();
+          await new Promise<void>((r) => (wake = r));
+        }
+      })();
+      const close = q.close;
+      return Object.assign(events, { ...q, close: () => ((closed = true), wake(), close()) });
+    };
+    const t = await start({ extra: { query: bgQuery } });
+    const { session } = (await t.request({ type: "aside.open", sessionId: OWNER, text: "bg" })).result;
+    await t.request({ type: "aside.keep", sessionId: session.id });
+    await until(() => !!push);
+    const before = closedQueries.length;
+    expect((await t.request({ type: "session.setPermissionMode", sessionId: session.id, mode: "acceptEdits" })).type).toBe("reply");
+    expect(closedQueries.length).toBe(before);
+    push!({ type: "system", subtype: "task_notification", uuid: id(), session_id: "x", task_id: "bg1", tool_use_id: "bgcall", status: "stopped", output_file: "", summary: "" });
+    await until(() => closedQueries.length === before + 1);
+    const runs = calls.length;
+    await t.request({ type: "session.prompt", sessionId: session.id, text: "go" });
+    await until(() => calls.length > runs);
+    expect(calls.at(-1)!.disallowedTools ?? []).not.toContain("Edit");
+  });
+});
+
 describe("leftovers", () => {
   /** A server on a free port: stands for a daemon of another port. */
   const foreign = async () => {

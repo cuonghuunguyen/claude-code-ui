@@ -1,6 +1,7 @@
 // @module-tag user-visible
 // GH-454: worker trees. Unit level: createOrchestration with fake deps (a worker may start workers, depth and children limits).
 import { describe, expect, it, vi } from "vitest";
+import { BackgroundRunningError } from "../src/engine.ts";
 import { createOrchestration } from "../src/orchestration.ts";
 import { createSessionSettings } from "../src/session-settings.ts";
 
@@ -261,6 +262,23 @@ describe("worker tree: orchestration for workers", () => {
     expect((await call(t.o, "C", "worker_close", { name: "impl" })).error).toMatch(/rev/);
     expect(await t.o.userOp("close", "W1")).toMatchObject({ code: "has_workers" });
     W2.state = "idle";
+    expect(await call(t.o, "C", "worker_close", { name: "impl" })).toEqual({ name: "impl", closed: true });
+  });
+
+  it("worker_close of a running worker stops it again when an ended foreground run still counts (GH-146)", { tags: ["regression"] }, async () => {
+    const t = setup();
+    const [, w1] = tree(t, 1);
+    w1.state = "running";
+    w1.works = true;
+    let interrupts = 0;
+    w1.interrupt = async () => {
+      w1.state = "idle";
+      if (++interrupts > 1) w1.works = false;
+    };
+    w1.restartQuery = () => {
+      if (w1.works) throw new BackgroundRunningError();
+      w1.cli = false;
+    };
     expect(await call(t.o, "C", "worker_close", { name: "impl" })).toEqual({ name: "impl", closed: true });
   });
 

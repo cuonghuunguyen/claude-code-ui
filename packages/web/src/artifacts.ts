@@ -1,7 +1,7 @@
 // The artifacts of a session (GH-176): one row per published artifact, derived from the whole-session parts.
 import { isArtifactPublish } from "@claude-ui/protocol";
-import { t } from "./i18n.ts";
-import { wholeParts, type SessionView } from "./store.ts";
+import { getLocale, t } from "./i18n.ts";
+import { sessionMemo, wholeParts, type SessionView } from "./store.ts";
 import { artifactPreviewable, artifactSummary, claudeUrl } from "./tools.ts";
 
 export type ArtifactRow = { partId: string; title: string; fileName: string; /** Publish time (ms); absent on a transcript without timestamps. */ at?: number; /** The claude.ai page, when the result names it. */ url?: string; /** A local .html file the Artifacts pane can show. */ previewable: boolean };
@@ -9,7 +9,14 @@ export type ArtifactRow = { partId: string; title: string; fileName: string; /**
 const baseName = (p: unknown) => (typeof p === "string" ? p.split(/[\\/]/).pop()! : "");
 
 /** Done publishes, newest first; one row per artifact = the newest publish of its key (claude.ai URL of the result, else input.url, else input.file_path, else the part id). */
-export function sessionArtifacts(view: SessionView): ArtifactRow[] {
+export const sessionArtifacts = sessionMemo({
+  ids: (p) => (p.type === "tool_call" && p.tool === "Artifact" ? [p.id, `${p.toolUseId}:result`] : []),
+  seen: (p) => (p.type === "tool_result" || isArtifactPublish(p) ? p : undefined),
+  dep: getLocale,
+  compute: artifactRows,
+});
+
+function artifactRows(view: SessionView): ArtifactRow[] {
   const parts = wholeParts(view);
   const urls = new Map<string, string>();
   for (const p of parts) if (p.type === "tool_result") urls.set(p.toolUseId, claudeUrl(p.output) ?? "");

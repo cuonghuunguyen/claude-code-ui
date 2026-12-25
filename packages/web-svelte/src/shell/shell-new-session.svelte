@@ -33,7 +33,8 @@
     onDraft={(d) => app.send.changeDraft(d)}
     modes={app.send.draftModes}
     caps={app.send.engineEntry?.capabilities}
-    onOpenOpenCodeSettings={(engine) => app.cmds.openSettingsGroup(engine)}
+    engines={app.send.offeredEngines.length ? app.send.offeredEngines : undefined}
+    onOpenEngineSettings={(engine) => app.cmds.openSettingsGroup(engine)}
     onOpenProject={() => (app.actions.openingProject = "open")}
     onNewProject={() => (app.actions.openingProject = "new")}
     onCloneRepo={() => (app.actions.openingProject = "clone")}

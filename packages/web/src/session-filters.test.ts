@@ -59,6 +59,9 @@ describe("filterValues", () => {
     expect(filterValues("engine", "", ctx, [])).toEqual([{ value: "claude", label: "Claude" }, { value: "opencode", label: "OpenCode" }]);
     expect(filterValues("status", "att", ctx, [])).toEqual([{ value: "attention", label: "needs attention" }]);
   });
+  it("engine: Codex only when an engines row or a listed session names it", () => {
+    expect(filterValues("engine", "", { ...ctx, engines: ["claude", "codex"] }, []).map((v) => v.label)).toEqual(["Claude", "OpenCode", "Codex"]);
+  });
   it("hides a value already tagged", () => {
     expect(labels("engine", "", [{ key: "engine", value: "claude" }])).toEqual(["OpenCode"]);
   });

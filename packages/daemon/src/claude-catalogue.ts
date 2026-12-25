@@ -1,7 +1,7 @@
 // The Claude Engine catalogue (ADR 0001: the SDK transcript is the store): listing, restoring, locating, renaming, archiving, deleting and forking Claude sessions, moved out of server.ts.
 import { SUBSCRIPTION_CACHE_MS } from "./cold-cache.ts";
 import { randomUUID } from "node:crypto";
-import { existsSync, rmSync } from "node:fs";
+import { existsSync, readdirSync, rmSync } from "node:fs";
 import { appendFile, open, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { createAdapter, EFFORTS, permissionModesFor, type ModelInfo, type PermissionMode, type SessionListItem, type SlashCommand } from "@claude-ui/protocol";
@@ -148,6 +148,8 @@ export type ClaudeDeps = {
   /** Unloads a session whose transcript was deleted outside the daemon; false when it started again or is being deleted. */
   dropGone(id: string): Promise<boolean>;
   modelListWaitMs?: number;
+  /** Another Engine's id shape (Codex: a version 7 UUID): such an id is a Claude one only when a transcript has it. Absent: every UUID is. */
+  foreignId?: (id: string) => boolean;
   /** Resolves once the CLI holder's boot list is read: a restore before it could start a second CLI next to the held one. */
   holderReady?: Promise<void>;
 };
@@ -191,6 +193,20 @@ export function createClaudeCatalogue(ctx: CatalogueContext, d: ClaudeDeps): Eng
     return permissionModesFor({ allowBypass: ctx.allowBypass, supportsAuto: d.supportsAuto(model, cwd) }).find((m) => m === mode);
   };
 
+  /** The Claude sessions with an id of another Engine's shape: read from the transcript file names at once, so a restore before the first list finds them. */
+  const known7 = new Set<string>();
+  const note = (id: string) => void (d.foreignId?.(id) && known7.add(id));
+  if (d.foreignId) {
+    const names = (dir: string) => {
+      try {
+        return readdirSync(dir);
+      } catch {
+        return [];
+      }
+    };
+    for (const folder of names(d.projectsDir)) for (const file of names(join(d.projectsDir, folder))) if (file.endsWith(".jsonl")) note(file.slice(0, -".jsonl".length));
+  }
+
   async function list(lctx: ListCtx): Promise<CatalogueList> {
     // The model list starts a CLI: not waiting longer than this offers no auto mode until it is there.
     await new Promise<void>((done) => {
@@ -199,6 +215,7 @@ export function createClaudeCatalogue(ctx: CatalogueContext, d: ClaudeDeps): Eng
     });
     const items = new Map<string, SessionListItem>();
     const all = await d.transcripts();
+    for (const t of all) note(t.sessionId);
     // One read of sessions.json per list (read after the scan: an Aside's link is written right after its fork, so a scan that sees the fork finds the link).
     const { linked, links } = lctx.read();
     const known = new Set(all.map((t) => t.sessionId));
@@ -232,7 +249,7 @@ export function createClaudeCatalogue(ctx: CatalogueContext, d: ClaudeDeps): Eng
   return {
     engine: claudeEngine,
     listScope: "roots",
-    ownsId: (id) => UUID.test(id),
+    ownsId: (id) => UUID.test(id) && (!d.foreignId?.(id) || known7.has(id)),
     isLocal: async (id) => UUID.test(id) && !!ctx.allowed((await history.getSessionInfo(id).catch(() => undefined))?.cwd),
     knownIds: async () => {
       const ok = new Map<string, boolean>();
@@ -251,6 +268,7 @@ export function createClaudeCatalogue(ctx: CatalogueContext, d: ClaudeDeps): Eng
       const claimed = typeof o?.draft === "string" ? d.claimUpload(o.draft) : undefined;
       if (o?.draft !== undefined && !claimed) console.log("session.create: draft uploads not claimed");
       const s = ctx.track(new Session(cwd, ctx.sessionOpts(initial), claimed ? { id: claimed } : undefined));
+      note(s.id);
       ctx.addProject(cwd);
       return s;
     },
@@ -262,6 +280,7 @@ export function createClaudeCatalogue(ctx: CatalogueContext, d: ClaudeDeps): Eng
         if (!info?.cwd || !ctx.allowed(info.cwd)) return undefined;
         d.transcriptCwds.set(id, info.cwd);
         hadTranscript.add(id);
+        note(id);
         // Before the read: a write during it changes the stamp, so the first subscriber syncs it.
         d.stamps.set(id, d.statStamp(transcriptFile(d.projectsDir, info.cwd, id)));
         const { main: messages, runs, entries } = await d.readTranscript(id, info.cwd);

@@ -135,6 +135,8 @@ export interface SendSlice { // S1, app-send.svelte.ts
   newPrompt: HTMLTextAreaElement | null;
   draftCwd: string | undefined; pick: DraftPick; defaultMode: PermissionMode;
   readonly draftShown: boolean; readonly startable: string[]; readonly draftProject: string | undefined;
+  /** The engines the new-session tab offers for its folder; empty until the first list. */
+  readonly offeredEngines: Engine[];
   readonly draftEngine: Engine; readonly engineEntry: NonNullable<ListResult["engines"]>[number] | undefined; readonly draftModes: PermissionMode[];
   readonly draft: StartOptions; changeDraft(d: StartOptions): void; modesFor(engine: Engine, model: string): PermissionMode[];
   readonly shownEngine: Engine | undefined; readonly shownCaps: EngineCapabilities; readonly shownCwd: string | undefined;

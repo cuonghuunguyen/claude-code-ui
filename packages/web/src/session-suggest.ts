@@ -1,5 +1,6 @@
 // The suggestion side of the sidebar search (docs/spec.md "Sidebar search"): which filter names and values the `@` list offers. Loaded on the first `@`.
 import { ENGINES, LOCAL_SIDE } from "@claude-ui/protocol";
+import type { Engine } from "@claude-ui/protocol";
 import { ENGINE_NAME } from "./engine-name.ts";
 import { t, type Key } from "./i18n.ts";
 import { baseName } from "./paths.ts";
@@ -39,9 +40,9 @@ function narrow<T>(items: readonly T[], query: string, text: (x: T) => string[])
 export const filterNames = (query: string): FilterKey[] => narrow(FILTER_KEYS, query, (k) => [k]);
 
 /** What the suggestion lists draw values from: project names, branches and Side names, in display order. */
-export type ValueContext = { projects: string[]; branches: string[]; sides: string[] };
+export type ValueContext = { projects: string[]; branches: string[]; sides: string[]; /** Engines an `engines` row or a listed session names. */ engines?: Engine[] };
 
-export type ValueInputs = { projects: string[]; worktrees: Record<string, { branch?: string }[]>; sideName: (cwd: string) => string; sideId: (cwd: string) => string; sideOrder: string[] };
+export type ValueInputs = { projects: string[]; worktrees: Record<string, { branch?: string }[]>; sideName: (cwd: string) => string; sideId: (cwd: string) => string; sideOrder: string[]; engines?: Engine[] };
 /** Distinct project names (custom name and folder name), branches of every worktree and Side names (this machine first, then `sideOrder`). */
 export function valueContext(o: ValueInputs): ValueContext {
   const uniq = (xs: string[]) => [...new Set(xs)];
@@ -51,6 +52,7 @@ export function valueContext(o: ValueInputs): ValueContext {
     projects: uniq(o.projects.flatMap((p) => [projectName(p), baseName(p)])).sort((a, b) => a.localeCompare(b)),
     branches: uniq(Object.values(o.worktrees).flatMap((l) => l.map((w) => w.branch).filter((b): b is string => !!b))).sort((a, b) => a.localeCompare(b)),
     sides,
+    ...(o.engines && { engines: o.engines }),
   };
 }
 
@@ -62,7 +64,7 @@ export function filterValues(key: FilterKey, query: string, ctx: ValueContext, t
     key === "project" ? ctx.projects.map((v) => ({ value: v, label: v }))
     : key === "side" ? ctx.sides.map((v) => ({ value: v, label: v }))
     : key === "branch" ? ctx.branches.map((v) => ({ value: v, label: v }))
-    : key === "engine" ? ENGINES.map((e) => ({ value: e, label: ENGINE_NAME[e] }))
+    : key === "engine" ? ENGINES.filter((e) => e !== "codex" || ctx.engines?.includes(e)).map((e) => ({ value: e, label: ENGINE_NAME[e] }))
     : STATUS_VALUES.map((s) => ({ value: s, label: statusLabel(s) }));
   const free = all.filter((v) => !tags.some((x) => x.key === key && same(x.value, v.value)));
   return narrow(free, query, (v) => [v.label, v.value]);

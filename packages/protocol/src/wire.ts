@@ -22,15 +22,19 @@ export type ModelInfo = {
 
 /** All permission modes, in picker order. Shift+Tab cycles them without dontAsk (Claude Code's order). */
 export const PERMISSION_MODES: PermissionMode[] = ["default", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions"];
-/** The agent runtimes a session can run on (ADR 0012); the engine of a session follows its id (UUID = claude, `ses_` = opencode). */
-export const ENGINES = ["claude", "opencode"] as const;
+/** The agent runtimes a session can run on (ADR 0012); the engine of a session follows its id (UUID version 4 = claude, `ses_` = opencode, UUID version 7 = codex). */
+export const ENGINES = ["claude", "opencode", "codex"] as const;
 export type Engine = (typeof ENGINES)[number];
+/** The Engines that can run a prompt nobody watches: workers, the Assistant's session_start, the commit message generator. Codex cannot run a prompt yet. */
+export const WORKER_ENGINES = ["claude", "opencode"] as const satisfies readonly Engine[];
 /** The Engine of a session or draft that names none (an older daemon, a Claude-only request). */
 export const DEFAULT_ENGINE: Engine = "claude";
 /** The Engine a session runs on; absent (an older daemon) = DEFAULT_ENGINE. */
 export const engineOf = (s: { engine?: Engine }): Engine => s.engine ?? DEFAULT_ENGINE;
 /** Oldest OpenCode this daemon works with: its API was checked against 1.18.34. Raise when a later feature needs newer endpoints. */
 export const OPENCODE_MIN = "1.18.0";
+/** Oldest Codex this daemon works with: the only version its app-server protocol was run against. */
+export const CODEX_MIN = "0.179.0";
 /** Oldest OpenCode 2 this daemon works with: its API was checked against 2.3.0. */
 export const OPENCODE2_MIN = "2.3.0";
 /** Config dialog controls an Engine lacks (ADR 0012): each gap hides its control and shows the reason text in its place. */
@@ -98,7 +102,7 @@ export const ASSISTANT_NOTICE = "[claude-ui assistant notice]";
 /** The providers an Assistant access without `assistantProviders` covers. */
 export const ASSISTANT_PROVIDER_DEFAULT = ["claude"] as const;
 /** The access key of the engine and model an Assistant runs on: `claude`, `opencode/<providerID>`; undefined when unknown (OpenCode `default` model). */
-export const assistantProviderKey = (engine: Engine, model: string): string | undefined => (engine === "claude" ? "claude" : model !== "default" && model.includes("/") ? `opencode/${model.split("/")[0]}` : undefined);
+export const assistantProviderKey = (engine: Engine, model: string): string | undefined => (engine === "claude" ? "claude" : engine === "opencode" && model !== "default" && model.includes("/") ? `opencode/${model.split("/")[0]}` : undefined);
 /** A valid key of `ProjectOverrides.assistantProviders`. */
 export const ASSISTANT_PROVIDER_KEY = /^(claude|opencode\/[A-Za-z0-9._@-]{1,100})$/;
 /** The name of an access key for the user. */
@@ -175,6 +179,8 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "session.create"; cwd: string; model?: string; draft?: string; engine?: Engine; permissionMode?: PermissionMode; effort?: Effort; worker?: CreateWorker }
   /** Binary and version of OpenCode, never starts its server. Reply OpenCodeStatus. */
   | { type: "opencode.status" }
+  /** Binary and version of Codex, never starts its app-server (runs `codex --version`). Reply CodexStatus. Refused (`unknown_type`) by a daemon without the Codex engine. */
+  | { type: "codex.status" }
   /** Stops OpenCode's server (the next use starts it again) and drops its cached model data; broadcasts opencode.providersChanged. Reply `{}`; error `opencode_busy` while a turn runs, an OAuth login waits or a session is created. */
   | { type: "opencode.restart" }
   /** Providers of the OpenCode server with their login methods (starts the server). Reply OpenCodeProvidersResult. */
@@ -345,7 +351,7 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "assistant.access"; sessionId: string; requestId: string; approve: boolean; /** A card with items (GH-1288): the ids of the approved rows (absent with approve: all rows). */ items?: string[] }
   /** Assistant watch (docs/spec.md "Assistant: watch"): the user stops watches of the Assistant session `sessionId`; `sessionIds` absent = every session it watches. Same path as the `unwatch` tool (link cleared, queued events dropped); ids it does not watch are skipped. Reply AssistantUnwatchResult; broadcasts `sessions.changed` when one changed. Errors bad_request, not_found. */
   | { type: "assistant.unwatch"; sessionId: string; sessionIds?: string[] }
-  /** Web app Close worker (docs/spec.md "Orchestration"): as `worker_close` for the worker's own coordinator. Reply `{}`; errors not_worker, unknown_worker, unknown_session, held_elsewhere, stop_timeout, has_workers. */
+  /** Web app Close worker (docs/spec.md "Orchestration"): as `worker_close` for the worker's own coordinator. Reply `{}`; errors not_worker, unknown_worker, unknown_session, held_elsewhere, stop_timeout, has_workers, background_running. */
   | { type: "worker.close"; sessionId: string }
   /** /btw (docs/spec.md "Aside"): forks the session into an Aside and sends `text` there. Reply AsideOpenResult; errors bad_prompt, unknown_session, aside_unavailable, aside_failed. */
   | { type: "aside.open"; sessionId: string; text: string }
@@ -369,7 +375,7 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "aside.keep"; sessionId: string }
   /** A Hub keeps a worker open (worker_keep_open): `keepOpen` true keeps the CLI after each turn. Reply `{}`; errors not_worker. */
   | { type: "worker.keepOpen"; sessionId: string; keepOpen: boolean }
-  /** Web app Remove worker: as `worker_remove` (session and transcript deleted, link dropped, worktree kept). Reply `{}`; errors not_worker, unknown_worker, held_elsewhere, session_running, has_workers, delete_failed. Broadcasts `sessions.changed`. */
+  /** Web app Remove worker: as `worker_remove` (session and transcript deleted, link dropped, worktree kept). Reply `{}`; errors not_worker, unknown_worker, held_elsewhere, session_running, has_workers, background_running, delete_failed. Broadcasts `sessions.changed`. */
   | { type: "worker.remove"; sessionId: string }
   /** Without `path`: the allowlisted roots (of `side`). */
   | { type: "fs.list"; path?: string }
@@ -610,7 +616,7 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "plugins.update"; cwd: string; engine?: Engine; pluginId: string; scope: PluginScope }
   /** `reloadPlugins()` in every live query; reply ReloadResult. */
   | { type: "plugins.reload"; cwd: string; engine?: Engine }
-  /** Closes the session's live query; its next prompt resumes the transcript in a new CLI. */
+  /** Closes the session's live query; its next prompt resumes the transcript in a new CLI. Error `background_running` while background work of the session runs. */
   | { type: "plugins.restart"; cwd: string; engine?: Engine; sessionId: string }
   /** Reply MarketplacesResult. */
   | { type: "marketplace.list"; cwd: string; engine?: Engine }
@@ -816,6 +822,8 @@ export type OpenCodeAuthPrompt = { type: "text"; key: string; message: string; p
 export type OpenCodeAuthMethod = { type: "api" | "oauth"; label: string; prompts?: OpenCodeAuthPrompt[] };
 /** `source`: where the connection comes from; only `api` and `custom` (OAuth, plugin) can be logged out. `unavailable`: why `methods` is empty (OpenCode 2: a login only OpenCode's own app can run). */
 export type OpenCodeProvider = { id: string; name: string; connected: boolean; source?: "env" | "config" | "custom" | "api"; methods: OpenCodeAuthMethod[]; unavailable?: string };
+/** codex.status: `missing` no binary, `old` below CODEX_MIN, `failed` the last start failed, `stopped` found and not started, `running`. */
+export type CodexStatus = { state: "running" | "stopped" | "missing" | "old" | "failed"; version?: string; path?: string; message?: string };
 /** opencode.providers, and the login and logout requests that end with a changed list. */
 export type OpenCodeProvidersResult = { providers: OpenCodeProvider[] };
 /** opencode.login with an OAuth method: open `url`; `auto` = OpenCode finishes by itself, `code` = the user pastes a code. */
@@ -1349,7 +1357,7 @@ export type ProjectRef = { side: string; cwd: string };
 export type LastUsed = { engine: Engine; model?: string; effort?: Effort };
 /** Most Side ids in `projects.overrides` (and in `projects.lastUsed`). */
 export const PROJECT_OVERRIDES_SIDES_MAX = 20;
-export type Settings = { orchestration: { enabled: boolean; /** Live workers of one root coordinator's tree, every depth, plus its worker_start calls in flight. */ workerCap: number; workerMode: WorkerModeSetting; /** Off: a worker's finished and error notify nobody but its coordinator; a worker's permission request or question still notifies the user. */ workerNotifications: boolean; /** GH-574: a worker whose turn ends settled loses its CLI (worker_send resumes it). */ closeFinished: boolean }; /** New session mode when Claude settings set none; `auto` on a model without auto support runs in `default`. */ sessions: { defaultMode: (typeof SESSION_MODES)[number]; /** The Engine of the last session created: the new-session tab starts with it. */ engine: Engine; /** A prompt to a session whose cache has expired and whose context is large: Ask (offer Quick compact), Always (compact, then send), Never. */ coldCacheCompact: (typeof COLD_CACHE_COMPACT_MODES)[number] }; /** OpenCode engine (docs/spec.md "OpenCode engine"): `path` of its binary, "" = look it up on PATH. */ opencode: { path: string; /** Model that decides OpenCode permission asks in Auto mode (`provider/model`); "" = the session's own model. */ autoModel: string; /** Auto mode policy (GH-1234), global per daemon, read at each ask. Extra bullets for the allow section of the classifier's policy; the classifier sees them as the user's own rules. */ autoAllow: string[]; /** Extra block rules; each is a "Custom rule" category on the card. */ autoBlock: string[]; /** Extra environment bullets (trusted hosts, buckets, registries, deploy targets). */ autoEnvironment: string[]; /** On: the three lists above replace the default rules instead of extending them. */ autoReplaceDefaults: boolean; /** OpenCode permission names (exact) never decided by Auto mode: the ask shows its card. */ autoSkipPermissions: string[]; /** When not empty, only these permission names are decided by Auto mode. */ autoOnlyPermissions: string[]; /** `ask`: an unsure classifier hands the ask to the user; `block`: it blocks (counts toward the block limits). */ autoUnsure: "ask" | "block"; /** GH-1205: record each auto mode decision and the answers on its cards (daemon config folder), for /auto-mode-eval and /auto-mode-improve. */ autoModeLog: boolean; /** Size limit of the decision log in MB (1 to 1000); past it the log rotates once. */ autoModeLogMaxMB: number }; usageLimit: { autoContinue: boolean }; focus: { /** Claude predicts the next prompt after a turn (SDK promptSuggestions); applies to sessions started or resumed after the change. */ nextForYou: boolean }; notifications: { desktop: boolean };
+export type Settings = { orchestration: { enabled: boolean; /** Live workers of one root coordinator's tree, every depth, plus its worker_start calls in flight. */ workerCap: number; workerMode: WorkerModeSetting; /** Off: a worker's finished and error notify nobody but its coordinator; a worker's permission request or question still notifies the user. */ workerNotifications: boolean; /** GH-574: a worker whose turn ends settled loses its CLI (worker_send resumes it). */ closeFinished: boolean }; /** New session mode when Claude settings set none; `auto` on a model without auto support runs in `default`. */ sessions: { defaultMode: (typeof SESSION_MODES)[number]; /** The Engine of the last session created: the new-session tab starts with it. */ engine: Engine; /** A prompt to a session whose cache has expired and whose context is large: Ask (offer Quick compact), Always (compact, then send), Never. */ coldCacheCompact: (typeof COLD_CACHE_COMPACT_MODES)[number] }; /** OpenCode engine (docs/spec.md "OpenCode engine"): `path` of its binary, "" = look it up on PATH. */ opencode: { path: string; /** Model that decides OpenCode permission asks in Auto mode (`provider/model`); "" = the session's own model. */ autoModel: string; /** Auto mode policy (GH-1234), global per daemon, read at each ask. Extra bullets for the allow section of the classifier's policy; the classifier sees them as the user's own rules. */ autoAllow: string[]; /** Extra block rules; each is a "Custom rule" category on the card. */ autoBlock: string[]; /** Extra environment bullets (trusted hosts, buckets, registries, deploy targets). */ autoEnvironment: string[]; /** On: the three lists above replace the default rules instead of extending them. */ autoReplaceDefaults: boolean; /** OpenCode permission names (exact) never decided by Auto mode: the ask shows its card. */ autoSkipPermissions: string[]; /** When not empty, only these permission names are decided by Auto mode. */ autoOnlyPermissions: string[]; /** `ask`: an unsure classifier hands the ask to the user; `block`: it blocks (counts toward the block limits). */ autoUnsure: "ask" | "block"; /** GH-1205: record each auto mode decision and the answers on its cards (daemon config folder), for /auto-mode-eval and /auto-mode-improve. */ autoModeLog: boolean; /** Size limit of the decision log in MB (1 to 1000); past it the log rotates once. */ autoModeLogMaxMB: number }; /** Codex engine (docs/spec.md "Codex engine"): `path` of its binary, "" = look it up on PATH. */ codex: { path: string }; usageLimit: { autoContinue: boolean }; focus: { /** Claude predicts the next prompt after a turn (SDK promptSuggestions); applies to sessions started or resumed after the change. */ nextForYou: boolean }; notifications: { desktop: boolean };
   /** Keep computer awake (GH-523): the Hub holds an OS sleep inhibitor while a session runs. */
   power: { keepAwake: boolean };
   /** Performance monitor (GH-272): measures the daemon; off stops every observer and the sampling. */

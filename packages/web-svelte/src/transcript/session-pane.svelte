@@ -11,7 +11,7 @@
   import { openCodeCommands, type DialogName } from "@web/commands.ts";
   import { effortOptions } from "@web/toolbar-options.ts";
   import { bannerDiscussions, foldedTag, openDiscussion } from "@web/discussions.ts";
-  import { ENGINE_NAME } from "@web/engine-name.ts";
+  import { engineName } from "@web/engine-name.ts";
   import { entryMention } from "@web/files.ts";
   import type { MediaLoader } from "@web/media.ts";
   import { restoreImages } from "@web/media.ts";
@@ -691,13 +691,13 @@
         bind:inputRef={prompt}
         placeholder={isPhone.current
           ? turnRunning
-            ? t("app.prompt.working", { engine: ENGINE_NAME[engine] })
-            : t("app.prompt.ask", { engine: ENGINE_NAME[engine] })
+            ? t("app.prompt.working", { engine: engineName(engine) })
+            : t("app.prompt.ask", { engine: engineName(engine) })
           : turnRunning
             ? onQueue
-              ? t(sendModeSetting.current === "queue" || caps.steering === false ? "app.prompt.workingQueue" : "app.prompt.workingSteerQueue", { engine: ENGINE_NAME[engine] })
-              : t("app.prompt.workingSteer", { engine: ENGINE_NAME[engine] })
-            : t("app.prompt.askFull", { engine: ENGINE_NAME[engine] })}
+              ? t(sendModeSetting.current === "queue" || caps.steering === false ? "app.prompt.workingQueue" : "app.prompt.workingSteerQueue", { engine: engineName(engine) })
+              : t("app.prompt.workingSteer", { engine: engineName(engine) })
+            : t("app.prompt.askFull", { engine: engineName(engine) })}
       />
     {/if}
     <StatusBar {view} git={onGitStatus} {onShells} sessionId={session.id} />

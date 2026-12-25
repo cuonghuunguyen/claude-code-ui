@@ -42,10 +42,13 @@ import { defaultUploadsDir } from "./uploads.ts";
 import { installVersion, latestNewer, parseRegistry, pruneVersions, versionsDir } from "./update.ts";
 import { createBuildInfo } from "./build-info.ts";
 import { CLOSE_ALL_WAIT_MS, createHolderClient } from "./cli-holder-client.ts";
+import { onAppGone, QUIT_ON_STDIN } from "./desktop-boot.ts";
 
 // Set by the bridge of another Hub's attach (ADR 0009); not inherited by the children of this Hub.
 const startedBy = process.env.CLAUDE_UI_STARTED_BY === "attach" ? ("attach" as const) : undefined;
 delete process.env.CLAUDE_UI_STARTED_BY;
+const quitOnStdin = process.env[QUIT_ON_STDIN] === "1";
+delete process.env[QUIT_ON_STDIN];
 const appSettings = createSettings({ file: join(configDir(), "settings.json") });
 const argv = process.argv.slice(2);
 // Saved Settings › Launcher options: a daemon start of the user only (not a client command, not a Hub another computer's attach started).
@@ -223,10 +226,12 @@ if (ts) hostname = ts.hostname;
 const holder = process.env.CLAUDE_UI_HOLDER === "0" ? undefined : createHolderClient({ dir: configDir(), build: version, idleCloseMinutes });
 // A quit (Ctrl+C, terminal closed, SIGTERM) ends the CLIs too; an update restart (exit 75) and a crash leave them to the next daemon.
 cleanup = () => (sides?.close(), holder?.closeOwn());
+const quit = () => void Promise.race([Promise.resolve(cleanup()).catch(() => {}), new Promise((r) => setTimeout(r, CLOSE_ALL_WAIT_MS * 2))]).then(() => process.exit(129));
+// The desktop app on Windows: the end of stdin is its Quit (desktop-boot.ts).
+if (quitOnStdin) onAppGone(process.stdin, quit);
 // Windows does not end children with their parent: a killed npm/tsx/launcher would leave this daemon, its wsl.exe and the WSL side running.
 if (process.platform === "win32")
   readProcessTable().then((t) => {
-    const quit = () => void Promise.race([Promise.resolve(cleanup()).catch(() => {}), new Promise((r) => setTimeout(r, CLOSE_ALL_WAIT_MS * 2))]).then(() => process.exit(129));
     const stopWatch = watchChain(wrapperChain(t, process.pid), (a) => (console.error(`claude-ui daemon: ${a.name} ${a.pid} that started it ended; stopping`), quit()), { log: console.error });
     if (stopWatch) process.on("exit", stopWatch);
   }, () => {});
@@ -253,7 +258,7 @@ const wslInterop = () => {
   }
 };
 const openExternal = { ...(isWsl && wslInterop() && { winPath: async (p: string) => (await exec("wslpath", ["-w", p])).stdout.trim() }), run: process.env.CLAUDE_UI_OPEN_LOG ? logOpen(process.env.CLAUDE_UI_OPEN_LOG) : spawnOpen, editors: () => detectEditors({ platform: process.platform, env: process.env, exists: existsSync, home: homedir() }) };
-const server = createDaemon({ assistantDir: join(configDir(), "assistant"), daemonId, openExternal, shortcut, addonsDir: configDir(), webRoot, token, roots, push, keepAwake, onRunning: (on) => attachRunning(on), watchSleep: {}, allowBypass, idleCloseMs: idleCloseMinutes * 60_000, holder, ...state, hostnames, sides, update, buildInfo, desktopForcedOff: osNotify === false, attached: !!startedBy, warmUp: true });
+const server = createDaemon({ codex: process.env.CLAUDE_UI_EXPERIMENTAL_CODEX === "1" ? {} : undefined, assistantDir: join(configDir(), "assistant"), daemonId, openExternal, shortcut, addonsDir: configDir(), webRoot, token, roots, push, keepAwake, onRunning: (on) => attachRunning(on), watchSleep: {}, allowBypass, idleCloseMs: idleCloseMinutes * 60_000, holder, ...state, hostnames, sides, update, buildInfo, desktopForcedOff: osNotify === false, attached: !!startedBy, warmUp: true });
 // The attach server (ADR 0009): every POSIX Hub accepts attaching Hubs on a Unix socket (mode 0600, same user). A Hub started by an attach also
 // records its install folder in `.live` (the install sweep keeps it) and ends after its Grace period.
 const attachSock = process.platform === "win32" ? undefined : attachSocketPath(process.env, configDir());

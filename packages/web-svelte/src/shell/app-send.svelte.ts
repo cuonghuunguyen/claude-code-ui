@@ -1,6 +1,6 @@
 // Send slice: prompts, optimistic bubbles, /clear queue, configure, respond, first send, the new-session draft (App.tsx 398-408, 448, 461-463, 522-524, 688-691, 762-765, 857-858, 1079-1117, 1119-1143, 1879-1967, 2111-2142, 2387-2392, 2436-2450, 2492-2496, 2987-2999, 3407-3424, 3438-3474, 3895).
 import { untrack } from "svelte";
-import { ALL_CAPABILITIES, SESSION_MODES, capabilitiesOf, engineCapabilities, engineOf, permissionModesFor, type CreateResult, type DefaultModeResult, type Engine, type FsSearchResult, type PermissionMode, type PromptResult, type RespondResult, type SearchHit, type SessionInfo, type SetModelResult, type UploadResult } from "@claude-ui/protocol";
+import { ALL_CAPABILITIES, ENGINES, SESSION_MODES, capabilitiesOf, engineCapabilities, engineOf, permissionModesFor, type CreateResult, type DefaultModeResult, type Engine, type FsSearchResult, type PermissionMode, type PromptResult, type RespondResult, type SearchHit, type SessionInfo, type SetModelResult, type UploadResult } from "@claude-ui/protocol";
 import type { Request } from "@web/client.ts";
 import { clearing } from "@web/clear.ts";
 import { coldReason } from "@web/cold-cache-reason.ts";
@@ -11,7 +11,7 @@ import { NEW_DRAFT, autoUnavailable, defaultDraftCwd, draftStartMode, type Draft
 import { addPending, dropPending, movePending, pendingKey, promptedIds, pruneEchoed, type Pending } from "@web/optimistic.ts";
 import { ownerOf } from "@web/pane-ref.ts";
 import type { PermissionAnswer } from "@web/permission-logic.ts";
-import { assistantDraftStart, draftStart, lastUsedOf, overridesOf } from "@web/project-settings.ts";
+import { assistantDraftStart, draftStart, offeredStart, lastUsedOf, overridesOf } from "@web/project-settings.ts";
 import { readDataUrl } from "@web/read-images.ts";
 import { offer, streak } from "@web/recommendations.ts";
 import { shownState, type SessionView } from "@web/store.ts";
@@ -50,6 +50,11 @@ export function createSend(app: App): SendSlice {
   // Not crypto.randomUUID (missing on plain http, `--lan`); not pendingKey alone (a per-page counter: two tabs or a reload would collide on the daemon's per-session key).
   const onceKey = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}-${pendingKey()}`;
   const sameImages = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
+  /** The lost cold prompt of session `id` that this send repeats. */
+  const resentOf = (id: string, text: string, images: string[]) => {
+    const lost = lostCold.get(id);
+    return lost && lost.text === text && sameImages(lost.images, images) ? lost : undefined;
+  };
   const reasonText = (r: string) => {
     const k = coldReason(r);
     return k ? t(k.key as never, k.params as never) : r;
@@ -77,7 +82,11 @@ export function createSend(app: App): SendSlice {
   // Under the overrides, the Project's last choice (daemon Settings projects.lastUsed), then the global last Engine.
   // The Assistant draft picks its Engine like New session but starts on the Assistant folder's own last choice, else Claude: never the global last Engine or a Project's overrides.
   const lastOfDraft = $derived(lastUsedOf(app.conn.settingsView?.projectLastUsed, app.conn.cwdSides, draftProject, app.conn.worktrees));
-  const start = $derived(isAssistantCwd(draftProject) ? assistantDraftStart(pick, lastOfDraft) : draftStart(draftOverrides, app.conn.lastEngine, pick, lastOfDraft));
+  const wanted = $derived(isAssistantCwd(draftProject) ? assistantDraftStart(pick, lastOfDraft) : draftStart(draftOverrides, app.conn.lastEngine, pick, lastOfDraft));
+  // The engines the draft's folder offers: its daemon's `engines` rows. The Assistant cannot run on Codex (no prompts yet). Empty until the first list.
+  const offeredEngines = $derived(app.conn.enginesOf(draftProject).map((e) => e.engine).filter((e) => ENGINES.includes(e) && (!isAssistantCwd(draftProject) || e !== "codex")));
+  // A stored choice of an engine that is not offered (Codex switched off) starts on an offered one; the setting stays.
+  const start = $derived(offeredStart(wanted, offeredEngines));
   const draftEngine = $derived(start.engine);
   const engineEntry = $derived(app.conn.enginesOf(draftProject).find((e) => e.engine === draftEngine));
   // An Engine whose modes include auto (it depends on the model): the start modes follow the model and the daemon config; another: the modes it lists.
@@ -93,7 +102,7 @@ export function createSend(app: App): SendSlice {
   const shownCaps = $derived((draftShown ? engineEntry?.capabilities : app.ws.shown ? capabilitiesOf(app.ws.shown) : undefined) ?? ALL_CAPABILITIES);
   const shownCwd = $derived(draftShown ? draftProject : app.ws.shown?.cwd);
   // The settings default applies only where the draft's model offers it (auto needs support); else Ask.
-  const draft = $derived<StartOptions>({ ...pick, engine: draftEngine, model: start.model, effort: start.effort, mode: pick.mode ?? draftStartMode(draftModes, defaultMode) });
+  const draft = $derived<StartOptions>({ ...pick, engine: draftEngine, model: start.model, effort: start.effort, mode: (start === wanted ? pick.mode : undefined) ?? draftStartMode(draftModes, defaultMode) });
   const project = $derived(draftShown ? draftProject : app.ws.shown?.cwd);
   const projectSession = $derived(draftShown ? undefined : app.ws.shown?.id);
   const shownList = $derived(shownEngine ? app.conn.modelsOf(shownEngine, shownCwd) : undefined);
@@ -191,8 +200,10 @@ export function createSend(app: App): SendSlice {
     // The digest takes a while (a request has no timeout): the Quick compact progress toast shows from the pick, or, for a check that turns into a compact (Always), from the moment the session shows `compacting`.
     const wait = cold === "check" || cold === "compact" ? { toast: cold === "compact" } : undefined;
     if (wait) coldPending.set(id, wait);
-    const lost = lostCold.get(id);
-    const once = wait ? (lost && lost.text === text && sameImages(lost.images, images) ? lost.once : onceKey()) : undefined;
+    const lost = wait ? resentOf(id, text, images) : undefined;
+    const once = wait ? (lost?.once ?? onceKey()) : undefined;
+    // One resend per drop: the same text again while this one waits is a new message (a drop of the resend records it again).
+    if (lost) lostCold.delete(id);
     if (wait?.toast) app.ui.setToast(t("app.quickCompact.opening"));
     let written = false;
     const settle = () => {
@@ -208,7 +219,7 @@ export function createSend(app: App): SendSlice {
           // A Quick compact in place ran first, or was refused: the prompt went out either way.
           const c = r?.compacted;
           // A resend deduped by the daemon (same `once` key as the lost first send): its echo belongs to the first send and is already in the view, so this bubble would stay pending forever.
-          if (lost && once === lost.once) optimistic = dropPending(optimistic, id, key);
+          if (lost) optimistic = dropPending(optimistic, id, key);
           lostCold.delete(id);
           if (c) app.ui.setToast("skipped" in c ? t("app.coldCache.skipped", { reason: reasonText(c.skipped) }) : t("app.coldCache.compacted", { tokens: c.tokens }));
           else if (wait?.toast) app.ui.closeToast();
@@ -244,7 +255,12 @@ export function createSend(app: App): SendSlice {
   function promptOf(s: SessionInfo, v: SessionView, pend: Pending[] | undefined) {
     return (text: string, images: string[], cold?: "compact" | "send"): Promise<unknown> => {
       // A quick compact in place runs: the message waits in the daemon's queue and is sent when it ends.
-      if (app.asides.compactingIds.has(s.id) || v.compacting) return queueRequest({ type: "session.enqueue", sessionId: s.id, text, images });
+      if (app.asides.compactingIds.has(s.id) || v.compacting) {
+        // The daemon may hold this very message (the link dropped before the view showed the compact): a queued copy would send it twice, the once key does not.
+        if (resentOf(s.id, text, images)) return sendPrompt(s.id, text, images, cold ?? "check");
+        // Another message is taken: a later send of the lost text is a new one.
+        return queueRequest({ type: "session.enqueue", sessionId: s.id, text, images }).then((r) => (lostCold.delete(s.id), r));
+      }
       // While the /clear runs the message waits: its bubble shows now, it is sent once the tab follows (or the /clear ends without).
       if (!v.externalTurn && clearing(v, pend)) {
         if (status() !== "connected") return Promise.reject(new Error(`the daemon is ${status()}`));
@@ -377,10 +393,13 @@ export function createSend(app: App): SendSlice {
 
   // A model without auto support takes the draft out of auto mode, like the daemon does for a session.
   function changeDraft(d: StartOptions) {
+    // The draft shows a fallback engine (offeredStart): nothing picked for the other one carries over.
+    const fell = start !== wanted;
+    const picked = fell ? undefined : pick.mode;
     if (d.engine !== draft.engine) {
       // Another Engine has its own models, modes and effort levels.
       const offered = modesFor(d.engine!, "default");
-      pick = { engine: d.engine, mode: pick.mode && offered.includes(pick.mode) ? pick.mode : undefined };
+      pick = { engine: d.engine, mode: picked && offered.includes(picked) ? picked : undefined };
       return;
     }
     const list = app.conn.modelsOf(draftEngine, draftProject);
@@ -388,10 +407,12 @@ export function createSend(app: App): SendSlice {
     if (lost) app.ui.setToast(autoUnavailable(list, d.model));
     // A field the user did not change stays as picked (absent: the Project's value or Default), so a change of mode does not pin the Project's values (GH-894).
     // A picked model or effort belongs to the Engine it was picked for: it pins that Engine, so a project switch cannot send it to another one.
-    const kept = { engine: d.model !== draft.model || d.effort !== draft.effort ? draft.engine : pick.engine, model: d.model === draft.model ? pick.model : d.model, effort: d.effort === draft.effort ? pick.effort : d.effort };
+    // A pick on a fallback pins the engine too, else the draft stays a fallback and drops the pick.
+    const pins = fell || d.model !== draft.model || d.effort !== draft.effort;
+    const kept = { engine: pins ? draft.engine : pick.engine, model: d.model !== draft.model ? d.model : fell ? undefined : pick.model, effort: d.effort !== draft.effort ? d.effort : fell ? undefined : pick.effort };
     // The mode of the draft before this pick: `draft` is derived and shows the new pick once `pick` is set.
     const modeBefore = draft.mode;
-    pick = lost ? { ...d, ...kept, mode: "default" } : { ...d, ...kept, mode: d.mode === modeBefore ? pick.mode : d.mode };
+    pick = lost ? { ...d, ...kept, mode: "default" } : { ...d, ...kept, mode: d.mode === modeBefore ? picked : d.mode };
     // GH-722: the same other mode picked three times in a row in a new session suggests it as the Default permission mode.
     const mode = lost ? undefined : d.mode;
     if (mode && mode !== modeBefore && (SESSION_MODES as readonly string[]).includes(mode))
@@ -455,6 +476,9 @@ export function createSend(app: App): SendSlice {
     },
     get startable() {
       return startable;
+    },
+    get offeredEngines() {
+      return offeredEngines;
     },
     get draftProject() {
       return draftProject;

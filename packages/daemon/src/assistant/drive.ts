@@ -4,9 +4,10 @@ import { randomUUID } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
 import { basename, sep } from "node:path";
 import { z } from "zod";
-import { ASSISTANT_ORIGIN, EFFORTS, ENGINES, type Effort, type PermissionMode } from "@claude-ui/protocol";
+import { ASSISTANT_ORIGIN, EFFORTS, WORKER_ENGINES, type Effort, type PermissionMode } from "@claude-ui/protocol";
 import { AGENT_COMMAND_REFUSAL, matchAutoModeCommand } from "../auto-mode-commands.ts";
 import { ToolError } from "../daemon-mcp.ts";
+import { BackgroundRunningError } from "../engine.ts";
 import { workerMode } from "../orchestration.ts";
 import type { Session } from "../session.ts";
 import { BATCH, eachItem, exactlyOne } from "./batch.ts";
@@ -145,12 +146,12 @@ export const driveTools: AssistantToolSet = (deps, access) => {
         model: z.string().trim().min(1).max(100).optional(),
         effort: z.enum(EFFORTS as [Effort, ...Effort[]]).optional(),
         mode: z.enum(MODES).optional(),
-        engine: z.enum(ENGINES).optional(),
+        engine: z.enum(WORKER_ENGINES).optional(),
         watch: z.boolean().optional(),
       },
       permission: "ask",
       title: (_c, i) => `Start session in ${String(i.project ?? i.worktree ?? i.cwd ?? "")}: ${head(String(i.prompt ?? ""))}`,
-      run: async (ctx, a: { project?: string; worktree?: string; cwd?: string; prompt: string; model?: string; effort?: Effort; mode?: (typeof MODES)[number]; engine?: "claude" | "opencode"; watch?: boolean }) => {
+      run: async (ctx, a: { project?: string; worktree?: string; cwd?: string; prompt: string; model?: string; effort?: Effort; mode?: (typeof MODES)[number]; engine?: (typeof WORKER_ENGINES)[number]; watch?: boolean }) => {
         const dir = await startDir(a);
         if (unknownModel(a.model)) throw new ToolError(`Unknown model ${a.model}. Valid values: ${deps.models().map((r) => r.value).join(", ")}.`);
         if (matchAutoModeCommand(a.prompt)) throw new ToolError(AGENT_COMMAND_REFUSAL);
@@ -249,7 +250,7 @@ export const driveTools: AssistantToolSet = (deps, access) => {
     },
     {
       name: "session_close",
-      description: "Close the CLI process of a session of a project you have access to (a running turn is interrupted first). The transcript stays; session_send resumes it.",
+      description: "Close the CLI process of a session of a project you have access to (a running turn is interrupted first). The transcript stays; session_send resumes it. Refused while an idle session runs background work; a running turn is interrupted first, which also stops its background subagents.",
       shape: { sessionId: id },
       permission: "allow",
       run: async (_ctx, a: { sessionId: string }) => {
@@ -257,8 +258,14 @@ export const driveTools: AssistantToolSet = (deps, access) => {
         if (busy(s)) {
           await s.interrupt();
           if (!(await settled(s))) throw new ToolError(`Session ${s.id} did not stop within ${STOP_WAIT_MS / 1000} s; try again.`);
+          // A foreground run the interrupt ended may still count as work: Stop on the idle session drops it (claude-engine.ts resetWorking).
+          if (s.working()) await s.interrupt();
         }
-        if (s.live()) s.restartQuery();
+        try {
+          if (s.live()) s.restartQuery();
+        } catch (e) {
+          throw e instanceof BackgroundRunningError ? new ToolError(`Not closed: ${e.message}`) : e;
+        }
         changed();
         return { closed: true };
       },

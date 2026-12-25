@@ -46,6 +46,7 @@ export const ROUTES: { readonly [T in ClientMessage["type"]]: Route } = {
   "opencode.loginFinish": HUB,
   "opencode.loginCancel": HUB,
   "opencode.logout": HUB,
+  "codex.status": HUB,
   "session.defaultMode": PATH,
   "session.commands": PATH,
   "session.agents": SESSION_OR_PATH,

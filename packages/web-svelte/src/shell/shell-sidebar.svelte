@@ -72,6 +72,7 @@
       worktrees={app.conn.worktrees}
       origins={app.conn.origins}
       {sideOrder}
+      engines={app.conn.enginesOf().map((e) => e.engine)}
       state={(s) => app.actions.rowStateOf(s)}
       compactGate={(s) => app.actions.rowGateOf(s)}
       titleLoading={(s) => app.actions.rowLoadingOf(s)}

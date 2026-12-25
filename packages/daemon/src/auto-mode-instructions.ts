@@ -2,9 +2,10 @@
 // folder to the project root (the nearest ancestor with `.git`, else the folder itself), the first name with a match in any of those folders wins (AGENTS.md everywhere, else CLAUDE.md), as OpenCode's `instructions` module does; plus the
 // literal file entries of `instructions` in the project's opencode.json(c) (no globs, no URLs; only files inside the project root, so a repository cannot point the
 // classifier's provider at a file elsewhere on the disk). The classifier's own session runs in a neutral folder, so OpenCode itself never puts these files into its prompt.
-import { existsSync, openSync, closeSync, readSync, realpathSync, statSync, readFileSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parse } from "jsonc-parser";
+import { openChecked, OPEN_READ, readAt, real } from "./fd-check.ts";
 
 /** Characters of instruction text the classifier gets in all; a file cut by it is marked. */
 export const INSTRUCTIONS_CAP = 20_000;
@@ -27,16 +28,13 @@ const isFile = (p: string) => {
   }
 };
 
-/** Up to `max` characters of the file (UTF-8, read in a bounded way); undefined when unreadable. */
-function readHead(path: string, max: number): { text: string; cut: boolean } | undefined {
+/** Up to `max` bytes (default: all) of the regular file at a canonical path, through one checked descriptor; undefined when unreadable, no regular file (a FIFO never blocks) or swapped since the path was resolved. */
+function readFile(canonical: string, max = Infinity): Buffer | undefined {
   try {
-    const fd = openSync(path, "r");
+    const fd = openChecked(canonical, OPEN_READ);
     try {
-      const buf = Buffer.alloc(max * 4 + 4);
-      const n = readSync(fd, buf, 0, buf.length, 0);
-      const full = buf.toString("utf8", 0, n);
-      const cut = n === buf.length || full.length > max;
-      return { text: full.slice(0, max), cut };
+      const st = fstatSync(fd);
+      return st.isFile() ? readAt(fd, 0, Math.min(st.size, max)) : undefined;
     } finally {
       closeSync(fd);
     }
@@ -45,18 +43,22 @@ function readHead(path: string, max: number): { text: string; cut: boolean } | u
   }
 }
 
+/** Up to `max` characters of the file (UTF-8, read in a bounded way); undefined when unreadable. */
+function readHead(canonical: string, max: number): { text: string; cut: boolean } | undefined {
+  const bytes = max * 4 + 4;
+  const buf = readFile(canonical, bytes);
+  if (!buf) return undefined;
+  const full = buf.toString("utf8");
+  return { text: full.slice(0, max), cut: buf.length === bytes || full.length > max };
+}
+
 function configEntries(dir: string, root: string): string[] {
   const out: string[] = [];
   for (const name of CONFIG_NAMES) {
     const file = join(dir, name);
     if (!isFile(file)) continue;
-    let json: unknown;
-    try {
-      json = parse(readFileSync(file, "utf8"));
-    } catch {
-      continue;
-    }
-    const list = (json as { instructions?: unknown } | undefined)?.instructions;
+    const canonical = real(file);
+    const list = (parse((canonical && readFile(canonical)?.toString("utf8")) || "") as { instructions?: unknown } | undefined)?.instructions;
     if (!Array.isArray(list)) continue;
     for (const e of list) {
       if (typeof e !== "string" || /^[a-z][a-z0-9+.-]*:\/\//i.test(e) || GLOB.test(e) || e.startsWith("~")) continue;
@@ -66,8 +68,8 @@ function configEntries(dir: string, root: string): string[] {
   return out.filter((p) => !relative(root, p).startsWith("..") && !isAbsolute(relative(root, p)));
 }
 
-/** The files, nearest folder first, without duplicates (a symlink between AGENTS.md and CLAUDE.md counts once). */
-export function discoverInstructionFiles(cwd: string): string[] {
+/** The files, nearest folder first, without duplicates (a symlink between AGENTS.md and CLAUDE.md counts once). `real`: the canonical path that was checked to be in the project; read that one, never `path`. */
+function discoverInstructionFiles(cwd: string): { path: string; real: string }[] {
   const root = projectRoot(cwd);
   const found: string[] = [];
   const configs: string[] = [];
@@ -83,21 +85,15 @@ export function discoverInstructionFiles(cwd: string): string[] {
     if (found.length) break;
   }
   const seen = new Set<string>();
-  const files: string[] = [];
-  let realRoot = root;
-  try {
-    realRoot = realpathSync(root);
-  } catch {}
-  for (const f of [...found, ...configs]) {
-    try {
-      if (!isFile(f)) continue;
-      const real = realpathSync(f);
-      // No file may leave the project, through a symlink either.
-      if (relative(realRoot, real).startsWith("..") || isAbsolute(relative(realRoot, real))) continue;
-      if (seen.has(real)) continue;
-      seen.add(real);
-      files.push(f);
-    } catch {}
+  const files: { path: string; real: string }[] = [];
+  const realRoot = real(root) ?? root;
+  for (const path of [...found, ...configs]) {
+    const canonical = isFile(path) ? real(path) : undefined;
+    if (!canonical || seen.has(canonical)) continue;
+    // No file may leave the project, through a symlink either.
+    if (relative(realRoot, canonical).startsWith("..") || isAbsolute(relative(realRoot, canonical))) continue;
+    seen.add(canonical);
+    files.push({ path, real: canonical });
   }
   return files;
 }
@@ -111,11 +107,11 @@ export function readProjectInstructions(cwd: string, cap = INSTRUCTIONS_CAP): st
   const lines: string[] = [];
   let used = 0; // characters of the block so far, newlines included
   let left = 0; // files left out entirely because the cap was used up
-  for (const f of discoverInstructionFiles(cwd)) {
+  for (const { path: f, real } of discoverInstructionFiles(cwd)) {
     const file = relative(root, f).split(sep).join("/") || f;
     const room = cap - used - (lines.length ? 1 : 0);
     const bare = JSON.stringify({ file, text: "", truncated: true }).length;
-    const head = room > bare ? readHead(f, room - bare) : undefined;
+    const head = room > bare ? readHead(real, room - bare) : undefined;
     if (!head) {
       if (room <= bare) left++;
       continue;
