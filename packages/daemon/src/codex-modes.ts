@@ -49,3 +49,10 @@ export function verdictOf(kind: "command" | "file" | "mcp", turn: PermissionMode
   if (either("dontAsk") || (kind === "file" && either("plan"))) return "decline";
   return kind === "mcp" && turn === "bypassPermissions" && now === "bypassPermissions" ? "accept" : "ask";
 }
+
+/** How much a mode lets run unasked, by `rulesOf`. */
+const WIDTH: Record<PermissionMode, number> = { default: 0, plan: 1, dontAsk: 1, acceptEdits: 2, auto: 3, bypassPermissions: 4, config: 0 };
+const writes = (m: PermissionMode) => m !== "plan" && m !== "dontAsk";
+
+/** `now` allows less than `before`: what was started in `before` must not go on. */
+export const isStricter = (now: PermissionMode, before: PermissionMode) => WIDTH[now] < WIDTH[before] || (!writes(now) && writes(before));

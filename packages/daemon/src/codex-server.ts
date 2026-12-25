@@ -87,6 +87,8 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
   const handlers = new Map<string, ThreadHandler>();
   /** Child thread → parent thread. */
   const parents = new Map<string, string>();
+  /** `turn/started` of a thread nobody owns yet: a child's can come before the parent names it. */
+  const orphans = new Map<string, Json>();
 
   function owner(threadId: unknown): ThreadHandler | undefined {
     let id = typeof threadId === "string" ? threadId : undefined;
@@ -100,7 +102,15 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
 
   /** A child thread is named by the parent's items or by its own `thread/started`. */
   function learn(method: string, params: Json) {
-    const child = (id: unknown, parent: unknown) => typeof id === "string" && typeof parent === "string" && id !== parent && !handlers.has(id) && parents.set(id, parent);
+    const child = (id: unknown, parent: unknown) => {
+      if (typeof id !== "string" || typeof parent !== "string" || id === parent || handlers.has(id)) return;
+      parents.set(id, parent);
+      const held = orphans.get(id);
+      const h = held && owner(id);
+      if (!h) return;
+      orphans.delete(id);
+      h.notify("turn/started", held, id);
+    };
     if (method === "thread/started") child(params.thread?.id, params.thread?.parentThreadId);
     else if (params.item?.type === "collabAgentToolCall") for (const id of params.item.receiverThreadIds ?? []) child(id, params.item.senderThreadId);
     else if (params.item?.type === "subAgentActivity") child(params.item.agentThreadId, params.threadId);
@@ -126,7 +136,11 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
     try {
       if (id === undefined) {
         learn(method, params);
-        owner(params.threadId ?? params.thread?.id)?.notify(method, params, params.threadId ?? params.thread?.id);
+        const threadId = params.threadId ?? params.thread?.id;
+        const h = owner(threadId);
+        if (h) h.notify(method, params, threadId);
+        else if (method === "turn/started") orphans.set(threadId, params);
+        else if (method === "turn/completed") orphans.delete(threadId);
         return;
       }
       let answered = false;
@@ -147,6 +161,7 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
     if (p.told) return;
     p.told = true;
     parents.clear();
+    orphans.clear();
     for (const h of [...handlers.values()]) h.ended(err);
   }
 

@@ -30,7 +30,15 @@ describe("Codex parts", () => {
   });
 
   it("unwraps the shell of a command and turns a diff into old and new text", () => {
-    expect(commandText({ command: "/bin/zsh -lc 'echo '\\''a'\\'''", commandActions: [] })).toBe("echo 'a'");
+    expect(commandText({ command: "/bin/zsh -lc 'echo '\\''a'\\'''" })).toBe("echo 'a'");
+    expect(commandText({ command: `/bin/bash -lc "echo 'a' \\$x"` })).toBe("echo 'a' $x");
+    // Codex's `commandActions` shortens a command: never the text.
+    expect(commandText({ command: "/bin/zsh -lc 'cat a | tee b'", commandActions: [{ command: "cat a" }] } as never)).toBe("cat a | tee b");
+    expect(commandText({ command: "/bin/zsh -lc 'cd /tmp && cat a'", commandActions: [{ command: "cat a" }] } as never)).toBe("cd /tmp && cat a");
+    // Not exactly one quoted script of a shell: shown as it is.
+    for (const raw of ["/bin/zsh -lc 'a' 'b'", "/bin/zsh -lc 'a'; rm b", `/bin/zsh -lc "a $(b)"`, "write_stdin --session-id 1 'x'"]) expect(commandText({ command: raw })).toBe(raw);
+    // The diff of a moved file names the new path after the hunks.
+    expect(toEdit("@@ -1 +1 @@\n-a\n+b\n\n\nMoved to: /p/new")).toEqual({ old_string: "a", new_string: "b" });
     expect(toEdit("--- a\n+++ b\n@@ -1,3 +1,3 @@\n same\n-old\n+new\n tail\n")).toEqual({ old_string: "same\nold\ntail", new_string: "same\nnew\ntail" });
   });
 

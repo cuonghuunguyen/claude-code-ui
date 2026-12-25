@@ -1,4 +1,5 @@
 // Codex thread items as claude-ui Parts (docs/spec.md "Codex engine"): one stateful mapper for the live events and the stored turns.
+import { isDeepStrictEqual } from "node:util";
 import type { Part, ToolStatus } from "@claude-ui/protocol";
 
 type Json = Record<string, any>;
@@ -6,24 +7,59 @@ type ToolCall = Extract<Part, { type: "tool_call" }>;
 type Call = { calls: ToolCall[]; item: Json };
 
 const REFUSED = "The call was refused.";
+const RETRY_REFUSED = "The retry without sandbox was refused. The first run in the sandbox did execute.";
 
-/** A command as Codex runs it (`/bin/zsh -lc '…'`) without its shell. */
-export function commandText(item: { command?: string; commandActions?: { command: string }[] | null }): string {
-  const actions = item.commandActions ?? [];
-  if (actions.length === 1 && !/^\S*sh -l?c /.test(actions[0]!.command)) return actions[0]!.command;
-  const command = item.command ?? actions.map((a) => a.command).join(" && ");
-  const wrapped = /^\S*sh -l?c ('[\s\S]*'|"[\s\S]*")$/.exec(command)?.[1];
-  if (!wrapped) return command;
-  const inner = wrapped.slice(1, -1);
-  return wrapped[0] === "'" ? inner.replaceAll(`'\\''`, "'") : inner.replace(/\\(["\\$`])/g, "$1");
+/** The words of a POSIX shell line, when every character of it is literal: undefined when a shell would expand, split or redirect. */
+function words(line: string): string[] | undefined {
+  const out: string[] = [];
+  let word: string | undefined;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i]!;
+    if (c === " ") {
+      if (word !== undefined) out.push(word);
+      word = undefined;
+      continue;
+    }
+    word ??= "";
+    if (c === "'") {
+      const end = line.indexOf("'", i + 1);
+      if (end < 0) return undefined;
+      word += line.slice(i + 1, end);
+      i = end;
+    } else if (c === '"') {
+      for (i++; line[i] !== '"'; i++) {
+        let d = line[i];
+        if (d === undefined || d === "$" || d === "`") return undefined;
+        if (d === "\\" && /["\\$`\n]/.test(line[i + 1] ?? "")) d = line[++i] === "\n" ? "" : line[i];
+        word += d;
+      }
+    } else if (c === "\\" && line[i + 1] !== undefined && line[i + 1] !== "\n") word += line[++i];
+    else if (/[\w\-./=:,@%+]/.test(c)) word += c;
+    else return undefined;
+  }
+  if (word !== undefined) out.push(word);
+  return out;
 }
+
+/**
+ * A command as Codex runs it (`/bin/zsh -lc '…'`) without its shell; as it is when that is not exactly the script of one shell.
+ * Never Codex's `commandActions`: they leave out parts of the command.
+ */
+export function commandText(item: { command?: string }): string {
+  const command = item.command ?? "";
+  const w = words(command);
+  return w?.length === 3 && /(^|\/)(ba|z|da)?sh$/.test(w[0]!) && /^-l?c$/.test(w[1]!) ? w[2]! : command;
+}
+
+/** A diff without the line that Codex appends for a moved file. */
+export const hunksOf = (diff: string) => diff.replace(/\n\nMoved to: [^\n]*\n?$/, "");
 
 /** The old and new text of a unified diff's hunks. */
 export function toEdit(diff: string): { old_string: string; new_string: string } {
   const before: string[] = [];
   const after: string[] = [];
   let inHunk = false;
-  for (const line of diff.replace(/\n$/, "").split("\n")) {
+  for (const line of hunksOf(diff).replace(/\n$/, "").split("\n")) {
     if (line.startsWith("@@")) inHunk = true;
     else if (!inHunk || line.startsWith("\\")) continue;
     else if (line.startsWith("-")) before.push(line.slice(1));
@@ -52,6 +88,8 @@ export class CodexMapper {
   private readonly outputs = new Map<string, string>();
   private readonly running = new Map<string, Json>();
   private readonly refused = new Set<string>();
+  /** Commands that ran in the sandbox and whose retry without it was refused. */
+  private readonly retryRefused = new Set<string>();
   private readonly denials = new Map<string, ToolCall["denial"]>();
   private readonly stopping = new Set<string>();
   private readonly background = new Set<string>();
@@ -92,6 +130,11 @@ export class CodexMapper {
     return this.again(itemId);
   }
 
+  /** The user or the mode refused a retry without sandbox: the call ran once, it is not denied. */
+  ran(itemId: string) {
+    this.retryRefused.add(itemId);
+  }
+
   /** Stop: a command that ends now was stopped, it did not fail. */
   stop(itemId: string) {
     this.stopping.add(itemId);
@@ -101,14 +144,16 @@ export class CodexMapper {
     return this.calls.get(itemId)?.calls[0];
   }
 
-  files(itemId: string): ToolCall[] {
-    return this.calls.get(itemId)?.calls ?? [];
+  /** The changes of a `fileChange` item. */
+  changes(itemId: string): Json[] {
+    const item = this.calls.get(itemId)?.item;
+    return item?.type === "fileChange" ? (item.changes ?? []) : [];
   }
 
-  /** The running call of an MCP tool: an elicitation names no item. */
-  mcpCall(tool: string): string | undefined {
-    for (const [id, item] of this.running) if (item.type === "mcpToolCall" && `mcp__${item.server}__${item.tool}` === tool) return id;
-    return undefined;
+  /** The running call of an MCP tool with these arguments: an elicitation names no item. Without arguments: the only running call of the tool. */
+  mcpCall(tool: string, args?: unknown): string | undefined {
+    const found = [...this.running].filter(([, i]) => i.type === "mcpToolCall" && `mcp__${i.server}__${i.tool}` === tool && (args === undefined || isDeepStrictEqual(i.arguments ?? {}, args)));
+    return args !== undefined || found.length === 1 ? found[0]?.[0] : undefined;
   }
 
   runningCommands(): { itemId: string; command: string }[] {
@@ -135,7 +180,7 @@ export class CodexMapper {
         if (item.source !== "userShell") out.push(...this.again(id));
       } else {
         this.running.delete(id);
-        out.push(...(this.calls.get(id)?.calls ?? []).map((c): Part => ({ ...c, status: "stopped" })));
+        out.push(...this.again(id).map((c): Part => (this.refused.has(id) ? c : ({ ...c, status: "stopped" }) as Part)));
       }
     }
     return out;
@@ -191,6 +236,7 @@ export class CodexMapper {
   }
 
   private status(item: Json, completed: boolean, ended: boolean): ToolStatus {
+    if (this.retryRefused.has(item.id) && completed) return "error";
     if (this.refused.has(item.id) || item.status === "declined") return "denied";
     if (this.stopping.has(item.id) && completed) return "stopped";
     if (item.status === "failed") return "error";
@@ -235,7 +281,9 @@ export class CodexMapper {
     let calls: { id: string; tool: string; input: unknown; result: unknown }[];
     switch (item.type) {
       case "commandExecution":
-        calls = [{ id, tool: "Bash", input: { command: commandText(item), ...(item.cwd && { cwd: item.cwd }) }, result: item.aggregatedOutput ?? this.outputs.get(id) ?? "" }];
+        let result: string = item.aggregatedOutput ?? this.outputs.get(id) ?? "";
+        if (this.retryRefused.has(id)) result = [result.replace(/\n+$/, ""), RETRY_REFUSED].filter(Boolean).join("\n\n");
+        calls = [{ id, tool: "Bash", input: { command: commandText(item), ...(item.cwd && { cwd: item.cwd }) }, result }];
         break;
       case "fileChange":
         calls = (item.changes ?? []).map((change: Json, n: number) => {

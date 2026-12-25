@@ -5,8 +5,8 @@ import { gap, type Engine, type EngineSession, type Reply, type Restored } from 
 import { DeniedRetryError } from "./denied-retry.ts";
 import type { Session, SessionOpts, SessionSettings } from "./session.ts";
 import type { CodexServer, ThreadHandler } from "./codex-server.ts";
-import { CODEX_MODES, policyOf, START_POLICY, THREAD_CONFIG, verdictOf } from "./codex-modes.ts";
-import { CodexMapper, commandText } from "./codex-parts.ts";
+import { CODEX_MODES, isStricter, policyOf, START_POLICY, THREAD_CONFIG, verdictOf } from "./codex-modes.ts";
+import { CodexMapper, commandText, hunksOf } from "./codex-parts.ts";
 
 type Json = Record<string, any>;
 
@@ -34,6 +34,9 @@ const MODE_NOTICE = "Permission mode changed: it applies from the next prompt. S
 /** A Stop without Codex's `turn/completed` ends the turn here. */
 const STOP_WAIT_MS = 10_000;
 const LIMITS = new Set(["usageLimitExceeded", "rateLimitExceeded"]);
+/** A resume of a thread that Codex keeps no more. */
+const GONE = /no rollout found|not loaded/i;
+const APPROVAL_KINDS = new Set(["command", "humanCommand", "writeStdin"]);
 
 type Turn = {
   id?: string;
@@ -51,6 +54,15 @@ type Turn = {
   stopTimer?: NodeJS.Timeout;
 };
 
+/** A thread and what it runs: the session's own, or a child's. */
+type Runner = {
+  readonly mapper: CodexMapper;
+  /** Running command → the mode its turn started in. */
+  readonly started: Map<string, PermissionMode>;
+};
+/** A child thread: `turnId` while its turn runs, `mode` the one that turn runs in. */
+type Child = Runner & { turnId?: string; mode: PermissionMode; interrupted?: true };
+
 /** The model and effort the user configured for `cwd`: read per turn, the user may edit `config.toml`. */
 async function defaults(server: CodexServer, cwd: string): Promise<{ model: string; effort: string | null }> {
   const { config } = await server.request<{ config?: Json }>("config/read", { cwd });
@@ -62,7 +74,13 @@ async function defaults(server: CodexServer, cwd: string): Promise<{ model: stri
 
 class CodexSession implements EngineSession, ThreadHandler {
   staleLogin = false;
-  private readonly mapper = new CodexMapper();
+  private readonly own: Runner = { mapper: new CodexMapper(), started: new Map() };
+  private readonly mapper = this.own.mapper;
+  private readonly children = new Map<string, Child>();
+  /** Stop: a child that starts from now on is interrupted. Until the next turn. */
+  private halted = false;
+  /** How often the process ended: an answer of before counts for nothing. */
+  private ends = 0;
   private model: string;
   private mode: PermissionMode;
   private turn?: Turn;
@@ -118,7 +136,7 @@ class CodexSession implements EngineSession, ThreadHandler {
     void this.run({}, async (turn) => {
       const d = await defaults(this.server, this.session.cwd);
       const model = this.model === "default" ? d.model : this.model;
-      if (turn.stopped) return;
+      if (this.turn !== turn || turn.stopped) return;
       turn.sent = true;
       const r = await this.server.request<{ turn?: { id?: string } }>("turn/start", { threadId: this.id, clientUserMessageId: id, input, ...policyOf(turn.mode, model, d.effort) });
       turn.id ??= r?.turn?.id;
@@ -132,10 +150,14 @@ class CodexSession implements EngineSession, ThreadHandler {
   private async run(o: { bash?: true }, send: (turn: Turn) => Promise<void>) {
     const turn: Turn = { ...o, mode: this.mode, at: Date.now(), usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0 } };
     this.turn = turn;
+    this.halted = false;
     this.lastTurnMode = turn.mode;
     this.session.setState("running");
     try {
       await this.ensureLoaded();
+      if (this.turn !== turn) return;
+      // A command of a wider mode does not stay for this turn's model to type into.
+      if (!o.bash) await this.narrow();
       if (this.turn !== turn) return;
       await send(turn);
     } catch (err) {
@@ -149,7 +171,14 @@ class CodexSession implements EngineSession, ThreadHandler {
 
   private async ensureLoaded() {
     if (this.loaded) return;
-    await this.server.request("thread/resume", { threadId: this.id, cwd: this.session.cwd, excludeTurns: true, ...START_POLICY, config: THREAD_CONFIG });
+    const ends = this.ends;
+    try {
+      await this.server.request("thread/resume", { threadId: this.id, cwd: this.session.cwd, excludeTurns: true, ...START_POLICY, config: THREAD_CONFIG });
+    } catch (err) {
+      if (!GONE.test((err as Error).message)) throw err;
+      throw new Error("Codex no longer has this session: it keeps none without a completed prompt. Create a new session.");
+    }
+    if (ends !== this.ends) return;
     this.loaded = true;
     this.opts.onLiveChange?.(this.id);
   }
@@ -165,7 +194,7 @@ class CodexSession implements EngineSession, ThreadHandler {
       return;
     }
     // A child's turns and items are not shown in this version; its turn end does not end ours.
-    if (threadId !== this.id) return;
+    if (threadId !== this.id) return this.childNotify(threadId, method, p);
     const turn = this.turn;
     switch (method) {
       case "turn/started":
@@ -191,15 +220,114 @@ class CodexSession implements EngineSession, ThreadHandler {
       case "warning":
         return this.notice(`warning:${randomUUID()}`, p.message);
       case "thread/tokenUsage/updated":
-        return this.usage(p.tokenUsage);
+        return this.usage(p);
       case "thread/closed":
         this.loaded = false;
         return;
+      case "item/commandExecution/terminalInteraction":
+        return this.typed(this.own, p);
       default: {
-        const running = this.working();
+        const working = this.working();
+        this.record(this.own, method, p, turn?.mode ?? this.lastTurnMode);
         this.emitAll(this.mapper.event(method, p));
-        // The last background command ended: the session is free again.
-        if (!this.turn && running && !this.working() && this.session.currentState() === "idle") this.session.setState("idle");
+        this.refresh(working);
+      }
+    }
+  }
+
+  private childNotify(threadId: string, method: string, p: Json) {
+    const working = this.working();
+    const child = this.child(threadId);
+    switch (method) {
+      case "turn/started":
+        child.turnId = p.turn.id;
+        child.interrupted = undefined;
+        child.mode = this.turn?.mode ?? this.lastTurnMode ?? this.mode;
+        if (this.halted) void this.stopChild(threadId, child);
+        else void this.narrow();
+        break;
+      case "thread/closed":
+      case "turn/completed":
+        child.turnId = undefined;
+        child.mapper.endTurn();
+        break;
+      case "item/commandExecution/terminalInteraction":
+        this.typed(child, p);
+        break;
+      case "item/autoApprovalReview/completed":
+        if (p.review?.status === "denied") this.notice(`review:${p.reviewId}`, `Codex's reviewer denied a call of a subagent: ${p.review.rationale ?? "no reason"}`);
+        break;
+      default:
+        this.record(child, method, p, child.mode);
+        child.mapper.event(method, p);
+    }
+    this.refresh(working);
+  }
+
+  private child(threadId: string): Child {
+    let child = this.children.get(threadId);
+    if (!child) this.children.set(threadId, (child = { mapper: new CodexMapper(), started: new Map(), mode: this.lastTurnMode ?? this.mode }));
+    return child;
+  }
+
+  private record(runner: Runner, method: string, p: Json, mode: PermissionMode | undefined) {
+    if (method === "item/started" && p.item.type === "commandExecution" && p.item.source !== "userShell") runner.started.set(p.item.id, mode ?? this.mode);
+  }
+
+  /** The session's state says whether anything still runs: told again when that changes without a turn. */
+  private refresh(was: boolean) {
+    if (!this.turn && was !== this.working() && this.session.currentState() === "idle") this.session.setState("idle");
+  }
+
+  /** Text Codex typed into a running terminal without asking (docs/spec.md "Codex engine"). */
+  private typed(runner: Runner, p: Json) {
+    if (!p.stdin) return;
+    const id = `${p.itemId}:stdin:${randomUUID()}`;
+    const terminal = (runner.mapper.call(p.itemId)?.input as Json | undefined)?.command ?? "";
+    this.session.emit({ type: "tool_call", id, toolUseId: id, tool: "TerminalInput", input: { terminal, stdin: p.stdin }, status: "done" });
+    this.session.emit({ type: "tool_result", id: `${id}:result`, toolUseId: id, output: "", isError: false });
+  }
+
+  private runners(): [string, Runner | Child][] {
+    return [[this.id, this.own], ...this.children];
+  }
+
+  private async cleanTerminals(threadId: string, runner: Runner) {
+    for (const c of runner.mapper.runningCommands()) {
+      runner.mapper.stop(c.itemId);
+      runner.started.delete(c.itemId);
+    }
+    await this.server.request("thread/backgroundTerminals/clean", { threadId });
+  }
+
+  private async stopChild(threadId: string, child: Child) {
+    const turnId = child.turnId;
+    if (!turnId && !child.mapper.runningCommands().length) return;
+    try {
+      if (turnId) await this.server.request("turn/interrupt", { threadId, turnId });
+      await this.cleanTerminals(threadId, child);
+    } catch (err) {
+      this.notice(`stop_failed:${randomUUID()}`, `Could not stop a subagent in Codex: ${(err as Error).message}`);
+    }
+  }
+
+  private async stopChildren() {
+    await Promise.all([...this.children].map(([threadId, child]) => this.stopChild(threadId, child)));
+  }
+
+  /** Ends what was started in a mode that allows more than the current one. */
+  private async narrow() {
+    const wider = (mode: PermissionMode | undefined) => !!mode && isStricter(this.mode, mode);
+    for (const [threadId, runner] of this.runners()) {
+      const commands = runner.mapper.runningCommands().some((c) => wider(runner.started.get(c.itemId)));
+      if ("mode" in runner && runner.turnId && !runner.interrupted && wider(runner.mode)) {
+        runner.interrupted = true;
+        this.notice(`narrow:${randomUUID()}`, "A subagent ran with a wider permission mode; it was interrupted.");
+        await this.stopChild(threadId, runner);
+      } else if (commands) {
+        const of = threadId === this.id ? "this session" : "a subagent";
+        this.notice(`narrow:${randomUUID()}`, `The background terminals of ${of} ran with a wider permission mode; they were ended.`);
+        await this.cleanTerminals(threadId, runner).catch((err: Error) => this.notice(`stop_failed:${randomUUID()}`, `Could not end the terminals in Codex: ${err.message}`));
       }
     }
   }
@@ -210,9 +338,11 @@ class CodexSession implements EngineSession, ThreadHandler {
     this.notice(`error:${turn.id}`, error.message ?? "The turn failed.");
   }
 
-  private usage(u: Json) {
+  private usage(p: Json) {
+    const u = p.tokenUsage;
     const last = u.last;
-    if (this.turn) {
+    // A resume repeats the last usage of an older turn.
+    if (this.turn && p.turnId === this.turn.id) {
       const sum = this.turn.usage;
       sum.inputTokens += last.inputTokens - last.cachedInputTokens;
       sum.outputTokens += last.outputTokens;
@@ -234,6 +364,7 @@ class CodexSession implements EngineSession, ThreadHandler {
     if (turn.stopped) this.session.emit({ type: "turn_interrupted", id: `interrupted:${key}` });
     else if (!turn.bash) this.session.emit({ type: "turn_result", id: `turn:${key}`, durationMs: durationMs ?? Date.now() - turn.at, usage: turn.usage, isError: !!turn.failed });
     this.session.setState("idle");
+    void this.narrow();
     // After idle, like claude-engine: the queue hold of onLimitStop lands before the queue's deferred kick.
     if (turn.limit && !turn.stopped) this.opts.onLimitStop?.(this.id, undefined, true);
     else this.opts.onTurnEnded?.(this.id);
@@ -243,39 +374,93 @@ class CodexSession implements EngineSession, ThreadHandler {
     // A request outside every turn has no mode to judge it by: refused.
     let turnMode = this.turn?.mode ?? this.lastTurnMode;
     if (!turnMode) return false;
+    const own = threadId === this.id;
+    const runner: Runner = own ? this.own : this.child(threadId);
     // A child can be of an earlier turn than the last one: what only full access accepts unasked is asked for it.
-    if (threadId !== this.id && turnMode === "bypassPermissions") turnMode = "default";
+    if (!own && turnMode === "bypassPermissions") turnMode = "default";
+    const sub = own ? undefined : "A subagent asks";
+    const titled = (...parts: (string | false | undefined | null)[]) => parts.filter(Boolean).join(" · ") || undefined;
+    /** What the card cannot show is not asked: declined, and the user is told. */
+    const refuse = (text: string, answer: unknown = { decision: "decline" }) => {
+      this.notice(`refused:${randomUUID()}`, text);
+      reply(answer);
+      return true;
+    };
+    /** Declines and marks the own call; a refusal nobody chose and nothing shows gets a notice. */
+    const denied = (itemId: string, auto: boolean, what: string) => {
+      const parts = own ? runner.mapper.deny(itemId) : [];
+      this.emitAll(parts);
+      if (auto && !parts.length) this.notice(`refused:${randomUUID()}`, `The permission mode declined ${what}.`);
+    };
     switch (method) {
       case "item/commandExecution/requestApproval": {
         const itemId: string = p.itemId;
-        const command = this.mapper.call(itemId)?.input ?? { command: commandText(p), ...(p.cwd && { cwd: p.cwd }) };
-        // A child's call is not in the mapper.
-        this.approve("command", turnMode, { itemId, tool: "Bash", input: command, title: p.reason ?? undefined }, reply, requestId);
+        const kind: string = p.kind ?? "command";
+        if (!APPROVAL_KINDS.has(kind)) return refuse(`Codex asked for an approval claude-ui does not know (${kind}); declined.`);
+        const stdin = kind === "writeStdin";
+        const retry = String(p.approvalId ?? "").startsWith("sandbox-retry:");
+        // The card shows the request: the call of the item can be an earlier command, or a shortened one.
+        const command: string | undefined = typeof p.command === "string" && p.command ? (stdin ? p.command : commandText(p)) : undefined;
+        const input = command ? { command, ...(p.cwd && { cwd: p.cwd }) } : stdin ? undefined : (runner.mapper.call(itemId)?.input as Json | undefined);
+        if (!input?.command) return refuse("Codex asked to run a command it did not send; declined.");
+        const title = titled(
+          sub,
+          stdin && "Codex types into a running terminal",
+          p.reason,
+          input.cwd && input.cwd !== this.session.cwd && `Runs in ${input.cwd}`,
+          p.additionalPermissions && `Also allows: ${JSON.stringify(p.additionalPermissions)}`,
+          p.networkApprovalContext && `Network access: ${JSON.stringify(p.networkApprovalContext)}`,
+        );
+        const refused = (auto: boolean) => {
+          // The first run did execute, and typing is no call of its own: neither shows as denied.
+          if (retry) runner.mapper.ran(itemId);
+          if (retry || stdin) {
+            if (auto) this.notice(`refused:${randomUUID()}`, `The permission mode declined ${stdin ? "typing into a terminal" : "a retry without sandbox"}.`);
+          } else denied(itemId, auto, "a command");
+        };
+        const toolUseId = stdin ? `${itemId}:stdin:${randomUUID()}` : itemId;
+        this.approve("command", turnMode, { toolUseId, tool: "Bash", input, title, refused }, reply, requestId);
         return true;
       }
       case "item/fileChange/requestApproval": {
-        const files = this.mapper.files(p.itemId);
-        const first = files[0];
-        const paths = files.map((f) => (f.input as Json).file_path);
-        const title = files.length > 1 ? `Codex asks to change ${files.length} files: ${paths.join(", ")}` : (p.reason ?? (first ? undefined : "Codex asks to change files"));
-        this.approve("file", turnMode, { itemId: p.itemId, tool: first?.tool ?? "Edit", input: first?.input ?? {}, title }, reply, requestId);
+        const changes = runner.mapper.changes(p.itemId);
+        if (!changes.length) return refuse("Codex asked to change files it did not name; declined.");
+        if (p.grantRoot) return refuse(`Codex asked for write access to the folder ${p.grantRoot}; claude-ui grants none. Declined.`);
+        const [first] = changes;
+        const moved: string | undefined = first!.kind?.move_path ?? undefined;
+        const single = changes.length === 1 && !moved && (first!.kind?.type !== "update" || (first!.diff.match(/^@@/gm)?.length ?? 0) <= 1);
+        const names = changes.map((c) => (c.kind?.move_path ? `${c.path} -> ${c.kind.move_path}` : c.path));
+        const call = single ? runner.mapper.call(p.itemId)! : undefined;
+        const patch = () =>
+          changes.map((c) => `*** ${c.kind?.move_path ? "Move" : c.kind?.type === "add" ? "Add" : c.kind?.type === "delete" ? "Delete" : "Update"}: ${c.kind?.move_path ? `${c.path} -> ${c.kind.move_path}` : c.path}\n${c.kind?.move_path ? hunksOf(c.diff) : c.diff}`).join("\n");
+        const title = titled(
+          sub,
+          changes.length > 1 ? `Codex asks to change ${changes.length} files: ${names.join(", ")}` : moved ? `Move ${first!.path} to ${moved}` : first!.kind?.type === "delete" && `Delete ${first!.path}`,
+          p.reason,
+        );
+        this.approve("file", turnMode, { toolUseId: p.itemId, tool: call?.tool ?? "ApplyPatch", input: call?.input ?? { command: patch() }, title, refused: (auto) => denied(p.itemId, auto, "a file change") }, reply, requestId);
         return true;
       }
       case "mcpServer/elicitation/request": {
         const meta = p._meta;
         const answer = (action: "accept" | "decline") => reply({ action, content: null, _meta: null });
-        if (meta?.codex_approval_kind !== "mcp_tool_call") {
-          this.notice(`elicitation:${randomUUID()}`, `The MCP server ${p.serverName} asked for input; claude-ui cannot show it yet.`);
-          answer("decline");
-          return true;
-        }
+        const declined = { action: "decline", content: null, _meta: null };
+        if (meta?.codex_approval_kind !== "mcp_tool_call") return refuse(`The MCP server ${p.serverName} asked for input; claude-ui cannot show it yet.`, declined);
+        if (!meta.tool_name) return refuse(`Codex asked to call a tool of the MCP server ${p.serverName} without naming it; declined.`, declined);
         const tool = `mcp__${p.serverName}__${meta.tool_name}`;
-        const itemId = (threadId === this.id && this.mapper.mcpCall(tool)) || randomUUID();
-        this.approve("mcp", turnMode, { itemId, tool, input: meta.tool_params ?? {}, title: p.message }, (r) => answer((r as { decision: string }).decision === "accept" ? "accept" : "decline"), requestId);
+        const itemId = runner.mapper.mcpCall(tool, meta.tool_params);
+        const input = meta.tool_params ?? (itemId ? runner.mapper.call(itemId)?.input : undefined);
+        if (input === undefined) return refuse(`Codex asked to call ${tool} without its arguments; declined.`, declined);
+        const toolUseId = itemId ?? randomUUID();
+        const refused = (auto: boolean) => denied(toolUseId, auto, `a call of ${tool}`);
+        this.approve("mcp", turnMode, { toolUseId, tool, input, title: titled(sub, p.message), refused }, (r) => answer((r as { decision: string }).decision === "accept" ? "accept" : "decline"), requestId);
         return true;
       }
       case "item/tool/requestUserInput":
-        this.question(p, reply, requestId);
+        if (turnMode === "dontAsk" || this.mode === "dontAsk") {
+          this.notice(`question:${randomUUID()}`, "Codex asked a question; the mode Don't ask answered it with nothing.");
+          reply({ answers: {} });
+        } else this.question(p, reply, requestId);
         return true;
       case "item/permissions/requestApproval":
         this.notice(`permissions:${randomUUID()}`, "Codex asked for more permissions; claude-ui grants none. Choose another permission mode.");
@@ -286,25 +471,32 @@ class CodexSession implements EngineSession, ThreadHandler {
     }
   }
 
-  private approve(kind: "command" | "file" | "mcp", turnMode: PermissionMode, c: { itemId: string; tool: string; input: unknown; title?: string }, reply: (result: unknown) => void, requestId: number | string) {
-    const decline = () => {
-      this.emitAll(this.mapper.deny(c.itemId));
+  private approve(
+    kind: "command" | "file" | "mcp",
+    turnMode: PermissionMode,
+    c: { toolUseId: string; tool: string; input: unknown; title?: string; refused: (auto: boolean) => void },
+    reply: (result: unknown) => void,
+    requestId: number | string,
+  ) {
+    const decline = (auto: boolean) => {
+      c.refused(auto);
       reply({ decision: "decline" });
     };
     const verdict = verdictOf(kind, turnMode, this.mode);
-    if (verdict === "decline") return decline();
+    if (verdict === "decline") return decline(true);
     if (verdict === "accept") return reply({ decision: "accept" });
     // Its own id per request: a retry without sandbox asks again for the same item.
     const id = `codex:${randomUUID()}`;
     this.asks.set(requestId, id);
     this.session.request({
-      part: { type: "permission_request", id, requestId: id, toolUseId: c.itemId, tool: c.tool, input: c.input, ...(c.title && { title: c.title }), noEdit: true, suggestions: [], settled: false, at: Date.now() },
+      part: { type: "permission_request", id, requestId: id, toolUseId: c.toolUseId, tool: c.tool, input: c.input, ...(c.title && { title: c.title }), noEdit: true, suggestions: [], settled: false, at: Date.now() },
       reply: (r) => {
         const answeredElsewhere = !this.asks.delete(requestId);
         if (answeredElsewhere) return;
         // `accept` only, never for the session: a grant for a file or a command rule outlives the mode.
-        if (r.kind === "allow") reply({ decision: "accept" });
-        else decline();
+        if (r.kind === "allow") return reply({ decision: "accept" });
+        if (r.kind === "deny" && r.message) this.notice(`refusal:${randomUUID()}`, "Codex takes no text with a refusal: your message was not sent. Send it as a prompt.");
+        decline(false);
       },
     });
   }
@@ -348,31 +540,32 @@ class CodexSession implements EngineSession, ThreadHandler {
   }
 
   async interrupt() {
+    this.halted = true;
     const turn = this.turn;
-    if (!turn) {
-      // A child's request can wait while no turn runs.
-      this.session.interruptPending();
-      const commands = this.mapper.runningCommands();
-      if (!commands.length) return;
-      for (const c of commands) this.mapper.stop(c.itemId);
-      await this.server.request("thread/backgroundTerminals/clean", { threadId: this.id });
-      return;
-    }
-    if (turn.stopped) return;
-    turn.stopped = true;
-    // First: a request answered after the turn ended is not sent.
+    if (turn?.stopped) return this.stopChildren();
+    if (turn) turn.stopped = true;
+    // First: a request answered after the turn ended is not sent. A child's can wait while no turn runs.
     this.session.interruptPending();
+    const working = this.working();
+    const children = this.stopChildren();
+    if (!turn) {
+      await children;
+      if (this.mapper.runningCommands().length) await this.cleanTerminals(this.id, this.own);
+      return this.refresh(working);
+    }
     if (!turn.sent) return this.finish(turn);
     turn.stopTimer = setTimeout(() => {
       this.notice(`stop_timeout:${randomUUID()}`, "Codex did not confirm the Stop; the turn is ended here.");
       this.finish(turn);
     }, STOP_WAIT_MS);
     turn.stopTimer.unref();
-    await this.sendInterrupt(turn);
+    await Promise.all([children, this.sendInterrupt(turn)]);
   }
 
   ended(err: Error) {
+    this.ends++;
     this.loaded = false;
+    this.children.clear();
     this.asks.clear();
     this.session.cancelAll("Codex stopped");
     const turn = this.turn;
@@ -404,6 +597,7 @@ class CodexSession implements EngineSession, ThreadHandler {
     this.session.emit({ type: "session_permission_mode", id: "session_permission_mode", mode });
     this.opts.onSettings?.(this.settings(), this.id, ["permissionMode"]);
     if (this.turn && !this.turn.bash) this.notice(`mode:${randomUUID()}`, MODE_NOTICE);
+    await this.narrow();
   };
 
   setEffort = async (effort: Effort) => {
@@ -466,7 +660,7 @@ class CodexSession implements EngineSession, ThreadHandler {
   }
 
   bashRunning = () => !!this.turn?.bash;
-  working = () => !this.turn && this.mapper.runningCommands().length > 0;
+  working = () => !this.turn && this.runners().some(([, r]) => ("turnId" in r && !!r.turnId) || r.mapper.runningCommands().length > 0);
   takesQueued = () => !this.turn && this.session.pendingCount() === 0;
   compactBlock = () => LATER;
   quickCompacting = () => false;

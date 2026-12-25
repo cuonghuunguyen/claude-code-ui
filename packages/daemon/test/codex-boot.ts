@@ -125,3 +125,22 @@ export async function boot(o: { codex?: false; env?: Record<string, string>; tra
   const answers = () => log().filter((l) => l.msg && !l.msg.method && l.msg.id !== undefined).map((l) => l.msg!.result ?? l.msg!.error);
   return { root, project, other, env, asked, appSettings, request, create, list, log, servers, sent, close, parts, events, session, state, prompt, idle, card, respond, answers };
 }
+
+export const THREAD = "00000000-0000-7000-8000-000000000001";
+export const TURN = "00000000-0000-7000-8000-000000000002";
+type Line = { method: string; params: object; /** A notification: no answer is waited for. */ notify?: true };
+
+/** A script of the fake: a turn that sends `lines` and waits for the answer to each request (of any decision). Thread and turn ids are the recording's placeholders. `open`: the turn does not complete. */
+export function script(lines: Line[], o: { open?: true } = {}): string {
+  let id = 0;
+  const all = [
+    { from: "client", msg: { id: 900, method: "turn/start", params: { threadId: THREAD, clientUserMessageId: "client-prompt" } } },
+    { from: "server", msg: { id: 900, result: { turn: { id: TURN } } } },
+    { from: "server", msg: { method: "turn/started", params: { threadId: THREAD, turn: { id: TURN } } } },
+    ...lines.map((l) => ({ from: "server", msg: { ...(!l.notify && { id: id++ }), method: l.method, params: { threadId: THREAD, turnId: TURN, ...l.params } } })),
+    ...(o.open ? [] : [{ from: "server", msg: { method: "turn/completed", params: { threadId: THREAD, turn: { id: TURN, status: "completed", items: [], error: null, durationMs: 1 } } } }]),
+  ];
+  const file = join(mkdtempSync(join(tmpdir(), "cxs-")), "script.jsonl");
+  writeFileSync(file, all.map((l) => JSON.stringify(l)).join("\n"));
+  return file;
+}

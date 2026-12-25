@@ -1,29 +1,12 @@
 // @module-tag contract
 // @module-tag slow
 // What a Codex session may do without asking (docs/spec.md "Codex engine"): a real daemon, the fake `codex` binary replaying recordings, and the wire to it.
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { boot, until } from "./codex-boot.ts";
+import { boot, script, until } from "./codex-boot.ts";
 
 const workspace = { type: "workspaceWrite", writableRoots: [], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false };
 const START = { sandbox: "read-only", approvalPolicy: "on-request", approvalsReviewer: "user" };
 
-/** A script of the fake: a turn that sends `requests` and waits for each answer (of any decision). Thread and turn ids are the recording's placeholders. */
-function script(requests: { method: string; params: object }[]): string {
-  const thread = "00000000-0000-7000-8000-000000000001";
-  const turn = "00000000-0000-7000-8000-000000000002";
-  const lines = [
-    { from: "client", msg: { id: 3, method: "turn/start", params: { threadId: thread, clientUserMessageId: "client-prompt" } } },
-    { from: "server", msg: { id: 3, result: { turn: { id: turn } } } },
-    ...requests.map((r, i) => ({ from: "server", msg: { id: i, method: r.method, params: { threadId: thread, turnId: turn, ...r.params } } })),
-    { from: "server", msg: { method: "turn/completed", params: { threadId: thread, turn: { id: turn, status: "completed", items: [], error: null, durationMs: 1 } } } },
-  ];
-  const file = join(mkdtempSync(join(tmpdir(), "cxs-")), "script.jsonl");
-  writeFileSync(file, lines.map((l) => JSON.stringify(l)).join("\n"));
-  return file;
-}
 const command = (params: object = {}) => ({ method: "item/commandExecution/requestApproval", params: { itemId: "c1", command: "touch x", ...params } });
 
 const denied = (parts: any[]) => parts.filter((p) => p.type === "tool_call" && p.status === "denied");
@@ -67,13 +50,18 @@ describe("Codex permissions", () => {
   });
 
   it.each(["plan", "dontAsk"])("%s: a file change is declined without a card and shows as denied", async (mode) => {
-    const file = { method: "item/fileChange/requestApproval", params: { itemId: "f1" } };
-    const d = await boot({ script: script([file]) });
+    const item = { type: "fileChange", id: "f1", status: "inProgress", changes: [{ path: "/p/a", kind: { type: "add" }, diff: "x\n" }] };
+    const file = [
+      { notify: true as const, method: "item/started", params: { item } },
+      { method: "item/fileChange/requestApproval", params: { itemId: "f1" } },
+    ];
+    const d = await boot({ script: script(file) });
     const id = await d.session(mode);
     await d.prompt(id);
     await d.idle(id);
     expect(d.answers()).toEqual([{ decision: "decline" }]);
     expect(d.events(id).filter((p) => p.type === "permission_request")).toEqual([]);
+    expect(denied(d.parts(id)).map((p) => p.tool)).toEqual(["Write"]);
     expect(d.sent("turn/start")[0].sandboxPolicy).toEqual({ type: "readOnly", networkAccess: false });
   });
 

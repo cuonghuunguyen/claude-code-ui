@@ -2,9 +2,12 @@
 // @module-tag slow
 // The Codex engine over the daemon's WebSocket: a real daemon and the fake `codex` binary (fixtures/codex/fake-codex-bin.mjs).
 import { writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { CODEX_MIN } from "@claude-ui/protocol";
+import { createCodexEngine } from "../src/codex-engine.ts";
+import { Session } from "../src/session.ts";
 import { alive, BIN, boot, until } from "./codex-boot.ts";
 
 const V7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -239,5 +242,34 @@ describe("Codex engine", () => {
     expect(await d.create()).toMatchObject({ type: "error", code: "bad_request", message: "no engine codex" });
     expect(await d.request({ type: "codex.status" })).toMatchObject({ type: "error", code: "unknown_type" });
     expect((await d.request({ type: "session.subscribe", sessionId: claude7, sinceSeq: 0 })).result.session.engine).toBe("claude");
+  });
+});
+
+describe("Codex session after the process ended", () => {
+  // A stubbed server: the answer of a process that is gone must not count.
+  it("resumes again when the process ended while a resume was on its way", { tags: ["regression"] }, async () => {
+    let handler!: { ended(err: Error): void };
+    let release!: (v: unknown) => void;
+    const calls: string[] = [];
+    const server = {
+      attach: (_: string, h: never) => ((handler = h), () => {}),
+      running: () => true,
+      request: (method: string) => {
+        calls.push(method);
+        if (method === "thread/resume" && calls.length === 1) return new Promise((r) => (release = r));
+        return Promise.resolve(method === "config/read" ? { config: { model: "m" } } : {});
+      },
+    };
+    const session = new Session(tmpdir(), { engine: createCodexEngine(server as never) }, { id: "00000000-0000-7000-8000-000000000001" });
+    const tick = () => new Promise((r) => setTimeout(r, 20));
+    handler.ended(new Error("crash"));
+    session.prompt("a");
+    await tick();
+    handler.ended(new Error("Codex was stopped"));
+    release({});
+    await tick();
+    session.prompt("b");
+    await tick();
+    expect(calls).toEqual(["thread/resume", "thread/resume", "config/read", "turn/start"]);
   });
 });

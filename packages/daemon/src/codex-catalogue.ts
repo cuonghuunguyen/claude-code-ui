@@ -34,7 +34,7 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer)
     ownsId: isCodexId,
     isLocal: async (id) => made.has(id),
     knownIds: async () => [...made.keys()],
-    entry: () => ({ engine: engine.name, capabilities: CODEX_CAPABILITIES, permissionModes: engine.permissionModes({}) }),
+    entry: () => ({ engine: engine.name, capabilities: CODEX_CAPABILITIES, permissionModes: engine.permissionModes({ allowBypass: ctx.allowBypass }) }),
     startMode: async () => "default",
     create: async (cwd, initial) => {
       // The mode goes with each turn; an effort of the request has no meaning yet.

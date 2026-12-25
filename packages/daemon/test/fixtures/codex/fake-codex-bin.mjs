@@ -4,6 +4,7 @@
 // FAKE_CODEX_SCRIPT=<rec,rec>: each `turn/start` or `thread/shellCommand` plays the next recording (a name of this folder, or a path) from that request on, up to
 // the next one. It holds at a recorded server request until the client answers it (another decision ends the process with a stderr line), and at a recorded client
 // request until the same method comes. A `turn/interrupt` the recording does not have ends the turn as interrupted.
+// FAKE_CODEX_RESUME_ERROR: `thread/resume` fails with this message. A `/work/proj` of a recording is the cwd of the thread.
 // FAKE_CODEX_EFFORT: the configured `model_reasoning_effort` (default "high").
 import { appendFileSync, readFileSync } from "node:fs";
 import { spawn } from "node:child_process";
@@ -40,6 +41,8 @@ const isTurn = (m) => m.method === "turn/start" || m.method === "thread/shellCom
 /** The recording being played: its remaining lines, what it waits for and the ids to put in. */
 let play;
 let turns = 0;
+/** The folder of the last thread. */
+let cwd;
 const answerKeys = (r) => JSON.stringify([r?.decision, r?.action, r?.answers]);
 
 function start(method, id, params) {
@@ -67,6 +70,7 @@ function start(method, id, params) {
 const put = (msg) => {
   let text = JSON.stringify(msg);
   for (const [from, to] of play.ids) if (from && to) text = text.replaceAll(JSON.stringify(from), JSON.stringify(to));
+  if (cwd) text = text.replaceAll("/work/proj", JSON.stringify(cwd).slice(1, -1));
   return JSON.parse(text);
 };
 
@@ -110,7 +114,7 @@ function played({ id, method, params, result }) {
     step();
     return true;
   }
-  if (method === "turn/interrupt") {
+  if (method === "turn/interrupt" && params.threadId === play.threadId) {
     const { threadId, turnId } = play;
     play = undefined;
     send({ id, result: {} });
@@ -139,11 +143,13 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   if (method === "thread/start") {
     const result = resultOf(method);
     const threadId = v7();
+    cwd = params.cwd;
     return send({ id, result: { ...result, cwd: params.cwd, thread: { ...result.thread, id: threadId, sessionId: threadId, cwd: params.cwd } } });
   }
   if (method === "thread/delete" || method === "thread/unsubscribe" || method === "turn/interrupt" || method === "thread/backgroundTerminals/clean") return send({ id, result: {} });
   if (method === "thread/backgroundTerminals/list") return send({ id, result: { data: [] } });
-  if (method === "thread/resume") return send({ id, result: { thread: { id: params.threadId } } });
+  if (method === "thread/resume" && env.FAKE_CODEX_RESUME_ERROR) return send({ id, error: { code: -32600, message: env.FAKE_CODEX_RESUME_ERROR } });
+  if (method === "thread/resume") { cwd = params.cwd; return send({ id, result: { thread: { id: params.threadId } } }); }
   if (method === "config/read") return send({ id, result: { config: { model: "mock-model", model_reasoning_effort: env.FAKE_CODEX_EFFORT ?? "high" }, origins: {} } });
   if (method === "model/list") {
     const row = (model, extra) => ({ id: model, model, displayName: model, description: "No real model.", hidden: false, isDefault: false, supportedReasoningEfforts: [], defaultReasoningEffort: "medium", inputModalities: ["text", "image"], ...extra });
