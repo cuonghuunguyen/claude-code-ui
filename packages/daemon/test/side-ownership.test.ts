@@ -851,6 +851,17 @@ describe("session.ids fallback and malformed answers (GH-328 F1)", () => {
 });
 
 describe("subscriptions after a Side attaches again", { tags: ["regression"] }, () => {
+  it("a Side's own resubscribe list reaches the browser with its own sessions only (GH-1342)", async () => {
+    const a = fakeSide(lists(A1));
+    const t = await setup(a);
+    await t.req({ type: "session.list" });
+    t.sent.length = 0;
+    a.out({ type: "sessions.changed", resubscribe: [LOCAL, A1, B1] });
+    a.out({ type: "sessions.changed", resubscribe: 5 });
+    await t.settle();
+    expect(t.sent).toEqual([{ type: "sessions.changed", resubscribe: [A1] }, { type: "sessions.changed" }]);
+  });
+
   it("a Side that attaches again names the sessions this connection had subscribed there (GH-1342)", async () => {
     const a = fakeSide(lists(A1));
     const b = fakeSide(lists(A1));

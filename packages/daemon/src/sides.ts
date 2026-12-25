@@ -1542,6 +1542,11 @@ export function createRouter(opts: {
     if (m.type === "settings_changed") return sides.setRecords(id, m.settings);
     // A side deletes its own sessions from the list only.
     if (m.type === "sessions.changed" && m.deleted !== undefined && sides.sessionSide.get(m.deleted) !== id) return send({ type: "sessions.changed" });
+    // Its `resubscribe` may name its own sessions only.
+    if (m.type === "sessions.changed" && m.resubscribe !== undefined) {
+      const own = Array.isArray(m.resubscribe) ? m.resubscribe.filter((sid) => sides.sessionSide.get(sid) === id) : [];
+      return send({ ...m, resubscribe: own.length ? own : undefined });
+    }
     send(m);
   };
   const router: Router = {
