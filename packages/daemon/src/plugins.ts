@@ -30,8 +30,11 @@ type RawMarketplace = { name: string; source: string; repo?: string; url?: strin
 
 /** `user:token@` of every URL in `text`: a marketplace URL may carry credentials, and they must not reach the browser.
  *  Up to the last `@` of the authority (an unencoded `@` may be part of the password), never past its `/`, `?` or `#`.
- *  Scheme at most 32 chars: unbounded, a long `a.a.a.` run backtracks quadratically and blocks the event loop. */
-export const redact = (text: string) => text.replace(/(\b[a-z][a-z0-9+.-]{0,31}:\/\/)[^\s/?#]*@/gi, "$1");
+ *  Exception, a raw `/` in the password: `name:` then something that is not a port, then `/` before any `@`, is no valid
+ *  authority, so everything up to the last `@` before `?`, `#`, a space or the next `://` goes. `name:123/…@` stays (host, port, path).
+ *  Only the last scheme char is matched, so letters glued in front cannot hide a URL; linear on long input. */
+export const redact = (text: string) =>
+  text.replace(/([a-z0-9+.-]:\/\/)(?:[^\s/?#]*@|[^\s/?#:@[]*:(?!\d*[/"'<>),;\]}])[^\s/?#@]*\/(?:(?!:\/\/)[^\s?#])*@)/gi, "$1");
 
 const marketplaceOf = (id: string) => (id.includes("@") ? id.slice(id.lastIndexOf("@") + 1) : undefined);
 const official = (m: RawMarketplace) => m.source === "github" && m.repo === OFFICIAL_REPO;

@@ -272,8 +272,17 @@ describe("redact", () => {
     expect(redact("https://host/x.git")).toBe("https://host/x.git");
   });
 
+  it("removes a password with a raw / and userinfo of a URL glued to a long word", { tags: ["regression"] }, () => {
+    expect(redact("https://u:SE/CRET@host/")).toBe("https://host/");
+    expect(redact("at https://u:SE/CR:ET@x@host:8/p then ssh://u:a/b@h2")).toBe("at https://host:8/p then ssh://h2");
+    expect(redact("a".repeat(40) + "https://user:pass@host/x")).toBe("a".repeat(40) + "https://host/x");
+    // A port is not a password: a path with @ stays readable, as do scp-like remotes.
+    for (const text of ["http://localhost:3000/@scope/pkg", "https://host/a:b/c@d", "http://[::1]:80/a@b", '{"url":"http://h:80","by":"x/y@z"}', "git@github.com:o/r.git", "bob@host.example:o/r@v1.git"])
+      expect(redact(text)).toBe(text);
+  });
+
   it("is linear: 100 KB of scheme-like or authority-like text redacts in well under 100 ms", () => {
-    for (const text of ["a.".repeat(50_000), "a://".repeat(25_000), "a://" + "x".repeat(100_000), "a:".repeat(50_000)]) {
+    for (const text of ["a.".repeat(50_000), "a://".repeat(25_000), "a://" + "x".repeat(100_000), "a:".repeat(50_000), "a://u:x/".repeat(12_500)]) {
       const t = performance.now();
       redact(text);
       expect(performance.now() - t, text.slice(0, 8)).toBeLessThan(100);
