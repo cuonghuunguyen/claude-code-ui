@@ -2,6 +2,7 @@ import type { CreateResult, SessionInfo, SetModelResult } from "@claude-ui/proto
 import type { connect } from "./client.ts";
 import { FIRST_SEND_TIMEOUT_MS, maybeTaken, type FirstSendMarks } from "./first-send.ts";
 import type { FirstMessage, StartOptions } from "./new-session.ts";
+import { withoutPasteIds } from "./pasted-text.ts";
 import { newDraftToken } from "./upload-owner.ts";
 
 type Client = ReturnType<typeof connect>;
@@ -29,7 +30,10 @@ export async function startSession(
   const reused = created.current?.cwd === cwd;
   const timeoutMs = FIRST_SEND_TIMEOUT_MS;
   // Not draftToken(): a duplicated browser tab holds the same one, and its other message would count as a repeat.
-  if (!created.once || created.cwd !== cwd || JSON.stringify(created.first) !== JSON.stringify(first)) Object.assign(created, { once: newDraftToken(), cwd, first });
+  // The same message as before (as the user sees it) keeps its key and goes with its exact text.
+  const look = (m?: FirstMessage) => JSON.stringify(m, (k, v) => (k === "text" ? withoutPasteIds(v) : v));
+  if (created.once && created.cwd === cwd && look(created.first) === look(first)) first = created.first!;
+  else Object.assign(created, { once: newDraftToken(), cwd, first });
   const once = created.once!;
   const taken = () => {
     marks?.mark("firstSend.taken");
@@ -43,6 +47,8 @@ export async function startSession(
       throw e;
     }
   };
+  // A session kept for another folder is not this message's: a lost reply must not open it.
+  if (!reused) created.current = undefined;
   const made = reused
     ? undefined
     : await sending(request<CreateResult>({ type: "session.create", cwd, model, ...(engine && { engine }), ...(effort !== undefined && { effort }), ...(draft && { draft }), first: { ...first, once, permissionMode: mode, ...(agent && { agent }) } }, { timeoutMs, onSent: () => marks?.mark("firstSend.sent") }));

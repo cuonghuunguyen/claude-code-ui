@@ -157,8 +157,12 @@ describe("first prompt", () => {
     await enter();
     await settle();
     expect(box().value).toBe("hello");
+    // Another message in that session is not the lost one.
+    emit({ type: "event", sessionId: NEW, seq: 1, part: { type: "user_text", id: "u0", text: "from another tab", images: [] } });
+    await settle();
+    expect(location.hash).toBe("#new");
     // After the reconnect the follow loop resubscribes the session: its snapshot holds the message.
-    emit({ type: "event", sessionId: NEW, seq: 1, part: { type: "user_text", id: "u1", text: "hello", images: [] } });
+    emit({ type: "event", sessionId: NEW, seq: 2, part: { type: "user_text", id: "u1", text: "hello", images: [] } });
     await settle();
     expect(location.hash).toBe(`#${NEW}`);
     expect(visible('[data-testid="new-session-tab"]')).toHaveLength(0);
@@ -201,6 +205,101 @@ describe("first prompt", () => {
     expect(sent.find((m) => m.type === "session.firstSend")).toMatchObject({ cwd: "/p/demo", once: (creates[0]!.first as { once: string }).once });
     expect(localStorage.getItem("claude-ui.draft.new") ?? "").toContain(draft);
     if (!draft) expect(localStorage.getItem("claude-ui.draft.new") ?? "").toBe("");
+  });
+
+  // A pasted text goes as a block with an id that is random per send: the message is the same all the same.
+  const PASTE = 'look at\n\n<pasted_content id="0000">\na\nb\nc\nd\ne\n</pasted_content id="0000">\n';
+  const firstOf = (m: { [k: string]: unknown }) => (m.first ?? m) as { once: string; text: string };
+
+  it.each([
+    ["session.create", "timed out"],
+    ["session.prompt", "disconnected"],
+  ])("an unedited pasted text sent again after a lost %s reply keeps its once key and its exact text", { tags: ["regression"] }, async (lost, why) => {
+    localStorage.setItem("claude-ui.draft.new", PASTE);
+    replies["session.create"] = { session: info };
+    replies[lost] = () => Promise.reject(new Error(why));
+    replies["session.firstSend"] = () => defer<unknown>().promise;
+    replies["session.subscribe"] = { logEpoch: "e1", seq: 0, session: info, title: "New session" };
+    await mountPage("#new");
+    await enter();
+    await settle();
+    await enter();
+    await settle();
+    const [a, b] = sent.filter((m) => m.type === lost).map(firstOf);
+    expect(b).toMatchObject({ once: a!.once, text: a!.text });
+  });
+
+  it.each(["session.create", "session.prompt"])("a lost %s reply with a pasted text: the session opens and the draft is empty", { tags: ["regression"] }, async (lost) => {
+    localStorage.setItem("claude-ui.draft.new", PASTE);
+    const found = defer<unknown>();
+    replies["session.create"] = { session: info };
+    replies[lost] = () => Promise.reject(new Error("disconnected"));
+    replies["session.firstSend"] = () => found.promise;
+    replies["session.subscribe"] = { logEpoch: "e1", seq: 0, session: info, title: "New session" };
+    replies["session.list"] = { sessions: [item(NEW, "New session", false)], projects: ["/p/demo"] };
+    await mountPage("#new");
+    await enter();
+    await settle();
+    const text = firstOf(sent.find((m) => m.type === lost)!).text;
+    if (lost === "session.create") found.resolve({ session: info });
+    else emit({ type: "event", sessionId: NEW, seq: 1, part: { type: "user_text", id: "u1", text, images: [] } });
+    await settle(150);
+    expect(location.hash).toBe(`#${NEW}`);
+    expect(localStorage.getItem("claude-ui.draft.new") ?? "").toBe("");
+  });
+
+  it("a send lost in another project neither opens the session of an earlier failed send nor drops the text", { tags: ["regression"] }, async () => {
+    const projects = ["/p/demo", "/p/other"];
+    replies["session.list"] = { sessions: [], projects };
+    replies["session.create"] = { session: info, first: { error: { code: "set_failed", message: "boom" } } };
+    replies["session.subscribe"] = { logEpoch: "e1", seq: 0, session: info, title: "New session" };
+    await mountPage("#new");
+    await type("for A");
+    await enter();
+    replies["session.list"] = { sessions: [item(NEW, "A", false)], projects };
+    await settle(100);
+    // The user prompts that session elsewhere, then sends in the other project.
+    emit({ type: "event", sessionId: NEW, seq: 1, part: { type: "user_text", id: "u1", text: "for B", images: [] } });
+    one<HTMLElement>('[data-testid="project-chip"]')!.click();
+    await settle(100);
+    const other = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((n) => n.textContent?.includes("/p/other"))!;
+    for (const kind of ["pointerdown", "pointerup"]) other.dispatchEvent(new PointerEvent(kind, { bubbles: true }));
+    other.click();
+    await settle(100);
+    await type("for B");
+    replies["session.create"] = () => Promise.reject(new Error("disconnected"));
+    replies["session.firstSend"] = {};
+    await enter();
+    await settle(50);
+    // The earlier session's view changes after the lost send.
+    emit({ type: "event", sessionId: NEW, seq: 2, part: { type: "session_state", id: "st", state: "running" } });
+    await settle(150);
+    expect(sent.filter((m) => m.type === "session.create").at(-1)).toMatchObject({ cwd: "/p/other" });
+    expect(location.hash).toBe("#new");
+    expect(box().value).toBe("for B");
+  });
+
+  it("a command edited after its reply was lost stays in the box: the session does not open over it", async () => {
+    const found = defer<unknown>();
+    replies["session.create"] = () => Promise.reject(new Error("disconnected"));
+    replies["session.firstSend"] = () => found.promise;
+    await mountPage("#new");
+    const shell = () => one<HTMLTextAreaElement>('[data-testid="new-session-tab"] textarea')!;
+    const put = async (v: string) => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(shell(), v);
+      shell().dispatchEvent(new Event("input", { bubbles: true }));
+      await settle(0);
+    };
+    box().dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "!" }));
+    await settle(0);
+    await put("ls");
+    shell().dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "Enter" }));
+    await settle();
+    await put("ls -a");
+    found.resolve({ session: info });
+    await settle(150);
+    expect(location.hash).toBe("#new");
+    expect(shell().value).toBe("ls -a");
   });
 
   it("a first send reports its marks to the perf monitor while it is on", async () => {

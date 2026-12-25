@@ -4,12 +4,13 @@ import { ALL_CAPABILITIES, ENGINES, SESSION_MODES, capabilitiesOf, engineCapabil
 import type { Request } from "@web/client.ts";
 import { clearing } from "@web/clear.ts";
 import { coldReason } from "@web/cold-cache-reason.ts";
-import { NEW_TAB_DRAFT, saveDraft } from "@web/drafts.ts";
+import { NEW_TAB_DRAFT, loadDraft, saveDraft } from "@web/drafts.ts";
 import { sessionDiffChoice } from "@web/diff-mode.ts";
 import { firstSendMarks } from "@web/first-send.ts";
 import { NEW_DRAFT, autoUnavailable, defaultDraftCwd, draftStartMode, type DraftPick, type FirstMessage, type StartOptions } from "@web/new-session.ts";
 import { addPending, dropPending, movePending, pendingKey, promptedIds, pruneEchoed, type Pending } from "@web/optimistic.ts";
 import { ownerOf } from "@web/pane-ref.ts";
+import { withoutPasteIds } from "@web/pasted-text.ts";
 import type { PermissionAnswer } from "@web/permission-logic.ts";
 import { assistantDraftStart, draftStart, offeredStart, lastUsedOf, overridesOf } from "@web/project-settings.ts";
 import { readDataUrl } from "@web/read-images.ts";
@@ -151,7 +152,8 @@ export function createSend(app: App): SendSlice {
       const u = unprompted;
       // Only while the user is on the new-session tab: it does not pull them away from what they moved to (it opens when they come back).
       const view = u.sent && u.current && app.ws.activeId === NEW_TAB ? app.conn.views[u.current.id] : undefined;
-      if (!u.current || !view || ![...view.parts.values()].some((p) => p.type === "user_text" || p.type === "bash")) return;
+      // Only the lost message: the session may hold others.
+      if (!u.current || !u.first || !view || ![...view.parts.values()].some((p) => (p.type === "user_text" && "text" in u.first! && looks(p.text) === looks(u.first.text)) || (p.type === "bash" && "command" in u.first! && looks(p.command) === looks(u.first.command)))) return;
       openLost(u.current, u.first);
     },
   );
@@ -170,6 +172,9 @@ export function createSend(app: App): SendSlice {
             // `sent` reset: a retry started.
             if (stale || unprompted !== u || !u.sent || u.current) return;
             if (!session) return void (u.sent = undefined);
+            // Opening closes the new-session box, which never saves a command: an edited one stays, the session is in the list.
+            const typed = newPrompt?.value.trim();
+            if (u.first && "command" in u.first && typed && typed !== u.first.command.trim()) return;
             app.conn.follows.sent(session.id);
             app.conn.infos = { ...app.conn.infos, [session.id]: session };
             void app.conn.refreshList();
@@ -184,12 +189,14 @@ export function createSend(app: App): SendSlice {
   );
   /** Opens the session of a first send whose reply was lost. A text edited since then stays in the draft. */
   function openLost(session: SessionInfo, first?: FirstMessage) {
-    const kept = first && newPrompt?.value.trim() !== ("command" in first ? first.command : first.text).trim();
     unprompted = {};
     finishFirstSend(session);
-    // The new-session box unmounts and saves its restored text on the way: the draft is dropped after that.
-    if (!kept) requestAnimationFrame(() => saveDraft(NEW_TAB_DRAFT, ""));
+    // The new-session box unmounts and saves its text on the way, in the form it was sent: dropped after that, only when it is the sent message.
+    requestAnimationFrame(() => {
+      if (first && looks(loadDraft(NEW_TAB_DRAFT)) === looks("command" in first ? first.command : first.text)) saveDraft(NEW_TAB_DRAFT, "");
+    });
   }
+  const looks = (text: string) => withoutPasteIds(text).trim();
   watch(
     () => [shownEngine, shownCwd, app.conn.status, shownList],
     () => {

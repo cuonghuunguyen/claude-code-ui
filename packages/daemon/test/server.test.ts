@@ -21,6 +21,7 @@ import { listWorktrees } from "../src/git.ts";
 import { setGitRunner, threadRunner } from "../src/git-runner.ts";
 import { createProjects } from "../src/projects.ts";
 import { createSecrets } from "../src/secrets.ts";
+import { Session } from "../src/session.ts";
 import { createSettings } from "../src/settings.ts";
 import { ConfigError } from "../src/config.ts";
 import { TEST_ARGS } from "../src/claude-test.ts";
@@ -997,6 +998,27 @@ describe("daemon", () => {
     expect(made.map((m) => m.result.first)).toEqual([{ taken: true }, { taken: true }]);
     expect(made[0]!.result.session.id).not.toBe(made[1]!.result.session.id);
     for (const [i, m] of made.entries()) expect(await userTexts(c, m.result.session.id, texts[i]!)).toBe(1);
+    c.ws.close();
+  });
+
+  it("two creates with one draft token in parallel make one session", async () => {
+    const c = await client();
+    const msg = { type: "session.create", cwd: webRoot, draft: randomBytes(32).toString("hex") };
+    const [one, two] = (await Promise.all([c.request(msg), c.request(msg)])) as Made[];
+    expect(two!.result.session.id).toBe(one!.result.session.id);
+    c.ws.close();
+  });
+
+  it("a first message is not sent when a setter returns without applying the picked mode", async () => {
+    const c = await client();
+    const setter = vi.spyOn(Session.prototype, "setPermissionMode").mockResolvedValue(undefined as never);
+    try {
+      const r = (await c.request({ type: "session.create", cwd: webRoot, first: sendMsg(randomUUID(), "not in this mode", { permissionMode: "plan" }) })) as Made;
+      expect(r.result.first!.error).toMatchObject({ code: "set_failed" });
+      expect(calls.some((o) => o.sessionId === r.result.session.id)).toBe(false);
+    } finally {
+      setter.mockRestore();
+    }
     c.ws.close();
   });
 
