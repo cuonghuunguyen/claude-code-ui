@@ -141,7 +141,7 @@ describe("parseCli", () => {
 });
 
 describe("saved launcher options (Settings › Launcher)", () => {
-  const saved = { port: 4999, roots: ["/a", "/b"], tailscale: true, lan: true, allowBypass: true, updateCheck: false, osNotify: false, open: false };
+  const saved = { port: 4999, roots: ["/a", "/b"], tailscale: true, lan: true, allowBypass: true, updateCheck: false, osNotify: false, open: false, command: "" };
   it("saved launcher options apply with no flag or env; empty saved roots mean the home directory; client commands ignore saved options", () => {
     {
       expect(parseCli([], {}, "/h", saved)).toEqual({ kind: "run", port: 4999, roots: ["/a", "/b"], hostname: undefined, lan: true, allowBypass: true, tailscale: true, idleCloseMinutes: 10, updateCheck: false, osNotify: false, open: false });

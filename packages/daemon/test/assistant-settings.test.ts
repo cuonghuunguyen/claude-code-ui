@@ -96,6 +96,7 @@ describe("settings_set", () => {
     await expect(call("settings_set", { patch: { jira: { token: "x" } } })).rejects.toThrow("secrets");
     await expect(call("settings_set", { patch: { sessions: { defaultMode: "bypassPermissions" } } })).rejects.toThrow("bypassPermissions");
     await expect(call("settings_set", { patch: { launcher: { allowBypass: true } } })).rejects.toThrow("launcher");
+    await expect(call("settings_set", { patch: { launcher: { command: "x" } } })).rejects.toThrow("launcher");
     await expect(call("settings_set", { patch: { opencode: { autoReplaceDefaults: true } } })).rejects.toThrow("opencode.autoReplaceDefaults");
     await expect(call("settings_set", { patch: { opencode: { path: "/bin/sh" } } })).rejects.toThrow("opencode.path");
     await expect(call("settings_set", { patch: { editor: { command: "rm" } } })).rejects.toThrow("editor");

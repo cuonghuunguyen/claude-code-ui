@@ -37,7 +37,7 @@ Các lệnh này chạy được khi không có daemon.
 
 | Lệnh | Chức năng |
 | --- | --- |
-| `launcher install` | Thêm Claude UI vào menu Start (Windows), Applications (macOS) hoặc menu ứng dụng (Linux). Giống bật Cài đặt › Trình khởi chạy › Lối tắt khởi chạy |
+| `launcher install` | Thêm Claude UI vào menu Start (Windows), Applications (macOS) hoặc menu ứng dụng (Linux). Giống bật Cài đặt › Trình khởi chạy › Lối tắt khởi chạy; dùng Cài đặt › Trình khởi chạy › Lệnh khởi động |
 | `launcher uninstall` | Gỡ lối tắt. Mục trùng tên do claude-ui không tạo sẽ không bao giờ bị thay hoặc xóa |
 | `launcher status` | Đã cài hay chưa, và ở đâu |
 

@@ -1396,6 +1396,8 @@ export type Settings = { orchestration: { enabled: boolean; /** Live workers of 
     osNotify: boolean;
     /** Open the browser at start. */
     open: boolean;
+    /** GH-1355: shell text the launcher shortcut starts claude-ui with; "" = `claude-ui`. One line, at most 500 characters. Only a browser on the daemon machine may change it. */
+    command: string;
   };
   /** The app icon and name shared by every browser (tab and installed app); served at /app-icon and in /manifest.webmanifest. */
   /** GH-622 "I'll be back": Back marks per session ID. Written only by back.set, back.done and back.brief (settings.set refuses it). */

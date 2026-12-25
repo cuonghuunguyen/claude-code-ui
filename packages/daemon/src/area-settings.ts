@@ -53,6 +53,8 @@ export function writeSettings(ctx: SettingsAreaContext, conn: Pick<Connection, "
   const { appSettings, secrets, opts } = ctx;
   // The command runs on the daemon machine's desktop: a remote browser must not plant it for the local user's next click.
   if (patch?.editor !== undefined && !conn.sameHost) return { code: "not_local", message: "Only a browser on the daemon machine can change the editor command" };
+  // GH-1355: the same for the command of the launcher shortcut.
+  if (patch?.launcher?.command !== undefined && (!conn.sameHost || conn.fromHub)) return { code: "not_local", message: "Only a browser on the daemon machine can change the start command" };
   try {
     const picked = patch?.claude?.account;
     if (picked !== undefined && picked !== "" && picked !== "cli" && !secrets.claudeAccounts().some((a) => a.id === picked)) return { code: "bad_settings", message: "Claude account: unknown account" };
@@ -176,7 +178,21 @@ export function createSettingsArea(ctx: SettingsAreaContext, conn: Pick<Connecti
     return "code" in r ? fail(r.code, r.message) : reply(ctx.settingsReply(r.settings));
   };
 
-  const settingsSet = (msg: Msg<"settings.set">, r: Respond) => settingsWrite(msg.patch, () => appSettings.set(msg.patch), r);
+  const settingsSet = async (msg: Msg<"settings.set">, r: Respond) => {
+    const w = writeSettings(ctx, conn, msg.patch, () => appSettings.set(msg.patch));
+    if ("code" in w) return r.fail(w.code, w.message);
+    // GH-1355: an installed shortcut gets the new command. `installed` is true only for our own entry.
+    if (msg.patch?.launcher?.command !== undefined && opts.shortcut?.installed()) {
+      let why = "";
+      try {
+        if (!(await opts.shortcut.set(true))) why = "it was not written";
+      } catch (e) {
+        why = (e as Error).message;
+      }
+      if (why) return r.fail("shortcut_failed", `Saved, but the launcher shortcut was not updated: ${why}. Turn it off and on to try again.`);
+    }
+    return r.reply(ctx.settingsReply(w.settings));
+  };
 
   /** One Project's overrides (GH-903): merged into the map under the store's change(), so a save of another Project is never undone. */
   const settingsProject = (msg: Msg<"settings.project">, r: Respond) => {

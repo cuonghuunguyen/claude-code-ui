@@ -28,6 +28,15 @@ const looksLikePath = (a: string) => isAbsolute(a) || /[/\\]/.test(a) || a.start
 
 type Client = Extract<Cli, { kind: "client" }>;
 
+/** A start by the launcher shortcut's custom command: opens a running claude-ui. The exit code to end with, or undefined when none runs (start then). */
+export async function openRunning(io: ClientIo): Promise<number | undefined> {
+  let err = "";
+  const code = await runClient({ kind: "client", cmd: "open", json: false }, { ...io, stderr: (s) => (err += s) });
+  if (code === 3) return undefined; // not running, no token yet, or another app on the port
+  if (err) io.stderr(err);
+  return code === 0 ? 0 : 2; // 2: the launcher must not read it as a broken release
+}
+
 /** Runs a client command; resolves with the process exit code (0 ok, 1 daemon error, 2 usage, 3 daemon unreachable or no token). */
 export async function runClient(cli: Client, io: ClientIo): Promise<number> {
   const out = (s: string) => io.stdout(s.endsWith("\n") ? s : s + "\n");

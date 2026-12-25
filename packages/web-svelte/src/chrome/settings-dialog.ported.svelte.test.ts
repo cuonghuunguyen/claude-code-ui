@@ -37,9 +37,10 @@ async function render({ project, overrides, legacy = false, sides, docker, failG
   const onShortcuts = vi.fn();
   const onAddons = vi.fn();
   const onProjectSettings = vi.fn();
-  let settings: Settings = { orchestration: { enabled: false, workerCap: 4, workerMode: "coordinator", workerNotifications: true, closeFinished: true }, sessions: { defaultMode: "auto", engine: "claude", coldCacheCompact: "ask" }, opencode: { path: "", autoModel: "", autoAllow: [], autoBlock: [], autoEnvironment: [], autoReplaceDefaults: false, autoSkipPermissions: [], autoOnlyPermissions: [], autoUnsure: "ask", autoModeLog: true, autoModeLogMaxMB: 20 }, usageLimit: { autoContinue: true }, focus: { nextForYou: false }, notifications: { desktop: true }, power: { keepAwake: false }, performance: { monitor: true }, chrome: { enabled: false }, chat: { visualize: true }, terminalAccess: { enabled: true }, inlineTask: { enabled: true, model: "haiku", openCodeModel: "" }, fork: { enabled: true }, claude: { account: "" }, history: { enabled: true, exclude: ["**/node_modules/**", "**/.git/**"] }, jira: { url: "", email: "", template: "{type}/{key}-{summary}", jql: "" }, git: { autoRepositoryDetection: true, repositoryScanIgnoredFolders: ["node_modules"], scanRepositories: [], ignoredRepositories: [], detectSubmodules: true, ignoreSubmodules: false, commitMessageInstruction: "", commitMessageInstructions: {}, commitMessageWarm: false, commitMessageEngine: "claude", commitMessageModel: "haiku", commitMessageOpenCodeModel: "" }, launcher: { port: 4280, roots: [], tailscale: false, lan: false, allowBypass: false, updateCheck: true, osNotify: true, open: true }, labels: { projects: {}, sides: {} }, projects: { overrides: overrides ?? {} }, editor: { command: "", name: "" }, back: { marks: {} }, discussion: { byOwner: {} }, app: { icon: "", name: "" } };
+  let settings: Settings = { orchestration: { enabled: false, workerCap: 4, workerMode: "coordinator", workerNotifications: true, closeFinished: true }, sessions: { defaultMode: "auto", engine: "claude", coldCacheCompact: "ask" }, opencode: { path: "", autoModel: "", autoAllow: [], autoBlock: [], autoEnvironment: [], autoReplaceDefaults: false, autoSkipPermissions: [], autoOnlyPermissions: [], autoUnsure: "ask", autoModeLog: true, autoModeLogMaxMB: 20 }, usageLimit: { autoContinue: true }, focus: { nextForYou: false }, notifications: { desktop: true }, power: { keepAwake: false }, performance: { monitor: true }, chrome: { enabled: false }, chat: { visualize: true }, terminalAccess: { enabled: true }, inlineTask: { enabled: true, model: "haiku", openCodeModel: "" }, fork: { enabled: true }, claude: { account: "" }, history: { enabled: true, exclude: ["**/node_modules/**", "**/.git/**"] }, jira: { url: "", email: "", template: "{type}/{key}-{summary}", jql: "" }, git: { autoRepositoryDetection: true, repositoryScanIgnoredFolders: ["node_modules"], scanRepositories: [], ignoredRepositories: [], detectSubmodules: true, ignoreSubmodules: false, commitMessageInstruction: "", commitMessageInstructions: {}, commitMessageWarm: false, commitMessageEngine: "claude", commitMessageModel: "haiku", commitMessageOpenCodeModel: "" }, launcher: { port: 4280, roots: [], tailscale: false, lan: false, allowBypass: false, updateCheck: true, osNotify: true, open: true, command: "" }, labels: { projects: {}, sides: {} }, projects: { overrides: overrides ?? {} }, editor: { command: "", name: "" }, back: { marks: {} }, discussion: { byOwner: {} }, app: { icon: "", name: "" } };
   if (legacy) (delete (settings as Partial<Settings>).power, delete (settings as Partial<Settings>).app, delete (settings as Partial<Settings>).launcher);
   let refuse: string | undefined;
+  let refuseCode: string | undefined;
   const calls: Request[] = [];
   let jiraToken = false;
   let jiraTokenReset = tokenReset;
@@ -48,7 +49,7 @@ async function render({ project, overrides, legacy = false, sides, docker, failG
     calls.push(msg);
     if (failGet && msg.type === "settings.get") throw new Error("daemon unreachable");
     if (msg.type === "settings.set") {
-      if (refuse) throw new Error(refuse);
+      if (refuse) throw Object.assign(new Error(refuse), { code: refuseCode });
       const v = (msg.patch.orchestration ?? {}) as Record<string, unknown>;
       if (typeof v.workerCap === "number" && (v.workerCap < 1 || v.workerCap > 20 || !Number.isInteger(v.workerCap))) throw new Error("Maximum workers per tree must be a whole number from 1 to 20");
       settings = { orchestration: { ...settings.orchestration, ...v }, sessions: { ...settings.sessions, ...((msg.patch.sessions ?? {}) as object) }, usageLimit: { ...settings.usageLimit, ...((msg.patch.usageLimit ?? {}) as object) }, chat: { ...settings.chat, ...((msg.patch.chat ?? {}) as object) }, terminalAccess: { ...settings.terminalAccess, ...((msg.patch.terminalAccess ?? {}) as object) }, inlineTask: { ...settings.inlineTask, ...((msg.patch.inlineTask ?? {}) as object) }, fork: { ...settings.fork, ...((msg.patch.fork ?? {}) as object) }, focus: { ...settings.focus, ...((msg.patch.focus ?? {}) as object) }, notifications: { ...settings.notifications, ...((msg.patch.notifications ?? {}) as object) }, power: { ...settings.power, ...((msg.patch.power ?? {}) as object) }, performance: { ...settings.performance, ...((msg.patch.performance ?? {}) as object) }, chrome: { ...settings.chrome, ...((msg.patch.chrome ?? {}) as object) }, jira: { ...settings.jira, ...((msg.patch.jira ?? {}) as object) }, opencode: { ...settings.opencode, ...((msg.patch.opencode ?? {}) as object) }, git: { ...settings.git, ...((msg.patch.git ?? {}) as object) }, ...(settings.launcher && { launcher: { ...settings.launcher, ...((msg.patch.launcher ?? {}) as object) } }), labels: { ...settings.labels, ...((msg.patch.labels ?? {}) as object) }, ...(settings.app && { app: { ...settings.app, ...((msg.patch.app ?? {}) as object) } }) } as Settings;
@@ -93,7 +94,7 @@ async function render({ project, overrides, legacy = false, sides, docker, failG
   root!.render(WithContext, { setup: () => AddonsContext.set(constant({ addons: testAddons, picks: {} })), child: Host() }); await settle();
   const q = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
   const pick = async (group: string) => void (await act(async () => q(`settings-group-${group}`)!.click()));
-  return { bump: () => act(async () => bump()), refuse: (m: string) => void (refuse = m), calls, toggle, q, pick, prompt, onTabGrouping, onTabCompact, onTabAutoClose, onShortcuts, onAddons, onProjectSettings, onRestartGuide };
+  return { bump: () => act(async () => bump()), refuse: (m: string, code?: string) => void ((refuse = m), (refuseCode = code)), calls, toggle, q, pick, prompt, onTabGrouping, onTabCompact, onTabAutoClose, onShortcuts, onAddons, onProjectSettings, onRestartGuide };
 }
 
 it("shows the Orchestration section with labelled controls, loaded from the daemon; Worker mode and the worker cap save and report errors", async () => {
@@ -1274,6 +1275,59 @@ it("no shortcut row without daemon.shortcut; the options still show (GH-553)", a
   await pick("launcher");
   expect(q("settings-launcher-shortcut")).toBeNull();
   expect(q("settings-launcher-port")).not.toBeNull();
+});
+
+const startCommand = async (q: (id: string) => HTMLElement | null, v: string) => {
+  const input = q("settings-launcher-command") as HTMLInputElement;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, v);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  return input;
+};
+
+it("Start command: under the shortcut switch, off or on; saves the trimmed value on Enter; a refusal stays in the row; a two-line paste is refused (GH-1355)", async () => {
+  for (const installed of [false, true]) {
+    const { q, pick, calls } = await render({ daemon: { host: "box", shortcut: { installed } } });
+    await pick("launcher");
+    const input = q("settings-launcher-command") as HTMLInputElement;
+    expect(q("settings-launcher-shortcut")!.parentElement!.nextElementSibling!.contains(input)).toBe(true);
+    expect(input.placeholder).toBe("claude-ui");
+    await startCommand(q, "  npx claude-code-ui  ");
+    await act(async () => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))); input.dispatchEvent(new FocusEvent("blur")); await settle();
+    expect(calls).toContainEqual({ type: "settings.set", patch: { launcher: { command: "npx claude-code-ui" } } });
+    const paste = async (text: string) => {
+      const e = new Event("paste", { bubbles: true, cancelable: true }) as Event & { clipboardData: { getData(): string } };
+      e.clipboardData = { getData: () => text };
+      await act(async () => void input.dispatchEvent(e));
+      return e.defaultPrevented;
+    };
+    const sent = calls.length;
+    expect(await paste("npx claude-code-ui\n")).toBe(false);
+    expect(await paste("a\nrm b")).toBe(true);
+    expect(q("settings-launcher-command-error")?.textContent).toContain("one line");
+    expect(calls).toHaveLength(sent);
+    document.body.innerHTML = "";
+    act(() => root?.unmount());
+    root = undefined;
+  }
+});
+
+it("Start command: a bad_settings refusal keeps the typed text and shows the message in the row (GH-1355)", async () => {
+  const { q, pick, refuse } = await render({ daemon: { host: "box", shortcut: { installed: false } } });
+  await pick("launcher");
+  refuse("Start command must be one line of at most 500 characters", "bad_settings");
+  const input = await startCommand(q, "too long");
+  input.dispatchEvent(new FocusEvent("blur")); await settle();
+  expect(q("settings-launcher-command-error")?.textContent).toContain("at most 500");
+  expect(input.value).toBe("too long");
+  expect(input.getAttribute("aria-invalid")).toBe("true");
+});
+
+it("no Start command row without daemon.shortcut (GH-1355)", async () => {
+  const { q, pick } = await render();
+  await pick("launcher");
+  expect(q("settings-launcher-command")).toBeNull();
 });
 
 it("a port change shows the new URL (GH-553)", async () => {
