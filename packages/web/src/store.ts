@@ -1,5 +1,6 @@
 // Per-session client store keyed by part id; events apply idempotently by seq (docs/spec.md "Client state").
 import { isAttention, partHash, KNOWN_MAX, type AgentInfo, type ContextUsage, type Cursor, type Effort, type Event, type Part, type PermissionMode, type PosPart, type QueuedPrompt, type RefPart, type SearchHit, type SessionState, type SlashCommand, type Snapshot, type SubscribeResult, type TimelinePage, type TodoItem } from "@claude-ui/protocol";
+import { withPart } from "./parts-map.ts";
 import { CONTEXT_TOOLS } from "./tools.ts";
 
 export type ToolCall = Extract<Part, { type: "tool_call" }>;
@@ -51,7 +52,7 @@ export type SessionView = {
   /** Latest todo list (todo_update), kept past idle and error for the Focus page's finished rows; cleared by a rewind (the next todo_update replaces it). */
   lastTodos: TodoItem[];
   order: string[];
-  parts: Map<string, Part>;
+  parts: ReadonlyMap<string, Part>;
   /** Paging (docs/spec.md "Event log and sequence numbers"): the cursor of the oldest loaded turn; absent = the whole session is loaded. */
   older?: Cursor;
   /** Parts of the not loaded region that whole-session features need (subagent runs, turn results, running background shells, loaded on demand Edit/Write calls), in pos order. */
@@ -157,9 +158,11 @@ export function applyEvent(s: SessionView, e: Event): SessionView {
     aux[i] = { part, pos: e.pos };
     return { ...s, lastSeq: e.seq, aux };
   }
-  const parts = new Map(s.parts).set(part.id, part);
+  // Read before `withPart`: it hands the native Map over, and a later read of `s.parts` copies it.
+  const isNew = !s.parts.has(part.id);
+  const parts = withPart(s.parts, part);
   let order = s.order;
-  if (!s.parts.has(part.id)) {
+  if (isNew) {
     order = [...s.order, part.id];
     // Only the first append from an order continues its lineage: a second one (a view branching from the same base) gets its own token.
     if (!extended.has(s.order)) {
@@ -403,4 +406,31 @@ export function pendingQuestion(s: SessionView): QuestionRequest | undefined {
     const p = s.parts.get(id)!;
     if (p.type === "question" && !p.settled) return p;
   }
+}
+
+/**
+ * A whole-session derivation that depends only on the parts `ids` names. Memoized along the append-only lineage of `s.order`: an update that changes none of
+ * them returns the same value and reads only the new parts and the tracked ones. `ids`: the part ids to track because of part `p` (its type and tool never
+ * change). `seen`: what `compute` can see of a tracked part (undefined: nothing). `dep`: any other input, compared by identity.
+ */
+export function sessionMemo<T>(o: { ids: (p: Part) => string[]; seen: (p: Part) => unknown; dep: (s: SessionView) => unknown; compute: (s: SessionView) => T }): (s: SessionView) => T {
+  type Memo = { len: number; lastId: string | undefined; aux: PosPart[]; dep: unknown; ids: string[]; seen: unknown[]; out: T };
+  const memo = new WeakMap<object, Memo>();
+  return (s) => {
+    const token = orderLineage(s.order);
+    const dep = o.dep(s);
+    const m = memo.get(token);
+    const len = s.order.length;
+    const valid = !!m && m.aux === s.aux && m.dep === dep && len >= m.len && (m.len === 0 || s.order[m.len - 1] === m.lastId);
+    const added = valid ? s.order.slice(m.len).flatMap((id) => o.ids(s.parts.get(id)!)) : wholeParts(s).flatMap(o.ids);
+    const ids = valid ? (added.length ? [...m.ids, ...added] : m.ids) : added;
+    // Aux entries change only with `s.aux`; one that is loaded now shows up here.
+    const seen = ids.map((id) => {
+      const p = s.parts.get(id);
+      return p && o.seen(p);
+    });
+    const out = valid && seen.every((x, i) => x === m.seen[i]) ? m.out : o.compute(s);
+    memo.set(token, { len, lastId: s.order[len - 1], aux: s.aux, dep, ids, seen, out });
+    return out;
+  };
 }

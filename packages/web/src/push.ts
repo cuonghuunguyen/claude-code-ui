@@ -1,11 +1,12 @@
 // This browser's Web Push subscription (docs/spec.md "Push notifications"): one on/off toggle.
 import type { PushKeyResult } from "@claude-ui/protocol";
 import type { connect } from "./client.ts";
+import { IS_DESKTOP } from "./desktop.ts";
 
 type Client = ReturnType<typeof connect>;
 
-/** False on plain http off localhost (no secure context) and in browsers without Web Push. */
-export const pushSupported = () => typeof window !== "undefined" && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+/** False in the desktop app (Electron has no push service), on plain http off localhost (no secure context) and in browsers without Web Push. */
+export const pushSupported = () => !IS_DESKTOP && typeof window !== "undefined" && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
 
 export async function pushSubscription() {
   if (!pushSupported()) return null;

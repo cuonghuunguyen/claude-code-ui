@@ -716,8 +716,9 @@ export type ServerMessage =
   | { type: "daemon_hello"; daemonId: string; logEpoch: string; /** What this build supports beyond the base protocol: `remoteWorkers` = `session.create.worker`, `worker.keepOpen`. Absent from older daemons. */ caps?: string[] }
   /** A watched file changed on disk; `path` as given in `fs.watch`, `mtime` 0 when it was deleted. */
   | { type: "fs.changed"; path: string; mtime: number }
-  /** Sent to every connection after a rename, archive, delete, project open or project remove, worktree create or remove: refetch `session.list`. `deleted`: drop that session. */
-  | { type: "sessions.changed"; deleted?: string }
+  /** Sent to every connection after a rename, archive, delete, project open or project remove, worktree create or remove: refetch `session.list`. `deleted`: drop that session.
+   *  `resubscribe`: a Side attached again; the sessions this connection had subscribed there have no feed any more: subscribe them again. */
+  | { type: "sessions.changed"; deleted?: string; resubscribe?: string[] }
   /** Assistant `ui_open`: the web app opens that place. Handler: help slice. */
   | { type: "assistant.open"; target: { kind: "settings"; section?: string } | { kind: "session"; sessionId: string } | { kind: "focus" } | { kind: "projectSettings"; project: string } }
   /** One session's hits of a running `sessions.search`; `reqId` is the search request's. */
