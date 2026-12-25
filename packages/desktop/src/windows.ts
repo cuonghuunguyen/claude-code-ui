@@ -65,6 +65,8 @@ function contextMenu(contents: WebContents, p: Electron.ContextMenuParams) {
 function askToLeave(e: Electron.Event, contents: WebContents) {
   const w = BrowserWindow.fromWebContents(contents);
   if (leaving || quitting || !w) return e.preventDefault();
+  // The question must be seen: until it is answered nothing else of the app runs, Quit included.
+  if (!w.isVisible()) w.show();
   const options = { type: "question" as const, title: "Claude UI", message: "Leave this page?", detail: "Changes that you did not save are lost.", buttons: ["Leave", "Stay"], defaultId: 1, cancelId: 1 };
   if (dialog.showMessageBoxSync(w, options) === 0) e.preventDefault();
 }

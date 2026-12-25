@@ -9,7 +9,7 @@ import { logPath, logText, mark } from "./log.ts";
 import type { Env } from "./shell-env.ts";
 
 const START_WAIT = 30_000;
-/** The download has its own limits; this only stops a hung first start. */
+/** The download and the copy of ~230 MB: the download has its own limits; this only stops a hung first start. */
 const DOWNLOAD_WAIT = 20 * 60_000;
 /** An attached daemon must be gone this long before the app starts its own. */
 const LOST_AFTER = 10_000;
@@ -17,11 +17,12 @@ const STOP_WAIT = 10_000;
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 export type Found = DaemonInfo & { token: string };
-export type BootLine = { kind: "download" | "start" | "log" } | { kind: "error"; text: string } | { kind: "pid"; pid: number };
+export type BootLine = { kind: "download" | "copy" | "start" | "log" } | { kind: "error"; text: string } | { kind: "pid"; pid: number };
 /** What desktop-boot.js prints for the app. */
 export function parseLine(line: string): BootLine {
   const rest = /^CLAUDE_UI_DESKTOP (.*?)\s*$/.exec(line)?.[1];
   if (rest === "phase=download") return { kind: "download" };
+  if (rest === "phase=copy") return { kind: "copy" };
   if (rest === "phase=start") return { kind: "start" };
   const pid = /^pid=(\d+)$/.exec(rest ?? "")?.[1];
   if (pid) return { kind: "pid", pid: Number(pid) };
@@ -150,6 +151,7 @@ export class DaemonKeeper {
         for (const text of lines) {
           const line = parseLine(text);
           if (line.kind === "download") (status("Downloading Claude Code (first start only)…"), (deadline = Date.now() + DOWNLOAD_WAIT));
+          else if (line.kind === "copy") (status("Preparing the new version…"), (deadline = Date.now() + DOWNLOAD_WAIT));
           else if (line.kind === "start") (status("Starting Claude UI…"), (deadline = Date.now() + START_WAIT));
           else if (line.kind === "pid") owned.pid = line.pid;
           else if (line.kind === "error") error = line.text;
@@ -197,8 +199,8 @@ export class DaemonKeeper {
 const hint = () => (logPath() ? ` Log: ${logPath()}` : "");
 
 /**
- * SIGTERM to the boot script (it passes it on), a kill after 10 s. Windows has no SIGTERM: closing its stdin ends the boot script, and the daemon,
- * which watches it, closes its CLIs and ends. Either way this waits for the daemon itself: an update must not replace files it still runs from.
+ * SIGTERM to the boot script (it passes it on), a kill after 10 s. Windows has no SIGTERM: closing its stdin makes the boot script
+ * close the stdin of the daemon, which closes its CLIs and ends; the boot script ends after it. Either way this waits for the daemon itself: an update must not replace files it still runs from.
  */
 async function stop(o: Owned) {
   mark("stopping the daemon");

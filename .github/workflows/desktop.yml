@@ -52,6 +52,8 @@ jobs:
       - run: npm ci
       - run: npm run typecheck -w @claude-ui/desktop
       - name: Build two test versions
+        env:
+          CSC_FOR_PULL_REQUEST: "true" # the ad-hoc signature of macOS too is skipped on pull requests without it
         run: node packages/desktop/smoke/build.mjs
       - name: Unit tests
         run: npx vitest run packages/desktop packages/daemon/test/desktop-boot.test.ts
