@@ -428,7 +428,7 @@ async function worktreeList(cwd: string): Promise<Worktree[] | null> {
 
 // ---- Worktree create / remove (docs/spec.md "Worktrees") ----
 
-export type WorktreeErrorCode = "not_git" | "cwd_not_allowed" | "bad_name" | "bad_base" | "exists" | "not_worktree" | "not_removable" | "has_sessions_running" | "git_failed" | "local_changes" | "bad_request" | "not_found" | "too_large" | "busy" | "stale" | "remote_not_allowed" | "pr_other_repo" | "pr_not_found" | "pr_unsupported" | "cancelled" | "not_a_file" | "timeout" | "generate_failed" | "generate_auth";
+export type WorktreeErrorCode = "not_git" | "cwd_not_allowed" | "bad_name" | "bad_base" | "exists" | "not_worktree" | "not_removable" | "has_sessions_running" | "git_failed" | "local_changes" | "bad_request" | "not_found" | "too_large" | "busy" | "stale" | "remote_not_allowed" | "pr_other_repo" | "pr_not_found" | "pr_unsupported" | "cancelled" | "not_a_file" | "timeout" | "generate_failed" | "generate_auth" | "no_access";
 export class WorktreeError extends Error {
   constructor(readonly code: WorktreeErrorCode, message: string, readonly size?: number) {
     super(message);
@@ -2097,28 +2097,56 @@ export function gitAheadBehind(cwd: string, allowed: (p: string) => boolean): Pr
   });
 }
 
-/** Every path of the index and every folder of HEAD, exactly as git stores them (relative to the top); null outside a work tree. */
-export function gitNames(cwd: string, allowed: (p: string) => boolean): Promise<string[] | null> {
-  return pinScope(async () => {
-    const top = await topIn(cwd, allowed);
-    if (!top) return null;
-    const head = await gok(top, "rev-parse", "--verify", "-q", "HEAD");
-    // Not `--name-only`: the output is trimmed, and a first name may start with a space.
-    const [index, tree] = await Promise.all([g(top, ["ls-files", "--stage", "-z"]), head ? g(top, ["ls-tree", "-r", "-d", "--full-tree", "-z", "HEAD"]) : ""]);
-    return [...new Set([index, tree].flatMap((z) => z.split("\0").filter(Boolean).map((r) => r.slice(r.indexOf("\t") + 1))))];
-  });
+/** One form for every letter case, Unicode form and separator of a path. */
+const folded = (p: string) => p.normalize("NFD").toLowerCase().toUpperCase().normalize("NFD").replaceAll("\\", "/").replace(/\/+$/, "");
+/** Whether `p` is `dir` or inside it by name, whatever the letter case and Unicode form: two folders that differ by that only count as one. */
+export const holdsPath = (dir: string, p: string) => `${folded(p)}/`.startsWith(`${folded(dir)}/`);
+/** Every path `p` can stand for: as given, and with the links of each leading part resolved (a later part may be a link that was put there afterwards, or be gone). */
+export async function pathsOf(p: string): Promise<string[]> {
+  const out = new Set([p]);
+  for (let d = p, rest = ""; ; rest = join(basename(d), rest), d = dirname(d)) {
+    out.add(join(await realLoose(d), rest));
+    if (dirname(d) === d) return [...out];
+  }
+}
+
+/**
+ * The first of `folders` that lies in the repository of `cwd`, by its name or by what the disk makes of it: inside the work tree, the main checkout or a linked worktree
+ * (also one that is gone from the disk), or a checkout of the same git dir. A folder may be gone or replaced by a link. undefined: none, or no repository.
+ */
+export async function inRepository<T extends { path: string }>(cwd: string, folders: readonly T[]): Promise<T | undefined> {
+  const r = await repoOf0(cwd);
+  if (!r) return undefined;
+  const dirs = [r.top, r.common, ...(basename(r.common) === ".git" ? [dirname(r.common)] : [])];
+  for (const n of await readdir(join(r.common, "worktrees")).catch(() => [])) {
+    const own = join(r.common, "worktrees", n);
+    const pointer = (await readFile(join(own, "gitdir"), "utf8").catch(() => "")).trim();
+    if (pointer) dirs.push(...(foreignPointer(pointer, own) ? [dirname(pointer)] : await pathsOf(dirname(resolve(own, pointer)))));
+  }
+  // Device and inode: a path has more than one spelling (letter case, macOS firmlinks).
+  const idOf = async (p: string) => stat(p, { bigint: true }).then((s) => `${s.dev}:${s.ino}`, () => undefined);
+  const id = await idOf(r.common);
+  for (const f of folders)
+    for (const p of await pathsOf(f.path)) {
+      if (dirs.some((d) => holdsPath(d, p))) return f;
+      const top = await gitTopOf(p);
+      const common = top && (await gitDirsOfAsync(top))?.common;
+      if (common && id !== undefined && (await idOf(common)) === id) return f;
+    }
+  return undefined;
 }
 
 /**
  * The text of the work tree's diff (the Assistant's git_diff): staged and unstaged changes of tracked files against HEAD, or only the staged ones with `staged`;
- * `paths` are pathspecs that limit it, in the spelling git stores (`gitNames`): git on macOS would compose their Unicode, so that is off. No external diff or textconv program runs. `patch` is cut at `max` characters. null outside a work tree.
+ * `paths` are pathspecs that limit it. The user's diff config has no say in what is shown: no external diff or textconv program runs, a submodule is one line (its content belongs to
+ * another repository). `patch` is cut at `max` characters. null outside a work tree.
  */
 export function gitPatch(cwd: string, o: { allowed: (p: string) => boolean; paths?: readonly string[]; staged?: boolean; max: number }): Promise<{ patch: string; truncated: boolean } | null> {
   return pinScope(async () => {
     const top = await topIn(cwd, o.allowed);
     if (!top) return null;
     const head = await gok(top, "rev-parse", "--verify", "-q", "HEAD");
-    const out = await g(top, ["-c", "core.precomposeunicode=false", "diff", "--no-ext-diff", "--no-textconv", "--no-color", ...(o.staged ? ["--cached"] : head ? ["HEAD"] : []), "--", ...(o.paths ?? [])]);
+    const out = await g(top, ["diff", "-M", "--no-ext-diff", "--no-textconv", "--no-color", "--submodule=short", NO_SUBMODULE_STATUS, "--src-prefix=a/", "--dst-prefix=b/", ...(o.staged ? ["--cached"] : head ? ["HEAD"] : []), "--", ...(o.paths ?? [])]);
     return { patch: out.slice(0, o.max), truncated: out.length > o.max };
   });
 }

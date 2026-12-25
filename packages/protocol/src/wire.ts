@@ -494,8 +494,8 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "git.blame"; cwd: string; path: string; exact?: true }
   /** Changes tab git modes (docs/spec.md "Layout"): the working tree (staged, unstaged, untracked) against HEAD (`base: "head"`) or against the merge base of HEAD and `ref` (`base: "branch"`; full ref under refs/heads or refs/remotes; omitted: the default branch). Reply GitDiffResult. */
   | { type: "git.diff"; cwd: string; base: "head" | "branch" | "commit"; ref?: string; exact?: true; fresh?: true }
-  /** Hub to Side only: the Assistant's `git_status` / `git_diff` of a Side's folder. `within`: the Project or worktree folder the Hub checked, `cwd` must be inside it (`bad_request`); `hide`: folders of Projects without access, left out. Reply GitReadResult. */
-  | { type: "git.read"; cwd: string; what: "status" | "diff"; within: string; hide: string[]; file?: string; staged?: boolean }
+  /** Hub to Side only: the Assistant's `git_status` / `git_diff` of a Side's folder. `within`: the Project or worktree folder the Hub checked, `cwd` must be inside it (`bad_request`); `denied`: folders of Projects without access the Hub knows, `granted`: the Projects with access. One of `denied`, or a stored Project of the Side that is not in `granted`, in the same repository: `no_access`. Reply GitReadResult. */
+  | { type: "git.read"; cwd: string; what: "status" | "diff"; within: string; denied: string[]; granted: string[]; file?: string; staged?: boolean }
   /** Graph tab Fetch: `git fetch --all` in `cwd`'s repository (docs/spec.md "Layout", Graph tab). Reply GitRemoteResult; `remote` null outside a git work tree. */
   | { type: "git.fetch"; cwd: string; exact?: true; /** Fetch only the default branch's remote with `--prune` (Clean up). */ defaultRemote?: boolean }
   /** Branch menu data (docs/spec.md "Layout", Graph tab): where push/pull go and the exact git argv of each; `ref` a full refs/heads/ name. Reply GitBranchResult. */

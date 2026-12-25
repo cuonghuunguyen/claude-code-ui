@@ -3,10 +3,11 @@
 import { basename, posix, sep } from "node:path";
 import { z } from "zod";
 import { MIN_SEARCH_CHARS, type GitReadResult, type SessionListItem, type SessionReadResult } from "@claude-ui/protocol";
+import { holdsPath } from "../git.ts";
 import { redact } from "../plugins.ts";
 import { searchTranscripts, type SearchFile } from "../content-search.ts";
 import { ToolError } from "../daemon-mcp.ts";
-import { MAX_DIFF, MAX_FILES, readGit } from "../git-read.ts";
+import { MAX_DIFF, MAX_FILES, readGit, refusal, type Denied } from "../git-read.ts";
 import { ORCHESTRATION_LIMITS, waitingForUser } from "../orchestration.ts";
 import { PAGE, readSession } from "../session-text.ts";
 import { sideScopeOf, type SideLists, type SideProject, type SideRef } from "./side-scope.ts";
@@ -122,22 +123,23 @@ export const observeTools: AssistantToolSet = (deps, access) => {
       const { dir, project } = t.local;
       access.need(dir, project.name);
       const cwd = a.path !== undefined ? norm(a.path) : dir;
-      const hide = hidden(t.model.projects.filter((p) => p !== project), (p) => t.model.levelOf(p.path) === "full");
-      read = await readGit(cwd, { ...what, within: dir, hide }, (p) => !!deps.allowed(p)).catch((e: Error) => {
+      // The stored list, not `session.list`: that leaves out a Project whose folder is gone.
+      const denied: Denied[] = deps.projects.list([]).filter((p) => !deps.sideOf(p) && !access.storedHasAccess(p)).map((path) => ({ path, ...(deps.allowed(path) && { name: basename(path) }) }));
+      for (const p of t.model.projects) if (!deps.sideOf(p.stored) && !access.storedHasAccess(p.stored)) denied.push(...p.worktrees.map((w) => ({ path: w.path })));
+      read = await readGit(cwd, { ...what, within: dir, denied }, (p) => !!deps.allowed(p)).catch((e: Error) => {
         throw new ToolError(e.message);
       });
     } else {
       const { side, dir, cwd, lists } = t;
-      const hide = hidden(lists.projects.filter((p) => p.sideId === side.sideId && p.path !== side.path), (p) => access.sideLevelOf(side.sideId, p.path) === "full");
-      ({ read } = await sideScopeOf(deps).ask<GitReadResult>(side, { type: "git.read", ...what, cwd, within: dir, hide }, signal));
+      const denied: Denied[] = lists.projects.filter((p) => p.sideId === side.sideId && access.sideLevelOf(side.sideId, p.path) !== "full").flatMap((p) => [{ path: p.path, name: p.name }, ...p.worktrees.map((w) => ({ path: w.path }))]);
+      // The Side decides with its repository and its stored Projects; a Project below the folder needs no question.
+      const known = denied.find((d) => d.name && holdsPath(cwd, d.path));
+      if (known) throw new ToolError(refusal(known));
+      ({ read } = await sideScopeOf(deps).ask<GitReadResult>(side, { type: "git.read", ...what, cwd, within: dir, denied: denied.map((d) => d.path), granted: access.grantedOn(side.sideId) }, signal));
     }
     if (!read) throw new ToolError("Not a git repository.");
     return { ...read, ...(t.side && { side: t.side.side }) };
   }
-
-  /** Every folder of `others` (Projects without access): git reads a whole repository, so `readGit` leaves out those inside the Project. Not chosen here: only the disk knows whether two spellings are one folder. */
-  const hidden = <P extends { path: string; stored?: string; worktrees: { path: string }[] }>(others: P[], full: (p: P) => boolean) =>
-    [...new Set(others.filter((p) => !full(p)).flatMap((p) => [p.path, ...(p.stored ? [p.stored] : []), ...p.worktrees.map((w) => w.path)]))];
 
   const noAccessOn = (project: SideProject) => new ToolError(`No access to ${project.name} on ${project.side}: call request_access with side "${project.side}" and wait for the user's answer.`);
 
@@ -392,14 +394,14 @@ export const observeTools: AssistantToolSet = (deps, access) => {
     },
     {
       name: "git_status",
-      description: `Branch, commits ahead and behind the upstream, and changed files (status modified, added, deleted, renamed or untracked; at most ${MAX_FILES}) of a project of this computer or of a connected Side that you have access to, or one of its worktrees. Give \`project\` (name or path) or \`path\`; \`side\` (a Side label, or "local") tells apart projects of one name. A project that is a subfolder of a repository shows its own folder; files of a nested project without access are left out.`,
+      description: `Branch, commits ahead and behind the upstream, and changed files (status modified, added, deleted, renamed or untracked; at most ${MAX_FILES}) of a project of this computer or of a connected Side that you have access to, or one of its worktrees. Give \`project\` (name or path) or \`path\`; \`side\` (a Side label, or "local") tells apart projects of one name. A project that is a subfolder of a repository shows its own folder. Refused when the same repository also holds a project without access.`,
       shape: { project: z.string().min(1).max(500).optional(), path: z.string().min(1).max(4096).optional(), side: z.string().min(1).max(200).optional() },
       permission: "allow",
       run: async (ctx, a: { project?: string; path?: string; side?: string }) => gitText(a, { what: "status" }, ctx.signal),
     },
     {
       name: "git_diff",
-      description: `The diff text of a project or worktree of this computer or of a connected Side (\`side\` as in git_status) that you have access to: staged and unstaged changes of tracked files against HEAD (\`staged\`: only the staged ones); \`file\`: one file, relative to the repository top. Cut at ${MAX_DIFF} characters (\`truncated\`). Untracked files are in git_status only.`,
+      description: `The diff text of a project or worktree of this computer or of a connected Side (\`side\` as in git_status) that you have access to: staged and unstaged changes of tracked files against HEAD (\`staged\`: only the staged ones); \`file\`: one file, relative to the repository top. Cut at ${MAX_DIFF} characters (\`truncated\`). Untracked files are in git_status only. Refused like git_status.`,
       shape: { project: z.string().min(1).max(500).optional(), path: z.string().min(1).max(4096).optional(), side: z.string().min(1).max(200).optional(), file: z.string().min(1).max(4096).optional(), staged: z.boolean().optional() },
       permission: "allow",
       run: async (ctx, a: { project?: string; path?: string; side?: string; file?: string; staged?: boolean }) => gitText(a, { what: "diff", file: a.file, staged: a.staged }, ctx.signal),

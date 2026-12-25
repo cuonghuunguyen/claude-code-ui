@@ -16,6 +16,7 @@ The **Assistant** is a built-in session that operates claude-ui for you: it look
 - On OpenCode, access is per provider: a session on one provider does not give access to another.
 - The Assistant can ask for access to several projects in one card. A project of a connected [side](wsl-docker) is listed with its side; the card names it.
 - Once you give access to a project of a side, the Assistant can read its sessions and git changes. The side needs the same Claude UI version.
+- The Assistant reads git changes only when every project you added in that repository has access: git shows the whole repository.
 - The Assistant cannot change access itself, and cannot read tokens or secrets. It cannot loosen OpenCode Auto mode, the launcher options or the permission mode to bypass.
 
 ## What it can do

@@ -1,6 +1,6 @@
 // Area: git requests of the Changes tab, the Git log and the branch and tag dialogs (`git.*`).
 // Per-connection state: the running reword, signed tag and commit message generation; `close` aborts them.
-import { isAbsolute } from "node:path";
+import { basename, isAbsolute } from "node:path";
 import { MAX_FILE_BYTES, decodeText } from "./text-file.ts";
 import type { GitTypes } from "./areas.ts";
 import type { DaemonContext } from "./daemon-context.ts";
@@ -13,10 +13,10 @@ import { COMMIT_SYSTEM, DEFAULT_COMMIT_MODEL, generateCommitMessage, generateCon
 import { commitMessageSettings } from "./project-overrides.ts";
 import { gitAbort, gitBranchCreate, gitCheckout, gitCommitAction, gitCommitDiff, gitCommitFiles, gitCommitMenu, gitContinue, gitMergeRebase, gitReword, gitRollback, gitRollbackHunk, gitRollbackPreview, gitStash, gitStashList, gitStashPush, gitTag, gitTagCreate, gitTagSigning } from "./git-write.ts";
 
-export type GitAreaContext = Pick<DaemonContext, "git" | "refused" | "statusOf" | "reposOf" | "lastOpen" | "localHistory" | "netSlot" | "appSettings" | "warmCommit" | "accountOf" | "catalogues"> & { opts: Pick<DaemonContext["opts"], "query"> };
+export type GitAreaContext = Pick<DaemonContext, "git" | "refused" | "statusOf" | "reposOf" | "lastOpen" | "localHistory" | "netSlot" | "appSettings" | "warmCommit" | "accountOf" | "catalogues" | "projects"> & { opts: Pick<DaemonContext["opts"], "query"> };
 
 export function createGitArea(ctx: GitAreaContext): Area<GitTypes> {
-  const { git, refused, statusOf, reposOf, lastOpen, localHistory, netSlot, appSettings, warmCommit, accountOf, catalogues, opts } = ctx;
+  const { git, refused, statusOf, reposOf, lastOpen, localHistory, netSlot, appSettings, warmCommit, accountOf, catalogues, projects, opts } = ctx;
   /** The running `git.commitMessage` of this connection: stopped by `git.commitMessageCancel`, a newer one, and the close. */
   let generating: AbortController | undefined;
   /** The signed `git.tagCreate` of this connection, aborted by `git.tagCancel` and when the connection closes. */
@@ -29,10 +29,14 @@ export function createGitArea(ctx: GitAreaContext): Area<GitTypes> {
   const readForHub = async (msg: Msg<"git.read">, r: Respond) =>
     // Paths and output are never logged.
     answer(r, await gitRequest(git, msg, gitRead(async (cwd, inside) => {
-      if ((msg.what !== "status" && msg.what !== "diff") || !Array.isArray(msg.hide) || msg.hide.length > 10_000 || msg.hide.some((h) => typeof h !== "string")) throw new GitRequestError("bad_request", "what must be status or diff, hide a list of folders");
+      const folders = (v: unknown): v is string[] => Array.isArray(v) && v.length <= 10_000 && v.every((x) => typeof x === "string");
+      if ((msg.what !== "status" && msg.what !== "diff") || !folders(msg.denied) || !folders(msg.granted)) throw new GitRequestError("bad_request", "what must be status or diff, denied and granted a list of folders");
       const within = git.allowed(msg.within);
       if (!within) throw new GitRequestError("bad_request", "The folder is outside the project.");
-      return { read: await readGit(cwd, { what: msg.what, within, hide: msg.hide, file: msg.file, staged: msg.staged === true }, inside) };
+      // The stored list, not `session.list`: that leaves out a Project whose folder is gone, and the Hub cannot name it.
+      const stored = projects.list([]).filter((path) => !msg.granted.includes(path));
+      const denied = [...stored.map((path) => ({ path, ...(git.allowed(path) && { name: basename(path) }) })), ...msg.denied.map((path) => ({ path }))];
+      return { read: await readGit(cwd, { what: msg.what, within, denied, file: msg.file, staged: msg.staged === true }, inside) };
     })));
   const refs = async (msg: Msg<"git.refs">, r: Respond) =>
     answer(r, await gitRequest(git, msg, gitRead(async (cwd, inside) => ({ refs: await gitRefs(cwd, inside) }), "")));

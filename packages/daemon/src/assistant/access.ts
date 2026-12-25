@@ -87,6 +87,16 @@ export function createAccess(deps: Pick<AssistantDeps, "allowed" | "sideOf" | "r
     const key = providerOf(assistantId);
     return key !== undefined && assistantProvidersOf(sideEntryOf(sideId, path).o).includes(key) ? "full" : "none";
   };
-  return { levelOf, need, entryOf, sideLevelOf, sideEntryOf, providerOf, runAs };
+  /** The Projects of Side `sideId` with access, as stored (no trailing slash): also those whose folder is gone. */
+  const grantedOn = (sideId: string): string[] => {
+    const key = providerOf();
+    return key === undefined ? [] : Object.entries(sideEntries(sideId)).filter(([, o]) => assistantProvidersOf(o).includes(key)).map(([path]) => trim(path));
+  };
+  /**
+   * Whether the stored Project `path` of this computer has access. A folder that is now a link does not take the access of what it points at:
+   * its committed files are still its own.
+   */
+  const storedHasAccess = (path: string) => grantedOn(LOCAL_SIDE).includes(trim(path)) || (deps.real(path) === path && levelOf(path) === "full");
+  return { levelOf, need, grantedOn, storedHasAccess, entryOf, sideLevelOf, sideEntryOf, providerOf, runAs };
 }
 export type Access = ReturnType<typeof createAccess>;

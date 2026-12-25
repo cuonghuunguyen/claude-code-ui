@@ -415,15 +415,17 @@ describe("Side projects", () => {
       }
     });
 
-    it("git.read names the project folder and every project without access of that Side: the Side decides which are inside", async () => {
+    it("git tools: a project without access below the folder is refused before the Side is asked; else the Side gets the folders without and the projects with access", async () => {
       const w = sideWorld("/srv/app", "/srv/app/open");
       // Another Side's Project below the same path says nothing about this Side.
-      w.setOther({ type: "reply", result: { projects: ["/srv/app/elsewhere"], sessions: [] } });
+      w.setOther({ type: "reply", result: { projects: ["/srv/app/src/elsewhere"], sessions: [] } });
+      for (const tool of ["git_status", "git_diff"]) await expect(w.observe(tool, { project: "app" })).rejects.toThrow("the project secret (/srv/app/secret), which you have no access to");
+      expect(w.reads()).toEqual([]);
       expect(await w.observe("git_diff", { path: "/srv/app/src", file: "a.txt", staged: true })).toEqual({ diff: "SECRET", side: "SSH: box" });
-      expect(w.reads().at(-1)).toMatchObject({ id: BOX, type: "git.read", what: "diff", cwd: "/srv/app/src", within: "/srv/app", hide: ["/srv/app/secret", "/srv/app/wt-secret", "/srv/other"], file: "a.txt", staged: true });
+      expect(w.reads().at(-1)).toEqual({ id: BOX, type: "git.read", what: "diff", cwd: "/srv/app/src", within: "/srv/app", denied: ["/srv/app/secret", "/srv/app/wt-secret", "/srv/other"], granted: ["/srv/app", "/srv/app/open"], file: "a.txt", staged: true });
       w.setRead(() => ({ type: "reply", result: { read: null } }));
-      await expect(w.observe("git_status", { project: "app" })).rejects.toThrow("Not a git repository.");
-      expect(w.reads().at(-1)).toMatchObject({ what: "status", cwd: "/srv/app" });
+      await expect(w.observe("git_status", { path: "/srv/app/src" })).rejects.toThrow("Not a git repository.");
+      expect(w.reads().at(-1)).toMatchObject({ what: "status", cwd: "/srv/app/src" });
     });
 
     it("a session of a Side's own Side is not listed under a parent project; a malformed row is skipped", async () => {
@@ -438,12 +440,12 @@ describe("Side projects", () => {
       ["side_timeout", "SSH: box did not answer: try again"],
       ["side_not_ready", "SSH: box is not running: connect it with side_connect"],
     ])("a Side that answers %s gives a clear error and no data", async (code, message) => {
-      const w = sideWorld("/srv/app");
+      const w = sideWorld("/srv/app", "/srv/app/open");
       w.setRead(() => ({ type: "error", code, message: "raw" }));
       await expect(w.observe("session_read", { sessionId: "s-app" })).rejects.toThrow(message);
       await expect(w.observe("usage", { sessionId: "s-app" })).rejects.toThrow(message);
-      await expect(w.observe("git_status", { project: "app" })).rejects.toThrow(message);
-      await expect(w.observe("git_diff", { project: "app" })).rejects.toThrow(message);
+      await expect(w.observe("git_status", { project: "open" })).rejects.toThrow(message);
+      await expect(w.observe("git_diff", { project: "open" })).rejects.toThrow(message);
     });
 
     it("one session id on two Sides asks for side; side picks one", async () => {
