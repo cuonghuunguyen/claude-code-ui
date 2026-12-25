@@ -103,15 +103,15 @@ describe("Codex engine", () => {
     const d = await boot();
     await d.create();
     const [pid] = d.servers();
-    // The fake as a binary of its own.
+    // The fake as a binary of its own, with its own version: only that shows the new binary runs.
     const win = process.platform === "win32";
     const wrapper = join(d.root, win ? "codex.cmd" : "codex");
-    writeFileSync(wrapper, win ? `@"${process.execPath}" "${BIN}" %*\r\n` : `#!/bin/sh\nexec "${process.execPath}" "${BIN}" "$@"\n`, { mode: 0o755 });
+    writeFileSync(wrapper, win ? `@set FAKE_CODEX_VERSION=0.199.0\r\n@"${process.execPath}" "${BIN}" %*\r\n` : `#!/bin/sh\nFAKE_CODEX_VERSION=0.199.0 exec "${process.execPath}" "${BIN}" "$@"\n`, { mode: 0o755 });
     await d.request({ type: "settings.set", patch: { codex: { path: wrapper } } });
     await until(() => !alive(pid!));
     expect((await d.create()).type).toBe("reply");
     expect(d.servers()).toHaveLength(2);
-    expect((await d.request({ type: "codex.status" })).result).toMatchObject({ state: "running", path: wrapper });
+    expect((await d.request({ type: "codex.status" })).result).toMatchObject({ state: "running", path: wrapper, version: "0.199.0" });
   });
 
   it("streams a prompt: text, thinking, context usage, idle", async () => {
@@ -194,6 +194,8 @@ describe("Codex engine", () => {
     await d.idle(id);
     expect(d.parts(id).filter((p) => p.type === "notice").map((p) => p.text)).toEqual(["rate limit exceeded: Too many requests"]);
     expect(d.parts(id).find((p) => p.type === "turn_result")).toMatchObject({ isError: true });
+    // A usage limit (the recording's) holds the queue.
+    expect(d.events(id).some((p) => p.type === "limit_stop" && p.stopped)).toBe(true);
     await d.prompt(id);
     await until(() => d.parts(id).some((p) => p.type === "assistant_text"));
   });
