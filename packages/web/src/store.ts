@@ -1,5 +1,6 @@
 // Per-session client store keyed by part id; events apply idempotently by seq (docs/spec.md "Client state").
 import { isAttention, partHash, KNOWN_MAX, type AgentInfo, type ContextUsage, type Cursor, type Effort, type Event, type Part, type PermissionMode, type PosPart, type QueuedPrompt, type RefPart, type SearchHit, type SessionState, type SlashCommand, type Snapshot, type SubscribeResult, type TimelinePage, type TodoItem } from "@claude-ui/protocol";
+import { withPart } from "./parts-map.ts";
 import { CONTEXT_TOOLS } from "./tools.ts";
 
 export type ToolCall = Extract<Part, { type: "tool_call" }>;
@@ -51,7 +52,7 @@ export type SessionView = {
   /** Latest todo list (todo_update), kept past idle and error for the Focus page's finished rows; cleared by a rewind (the next todo_update replaces it). */
   lastTodos: TodoItem[];
   order: string[];
-  parts: Map<string, Part>;
+  parts: ReadonlyMap<string, Part>;
   /** Paging (docs/spec.md "Event log and sequence numbers"): the cursor of the oldest loaded turn; absent = the whole session is loaded. */
   older?: Cursor;
   /** Parts of the not loaded region that whole-session features need (subagent runs, turn results, running background shells, loaded on demand Edit/Write calls), in pos order. */
@@ -157,9 +158,11 @@ export function applyEvent(s: SessionView, e: Event): SessionView {
     aux[i] = { part, pos: e.pos };
     return { ...s, lastSeq: e.seq, aux };
   }
-  const parts = new Map(s.parts).set(part.id, part);
+  // Read before `withPart`: it hands the native Map over, and a later read of `s.parts` copies it.
+  const isNew = !s.parts.has(part.id);
+  const parts = withPart(s.parts, part);
   let order = s.order;
-  if (!s.parts.has(part.id)) {
+  if (isNew) {
     order = [...s.order, part.id];
     // Only the first append from an order continues its lineage: a second one (a view branching from the same base) gets its own token.
     if (!extended.has(s.order)) {
