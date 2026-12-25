@@ -8,13 +8,16 @@ import type { Event, SupportTable } from "@claude-ui/protocol";
 import type { Engine } from "../../src/engine.ts";
 import type { ForkSpec, InlineResult } from "../../src/inline-types.ts";
 import { CLAUDE_SUPPORT, claudeEngine } from "../../src/claude-engine.ts";
+import { CODEX_SUPPORT, createCodexEngine } from "../../src/codex-engine.ts";
+import { createCodexServer } from "../../src/codex-server.ts";
+import { START_POLICY, THREAD_CONFIG } from "../../src/codex-modes.ts";
 import { createOpenCodeEngine, OPENCODE_SUPPORT } from "../../src/opencode-engine.ts";
 import { createOpenCode2Engine, OPENCODE2_SUPPORT } from "../../src/opencode2-engine.ts";
 import { createOpenCodeServer } from "../../src/opencode-server.ts";
 import { Session } from "../../src/session.ts";
 import { fixtureQuery } from "./fixture-query.ts";
 
-export type AdapterName = "claude" | "opencode1" | "opencode2";
+export type AdapterName = "claude" | "opencode1" | "opencode2" | "codex";
 
 /** A running session of one adapter. */
 export type Run = {
@@ -50,7 +53,7 @@ export type Run = {
 };
 
 /** What a scenario needs from a fixture: one name per adapter; the driver maps it to its own file. `claudeInline`: the query of an inline task run (Claude runs it as a query of its own; OpenCode as the next turn of the script). */
-export type Fixtures = { claude?: string; claudeInline?: string; opencode1?: string; opencode2?: string };
+export type Fixtures = { claude?: string; claudeInline?: string; opencode1?: string; opencode2?: string; codex?: string };
 
 /** `manual`: the scenario answers permission requests itself; by default the driver allows each once so a recorded turn that asks (turn-edit) completes. */
 /** `changed`: the files a rewind would restore (the runtime reports them; none = the turns changed no file). */
@@ -241,4 +244,24 @@ function opencode(adapter: "opencode1" | "opencode2"): Driver {
   };
 }
 
-export const DRIVERS: Driver[] = [claude, opencode("opencode1"), opencode("opencode2")];
+const CODEX_BIN = fileURLToPath(new URL("../fixtures/codex/fake-codex-bin.mjs", import.meta.url));
+
+/** The fake `codex` binary replaying one recording per turn. */
+const codex: Driver = {
+  adapter: "codex",
+  label: "Codex",
+  support: CODEX_SUPPORT,
+  async open(fixtures, o) {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "conf-cx-")));
+    const server = createCodexServer({ path: () => "", command: [process.execPath, CODEX_BIN], env: { FAKE_CODEX_SCRIPT: fixtures.codex ?? "plain" } });
+    const engine = createCodexEngine(server);
+    const { thread } = await server.request<{ thread: { id: string } }>("thread/start", { cwd: dir, ...START_POLICY, config: THREAD_CONFIG });
+    const session = new Session(dir, { engine }, { id: thread.id });
+    return runOf("codex", engine, session, async () => {
+      await server.close();
+      rmSync(dir, { recursive: true, force: true });
+    }, o?.manual);
+  },
+};
+
+export const DRIVERS: Driver[] = [claude, opencode("opencode1"), opencode("opencode2"), codex];

@@ -83,7 +83,7 @@ export function createSend(app: App): SendSlice {
   // The Assistant draft picks its Engine like New session but starts on the Assistant folder's own last choice, else Claude: never the global last Engine or a Project's overrides.
   const lastOfDraft = $derived(lastUsedOf(app.conn.settingsView?.projectLastUsed, app.conn.cwdSides, draftProject, app.conn.worktrees));
   const wanted = $derived(isAssistantCwd(draftProject) ? assistantDraftStart(pick, lastOfDraft) : draftStart(draftOverrides, app.conn.lastEngine, pick, lastOfDraft));
-  // The engines the draft's folder offers: its daemon's `engines` rows. The Assistant cannot run on Codex (no prompts yet). Empty until the first list.
+  // The engines the draft's folder offers: its daemon's `engines` rows. The Assistant cannot run on Codex (GH-1365). Empty until the first list.
   const offeredEngines = $derived(app.conn.enginesOf(draftProject).map((e) => e.engine).filter((e) => ENGINES.includes(e) && (!isAssistantCwd(draftProject) || e !== "codex")));
   // A stored choice of an engine that is not offered (Codex switched off) starts on an offered one; the setting stays.
   const start = $derived(offeredStart(wanted, offeredEngines));

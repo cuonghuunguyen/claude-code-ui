@@ -25,14 +25,14 @@ export type Scenario = {
 export const SCENARIOS: Scenario[] = [
   {
     name: "plain prompt",
-    fixtures: { claude: "two-turn-text", opencode1: "text", opencode2: "rec-plain" },
+    fixtures: { claude: "two-turn-text", opencode1: "text", opencode2: "rec-plain", codex: "plain" },
     play: (run) => run.prompt("hello"),
     expected: [{ kind: "user_text" }, { kind: "assistant_text" }],
     optional: ["thinking", "tool", "tool_result"],
   },
   {
     name: "tool call with result",
-    fixtures: { claude: "tools-thinking-denied", opencode1: "edit", opencode2: "edit" },
+    fixtures: { claude: "tools-thinking-denied", opencode1: "edit", opencode2: "edit", codex: "edit" },
     play: (run) => run.prompt("change the file"),
     expected: [{ kind: "user_text" }, { kind: "tool", status: "done" }, { kind: "tool_result", error: false }],
     optional: ["thinking", "assistant_text", "tool", "tool_result", "permission"],
@@ -40,11 +40,11 @@ export const SCENARIOS: Scenario[] = [
   {
     name: "bash mode",
     feature: "shell",
-    fixtures: { opencode1: "shell", opencode2: "shell" },
+    fixtures: { opencode1: "shell", opencode2: "shell", codex: "bash" },
     play: (run) => run.bash("echo e2e-ok"),
-    // OpenCode 1 runs the command through its shell route, which records a Bash tool call: the web shows it as a Bash card. Claude and OpenCode 2 emit the `bash` part.
+    // OpenCode 1 runs the command through its shell route, which records a Bash tool call: the web shows it as a Bash card. Claude, OpenCode 2 and Codex emit the `bash` part.
     expected: [
-      { adapters: ["claude", "opencode2"], steps: [{ kind: "bash", status: "done", failed: false }] },
+      { adapters: ["claude", "opencode2", "codex"], steps: [{ kind: "bash", status: "done", failed: false }] },
       { adapters: ["opencode1"], steps: [{ kind: "tool", tool: "Bash", status: "done" }, { kind: "tool_result", error: false }] },
     ],
   },
@@ -52,7 +52,7 @@ export const SCENARIOS: Scenario[] = [
     name: "permission request allowed once",
     feature: "permissions",
     manual: true,
-    fixtures: { claude: "rec-permission", opencode1: "rec-permission", opencode2: "rec-permission" },
+    fixtures: { claude: "rec-permission", opencode1: "rec-permission", opencode2: "rec-permission", codex: "permission" },
     async play(run) {
       run.start("create the file conformance.txt");
       await run.waitFor("a permission request", (p) => p.type === "permission_request" && !p.settled);
@@ -67,7 +67,7 @@ export const SCENARIOS: Scenario[] = [
   {
     name: "question answered",
     feature: "questions",
-    fixtures: { claude: "rec-question", opencode1: "rec-question", opencode2: "rec-question" },
+    fixtures: { claude: "rec-question", opencode1: "rec-question", opencode2: "rec-question", codex: "question" },
     async play(run) {
       run.start("ask me whether I prefer red or blue");
       await run.waitFor("a question", (p) => p.type === "question" && !p.settled);
@@ -81,7 +81,7 @@ export const SCENARIOS: Scenario[] = [
   {
     name: "interrupt ends the turn",
     feature: "interrupt",
-    fixtures: { claude: "rec-interrupt", opencode1: "rec-interrupt", opencode2: "rec-interrupt" },
+    fixtures: { claude: "rec-interrupt", opencode1: "rec-interrupt", opencode2: "rec-interrupt", codex: "interrupt" },
     async play(run) {
       run.start("count slowly from 1 to 100");
       await run.waitFor("answer text", (p) => p.type === "assistant_text");
