@@ -8,6 +8,39 @@ const ev = (seq: number, part: Part): Event => ({ type: "event", sessionId: "s",
 const text = (id: string, t: string, streaming = true): Part => ({ type: "assistant_text", id, text: t, streaming });
 
 describe("applyEvent", () => {
+  it("GH-1169: copies no parts for a streamed update of a long session", { tags: ["regression"] }, () => {
+    let s = emptySession();
+    for (let i = 0; i < 5000; i++) s = applyEvent(s, ev(i + 1, text(`t${i}`, "x")));
+    // `new Map(iterable)` calls `set` per entry, so this counts copies.
+    const set = Map.prototype.set;
+    let n = 0;
+    Map.prototype.set = function (this: Map<unknown, unknown>, k: unknown, v: unknown) { n++; return set.call(this, k, v); };
+    try {
+      for (let i = 0; i < 1000; i++) s = applyEvent(s, ev(6000 + i, text("live", `a${i}`)));
+    } finally {
+      Map.prototype.set = set;
+    }
+    expect(n / 1000).toBeLessThan(50);
+    expect(s.parts.get("live")).toMatchObject({ text: "a999" });
+  });
+
+  it("an earlier view keeps its parts and their order after later updates, also when two views go on from it", () => {
+    let seq = 0;
+    const feed = (s: SessionView, id: string, t: string) => applyEvent(s, ev(++seq, text(id, t)));
+    const base = feed(feed(emptySession(), "a", "1"), "b", "1");
+    const x = feed(feed(base, "a", "2"), "c", "1");
+    const y = feed(base, "d", "1");
+    const show = (s: SessionView) => [...s.parts.values()].map((p) => `${p.id}${(p as { text: string }).text}`).join(" ");
+    expect(show(y)).toBe("a1 b1 d1");
+    expect(show(base)).toBe("a1 b1");
+    expect(show(x)).toBe("a2 b1 c1");
+    expect(base.parts.size).toBe(2);
+    let z = x;
+    for (let i = 0; i < 600; i++) z = feed(z, "a", `n${i}`);
+    expect(show(x)).toBe("a2 b1 c1");
+    expect(show(z)).toBe("an599 b1 c1");
+  });
+
   it("lastTodos keeps the last todo list past idle and error; the next todo_update replaces it; a rewind clears it", () => {
     const todo = (id: string, content: string): Part => ({ type: "todo_update", id: "t:todos", items: [{ content, status: "completed" }] });
     let s = applyEvent(emptySession(), ev(1, { type: "session_state", id: "st", state: "running" }));
