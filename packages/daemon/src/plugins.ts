@@ -34,7 +34,7 @@ type RawMarketplace = { name: string; source: string; repo?: string; url?: strin
  *  authority, so everything up to the last `@` before `?`, `#`, a space or the next `://` goes. `name:123/…@` stays (host, port, path).
  *  Only the last scheme char is matched, so letters glued in front cannot hide a URL; linear on long input. */
 export const redact = (text: string) =>
-  text.replace(/([a-z0-9+.-]:\/\/)(?:[^\s/?#]*@|[^\s/?#:@[]*:(?!\d*[/"'<>),;\]}])[^\s/?#@]*\/(?:(?!:\/\/)[^\s?#])*@)/gi, "$1");
+  text.replace(/([a-z0-9+.-]:\/\/)(?:[^\s/?#]*@|[^\s/?#:@[]*:(?!\/|\d+[/"'<>),;\]}])[^\s/?#@]*\/(?:(?!:\/\/)[^\s?#])*@)/gi, "$1");
 
 const marketplaceOf = (id: string) => (id.includes("@") ? id.slice(id.lastIndexOf("@") + 1) : undefined);
 const official = (m: RawMarketplace) => m.source === "github" && m.repo === OFFICIAL_REPO;

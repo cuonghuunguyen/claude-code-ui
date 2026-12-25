@@ -275,6 +275,7 @@ describe("redact", () => {
   it("removes a password with a raw / and userinfo of a URL glued to a long word", { tags: ["regression"] }, () => {
     expect(redact("https://u:SE/CRET@host/")).toBe("https://host/");
     expect(redact("at https://u:SE/CR:ET@x@host:8/p then ssh://u:a/b@h2")).toBe("at https://host:8/p then ssh://h2");
+    for (const c of `"'<>,;]})`) expect(redact(`https://u:${c}SE/CRET@host/`), c).toBe("https://host/");
     expect(redact("a".repeat(40) + "https://user:pass@host/x")).toBe("a".repeat(40) + "https://host/x");
     // A port is not a password: a path with @ stays readable, as do scp-like remotes.
     for (const text of ["http://localhost:3000/@scope/pkg", "https://host/a:b/c@d", "http://[::1]:80/a@b", '{"url":"http://h:80","by":"x/y@z"}', "git@github.com:o/r.git", "bob@host.example:o/r@v1.git"])
