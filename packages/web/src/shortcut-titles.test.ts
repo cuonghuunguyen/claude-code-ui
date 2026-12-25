@@ -14,9 +14,9 @@ it("every shortcut and prefix key has a catalog title equal to its English `titl
   for (const g of new Set(SHORTCUTS.map((s) => s.group))) expect(en.messages[`shortcuts.group.${g}`]).toBeTruthy();
 });
 
-it("a title is translated by locale, defaulting to the language in use", () => {
+it("a title is translated by locale, defaulting to the language in use", async () => {
+  await setLocalePref("vi");
   expect(shortcutTitle("palette.open", "vi")).toBe("Bảng lệnh");
-  setLocalePref("vi");
   expect(shortcutTitle("session.new")).toBe("Phiên mới");
   expect(groupTitle("Tabs")).toBe("Tab");
 });

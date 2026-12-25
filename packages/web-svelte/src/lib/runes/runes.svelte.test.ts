@@ -32,7 +32,7 @@ describe("runes", () => {
     expect(seen).toEqual([1, 2]);
   });
 
-  it("i18n t and locale follow setLocalePref", () => {
+  it("i18n t and locale follow setLocalePref", async () => {
     setLocalePref("en");
     const loc = locale();
     const out: string[] = [];
@@ -40,13 +40,14 @@ describe("runes", () => {
       $effect(() => void out.push(`${loc.locale}:${loc.pref}:${t("awake.reasonHttps")}`));
     });
     flushSync();
-    setLocalePref("vi");
+    await setLocalePref("vi");
     flushSync();
     stop();
-    expect(out).toHaveLength(2);
+    expect(out).toHaveLength(3); // en, the pick (texts still English), the language
+    expect(out[1]).toBe(out[0].replace("en:en", "en:vi"));
     expect(out[0]).toMatch(/^en:en:/);
-    expect(out[1]).toMatch(/^vi:vi:/);
-    expect(out[1]).not.toBe(out[0].replace(/^en:en/, "vi:vi"));
+    expect(out[2]).toMatch(/^vi:vi:/);
+    expect(out[2]).not.toBe(out[0].replace(/^en:en/, "vi:vi"));
   });
 
   it("hold is true for HOLD_MS after the stamp changes", () => {

@@ -1654,7 +1654,7 @@ describe("status of a project's side (GH-458)", () => {
 describe("Vietnamese", () => {
   afterEach(() => setLocalePref("system"));
   it("renders the sidebar texts in Vietnamese and switches back", async () => {
-    setLocalePref("vi");
+    await setLocalePref("vi");
     await render();
     expect(document.querySelector<HTMLInputElement>('[data-testid="session-search"]')?.placeholder).toBe("Tìm phiên");
     expect(document.body.textContent).toContain("Dự án");
