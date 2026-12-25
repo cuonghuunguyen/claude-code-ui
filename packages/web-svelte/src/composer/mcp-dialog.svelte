@@ -34,7 +34,7 @@
   import RowNoteLine from "@/components/app/config-dialog-row-note.svelte";
   import { Button } from "@/components/ui/button";
   import { locale as localeRune, t } from "@/lib/runes/i18n.svelte";
-  import { createSwitchSaves, type SaveResult } from "@/lib/runes/switch-saves.svelte.ts";
+  import { createSwitchSaves, mayHaveSaved, type SaveResult } from "@/lib/runes/switch-saves.svelte.ts";
   import AddServer from "./mcp-dialog-add-server.svelte";
   import Remove from "./mcp-dialog-remove.svelte";
   import StatusBadge from "./mcp-dialog-status-badge.svelte";
@@ -209,7 +209,7 @@
       return void load();
     }
     // `load()` drops the note if the save had arrived all the same (the connection dropped before the reply).
-    saves.note(key, { kind: "error", text, wanted: on });
+    saves.note(key, { kind: "error", text, wanted: mayHaveSaved(r.error) ? on : undefined });
     void load();
   }
   const run: Record<McpAction, (name: string) => unknown> = {

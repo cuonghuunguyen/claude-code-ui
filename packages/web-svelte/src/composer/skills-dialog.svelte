@@ -9,7 +9,7 @@
   import { choose } from "@web/commands.ts";
   import { buildRows, nextState, noticeSlow, noticeUnconfirmed } from "@web/skills.ts";
   import { t } from "@/lib/runes/i18n.svelte";
-  import { createSwitchSaves, type SaveResult } from "@/lib/runes/switch-saves.svelte.ts";
+  import { createSwitchSaves, mayHaveSaved, type SaveResult } from "@/lib/runes/switch-saves.svelte.ts";
   import Banner from "@/components/app/config-dialog-banner.svelte";
   import ConfigDialog from "@/components/app/config-dialog.svelte";
   import RowNoteLine from "@/components/app/config-dialog-row-note.svelte";
@@ -122,7 +122,7 @@
       return void load();
     }
     // `load()` drops the note if the save had arrived all the same (the connection dropped before the reply).
-    saves.note(key, note && { ...note, wanted });
+    saves.note(key, note && { ...note, wanted: mayHaveSaved(r.error) ? wanted : undefined });
     void load();
   }
 

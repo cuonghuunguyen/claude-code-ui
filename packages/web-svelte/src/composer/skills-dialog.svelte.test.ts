@@ -243,3 +243,17 @@ it("a config change keeps the open dialog: no reload from scratch, the note and 
   expect(q("switch-note")!.textContent).toContain("boom");
   expect(document.activeElement).toBe(focused);
 });
+
+// A broken settings file is listed as no overrides ("on"): that is not the save having arrived.
+it("a save the daemon refused keeps its note when the list shows the wanted state", { tags: ["regression"] }, async () => {
+  let listed: SkillRow["state"] = "off";
+  const d = await render({
+    "skills.list": () => ({ skills: [skill("probe", { state: listed })] }),
+    "skills.setState": () => {
+      listed = "on";
+      throw Object.assign(new Error("cannot read settings.local.json"), { code: "cli_failed" });
+    },
+  });
+  await click(d.state("/probe: Off"));
+  expect(note()).toBe("probe was not changed: cannot read settings.local.json");
+});

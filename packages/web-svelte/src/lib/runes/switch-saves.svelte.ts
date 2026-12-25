@@ -1,7 +1,12 @@
 // Switches that change at the click and save in the background (the MCP, skills and plugins dialogs).
-/** `wanted`: the value of the failed or unconfirmed save; the note goes when a list shows it. */
+/** `wanted`: the value of a save that may still have arrived (`mayHaveSaved`, or unconfirmed); the note goes when a list shows it. */
 export type RowNote = { kind: "error" | "warning"; text: string; wanted?: unknown };
 export type SaveResult<R> = { ok: true; reply: R } | { ok: false; error: Error };
+/** No answer of the daemon (the connection dropped) or a CLI timeout. An answer with another code is a refusal: a list that shows the value then proves nothing (a broken settings file lists the defaults). */
+export const mayHaveSaved = (e: Error) => {
+  const { code } = e as { code?: string };
+  return !code || code === "cli_timeout";
+};
 type Job<V, R> = { value: V; save: () => Promise<R>; done: (value: V, r: SaveResult<R>) => void };
 
 /** One save per row at a time; clicks during it keep only the last value, which is sent next. Holds the wanted values and the row notes, not the lists. */

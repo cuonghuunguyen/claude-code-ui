@@ -30,7 +30,7 @@
   import Switch from "@/components/app/switch.svelte";
   import { Button } from "@/components/ui/button";
   import { locale as localeRune, t } from "@/lib/runes/i18n.svelte";
-  import { createSwitchSaves, type SaveResult } from "@/lib/runes/switch-saves.svelte.ts";
+  import { createSwitchSaves, mayHaveSaved, type SaveResult } from "@/lib/runes/switch-saves.svelte.ts";
   import IconButton from "./plugins-dialog-icon-button.svelte";
   import Official from "./plugins-dialog-official.svelte";
   import Section from "./plugins-dialog-section.svelte";
@@ -230,7 +230,7 @@
       return void load();
     }
     // `load()` drops the note if the save had arrived all the same (the connection dropped before the reply).
-    saves.note(key, { kind: "error", text, wanted: enabled });
+    saves.note(key, { kind: "error", text, wanted: mayHaveSaved(r.error) ? enabled : undefined });
     void load();
   }
   const uninstall = (p: InstalledPlugin) => pend(p.id, "uninstalling", { type: "plugins.uninstall", cwd, ...eng, pluginId: p.id, scope: p.scope });
