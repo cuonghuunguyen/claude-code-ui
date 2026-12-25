@@ -124,7 +124,7 @@
   };
 
   // The app rebuilds the whole props object on any change (lazy-dialog.svelte): effects watch these, which change only with their value.
-  const scope = $derived(open ? JSON.stringify([cwd, sessionId]) : undefined);
+  const scope = $derived(open ? JSON.stringify([cwd, sessionId, engine]) : undefined);
   const rev = $derived(changed);
   $effect(() => {
     if (!scope) return;

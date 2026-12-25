@@ -112,7 +112,7 @@
   }
 
   // The app rebuilds the whole props object on any change (lazy-dialog.svelte): effects watch these, which change only with their value.
-  const scope = $derived(open ? JSON.stringify([cwd, sessionId]) : undefined);
+  const scope = $derived(open ? JSON.stringify([cwd, sessionId, engine]) : undefined);
   const rev = $derived(changed);
   $effect(() => {
     if (!scope) return;
@@ -146,9 +146,10 @@
     });
   });
   const pending = $derived(servers.some((s) => s.status === "pending"));
+  const poll = $derived(open && (waiting ? AUTH_POLL_MS : pending && PENDING_POLL_MS));
   $effect(() => {
-    if (!open || (!waiting && !pending)) return;
-    const timer = setInterval(load, waiting ? AUTH_POLL_MS : PENDING_POLL_MS);
+    if (!poll) return;
+    const timer = setInterval(load, poll);
     return () => clearInterval(timer);
   });
   // The shown server left the list (removed elsewhere, disabled by a plugin change): back to the list.
