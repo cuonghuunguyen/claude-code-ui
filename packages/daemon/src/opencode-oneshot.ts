@@ -16,8 +16,14 @@ export function modelIds(model: string): { providerID: string; modelID: string }
 type Answer = { info?: { error?: OpenCodeErrorBody }; parts?: { type: string; text?: string; synthetic?: boolean; ignored?: boolean }[] };
 
 /**
+ * `parentID` of the daemon's hidden OpenCode 1 sessions: an id of no session. OpenCode (before 1.19.1) uploads every new root session to its share service
+ * when the user's config says `share: "auto"`; a session with a parent is never auto-shared. Per session, because the server process also runs the user's sessions.
+ */
+export const HIDDEN_PARENT = "ses_claudeuihidden";
+
+/**
  * OpenCode 1: `POST /session` (every permission denied), `POST /session/:id/message` (answers when the turn ended, no tools), then `DELETE`.
- * `transient` holds the session id while it exists: the catalogue's session list skips it. Never tracked, never in the link store.
+ * `transient` holds the session id while it exists: the catalogue's session list skips it. Never tracked, never in the link store, never auto-shared (`HIDDEN_PARENT`).
  */
 export async function oneShot1(server: Pick<OpenCodeServer, "request">, o: OneShotRequest, transient: Set<string>): Promise<string> {
   const model = modelIds(o.model);
@@ -27,7 +33,7 @@ export async function oneShot1(server: Pick<OpenCodeServer, "request">, o: OneSh
     if (id) void server.request(`/session/${id}/abort`, { method: "POST", directory: o.cwd }).catch(() => undefined);
   };
   try {
-    const row = await server.request<{ id: string }>("/session", { method: "POST", directory: o.cwd, timeoutMs: 0, body: { title: o.title ?? "Commit message", permission: [{ permission: "*", pattern: "*", action: "deny" }] } });
+    const row = await server.request<{ id: string }>("/session", { method: "POST", directory: o.cwd, timeoutMs: 0, body: { parentID: HIDDEN_PARENT, title: o.title ?? "Commit message", permission: [{ permission: "*", pattern: "*", action: "deny" }] } });
     id = row.id;
     transient.add(id);
     // The create runs to its end (no signal): an aborted create would leave a session nobody deletes.
