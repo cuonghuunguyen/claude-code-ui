@@ -4,7 +4,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
-import { DEFAULT_ENGINE, ENGINES, EFFORTS, imageBlock, KNOWN_HASH_MAX, LOCAL_SIDE, KNOWN_ID_MAX, KNOWN_MAX, MAX_SEARCH_CHARS, MIN_SEARCH_CHARS, isSupported, MAX_UPLOAD_BYTES, CONTINUE_EXPORT_FILES, PERMISSION_MODES, BACK_MARKS_MAX, DISCUSSION_MAX, DISCUSSION_OUTCOME_MAX, DISCUSSION_POINTS_MAX, type AsideOpenResult, type Discussion, type DiscussionPoint, type DiscussionPointResult, type PromptResult, type QuickCompactResult, type UploadsExportResult, type RewindMode, type SessionForkResult, type SessionIdsResult, type SessionShareResult } from "@claude-ui/protocol";
+import { DEFAULT_ENGINE, ENGINES, EFFORTS, imageBlock, KNOWN_HASH_MAX, LOCAL_SIDE, KNOWN_ID_MAX, KNOWN_MAX, MAX_SEARCH_CHARS, MIN_SEARCH_CHARS, isSupported, MAX_UPLOAD_BYTES, CONTINUE_EXPORT_FILES, PERMISSION_MODES, BACK_MARKS_MAX, DISCUSSION_MAX, DISCUSSION_OUTCOME_MAX, DISCUSSION_POINTS_MAX, type AsideOpenResult, type CreateResult, type FirstSend, type PermissionMode, type Discussion, type DiscussionPoint, type DiscussionPointResult, type PromptResult, type QuickCompactResult, type UploadsExportResult, type RewindMode, type SessionForkResult, type SessionIdsResult, type SessionShareResult } from "@claude-ui/protocol";
 import type { SessionsTypes } from "./areas.ts";
 import type { DaemonContext } from "./daemon-context.ts";
 import type { Area, Connection, Handlers, Msg, Respond } from "./dispatch.ts";
@@ -30,7 +30,7 @@ import type { Session } from "./session.ts";
 import { SESSION_DIR } from "./uploads.ts";
 import { HANDOFF_ID, cleanLinks, handoffPrompt, linkOk } from "./handoff.ts";
 import { randomBytes } from "node:crypto";
-import { remember, sendOnce } from "./first-send.ts";
+import { createOnce, remember, sendOnce } from "./first-send.ts";
 import { MEDIA_CHUNK, MEDIA_TTL_MS } from "./media.ts";
 
 type DiscussionType = `discussion.${"point" | "done" | "outcome" | "skip" | "deletePoint" | "end" | "cancelSend" | "cancel" | "update"}`;
@@ -70,7 +70,7 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     r.fail(why.code, why.message);
   };
 
-  const create = async (msg: Msg<"session.create">, r: Respond) => {
+  const createOne = async (msg: Msg<"session.create">, r: Respond) => {
     // The Assistant's folder (docs/spec.md "Assistant"): created on first use, so the first session of a fresh install finds it.
     if (typeof msg.cwd === "string" && isAbsolute(msg.cwd) && resolve(msg.cwd) === resolve(assistantDir)) mkdirSync(join(assistantDir, "notes"), { recursive: true });
     const assistant = typeof msg.cwd === "string" && isAssistantDir(msg.cwd);
@@ -94,21 +94,17 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     if (msg.effort !== undefined && !EFFORTS.includes(msg.effort)) return r.fail("bad_request", `effort must be one of ${EFFORTS.join(", ")}`);
     // A repeat of a create whose reply was lost (same draft token, cwd and Engine, session still loaded): that session, not a second one.
     const draft = typeof msg.draft === "string" && msg.draft ? msg.draft : undefined;
-    // A create still running for this token (a retry after a timeout): wait for it, then find its session below.
-    if (draft) await firstSend.creating.get(draft)?.catch(() => {});
+    // The reply, after the first message when the request carries one.
+    const finish = async (s: Session, extra: object = {}) => {
+      const first = msg.first && (await startFirst(s, msg, msg.first));
+      return r.reply({ session: { ...s.info(), ...extra }, ...(first && { first }) } satisfies CreateResult);
+    };
     const made = draft ? sessions.get(firstSend.byDraft.get(draft) ?? "") : undefined;
-    if (made && made.cwd === cwd && made.info().engine === catalogue.engine.name) return r.reply({ session: made.info() });
+    if (made && made.cwd === cwd && made.info().engine === catalogue.engine.name) return finish(made);
     let s: Session | undefined;
     try {
       // The new-session tab's draft uploads are claimed only by an Engine that lets us choose the session id (OpenCode chooses its own).
-      // One promise from the first await on (the mode lookup may wait for a cold model list): a repeat with the token waits for it.
-      const making = (async () => catalogue.create(cwd, { model: msg.model, permissionMode: msg.permissionMode ?? (await catalogue.startMode(cwd, msg.model)), ...(msg.effort !== undefined && { effort: msg.effort }) }, { draft: msg.draft }))();
-      if (draft) firstSend.creating.set(draft, making);
-      try {
-        s = await making;
-      } finally {
-        if (draft && firstSend.creating.get(draft) === making) firstSend.creating.delete(draft);
-      }
+      s = await catalogue.create(cwd, { model: msg.model, permissionMode: msg.permissionMode ?? (await catalogue.startMode(cwd, msg.model)), ...(msg.effort !== undefined && { effort: msg.effort }) }, { draft: msg.draft });
     } catch (err) {
       if (err instanceof EngineError) return r.fail(err.code, err.message);
       throw err;
@@ -121,7 +117,7 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
       if (!conn.fromHub) rememberLastUsed(LOCAL_SIDE, cwd, catalogue.engine.name, msg.model, msg.effort);
       saveSettings(() => settings.set(s!.id, { assistant: true as const }));
       broadcast({ type: "sessions.changed" });
-      return r.reply({ session: { ...s.info(), assistant: true } });
+      return finish(s, { assistant: true });
     }
     rememberEngine(catalogue.engine.name, cwd);
     // On a Side the Hub records it (sides.ts `onCreated`): the web reads the Hub's settings only.
@@ -137,7 +133,62 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
       }
       broadcast({ type: "sessions.changed" });
     }
-    return r.reply({ session: s.info() });
+    return finish(s);
+  };
+  /** Why `first` of a `session.create` is refused, before anything is created. */
+  const badFirst = (msg: Msg<"session.create">): [string, string] | undefined => {
+    const f = msg.first as Record<string, unknown> | null;
+    const short = (v: unknown) => typeof v === "string" && v.length > 0 && v.length <= 200;
+    if (!f || typeof f !== "object" || !short(f.once) || msg.worker !== undefined) return ["bad_request", "first needs a once key of 1 to 200 characters and no worker"];
+    if (!knownMode(f.permissionMode as never)) return ["bad_request", `unknown permission mode ${String(f.permissionMode)}`];
+    if (f.agent !== undefined && !short(f.agent)) return ["bad_request", "first.agent must be a non-empty string"];
+    if ("command" in f === "text" in f) return ["bad_request", "first needs a command or a text"];
+    if ("command" in f) return typeof f.command === "string" && f.command.trim() ? undefined : ["bad_command", "empty command"];
+    const images = f.images ?? [];
+    if (!Array.isArray(images) || !images.every((i) => imageBlock(i))) return ["bad_images", "images must be base64 data URLs of type png, jpeg, gif or webp"];
+    return typeof f.text === "string" && (f.text.trim() || images.length) ? undefined : ["bad_prompt", "empty prompt"];
+  };
+  /** Applies the start settings through the setters of the separate requests, then sends. Fails closed: never sent in another mode. */
+  const startFirst = async (s: Session, msg: Msg<"session.create">, first: FirstSend): Promise<NonNullable<CreateResult["first"]>> => {
+    try {
+      if (msg.model !== undefined && msg.model !== s.info().model) await s.setModel(msg.model);
+      if (first.agent && first.agent !== s.info().agent) await s.setAgent(first.agent);
+      if (first.permissionMode !== s.info().permissionMode) await s.setPermissionMode(first.permissionMode);
+      if (msg.effort !== undefined && msg.effort !== s.info().effort) await s.setEffort(msg.effort);
+      const now = s.info();
+      // OpenCode maps plan to its plan agent.
+      if (now.permissionMode !== first.permissionMode && !(first.permissionMode === "plan" && isSupported(s.support.agents) && now.agent === "plan"))
+        return { error: { code: "set_failed", message: "The permission mode was not applied; the message was not sent" } };
+      const { err } = "command" in first ? await bashOnce(s, first.command, first.once) : await promptOnce(s, first.text, first.images ?? [], first.once);
+      return err ? { error: err } : { taken: true };
+    } catch (e) {
+      return { error: { code: e instanceof UnsupportedError ? e.code : "set_failed", message: (e as Error).message } };
+    }
+  };
+  const create = async (msg: Msg<"session.create">, r: Respond) => {
+    const draft = typeof msg.draft === "string" && msg.draft ? msg.draft : undefined;
+    const first = msg.first;
+    if (first === undefined) {
+      await createOnce(firstSend, undefined, draft, async () => void (await createOne(msg, r)));
+      return;
+    }
+    const bad = badFirst(msg);
+    if (bad) return r.fail(...bad);
+    let taken: CreateResult | undefined;
+    const reply = (res: unknown) => {
+      const o = (res as CreateResult).first;
+      if (o && "taken" in o) taken = res as CreateResult;
+      r.reply(res);
+    };
+    const repeat = await createOnce(firstSend, `${msg.cwd}\0${first.once}`, draft, async () => (await createOne(msg, { ...r, reply }), taken));
+    if (repeat) r.reply({ ...repeat, session: freshInfo(repeat.session) });
+  };
+  /** The session as it is now (a stored outcome holds the info of its own moment). */
+  const freshInfo = (info: CreateResult["session"]) => ({ ...(sessions.get(info.id)?.info() ?? info), ...("assistant" in info && { assistant: true as const }) });
+  const firstSendOf = async (msg: Msg<"session.firstSend">, r: Respond) => {
+    if (typeof msg.cwd !== "string" || typeof msg.once !== "string") return r.fail("bad_request", "cwd and once must be strings");
+    const res = await firstSend.sends.get(`${msg.cwd}\0${msg.once}`)?.catch(() => undefined);
+    return r.reply(res ? { session: freshInfo(res.session) } : {});
   };
   const defaultMode = async (msg: Msg<"session.defaultMode">, r: Respond) => {
     const cwd = typeof msg.cwd === "string" && allowed(msg.cwd);
@@ -336,17 +387,21 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
       }
     }
     if (offer) return r.reply({ cold: offer } satisfies PromptResult);
+    const { err, reply } = await promptOnce(s, msg.text, images, msg.once, { compact, refused });
+    return err ? r.fail(err.code, err.message) : r.reply(reply ?? {});
+  };
+  /** A prompt that is going out now, run once per `once` key. */
+  const promptOnce = (s: Session, text: string, images: string[], once: unknown, { compact = false, refused }: { compact?: boolean; refused?: string } = {}) => {
     autoContinue.cancel(s.id);
     // The user went on working in a compacted source: archiving it later would surprise.
     compactArchive.cancel(s.id);
-    const { err, reply } = await sendOnce(firstSend, s.id, msg.once, async () => {
+    return sendOnce(firstSend, s.id, once, async () => {
       const out: PromptResult = refused !== undefined ? { compacted: { skipped: refused } } : {};
-      const e = compact ? await compactThenSend(s, msg.text, images, out) : await sendPrompt(s, msg.text, images, undefined, out);
+      const e = compact ? await compactThenSend(s, text, images, out) : await sendPrompt(s, text, images, undefined, out);
       // A refused prompt keeps a usage-limit pause.
       if (!e) queue.release(s.id);
       return { err: e, reply: out };
     });
-    return err ? r.fail(err.code, err.message) : r.reply(reply ?? {});
   };
   const enqueue = async (msg: Msg<"session.enqueue">, res: Respond) => {
     const s = await find(res, msg.sessionId);
@@ -391,17 +446,19 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     const s = await find(res, msg.sessionId);
     if (!s) return;
     if (typeof msg.command !== "string" || !msg.command.trim()) return res.fail("bad_command", "empty command");
-    // A send of the queue is in flight (a prompt awaiting its sync): the command goes behind it, in submit order.
-    const { err, reply } = await sendOnce(firstSend, s.id, msg.once, async () => {
-      const e = queue.sending(s.id) ? { code: "session_busy", message: "queue sending" } : await runBash(s, msg.command);
+    const { err, reply } = await bashOnce(s, msg.command, msg.once);
+    return err ? res.fail(err.code, err.message) : res.reply(reply ?? {});
+  };
+  /** A bash mode command, run once per `once` key. A send of the queue is in flight (a prompt awaiting its sync): the command goes behind it, in submit order. */
+  const bashOnce = (s: Session, command: string, once: unknown) =>
+    sendOnce(firstSend, s.id, once, async () => {
+      const e = queue.sending(s.id) ? { code: "session_busy", message: "queue sending" } : await runBash(s, command);
       if (e?.code === "session_busy" || e?.code === "external_turn") {
-        const q = queue.enqueue(s.id, { text: msg.command.trim(), images: [], bash: true });
+        const q = queue.enqueue(s.id, { text: command.trim(), images: [], bash: true });
         return typeof q === "string" ? { reply: { itemId: q } } : { err: q };
       }
       return { err: e, reply: {} };
     });
-    return err ? res.fail(err.code, err.message) : res.reply(reply ?? {});
-  };
   const setModel = async (msg: Msg<"session.setModel">, r: Respond) => {
     const s = await find(r, msg.sessionId);
     if (!s) return;
@@ -426,10 +483,11 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     }
     return r.reply({ session: s.info() });
   };
+  const knownMode = (mode: PermissionMode) => PERMISSION_MODES.includes(mode) || catalogues.all.some((c) => c.engine.capabilities.permissionModes.includes(mode));
   const setModeOrEffort = async (msg: Msg<"session.setPermissionMode" | "session.setEffort">, r: Respond) => {
     const s = await find(r, msg.sessionId);
     if (!s) return;
-    if (msg.type === "session.setPermissionMode" && !PERMISSION_MODES.includes(msg.mode) && !catalogues.all.some((c) => c.engine.capabilities.permissionModes.includes(msg.mode))) return r.fail("bad_mode", `unknown permission mode ${msg.mode}`);
+    if (msg.type === "session.setPermissionMode" && !knownMode(msg.mode)) return r.fail("bad_mode", `unknown permission mode ${msg.mode}`);
     if (msg.type === "session.setEffort" && !EFFORTS.includes(msg.effort)) return r.fail("bad_effort", `unknown effort ${msg.effort}`);
     try {
       await (msg.type === "session.setPermissionMode" ? s.setPermissionMode(msg.mode) : s.setEffort(msg.effort));
@@ -1058,6 +1116,7 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
 
   const handlers = {
     "session.create": create,
+    "session.firstSend": firstSendOf,
     "session.defaultMode": defaultMode,
     "session.commands": commands,
     "session.agents": agents,

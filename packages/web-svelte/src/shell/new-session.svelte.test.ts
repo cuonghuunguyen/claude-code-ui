@@ -148,7 +148,7 @@ it("startSession sends the draft token and the effort (recorded as the Project's
   const request = vi.fn(async (msg: Record<string, unknown>) => (requests.push(msg), { session: { id: "s1", cwd: "/p/a", model: "default", permissionMode: "default", effort: "default" } }));
   const opts = { model: "default", mode: "default", effort: "default" } as const;
   await startSession(request as never, {}, "/p/a", { ...opts, draft: T }, { text: "hi", images: [] });
-  expect(requests[0]).toEqual({ type: "session.create", cwd: "/p/a", model: "default", effort: "default", draft: T });
+  expect(requests[0]).toEqual({ type: "session.create", cwd: "/p/a", model: "default", effort: "default", draft: T, first: { text: "hi", images: [], once: expect.any(String), permissionMode: "default" } });
   requests.length = 0;
   await startSession(request as never, {}, "/p/a", opts, { text: "hi", images: [] });
   expect(requests[0]).not.toHaveProperty("draft");
@@ -168,6 +168,45 @@ it("startSession spends the draft token as soon as session.create replied, befor
   order.length = 0;
   await expect(startSession(request as never, created, "/p/a", opts, { text: "hi", images: [] }, () => {}, () => order.push("spent"))).rejects.toThrow("disconnected");
   expect(order).toEqual(["session.prompt"]);
+});
+
+it("a daemon that takes the first message with session.create gets one request; after first.error the retry sends to the kept session", async () => {
+  const info = { id: "s1", cwd: "/p/a", model: "default", permissionMode: "plan", effort: "high" };
+  const sent: Record<string, unknown>[] = [];
+  let fail = false;
+  const request = vi.fn(async (msg: Record<string, unknown>) => {
+    sent.push(msg);
+    return { session: info, ...(msg.type === "session.create" && { first: fail ? { error: { code: "set_failed", message: "mode not applied" } } : { taken: true } }) };
+  });
+  const opts = { model: "default", mode: "plan", effort: "high", agent: "docs" } as const;
+  const created: { current?: never; once?: string } = {};
+  await startSession(request as never, created, "/p/a", opts, { text: "hi", images: [] });
+  expect(sent).toEqual([{ type: "session.create", cwd: "/p/a", model: "default", effort: "high", first: { text: "hi", images: [], once: expect.any(String), permissionMode: "plan", agent: "docs" } }]);
+  expect(created).toEqual({});
+  fail = true;
+  sent.length = 0;
+  await expect(startSession(request as never, created, "/p/a", { ...opts, agent: undefined }, { text: "hi", images: [] })).rejects.toThrow("mode not applied");
+  const once = (sent[0]!.first as { once: string }).once;
+  expect(created.current).toMatchObject({ id: "s1" });
+  sent.length = 0;
+  await startSession(request as never, created, "/p/a", { ...opts, agent: undefined }, { text: "hi", images: [] });
+  expect(sent).toEqual([{ type: "session.prompt", sessionId: "s1", text: "hi", images: [], once }]);
+});
+
+it("an edited message gets a new once key, and the key is never the draft token", { tags: ["regression"] }, async () => {
+  const draft = "d".repeat(64);
+  const keys: string[] = [];
+  const request = vi.fn(async (msg: { first?: { once: string } }) => {
+    keys.push(msg.first!.once);
+    throw new Error("timed out");
+  });
+  const created = {};
+  const opts = { model: "default", mode: "default", effort: "default", draft } as const;
+  for (const text of ["one", "one", "two"]) await expect(startSession(request as never, created, "/p/a", opts, { text, images: [] })).rejects.toThrow("timed out");
+  await expect(startSession(request as never, created, "/p/b", opts, { text: "two", images: [] })).rejects.toThrow("timed out");
+  expect(keys[1]).toBe(keys[0]);
+  expect(new Set(keys).size).toBe(3);
+  expect(keys).not.toContain(draft);
 });
 
 it('"!" in the first prompt box is bash mode: Enter starts the session with the command and the chosen mode; no project, no bash mode', async () => {

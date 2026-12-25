@@ -53,7 +53,7 @@
   />
 {/if}
 {#if app.ws.activeId === NEW_TAB && !!pending?.length && app.send.draftProject}
-  <!-- The height of the pane tabs row the session card has below lg (28px + the main gap): the prompt does not move when the session shows. -->
-  <div class="h-7 shrink-0 lg:hidden" aria-hidden="true"></div>
+  <!-- The height of the pane tabs row the session card has below lg (28px, 44px on touch, + the main gap): the prompt does not move when the session shows. -->
+  <div class="h-7 shrink-0 pointer-coarse:h-11 lg:hidden" aria-hidden="true"></div>
   <StartingSession cwd={app.send.draftProject} place={worktreeName(app.send.draftProject, app.conn.worktrees)} {pending} />
 {/if}

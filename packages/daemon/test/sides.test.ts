@@ -1006,6 +1006,18 @@ describe.skipIf(process.platform === "win32")("docker sides", () => {
     c.ws.close();
   });
 
+  it("a first message with session.create runs on the side; session.firstSend asks the same side", async () => {
+    const c = await client(await dport());
+    await c.request({ type: "side.start", side: "docker:dev" });
+    await c.request({ type: "project.open", cwd: dockRoot, side: "docker:dev" });
+    await c.request({ type: "session.list" });
+    const made = await c.request({ type: "session.create", cwd: dockRoot, first: { once: "side1", permissionMode: "acceptEdits", text: "on the side", images: [] } });
+    expect(made.result.first).toEqual({ taken: true });
+    const found = await c.request({ type: "session.firstSend", cwd: dockRoot, once: "side1" });
+    expect(found.result.session.id).toBe(made.result.session.id);
+    c.ws.close();
+  });
+
   it("a host project and a container project each route to their own side on a POSIX hub", { tags: ["regression"] }, async () => {
     const c = await client(await dport());
     await c.request({ type: "project.open", cwd: localRoot, side: "local" });
