@@ -115,7 +115,7 @@ it("Thinking phrases: the UI language picks the list, a turn keeps its phrase, a
   const first = text();
   await show(addon({}));
   expect(text()).toBe(first);
-  setLocalePref("vi");
+  await setLocalePref("vi");
   await show(addon({}));
   expect(text()).toBe("Đang niệm chú");
   await show(addon({}, { loader: "ring", "thinking-phrases": { en: ["Casting"] } }));

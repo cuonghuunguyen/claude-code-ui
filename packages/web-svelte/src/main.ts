@@ -3,6 +3,7 @@ import { startBrowserLogs } from "@web/browser-logs.ts";
 import { startFrameCap } from "@web/frame-cap.ts";
 import { takeFirstUseSnapshot } from "@web/guide.ts";
 import { consumeLaunches } from "@web/launch-queue.ts";
+import { localeReady } from "@web/i18n.ts";
 import { adoptToken } from "@web/pairing.ts";
 import { parsePendingPopup } from "@web/popup-window.ts";
 import { reloadOnStalePage } from "@web/preload-reload.ts";
@@ -41,4 +42,4 @@ void navigator.serviceWorker?.register("/sw.js").catch((e) => console.error("ser
 // A `#token=` fragment is adopted before the first connect (it may need one GET /auth); without a fragment this resolves at once.
 // GH-1264: a Popup window opened for an Aside still being forked shows only its loading page: no app, no connection (the main window navigates it).
 const pending = parsePendingPopup(location);
-void adoptToken().finally(() => (pending ? mount(PopupPending, { target: document.getElementById("root")!, props: pending }) : mount(App, { target: document.getElementById("root")! })));
+void Promise.allSettled([adoptToken(), localeReady]).then(() => (pending ? mount(PopupPending, { target: document.getElementById("root")!, props: pending }) : mount(App, { target: document.getElementById("root")! })));

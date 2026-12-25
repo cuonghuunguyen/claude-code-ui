@@ -1193,7 +1193,7 @@ it("Appearance (GH-510): Language offers System, English, Tiếng Việt; a pick
   await openSelect(q("settings-language")!);
   expect([...document.querySelectorAll('[data-testid^="settings-language-"][role=option]')].map((i) => collapse(i.textContent))).toEqual(["System", "English", "Tiếng Việt"]);
   await pickItem(q("settings-language-vi")!);
-  expect(document.documentElement.lang).toBe("vi");
+  await vi.waitFor(() => expect(document.documentElement.lang).toBe("vi")); await settle(); // the catalog is a lazy chunk
   expect(localStorage.getItem("claude-ui.locale")).toBe("vi");
   expect(q("settings-language")!.textContent).toContain("Tiếng Việt");
   expect(document.getElementById("settings-language-label")!.textContent).toBe("Ngôn ngữ");
@@ -1204,7 +1204,7 @@ it("Appearance (GH-510): Language offers System, English, Tiếng Việt; a pick
 
 it("renders Vietnamese: group list, daemon rows with their hints, and select labels", async () => {
   const { setLocalePref } = await import("@web/i18n.ts");
-  setLocalePref("vi"); await settle();
+  await setLocalePref("vi"); await settle();
   try {
     const { q, pick } = await render();
     expect(q("settings-groups")!.textContent).toContain("Giao diện");
