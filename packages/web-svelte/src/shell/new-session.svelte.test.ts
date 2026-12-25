@@ -605,10 +605,10 @@ it("startSession sends the engine in session.create", async () => {
   expect(request.mock.calls[0]![0]).toMatchObject({ type: "session.create", engine: "opencode" });
 });
 
-it("an opencode_missing create error shows inline under the chips with a button to the OpenCode settings", async () => {
-  const onOpenOpenCodeSettings = vi.fn();
+it("an opencode_missing create error shows inline under the chips with a button to the engine settings", async () => {
+  const onOpenEngineSettings = vi.fn();
   const onStart = vi.fn(async () => void (await Promise.reject(Object.assign(new Error("OpenCode not found. Set its path in Settings > OpenCode."), { code: "opencode_missing" }))));
-  const { el, box } = await render({ engine: "opencode", onStart, onOpenOpenCodeSettings });
+  const { el, box } = await render({ engine: "opencode", onStart, onOpenEngineSettings });
   expect(el.querySelector('[data-testid="engine-error"]')).toBeNull();
   await type(box, "hi");
   await key(box, { key: "Enter" });
@@ -621,7 +621,7 @@ it("an opencode_missing create error shows inline under the chips with a button 
   expect(box.value).toBe("hi");
   el.querySelector<HTMLElement>('[data-testid="engine-error-settings"]')!.click(); await settle();
   // The Engine of the failed start, not the one the draft shows now.
-  expect(onOpenOpenCodeSettings).toHaveBeenCalledWith("opencode");
+  expect(onOpenEngineSettings).toHaveBeenCalledWith("opencode");
   // Another error code keeps the old path: no engine error block.
   unmount();
   const other = vi.fn(async () => void (await Promise.reject(Object.assign(new Error("boom"), { code: "other" }))));
@@ -635,4 +635,17 @@ it("draftStartMode: config when offered, else the default setting when offered, 
   expect(draftStartMode(["config", "default", "acceptEdits"], "acceptEdits")).toBe("config");
   expect(draftStartMode(["default", "acceptEdits", "plan"], "acceptEdits")).toBe("acceptEdits");
   expect(draftStartMode(["default", "acceptEdits"], "auto")).toBe("default");
+});
+
+it("the engine chooser offers only the engines it is given; a Codex start error names Codex on the button", async () => {
+  const onOpenEngineSettings = vi.fn();
+  const onStart = vi.fn(async () => void (await Promise.reject(Object.assign(new Error("Codex is not installed."), { code: "codex_missing" }))));
+  const { el, box } = await render({ engine: "codex", engines: ["claude", "codex"], onStart, onOpenEngineSettings });
+  const chip = el.querySelector<HTMLElement>('[data-testid="engine-chip"]')!;
+  chip.focus(); await settle();
+  await key(chip, { key: "ArrowDown" });
+  expect([...document.querySelectorAll('[data-testid^="engine-"][role="option"]')].map((i) => i.getAttribute("data-testid"))).toEqual(["engine-claude", "engine-codex"]);
+  await type(box, "hi");
+  await key(box, { key: "Enter" });
+  expect(el.querySelector('[data-testid="engine-error-settings"]')!.textContent).toContain("Open Codex settings");
 });

@@ -19,8 +19,8 @@ export const autoUnavailable = (models: ModelInfo[], model: string) => tt("app.m
 /** The Engine of a draft. */
 export const draftEngine = (draft: { engine?: Engine }): Engine => draft.engine ?? DEFAULT_ENGINE;
 
-/** Start errors of the OpenCode engine (missing, too old, failed to start, OpenCode 2 not supported yet): shown under the chips with the way to fix it. */
-export const isEngineStartError = (code: string | undefined) => code === "opencode_missing" || code === "opencode_old" || code === "opencode_failed" || code === "opencode_v2_unsupported";
+/** Start errors of the OpenCode and Codex engines (missing, too old, failed to start, OpenCode 2 not supported yet): shown under the chips with the way to fix it. */
+export const isEngineStartError = (code: string | undefined) => code === "opencode_missing" || code === "opencode_old" || code === "opencode_failed" || code === "opencode_v2_unsupported" || code === "codex_missing" || code === "codex_old" || code === "codex_failed";
 
 /** The agent the chooser shows: the pick, else the first agent of the list (OpenCode's default agent), else build; until the list arrives (or when it failed) the pick. Engines without agents: none. */
 export const agentOfDraft = (caps: EngineCapabilities | undefined, pick: string | undefined, agentList: AgentInfo[]): string | undefined =>

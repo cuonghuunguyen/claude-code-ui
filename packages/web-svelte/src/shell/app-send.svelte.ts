@@ -1,6 +1,6 @@
 // Send slice: prompts, optimistic bubbles, /clear queue, configure, respond, first send, the new-session draft (App.tsx 398-408, 448, 461-463, 522-524, 688-691, 762-765, 857-858, 1079-1117, 1119-1143, 1879-1967, 2111-2142, 2387-2392, 2436-2450, 2492-2496, 2987-2999, 3407-3424, 3438-3474, 3895).
 import { untrack } from "svelte";
-import { ALL_CAPABILITIES, SESSION_MODES, capabilitiesOf, engineCapabilities, engineOf, permissionModesFor, type CreateResult, type DefaultModeResult, type Engine, type FsSearchResult, type PermissionMode, type PromptResult, type RespondResult, type SearchHit, type SessionInfo, type SetModelResult, type UploadResult } from "@claude-ui/protocol";
+import { ALL_CAPABILITIES, ENGINES, SESSION_MODES, capabilitiesOf, engineCapabilities, engineOf, permissionModesFor, type CreateResult, type DefaultModeResult, type Engine, type FsSearchResult, type PermissionMode, type PromptResult, type RespondResult, type SearchHit, type SessionInfo, type SetModelResult, type UploadResult } from "@claude-ui/protocol";
 import type { Request } from "@web/client.ts";
 import { clearing } from "@web/clear.ts";
 import { coldReason } from "@web/cold-cache-reason.ts";
@@ -11,7 +11,7 @@ import { NEW_DRAFT, autoUnavailable, defaultDraftCwd, draftStartMode, type Draft
 import { addPending, dropPending, movePending, pendingKey, promptedIds, pruneEchoed, type Pending } from "@web/optimistic.ts";
 import { ownerOf } from "@web/pane-ref.ts";
 import type { PermissionAnswer } from "@web/permission-logic.ts";
-import { assistantDraftStart, draftStart, lastUsedOf, overridesOf } from "@web/project-settings.ts";
+import { assistantDraftStart, draftStart, offeredStart, lastUsedOf, overridesOf } from "@web/project-settings.ts";
 import { readDataUrl } from "@web/read-images.ts";
 import { offer, streak } from "@web/recommendations.ts";
 import { shownState, type SessionView } from "@web/store.ts";
@@ -82,7 +82,11 @@ export function createSend(app: App): SendSlice {
   // Under the overrides, the Project's last choice (daemon Settings projects.lastUsed), then the global last Engine.
   // The Assistant draft picks its Engine like New session but starts on the Assistant folder's own last choice, else Claude: never the global last Engine or a Project's overrides.
   const lastOfDraft = $derived(lastUsedOf(app.conn.settingsView?.projectLastUsed, app.conn.cwdSides, draftProject, app.conn.worktrees));
-  const start = $derived(isAssistantCwd(draftProject) ? assistantDraftStart(pick, lastOfDraft) : draftStart(draftOverrides, app.conn.lastEngine, pick, lastOfDraft));
+  const wanted = $derived(isAssistantCwd(draftProject) ? assistantDraftStart(pick, lastOfDraft) : draftStart(draftOverrides, app.conn.lastEngine, pick, lastOfDraft));
+  // The engines the draft's folder offers: its daemon's `engines` rows. The Assistant cannot run on Codex (no prompts yet). Empty until the first list.
+  const offeredEngines = $derived(app.conn.enginesOf(draftProject).map((e) => e.engine).filter((e) => ENGINES.includes(e) && (!isAssistantCwd(draftProject) || e !== "codex")));
+  // A stored choice of an engine that is not offered (Codex switched off) starts on an offered one; the setting stays.
+  const start = $derived(offeredStart(wanted, offeredEngines));
   const draftEngine = $derived(start.engine);
   const engineEntry = $derived(app.conn.enginesOf(draftProject).find((e) => e.engine === draftEngine));
   // An Engine whose modes include auto (it depends on the model): the start modes follow the model and the daemon config; another: the modes it lists.
@@ -98,7 +102,7 @@ export function createSend(app: App): SendSlice {
   const shownCaps = $derived((draftShown ? engineEntry?.capabilities : app.ws.shown ? capabilitiesOf(app.ws.shown) : undefined) ?? ALL_CAPABILITIES);
   const shownCwd = $derived(draftShown ? draftProject : app.ws.shown?.cwd);
   // The settings default applies only where the draft's model offers it (auto needs support); else Ask.
-  const draft = $derived<StartOptions>({ ...pick, engine: draftEngine, model: start.model, effort: start.effort, mode: pick.mode ?? draftStartMode(draftModes, defaultMode) });
+  const draft = $derived<StartOptions>({ ...pick, engine: draftEngine, model: start.model, effort: start.effort, mode: (start === wanted ? pick.mode : undefined) ?? draftStartMode(draftModes, defaultMode) });
   const project = $derived(draftShown ? draftProject : app.ws.shown?.cwd);
   const projectSession = $derived(draftShown ? undefined : app.ws.shown?.id);
   const shownList = $derived(shownEngine ? app.conn.modelsOf(shownEngine, shownCwd) : undefined);
@@ -467,6 +471,9 @@ export function createSend(app: App): SendSlice {
     },
     get startable() {
       return startable;
+    },
+    get offeredEngines() {
+      return offeredEngines;
     },
     get draftProject() {
       return draftProject;
