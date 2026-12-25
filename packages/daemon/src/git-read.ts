@@ -8,7 +8,7 @@ export const MAX_FILES = 300;
 export const MAX_DIFF = 20_000;
 
 /** A folder of a Project without access; `name` only when `projects_list` shows the Project. */
-export type Denied = { path: string; name?: string };
+export type Denied = { path: string; name?: string; /** Its folder is a link to a Project with access. */ alias?: boolean };
 export const refusal = (d: Denied) =>
   `This repository also holds ${d.name ? `the project ${d.name} (${d.path}), which you have no access to` : "a project you have no access to"}: ask the user for access to it, or use a project of another repository.`;
 
@@ -33,10 +33,10 @@ export async function readGit(cwd: string, a: { what: "status" | "diff"; within:
   const root = spelled(a.within);
   // A link inside the Project may point out of it.
   if (below(root, cwd) === undefined) throw new WorktreeError("bad_request", "The folder is outside the project.");
-  const hit = await inRepository(cwd, a.denied);
+  const hit = await inRepository(cwd, a.denied, allowed);
   if (hit) throw new WorktreeError("no_access", refusal(hit));
   // Another repository, inside a Project without access inside this one.
-  for (const d of a.denied) if ((await pathsOf(d.path)).some((p) => holdsPath(root, p) && holdsPath(p, cwd))) throw new WorktreeError("no_access", refusal(d));
+  for (const d of a.denied) if (!d.alias && (await pathsOf(d.path)).some((p) => holdsPath(root, p) && holdsPath(p, cwd))) throw new WorktreeError("no_access", refusal(d));
   const top = await gitTopOf(cwd);
   if (!top) return null;
   const only = below(top, root) || undefined; // undefined: the repository is inside the Project

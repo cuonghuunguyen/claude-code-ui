@@ -124,8 +124,8 @@ export const observeTools: AssistantToolSet = (deps, access) => {
       access.need(dir, project.name);
       const cwd = a.path !== undefined ? norm(a.path) : dir;
       // The stored list, not `session.list`: that leaves out a Project whose folder is gone.
-      const denied: Denied[] = deps.projects.list([]).filter((p) => !deps.sideOf(p) && !access.storedHasAccess(p)).map((path) => ({ path, ...(deps.allowed(path) && { name: basename(path) }) }));
-      for (const p of t.model.projects) if (!deps.sideOf(p.stored) && !access.storedHasAccess(p.stored)) denied.push(...p.worktrees.map((w) => ({ path: w.path })));
+      const denied: Denied[] = deps.projects.list([]).filter((p) => !deps.sideOf(p) && !access.storedHasAccess(p)).map((path) => ({ path, ...(deps.allowed(path) && { name: basename(path) }), ...(t.model.levelOf(path) === "full" && { alias: true }) }));
+      for (const p of t.model.projects) if (!deps.sideOf(p.stored) && t.model.levelOf(p.stored) !== "full" && !access.storedHasAccess(p.stored)) denied.push(...p.worktrees.map((w) => ({ path: w.path })));
       read = await readGit(cwd, { ...what, within: dir, denied }, (p) => !!deps.allowed(p)).catch((e: Error) => {
         throw new ToolError(e.message);
       });

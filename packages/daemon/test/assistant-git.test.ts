@@ -183,11 +183,33 @@ const cases: [string, () => Case, boolean?][] = [
     git(top, "worktree", "add", "-q", "-b", "b", `${top}-b`);
     return { granted: top, denied: join(`${top}-b`, "secret"), then: () => rmSync(`${top}-b`, { recursive: true }), named: false };
   }],
-  ["is a linked worktree that is gone, added in another letter case and Unicode form", () => {
-    const top = repo(["a.txt"]);
+  ["is inside a linked worktree that is gone, added in another letter case and Unicode form", () => {
+    const top = repo(["secret/a.txt"]);
     git(top, "worktree", "add", "-q", "-b", "b", `${top}-${NFD}`);
-    return { granted: top, denied: `${top}-${NFD.toUpperCase()}`, then: () => rmSync(`${top}-${NFD}`, { recursive: true }), named: false };
+    return { granted: top, denied: join(`${top}-${NFD.toUpperCase()}`, "Secret"), then: () => rmSync(`${top}-${NFD}`, { recursive: true }), named: false };
   }, !insensitive],
+  ["is deleted and removed from the index only", () => {
+    const c = nested();
+    return { ...c, then: () => git(c.granted, "rm", "-rq", "secret"), named: false };
+  }],
+  ["is staged but never committed, then deleted", () => {
+    const top = repo();
+    put(top, "secret/a.txt", "SECRETWORD\n");
+    git(top, "add", "secret");
+    return { granted: top, denied: join(top, "secret"), then: () => rmSync(join(top, "secret"), { recursive: true }), named: false };
+  }],
+  ["is deleted before the first commit", () => {
+    const top = join(root, `repo${++n}`);
+    put(top, "secret/a.txt", "SECRETWORD\n");
+    git(top, "init", "-q", "-b", "main");
+    git(top, "add", ".");
+    return { granted: top, denied: join(top, "secret"), then: () => rmSync(join(top, "secret"), { recursive: true }), named: false };
+  }],
+  ["is deleted and HEAD cannot be read", () => {
+    const top = repo(["src/a.txt"]);
+    mkdirSync(join(top, "secret"));
+    return { granted: top, denied: join(top, "secret"), then: () => (rmSync(join(top, "secret"), { recursive: true }), rmSync(join(top, ".git", "objects"), { recursive: true }), mkdirSync(join(top, ".git", "objects"))), named: false };
+  }],
   ["is stored below a link and is replaced by a link to another repository", () => {
     const c = nested();
     const far = repo();
@@ -232,13 +254,28 @@ describe.skipIf(process.platform === "win32").each(["this computer", "a Side"] a
     expect((await run("git_diff", { project: top })).diff).toContain("+OPENWORD");
   });
 
+  it.each([
+    ["removed", (top: string, wt: string) => git(top, "worktree", "remove", "--force", wt)],
+    ["deleted, its git entry left", (_top: string, wt: string) => rmSync(wt, { recursive: true })],
+  ] as const)("work after a worktree that was a project too is %s, inside and next to the main checkout", async (_name, drop) => {
+    const top = repo(["a.txt"]);
+    const trees = [join(top, ".claude", "worktrees", "x"), `${top}-x`];
+    trees.forEach((wt, i) => git(top, "worktree", "add", "-q", "-b", `b${i}`, wt));
+    await open([top, ...trees]);
+    for (const wt of trees) drop(top, wt);
+    const run = assistant(where, [top]);
+    expect((await run("git_status", { project: top })).files).toEqual([{ path: "open.txt", status: "modified" }]);
+    expect((await run("git_diff", { project: top })).diff).toContain("+OPENWORD");
+  });
+
   it("show a project that is a subfolder its own folder only, and a submodule as its commit whatever the diff config says", async () => {
     const sub = repo(["a.txt"]);
     const top = repo(["app/a.txt", "app2/a.txt"]);
     for (const f of ["app/a.txt", "app2/a.txt", "app/new.txt"]) put(top, f, `changed ${f}\n`);
     git(top, "submodule", "add", "-q", sub, "app/sub");
     git(top, "commit", "-qm", "sub", "app/sub", ".gitmodules");
-    for (const [k, v] of [["diff.submodule", "diff"], ["diff.noprefix", "true"], ["diff.external", "echo EXTERNAL"]]) git(top, "config", k!, v!);
+    for (const [k, v] of [["diff.submodule", "diff"], ["diff.noprefix", "true"], ["diff.external", "echo EXTERNAL"], ["diff.conv.textconv", "echo TEXTCONV"]]) git(top, "config", k!, v!);
+    put(top, ".git/info/attributes", "*.txt diff=conv\n");
     put(top, "app/sub/a.txt", "SUBWORD\n");
     git(join(top, "app/sub"), "commit", "-qam", "SUBTITLE");
     symlinkSync("../app2", join(top, "app", "link"));
@@ -248,8 +285,21 @@ describe.skipIf(process.platform === "win32").each(["this computer", "a Side"] a
     const { diff } = await run("git_diff", { project: "app" });
     expect(diff).toContain("diff --git a/app/a.txt b/app/a.txt");
     expect(diff).toContain("+Subproject commit");
-    expect(diff).not.toMatch(/app2|SUBWORD|SUBTITLE|EXTERNAL|OPENWORD/);
+    expect(diff).not.toMatch(/app2|SUBWORD|SUBTITLE|EXTERNAL|TEXTCONV|OPENWORD/);
     await expect(run("git_diff", { project: "app", file: "app2/a.txt" })).rejects.toThrow("outside the project folder");
     await expect(run("git_diff", { path: join(top, "app", "link") })).rejects.toThrow(/outside the project|unknown project/);
   });
+});
+
+it.skipIf(process.platform === "win32")("on this computer a second entry that is a link to the project has its access; a link put in the place of another project has not", async () => {
+  const top = repo(["secret/a.txt"]);
+  git(top, "worktree", "add", "-q", "-b", "b", `${top}-b`);
+  await open([top, join(top, "secret")]);
+  for (const [to, link] of [[top, `${top}-link`], [join(top, "secret"), `${top}-link2`]] as const) (symlinkSync(to, link), projects.open(link));
+  const run = assistant("this computer", [top, join(top, "secret")]);
+  expect((await run("git_diff", { path: top })).diff).toContain("+OPENWORD");
+  // The same link, now under a name the repository holds.
+  rmSync(join(top, "secret"), { recursive: true });
+  symlinkSync(".", join(top, "secret"));
+  await expect(assistant("this computer", [top])("git_diff", { path: top })).rejects.toThrow("project of another repository");
 });

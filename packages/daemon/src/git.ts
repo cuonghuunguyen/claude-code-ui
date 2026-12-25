@@ -2110,11 +2110,28 @@ export async function pathsOf(p: string): Promise<string[]> {
   }
 }
 
+/** Every path of the index and of HEAD (folded). Throws when git cannot say. */
+async function heldNames(cwd: string, allowed: (p: string) => boolean): Promise<string[]> {
+  return pinScope(async () => {
+    const top = await topIn(cwd, allowed);
+    if (!top) throw new WorktreeError("not_git", "Not a git repository");
+    // Not `--name-only`: the output is trimmed, and a first name may start with a space.
+    const index = await g(top, ["ls-files", "--stage", "-z"]);
+    const head = await g(top, ["ls-tree", "-r", "--full-tree", "-z", "HEAD"]).catch(async (e) => {
+      // No commit yet is the only failure that means "no names": the branch HEAD names does not exist.
+      if (await g(top, ["for-each-ref", "--format=%(refname)", await g(top, ["symbolic-ref", "-q", "HEAD"])])) throw e;
+      return "";
+    });
+    return [index, head].flatMap((z) => z.split("\0").filter(Boolean).map((r) => folded(r.slice(r.indexOf("\t") + 1))));
+  });
+}
+
 /**
  * The first of `folders` that lies in the repository of `cwd`, by its name or by what the disk makes of it: inside the work tree, the main checkout or a linked worktree
- * (also one that is gone from the disk), or a checkout of the same git dir. A folder may be gone or replaced by a link. undefined: none, or no repository.
+ * (also one that is gone from the disk), or a checkout of the same git dir. A folder may be gone or replaced by a link. A folder that is gone, or that is a link to a Project
+ * with access (`alias`), counts only when the index or HEAD holds its name, or when git cannot say. undefined: none, or no repository.
  */
-export async function inRepository<T extends { path: string }>(cwd: string, folders: readonly T[]): Promise<T | undefined> {
+export async function inRepository<T extends { path: string; alias?: boolean }>(cwd: string, folders: readonly T[], allowed: (p: string) => boolean): Promise<T | undefined> {
   const r = await repoOf0(cwd);
   if (!r) return undefined;
   const dirs = [r.top, r.common, ...(basename(r.common) === ".git" ? [dirname(r.common)] : [])];
@@ -2126,13 +2143,28 @@ export async function inRepository<T extends { path: string }>(cwd: string, fold
   // Device and inode: a path has more than one spelling (letter case, macOS firmlinks).
   const idOf = async (p: string) => stat(p, { bigint: true }).then((s) => `${s.dev}:${s.ino}`, () => undefined);
   const id = await idOf(r.common);
-  for (const f of folders)
+  let names: Promise<string[] | undefined> | undefined;
+  for (const f of folders) {
+    const gone = await lstat(f.path).then(() => false, (e: NodeJS.ErrnoException) => e.code === "ENOENT" || e.code === "ENOTDIR");
+    const target = f.alias ? await realAsync(f.path) : undefined;
     for (const p of await pathsOf(f.path)) {
-      if (dirs.some((d) => holdsPath(d, p))) return f;
+      const holders = dirs.filter((d) => holdsPath(d, p));
       const top = await gitTopOf(p);
       const common = top && (await gitDirsOfAsync(top))?.common;
-      if (common && id !== undefined && (await idOf(common)) === id) return f;
+      if (common && id !== undefined && (await idOf(common)) === id) {
+        // The top as `p` spells it: `p` may reach it through a link.
+        let d = p;
+        while ((await realAsync(d)) !== top && dirname(d) !== d) d = dirname(d);
+        holders.push(d);
+      }
+      if (!holders.length || p === target) continue;
+      if (!gone && !f.alias) return f;
+      const held = await (names ??= heldNames(cwd, allowed).catch(() => undefined));
+      // "" (no name matches): a linked worktree that is gone. Its files are in no other checkout's index.
+      const rels = holders.map((d) => folded(p).slice(folded(d).length + 1));
+      if (!held || rels.some((rel) => held.some((n) => n === rel || n.startsWith(`${rel}/`)))) return f;
     }
+  }
   return undefined;
 }
 

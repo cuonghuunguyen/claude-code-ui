@@ -93,8 +93,8 @@ export function createAccess(deps: Pick<AssistantDeps, "allowed" | "sideOf" | "r
     return key === undefined ? [] : Object.entries(sideEntries(sideId)).filter(([, o]) => assistantProvidersOf(o).includes(key)).map(([path]) => trim(path));
   };
   /**
-   * Whether the stored Project `path` of this computer has access. A folder that is now a link does not take the access of what it points at:
-   * its committed files are still its own.
+   * Whether the stored Project `path` of this computer has access of its own. A folder that is now a link does not take the access of what it points at here
+   * (`levelOf` says full): a repository may still hold files under its name.
    */
   const storedHasAccess = (path: string) => grantedOn(LOCAL_SIDE).includes(trim(path)) || (deps.real(path) === path && levelOf(path) === "full");
   return { levelOf, need, grantedOn, storedHasAccess, entryOf, sideLevelOf, sideEntryOf, providerOf, runAs };
