@@ -10,7 +10,8 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const args = process.argv.slice(2);
 const target = args.find((a) => !a.startsWith("--")) ?? `${process.platform}-${process.arch}`;
 const [os, arch] = target.split("-");
-const version = process.env.CLAUDE_UI_DESKTOP_VERSION || JSON.parse(readFileSync(join(root, "../claude-ui/package.json"), "utf8")).version;
+const npm = JSON.parse(readFileSync(join(root, "../claude-ui/package.json"), "utf8"));
+const version = process.env.CLAUDE_UI_DESKTOP_VERSION || npm.version;
 const run = (...a) => execFileSync(process.execPath, a, { cwd: root, stdio: "inherit" });
 run("scripts/stage.mjs", target);
 run("scripts/build.mjs");
@@ -25,7 +26,8 @@ const files = await build({
   config: {
     appId: "app.cuonghuunguyen.claudecodeui",
     productName: "Claude UI",
-    extraMetadata: { version, name: "claude-ui-desktop", main: "dist/main.js" },
+    // The .deb needs a homepage; desktopName ties the windows to the .desktop entry of the Linux packages.
+    extraMetadata: { version, name: "claude-ui-desktop", main: "dist/main.js", description: npm.description, homepage: npm.homepage, license: npm.license, author: "cuonghuunguyen", desktopName: "claude-ui-desktop.desktop" },
     directories: { output: join("out", target), buildResources: "assets" },
     files: ["dist/**", "ui/**", "assets/icon.png", "assets/128x128.png", "package.json", "!node_modules/**"],
     extraResources: [{ from: "stage/daemon", to: "daemon" }, { from: "stage/daemon/node_modules", to: "daemon/node_modules" }, { from: "stage/node", to: "node" }],
