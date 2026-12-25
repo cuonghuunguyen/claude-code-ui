@@ -111,9 +111,11 @@
     }
   }
 
+  // The app rebuilds the whole props object on any change (lazy-dialog.svelte): effects watch these, which change only with their value.
+  const scope = $derived(open ? JSON.stringify([cwd, sessionId]) : undefined);
+  const rev = $derived(changed);
   $effect(() => {
-    if (!open) return;
-    void [cwd, sessionId];
+    if (!scope) return;
     untrack(() => {
       servers = [];
       loading = true;
@@ -129,13 +131,14 @@
       void load();
     });
   });
+  const asked = $derived(initialServer);
   $effect(() => {
-    const s = initialServer;
+    const s = asked;
     untrack(() => void (open && (selected = s)));
   });
   // The folder was reloaded (config.changed): the saved-for-later text no longer holds.
   $effect(() => {
-    const c = changed;
+    const c = rev;
     untrack(() => {
       if (!open || !c) return;
       if (success === t("session.mcpDialog.savedLater")) success = undefined;

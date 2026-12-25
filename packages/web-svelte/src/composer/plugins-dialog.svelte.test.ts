@@ -1,5 +1,5 @@
 // @module-tag user-visible
-import { mount, unmount } from "svelte";
+import { flushSync, mount, unmount } from "svelte";
 import { afterEach, expect, it, vi } from "vitest";
 import type { ConfigCapabilities, PluginsListResult } from "@claude-ui/protocol";
 import type { Request } from "@web/client.ts";
@@ -473,4 +473,30 @@ it("one plugin in two scopes: one save at a time, because the request names no s
   expect(h.saves.length).toBe(1);
   const other = all("plugin-installed")[1]!;
   for (const label of ["Update plugin", "Uninstall ponytail@ponytail"]) expect(other.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!.disabled).toBe(true);
+});
+
+// The app builds one props object for the lazy dialog: a `config.changed` replaces every prop at once, with the same values.
+it("a config change keeps the open dialog: no reload from scratch, the note and the focus stay", async () => {
+  let bag = $state.raw({ changed: 0 });
+  const request = vi.fn(async (msg: Request) => {
+    if (msg.type === "plugins.list") return structuredClone(LIST);
+    if (msg.type === "mcp.list") return { servers: [] };
+    if (msg.type === "plugins.setEnabled") throw new Error("boom");
+    return {};
+  });
+  app = mount(PluginsDialog, {
+    target: document.body,
+    props: { onRestarted: vi.fn(), request: request as never, onClose: vi.fn(), get open() { return !!bag; }, get cwd() { return bag && "/p"; }, get sessionId() { return bag && "s1"; }, get changed() { return bag.changed; } },
+  });
+  await settle();
+  all("plugin-switch")[0]!.focus();
+  await click(all("plugin-switch")[0]);
+  expect(q("switch-note")!.textContent).toContain("boom");
+  const focused = document.activeElement;
+  bag = { changed: 1 };
+  flushSync();
+  expect(all("plugin-installed").length).toBeGreaterThan(0);
+  await settle();
+  expect(q("switch-note")!.textContent).toContain("boom");
+  expect(document.activeElement).toBe(focused);
 });

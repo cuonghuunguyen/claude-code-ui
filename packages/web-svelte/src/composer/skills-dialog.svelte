@@ -68,9 +68,11 @@
     }
   }
 
+  // The app rebuilds the whole props object on any change (lazy-dialog.svelte): effects watch these, which change only with their value.
+  const scope = $derived(open ? JSON.stringify([cwd, sessionId, engine]) : undefined);
+  const rev = $derived(changed);
   $effect(() => {
-    if (!open) return;
-    void [cwd, sessionId, engine];
+    if (!scope) return;
     untrack(() => {
       skills = [];
       loading = true;
@@ -82,7 +84,7 @@
   });
   // The folder was reloaded (config.changed): the saved-for-later text no longer holds.
   $effect(() => {
-    const c = changed;
+    const c = rev;
     untrack(() => {
       if (!open || !c) return;
       if (notice === t("session.skillsDialog.savedLater")) notice = undefined;

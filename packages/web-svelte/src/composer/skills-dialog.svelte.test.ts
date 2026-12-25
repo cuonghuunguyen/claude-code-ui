@@ -1,5 +1,5 @@
 // @module-tag user-visible
-import { mount, unmount } from "svelte";
+import { flushSync, mount, unmount } from "svelte";
 import { afterEach, expect, it, vi } from "vitest";
 import type { SkillRow, SlashCommand } from "@claude-ui/protocol";
 import type { Request } from "@web/client.ts";
@@ -217,4 +217,29 @@ it("an unconfirmed note goes when the list shows the new state", async () => {
   await click(d.state("/probe: On"));
   expect(d.state("/probe: Name only")).toBeTruthy();
   expect(note()).toBeUndefined();
+});
+
+// The app builds one props object for the lazy dialog: a `config.changed` replaces every prop at once, with the same values.
+it("a config change keeps the open dialog: no reload from scratch, the note and the focus stay", async () => {
+  let bag = $state.raw({ changed: 0 });
+  const request = vi.fn(async (msg: Request) => {
+    if (msg.type === "skills.list") return { skills: structuredClone(SKILLS) };
+    if (msg.type === "skills.setState") throw new Error("boom");
+    return {};
+  });
+  app = mount(SkillsDialog, {
+    target: document.body,
+    props: { commands: COMMANDS, onRun: vi.fn(), request: request as never, onClose: vi.fn(), get open() { return !!bag; }, get cwd() { return bag && "/p"; }, get sessionId() { return bag && "s1"; }, get changed() { return bag.changed; } },
+  });
+  await settle();
+  all("skills-state")[0]!.focus();
+  await click(all("skills-state")[0]);
+  expect(q("switch-note")!.textContent).toContain("boom");
+  const focused = document.activeElement;
+  bag = { changed: 1 };
+  flushSync();
+  expect(all("skills-row").length).toBeGreaterThan(0);
+  await settle();
+  expect(q("switch-note")!.textContent).toContain("boom");
+  expect(document.activeElement).toBe(focused);
 });

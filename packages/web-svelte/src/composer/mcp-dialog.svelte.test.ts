@@ -396,3 +396,28 @@ it("a failed save whose change had arrived: the note goes once a list shows it",
   expect(d.button("Disable")).toBeTruthy();
   expect(q("banner-error")).toBeNull();
 });
+
+// The app builds one props object for the lazy dialog: a `config.changed` replaces every prop at once, with the same values.
+it("a config change keeps the open dialog: no reload from scratch, the note and the focus stay", async () => {
+  let bag = $state.raw({ changed: 0 });
+  const request = vi.fn(async (msg: Request) => {
+    if (msg.type === "mcp.list") return { servers: structuredClone(SERVERS) };
+    if (msg.type === "mcp.toggle") throw new Error("boom");
+    return {};
+  });
+  app = mount(McpDialog, {
+    target: document.body,
+    props: {  request: request as never, onClose: vi.fn(), get open() { return !!bag; }, get cwd() { return bag && "/p"; }, get sessionId() { return bag && "s1"; }, get changed() { return bag.changed; } },
+  });
+  await settle();
+  await click(all("mcp-row").find((r) => r.textContent!.startsWith("off")));
+  await click([...document.querySelectorAll("button")].find((b) => b.textContent!.trim() === "Enable"));
+  expect(q("mcp-detail")!.textContent).toContain("off was not changed: boom");
+  const focused = document.activeElement;
+  bag = { changed: 1 };
+  flushSync();
+  expect(q("mcp-detail")).not.toBeNull();
+  await settle();
+  expect(q("mcp-detail")!.textContent).toContain("off was not changed: boom");
+  expect(document.activeElement).toBe(focused);
+});
