@@ -1,0 +1,127 @@
+// Shared by the Codex daemon tests: a real daemon and the fake `codex` binary (fixtures/codex/fake-codex-bin.mjs).
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, expect } from "vitest";
+import WebSocket from "ws";
+import { TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type ServerMessage } from "@claude-ui/protocol";
+import { transcriptFile } from "../src/claude-catalogue.ts";
+import { createProjects } from "../src/projects.ts";
+import { createSettings } from "../src/settings.ts";
+import { createDaemon } from "../src/server.ts";
+import { fakeQuery } from "./fake-query.ts";
+
+export const BIN = fileURLToPath(new URL("./fixtures/codex/fake-codex-bin.mjs", import.meta.url));
+const token = "t0ken-for-tests_abcdefghijklmnopqrstuvwxyz0";
+const V7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+export const alive = (pid: number) => {
+  try {
+    return process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+};
+export const until = async (cond: () => boolean, ms = 15_000) => {
+  for (let i = 0; i < ms / 25 && !cond(); i++) await new Promise((r) => setTimeout(r, 25));
+  expect(cond()).toBe(true);
+};
+
+const cleanups: (() => void)[] = [];
+afterEach(() => cleanups.splice(0).forEach((c) => c()));
+
+export async function boot(o: { codex?: false; env?: Record<string, string>; transcripts?: string[]; script?: string; allowBypass?: boolean } = {}) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "cx-")));
+  const project = join(root, "project");
+  const other = join(root, "other");
+  mkdirSync(project);
+  mkdirSync(other);
+  const projectsDir = join(root, "claude", "projects");
+  for (const id of o.transcripts ?? []) {
+    const file = transcriptFile(projectsDir, project, id);
+    mkdirSync(join(file, ".."), { recursive: true });
+    writeFileSync(file, "");
+  }
+  const logFile = join(root, "fake.log");
+  const env: Record<string, string> = { FAKE_CODEX_LOG: logFile, ...(o.script && { FAKE_CODEX_SCRIPT: o.script }), ...o.env };
+  const appSettings = createSettings();
+  /** Claude session ids the daemon asked the SDK about. */
+  const asked: string[] = [];
+  const projects = createProjects();
+  projects.open(project);
+  projects.open(other);
+  const http = createDaemon({
+    webRoot: root,
+    roots: [root],
+    query: fakeQuery as never,
+    token,
+    projects,
+    appSettings,
+    settingsFile: join(root, "sessions.json"),
+    claudeDir: join(root, "claude"),
+    projectsDir,
+    uploadSweepMs: 0,
+    ...(o.allowBypass && { allowBypass: true }),
+    history: {
+      listSessions: (async () => []) as never,
+      getSessionInfo: (async (id: string) => (asked.push(id), o.transcripts?.includes(id) ? { sessionId: id, cwd: project, summary: "From Claude", lastModified: 1 } : undefined)) as never,
+      getSessionMessages: (async () => []) as never,
+    },
+    opencode: { command: [process.execPath, join(root, "no-opencode")] },
+    ...(o.codex !== false && { codex: { command: [process.execPath, BIN], env } }),
+  });
+  await new Promise<void>((r) => http.listen(0, "127.0.0.1", r));
+  const port = (http.address() as AddressInfo).port;
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, [WS_PROTOCOL, `${TOKEN_PROTOCOL_PREFIX}${token}`], { origin: `http://127.0.0.1:${port}` });
+  const inbox: ServerMessage[] = [];
+  ws.on("message", (d) => inbox.push(JSON.parse(String(d))));
+  await new Promise((r) => ws.once("open", r));
+  let n = 0;
+  const request = async (msg: object) => {
+    const reqId = `r${++n}`;
+    ws.send(JSON.stringify({ ...msg, reqId }));
+    await until(() => inbox.some((m) => (m.type === "reply" || m.type === "error") && m.reqId === reqId));
+    return inbox.find((m) => (m.type === "reply" || m.type === "error") && m.reqId === reqId) as unknown as { type: "reply" | "error"; result: any; code: string; message: string };
+  };
+  const log = () => {
+    try {
+      return readFileSync(logFile, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l) as { pid: number; argv?: string[]; msg?: { id?: number | string; method?: string; params?: any; result?: any; error?: any } });
+    } catch {
+      return [];
+    }
+  };
+  /** The pids of the app-servers started so far. */
+  const servers = () => log().filter((l) => l.argv?.includes("app-server")).map((l) => l.pid);
+  const sent = (method: string) => log().filter((l) => l.msg?.method === method).map((l) => l.msg!.params);
+  const close = () => (ws.close(), http.close());
+  cleanups.push(close);
+  const create = (cwd = project) => request({ type: "session.create", cwd, engine: "codex" });
+  const list = async () => (await request({ type: "session.list" })).result as { sessions: any[]; engines: any[] };
+  /** The parts of the session's events so far, the last state of each id, in order of first appearance. */
+  const parts = (sessionId: string): any[] => {
+    const byId = new Map<string, any>();
+    for (const m of inbox as any[]) if (m.type === "event" && m.sessionId === sessionId) byId.set(`${m.part.type}:${m.part.id}`, m.part);
+    return [...byId.values()];
+  };
+  const events = (sessionId: string): any[] => (inbox as any[]).filter((m) => m.type === "event" && m.sessionId === sessionId).map((m) => m.part);
+  /** A subscribed Codex session, in `mode`. */
+  const session = async (mode?: string) => {
+    const id = (await create()).result.session.id as string;
+    await request({ type: "session.subscribe", sessionId: id, sinceSeq: 0 });
+    if (mode && mode !== "default") expect(await request({ type: "session.setPermissionMode", sessionId: id, mode })).toMatchObject({ type: "reply" });
+    return id;
+  };
+  const state = (id: string) => events(id).filter((p) => p.type === "session_state").at(-1)?.state as string | undefined;
+  const prompt = async (id: string, text = "go") => expect(await request({ type: "session.prompt", sessionId: id, text })).toMatchObject({ type: "reply" });
+  /** The turn of the last prompt ended. */
+  const idle = async (id: string) => until(() => state(id) === "idle" && events(id).some((p) => p.type === "turn_result" || p.type === "turn_interrupted"));
+  const card = async (id: string, n = 1, type = "permission_request") => {
+    await until(() => parts(id).filter((p) => p.type === type).length >= n);
+    return parts(id).filter((p) => p.type === type)[n - 1];
+  };
+  const respond = (part: { requestId: string }, decision: "allow" | "allow_always" | "deny") => request({ type: "permission.respond", requestId: part.requestId, decision });
+  /** The answers the daemon gave to the app-server's requests. */
+  const answers = () => log().filter((l) => l.msg && !l.msg.method && l.msg.id !== undefined).map((l) => l.msg!.result ?? l.msg!.error);
+  return { root, project, other, env, asked, appSettings, request, create, list, log, servers, sent, close, parts, events, session, state, prompt, idle, card, respond, answers };
+}

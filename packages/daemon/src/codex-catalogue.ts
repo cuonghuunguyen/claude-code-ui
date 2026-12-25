@@ -2,6 +2,7 @@
 import { existsSync } from "node:fs";
 import { EngineError, type CatalogueContext, type EngineCatalogue } from "./engine-catalogue.ts";
 import { CODEX_CAPABILITIES, createCodexEngine } from "./codex-engine.ts";
+import { START_POLICY, THREAD_CONFIG } from "./codex-modes.ts";
 import { CodexError, type CodexServer } from "./codex-server.ts";
 import { Session } from "./session.ts";
 
@@ -35,16 +36,16 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer)
     knownIds: async () => [...made.keys()],
     entry: () => ({ engine: engine.name, capabilities: CODEX_CAPABILITIES, permissionModes: engine.permissionModes({}) }),
     startMode: async () => "default",
-    create: async (cwd) => {
-      // A model, effort or mode of the request has no meaning yet: the session has the defaults.
-      const result = await server.request<{ thread?: { id?: unknown } }>("thread/start", { cwd, sandbox: "read-only" }).catch((err) => Promise.reject(failure(err)));
+    create: async (cwd, initial) => {
+      // The mode goes with each turn; an effort of the request has no meaning yet.
+      const result = await server.request<{ thread?: { id?: unknown } }>("thread/start", { cwd, ...START_POLICY, config: THREAD_CONFIG }).catch((err) => Promise.reject(failure(err)));
       const id = result?.thread?.id;
       if (typeof id !== "string" || !isCodexId(id)) throw new EngineError("codex_failed", "Codex started a thread without an id claude-ui knows");
       if (ctx.isRemoving(cwd) || !existsSync(cwd)) {
         await forget(id);
         return undefined;
       }
-      const s = ctx.track(new Session(cwd, { ...ctx.sessionOpts({}), engine }, { id }));
+      const s = ctx.track(new Session(cwd, { ...ctx.sessionOpts(initial), engine }, { id }));
       made.set(id, cwd);
       ctx.addProject(cwd);
       return s;
@@ -69,7 +70,15 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer)
     quickCompact: unavailable,
     commands: async () => [],
     agents: async () => ({ agents: [] }),
-    models: async () => [],
+    models: async () => {
+      const { data } = await server.request<{ data: { model: string; displayName: string; description: string; hidden: boolean; isDefault: boolean }[] }>("model/list", {}).catch((err) => Promise.reject(failure(err)));
+      const shown = data.filter((m) => !m.hidden);
+      const usual = shown.find((m) => m.isDefault)?.displayName;
+      return [
+        { value: "default", displayName: usual ? `Default (${usual})` : "Default", description: "The model of Codex's configuration.", supportsAutoMode: true },
+        ...shown.map((m) => ({ value: m.model, displayName: m.displayName, description: m.description, supportsAutoMode: true })),
+      ];
+    },
     requests: { "codex.status": async (_msg, reply) => reply(await server.check()) },
     settingsChanged: (before, after) => {
       if (before.codex.path !== after.codex.path) void server.reset();
