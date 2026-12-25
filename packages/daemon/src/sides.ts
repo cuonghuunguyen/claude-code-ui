@@ -941,6 +941,8 @@ export function createSides(opts: {
         const raw = (e as Error).message;
         const message = (raw.startsWith(s.label) ? raw : `${s.label}: ${raw}`) + fallbackNote(s);
         delete s.phase;
+        // A dropped container that does not run: the next poll that lists it starts it again (GH-1340).
+        if (s.lost && isDocker(s.id)) (delete s.lost, autoTried.delete(s.id));
         Object.assign(s, { state: "error", message, proc: undefined });
         changed();
         throw new Error(message);
@@ -1212,6 +1214,8 @@ export function createSides(opts: {
           let diff = opts.dockerState?.() !== before;
           const ids = new Set(found.map((t) => t.id));
           listed = ids;
+          // A container that is gone may start again when it is listed again (GH-1340).
+          for (const id of autoTried) if (isDocker(id) && !ids.has(id)) autoTried.delete(id);
           for (const t of found)
             if (!sides.has(t.id)) {
               sides.set(t.id, { ...t, state: "off", conns: new Map(), gits: new Map() });
