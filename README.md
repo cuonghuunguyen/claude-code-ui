@@ -59,7 +59,7 @@ For AI assistants: [install.md](https://claudecodeui.cuonghuunguyen.app/install.
 
 ## Desktop app (preview)
 
-`packages/desktop` is a Tauri window on the web app of the running daemon, with a tray icon and the tab keys a browser keeps for itself (Cmd/Ctrl+W, T, 1..9). It is built from source for now: see [packages/desktop/README.md](packages/desktop/README.md).
+`packages/desktop` is an Electron window on the web app of the running daemon, with a tray icon and the tab keys a browser keeps for itself (Cmd/Ctrl+W, T, 1..9). It is built from source for now: see [packages/desktop/README.md](packages/desktop/README.md).
 
 ## FAQ
 

@@ -2,14 +2,18 @@
   "name": "@claude-ui/desktop",
   "private": true,
   "type": "module",
+  "main": "dist/main.js",
   "scripts": {
-    "tauri": "tauri",
     "stage": "node scripts/stage.mjs",
-    "dev": "tauri dev",
-    "build": "tauri build",
-    "test": "cargo test --manifest-path src-tauri/Cargo.toml"
+    "dev": "node scripts/stage.mjs && node scripts/build.mjs && electron .",
+    "package": "node scripts/package.mjs",
+    "typecheck": "tsc -p ."
   },
   "devDependencies": {
-    "@tauri-apps/cli": "2.13.1"
+    "@noble/hashes": "2.4.0",
+    "@tauri-apps/cli": "2.13.1",
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
+    "esbuild": "^0.28.2"
   }
 }
