@@ -39,6 +39,7 @@ const NAMED: Route = { by: "named" };
 
 export const ROUTES: { readonly [T in ClientMessage["type"]]: Route } = {
   "session.create": PATH,
+  "session.firstSend": PATH,
   "opencode.status": HUB,
   "opencode.restart": HUB,
   "opencode.providers": HUB,

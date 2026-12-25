@@ -175,8 +175,11 @@ export type ClientMessage = { reqId: string; side?: string } & (
   /**
    * `permissionMode` / `effort`: the new session's own settings instead of the Engine's start mode (a Hub starting a worker on this Side, docs/spec.md "Orchestration"). From a browser, `effort` is the effort the client sets next (session.setEffort), not applied here: recorded with Engine and model as the Project's last choice (Settings `projects.lastUsed`).
    * `worker`: the session is a worker of the Hub's coordinator (a Side link is written before the reply); errors `bad_request` (name, mode), `orchestration_off`.
-   * `draft`: the new-session tab's upload token (fs.upload `draft`); the session gets the id, and with it the folder, of those uploads; one claim per token. A `draft` already used by a loaded session of the same `cwd` and Engine returns that session and creates none (a retry after a lost reply). */
-  | { type: "session.create"; cwd: string; model?: string; draft?: string; engine?: Engine; permissionMode?: PermissionMode; effort?: Effort; worker?: CreateWorker }
+   * `draft`: the new-session tab's upload token (fs.upload `draft`); the session gets the id, and with it the folder, of those uploads; one claim per token. A `draft` already used by a loaded session of the same `cwd` and Engine returns that session and creates none (a retry after a lost reply).
+   * `first`: the first message and its start settings; the daemon applies them and sends it before the reply (see FirstSend, CreateResult). Not with `worker`. An older daemon ignores the field. */
+  | { type: "session.create"; cwd: string; model?: string; draft?: string; engine?: Engine; permissionMode?: PermissionMode; effort?: Effort; worker?: CreateWorker; first?: FirstSend }
+  /** The session of `session.create` with `cwd` whose `first.once` is `once`: waits while it runs, never creates or restores. For a create whose reply was lost. Reply FirstSendResult. */
+  | { type: "session.firstSend"; cwd: string; once: string }
   /** Binary and version of OpenCode, never starts its server. Reply OpenCodeStatus. */
   | { type: "opencode.status" }
   /** Binary and version of Codex, never starts its app-server (runs `codex --version`). Reply CodexStatus. Refused (`unknown_type`) by a daemon without the Codex engine. */
@@ -771,7 +774,12 @@ export type SessionsSearchResult = { scannedFiles: number; scannedBytes: number;
 export const MIN_SEARCH_CHARS = 2;
 export const MAX_SEARCH_CHARS = 200;
 
-export type CreateResult = { session: SessionInfo };
+/** `first`: the outcome of `session.create.first` (`error`: the session exists, its first message was not sent). Absent: no `first` in the request, or an older daemon that ignored it. */
+export type CreateResult = { session: SessionInfo; first?: { taken: true } | { error: { code: string; message: string } } };
+/** The first message of a new session with its start settings, sent with `session.create`. `once`: names this message; a repeat with the same `cwd` gets the first outcome. `permissionMode`: the message is sent only in this mode. */
+export type FirstSend = { once: string; permissionMode: PermissionMode; agent?: string } & ({ text: string; images: string[] } | { command: string });
+/** `session.firstSend`: the session whose first message with this key was taken; absent: none. */
+export type FirstSendResult = { session?: SessionInfo };
 /** `from`: the Aside question's user_text part id: the popup subscribes from it (only the Aside's own messages). */
 /** Reply of `session.prompt`: `local` = the Engine ran the text as one of its own commands and echoes nothing. */
 /** `draft`: the prompt `/undo` took back (its shown text and image URLs); only the client that sent `/undo` gets it. */

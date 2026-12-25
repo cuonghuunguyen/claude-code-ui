@@ -945,6 +945,76 @@ describe("daemon", () => {
     b.ws.close();
   });
 
+  type Made = { type: string; code?: string; result: { session: { id: string }; first?: { taken?: true; error?: { code: string; message: string } } } };
+  const sendMsg = (once: string, text: string, extra: object = {}) => ({ once, permissionMode: "acceptEdits", text, images: [], ...extra });
+  type Sub = { result: { snapshot: { page: { parts: { type: string; text?: string }[] } } } };
+  const partsOf = async (c: Awaited<ReturnType<typeof client>>, id: string) => ((await c.request({ type: "session.subscribe", sessionId: id, sinceSeq: 0, paged: true })) as unknown as Sub).result.snapshot.page.parts;
+  const userTexts = async (c: Awaited<ReturnType<typeof client>>, id: string, text: string) => (await partsOf(c, id)).filter((p) => p.type === "user_text" && p.text === text).length;
+  const sessionCount = async (c: Awaited<ReturnType<typeof client>>) => ((await c.request({ type: "session.list" })) as { result: { sessions: unknown[] } }).result.sessions.length;
+
+  it("session.create with a first message applies mode and effort and sends it once; a repeat on a new socket, also in parallel, gets the same session and no second prompt", async () => {
+    const a = await client();
+    const msg = { type: "session.create", cwd: webRoot, effort: "high", draft: randomBytes(32).toString("hex"), first: sendMsg(randomUUID(), "one request") };
+    const [one, two] = (await Promise.all([a.request(msg), a.request(msg)])) as Made[];
+    const id = one!.result.session.id;
+    expect(two!.result.session.id).toBe(id);
+    expect([one!.result.first, two!.result.first]).toEqual([{ taken: true }, { taken: true }]);
+    expect(calls.find((o) => o.sessionId === id)).toMatchObject({ permissionMode: "acceptEdits", effort: "high" });
+    a.ws.close();
+    const b = await client();
+    const before = await sessionCount(b);
+    const again = (await b.request(msg)) as Made;
+    expect(again.result).toMatchObject({ session: { id }, first: { taken: true } });
+    expect(await sessionCount(b)).toBe(before);
+    expect(await userTexts(b, id, "one request")).toBe(1);
+    b.ws.close();
+  });
+
+  it("a first message whose mode is not offered is not sent and the reply names the session; a retry with the same key runs; an invalid `first` creates nothing", async () => {
+    const c = await client();
+    const once = randomUUID();
+    const msg = { type: "session.create", cwd: webRoot, first: sendMsg(once, "never in bypass", { permissionMode: "bypassPermissions" }) };
+    const r = (await c.request(msg)) as Made;
+    expect(r.result.first!.error).toMatchObject({ code: "set_failed" });
+    const id = r.result.session.id;
+    expect(calls.some((o) => o.sessionId === id)).toBe(false);
+    expect(((await c.request({ type: "session.firstSend", cwd: webRoot, once })) as Made).result).toEqual({});
+    // Not taken is forgotten: the same key runs again.
+    expect(((await c.request(msg)) as Made).result.session.id).not.toBe(id);
+    expect((await c.request({ type: "session.prompt", sessionId: id, text: "later" })).type).toBe("reply");
+    const before = await sessionCount(c);
+    for (const first of [null, { text: "x", images: [] }, sendMsg("", "x"), sendMsg("k", "  "), sendMsg("k", "x", { permissionMode: "nope" }), sendMsg("k", "x", { command: "ls" }), sendMsg("k", "x", { agent: "" })])
+      expect((await c.request({ type: "session.create", cwd: webRoot, first })).type).toBe("error");
+    expect(await sessionCount(c)).toBe(before);
+    c.ws.close();
+  });
+
+  it("two tabs with the same draft token and different first messages get two sessions, each message once", async () => {
+    const c = await client();
+    const draft = randomBytes(32).toString("hex");
+    const texts = ["tab one", "tab two"];
+    const made = (await Promise.all(texts.map((text) => c.request({ type: "session.create", cwd: webRoot, draft, first: sendMsg(randomUUID(), text) })))) as Made[];
+    expect(made.map((m) => m.result.first)).toEqual([{ taken: true }, { taken: true }]);
+    expect(made[0]!.result.session.id).not.toBe(made[1]!.result.session.id);
+    for (const [i, m] of made.entries()) expect(await userTexts(c, m.result.session.id, texts[i]!)).toBe(1);
+    c.ws.close();
+  });
+
+  it("a first command runs as a bash card; session.firstSend returns the taken session, waits for a running one, and returns none for an unknown key", async () => {
+    const c = await client();
+    const once = randomUUID();
+    const [made, found] = (await Promise.all([
+      c.request({ type: "session.create", cwd: webRoot, first: { once, permissionMode: "acceptEdits", command: "echo first" } }),
+      c.request({ type: "session.firstSend", cwd: webRoot, once }),
+    ])) as Made[];
+    const id = made!.result.session.id;
+    expect(made!.result.first).toEqual({ taken: true });
+    expect(found!.result.session.id).toBe(id);
+    expect(((await c.request({ type: "session.firstSend", cwd: webRoot, once: "unknown" })) as Made).result).toEqual({});
+    expect(JSON.stringify(await partsOf(c, id))).toContain("echo first");
+    c.ws.close();
+  });
+
   it("a restored session keeps its upload folder", { tags: ["regression"] }, async () => {
     const id = "6d3d4e5f-6071-4829-9bac-1d2e3f4a5b6c";
     const cwd = join(webRoot, "restore-proj");
