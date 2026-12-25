@@ -18,7 +18,7 @@
 {#if app.ws.tabs.includes(NEW_TAB)}
   <NewSessionTab
     active={app.ws.activeId === NEW_TAB && !pending?.length}
-    projects={app.conn.projects}
+    projects={app.workspaces.projects}
     worktrees={app.conn.worktrees}
     cwd={app.send.draftProject}
     onCwd={(c) => {

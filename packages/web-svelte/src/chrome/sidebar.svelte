@@ -55,6 +55,9 @@
     list: SessionListItem[];
     /** Known project cwds from the daemon, newest first; a project with no session still gets a group. */
     projects: string[];
+    /** Name of the open workspace (`projects` are its members); none = All. */
+    inWorkspace?: string;
+    onEditWorkspace?: () => void;
     /** Git worktrees of each project (session.list); a repository with linked ones shows a row per worktree. */
     worktrees?: Record<string, Worktree[]>;
     /** Repository key of each project with an origin (session.list `origins`) and the Side ids in the daemon's order: the projects of one repository merge into one group. */
@@ -117,7 +120,7 @@
   }
 
 
-  let { list, projects, worktrees, origins, sideOrder, engines, state: stateOf, compactGate, titleLoading, unread, activeId, onOpen, onNew, onRemove, onNewWorktree, onRemoveWorktree, onWarmWorktree, removing, onCleanUp, onEditProject, onProjectSettings, onOpenProject, renaming, renamingFromMenu, onAction, onRenamed, search, reveal: revealSeq, openTabs, onWorkers, onCopy, onArchiveIdle, assistantCwd, onNewAssistant }: Props = $props();
+  let { list, projects, worktrees, origins, sideOrder, engines, state: stateOf, compactGate, titleLoading, unread, activeId, onOpen, onNew, onRemove, onNewWorktree, onRemoveWorktree, onWarmWorktree, removing, onCleanUp, onEditProject, onProjectSettings, onOpenProject, renaming, renamingFromMenu, onAction, onRenamed, search, reveal: revealSeq, openTabs, onWorkers, onCopy, onArchiveIdle, assistantCwd, onNewAssistant, inWorkspace, onEditWorkspace }: Props = $props();
 
   const emptyId = $props.id();
   const loc = locale();
@@ -614,7 +617,10 @@
   <div class="flex flex-col gap-2">
     {@render assistantGroup()}
     {@render header()}
-    <p class="px-1.5 text-muted-foreground text-sm">{t("sidebar.noProjects")}</p>
+    <p class="px-1.5 text-muted-foreground text-sm">{inWorkspace ? t("workspace.empty", { name: inWorkspace }) : t("sidebar.noProjects")}</p>
+    {#if inWorkspace}
+      <Button variant="secondary" size="sm" class="mx-1.5 self-start max-md:h-11" onclick={onEditWorkspace} data-testid="empty-edit-workspace">{t("workspace.choose")}</Button>
+    {/if}
     <Button variant="secondary" size="sm" class="mx-1.5 self-start max-md:h-11" onclick={onOpenProject} data-testid="empty-open-project">
       <FolderPlusIcon /> {t("sidebar.addProject")}
     </Button>

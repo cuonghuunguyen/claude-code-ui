@@ -1235,6 +1235,8 @@ export const LABEL_NAME_MAX = 60;
 export const LABEL_EMOJI_MAX = 16;
 /** Data URL characters. */
 export const LABEL_ICON_MAX = 32_000;
+/** A named subset of the Projects (CONTEXT.md). `projects`: cwds as `session.list` lists them; a cwd that is not listed now is kept. */
+export type Workspace = { id: string; name: string; icon?: string; projects: string[] };
 /** Entries per map. */
 export const LABEL_ENTRIES_MAX = 200;
 /** Longest commit message instruction, global or per project (GH-559). */
@@ -1399,6 +1401,8 @@ export type Settings = { orchestration: { enabled: boolean; /** Live workers of 
   };
   /** Custom names and icons (GH-515), shared by every browser. Key: project cwd, or side id (`local`, `wsl:<distro>`, `docker:<name>`). A patch replaces the whole map. */
   labels: { projects: Record<string, Label>; sides: Record<string, Label> };
+  /** The Workspaces in menu order; a patch replaces the whole list. */
+  workspaces: { list: Workspace[] };
   /** Settings › Launcher (GH-553): start options of claude-ui on the Hub's machine; apply on the next start, a flag or env var wins. */
   launcher: {
     /** Web UI port. */

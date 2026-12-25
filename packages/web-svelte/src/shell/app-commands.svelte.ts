@@ -10,6 +10,7 @@ import { isImeKey } from "@web/ime.ts";
 import { flipSide, saveLayout } from "@web/layout.ts";
 import { LEADER_MS, leaderStep } from "@web/leader.ts";
 import { markKeyUsed, resetAllKeyTips } from "@web/key-tips.ts";
+import { ALL } from "@web/workspaces.ts";
 import { paletteOrder, statusIcon, statusLabel } from "@web/mcp.ts";
 import { promptPreview } from "@web/assistant-requests.ts";
 import { noticeMarker } from "@web/notice-marker.ts";
@@ -421,6 +422,15 @@ export function createCmds(app: App): CmdsSlice {
       models: send.shownEngine ? conn.modelsOf(send.shownEngine, send.shownCwd) : conn.models,
       canQuickOpen,
       newSession: () => send.newSession(),
+      workspaces: app.workspaces.supported
+        ? {
+            items: [{ id: ALL, name: t("workspace.all") }, ...app.workspaces.list],
+            current: app.workspaces.id,
+            switchTo: (id: string) => app.workspaces.switchTo(id),
+            create: () => (app.workspaces.editing = {}),
+            edit: app.workspaces.current ? () => (app.workspaces.editing = { id: app.workspaces.id }) : undefined,
+          }
+        : undefined,
       selectTab: (id) => ws.open(id),
       closeTab: (id) => void ws.close(id),
       // Only while a chip shows for the group (2 or more groups, or compact tabs), like the chip menu.

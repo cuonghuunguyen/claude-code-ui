@@ -31,6 +31,7 @@ Phím tắt hoạt động ở mọi nơi trong ứng dụng, kể cả ô promp
 | Phím tắt | <kbd>Ctrl</kbd>+<kbd>/</kbd> | <kbd>⌘</kbd> <kbd>/</kbd> |
 | Đến thông báo | <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>N</kbd> | <kbd>⌘</kbd> <kbd>⌥</kbd> <kbd>N</kbd> |
 | Bật/tắt Trợ lý | <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>A</kbd> | <kbd>⌘</kbd> <kbd>⌥</kbd> <kbd>A</kbd> |
+| Đổi không gian làm việc | <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>O</kbd> | <kbd>⌘</kbd> <kbd>⌥</kbd> <kbd>O</kbd> |
 
 ## Tab {#tabs}
 
@@ -79,6 +80,8 @@ Các lệnh này nằm trong [bảng lệnh](../features/palette) và hiện **C
 
 - Mở tệp theo đường dẫn…
 - Thay thế trong tệp
+- Không gian làm việc mới
+- Sửa không gian làm việc
 - Mở Focus
 - Bật/tắt giữ màn hình sáng
 - Hiện hướng dẫn
@@ -137,6 +140,7 @@ Nhấn <kbd>Alt</kbd>+<kbd>A</kbd> (giống tmux), thả ra, rồi nhấn thêm 
 | <kbd>s</kbd> | Thanh bên |
 | <kbd>z</kbd> | Chuyển đến ô prompt |
 | <kbd>a</kbd> | Trợ lý |
+| <kbd>w</kbd> | Không gian làm việc |
 | <kbd>,</kbd> | Cài đặt |
 | <kbd>?</kbd> | Phím tắt |
 | <kbd>:</kbd> | Bảng lệnh |

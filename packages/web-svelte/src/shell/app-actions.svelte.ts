@@ -264,6 +264,7 @@ export function createActions(app: App): ActionsSlice {
     const { cwd } = await client().request<ProjectOpenResult>({ type: "project.open", cwd: path, ...(side && { side }) });
     openingProject = false;
     await app.conn.refreshList();
+    await app.workspaces.join(cwd);
     app.send.newSession(cwd);
   }
 
@@ -271,6 +272,7 @@ export function createActions(app: App): ActionsSlice {
   async function projectAdded(cwd: string) {
     openingProject = false;
     await app.conn.refreshList();
+    await app.workspaces.join(cwd);
     app.send.newSession(cwd);
   }
   async function createProject({ parent, name, gitInit, side }: { parent: string; name: string; gitInit: boolean; side?: string }) {

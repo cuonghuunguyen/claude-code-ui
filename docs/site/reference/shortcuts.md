@@ -31,6 +31,7 @@ Shortcuts work anywhere in the app, including the prompt box, except as noted un
 | Keyboard shortcuts | <kbd>Ctrl</kbd>+<kbd>/</kbd> | <kbd>⌘</kbd> <kbd>/</kbd> |
 | Go to notifications | <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>N</kbd> | <kbd>⌘</kbd> <kbd>⌥</kbd> <kbd>N</kbd> |
 | Toggle Assistant | <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>A</kbd> | <kbd>⌘</kbd> <kbd>⌥</kbd> <kbd>A</kbd> |
+| Switch workspace | <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>O</kbd> | <kbd>⌘</kbd> <kbd>⌥</kbd> <kbd>O</kbd> |
 
 ## Tabs
 
@@ -79,6 +80,8 @@ These commands are in the [command palette](../features/palette) and show as **N
 
 - Open file by path…
 - Replace in files
+- New workspace
+- Edit workspace
 - Open Focus
 - Toggle keep screen awake
 - Show guide
@@ -137,6 +140,7 @@ Press <kbd>Alt</kbd>+<kbd>A</kbd> (like tmux), let go, then press one more key w
 | <kbd>s</kbd> | Sidebar |
 | <kbd>z</kbd> | Focus prompt |
 | <kbd>a</kbd> | Assistant |
+| <kbd>w</kbd> | Workspaces |
 | <kbd>,</kbd> | Settings |
 | <kbd>?</kbd> | Shortcuts |
 | <kbd>:</kbd> | Command palette |
