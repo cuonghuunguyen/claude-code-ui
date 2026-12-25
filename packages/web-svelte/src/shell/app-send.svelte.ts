@@ -393,10 +393,13 @@ export function createSend(app: App): SendSlice {
 
   // A model without auto support takes the draft out of auto mode, like the daemon does for a session.
   function changeDraft(d: StartOptions) {
+    // The draft shows a fallback engine (offeredStart): nothing picked for the other one carries over.
+    const fell = start !== wanted;
+    const picked = fell ? undefined : pick.mode;
     if (d.engine !== draft.engine) {
       // Another Engine has its own models, modes and effort levels.
       const offered = modesFor(d.engine!, "default");
-      pick = { engine: d.engine, mode: pick.mode && offered.includes(pick.mode) ? pick.mode : undefined };
+      pick = { engine: d.engine, mode: picked && offered.includes(picked) ? picked : undefined };
       return;
     }
     const list = app.conn.modelsOf(draftEngine, draftProject);
@@ -404,10 +407,12 @@ export function createSend(app: App): SendSlice {
     if (lost) app.ui.setToast(autoUnavailable(list, d.model));
     // A field the user did not change stays as picked (absent: the Project's value or Default), so a change of mode does not pin the Project's values (GH-894).
     // A picked model or effort belongs to the Engine it was picked for: it pins that Engine, so a project switch cannot send it to another one.
-    const kept = { engine: d.model !== draft.model || d.effort !== draft.effort ? draft.engine : pick.engine, model: d.model === draft.model ? pick.model : d.model, effort: d.effort === draft.effort ? pick.effort : d.effort };
+    // A pick on a fallback pins the engine too, else the draft stays a fallback and drops the pick.
+    const pins = fell || d.model !== draft.model || d.effort !== draft.effort;
+    const kept = { engine: pins ? draft.engine : pick.engine, model: d.model !== draft.model ? d.model : fell ? undefined : pick.model, effort: d.effort !== draft.effort ? d.effort : fell ? undefined : pick.effort };
     // The mode of the draft before this pick: `draft` is derived and shows the new pick once `pick` is set.
     const modeBefore = draft.mode;
-    pick = lost ? { ...d, ...kept, mode: "default" } : { ...d, ...kept, mode: d.mode === modeBefore ? pick.mode : d.mode };
+    pick = lost ? { ...d, ...kept, mode: "default" } : { ...d, ...kept, mode: d.mode === modeBefore ? picked : d.mode };
     // GH-722: the same other mode picked three times in a row in a new session suggests it as the Default permission mode.
     const mode = lost ? undefined : d.mode;
     if (mode && mode !== modeBefore && (SESSION_MODES as readonly string[]).includes(mode))

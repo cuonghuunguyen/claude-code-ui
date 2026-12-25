@@ -157,6 +157,26 @@ describe("Codex engine", () => {
     expect((await d.list()).sessions.map((s) => s.id)).toEqual(expect.arrayContaining([first, second.result.session.id]));
   });
 
+  it("a create right after a crash starts a new process, also while the old pipes are still open", { tags: ["regression"] }, async () => {
+    // A grandchild keeps the pipes of the first app-server open: its `close` comes later than its `exit`.
+    const d = await boot({ env: { FAKE_CODEX_HOLD_PIPES: "1" } });
+    await d.create();
+    const [pid] = d.servers();
+    process.kill(pid!, "SIGKILL");
+    await until(() => !alive(pid!));
+    delete d.env.FAKE_CODEX_HOLD_PIPES;
+    expect((await d.create()).type).toBe("reply");
+    expect(d.servers()).toHaveLength(2);
+  });
+
+  it("a crash during a create names the signal", { tags: ["regression"] }, async () => {
+    const d = await boot({ env: { FAKE_CODEX_HANG_ON: "thread/start" } });
+    const creating = d.create();
+    await until(() => d.sent("thread/start").length === 1);
+    process.kill(d.servers()[0]!, "SIGKILL");
+    expect((await creating).message).toBe("Codex stopped: SIGKILL");
+  });
+
   it("ends the app-server with the daemon", async () => {
     const d = await boot();
     await d.create();
@@ -176,8 +196,15 @@ describe("Codex engine", () => {
     const d = await boot();
     await d.create();
     const [pid] = d.servers();
-    await d.request({ type: "settings.set", patch: { codex: { path: BIN } } });
+    // The fake as a binary of its own.
+    const win = process.platform === "win32";
+    const wrapper = join(d.root, win ? "codex.cmd" : "codex");
+    writeFileSync(wrapper, win ? `@"${process.execPath}" "${BIN}" %*\r\n` : `#!/bin/sh\nexec "${process.execPath}" "${BIN}" "$@"\n`, { mode: 0o755 });
+    await d.request({ type: "settings.set", patch: { codex: { path: wrapper } } });
     await until(() => !alive(pid!));
+    expect((await d.create()).type).toBe("reply");
+    expect(d.servers()).toHaveLength(2);
+    expect((await d.request({ type: "codex.status" })).result).toMatchObject({ state: "running", path: wrapper });
   });
 
   it("refuses a prompt and keeps the session", async () => {

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { CODEX_MIN, type CodexStatus, type Settings, type SettingsPatch } from "@claude-ui/protocol";
+  import { type CodexStatus, type Settings, type SettingsPatch } from "@claude-ui/protocol";
   import type { Request } from "@web/client.ts";
   import { ENGINE_NAME } from "@web/engine-name.ts";
   import { isImeKey } from "@web/ime.ts";
@@ -42,25 +42,25 @@
       (e: Error) => (invalid = e.message),
     );
   };
+  const NAME = ENGINE_NAME.codex;
+  // `old` and `failed`: the daemon's message names the versions and the way out.
   const text = $derived(
     failed ??
       (!status
-        ? t("settings.codex.checking")
-        : status.state === "missing"
-          ? t("settings.codex.missing")
-          : status.state === "old"
-            ? t("settings.codex.old", { min: CODEX_MIN })
-            : status.state === "failed"
-              ? (status.message ?? t("settings.codex.failed"))
-              : t(status.state === "running" ? "settings.codex.running" : "settings.codex.stopped", { version: status.version ?? "?" })),
+        ? t("settings.engine.checking", { engine: NAME })
+        : status.state === "running" || status.state === "stopped"
+          ? t(`settings.engine.${status.state}`, { engine: NAME, version: status.version ?? "?" })
+          : status.state === "missing"
+            ? t("settings.engine.missing")
+            : (status.message ?? t("settings.engine.failed", { engine: NAME }))),
   );
 </script>
 
 <section aria-labelledby="settings-codex" class="flex flex-col" data-testid="settings-codex">
-  <h3 id="settings-codex" class="pb-1 font-medium text-[13px] text-muted-foreground">{ENGINE_NAME.codex}</h3>
+  <h3 id="settings-codex" class="pb-1 font-medium text-[13px] text-muted-foreground">{NAME}</h3>
   <p class="border-t py-2 text-muted-foreground text-xs">{t("settings.codex.experimental")}</p>
   <label class="flex flex-col gap-1 border-t py-2">
-    <span class="text-sm">{t("settings.codex.path.label")}</span>
+    <span class="text-sm">{t("settings.engine.path.label", { engine: NAME })}</span>
     <input
       value={draft ?? codex.path}
       oninput={(e) => ((draft = e.currentTarget.value), (invalid = undefined))}
@@ -72,13 +72,13 @@
       class="h-8 w-full rounded-md border bg-background px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-11"
       data-testid="settings-codex-path"
     />
-    <span id="settings-codex-path-hint" class="text-muted-foreground text-xs">{t("settings.codex.path.hint")}</span>
+    <span id="settings-codex-path-hint" class="text-muted-foreground text-xs">{t("settings.engine.path.hint", { binary: "codex" })}</span>
     {#if invalid}
       <span id="settings-codex-path-error" role="alert" class="text-destructive text-xs" data-testid="settings-codex-path-error">{invalid}</span>
     {/if}
   </label>
   <div class="flex flex-wrap items-center gap-2 border-t py-2">
     <p class="min-w-0 flex-1 break-words text-sm" role="status" data-testid="settings-codex-status">{text}</p>
-    <Button variant="secondary" size="sm" onclick={() => void check()} class="max-md:h-11" data-testid="settings-codex-check">{t("settings.codex.check")}</Button>
+    <Button variant="secondary" size="sm" onclick={() => void check()} class="max-md:h-11" data-testid="settings-codex-check">{t("settings.engine.check")}</Button>
   </div>
 </section>

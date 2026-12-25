@@ -1,7 +1,8 @@
 // The fake `codex` binary of the daemon tests: `--version` and `app-server`, which answers with the results recorded in rec-plain.jsonl.
 // Env: FAKE_CODEX_VERSION, FAKE_CODEX_LOG (appends {pid, argv} and each message), FAKE_CODEX_EXIT_ON=<method> (a stderr line, exit 1),
-// FAKE_CODEX_HANG_ON=<method> (no answer).
+// FAKE_CODEX_HANG_ON=<method> (no answer), FAKE_CODEX_HOLD_PIPES (a child of the app-server keeps its pipes open for 2 s after it).
 import { appendFileSync, readFileSync } from "node:fs";
+import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { createInterface } from "node:readline";
 
@@ -25,6 +26,8 @@ const v7 = () => {
   const hex = `${Date.now().toString(16).padStart(12, "0")}7${randomBytes(2).toString("hex").slice(1)}8${randomBytes(8).toString("hex").slice(1)}`;
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 };
+
+if (env.FAKE_CODEX_HOLD_PIPES) spawn(process.execPath, ["-e", "setTimeout(() => {}, 2000)"], { stdio: ["ignore", "inherit", "inherit"], detached: true }).unref();
 
 const send = (msg) => process.stdout.write(`${JSON.stringify(msg)}\n`);
 let ready = false;

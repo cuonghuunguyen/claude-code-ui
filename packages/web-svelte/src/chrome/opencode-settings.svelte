@@ -70,21 +70,21 @@
   const text = $derived(
     failed ??
       (!status
-        ? t("settings.opencode.checking")
+        ? t("settings.engine.checking", { engine: "OpenCode" })
         : status.state === "missing"
-          ? t("settings.opencode.missing")
+          ? t("settings.engine.missing")
           : status.state === "old"
-            ? t("settings.opencode.old", { version: status.version ?? "?", min: status.major === 2 ? OPENCODE2_MIN : OPENCODE_MIN })
+            ? t("settings.engine.old", { version: status.version ?? "?", min: status.major === 2 ? OPENCODE2_MIN : OPENCODE_MIN })
             : status.state === "failed"
-              ? (status.message ?? t("settings.opencode.failed"))
-              : t(status.state === "running" ? "settings.opencode.running" : "settings.opencode.stopped", { version: status.version ?? "?" })),
+              ? (status.message ?? t("settings.engine.failed", { engine: "OpenCode" }))
+              : t(status.state === "running" ? "settings.engine.running" : "settings.engine.stopped", { engine: "OpenCode", version: status.version ?? "?" })),
   );
 </script>
 
 <section aria-labelledby="settings-opencode" class="flex flex-col" data-testid="settings-opencode">
   <h3 id="settings-opencode" class="pb-1 font-medium text-[13px] text-muted-foreground">OpenCode</h3>
   <label class="flex flex-col gap-1 border-t py-2">
-    <span class="text-sm">{t("settings.opencode.path.label")}</span>
+    <span class="text-sm">{t("settings.engine.path.label", { engine: "OpenCode" })}</span>
     <input
       value={draft ?? opencode.path}
       oninput={(e) => ((draft = e.currentTarget.value), (invalid = undefined))}
@@ -96,7 +96,7 @@
       class="h-8 w-full rounded-md border bg-background px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-11"
       data-testid="settings-opencode-path"
     />
-    <span id="settings-opencode-path-hint" class="text-muted-foreground text-xs">{t("settings.opencode.path.hint")}</span>
+    <span id="settings-opencode-path-hint" class="text-muted-foreground text-xs">{t("settings.engine.path.hint", { binary: "opencode" })}</span>
     {#if invalid}
       <span id="settings-opencode-path-error" role="alert" class="text-destructive text-xs" data-testid="settings-opencode-path-error">{invalid}</span>
     {/if}
@@ -122,7 +122,7 @@
   </label>
   <div class="flex flex-wrap items-center gap-2 border-t py-2">
     <p class="min-w-0 flex-1 text-sm" role="status" data-testid="settings-opencode-status">{text}</p>
-    <Button variant="secondary" size="sm" onclick={() => void check()} class="max-md:h-11" data-testid="settings-opencode-check">{t("settings.opencode.check")}</Button>
+    <Button variant="secondary" size="sm" onclick={() => void check()} class="max-md:h-11" data-testid="settings-opencode-check">{t("settings.engine.check")}</Button>
     <Button variant="secondary" size="sm" onclick={() => void restart()} disabled={restarting} class="max-md:h-11" data-testid="settings-opencode-restart">{t("settings.opencode.restart")}</Button>
   </div>
   <OpenCodeProviders {status} {request} onProviders={onProviders ?? (() => {})} onLoaded={() => void check()} />

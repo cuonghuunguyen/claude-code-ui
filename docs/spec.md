@@ -177,7 +177,7 @@ Rules:
 - Binary: setting `codex.path` (`""` = `codex` on PATH; the lookup of `opencode.path`, without the installer folder). A change stops the process. Minimum version `CODEX_MIN` = 0.179.0. Errors, shown under the chips of the new-session tab: `codex_missing`, `codex_old`, `codex_failed`.
 - `codex.status` (Hub only; runs `--version`, never starts the app-server) = `{state: running | stopped | missing | old | failed, version?, path?, message?}`. Settings › Engines › Codex shows it with the path field.
 - Session: `thread/start {cwd, sandbox: "read-only"}`; the id is the thread id. Titled "New session". An empty thread has no file in Codex: the session is gone after a daemon restart, like an empty Claude session.
-- Settings: `codex.path` is never synced to a Side; a default engine `codex` is not sent either. Workers, the Assistant's `session_start` and the commit message generator take `claude` or `opencode` only (`WORKER_ENGINES`); `codex.path` is not writable by the Assistant.
+- Settings: `codex.path` is never synced to a Side; a default engine `codex` is not sent either, and a Project override with it goes without its engine, model and effort. Workers, the Assistant's `session_start` and the commit message generator take `claude` or `opencode` only (`WORKER_ENGINES`); `codex.path` is not writable by the Assistant.
 - Web: the Engine chip offers only the engines of the folder's daemon (no Codex for the Assistant); a stored choice of an engine that is not offered starts on an offered one.
 
 ### Local history

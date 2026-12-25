@@ -596,3 +596,9 @@ it("codex.path: empty or absolute; a Side gets neither it nor the default engine
   expect(side.codex).toBeUndefined();
   expect(side.sessions).toEqual({ defaultMode: "auto", coldCacheCompact: "always" });
 });
+
+it("a Project override with engine codex is sent to a Side without its engine, model and effort", { tags: ["regression"] }, () => {
+  const s = createSettings({ file: file() });
+  const side = sideSettings(s.set({ projects: { overrides: { "ssh:box": { "/p": { engine: "codex", model: "m", effort: "high", mode: "plan" } }, local: {} } } }), "ssh:box");
+  expect(side.projects).toEqual({ overrides: { local: { "/p": { mode: "plan" } } } });
+});

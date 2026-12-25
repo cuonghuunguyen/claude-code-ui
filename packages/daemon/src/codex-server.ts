@@ -159,18 +159,21 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
       child.stdin?.destroy();
       const tail = p.stderr.trim().replace(/\s+/g, " ") || why || "no output";
       const err = new CodexError("codex_failed", `${p.ready ? "Codex stopped" : "Codex did not start"}: ${tail}`);
-      // The exit of a process a stop or a reset already dropped is no failure.
-      if (proc === p) {
-        proc = undefined;
-        if (!p.stopping) lastError = err.message;
-      }
+      // The exit of a process a stop or a reset dropped is no failure, nor is one a newer process replaced.
+      if (!p.stopping && (!proc || proc === p)) lastError = err.message;
+      if (proc === p) proc = undefined;
       for (const w of p.pending.values()) w.reject(err);
       p.pending.clear();
       done();
     };
     // `close` comes after the last stderr; a grandchild that keeps the pipes open must not hold the end back.
-    child.on("close", (code) => end(`exit code ${code}`));
-    child.on("exit", (code) => setTimeout(() => end(`exit code ${code}`), 500).unref());
+    const how = (code: number | null, signal: string | null) => signal ?? `exit code ${code}`;
+    child.on("close", (code, signal) => end(how(code, signal)));
+    child.on("exit", (code, signal) => {
+      // At once: the next request starts a new process, also before `close`.
+      if (proc === p) proc = undefined;
+      setTimeout(() => end(how(code, signal)), 500).unref();
+    });
     child.on("error", (err) => end(err.message));
     // EPIPE of a write to a process that just ended.
     child.stdin?.on("error", () => {});

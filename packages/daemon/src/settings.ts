@@ -310,7 +310,8 @@ export function sideSettings(settings: Settings, sideId: string, current?: Pick<
   const own = Object.hasOwn(settings.projects.overrides, sideId) ? settings.projects.overrides[sideId]! : {};
   const projects = Object.fromEntries(
     Object.entries(own)
-      .map(([cwd, o]) => [cwd, pruneOverrides({ ...o, account: undefined, assistantAccess: undefined })] as const)
+      // An engine codex goes like the global one (below), with the model and effort picked for it.
+      .map(([cwd, o]) => [cwd, pruneOverrides({ ...o, account: undefined, assistantAccess: undefined, ...(o.engine === "codex" && { engine: undefined, model: undefined, effort: undefined }) })] as const)
       .filter((e): e is [string, ProjectOverrides] => !!e[1]),
   );
   const patch: SettingsPatch = {

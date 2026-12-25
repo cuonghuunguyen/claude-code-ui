@@ -37,12 +37,12 @@
 
   const serverText = (s: OpenCodeStatus) =>
     s.state === "missing"
-      ? t("settings.opencode.missing")
+      ? t("settings.engine.missing")
       : s.state === "old"
-        ? t("settings.opencode.old", { version: s.version ?? "?", min: s.major === 2 ? OPENCODE2_MIN : OPENCODE_MIN })
+        ? t("settings.engine.old", { version: s.version ?? "?", min: s.major === 2 ? OPENCODE2_MIN : OPENCODE_MIN })
         : s.state === "failed"
-          ? (s.message ?? t("settings.opencode.failed"))
-          : t(s.state === "running" ? "settings.opencode.running" : "settings.opencode.stopped", { version: s.version ?? "?" });
+          ? (s.message ?? t("settings.engine.failed", { engine: "OpenCode" }))
+          : t(s.state === "running" ? "settings.engine.running" : "settings.engine.stopped", { engine: "OpenCode", version: s.version ?? "?" });
   const connected = (r: OpenCodeProvidersResult) => r.providers.filter((p) => p.connected);
   const heading = "font-medium text-muted-foreground text-xs uppercase tracking-wide";
 </script>
