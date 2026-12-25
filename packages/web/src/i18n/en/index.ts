@@ -7,4 +7,4 @@ import session from "./session.ts";
 import settings from "./settings.ts";
 import sidebar from "./sidebar.ts";
 
-export default { name: "English", messages: { ...common, ...settings, ...app, ...sidebar, ...files, ...session, ...addons } };
+export default { messages: { ...common, ...settings, ...app, ...sidebar, ...files, ...session, ...addons } };
