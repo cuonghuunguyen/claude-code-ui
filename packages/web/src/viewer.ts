@@ -1,7 +1,7 @@
 // Popup viewer targets (docs/spec.md "Session view UX"): what a card or a palette command opens.
 import { planOfCall, type Part } from "@claude-ui/protocol";
 import type { SessionView, ToolCall } from "./store.ts";
-import { pendingPermission, wholeParts } from "./store.ts";
+import { pendingPermission, sessionMemo, wholeParts } from "./store.ts";
 import { editFiles } from "./tools.ts";
 
 /** One side of a `compare` target: `label` names the version (a timeline row's title). */
@@ -43,34 +43,40 @@ function planAt(view: SessionView, parts: readonly Part[], at: number): string |
   return requestPlan(parts, call.toolUseId) ?? planOfCall(parts, at, view.planDirs);
 }
 
-/** The plan of the ExitPlanMode call `call` in the session (planAt over the loaded parts and aux). */
-export function planOfPart(view: SessionView, call: ToolCall): string | undefined {
-  if (call.tool !== "ExitPlanMode") return undefined;
-  const parts = wholeParts(view);
-  return planAt(view, parts, parts.findIndex((p) => p.id === call.id));
-}
+const PLAN_FILE_TOOLS = new Set(["Write", "Edit", "MultiEdit"]);
 
-/** The newest ExitPlanMode call whose plan is known, with its plan from `planAt` (approval request plan, else plan-file fold). Over loaded parts and aux. */
-function findPlan(view: SessionView): { call?: ToolCall; plan: string } | undefined {
-  const parts = wholeParts(view);
-  for (let n = parts.length - 1; n >= 0; n--) {
-    const p = parts[n];
-    if (p?.type !== "tool_call" || p.tool !== "ExitPlanMode") continue;
-    const plan = planAt(view, parts, n);
-    if (plan) return { call: p, plan };
-  }
-  // The approval request carried the plan while the call did not (and no plan file Write was seen).
-  for (let n = parts.length - 1; n >= 0; n--) {
-    const p = parts[n];
-    const plan = p?.type === "permission_request" && p.tool === "ExitPlanMode" ? p.plan || (p.input as { plan?: unknown } | null)?.plan : undefined;
-    if (typeof plan === "string" && plan) return { plan };
-  }
-  return undefined;
-}
-export const latestPlanCall = (view: SessionView): ToolCall | undefined => findPlan(view)?.call;
+/** The plans of the session (planAt over the loaded parts and aux): of every ExitPlanMode call, and the newest one that is known. */
+const sessionPlans = sessionMemo({
+  ids: (p) => ((p.type === "tool_call" && (p.tool === "ExitPlanMode" || PLAN_FILE_TOOLS.has(p.tool))) || (p.type === "permission_request" && p.tool === "ExitPlanMode") ? [p.id] : []),
+  // Only a finished Write or Edit counts for a plan file: its streaming input is no change.
+  seen: (p) => (p.type === "tool_call" && p.tool !== "ExitPlanMode" && p.status !== "done" ? undefined : p),
+  dep: (view) => view.planDirs,
+  compute(view): { of: Map<string, string | undefined>; latest?: { call?: ToolCall; plan: string } } {
+    const parts = wholeParts(view);
+    const of = new Map<string, string | undefined>();
+    let latest: { call?: ToolCall; plan: string } | undefined;
+    let requested: { plan: string } | undefined;
+    parts.forEach((p, n) => {
+      if (p.type === "tool_call" && p.tool === "ExitPlanMode") {
+        const plan = planAt(view, parts, n);
+        of.set(p.id, plan);
+        if (plan) latest = { call: p, plan };
+      }
+      const plan = p.type === "permission_request" && p.tool === "ExitPlanMode" ? p.plan || (p.input as { plan?: unknown } | null)?.plan : undefined;
+      if (typeof plan === "string" && plan) requested = { plan };
+    });
+    // The approval request carried the plan while the call did not (and no plan file Write was seen).
+    return { of, latest: latest ?? requested };
+  },
+});
+
+/** The plan of the ExitPlanMode call `call` in the session. */
+export const planOfPart = (view: SessionView, call: ToolCall): string | undefined => (call.tool === "ExitPlanMode" ? sessionPlans(view).of.get(call.id) : undefined);
+
+export const latestPlanCall = (view: SessionView): ToolCall | undefined => sessionPlans(view).latest?.call;
 
 /** The newest ExitPlanMode plan of the session, undefined when none. */
-export const latestPlan = (view: SessionView): string | undefined => findPlan(view)?.plan;
+export const latestPlan = (view: SessionView): string | undefined => sessionPlans(view).latest?.plan;
 
 /** The plan approval waits for an answer. */
 export const planWaiting = (view: SessionView): boolean => pendingPermission(view)?.tool === "ExitPlanMode";

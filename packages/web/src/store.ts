@@ -407,3 +407,30 @@ export function pendingQuestion(s: SessionView): QuestionRequest | undefined {
     if (p.type === "question" && !p.settled) return p;
   }
 }
+
+/**
+ * A whole-session derivation that depends only on the parts `ids` names. Memoized along the append-only lineage of `s.order`: an update that changes none of
+ * them returns the same value and reads only the new parts and the tracked ones. `ids`: the part ids to track because of part `p` (its type and tool never
+ * change). `seen`: what `compute` can see of a tracked part (undefined: nothing). `dep`: any other input, compared by identity.
+ */
+export function sessionMemo<T>(o: { ids: (p: Part) => string[]; seen: (p: Part) => unknown; dep: (s: SessionView) => unknown; compute: (s: SessionView) => T }): (s: SessionView) => T {
+  type Memo = { len: number; lastId: string | undefined; aux: PosPart[]; dep: unknown; ids: string[]; seen: unknown[]; out: T };
+  const memo = new WeakMap<object, Memo>();
+  return (s) => {
+    const token = orderLineage(s.order);
+    const dep = o.dep(s);
+    const m = memo.get(token);
+    const len = s.order.length;
+    const valid = !!m && m.aux === s.aux && m.dep === dep && len >= m.len && (m.len === 0 || s.order[m.len - 1] === m.lastId);
+    const added = valid ? s.order.slice(m.len).flatMap((id) => o.ids(s.parts.get(id)!)) : wholeParts(s).flatMap(o.ids);
+    const ids = valid ? (added.length ? [...m.ids, ...added] : m.ids) : added;
+    // Aux entries change only with `s.aux`; one that is loaded now shows up here.
+    const seen = ids.map((id) => {
+      const p = s.parts.get(id);
+      return p && o.seen(p);
+    });
+    const out = valid && seen.every((x, i) => x === m.seen[i]) ? m.out : o.compute(s);
+    memo.set(token, { len, lastId: s.order[len - 1], aux: s.aux, dep, ids, seen, out });
+    return out;
+  };
+}
