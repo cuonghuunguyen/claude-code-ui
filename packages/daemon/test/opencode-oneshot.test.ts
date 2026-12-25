@@ -1,8 +1,9 @@
 // @module-tag user-visible
 // The commit message generator's one-shot on OpenCode (GH-984): a temporary, tool-less, deny-all session that is deleted on every end.
 import { describe, expect, it } from "vitest";
-import { oneShot1 } from "../src/opencode-oneshot.ts";
+import { HIDDEN_PARENT, oneShot1 } from "../src/opencode-oneshot.ts";
 import { oneShot2, oneShotPoll } from "../src/opencode2-oneshot.ts";
+import { openCode1Summarise } from "../src/quick-compact-opencode.ts";
 
 type Call = { path: string; method?: string; body?: any };
 const req = (signal = new AbortController().signal) => ({ cwd: "/p", system: "SYS", text: "TEXT", model: "deepseek/flash-1", signal });
@@ -49,6 +50,15 @@ describe("OpenCode 1 one-shot", () => {
     const none = server1(() => ({}));
     await expect(oneShot1(none.server, { ...req(), model: "flash" }, new Set())).rejects.toThrow(/provider\/model/);
     expect(none.calls).toEqual([]);
+  });
+  it("the hidden sessions have a parent, so OpenCode never auto-shares them (GH-1244)", { tags: ["regression"] }, async () => {
+    const one = server1(() => ({ info: {}, parts: [] }));
+    await oneShot1(one.server, req(), new Set());
+    const sum = server1(() => ({ parts: [{ type: "text", text: "sum" }] }));
+    expect(await openCode1Summarise(sum.server as never, { cwd: "/p" })("in", 100)).toBe("sum");
+    // OpenCode refuses a parent id with another prefix.
+    expect(HIDDEN_PARENT).toMatch(/^ses_/);
+    for (const s of [one, sum]) expect(s.calls.find((c) => c.path === "/session")!.body.parentID).toBe(HIDDEN_PARENT);
   });
 });
 
