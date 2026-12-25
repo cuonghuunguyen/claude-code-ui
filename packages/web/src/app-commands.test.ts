@@ -614,7 +614,7 @@ it("GH-503 a docked session's palette row is marked open: it is no strip tab but
 
 it("in Vietnamese the Background tasks command and the session rows are different groups", async () => {
   const { setLocalePref } = await import("./i18n.ts");
-  setLocalePref("vi");
+  await setLocalePref("vi");
   try {
     const items = appCommands(ctx({ openShells: vi.fn() }));
     const shells = items.find((i) => i.id === "shells.open")!;
