@@ -4,13 +4,15 @@
   // token cost and state button. Logic and texts in skills.ts.
   import { untrack } from "svelte";
   import SearchIcon from "@lucide/svelte/icons/search";
-  import type { ConfigCapabilities, Engine, SkillRow, SkillsResult, SkillsSetStateResult, SlashCommand } from "@claude-ui/protocol";
+  import type { ConfigCapabilities, Engine, SkillRow, SkillState, SkillsResult, SkillsSetStateResult, SlashCommand } from "@claude-ui/protocol";
   import type { Request, RequestError } from "@web/client.ts";
   import { choose } from "@web/commands.ts";
   import { buildRows, nextState, noticeSlow, noticeUnconfirmed } from "@web/skills.ts";
   import { t } from "@/lib/runes/i18n.svelte";
+  import { createSwitchSaves, type SaveResult } from "@/lib/runes/switch-saves.svelte.ts";
   import Banner from "@/components/app/config-dialog-banner.svelte";
   import ConfigDialog from "@/components/app/config-dialog.svelte";
+  import RowNoteLine from "@/components/app/config-dialog-row-note.svelte";
   import SkillRowView from "./skills-dialog-skill-row-view.svelte";
 
   /**
@@ -29,16 +31,20 @@
     request: <T>(msg: Request) => Promise<T>;
     onRun: (r: ReturnType<typeof choose>) => void;
     onClose: () => void;
+    /** A state failed to save after the dialog closed. */
+    onNotice?: (text: string) => void;
   };
-  let { open, cwd, sessionId, commands, changed = 0, engine, config, request, onRun, onClose }: Props = $props();
+  let { open, cwd, sessionId, commands, changed = 0, engine, config, request, onRun, onClose, onNotice }: Props = $props();
 
   let skills = $state.raw<SkillRow[]>([]);
   let loading = $state(true);
   let loadError = $state<string>();
-  let saving = $state<string>();
-  let error = $state<string>();
   let notice = $state<string>();
   let filter = $state("");
+
+  const saves = createSwitchSaves<SkillState, SkillsSetStateResult>();
+  /** A save of another project or Engine never marks a row here. */
+  const keyOf = (name: string) => `${engine ?? ""}\0${cwd}\0${name}`;
 
   const base = $derived({ cwd, ...(sessionId && { sessionId }), ...(engine && { engine }) });
   // A slower older answer must not replace a newer one.
@@ -67,8 +73,7 @@
     untrack(() => {
       skills = [];
       loading = true;
-      saving = undefined;
-      error = undefined;
+      saves.clearNotes();
       notice = undefined;
       filter = "";
       void load();
@@ -84,29 +89,49 @@
     });
   });
 
-  /** Cycles a skill's state: the row shows the next one at once, then the daemon's answer (the session's own view of it). */
-  async function change(skill: SkillRow) {
-    if (saving) return;
+  /** Cycles a skill's state: the row shows the next one at the click, the save runs behind it. */
+  function change(skill: SkillRow) {
     const state = nextState(skill.state, config?.skillStates);
-    error = undefined;
-    notice = undefined;
-    saving = skill.name;
-    skills = skills.map((s) => (s.name === skill.name ? { ...s, state } : s));
-    try {
-      const r = await request<SkillsSetStateResult>({ type: "skills.setState", ...base, name: skill.name, state, ...(skill.handles && { handles: skill.handles }) });
-      skills = r.skills;
-      if (!r.confirmed) notice = config ? t("session.skillsDialog.savedLater") : noticeUnconfirmed();
-    } catch (e) {
-      if ((e as RequestError).code === "cli_timeout") notice = noticeSlow();
-      else error = (e as Error).message || t("session.skillsDialog.changeFailed");
-      // Back to what the session shows.
-      await load();
-    } finally {
-      saving = undefined;
+    const msg = { type: "skills.setState", ...base, name: skill.name, state, ...(skill.handles && { handles: skill.handles }) } as const;
+    const key = keyOf(skill.name);
+    void saves.set(key, { value: state, save: () => request<SkillsSetStateResult>(msg), done: (value, r) => saved(skill, value, key, r) });
+  }
+  function saved(skill: SkillRow, wanted: SkillState, key: string, r: SaveResult<SkillsSetStateResult>) {
+    let note: { kind: "error" | "warning"; text: string } | undefined;
+    if (!r.ok) {
+      note =
+        (r.error as RequestError).code === "cli_timeout"
+          ? { kind: "warning", text: noticeSlow() }
+          : { kind: "error", text: t("session.configDialog.switchFailed", { name: skill.displayName, error: r.error.message || t("session.skillsDialog.changeFailed") }) };
     }
+    if (!open || key !== keyOf(skill.name)) {
+      if (note) onNotice?.(note.kind === "warning" ? `${skill.displayName}: ${note.text}` : note.text);
+      return;
+    }
+    // A list asked before the save ended is older than the save.
+    shown = sent + 1;
+    if (r.ok) {
+      // Only this row: another one may still be saving.
+      const row = r.reply.skills.find((s) => s.name === skill.name);
+      if (row) skills = skills.map((s) => (s.name === skill.name ? row : s));
+      if (config) notice = r.reply.confirmed ? undefined : t("session.skillsDialog.savedLater");
+      else if (!r.reply.confirmed) saves.note(key, { kind: "warning", text: noticeUnconfirmed() });
+      return void load();
+    }
+    saves.note(key, note);
+    // The save may have arrived all the same (the connection dropped before the reply).
+    void load().then(() => {
+      if (skills.find((s) => s.name === skill.name)?.state === wanted) saves.note(key);
+    });
   }
 
-  const rows = $derived(buildRows(commands, skills, filter));
+  const view = $derived(
+    skills.map((s) => {
+      const state = saves.wanted.get(keyOf(s.name));
+      return state === undefined ? s : { ...s, state };
+    }),
+  );
+  const rows = $derived(buildRows(commands, view, filter));
   const none = $derived(!commands.length && !skills.length);
 </script>
 
@@ -126,7 +151,6 @@
     />
   </label>
   {#if loadError}<Banner kind="error">{t("session.skillsDialog.loadFailed", { error: loadError })}</Banner>{/if}
-  {#if error}<Banner kind="error">{error}</Banner>{/if}
   {#if notice}<Banner kind="warning">{notice}</Banner>{/if}
   {#if config?.gaps.skillTokens}<p class="text-muted-foreground text-sm" data-testid="skills-tokens-gap">{config.gaps.skillTokens}</p>{/if}
   {#if loading && commands.length}<p class="text-muted-foreground text-sm">{t("session.skillsDialog.loadingSkills")}</p>{/if}
@@ -136,7 +160,9 @@
   {/if}
   <div class="flex flex-col gap-px" data-testid="skills-list">
     {#each rows as r (r.id)}
-      <SkillRowView row={r} {saving} engineStates={!!config} onRun={(c) => (onRun(choose(c)), onClose())} onChange={change} />
+      {@const note = r.skill && saves.notes.get(keyOf(r.skill.name))}
+      <SkillRowView row={r} saving={!!r.skill && saves.wanted.has(keyOf(r.skill.name))} engineStates={!!config} onRun={(c) => (onRun(choose(c)), onClose())} onChange={change} />
+      {#if note}<RowNoteLine {note} />{/if}
     {/each}
   </div>
 </ConfigDialog>

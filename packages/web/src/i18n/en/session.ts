@@ -29,6 +29,7 @@ export default {
   "session.coldCache.remember": "Don't ask again",
   // config-dialog.tsx
   "session.configDialog.close": "Close dialog",
+  "session.configDialog.switchFailed": "{name} was not changed: {error}",
   // markdown-toolbar.tsx
   "session.markdownToolbar.label": "Formatting",
   "session.markdownToolbar.bold": "Bold",
@@ -388,8 +389,6 @@ export default {
   "session.pluginsDialog.none": "No plugins yet. Add a marketplace to find some.",
   "session.pluginsDialog.search": "Search plugins…",
   "session.pluginsDialog.installed": "Installed",
-  "session.pluginsDialog.enabling": "Enabling…",
-  "session.pluginsDialog.disabling": "Disabling…",
   "session.pluginsDialog.uninstalling": "Uninstalling…",
   "session.pluginsDialog.enable": "Enable {name}",
   "session.pluginsDialog.updatingShort": "Updating…",
@@ -464,7 +463,6 @@ export default {
   "session.skillsDialog.lockedLabel": "{label}: {state}, locked. {reason}",
   "session.skillsDialog.locked": "{state} · locked",
   "session.skillsDialog.stateTitle": "{hint}. Click to change.",
-  "session.skillsDialog.saving": "Saving…",
   "session.skillsDialog.savedLater": "Saved in opencode.json. OpenCode uses it when the sessions of this folder are idle.",
   // signal.ts
   "session.signal.toolCalls": { one: "{count} tool call", other: "{count} tool calls" },

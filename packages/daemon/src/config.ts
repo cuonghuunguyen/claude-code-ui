@@ -355,7 +355,15 @@ export function createConfig(opts: { query?: typeof sdkQuery; cli?: CliRunner; h
         return servers();
       case "mcp.toggle":
         if (typeof msg.enabled !== "boolean") throw new ConfigError("bad_request", "enabled must be a boolean");
-        await call(() => q.toggleMcpServer(msg.name, msg.enabled));
+        try {
+          await call(() => q.toggleMcpServer(msg.name, msg.enabled));
+        } catch (e) {
+          // The CLI saves the switch, then connects: a server that cannot connect rejects a saved switch. The list says which it was.
+          const r = await servers().catch(() => undefined);
+          const s = r?.servers.find((x) => x.name === msg.name);
+          if (!r || !s || (s.status !== "disabled") !== msg.enabled) throw e;
+          return r;
+        }
         return servers();
       case "mcp.reconnect":
         await call(() => q.reconnectMcpServer(msg.name));

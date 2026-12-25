@@ -727,6 +727,16 @@ describe("OpenCode 2 skills dialog", { timeout: TEST_MS }, () => {
     expect(d.states(await d.skills()).legacy).toBe(file === SKILLS || file?.includes("legacy") ? "off" : "on");
   });
 
+  it("a second save sent while OpenCode reloads the folder waits for the first: both are saved", async () => {
+    const d = await bootSkills(SKILLS, "opencode.json", { FAKE_OPENCODE2_RELOAD_EMPTY_MS: "800" });
+    const first = d.set("review", "off");
+    await until(() => d.requests("POST", "/api/location/reload").length === 1);
+    const second = d.set("legacy", "on");
+    expect((await first).confirmed).toBe(true);
+    expect((await second).confirmed).toBe(true);
+    expect(d.states(await d.skills())).toMatchObject({ review: "off", legacy: "on" });
+  });
+
   it("skills.setState of an unknown skill is refused and nothing is written", async () => {
     const d = await bootSkills();
     expect(await d.request({ type: "skills.setState", cwd: d.project, engine: "opencode", name: "nope", state: "off" })).toMatchObject({ type: "error", code: "bad_request" });

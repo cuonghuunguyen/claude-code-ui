@@ -35,7 +35,8 @@ describe("MCP servers dialog logic", () => {
     expect(actionsFor(s("x", "failed", "project", "stdio"))).toEqual(["reconnect", "disable"]);
     expect(actionsFor(s("x", "failed", "user", "http"), true)).toEqual([]);
     expect(actionsFor(s("x", "disabled", "user"))).toEqual(["enable"]);
-    expect(actionsFor(s("x", "pending", "user"))).toEqual([]);
+    expect(actionsFor(s("x", "pending", "user"))).toEqual(["disable"]);
+  expect(actionsFor(s("x", "pending", "user"), true)).toEqual([]);
   });
 
   it("offers Remove only for local, user and project servers that no plugin owns", () => {

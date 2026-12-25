@@ -86,6 +86,7 @@
       config: app.send.shownCaps.config,
       request,
       onClose: () => (cmds.mcp = { ...cmds.mcp!, open: false }),
+      onNotice: (text: string) => app.ui.setToast(text),
     }}
   />
 {/if}
@@ -104,6 +105,7 @@
       request,
       onRun: cmds.runCommand,
       onClose: () => (cmds.skillsDialog = { ...cmds.skillsDialog!, open: false }),
+      onNotice: (text: string) => app.ui.setToast(text),
     }}
   />
 {/if}
@@ -162,6 +164,7 @@
       request,
       onRestarted: (ids: string[]) => (app.conn.reloadFailed = new Set([...app.conn.reloadFailed].filter((x) => !ids.includes(x)))),
       onClose: () => (cmds.plugins = { ...cmds.plugins!, open: false }),
+      onNotice: (text: string) => app.ui.setToast(text),
     }}
   />
 {/if}

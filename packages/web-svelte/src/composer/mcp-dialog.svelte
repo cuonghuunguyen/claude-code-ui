@@ -26,12 +26,15 @@
     resultText,
     safeAuthUrl,
     scopeLabel,
+    switched,
     type McpAction,
   } from "@web/mcp.ts";
   import Banner from "@/components/app/config-dialog-banner.svelte";
   import ConfigDialog from "@/components/app/config-dialog.svelte";
+  import RowNoteLine from "@/components/app/config-dialog-row-note.svelte";
   import { Button } from "@/components/ui/button";
   import { locale as localeRune, t } from "@/lib/runes/i18n.svelte";
+  import { createSwitchSaves, type SaveResult } from "@/lib/runes/switch-saves.svelte.ts";
   import AddServer from "./mcp-dialog-add-server.svelte";
   import Remove from "./mcp-dialog-remove.svelte";
   import StatusBadge from "./mcp-dialog-status-badge.svelte";
@@ -57,8 +60,10 @@
     config?: ConfigCapabilities;
     request: <T>(msg: Request) => Promise<T>;
     onClose: () => void;
+    /** A switch failed to save after the dialog closed. */
+    onNotice?: (text: string) => void;
   };
-  let { open, cwd, sessionId, server: initialServer, changed = 0, engine, config, request, onClose }: Props = $props();
+  let { open, cwd, sessionId, server: initialServer, changed = 0, engine, config, request, onClose, onNotice }: Props = $props();
 
   let servers = $state.raw<McpServerInfo[]>([]);
   let loading = $state(true);
@@ -77,6 +82,10 @@
   let adding = $state(false);
   let formBusy = $state(false);
   let filter = $state("");
+
+  const saves = createSwitchSaves<boolean, McpListResult | undefined>();
+  /** A save of another project or Engine never marks a row here. */
+  const keyOf = (name: string) => `${engine ?? ""}\0${cwd}\0${name}`;
 
   const base = $derived({ cwd, ...(sessionId && { sessionId }), ...(engine && { engine }) });
   // A slower older answer must not replace a newer one.
@@ -115,6 +124,7 @@
       waiting = undefined;
       adding = false;
       filter = "";
+      saves.clearNotes();
       void load();
     });
   });
@@ -153,6 +163,7 @@
   /** Runs an action with its busy label, then the success text or the error, then refreshes the list. */
   const act = async (server: string, action: Busy["action"], run: () => Promise<unknown>, ok: string, after?: () => void) => {
     clear();
+    saves.note(keyOf(server));
     busy = { server, action };
     try {
       const r = (await run()) as McpListResult | undefined;
@@ -171,12 +182,39 @@
   /** Back to the whole list after Disable or Remove (a filter would show only part of it). */
   const toList = () => ((selected = undefined), (waiting = undefined), (filter = ""));
   const named = (type: "mcp.reconnect" | "mcp.clearAuth", name: string) => request({ type, ...base, name });
-  const toggle = (name: string, enabled: boolean) => request({ type: "mcp.toggle", ...base, name, enabled });
+  /** The row changes at the click; the save runs behind it. */
+  function setSwitch(name: string, enabled: boolean) {
+    clear();
+    const msg = { type: "mcp.toggle", ...base, name, enabled } as const;
+    const key = keyOf(name);
+    void saves.set(key, { value: enabled, save: () => request<McpListResult | undefined>(msg), done: (on, r) => saved(name, key, on, r) });
+    if (!enabled) toList();
+  }
+  function saved(name: string, key: string, on: boolean, r: SaveResult<McpListResult | undefined>) {
+    const action = on ? "enable" : "disable";
+    const text = r.ok ? "" : t("session.configDialog.switchFailed", { name, error: r.error.message || actionError(action) });
+    if (!open || key !== keyOf(name)) return void (r.ok || onNotice?.(text));
+    // A list asked before the save ended is older than the save.
+    shown = sent + 1;
+    if (r.ok) {
+      const row = r.reply?.servers?.find((s) => s.name === name);
+      servers = servers.map((s) => (s.name === name ? switched(row ?? s, on) : s));
+      // Saved, but the Engine loads it when the folder is idle.
+      success = r.reply?.applied === false ? t("session.mcpDialog.savedLater") : resultText[action](name);
+      return void load();
+    }
+    saves.note(key, { kind: "error", text });
+    // The save may have arrived all the same (the connection dropped before the reply).
+    void load().then(() => {
+      const s = servers.find((s) => s.name === name);
+      if (s && (s.status !== "disabled") === on) saves.note(key);
+    });
+  }
   const run: Record<McpAction, (name: string) => unknown> = {
     reconnect: (n) => act(n, "reconnect", () => named("mcp.reconnect", n), resultText.reconnect(n)),
     clearAuth: (n) => act(n, "clearAuth", () => named("mcp.clearAuth", n), resultText.clearAuth(n)),
-    disable: (n) => act(n, "disable", () => toggle(n, false), resultText.disable(n), toList),
-    enable: (n) => act(n, "enable", () => toggle(n, true), resultText.enable(n)),
+    disable: (n) => setSwitch(n, false),
+    enable: (n) => setSwitch(n, true),
     authenticate: (n) => authenticate(n),
   };
   const checkConnection = (n: string) => ((waiting = undefined), run.reconnect(n));
@@ -229,8 +267,14 @@
     void load();
   };
 
-  const current = $derived(servers.find((s) => s.name === selected));
-  const groups = $derived(groupServers(servers, filter));
+  const view = $derived(
+    servers.map((s) => {
+      const on = saves.wanted.get(keyOf(s.name));
+      return on === undefined ? s : switched(s, on);
+    }),
+  );
+  const current = $derived(view.find((s) => s.name === selected));
+  const groups = $derived(groupServers(view, filter));
   const empty = $derived(!servers.length && !loadError);
 </script>
 
@@ -302,6 +346,8 @@
             {(loc.locale, scopeLabel(scope))} ({list.length})
           </p>
           {#each list as s (s.name)}
+            {@const saving = saves.wanted.has(keyOf(s.name))}
+            {@const note = saves.notes.get(keyOf(s.name))}
             <div
               role="button"
               tabindex={0}
@@ -316,10 +362,12 @@
                 s.status === "disabled" && "opacity-60",
               )}
               data-testid="mcp-row"
+              data-saving={saving || undefined}
             >
               <span class="min-w-0 truncate font-medium">{s.name}</span>
-              <StatusBadge status={s.status} />
+              <span class={cn("contents", saving && "*:motion-safe:animate-pulse")}><StatusBadge status={s.status} /></span>
             </div>
+            {#if note}<RowNoteLine {note} />{/if}
           {/each}
         </div>
       {/each}
@@ -343,17 +391,20 @@
         {t("session.mcpDialog.back")}
       </Button>
       {@render banners()}
+      {#if saves.notes.get(keyOf(cur.name))}<Banner kind="error">{saves.notes.get(keyOf(cur.name))!.text}</Banner>{/if}
       {#if !error && cur.error}<Banner kind="error">{(loc.locale, errorLine(cur.error))}</Banner>{/if}
-      <div class="flex min-w-0 max-w-full items-center gap-2">
+      <div class="flex min-w-0 max-w-full items-center gap-2" data-saving={saves.wanted.has(keyOf(cur.name)) || undefined}>
         <h3 class="min-w-0 truncate font-medium text-[15px]">{cur.name}</h3>
-        <StatusBadge status={cur.status} />
+        <span class={cn("contents", saves.wanted.has(keyOf(cur.name)) && "*:motion-safe:animate-pulse")}><StatusBadge status={cur.status} /></span>
       </div>
       <div class="flex flex-wrap items-center gap-2">
-        {#each actionsFor(cur, waiting === cur.name, config) as a (a)}
+        <!-- Enable and Disable are one button, so it keeps the focus when it switches. -->
+        {#each actionsFor(cur, waiting === cur.name, config) as a (a === "enable" || a === "disable" ? "switch" : a)}
+          {@const saving = saves.wanted.has(keyOf(cur.name))}
           <Button
             variant={a === "clearAuth" ? "destructive" : a === "authenticate" || a === "enable" ? "default" : "secondary"}
             class="max-md:h-11"
-            disabled={a === "clearAuth" || a === "authenticate" ? !!busy : busy?.server === cur.name}
+            disabled={a === "enable" || a === "disable" ? busy?.server === cur.name : saving || (a === "reconnect" ? busy?.server === cur.name : !!busy)}
             onclick={() => run[a](cur.name)}
             data-testid={`mcp-${a}`}
           >
@@ -362,7 +413,7 @@
         {/each}
         {#if canRemove(cur, config)}
           {#key cur.name}
-            <Remove name={cur.name} scope={cur.scope} disabled={!!busy} removing={busy?.server === cur.name && busy.action === "remove"} onRemove={() => remove(cur.name, cur.scope)} />
+            <Remove name={cur.name} scope={cur.scope} disabled={!!busy || saves.wanted.has(keyOf(cur.name))} removing={busy?.server === cur.name && busy.action === "remove"} onRemove={() => remove(cur.name, cur.scope)} />
           {/key}
         {/if}
       </div>

@@ -63,29 +63,13 @@ async function render(handlers: Record<string, Handler> = {}, props: { reloadFai
   return { calls, q, all, text, button, click, type, onClose, onRestarted };
 }
 
-it("the switch and Uninstall are disabled with a pending label while their request runs; a double click sends one request", async () => {
+it("Uninstall is disabled with a pending label while its request runs; a double click sends one request", async () => {
   let release!: () => void;
   const gate = new Promise<void>((r) => (release = r));
-  const d = await render({ "plugins.setEnabled": async () => (await gate, OK), "plugins.uninstall": async () => (await gate, OK) });
-  const sw = d.all("plugin-switch")[0]!;
-  // Both clicks in one task: the second sees the state from before the first.
-  await (sw.click(), sw.click()); await settle();
-  expect(d.calls.filter((c) => c.type === "plugins.setEnabled")).toHaveLength(1);
-  expect(sw.getAttribute("aria-label")).toBe("Disabling…");
-  expect(sw.getAttribute("aria-disabled")).toBe("true");
-  expect(d.q("plugin-pending")!.textContent).toBe("Disabling…");
-  // Another plugin stays usable while the first one runs.
-  await d.click(d.all("plugin-switch")[1]!);
-  expect(d.calls.filter((c) => c.type === "plugins.setEnabled")).toHaveLength(2);
-  await release(); await settle();
-  expect(d.all("plugin-switch")[0]!.getAttribute("aria-label")).toBe("Enable ponytail@ponytail");
-  root!.unmount(); await settle();
-  document.body.innerHTML = "";
-  const gate2 = new Promise<void>((r) => (release = r));
-  const d2 = await render({ "plugins.uninstall": async () => (await gate2, OK) });
-  const un = d2.button("Uninstall notes@synced")!;
+  const d = await render({ "plugins.uninstall": async () => (await gate, OK) });
+  const un = d.button("Uninstall notes@synced")!;
   await (un.click(), un.click()); await settle();
-  expect(d2.calls.filter((c) => c.type === "plugins.uninstall")).toHaveLength(1);
+  expect(d.calls.filter((c) => c.type === "plugins.uninstall")).toHaveLength(1);
   expect(un.disabled).toBe(true);
   expect(un.getAttribute("aria-label")).toBe("Uninstalling…");
   await release(); await settle();

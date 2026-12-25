@@ -70,21 +70,31 @@ it("lists commands with their skills: meta text, state buttons, locks (no button
   expect(d.state("/ponytail:ponytail: On")).toBeNull();
 });
 
-it("state button: tooltip, cycle to the next state, 'Saving…' while saving, then the daemon's rows", async () => {
+it("state button: tooltip, the next state at once, other rows stay usable while it saves", async () => {
   let release!: (v: unknown) => void;
-  const d = await render({ "skills.setState": () => new Promise((r) => (release = r)) });
+  let saved = SKILLS;
+  const d = await render({ "skills.list": () => ({ skills: saved }), "skills.setState": () => new Promise((r) => (release = r)) });
   const btn = d.state("/probe: On");
   expect(btn.title).toBe("Claude sees it and you can invoke it. Click to change.");
   await click(btn);
   expect(d.calls.at(-1)).toEqual({ type: "skills.setState", cwd: "/p", sessionId: "s1", name: "probe", state: "name-only", handles: {} });
-  expect(btn.textContent!.trim()).toBe("Saving…");
-  // One save at a time.
-  expect(all("skills-state").every((b) => (b as HTMLButtonElement).disabled)).toBe(true);
-  release({ skills: SKILLS.map((s) => (s.name === "probe" ? { ...s, state: "name-only" } : s)), confirmed: true });
+  expect(btn.textContent!.trim()).toBe("Name only");
+  expect(all("skills-state").some((b) => (b as HTMLButtonElement).disabled)).toBe(false);
+  saved = SKILLS.map((s) => (s.name === "probe" ? { ...s, state: "name-only" } : s));
+  release({ skills: saved, confirmed: true });
   await settle();
-  expect(d.state("/probe: Name only").textContent!.trim()).toBe("Name only");
   expect(d.state("/probe: Name only").title).toBe("Claude sees only its name. Click to change.");
   expect(q("banner-success")).toBeNull();
+});
+
+it("fast clicks walk the cycle and only the last state is sent after the running save", async () => {
+  const releases: (() => void)[] = [];
+  const d = await render({ "skills.setState": (m) => new Promise((r) => releases.push(() => r({ skills: SKILLS.map((s) => (s.name === "probe" ? { ...s, state: (m as { state: SkillRow["state"] }).state } : s)), confirmed: true }))) });
+  for (const from of ["On", "Name only", "User only"]) await click(d.state(`/probe: ${from}`));
+  expect(d.state("/probe: Off")).toBeTruthy();
+  releases[0]!();
+  await settle();
+  expect(d.calls.filter((c) => c.type === "skills.setState").map((c) => (c as { state: string }).state)).toEqual(["name-only", "off"]);
 });
 
 it("cycles name-only → user-invocable-only → off → on", async () => {
@@ -99,28 +109,30 @@ it("cycles name-only → user-invocable-only → off → on", async () => {
 it("a hidden skill can be turned back on from its inert row", async () => {
   const d = await render();
   await click(d.state("/hidden: Off"));
-  expect(d.calls.at(-1)).toMatchObject({ type: "skills.setState", name: "hidden", state: "on" });
+  expect(d.calls.filter((c) => c.type === "skills.setState").at(-1)).toMatchObject({ name: "hidden", state: "on" });
 });
 
-it("an unconfirmed save shows the 'Saved, but…' notice with the daemon's rows", async () => {
+const note = () => q("switch-note")?.textContent?.trim();
+
+it("an unconfirmed save shows the 'Saved, but…' note under the row with the daemon's state", async () => {
   const d = await render({ "skills.setState": () => ({ skills: SKILLS, confirmed: false }) });
   await click(d.state("/probe: On"));
-  expect(q("banner-warning")!.textContent!.trim()).toBe("Saved. This session still has the old state and may not have reloaded yet; reopen the dialog to check.");
+  expect(note()).toBe("Saved. This session still has the old state and may not have reloaded yet; reopen the dialog to check.");
   expect(q("banner-success")).toBeNull();
   expect(d.state("/probe: On")).toBeTruthy();
 });
 
-it("a CLI timeout shows the 'took too long' notice and re-reads the list", async () => {
+it("a CLI timeout shows the 'took too long' note and re-reads the list", async () => {
   const slow = await render({ "skills.setState": () => Promise.reject(Object.assign(new Error("Claude CLI timed out after 30s"), { code: "cli_timeout" })) });
   await click(slow.state("/probe: On"));
-  expect(q("banner-warning")!.textContent!.trim()).toBe("No confirmation from Claude Code in time; this session still has the old state. Retry, or reopen the dialog to check.");
+  expect(note()).toBe("No confirmation from Claude Code in time; this session still has the old state. Retry, or reopen the dialog to check.");
   expect(slow.calls.filter((c) => c.type === "skills.list")).toHaveLength(2);
 });
 
-it("another failure shows the error and re-reads the list", async () => {
+it("another failure puts the state back with the reason under the row", async () => {
   const d = await render({ "skills.setState": () => Promise.reject(new Error("This setting cannot be changed")) });
   await click(d.state("/probe: On"));
-  expect(q("banner-error")!.textContent!.trim()).toBe("This setting cannot be changed");
+  expect(note()).toBe("probe was not changed: This setting cannot be changed");
   expect(d.state("/probe: On")).toBeTruthy();
 });
 
@@ -186,7 +198,7 @@ it("with OpenCode flags the state button cycles On, Ask, Off and no token count 
   expect(d.text()).not.toContain("tokens ·");
   expect(d.state("/probe: On").title).toBe("The agent loads it without asking. Click to change.");
   await click(d.state("/probe: On"));
-  expect(d.calls.at(-1)).toEqual({ type: "skills.setState", cwd: "/p", sessionId: "s1", engine: "opencode", name: "probe", state: "ask", handles: {} });
+  expect(d.calls.filter((c) => c.type === "skills.setState").at(-1)).toEqual({ type: "skills.setState", cwd: "/p", sessionId: "s1", engine: "opencode", name: "probe", state: "ask", handles: {} });
   // A folder with a busy session was not reloaded: the notice says when it applies, not Claude's "old state" text.
   expect(d.text()).toContain("Saved in opencode.json. OpenCode uses it when the sessions of this folder are idle.");
   // The folder was reloaded when its sessions were idle (config.changed): the note goes and the rows are read again.
@@ -196,5 +208,5 @@ it("with OpenCode flags the state button cycles On, Ask, Off and no token count 
   expect(d.calls.filter((c) => c.type === "skills.list")).toHaveLength(reads + 1);
   // Off is followed by On again.
   await click(d.state("/denied: Off"));
-  expect(d.calls.at(-1)).toMatchObject({ name: "denied", state: "on" });
+  expect(d.calls.filter((c) => c.type === "skills.setState").at(-1)).toMatchObject({ name: "denied", state: "on" });
 });

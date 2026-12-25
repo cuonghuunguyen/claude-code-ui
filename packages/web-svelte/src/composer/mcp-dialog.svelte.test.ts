@@ -130,7 +130,7 @@ it("disabled server: only Enable; claude.ai server: no Remove", async () => {
   expect(d.button("Clear authentication")).toBeUndefined();
 });
 
-it("a failed Reconnect or Enable shows its failure text with the CLI's reason", async () => {
+it("a failed Reconnect shows its failure text; a failed Enable goes back with the reason", async () => {
   const fail = () => Promise.reject(new Error("Connection closed"));
   const d = await render({ "mcp.reconnect": fail, "mcp.toggle": fail }, { server: "broken" });
   await click(d.button("Reconnect"));
@@ -139,7 +139,40 @@ it("a failed Reconnect or Enable shows its failure text with the CLI's reason", 
   await click(d.button("← Back to list"));
   await click(d.row("off"));
   await click(d.button("Enable"));
-  expect(trim(q("banner-error")!.textContent)).toBe("Failed to enable server: Connection closed");
+  expect(trim(q("banner-error")!.textContent)).toBe("off was not changed: Connection closed");
+  expect(nows(q("mcp-detail")!.textContent)).toContain("○Disabled");
+  expect(d.button("Enable")).toBeTruthy();
+});
+
+it("Disable changes the row at the click; the success banner waits for the save", async () => {
+  let release!: () => void;
+  const d = await render({ "mcp.toggle": () => new Promise<void>((r) => (release = r)) }, { server: "ctx" });
+  await click(d.button("Disable"));
+  expect(q("mcp-detail")).toBeNull();
+  expect(nows(d.row("ctx")!.textContent)).toBe("ctx○Disabled");
+  expect(q("banner-success")).toBeNull();
+  d.setServers(SERVERS.map((s) => (s.name === "ctx" ? { ...s, status: "disabled" } : s)));
+  release();
+  await settle();
+  expect(trim(q("banner-success")!.textContent)).toBe("Disabled ctx");
+  expect(nows(d.row("ctx")!.textContent)).toBe("ctx○Disabled");
+});
+
+it("Enable shows Connecting and Disable at once; a server that then fails to connect stays switched on", async () => {
+  let release!: (v: unknown) => void;
+  const d = await render({ "mcp.toggle": () => new Promise((r) => (release = r)) }, { server: "off" });
+  d.button("Enable")!.focus();
+  await click(d.button("Enable"));
+  expect(nows(q("mcp-detail")!.textContent)).toContain("◐Connecting…");
+  expect(d.button("Disable")!.disabled).toBe(false);
+  expect(document.activeElement).toBe(d.button("Disable"));
+  const servers = SERVERS.map((s): McpServerInfo => (s.name === "off" ? { ...s, status: "failed", error: "Connection closed" } : s));
+  d.setServers(servers);
+  release({ servers });
+  await settle();
+  expect(nows(q("mcp-detail")!.textContent)).toContain("✗Failed");
+  expect(d.button("Disable")).toBeTruthy();
+  expect(q("switch-note")).toBeNull();
 });
 
 it("Enable keeps its banner when the refreshed list shows the server connected", async () => {
