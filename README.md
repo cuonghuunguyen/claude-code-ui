@@ -8,6 +8,12 @@ A web UI for Claude Code. Run, watch and steer many sessions from your browser o
 
 **Docs: https://claudecodeui.cuonghuunguyen.app/**
 
+```sh
+npx claude-code-ui
+```
+
+Starts the local daemon and prints a pairing link to open the UI. Needs Node.js 22+ and Claude Code logged in; see [Install](#install).
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/cuonghuunguyen/claude-code-ui/main/docs/site/public/screenshots/workspace-dark.png">
   <img alt="claude-code-ui: projects and sessions on the left, a session in the middle, the changes panel on the right" src="https://raw.githubusercontent.com/cuonghuunguyen/claude-code-ui/main/docs/site/public/screenshots/workspace-light.png">
