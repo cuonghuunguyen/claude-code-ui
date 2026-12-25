@@ -1,6 +1,6 @@
 // Send slice: prompts, optimistic bubbles, /clear queue, configure, respond, first send, the new-session draft (App.tsx 398-408, 448, 461-463, 522-524, 688-691, 762-765, 857-858, 1079-1117, 1119-1143, 1879-1967, 2111-2142, 2387-2392, 2436-2450, 2492-2496, 2987-2999, 3407-3424, 3438-3474, 3895).
 import { untrack } from "svelte";
-import { ALL_CAPABILITIES, ENGINES, SESSION_MODES, capabilitiesOf, engineCapabilities, engineOf, permissionModesFor, type CreateResult, type DefaultModeResult, type Engine, type FsSearchResult, type PermissionMode, type PromptResult, type RespondResult, type SearchHit, type SessionInfo, type SetModelResult, type UploadResult } from "@claude-ui/protocol";
+import { ALL_CAPABILITIES, ENGINES, SESSION_MODES, capabilitiesOf, engineCapabilities, engineOf, permissionModesFor, type CreateResult, type DefaultModeResult, type Engine, type FirstSendResult, type FsSearchResult, type PermissionMode, type PromptResult, type RespondResult, type SearchHit, type SessionInfo, type SetModelResult, type UploadResult } from "@claude-ui/protocol";
 import type { Request } from "@web/client.ts";
 import { clearing } from "@web/clear.ts";
 import { coldReason } from "@web/cold-cache-reason.ts";
@@ -37,6 +37,8 @@ export function createSend(app: App): SendSlice {
   let newPrompt = $state.raw<HTMLTextAreaElement | null>(null);
   /** A session whose first prompt failed: the retry from the new-session tab sends to it instead of creating another. */
   let unprompted: FirstSendState = {};
+  /** Counts the first sends whose reply was lost before a session id came. */
+  let lost = $state(0);
   /** GH-281: the new-session tab's uploads belong to this token until session.create claims them; the next draft gets a new one. */
   let draftUpload = draftToken();
   /** Prompts sent while a session's /clear runs: they go to the session the tab follows to (or back to this one when the /clear ends without), keyed by the session they were typed in. */
@@ -150,13 +152,44 @@ export function createSend(app: App): SendSlice {
       // Only while the user is on the new-session tab: it does not pull them away from what they moved to (it opens when they come back).
       const view = u.sent && u.current && app.ws.activeId === NEW_TAB ? app.conn.views[u.current.id] : undefined;
       if (!u.current || !view || ![...view.parts.values()].some((p) => p.type === "user_text" || p.type === "bash")) return;
-      const session = u.current;
-      unprompted = {};
-      finishFirstSend(session);
-      // The new-session box unmounts and saves its restored text on the way: the draft is dropped after that.
-      requestAnimationFrame(() => saveDraft(NEW_TAB_DRAFT, ""));
+      openLost(u.current, u.first);
     },
   );
+  // The reply of the one request was lost, so no session id either: the daemon is asked by the message's key, once per connection.
+  // An older daemon answers with an error and nothing happens.
+  watch(
+    () => [lost, app.conn.status, app.ws.activeId],
+    () => {
+      const u = unprompted;
+      if (!u.sent || u.current || app.conn.status !== "connected" || app.ws.activeId !== NEW_TAB) return;
+      let stale = false;
+      client()
+        .request<FirstSendResult>({ type: "session.firstSend", cwd: u.cwd!, once: u.once! })
+        .then(
+          ({ session }) => {
+            // `sent` reset: a retry started.
+            if (stale || unprompted !== u || !u.sent || u.current) return;
+            if (!session) return void (u.sent = undefined);
+            app.conn.follows.sent(session.id);
+            app.conn.infos = { ...app.conn.infos, [session.id]: session };
+            void app.conn.refreshList();
+            // No create reply claimed the token.
+            draftUpload = rotateDraftToken();
+            openLost(session, u.first);
+          },
+          () => {},
+        );
+      return () => void (stale = true);
+    },
+  );
+  /** Opens the session of a first send whose reply was lost. A text edited since then stays in the draft. */
+  function openLost(session: SessionInfo, first?: FirstMessage) {
+    const kept = first && newPrompt?.value.trim() !== ("command" in first ? first.command : first.text).trim();
+    unprompted = {};
+    finishFirstSend(session);
+    // The new-session box unmounts and saves its restored text on the way: the draft is dropped after that.
+    if (!kept) requestAnimationFrame(() => saveDraft(NEW_TAB_DRAFT, ""));
+  }
   watch(
     () => [shownEngine, shownCwd, app.conn.status, shownList],
     () => {
@@ -360,6 +393,7 @@ export function createSend(app: App): SendSlice {
       done = true;
     } catch (e) {
       optimistic = dropPending(optimistic, NEW_TAB, key);
+      if (unprompted.sent && !unprompted.current) lost++;
       // The new-session card shows again after this render; its prompt box got the text back.
       requestAnimationFrame(() => newPrompt?.focus());
       // Silence from the daemon: check the socket now (a dead one is redialed) and say what happened.

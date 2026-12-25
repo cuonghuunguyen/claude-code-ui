@@ -166,6 +166,43 @@ describe("first prompt", () => {
     expect(sent.filter((m) => m.type === "session.prompt")).toHaveLength(1);
   });
 
+  it("one request: the session tab opens on its reply with the bubble kept", async () => {
+    replies["session.create"] = { session: info, first: { taken: true } };
+    replies["session.subscribe"] = () => defer<unknown>().promise;
+    await mountPage("#new");
+    await type("hello");
+    await enter();
+    await settle();
+    expect(location.hash).toBe(`#${NEW}`);
+    expect(visible('[data-testid="user-message"][data-pending]')).toHaveLength(1);
+    expect(sent.filter((m) => m.type.startsWith("session.set") || m.type === "session.prompt")).toHaveLength(0);
+  });
+
+  it.each([
+    ["the draft is empty", undefined, ""],
+    ["an edited text stays in the draft", "hello and more", "hello and more"],
+  ])("the reply of the one request is lost: the session opens without a resend and %s", async (_, edit, draft) => {
+    const found = defer<unknown>();
+    replies["session.create"] = () => Promise.reject(new Error("disconnected"));
+    replies["session.firstSend"] = () => found.promise;
+    replies["session.subscribe"] = { logEpoch: "e1", seq: 0, session: info, title: "New session" };
+    await mountPage("#new");
+    await type("hello");
+    await enter();
+    await settle();
+    expect(box().value).toBe("hello");
+    if (edit) await type(edit);
+    replies["session.list"] = { sessions: [item(NEW, "New session", false)], projects: ["/p/demo"] };
+    found.resolve({ session: info });
+    await settle(100);
+    expect(location.hash).toBe(`#${NEW}`);
+    const creates = sent.filter((m) => m.type === "session.create");
+    expect(creates).toHaveLength(1);
+    expect(sent.find((m) => m.type === "session.firstSend")).toMatchObject({ cwd: "/p/demo", once: (creates[0]!.first as { once: string }).once });
+    expect(localStorage.getItem("claude-ui.draft.new") ?? "").toContain(draft);
+    if (!draft) expect(localStorage.getItem("claude-ui.draft.new") ?? "").toBe("");
+  });
+
   it("a first send reports its marks to the perf monitor while it is on", async () => {
     replies["session.create"] = { session: info };
     replies["session.prompt"] = {};
