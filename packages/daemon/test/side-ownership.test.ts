@@ -841,6 +841,33 @@ describe("session.ids fallback and malformed answers (GH-328 F1)", () => {
   });
 });
 
+describe("subscriptions after a Side attaches again", { tags: ["regression"] }, () => {
+  it("a Side that attaches again names the sessions this connection had subscribed there (GH-1342)", async () => {
+    const a = fakeSide(lists(A1));
+    const b = fakeSide(lists(A1));
+    const c = fakeSide(lists(A1));
+    const procs = [a.proc, b.proc, c.proc];
+    const sides = createSides({ targets: [], reconnectMs: [1], discoverMs: 0, posixLocal: true, localPathExists: () => false, discover: async () => [dockerSide("a")], spawn: async () => procs.shift()! });
+    await sides.refresh();
+    const sent: ServerMessage[] = [];
+    const router = createRouter({ sides, send: (m) => void sent.push(m), local: async () => {}, localCall: async (m) => ({ type: "reply", reqId: m.reqId, result: EMPTY }), isLocalSession: async () => false });
+    const named = () => sent.filter((m) => m.type === "sessions.changed" && m.resubscribe);
+    await router.handle({ type: "side.start", side: "docker:a", reqId: "s" } as never);
+    await router.handle({ type: "session.subscribe", sessionId: A1, sinceSeq: 0, reqId: "1" } as never);
+    await vi.waitFor(() => expect(frames(a, "session.subscribe")).toHaveLength(1));
+    expect(named()).toEqual([]);
+    a.proc.kill();
+    await vi.waitFor(() => expect(named()).toEqual([{ type: "sessions.changed", resubscribe: [A1] }]));
+    await router.handle({ type: "session.unsubscribe", sessionId: A1, reqId: "2" } as never);
+    sent.length = 0;
+    b.proc.kill();
+    await vi.waitFor(() => expect(sent).toContainEqual({ type: "sessions.changed" }));
+    await vi.waitFor(() => expect(sides.ready()).toContain("docker:a"));
+    expect(named()).toEqual([]);
+    sides.close();
+  });
+});
+
 describe("hub session list versions (GH-767)", () => {
   it("versions the merged list: a delta against `since`, and the lists asked of the sides and the local daemon carry no `since`", async () => {
     let title = "one";

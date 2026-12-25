@@ -1465,6 +1465,8 @@ export function createRouter(opts: {
   const forwarded = new Map<string, Map<string, string>>();
   /** session.create requests forwarded to a side (`<side>\0<reqId>`), until its answer: a reply calls `onCreated`. */
   const creates = new Map<string, Extract<ClientMessage, { type: "session.create" }>>();
+  /** Sessions this connection subscribed on a Side (session ID -> side): their feed ends with the Side's pipe, so a new attach names them (GH-1342). */
+  const followed = new Map<string, string>();
   const { noteRequest, requestSide, forgetRequest } = sides;
   /**
    * A side owns a session ID only when it was told so by a reply to a request it was sent (or by its own /clear heir): never an
@@ -1557,7 +1559,8 @@ export function createRouter(opts: {
         if (r.type === "reply") sides.setRecords(id, (r.result as SettingsResult).settings);
       })().catch((e) => console.error(`side ${id}: settings sync failed: ${(e as Error).message}`));
       // Its projects and sessions join the list.
-      send({ type: "sessions.changed" });
+      const resubscribe = [...followed].filter(([, side]) => side === id).map(([sid]) => sid);
+      send({ type: "sessions.changed", ...(resubscribe.length && { resubscribe }) });
     },
     detach(id) {
       if (!conns.delete(id)) return;
@@ -1589,6 +1592,8 @@ export function createRouter(opts: {
     });
   const call = (id: string, msg: ClientMessage) => (id === LOCAL_SIDE ? opts.localCall(msg) : sideCall(id, msg));
   const forward = (id: string, msg: ClientMessage) => {
+    if (msg.type === "session.subscribe") followed.set(msg.sessionId, id);
+    else if (msg.type === "session.unsubscribe") followed.delete(msg.sessionId);
     const c = conns.get(id);
     if (!c) return send({ type: "error", reqId: msg.reqId, code: "side_not_ready", message: `${sides.list().find((s) => s.id === id)?.label ?? id} is not running. Open it in the project picker to start it.` });
     forwarded.get(id)?.set(msg.reqId, msg.type);
