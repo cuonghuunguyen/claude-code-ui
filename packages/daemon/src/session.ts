@@ -500,7 +500,7 @@ export class Session {
   compactInPlace(prepare: Parameters<EngineSession["compactInPlace"]>[0]) {
     return this.run.compactInPlace(prepare);
   }
-  /** The Claude login or account changed: the live CLI is replaced at the end of the running turn. */
+  /** The CLI must be replaced (login, account or read-only change): at the end of the running turn or background work. */
   get staleLogin() {
     return this.run.staleLogin;
   }

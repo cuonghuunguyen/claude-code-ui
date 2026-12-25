@@ -437,8 +437,12 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     // An Aside stops being read-only with a mode change; the next CLI start has the editing tools.
     if (msg.type === "session.setPermissionMode" && settings.get(s.id)?.readOnly) {
       saveSettings(() => settings.set(s.id, { readOnly: undefined }, ["readOnly"]));
-      // shortcut: while a turn runs the edits stay off until its CLI ends (idle close, restart); restart at turn end if users ask.
-      if (s.info().state === "idle" && s.live()) s.restartQuery();
+      // The running CLI has no editing tools: replaced now, or once its turn and background work end (GH-146).
+      try {
+        if (s.live()) s.restartQuery();
+      } catch {
+        s.staleLogin = true;
+      }
     }
     return r.reply({ session: s.info() });
   };

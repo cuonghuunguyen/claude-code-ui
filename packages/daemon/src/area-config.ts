@@ -2,6 +2,7 @@
 import { statSync } from "node:fs";
 import type { ConfigTypes } from "./areas.ts";
 import { EngineError } from "./engine-catalogue.ts";
+import { BackgroundRunningError } from "./engine.ts";
 import { ConfigError, type McpRequest, type SkillsRequest } from "./config.ts";
 import type { DaemonContext } from "./daemon-context.ts";
 import type { Area, Connection, Handlers, Msg, Respond } from "./dispatch.ts";
@@ -37,7 +38,7 @@ export function createConfigArea(ctx: ConfigAreaContext, conn: Pick<Connection, 
         if (!msg.type.endsWith(".list")) commandCache.clear();
         return res.reply(r);
       } catch (e) {
-        return res.fail(e instanceof ConfigError ? e.code : "plugins_failed", (e as Error).message);
+        return res.fail(e instanceof ConfigError || e instanceof BackgroundRunningError ? e.code : "plugins_failed", (e as Error).message);
       }
     if (engine !== "claude")
       try {

@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Options, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { parseOmitted, partHash, type Event } from "@claude-ui/protocol";
 import { ClaudeSession } from "../src/claude-engine.ts";
+import { BackgroundRunningError } from "../src/engine.ts";
 import { CLI_TURN_WAIT_MS, EXTERNAL_TURN_QUIET_MS, INTERRUPT_GRACE_MS, queuedQuery, Session, STALE_TURN_MS, THROWAWAY_TIMEOUT_MS } from "../src/session.ts";
 import { taskDirs } from "../src/shell-output.ts";
 import { canSymlink } from "./symlink-support.ts";
@@ -2728,12 +2729,15 @@ describe("Session background work", () => {
     await send(result(), ["running", "idle+working", "idle+working", "running", "idle+working", "idle+working", "running", "idle"]);
   });
 
-  it("a plugins restart that drops running background tasks logs idle without working", async () => {
-    const { s, events, send } = await setup();
+  it("restartQuery refuses while a background task runs, and works after it ended (GH-146)", { tags: ["regression"] }, async () => {
+    const { s, send } = await setup();
     await bg(send);
     await send(result(), ["running", "idle+working"]);
+    expect(() => s.restartQuery()).toThrow(BackgroundRunningError);
+    expect(s.live()).toBe(true);
+    await send(done("t1", "agent-bg", "stopped"), ["running", "idle+working", "idle"]);
     s.restartQuery();
-    await until(events, () => log(events).at(-1) === "idle");
+    expect(s.live()).toBe(false);
   });
 
   it("releaseQuery refuses while a background task runs", async () => {

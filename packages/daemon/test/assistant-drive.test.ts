@@ -7,6 +7,7 @@ import { ASSISTANT_ORIGIN, type ListResult } from "@claude-ui/protocol";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { ToolError, type DaemonToolCtx } from "../src/daemon-mcp.ts";
+import { BackgroundRunningError } from "../src/engine.ts";
 import type { AccessLevel } from "../src/assistant/access.ts";
 import type { AssistantDeps } from "../src/assistant/deps.ts";
 import { driveTools } from "../src/assistant/drive.ts";
@@ -24,7 +25,7 @@ const NONE = dir("none-app");
 const WT = dir(join("full-app", ".claude", "worktrees", "feature"));
 const ME = "assistant-1";
 
-type FakeSession = { id: string; state: string; mode?: string };
+type FakeSession = { id: string; state: string; mode?: string; works?: boolean };
 function setup(o: { sessions?: Record<string, FakeSession & { cwd: string }>; links?: Record<string, Record<string, unknown>>; mode?: string; sendError?: string } = {}) {
   const levels: Record<string, AccessLevel> = { [FULL]: "full", [STATUS]: "none", [NONE]: "none", [WT]: "full" };
   const levelOf = (cwd: string): AccessLevel => levels[cwd] ?? "none";
@@ -44,8 +45,12 @@ function setup(o: { sessions?: Record<string, FakeSession & { cwd: string }>; li
     isLive: () => true,
     live: () => true,
     untitled: () => false,
+    working: () => !!f.works,
     interrupt: async () => ((calls.interrupt ??= []).push([f.id]), (f.state = "idle")),
-    restartQuery: rec("restartQuery"),
+    restartQuery: (...a: unknown[]) => {
+      if (f.works) throw new BackgroundRunningError();
+      rec("restartQuery")(...a);
+    },
     setModel: async (m: string) => rec("setModel")(m),
     setEffort: async (m: string) => rec("setEffort")(m),
     setPermissionMode: async (m: string) => rec("setPermissionMode")(m),
@@ -208,6 +213,11 @@ describe("management tools", () => {
     expect(r.calls.interrupt).toEqual([["b"]]);
     expect(r.calls.restartQuery).toEqual([[]]);
     expect(calls.interrupt).toEqual([["a"]]);
+  });
+  it("session_close refuses while background work runs (GH-146)", { tags: ["regression"] }, async () => {
+    const { call, calls } = setup({ sessions: { b: { id: "b", cwd: FULL, state: "idle", works: true } } });
+    await expect(call("session_close", { sessionId: "b" })).rejects.toThrow(/^Not closed: Background work/);
+    expect(calls.restartQuery).toBeUndefined();
   });
   it("configure sets what is given; rewind and rename and archive and fork reach the session or its Engine", async () => {
     const { call, calls, owner, links } = setup({ sessions: target("a", FULL) });

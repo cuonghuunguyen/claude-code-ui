@@ -7,6 +7,7 @@ import { z } from "zod";
 import { ASSISTANT_ORIGIN, EFFORTS, ENGINES, type Effort, type PermissionMode } from "@claude-ui/protocol";
 import { AGENT_COMMAND_REFUSAL, matchAutoModeCommand } from "../auto-mode-commands.ts";
 import { ToolError } from "../daemon-mcp.ts";
+import { BackgroundRunningError } from "../engine.ts";
 import { workerMode } from "../orchestration.ts";
 import type { Session } from "../session.ts";
 import { BATCH, eachItem, exactlyOne } from "./batch.ts";
@@ -249,7 +250,7 @@ export const driveTools: AssistantToolSet = (deps, access) => {
     },
     {
       name: "session_close",
-      description: "Close the CLI process of a session of a project you have access to (a running turn is interrupted first). The transcript stays; session_send resumes it.",
+      description: "Close the CLI process of a session of a project you have access to (a running turn is interrupted first). The transcript stays; session_send resumes it. Refused while an idle session runs background work; a running turn is interrupted first, which also stops its background subagents.",
       shape: { sessionId: id },
       permission: "allow",
       run: async (_ctx, a: { sessionId: string }) => {
@@ -257,8 +258,14 @@ export const driveTools: AssistantToolSet = (deps, access) => {
         if (busy(s)) {
           await s.interrupt();
           if (!(await settled(s))) throw new ToolError(`Session ${s.id} did not stop within ${STOP_WAIT_MS / 1000} s; try again.`);
+          // A foreground run the interrupt ended may still count as work: Stop on the idle session drops it (claude-engine.ts resetWorking).
+          if (s.working()) await s.interrupt();
         }
-        if (s.live()) s.restartQuery();
+        try {
+          if (s.live()) s.restartQuery();
+        } catch (e) {
+          throw e instanceof BackgroundRunningError ? new ToolError(`Not closed: ${e.message}`) : e;
+        }
         changed();
         return { closed: true };
       },

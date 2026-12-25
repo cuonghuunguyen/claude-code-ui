@@ -343,7 +343,7 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "assistant.access"; sessionId: string; requestId: string; approve: boolean; /** A card with items (GH-1288): the ids of the approved rows (absent with approve: all rows). */ items?: string[] }
   /** Assistant watch (docs/spec.md "Assistant: watch"): the user stops watches of the Assistant session `sessionId`; `sessionIds` absent = every session it watches. Same path as the `unwatch` tool (link cleared, queued events dropped); ids it does not watch are skipped. Reply AssistantUnwatchResult; broadcasts `sessions.changed` when one changed. Errors bad_request, not_found. */
   | { type: "assistant.unwatch"; sessionId: string; sessionIds?: string[] }
-  /** Web app Close worker (docs/spec.md "Orchestration"): as `worker_close` for the worker's own coordinator. Reply `{}`; errors not_worker, unknown_worker, unknown_session, held_elsewhere, stop_timeout, has_workers. */
+  /** Web app Close worker (docs/spec.md "Orchestration"): as `worker_close` for the worker's own coordinator. Reply `{}`; errors not_worker, unknown_worker, unknown_session, held_elsewhere, stop_timeout, has_workers, background_running. */
   | { type: "worker.close"; sessionId: string }
   /** /btw (docs/spec.md "Aside"): forks the session into an Aside and sends `text` there. Reply AsideOpenResult; errors bad_prompt, unknown_session, aside_unavailable, aside_failed. */
   | { type: "aside.open"; sessionId: string; text: string }
@@ -367,7 +367,7 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "aside.keep"; sessionId: string }
   /** A Hub keeps a worker open (worker_keep_open): `keepOpen` true keeps the CLI after each turn. Reply `{}`; errors not_worker. */
   | { type: "worker.keepOpen"; sessionId: string; keepOpen: boolean }
-  /** Web app Remove worker: as `worker_remove` (session and transcript deleted, link dropped, worktree kept). Reply `{}`; errors not_worker, unknown_worker, held_elsewhere, session_running, has_workers, delete_failed. Broadcasts `sessions.changed`. */
+  /** Web app Remove worker: as `worker_remove` (session and transcript deleted, link dropped, worktree kept). Reply `{}`; errors not_worker, unknown_worker, held_elsewhere, session_running, has_workers, background_running, delete_failed. Broadcasts `sessions.changed`. */
   | { type: "worker.remove"; sessionId: string }
   /** Without `path`: the allowlisted roots (of `side`). */
   | { type: "fs.list"; path?: string }
@@ -606,7 +606,7 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "plugins.update"; cwd: string; engine?: Engine; pluginId: string; scope: PluginScope }
   /** `reloadPlugins()` in every live query; reply ReloadResult. */
   | { type: "plugins.reload"; cwd: string; engine?: Engine }
-  /** Closes the session's live query; its next prompt resumes the transcript in a new CLI. */
+  /** Closes the session's live query; its next prompt resumes the transcript in a new CLI. Error `background_running` while background work of the session runs. */
   | { type: "plugins.restart"; cwd: string; engine?: Engine; sessionId: string }
   /** Reply MarketplacesResult. */
   | { type: "marketplace.list"; cwd: string; engine?: Engine }

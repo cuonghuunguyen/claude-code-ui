@@ -241,13 +241,18 @@
   const restart = async (ids: string[]) => {
     clear();
     failedReload = undefined;
-    try {
-      for (const id of ids) await request({ type: "plugins.restart", cwd, sessionId: id });
-      onRestarted(ids);
-      onClose();
-    } catch (e) {
-      error = (e as Error).message;
-    }
+    const done: string[] = [];
+    let failed: string | undefined;
+    for (const id of ids)
+      try {
+        await request({ type: "plugins.restart", cwd, sessionId: id });
+        done.push(id);
+      } catch (e) {
+        failed ??= (e as Error).message;
+      }
+    if (done.length) onRestarted(done);
+    if (failed) error = failed;
+    else onClose();
   };
   const retryReload = async () => {
     const was = failedReload;
