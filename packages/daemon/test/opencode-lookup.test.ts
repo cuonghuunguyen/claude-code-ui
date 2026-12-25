@@ -20,6 +20,11 @@ describe("OpenCode lookup (GH-716)", () => {
     expect(lookup({ PATH }, { ...linux, wsl, exists: files(...present) })).toEqual(expected);
   });
 
+  it("lookup of another name (codex) finds it on PATH and never takes the OpenCode installer's folder", () => {
+    expect(lookup({ PATH }, { ...linux, name: "codex", exists: files("/usr/bin/codex") })).toEqual({ cmd: ["/usr/bin/codex"] });
+    expect(lookup({ PATH }, { ...linux, name: "codex", exists: files("/home/alice/.opencode/bin/codex") })).toEqual({});
+  });
+
   it("status names the Windows OpenCode and the fix when only that one is found", async () => {
     const server = createOpenCodeServer({ path: () => "", env: () => ({ PATH }), lookup: { ...linux, wsl: true, exists: files(WIN_SHIM) } });
     const s = await server.status();

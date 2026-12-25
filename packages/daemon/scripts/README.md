@@ -66,6 +66,8 @@ npm run codex-mock -w @claude-ui/daemon -- --home <dir>/codex --port 8899
 CODEX_HOME=<dir>/codex codex exec "mock: say hello"
 ```
 
+The daemon tests do not run Codex: `test/fixtures/codex/fake-codex-bin.mjs` plays `--version` and `app-server`. It answers `initialize` and `thread/start` with the results of `rec-plain.jsonl` (matched by method, with a fresh thread id and the request's `cwd`); `thread/delete`, which no recording holds, with `{}`.
+
 ## Hand-written parent turns
 
 `hand-inline-call` (`protocol/test/fixtures/hand-inline-call.jsonl`, `turn-hand-inline-call.json` of both OpenCode versions) is not cut from a recording: it is the parent turn of an inline task, one running call of the daemon's `inline_task` tool that the Stop ends (the real call needs the daemon's MCP server, which the recorders do not run). Its head and tail (the user message, the init line and session id of Claude, the interrupt) are taken from `rec-interrupt`, so the user text of the OpenCode 1 file is that recording's prompt; the call is what is hand-written. The inline run it starts is the `rec-inline` recording.
