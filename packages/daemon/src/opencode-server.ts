@@ -70,7 +70,7 @@ export const olderThan = (a: number[], b: number[]) => (a.find((n, i) => n !== b
 /** A Windows drive mounted in WSL: a binary there is a Windows one (interop), and its `serve` listens on the Windows loopback, which the distro cannot reach. */
 const WINDOWS_MOUNT = /^\/mnt\/[a-z]\//i;
 
-export type LookupOpts = { platform?: NodeJS.Platform; wsl?: boolean; home?: string; exists?: (file: string) => boolean };
+export type LookupOpts = { /** The binary's name (default `opencode`; Codex uses this lookup too). */ name?: string; platform?: NodeJS.Platform; wsl?: boolean; home?: string; exists?: (file: string) => boolean };
 /**
  * The binary to run when no path is set: `opencode` on PATH (on Windows `opencode.exe`, else `opencode.cmd`, run through cmd.exe, see invocation),
  * else the official installer's `~/.opencode/bin/opencode` (the installer puts that folder on PATH in a shell rc file the daemon may not read).
@@ -82,9 +82,10 @@ export function lookup(env: NodeJS.ProcessEnv, o: LookupOpts = {}): { cmd?: stri
   const win = platform === "win32";
   const path = win ? win32 : posix;
   const wsl = o.wsl ?? (platform === "linux" && (!!env.WSL_DISTRO_NAME || /microsoft/i.test(release())));
+  const binary = o.name ?? "opencode";
   let windows: string | undefined;
   for (const dir of (env.PATH ?? env.Path ?? "").split(path.delimiter).filter(Boolean))
-    for (const name of win ? ["opencode.exe", "opencode.cmd"] : ["opencode"]) {
+    for (const name of win ? [`${binary}.exe`, `${binary}.cmd`] : [binary]) {
       const file = path.join(dir, name);
       if (!exists(file)) continue;
       if (wsl && WINDOWS_MOUNT.test(file)) {
@@ -94,7 +95,7 @@ export function lookup(env: NodeJS.ProcessEnv, o: LookupOpts = {}): { cmd?: stri
       return { cmd: [file] };
     }
   const home = o.home ?? (env.HOME || homedir());
-  if (!win && home) {
+  if (binary === "opencode" && !win && home) {
     const file = posix.join(home, ".opencode", "bin", "opencode");
     if (exists(file)) return { cmd: [file] };
   }
