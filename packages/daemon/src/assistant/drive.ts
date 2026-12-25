@@ -250,7 +250,7 @@ export const driveTools: AssistantToolSet = (deps, access) => {
     },
     {
       name: "session_close",
-      description: "Close the CLI process of a session of a project you have access to (a running turn is interrupted first). The transcript stays; session_send resumes it. Refused while background work runs in it.",
+      description: "Close the CLI process of a session of a project you have access to (a running turn is interrupted first). The transcript stays; session_send resumes it. Refused while an idle session runs background work; a running turn is interrupted first, which also stops its background subagents.",
       shape: { sessionId: id },
       permission: "allow",
       run: async (_ctx, a: { sessionId: string }) => {

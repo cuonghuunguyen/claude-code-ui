@@ -216,7 +216,7 @@ describe("management tools", () => {
   });
   it("session_close refuses while background work runs (GH-146)", { tags: ["regression"] }, async () => {
     const { call, calls } = setup({ sessions: { b: { id: "b", cwd: FULL, state: "idle", works: true } } });
-    await expect(call("session_close", { sessionId: "b" })).rejects.toThrow(/Background work/);
+    await expect(call("session_close", { sessionId: "b" })).rejects.toThrow(/^Not closed: Background work/);
     expect(calls.restartQuery).toBeUndefined();
   });
   it("configure sets what is given; rewind and rename and archive and fork reach the session or its Engine", async () => {

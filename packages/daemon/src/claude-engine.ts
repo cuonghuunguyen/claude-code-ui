@@ -800,7 +800,8 @@ export class ClaudeSession implements EngineSession {
     if (!this.session.isLive()) throw new Error(`session ${this.id} is not live (${this.session.currentState()})`);
     if (this.session.currentState() !== "idle") throw new Error("session is running: interrupt the turn first");
     // Not releaseQuery's whole check: a transcript sync runs after every turn end, and an external turn or a moved shell command survives the drop.
-    if (this.busy() || this.bashRun) throw new BackgroundRunningError();
+    if (this.tasks.size || this.cliTurn || this.bashRun) throw new BackgroundRunningError();
+    if (this.busy()) throw new Error("session is busy: try again when its current step ends");
     this.dropQuery();
   }
 

@@ -438,7 +438,11 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     if (msg.type === "session.setPermissionMode" && settings.get(s.id)?.readOnly) {
       saveSettings(() => settings.set(s.id, { readOnly: undefined }, ["readOnly"]));
       // The running CLI has no editing tools: replaced now, or once its turn and background work end (GH-146).
-      if (!s.releaseQuery()) s.staleLogin = true;
+      try {
+        if (s.live()) s.restartQuery();
+      } catch {
+        s.staleLogin = true;
+      }
     }
     return r.reply({ session: s.info() });
   };
