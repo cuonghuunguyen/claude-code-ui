@@ -2271,6 +2271,11 @@ describe("idle close: holds and background follows", () => {
       await sessionsChanged({ type: "sessions.changed" }); await settleDom();
       await act(async () => {});
       expect(subscribes().filter((m) => m.sessionId === running.id)).toHaveLength(2);
+      // A Side that attached again names what to subscribe again (GH-1342).
+      const shownBefore = subscribes().filter((m) => m.sessionId === session.id).length;
+      await sessionsChanged({ type: "sessions.changed", resubscribe: [session.id] }); await settleDom();
+      await act(async () => {});
+      expect(subscribes().filter((m) => m.sessionId === session.id)).toHaveLength(shownBefore + 1);
     } finally {
       sent.length = 0;
       restore();

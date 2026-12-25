@@ -941,6 +941,8 @@ export function createSides(opts: {
         const raw = (e as Error).message;
         const message = (raw.startsWith(s.label) ? raw : `${s.label}: ${raw}`) + fallbackNote(s);
         delete s.phase;
+        // A dropped container that does not run: the next poll that lists it starts it again (GH-1340).
+        if (s.lost && isDocker(s.id)) (delete s.lost, autoTried.delete(s.id));
         Object.assign(s, { state: "error", message, proc: undefined });
         changed();
         throw new Error(message);
@@ -1212,6 +1214,8 @@ export function createSides(opts: {
           let diff = opts.dockerState?.() !== before;
           const ids = new Set(found.map((t) => t.id));
           listed = ids;
+          // A container that is gone may start again when it is listed again (GH-1340).
+          for (const id of autoTried) if (isDocker(id) && !ids.has(id)) autoTried.delete(id);
           for (const t of found)
             if (!sides.has(t.id)) {
               sides.set(t.id, { ...t, state: "off", conns: new Map(), gits: new Map() });
@@ -1461,6 +1465,8 @@ export function createRouter(opts: {
   const forwarded = new Map<string, Map<string, string>>();
   /** session.create requests forwarded to a side (`<side>\0<reqId>`), until its answer: a reply calls `onCreated`. */
   const creates = new Map<string, Extract<ClientMessage, { type: "session.create" }>>();
+  /** Sessions this connection subscribed on a Side (session ID -> side): their feed ends with the Side's pipe, so a new attach names them (GH-1342). */
+  const followed = new Map<string, string>();
   const { noteRequest, requestSide, forgetRequest } = sides;
   /**
    * A side owns a session ID only when it was told so by a reply to a request it was sent (or by its own /clear heir): never an
@@ -1536,6 +1542,11 @@ export function createRouter(opts: {
     if (m.type === "settings_changed") return sides.setRecords(id, m.settings);
     // A side deletes its own sessions from the list only.
     if (m.type === "sessions.changed" && m.deleted !== undefined && sides.sessionSide.get(m.deleted) !== id) return send({ type: "sessions.changed" });
+    // Its `resubscribe` may name its own sessions only.
+    if (m.type === "sessions.changed" && m.resubscribe !== undefined) {
+      const own = Array.isArray(m.resubscribe) ? m.resubscribe.filter((sid) => sides.sessionSide.get(sid) === id) : [];
+      return send({ ...m, resubscribe: own.length ? own : undefined });
+    }
     send(m);
   };
   const router: Router = {
@@ -1553,7 +1564,8 @@ export function createRouter(opts: {
         if (r.type === "reply") sides.setRecords(id, (r.result as SettingsResult).settings);
       })().catch((e) => console.error(`side ${id}: settings sync failed: ${(e as Error).message}`));
       // Its projects and sessions join the list.
-      send({ type: "sessions.changed" });
+      const resubscribe = [...followed].filter(([, side]) => side === id).map(([sid]) => sid);
+      send({ type: "sessions.changed", ...(resubscribe.length && { resubscribe }) });
     },
     detach(id) {
       if (!conns.delete(id)) return;
@@ -1585,6 +1597,8 @@ export function createRouter(opts: {
     });
   const call = (id: string, msg: ClientMessage) => (id === LOCAL_SIDE ? opts.localCall(msg) : sideCall(id, msg));
   const forward = (id: string, msg: ClientMessage) => {
+    if (msg.type === "session.subscribe") followed.set(msg.sessionId, id);
+    else if (msg.type === "session.unsubscribe") followed.delete(msg.sessionId);
     const c = conns.get(id);
     if (!c) return send({ type: "error", reqId: msg.reqId, code: "side_not_ready", message: `${sides.list().find((s) => s.id === id)?.label ?? id} is not running. Open it in the project picker to start it.` });
     forwarded.get(id)?.set(msg.reqId, msg.type);
@@ -1627,6 +1641,8 @@ export function createRouter(opts: {
       return ids ? ids.has(sid) : opts.isLocalSession(sid);
     };
     const valid = answers.filter((x): x is readonly [string, Extract<ServerMessage, { type: "reply" }>] => x[1].type === "reply" && Array.isArray((x[1].result as ListLike | null)?.sessions));
+    // Rows without a string id are dropped: a Side's answer is not trusted (GH-331).
+    for (const [, a] of valid) (a.result as ListLike).sessions = (a.result as ListLike).sessions.filter((s: unknown) => typeof (s as { id?: unknown } | null)?.id === "string");
     const listedBy = new Map<string, string[]>();
     for (const [id, a] of valid) for (const sid of new Set((a.result as ListLike).sessions.map((s) => s.id))) if (!localIds.has(sid) && !sides.sessionSide.has(sid)) listedBy.set(sid, [...(listedBy.get(sid) ?? []), id]);
     // A local ID is never contested (a shared ~/.claude): each side's row is left out as a clash below (GH-328).

@@ -445,3 +445,14 @@ describe("catch-up after a reconnect (GH-1192)", () => {
     expect(t.follow.syncing("a")).toBe(false);
   });
 });
+
+describe("a Side attached again", { tags: ["regression"] }, () => {
+  it("resubscribe asks again for shown Sessions (hold) and background views, from the view's seq (GH-1342)", async () => {
+    const t = setup();
+    for (const id of ["a", "b"]) t.follow.seed(id, view({ lastSeq: 5, logEpoch: "e1" }));
+    t.shown.set("a", "hash");
+    t.follow.resubscribe(["a", "b", "c"]);
+    await flush();
+    expect(t.fake.subs().map((c) => [c.msg.sessionId, c.msg.sinceSeq, !!c.msg.background])).toEqual([["a", 5, false], ["b", 5, true]]);
+  });
+});

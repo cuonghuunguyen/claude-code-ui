@@ -266,6 +266,11 @@ export function createSessionFollow(host: FollowHost) {
     notify();
   };
 
+  /** One worker of the background queue; stops when the connection changed. */
+  async function runBackground(queue: string[], at: number) {
+    for (let id = queue.shift(); id !== undefined && at === gen; id = queue.shift()) if (views[id] && intent.get(id) !== "hold") await subscribe(id, { background: true }); // opened while it waited: its hold stays
+  }
+
   const follow = {
     /** The current views; always the latest. */
     views: () => views,
@@ -454,9 +459,6 @@ export function createSessionFollow(host: FollowHost) {
         else if (live(id)) background.push(id);
         else follow.drop(id, { unsubscribe: false });
       }
-      const worker = async () => {
-        for (let id = background.shift(); id !== undefined && at === gen; id = background.shift()) if (views[id] && intent.get(id) !== "hold") await subscribe(id, { background: true }); // opened while it waited: its hold stays
-      };
       // Bounded wait: a request that never settles must not keep the background views and the repos from loading.
       let timer: ReturnType<typeof setTimeout>;
       const cap = new Promise<void>((r) => (timer = setTimeout(r, RESYNC_SETTLE_MS)));
@@ -465,8 +467,20 @@ export function createSessionFollow(host: FollowHost) {
         if (at !== gen) return;
         synced = true;
         notify();
-        for (let i = 0; i < RESUBSCRIBE_CONCURRENCY; i++) void worker();
+        for (let i = 0; i < RESUBSCRIBE_CONCURRENCY; i++) void runBackground(background, at);
       });
+    },
+    /** A Side attached again: the feeds of these Sessions ended with its pipe. Shown ones at once, background views through the small queue (GH-1342). */
+    resubscribe(ids: readonly string[]): void {
+      const queue: string[] = [];
+      for (const id of ids) {
+        intent.delete(id);
+        failedFollow.delete(id);
+        if (host.shownAs(id) !== undefined) void subscribe(id);
+        else if (views[id]) queue.push(id);
+        else requested.delete(id); // no view: the list follows it again when it is live
+      }
+      for (let i = 0; i < RESUBSCRIBE_CONCURRENCY; i++) void runBackground(queue, gen);
     },
     /** The cache was of another daemon: views and requests are cleared. */
     reset() {
