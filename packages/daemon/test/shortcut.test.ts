@@ -75,13 +75,15 @@ describe("generators", () => {
     const dir = mkdtempSync(join(tmpdir(), "shortcut-sh-"));
     const out = join(dir, "got");
     const shell = join(dir, "it's a shell");
-    writeFileSync(shell, `#!/bin/sh\n[ "$2" = 'claude-ui open' ] && { [ -e ${shQuote(join(dir, "open-ok"))} ]; exit; }\nprintf '%s\\0' "$@" "$CLAUDE_UI_OPEN_RUNNING" > ${shQuote(out)}\n`);
+    writeFileSync(shell, `#!/bin/sh\n[ "$2" = 'claude-ui open || exit 3' ] && { [ -e ${shQuote(join(dir, "open-ok"))} ]; exit; }\nprintf '%s\\0' "$@" "$CLAUDE_UI_OPEN_RUNNING" > ${shQuote(out)}\n`);
     chmodSync(shell, 0o755);
     /** The argv of an Exec line: the string value's escapes, then the quoting, then %%. */
     const argv = (entry: string) => {
       const value = /^Exec=(.*)$/m.exec(entry)![1]!.replace(/\\\\/g, "\\");
       return [...value.matchAll(/"((?:\\.|[^"\\])*)"|(\S+)/g)].map((m) => (m[1]?.replace(/\\(.)/g, "$1") ?? m[2]!).replaceAll("%%", "%"));
     };
+    // `|| exit 3`: a shell execs its last command in place and would not give the terminal back to the outer /bin/sh (Ctrl-C lost).
+    expect(desktopEntry("/bin/zsh", "i", "x")).toContain("claude-ui open || exit 3");
     const got = () => readFileSync(out, "utf8").split("\0").slice(0, -1);
     const runners = {
       macos: (command: string) => execFileSync("/bin/sh", ["-c", macApp(shell, command).find((f) => f.path.endsWith("start.command"))!.content]),

@@ -230,7 +230,7 @@ const CHECKS: { [S in keyof Settings]: { [K in keyof Settings[S]]: Check } } = {
     updateCheck: bool("Check for updates"),
     osNotify: bool("Desktop notification on this computer"),
     open: bool("Open browser at start"),
-    command: { valid: (v) => typeof v === "string" && v.length <= 500 && !/[\0-\x1f\x7f]/.test(v), label: "Start command", rule: "one line of at most 500 characters", normalize: (v) => (v as string).trim() },
+    command: { valid: (v) => typeof v === "string" && v.length <= 500 && !/[\0-\x1f\x7f]/.test(v), label: "Start command", rule: "one line of at most 500 characters, without tabs or other control characters", normalize: (v) => (v as string).trim() },
   },
   labels: { projects: labels("Project names and icons"), sides: labels("Machine names and icons") },
   projects: {

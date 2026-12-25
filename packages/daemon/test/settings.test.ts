@@ -358,7 +358,7 @@ it("launcher defaults and validation; a file without launcher loads with default
   expect(DEFAULTS.launcher.command).toBe("");
   expect(s.set({ launcher: { command: "  npx claude-code-ui  " } }).launcher.command).toBe("npx claude-code-ui");
   expect(checkPatch({ launcher: { command: "x".repeat(500) } })).toBeUndefined();
-  for (const command of ["x".repeat(501), "a\nb", "a\rb", "a\0", 5]) expect(checkPatch({ launcher: { command: command as never } })).toBe("Start command must be one line of at most 500 characters");
+  for (const command of ["x".repeat(501), "a\nb", "a\rb", "a\0", 5]) expect(checkPatch({ launcher: { command: command as never } })).toBe("Start command must be one line of at most 500 characters, without tabs or other control characters");
   writeFileSync(f, JSON.stringify({ launcher: { command: "a\nb" } }));
   expect(createSettings({ file: f }).get().launcher.command).toBe("");
 });

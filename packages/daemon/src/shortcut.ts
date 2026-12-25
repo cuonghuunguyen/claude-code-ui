@@ -64,8 +64,9 @@ const desktopArg = (s: string) => `"${s.replace(/["`$\\]/g, "\\$&").replaceAll("
 
 export function desktopEntry(shell: string, icon: string, command = ""): string {
   // A custom command: an outer /bin/sh, so fish or tcsh as the login shell never parse our own quoting.
+  // `|| exit 3`: without it the first shell execs `claude-ui open` in place and never gives the terminal back, so the command after it runs without Ctrl-C and input.
   const exec = command
-    ? `/bin/sh -c ${desktopArg(`${shQuote(shell)} -ilc 'claude-ui open' >/dev/null 2>&1 || { ${posixStart(shell, command)}; }`)}`
+    ? `/bin/sh -c ${desktopArg(`${shQuote(shell)} -ilc 'claude-ui open || exit 3' >/dev/null 2>&1 || { ${posixStart(shell, command)}; }`)}`
     : `${desktopArg(shell)} -ilc "claude-ui open >/dev/null 2>&1 || exec claude-ui"`;
   return `[Desktop Entry]\nType=Application\nName=${NAME}\nComment=Start Claude UI, or open it when it runs\nExec=${exec}\nIcon=${icon}\nTerminal=true\nCategories=Development;\nX-ClaudeUI-Shortcut=${MARK}\n`;
 }
