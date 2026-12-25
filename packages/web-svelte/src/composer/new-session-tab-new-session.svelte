@@ -2,7 +2,7 @@
   // New-session tab (OpenCode empty state): prompt box, model, and the project chip; the first prompt creates the session.
   import { untrack } from "svelte";
   import type { Worktree, ModelInfo, PermissionMode, Engine, EngineCapabilities, SlashCommand, AgentsResult, AgentInfo } from "@claude-ui/protocol";
-  import { ENGINES } from "@claude-ui/protocol";
+  import { WORKER_ENGINES } from "@claude-ui/protocol";
   import type { DialogName } from "@web/commands.ts";
   import type { RequestError } from "@web/client.ts";
   import { NEW_TAB_DRAFT } from "@web/drafts.ts";
@@ -44,8 +44,10 @@
     modes: PermissionMode[];
     /** Flags of the draft's Engine; none = all. */
     caps?: EngineCapabilities;
-    /** The inline OpenCode error's button. */
-    onOpenOpenCodeSettings?: (engine: Engine) => void;
+    /** The inline engine error's button. */
+    onOpenEngineSettings?: (engine: Engine) => void;
+    /** The engines the chooser offers. */
+    engines?: readonly Engine[];
     /** The model picker's footer (OpenCode): link to its providers, and a failed list with Retry. */
     modelFooter?: ModelFooterProps;
     onOpenProject: () => void;
@@ -71,13 +73,13 @@
     onInserted?: () => void;
   }
 
-  let { projects, worktrees = {}, cwd, onCwd, onNewWorktree, worktreeJob, models, draft, onDraft, modes, caps, onOpenOpenCodeSettings, modelFooter, onOpenProject, onNewProject, onCloneRepo, onOpenPath, onUpload, onSearch, onCommands, onAgents, commandsRev, onStart, onDialog, inputRef = $bindable(null), connected = true, insert, onInserted }: Props = $props();
+  let { projects, worktrees = {}, cwd, onCwd, onNewWorktree, worktreeJob, models, draft, onDraft, modes, caps, onOpenEngineSettings, engines = WORKER_ENGINES, modelFooter, onOpenProject, onNewProject, onCloneRepo, onOpenPath, onUpload, onSearch, onCommands, onAgents, commandsRev, onStart, onDialog, inputRef = $bindable(null), connected = true, insert, onInserted }: Props = $props();
 
   type ShownError = Error & { shown?: boolean };
   const engine = $derived(draftEngine(draft));
   const folder = assistantCwd();
   const assistant = $derived(!!cwd && folder.current === cwd);
-  // A failed start of the OpenCode engine shows under the chips with the way to fix it.
+  // A failed start of an engine shows under the chips with the way to fix it.
   // `engine`: the Engine of the failed start (the draft may be switched meanwhile); the settings button opens its group.
   let engineError = $state<{ message: string; engine: Engine }>();
   const start = (c: string, first: FirstMessage) => {
@@ -188,7 +190,7 @@
           <span class="font-medium">{ENGINE_NAME[engine]}</span>
         </SelectTrigger>
         <SelectContent alignItemWithTrigger={false} side="bottom" align="start" class="w-auto min-w-40 p-0.5">
-          {#each ENGINES as e (e)}
+          {#each engines as e (e)}
             <SelectItem value={e} class={ROW} data-testid="engine-{e}">
               <EngineIcon engine={e} />
               {ENGINE_NAME[e]}
@@ -238,9 +240,9 @@
       {#if engineError}
         <div role="alert" class="flex w-full flex-col items-center gap-1 text-center text-destructive text-sm" data-testid="engine-error">
           <p>{engineError.message}</p>
-          {#if onOpenOpenCodeSettings}
-            <Button variant="secondary" size="sm" onclick={() => onOpenOpenCodeSettings(engineError!.engine)} class="max-md:h-11" data-testid="engine-error-settings">
-              {t("app.main.openOpenCodeSettings")}
+          {#if onOpenEngineSettings}
+            <Button variant="secondary" size="sm" onclick={() => onOpenEngineSettings(engineError!.engine)} class="max-md:h-11" data-testid="engine-error-settings">
+              {t("app.main.openEngineSettings", { engine: ENGINE_NAME[engineError!.engine] })}
             </Button>
           {/if}
         </div>

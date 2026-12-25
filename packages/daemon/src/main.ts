@@ -258,7 +258,7 @@ const wslInterop = () => {
   }
 };
 const openExternal = { ...(isWsl && wslInterop() && { winPath: async (p: string) => (await exec("wslpath", ["-w", p])).stdout.trim() }), run: process.env.CLAUDE_UI_OPEN_LOG ? logOpen(process.env.CLAUDE_UI_OPEN_LOG) : spawnOpen, editors: () => detectEditors({ platform: process.platform, env: process.env, exists: existsSync, home: homedir() }) };
-const server = createDaemon({ assistantDir: join(configDir(), "assistant"), daemonId, openExternal, shortcut, addonsDir: configDir(), webRoot, token, roots, push, keepAwake, onRunning: (on) => attachRunning(on), watchSleep: {}, allowBypass, idleCloseMs: idleCloseMinutes * 60_000, holder, ...state, hostnames, sides, update, buildInfo, desktopForcedOff: osNotify === false, attached: !!startedBy, warmUp: true });
+const server = createDaemon({ codex: process.env.CLAUDE_UI_EXPERIMENTAL_CODEX === "1" ? {} : undefined, assistantDir: join(configDir(), "assistant"), daemonId, openExternal, shortcut, addonsDir: configDir(), webRoot, token, roots, push, keepAwake, onRunning: (on) => attachRunning(on), watchSleep: {}, allowBypass, idleCloseMs: idleCloseMinutes * 60_000, holder, ...state, hostnames, sides, update, buildInfo, desktopForcedOff: osNotify === false, attached: !!startedBy, warmUp: true });
 // The attach server (ADR 0009): every POSIX Hub accepts attaching Hubs on a Unix socket (mode 0600, same user). A Hub started by an attach also
 // records its install folder in `.live` (the install sweep keeps it) and ends after its Grace period.
 const attachSock = process.platform === "win32" ? undefined : attachSocketPath(process.env, configDir());

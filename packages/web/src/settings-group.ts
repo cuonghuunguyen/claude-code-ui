@@ -21,6 +21,7 @@ const MOVED: Record<string, string> = {
   account: "engines",
   claude: "engines",
   opencode: "engines",
+  codex: "engines",
   chrome: "engines",
   git: "files",
   history: "files",

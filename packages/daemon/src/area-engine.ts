@@ -7,7 +7,7 @@ import type { Area, Handler, Handlers } from "./dispatch.ts";
 export type EngineAreaContext = Pick<DaemonContext, "engineRequests">;
 
 /** A record, so a new `opencode.*` type in wire.ts is a typecheck error until it is listed. */
-const TYPES: Record<EngineTypes, true> = { "opencode.status": true, "opencode.restart": true, "opencode.providers": true, "opencode.login": true, "opencode.loginFinish": true, "opencode.loginCancel": true, "opencode.logout": true };
+const TYPES: Record<EngineTypes, true> = { "opencode.status": true, "opencode.restart": true, "opencode.providers": true, "opencode.login": true, "opencode.loginFinish": true, "opencode.loginCancel": true, "opencode.logout": true, "codex.status": true };
 
 export function createEngineArea(ctx: EngineAreaContext): Area<EngineTypes> {
   // OpenCode is off (no catalogue registers the type): unknown_type, as for any other type.

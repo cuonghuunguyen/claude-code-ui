@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from "svelte";
-  import { assistantProviderLabel, assistantProvidersOf, DEFAULT_COMMIT_INSTRUCTION, DEFAULT_ENGINE, EFFORTS, jiraIsCloud, LOCAL_SIDE, SESSION_MODES, type ClaudeAccountInfo, type Effort, type Engine, type Label, type ModelInfo, type ProjectOverrides, type Settings, type SettingsResult } from "@claude-ui/protocol";
+  import { assistantProviderLabel, assistantProvidersOf, DEFAULT_COMMIT_INSTRUCTION, DEFAULT_ENGINE, EFFORTS, jiraIsCloud, LOCAL_SIDE, SESSION_MODES, WORKER_ENGINES, type ClaudeAccountInfo, type Effort, type Engine, type Label, type ModelInfo, type ProjectOverrides, type Settings, type SettingsResult } from "@claude-ui/protocol";
   import type { Request } from "@web/client.ts";
   import { ENGINE_NAME } from "@web/engine-name.ts";
   import { setLabels, withLabel } from "@web/labels.ts";
@@ -204,7 +204,7 @@
             {p}
             value={o.engine}
             globalValue={ENGINE_NAME[globalEngine]}
-            options={engines.map((e) => ({ value: e, label: ENGINE_NAME[e] }))}
+            options={[...new Set([...engines, ...(o.engine ? [o.engine] : [])])].map((e) => ({ value: e, label: ENGINE_NAME[e] }))}
             onChange={(v) => ui.save("project-engine", { engine: v as Engine | undefined, model: undefined, effort: undefined })}
           />
         {/snippet}
@@ -291,7 +291,7 @@
               {p}
               value={o.commitMessage?.engine}
               globalValue={ENGINE_NAME[git.commitMessageEngine ?? "claude"]}
-              options={engines.map((e) => ({ value: e, label: ENGINE_NAME[e] }))}
+              options={engines.filter((e) => (WORKER_ENGINES as readonly Engine[]).includes(e)).map((e) => ({ value: e, label: ENGINE_NAME[e] }))}
               onChange={(v) => ui.save("project-commit-engine", { commitMessage: { engine: v as Engine | undefined } })}
             />
           {/snippet}

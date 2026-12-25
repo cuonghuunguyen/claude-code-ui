@@ -1,0 +1,263 @@
+// The Codex app-server of this daemon (docs/spec.md "Codex engine"): one `codex app-server` child on stdio (one JSON message per line),
+// started on first use, started again by the next use after it ended, stopped with the daemon. A killed daemon closes its stdin, so it ends by itself.
+import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { existsSync } from "node:fs";
+import { CODEX_MIN, type CodexStatus } from "@claude-ui/protocol";
+import { invocation, lookup, olderThan, parseVersion } from "./opencode-server.ts";
+
+export type CodexErrorCode = "codex_missing" | "codex_old" | "codex_failed";
+/** A problem the user can act on; `code` goes to the wire as the error code. */
+export class CodexError extends Error {
+  constructor(
+    readonly code: CodexErrorCode,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+const TIMEOUT_MS = 20_000;
+/** A stop: end of stdin, then SIGTERM after this, then SIGKILL after this again. */
+const KILL_AFTER_MS = 2000;
+const STDERR_KEPT = 2048;
+const INSTALL = `"npm install -g @openai/codex"`;
+
+export type CodexServerOptions = {
+  /** Settings `codex.path`: "" = look `codex` up on PATH. */
+  path: () => string;
+  /** Test seam: the argv prefix used while `path()` is "" (replaces the PATH lookup). */
+  command?: string[];
+  /** Test seam: added to the daemon's environment for the child. */
+  env?: NodeJS.ProcessEnv;
+  timeoutMs?: number;
+  /** `clientInfo.version` of `initialize`. */
+  version?: string;
+};
+
+export type CodexServer = {
+  /** Starts the process when needed. Rejects with CodexError. */
+  request<T>(method: string, params: unknown): Promise<T>;
+  running(): boolean;
+  /** Binary and version (`codex --version`), never starts the app-server. */
+  check(): Promise<CodexStatus>;
+  /** Stops the process and forgets the version and the last error (the path changed). */
+  reset(): Promise<void>;
+  /** Stops the process; later requests fail. Ends its stdin before the first await. Never rejects. */
+  close(): Promise<void>;
+};
+
+type Proc = {
+  child: ChildProcess;
+  pending: Map<number, { resolve: (result: unknown) => void; reject: (err: Error) => void }>;
+  nextId: number;
+  stderr: string;
+  /** The handshake is done. */
+  ready: boolean;
+  stopping: boolean;
+  ended: Promise<void>;
+};
+
+export function createCodexServer(o: CodexServerOptions): CodexServer {
+  const timeoutMs = o.timeoutMs ?? TIMEOUT_MS;
+  const env = () => ({ ...process.env, ...o.env });
+  let proc: Proc | undefined;
+  let starting: Promise<Proc> | undefined;
+  /** The running `--version` calls: a stop ends them too. */
+  const probes = new Set<ChildProcess>();
+  /** Bumped by reset() and close(): a start of before is dropped. */
+  let gen = 0;
+  let closed = false;
+  let lastError: string | undefined;
+  let version: string | undefined;
+
+  const stopped = () => new CodexError("codex_failed", "Codex stopped: claude-ui is stopping");
+
+  function argv(): string[] {
+    const path = o.path();
+    if (path) {
+      if (existsSync(path)) return [path];
+      throw new CodexError("codex_missing", `No Codex binary at ${path}. Correct the path in Settings › Engines.`);
+    }
+    if (o.command) return o.command;
+    const found = lookup(env(), { name: "codex" });
+    if (found.cmd) return found.cmd;
+    throw new CodexError(
+      "codex_missing",
+      found.windows
+        ? `Only the Windows Codex was found (${found.windows}); it cannot run for this WSL distro. Install Codex inside the distro with ${INSTALL}, or set its Linux path in Settings › Engines.`
+        : `Codex is not installed or not on PATH. Install it with ${INSTALL}, or set its path in Settings › Engines.`,
+    );
+  }
+
+  /** The binary and its version; throws CodexError. */
+  async function probe(): Promise<{ cmd: string[]; version: string }> {
+    const cmd = argv();
+    const run = invocation(cmd[0]!, [...cmd.slice(1), "--version"]);
+    const out = await new Promise<string>((resolve, reject) => {
+      const child = execFile(run.file, run.args, { env: env(), timeout: timeoutMs, windowsHide: true, windowsVerbatimArguments: run.verbatim }, (err, stdout, stderr) => {
+        probes.delete(child);
+        if (err) reject(new CodexError("codex_failed", `Codex did not start: \`--version\` failed: ${err.message.trim().replace(/\s+/g, " ").slice(0, 300)}`));
+        else resolve(`${stdout}${stderr}`);
+      });
+      probes.add(child);
+    });
+    const parts = parseVersion(out);
+    if (!parts) throw new CodexError("codex_failed", `Codex did not start: \`--version\` printed no version: ${out.trim().slice(0, 200)}`);
+    const text = parts.join(".");
+    if (olderThan(parts, parseVersion(CODEX_MIN)!)) throw new CodexError("codex_old", `Codex ${text} is too old: claude-ui needs ${CODEX_MIN} or newer. Update it with "npm install -g @openai/codex@latest".`);
+    return { cmd, version: text };
+  }
+
+  const send = (p: Proc, msg: object) => {
+    if (p.child.stdin?.writable) p.child.stdin.write(`${JSON.stringify(msg)}\n`);
+  };
+
+  function ask<T>(p: Proc, method: string, params: unknown): Promise<T> {
+    const id = ++p.nextId;
+    return new Promise<T>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        p.pending.delete(id);
+        reject(new CodexError("codex_failed", `Codex did not answer ${method} in ${timeoutMs / 1000} s`));
+      }, timeoutMs);
+      p.pending.set(id, {
+        resolve: (result) => (clearTimeout(timer), resolve(result as T)),
+        reject: (err) => (clearTimeout(timer), reject(err)),
+      });
+      send(p, { id, method, params });
+    });
+  }
+
+  function receive(p: Proc, line: string) {
+    let msg: { id?: number | string; method?: string; result?: unknown; error?: { message?: string } };
+    try {
+      msg = JSON.parse(line);
+    } catch {
+      return;
+    }
+    if (!msg || typeof msg !== "object") return;
+    if (msg.method !== undefined) {
+      // A request of the server must get an answer; notifications are dropped (no turn runs yet).
+      if (msg.id !== undefined) send(p, { id: msg.id, error: { code: -32601, message: "Not supported by this version of claude-ui" } });
+      return;
+    }
+    const waiting = p.pending.get(msg.id as number);
+    if (!waiting) return;
+    p.pending.delete(msg.id as number);
+    if (msg.error) waiting.reject(new CodexError("codex_failed", `Codex refused the request: ${msg.error.message ?? "no reason"}`));
+    else waiting.resolve(msg.result);
+  }
+
+  function launch(cmd: string[]): Proc {
+    const run = invocation(cmd[0]!, [...cmd.slice(1), "app-server"]);
+    const child = spawn(run.file, run.args, { env: env(), stdio: ["pipe", "pipe", "pipe"], windowsHide: true, windowsVerbatimArguments: run.verbatim });
+    let done!: () => void;
+    const p: Proc = { child, pending: new Map(), nextId: 0, stderr: "", ready: false, stopping: false, ended: new Promise<void>((r) => (done = r)) };
+    let over = false;
+    const end = (why?: string) => {
+      if (over) return;
+      over = true;
+      child.stdin?.destroy();
+      const tail = p.stderr.trim().replace(/\s+/g, " ") || why || "no output";
+      const err = new CodexError("codex_failed", `${p.ready ? "Codex stopped" : "Codex did not start"}: ${tail}`);
+      // The exit of a process a stop or a reset dropped is no failure, nor is one a newer process replaced.
+      if (!p.stopping && (!proc || proc === p)) lastError = err.message;
+      if (proc === p) proc = undefined;
+      for (const w of p.pending.values()) w.reject(err);
+      p.pending.clear();
+      done();
+    };
+    // `close` comes after the last stderr; a grandchild that keeps the pipes open must not hold the end back.
+    const how = (code: number | null, signal: string | null) => signal ?? `exit code ${code}`;
+    child.on("close", (code, signal) => end(how(code, signal)));
+    child.on("exit", (code, signal) => {
+      // At once: the next request starts a new process, also before `close`.
+      if (proc === p) proc = undefined;
+      setTimeout(() => end(how(code, signal)), 500).unref();
+    });
+    child.on("error", (err) => end(err.message));
+    // EPIPE of a write to a process that just ended.
+    child.stdin?.on("error", () => {});
+    child.stderr?.setEncoding("utf8").on("data", (d: string) => (p.stderr = (p.stderr + d).slice(-STDERR_KEPT)));
+    let buffer = "";
+    child.stdout?.setEncoding("utf8").on("data", (d: string) => {
+      const lines = (buffer + d).split("\n");
+      buffer = lines.pop()!;
+      for (const line of lines) receive(p, line);
+    });
+    return p;
+  }
+
+  function stop(p: Proc): Promise<void> {
+    p.stopping = true;
+    p.child.stdin?.end();
+    const term = setTimeout(() => p.child.kill("SIGTERM"), KILL_AFTER_MS);
+    const kill = setTimeout(() => p.child.kill("SIGKILL"), 2 * KILL_AFTER_MS);
+    return p.ended.finally(() => (clearTimeout(term), clearTimeout(kill)));
+  }
+
+  async function start(): Promise<Proc> {
+    const g = gen;
+    let p: Proc | undefined;
+    try {
+      const found = await probe();
+      if (g !== gen) return await ensure();
+      p = proc = launch(found.cmd);
+      await ask(p, "initialize", {
+        clientInfo: { name: "claude-ui", title: "claude-ui", version: o.version ?? "dev" },
+        capabilities: { experimentalApi: true, requestAttestation: false, optOutNotificationMethods: ["remoteControl/status/changed"] },
+      });
+      send(p, { method: "initialized" });
+      if (g !== gen) return await ensure();
+      p.ready = true;
+      version = found.version;
+      lastError = undefined;
+      return p;
+    } catch (err) {
+      if (p) void stop(p);
+      // Dropped by a reset: the current binary is tried instead.
+      if (g !== gen) return ensure();
+      lastError = (err as Error).message;
+      throw err;
+    }
+  }
+
+  function ensure(): Promise<Proc> {
+    if (closed) return Promise.reject(stopped());
+    if (proc?.ready) return Promise.resolve(proc);
+    if (starting) return starting;
+    const run: Promise<Proc> = start().finally(() => {
+      if (starting === run) starting = undefined;
+    });
+    return (starting = run);
+  }
+
+  function drop(): Promise<void> {
+    gen++;
+    const p = proc;
+    proc = undefined;
+    starting = undefined;
+    lastError = undefined;
+    version = undefined;
+    for (const child of probes) child.kill();
+    return p ? stop(p) : Promise.resolve();
+  }
+
+  return {
+    request: async <T>(method: string, params: unknown) => ask<T>(await ensure(), method, params),
+    running: () => !!proc?.ready,
+    async check() {
+      const path = o.path() || undefined;
+      const at = path && { path };
+      try {
+        const found = await probe();
+        if (proc?.ready) return { state: "running", version: version!, ...at };
+        return lastError ? { state: "failed", version: found.version, message: lastError, ...at } : { state: "stopped", version: found.version, ...at };
+      } catch (err) {
+        if (!(err instanceof CodexError)) throw err;
+        return { state: err.code === "codex_missing" ? "missing" : err.code === "codex_old" ? "old" : "failed", message: err.message, ...at };
+      }
+    },
+    reset: drop,
+    close: () => ((closed = true), drop()),
+  };
+}

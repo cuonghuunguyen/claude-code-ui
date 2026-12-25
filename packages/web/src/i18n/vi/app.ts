@@ -736,7 +736,7 @@ export default {
   "app.main.projectSearchEmpty": "Không có dự án nào khớp",
   "app.main.engine": "Engine",
   "app.main.engineNamed": "Engine: {name}",
-  "app.main.openOpenCodeSettings": "Mở cài đặt OpenCode",
+  "app.main.openEngineSettings": "Mở cài đặt {engine}",
   "app.main.openProjectEllipsis": "Mở dự án…",
   "app.main.newProjectEllipsis": "Dự án mới…",
   "app.main.cloneRepoEllipsis": "Sao chép kho mã…",

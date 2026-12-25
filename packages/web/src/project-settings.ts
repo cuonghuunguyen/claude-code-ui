@@ -113,3 +113,9 @@ export function jiraOf(all: OverrideMap | undefined, side: string, cwd: string, 
 
 /** A token is saved for the origin of `url`. An older daemon reports only its one global token. */
 export const jiraTokenFor = (r: Pick<SettingsResult, "jiraToken" | "jiraTokens">, url: string) => (r.jiraTokens ? r.jiraTokens.includes(jiraOriginOf(url)) : !!r.jiraToken);
+
+/** `start` on an Engine the daemon offers: a stored choice of one it no longer offers (Codex switched off) falls back, without that Engine's model and effort. `offered` empty (nothing listed yet): unchanged. */
+export function offeredStart(start: { engine: Engine; model: string; effort: Effort }, offered: readonly Engine[]): { engine: Engine; model: string; effort: Effort } {
+  if (!offered.length || offered.includes(start.engine)) return start;
+  return { engine: offered.includes(DEFAULT_ENGINE) ? DEFAULT_ENGINE : offered[0]!, model: "default", effort: "default" };
+}

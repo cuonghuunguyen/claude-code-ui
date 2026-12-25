@@ -17,7 +17,8 @@ export function createProviderKeys(deps: { engineModel: (id: string) => { engine
     /** Resolved at every tool call: a `default` model is asked again, so a changed OpenCode default never keeps the old provider's access. Unknown: no access. */
     resolveProvider: async (id: string): Promise<string | undefined> => {
       const e = explicit(id);
-      if (!e) return undefined;
+      // Codex has no provider keys: asking OpenCode for its default model would start it and grant its provider.
+      if (!e || e.engine === "codex") return undefined;
       if (e.key !== undefined) return (learned.delete(id), e.key);
       const model = await deps.defaultModel().catch(() => undefined);
       const key = model ? assistantProviderKey("opencode", model) : undefined;
