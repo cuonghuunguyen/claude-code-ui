@@ -2,17 +2,6 @@
 
 All notable changes to `claude-code-ui` (npm). Versions follow [Semantic Versioning](https://semver.org/).
 
-## Unreleased
-
-### Changed
-
-- **Desktop app**: built with Electron instead of Tauri, so the UI is the same on macOS, Windows and Linux. The installers are larger (macOS DMG 164 MB, before 55 MB). An app of version 1.11.1 or older does not update to it: uninstall it and install the new one once; settings, projects and sessions stay. The Windows `.msi` is gone, use the `-setup.exe`.
-
-### Fixed
-
-- **Desktop app**: "web app not built" after an update. The daemon read the web app from the installed app's folder, which the update replaces; it now has its own copy, and an update waits until the daemon has ended.
-- **Desktop app**: the daemon ends when the app crashes or is killed. Before, it kept running and the next app connected to that old daemon.
-
 ## 1.11.1 - 2026-12-21
 
 ### Fixed
