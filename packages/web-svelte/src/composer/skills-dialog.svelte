@@ -58,6 +58,7 @@
       shown = n;
       loadError = undefined;
       skills = r.skills;
+      for (const s of r.skills) saves.seen(keyOf(s.name), s.state);
     } catch (e) {
       if (n < shown) return;
       shown = n;
@@ -115,14 +116,12 @@
       const row = r.reply.skills.find((s) => s.name === skill.name);
       if (row) skills = skills.map((s) => (s.name === skill.name ? row : s));
       if (config) notice = r.reply.confirmed ? undefined : t("session.skillsDialog.savedLater");
-      else if (!r.reply.confirmed) saves.note(key, { kind: "warning", text: noticeUnconfirmed() });
+      else if (!r.reply.confirmed) saves.note(key, { kind: "warning", text: noticeUnconfirmed(), wanted });
       return void load();
     }
-    saves.note(key, note);
-    // The save may have arrived all the same (the connection dropped before the reply).
-    void load().then(() => {
-      if (skills.find((s) => s.name === skill.name)?.state === wanted) saves.note(key);
-    });
+    // `load()` drops the note if the save had arrived all the same (the connection dropped before the reply).
+    saves.note(key, note && { ...note, wanted });
+    void load();
   }
 
   const view = $derived(

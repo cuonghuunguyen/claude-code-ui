@@ -99,6 +99,7 @@
       shown = n;
       loadError = undefined;
       servers = r.servers;
+      for (const s of r.servers) saves.seen(keyOf(s.name), s.status !== "disabled");
       const w = r.servers.find((s) => s.name === waiting);
       if (w?.status === "connected") waiting = undefined;
     } catch (e) {
@@ -203,12 +204,9 @@
       success = r.reply?.applied === false ? t("session.mcpDialog.savedLater") : resultText[action](name);
       return void load();
     }
-    saves.note(key, { kind: "error", text });
-    // The save may have arrived all the same (the connection dropped before the reply).
-    void load().then(() => {
-      const s = servers.find((s) => s.name === name);
-      if (s && (s.status !== "disabled") === on) saves.note(key);
-    });
+    // `load()` drops the note if the save had arrived all the same (the connection dropped before the reply).
+    saves.note(key, { kind: "error", text, wanted: on });
+    void load();
   }
   const run: Record<McpAction, (name: string) => unknown> = {
     reconnect: (n) => act(n, "reconnect", () => named("mcp.reconnect", n), resultText.reconnect(n)),

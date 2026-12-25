@@ -1,5 +1,6 @@
 // Switches that change at the click and save in the background (the MCP, skills and plugins dialogs).
-export type RowNote = { kind: "error" | "warning"; text: string };
+/** `wanted`: the value of the failed or unconfirmed save; the note goes when a list shows it. */
+export type RowNote = { kind: "error" | "warning"; text: string; wanted?: unknown };
 export type SaveResult<R> = { ok: true; reply: R } | { ok: false; error: Error };
 type Job<V, R> = { value: V; save: () => Promise<R>; done: (value: V, r: SaveResult<R>) => void };
 
@@ -14,6 +15,11 @@ export function createSwitchSaves<V, R>() {
     if (n) m.set(key, n);
     else m.delete(key);
     notes = m;
+  };
+  /** A list shows this value for the row: the save had arrived after all. */
+  const seen = (key: string, value: unknown) => {
+    const n = notes.get(key);
+    if (n && n.wanted === value) note(key);
   };
   async function set(key: string, job: Job<V, R>) {
     last.set(key, job);
@@ -42,6 +48,7 @@ export function createSwitchSaves<V, R>() {
   return {
     set,
     note,
+    seen,
     clearNotes: () => (notes = new Map()),
     get wanted() {
       return wanted;

@@ -445,3 +445,30 @@ it("with OpenCode flags the dialog has no marketplaces tab, no switch, and an in
   expect(q("banner-error")).not.toBeNull();
   expect(input.value).toBe("dup");
 });
+
+it("two saves whose replies are lost: the note goes once a list shows the change", async () => {
+  const h = held();
+  const list = h.handlers["plugins.list"]!;
+  const lists: (() => void)[] = [];
+  let hold = false;
+  await render({ ...h.handlers, "plugins.list": (m) => (hold ? new Promise((r) => lists.push(() => r(list(m)))) : list(m)) });
+  await click(all("plugin-switch")[0]);
+  await click(all("plugin-switch")[1]);
+  hold = true;
+  // Saved on disk, reply lost: the list shows the wanted values afterwards.
+  await h.saves[0]!.fail("Connection lost");
+  await h.saves[1]!.fail("Connection lost");
+  h.saves[0]!.ok(); h.saves[1]!.ok();
+  for (const l of lists) { l(); await settle(); }
+  expect(checked()).toEqual(["false", "true"]);
+  expect(all("switch-note").map((n) => trim(n.textContent))).toEqual([]);
+});
+
+it("one plugin in two scopes: one save at a time, because the request names no scope", async () => {
+  const h = held();
+  const list = h.handlers["plugins.list"]!;
+  await render({ ...h.handlers, "plugins.list": (m) => { const l = list(m) as any; return { ...l, installed: [l.installed[0], { ...l.installed[0], scope: "local" }] }; } });
+  await click(all("plugin-switch")[0]);
+  await click(all("plugin-switch")[1]);
+  expect(h.saves.length).toBe(1);
+});

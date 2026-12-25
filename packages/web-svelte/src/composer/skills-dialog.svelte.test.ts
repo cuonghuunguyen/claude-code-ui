@@ -210,3 +210,11 @@ it("with OpenCode flags the state button cycles On, Ask, Off and no token count 
   await click(d.state("/denied: Off"));
   expect(d.calls.filter((c) => c.type === "skills.setState").at(-1)).toMatchObject({ name: "denied", state: "on" });
 });
+
+it("an unconfirmed note goes when the list shows the new state", async () => {
+  let saved = SKILLS;
+  const d = await render({ "skills.list": () => ({ skills: saved }), "skills.setState": () => { saved = SKILLS.map((s) => (s.name === "probe" ? { ...s, state: "name-only" } : s)); return { skills: SKILLS, confirmed: false }; } });
+  await click(d.state("/probe: On"));
+  expect(d.state("/probe: Name only")).toBeTruthy();
+  expect(note()).toBeUndefined();
+});

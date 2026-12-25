@@ -105,6 +105,7 @@
       const r = await request<PluginsListResult>({ type: "plugins.list", cwd, ...eng });
       if (n !== sent) return;
       installed = r.installed;
+      for (const p of r.installed) saves.seen(keyOf(p), p.enabled);
       available = r.available;
       marketplaces = r.marketplaces;
       loadError = undefined;
@@ -226,11 +227,9 @@
       // `load()` drops the answer of an older list request.
       return void load();
     }
-    saves.note(key, { kind: "error", text });
-    // The save may have arrived all the same (the connection dropped before the reply).
-    void load().then(() => {
-      if (installed.find((x) => rowId(x) === rowId(p))?.enabled === enabled) saves.note(key);
-    });
+    // `load()` drops the note if the save had arrived all the same (the connection dropped before the reply).
+    saves.note(key, { kind: "error", text, wanted: enabled });
+    void load();
   }
   const uninstall = (p: InstalledPlugin) => pend(p.id, "uninstalling", { type: "plugins.uninstall", cwd, ...eng, pluginId: p.id, scope: p.scope });
 
@@ -419,6 +418,8 @@
           {@const pend = pendingOf(p.id)}
           {@const saving = saves.wanted.has(keyOf(p))}
           {@const note = saves.notes.get(keyOf(p))}
+          <!-- A save names no scope: the other row of the same plugin waits for it. -->
+          {@const otherSaving = !saving && view.some((x) => x.id === p.id && saves.wanted.has(keyOf(x)))}
           <li class="rounded-md hover:bg-secondary/50" data-testid="plugin-installed">
             <div class="flex min-h-11 items-start gap-3 px-3 py-2">
             <div class="flex min-w-0 flex-1 flex-col gap-1">
@@ -447,10 +448,10 @@
                 </span>
               {/if}
               {#if !gaps.pluginSwitch}
-                <Switch on={p.enabled} label={t("session.pluginsDialog.enable", { name: p.id })} held={working || !!pend} {saving} onToggle={(on) => setEnabled(p, on)} />
+                <Switch on={p.enabled} label={t("session.pluginsDialog.enable", { name: p.id })} held={working || !!pend || otherSaving} {saving} onToggle={(on) => setEnabled(p, on)} />
               {/if}
               {#if p.updatable}
-                <IconButton label={updating === p.id ? t("session.pluginsDialog.updatingShort") : t("session.pluginsDialog.update")} title={updating === p.id ? t("session.pluginsDialog.updatingShort") : t("session.pluginsDialog.updateTitle")} disabled={working || saving} onClick={() => void update(p)}>
+                <IconButton label={updating === p.id ? t("session.pluginsDialog.updatingShort") : t("session.pluginsDialog.update")} title={updating === p.id ? t("session.pluginsDialog.updatingShort") : t("session.pluginsDialog.updateTitle")} disabled={working || saving || otherSaving} onClick={() => void update(p)}>
                   <RefreshCwIcon class={cn(updating === p.id && "motion-safe:animate-spin")} />
                 </IconButton>
               {/if}
@@ -458,7 +459,7 @@
                 <IconButton
                   label={pend === "uninstalling" ? t("session.pluginsDialog.uninstalling") : t("session.pluginsDialog.uninstallLabel", { name: p.id })}
                   title={pend === "uninstalling" ? t("session.pluginsDialog.uninstalling") : t("session.pluginsDialog.uninstall")}
-                  disabled={working || !!pend || saving}
+                  disabled={working || !!pend || saving || otherSaving}
                   onClick={() => (config && p.scope === "user" ? (confirmUninstall = p) : void uninstall(p))}
                 >
                   <Trash2Icon />
