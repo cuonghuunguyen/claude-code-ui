@@ -13,6 +13,8 @@ const ask = (params: object) => ({ method: "item/commandExecution/requestApprova
 const askFile = (params: object = {}) => ({ method: "item/fileChange/requestApproval", params: { itemId: "f1", ...params } });
 const change = (changes: object[], threadId?: string) => started({ type: "fileChange", id: "f1", changes }, threadId);
 const terminal = (threadId?: string) => started({ type: "commandExecution", id: "t1", source: "unifiedExecStartup", command: "/bin/zsh -lc 'bash --norc'" }, threadId);
+const childDone = note("turn/completed", { threadId: CHILD, turn: { id: "child-turn", status: "completed", items: [], error: null } });
+const mcp = (meta: object, threadId?: string) => ({ method: "mcpServer/elicitation/request", params: { ...(threadId && { threadId }), serverName: "probe", mode: "form", message: "Allow?", _meta: { codex_approval_kind: "mcp_tool_call", tool_name: "hello", ...meta } } });
 const zsh = (s: string) => `/bin/zsh -lc '${s}'`;
 const add = (path: string, diff = "hello\n") => ({ path, kind: { type: "add" }, diff });
 const TYPED = "write_stdin --session-id 7 'touch ../x\n'";
@@ -27,6 +29,9 @@ describe("a Codex card shows what runs", () => {
     ["a subagent's file change", [spawned, childTurn, change([add("/p/child.txt")], CHILD), askFile({ threadId: CHILD })], { tool: "Write", input: { file_path: "/p/child.txt", content: "hello\n" }, title: "A subagent asks" }],
     ["a move", [change([{ path: "/p/old", kind: { type: "update", move_path: "/p/new" }, diff: "@@ -1 +1 @@\n-1\n+2\n\n\nMoved to: /p/new" }]), askFile()], { tool: "ApplyPatch", input: { command: "*** Move: /p/old -> /p/new\n@@ -1 +1 @@\n-1\n+2\n" }, title: "Move /p/old to /p/new" }],
     ["several files", [change([add("/p/a", "A\n"), { path: "/p/b", kind: { type: "delete" }, diff: "B\n" }]), askFile()], { tool: "ApplyPatch", input: { command: "*** Add: /p/a\nA\n\n*** Delete: /p/b\nB\n" }, title: "Codex asks to change 2 files: /p/a, /p/b" }],
+    ["several hunks of one file", [change([{ path: "/p/a", kind: { type: "update" }, diff: "@@ -1 +1 @@\n-1\n+2\n@@ -9 +9 @@\n-8\n+9\n" }]), askFile()], { tool: "ApplyPatch", input: { command: "*** Update: /p/a\n@@ -1 +1 @@\n-1\n+2\n@@ -9 +9 @@\n-8\n+9\n" } }],
+    ["extra permissions", [ask({ command: "x", additionalPermissions: { fileSystem: { write: ["/etc"] } } })], { tool: "Bash", input: { command: "x" }, title: 'Also allows: {"fileSystem":{"write":["/etc"]}}' }],
+    ["network access", [ask({ command: "x", networkApprovalContext: { host: "example.com" } })], { tool: "Bash", input: { command: "x" }, title: 'Network access: {"host":"example.com"}' }],
   ])("%s", async (_name, lines, want) => {
     const d = await boot({ script: script(lines as never) });
     const id = await d.session();
@@ -42,14 +47,23 @@ describe("a Codex card shows what runs", () => {
     ["write access to a folder", askFile({ grantRoot: "/p" })],
     ["a command it does not send", ask({ itemId: "none" })],
     ["a kind of approval it does not know", ask({ command: "x", kind: "somethingNew" })],
+    ["an MCP call without its arguments", mcp({})],
   ])("what it cannot show it declines, with a notice: %s", async (_name, line) => {
     const d = await boot({ script: script([...(("grantRoot" in line.params ? [change([add("/p/a")])] : []) as never[]), line]) });
     const id = await d.session();
     await d.prompt(id);
     await d.idle(id);
-    expect(d.answers()).toEqual([{ decision: "decline" }]);
+    expect(d.answers()).toEqual([line.method.startsWith("mcp") ? { action: "decline", content: null, _meta: null } : { decision: "decline" }]);
     expect(d.events(id).filter((p) => p.type === "permission_request")).toEqual([]);
     expect(d.parts(id).some((p) => p.type === "notice")).toBe(true);
+  });
+
+  it("an MCP call of a subagent is asked in bypass mode; the session's own is not", async () => {
+    const d = await boot({ script: script([spawned, childTurn, mcp({ tool_params: { who: "own" } }), mcp({ tool_params: { who: "child" } }, CHILD)], { open: true }), allowBypass: true });
+    const id = await d.session("bypassPermissions");
+    await d.prompt(id);
+    expect(await d.card(id)).toMatchObject({ tool: "mcp__probe__hello", input: { who: "child" }, title: "A subagent asks · Allow?" });
+    expect(d.answers()).toEqual([{ action: "accept", content: null, _meta: null }]);
   });
 
   it("No on typed input leaves the terminal's call as it is", async () => {
@@ -86,6 +100,14 @@ describe("a Codex card shows what runs", () => {
     expect(d.parts(id).filter((p) => p.tool === "TerminalInput").map((p) => p.input)).toEqual([{ terminal: "bash --norc", stdin: "touch typed\n" }]);
   });
 
+  it("text a subagent types names the subagent", async () => {
+    const d = await boot({ script: script([spawned, childTurn, terminal(CHILD), note("item/commandExecution/terminalInteraction", { threadId: CHILD, itemId: "t1", processId: "7", stdin: "ls\n" })]) });
+    const id = await d.session();
+    await d.prompt(id);
+    await d.idle(id);
+    expect(d.parts(id).find((p) => p.tool === "TerminalInput").input).toEqual({ terminal: "bash --norc (of a subagent)", stdin: "ls\n" });
+  });
+
   it("the message typed with No is not silently lost", async () => {
     const d = await boot({ script: script([ask({ command: "x" })]) });
     const id = await d.session();
@@ -98,7 +120,7 @@ describe("a Codex card shows what runs", () => {
 
   it("No marks the MCP call with the same arguments", async () => {
     const call = (id: string, who: string) => started({ type: "mcpToolCall", id, server: "probe", tool: "hello", arguments: { who } });
-    const d = await boot({ script: script([call("m1", "a"), call("m2", "b"), { method: "mcpServer/elicitation/request", params: { serverName: "probe", mode: "form", message: "Allow?", _meta: { codex_approval_kind: "mcp_tool_call", tool_name: "hello", tool_params: { who: "b" } } } }], { open: true }) });
+    const d = await boot({ script: script([call("m1", "a"), call("m2", "b"), mcp({ tool_params: { who: "b" } })], { open: true }) });
     const id = await d.session();
     await d.prompt(id);
     const card = await d.card(id);
@@ -167,6 +189,64 @@ describe("Stop and a stricter mode reach what runs", () => {
     await d.request({ type: "session.setPermissionMode", sessionId: id, mode: "plan" });
     await until(() => d.sent("turn/interrupt").length === 1);
     expect(d.parts(id).some((p) => p.type === "notice" && p.text.includes("subagent"))).toBe(true);
+    await until(() => !lastState(d, id).working);
+  });
+
+  const setMode = (d: Awaited<ReturnType<typeof boot>>, id: string, mode: string) => d.request({ type: "session.setPermissionMode", sessionId: id, mode });
+
+  it("a change to a stricter mode closes a finished subagent of a wider one: used again, Codex opens it in the new mode", async () => {
+    const d = await boot({ script: [script([spawned, childTurn, childDone]), script([spawned, childTurn, childDone])].join(), allowBypass: true });
+    const id = await d.session("bypassPermissions");
+    await d.prompt(id);
+    await d.idle(id);
+    // The prompt comes while Codex still closes it.
+    const changed = setMode(d, id, "auto");
+    await d.prompt(id);
+    await changed;
+    await until(() => d.sent("turn/start").length === 2);
+    const order = d.log().map((l) => l.done ?? l.msg?.method).filter((m) => m === "thread/archive" || m === "turn/start");
+    expect(order).toEqual(["turn/start", "thread/archive", "thread/archive", "turn/start"]);
+    expect(d.sent("thread/archive")).toEqual([{ threadId: CHILD }]);
+    await until(() => d.parts(id).filter((p) => p.type === "turn_result").length === 2);
+    expect(d.sent("turn/interrupt")).toEqual([]);
+  });
+
+  it("a subagent Codex unloaded itself (the model closed it) is not closed again", async () => {
+    const d = await boot({ script: script([spawned, childTurn, childDone, note("thread/status/changed", { threadId: CHILD, status: { type: "notLoaded" } })]) });
+    const id = await d.session("acceptEdits");
+    await d.prompt(id);
+    await d.idle(id);
+    await setMode(d, id, "default");
+    expect(d.sent("thread/archive")).toEqual([]);
+  });
+
+  it("a subagent Codex could not close is interrupted when it is used again, with a notice", async () => {
+    const d = await boot({ script: [script([spawned, childTurn, childDone]), script([childTurn], { open: true })].join(), allowBypass: true, env: { FAKE_CODEX_ARCHIVE_ERROR: "disk full" } });
+    const id = await d.session("bypassPermissions");
+    await d.prompt(id);
+    await d.idle(id);
+    await setMode(d, id, "default");
+    await d.prompt(id);
+    await until(() => d.sent("turn/interrupt").some((p) => p.threadId === CHILD));
+    const notices = d.parts(id).filter((p) => p.type === "notice").map((p) => p.text);
+    expect(notices).toContainEqual(expect.stringContaining("disk full"));
+    expect(notices).toContainEqual(expect.stringContaining("A subagent ran with a wider permission mode"));
+  });
+
+  it("a stricter mode chosen during a turn leaves the turn's command and subagent alone and ends them when they outlive it", async () => {
+    const d = await boot({ script: script([spawned, childTurn, terminal(), ask({ command: "x" })]) });
+    const id = await d.session("acceptEdits");
+    await d.prompt(id);
+    const card = await d.card(id);
+    await setMode(d, id, "default");
+    await setMode(d, id, "plan");
+    expect(d.sent("turn/interrupt")).toEqual([]);
+    expect(d.sent("thread/archive")).toEqual([]);
+    expect(d.sent("thread/backgroundTerminals/clean")).toEqual([]);
+    await d.respond(card, "allow");
+    await d.idle(id);
+    await until(() => d.sent("thread/archive").length === 1 && d.sent("thread/backgroundTerminals/clean").some((p) => p.threadId === id));
+    expect(d.sent("turn/interrupt")).toEqual([{ threadId: CHILD, turnId: "child-turn" }]);
   });
 
   it("a change to a stricter mode ends the background terminals, a wider one does not", async () => {

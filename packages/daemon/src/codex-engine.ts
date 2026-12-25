@@ -60,8 +60,8 @@ type Runner = {
   /** Running command → the mode its turn started in. */
   readonly started: Map<string, PermissionMode>;
 };
-/** A child thread: `turnId` while its turn runs, `mode` the one that turn runs in. */
-type Child = Runner & { turnId?: string; mode: PermissionMode; interrupted?: true };
+/** A child thread: `turnId` while its turn runs, `mode` the one it was spawned in: Codex keeps that policy for all its turns. */
+type Child = Runner & { turnId?: string; readonly mode: PermissionMode };
 
 /** The model and effort the user configured for `cwd`: read per turn, the user may edit `config.toml`. */
 async function defaults(server: CodexServer, cwd: string): Promise<{ model: string; effort: string | null }> {
@@ -79,6 +79,8 @@ class CodexSession implements EngineSession, ThreadHandler {
   private readonly children = new Map<string, Child>();
   /** Stop: a child that starts from now on is interrupted. Until the next turn. */
   private halted = false;
+  /** The last `narrow()`: they run one after the other. */
+  private narrowing = Promise.resolve();
   /** How often the process ended: an answer of before counts for nothing. */
   private ends = 0;
   private model: string;
@@ -236,17 +238,16 @@ class CodexSession implements EngineSession, ThreadHandler {
   }
 
   private childNotify(threadId: string, method: string, p: Json) {
+    // Codex unloaded it: used again, it opens with the policy of the turn that uses it.
+    if (method === "thread/closed" || method === "thread/archived" || (method === "thread/status/changed" && p.status?.type === "notLoaded")) return this.forget(threadId);
     const working = this.working();
     const child = this.child(threadId);
     switch (method) {
       case "turn/started":
         child.turnId = p.turn.id;
-        child.interrupted = undefined;
-        child.mode = this.turn?.mode ?? this.lastTurnMode ?? this.mode;
         if (this.halted) void this.stopChild(threadId, child);
         else void this.narrow();
         break;
-      case "thread/closed":
       case "turn/completed":
         child.turnId = undefined;
         child.mapper.endTurn();
@@ -261,6 +262,12 @@ class CodexSession implements EngineSession, ThreadHandler {
         this.record(child, method, p, child.mode);
         child.mapper.event(method, p);
     }
+    this.refresh(working);
+  }
+
+  private forget(threadId: string) {
+    const working = this.working();
+    this.children.delete(threadId);
     this.refresh(working);
   }
 
@@ -283,7 +290,8 @@ class CodexSession implements EngineSession, ThreadHandler {
   private typed(runner: Runner, p: Json) {
     if (!p.stdin) return;
     const id = `${p.itemId}:stdin:${randomUUID()}`;
-    const terminal = (runner.mapper.call(p.itemId)?.input as Json | undefined)?.command ?? "";
+    const command = (runner.mapper.call(p.itemId)?.input as Json | undefined)?.command;
+    const terminal = [command, runner !== this.own && "(of a subagent)"].filter(Boolean).join(" ");
     this.session.emit({ type: "tool_call", id, toolUseId: id, tool: "TerminalInput", input: { terminal, stdin: p.stdin }, status: "done" });
     this.session.emit({ type: "tool_result", id: `${id}:result`, toolUseId: id, output: "", isError: false });
   }
@@ -315,20 +323,34 @@ class CodexSession implements EngineSession, ThreadHandler {
     await Promise.all([...this.children].map(([threadId, child]) => this.stopChild(threadId, child)));
   }
 
-  /** Ends what was started in a mode that allows more than the current one. */
-  private async narrow() {
-    const wider = (mode: PermissionMode | undefined) => !!mode && isStricter(this.mode, mode);
-    for (const [threadId, runner] of this.runners()) {
-      const commands = runner.mapper.runningCommands().some((c) => wider(runner.started.get(c.itemId)));
-      if ("mode" in runner && runner.turnId && !runner.interrupted && wider(runner.mode)) {
-        runner.interrupted = true;
-        this.notice(`narrow:${randomUUID()}`, "A subagent ran with a wider permission mode; it was interrupted.");
-        await this.stopChild(threadId, runner);
-      } else if (commands) {
-        const of = threadId === this.id ? "this session" : "a subagent";
-        this.notice(`narrow:${randomUUID()}`, `The background terminals of ${of} ran with a wider permission mode; they were ended.`);
-        await this.cleanTerminals(threadId, runner).catch((err: Error) => this.notice(`stop_failed:${randomUUID()}`, `Could not end the terminals in Codex: ${err.message}`));
-      }
+  /**
+   * Ends what was started in a mode that allows more than the one that holds: the turn's while one runs (a mode change applies from
+   * the next prompt), else the session's.
+   */
+  private narrow(): Promise<void> {
+    return (this.narrowing = this.narrowing.catch(() => {}).then(() => this.narrowNow()));
+  }
+
+  private async narrowNow() {
+    const wider = (mode: PermissionMode | undefined) => !!mode && isStricter(this.turn && !this.turn.bash ? this.turn.mode : this.mode, mode);
+    if (this.own.mapper.runningCommands().some((c) => wider(this.own.started.get(c.itemId)))) {
+      this.notice(`narrow:${randomUUID()}`, "The background terminals of this session ran with a wider permission mode; they were ended.");
+      await this.cleanTerminals(this.id, this.own).catch((err: Error) => this.notice(`stop_failed:${randomUUID()}`, `Could not end the terminals in Codex: ${err.message}`));
+    }
+    // Closing one closes its own children too.
+    for (const [threadId, child] of [...this.children]) if (wider(child.mode) && this.children.get(threadId) === child) await this.closeChild(threadId, child);
+  }
+
+  /** A finished child too: the model can use it again, with the policy of its spawn. Archived, Codex opens it with the policy of the turn that uses it. */
+  private async closeChild(threadId: string, child: Child) {
+    if (child.turnId || child.mapper.runningCommands().length) this.notice(`narrow:${randomUUID()}`, "A subagent ran with a wider permission mode; it was stopped.");
+    await this.stopChild(threadId, child);
+    try {
+      await this.server.request("thread/archive", { threadId });
+      if (this.children.get(threadId) === child) this.forget(threadId);
+    } catch (err) {
+      // It stays known: its next turn is interrupted.
+      if (this.children.get(threadId) === child) this.notice(`narrow_failed:${threadId}`, `Could not close a subagent of a wider permission mode in Codex; it is interrupted if it runs again: ${(err as Error).message}`);
     }
   }
 

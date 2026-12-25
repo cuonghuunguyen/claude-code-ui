@@ -86,7 +86,7 @@ export async function boot(o: { codex?: false; env?: Record<string, string>; tra
   };
   const log = () => {
     try {
-      return readFileSync(logFile, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l) as { pid: number; argv?: string[]; msg?: { id?: number | string; method?: string; params?: any; result?: any; error?: any } });
+      return readFileSync(logFile, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l) as { pid: number; argv?: string[]; done?: string; msg?: { id?: number | string; method?: string; params?: any; result?: any; error?: any } });
     } catch {
       return [];
     }
