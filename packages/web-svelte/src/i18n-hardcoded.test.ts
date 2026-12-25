@@ -31,7 +31,7 @@ const readable = (name: string) => {
   return !DENY.has(n) && !n.endsWith("class") && !name.startsWith("data-") && !name.startsWith("on") && (!name.startsWith("aria-") || READABLE_ARIA.has(n));
 };
 /** Not words of a language: product and protocol names, units, key names, symbols. */
-const ALLOWED = new Set<string>(["claude-code-ui", "Claude", "Claude Code", "OpenCode", "Git", "MCP", "Jira", "URL", "ID", "PID", "WSL", "Docker", "OK", "Esc", "Enter", "Tab", "Shift", "Ctrl", "Alt", "Cmd", "mermaid", "SVG", "PNG", "MMD"]);
+const ALLOWED = new Set<string>(["claude-code-ui", "Claude", "Claude Code", "OpenCode", "Git", "git", "MCP", "Jira", "URL", "ID", "PID", "WSL", "Docker", "OK", "Esc", "Enter", "Tab", "Shift", "Ctrl", "Alt", "Cmd", "mermaid", "SVG", "PNG", "MMD"]);
 /** Components that still write English into the template; each is a known gap, not a pattern to copy (the guard skips them, so a new string in another file fails). */
 const KNOWN_GAPS: Record<string, string> = {
   "markdown/sd-mermaid-chart.svelte": "port of Streamdown's mermaid chart: its loading text, error text, zoom button names and image label are English in the library; React showed them too, uncatalogued",
