@@ -2,8 +2,8 @@
 // the Agent SDK and the Claude Code binary are NOT in the installer: on the first start this script fetches them from the npm registry
 // (checked against the registry's integrity, like the Sides' bundle) into a per-version runtime folder of the user's cache, then runs the
 // daemon from there. Run by the bundled Node: `node <resources>/app/dist/desktop-boot.js [daemon args]`.
-import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { claudePackage, ensureParts, sideCacheDir, type BundleTarget, type Part } from "./side-bundle.ts";
 
@@ -29,38 +29,20 @@ export const runtimeReady = (runtime: string) => existsSync(join(runtime, "ready
 /** The folder whose `node_modules` holds the SDK: cli.js must be a real file in it (Node resolves modules from the real path). */
 export const runtimeApp = (runtime: string) => join(runtime, "app");
 
-export type LayoutOp = { op: "copy" | "link"; from: string; to: string };
+export type LayoutOp = { from: string; to: string };
 /**
- * What the runtime app folder holds from the read-only bundled copy (`res` = `<resources>/app`, `app` = the runtime's app folder):
- * the JS and node-pty are real copies (module resolution follows the real path), data folders are links (a junction on Windows).
+ * What the runtime app folder holds from the bundled copy (`res` = the app's daemon folder, `app` = the runtime's app folder). All real copies:
+ * an update or a move of the app replaces or removes `res`, and a daemon that still runs must keep its web app (30 MB next to a 200 MB Claude Code).
  */
 export function layoutPlan(res: string, app: string): LayoutOp[] {
+  const copy = (from: string, to: string) => ({ from: join(res, from), to: join(app, to) });
   return [
-    { op: "copy", from: join(res, "dist", "side", "cli.js"), to: join(app, "dist", "cli.js") },
-    { op: "copy", from: join(res, "dist", "side", "cli-holder.js"), to: join(app, "dist", "cli-holder.js") },
-    ...["web", "plugins", "docs", "side"].map((d) => ({ op: "link" as const, from: join(res, "dist", d), to: join(app, "dist", d) })),
-    { op: "copy", from: join(res, "package.json"), to: join(app, "package.json") },
-    { op: "copy", from: join(res, "node_modules", "node-pty"), to: join(app, "node_modules", "node-pty") },
+    copy("dist/side/cli.js", "dist/cli.js"),
+    copy("dist/side/cli-holder.js", "dist/cli-holder.js"),
+    ...["web", "plugins", "docs", "side"].map((d) => copy(`dist/${d}`, `dist/${d}`)),
+    copy("package.json", "package.json"),
+    copy("node_modules/node-pty", "node_modules/node-pty"),
   ];
-}
-
-const linkTo = (from: string, to: string, platform: NodeJS.Platform = process.platform) => symlinkSync(from, to, platform === "win32" ? "junction" : "dir");
-
-/** Points the data links of a ready runtime at `res` again when they point elsewhere (the app was moved). */
-export function relink(res: string, app: string, platform?: NodeJS.Platform) {
-  for (const step of layoutPlan(res, app)) {
-    if (step.op !== "link") continue;
-    let current: string | undefined;
-    try {
-      current = readlinkSync(step.to);
-    } catch {
-      // Missing or not a link.
-    }
-    if (current === step.from) continue;
-    rmSync(step.to, { recursive: true, force: true });
-    mkdirSync(dirname(step.to), { recursive: true });
-    linkTo(step.from, step.to, platform);
-  }
 }
 
 /** On Windows the system bsdtar: a `tar` of Git for Windows earlier on the PATH is GNU tar, which reads the `C:` of a path as a remote host. */
@@ -96,31 +78,36 @@ export type PrepareOptions = {
   platform?: NodeJS.Platform;
   /** Called once, before the first download. */
   onDownload?: () => void;
+  /** Called when the SDK and Claude Code are copied from another build's runtime instead (slow on a slow disk). */
+  onCopy?: () => void;
 };
 
 /** Makes the runtime of this build ready (see module comment) and returns its app folder. Nothing is fetched when it is ready already. */
 export async function prepareRuntime(o: PrepareOptions): Promise<string> {
   const runtime = runtimeDir(o.cache, o.appVersion, o.sdkVersion);
-  if (runtimeReady(runtime)) {
-    // The links point into the app's folder, which moves (DMG, Downloads, /Applications) or is replaced by an update of the same version.
-    relink(o.res, runtimeApp(runtime), o.platform);
-    return runtimeApp(runtime);
-  }
+  if (runtimeReady(runtime)) return runtimeApp(runtime);
   const root = desktopRoot(o.cache);
   mkdirSync(root, { recursive: true });
   const partsDir = join(root, `parts-${o.sdkVersion}`);
-  const got = await ensureParts({ dir: partsDir, parts: runtimeParts(o.target, o.sdkVersion), registry: o.registry, fetch: o.fetch, onDownload: o.onDownload });
+  const packages = ["claude-agent-sdk", packageOf(o.target)] as const;
+  // Another build with the same SDK has both packages unpacked: no download.
+  const donor = readdirSync(root).filter((n) => n.endsWith(`-${o.sdkVersion}`)).map((n) => join(root, n)).find((d) => runtimeReady(d) && packages.every((p) => existsSync(join(runtimeApp(d), "node_modules", "@anthropic-ai", p, "package.json"))));
+  if (donor) o.onCopy?.();
+  const got = donor ? {} : await ensureParts({ dir: partsDir, parts: runtimeParts(o.target, o.sdkVersion), registry: o.registry, fetch: o.fetch, onDownload: o.onDownload });
   const work = mkdtempSync(join(root, `${o.appVersion}-${o.sdkVersion}.partial-`));
   try {
     const app = runtimeApp(work);
     for (const step of layoutPlan(o.res, app)) {
       mkdirSync(dirname(step.to), { recursive: true });
-      if (step.op === "copy") cpSync(step.from, step.to, { recursive: true });
-      else linkTo(step.from, step.to, o.platform);
+      cpSync(step.from, step.to, { recursive: true });
     }
-    for (const [file, name] of [[got["sdk.tgz"]!, "claude-agent-sdk"], [got["claude.tgz"]!, packageOf(o.target)]] as const) {
+    for (const [i, name] of packages.entries()) {
+      if (donor) {
+        cpSync(join(runtimeApp(donor), "node_modules", "@anthropic-ai", name), join(app, "node_modules", "@anthropic-ai", name), { recursive: true });
+        continue;
+      }
       const tmp = mkdtempSync(join(work, "unpack-"));
-      untar(file, tmp);
+      untar(got[["sdk.tgz", "claude.tgz"][i]!]!, tmp);
       const to = join(app, "node_modules", "@anthropic-ai", name);
       mkdirSync(dirname(to), { recursive: true });
       renameSync(join(tmp, "package"), to);
@@ -176,28 +163,57 @@ export function clearQuarantine(paths: string[], run = (p: string) => spawnSync(
 
 const SIGNALS: NodeJS.Signals[] = process.platform === "win32" ? ["SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"] : ["SIGINT", "SIGTERM", "SIGHUP"];
 
-/** The entry of `dist/desktop-boot.js`: prints `CLAUDE_UI_DESKTOP phase=download|start` and `error=<sentence>` lines for the app, then runs the daemon. Resolves to the exit code. */
+/** The app passes it and holds the other end of stdin: when that closes the app is gone, however it ended, and its daemon ends too (ADR 0019). */
+export const APP_FLAG = "--app-stdin";
+/**
+ * Set for the daemon on Windows, whose stdin this script then holds: its end is the quit. Windows has no SIGTERM and kills the daemon at once when this
+ * script exits; a killed daemon leaves its CLIs and their holder running on the app's node.exe, which an update must replace.
+ */
+export const QUIT_ON_STDIN = "CLAUDE_UI_QUIT_ON_STDIN";
+/** Without this an app that crashed or was force-quit leaves its daemon, and the next app (a newer version) would attach to the old one. */
+export function onAppGone(stdin: NodeJS.ReadableStream & { unref?: () => void }, gone: () => void) {
+  let done = false;
+  const once = () => void (done || ((done = true), gone()));
+  stdin.on("end", once).on("close", once).on("error", once).resume();
+  // Must not keep this process alive when the daemon has ended by itself: the app waits for its exit code.
+  stdin.unref?.();
+}
+
+/** The entry of `dist/desktop-boot.js`: prints `CLAUDE_UI_DESKTOP phase=download|copy|start`, `pid=<daemon>` and `error=<sentence>` lines for the app, then runs the daemon. Resolves to the exit code. */
 export async function main(argv: string[], here: string): Promise<number> {
   const say = (s: string) => process.stdout.write(`CLAUDE_UI_DESKTOP ${s}\n`);
+  const windows = process.platform === "win32";
+  let child: ChildProcess | undefined;
+  // Before the runtime is ready there is no daemon to end.
+  if (argv.includes(APP_FLAG)) onAppGone(process.stdin, () => (!child ? process.exit(0) : windows ? child.stdin?.end() : child.kill("SIGTERM")));
   try {
     const res = join(here, "..");
     const target = desktopTarget(process.platform, process.arch);
     const sdkVersion: string = JSON.parse(readFileSync(join(res, "dist", "side", "side.json"), "utf8")).sdk;
-    const appVersion: string = JSON.parse(readFileSync(join(res, "package.json"), "utf8")).version;
+    // `build` (scripts/stage.mjs of the desktop app): a rebuild of the same version gets its own runtime, not the copies of the build before.
+    const pkg: { version: string; build?: string } = JSON.parse(readFileSync(join(res, "package.json"), "utf8"));
+    const appVersion = pkg.build ? `${pkg.version}-${pkg.build}` : pkg.version;
     const cache = dirname(sideCacheDir());
     const bundle = process.platform === "darwin" ? appBundle(res) : undefined;
     if (bundle && translocated(bundle)) throw new Error("macOS runs Claude UI from a read-only copy: move Claude UI to the Applications folder and open it from there");
     if (bundle) clearQuarantine([bundle]);
-    const app = await prepareRuntime({ res, cache, target, appVersion, sdkVersion, onDownload: () => say("phase=download") });
+    const app = await prepareRuntime({ res, cache, target, appVersion, sdkVersion, onDownload: () => say("phase=download"), onCopy: () => say("phase=copy") });
     if (bundle) clearQuarantine([join(app, "node_modules", "node-pty")]);
     say("phase=start");
-    const child = spawn(process.execPath, [join(app, "dist", "cli.js"), ...argv], { stdio: "inherit", windowsHide: true });
-    const forward = (sig: NodeJS.Signals) => child.kill(sig);
+    const daemon = (child = spawn(process.execPath, [join(app, "dist", "cli.js"), ...argv.filter((a) => a !== APP_FLAG)], {
+      stdio: [windows ? "pipe" : "ignore", "inherit", "inherit"],
+      windowsHide: true,
+      env: windows ? { ...process.env, [QUIT_ON_STDIN]: "1" } : process.env,
+    }));
+    daemon.stdin?.on("error", () => {});
+    // Tells the app which daemon is its own: a daemon of the user may start meanwhile, and the app must never stop that one.
+    if (daemon.pid) say(`pid=${daemon.pid}`);
+    const forward = (sig: NodeJS.Signals) => daemon.kill(sig);
     SIGNALS.forEach((s) => process.on(s, forward));
     setTimeout(() => pruneRuntimes(cache, `${appVersion}-${sdkVersion}`), 30_000).unref();
     return await new Promise<number>((resolve) => {
-      child.on("error", (err) => (say(`error=${err.message}`), resolve(3)));
-      child.on("exit", (code, signal) => resolve(code ?? (signal === "SIGTERM" ? 143 : signal === "SIGINT" ? 130 : signal === "SIGHUP" ? 129 : 1)));
+      daemon.on("error", (err) => (say(`error=${err.message}`), resolve(3)));
+      daemon.on("exit", (code, signal) => resolve(code ?? (signal === "SIGTERM" ? 143 : signal === "SIGINT" ? 130 : signal === "SIGHUP" ? 129 : 1)));
     });
   } catch (e) {
     say(`error=${(e as Error).message.replace(/\s+/g, " ").replace(/\.$/, "")}`);

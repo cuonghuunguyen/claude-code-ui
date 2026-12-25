@@ -247,6 +247,55 @@ describe("Docker side", () => {
     s.close();
   });
 
+  it.each([90_000, 5_000])("a container that is started again reconnects by itself, each time (down for %i ms, GH-1340)", { tags: ["regression"] }, async (gap) => {
+    vi.useFakeTimers();
+    let up = true;
+    let side!: ReturnType<typeof readySide>;
+    const s = createSides({
+      targets: [], discoverMs: 0, saved: [{ id: "docker:dev", key: "k" }], key: () => "k",
+      discover: async () => (up ? [dockerSide("dev")] : []),
+      spawn: async () => {
+        if (!up) throw new Error("Docker: dev is not running.");
+        return (side = readySide()).proc;
+      },
+    });
+    await tick(30_001);
+    expect(state(s, "docker:dev")?.state).toBe("ready");
+    for (let cycle = 0; cycle < 2; cycle++) {
+      up = false;
+      side.die(137);
+      await tick(gap);
+      expect(state(s, "docker:dev")?.state).toBe("error");
+      up = true;
+      await tick(30_000);
+      expect(state(s, "docker:dev")?.state).toBe("ready");
+    }
+    s.close();
+  });
+
+  it("a container whose start failed starts again when it was gone from a list and is listed again (GH-1340)", { tags: ["regression"] }, async () => {
+    vi.useFakeTimers();
+    let listed = true;
+    let broken = true;
+    const s = createSides({
+      targets: [], discoverMs: 0, retryMs: 1_000, saved: [{ id: "docker:dev", key: "k" }], key: () => "k",
+      discover: async () => (listed ? [dockerSide("dev")] : []),
+      spawn: async () => {
+        if (broken) throw new Error("Docker: dev is not running.");
+        return readySide().proc;
+      },
+    });
+    await tick(35_000); // the auto start and its one retry fail
+    expect(state(s, "docker:dev")?.state).toBe("error");
+    listed = false;
+    await tick(30_000);
+    listed = true;
+    broken = false;
+    await tick(30_000);
+    expect(state(s, "docker:dev")?.state).toBe("ready");
+    s.close();
+  });
+
   it("a saved container that is not listed is a missing row", () => {
     const s = createSides({ targets: [wslSide("A")], saved: [{ id: "docker:dev" }], spawn: async () => readySide().proc, discover: async () => [] });
     expect(state(s, "docker:dev")).toEqual({ id: "docker:dev", label: "Docker: dev", state: "off", missing: true, autoStart: true });

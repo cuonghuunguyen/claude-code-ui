@@ -1,7 +1,7 @@
 name: Desktop
 
-# docs/testing.md › CI: a pull request that touches the desktop app builds it (a debug build with the `webdriver` feature) on Linux, macOS and Windows
-# and runs the smoke test of packages/desktop/smoke (journey 13). No secrets: nothing is signed or published here.
+# docs/testing.md › CI: a pull request that touches the desktop app builds two test versions of it on Linux, macOS and Windows and runs the smoke test of
+# packages/desktop/smoke (journey 13), which installs the app and updates it. No secrets: nothing is published here.
 on:
   pull_request:
     paths:
@@ -11,11 +11,6 @@ on:
       - "packages/e2e/support/fake-claude-cli.mjs"
       - ".github/workflows/desktop.yml"
   workflow_dispatch:
-    inputs:
-      webviews:
-        description: "Also run the webview checklist (docs/desktop-webviews.md): screenshots of the UI rows on this system's webview"
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -42,70 +37,37 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22 # engines: node >=22 (packages/claude-ui/package.json); the stage script reads TypeScript, so >= 22.18
+          node-version: 22 # engines: node >=22 (packages/claude-ui/package.json); the scripts read TypeScript, so >= 22.18
           cache: npm
-          cache-dependency-path: |
-            package-lock.json
-            packages/desktop/smoke/package-lock.json
-      # The toolchain of packages/desktop/src-tauri/rust-toolchain.toml. rustup does not install it by itself on every runner image.
-      - name: Rust toolchain
-        run: |
-          rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
-          rustup show active-toolchain
-        working-directory: packages/desktop/src-tauri
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: packages/desktop/src-tauri
-      - name: "Linux: WebKitGTK, tray and virtual display libraries"
+      - name: "Linux: virtual display and AppImage libraries"
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev patchelf xvfb dbus-x11
+          sudo apt-get install -y libfuse2 xvfb dbus-x11
       # The stage script downloads Node.js and node-pty (checked against pinned checksums).
       - uses: actions/cache@v4
         with:
           path: packages/desktop/.cache
           key: desktop-stage-${{ runner.os }}-${{ hashFiles('packages/daemon/src/side-bundle.ts') }}
       - run: npm ci
-      - run: npm ci --prefix packages/desktop/smoke
-      - name: Typecheck the smoke test
-        run: npm run typecheck --prefix packages/desktop/smoke
-      - run: npm run build -w @claude-ui/web-svelte
-      - name: Build the app (debug, no installer, WebDriver server compiled in)
-        run: npm run tauri -w @claude-ui/desktop -- build --debug --no-bundle --features webdriver
+      - run: npm run typecheck -w @claude-ui/desktop
+      - name: Build two test versions
+        env:
+          CSC_FOR_PULL_REQUEST: "true" # the ad-hoc signature of macOS too is skipped on pull requests without it
+        run: node packages/desktop/smoke/build.mjs
+      - name: Unit tests
+        run: npx vitest run packages/desktop packages/daemon/test/desktop-boot.test.ts
       - name: Smoke test
         run: |
           if [ "$RUNNER_OS" = "Linux" ]; then
-            # The app needs a display and, for its single-instance lock and deep links, a session bus.
-            xvfb-run -a dbus-run-session -- node packages/desktop/smoke/run.mjs
+            xvfb-run -a dbus-run-session -- node packages/desktop/smoke/smoke.mjs
           else
-            node packages/desktop/smoke/run.mjs
+            node packages/desktop/smoke/smoke.mjs
           fi
-      - name: Webview checklist
-        if: ${{ !cancelled() && inputs.webviews }}
-        env:
-          SMOKE_SPECS: test/webviews.e2e.ts
-          SMOKE_EVIDENCE: ${{ github.workspace }}/webviews-evidence
-        run: |
-          if [ "$RUNNER_OS" = "Linux" ]; then
-            xvfb-run -a dbus-run-session -- node packages/desktop/smoke/run.mjs --only smoke
-          else
-            node packages/desktop/smoke/run.mjs --only smoke
-          fi
-      - name: Rust unit tests
-        if: ${{ !cancelled() && runner.os == 'Linux' }}
-        run: npm test -w @claude-ui/desktop
       - name: Evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: smoke-${{ matrix.os }}
           path: smoke-evidence
-          if-no-files-found: ignore
-      - name: Webview evidence
-        if: ${{ always() && inputs.webviews }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: webviews-${{ matrix.os }}
-          path: webviews-evidence
           if-no-files-found: ignore

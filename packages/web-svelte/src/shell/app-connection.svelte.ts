@@ -268,6 +268,7 @@ export function createConn(app: App): ConnSlice {
       onSessionsChanged: (m) => {
         reposSeq += 1;
         if (m.deleted) forget(m.deleted, true);
+        if (m.resubscribe) follows.resubscribe(m.resubscribe);
         void refreshList();
       },
       onPlanUsage: (u) => (app.cmds.noteStatus(globalKey(), u), (plan = u)),
