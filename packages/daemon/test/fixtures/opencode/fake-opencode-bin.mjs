@@ -281,7 +281,9 @@ async function providerGate(dir, res) {
 }
 
 const server = createServer(async (req, res) => {
-  if (zombie) return req.socket.resetAndDestroy();
+  // A dying server resets only here, after the request arrived: a reset on accept can reach a busy client before it handled the connect
+  // (`connect ECONNRESET`), which means "never sent", so the daemon rightly sends a POST again, to the new server.
+  if (zombie || dying) return req.socket.resetAndDestroy();
   const url = new URL(req.url ?? "/", "http://x");
   const json = (code, body) => (res.writeHead(code, { "content-type": "application/json" }), res.end(JSON.stringify(body)));
   if (url.pathname.startsWith("/__")) {
@@ -582,7 +584,7 @@ const server = createServer(async (req, res) => {
   return json(404, { name: "NotFoundError", data: { message: `no route ${req.method} ${url.pathname}` } });
 });
 const sockets = new Set();
-server.on("connection", (c) => (dying ? c.resetAndDestroy() : (sockets.add(c), c.on("close", () => sockets.delete(c)))));
+server.on("connection", (c) => (sockets.add(c), c.on("close", () => sockets.delete(c))));
 server.listen(port, hostname, () => {
   log({ type: "start", pid: process.pid, argv: args, passwordSet: true, backgroundSubagents: process.env.OPENCODE_EXPERIMENTAL_BACKGROUND_SUBAGENTS, hostname, port: server.address().port });
   console.log(`opencode server listening on http://${hostname}:${server.address().port}`);
