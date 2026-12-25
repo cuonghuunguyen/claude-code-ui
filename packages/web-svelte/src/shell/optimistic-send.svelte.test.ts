@@ -381,6 +381,47 @@ describe("later prompts", () => {
     expect(p[1]!.once).not.toBe(p[0]!.once);
   });
 
+  /** A cold prompt whose link drops before the client sees the compact; then the reconnected view shows it compacting. */
+  const dropThenCompacting = async (text: string, resend: () => Promise<unknown>) => {
+    let n = 0;
+    replies["session.prompt"] = () => (++n === 1 ? Promise.reject(new Error("disconnected")) : resend());
+    replies["session.enqueue"] = { itemId: "q1" };
+    await open();
+    await type(text);
+    await enter();
+    await settle();
+    emit({ type: "event", sessionId: OLD, seq: 1, part: { type: "quick_compact", id: "quick_compact", running: true } });
+    await settle();
+  };
+  const sends = () => sent.filter((m) => m.type === "session.prompt" || m.type === "session.enqueue");
+
+  it("cold-cache check: a resend while the session shows compacting reuses the once key and does not enqueue; the same text once more is queued", { tags: ["regression"] }, async () => {
+    await dropThenCompacting("continue", () => new Promise(() => {}));
+    await enter();
+    await settle();
+    expect(sends().map((m) => m.type)).toEqual(["session.prompt", "session.prompt"]);
+    expect(sends()[1]!.once).toBe(sends()[0]!.once);
+    // Deliberate: the resend above is still waiting for the compact.
+    await type("continue");
+    await enter();
+    await settle();
+    expect(sends().map((m) => m.type)).toEqual(["session.prompt", "session.prompt", "session.enqueue"]);
+  });
+
+  it("cold-cache check: after another message was queued, a later send of the dropped text gets a new once key", { tags: ["regression"] }, async () => {
+    await dropThenCompacting("continue", () => Promise.resolve({}));
+    await type("other");
+    await enter();
+    await settle();
+    emit({ type: "event", sessionId: OLD, seq: 2, part: { type: "quick_compact", id: "quick_compact", running: false } });
+    await settle();
+    await type("continue");
+    await enter();
+    await settle();
+    expect(sends().map((m) => m.type)).toEqual(["session.prompt", "session.enqueue", "session.prompt"]);
+    expect(sends()[2]!.once).not.toBe(sends()[0]!.once);
+  });
+
   it("the same text sent twice shows two bubbles until both echoes arrive", async () => {
     replies["session.prompt"] = () => new Promise(() => {});
     await open();

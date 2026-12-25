@@ -50,6 +50,11 @@ export function createSend(app: App): SendSlice {
   // Not crypto.randomUUID (missing on plain http, `--lan`); not pendingKey alone (a per-page counter: two tabs or a reload would collide on the daemon's per-session key).
   const onceKey = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}-${pendingKey()}`;
   const sameImages = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
+  /** The lost cold prompt of session `id` that this send repeats. */
+  const resentOf = (id: string, text: string, images: string[]) => {
+    const lost = lostCold.get(id);
+    return lost && lost.text === text && sameImages(lost.images, images) ? lost : undefined;
+  };
   const reasonText = (r: string) => {
     const k = coldReason(r);
     return k ? t(k.key as never, k.params as never) : r;
@@ -191,8 +196,10 @@ export function createSend(app: App): SendSlice {
     // The digest takes a while (a request has no timeout): the Quick compact progress toast shows from the pick, or, for a check that turns into a compact (Always), from the moment the session shows `compacting`.
     const wait = cold === "check" || cold === "compact" ? { toast: cold === "compact" } : undefined;
     if (wait) coldPending.set(id, wait);
-    const lost = lostCold.get(id);
-    const once = wait ? (lost && lost.text === text && sameImages(lost.images, images) ? lost.once : onceKey()) : undefined;
+    const lost = wait ? resentOf(id, text, images) : undefined;
+    const once = wait ? (lost?.once ?? onceKey()) : undefined;
+    // One resend per drop: the same text again while this one waits is a new message (a drop of the resend records it again).
+    if (lost) lostCold.delete(id);
     if (wait?.toast) app.ui.setToast(t("app.quickCompact.opening"));
     let written = false;
     const settle = () => {
@@ -208,7 +215,7 @@ export function createSend(app: App): SendSlice {
           // A Quick compact in place ran first, or was refused: the prompt went out either way.
           const c = r?.compacted;
           // A resend deduped by the daemon (same `once` key as the lost first send): its echo belongs to the first send and is already in the view, so this bubble would stay pending forever.
-          if (lost && once === lost.once) optimistic = dropPending(optimistic, id, key);
+          if (lost) optimistic = dropPending(optimistic, id, key);
           lostCold.delete(id);
           if (c) app.ui.setToast("skipped" in c ? t("app.coldCache.skipped", { reason: reasonText(c.skipped) }) : t("app.coldCache.compacted", { tokens: c.tokens }));
           else if (wait?.toast) app.ui.closeToast();
@@ -244,7 +251,12 @@ export function createSend(app: App): SendSlice {
   function promptOf(s: SessionInfo, v: SessionView, pend: Pending[] | undefined) {
     return (text: string, images: string[], cold?: "compact" | "send"): Promise<unknown> => {
       // A quick compact in place runs: the message waits in the daemon's queue and is sent when it ends.
-      if (app.asides.compactingIds.has(s.id) || v.compacting) return queueRequest({ type: "session.enqueue", sessionId: s.id, text, images });
+      if (app.asides.compactingIds.has(s.id) || v.compacting) {
+        // The daemon may hold this very message (the link dropped before the view showed the compact): a queued copy would send it twice, the once key does not.
+        if (resentOf(s.id, text, images)) return sendPrompt(s.id, text, images, cold ?? "check");
+        // Another message is taken: a later send of the lost text is a new one.
+        return queueRequest({ type: "session.enqueue", sessionId: s.id, text, images }).then((r) => (lostCold.delete(s.id), r));
+      }
       // While the /clear runs the message waits: its bubble shows now, it is sent once the tab follows (or the /clear ends without).
       if (!v.externalTurn && clearing(v, pend)) {
         if (status() !== "connected") return Promise.reject(new Error(`the daemon is ${status()}`));
