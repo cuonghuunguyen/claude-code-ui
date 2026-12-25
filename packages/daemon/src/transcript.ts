@@ -182,14 +182,14 @@ export async function transcriptEnd(file: string, tailBytes = 256 * 1024): Promi
  * `anyStatus`: whether any live CLI process runs the session, idle too (SDK-spawned CLIs write the file as well, entrypoint `sdk-ts`).
  * Probed (GH-239, CLI 2.1.285): an SDK-spawned CLI writes `busy` from its init through a turn, a silent 6 s Bash call and a
  * background task included, `idle` at the result, and removes the file when its query closes.
- * ponytail: a reused PID of a stale file reads as alive; compare `procStart` if that shows up.
+ * A reused PID of a stale file is told apart by `procStart` (`reused`).
  */
 export function cliTurnRunning(claudeDir: string, sessionId: string, anyStatus = false) {
   return cliHolders(claudeDir, sessionId).some((h) => anyStatus || h.status === "busy" || h.status === "waiting");
 }
 
 /** The live Claude Code processes with session `sessionId` open (see `cliTurnRunning`): `sdk` when an SDK started it (entrypoint `sdk-ts`), else a terminal CLI. */
-export function cliHolders(claudeDir: string, sessionId: string): { pid: number; sdk: boolean; status?: string }[] {
+export function cliHolders(claudeDir: string, sessionId: string, procRoot = "/proc"): { pid: number; sdk: boolean; status?: string }[] {
   const dir = join(claudeDir, "sessions");
   let names: string[];
   try {
@@ -199,12 +199,27 @@ export function cliHolders(claudeDir: string, sessionId: string): { pid: number;
   }
   return names.flatMap((n) => {
     try {
-      const { pid, sessionId: id, status, entrypoint } = JSON.parse(readFileSync(join(dir, n), "utf8"));
-      return id === sessionId && alive(pid) ? [{ pid, sdk: typeof entrypoint === "string" && entrypoint.startsWith("sdk"), ...(typeof status === "string" && { status }) }] : [];
+      const { pid, sessionId: id, status, entrypoint, procStart } = JSON.parse(readFileSync(join(dir, n), "utf8"));
+      return id === sessionId && alive(pid) && !reused(procRoot, pid, procStart) ? [{ pid, sdk: typeof entrypoint === "string" && entrypoint.startsWith("sdk"), ...(typeof status === "string" && { status }) }] : [];
     } catch {
       return [];
     }
   });
+}
+
+/**
+ * Whether `pid` is now another process than the one that wrote the session file (WSL gives low PIDs out again after a reboot).
+ * On Linux the CLI's `procStart` is field 22 of `/proc/<pid>/stat`. Nothing to compare (no `/proc`, another format) = not reused.
+ */
+function reused(procRoot: string, pid: number, procStart: unknown) {
+  if (typeof procStart !== "string" || !/^\d+$/.test(procStart)) return false;
+  try {
+    const stat = readFileSync(join(procRoot, String(pid), "stat"), "utf8");
+    // Field 2, the command name in parentheses, may hold spaces and parentheses; the split starts at field 3.
+    return stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19] !== procStart;
+  } catch {
+    return false;
+  }
 }
 
 function alive(pid: unknown) {

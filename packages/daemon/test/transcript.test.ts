@@ -1,10 +1,10 @@
 // @module-tag user-visible
-import { appendFileSync, mkdirSync, mkdtempSync, openSync, writeSync, closeSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, openSync, writeSync, closeSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getSessionMessages } from "@anthropic-ai/claude-agent-sdk";
 import { describe, expect, it } from "vitest";
-import { cliTurnRunning, JsonlTail, parseJsonl, transcriptEnd } from "../src/transcript.ts";
+import { cliHolders, cliTurnRunning, JsonlTail, parseJsonl, transcriptEnd } from "../src/transcript.ts";
 
 const line = (o: object) => JSON.stringify(o) + "\n";
 
@@ -113,6 +113,27 @@ describe("cliTurnRunning", () => {
     expect(cliTurnRunning(claudeDir, "s1")).toBe(false);
     writeFileSync(join(claudeDir, "sessions", "7.json"), "{not json");
     expect(cliTurnRunning(claudeDir, "s1")).toBe(false);
+  });
+
+  it("not running when the live PID started at another time than the session file says (GH-117: reused PID)", { tags: ["regression"] }, () => {
+    const claudeDir = mkdtempSync(join(tmpdir(), "claude-"));
+    const proc = mkdtempSync(join(tmpdir(), "proc-"));
+    mkdirSync(join(claudeDir, "sessions"));
+    mkdirSync(join(proc, String(process.pid)));
+    // Field 2 is the command name in parentheses, spaces and parentheses included; field 22 is the start time.
+    writeFileSync(join(proc, String(process.pid), "stat"), `${process.pid} (a) b) S ${Array.from({ length: 18 }, () => "0").join(" ")} 5000 0 0\n`);
+    const holders = (procStart?: string) => {
+      writeFileSync(join(claudeDir, "sessions", `${process.pid}.json`), JSON.stringify({ pid: process.pid, sessionId: "s1", status: "busy", procStart }));
+      return cliHolders(claudeDir, "s1", proc).length;
+    };
+    expect(holders("4999")).toBe(0);
+    expect(holders("5000")).toBe(1);
+    // Nothing to compare: no procStart, another format (macOS writes a date).
+    expect(holders()).toBe(1);
+    expect(holders("Fri Dec 25 17:48:36 2026")).toBe(1);
+    // No /proc entry to read (macOS, Windows).
+    rmSync(join(proc, String(process.pid)), { recursive: true });
+    expect(holders("4999")).toBe(1);
   });
 });
 

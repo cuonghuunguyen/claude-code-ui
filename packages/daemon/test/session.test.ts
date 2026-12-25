@@ -1916,24 +1916,6 @@ describe("Session context usage", () => {
     });
   });
 
-  it("a terminal CLI turn silent past the quiet time stays running while the CLI process reports the session busy; ends once it does not", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    let busy = true;
-    const prompt = { type: "user", uuid: "cli-p", session_id: "x", message: { role: "user", content: "from the terminal" }, parent_tool_use_id: null, parent_agent_id: null };
-    try {
-      const s = Session.restore(randomUUID(), "/tmp", history, { query: fakeQuery as never, readTranscript: async () => ({ main: [...history, prompt] as never, runs: [] }), cliTurnRunning: () => busy });
-      await s.sync();
-      expect(s.externalTurnRunning()).toBe(true);
-      await vi.advanceTimersByTimeAsync(EXTERNAL_TURN_QUIET_MS * 3);
-      expect(s.externalTurnRunning()).toBe(true);
-      busy = false;
-      await vi.advanceTimersByTimeAsync(EXTERNAL_TURN_QUIET_MS);
-      expect(s.externalTurnRunning()).toBe(false);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
   it("a throwaway CLI that does not answer within the timeout is closed, the failure logged, and the queue moves on", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const err = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -2153,6 +2135,24 @@ describe("self-started turn and sync", () => {
     await push(result());
     await wait(15);
     expect(reads).toHaveBeenCalled();
+  });
+
+  it("a terminal CLI turn silent past the quiet time stays running while the CLI process reports the session busy; ends once it does not", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let busy = true;
+    const prompt = { type: "user", uuid: "cli-p", session_id: "x", message: { role: "user", content: "from the terminal" }, parent_tool_use_id: null, parent_agent_id: null };
+    try {
+      const s = Session.restore(randomUUID(), "/tmp", history, { query: fakeQuery as never, readTranscript: async () => ({ main: [...history, prompt] as never, runs: [] }), cliTurnRunning: () => busy });
+      await s.sync();
+      expect(s.externalTurnRunning()).toBe(true);
+      await vi.advanceTimersByTimeAsync(EXTERNAL_TURN_QUIET_MS * 3);
+      expect(s.externalTurnRunning()).toBe(true);
+      busy = false;
+      await vi.advanceTimersByTimeAsync(EXTERNAL_TURN_QUIET_MS);
+      expect(s.externalTurnRunning()).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
