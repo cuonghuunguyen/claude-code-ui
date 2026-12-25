@@ -15,6 +15,7 @@
 - Quyền áp dụng cho thư mục bên trong dự án và các worktree của nó. Dự án lồng bên trong không nhận quyền của dự án cha.
 - Với OpenCode, quyền tính theo từng nhà cung cấp: phiên trên một nhà cung cấp không cấp quyền cho nhà cung cấp khác.
 - Assistant có thể xin quyền cho nhiều dự án trong một thẻ. Dự án của một [môi trường](wsl-docker) (side) đã kết nối được liệt kê kèm side; thẻ nêu tên side.
+- Khi bạn đã cấp quyền cho một dự án của side, Assistant đọc được các phiên và thay đổi git của dự án đó. Side cần cùng phiên bản Claude UI.
 - Assistant không tự đổi quyền truy cập và không đọc được token hay bí mật. Nó không nới lỏng được chế độ Auto của OpenCode, tùy chọn launcher hay chế độ quyền bypass.
 
 ## Nó làm được gì {#what-it-can-do}

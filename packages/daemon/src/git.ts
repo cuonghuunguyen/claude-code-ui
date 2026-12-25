@@ -1749,7 +1749,7 @@ export async function gitOperationOf(cwd: string, allowed: (p: string) => boolea
   });
 }
 
-export type GitDiffOptions = { base: unknown; ref?: unknown; allowed: (p: string) => boolean; ignoreSubmodules?: boolean };
+export type GitDiffOptions = { base: unknown; ref?: unknown; allowed: (p: string) => boolean; ignoreSubmodules?: boolean; /** Pathspecs of the tracked and untracked files. */ paths?: readonly string[] };
 /** The working tree (staged, unstaged, untracked) against HEAD or a merge base (docs/spec.md "Layout", changes tab); null outside a git work tree. */
 export async function gitDiff(cwd: string, o: GitDiffOptions): Promise<GitDiff | null> {
   if (o.base !== "head" && o.base !== "branch" && o.base !== "commit") throw bad("Invalid base");
@@ -1782,8 +1782,8 @@ export async function gitDiff(cwd: string, o: GitDiffOptions): Promise<GitDiff |
   const target = base ?? EMPTY_TREE[format];
   const pre = ["diff", "-M", "-z", "--no-ext-diff", "--no-textconv", "--no-color"];
   const [tracked, others, unmerged] = await Promise.all([
-    g(top, [...pre, submoduleFlag(o.ignoreSubmodules), "--no-abbrev", "--raw", "--numstat", target, "--"]),
-    g(top, ["ls-files", "--others", "--exclude-standard", "-z", "--full-name"]),
+    g(top, [...pre, submoduleFlag(o.ignoreSubmodules), "--no-abbrev", "--raw", "--numstat", target, "--", ...(o.paths ?? [])]),
+    g(top, ["ls-files", "--others", "--exclude-standard", "-z", "--full-name", "--", ...(o.paths ?? [])]),
     g(top, ["ls-files", "-u", "-z"]),
   ]);
   const parsed = parseRawNumstat(tracked);
@@ -2099,15 +2099,14 @@ export function gitAheadBehind(cwd: string, allowed: (p: string) => boolean): Pr
 
 /**
  * The text of the work tree's diff (the Assistant's git_diff): staged and unstaged changes of tracked files against HEAD, or only the staged ones with `staged`;
- * `path` limits it to one file (relative to the top). No external diff or textconv program runs. `patch` is cut at `max` characters. null outside a work tree.
+ * `paths` are pathspecs that limit it. No external diff or textconv program runs. `patch` is cut at `max` characters. null outside a work tree.
  */
-export function gitPatch(cwd: string, o: { allowed: (p: string) => boolean; path?: string; staged?: boolean; max: number }): Promise<{ patch: string; truncated: boolean } | null> {
+export function gitPatch(cwd: string, o: { allowed: (p: string) => boolean; paths?: readonly string[]; staged?: boolean; max: number }): Promise<{ patch: string; truncated: boolean } | null> {
   return pinScope(async () => {
     const top = await topIn(cwd, o.allowed);
     if (!top) return null;
-    const p = o.path === undefined ? undefined : repoPath(o.path);
     const head = await gok(top, "rev-parse", "--verify", "-q", "HEAD");
-    const out = await g(top, ["diff", "--no-ext-diff", "--no-textconv", "--no-color", ...(o.staged ? ["--cached"] : head ? ["HEAD"] : []), "--", ...(p ? [p] : [])]);
+    const out = await g(top, ["diff", "--no-ext-diff", "--no-textconv", "--no-color", ...(o.staged ? ["--cached"] : head ? ["HEAD"] : []), "--", ...(o.paths ?? [])]);
     return { patch: out.slice(0, o.max), truncated: out.length > o.max };
   });
 }

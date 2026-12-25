@@ -48,9 +48,28 @@ export function createSideScope(deps: Pick<AssistantDeps, "sides" | "list" | "re
         const worktrees = (list.worktrees?.[path] ?? []).filter((w) => !w.main && !w.outsideRoots && !w.removing).map((w) => ({ name: posix.basename(w.path), path: trim(w.path), ...(w.branch && { branch: w.branch }) }));
         out.projects.push({ ...ref, name: posix.basename(trim(path)), path: trim(path), worktrees });
       }
-      for (const row of list.sessions ?? []) if (!row.assistant) out.sessions.push({ ...row, ...ref });
+      // A Side that is itself a Hub answers a merged list: its Sides' sessions must not match a parent folder here.
+      for (const row of list.sessions ?? []) if (typeof row?.id === "string" && typeof row.cwd === "string" && !row.assistant && !nested.has(trim(row.cwd))) out.sessions.push({ ...row, ...ref });
     }
     return out;
+  }
+
+  /** Asks one Side and turns a refusal into the tool error the Assistant reads. */
+  async function ask<T>(ref: SideRef, msg: object, signal?: AbortSignal, timeoutMs = 30_000): Promise<T> {
+    const r = await deps.sides!.call(ref.sideId, { ...msg, reqId: "" } as never, timeoutMs, undefined, signal);
+    if (r.type === "reply") return r.result as T;
+    const code = r.type === "error" ? r.code : "";
+    if (code === "unknown_type") throw new ToolError(`${ref.side} runs an older Claude UI that cannot do this: update Claude UI there, then try again.`);
+    if (code === "side_not_ready") throw new ToolError(notRunning(ref.side));
+    if (code === "side_timeout") throw new ToolError(`${ref.side} did not answer: try again`);
+    throw new ToolError(r.type === "error" ? r.message : `${ref.side} gave no answer`);
+  }
+  const notRunning = (label: string) => `${label} is not running: connect it with side_connect, then retry.`;
+
+  /** The error when nothing was found: the Side asked for is not running, or a Side did not answer. */
+  function unknownOn(lists: SideLists, want?: SideRef | "local"): ToolError {
+    if (want && want !== "local" && deps.sides?.list().find((s) => s.id === want.sideId)?.state !== "ready") return new ToolError(notRunning(want.side));
+    return new ToolError(lists.unreachable.length ? `unknown project or session (${lists.unreachable.join(", ")} did not answer: try again)` : "unknown project or session");
   }
 
   /** Every ready Side's `session.list`, asked in parallel. One round in flight is shared by concurrent callers; nothing is cached after it settles. */
@@ -111,7 +130,7 @@ export function createSideScope(deps: Pick<AssistantDeps, "sides" | "list" | "re
     const having = (await Promise.all(ready.map(async (s) => ((await sessionIdsOf((m, t) => sides.call(s.id, m, t), LOOKUP_TIMEOUT_MS)).has(id) ? s.id : undefined)))).filter((x): x is string => !!x);
     return having.length > 1 ? null : having[0] ? info(having[0]) : undefined;
   }
-  return { sideLists, sideArg, projectRef, sidePrefix, sessionSideOf };
+  return { sideLists, sideArg, projectRef, sidePrefix, sessionSideOf, ask, unknownOn };
 }
 export type SideScope = ReturnType<typeof createSideScope>;
 

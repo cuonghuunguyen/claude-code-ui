@@ -28,7 +28,7 @@ const item = (id: string, cwd: string, extra: Partial<SessionListItem> = {}): Se
   ({ id, cwd, state: "idle", model: "sonnet", permissionMode: "default", effort: "high", permissionModes: [], title: `title ${id}`, lastActivity: Date.parse("2026-12-18T10:00:00Z"), archived: false, transcript: true, engine: "claude", ...extra }) as SessionListItem;
 
 type Fake = { parts?: Part[]; state?: string; at?: number; live?: boolean };
-function setup(o: { sessions?: SessionListItem[]; levels?: Record<string, AccessLevel>; live?: Record<string, Fake>; links?: Record<string, object>; transcripts?: unknown[] } = {}) {
+function setup(o: { sessions?: SessionListItem[]; levels?: Record<string, AccessLevel>; live?: Record<string, Fake>; links?: Record<string, object>; transcripts?: unknown[]; projects?: string[] } = {}) {
   const levels: Record<string, AccessLevel> = { [FULL]: "full", [STATUS]: "none", [NONE]: "none", ...o.levels };
   const levelOf = (cwd: string): AccessLevel => {
     // Exact folders only, like projectOverrides: a subfolder is not its Project.
@@ -57,7 +57,7 @@ function setup(o: { sessions?: SessionListItem[]; levels?: Record<string, Access
     ]),
   );
   const list = async (): Promise<ListResult> =>
-    ({ sessions, projects: [FULL, STATUS, NONE], worktrees: { [FULL]: [{ path: FULL, main: true, branch: "main" }, { path: WT, main: false, branch: "feature" }] }, recentProjects: [], permissionModes: [] }) as unknown as ListResult;
+    ({ sessions, projects: o.projects ?? [FULL, STATUS, NONE], worktrees: { [FULL]: [{ path: FULL, main: true, branch: "main" }, { path: WT, main: false, branch: "feature" }] }, recentProjects: [], permissionModes: [] }) as unknown as ListResult;
   const deps = {
     assistantDir: join(root, "assistant"),
     list,
@@ -183,6 +183,22 @@ describe("git_status and git_diff", () => {
     await expect(call("git_status", { project: "status-app" })).rejects.toThrow(/request_access/);
     await expect(call("git_diff", { project: "none-app" })).rejects.toThrow("call request_access");
     await expect(call("git_diff", { project: "full-app", file: "../x" })).rejects.toThrow();
+  });
+
+  it("leaves out the files of a nested project without access", { tags: ["regression"] }, async () => {
+    const nested = join(FULL, "private-app");
+    mkdirSync(nested, { recursive: true });
+    writeFileSync(join(nested, "tracked.txt"), "one\n");
+    git(FULL, "add", ".");
+    git(FULL, "commit", "-q", "-m", "nested");
+    writeFileSync(join(nested, "tracked.txt"), "SECRET\n");
+    writeFileSync(join(nested, "new.txt"), "SECRET\n");
+    const { call } = setup({ projects: [FULL, nested] });
+    expect(JSON.stringify(await call("git_status", { project: "full-app" }))).not.toContain("private-app");
+    expect(JSON.stringify(await call("git_diff", { project: "full-app" }))).not.toContain("SECRET");
+    expect((await call("git_diff", { project: "full-app", file: "private-app/tracked.txt" })).diff).toBe("");
+    rmSync(nested, { recursive: true });
+    git(FULL, "commit", "-q", "-am", "gone");
   });
 });
 

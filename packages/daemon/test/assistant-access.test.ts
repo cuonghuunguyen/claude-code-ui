@@ -225,25 +225,29 @@ describe("request_access", () => {
 describe("Side projects", () => {
   const BOX = "ssh:box";
   const row = (id: string, cwd: string) => ({ id, cwd, state: "idle", title: "t", lastActivity: 0, engine: "claude", model: "x", archived: false });
-  function world(local: string[] = [], listed: { projects: string[]; sessions: ReturnType<typeof row>[] } = { projects: ["/srv/app"], sessions: [row("s1", "/srv/app")] }) {
+  function world(local: string[] = [], listed: { projects: string[]; sessions: (ReturnType<typeof row> | null)[]; worktrees?: Record<string, { path: string }[]>; cwdSides?: Record<string, string> } = { projects: ["/srv/app"], sessions: [row("s1", "/srv/app")] }) {
     const { appSettings, access, provider } = setup();
     const emitted: Part[] = [];
     const prompts: string[] = [];
     let fs: (path: string) => unknown | Promise<unknown> = () => ({ type: "reply", result: {} });
     let other: unknown = { type: "error", code: "side_timeout", message: "x" };
-    const calls: { id: string; type: string; path?: string; cwd?: string }[] = [];
+    const calls: { id: string; type: string; path?: string; cwd?: string; [k: string]: unknown }[] = [];
+    // What a Side answers to `session.read` and `git.read`: text that must never reach the Assistant without access.
+    let read: (m: { type: string; mode?: string; what?: string }) => unknown = (m) => ({ type: "reply", result: m.type === "git.read" ? { read: { diff: "SECRET" } } : { sessionId: "s1", state: "idle", entries: ["SECRET"] } });
     // `sessions.search` of a Side: the streamed hits per folder (`cwd`), then the reply.
     let found: Record<string, { sessionId: string; cwd: string; title: string; snippet: string }[]> = {};
     const sides = {
       list: () => [{ id: LOCAL_SIDE, label: "Linux", state: "ready" }, { id: BOX, label: "SSH: box", state: "ready" }, { id: "ssh:other", label: "SSH: other", state: "ready" }, { id: "ssh:off", label: "SSH: off", state: "off" }],
       call: async (id: string, m: { type: string; reqId: string; path?: string; cwd?: string }, _ms?: number, onStream?: (m: unknown) => void) => {
-        calls.push({ id, type: m.type, path: m.path, cwd: m.cwd });
+        const { reqId, ...sent } = m;
+        calls.push({ ...sent, id });
         if (id === "ssh:other") return other;
-        if (m.type === "session.list") return { type: "reply", reqId: m.reqId, result: { projects: listed.projects, sessions: listed.sessions, recentProjects: [], worktrees: {} } };
+        if (m.type === "session.list") return { type: "reply", reqId: m.reqId, result: { projects: listed.projects, sessions: listed.sessions, recentProjects: [], worktrees: listed.worktrees ?? {}, ...(listed.cwdSides && { cwdSides: listed.cwdSides }) } };
         if (m.type === "sessions.search") {
           for (const h of found[m.cwd!] ?? []) onStream?.({ type: "sessions.search.result", reqId: m.reqId, sessionId: h.sessionId, cwd: h.cwd, title: h.title, hits: [{ messageId: "m", role: "user", snippet: h.snippet }] });
           return { type: "reply", reqId: m.reqId, result: { scannedFiles: 1, scannedBytes: 1, ms: 1 } };
         }
+        if (m.type === "session.read" || m.type === "git.read") return { reqId: m.reqId, ...((await read(m)) as object) };
         return { reqId: m.reqId, ...((await fs(m.path!)) as object) };
       },
     };
@@ -252,6 +256,8 @@ describe("Side projects", () => {
       appSettings, assistantDir: ASSISTANT, sides,
       sessions: new Map([["assistant-1", session]]),
       find: async () => undefined,
+      locate: async () => undefined,
+      plans: () => ({ current: () => undefined }),
       list: async () => ({ projects: local, sessions: [], worktrees: {} }),
       links: { get: () => undefined },
       transcripts: async () => [],
@@ -262,7 +268,7 @@ describe("Side projects", () => {
     const call = (tools: ReturnType<typeof observeTools>, name: string, args: object) => tools.find((t) => t.name === name)!.run({ sessionId: "assistant-1", cwd: ASSISTANT }, args);
     const ask = (args: object) => call(accessTools(deps, access), "request_access", { reason: "look", ...args }) as Promise<{ requestId: string }>;
     const settle = (id: string, approve: boolean, items?: string[]) => requestsOf(deps, access).settle("assistant-1", id, approve, items);
-    return { appSettings, provider, emitted, prompts, ask, settle, calls, setFs: (f: typeof fs) => (fs = f), setOther: (o: unknown) => (other = o), setFound: (f: typeof found) => (found = f), observe: (name: string, args: object = {}) => call(observeTools(deps, access), name, args) as Promise<any>, projectsList: () => call(observeTools(deps, access), "projects_list", {}) as Promise<{ projects: object[]; unreachable?: string[] }> };
+    return { appSettings, provider, emitted, prompts, ask, settle, calls, setFs: (f: typeof fs) => (fs = f), setOther: (o: unknown) => (other = o), setFound: (f: typeof found) => (found = f), setRead: (f: typeof read) => (read = f), observe: (name: string, args: object = {}) => call(observeTools(deps, access), name, args) as Promise<any>, projectsList: () => call(observeTools(deps, access), "projects_list", {}) as Promise<{ projects: object[]; unreachable?: string[] }> };
   }
 
   it("projects_list shows a connected Side's project with its side; with access it counts the sessions; a Side that does not answer is named", async () => {
@@ -336,6 +342,84 @@ describe("Side projects", () => {
       expect(w.calls.filter((c) => c.type === "sessions.search").map((c) => c.cwd).sort()).toEqual(["/srv/app", "/srv/app/.claude/worktrees/feat", "/srv/app/packages/web"]);
       expect((await w.observe("transcripts_search", { query: "ticket", project: "app", side: "SSH: box" })).hits.map((h: { sessionId: string }) => h.sessionId)).toEqual(["s-old", "s-sub"]);
       await expect(w.observe("transcripts_search", { query: "ticket", project: "other", side: "SSH: box" })).rejects.toThrow("call request_access");
+    });
+  });
+
+  describe("session_read, usage and git tools on a Side (GH-1352)", { tags: ["regression"] }, () => {
+    const listed = {
+      projects: ["/srv/app", "/srv/app/secret", "/srv/app/open", "/srv/other"],
+      sessions: [row("s-app", "/srv/app"), row("s-secret", "/srv/app/secret"), row("s-other", "/srv/other"), row("s-loose", "/tmp/loose")],
+      worktrees: { "/srv/app/secret": [{ path: "/srv/app/wt-secret" }] },
+    };
+    const sideWorld = (...full: string[]) => {
+      const w = world([], listed);
+      for (const p of full) w.appSettings.setProject(BOX, p, { assistantAccess: "full" });
+      const reads = () => w.calls.filter((c) => c.type === "session.read" || c.type === "git.read");
+      return { ...w, reads };
+    };
+
+    it("a session of a project without access is refused before the Side is asked, by session_read (tail, summary, part) and usage", async () => {
+      const w = sideWorld("/srv/app");
+      for (const sessionId of ["s-other", "s-secret"]) {
+        for (const args of [{}, { mode: "summary" }, { part: "m1" }]) await expect(w.observe("session_read", { sessionId, ...args })).rejects.toThrow('call request_access with side "SSH: box"');
+        await expect(w.observe("usage", { sessionId })).rejects.toThrow("No access to");
+      }
+      for (const sessionId of ["nope", "s-loose"]) await expect(w.observe("session_read", { sessionId })).rejects.toThrow("unknown project or session");
+      expect(w.reads()).toEqual([]);
+
+      expect(await w.observe("session_read", { sessionId: "s-app", lastN: 3 })).toEqual({ sessionId: "s1", state: "idle", entries: ["SECRET"], side: "SSH: box" });
+      expect(w.reads().at(-1)).toMatchObject({ id: BOX, type: "session.read", sessionId: "s-app", lastN: 3 });
+      w.setRead(() => ({ type: "reply", result: { state: "idle", firstPrompt: "p", lastResult: "r", todos: [], turns: 1, costUsd: 0 } }));
+      expect(await w.observe("session_read", { sessionId: "s-app", mode: "summary" })).toMatchObject({ title: "t", firstPrompt: "p", side: "SSH: box" });
+      w.setRead(() => ({ type: "reply", result: { turns: 2, costUsd: 1 } }));
+      expect(await w.observe("usage", { sessionId: "s-app" })).toMatchObject({ session: { turns: 2, costUsd: 1 }, side: "SSH: box" });
+      expect(w.reads().at(-1)).toMatchObject({ mode: "usage" });
+    });
+
+    it("git tools refuse a project, path, worktree path, nested project and `..` path without access", async () => {
+      const w = sideWorld("/srv/app");
+      const bad = [{ project: "other", side: "SSH: box" }, { path: "/srv/other" }, { project: "/srv/app/secret" }, { path: "/srv/app/secret/src" }, { path: "/srv/app/wt-secret" }, { path: "/srv/app/../other" }, { path: "/srv/app/./secret" }, { path: "/srv/app//secret" }, { project: "/srv/app/x/../secret" }];
+      for (const args of bad) for (const tool of ["git_status", "git_diff"]) await expect(w.observe(tool, args), JSON.stringify(args)).rejects.toThrow("call request_access");
+      expect(w.reads()).toEqual([]);
+    });
+
+    it("git.read names the project folder and the nested projects without access", async () => {
+      const w = sideWorld("/srv/app", "/srv/app/open");
+      expect(await w.observe("git_diff", { path: "/srv/app/src", file: "a.txt", staged: true })).toEqual({ diff: "SECRET", side: "SSH: box" });
+      expect(w.reads().at(-1)).toMatchObject({ id: BOX, type: "git.read", what: "diff", cwd: "/srv/app/src", within: "/srv/app", hide: ["/srv/app/secret", "/srv/app/wt-secret"], file: "a.txt", staged: true });
+      w.setRead(() => ({ type: "reply", result: { read: null } }));
+      await expect(w.observe("git_status", { project: "app" })).rejects.toThrow("Not a git repository.");
+      expect(w.reads().at(-1)).toMatchObject({ what: "status", cwd: "/srv/app" });
+    });
+
+    it("a session of a Side's own Side is not listed under a parent project; a malformed row is skipped", async () => {
+      const w = world([], { projects: ["/srv/app", "/srv/app/remote"], sessions: [null, { id: "x" } as never, row("s-app", "/srv/app"), row("s-far", "/srv/app/remote")], cwdSides: { "/srv/app/remote": "ssh:far" } });
+      w.appSettings.setProject(BOX, "/srv/app", { assistantAccess: "full" });
+      expect((await w.observe("sessions_list", {})).sessions.map((s: { sessionId: string }) => s.sessionId)).toEqual(["s-app"]);
+      await expect(w.observe("session_read", { sessionId: "s-far" })).rejects.toThrow("unknown project or session");
+    });
+
+    it.each([
+      ["unknown_type", "SSH: box runs an older Claude UI"],
+      ["side_timeout", "SSH: box did not answer: try again"],
+      ["side_not_ready", "SSH: box is not running: connect it with side_connect"],
+    ])("a Side that answers %s gives a clear error and no data", async (code, message) => {
+      const w = sideWorld("/srv/app");
+      w.setRead(() => ({ type: "error", code, message: "raw" }));
+      await expect(w.observe("session_read", { sessionId: "s-app" })).rejects.toThrow(message);
+      await expect(w.observe("usage", { sessionId: "s-app" })).rejects.toThrow(message);
+      await expect(w.observe("git_status", { project: "app" })).rejects.toThrow(message);
+      await expect(w.observe("git_diff", { project: "app" })).rejects.toThrow(message);
+    });
+
+    it("one session id on two Sides asks for side; side picks one", async () => {
+      const w = sideWorld("/srv/app");
+      w.setOther({ type: "reply", result: { projects: ["/srv/app"], sessions: [row("s-app", "/srv/app")] } });
+      w.appSettings.setProject("ssh:other", "/srv/app", { assistantAccess: "full" });
+      await expect(w.observe("session_read", { sessionId: "s-app" })).rejects.toThrow("Several Sides have session s-app: give side (SSH: box, SSH: other)");
+      await expect(w.observe("git_status", { project: "app" })).rejects.toThrow("Several projects are named app: give side and path (SSH: box /srv/app, SSH: other /srv/app)");
+      expect(await w.observe("session_read", { sessionId: "s-app", side: "SSH: box" })).toMatchObject({ side: "SSH: box" });
+      await expect(w.observe("session_read", { sessionId: "s-app", side: "local" })).rejects.toThrow("unknown project or session");
     });
   });
 

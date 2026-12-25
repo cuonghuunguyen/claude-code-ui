@@ -1,24 +1,19 @@
 // Assistant tools of slice "observe" (docs/spec.md "Assistant"): what the Assistant sees of Projects, sessions, transcripts, git and usage.
 // Every tool but projects_list asks `access` before it reads: a project without access is refused with the request_access hint; projects_list names them.
-import { basename, sep } from "node:path";
+import { basename, posix, sep } from "node:path";
 import { z } from "zod";
-import { MIN_SEARCH_CHARS, type Part, type SessionListItem } from "@claude-ui/protocol";
+import { MIN_SEARCH_CHARS, type GitReadResult, type SessionListItem, type SessionReadResult } from "@claude-ui/protocol";
 import { redact } from "../plugins.ts";
 import { searchTranscripts, type SearchFile } from "../content-search.ts";
 import { ToolError } from "../daemon-mcp.ts";
-import { gitAheadBehind, gitDiff, gitPatch, gitStatus, pinScope } from "../git.ts";
+import { MAX_DIFF, MAX_FILES, readGit } from "../git-read.ts";
 import { ORCHESTRATION_LIMITS, waitingForUser } from "../orchestration.ts";
-import { MAX_READ, PAGE, cut, partText, replay } from "../session-text.ts";
-import { sideScopeOf, type SideLists, type SideProject } from "./side-scope.ts";
+import { PAGE, readSession } from "../session-text.ts";
+import { sideScopeOf, type SideLists, type SideProject, type SideRef } from "./side-scope.ts";
 import type { AssistantTool, AssistantToolSet } from "./tools.ts";
 
 const UNKNOWN = "unknown project or session";
-const FIRST_PROMPT = 500;
-const LAST_RESULT = 1500;
-const MAX_FILES = 300;
-const MAX_DIFF = 20_000;
 const MAX_HITS = 20;
-const READ_TOOL = "session_read";
 const SEARCH_TIMEOUT_MS = 20_000;
 const SEARCH_PARALLEL = 4;
 
@@ -66,67 +61,112 @@ export const observeTools: AssistantToolSet = (deps, access) => {
   }
 
   /** The Project of a Side that holds `cwd`: the longest Project or worktree path of that Side (a nested Project keeps its own). */
-  const sideOwner = (lists: SideLists, sideId: string, cwd: string): { project: SideProject; worktree?: string } | undefined => {
-    let best: { project: SideProject; worktree?: string; len: number } | undefined;
+  const sideOwner = (lists: SideLists, sideId: string, cwd: string): { project: SideProject; worktree?: string; dir: string } | undefined => {
+    let best: { project: SideProject; worktree?: string; dir: string; len: number } | undefined;
     for (const q of lists.projects) {
       if (q.sideId !== sideId) continue;
-      for (const w of q.worktrees) if (within(w.path, cwd) && (!best || w.path.length > best.len)) best = { project: q, worktree: w.name, len: w.path.length };
-      if (within(q.path, cwd) && (!best || q.path.length > best.len)) best = { project: q, len: q.path.length };
+      for (const w of q.worktrees) if (within(w.path, cwd) && (!best || w.path.length > best.len)) best = { project: q, worktree: w.name, dir: w.path, len: w.path.length };
+      if (within(q.path, cwd) && (!best || q.path.length > best.len)) best = { project: q, dir: q.path, len: q.path.length };
     }
-    return best && { project: best.project, ...(best.worktree && { worktree: best.worktree }) };
+    return best && { project: best.project, dir: best.dir, ...(best.worktree && { worktree: best.worktree }) };
   };
 
   /** The Project a `project` argument names, on this computer or (with `side`, or when no local Project matches) on a Side. */
-  async function targetOf(arg: string, side: string | undefined): Promise<{ local: Scope; side?: undefined } | { local?: undefined; side: SideProject; worktree?: string }> {
+  async function targetOf(arg: string, side: string | undefined): Promise<{ local: Scope; model: Model; side?: undefined } | { local?: undefined; side: SideProject; worktree?: string; dir: string; cwd: string; lists: SideLists }> {
     const sc = sideScopeOf(deps);
     const want = side === undefined ? undefined : sc.sideArg(side);
     const asPath = arg.startsWith("/") || /^[A-Za-z]:[\\/]/.test(arg);
     let local: Scope | undefined;
+    let m: Model | undefined;
     if (want === undefined || want === "local") {
       try {
-        local = projectOf(await model(), arg);
+        local = projectOf((m = await model()), arg);
       } catch (e) {
         if (want === "local" || !(e instanceof ToolError) || e.message !== UNKNOWN) throw e;
       }
     }
     // A path names one folder: this computer wins. A name can be on this computer and on Sides: the same rule as request_access.
-    if (local && (want === "local" || asPath)) return { local };
+    if (local && (want === "local" || asPath)) return { local, model: m! };
     const lists = await sc.sideLists();
-    const hits = new Map<string, { project: SideProject; worktree?: string }>();
+    const hits = new Map<string, { project: SideProject; worktree?: string; dir: string; cwd: string }>();
+    // A Side's paths are POSIX: `..` is resolved before the owner and the access are asked.
+    const path = posix.normalize(arg).replace(/(?<=.)\/+$/, "");
     for (const sideId of new Set(lists.projects.map((q) => q.sideId))) {
       if (want && want !== "local" && want.sideId !== sideId) continue;
-      const found = asPath ? sideOwner(lists, sideId, arg.replace(/[\\/]+$/, "")) : undefined;
-      if (found) hits.set(`${sideId}\0${found.project.path}`, found);
-      if (!asPath) for (const q of lists.projects) if (q.sideId === sideId && q.name === arg) hits.set(`${sideId}\0${q.path}`, { project: q });
+      const found = asPath ? sideOwner(lists, sideId, path) : undefined;
+      if (found) hits.set(`${sideId}\0${found.project.path}`, { ...found, cwd: path });
+      if (!asPath) for (const q of lists.projects) if (q.sideId === sideId && q.name === arg) hits.set(`${sideId}\0${q.path}`, { project: q, dir: q.path, cwd: q.path });
     }
     if (local && hits.size) throw new ToolError(`Several projects are named ${arg}: give side and path (this computer ${local.project.path}, ${[...hits.values()].map((h) => `${h.project.side} ${h.project.path}`).join(", ")})`);
-    if (local) return { local };
+    if (local) return { local, model: m! };
     const all = [...hits.values()];
     if (all.length > 1) throw new ToolError(`Several projects are named ${arg}: give side and path (${all.map((h) => `${h.project.side} ${h.project.path}`).join(", ")})`);
-    if (!all[0]) throw new ToolError(lists.unreachable.length ? `${UNKNOWN} (${lists.unreachable.join(", ")} did not answer: try again)` : UNKNOWN);
-    const { project, worktree } = all[0];
-    if (access.sideLevelOf(project.sideId, project.path) !== "full") throw new ToolError(`No access to ${project.name} on ${project.side}: call request_access with side "${project.side}" and wait for the user's answer.`);
-    return { side: project, ...(worktree && { worktree }) };
+    if (!all[0]) throw sc.unknownOn(lists, want);
+    const { project, worktree, dir, cwd } = all[0];
+    if (access.sideLevelOf(project.sideId, project.path) !== "full") throw noAccessOn(project);
+    return { side: project, dir, cwd, lists, ...(worktree && { worktree }) };
   }
 
-  /** The folder a git tool works in: `project` (name or path) or `path` (inside a Project or its worktree); needs access. */
-  async function gitDir(a: { project?: string; path?: string }) {
+  /** `git_status` / `git_diff` of `project` (name or path) or `path` (inside a Project or its worktree) on this computer or a Side; needs access. */
+  async function gitText(a: { project?: string; path?: string; side?: string }, what: { what: "status" | "diff"; file?: string; staged?: boolean }, signal?: AbortSignal) {
     if ((a.project === undefined) === (a.path === undefined)) throw new ToolError("Give one of project or path.");
-    const m = await model();
-    const scope = projectOf(m, (a.project ?? a.path)!);
-    access.need(scope.dir, scope.project.name);
-    return a.path !== undefined ? norm(a.path) : scope.dir;
+    const t = await targetOf((a.project ?? a.path)!, a.side);
+    let read: GitReadResult["read"];
+    if (t.local) {
+      const { dir, project } = t.local;
+      access.need(dir, project.name);
+      const cwd = a.path !== undefined ? norm(a.path) : dir;
+      const hide = hidden(dir, t.model.projects.filter((p) => p !== project), (p) => t.model.levelOf(p.path) === "full");
+      read = await readGit(cwd, { ...what, within: dir, hide }, (p) => !!deps.allowed(p)).catch((e: Error) => {
+        throw new ToolError(e.message);
+      });
+    } else {
+      const { side, dir, cwd, lists } = t;
+      const hide = hidden(dir, lists.projects.filter((p) => p.sideId === side.sideId && p.path !== side.path), (p) => access.sideLevelOf(side.sideId, p.path) === "full");
+      ({ read } = await sideScopeOf(deps).ask<GitReadResult>(side, { type: "git.read", ...what, cwd, within: dir, hide }, signal));
+    }
+    if (!read) throw new ToolError("Not a git repository.");
+    return { ...read, ...(t.side && { side: t.side.side }) };
   }
 
-  /** A session of a visible Project the Assistant may read at `needed`; Assistant sessions and Asides look unknown. */
-  async function sessionOf(m: Model, sessionId: string) {
-    const link = deps.links.get(sessionId);
-    const loc = link?.assistant || link?.ownerId ? undefined : await deps.locate(sessionId);
-    const scope = loc && m.scopeOf(loc.cwd);
-    if (!loc || !scope) throw new ToolError(UNKNOWN);
-    access.need(scope.dir, scope.project.name);
-    return { scope, cwd: loc.cwd };
+  /** Folders of `others` (Projects without access) inside `dir`: git reads a whole repository, so they are left out of it. */
+  const hidden = <P extends { path: string; worktrees: { path: string }[] }>(dir: string, others: P[], full: (p: P) => boolean) =>
+    others.filter((p) => !full(p)).flatMap((p) => [p.path, ...p.worktrees.map((w) => w.path)]).filter((p) => p !== dir && within(dir, p));
+
+  const noAccessOn = (project: SideProject) => new ToolError(`No access to ${project.name} on ${project.side}: call request_access with side "${project.side}" and wait for the user's answer.`);
+
+  /**
+   * A session of a visible Project the Assistant may read, on this computer or a Side; Assistant sessions and Asides look unknown.
+   * This computer wins for an id it knows; a Side is asked only when this computer does not have it, or `side` names it.
+   */
+  async function sessionTarget(m: Model, sessionId: string, side: string | undefined): Promise<{ ref?: undefined } | { ref: SideRef; row: SessionListItem }> {
+    const sc = sideScopeOf(deps);
+    const want = side === undefined ? undefined : sc.sideArg(side);
+    let localError: unknown;
+    if (want === undefined || want === "local") {
+      const link = deps.links.get(sessionId);
+      if (link?.assistant || link?.ownerId) throw new ToolError(UNKNOWN);
+      // An OpenCode id is asked of this computer's OpenCode, which may be down.
+      const loc = await deps.locate(sessionId).catch((e: unknown) => ((localError = e), undefined));
+      if (loc) {
+        const scope = m.scopeOf(loc.cwd);
+        if (!scope) throw new ToolError(UNKNOWN);
+        access.need(scope.dir, scope.project.name);
+        return {};
+      }
+      if (want === "local" || !deps.sides) throw localError ?? new ToolError(UNKNOWN);
+    }
+    const lists = await sc.sideLists();
+    const rows = lists.sessions.filter((s) => s.id === sessionId && (!want || s.sideId === want.sideId));
+    if (rows.length > 1) throw new ToolError(`Several Sides have session ${sessionId}: give side (${rows.map((r) => r.side).join(", ")})`);
+    const row = rows[0];
+    if (!row) throw localError ?? sc.unknownOn(lists, want);
+    const owner = sideOwner(lists, row.sideId, row.cwd)?.project;
+    if (!owner) throw new ToolError(UNKNOWN);
+    if (access.sideLevelOf(row.sideId, owner.path) !== "full") throw noAccessOn(owner);
+    return { ref: { sideId: row.sideId, side: row.side }, row };
   }
+
   const liveOf = async (id: string) => {
     const s = deps.sessions.get(id) ?? (await deps.find(id, true));
     if (!s) throw new ToolError("The session transcript is gone.");
@@ -257,9 +297,10 @@ export const observeTools: AssistantToolSet = (deps, access) => {
     },
     {
       name: "session_read",
-      description: `Read a session of a project you have access to. mode tail (default): its last lastN timeline entries as text, newest last (a long reply is cut: the entry names the call that reads the rest). part (a reply id) + offset: that reply, ${PAGE} characters per page (nextOffset). mode summary: title, state, first prompt, last reply, todos, turns, cost.`,
+      description: `Read a session of a project you have access to. mode tail (default): its last lastN timeline entries as text, newest last (a long reply is cut: the entry names the call that reads the rest). part (a reply id) + offset: that reply, ${PAGE} characters per page (nextOffset). mode summary: title, state, first prompt, last reply, todos, turns, cost. The session can be of this computer or of a connected Side; \`side\` (a Side label, or "local") tells apart sessions of one id.`,
       shape: {
         sessionId: z.string().min(1).max(100),
+        side: z.string().min(1).max(200).optional(),
         mode: z.enum(["tail", "summary"]).optional(),
         lastN: z.number().int().min(1).max(200).optional(),
         part: z.string().min(1).max(200).optional(),
@@ -267,45 +308,13 @@ export const observeTools: AssistantToolSet = (deps, access) => {
       },
       permission: "allow",
       alwaysLoad: true,
-      run: async (_ctx, a: { sessionId: string; mode?: "tail" | "summary"; lastN?: number; part?: string; offset?: number }) => {
+      run: async (ctx, a: { sessionId: string; side?: string; mode?: "tail" | "summary"; lastN?: number; part?: string; offset?: number }) => {
         const m = await model();
-        await sessionOf(m, a.sessionId);
-        const s = await liveOf(a.sessionId);
-        const state = s.info().state;
-        const parts = replay(s, true);
-        if (a.part !== undefined) {
-          const p = parts.get(a.part);
-          if (p?.type !== "assistant_text") throw new ToolError(`Session ${a.sessionId} has no reply part ${a.part}. session_read lists replies.`);
-          const o = a.offset ?? 0;
-          return { sessionId: a.sessionId, state, part: a.part, text: p.text.slice(o, o + PAGE), offset: o, total: p.text.length, ...(o + PAGE < p.text.length && { nextOffset: o + PAGE }) };
-        }
-        const all = [...parts.values()];
-        const lastOf = <T extends Part["type"]>(type: T) => all.filter((p): p is Extract<Part, { type: T }> => p.type === type).at(-1);
-        if (a.mode === "summary") {
-          const first = all.find((p): p is Extract<Part, { type: "user_text" }> => p.type === "user_text");
-          const last = lastOf("assistant_text");
-          const results = all.filter((p): p is Extract<Part, { type: "turn_result" }> => p.type === "turn_result");
-          const todos = lastOf("todo_update");
-          const title = m.list.sessions.find((x) => x.id === a.sessionId)?.title;
-          return {
-            ...(title && { title }),
-            state,
-            firstPrompt: cut(first?.text ?? "", FIRST_PROMPT),
-            lastResult: cut(last?.text ?? "", LAST_RESULT, last && `read them: ${READ_TOOL} ${JSON.stringify({ sessionId: a.sessionId, part: last.id, offset: LAST_RESULT })}`),
-            todos: (todos?.items ?? []).map((t) => ({ content: cut(t.content, 200), status: t.status })),
-            turns: results.length + all.filter((p) => p.type === "turn_interrupted").length,
-            costUsd: Math.round(results.reduce((n, p) => n + (p.costUsd ?? 0), 0) * 1e6) / 1e6,
-          };
-        }
-        const lines = all.flatMap((p) => partText(p, a.sessionId, READ_TOOL)).slice(-(a.lastN ?? 20));
-        // Newest last; the oldest lines go first when the total is too long.
-        let total = 0;
-        const kept: string[] = [];
-        for (const l of lines.reverse()) {
-          if ((total += l.length) > MAX_READ) break;
-          kept.unshift(l);
-        }
-        return { sessionId: a.sessionId, state, entries: kept };
+        const t = await sessionTarget(m, a.sessionId, a.side);
+        const read = { mode: a.mode, lastN: a.lastN, part: a.part, offset: a.offset };
+        const result = t.ref ? await sideScopeOf(deps).ask<SessionReadResult>(t.ref, { type: "session.read", sessionId: a.sessionId, ...read }, ctx.signal) : readSession(await liveOf(a.sessionId), read);
+        const title = a.mode === "summary" && a.part === undefined ? (t.ref ? t.row.title : m.list.sessions.find((x) => x.id === a.sessionId)?.title) : undefined;
+        return { ...(title && { title }), ...result, ...(t.ref && { side: t.ref.side }) };
       },
     },
     {
@@ -376,56 +385,29 @@ export const observeTools: AssistantToolSet = (deps, access) => {
     },
     {
       name: "git_status",
-      description: "Branch, commits ahead and behind the upstream, and changed files (status modified, added, deleted, renamed or untracked; at most 300) of a project you have access to or one of its worktrees. Give `project` (name or path) or `path`.",
-      shape: { project: z.string().min(1).max(500).optional(), path: z.string().min(1).max(4096).optional() },
+      description: `Branch, commits ahead and behind the upstream, and changed files (status modified, added, deleted, renamed or untracked; at most ${MAX_FILES}) of a project of this computer or of a connected Side that you have access to, or one of its worktrees. Give \`project\` (name or path) or \`path\`; \`side\` (a Side label, or "local") tells apart projects of one name. A project that is a subfolder of a repository shows its own folder; files of a nested project without access are left out.`,
+      shape: { project: z.string().min(1).max(500).optional(), path: z.string().min(1).max(4096).optional(), side: z.string().min(1).max(200).optional() },
       permission: "allow",
-      run: async (_ctx, a: { project?: string; path?: string }) => {
-        const dir = await gitDir(a);
-        const inside = (p: string) => !!deps.allowed(p);
-        const [st, ab, diff] = await Promise.all([gitStatus(dir, { allowed: inside }), gitAheadBehind(dir, inside), pinScope(() => gitDiff(dir, { base: "head", allowed: inside }))]);
-        if (!st || !diff) throw new ToolError("Not a git repository.");
-        const word = { A: "added", D: "deleted", M: "modified", R: "renamed" } as const;
-        const files = diff.files.slice(0, MAX_FILES).map((f) => ({ path: f.path, status: f.untracked ? "untracked" : word[f.status] }));
-        return { branch: st.branch, ahead: ab?.ahead ?? 0, behind: ab?.behind ?? 0, files, ...((diff.files.length > MAX_FILES || diff.truncated) && { truncated: true }) };
-      },
+      run: async (ctx, a: { project?: string; path?: string; side?: string }) => gitText(a, { what: "status" }, ctx.signal),
     },
     {
       name: "git_diff",
-      description: `The diff text of a project or worktree you have access to: staged and unstaged changes of tracked files against HEAD (\`staged\`: only the staged ones); \`file\`: one file, relative to the repository top. Cut at ${MAX_DIFF} characters (\`truncated\`). Untracked files are in git_status only.`,
-      shape: { project: z.string().min(1).max(500).optional(), path: z.string().min(1).max(4096).optional(), file: z.string().min(1).max(4096).optional(), staged: z.boolean().optional() },
+      description: `The diff text of a project or worktree of this computer or of a connected Side (\`side\` as in git_status) that you have access to: staged and unstaged changes of tracked files against HEAD (\`staged\`: only the staged ones); \`file\`: one file, relative to the repository top. Cut at ${MAX_DIFF} characters (\`truncated\`). Untracked files are in git_status only.`,
+      shape: { project: z.string().min(1).max(500).optional(), path: z.string().min(1).max(4096).optional(), side: z.string().min(1).max(200).optional(), file: z.string().min(1).max(4096).optional(), staged: z.boolean().optional() },
       permission: "allow",
-      run: async (_ctx, a: { project?: string; path?: string; file?: string; staged?: boolean }) => {
-        const dir = await gitDir(a);
-        const r = await gitPatch(dir, { allowed: (p) => !!deps.allowed(p), path: a.file, staged: a.staged, max: MAX_DIFF }).catch((e: Error) => {
-          throw new ToolError(e.message);
-        });
-        if (!r) throw new ToolError("Not a git repository.");
-        return { diff: r.patch, ...(r.truncated && { truncated: true }) };
-      },
+      run: async (ctx, a: { project?: string; path?: string; side?: string; file?: string; staged?: boolean }) => gitText(a, { what: "diff", file: a.file, staged: a.staged }, ctx.signal),
     },
     {
       name: "usage",
-      description: "Plan usage of your Claude account (windows with percent and reset time). With `sessionId` (project you have access to): that session's summed turn cost and tokens.",
-      shape: { sessionId: z.string().min(1).max(100).optional() },
+      description: "Plan usage of your Claude account (windows with percent and reset time). With `sessionId` (a session of a project you have access to, on this computer or a connected Side; `side` as in session_read): that session's summed turn cost and tokens.",
+      shape: { sessionId: z.string().min(1).max(100).optional(), side: z.string().min(1).max(200).optional() },
       permission: "allow",
-      run: async (_ctx, a: { sessionId?: string }) => {
+      run: async (ctx, a: { sessionId?: string; side?: string }) => {
         const plan = deps.plans(deps.assistantDir).current() ?? null;
         if (a.sessionId === undefined) return { plan };
-        const m = await model();
-        await sessionOf(m, a.sessionId);
-        const results = [...replay(await liveOf(a.sessionId), true).values()].filter((p): p is Extract<Part, { type: "turn_result" }> => p.type === "turn_result");
-        const sum = (f: (p: (typeof results)[number]) => number) => results.reduce((n, p) => n + f(p), 0);
-        return {
-          plan,
-          session: {
-            turns: results.length,
-            costUsd: Math.round(sum((p) => p.costUsd ?? 0) * 1e6) / 1e6,
-            inputTokens: sum((p) => p.usage.inputTokens),
-            outputTokens: sum((p) => p.usage.outputTokens),
-            cacheReadTokens: sum((p) => p.usage.cacheReadTokens),
-            cacheCreationTokens: sum((p) => p.usage.cacheCreationTokens),
-          },
-        };
+        const t = await sessionTarget(await model(), a.sessionId, a.side);
+        const session = t.ref ? await sideScopeOf(deps).ask<SessionReadResult>(t.ref, { type: "session.read", sessionId: a.sessionId, mode: "usage" }, ctx.signal) : readSession(await liveOf(a.sessionId), { mode: "usage" });
+        return { plan, session, ...(t.ref && { side: t.ref.side }) };
       },
     },
   ];
