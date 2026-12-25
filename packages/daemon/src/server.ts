@@ -1985,7 +1985,8 @@ export function createDaemon(opts: {
       worktrees,
       origins,
       // A worker of a listed coordinator shows under it, also when the user removed the worker's project.
-      sessions: all2.filter((s) => topIds.has(s.id) || (s.coordinatorId && topIds.has(s.coordinatorId))).sort((a, b) => b.lastActivity - a.lastActivity),
+      // An Aside is not listed (the OpenCode catalogues name every fork).
+      sessions: all2.filter((s) => !read().linked.get(s.id)?.ownerId && (topIds.has(s.id) || (s.coordinatorId && topIds.has(s.coordinatorId)))).sort((a, b) => b.lastActivity - a.lastActivity),
       permissionModes: catalogues.byName(DEFAULT_ENGINE)?.entry().permissionModes ?? [],
     };
   }

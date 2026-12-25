@@ -230,6 +230,7 @@ describe("Side projects", () => {
     const emitted: Part[] = [];
     const prompts: string[] = [];
     let fs: (path: string) => unknown | Promise<unknown> = () => ({ type: "reply", result: {} });
+    let slow: number | undefined;
     let other: unknown = { type: "error", code: "side_timeout", message: "x" };
     const calls: { id: string; type: string; path?: string; cwd?: string; [k: string]: unknown }[] = [];
     // What a Side answers to `session.read` and `git.read`: text that must never reach the Assistant without access.
@@ -238,10 +239,11 @@ describe("Side projects", () => {
     let found: Record<string, { sessionId: string; cwd: string; title: string; snippet: string }[]> = {};
     const sides = {
       list: () => [{ id: LOCAL_SIDE, label: "Linux", state: "ready" }, { id: BOX, label: "SSH: box", state: "ready" }, { id: "ssh:other", label: "SSH: other", state: "ready" }, { id: "ssh:off", label: "SSH: off", state: "off" }],
-      call: async (id: string, m: { type: string; reqId: string; path?: string; cwd?: string }, _ms?: number, onStream?: (m: unknown) => void) => {
+      call: async (id: string, m: { type: string; reqId: string; path?: string; cwd?: string }, ms = 5_000, onStream?: (m: unknown) => void) => {
         const { reqId, ...sent } = m;
         calls.push({ ...sent, id });
         if (id === "ssh:other") return other;
+        if (m.type === "session.list" && slow) return new Promise((done) => setTimeout(() => done(slow! < ms ? { type: "reply", reqId: m.reqId, result: { projects: listed.projects, sessions: [] } } : { type: "error", code: "side_timeout", message: "x" }), Math.min(slow!, ms)));
         if (m.type === "session.list") return { type: "reply", reqId: m.reqId, result: { projects: listed.projects, sessions: listed.sessions, recentProjects: [], worktrees: listed.worktrees ?? {}, ...(listed.cwdSides && { cwdSides: listed.cwdSides }) } };
         if (m.type === "sessions.search") {
           for (const h of found[m.cwd!] ?? []) onStream?.({ type: "sessions.search.result", reqId: m.reqId, sessionId: h.sessionId, cwd: h.cwd, title: h.title, hits: [{ messageId: "m", role: "user", snippet: h.snippet }] });
@@ -268,7 +270,7 @@ describe("Side projects", () => {
     const call = (tools: ReturnType<typeof observeTools>, name: string, args: object) => tools.find((t) => t.name === name)!.run({ sessionId: "assistant-1", cwd: ASSISTANT }, args);
     const ask = (args: object) => call(accessTools(deps, access), "request_access", { reason: "look", ...args }) as Promise<{ requestId: string }>;
     const settle = (id: string, approve: boolean, items?: string[]) => requestsOf(deps, access).settle("assistant-1", id, approve, items);
-    return { appSettings, provider, emitted, prompts, ask, settle, calls, setFs: (f: typeof fs) => (fs = f), setOther: (o: unknown) => (other = o), setFound: (f: typeof found) => (found = f), setRead: (f: typeof read) => (read = f), observe: (name: string, args: object = {}) => call(observeTools(deps, access), name, args) as Promise<any>, projectsList: () => call(observeTools(deps, access), "projects_list", {}) as Promise<{ projects: object[]; unreachable?: string[] }> };
+    return { appSettings, provider, emitted, prompts, ask, settle, calls, setFs: (f: typeof fs) => (fs = f), setOther: (o: unknown) => (other = o), setFound: (f: typeof found) => (found = f), setRead: (f: typeof read) => (read = f), setSlow: (ms: number) => (slow = ms), observe: (name: string, args: object = {}) => call(observeTools(deps, access), name, args) as Promise<any>, projectsList: () => call(observeTools(deps, access), "projects_list", {}) as Promise<{ projects: object[]; unreachable?: string[] }> };
   }
 
   it("projects_list shows a connected Side's project with its side; with access it counts the sessions; a Side that does not answer is named", async () => {
@@ -421,6 +423,20 @@ describe("Side projects", () => {
       expect(await w.observe("session_read", { sessionId: "s-app", side: "SSH: box" })).toMatchObject({ side: "SSH: box" });
       await expect(w.observe("session_read", { sessionId: "s-app", side: "local" })).rejects.toThrow("unknown project or session");
     });
+  });
+
+  it("request_access by path waits for a Side that needs 8 s for its list", { tags: ["regression"] }, async () => {
+    vi.useFakeTimers();
+    try {
+      const w = world();
+      w.setSlow(8_000);
+      const asked = w.ask({ project: "/srv/app" });
+      asked.catch(() => {});
+      await vi.advanceTimersByTimeAsync(8_000);
+      expect(await asked).toMatchObject({ pending: true });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("request_access names the Side on the card; Approve stores full under the Side and tells the Assistant; Deny stores nothing", async () => {

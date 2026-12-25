@@ -23,7 +23,8 @@ export type ProjectRef = { sideId: string; side?: string; name: string; path: st
 /** A Side session's Side; `ready` false when the Side is not running. */
 export type SessionSide = SideRef & { ready: boolean };
 
-const LIST_TIMEOUT_MS = 5_000;
+/** The first list of a Side reads every transcript and worktree: an SSH Side needs more than 5 s. */
+const LIST_TIMEOUT_MS = 20_000;
 const trim = (p: string) => (p.length > 1 ? p.replace(/[\\/]+$/, "") : p);
 
 export function createSideScope(deps: Pick<AssistantDeps, "sides" | "list" | "real" | "sideOf">) {

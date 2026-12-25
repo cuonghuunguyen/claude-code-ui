@@ -1354,6 +1354,8 @@ describe("OpenCode Aside and session management", { timeout: TEST_MS }, () => {
     expect(block).toContainEqual({ permission: "edit", pattern: "*", action: "deny" });
     expect(d.requests("PATCH", `/session/${session.id}`).findIndex((r) => r.body.permission)).toBeGreaterThan(-1);
     expect(link(d, session.id)).toMatchObject({ ownerId: "ses_own", readOnly: true });
+    // An open Aside is not listed (GH-1352).
+    expect((await d.ok({ type: "session.list" })).sessions.map((s: any) => s.id)).toEqual(["ses_own"]);
     await d.ok({ type: "aside.close", sessionId: session.id });
     // Not awaited by the daemon call above: wait for the request to arrive.
     await until(() => d.requests("DELETE", `/session/${session.id}`).length > 0);
