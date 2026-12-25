@@ -6,6 +6,7 @@
 //       Prints latest.json, the manifest the app reads (src/update-feed.ts), from every updater-*.json in <assets dir>.
 import { execFileSync } from "node:child_process";
 import { copyFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { platformKey } from "../src/update-feed.ts";
@@ -20,8 +21,9 @@ export function bundleOf(files) {
 
 /** The signing tool of the updater key: the key was made by it and is encrypted in its format. Nothing else of Tauri is used. */
 export function tauriSigner(args, env = {}) {
-  const win = process.platform === "win32";
-  execFileSync(win ? "npx.cmd" : "npx", ["--yes", "@tauri-apps/cli@2.13.1", "signer", ...args.map((a) => (win ? `"${a}"` : a))], { env: { ...process.env, ...env }, stdio: ["ignore", "ignore", "inherit"], shell: win });
+  // From the lockfile, never downloaded here: it gets the private key.
+  const cli = createRequire(import.meta.url).resolve("@tauri-apps/cli/tauri.js");
+  execFileSync(process.execPath, [cli, "signer", ...args], { env: { ...process.env, ...env }, stdio: ["ignore", "ignore", "inherit"] });
 }
 /** Signs `file` as `version` (the app refuses a signature for another version) and returns the signature. */
 export function signFile(file, version, { key, password }) {

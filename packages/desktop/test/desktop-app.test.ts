@@ -1,13 +1,14 @@
 // @module-tag user-visible
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { swapApp } from "../src/install.ts";
+import { DaemonKeeper, pidAlive, type Found } from "../src/daemon.ts";
+import { replaceable, swapApp } from "../src/install.ts";
 import { classify, fragmentFor } from "../src/links.ts";
-import { askShell, fallbackEnv, parseEnv, withoutStripped } from "../src/shell-env.ts";
+import { askShell, fallbackEnv, parseEnv, withoutStripped, type Env } from "../src/shell-env.ts";
 import { canUpdate, checkUpdate, newer, offerIn, platformKey } from "../src/update-feed.ts";
 
 const posix = process.platform !== "win32";
@@ -43,6 +44,38 @@ describe("the daemon's environment", () => {
     writeFileSync(shell, "#!/bin/sh\nsleep 30\n");
     chmodSync(shell, 0o755);
     await expect(askShell(shell, 300, {})).rejects.toThrow(/did not answer/);
+  });
+});
+
+describe("the app's own daemon", () => {
+  /** What the app sees of a daemon: a listening port in daemon.json. The boot script starts one after `ms` and reports its pid. */
+  const listen = "require('net').createServer().listen(0,'127.0.0.1',function(){const f=require('fs'),d=process.argv[1];f.writeFileSync(d+'/daemon.json',JSON.stringify({port:this.address().port,pid:process.pid,version:'1.0.0',startedAt:new Date().toISOString()}))})";
+  const keep = (own: boolean) => {
+    const dir = tmp();
+    writeFileSync(join(dir, "token"), "t");
+    const boot = join(dir, "boot.cjs");
+    writeFileSync(boot, own ? `const c=require('child_process').spawn(process.execPath,['-e',${JSON.stringify(listen)},${JSON.stringify(dir)}]);console.log('CLAUDE_UI_DESKTOP pid='+c.pid);process.stdin.on('end',()=>{c.kill();process.exit()}).resume();process.on('SIGTERM',()=>{c.kill();process.exit()})` : "console.log('CLAUDE_UI_DESKTOP phase=download');setTimeout(()=>{},60000)");
+    let connected!: (f: Found) => void;
+    const found = new Promise<Found>((r) => (connected = r));
+    const keeper = new DaemonKeeper({ dir, env: process.env as Env, node: process.execPath, boot, status: () => {}, connected });
+    void keeper.run();
+    return { dir, keeper, found };
+  };
+
+  it("Quit never stops a daemon the user started while the app was still downloading", async () => {
+    const { dir, keeper, found } = keep(false);
+    const user = spawn(process.execPath, ["-e", listen, dir], { stdio: "ignore" });
+    expect((await found).pid).toBe(user.pid);
+    await keeper.stop();
+    expect(pidAlive(user.pid!)).toBe(true);
+    user.kill();
+  });
+
+  it("Quit stops the daemon the app started", async () => {
+    const { keeper, found } = keep(true);
+    const { pid } = await found;
+    await keeper.stop();
+    expect(pidAlive(pid)).toBe(false);
   });
 });
 
@@ -84,6 +117,16 @@ describe("updates", () => {
     expect(() => checkUpdate(data, offer("1.12.0", ""), key)).toThrow(/no valid signature/);
     const forged = Buffer.from(Buffer.from(sign(data, "1.10.0"), "base64").toString().replace("version:1.10.0", "version:1.12.0")).toString("base64");
     expect(() => checkUpdate(data, offer("1.12.0", forged), key)).toThrow(/comment/);
+  });
+
+  it.runIf(posix && process.getuid?.() !== 0)("an app this user may not replace is found before the download", () => {
+    const dir = tmp();
+    const app = join(dir, "x.AppImage");
+    writeFileSync(app, "");
+    expect(replaceable(app)).toBe(true);
+    chmodSync(dir, 0o555);
+    expect(replaceable(app)).toBe(false);
+    chmodSync(dir, 0o755);
   });
 
   it.runIf(process.platform === "darwin")("macOS: swaps the app for the update; a wrong update leaves the old app and no leftovers", async () => {

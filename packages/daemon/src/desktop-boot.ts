@@ -87,7 +87,10 @@ export async function prepareRuntime(o: PrepareOptions): Promise<string> {
   const root = desktopRoot(o.cache);
   mkdirSync(root, { recursive: true });
   const partsDir = join(root, `parts-${o.sdkVersion}`);
-  const got = await ensureParts({ dir: partsDir, parts: runtimeParts(o.target, o.sdkVersion), registry: o.registry, fetch: o.fetch, onDownload: o.onDownload });
+  const packages = ["claude-agent-sdk", packageOf(o.target)] as const;
+  // Another build with the same SDK has both packages unpacked: no download.
+  const donor = readdirSync(root).filter((n) => n.endsWith(`-${o.sdkVersion}`)).map((n) => join(root, n)).find((d) => runtimeReady(d) && packages.every((p) => existsSync(join(runtimeApp(d), "node_modules", "@anthropic-ai", p, "package.json"))));
+  const got = donor ? {} : await ensureParts({ dir: partsDir, parts: runtimeParts(o.target, o.sdkVersion), registry: o.registry, fetch: o.fetch, onDownload: o.onDownload });
   const work = mkdtempSync(join(root, `${o.appVersion}-${o.sdkVersion}.partial-`));
   try {
     const app = runtimeApp(work);
@@ -95,9 +98,13 @@ export async function prepareRuntime(o: PrepareOptions): Promise<string> {
       mkdirSync(dirname(step.to), { recursive: true });
       cpSync(step.from, step.to, { recursive: true });
     }
-    for (const [file, name] of [[got["sdk.tgz"]!, "claude-agent-sdk"], [got["claude.tgz"]!, packageOf(o.target)]] as const) {
+    for (const [i, name] of packages.entries()) {
+      if (donor) {
+        cpSync(join(runtimeApp(donor), "node_modules", "@anthropic-ai", name), join(app, "node_modules", "@anthropic-ai", name), { recursive: true });
+        continue;
+      }
       const tmp = mkdtempSync(join(work, "unpack-"));
-      untar(file, tmp);
+      untar(got[["sdk.tgz", "claude.tgz"][i]!]!, tmp);
       const to = join(app, "node_modules", "@anthropic-ai", name);
       mkdirSync(dirname(to), { recursive: true });
       renameSync(join(tmp, "package"), to);
@@ -164,14 +171,16 @@ export function onAppGone(stdin: NodeJS.ReadableStream & { unref?: () => void },
   stdin.unref?.();
 }
 
-/** The entry of `dist/desktop-boot.js`: prints `CLAUDE_UI_DESKTOP phase=download|start` and `error=<sentence>` lines for the app, then runs the daemon. Resolves to the exit code. */
+/** The entry of `dist/desktop-boot.js`: prints `CLAUDE_UI_DESKTOP phase=download|start`, `pid=<daemon>` and `error=<sentence>` lines for the app, then runs the daemon. Resolves to the exit code. */
 export async function main(argv: string[], here: string): Promise<number> {
   const say = (s: string) => process.stdout.write(`CLAUDE_UI_DESKTOP ${s}\n`);
   try {
     const res = join(here, "..");
     const target = desktopTarget(process.platform, process.arch);
     const sdkVersion: string = JSON.parse(readFileSync(join(res, "dist", "side", "side.json"), "utf8")).sdk;
-    const appVersion: string = JSON.parse(readFileSync(join(res, "package.json"), "utf8")).version;
+    // `build` (scripts/stage.mjs of the desktop app): a rebuild of the same version gets its own runtime, not the copies of the build before.
+    const pkg: { version: string; build?: string } = JSON.parse(readFileSync(join(res, "package.json"), "utf8"));
+    const appVersion = pkg.build ? `${pkg.version}-${pkg.build}` : pkg.version;
     const cache = dirname(sideCacheDir());
     const bundle = process.platform === "darwin" ? appBundle(res) : undefined;
     if (bundle && translocated(bundle)) throw new Error("macOS runs Claude UI from a read-only copy: move Claude UI to the Applications folder and open it from there");
@@ -180,6 +189,8 @@ export async function main(argv: string[], here: string): Promise<number> {
     if (bundle) clearQuarantine([join(app, "node_modules", "node-pty")]);
     say("phase=start");
     const child = spawn(process.execPath, [join(app, "dist", "cli.js"), ...argv.filter((a) => a !== APP_FLAG)], { stdio: ["ignore", "inherit", "inherit"], windowsHide: true });
+    // Tells the app which daemon is its own: a daemon of the user may start meanwhile, and the app must never stop that one.
+    if (child.pid) say(`pid=${child.pid}`);
     const forward = (sig: NodeJS.Signals) => child.kill(sig);
     SIGNALS.forEach((s) => process.on(s, forward));
     // Windows has no SIGTERM: this process ends and the daemon, which watches it, closes its CLIs and ends.

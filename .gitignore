@@ -26,7 +26,7 @@ CLAUDE.local.md
 .worktrees/
 .env
 
-# Desktop app (Tauri)
+# Desktop app
 packages/desktop/.cache/
 packages/desktop/smoke/evidence/
 packages/desktop/stage/

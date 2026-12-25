@@ -104,6 +104,13 @@ describe.skipIf(!hasTar)("first start", () => {
     expect(log).toEqual([]);
     expect(phases).toEqual(["download"]);
 
+    // Another build with the same SDK gets its own copies (not the web app of the build before) without a download.
+    writeFileSync(join(o.res, "dist", "web", "index.html"), "<html>2");
+    const second = await prepareRuntime({ ...o, appVersion: "1.10.0-abcd1234", fetch: fakeRegistry({}, log), onDownload: () => phases.push("again") });
+    expect(readFileSync(join(second, "dist", "web", "index.html"), "utf8")).toBe("<html>2");
+    expect(existsSync(join(second, "node_modules", "@anthropic-ai", "claude-agent-sdk-darwin-arm64", "claude"))).toBe(true);
+    expect([log, phases]).toEqual([[], ["download"]]);
+
     // An update removes the app folder while a daemon still runs from this runtime: the web app stays.
     rmSync(o.res, { recursive: true, force: true });
     expect(readFileSync(join(app, "dist", "web", "index.html"), "utf8")).toBe("<html>");

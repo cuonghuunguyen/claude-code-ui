@@ -1,14 +1,14 @@
 // The E2E of journey 13 (docs/testing.md): the packaged app on this system. Build first: node packages/desktop/smoke/build.mjs.
 //   attach: a test daemon runs; the app shows its UI, a session starts, keys, links and popups work, Quit leaves that daemon running
 //   own:    no daemon runs; the app starts its own (first start: downloads Claude Code); it ends when the app is killed and on Quit
-//   update: the installed app replaces itself with the next version and serves the web app from the new version
+//   update: with a session open, the installed app replaces itself with the next version and serves the web app from the new version
 import { chromium } from "@playwright/test";
 import { execFileSync, spawn } from "node:child_process";
 import { chmodSync, cpSync, createReadStream, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { alive, daemonFile, FEED, freePort, here, processList, reachable, sleep, startTestDaemon, testEnv, until, win } from "./lib.mjs";
+import { addProjects, alive, daemonFile, FAKE_CLI, FEED, freePort, here, processList, reachable, sleep, startTestDaemon, testEnv, until, win } from "./lib.mjs";
 
 const mac = process.platform === "darwin";
 const out = join(here, "..", "out", "smoke");
@@ -67,6 +67,23 @@ async function shown(config, n, ms = 10 * 60_000) {
   return d;
 }
 
+/** Sends a first prompt in the project and returns the hash of the new session. */
+async function startSession(page, project) {
+  page.setDefaultTimeout(30_000);
+  await page.evaluate(() => localStorage.setItem("claude-ui.guide", JSON.stringify({ v: 1, origin: "existing", basics: "offered", session: "offered" })));
+  await page.reload();
+  await page.locator('[data-testid="connection-status"][data-status="connected"]').first().waitFor({ state: "attached" });
+  await page.getByText(basename(project)).first().waitFor();
+  await page.evaluate((p) => void (location.hash = `#open-folder=${encodeURIComponent(p)}`), project);
+  await page.getByRole("combobox", { name: "First prompt" }).click();
+  await page.keyboard.type("Reply with exactly: OK");
+  await page.getByTestId("send").click();
+  await page.getByRole("combobox", { name: "Prompt", exact: true }).waitFor({ timeout: 60_000 });
+  const session = new URL(page.url()).hash;
+  check(/^#[A-Za-z0-9_-]{8,}$/.test(session), `no session in the address: ${session}`);
+  return session;
+}
+
 async function attach(bin) {
   const projects = join(dir, "projects");
   const project = join(projects, "smoke-project");
@@ -89,17 +106,7 @@ async function attach(bin) {
       const marker = await page.evaluate(() => window.__CLAUDE_UI_DESKTOP__);
       check(/^\d+\.\d+\.\d+$/.test(marker?.version) && marker.platform === (mac ? "macos" : win ? "windows" : "linux"), `marker: ${JSON.stringify(marker)}`);
       check(await page.evaluate(() => typeof require === "undefined" && typeof process === "undefined"), "the page has Node.js");
-      await page.evaluate(() => localStorage.setItem("claude-ui.guide", JSON.stringify({ v: 1, origin: "existing", basics: "offered", session: "offered" })));
-      await page.reload();
-      await page.locator('[data-testid="connection-status"][data-status="connected"]').first().waitFor({ state: "attached" });
-      await page.getByText(basename(project)).first().waitFor();
-      await page.evaluate((p) => void (location.hash = `#open-folder=${encodeURIComponent(p)}`), project);
-      await page.getByRole("combobox", { name: "First prompt" }).click();
-      await page.keyboard.type("Reply with exactly: OK");
-      await page.getByTestId("send").click();
-      await page.getByRole("combobox", { name: "Prompt", exact: true }).waitFor({ timeout: 60_000 });
-      const session = new URL(page.url()).hash;
-      check(/^#[A-Za-z0-9_-]{8,}$/.test(session), `no session in the address: ${session}`);
+      const session = await startSession(page, project);
       step("a session starts");
 
       const tabs = page.getByTestId("tab-strip").getByTestId("tab");
@@ -171,6 +178,10 @@ async function ownAndUpdate(bin) {
   const config = win ? process.env.APPDATA : env.XDG_CONFIG_HOME;
   const runtimes = join(win ? join(process.env.LOCALAPPDATA, "claude-ui", "cache") : join(env.XDG_CACHE_HOME, "claude-ui"), "desktop");
   const left = () => processList().filter((p) => p.pid !== process.pid && p.cmd.includes(runtimes));
+  const project = join(dir, "projects", "update-project");
+  mkdirSync(project, { recursive: true });
+  addProjects(config, [project]);
+  Object.assign(env, FAKE_CLI, { CLAUDE_UI_ROOTS: join(dir, "projects") });
   let server;
   try {
     let app = start(bin, env, "first");
@@ -188,14 +199,23 @@ async function ownAndUpdate(bin) {
     await until("no process of the runtime is left", () => left().length === 0, 10_000, 500);
     step("Quit ends the app's daemon and every process of its runtime");
 
-    server = createServer((req, res) => {
+    // The CLI of this session and its holder run on the bundled Node.js, which the update replaces. The manifest waits for the session.
+    let inSession;
+    const session = new Promise((r) => (inSession = r));
+    server = createServer(async (req, res) => {
+      await session;
       const name = basename(new URL(req.url, FEED).pathname);
       const file = name === "latest.json" ? join(out, name) : join(out, "new", name);
       if (existsSync(file)) createReadStream(file).pipe(res);
       else res.writeHead(404).end();
     }).listen(Number(new URL(FEED).port), "127.0.0.1");
-    app = start(bin, env, "update");
+    const port = await freePort();
+    app = start(bin, env, "update", [`--remote-debugging-port=${port}`]);
     d = await shown(config, 3);
+    const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
+    await startSession(browser.contexts()[0].pages()[0], project);
+    await browser.close();
+    inSession();
     await until("the old app installs the update and ends", app.ended, 3 * 60_000);
     check(!alive(d.pid), "the daemon of the old version outlives the update");
     await until(`the app starts as ${next}`, () => log(config).includes(`Claude UI ${next} (`), 3 * 60_000, 500);

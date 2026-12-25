@@ -7,9 +7,9 @@
 // Needs Node.js >= 22.18 (reads the pins from the TypeScript source of the daemon) and a `tar` that reads .tar.gz and .zip (bsdtar, Windows 10+ tar.exe).
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const at = (p) => fileURLToPath(new URL(p, import.meta.url));
@@ -54,9 +54,6 @@ rmSync(stage, { recursive: true, force: true });
 mkdirSync(join(res, "dist"), { recursive: true });
 cpSync(join(ui, "dist", "desktop-boot.js"), join(res, "dist", "desktop-boot.js"));
 for (const d of ["side", "web", "plugins", "docs"]) cpSync(join(ui, "dist", d), join(res, "dist", d), { recursive: true });
-// `type: module` makes the .js files ESM; the version names the runtime folder of the user's cache.
-const version = process.env.CLAUDE_UI_DESKTOP_VERSION || JSON.parse(readFileSync(join(ui, "package.json"), "utf8")).version;
-writeFileSync(join(res, "package.json"), `${JSON.stringify({ name: "claude-code-ui", version, type: "module" })}\n`);
 for (const f of ["LICENSE", "THIRD_PARTY_NOTICES.md"]) copyFileSync(join(repo, f), join(res, f));
 
 // 2. node-pty: its npm tarball at the pinned version, only the files it loads (lib, prebuilds of this platform, package.json, license).
@@ -75,7 +72,13 @@ try {
   rmSync(unpacked, { recursive: true, force: true });
 }
 
-// 3. Node.js: the binary and its license.
+// 3. `type: module` makes the .js files ESM; version and build (a hash of the files above) name the runtime folder of the user's cache.
+const hash = createHash("sha256");
+for (const f of readdirSync(res, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => join(e.parentPath, e.name)).sort()) hash.update(relative(res, f)).update(readFileSync(f));
+const version = process.env.CLAUDE_UI_DESKTOP_VERSION || JSON.parse(readFileSync(join(ui, "package.json"), "utf8")).version;
+writeFileSync(join(res, "package.json"), `${JSON.stringify({ name: "claude-code-ui", version, build: hash.digest("hex").slice(0, 8), type: "module" })}\n`);
+
+// 4. Node.js: the binary and its license.
 const dir = `node-v${NODE.version}-${windows ? "win-x64" : target}`;
 const file = `${dir}.${windows ? "zip" : "tar.gz"}`;
 const sum = windows ? NODE_WIN_X64_ZIP_SHA256 : NODE.sha256[target];

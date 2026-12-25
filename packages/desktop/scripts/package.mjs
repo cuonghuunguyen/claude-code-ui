@@ -36,7 +36,8 @@ const files = await build({
     protocols: [{ name: "Claude UI", schemes: ["claude-ui"] }],
     // The app is no general Node.js or debugger for other programs of the user.
     electronFuses: { runAsNode: false, enableNodeOptionsEnvironmentVariable: false, enableNodeCliInspectArguments: false, onlyLoadAppFromAsar: true, enableEmbeddedAsarIntegrityValidation: true },
-    mac: { icon: "assets/icon.icns", category: "public.app-category.developer-tools", identity: signed ? undefined : "-", hardenedRuntime: true, entitlements, entitlementsInherit: entitlements, notarize: signed && !!process.env.APPLE_API_KEY, gatekeeperAssess: false },
+    // The bundled Node.js is built for macOS 13.5.
+    mac: { minimumSystemVersion: "13.5", icon: "assets/icon.icns", category: "public.app-category.developer-tools", identity: signed ? undefined : "-", hardenedRuntime: true, entitlements, entitlementsInherit: entitlements, notarize: signed && !!process.env.APPLE_API_KEY, gatekeeperAssess: false },
     win: { icon: "assets/icon.ico" },
     nsis: { oneClick: true, perMachine: false, artifactName: "Claude-UI_${version}_${arch}-setup.${ext}" },
     linux: { icon: "assets/icon.png", category: "Development", maintainer: "cuonghuunguyen", synopsis: "Claude UI", executableName: "claude-ui-desktop" },

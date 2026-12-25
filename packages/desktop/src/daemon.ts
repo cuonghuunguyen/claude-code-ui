@@ -1,5 +1,5 @@
 // Finds the running daemon of this config dir or starts the bundled one, and stops only the one it started (ADR 0019).
-import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { connect } from "node:net";
 import { join } from "node:path";
@@ -17,12 +17,14 @@ const STOP_WAIT = 10_000;
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 export type Found = DaemonInfo & { token: string };
-export type BootLine = { kind: "download" | "start" | "log" } | { kind: "error"; text: string };
+export type BootLine = { kind: "download" | "start" | "log" } | { kind: "error"; text: string } | { kind: "pid"; pid: number };
 /** What desktop-boot.js prints for the app. */
 export function parseLine(line: string): BootLine {
   const rest = /^CLAUDE_UI_DESKTOP (.*?)\s*$/.exec(line)?.[1];
   if (rest === "phase=download") return { kind: "download" };
   if (rest === "phase=start") return { kind: "start" };
+  const pid = /^pid=(\d+)$/.exec(rest ?? "")?.[1];
+  if (pid) return { kind: "pid", pid: Number(pid) };
   return rest?.startsWith("error=") ? { kind: "error", text: rest.slice(6) } : { kind: "log" };
 }
 
@@ -53,19 +55,9 @@ export async function find(dir: string): Promise<Found | undefined> {
   }
 }
 
-/** The daemon this app started. `pid`: the daemon itself, once seen; `child` is desktop-boot.js, its parent. */
-type Owned = { child: ChildProcess; pid?: number; at: number };
+/** The daemon this app started. `pid`: the daemon itself, as desktop-boot.js reported it; `child` is desktop-boot.js, its parent. */
+type Owned = { child: ChildProcess; pid?: number };
 const ended = (o: Owned) => o.child.exitCode !== null || o.child.signalCode !== null || o.child.pid === undefined;
-
-/** Whether the daemon found is the child of our boot script, not one the user started in a terminal meanwhile. */
-function isOurs(found: Found, owned: Owned) {
-  if (process.platform === "win32") return Date.parse(found.startedAt) >= owned.at;
-  try {
-    return Number(execFileSync("ps", ["-o", "ppid=", "-p", String(found.pid)], { encoding: "utf8" })) === owned.child.pid;
-  } catch {
-    return false;
-  }
-}
 
 export type KeeperOptions = {
   dir: string;
@@ -140,9 +132,11 @@ export class DaemonKeeper {
   async #start(anyPort: boolean): Promise<Found | undefined> {
     const { dir, env, node, boot, status } = this.#o;
     if (!existsSync(boot) || !existsSync(node)) throw new Error(`The app is incomplete: install it again (${existsSync(boot) ? node : boot} is missing).`);
+    // Quit during the lookup before this.
+    if (this.#stopping) throw new Error("Claude UI is quitting");
     status("Starting Claude UI…");
     const child = spawn(node, [boot, APP_FLAG, "--no-open", ...(anyPort ? ["--port", "0"] : [])], { env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
-    const owned: Owned = (this.#owned = { child, at: Date.now() });
+    const owned: Owned = (this.#owned = { child });
     mark(`started the daemon (pid ${child.pid}${anyPort ? ", any port" : ""})`);
     let deadline = Date.now() + START_WAIT;
     let error: string | undefined;
@@ -157,6 +151,7 @@ export class DaemonKeeper {
           const line = parseLine(text);
           if (line.kind === "download") (status("Downloading Claude Code (first start only)…"), (deadline = Date.now() + DOWNLOAD_WAIT));
           else if (line.kind === "start") (status("Starting Claude UI…"), (deadline = Date.now() + START_WAIT));
+          else if (line.kind === "pid") owned.pid = line.pid;
           else if (line.kind === "error") error = line.text;
           else if (/EADDRINUSE|already in use/.test(text)) portTaken = true;
         }
@@ -169,9 +164,8 @@ export class DaemonKeeper {
     while (!this.#stopping) {
       const found = await find(dir);
       if (found) {
-        if (isOurs(found, owned)) owned.pid = found.pid;
-        else {
-          // Another one won the race for the port: attach to it and end ours.
+        if (found.pid !== owned.pid) {
+          // Another one, for example started by the user in a terminal meanwhile: attach to it and end ours.
           this.#owned = undefined;
           await stop(owned);
         }

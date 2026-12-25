@@ -1,5 +1,5 @@
 // The main window (the loader page, then the web app of the daemon) and the popups the web app opens with `window.open` (ADR 0018).
-import { app, BrowserWindow, dialog, screen, session, shell, type BrowserWindowConstructorOptions, type Rectangle, type WebContents } from "electron";
+import { app, BrowserWindow, clipboard, dialog, Menu, screen, session, shell, type BrowserWindowConstructorOptions, type MenuItemConstructorOptions, type Rectangle, type WebContents } from "electron";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pairingUrl } from "../../daemon/src/token.ts";
@@ -9,8 +9,10 @@ import { mark } from "./log.ts";
 let main: BrowserWindow | undefined;
 let origin: string | undefined;
 let quitting = false;
-/** Links that arrived before the web app was there. */
-let pending: string[] = [];
+/** The page is of a daemon that is gone: it goes even with unsaved edits. */
+let leaving = false;
+/** Links that wait until the web app is loaded and has read its token. */
+const pending: string[] = [];
 
 const webPreferences = () => ({ preload: join(import.meta.dirname, "preload.cjs"), additionalArguments: [`--claude-ui-version=${app.getVersion()}`], sandbox: true, contextIsolation: true, nodeIntegration: false });
 const icon = process.platform === "linux" ? { icon: join(import.meta.dirname, "../assets/icon.png") } : {};
@@ -37,7 +39,7 @@ function saveState(w: BrowserWindow) {
 }
 
 /** Only the web app itself (not a frame of another origin in it) gets the permissions it uses. */
-const ALLOWED = new Set(["notifications", "clipboard-read", "clipboard-sanitized-write", "fullscreen", "media"]);
+const ALLOWED = new Set(["notifications", "clipboard-read", "clipboard-sanitized-write", "fullscreen", "screen-wake-lock"]);
 function restrictPermissions() {
   const ok = (url: string | undefined, permission: string) => !!url && classify(url, origin) === "daemon" && ALLOWED.has(permission);
   session.defaultSession.setPermissionRequestHandler((_c, permission, done, d) => done(ok(d.requestingUrl, permission)));
@@ -46,6 +48,25 @@ function restrictPermissions() {
 
 function openExternal(url: string) {
   void shell.openExternal(url).catch((e: Error) => mark(`could not open a link in the browser: ${e.message}`));
+}
+
+/** Electron has no default context menu. Only for text and links: where the web app has a menu of its own it prevents this event. */
+function contextMenu(contents: WebContents, p: Electron.ContextMenuParams) {
+  const items: MenuItemConstructorOptions[] = [];
+  const add = (...group: MenuItemConstructorOptions[]) => group.length && items.push(...(items.length ? [{ type: "separator" as const }] : []), ...group);
+  if (p.isEditable && p.misspelledWord) add(...p.dictionarySuggestions.map((s) => ({ label: s, click: () => contents.replaceMisspelling(s) })), { label: "Add to dictionary", click: () => contents.session.addWordToSpellCheckerDictionary(p.misspelledWord) });
+  if (p.linkURL) add({ label: "Copy link", click: () => clipboard.writeText(p.linkURL) });
+  if (p.isEditable) add({ role: "cut", enabled: p.editFlags.canCut }, { role: "copy", enabled: p.editFlags.canCopy }, { role: "paste", enabled: p.editFlags.canPaste }, { role: "selectAll" });
+  else if (p.selectionText.trim()) add({ role: "copy" });
+  if (items.length) Menu.buildFromTemplate(items).popup({ window: BrowserWindow.fromWebContents(contents) ?? undefined });
+}
+
+/** The page has unsaved edits. Electron shows no dialog for `beforeunload` and stays silently. */
+function askToLeave(e: Electron.Event, contents: WebContents) {
+  const w = BrowserWindow.fromWebContents(contents);
+  if (leaving || quitting || !w) return e.preventDefault();
+  const options = { type: "question" as const, title: "Claude UI", message: "Leave this page?", detail: "Changes that you did not save are lost.", buttons: ["Leave", "Stay"], defaultId: 1, cancelId: 1 };
+  if (dialog.showMessageBoxSync(w, options) === 0) e.preventDefault();
 }
 
 /** The link policy of a window: the web app stays, other web and mail links go to the default browser, the rest is refused. */
@@ -59,6 +80,8 @@ function guard(contents: WebContents, popup?: BrowserWindow) {
     // A blank popup sent to an external page (OAuth sign-in) was only a carrier.
     if (popup && ["", "about:blank"].includes(contents.getURL())) popup.close();
   };
+  contents.on("will-prevent-unload", (e) => askToLeave(e, contents));
+  contents.on("context-menu", (_e, p) => contextMenu(contents, p));
   contents.on("will-navigate", navigate);
   contents.on("will-redirect", (e) => e.isMainFrame && navigate(e));
   contents.on("will-attach-webview", (e) => e.preventDefault());
@@ -99,6 +122,9 @@ export function createMain() {
     mark(`the page did not load (${text}); trying again`);
     setTimeout(() => !w.isDestroyed() && w.webContents.reload(), 1000);
   });
+  // The page takes the token out of the hash when it has read it: a link before that would replace the token.
+  w.webContents.on("did-stop-loading", openPending);
+  w.webContents.on("did-navigate-in-page", openPending);
   return w.loadFile(join(import.meta.dirname, "../ui/index.html")).catch(() => {});
 }
 
@@ -133,16 +159,28 @@ export async function connect(port: number, token: string) {
   const next = `http://127.0.0.1:${port}`;
   if (origin === next || !main) return;
   origin = next;
-  const { webContents } = main;
-  await webContents.loadURL(pairingUrl(next, token)).catch((e: Error) => mark(`the page did not load: ${e.message}`));
-  mark("the main window shows the web app");
-  // The page takes the token out of the hash when it has read it: a link before that would replace the token.
-  for (const end = Date.now() + 10_000; webContents.getURL().includes("#token=") && Date.now() < end; ) await new Promise((r) => setTimeout(r, 100));
-  for (const fragment of pending.splice(0)) applyFragment(fragment);
+  leaving = true;
+  try {
+    await main.webContents.loadURL(pairingUrl(next, token));
+    mark("the main window shows the web app");
+  } catch (e) {
+    mark(`the page did not load: ${(e as Error).message}`);
+  } finally {
+    leaving = false;
+  }
 }
 
-/** Sets the hash of the web app, which opens `#<session id>`, `#open-folder=` and `#open-file=`. */
+function openPending() {
+  if (!main || !pending.length) return;
+  const { webContents } = main;
+  const url = webContents.getURL();
+  if (webContents.isLoadingMainFrame() || classify(url, origin) !== "daemon" || url.includes("#token=")) return;
+  const fragment = pending.splice(0).at(-1);
+  void webContents.executeJavaScript(`location.hash = ${JSON.stringify(fragment)}`).catch(() => {});
+}
+
+/** Sets the hash of the web app, which opens `#<session id>`, `#open-folder=` and `#open-file=`; later when the page is not ready. */
 export function applyFragment(fragment: string) {
-  if (!main || !origin || main.webContents.isLoading() || main.webContents.getURL().includes("#token=")) pending.push(fragment);
-  else void main.webContents.executeJavaScript(`location.hash = ${JSON.stringify(fragment)}`).catch(() => {});
+  pending.push(fragment);
+  openPending();
 }

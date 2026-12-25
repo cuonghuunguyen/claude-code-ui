@@ -76,20 +76,25 @@ export function testEnv(dir) {
   return { ...env, XDG_CONFIG_HOME: join(dir, "config"), CLAUDE_CONFIG_DIR: join(dir, "claude") };
 }
 
+export const FAKE_CLI = { CLAUDE_UI_E2E_CLAUDE_CLI: join(repo, "packages", "e2e", "support", "fake-claude-cli.mjs") };
+/** Added projects (daemon/src/projects.ts): the page opens a listed folder at once; an unlisted one asks "Add as a project?" first. */
+export function addProjects(configHome, projects) {
+  mkdirSync(join(configHome, "claude-ui"), { recursive: true });
+  writeFileSync(join(configHome, "claude-ui", "projects.json"), JSON.stringify({ opened: Object.fromEntries(projects.map((p) => [p, Date.now()])), removed: {}, seeded: true }));
+}
+
 /** The daemon from source on a free port (needs the web build and the root `npm ci`). Stopped by pid, never by name. */
 export async function startTestDaemon(dir, root, projects = []) {
   const port = await freePort();
   const env = {
     ...testEnv(dir),
-    CLAUDE_UI_E2E_CLAUDE_CLI: join(repo, "packages", "e2e", "support", "fake-claude-cli.mjs"),
+    ...FAKE_CLI,
     XDG_CACHE_HOME: join(dir, "cache"),
     ...(win ? { LOCALAPPDATA: join(dir, "localappdata") } : {}),
     PORT: String(port),
   };
   if (win) mkdirSync(env.LOCALAPPDATA, { recursive: true });
-  // Added projects (daemon/src/projects.ts): the page opens a listed folder at once; an unlisted one asks "Add as a project?" first.
-  mkdirSync(join(env.XDG_CONFIG_HOME, "claude-ui"), { recursive: true });
-  writeFileSync(join(env.XDG_CONFIG_HOME, "claude-ui", "projects.json"), JSON.stringify({ opened: Object.fromEntries(projects.map((p) => [p, Date.now()])), removed: {}, seeded: true }));
+  addProjects(env.XDG_CONFIG_HOME, projects);
   const logFile = join(dir, "daemon.log");
   const out = [];
   const child = spawn(process.execPath, ["--import", "tsx", "packages/daemon/src/main.ts", "--port", String(port), "--roots", root, "--no-open", "--no-update-check", "--no-os-notify"], {
