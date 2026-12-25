@@ -831,6 +831,15 @@ describe("session.ids fallback and malformed answers (GH-328 F1)", () => {
     });
   }
 
+  it("rows without a string id are dropped from the merged list; the other sides' and local sessions stay (GH-331)", { tags: ["regression"] }, async () => {
+    const a = fakeSide((m) => (m.type === "session.list" ? { ...EMPTY, sessions: [null, 1, {}] } : null));
+    const t = await setup(a, fakeSide(lists(B1)));
+    const r = await t.req({ type: "session.list" });
+    expect(r.filter((m) => m.type === "error")).toEqual([]);
+    const reply = r.find((m) => m.type === "reply") as any;
+    expect(reply.result.sessions.map((s: { id: string }) => s.id).sort()).toEqual([LOCAL, B1].sort());
+  });
+
   it("a session.ids that times out does not fall back to the list", async () => {
     const a = fakeSide((m) => (m.type === "session.ids" ? undefined : lists(B1)(m)));
     const t = await setup(a, undefined, undefined, { router: { lookupTimeoutMs: 50 } });

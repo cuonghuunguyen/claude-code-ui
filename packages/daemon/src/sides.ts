@@ -1636,6 +1636,8 @@ export function createRouter(opts: {
       return ids ? ids.has(sid) : opts.isLocalSession(sid);
     };
     const valid = answers.filter((x): x is readonly [string, Extract<ServerMessage, { type: "reply" }>] => x[1].type === "reply" && Array.isArray((x[1].result as ListLike | null)?.sessions));
+    // Rows without a string id are dropped: a Side's answer is not trusted (GH-331).
+    for (const [, a] of valid) (a.result as ListLike).sessions = (a.result as ListLike).sessions.filter((s: unknown) => typeof (s as { id?: unknown } | null)?.id === "string");
     const listedBy = new Map<string, string[]>();
     for (const [id, a] of valid) for (const sid of new Set((a.result as ListLike).sessions.map((s) => s.id))) if (!localIds.has(sid) && !sides.sessionSide.has(sid)) listedBy.set(sid, [...(listedBy.get(sid) ?? []), id]);
     // A local ID is never contested (a shared ~/.claude): each side's row is left out as a clash below (GH-328).
