@@ -17,7 +17,8 @@ const MAX_HITS = 20;
 const SEARCH_TIMEOUT_MS = 20_000;
 const SEARCH_PARALLEL = 4;
 
-type Proj = { name: string; path: string; worktrees: { name: string; path: string; branch?: string }[] };
+/** `stored`: the path as the user's list holds it (`path` follows links). */
+type Proj = { name: string; path: string; stored: string; worktrees: { name: string; path: string; branch?: string }[] };
 /** `dir`: the folder access is asked about: the linked worktree, else the Project (never a subfolder). */
 type Scope = { project: Proj; worktree?: string; dir: string };
 
@@ -34,6 +35,7 @@ export const observeTools: AssistantToolSet = (deps, access) => {
     const all: Proj[] = list.projects.map((path) => ({
       name: basename(path),
       path: norm(path),
+      stored: path,
       worktrees: (list.worktrees?.[path] ?? []).filter((w) => !w.main && !w.outsideRoots && !w.removing).map((w) => ({ name: basename(w.path), path: norm(w.path), ...(w.branch && { branch: w.branch }) })),
     }));
     /** The Project (and linked worktree) a folder belongs to: the longest match. */
@@ -120,22 +122,22 @@ export const observeTools: AssistantToolSet = (deps, access) => {
       const { dir, project } = t.local;
       access.need(dir, project.name);
       const cwd = a.path !== undefined ? norm(a.path) : dir;
-      const hide = hidden(dir, t.model.projects.filter((p) => p !== project), (p) => t.model.levelOf(p.path) === "full");
+      const hide = hidden(t.model.projects.filter((p) => p !== project), (p) => t.model.levelOf(p.path) === "full");
       read = await readGit(cwd, { ...what, within: dir, hide }, (p) => !!deps.allowed(p)).catch((e: Error) => {
         throw new ToolError(e.message);
       });
     } else {
       const { side, dir, cwd, lists } = t;
-      const hide = hidden(dir, lists.projects.filter((p) => p.sideId === side.sideId && p.path !== side.path), (p) => access.sideLevelOf(side.sideId, p.path) === "full");
+      const hide = hidden(lists.projects.filter((p) => p.sideId === side.sideId && p.path !== side.path), (p) => access.sideLevelOf(side.sideId, p.path) === "full");
       ({ read } = await sideScopeOf(deps).ask<GitReadResult>(side, { type: "git.read", ...what, cwd, within: dir, hide }, signal));
     }
     if (!read) throw new ToolError("Not a git repository.");
     return { ...read, ...(t.side && { side: t.side.side }) };
   }
 
-  /** Folders of `others` (Projects without access) inside `dir`: git reads a whole repository, so they are left out of it. */
-  const hidden = <P extends { path: string; worktrees: { path: string }[] }>(dir: string, others: P[], full: (p: P) => boolean) =>
-    others.filter((p) => !full(p)).flatMap((p) => [p.path, ...p.worktrees.map((w) => w.path)]).filter((p) => p !== dir && within(dir, p));
+  /** Every folder of `others` (Projects without access): git reads a whole repository, so `readGit` leaves out those inside the Project. Not chosen here: only the disk knows whether two spellings are one folder. */
+  const hidden = <P extends { path: string; stored?: string; worktrees: { path: string }[] }>(others: P[], full: (p: P) => boolean) =>
+    [...new Set(others.filter((p) => !full(p)).flatMap((p) => [p.path, ...(p.stored ? [p.stored] : []), ...p.worktrees.map((w) => w.path)]))];
 
   const noAccessOn = (project: SideProject) => new ToolError(`No access to ${project.name} on ${project.side}: call request_access with side "${project.side}" and wait for the user's answer.`);
 

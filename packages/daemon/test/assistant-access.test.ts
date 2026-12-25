@@ -415,12 +415,12 @@ describe("Side projects", () => {
       }
     });
 
-    it("git.read names the project folder and the nested projects without access", async () => {
+    it("git.read names the project folder and every project without access of that Side: the Side decides which are inside", async () => {
       const w = sideWorld("/srv/app", "/srv/app/open");
       // Another Side's Project below the same path says nothing about this Side.
       w.setOther({ type: "reply", result: { projects: ["/srv/app/elsewhere"], sessions: [] } });
       expect(await w.observe("git_diff", { path: "/srv/app/src", file: "a.txt", staged: true })).toEqual({ diff: "SECRET", side: "SSH: box" });
-      expect(w.reads().at(-1)).toMatchObject({ id: BOX, type: "git.read", what: "diff", cwd: "/srv/app/src", within: "/srv/app", hide: ["/srv/app/secret", "/srv/app/wt-secret"], file: "a.txt", staged: true });
+      expect(w.reads().at(-1)).toMatchObject({ id: BOX, type: "git.read", what: "diff", cwd: "/srv/app/src", within: "/srv/app", hide: ["/srv/app/secret", "/srv/app/wt-secret", "/srv/other"], file: "a.txt", staged: true });
       w.setRead(() => ({ type: "reply", result: { read: null } }));
       await expect(w.observe("git_status", { project: "app" })).rejects.toThrow("Not a git repository.");
       expect(w.reads().at(-1)).toMatchObject({ what: "status", cwd: "/srv/app" });

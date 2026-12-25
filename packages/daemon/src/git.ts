@@ -2097,16 +2097,28 @@ export function gitAheadBehind(cwd: string, allowed: (p: string) => boolean): Pr
   });
 }
 
+/** Every path of the index and every folder of HEAD, exactly as git stores them (relative to the top); null outside a work tree. */
+export function gitNames(cwd: string, allowed: (p: string) => boolean): Promise<string[] | null> {
+  return pinScope(async () => {
+    const top = await topIn(cwd, allowed);
+    if (!top) return null;
+    const head = await gok(top, "rev-parse", "--verify", "-q", "HEAD");
+    // Not `--name-only`: the output is trimmed, and a first name may start with a space.
+    const [index, tree] = await Promise.all([g(top, ["ls-files", "--stage", "-z"]), head ? g(top, ["ls-tree", "-r", "-d", "--full-tree", "-z", "HEAD"]) : ""]);
+    return [...new Set([index, tree].flatMap((z) => z.split("\0").filter(Boolean).map((r) => r.slice(r.indexOf("\t") + 1))))];
+  });
+}
+
 /**
  * The text of the work tree's diff (the Assistant's git_diff): staged and unstaged changes of tracked files against HEAD, or only the staged ones with `staged`;
- * `paths` are pathspecs that limit it. No external diff or textconv program runs. `patch` is cut at `max` characters. null outside a work tree.
+ * `paths` are pathspecs that limit it, in the spelling git stores (`gitNames`): git on macOS would compose their Unicode, so that is off. No external diff or textconv program runs. `patch` is cut at `max` characters. null outside a work tree.
  */
 export function gitPatch(cwd: string, o: { allowed: (p: string) => boolean; paths?: readonly string[]; staged?: boolean; max: number }): Promise<{ patch: string; truncated: boolean } | null> {
   return pinScope(async () => {
     const top = await topIn(cwd, o.allowed);
     if (!top) return null;
     const head = await gok(top, "rev-parse", "--verify", "-q", "HEAD");
-    const out = await g(top, ["diff", "--no-ext-diff", "--no-textconv", "--no-color", ...(o.staged ? ["--cached"] : head ? ["HEAD"] : []), "--", ...(o.paths ?? [])]);
+    const out = await g(top, ["-c", "core.precomposeunicode=false", "diff", "--no-ext-diff", "--no-textconv", "--no-color", ...(o.staged ? ["--cached"] : head ? ["HEAD"] : []), "--", ...(o.paths ?? [])]);
     return { patch: out.slice(0, o.max), truncated: out.length > o.max };
   });
 }

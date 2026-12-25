@@ -31,9 +31,8 @@ export function createGitArea(ctx: GitAreaContext): Area<GitTypes> {
     answer(r, await gitRequest(git, msg, gitRead(async (cwd, inside) => {
       if ((msg.what !== "status" && msg.what !== "diff") || !Array.isArray(msg.hide) || msg.hide.length > 10_000 || msg.hide.some((h) => typeof h !== "string")) throw new GitRequestError("bad_request", "what must be status or diff, hide a list of folders");
       const within = git.allowed(msg.within);
-      const hide = msg.hide.map((h) => git.allowed(h) ?? h); // a folder that is gone still hides its deleted files
       if (!within) throw new GitRequestError("bad_request", "The folder is outside the project.");
-      return { read: await readGit(cwd, { what: msg.what, within, hide, file: msg.file, staged: msg.staged === true }, inside) };
+      return { read: await readGit(cwd, { what: msg.what, within, hide: msg.hide, file: msg.file, staged: msg.staged === true }, inside) };
     })));
   const refs = async (msg: Msg<"git.refs">, r: Respond) =>
     answer(r, await gitRequest(git, msg, gitRead(async (cwd, inside) => ({ refs: await gitRefs(cwd, inside) }), "")));

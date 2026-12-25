@@ -1,7 +1,7 @@
 // @module-tag user-visible
 // The Assistant's observation tools (docs/spec.md "Assistant"): what it may see of Projects, sessions, transcripts and git, by access level.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ListResult, Part, SessionListItem } from "@claude-ui/protocol";
@@ -28,7 +28,7 @@ const item = (id: string, cwd: string, extra: Partial<SessionListItem> = {}): Se
   ({ id, cwd, state: "idle", model: "sonnet", permissionMode: "default", effort: "high", permissionModes: [], title: `title ${id}`, lastActivity: Date.parse("2026-12-18T10:00:00Z"), archived: false, transcript: true, engine: "claude", ...extra }) as SessionListItem;
 
 type Fake = { parts?: Part[]; state?: string; at?: number; live?: boolean };
-function setup(o: { sessions?: SessionListItem[]; levels?: Record<string, AccessLevel>; live?: Record<string, Fake>; links?: Record<string, object>; transcripts?: unknown[]; projects?: string[] } = {}) {
+function setup(o: { sessions?: SessionListItem[]; levels?: Record<string, AccessLevel>; live?: Record<string, Fake>; links?: Record<string, object>; transcripts?: unknown[]; projects?: string[]; real?: (p: string) => string } = {}) {
   const levels: Record<string, AccessLevel> = { [FULL]: "full", [STATUS]: "none", [NONE]: "none", ...o.levels };
   const levelOf = (cwd: string): AccessLevel => {
     // Exact folders only, like projectOverrides: a subfolder is not its Project.
@@ -69,7 +69,7 @@ function setup(o: { sessions?: SessionListItem[]; levels?: Record<string, Access
     },
     links: { get: (id: string) => o.links?.[id] },
     allowed: (p: unknown) => (typeof p === "string" ? p : undefined),
-    real: (p: string) => p,
+    real: o.real ?? ((p: string) => p),
     sideOf: () => undefined,
     plans: () => ({ current: () => ({ plan: "max", windows: [], status: "allowed" }) }),
     transcripts: async () => o.transcripts ?? [],
@@ -199,6 +199,31 @@ describe("git_status and git_diff", () => {
     expect((await call("git_diff", { project: "full-app", file: "private-app/tracked.txt" })).diff).toBe("");
     rmSync(nested, { recursive: true });
     git(FULL, "commit", "-q", "-am", "gone");
+  });
+
+  it.each([
+    ["added with a parent folder in another letter case", (app: string) => join(app.replace("spelled", "SPELLED"), "secret")],
+    ["replaced by a link", (app: string) => join(app, "secret")],
+  ] as const)("leaves out the files of a nested project without access %s", { tags: ["regression"] }, async (name, stored) => {
+    const app = dir(`spelled-${name.length}`);
+    const link = name.startsWith("replaced");
+    if (!link && !existsSync(app.replace("spelled", "SPELLED"))) return; // a case-sensitive volume
+    dir(join(`spelled-${name.length}`, "secret"));
+    git(app, "init", "-q", "-b", "main");
+    for (const f of ["a.txt", "secret/a.txt"]) writeFileSync(join(app, f), "SECRET\n");
+    git(app, "add", ".");
+    git(app, "commit", "-q", "-m", "init");
+    for (const f of ["a.txt", "secret/a.txt"]) writeFileSync(join(app, f), "changed\n");
+    if (link) {
+      rmSync(join(app, "secret"), { recursive: true });
+      symlinkSync(NONE, join(app, "secret"));
+    }
+    const { call } = setup({ projects: [app, stored(app)], levels: { [app]: "full" }, real: (p) => realpathSync(p) });
+    for (const args of [{ project: app }, { path: app }]) for (const tool of ["git_status", "git_diff"]) {
+      const got = JSON.stringify(await call(tool, args));
+      expect(got).toContain("a.txt");
+      expect(got).not.toContain("secret");
+    }
   });
 });
 
