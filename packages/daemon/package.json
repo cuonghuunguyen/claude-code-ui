@@ -7,6 +7,8 @@
     "dev": "tsx watch src/main.ts --no-open",
     "record-fixture": "tsx scripts/record-fixture.ts",
     "record-opencode": "tsx scripts/record-opencode.ts",
+    "record-codex": "tsx scripts/record-codex.ts",
+    "codex-mock": "tsx scripts/codex-mock.ts",
     "cut-turn": "tsx scripts/cut-turn.ts",
     "typecheck": "tsc -p ."
   },

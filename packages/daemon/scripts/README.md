@@ -7,6 +7,7 @@ Tests never call a live engine. A fixture is recorded once from the real engine,
 | Claude (`packages/protocol/test/fixtures/*.jsonl`) | `record-fixture.ts` | SDK messages, one per line |
 | OpenCode 1 (`test/fixtures/opencode/turn-*.json`) | `record-opencode.ts --v1`, then `cut-turn.ts --v1` | `{events, on?, abort?}` |
 | OpenCode 2 (`test/fixtures/opencode2/turn-*.json`) | `record-opencode.ts --v2`, then `cut-turn.ts --v2` | list of steps |
+| Codex (`test/fixtures/codex/rec-*.jsonl`) | `record-codex.ts` | JSON-RPC messages of both directions, one per line |
 
 Files named `rec-*` (`turn-rec-*.json`) are cut from a real recording by these tools. A JSON fixture has no header, so the name is the provenance. Recorded with Claude Haiku (subscription login), and OpenCode 1.19.5 / 2.3.0 with `deepseek/deepseek-flash` (DeepSeek V4.1 Flash). Never a free model.
 
@@ -45,6 +46,25 @@ npm run cut-turn -w @claude-ui/daemon -- --v1|--v2 <dir>/<scenario>.events.jsonl
 - Steering: the steering prompt's message id becomes `msg_STEER` (OpenCode 1; the fake plays a branch that names it only after a prompt reached the busy session, and that prompt plays no script) and the cut puts `{"wait": "steer"}` before the first event after the steering message's delivery (OpenCode 2; the fake holds there until the daemon posted the prompt). A client that never sends the steer times out.
 - OpenCode 2: the tool's `shell.*` events and the shell progress line are dropped; the call's own success ends the card.
 - Check a new fixture by replaying it: a scenario of `test/conformance` that names it.
+
+## Codex
+
+```
+npm run record-codex -w @claude-ui/daemon -- --work <dir> --out packages/daemon/test/fixtures/codex [--scenario <name>|all] [--bin codex]
+```
+
+- The app-server is the real one (recorded with Codex 0.179.0); the model is a mock (`codex-mock.ts`). No login, no account, no network: a throwaway `CODEX_HOME` names a custom model provider whose base URL is a local Responses API server. Protocol, items, approvals, sandbox, threads and files are recorded facts. What the model says and which tool it calls is not: the prompt tells the mock what to do (`mock: shell cat notes.txt`; the directives are listed in `codex-mock.ts`). Token counts are the mock's, rate limits are empty.
+- `--work` holds the `CODEX_HOME` and project folders and is emptied after the run. It must not be under `/tmp` or `$TMPDIR`: the `workspace-write` sandbox may write there.
+- A line is `{"from":"client"|"server","msg"}`, or `{"action":"restart"}` where the recorder stopped the server and started a new one on the same `CODEX_HOME`.
+- Ids (the version digit stays), times, process ids and paths are fixed values. A second recording differs only in the order of messages that race. The run fails when a machine path or name is left.
+- Scenarios beyond the shared ones: `interrupt-shell` (the command outlives the interrupt), `subagent` and `subagent-bg` (multi-agent v2), `subagent-v1`, `code-mode` (tools called from JavaScript), `mcp`, `dynamic-tool`, `bash` (the user's own command), `auto-review` (Codex's reviewer; the mock denies a command that names `mock-deny`), `compact`, `fork`, `revert`, `resume`, `fail`.
+
+The mock alone, for a check by hand with any Codex client:
+
+```
+npm run codex-mock -w @claude-ui/daemon -- --home <dir>/codex --port 8899
+CODEX_HOME=<dir>/codex codex exec "mock: say hello"
+```
 
 ## Hand-written parent turns
 
