@@ -73,7 +73,7 @@ async function start() {
   // The login shell's config dir is the one a `claude-ui` in a terminal uses too.
   const dir = configDir(env);
   setLogDir(dir);
-  mark(`Claude UI ${app.getVersion()} (Electron ${process.versions.electron}), config dir ${dir}`);
+  mark(`Claude UI ${app.getVersion()} (Electron ${process.versions.electron}, pid ${process.pid}), config dir ${dir}`);
   notes.forEach(mark);
   await loader;
   if (quitting) return;

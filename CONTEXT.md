@@ -13,7 +13,7 @@ The Daemon the browser connects to. It routes each request to itself or to the S
 _Avoid_: main daemon, host daemon
 
 **Desktop app**:
-The Tauri shell (`packages/desktop`) that shows the web app of the Daemon of this machine in its own window. It finds the Daemon through `daemon.json`; it is a browser on the Daemon machine, not a Side.
+The Electron shell (`packages/desktop`) that shows the web app of the Daemon of this machine in its own window. It finds the Daemon through `daemon.json`; it is a browser on the Daemon machine, not a Side.
 _Avoid_: Electron app, native client
 
 **Routing class**:

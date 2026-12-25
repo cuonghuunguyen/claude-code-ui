@@ -55,7 +55,7 @@ mkdirSync(join(res, "dist"), { recursive: true });
 cpSync(join(ui, "dist", "desktop-boot.js"), join(res, "dist", "desktop-boot.js"));
 for (const d of ["side", "web", "plugins", "docs"]) cpSync(join(ui, "dist", d), join(res, "dist", d), { recursive: true });
 // `type: module` makes the .js files ESM; the version names the runtime folder of the user's cache.
-const version = JSON.parse(readFileSync(join(ui, "package.json"), "utf8")).version;
+const version = process.env.CLAUDE_UI_DESKTOP_VERSION || JSON.parse(readFileSync(join(ui, "package.json"), "utf8")).version;
 writeFileSync(join(res, "package.json"), `${JSON.stringify({ name: "claude-code-ui", version, type: "module" })}\n`);
 for (const f of ["LICENSE", "THIRD_PARTY_NOTICES.md"]) copyFileSync(join(repo, f), join(res, f));
 
