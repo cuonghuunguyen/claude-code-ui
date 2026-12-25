@@ -471,4 +471,6 @@ it("one plugin in two scopes: one save at a time, because the request names no s
   await click(all("plugin-switch")[0]);
   await click(all("plugin-switch")[1]);
   expect(h.saves.length).toBe(1);
+  const other = all("plugin-installed")[1]!;
+  for (const label of ["Update plugin", "Uninstall ponytail@ponytail"]) expect(other.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!.disabled).toBe(true);
 });

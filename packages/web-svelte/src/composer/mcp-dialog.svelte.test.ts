@@ -382,3 +382,17 @@ it("with the mcpAuth gap a server that needs sign-in shows the reason and no Aut
   expect(q("mcp-clearAuth")).toBeNull();
   expect(q("mcp-reconnect")).not.toBeNull();
 });
+
+it("a failed save whose change had arrived: the note goes once a list shows it", async () => {
+  let servers = structuredClone(SERVERS);
+  const d = await render({
+    "mcp.list": () => ({ servers }),
+    "mcp.toggle": () => {
+      servers = servers.map((s): McpServerInfo => (s.name === "off" ? { ...s, status: "connected" } : s));
+      throw new Error("Connection lost");
+    },
+  }, { server: "off" });
+  await click(d.button("Enable"));
+  expect(d.button("Disable")).toBeTruthy();
+  expect(q("banner-error")).toBeNull();
+});
