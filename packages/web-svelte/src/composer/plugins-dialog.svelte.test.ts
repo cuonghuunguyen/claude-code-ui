@@ -234,6 +234,22 @@ it("shows the reload-failed dialog after a change, and Restart restarts those se
   expect(d.onClose).toHaveBeenCalled();
 });
 
+it("Restart goes on after a session that refuses and shows its error", async () => {
+  const d = await render({
+    "plugins.setEnabled": () => ({ reload: { reloaded: 0, failed: ["s1", "s2"], errorCount: 0 } }),
+    "plugins.restart": (m) => {
+      if ((m as { sessionId: string }).sessionId === "s1") throw new Error("Background work still runs");
+      return {};
+    },
+  });
+  await click(all("plugin-switch")[1]);
+  await click(d.button("Restart"));
+  expect(d.calls.filter((c) => c.type === "plugins.restart")).toHaveLength(2);
+  expect(d.onRestarted).toHaveBeenCalledWith(["s2"]);
+  expect(d.text()).toContain("Background work still runs");
+  expect(d.onClose).not.toHaveBeenCalled();
+});
+
 it("shows the restart banner for a session whose reload failed", async () => {
   const d = await render({}, { sessionId: "s1", reloadFailed: true });
   expect(nows(q("plugins-restart-banner")!.textContent)).toBe(nows("Plugin changes apply after Claude restartsRestart"));

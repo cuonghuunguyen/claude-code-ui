@@ -2124,6 +2124,13 @@ describe("stall watchdog", () => {
   const later = (ms: number) => daemon.orchestration.sweep(Date.now() + ms);
   const turnEnd = async (coord: string, name: string) => (await call(coord, "worker_wait", { names: [name], types: ["turn_end"], timeoutMs: POLL_MS })).events[0];
 
+  /** The "bg" prompt's background task of session `sid` ends, with no CLI turn after it. */
+  const endBg = async (sid: string) => {
+    pushTo.get(sid)!({ type: "system", subtype: "background_tasks_changed", uuid: randomUUID(), session_id: sid, tasks: [] });
+    pushTo.get(sid)!({ type: "system", subtype: "task_notification", uuid: randomUUID(), session_id: sid, task_id: "bg1", tool_use_id: "bgcall", status: "stopped", output_file: "", summary: "" });
+    await new Promise((r) => setTimeout(r, 50));
+  };
+
   it("an idle worker whose background task ends with no CLI turn raises one stalled idle_waiting (GH-852); not while it runs, not before the stall interval", async () => {
     enable();
     const coord = await coordinator();
@@ -2134,9 +2141,7 @@ describe("stall watchdog", () => {
     later(SILENT);
     expect(await stalls(coord)).toEqual([]);
     const sid = w.sessionId;
-    pushTo.get(sid)!({ type: "system", subtype: "background_tasks_changed", uuid: randomUUID(), session_id: sid, tasks: [] });
-    pushTo.get(sid)!({ type: "system", subtype: "task_notification", uuid: randomUUID(), session_id: sid, task_id: "bg1", tool_use_id: "bgcall", status: "stopped", output_file: "", summary: "" });
-    await new Promise((r) => setTimeout(r, 50));
+    await endBg(sid);
     later(SILENT + 60_000);
     expect(await stalls(coord)).toEqual([]);
     later(SILENT * 2);
@@ -2149,6 +2154,21 @@ describe("stall watchdog", () => {
     expect(await row(coord, "iw1")).not.toHaveProperty("stalled");
   });
 
+  it("Plugins Restart, worker_close, Close worker and worker_remove refuse a worker with a running background task (GH-146)", { tags: ["regression"] }, async () => {
+    enable();
+    const coord = await coordinator();
+    const w = await call(coord, "worker_start", { name: "bk1", cwd: dirB, prompt: "bg" });
+    await settle(w.sessionId);
+    await turnEnd(coord, "bk1");
+    expect(await c.request({ type: "plugins.restart", cwd: dirB, sessionId: w.sessionId })).toMatchObject({ type: "error", code: "background_running" });
+    expect(await c.request({ type: "worker.close", sessionId: w.sessionId })).toMatchObject({ type: "error", code: "background_running" });
+    expect((await call(coord, "worker_close", { name: "bk1" })).error).toMatch(/background work/);
+    expect((await call(coord, "worker_remove", { name: "bk1" })).error).toMatch(/background work/);
+    expect(await row(coord, "bk1")).not.toHaveProperty("live", false);
+    await endBg(w.sessionId);
+    expect(await call(coord, "worker_close", { name: "bk1" })).toMatchObject({ closed: true });
+  });
+
   it("a daemon drop of a waiting worker's CLI raises stalled closed_idle with the last reply; worker_close raises none (GH-852)", async () => {
     enable();
     const coord = await coordinator();
@@ -2156,6 +2176,7 @@ describe("stall watchdog", () => {
     await settle(w.sessionId);
     await turnEnd(coord, "cw1");
     // A silent daemon drop of the CLI (plugins restart).
+    await endBg(w.sessionId);
     await c.request({ type: "plugins.restart", cwd: dirB, sessionId: w.sessionId });
     const [e] = await stalls(coord);
     expect(e).toMatchObject({ name: "cw1", reason: "closed_idle", result: "bg" });
@@ -2163,6 +2184,7 @@ describe("stall watchdog", () => {
     const w2 = await call(coord, "worker_start", { name: "cw2", cwd: dirB, prompt: "bg" });
     await settle(w2.sessionId);
     await turnEnd(coord, "cw2");
+    await endBg(w2.sessionId);
     await call(coord, "worker_close", { name: "cw2" });
     expect(await stalls(coord)).toEqual([]);
   });

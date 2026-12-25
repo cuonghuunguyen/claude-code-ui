@@ -8,6 +8,14 @@ export class UnsupportedError extends Error {
   readonly code = "unsupported" as const;
 }
 
+/** `restartQuery` refuses: background work of the session's own runtime would end with it (GH-146). */
+export class BackgroundRunningError extends Error {
+  readonly code = "background_running" as const;
+  constructor() {
+    super("Background work still runs in this session (a subagent or a shell command). Wait for it or stop it, then try again.");
+  }
+}
+
 /** The body of an `EngineSession` method of a gap: throws the table's reason (ADR 0012: no method is optional and none is a silent no-op). */
 export const gap = (table: SupportTable, feature: Feature): never => {
   throw new UnsupportedError(gapReason(table[feature]) ?? `${feature} is not supported`);
@@ -89,6 +97,7 @@ export interface EngineSession {
   /** The runtime process of the session runs (Claude: its CLI query). */
   live(): boolean;
   reloadPlugins(): Promise<number | undefined>;
+  /** Drops the runtime; the next prompt resumes. Throws BackgroundRunningError while background work runs, an Error while a turn runs. */
   restartQuery(): void;
   releaseQuery(): boolean;
   externalTurnRunning(): boolean;

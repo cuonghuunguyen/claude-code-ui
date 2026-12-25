@@ -49,7 +49,7 @@ import { perf, type PerfSpanHandle } from "./perf.ts";
 import { DeniedRetryError, followUp, followUpAlways, OneShots, retryKey } from "./denied-retry.ts";
 import { addLocalAllowRule, localSettingsFile, SettingsFileError } from "./local-settings.ts";
 import { interleaveRuns, type TranscriptEnd } from "./transcript.ts";
-import { gap, type CompactPlan, type Engine, type EngineSession, type Reply, type Restored } from "./engine.ts";
+import { BackgroundRunningError, gap, type CompactPlan, type Engine, type EngineSession, type Reply, type Restored } from "./engine.ts";
 import { markInlineStopped, openInlineTranscript, readInlineStopped, type InlineStopReason } from "./inline-transcript.ts";
 import { gitDirty, runInlineClaude, type InlineBridge } from "./inline-claude.ts";
 import { INLINE_BACKGROUND_TIMEOUT_MS, INLINE_TIMEOUT_MS, INLINE_ENDED_KEEP, INLINE_ENDED_KEEP_MS, type InlineHooks, type InlineProgress, type InlineResult, type InlineSpec, type InlineTaskOutput } from "./inline-types.ts";
@@ -453,7 +453,7 @@ export class ClaudeSession implements EngineSession {
     // A login or account change came while busy: the finished turn drops the old CLI, the next prompt resumes in a new one.
     if (this.staleLogin && this.session.releaseQuery()) {
       this.staleLogin = false;
-      console.log(`session ${this.id}: Claude login changed, CLI closed`);
+      console.log(`session ${this.id}: CLI settings changed while busy, CLI closed`);
     }
   }
 
@@ -795,14 +795,16 @@ export class ClaudeSession implements EngineSession {
     return r.error_count;
   }
 
-  /** Plugins dialog "Restart": drops the running query; the next prompt resumes the transcript in a new CLI (same model, mode, effort). */
+  /** Plugins dialog "Restart": drops the running query; the next prompt resumes the transcript in a new CLI (same model, mode, effort). Refused while background work runs (GH-146). */
   restartQuery() {
     if (!this.session.isLive()) throw new Error(`session ${this.id} is not live (${this.session.currentState()})`);
     if (this.session.currentState() !== "idle") throw new Error("session is running: interrupt the turn first");
+    // Not releaseQuery's whole check: a transcript sync runs after every turn end, and an external turn or a moved shell command survives the drop.
+    if (this.busy() || this.bashRun) throw new BackgroundRunningError();
     this.dropQuery();
   }
 
-  /** The Claude login or account changed: the live CLI is replaced at the end of the running turn. */
+  /** The CLI must be replaced (login, account or read-only change): at the end of the running turn or background work. */
   staleLogin = false;
 
   /** Idle close (docs/spec.md "Idle close"): drops the live query when nothing runs or waits; the next prompt resumes. False when busy or no query. */
@@ -937,7 +939,7 @@ export class ClaudeSession implements EngineSession {
     // A login or account change that could not replace the CLI at the end of a turn (a background shell kept it): now.
     if (this.staleLogin && this.session.currentState() === "idle" && this.session.releaseQuery()) {
       this.staleLogin = false;
-      console.log(`session ${this.id}: Claude login changed, CLI closed`);
+      console.log(`session ${this.id}: CLI settings changed while busy, CLI closed`);
     }
     // Restore found background inline runs that ended with the daemon: the model learns before this prompt, without a turn of their own (GH-1075).
     for (const o of this.orphans.splice(0)) {
