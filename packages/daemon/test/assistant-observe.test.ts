@@ -36,6 +36,7 @@ function setup(o: { sessions?: SessionListItem[]; levels?: Record<string, Access
   };
   const access = {
     levelOf,
+    storedHasAccess: (p: string) => levelOf(p) === "full",
     need(cwd: string, project = cwd) {
       if (levelOf(cwd) !== "full") throw new ToolError(`No access to ${project}: call request_access and wait for the user's answer.`);
     },
@@ -70,6 +71,7 @@ function setup(o: { sessions?: SessionListItem[]; levels?: Record<string, Access
     links: { get: (id: string) => o.links?.[id] },
     allowed: (p: unknown) => (typeof p === "string" ? p : undefined),
     real: (p: string) => p,
+    projects: { list: () => [FULL, STATUS, NONE] },
     sideOf: () => undefined,
     plans: () => ({ current: () => ({ plan: "max", windows: [], status: "allowed" }) }),
     transcripts: async () => o.transcripts ?? [],
