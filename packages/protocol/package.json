@@ -10,7 +10,7 @@
     "typecheck": "tsc -p ."
   },
   "devDependencies": {
-    "@anthropic-ai/claude-agent-sdk": "^0.3.347",
+    "@anthropic-ai/claude-agent-sdk": "^0.3.358",
     "@types/node": "^26.6.3"
   }
 }
