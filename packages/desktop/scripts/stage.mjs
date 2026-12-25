@@ -1,12 +1,13 @@
-// Stages what the desktop app bundles (docs/spec.md "Desktop app", ADR 0019); run by Tauri's before-build and before-dev commands (`npm run stage`):
-//   src-tauri/binaries/node-<target triple>[.exe]   the Node.js runtime, the sidecar (externalBin)
-//   src-tauri/resources/app/                         this build's daemon JS (dist/side), web app, plugins, docs, node-pty, licenses
+// Stages what the desktop app bundles (docs/spec.md "Desktop app", ADR 0019) into packages/desktop/stage; electron-builder copies it to the app's resources:
+//   stage/node/node[.exe]   the Node.js runtime of the daemon
+//   stage/daemon/           this build's daemon JS (dist/side), web app, plugins, docs, node-pty, licenses
+// Usage: node scripts/stage.mjs [<platform>-<arch>], default this machine.
 // Not staged: the Claude Agent SDK and Claude Code (downloaded on the user's first start, see desktop-boot.ts).
 // Every download is checked against a pinned checksum (Node.js SHA-256, node-pty sha512) and cached in packages/desktop/.cache.
 // Needs Node.js >= 22.18 (reads the pins from the TypeScript source of the daemon) and a `tar` that reads .tar.gz and .zip (bsdtar, Windows 10+ tar.exe).
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,23 +15,16 @@ import { fileURLToPath } from "node:url";
 const at = (p) => fileURLToPath(new URL(p, import.meta.url));
 const repo = at("../../..");
 const ui = join(repo, "packages", "claude-ui");
-const tauri = at("../src-tauri");
+const stage = at("../stage");
 const cache = at("../.cache");
 const { NODE, PTY, NODE_WIN_X64_ZIP_SHA256 } = await import(new URL("../../daemon/src/side-bundle.ts", import.meta.url).href);
 
-// Rust target triple -> the platform names Node.js (`<os>-<arch>` of its downloads) and node-pty (prebuilds/<platform>-<arch>) use.
-const TARGETS = {
-  "aarch64-apple-darwin": { platform: "darwin-arm64", node: "tar.gz" },
-  "x86_64-apple-darwin": { platform: "darwin-x64", node: "tar.gz" },
-  "x86_64-unknown-linux-gnu": { platform: "linux-x64", node: "tar.gz" },
-  "aarch64-unknown-linux-gnu": { platform: "linux-arm64", node: "tar.gz" },
-  "x86_64-pc-windows-msvc": { platform: "win32-x64", node: "zip" },
-};
-const triple = process.env.TAURI_ENV_TARGET_TRIPLE || execFileSync("rustc", ["--print", "host-tuple"], { encoding: "utf8" }).trim();
-const target = TARGETS[triple];
-if (!target) throw new Error(`stage: no desktop bundle for the target ${triple} (${Object.keys(TARGETS).join(", ")})`);
-console.log(`stage: ${triple} (${target.platform})`);
-const exe = target.platform.startsWith("win32") ? ".exe" : "";
+// `<process.platform>-<process.arch>` of the app, as node-pty names its prebuilds.
+const TARGETS = ["darwin-arm64", "darwin-x64", "linux-x64", "linux-arm64", "win32-x64"];
+const target = process.argv[2] ?? `${process.platform}-${process.arch}`;
+if (!TARGETS.includes(target)) throw new Error(`stage: no desktop bundle for ${target} (${TARGETS.join(", ")})`);
+const windows = target === "win32-x64";
+console.log(`stage: ${target}`);
 mkdirSync(cache, { recursive: true });
 
 const sha = (file, algo) => createHash(algo).update(readFileSync(file)).digest(algo === "sha256" ? "hex" : "base64");
@@ -55,8 +49,8 @@ const untar = (file, into, ...members) => execFileSync(TAR, ["-xf", file, "-C", 
 
 // 1. The daemon JS, web app, plugins and docs.
 if (!process.env.CLAUDE_UI_STAGE_SKIP_BUILD) execFileSync("npm", ["run", "build", "-w", "claude-code-ui"], { cwd: repo, stdio: "inherit", shell: process.platform === "win32" });
-const res = join(tauri, "resources", "app");
-rmSync(join(tauri, "resources"), { recursive: true, force: true });
+const res = join(stage, "daemon");
+rmSync(stage, { recursive: true, force: true });
 mkdirSync(join(res, "dist"), { recursive: true });
 cpSync(join(ui, "dist", "desktop-boot.js"), join(res, "dist", "desktop-boot.js"));
 for (const d of ["side", "web", "plugins", "docs"]) cpSync(join(ui, "dist", d), join(res, "dist", d), { recursive: true });
@@ -75,37 +69,26 @@ try {
   mkdirSync(join(dst, "prebuilds"), { recursive: true });
   for (const f of ["package.json", "LICENSE"]) copyFileSync(join(src, f), join(dst, f));
   cpSync(join(src, "lib"), join(dst, "lib"), { recursive: true });
-  if (!existsSync(join(src, "prebuilds", target.platform))) throw new Error(`stage: ${PTY.name}@${PTY.version} has no prebuild for ${target.platform}`);
-  cpSync(join(src, "prebuilds", target.platform), join(dst, "prebuilds", target.platform), { recursive: true });
+  if (!existsSync(join(src, "prebuilds", target))) throw new Error(`stage: ${PTY.name}@${PTY.version} has no prebuild for ${target}`);
+  cpSync(join(src, "prebuilds", target), join(dst, "prebuilds", target), { recursive: true });
 } finally {
   rmSync(unpacked, { recursive: true, force: true });
 }
 
-// 2b. macOS, APPLE_SIGNING_IDENTITY set ("-" is an ad-hoc signature): the native files of node-pty are signed here with the hardened runtime and the entitlements of
-// Node (src-tauri/Entitlements.plist). Tauri signs the app and the sidecar itself but not Mach-O files inside resources, and notarization refuses unsigned ones.
-const identity = process.env.APPLE_SIGNING_IDENTITY;
-if (target.platform.startsWith("darwin") && identity) {
-  const natives = join(res, "node_modules", PTY.name, "prebuilds", target.platform);
-  for (const f of readdirSync(natives)) {
-    const adhoc = identity === "-";
-    execFileSync("codesign", ["--force", "--sign", identity, "--options", "runtime", "--timestamp" + (adhoc ? "=none" : ""), "--entitlements", join(tauri, "Entitlements.plist"), join(natives, f)], { stdio: "inherit" });
-  }
-  console.log(`stage: signed the native files of ${PTY.name} (${identity === "-" ? "ad-hoc" : "Developer ID"})`);
-}
-
-// 3. Node.js: the sidecar binary and its license.
-const dir = `node-v${NODE.version}-${target.platform === "win32-x64" ? "win-x64" : target.platform}`;
-const file = `${dir}.${target.node}`;
-const sum = target.node === "zip" ? NODE_WIN_X64_ZIP_SHA256 : NODE.sha256[target.platform];
+// 3. Node.js: the binary and its license.
+const dir = `node-v${NODE.version}-${windows ? "win-x64" : target}`;
+const file = `${dir}.${windows ? "zip" : "tar.gz"}`;
+const sum = windows ? NODE_WIN_X64_ZIP_SHA256 : NODE.sha256[target];
 const nodeArchive = await fetchChecked(`https://nodejs.org/dist/v${NODE.version}/${file}`, join(cache, file), (f) => sha(f, "sha256") === sum);
 const nodeOut = mkdtempSync(join(tmpdir(), "claude-ui-node-"));
 try {
-  untar(nodeArchive, nodeOut, `${dir}/${exe ? "node.exe" : "bin/node"}`, `${dir}/LICENSE`);
-  mkdirSync(join(tauri, "binaries"), { recursive: true });
-  const bin = join(tauri, "binaries", `node-${triple}${exe}`);
-  copyFileSync(join(nodeOut, dir, exe ? "node.exe" : join("bin", "node")), bin);
+  const member = windows ? "node.exe" : "bin/node";
+  untar(nodeArchive, nodeOut, `${dir}/${member}`, `${dir}/LICENSE`);
+  mkdirSync(join(stage, "node"), { recursive: true });
+  const bin = join(stage, "node", windows ? "node.exe" : "node");
+  copyFileSync(join(nodeOut, dir, member), bin);
   chmodSync(bin, 0o755);
-  copyFileSync(join(nodeOut, dir, "LICENSE"), join(res, "NODE_LICENSE"));
+  copyFileSync(join(nodeOut, dir, "LICENSE"), join(stage, "node", "LICENSE"));
 } finally {
   rmSync(nodeOut, { recursive: true, force: true });
 }

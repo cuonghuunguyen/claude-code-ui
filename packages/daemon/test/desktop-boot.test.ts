@@ -1,11 +1,11 @@
 // @module-tag user-visible
 import { createHash } from "node:crypto";
-import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, utimesSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { appBundle, clearQuarantine, desktopTarget, layoutPlan, tarCommand, prepareRuntime, pruneRuntimes, runtimeDir, runtimeParts, runtimeReady, translocated } from "../src/desktop-boot.ts";
+import { appBundle, clearQuarantine, onAppGone, desktopTarget, layoutPlan, tarCommand, prepareRuntime, pruneRuntimes, runtimeDir, runtimeParts, runtimeReady, translocated } from "../src/desktop-boot.ts";
 
 const tmp = (p: string) => mkdtempSync(join(tmpdir(), p));
 const hasTar = spawnSync("tar", ["--version"]).status === 0 && process.platform !== "win32";
@@ -27,15 +27,10 @@ describe("desktop target", () => {
 });
 
 describe("runtime layout", () => {
-  it("cli.js, cli-holder.js, package.json and node-pty are real copies (Node resolves modules from the real path); web, plugins, docs and side are links", () => {
+  it("copies everything the daemon reads: nothing of a runtime points into the app folder, which an update replaces (\"web app not built\" after an update)", () => {
     const plan = layoutPlan("/res/app", "/run/app");
-    const op = (to: string) => plan.find((s) => s.to === to)?.op;
-    expect(op("/run/app/dist/cli.js")).toBe("copy");
-    expect(plan.find((s) => s.to === "/run/app/dist/cli.js")!.from).toBe("/res/app/dist/side/cli.js");
-    expect(op("/run/app/dist/cli-holder.js")).toBe("copy");
-    expect(op("/run/app/package.json")).toBe("copy");
-    expect(op("/run/app/node_modules/node-pty")).toBe("copy");
-    for (const d of ["web", "plugins", "docs", "side"]) expect(op(`/run/app/dist/${d}`)).toBe("link");
+    expect(plan.find((s) => s.to === join("/run/app", "dist", "cli.js"))!.from).toBe(join("/res/app", "dist", "side", "cli.js"));
+    for (const p of ["dist/cli-holder.js", "dist/web", "dist/plugins", "dist/docs", "dist/side", "package.json", "node_modules/node-pty"]) expect(plan.map((s) => s.to)).toContain(join("/run/app", p));
   });
 
   it("the runtime folder name carries the app and the SDK version, and is not ready without its marker", () => {
@@ -98,8 +93,6 @@ describe.skipIf(!hasTar)("first start", () => {
     expect(runtimeReady(runtimeDir(cache, "1.10.0", "0.3.2"))).toBe(true);
     // cli.js is a real file (not a link to the read-only bundle), next to the node_modules that hold the SDK and its claude binary.
     expect(lstatSync(join(app, "dist", "cli.js")).isFile()).toBe(true);
-    expect(lstatSync(join(app, "dist", "web")).isSymbolicLink()).toBe(true);
-    expect(realpathSync(join(app, "dist", "web", "index.html"))).toBe(realpathSync(join(o.res, "dist", "web", "index.html")));
     expect(JSON.parse(readFileSync(join(app, "node_modules", "@anthropic-ai", "claude-agent-sdk", "package.json"), "utf8")).name).toBe("sdk");
     expect(lstatSync(join(app, "node_modules", "@anthropic-ai", "claude-agent-sdk-darwin-arm64", "claude")).mode & 0o111).not.toBe(0);
     expect(existsSync(join(app, "node_modules", "node-pty", "package.json"))).toBe(true);
@@ -111,11 +104,9 @@ describe.skipIf(!hasTar)("first start", () => {
     expect(log).toEqual([]);
     expect(phases).toEqual(["download"]);
 
-    // The app is moved (DMG -> /Applications): the next start points the links at the new place, still without a download.
-    const moved = bundledApp();
-    await prepareRuntime({ ...o, res: moved, fetch: fakeRegistry({}, log) });
-    expect(log).toEqual([]);
-    expect(realpathSync(join(app, "dist", "web", "index.html"))).toBe(realpathSync(join(moved, "dist", "web", "index.html")));
+    // An update removes the app folder while a daemon still runs from this runtime: the web app stays.
+    rmSync(o.res, { recursive: true, force: true });
+    expect(readFileSync(join(app, "dist", "web", "index.html"), "utf8")).toBe("<html>");
   });
 
   it("a checksum mismatch stops the start with a sentence and leaves no runtime", async () => {
@@ -178,5 +169,26 @@ describe("macOS quarantine (unsigned build: Gatekeeper blocked pty.node and the 
     expect(flagged()).toBe(true);
     clearQuarantine([dir, join(dir, "missing")]);
     expect(flagged()).toBe(false);
+  });
+});
+
+describe("the app's end of stdin", () => {
+  /** A process that watches its stdin like desktop-boot.js and has `work` ms of other work. */
+  const start = (work: number) => {
+    const module = new URL("../src/desktop-boot.ts", import.meta.url).href;
+    const code = `import(${JSON.stringify(module)}).then((m) => { m.onAppGone(process.stdin, () => process.exit(7)); console.log("ready"); setTimeout(() => {}, ${work}); })`;
+    const child = spawn(process.execPath, ["--experimental-strip-types", "--no-warnings", "-e", code], { stdio: ["pipe", "pipe", "inherit"] });
+    return { child, ready: new Promise((r) => child.stdout.once("data", r)), code: new Promise((r) => child.on("exit", r)) };
+  };
+
+  it("closed (the app crashed or was force-quit): the daemon is told to end", async () => {
+    const p = start(60_000);
+    await p.ready;
+    p.child.stdin.end();
+    expect(await p.code).toBe(7);
+  });
+
+  it("open: does not keep the boot script alive when the daemon has ended (the app would wait for a port retry that never comes)", async () => {
+    expect(await start(50).code).toBe(0);
   });
 });

@@ -23,7 +23,7 @@
   <p id="status">Looking for Claude UI…</p>
 </main>
 <script>
-  // Rust calls this while it looks for or starts the daemon (daemon.rs); `error`: show the text as a problem.
+  // The app calls this while it looks for or starts the daemon (src/windows.ts); `error`: show the text as a problem.
   window.setStatus = (text, error) => {
     const el = document.getElementById("status");
     el.textContent = text;
