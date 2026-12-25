@@ -29,4 +29,15 @@ describe("provider key of an Assistant session", () => {
     expect(await keys.resolveProvider("x")).toBeUndefined();
     expect(keys.providerKey("x")).toBeUndefined();
   });
+
+  it("a Codex Assistant has no provider access and does not ask OpenCode", async () => {
+    const keys = createProviderKeys({
+      engineModel: () => ({ engine: "codex", model: "default" }),
+      defaultModel: async () => {
+        throw new Error("not asked");
+      },
+    });
+    expect(await keys.resolveProvider("a1")).toBeUndefined();
+    expect(keys.providerKey("a1")).toBeUndefined();
+  });
 });

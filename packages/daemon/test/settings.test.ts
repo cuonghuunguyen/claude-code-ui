@@ -10,7 +10,7 @@ const GIT = { autoRepositoryDetection: true, repositoryScanIgnoredFolders: ["nod
 const file = () => join(mkdtempSync(join(tmpdir(), "settings-")), "settings.json");
 
 it("defaults with no file: orchestration off, cap 4, coordinator does not answer permissions (the user opts in)", () => {
-  expect(createSettings({ file: file() }).get()).toEqual({ orchestration: { enabled: false, workerCap: 4, workerMode: "coordinator", workerNotifications: true, closeFinished: true }, sessions: { defaultMode: "auto", engine: "claude", coldCacheCompact: "always" }, opencode: { path: "", autoModel: "", autoAllow: [], autoBlock: [], autoEnvironment: [], autoReplaceDefaults: false, autoSkipPermissions: [], autoOnlyPermissions: [], autoUnsure: "ask", autoModeLog: true, autoModeLogMaxMB: 20 }, usageLimit: { autoContinue: true }, focus: { nextForYou: false }, notifications: { desktop: true }, power: { keepAwake: false }, performance: { monitor: true }, chrome: { enabled: false }, chat: { visualize: true }, terminalAccess: { enabled: true }, inlineTask: { enabled: true, model: "haiku", openCodeModel: "" }, fork: { enabled: true }, claude: { account: "" }, history: { enabled: true, exclude: ["**/node_modules/**", "**/.git/**"] }, jira: { url: "", email: "", template: "{type}/{key}-{summary}", jql: "" }, git: GIT, launcher: DEFAULTS.launcher, labels: { projects: {}, sides: {} }, projects: { overrides: {}, lastUsed: {} }, editor: { command: "", name: "" }, back: { marks: {} }, discussion: { byOwner: {} }, app: { icon: "", name: "" } });
+  expect(createSettings({ file: file() }).get()).toEqual({ orchestration: { enabled: false, workerCap: 4, workerMode: "coordinator", workerNotifications: true, closeFinished: true }, sessions: { defaultMode: "auto", engine: "claude", coldCacheCompact: "always" }, opencode: { path: "", autoModel: "", autoAllow: [], autoBlock: [], autoEnvironment: [], autoReplaceDefaults: false, autoSkipPermissions: [], autoOnlyPermissions: [], autoUnsure: "ask", autoModeLog: true, autoModeLogMaxMB: 20 }, codex: { path: "" }, usageLimit: { autoContinue: true }, focus: { nextForYou: false }, notifications: { desktop: true }, power: { keepAwake: false }, performance: { monitor: true }, chrome: { enabled: false }, chat: { visualize: true }, terminalAccess: { enabled: true }, inlineTask: { enabled: true, model: "haiku", openCodeModel: "" }, fork: { enabled: true }, claude: { account: "" }, history: { enabled: true, exclude: ["**/node_modules/**", "**/.git/**"] }, jira: { url: "", email: "", template: "{type}/{key}-{summary}", jql: "" }, git: GIT, launcher: DEFAULTS.launcher, labels: { projects: {}, sides: {} }, projects: { overrides: {}, lastUsed: {} }, editor: { command: "", name: "" }, back: { marks: {} }, discussion: { byOwner: {} }, app: { icon: "", name: "" } });
 });
 
 it("set persists; a new store (daemon process) reads the same values", () => {
@@ -584,4 +584,15 @@ it("opencode.autoModeLogMaxMB refuses 0, 1001 and 2.5; autoModeLog takes only a 
   for (const v of [0, 1001, 2.5]) expect(() => s.set({ opencode: { autoModeLogMaxMB: v } })).toThrow("Auto mode decision log size limit must be");
   expect(() => s.set({ opencode: { autoModeLog: "yes" as never } })).toThrow("Auto mode decision log must be");
   expect(s.set({ opencode: { autoModeLog: false, autoModeLogMaxMB: 1000 } }).opencode).toMatchObject({ autoModeLog: false, autoModeLogMaxMB: 1000 });
+});
+
+it("codex.path: empty or absolute; a Side gets neither it nor the default engine codex; codex writes no commit messages", () => {
+  const s = createSettings({ file: file() });
+  expect(s.set({ codex: { path: "/opt/codex" } }).codex.path).toBe("/opt/codex");
+  expect(() => s.set({ codex: { path: "codex" } })).toThrow(/Codex binary path/);
+  expect(() => s.set({ git: { commitMessageEngine: "codex" } })).toThrow(/Commit message generator engine/);
+  expect(() => s.set({ projects: { overrides: { local: { "/p": { commitMessage: { engine: "codex" } } } } } })).toThrow();
+  const side = sideSettings(s.set({ sessions: { engine: "codex" } }), "ssh:box") as Record<string, Record<string, unknown>>;
+  expect(side.codex).toBeUndefined();
+  expect(side.sessions).toEqual({ defaultMode: "auto", coldCacheCompact: "always" });
 });

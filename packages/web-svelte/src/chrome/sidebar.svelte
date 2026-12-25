@@ -1,7 +1,7 @@
 <script lang="ts">
   // Sidebar session list: one collapsible group per known project (per repository), its worktrees as collapsible rows; search by title, project name or branch.
   import { tick, untrack } from "svelte";
-  import type { SessionListItem, SessionState, Worktree } from "@claude-ui/protocol";
+  import type { Engine, SessionListItem, SessionState, Worktree } from "@claude-ui/protocol";
   import { LOCAL_SIDE } from "@claude-ui/protocol";
   import ArchiveIcon from "@lucide/svelte/icons/archive";
   import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
@@ -60,6 +60,8 @@
     /** Repository key of each project with an origin (session.list `origins`) and the Side ids in the daemon's order: the projects of one repository merge into one group. */
     origins?: Record<string, string>;
     sideOrder?: string[];
+    /** Engines of the daemon's `engines` rows: the search offers Codex only with a row or a listed session. */
+    engines?: Engine[];
     /** Live state of a session, falling back to its list state. */
     state: (s: SessionListItem) => SessionState;
     /** Quick compact gate of a session (store.ts quickCompactGate). */
@@ -115,7 +117,7 @@
   }
 
 
-  let { list, projects, worktrees, origins, sideOrder, state: stateOf, compactGate, titleLoading, unread, activeId, onOpen, onNew, onRemove, onNewWorktree, onRemoveWorktree, onWarmWorktree, removing, onCleanUp, onEditProject, onProjectSettings, onOpenProject, renaming, renamingFromMenu, onAction, onRenamed, search, reveal: revealSeq, openTabs, onWorkers, onCopy, onArchiveIdle, assistantCwd, onNewAssistant }: Props = $props();
+  let { list, projects, worktrees, origins, sideOrder, engines, state: stateOf, compactGate, titleLoading, unread, activeId, onOpen, onNew, onRemove, onNewWorktree, onRemoveWorktree, onWarmWorktree, removing, onCleanUp, onEditProject, onProjectSettings, onOpenProject, renaming, renamingFromMenu, onAction, onRenamed, search, reveal: revealSeq, openTabs, onWorkers, onCopy, onArchiveIdle, assistantCwd, onNewAssistant }: Props = $props();
 
   const emptyId = $props.id();
   const loc = locale();
@@ -235,7 +237,7 @@
   const canMerge = $derived((sideOrder?.length ?? 0) > 1 || (origins ? new Set(Object.values(origins)).size < Object.keys(origins).length : false));
   const sideName = (cwd: string) => sideOf(cwd)?.label ?? sideInfo(cwd)?.label ?? t("sidebar.filter.thisMachine");
   const filters: FilterContext = { sideName, stateOf: (s) => stateOf(s), attention: (s) => keepAttention(s) };
-  const values = () => ({ projects, worktrees: worktrees ?? {}, sideName, sideId: (cwd: string) => sideInfo(cwd)?.id ?? LOCAL_SIDE, sideOrder: sideOrder ?? [] });
+  const values = () => ({ projects, worktrees: worktrees ?? {}, sideName, sideId: (cwd: string) => sideInfo(cwd)?.id ?? LOCAL_SIDE, sideOrder: sideOrder ?? [], engines: [...(engines ?? []), ...list.flatMap((s) => (s.engine ? [s.engine] : []))] });
   const shown = $derived.by(() => {
     void loc.locale;
     void lbl.current;
