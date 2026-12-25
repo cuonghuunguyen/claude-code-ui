@@ -329,7 +329,7 @@ export const observeTools: AssistantToolSet = (deps, access) => {
         if (t?.local) access.need(t.local.dir, t.local.project.name);
         const useLocal = t ? !!t.local : want === undefined || want === "local";
         const useSide = t ? !!t.side : want !== "local";
-        const hits: { sessionId: string; title: string; snippet: string; side?: string }[] = [];
+        const hits: { sessionId: string; title: string; snippet: string; side?: string; at: number }[] = [];
         let stopped: string | undefined;
         if (useLocal) {
           const m = await model();
@@ -343,11 +343,13 @@ export const observeTools: AssistantToolSet = (deps, access) => {
             files.push({ sessionId: x.sessionId, cwd: x.cwd, title: redact(x.summary), file: deps.transcriptFileOf(x.sessionId, x.cwd), lastModified: x.lastModified });
           }
           files.sort((x, y) => y.lastModified - x.lastModified);
-          const done = await searchTranscripts(files, a.query, (r) => r.hits[0] && hits.push({ sessionId: r.sessionId, title: r.title, snippet: r.hits[0].snippet }), { signal: ctx.signal ?? new AbortController().signal, limits: { sessions: MAX_HITS } });
-          if (done.stopped && done.stopped !== "sessions") stopped = done.stopped;
+          const modified = new Map(files.map((f) => [f.sessionId, f.lastModified]));
+          const done = await searchTranscripts(files, a.query, (r) => r.hits[0] && hits.push({ sessionId: r.sessionId, title: r.title, snippet: r.hits[0].snippet, at: modified.get(r.sessionId) ?? 0 }), { signal: ctx.signal ?? new AbortController().signal, limits: { sessions: MAX_HITS } });
+          if (done.stopped) stopped = done.stopped;
         }
         const unreachable = new Set<string>();
-        if (useSide && deps.sides && hits.length < MAX_HITS) {
+        const found: { sessionId: string; title: string; snippet: string; side: string; at: number }[] = [];
+        if (useSide && deps.sides) {
           const sides = deps.sides;
           const lists = await sc.sideLists();
           for (const l of want && want !== "local" ? lists.unreachable.filter((x) => x === want.side) : lists.unreachable) unreachable.add(l);
@@ -358,7 +360,6 @@ export const observeTools: AssistantToolSet = (deps, access) => {
             const dirs = new Set([p.path, ...p.worktrees.map((w) => w.path), ...lists.sessions.filter((x) => x.sideId === p.sideId && sideOwner(lists, p.sideId, x.cwd)?.project === p).map((x) => x.cwd)]);
             return [...dirs].map((cwd) => ({ p, cwd }));
           });
-          const found: { sessionId: string; title: string; snippet: string; side: string; at: number }[] = [];
           const seenIds = new Set<string>();
           const at = new Map(lists.sessions.map((x) => [`${x.sideId}\0${x.id}`, x.lastActivity]));
           let next = 0;
@@ -375,12 +376,12 @@ export const observeTools: AssistantToolSet = (deps, access) => {
             }
           };
           await Promise.all(Array.from({ length: Math.min(SEARCH_PARALLEL, jobs.length) }, worker));
-          found.sort((x, y) => y.at - x.at);
-          const room = MAX_HITS - hits.length;
-          if (found.length > room) stopped ??= "sessions";
-          for (const h of found.slice(0, room)) hits.push({ sessionId: h.sessionId, title: h.title, snippet: h.snippet, side: h.side });
+          if (next < jobs.length && !ctx.signal?.aborted) stopped ??= "sessions"; // folders left unasked
         }
-        return { hits, ...(stopped && { stopped }), ...(unreachable.size && { unreachable: [...unreachable] }) };
+        // This computer and the Sides together, newest first.
+        const all = [...hits, ...found].sort((x, y) => y.at - x.at);
+        if (all.length > MAX_HITS) stopped ??= "sessions";
+        return { hits: all.slice(0, MAX_HITS).map(({ at: _at, ...h }) => h), ...(stopped && { stopped }), ...(unreachable.size && { unreachable: [...unreachable] }) };
       },
     },
     {
