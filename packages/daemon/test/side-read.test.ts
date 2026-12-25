@@ -2,7 +2,7 @@
 // What a Side answers to the Hub's `session.read` and `git.read` (docs/spec.md "Assistant: observe"): a real Side daemon in process, real git repositories.
 import { execFileSync } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -77,6 +77,11 @@ describe.skipIf(process.platform === "win32")("Side reads for the Assistant", ()
       expect(await gitRead(what, { cwd: join(app, "out") })).toMatchObject({ type: "error", code: "bad_request" });
       expect(await gitRead(what, { cwd: join(app, "into"), hide: [join(app, "secret")] })).toMatchObject({ type: "error", code: "bad_request" });
     }
+  });
+
+  // A case-insensitive volume (the macOS default) finds a folder under any letter case.
+  it.skipIf(!existsSync(join(app, "SECRET")))("another letter case of a hidden folder is refused", async () => {
+    for (const what of ["status", "diff"] as const) expect(await gitRead(what, { cwd: join(app, "SECRET"), hide: [join(app, "secret")] })).toMatchObject({ type: "error", code: "bad_request" });
   });
 
   it("session.read gives tail, part, summary and usage of a session; an Aside and an Assistant session are unknown_session", async () => {

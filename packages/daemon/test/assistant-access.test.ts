@@ -225,7 +225,7 @@ describe("request_access", () => {
 describe("Side projects", () => {
   const BOX = "ssh:box";
   const row = (id: string, cwd: string) => ({ id, cwd, state: "idle", title: "t", lastActivity: 0, engine: "claude", model: "x", archived: false });
-  function world(local: string[] = [], listed: { projects: string[]; sessions: (ReturnType<typeof row> | null)[]; worktrees?: Record<string, { path: string }[]>; cwdSides?: Record<string, string> } = { projects: ["/srv/app"], sessions: [row("s1", "/srv/app")] }, files: { sessionId: string; cwd: string; summary: string; lastModified: number; file: string }[] = []) {
+  function world(local: string[] = [], listed: { projects: string[]; sessions: (ReturnType<typeof row> | null)[]; worktrees?: Record<string, { path: string; main?: boolean }[]>; cwdSides?: Record<string, string> } = { projects: ["/srv/app"], sessions: [row("s1", "/srv/app")] }, files: { sessionId: string; cwd: string; summary: string; lastModified: number; file: string }[] = []) {
     const { root, appSettings, access, provider } = setup();
     const emitted: Part[] = [];
     const prompts: string[] = [];
@@ -386,8 +386,39 @@ describe("Side projects", () => {
       expect(w.reads()).toEqual([]);
     });
 
+    it("a worktree of several Projects belongs to the main checkout, a worktree added as a Project to itself, in any list order", async () => {
+      // `main` with the linked worktrees `b` (added as a Project too) and `c`: every Project's list names all three.
+      const trees = [{ path: "/srv/main", main: true }, { path: "/srv/b" }, { path: "/srv/c" }];
+      const shared = (projects: string[]) => ({ projects, sessions: [row("s-b", "/srv/b"), row("s-c", "/srv/c")], worktrees: { "/srv/main": trees, "/srv/b": trees } });
+      const refused = 'call request_access with side "SSH: box"';
+      for (const order of [["/srv/main", "/srv/b"], ["/srv/b", "/srv/main"]]) {
+        const onlyB = world([], shared(order));
+        onlyB.appSettings.setProject(BOX, "/srv/b", { assistantAccess: "full" });
+        await expect(onlyB.observe("git_diff", { path: "/srv/c" })).rejects.toThrow(refused);
+        await expect(onlyB.observe("session_read", { sessionId: "s-c" })).rejects.toThrow(refused);
+        expect(await onlyB.observe("git_diff", { path: "/srv/b" })).toMatchObject({ diff: "SECRET" });
+        const onlyMain = world([], shared(order));
+        onlyMain.appSettings.setProject(BOX, "/srv/main", { assistantAccess: "full" });
+        await expect(onlyMain.observe("git_diff", { path: "/srv/b" })).rejects.toThrow(refused);
+        await expect(onlyMain.observe("session_read", { sessionId: "s-b" })).rejects.toThrow(refused);
+        expect(await onlyMain.observe("session_read", { sessionId: "s-c" })).toMatchObject({ side: "SSH: box" });
+      }
+      // The main checkout is no Project: a linked worktree that is one does not give its siblings.
+      const alone = world([], shared(["/srv/b"]));
+      alone.appSettings.setProject(BOX, "/srv/b", { assistantAccess: "full" });
+      await expect(alone.observe("git_diff", { path: "/srv/c" })).rejects.toThrow("unknown project or session");
+      // A linked worktree added through a symlink is not found in its own list: a tie goes to the Project without access.
+      for (const order of [["/srv/main", "/srv/link-b"], ["/srv/link-b", "/srv/main"]]) {
+        const link = world([], { projects: order, sessions: [], worktrees: { "/srv/main": trees, "/srv/link-b": trees } });
+        link.appSettings.setProject(BOX, "/srv/link-b", { assistantAccess: "full" });
+        await expect(link.observe("git_diff", { path: "/srv/c" })).rejects.toThrow(refused);
+      }
+    });
+
     it("git.read names the project folder and the nested projects without access", async () => {
       const w = sideWorld("/srv/app", "/srv/app/open");
+      // Another Side's Project below the same path says nothing about this Side.
+      w.setOther({ type: "reply", result: { projects: ["/srv/app/elsewhere"], sessions: [] } });
       expect(await w.observe("git_diff", { path: "/srv/app/src", file: "a.txt", staged: true })).toEqual({ diff: "SECRET", side: "SSH: box" });
       expect(w.reads().at(-1)).toMatchObject({ id: BOX, type: "git.read", what: "diff", cwd: "/srv/app/src", within: "/srv/app", hide: ["/srv/app/secret", "/srv/app/wt-secret"], file: "a.txt", staged: true });
       w.setRead(() => ({ type: "reply", result: { read: null } }));

@@ -46,7 +46,10 @@ export function createSideScope(deps: Pick<AssistantDeps, "sides" | "list" | "re
       const nested = new Set(Object.keys(list.cwdSides ?? {}).map(trim));
       for (const path of list.projects) {
         if (nested.has(trim(path))) continue;
-        const worktrees = (list.worktrees?.[path] ?? []).filter((w) => !w.main && !w.outsideRoots && !w.removing).map((w) => ({ name: posix.basename(w.path), path: trim(w.path), ...(w.branch && { branch: w.branch }) }));
+        // A Project that is itself a linked worktree lists its siblings and the main checkout too: they are not its worktrees.
+        const rows = list.worktrees?.[path] ?? [];
+        const linked = rows.some((w) => !w.main && trim(w.path) === trim(path));
+        const worktrees = (linked ? [] : rows).filter((w) => !w.main && !w.outsideRoots && !w.removing).map((w) => ({ name: posix.basename(w.path), path: trim(w.path), ...(w.branch && { branch: w.branch }) }));
         out.projects.push({ ...ref, name: posix.basename(trim(path)), path: trim(path), worktrees });
       }
       // A Side that is itself a Hub answers a merged list: its Sides' sessions must not match a parent folder here.

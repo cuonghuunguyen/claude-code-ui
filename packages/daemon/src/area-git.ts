@@ -5,7 +5,7 @@ import { MAX_FILE_BYTES, decodeText } from "./text-file.ts";
 import type { GitTypes } from "./areas.ts";
 import type { DaemonContext } from "./daemon-context.ts";
 import type { Area, Msg, Respond } from "./dispatch.ts";
-import { below, readGit } from "./git-read.ts";
+import { readGit } from "./git-read.ts";
 import { GitRequestError, NOT_TOP, answer, gitRequest, read as gitRead, write as gitWrite } from "./git-request.ts";
 import { WorktreeError, gitBlame, gitDiff, gitFileAt, gitLog, gitOperationOf, gitRefs, gitShow, isHash } from "./git.ts";
 import { gitBranch, gitFetch, gitRemoteUrl, gitPull, gitPush, gitTagDelete, gitTagRemote } from "./git-remote.ts";
@@ -32,8 +32,7 @@ export function createGitArea(ctx: GitAreaContext): Area<GitTypes> {
       if ((msg.what !== "status" && msg.what !== "diff") || !Array.isArray(msg.hide) || msg.hide.length > 10_000 || msg.hide.some((h) => typeof h !== "string")) throw new GitRequestError("bad_request", "what must be status or diff, hide a list of folders");
       const within = git.allowed(msg.within);
       const hide = msg.hide.map((h) => git.allowed(h) ?? h); // a folder that is gone still hides its deleted files
-      // Canonical on both sides: a symlink inside the Project may point into another one.
-      if (!within || below(within, cwd) === undefined || hide.some((h) => below(h, cwd) !== undefined)) throw new GitRequestError("bad_request", "The folder is outside the project.");
+      if (!within) throw new GitRequestError("bad_request", "The folder is outside the project.");
       return { read: await readGit(cwd, { what: msg.what, within, hide, file: msg.file, staged: msg.staged === true }, inside) };
     })));
   const refs = async (msg: Msg<"git.refs">, r: Respond) =>

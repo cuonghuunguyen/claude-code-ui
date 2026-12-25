@@ -60,15 +60,19 @@ export const observeTools: AssistantToolSet = (deps, access) => {
     return scope;
   }
 
-  /** The Project of a Side that holds `cwd`: the longest Project or worktree path of that Side (a nested Project keeps its own). */
+  /**
+   * The Project of a Side that holds `cwd`: the longest Project or worktree path of that Side (a nested Project keeps its own).
+   * At one length a Project's own folder wins over a worktree, and a worktree two Projects list goes to the one without access, whatever the list order.
+   */
   const sideOwner = (lists: SideLists, sideId: string, cwd: string): { project: SideProject; worktree?: string; dir: string } | undefined => {
-    let best: { project: SideProject; worktree?: string; dir: string; len: number } | undefined;
+    let best: { project: SideProject; worktree?: string; dir: string } | undefined;
+    const full = (p: SideProject) => access.sideLevelOf(sideId, p.path) === "full";
     for (const q of lists.projects) {
       if (q.sideId !== sideId) continue;
-      for (const w of q.worktrees) if (within(w.path, cwd) && (!best || w.path.length > best.len)) best = { project: q, worktree: w.name, dir: w.path, len: w.path.length };
-      if (within(q.path, cwd) && (!best || q.path.length > best.len)) best = { project: q, dir: q.path, len: q.path.length };
+      for (const w of q.worktrees) if (within(w.path, cwd) && (!best || w.path.length > best.dir.length || (w.path.length === best.dir.length && best.worktree !== undefined && full(best.project)))) best = { project: q, worktree: w.name, dir: w.path };
+      if (within(q.path, cwd) && (!best || q.path.length > best.dir.length || (q.path.length === best.dir.length && best.worktree !== undefined))) best = { project: q, dir: q.path };
     }
-    return best && { project: best.project, dir: best.dir, ...(best.worktree && { worktree: best.worktree }) };
+    return best;
   };
 
   /** The Project a `project` argument names, on this computer or (with `side`, or when no local Project matches) on a Side. */
