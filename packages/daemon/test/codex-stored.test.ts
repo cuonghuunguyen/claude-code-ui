@@ -340,7 +340,7 @@ describe("the subagents of a stored Codex session", { tags: ["contract"] }, () =
   });
 
   // Stubbed servers: what no ordinary run of Codex does.
-  const stub = (list: () => Promise<unknown>, o: { records?: { saved: any }; mode?: string; held?: Promise<unknown> } = {}) => {
+  const stub = (list: () => Promise<unknown>, o: { records?: { saved: any }; mode?: string; held?: Promise<unknown>; turns?: string[] } = {}) => {
     let handler!: { notify(method: string, p: object, threadId: string): void; ended(err: Error): void };
     const calls: string[] = [];
     const server = {
@@ -351,7 +351,7 @@ describe("the subagents of a stored Codex session", { tags: ["contract"] }, () =
         calls.push(method);
         if (method === "thread/list" && p.ancestorThreadId) return p.archived ? Promise.resolve({ data: [] }) : list();
         if (method === "turn/interrupt" && o.held) return o.held;
-        return Promise.resolve(method === "config/read" ? { config: { model: "m" } } : method === "turn/start" ? { turn: { id: "own" } } : { data: [] });
+        return Promise.resolve(method === "config/read" ? { config: { model: "m" } } : method === "turn/start" ? { turn: { id: o.turns?.shift() ?? "own" } } : { data: [] });
       },
     };
     const records = o.records && { get: () => o.records!.saved, set: (_: string, v: unknown) => void (o.records!.saved = v) };
@@ -462,17 +462,38 @@ describe("the subagents of a stored Codex session", { tags: ["contract"] }, () =
     expect(b.calls).not.toContain("thread/delete");
   });
 
-  it("a subagent that is reported after its turn ended is saved with the mode of that turn, not with the one of now", async () => {
-    const saves: any[] = [];
-    const records = { set saved(v: any) { saves.push(v); }, get saved() { return saves.at(-1); } };
-    const b = stub(() => Promise.resolve({ data: [] }), { records, mode: "bypassPermissions" });
-    b.session.prompt("a");
+  /** Turn `own` ran in the first mode and ended, `next` runs in the second one. */
+  const twoTurns = async (first: string, second: "default" | "bypassPermissions") => {
+    const records = { saved: undefined as any };
+    const s = stub(() => Promise.resolve({ data: [] }), { records, mode: first, turns: ["own", "next"] });
+    s.session.prompt("a");
     await tick();
-    b.say("turn/completed", "own", CLI);
-    await b.session.setPermissionMode("default");
-    b.say("turn/started", "late");
+    s.say("turn/completed", "own", CLI);
+    await s.session.setPermissionMode(second);
+    s.session.prompt("b");
     await tick();
-    expect(saves[0][CHILD].modes).toContain("bypassPermissions");
-    expect(b.calls).toContain("thread/delete");
+    const started = (rootTurnId: string) => s.handler().notify("turn/started", { turn: { id: "child", rootTurnId } }, CHILD);
+    return { ...s, started, modes: () => records.saved[CHILD].modes };
+  };
+
+  it("one that is reported late is saved with the mode of the turn that started it, not with the one of now", async () => {
+    const wide = await twoTurns("bypassPermissions", "default");
+    wide.started("own");
+    expect(wide.modes()).toContain("bypassPermissions");
+    await tick();
+    expect(wide.calls).toContain("thread/delete");
+    const strict = await twoTurns("default", "bypassPermissions");
+    strict.started("own");
+    expect(strict.modes()).toEqual(["default"]);
+  });
+
+  it("one that Codex unloaded takes the mode of the turn that loads it again, also when that is reported late", async () => {
+    const s = await twoTurns("bypassPermissions", "default");
+    s.started("next");
+    expect(s.modes()).toEqual(["default"]);
+    s.handler().notify("thread/closed", {}, CHILD);
+    s.handler().notify("thread/status/changed", { status: { type: "active" } }, CHILD);
+    s.started("own");
+    expect(s.modes()).toContain("bypassPermissions");
   });
 });
