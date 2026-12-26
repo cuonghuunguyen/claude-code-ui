@@ -5,6 +5,7 @@ import { EngineError, isModel, type CatalogueContext, type EngineCatalogue } fro
 import { CODEX_CAPABILITIES, createCodexEngine, defaults, GONE, levelsOf, LOCKED, pages, readTurns } from "./codex-engine.ts";
 import { START_POLICY, THREAD_CONFIG } from "./codex-modes.ts";
 import { CodexError, type CodexServer } from "./codex-server.ts";
+import { toolParams } from "./codex-tools.ts";
 import { Session, type SessionOpts, type SessionSettings } from "./session.ts";
 
 /** A Codex thread id is a UUID of version 7. A Claude transcript can have one too: the Claude catalogue keeps those (claude-catalogue.ts `foreignId`). */
@@ -135,15 +136,16 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
     entry: () => ({ engine: engine.name, capabilities: CODEX_CAPABILITIES, permissionModes: engine.permissionModes({ allowBypass: ctx.allowBypass }) }),
     startMode: async () => "default",
     create: async (cwd, initial) => {
+      const opts: SessionOpts = { ...ctx.sessionOpts(initial), engine };
       // The mode, the model and the effort go with each turn.
-      const result = await call<{ thread?: { id?: unknown } }>("thread/start", { cwd, ...START_POLICY, config: THREAD_CONFIG });
+      const tools = await toolParams(server, cwd, opts).catch((err) => Promise.reject(failure(err)));
+      const result = await call<{ thread?: { id?: unknown } }>("thread/start", { cwd, ...START_POLICY, config: THREAD_CONFIG, ...tools });
       const id = result?.thread?.id;
       if (typeof id !== "string" || !isCodexId(id)) throw new EngineError("codex_failed", "Codex started a thread without an id claude-ui knows");
       if (ctx.isRemoving(cwd) || !existsSync(cwd)) {
         await forget(id);
         return undefined;
       }
-      const opts: SessionOpts = { ...ctx.sessionOpts(initial), engine };
       const s = ctx.track(new Session(cwd, opts, { id }));
       meta.set(id, { cwd, title: NEW });
       fresh.add(id);

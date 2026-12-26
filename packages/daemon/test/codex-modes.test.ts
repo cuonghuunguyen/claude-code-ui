@@ -2,7 +2,7 @@
 // The permission modes of a Codex session as Codex parameters (docs/spec.md "Codex engine"): what a mode allows is decided only here.
 import { describe, expect, it } from "vitest";
 import type { PermissionMode } from "@claude-ui/protocol";
-import { CODEX_MODES, policyOf, START_POLICY, verdictOf } from "../src/codex-modes.ts";
+import { CODEX_MODES, policyOf, START_POLICY, toolVerdict, verdictOf } from "../src/codex-modes.ts";
 
 const workspace = { type: "workspaceWrite", writableRoots: [], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false };
 const readOnly = { type: "readOnly", networkAccess: false };
@@ -33,6 +33,15 @@ describe("Codex permission modes", () => {
   it("an unknown mode throws", () => {
     expect(() => policyOf("config", "m", null)).toThrow("config");
     expect(() => policyOf("yolo" as PermissionMode, "m", null)).toThrow("yolo");
+  });
+
+  it("a daemon tool runs, asks or is declined by the stricter of both modes", () => {
+    const width = ["accept", "ask", "decline"];
+    const table = { read: {}, act: { plan: "ask", dontAsk: "decline" }, ask: { default: "ask", acceptEdits: "ask", auto: "ask", plan: "ask", dontAsk: "decline" } } as const;
+    for (const [cls, row] of Object.entries(table) as [keyof typeof table, Partial<Record<PermissionMode, string>>][])
+      for (const turn of CODEX_MODES)
+        for (const now of CODEX_MODES) expect(toolVerdict(cls, turn, now), `${cls} ${turn}/${now}`).toBe(width[Math.max(...[turn, now].map((m) => width.indexOf(row[m] ?? "accept")))]);
+    expect(toolVerdict("act", "yolo" as PermissionMode, "default")).toBe("ask");
   });
 
   it("the stricter of the turn's mode and the current mode decides", () => {

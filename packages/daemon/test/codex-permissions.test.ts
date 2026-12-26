@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createCodexEngine } from "../src/codex-engine.ts";
 import type { ThreadHandler } from "../src/codex-server.ts";
+import { ORCHESTRATION_NOTICE } from "@claude-ui/protocol";
 import { Session } from "../src/session.ts";
 import { boot, script, until } from "./codex-boot.ts";
 
@@ -247,13 +248,14 @@ describe("Codex permissions", () => {
         command({ threadId: "00000000-0000-7000-8000-00000000ffff" }),
         { method: "execCommandApproval", params: {} },
         { method: "item/permissions/requestApproval", params: { itemId: "p1" } },
-        { method: "item/tool/call", params: {} },
+        { method: "item/tool/call", params: { threadId: "00000000-0000-7000-8000-00000000ffff" } },
+        { method: "somethingNew", params: {} },
       ]),
     });
     const id = await d.session();
     await d.prompt(id);
     await d.idle(id);
-    expect(d.answers()).toEqual([{ decision: "decline" }, { decision: "denied" }, { permissions: {}, scope: "turn" }, expect.objectContaining({ code: -32601 })]);
+    expect(d.answers()).toEqual([{ decision: "decline" }, { decision: "denied" }, { permissions: {}, scope: "turn" }, expect.objectContaining({ success: false }), expect.objectContaining({ code: -32601 })]);
     expect(d.events(id).filter((p) => p.type === "permission_request")).toEqual([]);
   });
 
@@ -524,5 +526,25 @@ describe("Codex reports a turn late", () => {
     await vi.advanceTimersByTimeAsync(4_000);
     expect(texts(s)).toEqual(["first", "second"]);
     expect(s.session.currentState()).toBe("running");
+  });
+
+  it.each([true, false])("after a Stop a waiting notice of a worker starts no turn, a waiting message of the user does (turn ended before the Stop: %s)", { tags: ["regression"] }, async (ended) => {
+    for (const user of [false, true]) {
+      const s = open();
+      await begin(s, "t1");
+      s.child("t1");
+      s.childAsks();
+      await s.session.setPermissionMode("acceptEdits");
+      s.session.prompt(`${ORCHESTRATION_NOTICE} Worker w1: turn end.`);
+      if (user) s.session.prompt("mine");
+      if (ended) s.notify("turn/completed", "t1", "completed");
+      await s.flush();
+      void s.session.interrupt();
+      await s.flush();
+      if (!ended) s.notify("turn/completed", "t1", "interrupted");
+      await vi.advanceTimersByTimeAsync(4_000);
+      expect(texts(s)).toEqual(user ? ["first", "mine"] : ["first"]);
+      expect(s.session.currentState()).toBe(user ? "running" : "idle");
+    }
   });
 });

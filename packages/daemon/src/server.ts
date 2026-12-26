@@ -44,6 +44,7 @@ import { ARCHIVED_TAG, createClaudeCatalogue, transcriptFile, type History } fro
 import { createOpenCodeCatalogues } from "./opencode-catalogues.ts";
 import { createCodexCatalogue, isCodexId } from "./codex-catalogue.ts";
 import { createCodexServer } from "./codex-server.ts";
+import type { ToolKey } from "./codex-tools.ts";
 import { createProjects, trim, type Projects } from "./projects.ts";
 import { claudeEnv, setClaudeToken } from "./claude-env.ts";
 import { historySettings, inlineTaskSettings, jiraSettings, projectFolderOf, projectOverrides } from "./project-overrides.ts";
@@ -76,7 +77,7 @@ import { createFirstSend } from "./first-send.ts";
 import { createUpdater, type Updater } from "./update.ts";
 import type { McpServerKey } from "./opencode-shared.ts";
 import { createOrchestration, SERVER as ORCHESTRATION_SERVER, type OrchestrationDeps } from "./orchestration.ts";
-import { ASSISTANT_SERVER, createDaemonMcp, DAEMON_SERVER, ToolError } from "./daemon-mcp.ts";
+import { ASSISTANT_SERVER, createDaemonMcp, DAEMON_SERVER, ToolError, type McpEngine } from "./daemon-mcp.ts";
 import { createAssistant } from "./assistant/index.ts";
 import { createProviderKeys } from "./assistant/provider-key.ts";
 import { writeSettings } from "./area-settings.ts";
@@ -477,16 +478,20 @@ export function createDaemon(opts: {
       broadcast({ type: "sessions.changed" });
     },
     worker: (id: string) => !!settings.get(id)?.coordinatorId,
-    mcpServers: (id: string, engine?: "claude" | "opencode") => {
+    mcpServers: (id: string, engine?: McpEngine) => {
       // An Assistant session gets its own server, never the orchestration one.
       if (assistant.isAssistant(id)) {
         const d = daemonMcp.mcpServers(id, engine);
-        const a = assistant.mcpServers(id, engine ?? "claude");
+        const a = engine === "codex" ? undefined : assistant.mcpServers(id, engine ?? "claude");
         return d || a ? { ...d, ...a } : undefined;
       }
       const o = orchestration.mcpServers(id);
       const d = daemonMcp.mcpServers(id, engine);
       return o || d ? { ...o, ...d } : undefined;
+    },
+    daemonTools: {
+      definitions: () => ({ orchestration: orchestration.definitions(), [DAEMON_SERVER]: daemonMcp.mcpServerFor("", "codex") }),
+      tools: (id: string, key: ToolKey) => (key === DAEMON_SERVER ? daemonMcp.toolsFor(id, "codex") : orchestration.toolsFor(id)),
     },
     agent: (id: string) => settings.get(id)?.agent,
     disallowedTools: (id: string) => asideDisallowed(settings.get(id)),
@@ -1699,8 +1704,8 @@ export function createDaemon(opts: {
     agents: (cwd) => queuedQuery((q) => q.supportedAgents(), opts.query, { cwd, persistSession: false, env: claudeEnvFor(cwd) }).then((l) => l.map((a) => a.name)),
     models: () => knownModels(),
     openCodeModels: () => openCodeCatalogue().models(),
-    remove: async (id) => {
-      const err = await deleteSessionById(id);
+    remove: async (id, stillWanted) => {
+      const err = await deleteSessionById(id, false, stillWanted);
       if (err?.code !== "unknown_session") return err;
       // Nothing to delete (transcript gone, not loaded): the worker's link still lists it and holds its name.
       if (settings.get(id)) saveSettings(() => settings.delete([id]));
@@ -2063,11 +2068,12 @@ export function createDaemon(opts: {
   const folderInUse = (id: string) => [...sessions.values()].some((s) => s.uploadOwner === id);
 
   /** session.delete, also the web app's Remove and worker_remove: the error to report, or undefined once the session is gone. */
-  async function deleteSessionById(id: string, force = false): Promise<{ code: string; message: string } | undefined> {
+  async function deleteSessionById(id: string, force = false, stillWanted?: () => boolean): Promise<{ code: string; message: string } | undefined> {
     // A restore already in flight would put the session back after the delete; let it finish, then close it below.
     for (const q of restoreQueue) if (q.id === id) q.background = false;
     await restoring.get(id);
     const at = await locate(id);
+    if (stillWanted && !stillWanted()) return { code: "cancelled", message: "cancelled" };
     if (!at) return { code: "unknown_session", message: `no session ${id}` };
     const state = at.live?.info().state;
     // `force` (an Aside overlay closing): Session.close() ends the CLI and abandons its pending requests.
