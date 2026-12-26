@@ -6,6 +6,8 @@
 // request until the same method comes. A `turn/interrupt` the recording does not have ends the turn as interrupted.
 // FAKE_CODEX_RESUME_ERROR: `thread/resume` fails with this message. A `/work/proj` of a recording is the cwd of the thread.
 // FAKE_CODEX_DELETE_ERROR: `thread/delete` fails with this message. FAKE_CODEX_DELETE_MS: how long it takes (default 200).
+// A `turn/steer` during a turn is accepted; the recording's own one, when it has one, gives the rest (its message is read later). Without a running turn it is refused as by the real one.
+// FAKE_CODEX_STEER=late|closed: every `turn/steer` is refused because the turn ended; late: after `turn/completed`, closed: before it. Another value: refused with it as the message.
 // FAKE_CODEX_EFFORT: the configured `model_reasoning_effort` (default "high").
 import { appendFileSync, readFileSync } from "node:fs";
 import { spawn } from "node:child_process";
@@ -80,13 +82,15 @@ function step() {
     const { from, msg } = play.lines.shift();
     if (from === "client") {
       // Stop sends `clean` without a `list` before it.
-      if (msg.method && msg.id !== undefined && msg.method !== "thread/backgroundTerminals/list") play.waits = { method: msg.method, recorded: msg.id };
+      if (msg.method && msg.id !== undefined && msg.method !== "thread/backgroundTerminals/list") play.waits = { method: msg.method, recorded: msg.id, params: msg.params };
       continue;
     }
     if (msg.method) {
       // The daemon's thread config suppresses this warning; the recordings were made without it.
       if (msg.method === "warning" && msg.params.message.startsWith("Under-development features")) continue;
-      send(put(msg));
+      const out = put(msg);
+      send(out);
+      if (msg.method === "turn/completed" && out.params.turn.id === play.turnId) play.ended = true;
       if (msg.id !== undefined) play.waits = { answer: msg.id };
     } else if (msg.id === play.request) send({ ...put(msg), id: play.id });
   }
@@ -104,6 +108,29 @@ function played({ id, method, params, result }) {
     }
     play.waits = undefined;
     step();
+    return true;
+  }
+  if (method === "turn/steer" && params.threadId === play.threadId && !play.ended) {
+    let own = play.waits;
+    if (own?.method === method) play.waits = undefined;
+    else {
+      const at = play.lines.findIndex((l) => l.from === "client" && l.msg.method === method);
+      const [line] = at < 0 ? [] : play.lines.splice(at, 1);
+      own = line && { recorded: line.msg.id, params: line.msg.params };
+    }
+    if (own) {
+      play.ids.push([own.params.clientUserMessageId, params.clientUserMessageId]);
+      play.lines = play.lines.filter((l) => !(l.from === "server" && !l.msg.method && l.msg.id === own.recorded));
+    }
+    const refused = { id, error: { code: -32600, message: ["late", "closed"].includes(env.FAKE_CODEX_STEER) ? "no active turn to steer" : env.FAKE_CODEX_STEER } };
+    if (env.FAKE_CODEX_STEER && env.FAKE_CODEX_STEER !== "late") {
+      send(refused);
+      setTimeout(step, 100);
+      return true;
+    }
+    if (env.FAKE_CODEX_STEER !== "late") send({ id, result: { turnId: play.turnId } });
+    step();
+    if (env.FAKE_CODEX_STEER === "late") send(refused);
     return true;
   }
   if (play.waits?.method === method) {
@@ -158,13 +185,14 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       send({ method: "thread/deleted", params: { threadId: params.threadId } });
     }, Number(env.FAKE_CODEX_DELETE_MS ?? 200));
   }
+  if (method === "turn/steer") return send({ id, error: { code: -32600, message: "no active turn to steer" } });
   if (method === "thread/backgroundTerminals/list") return send({ id, result: { data: [] } });
   if (method === "thread/resume" && env.FAKE_CODEX_RESUME_ERROR) return send({ id, error: { code: -32600, message: env.FAKE_CODEX_RESUME_ERROR } });
   if (method === "thread/resume") { cwd = params.cwd; return send({ id, result: { thread: { id: params.threadId } } }); }
   if (method === "config/read") return send({ id, result: { config: { model: "mock-model", model_reasoning_effort: env.FAKE_CODEX_EFFORT ?? "high" }, origins: {} } });
   if (method === "model/list") {
-    const row = (model, extra) => ({ id: model, model, displayName: model, description: "No real model.", hidden: false, isDefault: false, supportedReasoningEfforts: [], defaultReasoningEffort: "medium", inputModalities: ["text", "image"], ...extra });
-    return send({ id, result: { data: [row("mock-model", { isDefault: true }), row("mock-code"), row("mock-hidden", { hidden: true })], nextCursor: null } });
+    const row = (model, efforts, extra) => ({ id: model, model, displayName: model, description: "No real model.", hidden: false, isDefault: false, supportedReasoningEfforts: efforts.map((reasoningEffort) => ({ reasoningEffort, description: reasoningEffort })), defaultReasoningEffort: "medium", inputModalities: ["text", "image"], ...extra });
+    return send({ id, result: { data: [row("mock-model", ["low", "medium", "high", "ultra"], { isDefault: true }), row("mock-code", ["low"]), row("mock-hidden", [], { hidden: true })], nextCursor: null } });
   }
   if (isTurn(msg)) return start(method, id, params);
   send({ id, error: { code: -32600, message: `Unknown method ${method}` } });

@@ -45,7 +45,7 @@ async function open(name: string) {
   writeCodexHome(join(home, "codex"), mock.url);
   const entries: Entry[] = [];
   /** Answers per server request method; a request without one fails the recording. */
-  const answers: Record<string, (params: Json) => Json> = {};
+  const answers: Record<string, (params: Json) => Json | Promise<Json>> = {};
   let failed: Error | undefined;
   let server!: ReturnType<typeof startAppServer>;
   const connect = async () => {
@@ -56,7 +56,7 @@ async function open(name: string) {
         if (from === "client" || !msg.method || msg.id === undefined) return;
         const answer = answers[msg.method];
         // After the message is logged.
-        if (answer) queueMicrotask(() => server.reply(msg.id!, answer(msg.params)));
+        if (answer) queueMicrotask(async () => server.reply(msg.id!, await answer(msg.params)));
         else failed = new Error(`unexpected request ${msg.method}`);
       },
     });
@@ -143,6 +143,18 @@ const SCENARIOS: Record<string, (r: Run) => Promise<unknown>> = {
     const t = await r.begin(thread.id, "mock: shell sleep 1\nmock: say The command ended.");
     await r.until("a running command", command, t.from);
     await r.request("turn/steer", { threadId: thread.id, expectedTurnId: t.id, clientUserMessageId: "client-steer", input: [{ type: "text", text: "Also say the word blue." }] });
+    await t.end();
+  },
+  // A message sent while a permission request is open: the model reads it after the command.
+  "steer-ask": async (r) => {
+    const thread = await r.start({ approvalPolicy: "untrusted" });
+    let turnId = "";
+    r.answers["item/commandExecution/requestApproval"] = async () => {
+      await r.request("turn/steer", { threadId: thread.id, expectedTurnId: turnId, clientUserMessageId: "client-steer", input: [{ type: "text", text: "Also say the word blue." }] });
+      return accept();
+    };
+    const t = await r.begin(thread.id, "mock: shell touch conformance.txt\nmock: say Done.");
+    turnId = t.id;
     await t.end();
   },
   resume: async (r) => {

@@ -1,7 +1,7 @@
 // The Codex catalogue (docs/spec.md "Codex engine"): creates and deletes the sessions of the daemon's app-server. Stored threads are not listed or restored yet.
 import { existsSync } from "node:fs";
 import { EngineError, type CatalogueContext, type EngineCatalogue } from "./engine-catalogue.ts";
-import { CODEX_CAPABILITIES, createCodexEngine } from "./codex-engine.ts";
+import { CODEX_CAPABILITIES, createCodexEngine, defaults, levelsOf } from "./codex-engine.ts";
 import { START_POLICY, THREAD_CONFIG } from "./codex-modes.ts";
 import { CodexError, type CodexServer } from "./codex-server.ts";
 import { Session } from "./session.ts";
@@ -37,7 +37,7 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer)
     entry: () => ({ engine: engine.name, capabilities: CODEX_CAPABILITIES, permissionModes: engine.permissionModes({ allowBypass: ctx.allowBypass }) }),
     startMode: async () => "default",
     create: async (cwd, initial) => {
-      // The mode goes with each turn; an effort of the request has no meaning yet.
+      // The mode, the model and the effort go with each turn.
       const result = await server.request<{ thread?: { id?: unknown } }>("thread/start", { cwd, ...START_POLICY, config: THREAD_CONFIG }).catch((err) => Promise.reject(failure(err)));
       const id = result?.thread?.id;
       if (typeof id !== "string" || !isCodexId(id)) throw new EngineError("codex_failed", "Codex started a thread without an id claude-ui knows");
@@ -70,13 +70,19 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer)
     quickCompact: unavailable,
     commands: async () => [],
     agents: async () => ({ agents: [] }),
-    models: async () => {
+    models: async (cwd) => {
       const { data } = await server.request<{ data: { model: string; displayName: string; description: string; hidden: boolean; isDefault: boolean }[] }>("model/list", {}).catch((err) => Promise.reject(failure(err)));
       const shown = data.filter((m) => !m.hidden);
       const usual = shown.find((m) => m.isDefault)?.displayName;
+      const effort = (row?: object) => {
+        const levels = levelsOf(row);
+        return levels.length ? { supportsEffort: true, supportedEffortLevels: levels } : {};
+      };
+      // The configured model can be another than Codex's own default.
+      const configured = await defaults(server, cwd).then((d) => data.find((m) => m.model === d.model), () => undefined);
       return [
-        { value: "default", displayName: usual ? `Default (${usual})` : "Default", description: "The model of Codex's configuration.", supportsAutoMode: true },
-        ...shown.map((m) => ({ value: m.model, displayName: m.displayName, description: m.description, supportsAutoMode: true })),
+        { value: "default", displayName: usual ? `Default (${usual})` : "Default", description: "The model of Codex's configuration.", supportsAutoMode: true, ...effort(configured) },
+        ...shown.map((m) => ({ value: m.model, displayName: m.displayName, description: m.description, supportsAutoMode: true, ...effort(m) })),
       ];
     },
     requests: { "codex.status": async (_msg, reply) => reply(await server.check()) },
