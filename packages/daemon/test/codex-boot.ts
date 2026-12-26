@@ -35,7 +35,7 @@ export const until = async (cond: () => boolean, ms = 15_000) => {
 const cleanups: (() => unknown)[] = [];
 afterEach(() => Promise.all(cleanups.splice(0).map((c) => c())));
 
-export async function boot(o: { codex?: false; env?: Record<string, string>; transcripts?: string[]; script?: string; allowBypass?: boolean; idleCloseMs?: number; settings?: SettingsPatch; /** The fake `opencode` with these agents (none: its own) and one text turn per prompt; without it OpenCode is missing. */ opencode?: { agents?: object[] }; /** The folder of an earlier boot: the daemon after a restart. */ root?: string } = {}) {
+export async function boot(o: { codex?: false; env?: Record<string, string>; transcripts?: string[]; script?: string; allowBypass?: boolean; idleCloseMs?: number; settings?: SettingsPatch; /** The fake `opencode` with these agents (none: its own) and one text turn per prompt; without it OpenCode is missing. */ opencode?: { agents?: object[] }; /** The folder of an earlier boot: the daemon after a restart. */ root?: string; port?: number } = {}) {
   const root = o.root ?? realpathSync(mkdtempSync(join(tmpdir(), "cx-")));
   const project = join(root, "project");
   const other = join(root, "other");
@@ -81,7 +81,7 @@ export async function boot(o: { codex?: false; env?: Record<string, string>; tra
     opencode: o.opencode ? { command: [process.execPath, OPENCODE], env: () => ({ FAKE_OPENCODE_DATA: opencodeData }) } : { command: [process.execPath, join(root, "no-opencode")] },
     ...(o.codex !== false && { codex: { command: [process.execPath, BIN], env } }),
   });
-  await new Promise<void>((r) => http.listen(0, "127.0.0.1", r));
+  await new Promise<void>((r) => http.listen(o.port ?? 0, "127.0.0.1", r));
   const port = (http.address() as AddressInfo).port;
   const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, [WS_PROTOCOL, `${TOKEN_PROTOCOL_PREFIX}${token}`], { origin: `http://127.0.0.1:${port}` });
   /** A second connection: `host` = the name its browser uses. */
@@ -145,7 +145,7 @@ export async function boot(o: { codex?: false; env?: Record<string, string>; tra
   const respond = (part: { requestId: string }, decision: "allow" | "allow_always" | "deny", message?: string) => request({ type: "permission.respond", requestId: part.requestId, decision, ...(message && { message }) });
   /** The answers the daemon gave to the app-server's requests. */
   const answers = () => log().filter((l) => l.msg && !l.msg.method && l.msg.id !== undefined).map((l) => l.msg!.result ?? l.msg!.error);
-  return { daemon: http, root, inbox, connect, project, other, env, asked, appSettings, request, create, list, log, servers, sent, close, parts, events, session, state, prompt, idle, card, respond, answers };
+  return { daemon: http, root, port, inbox, connect, project, other, env, asked, appSettings, request, create, list, log, servers, sent, close, parts, events, session, state, prompt, idle, card, respond, answers };
 }
 
 export const THREAD = "00000000-0000-7000-8000-000000000001";

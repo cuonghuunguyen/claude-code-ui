@@ -128,7 +128,7 @@ export type CommandContext = {
   rewind: (userMessageId: string) => void;
   /** Scrolls the transcript to a prompt (`/timeline`, GH-1310); absent where the session is not on screen. */
   jumpTo?: (promptId: string) => void;
-  /** Forks the session before a prompt (`/fork`, GH-1310); absent outside OpenCode sessions. */
+  /** Forks the session before a prompt (`/fork`, GH-1310); absent when the Engine has no `forkAt`. */
   forkAt?: (promptId: string) => void;
   stop: () => void;
   /** Opens the Focus page (GH-159). */

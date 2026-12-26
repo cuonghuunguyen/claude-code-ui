@@ -2,11 +2,12 @@
 // A Popup window's page (GH-1243): header, body by target, Return, Close, and no writes to the main window's workspace keys.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionListItem } from "@claude-ui/protocol";
-import { clearDrafts } from "@web/drafts.ts";
+import { clearDrafts, loadDraft, saveDraft } from "@web/drafts.ts";
 import { refOf } from "@web/pane-ref.ts";
 import { loadGeometry, popupIdentity, popupUrl, registerPopup } from "@web/popup-window.ts";
 import { mount, unmount, flushSync } from "svelte";
 import PopupPending from "./popup-pending.svelte";
+import { reconnect, sessionsChanged } from "./app-fake-daemon.ts";
 import { renderApp, replies, resetFakeDaemon, screen, sent, settle } from "./app-test-utils.svelte.ts";
 
 vi.mock("@web/client.ts", async (orig) => ({ ...(await orig<typeof import("@web/client.ts")>()), connect: (await import("./app-fake-daemon.ts")).fakeConnect }));
@@ -168,6 +169,50 @@ describe("Popup window page", () => {
     expect(sent.some((m) => m.type === "aside.close" && m.sessionId === ASIDE)).toBe(true);
     expect(close).toHaveBeenCalled();
   });
+
+  it("a mode picked in an Aside popup takes the Read-only badge away", async () => {
+    const session = { ...item(ASIDE, "Aside"), permissionModes: ["default", "acceptEdits"] as const };
+    Object.assign(replies, { "session.subscribe": { logEpoch: "e1", session }, "session.setPermissionMode": { session: { ...session, permissionMode: "acceptEdits" } } });
+    await open(popupUrl(ASIDE, "aside", { aside: { owner: A, from: "m1", title: "why?" } }));
+    expect(q('[data-testid="popup-header"]')?.textContent).toContain("Read-only");
+    q('[data-testid="mode-select"]')!.click();
+    await settle(50);
+    const row = [...document.querySelectorAll('[role^="menuitem"],[role="option"]')].find((e) => e.textContent?.includes("Edit automatically"))!;
+    for (const type of ["pointermove", "pointerup"]) row.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: "mouse" }));
+    await settle();
+    expect(sent).toContainEqual(expect.objectContaining({ type: "session.setPermissionMode", sessionId: ASIDE, mode: "acceptEdits" }));
+    expect(q('[data-testid="popup-header"]')?.textContent).not.toContain("Read-only");
+    expect(q('[data-testid="popup-header"]')?.textContent).toContain("Keep as session");
+  });
+
+  it("an Aside deleted elsewhere, as with its owner, closes its popup; a window that stays says so", async () => {
+    const close = vi.spyOn(window, "close").mockImplementation(() => {});
+    close.mockClear();
+    await open(popupUrl(ASIDE, "aside", { aside: { owner: A, from: "m1", title: "why?" } }));
+    sessionsChanged({ type: "sessions.changed", deleted: A });
+    await settle();
+    expect(close).not.toHaveBeenCalled();
+    sessionsChanged({ type: "sessions.changed", deleted: ASIDE });
+    await settle();
+    expect(close).toHaveBeenCalled();
+    expect(q('[data-testid="session-skeleton"]')).toBeNull();
+    expect(document.body.textContent).toContain("That session no longer exists in the daemon.");
+  });
+
+  it("an Aside that a restart of the daemon dropped leaves its popup open: it says so and gives the unsent message back", async () => {
+    const close = vi.spyOn(window, "close").mockImplementation(() => {});
+    close.mockClear();
+    saveDraft(ASIDE, "keep me");
+    await open(popupUrl(ASIDE, "aside", { aside: { owner: A, from: "m1", title: "why?" } }));
+    replies["session.subscribe"] = (m: { sessionId: string }) => (m.sessionId === ASIDE ? Promise.reject(Object.assign(new Error("no session"), { code: "unknown_session" })) : { logEpoch: "e2", session: item(A, "Alpha") });
+    reconnect();
+    await settle();
+    expect(close).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain("That session no longer exists in the daemon.");
+    expect(q('[data-testid="toast"]')?.textContent).toMatch(/^A session of demo no longer exists\. Its unsent message was not moved.*Copy/);
+    expect(loadDraft(ASIDE)).toBe("keep me");
+  });
+
   it("a Plan pane popup whose kind lives in a dock shows its body, not a hidden box", async () => {
     await open(popupUrl(`plan:${A}`, "side"));
     await settle(200);

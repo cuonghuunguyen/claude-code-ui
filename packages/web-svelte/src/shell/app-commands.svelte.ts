@@ -519,7 +519,7 @@ export function createCmds(app: App): CmdsSlice {
       setEffort: (effort) => (draftShown ? (send.pick = { ...send.pick, effort, engine: send.draftEngine }) : void send.configure({ type: "session.setEffort", sessionId: shown!.id, effort })),
       setMode: (mode) => (draftShown ? (send.pick = { ...send.pick, mode }) : void send.configure({ type: "session.setPermissionMode", sessionId: shown!.id, mode: mode as PermissionMode })),
       rewind: (id) => ((send.rewindTo = id), pn.showSession()),
-      forkAt: shown && ownerOnScreen && !draftShown && engineOf(shown) === "opencode" ? (id) => void forkSession(shown.id, id) : undefined,
+      forkAt: shown && ownerOnScreen && !draftShown && capabilitiesOf(shown).forkAt ? (id) => void forkSession(shown.id, id) : undefined,
       jumpTo: shown && ownerOnScreen && !draftShown ? (id) => ((send.revealHit = { sessionId: shown.id, hit: { messageId: id, role: "user", snippet: "" }, query: "" }), pn.showSession()) : undefined,
       stop: () => void client().request({ type: "session.interrupt", sessionId: shown!.id }).catch((e: Error) => setError(e.message)),
       openFocus: () => ws.open(FOCUS_TAB),

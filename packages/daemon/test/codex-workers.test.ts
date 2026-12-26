@@ -295,6 +295,32 @@ describe("a Codex worker", () => {
     expect([of("thread/unsubscribe", old), of("thread/unsubscribe", heir), of("thread/resume", old), of("thread/resume", heir)]).toEqual([was === "closed" ? 1 : 0, 1, 0, 0]);
   });
 
+  it("has a fork and an aside that are no workers: no event, no place under the cap, no tools in the aside; the fork keeps it from being removed", async () => {
+    const tries = script(toolCall("orchestration", "worker_start", { name: "w9", cwd: "/work/proj", prompt: "go" }, "t1"));
+    const d = await start({ orchestration: { workerCap: 1, closeFinished: false }, script: [say("one"), say("forked"), tries, say("two")] });
+    const c = await claude(d, "acceptEdits");
+    const w = (await c.start()).sessionId as string;
+    await c.event();
+    const f = (await d.request({ type: "session.fork", sessionId: w })).result.session.id as string;
+    await d.request({ type: "session.subscribe", sessionId: f, sinceSeq: 0 });
+    await d.prompt(f);
+    await until(() => d.parts(f).some((p) => p.type === "assistant_text" && p.text === "forked") && d.state(f) === "idle");
+    const a = (await d.request({ type: "aside.open", sessionId: w, text: "why?" })).result.session.id as string;
+    await until(() => d.answers().length === 1);
+    expect(d.answers()[0]).toMatchObject({ success: false, contentItems: [{ text: "These tools are turned off for this session." }] });
+    expect(await c.call("worker_wait", { timeoutMs: 1000 })).toEqual({ events: [] });
+    expect((await c.call("worker_list")).workers.map((x: { sessionId: string }) => x.sessionId)).toEqual([w]);
+    const row = (await threads(d)).find((s) => s.id === f);
+    expect([row.coordinatorId, row.workerName]).toEqual([undefined, undefined]);
+    // The fork is still live: only the worker held a place.
+    await c.call("worker_close", { name: "w1" });
+    expect(await c.start({ name: "w2" })).toMatchObject({ name: "w2" });
+    expect((await c.call("worker_remove", { name: "w1" })).error).toMatch(/Codex cannot delete this session: ".*" was forked from it/);
+    expect(await d.request({ type: "aside.close", sessionId: a })).toMatchObject({ type: "reply" });
+    expect(await d.request({ type: "session.delete", sessionId: f })).toMatchObject({ type: "reply" });
+    expect(await c.call("worker_remove", { name: "w1" })).toMatchObject({ removed: true });
+  });
+
   it("wakes its coordinator with the event also when the user rewound that one after a restart", { tags: ["regression"] }, async () => {
     const begin = toolCall("orchestration", "worker_start", { name: "w1", cwd: "/work/proj", prompt: "go" }, "c1");
     const a = await start({ script: [script([...begin, ...toolCall("orchestration", "worker_wait", {}, "c2")]), say("one"), script([])] });

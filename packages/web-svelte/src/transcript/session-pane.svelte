@@ -352,9 +352,9 @@
     });
   });
   const items = $derived(timeline(view, undefined, { thinking: thinkingShown.current }));
-  // OpenCode session commands (GH-1310): slash rows the web app runs itself.
+  // OpenCode session commands (GH-1310): slash rows the web app runs itself. Another Engine that forks from a prompt gets `/fork` only.
   const extraCommands = $derived(
-    engine === "opencode" && onDialog
+    (engine === "opencode" || caps.forkAt) && onDialog
       ? openCodeCommands({
           variants: effortOptions(models, view.model ?? session.model, caps).length > 0,
           agents: !!caps.agents,
@@ -363,7 +363,7 @@
           empty: view.order.length === 0 && !view.older,
           thinking: thinkingShown.current,
           timestamps: timestampsShown.current,
-        })
+        }).filter((c) => engine === "opencode" || c.dialog === "fork")
       : undefined,
   );
   const baseItems = $derived<SignalItem[]>(signalOnly ? signalItems(items, (c) => awaitingPermission(view).has(c.toolUseId)) : items);

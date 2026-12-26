@@ -2012,7 +2012,7 @@ export function createDaemon(opts: {
       origins,
       // A worker of a listed coordinator shows under it, also when the user removed the worker's project.
       // An Aside is not listed (the OpenCode catalogues name every fork).
-      sessions: all2.filter((s) => !read().linked.get(s.id)?.ownerId && (topIds.has(s.id) || (s.coordinatorId && topIds.has(s.coordinatorId)))).sort((a, b) => b.lastActivity - a.lastActivity),
+      sessions: all2.filter((s) => !read().linked.get(s.id)?.ownerId && !asideOf(s.id) && (topIds.has(s.id) || (s.coordinatorId && topIds.has(s.coordinatorId)))).sort((a, b) => b.lastActivity - a.lastActivity),
       permissionModes: catalogues.byName(DEFAULT_ENGINE)?.entry().permissionModes ?? [],
     };
   }
@@ -2083,15 +2083,36 @@ export function createDaemon(opts: {
 
   /** session.delete, also the web app's Remove and worker_remove: the error to report, or undefined once the session is gone. */
   async function deleteSessionById(id: string, force = false, stillWanted?: () => boolean): Promise<{ code: string; message: string } | undefined> {
-    // A restore already in flight would put the session back after the delete; let it finish, then close it below.
-    for (const q of restoreQueue) if (q.id === id) q.background = false;
-    await restoring.get(id);
-    const at = await locate(id);
-    if (stillWanted && !stillWanted()) return { code: "cancelled", message: "cancelled" };
-    if (!at) return { code: "unknown_session", message: `no session ${id}` };
-    const state = at.live?.info().state;
-    // `force` (an Aside overlay closing): Session.close() ends the CLI and abandons its pending requests.
-    if (!force && (state === "running" || state === "needs_input")) return { code: "session_running", message: "stop the session before deleting it" };
+    const find = async () => {
+      // A restore already in flight would put the session back after the delete; let it finish, then close it below.
+      for (const q of restoreQueue) if (q.id === id) q.background = false;
+      await restoring.get(id);
+      const at = await locate(id);
+      if (stillWanted && !stillWanted()) return { code: "cancelled", message: "cancelled" };
+      if (!at) return { code: "unknown_session", message: `no session ${id}` };
+      const state = at.live?.info().state;
+      // `force` (an Aside overlay closing): Session.close() ends the CLI and abandons its pending requests.
+      return !force && (state === "running" || state === "needs_input") ? { code: "session_running", message: "stop the session before deleting it" } : at;
+    };
+    let at = await find();
+    if ("code" in at) return at;
+    const owner = catalogues.ownerOf(id, at.live);
+    if (owner?.deleteBlock) {
+      const block = () => owner.deleteBlock!(id).then((message) => (message ? { code: "delete_failed", message } : undefined), (e: Error) => ({ code: "delete_failed", message: e.message }));
+      let err = await block();
+      if (err) return err;
+      const asides = [...settings.entries()].filter(([, l]) => l.ownerId === id).map(([aside]) => aside);
+      for (const aside of asides) {
+        // Kept meanwhile: a session of the user's.
+        const mine = () => settings.get(aside)?.ownerId === id;
+        err = mine() ? await deleteSessionById(aside, true, mine) : undefined;
+        if (err && err.code !== "unknown_session" && err.code !== "cancelled") return err;
+      }
+      if (asides.length && (err = await block())) return err;
+      // It can have started a turn, or been closed or opened, since.
+      at = await find();
+      if ("code" in at) return at;
+    }
     // The CLI exits first: it writes session metadata on exit, which would recreate the transcript. A failed delete keeps the transcript.
     autoContinue.cancel(id);
     queue.drop(id);
@@ -2192,6 +2213,8 @@ export function createDaemon(opts: {
       for (const [id] of [...settings.entries()]) {
         if (deferred && !deferredAsides.has(id)) continue;
         const l = settings.get(id);
+        // Codex is switched off in this daemon: nobody here knows the thread, and the link stays for the next one.
+        if (!opts.codex && isCodexId(id)) continue;
         if (!l?.ownerId || sessions.has(id) || (isPoint(id) && !!pointRecord(id))) {
           deferredAsides.delete(id);
           continue;
