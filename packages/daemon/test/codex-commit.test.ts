@@ -80,16 +80,20 @@ it("a request during the run is refused, and the user is not asked", async () =>
   expect(d.inbox.some((m) => m.type === "event")).toBe(false);
 });
 
-it("Cancel stops the turn; Codex stays on until then", async () => {
+it("Cancel stops the turn; Codex stays on, on the same path, until then", async () => {
   const d = await start({ codex: "switch", settings: { codex: { enabled: true } }, script: hangs });
   const pending = d.generate();
   await until(() => d.sent("turn/start").length === 1);
   expect(await d.request({ type: "settings.set", patch: { codex: { enabled: false } } })).toMatchObject({ code: "codex_busy", message: "Codex is writing a commit message. Stop it first." });
+  expect(await d.request({ type: "settings.set", patch: { codex: { path: "/opt/other-codex" } } })).toMatchObject({ code: "codex_busy", message: "Codex is writing a commit message. Stop it first." });
+  // The same path is no change.
+  expect(await d.request({ type: "settings.set", patch: { codex: { path: "" } } })).toMatchObject({ type: "reply" });
   await d.request({ type: "git.commitMessageCancel", cwd: d.project });
   expect(await pending).toMatchObject({ type: "error", code: "cancelled" });
   expect(d.sent("turn/interrupt")).toHaveLength(1);
   await released(d);
   expect(await d.request({ type: "settings.set", patch: { codex: { enabled: false } } })).toMatchObject({ type: "reply" });
+  expect(await d.request({ type: "settings.set", patch: { codex: { path: "/opt/other-codex" } } })).toMatchObject({ type: "reply" });
   await until(() => !alive(d.servers()[0]!));
 });
 

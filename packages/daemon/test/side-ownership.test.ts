@@ -955,7 +955,7 @@ describe("GH-771: daemon_hello and snapshot refs through the hub", () => {
 });
 
 it("Generate for a Side is refused while Codex is chosen there: the Side would send the code to another engine (contract)", { tags: ["contract"] }, async () => {
-  const a = fakeSide((m) => (m.type === "git.commitMessage" ? { message: "m" } : m.type === "session.list" ? EMPTY : null));
+  const a = fakeSide((m) => (m.type === "git.commitMessage" ? { message: "m" } : m.type === "session.list" ? { ...EMPTY, worktrees: { "/p": [{ path: "/p", main: true }] } } : null));
   let settings = parseSettings({ git: { commitMessageEngine: "codex" }, projects: { overrides: { "docker:a": { "/own": { commitMessage: { engine: "claude" } } }, local: { "/p": { commitMessage: { engine: "claude" } } } } } });
   const t = await setup(a, undefined, undefined, { router: { localCall: async (m) => ({ type: "reply", reqId: m.reqId, result: m.type === "settings.get" ? { settings } : m.type === "session.list" ? EMPTY : {} }) } });
   const ask = (project: string) => t.req({ type: "git.commitMessage", side: "docker:a", cwd: project, paths: ["a"], project });
@@ -966,4 +966,72 @@ it("Generate for a Side is refused while Codex is chosen there: the Side would s
   expect(await ask("/own")).toEqual([expect.objectContaining({ type: "error", code: "side_unsupported" })]);
   expect(await ask("/p")).toEqual([expect.objectContaining({ type: "reply" })]);
   expect(frames(a, "git.commitMessage")).toHaveLength(2);
+});
+
+it("Generate in a Worktree of a Side follows its main checkout; when the Hub cannot tell the engine, it is refused (contract)", { tags: ["contract", "regression"] }, async () => {
+  const wt = (path: string, main = false) => ({ path, main });
+  const worktrees = { "/main": [wt("/main", true), wt("/wt")], "/link": [wt("/real", true), wt("/link-wt")], "/link2": [wt("/main", true)], "/plain": [wt("/plain", true), wt("/plain-wt")], "/own": [wt("/elsewhere", true), wt("/own")], "/bare-wt": [wt("/bare-wt")] };
+  let list: object | undefined = { ...EMPTY, projects: Object.keys(worktrees), worktrees };
+  let held: (() => void) | undefined;
+  let hold = false;
+  const a = fakeSide((m) => {
+    if (m.type === "git.commitMessage") return { message: "m" };
+    if (m.type !== "session.list" || !hold) return m.type === "session.list" ? list : null;
+    held = () => a.out({ type: "reply", reqId: m.reqId, result: list });
+    return undefined;
+  });
+  const codex = { commitMessage: { engine: "codex" as const } };
+  const claude = { commitMessage: { engine: "claude" as const } };
+  const over = (o: object, engine = "claude") => parseSettings({ git: { commitMessageEngine: engine }, projects: { overrides: { "docker:a": o } } });
+  let settings: unknown = over({ "/main": codex, "/link": codex, "/elsewhere": codex, "/own": claude });
+  const t = await setup(a, undefined, undefined, { router: { lookupTimeoutMs: 500, localCall: async (m) => (m.type === "settings.get" && !settings ? { type: "error", reqId: m.reqId, code: "x", message: "x" } : { type: "reply", reqId: m.reqId, result: m.type === "settings.get" ? { settings } : EMPTY }) } });
+  /** `project`: false = a client that names none. */
+  const ask = async (cwd: string, project: string | false = cwd) => {
+    const r = (await t.req({ type: "git.commitMessage", side: "docker:a", cwd, paths: ["a"], ...(project && { project }) })) as { type: string; code?: string; message?: string }[];
+    return r[0]!.type === "reply" ? "sent" : `${r[0]!.code}: ${r[0]!.message}`;
+  };
+  const chosen = expect.stringMatching(/^side_unsupported: Codex cannot write/);
+  const doubt = expect.stringMatching(/^side_unsupported: Codex is chosen for a project .* cannot tell/);
+  expect(await ask("/wt")).toEqual(chosen);
+  expect(await ask("/wt", false)).toEqual(chosen);
+  // The Project was added by a link to its main checkout.
+  expect(await ask("/link-wt")).toEqual(chosen);
+  expect(await ask("/link2")).toEqual(chosen);
+  // Not in the list of the Side, and a list without the main checkout.
+  expect(await ask("/unlisted")).toEqual(doubt);
+  expect(await ask("/bare-wt")).toEqual(doubt);
+  expect(frames(a, "git.commitMessage")).toEqual([]);
+  // An own entry decides; a repository without Codex is sent.
+  expect(await ask("/own")).toBe("sent");
+  expect(await ask("/plain-wt")).toBe("sent");
+  expect(await ask("/plain")).toBe("sent");
+  // Codex for all, another engine for the main checkout.
+  settings = over({ "/main": claude }, "codex");
+  expect(await ask("/wt")).toBe("sent");
+  expect(await ask("/plain-wt")).toEqual(chosen);
+  // Codex nowhere: the Side is not asked.
+  settings = over({ "/main": claude });
+  const lists = frames(a, "session.list").length;
+  expect(await ask("/unlisted")).toBe("sent");
+  expect(frames(a, "session.list")).toHaveLength(lists);
+  const sent = frames(a, "git.commitMessage").length;
+  // A Side that does not answer, and settings that cannot be read.
+  settings = over({ "/main": codex });
+  list = undefined;
+  expect(await ask("/plain-wt")).toEqual(doubt);
+  settings = undefined;
+  expect(await ask("/plain-wt")).toMatch(/^side_unsupported: The settings cannot be read/);
+  // Cancel while the Side is asked: nothing is sent later.
+  settings = over({ "/main": codex });
+  list = { ...EMPTY, worktrees };
+  hold = true;
+  const before = t.sent.length;
+  const pending = t.router.handle({ type: "git.commitMessage", side: "docker:a", cwd: "/plain", paths: ["a"], reqId: "late" } as never);
+  await vi.waitFor(() => expect(held).toBeDefined());
+  void t.router.handle({ type: "git.commitMessageCancel", side: "docker:a", cwd: "/plain", reqId: "stop" } as never);
+  held!();
+  await pending;
+  await t.settle();
+  expect(t.sent.slice(before).find((m) => "reqId" in m && m.reqId === "late")).toMatchObject({ type: "error", code: "cancelled" });
+  expect(frames(a, "git.commitMessage")).toHaveLength(sent);
 });

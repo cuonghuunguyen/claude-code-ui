@@ -306,7 +306,8 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
     refuseSettings: (patch) => {
       const now = ctx.appSettings.get();
       const next = { ...now, codex: { ...now.codex, ...patch.codex } };
-      const why = !isOff(now) && isOff(next) && busy();
+      const turnsOff = !isOff(now) && isOff(next);
+      const why = turnsOff || (oneShots > 0 && next.codex.path !== now.codex.path) ? busy() : false;
       return why ? { code: "codex_busy", message: why } : undefined;
     },
     config,
