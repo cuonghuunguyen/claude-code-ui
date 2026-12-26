@@ -622,9 +622,12 @@ it("commit messages by Codex: the model has no spaces; a Side gets the engine an
 it("the Codex model of inline tasks is sent only to a Side that knows it: another one refuses the whole patch", () => {
   const s = createSettings({ file: file() });
   const all = s.set({ inlineTask: { codexModel: "m" }, projects: { overrides: { "ssh:box": { "/p": { inlineTask: { codexModel: "m", model: "sonnet" } }, "/q": { inlineTask: { codexModel: "m" } } } } } });
-  const side = sideSettings(all, "ssh:box");
-  expect(side.inlineTask).toEqual({ enabled: true, model: "haiku", openCodeModel: "" });
-  expect(side.projects).toEqual({ overrides: { local: { "/p": { inlineTask: { model: "sonnet" } } } } });
+  // The Codex switch is no sign: a Side with it can be older than this field.
+  for (const codex of [undefined, { enabled: false }]) {
+    const side = sideSettings(all, "ssh:box", { app: all.app, labels: all.labels, codex }, true);
+    expect(side.inlineTask).toEqual({ enabled: true, model: "haiku", openCodeModel: "" });
+    expect(side.projects).toEqual({ overrides: { local: { "/p": { inlineTask: { model: "sonnet" } } } } });
+  }
   const knows = sideSettings(all, "ssh:box", { app: all.app, labels: all.labels, inlineTask: { codexModel: "" } });
   expect([knows.inlineTask, knows.projects]).toEqual([all.inlineTask, { overrides: { local: all.projects.overrides["ssh:box"] } }]);
 });
