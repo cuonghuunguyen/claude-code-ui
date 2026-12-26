@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { EFFORTS, gapReason, type Effort, type PermissionMode } from "@claude-ui/protocol";
 import { EngineError, isModel, type CatalogueContext, type EngineCatalogue } from "./engine-catalogue.ts";
 import { createCodexAccounts } from "./codex-account.ts";
-import { CHILD_KINDS, CODEX_CAPABILITIES, CODEX_COMMANDS, CODEX_SUPPORT, createCodexEngine, defaults, EMPTY, FORKED, GONE, levelsOf, LOCKED, OPEN_ELSEWHERE, pages, promptsOf, readChildren, readTurns, type CodexEngine, type CodexHistory } from "./codex-engine.ts";
+import { CHILD_KINDS, CODEX_CAPABILITIES, CODEX_COMMANDS, CODEX_SUPPORT, createCodexEngine, defaults, EMPTY, FORKED, GONE, levelsOf, LOCKED, OPEN_ELSEWHERE, pages, promptsOf, readChildren, readTurns, startedBy, type CodexEngine, type CodexHistory } from "./codex-engine.ts";
 import { START_POLICY, THREAD_CONFIG } from "./codex-modes.ts";
 import { CodexError, type CodexServer } from "./codex-server.ts";
 import { toolParams } from "./codex-tools.ts";
@@ -129,7 +129,7 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
     if (o.before) {
       at = turns.findIndex((turn) => promptsOf(turn).includes(o.before!));
       if (at < 0) return { unavailable: "Codex never read this message; there is nothing to fork from." };
-      if (promptsOf(turns[at]!)[0] !== o.before) return { unavailable: "This message joined a running turn. Codex forks whole turns: fork from the prompt that started it." };
+      if (!startedBy(turns[at]!, o.before!)) return { unavailable: "This message joined a running turn. Codex forks whole turns: fork from the prompt that started it." };
     } else if (!at) return { unavailable: o.none ?? "The session has no messages to fork yet" };
     const { thread } = await call<{ thread: Thread }>("thread/fork", { threadId, cwd, excludeTurns: true, ...START_POLICY, config: THREAD_CONFIG, ...(at < turns.length && { beforeTurnId: turns[at]!.id }) });
     const { id } = thread;

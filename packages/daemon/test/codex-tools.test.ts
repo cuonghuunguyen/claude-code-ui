@@ -317,7 +317,7 @@ describe("daemon tools in a Codex session", () => {
   });
 });
 
-it("a repeated worker notice is not taken while a subagent's card is open after the turn, and a Stop then starts no turn", { tags: ["regression"], timeout: 30_000 }, async () => {
+it.each(["answer", "Stop"])("a repeated worker notice waits while a subagent's card is open after the turn; after the %s it starts a turn, not after a Stop", { tags: ["regression"], timeout: 30_000 }, async (how) => {
   const child = "00000000-0000-7000-8000-0000000000c1";
   const note = (method: string, params: object) => ({ notify: true as const, method, params });
   const steered = { type: "userMessage", id: "um", clientId: "x", content: [] };
@@ -340,17 +340,21 @@ it("a repeated worker notice is not taken while a subagent's card is open after 
   });
   const id = await d.session("bypassPermissions");
   await d.prompt(id);
-  await d.card(id);
+  const card = await d.card(id);
   await until(() => d.events(id).some((p) => p.type === "turn_result"));
   await new Promise((r) => setTimeout(r, 300));
   const notices = () => d.events(id).filter((p) => p.type === "user_text" && p.text.startsWith(ORCHESTRATION_NOTICE)).length;
-  expect(notices()).toBe(1);
-  expect(d.events(id).some((p) => p.type === "permission_resolved")).toBe(false);
+  expect([notices(), d.sent("turn/start").length, d.state(id)]).toEqual([2, 1, "needs_input"]);
+  if (how === "answer") {
+    await d.respond(card, "allow");
+    await until(() => d.sent("turn/start").length === 2);
+    return expect(d.sent("turn/start")[1].input[0].text).toContain(ORCHESTRATION_NOTICE);
+  }
   await d.request({ type: "session.interrupt", sessionId: id });
   // Longer than the wait for the commands of the turn.
   await new Promise((r) => setTimeout(r, 3500));
   expect(d.sent("turn/start")).toHaveLength(1);
-  expect(notices()).toBe(1);
+  expect(notices()).toBe(2);
 });
 
 describe("a stopped call that works already", { tags: ["regression"] }, () => {

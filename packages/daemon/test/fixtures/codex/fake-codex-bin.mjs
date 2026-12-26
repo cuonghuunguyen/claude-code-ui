@@ -361,7 +361,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     return send({ id, result: s.result });
   }
   if (method === "thread/unsubscribe") released.add(params.threadId);
-  if (method === "thread/unsubscribe" || method === "turn/interrupt" || method === "thread/backgroundTerminals/clean" || method === "thread/inject_items") return send({ id, result: {} });
+  if (method === "thread/unsubscribe" || method === "thread/settings/update" || method === "turn/interrupt" || method === "thread/backgroundTerminals/clean" || method === "thread/inject_items") return send({ id, result: {} });
   // As the real one: the thread is unloaded, then deleted. Slow, and logged when done: a turn must wait for it.
   if (method === "thread/delete") {
     if (env.FAKE_CODEX_DELETE_ERROR) return send({ id, error: { code: -32600, message: env.FAKE_CODEX_DELETE_ERROR } });

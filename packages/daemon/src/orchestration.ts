@@ -938,7 +938,7 @@ export function createOrchestration(deps: OrchestrationDeps) {
     });
 
   const backgroundBusy = (n: string) =>
-    new ToolError(`Worker ${n} still runs background work (a subagent or a shell command); its CLI stays open. Wait for its turn_end, or ask it with worker_send to stop that work, then try again. If nothing runs there any more, call worker_stop first.`, "background_running");
+    new ToolError(`Worker ${n} still runs background work (a subagent or a shell command); its CLI stays open. Wait until worker_list no longer shows it at work (a turn_end comes only when it goes on by itself then), or ask it with worker_send to stop that work, then try again. If nothing runs there any more, call worker_stop first.`, "background_running");
 
   /** worker_close and the web app's Close worker. */
   async function closeWorker(coordinator: string, n: string, silent = false, signal?: AbortSignal) {

@@ -816,6 +816,12 @@ export class Session {
     else this.setState("idle");
   }
 
+  /** Engine use: a turn that no prompt started. A card that is open (of another subagent) keeps `needs_input`; its answer leads to running. */
+  turnStarted() {
+    if (this.pending.size) this.askedIdle = false;
+    else this.setState("running");
+  }
+
   private bump() {
     this.epoch++;
     this.epochAt = performance.now();
