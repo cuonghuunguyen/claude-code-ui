@@ -598,12 +598,13 @@ describe("a Codex worker", () => {
     }
     await until(() => warned.mock.calls.filter(([m]) => String(m).includes(LOGIN)).length === 2);
     warned.mockRestore();
-    const before = d.sent("turn/start").length;
+    // The notices of the first round can have joined the first turn.
+    const [before, steered] = [d.sent("turn/start").length, d.sent("turn/steer").length];
     await signIn(d);
     await until(() => read().length === 4 && d.state(id) === "idle");
     await new Promise((r) => setTimeout(r, 300));
     expect(read()).toEqual(["w1", "w1", "w2", "w2"]);
-    expect([...d.sent("turn/start").slice(before), ...d.sent("turn/steer")].map((p) => p.input[0].text)).toEqual([expect.stringContaining("Call worker_wait")]);
+    expect([...d.sent("turn/start").slice(before), ...d.sent("turn/steer").slice(steered)].map((p) => p.input[0].text)).toEqual([expect.stringContaining("Call worker_wait")]);
   });
 
   it("does not exist while Codex is off: the tool is as before and says why", { tags: ["contract"] }, async () => {
