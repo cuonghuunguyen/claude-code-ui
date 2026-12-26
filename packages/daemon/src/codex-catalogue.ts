@@ -1,13 +1,13 @@
 // The Codex catalogue (docs/spec.md "Codex engine"): creates, lists, restores, renames, archives and deletes the threads of the daemon's app-server, also those of the Codex CLI.
 import { existsSync } from "node:fs";
-import { CODEX_ID, EFFORTS, gapReason, type Effort, type PermissionMode } from "@claude-ui/protocol";
+import { CODEX_ID, CODEX_OFF, EFFORTS, gapReason, type Effort, type PermissionMode } from "@claude-ui/protocol";
 import { EngineError, isModel, type CatalogueContext, type EngineCatalogue, type EngineRequest, type Settings } from "./engine-catalogue.ts";
 import { createCodexAccounts } from "./codex-account.ts";
 import { createCodexConfig } from "./codex-config.ts";
 import { CHILD_KINDS, CODEX_CAPABILITIES, CODEX_COMMANDS, CODEX_SUPPORT, createCodexEngine, defaults, EMPTY, FORKED, GONE, levelsOf, LOCKED, OPEN_ELSEWHERE, pages, promptsOf, readChildren, readTurns, type CodexEngine, type CodexHistory } from "./codex-engine.ts";
 import { createCodexUsage } from "./codex-usage.ts";
 import { START_POLICY, THREAD_CONFIG } from "./codex-modes.ts";
-import { CODEX_OFF, CodexError, type CodexServer } from "./codex-server.ts";
+import { CodexError, type CodexServer } from "./codex-server.ts";
 import { toolParams } from "./codex-tools.ts";
 import { Session, type SessionOpts, type SessionSettings } from "./session.ts";
 

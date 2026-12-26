@@ -2,7 +2,7 @@
 // started on first use, started again by the next use after it ended, stopped with the daemon. A killed daemon closes its stdin, so it ends by itself.
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
-import { CODEX_MIN, type CodexStatus } from "@claude-ui/protocol";
+import { CODEX_MIN, CODEX_OFF, type CodexStatus } from "@claude-ui/protocol";
 import { createCodexRedact, type CodexRedact } from "./codex-redact.ts";
 import { invocation, lookup, olderThan, parseVersion } from "./opencode-server.ts";
 
@@ -17,7 +17,6 @@ export class CodexError extends Error {
   }
 }
 
-export const CODEX_OFF = "Codex is turned off in Settings › Engines.";
 const TIMEOUT_MS = 20_000;
 /** A stop: end of stdin, then SIGTERM after this, then SIGKILL after this again. */
 const KILL_AFTER_MS = 2000;

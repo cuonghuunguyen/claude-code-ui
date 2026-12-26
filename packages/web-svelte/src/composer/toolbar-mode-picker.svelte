@@ -10,13 +10,14 @@
     modes: PermissionMode[];
     onMode: (mode: PermissionMode) => void;
     class?: string;
+    disabled?: boolean;
     /** Shift+Tab cycles the mode only in the prompt textarea: the panels pass false. */
     shortcut?: boolean;
     /** False when Shift+Tab cycles agents instead (the Engine has agents): the name drops "(Shift+Tab)". */
     cycles?: boolean;
   }
 
-  let { mode, modes, onMode, class: className = "shrink-0", shortcut = true, cycles = true }: Props = $props();
+  let { mode, modes, onMode, class: className = "shrink-0", disabled, shortcut = true, cycles = true }: Props = $props();
   const all = $derived(modes.includes(mode) ? modes : [mode, ...modes]);
   const items = $derived(
     all.map((m) => ({
@@ -35,4 +36,5 @@
   icon={MODE_LABEL[mode].Icon}
   {items}
   class={className}
+  {disabled}
 />

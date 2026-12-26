@@ -35,6 +35,8 @@ export const engineOf = (s: { engine?: Engine }): Engine => s.engine ?? DEFAULT_
 export const OPENCODE_MIN = "1.18.0";
 /** Oldest Codex this daemon works with: the only version its app-server protocol was run against. */
 export const CODEX_MIN = "0.179.0";
+/** The message of `engine_off` for Codex; a page takes it back when Codex is offered again. */
+export const CODEX_OFF = "Codex is turned off in Settings › Engines.";
 /** A Codex thread id is a UUID of version 7. A Claude transcript can have one too (claude-catalogue.ts `foreignId`). */
 export const CODEX_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 /** Oldest OpenCode 2 this daemon works with: its API was checked against 2.3.0. */

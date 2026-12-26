@@ -131,7 +131,7 @@ export interface SendSlice { // S1, app-send.svelte.ts
   sendPrompt(id: string, text: string, images: string[], cold?: "check" | "compact" | "send"): Promise<unknown>; queueRequest<T = unknown>(m: Request): Promise<T>;
   promptOf(s: SessionInfo, v: SessionView, pend: Pending[] | undefined): (text: string, images: string[], cold?: "compact" | "send") => Promise<unknown>; // 2438-2450
   flushClearQueue(from: string, to: string): void;
-  configure(msg: ConfigureMsg): Promise<void>; respond(requestId: string, answer: PermissionAnswer): Promise<void>;
+  /** false: refused. */ configure(msg: ConfigureMsg): Promise<boolean>; respond(requestId: string, answer: PermissionAnswer): Promise<void>;
   answer(requestId: string, answers: Record<string, string>, choices?: Record<string, string[]>): Promise<void>;
   createSession(cwd: string, opts: StartOptions, first: FirstMessage): Promise<void>; newSession(cwd?: string, added?: boolean): void;
   newPrompt: HTMLTextAreaElement | null;

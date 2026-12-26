@@ -21,6 +21,8 @@ let settings: Record<string, unknown> = {};
 let opts: { onProvidersChanged?: (engine: "opencode") => void; onSettingsChanged?: (m: unknown) => void; onPlanUsage?: (u: unknown) => void; onCodexAccount?: (r: unknown) => void; onSessionsChanged?: (m: object) => void } = {};
 /** The daemon refuses to open a session with this error. */
 let closed: Error | undefined;
+/** Request types the daemon refuses with this error. */
+let refuses: { types: string[]; error: Error } | undefined;
 /** Error messages the next `models.list` replies of an Engine other than Claude reject with, in order. */
 const modelFailures: string[] = [];
 const sent: { type: string; [k: string]: unknown }[] = [];
@@ -34,6 +36,7 @@ vi.mock("@web/client.ts", async (orig) => ({
     return {
       request: async (m: { type: string; sessionId?: string }) => {
         sent.push(m);
+        if (refuses?.types.includes(m.type)) throw refuses.error;
         if (m.type === "session.list") return list;
         if (m.type === "settings.get") return { settings };
         if (m.type === "fs.search") return { paths: [] };
@@ -73,7 +76,7 @@ const modelRequests = () => sent.filter((m) => m.type === "models.list" && m.eng
 beforeEach(() => {
   sent.length = 0;
   modelFailures.length = 0;
-  closed = undefined;
+  closed = refuses = undefined;
   localStorage.clear();
   document.hasFocus = () => true;
   settings = { orchestration: {}, labels: { projects: {}, sides: {} }, sessions: { engine: "claude" } };
@@ -363,4 +366,39 @@ it("a Claude session has no /fork", async () => {
   await slash("/");
   expect(rows().some((r) => r.startsWith("/mcp"))).toBe(true);
   expect(rows().some((r) => r.startsWith("/fork"))).toBe(false);
+});
+
+it("while Codex is off the settings of its session cannot be changed; the reason of a refused delete, with the name of the session, goes when Codex is on again", async () => {
+  const codex = "00000000-0000-7000-8000-000000000001";
+  const row = { ...item(CLAUDE, "claude"), id: codex, engine: "codex", title: "Codex chat", permissionModes: ["default", "plan"], capabilities: CODEX_CAPABILITIES };
+  const on = { sessions: [row, item(CLAUDE, "claude")], projects: ["/p/demo"], engines: [claude, { engine: "codex", capabilities: CODEX_CAPABILITIES, permissionModes: ["default", "plan"] }] };
+  const turn = async (next: object) => {
+    list = next as typeof list;
+    await act(() => opts.onSessionsChanged!({}));
+    await settle();
+  };
+  const settings = () => ["mode-select", "session-model"].map((id) => el.querySelector<HTMLButtonElement>(`[data-session-id="${codex}"] [data-testid="${id}"]`)!.disabled);
+  const button = (label: string, role = "button") => [...document.querySelectorAll<HTMLElement>(role)].filter((b) => b.textContent?.trim() === label).at(-1)!;
+  const OFF = "Codex is turned off in Settings › Engines.";
+  localStorage.setItem("claude-ui.tabs", JSON.stringify([codex]));
+  list = on;
+  await mount(tabHash(codex));
+  expect(settings()).toEqual([false, false]);
+  await turn({ ...on, sessions: [item(CLAUDE, "claude")], engines: [claude] });
+  expect(settings()).toEqual([true, true]);
+  await act(async () => void el.querySelector(`[data-session-id="${codex}"] textarea`)!.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true, cancelable: true })));
+  expect(sent.filter((m) => m.type.startsWith("session.set"))).toEqual([]);
+
+  refuses = { types: ["session.delete"], error: Object.assign(new Error(OFF), { code: "engine_off" }) };
+  await act(async () => void el.querySelector(`[data-tab-id="${codex}"]`)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: 5, clientY: 5 })));
+  await settle();
+  await act(async () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((i) => i.textContent?.startsWith("Delete"))!.click());
+  await settle();
+  expect(document.querySelector('[role="alertdialog"]')!.textContent).toContain("Codex chat");
+  await act(async () => button("Delete").click());
+  await settle();
+  expect(el.textContent).toContain(OFF);
+  await turn(on);
+  expect(el.textContent).not.toContain(OFF);
+  expect(settings()).toEqual([false, false]);
 });

@@ -84,7 +84,8 @@ describe("Popup window page", () => {
     const url = location.href;
     [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Keep as session")!.click();
     await settle();
-    expect(document.body.textContent).toContain("Codex is turned off in Settings › Engines.");
+    // The region is fixed in the window; below the shell nobody sees it.
+    expect(q('[data-testid="toast-region"] [data-testid="toast"]')?.textContent).toContain("Codex is turned off in Settings › Engines.");
     expect(location.href).toBe(url);
     expect([...document.querySelectorAll("button")].some((b) => b.textContent?.trim() === "Keep as session")).toBe(true);
   });
@@ -219,6 +220,21 @@ describe("Popup window page", () => {
     expect(sent).toContainEqual(expect.objectContaining({ type: "session.setPermissionMode", sessionId: ASIDE, mode: "acceptEdits" }));
     expect(q('[data-testid="popup-header"]')?.textContent).not.toContain("Read-only");
     expect(q('[data-testid="popup-header"]')?.textContent).toContain("Keep as session");
+  });
+
+  it("a refused mode in an Aside popup: the Read-only badge and the old mode stay, and the reason shows in the window", async () => {
+    const session = { ...item(ASIDE, "Aside"), permissionModes: ["default", "acceptEdits"] as const };
+    Object.assign(replies, { "session.subscribe": { logEpoch: "e1", session }, "session.setPermissionMode": () => Promise.reject(new Error("not now")) });
+    await open(popupUrl(ASIDE, "aside", { aside: { owner: A, from: "m1", title: "why?" } }));
+    const chip = q('[data-testid="mode-select"]')!.textContent;
+    q('[data-testid="mode-select"]')!.click();
+    await settle(50);
+    const row = [...document.querySelectorAll('[role^="menuitem"],[role="option"]')].find((e) => e.textContent?.includes("Edit automatically"))!;
+    for (const type of ["pointermove", "pointerup"]) row.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: "mouse" }));
+    await settle();
+    expect(q('[data-testid="toast-region"] [data-testid="toast"]')?.textContent).toContain("not now");
+    expect(q('[data-testid="mode-select"]')!.textContent).toBe(chip);
+    expect(q('[data-testid="popup-header"]')?.textContent).toContain("Read-only");
   });
 
   it("an Aside deleted elsewhere, as with its owner, closes its popup; a window that stays says so", async () => {

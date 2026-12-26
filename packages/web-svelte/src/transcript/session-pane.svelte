@@ -674,6 +674,7 @@
         modes={modesNow}
         {caps}
         {onMode}
+        settingsDisabled={!!off}
         agent={view.agent ?? session.agent}
         agentList={view.agents}
         subagents={view.subagents}

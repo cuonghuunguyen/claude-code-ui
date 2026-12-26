@@ -1,5 +1,5 @@
 // Connection slice: the socket, the session list, the settings projection, the follows (App.tsx 359-410, 432-436, 448-449, 459, 536-569, 587-610, 625-645, 862-998, 1053-1071, 1146-1161, 1557, 1618-1740, 2091-2101, 2231-2242).
-import { ALL_CAPABILITIES, DEFAULT_ENGINE, LOCAL_SIDE, engineCapabilities, engineOf, type ListResult, type ModelsResult, type SessionInfo, type SessionListItem, type SettingsResult, type SubscribeResult, type UpdateCheckResult, type FsReadResult, type FsMediaResult, type PlanUsage, type CodexAccountResult, type RecentProject, type Worktree, type Engine, type PermissionMode } from "@claude-ui/protocol";
+import { ALL_CAPABILITIES, CODEX_OFF, DEFAULT_ENGINE, LOCAL_SIDE, engineCapabilities, engineOf, type ListResult, type ModelsResult, type SessionInfo, type SessionListItem, type SettingsResult, type SubscribeResult, type UpdateCheckResult, type FsReadResult, type FsMediaResult, type PlanUsage, type CodexAccountResult, type RecentProject, type Worktree, type Engine, type PermissionMode } from "@claude-ui/protocol";
 import { clearDrafts, loadDraft, loadDraftImages, NEW_TAB_DRAFT, saveDraft, saveDraftImages } from "@web/drafts.ts";
 import { announceDraft, flushDrafts } from "@web/use-draft.ts";
 import { t } from "@/lib/runes/i18n.svelte";
@@ -201,7 +201,10 @@ export function createConn(app: App): ConnSlice {
     const kept = list.filter(codexGone);
     if (kept.length) titles = { ...titles, ...Object.fromEntries(kept.map((s) => [s.id, s.title])) };
     const had = withCodex(engines, sideEngines);
-    const back = withCodex(next, nextSides).some((x) => !had.includes(x)) ? [...offTabs] : [];
+    const codexIsBack = withCodex(next, nextSides).some((x) => !had.includes(x));
+    const back = codexIsBack ? [...offTabs] : [];
+    // The reason is gone.
+    if (codexIsBack && error?.includes(CODEX_OFF)) error = undefined;
     list = sessions.map((s) => ({ ...s, title: cleanTitle(s.title) }));
     projects = listedProjects;
     assistantCwd = reply.assistant?.cwd;
