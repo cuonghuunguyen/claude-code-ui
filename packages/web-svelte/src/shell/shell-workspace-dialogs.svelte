@@ -32,6 +32,7 @@
     // The window goes to All when the list without it arrives, not before: a refused delete changes nothing.
     ws.set(ws.list.filter((w) => w.id !== id)).catch((e: Error) => (app.conn.error = e.message));
   }
+  const switcher = () => document.querySelector<HTMLElement>('[data-testid="workspace-button"]');
   // A new workspace starts with the project of the shown tab.
   function shown() {
     const cwd = app.ws.currentId && app.ws.sessionOf(ownerOf(app.ws.currentId))?.cwd;
@@ -61,6 +62,7 @@
       }
     : undefined}
   onClose={() => (ws.editing = undefined)}
+  finalFocus={() => (ws.deleting ? false : switcher())}
 />
 <ConfirmDialog
   open={ws.deleting !== undefined}
@@ -74,6 +76,6 @@
     remove(id);
   }}
   onCancel={() => (ws.deleting = undefined)}
-  finalFocus={() => document.querySelector<HTMLElement>('[data-testid="workspace-button"]')}
+  finalFocus={switcher}
   testId="delete-workspace"
 />
