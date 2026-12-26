@@ -202,6 +202,7 @@ export default {
   "app.toolbar.stopKey": "Stop (Esc)",
   // app-commands.ts
   "app.cmd.sessionNew": "New session",
+  "app.cmd.workspaceChoose": "Choose a workspace",
   "app.cmd.worktreeNew": "New worktree…",
   "app.cmd.cleanupOpen": "Clean up worktrees and workers…",
   "app.cmd.fileOpen": "Open file",

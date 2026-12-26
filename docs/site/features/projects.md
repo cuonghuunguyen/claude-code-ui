@@ -43,6 +43,16 @@ The name replaces the folder name everywhere the project is named: sidebar, tab 
 
 A machine (this computer, a WSL distro, a container or an SSH host) can have a name and icon too: **Settings › Sides**, pencil button of its row. The name shows in the Side badge, in the tab place text and in the lists of Open project. They are saved in the daemon and apply to every browser.
 
+## Workspaces
+
+A **workspace** is a named set of projects. Use it to see only the projects of one job.
+
+1. Click the button at the top of the sidebar (it shows **All**) and choose **New workspace…**.
+2. Type a name, optionally an emoji, tick the projects and click **Save**.
+3. Switch with the same button, with <kbd>Ctrl/Cmd+Alt+O</kbd>, or with **Switch workspace…** in the [command palette](palette).
+
+A project can be in several workspaces. **All** shows every project. A workspace changes the sidebar and the projects offered for a new session; sessions of other workspaces keep running and still show on the Focus page and in notifications. A project you open, create or clone joins the open workspace. **Edit *name*…** in the menu changes or deletes it; deleting keeps the projects and sessions. Workspaces are saved in the daemon and apply to every browser.
+
 ## Worktrees
 
 A **worktree** is an extra git checkout of the same repository, on its own branch. Use one to let Claude work on a branch without touching your main checkout.

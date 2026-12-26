@@ -16,6 +16,7 @@ import { createSplit } from "./app-split.svelte.ts";
 import { createTabs } from "./app-tabs.svelte.ts";
 import { createUi } from "./app-ui.svelte.ts";
 import { createWs } from "./app-workspace.svelte.ts";
+import { createWorkspaces } from "./app-workspaces.svelte.ts";
 import { createBubble } from "./app-bubble.svelte.ts";
 import { createAlerts } from "./app-alerts.svelte.ts";
 import { createAsides } from "./app-asides.svelte.ts";
@@ -32,6 +33,7 @@ export function createApp(opts: { popup?: PopupTarget } = {}): App {
   beginSlices();
   app.ui = createUi(app);
   app.conn = createConn(app);
+  app.workspaces = createWorkspaces(app);
   app.ws = createWs(app);
   app.send = createSend(app);
   app.tabs = createTabs(app);

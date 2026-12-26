@@ -11,6 +11,16 @@ import { projectName } from "./tabs.ts";
 import { EFFORT_LABEL, MODE_KEYS, effortOptions } from "./toolbar-options.ts";
 
 export type CommandContext = {
+  /** Workspaces (GH-157); none on an older daemon and in a popup. */
+  workspaces?: {
+    items: { id: string; name: string; icon?: string }[];
+    current: string;
+    switchTo: (id: string) => void;
+    /** None before the daemon's list arrived. */
+    create?: () => void;
+    /** None on All. */
+    edit?: () => void;
+  };
   tabs: string[];
   /** Every open session tab, docked ones included (`tabs` is the strip: next/previous/goto). */
   openIds: string[];
@@ -193,6 +203,15 @@ export function appCommands(c: CommandContext): PaletteItem[] {
   const page = (id: string, title: string, placeholder: string, items: PaletteItem[], keys = specOf(id)): PaletteItem => ({ id, ...grp("app.palette.groupCommands"), title, keys, page: { placeholder, items } });
   const items: (PaletteItem | false | undefined)[] = [
     cmd("session.new", t("app.cmd.sessionNew"), c.newSession),
+    c.workspaces &&
+      page(
+        "workspace.switch",
+        `${t("shortcut.workspace.switch")}…`,
+        t("app.cmd.workspaceChoose"),
+        c.workspaces.items.map((w) => ({ id: `workspace:${w.id}`, ...grp("shortcut.prefix.workspace.switch"), title: w.icon ? `${w.icon} ${w.name}` : w.name, checked: w.id === c.workspaces!.current, run: () => c.workspaces!.switchTo(w.id) })),
+      ),
+    c.workspaces?.create && cmd("workspace.new", `${t("shortcut.workspace.new")}…`, c.workspaces.create),
+    c.workspaces?.edit && cmd("workspace.edit", `${t("shortcut.workspace.edit")}…`, c.workspaces.edit),
     c.newWorktree && cmd("worktree.new", t("app.cmd.worktreeNew"), c.newWorktree),
     c.cleanUp && cmd("cleanup.open", t("app.cmd.cleanupOpen"), c.cleanUp),
     c.canQuickOpen && cmd("file.open", t("app.cmd.fileOpen"), c.quickOpen),

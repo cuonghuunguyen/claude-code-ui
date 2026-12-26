@@ -531,6 +531,9 @@ export default {
   "shortcut.shells.open": "Tác vụ nền",
   "shortcut.plugins.open": "Quản lý plugin",
   "shortcut.session.new": "Phiên mới",
+  "shortcut.workspace.switch": "Đổi không gian làm việc",
+  "shortcut.workspace.new": "Không gian làm việc mới",
+  "shortcut.workspace.edit": "Sửa không gian làm việc",
   "shortcut.tab.prev": "Tab trước",
   "shortcut.tab.next": "Tab sau",
   "shortcut.tab.close": "Đóng tab",
@@ -594,6 +597,7 @@ export default {
 
   // leader.ts (prefix key titles by command id)
   "shortcut.prefix.session.new": "Phiên mới",
+  "shortcut.prefix.workspace.switch": "Không gian làm việc",
   "shortcut.prefix.tab.next": "Tab sau",
   "shortcut.prefix.tab.prev": "Tab trước",
   "shortcut.prefix.tab.goto1": "Tab 1 đến 9",

@@ -6,7 +6,7 @@ import { marksOk } from "./back-marks.ts";
 import { discussionsOk, sanitizeDiscussions } from "./discussions.ts";
 import { ASSISTANT_PROVIDER_KEY, COLD_CACHE_COMPACT_MODES, EFFORTS, ENGINES, WORKER_ENGINES, parseEditorCommand, PROJECT_OVERRIDES_SIDES_MAX, APP_ICON_MAX, COMMIT_INSTRUCTION_MAX, AUTO_REPOSITORY_DETECTION, DEFAULT_BRANCH_TEMPLATE, jiraUrlProblem, JIRA_HTTPS_RULE, LABEL_EMOJI_MAX, LABEL_ENTRIES_MAX, LABEL_ICON_MAX, LABEL_NAME_MAX, SESSION_MODES, WORKER_MODES, type BackMark, type Discussion, type LastUsed, type ProjectOverrides, type Settings, type SettingsPatch } from "@claude-ui/protocol";
 
-export const DEFAULTS: Settings = { orchestration: { enabled: false, workerCap: 4, workerMode: "coordinator", workerNotifications: true, closeFinished: true }, sessions: { defaultMode: "auto", engine: "claude", coldCacheCompact: "always" }, opencode: { path: "", autoModel: "", autoAllow: [], autoBlock: [], autoEnvironment: [], autoReplaceDefaults: false, autoSkipPermissions: [], autoOnlyPermissions: [], autoUnsure: "ask", autoModeLog: true, autoModeLogMaxMB: 20 }, codex: { path: "" }, usageLimit: { autoContinue: true }, focus: { nextForYou: false }, notifications: { desktop: true }, power: { keepAwake: false }, performance: { monitor: true }, chrome: { enabled: false }, chat: { visualize: true }, terminalAccess: { enabled: true }, inlineTask: { enabled: true, model: "haiku", openCodeModel: "" }, fork: { enabled: true }, claude: { account: "" }, history: { enabled: true, exclude: ["**/node_modules/**", "**/.git/**"] }, jira: { url: "", email: "", template: DEFAULT_BRANCH_TEMPLATE, jql: "" }, git: { autoRepositoryDetection: true, repositoryScanIgnoredFolders: ["node_modules"], scanRepositories: [], ignoredRepositories: [], detectSubmodules: true, ignoreSubmodules: false, commitMessageInstruction: "", commitMessageInstructions: {}, commitMessageWarm: false, commitMessageEngine: "claude", commitMessageModel: "haiku", commitMessageOpenCodeModel: "" }, launcher: { port: 4280, roots: [], tailscale: false, lan: false, allowBypass: false, updateCheck: true, osNotify: true, open: true }, labels: { projects: {}, sides: {} }, projects: { overrides: {}, lastUsed: {} }, editor: { command: "", name: "" }, back: { marks: {} }, discussion: { byOwner: {} }, app: { icon: "", name: "" } };
+export const DEFAULTS: Settings = { orchestration: { enabled: false, workerCap: 4, workerMode: "coordinator", workerNotifications: true, closeFinished: true }, sessions: { defaultMode: "auto", engine: "claude", coldCacheCompact: "always" }, opencode: { path: "", autoModel: "", autoAllow: [], autoBlock: [], autoEnvironment: [], autoReplaceDefaults: false, autoSkipPermissions: [], autoOnlyPermissions: [], autoUnsure: "ask", autoModeLog: true, autoModeLogMaxMB: 20 }, codex: { path: "" }, usageLimit: { autoContinue: true }, focus: { nextForYou: false }, notifications: { desktop: true }, power: { keepAwake: false }, performance: { monitor: true }, chrome: { enabled: false }, chat: { visualize: true }, terminalAccess: { enabled: true }, inlineTask: { enabled: true, model: "haiku", openCodeModel: "" }, fork: { enabled: true }, claude: { account: "" }, history: { enabled: true, exclude: ["**/node_modules/**", "**/.git/**"] }, jira: { url: "", email: "", template: DEFAULT_BRANCH_TEMPLATE, jql: "" }, git: { autoRepositoryDetection: true, repositoryScanIgnoredFolders: ["node_modules"], scanRepositories: [], ignoredRepositories: [], detectSubmodules: true, ignoreSubmodules: false, commitMessageInstruction: "", commitMessageInstructions: {}, commitMessageWarm: false, commitMessageEngine: "claude", commitMessageModel: "haiku", commitMessageOpenCodeModel: "" }, launcher: { port: 4280, roots: [], tailscale: false, lan: false, allowBypass: false, updateCheck: true, osNotify: true, open: true }, labels: { projects: {}, sides: {} }, projects: { overrides: {}, lastUsed: {} }, editor: { command: "", name: "" }, back: { marks: {} }, discussion: { byOwner: {} }, app: { icon: "", name: "" }, workspaces: { list: [] } };
 
 /**
  * `patch`: a stricter rule for a new value only; a stored value that fails it is kept (and refused at use), never emptied.
@@ -61,6 +61,24 @@ const labels = (label: string): Check => ({
   label,
   rule: `at most ${LABEL_ENTRIES_MAX} entries, each with a name (1 to ${LABEL_NAME_MAX} characters) and/or an icon (an emoji or a small png, webp or jpeg image)`,
 });
+const WORKSPACES_MAX = 50;
+const workspaceOk = (w: unknown) => {
+  if (!isObj(w) || Object.keys(w).some((k) => k !== "id" && k !== "name" && k !== "icon" && k !== "projects")) return false;
+  const { id, name, icon, projects } = w;
+  if (typeof id !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(id) || id === "all" || !nameOk(name)) return false;
+  if (icon !== undefined && !(typeof icon === "string" && !icon.startsWith("data:") && iconOk(icon, LABEL_ICON_MAX))) return false;
+  return Array.isArray(projects) && projects.length <= LABEL_ENTRIES_MAX && projects.every((p) => typeof p === "string" && keyOk(p)) && new Set(projects).size === projects.length;
+};
+const workspaces: Check = {
+  valid: (v) =>
+    Array.isArray(v) &&
+    v.length <= WORKSPACES_MAX &&
+    v.every(workspaceOk) &&
+    new Set(v.map((w) => w.id)).size === v.length &&
+    new Set(v.map((w) => w.name.trim().toLowerCase())).size === v.length,
+  label: "Workspaces",
+  rule: `at most ${WORKSPACES_MAX} entries, each with an id, a unique name (1 to ${LABEL_NAME_MAX} characters), an emoji at most and ${LABEL_ENTRIES_MAX} projects without repeats`,
+};
 const instruction = (v: unknown, min: number) => typeof v === "string" && v.length >= min && v.length <= COMMIT_INSTRUCTION_MAX && !v.includes("\0");
 // shortcut: the whole map is one setting and a patch replaces it (see labels); split into per-key patches if two browsers collide.
 const instructions = (label: string): Check => ({
@@ -233,6 +251,7 @@ const CHECKS: { [S in keyof Settings]: { [K in keyof Settings[S]]: Check } } = {
     open: bool("Open browser at start"),
   },
   labels: { projects: labels("Project names and icons"), sides: labels("Machine names and icons") },
+  workspaces: { list: workspaces },
   projects: {
     overrides: overrides("Project overrides"),
     // Written only by the daemon at session.create (`setLastUsed`): a whole-map patch would undo another daemon's write.
@@ -279,6 +298,8 @@ export const SETTINGS_SCOPE: { [S in keyof Settings]: "synced" | "hub" } = {
   projects: "synced",
   // Project labels as is; `labels.sides` is keyed by Side id relative to the sender: a Side gets the Hub's entry for it as `local`, its other entries stay (`sideSettings`).
   labels: "synced",
+  // The Hub's list; a Side has no sidebar.
+  workspaces: "hub",
   // The command runs on the Hub's desktop only.
   editor: "hub",
   // Refused in a patch: written by `back.*` only.

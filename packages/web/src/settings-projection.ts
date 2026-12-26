@@ -1,5 +1,5 @@
 // One mapping of the daemon's settings to the app's derived settings, for both settings.get (connect, reconnect) and settings_changed.
-import { DEFAULT_ENGINE, type ClaudeAccountInfo, type Engine, type PermissionMode, type Settings, type SettingsResult } from "@claude-ui/protocol";
+import { DEFAULT_ENGINE, type ClaudeAccountInfo, type Engine, type PermissionMode, type Settings, type SettingsResult, type Workspace } from "@claude-ui/protocol";
 import { setApp } from "./app-icon.ts";
 import { setBack } from "./back-marks.ts";
 import { setDiscussions } from "./discussions.ts";
@@ -15,6 +15,8 @@ export type SettingsView = {
   projectOverrides?: Settings["projects"]["overrides"];
   /** Settings projects.lastUsed: the last Engine, model and effort per Project, by Side id, then cwd; none on an older daemon. */
   projectLastUsed?: Settings["projects"]["lastUsed"];
+  /** Settings workspaces.list; undefined: an older daemon. */
+  workspaces?: Workspace[];
   sessionsMode?: PermissionMode;
   coldCacheCompact?: Settings["sessions"]["coldCacheCompact"];
   workerNotices: boolean;
@@ -49,6 +51,7 @@ function project(s: Settings, accounts: ClaudeAccountInfo[] | undefined, f: Fact
     lastEngine: s.sessions?.engine ?? DEFAULT_ENGINE,
     projectOverrides: s.projects?.overrides,
     projectLastUsed: s.projects?.lastUsed,
+    workspaces: s.workspaces?.list,
     sessionsMode: s.sessions?.defaultMode,
     coldCacheCompact: s.sessions?.coldCacheCompact,
     workerNotices: s.orchestration.workerNotifications !== false,
