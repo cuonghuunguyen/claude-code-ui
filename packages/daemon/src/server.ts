@@ -3031,11 +3031,12 @@ export function createDaemon(opts: {
   const firstSweep = sweepMs > 0 ? setTimeout(() => void sweepUploads(), opts.uploadSweepFirstMs ?? 60_000).unref() : undefined;
   const sweeper = sweepMs > 0 ? setInterval(() => void sweepUploads(), sweepMs).unref() : undefined;
   http.on("close", () => (clearInterval(sleepTimer), addons?.close(), backReminders?.stop(), opts.keepAwake?.close(), orchestration.shutdown(), sideWorkers?.close(), assistant.shutdown(), [...mcpRoutes.keys()].forEach(dropMcp), void Promise.all(catalogues.all.map((c) => c.close())), clearInterval(reaper), clearInterval(asideSweeper), clearTimeout(firstSweep), clearInterval(sweeper), perfMon.close(), warmCommit.stop(), logBuffer.release()));
-  // transcriptCaches: sessions whose parsed transcript the daemon holds (tests). orchestration: its tools (tests).
+  // transcriptCaches: sessions whose parsed transcript the daemon holds (tests). orchestration, assistant: their tools (tests).
   return Object.assign(http, {
     accept,
     transcriptCaches: () => [...caches.keys()],
     orchestration,
+    assistant,
     /** Attach server (ADR 0009): a turn runs. A turn that waits on a permission prompt or a question is idle (`needs_input`). */
     busy: () => [...sessions.values()].some((s) => s.info().state === "running"),
     /** Browser connections: the real WebSocket clients, not the virtual connections of attached Hubs. */

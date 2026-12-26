@@ -1,6 +1,6 @@
 // The Codex catalogue (docs/spec.md "Codex engine"): creates, lists, restores, renames, archives and deletes the threads of the daemon's app-server, also those of the Codex CLI.
 import { existsSync } from "node:fs";
-import { CODEX_ID, CODEX_OFF, EFFORTS, gapReason, type Effort, type PermissionMode } from "@claude-ui/protocol";
+import { ASSISTANT_ORIGIN, CODEX_ID, CODEX_OFF, EFFORTS, gapReason, type Effort, type PermissionMode } from "@claude-ui/protocol";
 import { EngineError, isModel, type CatalogueContext, type EngineCatalogue, type EngineRequest, type Settings } from "./engine-catalogue.ts";
 import { createCodexAccounts } from "./codex-account.ts";
 import { createCodexConfig } from "./codex-config.ts";
@@ -78,7 +78,7 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
   /** Codex is used here. Otherwise nothing starts it. */
   const wanted = (ids: Iterable<string>) => !isOff() && (server.running() || ctx.appSettings.get().sessions.engine === "codex" || [...ids].some((id) => isCodexId(id) && owns(id)));
 
-  const titleOf = (t: Thread) => t.name || t.preview?.split("\n").find((l) => l.trim())?.trim().slice(0, 80) || NEW;
+  const titleOf = (t: Thread) => t.name || t.preview?.replace(ASSISTANT_ORIGIN, "").split("\n").find((l) => l.trim())?.trim().slice(0, 80) || NEW;
   /** The saved mode when this daemon offers it, else `default`: never a wider one. */
   const modeOf = (saved: string | undefined): PermissionMode => engine.permissionModes({ allowBypass: ctx.allowBypass }).find((m) => m === saved) ?? "default";
   /** A level that the model lacks is told and dropped by the next prompt. */

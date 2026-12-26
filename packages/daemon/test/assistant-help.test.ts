@@ -32,7 +32,7 @@ afterAll(() => {
 const SSH = { id: "ssh:example-host", label: "SSH: example-host", state: "ready" };
 const WSL = { id: "wsl:dev", label: "WSL: dev", state: "ready" };
 
-function setup(o: { projects?: string[]; located?: boolean | ((id: string) => boolean); sides?: unknown[]; sideIds?: Record<string, string[] | "silent" | "old">; known?: Record<string, string>; contested?: string[]; openCode?: unknown; account?: Partial<ReturnType<AssistantDeps["claudeAccount"]>> } = {}) {
+function setup(o: { projects?: string[]; located?: boolean | ((id: string) => boolean); sides?: unknown[]; sideIds?: Record<string, string[] | "silent" | "old">; known?: Record<string, string>; contested?: string[]; openCode?: unknown; codex?: { status: unknown; account?: unknown; off?: true }; account?: Partial<ReturnType<AssistantDeps["claudeAccount"]>> } = {}) {
   const broadcast = vi.fn<(m: ServerMessage) => void>();
   const sideCall = vi.fn(async (id: string, m: { type: string; reqId: string }) => {
     const v = o.sideIds?.[id];
@@ -40,6 +40,7 @@ function setup(o: { projects?: string[]; located?: boolean | ((id: string) => bo
     if (v === "old") return m.type === "session.ids" ? { type: "error", reqId: m.reqId, code: "unknown_type", message: "x" } : { type: "reply", reqId: m.reqId, result: { sessions: [{ id: "side-1" }], projects: [], recentProjects: [] } };
     return { type: "reply", reqId: m.reqId, result: { ids: v } };
   });
+  const answer = (r: unknown) => async (_m: unknown, reply: (r: unknown) => void) => reply(r);
   const deps = {
     assistantDir: join(root, "assistant"),
     list: async () => ({ projects: o.projects ?? [proj, SECRET], sessions: [], worktrees: {}, recentProjects: [], permissionModes: [] }),
@@ -50,7 +51,12 @@ function setup(o: { projects?: string[]; located?: boolean | ((id: string) => bo
     clients: () => 2,
     claudeAccount: () => ({ kind: "default", envToken: false, cliLogin: true, ...o.account }),
     sides: { list: () => o.sides ?? [], sessionSide: new Map(Object.entries(o.known ?? {})), contested: new Set(o.contested ?? []), call: sideCall },
-    catalogues: { all: o.openCode === undefined ? [] : [{ requests: { "opencode.status": async (_m: unknown, reply: (r: unknown) => void) => reply(o.openCode) } }] },
+    catalogues: {
+      all: [
+        ...(o.openCode === undefined ? [] : [{ requests: { "opencode.status": answer(o.openCode) } }]),
+        ...(o.codex ? [{ ...(o.codex.off && { off: () => ({ code: "engine_off", message: "off" }) }), requests: { "codex.status": answer(o.codex.status), "codex.account": answer({ account: o.codex.account }) } }] : []),
+      ],
+    },
   } as unknown as AssistantDeps;
   const tools = helpTools(deps, {} as never);
   const call = (name: string, args: Record<string, unknown> = {}) => tools.find((t) => t.name === name)!.run({ sessionId: "me", cwd: deps.assistantDir } as DaemonToolCtx, args) as Promise<any>;
@@ -193,6 +199,18 @@ describe("setup_check", () => {
     expect(r.login.ok).toBe(true);
     expect(r.account).toMatchObject({ ok: true, detail: "Sessions run on the token account Work." });
     expect(r.opencode.ok).toBe(true);
+  });
+  it.each([
+    ["missing", { status: { state: "missing", message: "Codex was not found." } }, { ok: false, detail: "Codex was not found.", fix: "Install Codex or set its path in Settings › Engines › Codex, or turn Codex off there." }],
+    ["too old", { status: { state: "old", message: "Codex 0.1.0 is too old." } }, { ok: false, detail: "Codex 0.1.0 is too old.", fix: "Update Codex, or see its state in Settings › Engines › Codex." }],
+    ["signed out", { status: { state: "running", version: "0.179.0" }, account: { state: "signedOut" } }, { ok: false, detail: "Codex 0.179.0 runs but is not signed in.", fix: "Sign in in Settings › Engines › Codex." }],
+    ["signed in", { status: { state: "running", version: "0.179.0" }, account: { state: "chatgpt", email: "alice@example.com", plan: "plus" } }, { ok: true, detail: "Codex 0.179.0 runs and is signed in." }],
+    ["on another provider", { status: { state: "running", version: "0.179.0" }, account: { state: "provider" } }, { ok: true, detail: "Codex 0.179.0 runs. Its model provider needs no login of Codex." }],
+    ["not running", { status: { state: "stopped", version: "0.179.0" }, account: { state: "stopped" } }, { ok: true, detail: "Codex 0.179.0 is installed. Its login is checked once it runs." }],
+    ["turned off", { status: { state: "missing" }, off: true as const }, undefined],
+  ])("tells what Codex needs when it is %s, never with an e-mail", async (_what, codex, step) => {
+    const r = byStep(await setup({ codex }).call("setup_check"));
+    expect(r.codex).toEqual(step && { step: "codex", ...step });
   });
 });
 

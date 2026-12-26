@@ -4,11 +4,11 @@ import { randomUUID } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
 import { basename, sep } from "node:path";
 import { z } from "zod";
-import { ASSISTANT_ORIGIN, EFFORTS, WORKER_ENGINES, type Effort, type PermissionMode } from "@claude-ui/protocol";
+import { ASSISTANT_ORIGIN, EFFORTS, ENGINES, engineOf, type Effort, type Engine, type PermissionMode } from "@claude-ui/protocol";
 import { AGENT_COMMAND_REFUSAL, matchAutoModeCommand } from "../auto-mode-commands.ts";
 import { ToolError } from "../daemon-mcp.ts";
 import { BackgroundRunningError } from "../engine.ts";
-import { workerMode } from "../orchestration.ts";
+import { CODEX_DONT_ASK, workerMode } from "../orchestration.ts";
 import type { Session } from "../session.ts";
 import { BATCH, eachItem, exactlyOne } from "./batch.ts";
 import type { AssistantTool, AssistantToolSet } from "./tools.ts";
@@ -16,6 +16,7 @@ import type { AssistantTool, AssistantToolSet } from "./tools.ts";
 const UNKNOWN = "unknown project or session";
 const MODES = ["default", "acceptEdits", "plan", "auto"] as const;
 const REWIND_MODES = ["code", "conversation", "both"] as const;
+const ENGINE_NAMES: Record<Engine, string> = { claude: "Claude", opencode: "OpenCode", codex: "Codex" };
 const STOP_WAIT_MS = 10_000;
 const busy = (s: Session) => ["running", "needs_input"].includes(s.info().state);
 const head = (t: string, n = 80) => t.replace(/\s+/g, " ").trim().slice(0, n);
@@ -111,6 +112,14 @@ export const driveTools: AssistantToolSet = (deps, access) => {
   const modelRow = (m = "default") => deps.models().find((r) => r.value === m || r.resolvedModel === m);
   const unknownModel = (m?: string) => m !== undefined && deps.models().length > 0 && !modelRow(m);
 
+  /** Why no session starts on `engine` now: the tools of a running Assistant are fixed, so its schema names every Engine. */
+  const engineOff = (engine: Engine) => {
+    const c = deps.catalogues.byName(engine);
+    if (!c) return `This daemon has no ${ENGINE_NAMES[engine]}.`;
+    const off = c.off?.();
+    return off && `${off.message} Only the user can turn it on.`;
+  };
+
   /** The prompt with its origin prefix (a slash command goes bare: a prefix would stop the CLI reading it as a command); throws the reason it is not taken. Resolves to whether it steered a running turn. */
   async function deliver(s: Session, text: string, from: string, prefix = true) {
     if (matchAutoModeCommand(text)) throw new ToolError(AGENT_COMMAND_REFUSAL);
@@ -139,7 +148,7 @@ export const driveTools: AssistantToolSet = (deps, access) => {
     {
       name: "session_start",
       description:
-        "Start a new session that runs `prompt` as its first turn. Exactly one target: `project` (main checkout, name or path), `worktree` (name or path of a linked worktree) or `cwd` (the path of a Project or of a linked worktree). Needs Full access. `mode`: default, acceptEdits, plan or auto (absent = your own mode; never bypass). `watch` (default true): you get its events. The user approves this call.",
+        "Start a new session that runs `prompt` as its first turn. Exactly one target: `project` (main checkout, name or path), `worktree` (name or path of a linked worktree) or `cwd` (the path of a Project or of a linked worktree). Needs Full access. `mode`: default, acceptEdits, plan or auto (absent = your own mode; never bypass). `engine`: claude (default), opencode or codex; `model` is one of that engine (OpenCode: provider/model). `watch` (default true): you get its events. The user approves this call.",
       shape: {
         project: z.string().min(1).max(4096).optional(),
         worktree: z.string().min(1).max(4096).optional(),
@@ -148,18 +157,27 @@ export const driveTools: AssistantToolSet = (deps, access) => {
         model: z.string().trim().min(1).max(100).optional(),
         effort: z.enum(EFFORTS as [Effort, ...Effort[]]).optional(),
         mode: z.enum(MODES).optional(),
-        engine: z.enum(WORKER_ENGINES).optional(),
+        engine: z.enum(ENGINES).optional(),
         watch: z.boolean().optional(),
       },
       permission: "ask",
-      title: (_c, i) => `Start session in ${String(i.project ?? i.worktree ?? i.cwd ?? "")}: ${head(String(i.prompt ?? ""))}`,
-      run: async (ctx, a: { project?: string; worktree?: string; cwd?: string; prompt: string; model?: string; effort?: Effort; mode?: (typeof MODES)[number]; engine?: (typeof WORKER_ENGINES)[number]; watch?: boolean }) => {
+      title: (_c, i) => {
+        const engine = ENGINES.find((e) => e === i.engine) ?? "claude";
+        const off = engineOff(engine);
+        return `Start ${engine === "claude" ? "" : `${ENGINE_NAMES[engine]} `}session in ${String(i.project ?? i.worktree ?? i.cwd ?? "")}: ${off ? `${off.replace(/\.$/, "")}, the call will fail` : head(String(i.prompt ?? ""))}`;
+      },
+      run: async (ctx, a: { project?: string; worktree?: string; cwd?: string; prompt: string; model?: string; effort?: Effort; mode?: (typeof MODES)[number]; engine?: Engine; watch?: boolean }) => {
         const dir = await startDir(a);
-        if (unknownModel(a.model)) throw new ToolError(`Unknown model ${a.model}. Valid values: ${deps.models().map((r) => r.value).join(", ")}.`);
-        if (matchAutoModeCommand(a.prompt)) throw new ToolError(AGENT_COMMAND_REFUSAL);
         const engine = a.engine ?? "claude";
-        const model = a.model === undefined ? undefined : (modelRow(a.model)?.value ?? a.model);
-        const { mode, note } = workerMode(assistantMode(ctx.sessionId), a.mode, engine === "opencode" || !!modelRow(model)?.supportsAutoMode, deps.models().length > 0, false, engine === "opencode");
+        const off = engineOff(engine);
+        if (off) throw new ToolError(off);
+        const claude = engine === "claude";
+        // The other Engines know their own models: a wrong one fails there.
+        if (claude && unknownModel(a.model)) throw new ToolError(`Unknown model ${a.model}. Valid values: ${deps.models().map((r) => r.value).join(", ")}.`);
+        if (matchAutoModeCommand(a.prompt)) throw new ToolError(AGENT_COMMAND_REFUSAL);
+        const model = claude && a.model !== undefined ? (modelRow(a.model)?.value ?? a.model) : a.model;
+        const { mode, note } = workerMode(assistantMode(ctx.sessionId), a.mode, !claude || !!modelRow(model)?.supportsAutoMode, deps.models().length > 0, false, engine === "opencode");
+        if (engine === "codex" && mode === "dontAsk") throw new ToolError(CODEX_DONT_ASK);
         const s = await deps.createSession(dir.cwd, { model, permissionMode: mode, effort: a.effort }, engine);
         const watched = a.watch !== false;
         const err = await deps.sendPrompt(s, ASSISTANT_ORIGIN + a.prompt);
@@ -287,9 +305,10 @@ export const driveTools: AssistantToolSet = (deps, access) => {
       run: async (_ctx, a: { sessionId: string; model?: string; effort?: Effort; mode?: (typeof MODES)[number]; agent?: string }) => {
         const s = await live(a.sessionId);
         if (!s.isLive()) throw new ToolError(`session ${s.id} is ${s.info().state}`);
-        if (unknownModel(a.model)) throw new ToolError(`Unknown model ${a.model}. Valid values: ${deps.models().map((r) => r.value).join(", ")}.`);
+        const claude = engineOf(s.info()) === "claude";
+        if (claude && unknownModel(a.model)) throw new ToolError(`Unknown model ${a.model}. Valid values: ${deps.models().map((r) => r.value).join(", ")}.`);
         try {
-          if (a.model !== undefined) await s.setModel(modelRow(a.model)?.value ?? a.model);
+          if (a.model !== undefined) await s.setModel((claude && modelRow(a.model)?.value) || a.model);
           if (a.effort !== undefined) await s.setEffort(a.effort);
           if (a.mode !== undefined) await s.setPermissionMode(a.mode);
           if (a.agent !== undefined) await s.setAgent(a.agent);
