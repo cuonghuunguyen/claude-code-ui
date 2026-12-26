@@ -8,10 +8,11 @@
   import Backdrop from "@/components/app/backdrop.svelte";
   import { TooltipProvider } from "@/components/ui/tooltip";
   import Slots from "@/components/app/slots.svelte";
-  import AddonEffects from "@/transcript/addon-effects.svelte";
+  import OnFirstOpen from "@/components/app/lazy-dialog.svelte";
   import { AddonApiContext, AddonCommandContext, AddonStatusContext, AddonsContext, AvatarColors, ClaudeLoginContext, OpenExternalContext, RunInTerminalContext, QuickCompactSourceContext, SideLabel, SideState, VisualizeContext, VisualizeReadContext } from "@/lib/context";
   import { AppContext } from "./app-context.ts";
   import { parsePopupUrl } from "@web/popup-window.ts";
+  import { enabledAddons } from "@web/addons.ts";
   import { createApp } from "./app.svelte.ts";
   import PopupShell from "./popup-shell.svelte";
   import ShellFileDialogs from "./shell-file-dialogs.svelte";
@@ -70,6 +71,8 @@
   SideLabel.set((cwd) => app.conn.sideOf.badge(cwd));
   SideState.set({ of: (cwd) => app.conn.sideState.of(cwd), act: (side, setup) => app.conn.sideState.act(side, setup) });
 
+  const hasEffects = $derived(enabledAddons(app.addons.addons.addons).some((a) => a.approved.includes("ui.effect") && a.manifest!.effects?.length));
+
   // The connection and everything hanging off it; the teardown closes it.
   $effect(() => untrack(() => app.conn.start()));
 </script>
@@ -82,7 +85,8 @@
     <AddonPreview onBack={() => app.addons.leavePreview()} />
   {/await}
 {/snippet}
-{#snippet backdrop()}<Backdrop /><AddonEffects />{/snippet}
+<!-- The effect host loads with the first addon that has an effect, and stays: it remembers the effects its watchdog stopped. -->
+{#snippet backdrop()}<Backdrop /><OnFirstOpen open={hasEffects} load={() => import("@/transcript/addon-effects.svelte")}>{#snippet fallback()}{/snippet}</OnFirstOpen>{/snippet}
 {#snippet tabs()}<ShellTabs />{/snippet}
 {#snippet headerActions()}<ShellHeaderActions />{/snippet}
 {#snippet sidebar()}<ShellSidebar />{/snippet}
