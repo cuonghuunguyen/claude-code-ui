@@ -7,7 +7,7 @@
   import type { ConfigCapabilities, Engine, SkillRow, SkillState, SkillsResult, SkillsSetStateResult, SlashCommand } from "@claude-ui/protocol";
   import type { Request, RequestError } from "@web/client.ts";
   import { choose } from "@web/commands.ts";
-  import { buildRows, nextState, noticeSlow, noticeUnconfirmed } from "@web/skills.ts";
+  import { buildRows, nextState, noticeSlow, noticeUnconfirmed, skillKey } from "@web/skills.ts";
   import { t } from "@/lib/runes/i18n.svelte";
   import { createSwitchSaves, mayHaveSaved, type SaveResult } from "@/lib/runes/switch-saves.svelte.ts";
   import Banner from "@/components/app/config-dialog-banner.svelte";
@@ -37,14 +37,18 @@
   let { open, cwd, sessionId, commands, changed = 0, engine, config, request, onRun, onClose, onNotice }: Props = $props();
 
   let skills = $state.raw<SkillRow[]>([]);
+  let errors = $state.raw<NonNullable<SkillsResult["errors"]>>([]);
   let loading = $state(true);
   let loadError = $state<string>();
   let notice = $state<string>();
   let filter = $state("");
 
+  /** The state is saved, but not in use yet. */
+  const savedLater = () => (config?.texts ? noticeUnconfirmed() : t("session.skillsDialog.savedLater"));
+
   const saves = createSwitchSaves<SkillState, SkillsSetStateResult>();
   /** A save of another project or Engine never marks a row here. */
-  const keyOf = (name: string) => `${engine ?? ""}\0${cwd}\0${name}`;
+  const keyOf = (s: SkillRow) => `${engine ?? ""}\0${cwd}\0${skillKey(s)}`;
 
   const base = $derived({ cwd, ...(sessionId && { sessionId }), ...(engine && { engine }) });
   // A slower older answer must not replace a newer one.
@@ -58,7 +62,8 @@
       shown = n;
       loadError = undefined;
       skills = r.skills;
-      for (const s of r.skills) saves.seen(keyOf(s.name), s.state);
+      errors = r.errors ?? [];
+      for (const s of r.skills) saves.seen(keyOf(s), s.state);
     } catch (e) {
       if (n < shown) return;
       shown = n;
@@ -75,6 +80,7 @@
     if (!scope) return;
     untrack(() => {
       skills = [];
+      errors = [];
       loading = true;
       saves.clearNotes();
       notice = undefined;
@@ -87,7 +93,7 @@
     const c = rev;
     untrack(() => {
       if (!open || !c) return;
-      if (notice === t("session.skillsDialog.savedLater")) notice = undefined;
+      if (notice === savedLater()) notice = undefined;
       void load();
     });
   });
@@ -96,7 +102,7 @@
   function change(skill: SkillRow) {
     const state = nextState(skill.state, config?.skillStates);
     const msg = { type: "skills.setState", ...base, name: skill.name, state, ...(skill.handles && { handles: skill.handles }) } as const;
-    const key = keyOf(skill.name);
+    const key = keyOf(skill);
     void saves.set(key, { value: state, save: () => request<SkillsSetStateResult>(msg), done: (value, r) => saved(skill, value, key, r) });
   }
   function saved(skill: SkillRow, wanted: SkillState, key: string, r: SaveResult<SkillsSetStateResult>) {
@@ -107,7 +113,7 @@
           ? { kind: "warning", text: noticeSlow() }
           : { kind: "error", text: t("session.configDialog.switchFailed", { name: skill.displayName, error: r.error.message || t("session.skillsDialog.changeFailed") }) };
     }
-    if (!open || key !== keyOf(skill.name)) {
+    if (!open || key !== keyOf(skill)) {
       if (note) onNotice?.(note.kind === "warning" ? `${skill.displayName}: ${note.text}` : note.text);
       return;
     }
@@ -115,9 +121,9 @@
     shown = sent + 1;
     if (r.ok) {
       // Only this row: another one may still be saving.
-      const row = r.reply.skills.find((s) => s.name === skill.name);
-      if (row) skills = skills.map((s) => (s.name === skill.name ? row : s));
-      if (config) notice = r.reply.confirmed ? undefined : t("session.skillsDialog.savedLater");
+      const row = r.reply.skills.find((s) => skillKey(s) === skillKey(skill));
+      if (row) skills = skills.map((s) => (skillKey(s) === skillKey(skill) ? row : s));
+      if (config) notice = r.reply.confirmed ? undefined : savedLater();
       else if (!r.reply.confirmed) saves.note(key, { kind: "warning", text: noticeUnconfirmed(), wanted });
       return void load();
     }
@@ -128,11 +134,11 @@
 
   const view = $derived(
     skills.map((s) => {
-      const state = saves.wanted.get(keyOf(s.name));
+      const state = saves.wanted.get(keyOf(s));
       return state === undefined ? s : { ...s, state };
     }),
   );
-  const rows = $derived(buildRows(commands, view, filter));
+  const rows = $derived(buildRows(commands, view, filter, config?.texts?.skillPrefix));
   const none = $derived(!commands.length && !skills.length);
 </script>
 
@@ -161,9 +167,14 @@
   {/if}
   <div class="flex flex-col gap-px" data-testid="skills-list">
     {#each rows as r (r.id)}
-      {@const note = r.skill && saves.notes.get(keyOf(r.skill.name))}
-      <SkillRowView row={r} saving={!!r.skill && saves.wanted.has(keyOf(r.skill.name))} engineStates={!!config} onRun={(c) => (onRun(choose(c)), onClose())} onChange={change} />
+      {@const note = r.skill && saves.notes.get(keyOf(r.skill))}
+      <SkillRowView row={r} saving={!!r.skill && saves.wanted.has(keyOf(r.skill))} engineStates={!!config} onRun={(c) => (onRun(choose(c)), onClose())} onChange={change} />
       {#if note}<RowNoteLine {note} />{/if}
     {/each}
   </div>
+  {#if errors.length}
+    <ul class="flex flex-col gap-1 text-[13px] text-muted-foreground" data-testid="skills-errors">
+      {#each errors as e (e.path)}<li class="[overflow-wrap:anywhere]"><span class="font-mono">{e.path}</span>: {e.message}</li>{/each}
+    </ul>
+  {/if}
 </ConfigDialog>

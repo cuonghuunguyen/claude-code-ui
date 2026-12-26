@@ -367,7 +367,7 @@ it("a repeated worker notice is not taken while a subagent's card is open after 
 describe("a stopped call that works already", { tags: ["regression"] }, () => {
   /** `ToolCalls` of one running turn with one tool, `worker_send`, that runs `handler`. */
   const host = (handler: (args: unknown, extra: { signal: AbortSignal }) => Promise<unknown>, opts: object = {}) => {
-    const mapper = new CodexMapper();
+    const mapper = new CodexMapper((text) => text);
     const emitted: any[] = [];
     let asked: any;
     const session = { id: "S", emit: (p: any) => emitted.push(p), cancel: () => {}, request: (r: any) => (asked = r) };

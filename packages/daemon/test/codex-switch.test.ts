@@ -27,6 +27,9 @@ it("off: no row, no process, not even `codex --version`; each request says that 
     { type: "codex.account", start: true },
     { type: "codex.login", method: "device" },
     { type: "codex.logout" },
+    { type: "mcp.list", cwd: d.project, engine: "codex" },
+    { type: "mcp.add", cwd: d.project, engine: "codex", name: "one", scope: "user", config: { transport: "http", url: "https://example.com/mcp" } },
+    { type: "skills.list", cwd: d.project, engine: "codex" },
   ])
     expect(await d.request(msg)).toMatchObject(refused);
   expect(await d.request({ type: "models.list", engine: "codex" })).toMatchObject({ type: "error", message: OFF });

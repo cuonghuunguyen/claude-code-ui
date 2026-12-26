@@ -47,6 +47,13 @@ describe("buildRows", () => {
     expect(rows.map((r) => [r.label, !!r.command])).toEqual([["/kept", true], ["/p:x", false], ["/q:x", false], ["/off1", false]]);
     expect(buildRows([cmd("kept")], [skill("kept"), skill("p:x", { displayName: "x", advertised: false })]).at(-1)!.label).toBe("/x");
   });
+  it("skills of one name are two rows; the sign of the Engine stands before a skill and is ignored in the filter", () => {
+    const skills = [skill("mine", { displayName: "mine (project)", handles: { path: "/p/a" } }), skill("mine", { displayName: "mine (user)", handles: { path: "/p/b" } })];
+    const rows = buildRows([cmd("compact")], skills, "", "$");
+    expect(rows.map((r) => r.label)).toEqual(["/compact", "$mine (project)", "$mine (user)"]);
+    expect(new Set(rows.map((r) => r.id)).size).toBe(3);
+    expect(buildRows([], skills, "$mine", "$")).toHaveLength(2);
+  });
   it("an advertised-false skill never joins a command", () => {
     expect(buildRows([cmd("probe")], [skill("probe", { advertised: false, state: "off" })]).map((r) => [r.label, !!r.command, !!r.skill])).toEqual([["/probe", true, false], ["/probe", false, true]]);
   });

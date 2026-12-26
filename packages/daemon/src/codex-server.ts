@@ -62,7 +62,7 @@ export type CodexServer = {
   /** Names the parent of a stored child thread: its messages go to the parent's session. */
   adopt(threadId: string, parentId: string): void;
   /** Starts the process when needed. Rejects with CodexError. */
-  request<T>(method: string, params: unknown): Promise<T>;
+  request<T>(method: string, params: unknown, /** Default: that of the server. */ timeoutMs?: number): Promise<T>;
   running(): boolean;
   /** The environment of the process. */
   env(): NodeJS.ProcessEnv;
@@ -270,13 +270,13 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
     if (p.child.stdin?.writable) p.child.stdin.write(`${JSON.stringify(msg)}\n`);
   };
 
-  function ask<T>(p: Proc, method: string, params: unknown): Promise<T> {
+  function ask<T>(p: Proc, method: string, params: unknown, waitMs = timeoutMs): Promise<T> {
     const id = ++p.nextId;
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
         p.pending.delete(id);
-        reject(new CodexError("codex_failed", `Codex did not answer ${method} in ${timeoutMs / 1000} s`));
-      }, timeoutMs);
+        reject(new CodexError("codex_failed", `Codex did not answer ${method} in ${waitMs / 1000} s`));
+      }, waitMs);
       p.pending.set(id, {
         resolve: (result) => (clearTimeout(timer), resolve(result as T)),
         reject: (err) => (clearTimeout(timer), reject(err)),
@@ -425,7 +425,7 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
       return () => void (handlers.get(threadId) === h && handlers.delete(threadId));
     },
     adopt: (threadId, parentId) => void (!owner(threadId) && threadId !== parentId && parents.set(threadId, parentId)),
-    request: async <T>(method: string, params: unknown) => ask<T>(await ensure(), method, params),
+    request: async <T>(method: string, params: unknown, timeoutMs?: number) => ask<T>(await ensure(), method, params, timeoutMs),
     running: () => !!proc?.ready,
     onUp: (cb) => void upListeners.push(cb),
     env,
