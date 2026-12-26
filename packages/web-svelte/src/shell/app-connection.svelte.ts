@@ -1,5 +1,5 @@
 // Connection slice: the socket, the session list, the settings projection, the follows (App.tsx 359-410, 432-436, 448-449, 459, 536-569, 587-610, 625-645, 862-998, 1053-1071, 1146-1161, 1557, 1618-1740, 2091-2101, 2231-2242).
-import { ALL_CAPABILITIES, DEFAULT_ENGINE, LOCAL_SIDE, engineCapabilities, type ListResult, type ModelsResult, type SessionInfo, type SessionListItem, type SettingsResult, type SubscribeResult, type UpdateCheckResult, type FsReadResult, type FsMediaResult, type PlanUsage, type RecentProject, type Worktree, type Engine, type PermissionMode } from "@claude-ui/protocol";
+import { ALL_CAPABILITIES, DEFAULT_ENGINE, LOCAL_SIDE, engineCapabilities, type ListResult, type ModelsResult, type SessionInfo, type SessionListItem, type SettingsResult, type SubscribeResult, type UpdateCheckResult, type FsReadResult, type FsMediaResult, type PlanUsage, type CodexAccountResult, type RecentProject, type Worktree, type Engine, type PermissionMode } from "@claude-ui/protocol";
 import { clearDrafts } from "@web/drafts.ts";
 import { clearSaved } from "@web/editor-persist.ts";
 import { forgetArtifactSelection } from "@web/artifact-selection.ts";
@@ -63,6 +63,8 @@ export function createConn(app: App): ConnSlice {
   let configChanged = $state.raw<Record<string, number>>({});
   let reloadFailed = $state.raw<Set<string>>(new Set());
   let reposSeq = $state.raw(0);
+  /** The last word of the daemon on the login of Codex (Settings › Engines). */
+  let codexAccount = $state.raw<CodexAccountResult>();
   let plan = $state.raw<PlanUsage | null>(null);
   let accountUsage = $state.raw<Record<string, PlanUsage | null>>({});
   let update = $state.raw<UpdateInfo>();
@@ -278,6 +280,7 @@ export function createConn(app: App): ConnSlice {
       onPlanUsage: (u) => (app.cmds.noteStatus(globalKey(), u), (plan = u)),
       onAccountUsage: (key, u) => (app.cmds.noteStatus(key, u), (accountUsage = { ...accountUsage, [key]: u })),
       onProvidersChanged: catalogue.providersChanged,
+      onCodexAccount: (r) => (codexAccount = r),
       onSettingsChanged: (m) => {
         const path = settingsView?.codexPath;
         publishSettings(m.settings, "changed");
@@ -521,6 +524,9 @@ export function createConn(app: App): ConnSlice {
     },
     get plan() {
       return plan;
+    },
+    get codexAccount() {
+      return codexAccount;
     },
     get accountUsage() {
       return accountUsage;
