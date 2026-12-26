@@ -59,7 +59,7 @@ export function actionsFor(s: McpServerInfo, waiting = false, caps?: ConfigCapab
     case "needs-auth":
       return waiting ? [] : [...auth, "disable"];
     case "failed":
-      return waiting ? [] : [...auth, "reconnect", "disable"];
+      return waiting ? [] : [...(caps?.mcpAuthKnown ? [] : auth), "reconnect", "disable"];
     case "disabled":
       return ["enable"];
     // Connecting can take long: the server can be switched off meanwhile.

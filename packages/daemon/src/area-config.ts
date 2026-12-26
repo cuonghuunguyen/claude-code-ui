@@ -10,7 +10,7 @@ import type { PluginsRequest } from "./plugins.ts";
 
 export type ConfigAreaContext = Pick<DaemonContext, "allowed" | "missingInRoots" | "config" | "plugins" | "commandCache" | "sessions" | "catalogues">;
 
-export function createConfigArea(ctx: ConfigAreaContext, conn: Pick<Connection, "sameHost">): Area<ConfigTypes> {
+export function createConfigArea(ctx: ConfigAreaContext, conn: Pick<Connection, "sameHost" | "fromHub">): Area<ConfigTypes> {
   const { allowed, missingInRoots, config, plugins, commandCache, sessions, catalogues } = ctx;
   const request = async (msg: Msg<"mcp.list" | "mcp.toggle" | "mcp.reconnect" | "mcp.authenticate" | "mcp.oauthCallback" | "mcp.clearAuth" | "mcp.add" | "mcp.remove" | "plugins.list" | "plugins.install" | "plugins.uninstall" | "plugins.setEnabled" | "plugins.update" | "plugins.reload" | "plugins.restart" | "marketplace.list" | "marketplace.add" | "marketplace.remove" | "marketplace.update" | "skills.list" | "skills.setState">, res: Respond) => {
     if (missingInRoots(msg.cwd))
@@ -49,7 +49,7 @@ export function createConfigArea(ctx: ConfigAreaContext, conn: Pick<Connection, 
           if (msg.type === "skills.setState") commandCache.clear();
           return res.reply(r);
         }
-        return res.reply(await c.mcp(msg as Parameters<typeof c.mcp>[0], cwd, { local: conn.sameHost }));
+        return res.reply(await c.mcp(msg as Parameters<typeof c.mcp>[0], cwd, { local: conn.sameHost, page: conn.sameHost && !conn.fromHub }));
       } catch (e) {
         return res.fail(e instanceof EngineError || e instanceof ConfigError ? e.code : msg.type.startsWith("skills.") ? "skills_failed" : "mcp_failed", (e as Error).message);
       }

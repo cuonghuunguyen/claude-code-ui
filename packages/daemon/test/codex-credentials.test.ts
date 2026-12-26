@@ -35,13 +35,18 @@ it("no credential reaches a file, a log, a status, a transcript or another page"
     login: { url: `https://auth.example.com/authorize?state=${MCP.MCP_STATE}`, error: `callback {URL} with ${MCP.MCP_STATE}` },
   };
   const failed = { message: `mcp: ${MCP.HEADER} ${MCP.ENV} ${MCP.MCP_QUERY} stream error: https://api.example.com/v1/responses?api=${QUERY}#${QUERY} {"refresh_token":"${REFRESH}"}`, codexErrorInfo: "other" };
+  // As the real one says it when the connection drops in a call.
+  const callError = `error sending request for url (https://mcp.example.com/mcp?key=${MCP.MCP_QUERY}) with ${MCP.HEADER}`;
+  const call = (id: string, threadId?: string) => ({ notify: true as const, method: "item/completed", params: { ...(threadId && { threadId }), item: { type: "mcpToolCall", id, server: "web", tool: "look", status: "failed", arguments: {}, result: null, error: { message: callError }, durationMs: 1 } } });
+  const spawnError = { notify: true as const, method: "item/completed", params: { item: { type: "collabAgentToolCall", id: "lost", tool: "spawnAgent", status: "failed", senderThreadId: null, receiverThreadIds: [], agentsStates: { x: { status: "errored", message: callError } } } } };
   const child = "00000000-0000-7000-8000-0000000000c1";
   const agent = [
     { notify: true as const, method: "item/completed", params: { item: { type: "subAgentActivity", id: "spawn", kind: "started", agentThreadId: child, agentPath: "/root/reader", startedAtMs: 1 } } },
     { notify: true as const, method: "turn/started", params: { threadId: child, turn: { id: "ct" } } },
+    call("childCall", child),
     { notify: true as const, method: "turn/completed", params: { threadId: child, turn: { id: "ct", status: "failed", items: [], error: failed } } },
   ];
-  const turn = script([...agent, { notify: true, method: "warning", params: { message: `config: Authorization: Bearer ${ACCESS}` } }], { failed });
+  const turn = script([...agent, call("ownCall"), spawnError, { notify: true, method: "warning", params: { message: `config: Authorization: Bearer ${ACCESS}` } }], { failed });
   const env = {
     FAKE_CODEX_SCRIPT: turn,
     FAKE_CODEX_STATE: URL_STATE,
@@ -86,7 +91,11 @@ it("no credential reaches a file, a log, a status, a transcript or another page"
     const notices = d.parts(id).filter((p) => p.type === "notice").map((p) => p.text);
     expect.soft(notices, "the texts stay readable").toEqual(["config: Authorization: [redacted]", expect.stringContaining("mcp: [redacted] [redacted] [redacted] stream error: https://api.example.com/v1/responses?[redacted]")]);
 
-    expect.soft(d.parts(id).find((p) => p.type === "tool_result"), "the error of a subagent").toMatchObject({ toolUseId: "spawn", output: expect.stringContaining("mcp: [redacted] [redacted] [redacted] stream error: https://api.example.com/v1/responses?[redacted]") });
+    expect.soft(d.parts(id).find((p) => p.type === "tool_result" && p.toolUseId === "spawn"), "the error of a subagent").toMatchObject({ toolUseId: "spawn", output: expect.stringContaining("mcp: [redacted] [redacted] [redacted] stream error: https://api.example.com/v1/responses?[redacted]") });
+
+    const said = "error sending request for url (https://mcp.example.com/mcp?[redacted] with [redacted]";
+    const failures = (parts: ReturnType<typeof d.parts>) => parts.filter((p) => p.type === "tool_result" && ["ownCall", "childCall"].includes(p.toolUseId)).map((p) => (p as { output: string }).output);
+    expect.soft(failures(d.parts(id)), "failed tool calls").toEqual([said, said]);
 
     const waiting = await login("device");
     expect.soft(await d.request({ type: "models.list", engine: "codex", cwd: d.project }), "crash").toMatchObject({ type: "error" });
@@ -102,6 +111,10 @@ it("no credential reaches a file, a log, a status, a transcript or another page"
     d.close();
     const again = await boot({ root: d.root, env: { FAKE_CODEX_VERSION_ERROR: "", FAKE_CODEX_MCP: JSON.stringify(mcp) } });
     await again.request({ type: "session.subscribe", sessionId: id, sinceSeq: 0 });
+    expect.soft(failures(again.parts(id)), "failed tool calls after a restart").toEqual([said, said]);
+    const fork = (await again.request({ type: "session.fork", sessionId: id })).result.session.id as string;
+    await again.request({ type: "session.subscribe", sessionId: fork, sinceSeq: 0 });
+    expect.soft(failures(again.parts(fork)), "failed tool calls in a fork").toEqual([said, said]);
 
     const own = new Set([browser.loginId, device.loginId, waiting.loginId]);
     const places: Record<string, string> = {
@@ -132,6 +145,7 @@ it.each([
   ["user info of an address", `https://alice:${REFRESH}@api.example.com/v1`],
   ["a code in JSON", `{"user_code":"${REFRESH}","device_auth_id": "${REFRESH}"}`],
   ["a code by its name", `user_code: ${REFRESH}, device_code=${REFRESH} device_auth_id: Some("${REFRESH}")`],
+  ["a value of the wrong type in config.toml", `invalid type: string "X-Key: ${REFRESH} \\"${REFRESH}\\"", expected a map\nin \`mcp_servers.z.http_headers\``],
   ["a key that was shortened", "Incorrect API key provided: sk-proj-canary***wxyz"],
 ])("the redaction finds %s", (_name, text) => {
   expect(createCodexRedact().text(text)).not.toMatch(/canary/i);

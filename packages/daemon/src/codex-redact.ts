@@ -12,6 +12,8 @@ const RULES: [RegExp, string][] = [
   [/\b((?:set-)?cookie|(?:proxy-)?authorization)(\s*[:=]\s*)(?!\[redacted\])[^\r\n]+/gi, `$1$2${MARK}`],
   // The codes of a sign-in, before Codex has told them: `user_code: ABCD-1234`, `user_code: Some("…")`.
   [/\b((?:user|device)_?-?(?:code|auth_?-?id)\s*[:=]\s*(?:Some\()?)(?!["']?\[redacted\])["']?[^\s"',;)}]+["']?/gi, `$1${MARK}`],
+  // A value of the wrong type in a configuration file: `invalid type: string "…", expected a map`.
+  [/\b(invalid (?:type|value): string )\\{0,8}"(?:\\.|[^"\\])*"?/gi, `$1"${MARK}"`],
   // A key that its provider already shortened (`sk-abc***xyz`).
   [/\bsk-[\w*-]{8,}/g, MARK],
   // Query and fragment of an address.

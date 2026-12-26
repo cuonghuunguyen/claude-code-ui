@@ -1,8 +1,10 @@
 // The MCP servers and Skills dialogs of a Codex session (docs/spec.md "Config dialogs"). Codex reads and writes its own files; claude-ui writes only the user configuration.
 // `config/read` answers with env values and headers in clear text: rows are built field by field, and no answer or parameter of these requests goes into a text or a log.
+import { isDeepStrictEqual } from "node:util";
 import type { ConfigCapabilities, ConfigKind, McpAddConfig, McpAuthResult, McpListResult, McpServerInfo, SkillRow, SkillsResult, SkillsSetStateResult } from "@claude-ui/protocol";
 import { isPage } from "./codex-account.ts";
 import { createCodexRedact } from "./codex-redact.ts";
+import { LONG, secretsOf } from "./codex-secrets.ts";
 import { CodexError, type CodexServer } from "./codex-server.ts";
 import { mcpAddArgs } from "./config.ts";
 import { EngineError, type EngineConfig } from "./engine-catalogue.ts";
@@ -18,6 +20,7 @@ export const CODEX_CONFIG: ConfigCapabilities = {
   skillStates: ["on", "off"],
   plugins: false,
   mcpListStarts: true,
+  mcpAuthKnown: true,
   texts: { skillPrefix: "$" },
   gaps: { mcpClearAuth: NO_CLEAR, mcpReadOnly: USER_ONLY, skillTokens: "Codex reports no token count per skill." },
 };
@@ -33,10 +36,11 @@ const SIGN_IN_MS = 5 * 60_000;
 /** Codex can repeat a value in a late line of its log. */
 const FORGET_MS = 60_000;
 const ERROR_MAX = 200;
-const SECRET_NAME = /token|secret|passw|key|auth|cookie|credential/i;
-const PLAIN_HEADER = /^(accept|content-type|user-agent)/i;
-/** A shorter value is hidden as a whole word only: it can be a part of an ordinary one. */
-const LONG = 8;
+/** A name that a shell takes as one word: the others are in no command to copy. */
+const SAFE_NAME = /^[\w@:.][\w@:./-]*$/;
+/** So often a write is tried while other programs write too. */
+const TRIES = 3;
+const STALE = /modified since last read/i;
 const NEEDS_LOGIN = /not logged in|auth(?:entication|orization)? required/i;
 /** The Rust type of the connection in a start error: longer than the reason after it. */
 const TRANSPORT = /Send message error Transport \[[^\]]*\] error: /g;
@@ -44,7 +48,6 @@ const SCOPES: Record<string, string> = { repo: "project", system: "built-in" };
 
 const fail = (code: string, message: string) => new EngineError(code, message);
 const bad = (message: string) => fail("bad_request", message);
-const strings = (v: unknown): string[] => (v && typeof v === "object" ? Object.values(v).filter((x) => typeof x === "string") : []);
 const keyPath = (name: string, key?: string) => `mcp_servers.${JSON.stringify(name)}${key ? `.${key}` : ""}`;
 
 /** An address for the page: each value of its query and its user info is `***`. None when it is no address: its parts are not known. */
@@ -58,61 +61,30 @@ function publicUrl(url: unknown): string | undefined {
   return u.href;
 }
 
-/** Each value of a server's entry that can be a credential. `sure`: by its place or name, so it is hidden in every text of Codex, not only in the error of this server. */
-export function secretsOf(entry: Json, env: NodeJS.ProcessEnv = {}): { sure: string[]; all: string[] } {
-  const sure = [...strings(entry.env_http_headers), ...strings([entry.bearer_token_env_var])].map((name) => env[name] ?? "");
-  const other: string[] = [];
-  for (const [name, value] of Object.entries(entry.http_headers ?? {})) if (typeof value === "string") (PLAIN_HEADER.test(name) ? other : sure).push(value);
-  const sort = (name: string, value: unknown) => typeof value === "string" && (SECRET_NAME.test(name) ? sure : other).push(value);
-  for (const [name, value] of Object.entries(entry.env ?? {})) sort(name, value);
-  for (const v of Array.isArray(entry.env_vars) ? entry.env_vars : []) sort(String(v?.name ?? v), env[String(v?.name ?? v)]);
-  const args: unknown[] = Array.isArray(entry.args) ? entry.args : [];
-  args.forEach((a, i) => {
-    if (typeof a !== "string") return;
-    const [, flag, value] = /^(-[\w-]*)(?:=(.*))?$/s.exec(a) ?? [];
-    if (flag === undefined) sort(/^-[\w-]+$/.exec(String(args[i - 1]))?.[0] ?? "", a);
-    else if (value) sort(flag, value);
-  });
-  if (typeof entry.url === "string" && URL.canParse(entry.url)) {
-    const u = new URL(entry.url);
-    const query = u.search.slice(1).split("&").map((p) => p.slice(p.indexOf("=") + 1));
-    sure.push(...[u.username, u.password, ...query].flatMap((v) => [v, plain(v)]));
-  }
-  // `Bearer <token>`: a text can repeat the token alone.
-  const parts = (v: string) => [v, ...v.split(/[\s,;]+/).filter((p) => p.length >= LONG)];
-  return { sure: sure.flatMap(parts).filter((v) => v.length >= LONG), all: [...sure, ...other].flatMap(parts).filter(Boolean) };
-}
-function plain(v: string) {
-  try {
-    return decodeURIComponent(v);
-  } catch {
-    return v;
-  }
-}
-
 /** The credentials of the last read configuration of each folder; the functions forget them. */
-const known = new WeakMap<CodexServer, Map<string, (() => void)[]>>();
+const learned = new WeakMap<CodexServer, Map<string, (() => void)[]>>();
 /** No text of Codex repeats a credential of the MCP servers of `cwd` from now on. `servers`: `mcp_servers` of a `config/read`. */
 export function learnSecrets(server: CodexServer, cwd: string, servers: Record<string, Json> | null | undefined): void {
   if (!servers) return;
-  const folders = known.get(server) ?? new Map<string, (() => void)[]>();
-  known.set(server, folders);
+  const folders = learned.get(server) ?? new Map<string, (() => void)[]>();
+  learned.set(server, folders);
   const old = folders.get(cwd) ?? [];
-  folders.set(cwd, Object.values(servers).flatMap((s) => secretsOf(s, server.env()).sure).map((v) => server.redact.add(v)));
+  folders.set(cwd, Object.values(servers).flatMap((s) => secretsOf(s, server.env()).everywhere).map((v) => server.redact.add(v)));
   for (const forget of old) forget();
 }
 
 /** A text about a server without any value of its entry. */
-function hide(text: string, { all }: { all: string[] }): string {
+function hide(text: string, { own }: { own: string[] }): string {
   const redact = createCodexRedact();
-  for (const v of all) if (v.length >= LONG) redact.add(v);
-  const short = all.filter((v) => v.length < LONG).map((v) => v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  for (const v of own) if (v.length >= LONG) redact.add(v);
+  const short = own.filter((v) => v.length < LONG).map((v) => v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
   const out = redact.text(text);
   return short.length ? out.replace(new RegExp(`(?<!\\w)(?:${short.join("|")})(?!\\w)`, "g"), "[redacted]") : out;
 }
 
-/** Header lines "Name: value" and env lines "KEY=value" of the add form as Codex takes them. */
-const pairs = (lines: string[], sep: string) => Object.fromEntries(lines.map((l) => [l.slice(0, l.indexOf(sep)).trim(), l.slice(l.indexOf(sep) + 1).trim()]));
+/** Header lines "Name: value" and env lines "KEY=value" of the add form as Codex takes them. A space at the end of an environment value belongs to it. */
+const pairs = (lines: string[], sep: string) => Object.fromEntries(lines.map((l) => [l.slice(0, l.indexOf(sep)).trim(), l.slice(l.indexOf(sep) + 1)]));
+const headersOf = (lines: string[]) => Object.fromEntries(Object.entries(pairs(lines, ":")).map(([name, value]) => [name, value.trim()]));
 
 export type CodexConfigContext = {
   /** The configuration changed: the dialogs of `cwd` ask again. */
@@ -177,7 +149,9 @@ export function createCodexConfig(server: CodexServer, ctx: CodexConfigContext):
     };
     const taken = new Set([...Object.keys(servers), ...layers.flatMap((l) => Object.keys(l.config?.mcp_servers ?? {}))]);
     learnSecrets(server, cwd, servers);
-    return { servers, scopeOf, taken };
+    // Of the file that is written: a profile has its own.
+    const version = layers.find((l) => l.name?.type === "user" && !l.name.profile)?.version as string | undefined;
+    return { servers, scopeOf, taken, version };
   }
 
   async function ask(threadId: string): Promise<Json[]> {
@@ -240,19 +214,46 @@ export function createCodexConfig(server: CodexServer, ctx: CodexConfigContext):
     return { servers: names.map((name) => rowOf(name, servers[name], servers[name] ? scopeOf(name) : "dynamic", byName.get(name), !rows)) };
   }
 
-  async function write(name: string, key: string | undefined, value: unknown) {
-    const r = await call("config/batchWrite", { edits: [{ keyPath: keyPath(name, key), value, mergeStrategy: "replace" }], reloadUserConfig: true });
-    signInErrors.delete(name);
-    reads.clear();
-    tell("mcp");
-    if (r?.status === "okOverridden") throw fail("config_overridden", `Saved, but another configuration of Codex has priority: ${firstLine(server.redact.text(String(r.overriddenMetadata?.message ?? "")))}`);
+  type Configured = Awaited<ReturnType<typeof configured>>;
+  /** One write of a page after the other. */
+  let writing: Promise<unknown> = Promise.resolve();
+  /** `check` throws when the write must not be. Codex refuses it when the file is another one than the one that was checked: another program can write between the two. */
+  function write(cwd: string, name: string, key: string | undefined, value: unknown, check: (now: Configured) => void): Promise<void> {
+    const run = async () => {
+      let r: Json | undefined;
+      for (let n = 1; !r; n++) {
+        const now = await configured(cwd);
+        check(now);
+        r = await call("config/batchWrite", { edits: [{ keyPath: keyPath(name, key), value, mergeStrategy: "replace" }], ...(now.version && { expectedVersion: now.version }), reloadUserConfig: true }).catch((err: Error) => {
+          if (n < TRIES && STALE.test(err.message)) return undefined;
+          throw err;
+        });
+      }
+      signInErrors.delete(name);
+      reads.clear();
+      tell("mcp");
+      if (r.status === "okOverridden") throw fail("config_overridden", `Saved, but another configuration of Codex has priority: ${firstLine(server.redact.text(String(r.overriddenMetadata?.message ?? "")))}`);
+    };
+    const done = writing.then(run);
+    writing = done.catch(() => {});
+    return done;
   }
-  /** Only the user configuration can be written; an entry for a server of another file breaks the whole configuration. */
-  async function own(cwd: string, name: unknown): Promise<string> {
-    const { servers, scopeOf } = await configured(cwd);
+  const known = ({ servers }: Configured, name: unknown): string => {
     if (typeof name !== "string" || !Object.hasOwn(servers, name)) throw fail("not_found", "Codex has no such MCP server.");
-    if (scopeOf(name) !== "user") throw fail("config_unsupported", USER_ONLY);
     return name;
+  };
+  /** Only the user configuration can be written; an entry for a server of another file breaks the whole configuration. */
+  const own = (now: Configured, name: unknown) => {
+    if (now.scopeOf(known(now, name)) !== "user") throw fail("config_unsupported", USER_ONLY);
+  };
+
+  async function remove(cwd: string, name: string) {
+    let seen: Json | undefined;
+    await write(cwd, name, undefined, null, (now) => {
+      own(now, name);
+      if (seen && !isDeepStrictEqual(seen, now.servers[name])) throw fail("config_changed", `The MCP server ${name} was changed by another program. Look at it before you remove it.`);
+      seen = now.servers[name];
+    });
   }
 
   async function add(cwd: string, name: string, scope: string, config: McpAddConfig) {
@@ -260,16 +261,17 @@ export function createCodexConfig(server: CodexServer, ctx: CodexConfigContext):
     mcpAddArgs(name, scope, config);
     if (config.transport === "sse") throw fail("config_unsupported", "Codex has no SSE transport. Use HTTP.");
     if (config.transport === "http" && !(URL.canParse(config.url) && /^https?:$/.test(new URL(config.url).protocol))) throw bad("Enter a URL that starts with https:// or http://.");
-    // Also in a file that is not trusted yet: two entries of one name can make the configuration invalid, and then no session of the folder starts.
-    if ((await configured(cwd)).taken.has(name)) throw fail("already_exists", `Codex has an MCP server named ${name} already.`);
     const entry =
       config.transport === "stdio"
         ? { command: config.command, args: config.args, ...(config.env.length && { env: pairs(config.env, "=") }) }
-        : { url: config.url, ...(config.headers.length && { http_headers: pairs(config.headers, ":") }) };
+        : { url: config.url, ...(config.headers.length && { http_headers: headersOf(config.headers) }) };
     const secrets = secretsOf(entry);
-    const done = secret(secrets.all.filter((v) => v.length >= LONG));
+    const done = secret(secrets.everywhere);
     try {
-      await write(name, undefined, entry);
+      await write(cwd, name, undefined, entry, ({ taken }) => {
+        // Also in a file that is not trusted yet: two entries of one name can make the configuration invalid, and then no session of the folder starts.
+        if (taken.has(name)) throw fail("already_exists", `Codex has an MCP server named ${name} already.`);
+      });
     } catch (err) {
       // Codex can repeat a value in its refusal.
       throw err instanceof EngineError ? fail(err.code, hide(err.message, secrets)) : err;
@@ -278,12 +280,12 @@ export function createCodexConfig(server: CodexServer, ctx: CodexConfigContext):
     }
   }
 
-  async function signIn(cwd: string, name: string, threadId: string, local: boolean): Promise<McpAuthResult> {
-    const { servers, scopeOf } = await configured(cwd);
-    if (!Object.hasOwn(servers, name)) throw fail("not_found", "Codex has no such MCP server.");
-    if (!local) throw fail("config_unsupported", `Sign in on the computer that runs Codex: codex mcp login ${name}`);
+  async function signIn(cwd: string, name: string, threadId: string, here: boolean): Promise<McpAuthResult> {
+    const now = await configured(cwd);
+    known(now, name);
+    if (!here) throw fail("config_unsupported", `Sign in on the computer that runs Codex${SAFE_NAME.test(name) ? `: codex mcp login ${name}` : ", with codex mcp login."}`);
     signInErrors.delete(name);
-    const r = await call("mcpServer/oauth/login", { name, ...(threadId && scopeOf(name) === "project" && { threadId }) });
+    const r = await call("mcpServer/oauth/login", { name, ...(threadId && now.scopeOf(name) === "project" && { threadId }) });
     const url = r?.authorizationUrl;
     if (!isPage(url)) throw fail("codex_login_failed", "Codex gave no usable sign-in address.");
     const done = secret([url]);
@@ -313,15 +315,15 @@ export function createCodexConfig(server: CodexServer, ctx: CodexConfigContext):
   }
 
   return {
-    learn: async (cwd) => void (known.get(server)?.has(cwd) || (await configured(cwd).catch(() => {}))),
-    async mcp(msg, cwd, { local }) {
+    learn: async (cwd) => void (learned.get(server)?.has(cwd) || (await configured(cwd).catch(() => {}))),
+    async mcp(msg, cwd, { local, page = local }) {
       shown.add(cwd);
       const threadId = "sessionId" in msg && typeof msg.sessionId === "string" && ctx.runsIn(msg.sessionId, cwd) ? msg.sessionId : "";
       switch (msg.type) {
         case "mcp.list":
           return list(cwd, threadId);
         case "mcp.toggle":
-          await write(await own(cwd, msg.name), "enabled", msg.enabled === true);
+          await write(cwd, msg.name, "enabled", msg.enabled === true, (now) => own(now, msg.name));
           return list(cwd, threadId);
         case "mcp.reconnect":
           await call("config/mcpServer/reload", {});
@@ -331,10 +333,10 @@ export function createCodexConfig(server: CodexServer, ctx: CodexConfigContext):
           await add(cwd, msg.name, msg.scope, msg.config);
           return {};
         case "mcp.remove":
-          await write(await own(cwd, msg.name), undefined, null);
+          await remove(cwd, msg.name);
           return {};
         case "mcp.authenticate":
-          return signIn(cwd, msg.name, threadId, local);
+          return signIn(cwd, msg.name, threadId, page);
         case "mcp.clearAuth":
           throw fail("config_unsupported", NO_CLEAR);
         case "mcp.oauthCallback":

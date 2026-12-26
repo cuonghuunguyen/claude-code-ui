@@ -53,6 +53,8 @@ export type ConfigCapabilities = {
   plugins?: false;
   /** `mcp.list` starts the servers: only the dialog asks for it. */
   mcpListStarts?: true;
+  /** A missing sign-in always has the status `needs-auth`: a server that failed offers none. */
+  mcpAuthKnown?: true;
   /**
    * Texts and signs of the Engine in the dialogs. Absent = OpenCode, whose texts the web has, translated (also an older daemon or Side). Present: every other text is neutral,
    * and without `signInCallback` no redirect address is asked for.

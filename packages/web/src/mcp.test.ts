@@ -1,6 +1,6 @@
 // @module-tag user-visible
 import { describe, expect, it } from "vitest";
-import type { McpServerInfo } from "@claude-ui/protocol";
+import type { ConfigCapabilities, McpServerInfo } from "@claude-ui/protocol";
 import { actionsFor, buildAdd, canRemove, errorLine, groupServers, paletteOrder, removeGap, safeAuthUrl, scopeLabel, statusLabel, type AddForm } from "./mcp.ts";
 
 const s = (name: string, status: string, scope?: string, type = "stdio", extra: Partial<McpServerInfo> = {}): McpServerInfo => ({ name, status, scope, config: { type }, ...extra });
@@ -34,6 +34,10 @@ describe("MCP servers dialog logic", () => {
     expect(actionsFor(s("x", "failed", "user", "http"))).toEqual(["authenticate", "reconnect", "disable"]);
     expect(actionsFor(s("x", "failed", "project", "stdio"))).toEqual(["reconnect", "disable"]);
     expect(actionsFor(s("x", "failed", "user", "http"), true)).toEqual([]);
+    // Codex says of each server whether a sign-in is missing: one that is unreachable offers none.
+    const known: ConfigCapabilities = { mcpScopes: ["user"], mcpTransports: ["stdio", "http"], skillStates: [], mcpAuthKnown: true, gaps: {} };
+    expect(actionsFor(s("x", "failed", "user", "http"), false, known)).toEqual(["reconnect", "disable"]);
+    expect(actionsFor(s("x", "needs-auth", "user", "http"), false, known)).toEqual(["authenticate", "disable"]);
     expect(actionsFor(s("x", "disabled", "user"))).toEqual(["enable"]);
     expect(actionsFor(s("x", "pending", "user"))).toEqual(["disable"]);
     expect(actionsFor(s("x", "pending", "user"), true)).toEqual([]);

@@ -79,7 +79,13 @@ function fileCall(change: Json): { tool: string; input: Json; done: string } {
   return { tool: "Edit", input: { file_path: moved ?? path, ...toEdit(change.diff) }, done: moved ? `Moved ${path} to ${moved}` : `Updated ${path}` };
 }
 
-const failureOf = (item: Json) => item.error?.message ?? item.error ?? "The call failed.";
+const failureOf = (item: Json): string => {
+  const text = item.error?.message ?? item.error ?? "The call failed.";
+  return typeof text === "string" ? text : JSON.stringify(text);
+};
+/** `v` with each string of it through `f`. */
+const deep = (v: unknown, f: (s: string) => string): unknown =>
+  typeof v === "string" ? f(v) : Array.isArray(v) ? v.map((x) => deep(x, f)) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, deep(x, f)])) : v;
 
 /** The row of an item about a subagent. */
 export type AgentRow = { tool: string; input: Json };
@@ -89,8 +95,14 @@ export const SUBAGENT_ITEMS = new Set(["collabAgentToolCall", "subAgentActivity"
 const stamp = (turn: Json) => `${turn.id}:${turn.status}:${turn.items?.length}`;
 
 export class CodexMapper {
-  /** `onAgent`: shows an item about a subagent itself (codex-agents.ts), or gives its row. Without it: the row `Agent`. */
-  constructor(private readonly onAgent?: (item: Json, completed: boolean) => Part[] | AgentRow | undefined) {}
+  /**
+   * `redact`: for what Codex itself says about a failed call; not for the output of a tool, nor for what the model wrote.
+   * `onAgent`: shows an item about a subagent itself (codex-agents.ts), or gives its row. Without it: the row `Agent`.
+   */
+  constructor(
+    private readonly redact: (text: string) => string,
+    private readonly onAgent?: (item: Json, completed: boolean) => Part[] | AgentRow | undefined,
+  ) {}
 
   /** Prompts sent here: their `user_text` is shown already. */
   readonly own = new Set<string>();
@@ -344,7 +356,7 @@ export class CodexMapper {
         });
         break;
       case "mcpToolCall":
-        calls = [{ id, tool: `mcp__${item.server}__${item.tool}`, input: item.arguments ?? {}, result: item.result ? (item.result.content ?? []).map((c: Json) => c.text ?? JSON.stringify(c)).join("\n") : failureOf(item) }];
+        calls = [{ id, tool: `mcp__${item.server}__${item.tool}`, input: item.arguments ?? {}, result: item.result ? (item.result.content ?? []).map((c: Json) => c.text ?? JSON.stringify(c)).join("\n") : this.redact(failureOf(item)) }];
         break;
       case "dynamicToolCall":
         calls = [{ id, tool: toolName(item.namespace, item.tool), input: item.arguments ?? {}, result: this.answers.get(id) ?? (item.contentItems ?? []).map((c: Json) => c.text ?? JSON.stringify(c)).join("\n") }];
@@ -358,6 +370,8 @@ export class CodexMapper {
       default: {
         // An item this version does not know is shown, never dropped.
         const { id: _, type, status: __, startedAtMs: ___, completedAtMs: ____, ...rest } = item;
+        // The errors of its subagents stand in `agentsStates`.
+        for (const key of ["error", "agentsStates"]) if (rest[key]) rest[key] = deep(rest[key], this.redact);
         calls = [{ id, tool: agent?.tool ?? (SUBAGENT_ITEMS.has(type) ? "Agent" : String(type)), input: agent?.input ?? rest, result: "" }];
       }
     }

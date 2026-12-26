@@ -1,6 +1,6 @@
 <script lang="ts">
   import { focusOnMount } from "@/lib/focus-on-mount";
-  import { untrack } from "svelte";
+  import { tick, untrack } from "svelte";
   import type { ConfigCapabilities, ConfigScope, McpAddConfig } from "@claude-ui/protocol";
   import { cn } from "@web/lib/utils";
   import { actionError, buildAdd, projectScopeWarning, SCOPES, TRANSPORTS, type AddForm } from "@web/mcp.ts";
@@ -29,16 +29,23 @@
   let scope = $state<ConfigScope>(untrack(() => scopes[0]?.value) ?? "local");
   let busy = $state(false);
   let error = $state<string>();
-  const submit = async () => {
+  let banner = $state<HTMLElement>();
+  /** The form can be longer than the dialog: its button is then far below the error. */
+  const fail = async (text: string) => {
+    error = text;
+    await tick();
+    banner?.scrollIntoView?.({ block: "nearest" });
+  };
+  const submit = async (): Promise<void> => {
     const r = buildAdd(form);
-    if ("error" in r) return (error = r.error);
+    if ("error" in r) return fail(r.error);
     error = undefined;
     busy = true;
     onBusy(true);
     try {
       await onSubmit(r.name, scope, r.config);
     } catch (e) {
-      error = (e as Error).message || actionError("add");
+      await fail((e as Error).message || actionError("add"));
     } finally {
       busy = false;
       onBusy(false);
@@ -73,7 +80,7 @@
     {t("session.mcpDialog.back")}
   </Button>
   <h3 class="font-medium text-[15px]">{t("session.mcpDialog.addTitle")}</h3>
-  {#if error}<Banner kind="error">{error}</Banner>{/if}
+  {#if error}<div bind:this={banner}><Banner kind="error">{error}</Banner></div>{/if}
   <div class={field}>
     <label class={label} for="mcp-add-name">
       {t("session.mcpDialog.name")}

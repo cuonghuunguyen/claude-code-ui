@@ -1,7 +1,10 @@
 // @module-tag user-visible
 // The MCP servers and Skills dialogs of a Codex session (docs/spec.md "Config dialogs"), against the fake `codex`. No sign-in of a real one is ever run.
-import { expect, it } from "vitest";
-import { boot, OTHER_HOST, until } from "./codex-boot.ts";
+import { expect, it, vi } from "vitest";
+import { createConfigArea } from "../src/area-config.ts";
+import { createCodexConfig } from "../src/codex-config.ts";
+import { createCodexRedact } from "../src/codex-redact.ts";
+import { boot, OTHER_HOST, script, until } from "./codex-boot.ts";
 
 type Daemon = Awaited<ReturnType<typeof boot>>;
 // Codex sends the tools in another order each time.
@@ -40,6 +43,22 @@ it("lists the servers with their status, where they are defined and their tools"
   expect((await servers(d, { sessionId: id })).find((s) => s.name === "ours")).toMatchObject({ status: "connected" });
 });
 
+it("a fork and an Aside have the dialogs of their session", async () => {
+  const d = await on({ user: { good: { command: "node" } }, project: { ours: { command: "node" } } }, { FAKE_CODEX_SCRIPT: script([]) });
+  const id = await d.session();
+  await d.prompt(id);
+  await d.idle(id);
+  const fork = (await d.request({ type: "session.fork", sessionId: id })).result.session.id as string;
+  const aside = (await d.request({ type: "aside.open", sessionId: id, text: "why?" })).result.session.id as string;
+  for (const sessionId of [fork, aside]) {
+    // Without `engine`: the session tells it.
+    const r = await d.request({ type: "mcp.list", cwd: d.project, sessionId });
+    expect(r.result.servers).toMatchObject([{ name: "good", status: "connected" }, { name: "ours", status: "connected" }]);
+    expect(d.sent("mcpServerStatus/list").at(-1)).toEqual({ threadId: sessionId });
+    expect(await d.request({ type: "skills.list", cwd: d.project, sessionId })).toMatchObject({ type: "reply" });
+  }
+});
+
 it("only a server of the user configuration can be changed", async () => {
   const d = await on({ project: { ours: { command: "node" } }, user: {} });
   for (const msg of [{ type: "mcp.remove", name: "ours", scope: "project" }, { type: "mcp.remove", name: "ours", scope: "user" }, { type: "mcp.toggle", name: "ours", enabled: false }, { ...stdio("mine"), scope: "project" }])
@@ -52,7 +71,7 @@ it("adds a server to the user configuration and tells the other projects", async
   await servers(d, { cwd: d.other });
   expect(await ask(d, stdio("one"))).toMatchObject({ type: "reply" });
   expect(await ask(d, { type: "mcp.add", name: "two", scope: "user", config: { transport: "http", url: "https://example.com/mcp", headers: ["Authorization: Bearer abc"] } })).toMatchObject({ type: "reply" });
-  const edit = (keyPath: string, value: unknown) => ({ edits: [{ keyPath, value, mergeStrategy: "replace" }], reloadUserConfig: true });
+  const edit = (keyPath: string, value: unknown) => ({ edits: [{ keyPath, value, mergeStrategy: "replace" }], expectedVersion: expect.any(String), reloadUserConfig: true });
   expect(d.sent("config/batchWrite")).toEqual([
     edit('mcp_servers."one"', { command: "npx", args: ["-y", "pkg"], env: { K: "v" } }),
     edit('mcp_servers."two"', { url: "https://example.com/mcp", http_headers: { Authorization: "Bearer abc" } }),
@@ -87,6 +106,27 @@ it("switches, reconnects and removes a server, also one with a dot in its name",
   expect(await ask(d, { type: "mcp.remove", name: "a.b", scope: "user" })).toMatchObject({ type: "reply" });
   expect((await servers(d)).map((s) => s.name)).toEqual(["keep"]);
   expect(await ask(d, { type: "mcp.remove", name: "a.b", scope: "user" })).toMatchObject({ type: "error", code: "not_found" });
+});
+
+it("two pages add one name at the same time: one gets it, the other is told", async () => {
+  const d = await on();
+  const both = await Promise.all([ask(d, stdio("same", { command: "first" })), ask(d, stdio("same", { command: "second" }))]);
+  expect(both.map((r) => r.code ?? r.type).sort()).toEqual(["already_exists", "reply"]);
+  expect(await servers(d)).toMatchObject([{ name: "same", config: { command: "first" } }]);
+});
+
+it.each([
+  ["an add does not replace a server of that name", stdio("x"), {}, { x: { command: "cli" } }, "already_exists", ["cli"]],
+  ["an add keeps a server of another name", stdio("x"), {}, { y: { command: "cli" } }, undefined, ["cli", "npx"]],
+  ["a switch keeps the new entry", { type: "mcp.toggle", name: "x", enabled: false }, { x: { command: "old" } }, { x: { command: "cli" } }, undefined, ["cli"]],
+  ["a switch does not bring a removed server back", { type: "mcp.toggle", name: "x", enabled: false }, { x: { command: "old" } }, { x: null }, "not_found", []],
+  ["a removal does not take a server that was changed", { type: "mcp.remove", name: "x", scope: "user" }, { x: { command: "old" } }, { x: { command: "cli" } }, "config_changed", ["cli"]],
+  ["a removal keeps the other servers", { type: "mcp.remove", name: "x", scope: "user" }, { x: { command: "old" } }, { y: { command: "cli" } }, undefined, ["cli"]],
+])("another program writes between the check and the write: %s", async (_name, msg, user, cli, code, commands) => {
+  const d = await on({ user, cli: [cli] });
+  const r = await ask(d, msg);
+  expect(r.type === "error" ? r.code : undefined).toBe(code);
+  expect((await servers(d)).map((s) => s.config.command)).toEqual(commands);
 });
 
 it("says when another configuration beats the switch", async () => {
@@ -132,6 +172,32 @@ it("a sign-in needs a browser on the same computer and a safe page; the rest of 
   expect(d.sent("mcpServer/oauth/login")).toEqual([]);
   expect(await ask(d, { type: "mcp.authenticate", name: "web" })).toMatchObject({ type: "error", message: "Codex gave no usable sign-in address." });
   for (const msg of [{ type: "mcp.clearAuth", name: "web" }, { type: "mcp.oauthCallback", name: "web", callbackUrl: "http://127.0.0.1/?code=1" }]) expect(await ask(d, msg)).toMatchObject({ type: "error", code: "config_unsupported" });
+});
+
+it("a sign-in is refused for the Hub of a WSL Side: the page would open on the computer of the Hub", async () => {
+  const mcp = vi.fn(async () => ({}));
+  const at = process.cwd();
+  const ctx = { allowed: () => at, missingInRoots: () => false, sessions: new Map(), catalogues: { byName: () => ({ config: { mcp } }) } };
+  for (const fromHub of [false, true]) await createConfigArea(ctx as never, { sameHost: true, fromHub }).handlers["mcp.authenticate"]({ type: "mcp.authenticate", cwd: at, engine: "codex", name: "web" } as never, { reply: () => {}, fail: () => {} } as never);
+  // OpenCode takes a request of the Hub as local (it has a paste field too).
+  expect(mcp.mock.calls.map((c: unknown[]) => c[2])).toEqual([{ local: true, page: true }, { local: true, page: false }]);
+  const request = vi.fn(async () => ({ config: { mcp_servers: { web: { url: "https://example.com/mcp" } } }, layers: [] }));
+  const server = { request, onGlobal: () => {}, onEnd: () => {}, env: () => ({}), redact: createCodexRedact() };
+  const config = createCodexConfig(server as never, { changed: () => {}, runsIn: () => false });
+  await expect(config.mcp({ type: "mcp.authenticate", cwd: at, name: "web" } as never, at, { local: true, page: false })).rejects.toMatchObject({ message: "Sign in on the computer that runs Codex: codex mcp login web" });
+  expect(request).toHaveBeenCalledTimes(1);
+});
+
+it("a sign-in elsewhere names no command for a name that a shell reads otherwise", async () => {
+  const d = await on({ user: { "x;touch y": { url: "https://example.com/mcp" } } });
+  const phone = await d.connect(OTHER_HOST);
+  expect(await phone.request({ type: "mcp.authenticate", cwd: d.project, engine: "codex", name: "x;touch y" })).toMatchObject({ type: "error", message: "Sign in on the computer that runs Codex, with codex mcp login." });
+});
+
+it("writes an environment value as it was sent", async () => {
+  const d = await on();
+  await ask(d, stdio("one", { env: ["S=  sp  "] }));
+  expect(d.sent("config/batchWrite")[0].edits[0].value.env).toEqual({ S: "  sp  " });
 });
 
 const SKILLS = [

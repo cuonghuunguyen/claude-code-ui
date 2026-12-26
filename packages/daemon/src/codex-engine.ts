@@ -229,7 +229,7 @@ export const promptsOf = (turn: Json): string[] => (turn.items ?? []).filter((i:
 
 class CodexSession implements EngineSession, ThreadHandler {
   staleLogin = false;
-  private readonly agents = new CodexAgents();
+  private readonly agents: CodexAgents;
   private readonly own: Runner;
   /** Running command of the own thread → the mode its turn started in. */
   private readonly started = new Map<string, PermissionMode>();
@@ -300,6 +300,7 @@ class CodexSession implements EngineSession, ThreadHandler {
     private readonly records?: ChildRecords,
     private readonly login?: SessionLogin,
   ) {
+    this.agents = new CodexAgents((text) => server.redact.text(text));
     this.mapper = this.agents.mapper(session.id);
     this.own = { mapper: this.mapper };
     this.loaded = !restored;

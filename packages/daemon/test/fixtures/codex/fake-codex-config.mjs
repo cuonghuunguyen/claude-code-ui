@@ -2,7 +2,7 @@
 // the sign-in follows the schema only: it was never run.
 // FAKE_CODEX_MCP: JSON {user, project, untrusted, system: {name: entry of config.toml}, status: {name: {toolsError, authStatus, tools, plugin}}, ms: how long each list takes (a list of
 // numbers: one per list, the last one for all after it), refuse: the error of each write ("{VALUES}" = the JSON of the value), overridden: the message of each write that another layer beats,
-// login: {url, error, ms}}. `status` of a server without an entry: a plugin's. FAKE_CODEX_SKILLS: JSON [{name, path, scope, enabled, description, pluginId}], FAKE_CODEX_SKILL_ERRORS: JSON [{path, message}].
+// login: {url, error, ms}, cli: [{name: entry or null}]: what another program changes right before each write}. `status` of a server without an entry: a plugin's. FAKE_CODEX_SKILLS: JSON [{name, path, scope, enabled, description, pluginId}], FAKE_CODEX_SKILL_ERRORS: JSON [{path, message}].
 const parse = (text, fallback) => (text ? JSON.parse(text) : fallback);
 
 /** `mcp_servers."a.b".enabled` as its parts. */
@@ -12,12 +12,15 @@ export function createConfig({ env, send }) {
   const mcp = { user: {}, project: {}, untrusted: {}, system: {}, status: {}, ...parse(env.FAKE_CODEX_MCP, {}) };
   const skills = parse(env.FAKE_CODEX_SKILLS, []);
   const waits = [mcp.ms ?? 0].flat();
+  /** As the real one: a write that names an older version is refused. */
+  let version = 0;
+  const change = (name, entry) => (version++, entry === null ? delete mcp.user[name] : (mcp.user[name] = entry));
   const merged = (withProject) => {
     const all = {};
     for (const layer of [mcp.system, mcp.user, ...(withProject ? [mcp.project] : [])]) for (const [name, entry] of Object.entries(layer)) all[name] = { ...all[name], ...entry };
     return Object.fromEntries(Object.entries(all).map(([name, e]) => [name, { environment_id: "local", enabled: true, tool_timeout_sec: null, ...e }]));
   };
-  const layer = (name, servers, disabledReason = null) => ({ name, version: "sha256:0", config: Object.keys(servers).length ? { mcp_servers: servers } : {}, disabledReason });
+  const layer = (name, servers, disabledReason = null) => ({ name, version: `sha256:${name.type === "user" ? version : 0}`, config: Object.keys(servers).length ? { mcp_servers: servers } : {}, disabledReason });
 
   /** True when it was one of these requests. */
   return ({ id, method, params }) => {
@@ -65,11 +68,11 @@ export function createConfig({ env, send }) {
         const [{ keyPath, value }] = params.edits;
         if (mcp.refuse) return fail(mcp.refuse.replaceAll("{VALUES}", JSON.stringify(value)));
         const [, name, key] = pathOf(keyPath);
+        for (const [n, entry] of Object.entries(mcp.cli?.shift() ?? {})) change(n, entry);
+        if (params.expectedVersion && params.expectedVersion !== `sha256:${version}`) return fail("Configuration was modified since last read. Fetch latest version and retry.");
         if (key && !mcp.user[name]) return fail(`Invalid configuration: invalid transport\nin \`mcp_servers.${name}\`\n`);
-        if (key) mcp.user[name] = { ...mcp.user[name], [key]: value };
-        else if (value === null) delete mcp.user[name];
-        else mcp.user[name] = value;
-        return reply({ status: mcp.overridden ? "okOverridden" : "ok", version: "sha256:1", filePath: "/home/alice/.codex/config.toml", overriddenMetadata: mcp.overridden ? { message: mcp.overridden, overridingLayer: {}, effectiveValue: null } : null });
+        change(name, key ? { ...mcp.user[name], [key]: value } : value);
+        return reply({ status: mcp.overridden ? "okOverridden" : "ok", version: `sha256:${version}`, filePath: "/home/alice/.codex/config.toml", overriddenMetadata: mcp.overridden ? { message: mcp.overridden, overridingLayer: {}, effectiveValue: null } : null });
       }
       case "config/mcpServer/reload":
         return reply({});

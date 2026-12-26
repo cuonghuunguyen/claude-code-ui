@@ -279,9 +279,14 @@ it("polls every 5 s while a server is connecting", async () => {
 it("add form: validation texts, transports, project scope warning, submit and its banner", async () => {
   const d = await render({ "mcp.add": (m) => ((m as { name: string }).name === "dup" ? Promise.reject(new Error("MCP server dup already exists in local config")) : {}) });
   const id = (x: string) => document.getElementById(x)!;
+  const inView = vi.fn(function (this: HTMLElement) { return trim(this.textContent); });
+  HTMLElement.prototype.scrollIntoView = inView as never;
   await click(q("mcp-add"));
   expect(d.text()).toContain("Add MCP server");
   await click(d.button("Add server"));
+  await click(d.button("Add server"));
+  // The button can be far below the error: each try brings it into view.
+  expect(inView.mock.results.map((r) => r.value)).toEqual(["Enter a server name.", "Enter a server name."]);
   expect(trim(q("banner-error")!.textContent)).toBe("Enter a server name.");
   await typeIn(id("mcp-add-name"), "my tools");
   await click(d.button("Add server"));
@@ -309,6 +314,8 @@ it("add form: validation texts, transports, project scope warning, submit and it
   await typeIn(id("mcp-add-command"), "x");
   await click(d.button("Add server"));
   expect(trim(q("banner-error")!.textContent)).toBe("MCP server dup already exists in local config");
+  expect(inView.mock.results.at(-1)!.value).toBe("MCP server dup already exists in local config");
+  delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView;
 });
 
 it("Esc closes the dialog and returns the focus to the prompt box", async () => {
