@@ -247,13 +247,14 @@ describe("Codex permissions", () => {
         command({ threadId: "00000000-0000-7000-8000-00000000ffff" }),
         { method: "execCommandApproval", params: {} },
         { method: "item/permissions/requestApproval", params: { itemId: "p1" } },
-        { method: "item/tool/call", params: {} },
+        { method: "item/tool/call", params: { threadId: "00000000-0000-7000-8000-00000000ffff" } },
+        { method: "somethingNew", params: {} },
       ]),
     });
     const id = await d.session();
     await d.prompt(id);
     await d.idle(id);
-    expect(d.answers()).toEqual([{ decision: "decline" }, { decision: "denied" }, { permissions: {}, scope: "turn" }, expect.objectContaining({ code: -32601 })]);
+    expect(d.answers()).toEqual([{ decision: "decline" }, { decision: "denied" }, { permissions: {}, scope: "turn" }, expect.objectContaining({ success: false }), expect.objectContaining({ code: -32601 })]);
     expect(d.events(id).filter((p) => p.type === "permission_request")).toEqual([]);
   });
 

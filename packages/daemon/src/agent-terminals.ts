@@ -269,5 +269,5 @@ export function createAgentTerminals(deps: AgentTerminalsDeps): DaemonToolGroup 
     },
   } satisfies DaemonTool<{ terminal: z.ZodString }>;
 
-  return { id: "terminals", enabled: deps.enabled, instructions: INSTRUCTIONS, tools: [list, read, run, open, close], timeoutMs: RUN_WAIT_MAX_MS + 30_000 };
+  return { id: "terminals", enabled: deps.enabled, instructions: INSTRUCTIONS, tools: [list, read, run, open, close], timeoutMs: RUN_WAIT_MAX_MS + 30_000, engines: ["claude", "opencode", "codex"] };
 }

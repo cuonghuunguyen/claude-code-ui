@@ -7,6 +7,7 @@ import type { Session, SessionOpts, SessionSettings } from "./session.ts";
 import type { CodexServer, ThreadHandler } from "./codex-server.ts";
 import { CODEX_MODES, isStricter, policyOf, START_POLICY, THREAD_CONFIG, verdictOf } from "./codex-modes.ts";
 import { CodexMapper, commandText, hunksOf } from "./codex-parts.ts";
+import { ToolCalls } from "./codex-tools.ts";
 
 type Json = Record<string, any>;
 
@@ -137,6 +138,7 @@ class CodexSession implements EngineSession, ThreadHandler {
   private detach?: () => void;
   /** JSON-RPC request id → card id of the requests that wait for the user. */
   private readonly asks = new Map<number | string, string>();
+  private readonly tools: ToolCalls;
   private received = 0;
   private receivedAt = 0;
 
@@ -150,6 +152,14 @@ class CodexSession implements EngineSession, ThreadHandler {
     this.effort = opts.effort ?? "default";
     const wanted = opts.permissionMode ?? "default";
     this.mode = engine.permissionModes({ allowBypass: opts.allowBypass }).includes(wanted) ? wanted : "default";
+    this.tools = new ToolCalls({
+      session,
+      opts,
+      mapper: this.mapper,
+      mode: () => this.mode,
+      turnMode: (turnId) => (turnId && this.turn && !this.turn.bash && !this.turn.stopped && this.turn.id === turnId ? this.turn.mode : undefined),
+      settled: () => this.settled(),
+    });
   }
 
   private get id() {
@@ -294,6 +304,8 @@ class CodexSession implements EngineSession, ThreadHandler {
     this.halted = false;
     this.lastTurnMode = turn.mode;
     this.session.setState("running");
+    // Before the thread counts as live: an event of a worker wakes a live session only when it has the tools.
+    if (!o.bash) this.tools.begin();
     try {
       await this.ensureLoaded();
       if (this.turn !== turn) return;
@@ -383,6 +395,7 @@ class CodexSession implements EngineSession, ThreadHandler {
           // The prompt before, in the turn that this one took for its own: Codex started it late.
           if (turn?.sent && !turn.stopped && this.last?.message && p.item.clientId === this.last.message.id) void this.joinedOld(turn);
         }
+        if (method === "item/completed" && p.item?.type === "dynamicToolCall") this.tools.end(p.item.id);
         const working = this.working();
         this.record(method, p, turn?.mode ?? this.lastTurnMode);
         this.emitAll(this.mapper.event(method, p));
@@ -578,6 +591,7 @@ class CodexSession implements EngineSession, ThreadHandler {
     this.last = turn;
     this.remember(turn);
     clearTimeout(turn.stopTimer);
+    this.tools.endAll();
     this.emitAll(this.mapper.endTurn());
     const lost = this.settleMessages(turn);
     const key = turn.id ?? randomUUID();
@@ -603,6 +617,7 @@ class CodexSession implements EngineSession, ThreadHandler {
   }
 
   ask(method: string, p: Json, reply: (result: unknown) => void, threadId: string, requestId: number | string): boolean {
+    if (method === "item/tool/call") return (this.tools.request(p, threadId, reply), true);
     // A request outside every turn has no mode to judge it by: refused.
     let turnMode = this.turn?.mode ?? this.lastTurnMode;
     if (!turnMode) return false;
@@ -758,7 +773,8 @@ class CodexSession implements EngineSession, ThreadHandler {
       reply: (r: Reply) => {
         this.settled();
         if (!this.asks.delete(requestId)) return;
-        const answers = r.kind === "answer" ? r.answers : {};
+        // A detached question: the model reads that the answer comes later.
+        const answers = r.kind === "answer" ? r.answers : r.kind === "detach" ? Object.fromEntries([...texts.keys()].map((text) => [text, r.message])) : {};
         reply({ answers: Object.fromEntries(Object.entries(answers).flatMap(([text, answer]) => (texts.has(text) ? [[texts.get(text)!, { answers: [answer] }]] : []))) });
       },
     });
@@ -791,6 +807,7 @@ class CodexSession implements EngineSession, ThreadHandler {
       if (!isStricter(this.mode, turn.mode)) for (const m of this.waiting.splice(0)) this.joining.set(m.id, m);
       turn.stopped = true;
     }
+    this.tools.endAll();
     // First: a request answered after the turn ended is not sent. A child's can wait while no turn runs.
     this.session.interruptPending();
     const working = this.working();

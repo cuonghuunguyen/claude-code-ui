@@ -136,7 +136,9 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
             ? { decision: "denied" }
             : method === "item/permissions/requestApproval"
               ? { permissions: {}, scope: "turn" }
-              : undefined;
+              : method === "item/tool/call"
+                ? { contentItems: [{ type: "inputText", text: "The tools of claude-ui are for the main thread of an open session only." }], success: false }
+                : undefined;
     send(p, result ? { id, result } : { id, error: { code: -32601, message: "Not supported by this version of claude-ui" } });
   }
 

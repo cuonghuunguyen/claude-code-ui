@@ -8,6 +8,9 @@ export const DAEMON_SERVER = "claude-ui";
 /** The Assistant's own MCP server (assistant/index.ts). */
 export const ASSISTANT_SERVER = "assistant";
 
+/** The engines whose sessions get the daemon's servers. */
+export type McpEngine = "claude" | "opencode" | "codex";
+
 /** A tool's own error: its text goes back to the agent as a tool error result. */
 export class ToolError extends Error {}
 
@@ -38,8 +41,8 @@ export type DaemonToolGroup = {
   tools: (Omit<DaemonTool, "run"> & { run: (ctx: DaemonToolCtx, args: any) => Promise<unknown> })[];
   /** OpenCode's MCP client timeout for this group's calls. */
   timeoutMs: number;
-  /** The engines whose server carries this group (default both). A group may have no tools: its `instructions` alone reach the agent. */
-  engines?: ("claude" | "opencode")[];
+  /** The engines whose server carries this group (default Claude and OpenCode: Codex must be named). A group may have no tools: its `instructions` alone reach the agent. */
+  engines?: McpEngine[];
 };
 type Source = { name: string; source: string };
 type Rule = { permission: string; pattern: string; action: "allow" | "ask" | "deny" };
@@ -75,20 +78,20 @@ export function createDaemonMcp(deps: { /** The MCP server name (tools show as `
       ),
     );
   }
-  const build = (id: string, engine: "claude" | "opencode") => {
-    const groups = active().filter((g) => !g.engines || g.engines.includes(engine));
+  const build = (id: string, engine: McpEngine) => {
+    const groups = active().filter((g) => (g.engines ?? ["claude", "opencode"]).includes(engine));
     if (!groups.length) return undefined;
     return createSdkMcpServer({ name: serverName, version: "1.0.0", instructions: groups.map((g) => g.instructions).join("\n\n"), tools: tools(id, groups) });
   };
 
   return {
     /** The server for a new query of session `id` (`engine`: whose groups; OpenCode only asks whether to attach); undefined while no group of that engine is enabled. */
-    mcpServers(id: string, engine: "claude" | "opencode" = "claude"): Record<string, McpSdkServerConfigWithInstance> | undefined {
+    mcpServers(id: string, engine: McpEngine = "claude"): Record<string, McpSdkServerConfigWithInstance> | undefined {
       const server = build(id, engine);
       return server && { [serverName]: server };
     },
-    /** A new server instance for session `id`'s OpenCode route (one per MCP client session). */
-    mcpServerFor: (id: string) => build(id, "opencode")?.instance,
+    /** A new server instance for session `id`: one per MCP client session of its OpenCode route, one per call of a Codex session. */
+    mcpServerFor: (id: string, engine: McpEngine = "opencode") => build(id, engine)?.instance,
     /** "allow" for a tool that needs no permission; keyed on the server's source: a configured server of the same name never gets it. */
     toolPolicy(toolName: string, mcpServer?: Source): "allow" | undefined {
       if (!own(mcpServer) || !toolName.startsWith(prefix)) return undefined;

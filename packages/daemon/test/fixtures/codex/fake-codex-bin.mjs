@@ -8,7 +8,8 @@
 // FAKE_CODEX_DELETE_ERROR: `thread/delete` fails with this message. FAKE_CODEX_DELETE_MS: how long it takes (default 200).
 // A `turn/steer` during a turn is accepted; the recording's own one, when it has one, gives the rest (its message is read later). Without a running turn it is refused as by the real one.
 // FAKE_CODEX_STEER=late|closed: every `turn/steer` is refused because the turn ended; late: after `turn/completed`, closed: before it. Another value: refused with it as the message.
-// FAKE_CODEX_EFFORT: the configured `model_reasoning_effort` (default "high").
+// FAKE_CODEX_EFFORT: the configured `model_reasoning_effort` (default "high"). FAKE_CODEX_INSTRUCTIONS: the configured `developer_instructions`.
+// A server request of a script with `open: true` next to `msg` is not waited for: the lines after it come at once.
 import { appendFileSync, readFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -46,7 +47,7 @@ let play;
 let turns = 0;
 /** The folder of the last thread. */
 let cwd;
-const answerKeys = (r) => JSON.stringify([r?.decision, r?.action, r?.answers]);
+const answerKeys = (r) => JSON.stringify([r?.decision, r?.action, r?.answers, r?.success]);
 
 function start(method, id, params) {
   const all = load(scripts.shift() ?? "plain");
@@ -79,7 +80,7 @@ const put = (msg) => {
 
 function step() {
   while (play && !play.waits && play.lines.length) {
-    const { from, msg } = play.lines.shift();
+    const { from, msg, open } = play.lines.shift();
     if (from === "client") {
       // Stop sends `clean` without a `list` before it.
       if (msg.method && msg.id !== undefined && msg.method !== "thread/backgroundTerminals/list") play.waits = { method: msg.method, recorded: msg.id, params: msg.params };
@@ -91,7 +92,7 @@ function step() {
       const out = put(msg);
       send(out);
       if (msg.method === "turn/completed" && out.params.turn.id === play.turnId) play.ended = true;
-      if (msg.id !== undefined) play.waits = { answer: msg.id };
+      if (msg.id !== undefined && !open) play.waits = { answer: msg.id };
     } else if (msg.id === play.request) send({ ...put(msg), id: play.id });
   }
 }
@@ -189,7 +190,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   if (method === "thread/backgroundTerminals/list") return send({ id, result: { data: [] } });
   if (method === "thread/resume" && env.FAKE_CODEX_RESUME_ERROR) return send({ id, error: { code: -32600, message: env.FAKE_CODEX_RESUME_ERROR } });
   if (method === "thread/resume") { cwd = params.cwd; return send({ id, result: { thread: { id: params.threadId } } }); }
-  if (method === "config/read") return send({ id, result: { config: { model: "mock-model", model_reasoning_effort: env.FAKE_CODEX_EFFORT ?? "high" }, origins: {} } });
+  if (method === "config/read") return send({ id, result: { config: { model: "mock-model", model_reasoning_effort: env.FAKE_CODEX_EFFORT ?? "high", developer_instructions: env.FAKE_CODEX_INSTRUCTIONS ?? null }, origins: {} } });
   if (method === "model/list") {
     const row = (model, efforts, extra) => ({ id: model, model, displayName: model, description: "No real model.", hidden: false, isDefault: false, supportedReasoningEfforts: efforts.map((reasoningEffort) => ({ reasoningEffort, description: reasoningEffort })), defaultReasoningEffort: "medium", inputModalities: ["text", "image"], ...extra });
     return send({ id, result: { data: [row("mock-model", ["low", "medium", "high", "ultra"], { isDefault: true }), row("mock-code", ["low"]), row("mock-hidden", [], { hidden: true })], nextCursor: null } });

@@ -75,6 +75,13 @@ describe("Codex parts", () => {
     expect(parts.filter((p) => p.type === "tool_result").map((p) => p.output)).toEqual(["File created successfully at: /p/a", "Deleted /p/b", "Moved /p/c to /p/d"]);
   });
 
+  it("a daemon tool's call has the name other engines give it; a tool of another group never looks like one", () => {
+    const call = (id: string, namespace: string | null) => ({ type: "dynamicToolCall", id, namespace, tool: "worker_list", arguments: { a: 1 }, status: "completed", success: true, contentItems: [{ type: "inputText", text: "[]" }] });
+    const parts = new CodexMapper().history([{ id: "t", status: "completed", items: [call("a", "orchestration"), call("b", "other"), call("c", null)] }]);
+    expect(parts.filter((p) => p.type === "tool_call").map((p) => p.tool)).toEqual(["mcp__orchestration__worker_list", "other/worker_list", "worker_list"]);
+    expect(parts.slice(0, 2)).toMatchObject([{ input: { a: 1 }, status: "done" }, { type: "tool_result", output: "[]", isError: false }]);
+  });
+
   it("shows an item it does not know, and an interrupted turn", () => {
     const parts = new CodexMapper().history([{ id: "t", status: "interrupted", items: [{ type: "somethingNew", id: "n", detail: 1 }] }]);
     expect(parts).toEqual([

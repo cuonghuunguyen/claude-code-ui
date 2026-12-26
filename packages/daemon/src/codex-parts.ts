@@ -1,6 +1,7 @@
 // Codex thread items as claude-ui Parts (docs/spec.md "Codex engine"): one stateful mapper for the live events and the stored turns.
 import { isDeepStrictEqual } from "node:util";
 import type { Part, ToolStatus } from "@claude-ui/protocol";
+import { toolName } from "./codex-tools.ts";
 
 type Json = Record<string, any>;
 type ToolCall = Extract<Part, { type: "tool_call" }>;
@@ -297,6 +298,9 @@ export class CodexMapper {
       case "mcpToolCall":
         calls = [{ id, tool: `mcp__${item.server}__${item.tool}`, input: item.arguments ?? {}, result: item.result ? (item.result.content ?? []).map((c: Json) => c.text ?? JSON.stringify(c)).join("\n") : failureOf(item) }];
         break;
+      case "dynamicToolCall":
+        calls = [{ id, tool: toolName(item.namespace, item.tool), input: item.arguments ?? {}, result: (item.contentItems ?? []).map((c: Json) => c.text ?? JSON.stringify(c)).join("\n") }];
+        break;
       case "webSearch":
         calls = [{ id, tool: "WebSearch", input: { query: item.query ?? "" }, result: "" }];
         break;
@@ -316,7 +320,8 @@ export class CodexMapper {
     if (status !== "running") {
       if (background) this.background.delete(id);
       const isError = status === "denied" || status === "error";
-      for (const c of calls) out.push({ type: "tool_result", id: `${c.id}:result`, toolUseId: c.id, output: status === "denied" ? REFUSED : c.result, isError });
+      for (const c of calls) out.push({ type: "tool_result", id: `${c.id}:result`, toolUseId: c.id, // The answer of a daemon tool says why.
+        output: status === "denied" ? (item.type === "dynamicToolCall" && c.result) || REFUSED : c.result, isError });
     }
     return out;
   }
