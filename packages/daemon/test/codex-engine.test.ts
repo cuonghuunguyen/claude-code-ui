@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import { CODEX_MIN } from "@claude-ui/protocol";
 import { createCodexEngine } from "../src/codex-engine.ts";
 import { Session } from "../src/session.ts";
-import { alive, BIN, boot, until } from "./codex-boot.ts";
+import { alive, BIN, boot, script, until } from "./codex-boot.ts";
 
 const V7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
@@ -135,6 +135,8 @@ describe("Codex engine", () => {
     await d.prompt(id);
     await d.idle(id);
     expect(d.sent("turn/start")[0]).toMatchObject({ model: "mock-model", collaborationMode: { settings: { model: "mock-model", reasoning_effort: "low" } } });
+    // The web asks for the list only when the engine says so.
+    expect((await d.list()).engines.find((e) => e.engine === "codex").capabilities.modelList).toBe("onDemand");
     const models = (await d.request({ type: "models.list", engine: "codex" })).result.models;
     expect(models.map((m: { value: string }) => m.value)).toEqual(["default", "mock-model", "mock-code"]);
     await d.request({ type: "session.setModel", sessionId: id, model: "mock-code" });
@@ -180,6 +182,15 @@ describe("Codex engine", () => {
     expect(d.events(id).some((p) => p.type === "session_state" && p.working)).toBe(true);
     await until(() => !d.events(id).filter((p) => p.type === "session_state").at(-1).working);
     expect(d.parts(id).find((p) => p.type === "tool_result")).toMatchObject({ output: "late\n", isError: false });
+  });
+
+  it("the output of a running command that printed nothing yet is empty, not an error", async () => {
+    const d = await boot({ script: script([{ notify: true, method: "item/started", params: { item: { type: "commandExecution", id: "c1", status: "inProgress", command: "sleep 9" } } }]) });
+    const id = await d.session();
+    await d.prompt(id);
+    await d.idle(id);
+    expect((await d.request({ type: "session.shellOutput", sessionId: id, toolUseId: "c1" })).result).toEqual({ output: "", truncated: false });
+    expect(await d.request({ type: "session.shellOutput", sessionId: id, toolUseId: "other" })).toMatchObject({ type: "error", code: "no_output" });
   });
 
   it("bash mode runs the command and shows its output", async () => {

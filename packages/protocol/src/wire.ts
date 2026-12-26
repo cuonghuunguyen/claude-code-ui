@@ -76,6 +76,8 @@ export type EngineCapabilities = {
   agents?: boolean;
   /** The Engine's models come from providers the user connects in Settings: the model list is fetched per Side when a session shows, dropped on a provider change, and the picker offers Connect. Absent = false. */
   providers?: boolean;
+  /** The model list is asked from the Engine when a session or draft of it shows (`providers` does so too). Absent = the list that comes with the connection. */
+  modelList?: "onDemand";
   /** What the config dialogs (MCP servers, skills, plugins) can do on this Engine. Absent = Claude's full set. */
   config?: ConfigCapabilities;
 };

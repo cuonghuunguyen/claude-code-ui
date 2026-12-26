@@ -1,11 +1,11 @@
 // The fake `codex` binary of the daemon tests: `--version` and `app-server`, which answers with the results recorded in rec-plain.jsonl.
-// Env: FAKE_CODEX_VERSION, FAKE_CODEX_LOG (appends {pid, argv}, each message and {pid, done} for a finished `thread/archive`), FAKE_CODEX_EXIT_ON=<method> (a stderr line, exit 1),
+// Env: FAKE_CODEX_VERSION, FAKE_CODEX_LOG (appends {pid, argv}, each message and {pid, done} for a finished `thread/delete`), FAKE_CODEX_EXIT_ON=<method> (a stderr line, exit 1),
 // FAKE_CODEX_HANG_ON=<method> (no answer), FAKE_CODEX_HOLD_PIPES (a child of the app-server keeps its pipes open for 2 s after it).
 // FAKE_CODEX_SCRIPT=<rec,rec>: each `turn/start` or `thread/shellCommand` plays the next recording (a name of this folder, or a path) from that request on, up to
 // the next one. It holds at a recorded server request until the client answers it (another decision ends the process with a stderr line), and at a recorded client
 // request until the same method comes. A `turn/interrupt` the recording does not have ends the turn as interrupted.
 // FAKE_CODEX_RESUME_ERROR: `thread/resume` fails with this message. A `/work/proj` of a recording is the cwd of the thread.
-// FAKE_CODEX_ARCHIVE_ERROR: `thread/archive` fails with this message.
+// FAKE_CODEX_DELETE_ERROR: `thread/delete` fails with this message.
 // FAKE_CODEX_EFFORT: the configured `model_reasoning_effort` (default "high").
 import { appendFileSync, readFileSync } from "node:fs";
 import { spawn } from "node:child_process";
@@ -147,15 +147,15 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     cwd = params.cwd;
     return send({ id, result: { ...result, cwd: params.cwd, thread: { ...result.thread, id: threadId, sessionId: threadId, cwd: params.cwd } } });
   }
-  if (method === "thread/delete" || method === "thread/unsubscribe" || method === "turn/interrupt" || method === "thread/backgroundTerminals/clean") return send({ id, result: {} });
-  // As the real one: the thread is unloaded, then archived. Slow, and logged when done: a turn must wait for it.
-  if (method === "thread/archive") {
-    if (env.FAKE_CODEX_ARCHIVE_ERROR) return send({ id, error: { code: -32600, message: env.FAKE_CODEX_ARCHIVE_ERROR } });
+  if (method === "thread/unsubscribe" || method === "turn/interrupt" || method === "thread/backgroundTerminals/clean") return send({ id, result: {} });
+  // As the real one: the thread is unloaded, then deleted. Slow, and logged when done: a turn must wait for it.
+  if (method === "thread/delete") {
+    if (env.FAKE_CODEX_DELETE_ERROR) return send({ id, error: { code: -32600, message: env.FAKE_CODEX_DELETE_ERROR } });
     return void setTimeout(() => {
       log({ pid: process.pid, done: method });
       send({ method: "thread/status/changed", params: { threadId: params.threadId, status: { type: "notLoaded" } } });
       send({ id, result: {} });
-      send({ method: "thread/archived", params: { threadId: params.threadId } });
+      send({ method: "thread/deleted", params: { threadId: params.threadId } });
     }, 200);
   }
   if (method === "thread/backgroundTerminals/list") return send({ id, result: { data: [] } });

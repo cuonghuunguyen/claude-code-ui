@@ -14,6 +14,7 @@ const askFile = (params: object = {}) => ({ method: "item/fileChange/requestAppr
 const change = (changes: object[], threadId?: string) => started({ type: "fileChange", id: "f1", changes }, threadId);
 const terminal = (threadId?: string) => started({ type: "commandExecution", id: "t1", source: "unifiedExecStartup", command: "/bin/zsh -lc 'bash --norc'" }, threadId);
 const childDone = note("turn/completed", { threadId: CHILD, turn: { id: "child-turn", status: "completed", items: [], error: null } });
+const unloaded = note("thread/status/changed", { threadId: CHILD, status: { type: "notLoaded" } });
 const mcp = (meta: object, threadId?: string) => ({ method: "mcpServer/elicitation/request", params: { ...(threadId && { threadId }), serverName: "probe", mode: "form", message: "Allow?", _meta: { codex_approval_kind: "mcp_tool_call", tool_name: "hello", ...meta } } });
 const zsh = (s: string) => `/bin/zsh -lc '${s}'`;
 const add = (path: string, diff = "hello\n") => ({ path, kind: { type: "add" }, diff });
@@ -194,34 +195,62 @@ describe("Stop and a stricter mode reach what runs", () => {
 
   const setMode = (d: Awaited<ReturnType<typeof boot>>, id: string, mode: string) => d.request({ type: "session.setPermissionMode", sessionId: id, mode });
 
-  it("a change to a stricter mode closes a finished subagent of a wider one: used again, Codex opens it in the new mode", async () => {
+  it("a change to a stricter mode deletes a finished subagent of a wider one before the next prompt; what the session shows of it stays", async () => {
     const d = await boot({ script: [script([spawned, childTurn, childDone]), script([spawned, childTurn, childDone])].join(), allowBypass: true });
     const id = await d.session("bypassPermissions");
     await d.prompt(id);
     await d.idle(id);
-    // The prompt comes while Codex still closes it.
+    // The prompt comes while Codex still deletes it.
     const changed = setMode(d, id, "auto");
     await d.prompt(id);
     await changed;
     await until(() => d.sent("turn/start").length === 2);
-    const order = d.log().map((l) => l.done ?? l.msg?.method).filter((m) => m === "thread/archive" || m === "turn/start");
-    expect(order).toEqual(["turn/start", "thread/archive", "thread/archive", "turn/start"]);
-    expect(d.sent("thread/archive")).toEqual([{ threadId: CHILD }]);
+    const order = d.log().map((l) => l.done ?? l.msg?.method).filter((m) => m === "thread/delete" || m === "turn/start");
+    expect(order).toEqual(["turn/start", "thread/delete", "thread/delete", "turn/start"]);
+    expect(d.sent("thread/delete")).toEqual([{ threadId: CHILD }]);
     await until(() => d.parts(id).filter((p) => p.type === "turn_result").length === 2);
     expect(d.sent("turn/interrupt")).toEqual([]);
+    expect(d.parts(id).filter((p) => p.type === "notice").map((p) => p.text)).toEqual(["Codex deleted 1 subagent of a wider permission mode, with the history. What this session shows stays."]);
+    expect(d.parts(id).filter((p) => p.type === "tool_call").map((p) => p.id)).toEqual(["spawn"]);
   });
 
-  it("a subagent Codex unloaded itself (the model closed it) is not closed again", async () => {
-    const d = await boot({ script: script([spawned, childTurn, childDone, note("thread/status/changed", { threadId: CHILD, status: { type: "notLoaded" } })]) });
-    const id = await d.session("acceptEdits");
+  it("a subagent Codex unloaded by itself is deleted too: loaded again it can have its old mode", async () => {
+    const d = await boot({ script: script([spawned, childTurn, childDone, unloaded]), allowBypass: true });
+    const id = await d.session("bypassPermissions");
     await d.prompt(id);
     await d.idle(id);
     await setMode(d, id, "default");
-    expect(d.sent("thread/archive")).toEqual([]);
+    expect(d.sent("thread/delete")).toEqual([{ threadId: CHILD }]);
   });
 
-  it("a subagent Codex could not close is interrupted when it is used again, with a notice", async () => {
-    const d = await boot({ script: [script([spawned, childTurn, childDone]), script([childTurn], { open: true })].join(), allowBypass: true, env: { FAKE_CODEX_ARCHIVE_ERROR: "disk full" } });
+  it("a subagent loaded again in a wider mode counts as wider than the mode of its spawn", async () => {
+    const d = await boot({ script: [script([spawned, childTurn, childDone, unloaded]), script([childTurn, childDone])].join(), allowBypass: true });
+    const id = await d.session();
+    await d.prompt(id);
+    await d.idle(id);
+    await setMode(d, id, "bypassPermissions");
+    await d.prompt(id);
+    await until(() => d.parts(id).filter((p) => p.type === "turn_result").length === 2);
+    expect(d.sent("thread/delete")).toEqual([]);
+    await setMode(d, id, "default");
+    expect(d.sent("thread/delete")).toEqual([{ threadId: CHILD }]);
+  });
+
+  it("a Codex that does not answer holds the next prompt for one limit, not one per subagent", async () => {
+    const other = CHILD.replace("c1", "c2");
+    const ids = note("item/completed", { item: { type: "collabAgentToolCall", id: "spawn2", tool: "spawnAgent", status: "completed", senderThreadId: THREAD, receiverThreadIds: [other] } });
+    const d = await boot({ script: [script([spawned, ids, childTurn, childDone, note("turn/started", { threadId: other, turn: { id: "o" } }), note("turn/completed", { threadId: other, turn: { id: "o", status: "completed" } })]), script([])].join(), allowBypass: true, env: { FAKE_CODEX_HANG_ON: "thread/delete" } });
+    const id = await d.session("bypassPermissions");
+    await d.prompt(id);
+    await d.idle(id);
+    const at = Date.now();
+    await setMode(d, id, "default");
+    expect(Date.now() - at).toBeLessThan(5_000);
+    expect(d.sent("thread/delete")).toHaveLength(2);
+  });
+
+  it("a subagent Codex could not delete is interrupted when it is used again, with a notice", async () => {
+    const d = await boot({ script: [script([spawned, childTurn, childDone]), script([childTurn], { open: true })].join(), allowBypass: true, env: { FAKE_CODEX_DELETE_ERROR: "disk full" } });
     const id = await d.session("bypassPermissions");
     await d.prompt(id);
     await d.idle(id);
@@ -241,11 +270,11 @@ describe("Stop and a stricter mode reach what runs", () => {
     await setMode(d, id, "default");
     await setMode(d, id, "plan");
     expect(d.sent("turn/interrupt")).toEqual([]);
-    expect(d.sent("thread/archive")).toEqual([]);
+    expect(d.sent("thread/delete")).toEqual([]);
     expect(d.sent("thread/backgroundTerminals/clean")).toEqual([]);
     await d.respond(card, "allow");
     await d.idle(id);
-    await until(() => d.sent("thread/archive").length === 1 && d.sent("thread/backgroundTerminals/clean").some((p) => p.threadId === id));
+    await until(() => d.sent("thread/delete").length === 1 && d.sent("thread/backgroundTerminals/clean").some((p) => p.threadId === id));
     expect(d.sent("turn/interrupt")).toEqual([{ threadId: CHILD, turnId: "child-turn" }]);
   });
 

@@ -25,7 +25,7 @@ export const CODEX_SUPPORT: SupportTable = {
   quickCompactKeepsTasks: { gap: "thread/revert restarts the thread and ends its background commands." },
   share: { gap: "Codex has no share link for a session." },
 };
-export const CODEX_CAPABILITIES = capabilitiesFromSupport(CODEX_SUPPORT, { permissionModes: CODEX_MODES });
+export const CODEX_CAPABILITIES = capabilitiesFromSupport(CODEX_SUPPORT, { permissionModes: CODEX_MODES, modelList: "onDemand" });
 
 /** Every Codex model takes Codex's own reviewer (auto mode). */
 export const codexModes = (o: { allowBypass?: boolean }) => permissionModesFor({ ...o, supportsAuto: true, modes: CODEX_MODES });
@@ -33,6 +33,8 @@ export const codexModes = (o: { allowBypass?: boolean }) => permissionModesFor({
 const MODE_NOTICE = "Permission mode changed: it applies from the next prompt. Stop the turn to apply it now.";
 /** A Stop without Codex's `turn/completed` ends the turn here. */
 const STOP_WAIT_MS = 10_000;
+/** The longest a stricter mode holds the next prompt while Codex ends what runs wider. */
+const NARROW_WAIT_MS = 3_000;
 const LIMITS = new Set(["usageLimitExceeded", "rateLimitExceeded"]);
 /** A resume of a thread that Codex keeps no more. */
 const GONE = /no rollout found|not loaded/i;
@@ -57,11 +59,12 @@ type Turn = {
 /** A thread and what it runs: the session's own, or a child's. */
 type Runner = {
   readonly mapper: CodexMapper;
-  /** Running command → the mode its turn started in. */
-  readonly started: Map<string, PermissionMode>;
 };
-/** A child thread: `turnId` while its turn runs, `mode` the one it was spawned in: Codex keeps that policy for all its turns. */
-type Child = Runner & { turnId?: string; readonly mode: PermissionMode };
+/**
+ * A child thread: `turnId` while its turn runs. `modes`: those whose policy it can have. Codex keeps the one of the spawn for all its turns;
+ * loaded again after it was `unloaded`, it can also have the one of that turn (multi-agent v1).
+ */
+type Child = Runner & { turnId?: string; readonly modes: Set<PermissionMode>; unloaded?: true };
 
 /** The model and effort the user configured for `cwd`: read per turn, the user may edit `config.toml`. */
 async function defaults(server: CodexServer, cwd: string): Promise<{ model: string; effort: string | null }> {
@@ -74,7 +77,9 @@ async function defaults(server: CodexServer, cwd: string): Promise<{ model: stri
 
 class CodexSession implements EngineSession, ThreadHandler {
   staleLogin = false;
-  private readonly own: Runner = { mapper: new CodexMapper(), started: new Map() };
+  private readonly own: Runner = { mapper: new CodexMapper() };
+  /** Running command of the own thread → the mode its turn started in. */
+  private readonly started = new Map<string, PermissionMode>();
   private readonly mapper = this.own.mapper;
   private readonly children = new Map<string, Child>();
   /** Stop: a child that starts from now on is interrupted. Until the next turn. */
@@ -230,7 +235,7 @@ class CodexSession implements EngineSession, ThreadHandler {
         return this.typed(this.own, p);
       default: {
         const working = this.working();
-        this.record(this.own, method, p, turn?.mode ?? this.lastTurnMode);
+        this.record(method, p, turn?.mode ?? this.lastTurnMode);
         this.emitAll(this.mapper.event(method, p));
         this.refresh(working);
       }
@@ -238,8 +243,9 @@ class CodexSession implements EngineSession, ThreadHandler {
   }
 
   private childNotify(threadId: string, method: string, p: Json) {
-    // Codex unloaded it: used again, it opens with the policy of the turn that uses it.
-    if (method === "thread/closed" || method === "thread/archived" || (method === "thread/status/changed" && p.status?.type === "notLoaded")) return this.forget(threadId);
+    if (method === "thread/closed" || method === "thread/deleted") return this.forget(threadId);
+    // Codex unloads a finished child by itself (v2 keeps 3), and loads it when the model uses it again: it stays known.
+    if (method === "thread/status/changed" && p.status?.type === "notLoaded") return this.unloaded(threadId);
     const working = this.working();
     const child = this.child(threadId);
     switch (method) {
@@ -259,7 +265,6 @@ class CodexSession implements EngineSession, ThreadHandler {
         if (p.review?.status === "denied") this.notice(`review:${p.reviewId}`, `Codex's reviewer denied a call of a subagent: ${p.review.rationale ?? "no reason"}`);
         break;
       default:
-        this.record(child, method, p, child.mode);
         child.mapper.event(method, p);
     }
     this.refresh(working);
@@ -271,14 +276,28 @@ class CodexSession implements EngineSession, ThreadHandler {
     this.refresh(working);
   }
 
+  /** Nothing of it runs. */
+  private unloaded(threadId: string) {
+    const child = this.children.get(threadId);
+    if (!child) return;
+    const working = this.working();
+    this.children.set(threadId, { mapper: new CodexMapper(), modes: child.modes, unloaded: true });
+    this.refresh(working);
+  }
+
   private child(threadId: string): Child {
+    const mode = this.lastTurnMode ?? this.mode;
     let child = this.children.get(threadId);
-    if (!child) this.children.set(threadId, (child = { mapper: new CodexMapper(), started: new Map(), mode: this.lastTurnMode ?? this.mode }));
+    if (!child) this.children.set(threadId, (child = { mapper: new CodexMapper(), modes: new Set([mode]) }));
+    if (child.unloaded) {
+      child.unloaded = undefined;
+      child.modes.add(mode);
+    }
     return child;
   }
 
-  private record(runner: Runner, method: string, p: Json, mode: PermissionMode | undefined) {
-    if (method === "item/started" && p.item.type === "commandExecution" && p.item.source !== "userShell") runner.started.set(p.item.id, mode ?? this.mode);
+  private record(method: string, p: Json, mode: PermissionMode | undefined) {
+    if (method === "item/started" && p.item.type === "commandExecution" && p.item.source !== "userShell") this.started.set(p.item.id, mode ?? this.mode);
   }
 
   /** The session's state says whether anything still runs: told again when that changes without a turn. */
@@ -303,7 +322,7 @@ class CodexSession implements EngineSession, ThreadHandler {
   private async cleanTerminals(threadId: string, runner: Runner) {
     for (const c of runner.mapper.runningCommands()) {
       runner.mapper.stop(c.itemId);
-      runner.started.delete(c.itemId);
+      this.started.delete(c.itemId);
     }
     await this.server.request("thread/backgroundTerminals/clean", { threadId });
   }
@@ -333,24 +352,35 @@ class CodexSession implements EngineSession, ThreadHandler {
 
   private async narrowNow() {
     const wider = (mode: PermissionMode | undefined) => !!mode && isStricter(this.turn && !this.turn.bash ? this.turn.mode : this.mode, mode);
-    if (this.own.mapper.runningCommands().some((c) => wider(this.own.started.get(c.itemId)))) {
+    const work: Promise<unknown>[] = [];
+    if (this.own.mapper.runningCommands().some((c) => wider(this.started.get(c.itemId)))) {
       this.notice(`narrow:${randomUUID()}`, "The background terminals of this session ran with a wider permission mode; they were ended.");
-      await this.cleanTerminals(this.id, this.own).catch((err: Error) => this.notice(`stop_failed:${randomUUID()}`, `Could not end the terminals in Codex: ${err.message}`));
+      work.push(this.cleanTerminals(this.id, this.own).catch((err: Error) => this.notice(`stop_failed:${randomUUID()}`, `Could not end the terminals in Codex: ${err.message}`)));
     }
-    // Closing one closes its own children too.
-    for (const [threadId, child] of [...this.children]) if (wider(child.mode) && this.children.get(threadId) === child) await this.closeChild(threadId, child);
+    const children = [...this.children].filter(([, child]) => [...child.modes].some(wider));
+    work.push(...children.map(([threadId, child]) => this.deleteChild(threadId, child)));
+    if (!work.length) return;
+    // One limit for all: a Codex that does not answer must not hold the prompt. A child that is still known is interrupted when it runs.
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([Promise.all(work), new Promise((r) => (timer = setTimeout(r, NARROW_WAIT_MS)))]);
+    clearTimeout(timer);
+    const deleted = children.filter(([threadId]) => !this.children.has(threadId)).length;
+    if (deleted) this.notice(`narrow:${randomUUID()}`, `Codex deleted ${deleted} subagent${deleted === 1 ? "" : "s"} of a wider permission mode, with the history. What this session shows stays.`);
   }
 
-  /** A finished child too: the model can use it again, with the policy of its spawn. Archived, Codex opens it with the policy of the turn that uses it. */
-  private async closeChild(threadId: string, child: Child) {
+  /**
+   * A finished child too: the model can use it again, with the policy of its spawn, also after Codex unloaded it. `thread/archive` is not
+   * enough: an unloaded child then still runs with that policy.
+   */
+  private async deleteChild(threadId: string, child: Child) {
     if (child.turnId || child.mapper.runningCommands().length) this.notice(`narrow:${randomUUID()}`, "A subagent ran with a wider permission mode; it was stopped.");
     await this.stopChild(threadId, child);
     try {
-      await this.server.request("thread/archive", { threadId });
-      if (this.children.get(threadId) === child) this.forget(threadId);
+      await this.server.request("thread/delete", { threadId });
+      this.forget(threadId);
     } catch (err) {
-      // It stays known: its next turn is interrupted.
-      if (this.children.get(threadId) === child) this.notice(`narrow_failed:${threadId}`, `Could not close a subagent of a wider permission mode in Codex; it is interrupted if it runs again: ${(err as Error).message}`);
+      // It stays known: its next turn is interrupted. Codex deletes the children of a child with it: such a one is gone already.
+      if (this.children.has(threadId) && !GONE.test((err as Error).message)) this.notice(`narrow_failed:${threadId}`, `Could not delete a subagent of a wider permission mode in Codex; it is interrupted if it runs again: ${(err as Error).message}`);
     }
   }
 
@@ -649,7 +679,8 @@ class CodexSession implements EngineSession, ThreadHandler {
   };
 
   shellOutput = async (toolUseId: string) => {
-    const output = this.mapper.output(toolUseId);
+    // Codex sends the output as it comes: none yet is empty.
+    const output = this.mapper.output(toolUseId) ?? (this.mapper.call(toolUseId) && "");
     return output === undefined ? undefined : { output, truncated: false };
   };
 
