@@ -38,6 +38,8 @@ type Call = { call: string; args: unknown[]; options: Options };
 const mcpCalls: Call[] = [];
 const started: Options[] = [];
 const closedQueries: Options[] = [];
+/** Set: the next toggles reject, as the CLI does when the server it just enabled cannot connect. */
+let toggleError: string | undefined;
 
 function mcpQuery(args: { prompt: AsyncIterable<SDKUserMessage>; options?: Options }) {
   const options = args.options ?? {};
@@ -48,7 +50,9 @@ function mcpQuery(args: { prompt: AsyncIterable<SDKUserMessage>; options?: Optio
   const close = q.close;
   return Object.assign(q, {
     mcpServerStatus: rec("mcpServerStatus", () => structuredClone(statuses)),
-    toggleMcpServer: rec("toggleMcpServer"),
+    toggleMcpServer: rec("toggleMcpServer", () => {
+      if (toggleError) throw new Error(toggleError);
+    }),
     reconnectMcpServer: rec("reconnectMcpServer"),
     mcpAuthenticate: rec("mcpAuthenticate", () => ({ authUrl: "https://auth.example/authorize?state=s", requiresUserAction: true, callbackExpected: true })),
     mcpClearAuth: rec("mcpClearAuth"),
@@ -211,6 +215,15 @@ describe("mcp.*", () => {
     expect((t.result as unknown as { servers: unknown[] }).servers).toHaveLength(statuses.length - 2);
     await c.request({ type: "mcp.reconnect", cwd: project, name: "broken" });
     expect(mcpCalls.at(-2)).toMatchObject({ call: "reconnectMcpServer", args: ["broken"] });
+    // A toggle that rejects but was saved (the server cannot connect) replies the list; one that was not saved is an error.
+    toggleError = "Connection closed";
+    try {
+      const saved = await c.request({ type: "mcp.toggle", cwd: project, name: "broken", enabled: true });
+      expect((saved.result as unknown as { servers: { name: string; status: string }[] }).servers).toContainEqual(expect.objectContaining({ name: "broken", status: "failed" }));
+      expect(await c.request({ type: "mcp.toggle", cwd: project, name: "ctx", enabled: false })).toMatchObject({ type: "error", message: "Connection closed" });
+    } finally {
+      toggleError = undefined;
+    }
     c.ws.close();
   });
 

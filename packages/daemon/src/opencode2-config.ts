@@ -381,9 +381,18 @@ export function createOpenCode2SkillsConfig(o: Config2Deps & { engine: AgentSour
     return { ...(await list(cwd)), confirmed: shown };
   }
 
+  /** The last save per folder: the next one waits for it, because the lists are empty for a moment after a reload. */
+  const saves = new Map<string, Promise<unknown>>();
+  const queued = <T>(cwd: string, f: () => Promise<T>): Promise<T> => {
+    const p = (saves.get(cwd) ?? Promise.resolve()).then(f, f);
+    saves.set(cwd, p);
+    void p.catch(() => {}).finally(() => saves.get(cwd) === p && saves.delete(cwd));
+    return p;
+  };
+
   return async (msg, cwd) => {
     try {
-      return msg.type === "skills.list" ? await list(cwd) : await setState(cwd, msg.name, msg.state);
+      return msg.type === "skills.list" ? await list(cwd) : await queued(cwd, () => setState(cwd, msg.name, msg.state));
     } catch (e) {
       if (e instanceof ConfigFileError) throw fail(e.code, e.message);
       throw e;

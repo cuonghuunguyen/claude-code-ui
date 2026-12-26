@@ -130,7 +130,7 @@ it("disabled server: only Enable; claude.ai server: no Remove", async () => {
   expect(d.button("Clear authentication")).toBeUndefined();
 });
 
-it("a failed Reconnect or Enable shows its failure text with the CLI's reason", async () => {
+it("a failed Reconnect shows its failure text; a failed Enable goes back with the reason", async () => {
   const fail = () => Promise.reject(new Error("Connection closed"));
   const d = await render({ "mcp.reconnect": fail, "mcp.toggle": fail }, { server: "broken" });
   await click(d.button("Reconnect"));
@@ -139,7 +139,40 @@ it("a failed Reconnect or Enable shows its failure text with the CLI's reason", 
   await click(d.button("← Back to list"));
   await click(d.row("off"));
   await click(d.button("Enable"));
-  expect(trim(q("banner-error")!.textContent)).toBe("Failed to enable server: Connection closed");
+  expect(trim(q("banner-error")!.textContent)).toBe("off was not changed: Connection closed");
+  expect(nows(q("mcp-detail")!.textContent)).toContain("○Disabled");
+  expect(d.button("Enable")).toBeTruthy();
+});
+
+it("Disable changes the row at the click; the success banner waits for the save", async () => {
+  let release!: () => void;
+  const d = await render({ "mcp.toggle": () => new Promise<void>((r) => (release = r)) }, { server: "ctx" });
+  await click(d.button("Disable"));
+  expect(q("mcp-detail")).toBeNull();
+  expect(nows(d.row("ctx")!.textContent)).toBe("ctx○Disabled");
+  expect(q("banner-success")).toBeNull();
+  d.setServers(SERVERS.map((s) => (s.name === "ctx" ? { ...s, status: "disabled" } : s)));
+  release();
+  await settle();
+  expect(trim(q("banner-success")!.textContent)).toBe("Disabled ctx");
+  expect(nows(d.row("ctx")!.textContent)).toBe("ctx○Disabled");
+});
+
+it("Enable shows Connecting and Disable at once; a server that then fails to connect stays switched on", async () => {
+  let release!: (v: unknown) => void;
+  const d = await render({ "mcp.toggle": () => new Promise((r) => (release = r)) }, { server: "off" });
+  d.button("Enable")!.focus();
+  await click(d.button("Enable"));
+  expect(nows(q("mcp-detail")!.textContent)).toContain("◐Connecting…");
+  expect(d.button("Disable")!.disabled).toBe(false);
+  expect(document.activeElement).toBe(d.button("Disable"));
+  const servers = SERVERS.map((s): McpServerInfo => (s.name === "off" ? { ...s, status: "failed", error: "Connection closed" } : s));
+  d.setServers(servers);
+  release({ servers });
+  await settle();
+  expect(nows(q("mcp-detail")!.textContent)).toContain("✗Failed");
+  expect(d.button("Disable")).toBeTruthy();
+  expect(q("switch-note")).toBeNull();
 });
 
 it("Enable keeps its banner when the refreshed list shows the server connected", async () => {
@@ -348,4 +381,43 @@ it("with the mcpAuth gap a server that needs sign-in shows the reason and no Aut
   await click(d.row("linked"));
   expect(q("mcp-clearAuth")).toBeNull();
   expect(q("mcp-reconnect")).not.toBeNull();
+});
+
+it("a failed save whose change had arrived: the note goes once a list shows it", async () => {
+  let servers = structuredClone(SERVERS);
+  const d = await render({
+    "mcp.list": () => ({ servers }),
+    "mcp.toggle": () => {
+      servers = servers.map((s): McpServerInfo => (s.name === "off" ? { ...s, status: "connected" } : s));
+      throw new Error("Connection lost");
+    },
+  }, { server: "off" });
+  await click(d.button("Enable"));
+  expect(d.button("Disable")).toBeTruthy();
+  expect(q("banner-error")).toBeNull();
+});
+
+// The app builds one props object for the lazy dialog: a `config.changed` replaces every prop at once, with the same values.
+it("a config change keeps the open dialog: no reload from scratch, the note and the focus stay", async () => {
+  let bag = $state.raw({ changed: 0 });
+  const request = vi.fn(async (msg: Request) => {
+    if (msg.type === "mcp.list") return { servers: structuredClone(SERVERS) };
+    if (msg.type === "mcp.toggle") throw new Error("boom");
+    return {};
+  });
+  app = mount(McpDialog, {
+    target: document.body,
+    props: {  request: request as never, onClose: vi.fn(), get open() { return !!bag; }, get cwd() { return bag && "/p"; }, get sessionId() { return bag && "s1"; }, get changed() { return bag.changed; } },
+  });
+  await settle();
+  await click(all("mcp-row").find((r) => r.textContent!.startsWith("off")));
+  await click([...document.querySelectorAll("button")].find((b) => b.textContent!.trim() === "Enable"));
+  expect(q("mcp-detail")!.textContent).toContain("off was not changed: boom");
+  const focused = document.activeElement;
+  bag = { changed: 1 };
+  flushSync();
+  expect(q("mcp-detail")).not.toBeNull();
+  await settle();
+  expect(q("mcp-detail")!.textContent).toContain("off was not changed: boom");
+  expect(document.activeElement).toBe(focused);
 });
