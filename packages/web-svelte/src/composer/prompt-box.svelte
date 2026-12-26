@@ -3,7 +3,7 @@
   // The prompt box: text with / commands and @ mentions, images, attach and the toolbar. Session view and new-session tab.
   import { untrack, type Snippet } from "svelte";
   import { isPromptImage, MAX_UPLOAD_BYTES, type SlashCommand, type ModelInfo, type Effort, type PermissionMode, type EngineCapabilities, type AgentInfo, type ContextUsage, type TodoItem, type PromptResult } from "@claude-ui/protocol";
-  import { activeCommand, asideOf, choose, isQuickCompact, dialogArg, insertSlash, matchCommands, rowOf, withDialogCommands, noPluginsRow, type CommandRow, type DialogName } from "@web/commands.ts";
+  import { activeCommand, asideOf, choose, isQuickCompact, dialogArg, insertSlash, matchCommands, rowOf, withDialogCommands, type CommandRow, type DialogName } from "@web/commands.ts";
   import { activeMention, insertAtCaret, matchAgents, insertCommand, insertMention, mentionPath } from "@web/mentions.ts";
   import { addonCommandOf, commandRows, enabledAddons } from "@web/addons.ts";
   import { backspaceToken, collapsePasted, dedupePasteTokens, deleteToken, expandPastes, healDeletion, isLargePaste, nextPasteId, normalizePaste, type Pastes, pasteRefs, pasteTagId, pasteToken, prunePastes } from "@web/pasted-text.ts";
@@ -194,8 +194,7 @@
   const addonRows = $derived(sessionKey ? commandRows(enabledAddons(addons.current.addons), commands) : []);
   const listed = $derived(addonRows.length ? [...commands, ...addonRows] : commands);
   // Dialog commands are actions, not text: only when the slash is the whole prompt.
-  const extraRows = $derived(caps?.config?.plugins === false ? [...(extraCommands ?? []), noPluginsRow()] : extraCommands);
-  const matches = $derived(token && matchCommands((onDialog || onAside || onQuickCompact) && token.lead ? withDialogCommands(listed, onDialog ? extraRows : [], caps?.quickCompact) : listed, text, caret));
+  const matches = $derived(token && matchCommands((onDialog || onAside || onQuickCompact) && token.lead ? withDialogCommands(listed, onDialog ? extraCommands : [], caps?.quickCompact) : listed, text, caret));
   const mention = $derived(dismissed || bash || matches ? undefined : activeMention(text, caret));
   const mentionQuery = $derived(mention?.query);
   // Only results for the query being typed, so Enter never picks a stale path.
@@ -372,7 +371,7 @@
       onQuickCompact().catch((e: Error) => (sendError = tr("app.prompt.quickCompactFailed", { message: e.message })));
       return void ((pastes = {}), edit(""));
     }
-    const row = onDialog && rowOf(body, commands, extraRows);
+    const row = onDialog && rowOf(body, commands, extraCommands);
     if (row?.unavailable && !images.length) return void ((sendError = row.unavailable), (pastes = {}), edit(""));
     const dialog = row?.dialog;
     if (onDialog && dialog && (!images.length || dialog === "resume")) {
