@@ -30,6 +30,8 @@ export type Link = { coordinatorId?: string; name?: string; cwd?: string; port?:
   forkOf?: { sessionId: string; callId: string; prefix: number };
   /** OpenCode inline task (docs/spec.md "Inline tasks"): the OpenCode session that is the inline run of `callId` of session `sessionId`. The list hides it; it is deleted with its parent; its steps show under the call after a reload. */
   inlineOf?: { sessionId: string; callId: string; /** Call ids of the inline session the user denied (OpenCode stores them as aborted). */ denied?: string[] };
+  /** The upload folder of a session whose Engine chooses the id (OpenCode, Codex): the one of the files attached before it was created. Absent: the folder named like the session. */
+  uploads?: string;
   /** Codex: the subagent threads this session started (codex-engine.ts). One that is missing here is of another Codex. */
   codexSubagents?: Record<string, ChildRecord>;
   /** Codex: the threads of this session's Fork runs (codex-run.ts), deleted with it. A thread attached to it that is missing here is of another Codex. */

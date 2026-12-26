@@ -1,5 +1,5 @@
 // The suggestion side of the sidebar search (docs/spec.md "Sidebar search"): which filter names and values the `@` list offers. Loaded on the first `@`.
-import { ENGINES, LOCAL_SIDE } from "@claude-ui/protocol";
+import { ENGINES, LOCAL_SIDE, WORKER_ENGINES } from "@claude-ui/protocol";
 import type { Engine } from "@claude-ui/protocol";
 import { ENGINE_NAME } from "./engine-name.ts";
 import { t, type Key } from "./i18n.ts";
@@ -8,8 +8,8 @@ import { FILTER_KEYS, STATUS_VALUES, isKey, same, statusLabel, type FilterKey, t
 import { projectName } from "./tabs.ts";
 
 const DESC_KEY = { project: "sidebar.filter.desc.project", side: "sidebar.filter.desc.side", branch: "sidebar.filter.desc.branch", status: "sidebar.filter.desc.status" } as const satisfies Record<Exclude<FilterKey, "engine">, Key>;
-/** The engines this app offers: Codex only when a daemon or a session names it. */
-const offered = (engines?: Engine[]) => ENGINES.filter((e) => e !== "codex" || engines?.includes(e));
+/** The engines this app offers: those a daemon or a session names; before the first list (or with an older daemon) the ones every daemon has. */
+const offered = (engines?: Engine[]): readonly Engine[] => (engines?.length ? ENGINES.filter((e) => engines.includes(e)) : WORKER_ENGINES);
 /** The one-line description of a filter name in the suggestion list; for `engine` the names of the offered engines. */
 export const filterDesc = (k: FilterKey, engines?: Engine[]) => (k === "engine" ? offered(engines).map((e) => ENGINE_NAME[e]).join(", ") : t(DESC_KEY[k]));
 

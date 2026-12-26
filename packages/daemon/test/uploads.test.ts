@@ -1,9 +1,10 @@
 // @module-tag user-visible
 // @module-tag regression
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, win32 } from "node:path";
 import { describe, expect, it } from "vitest";
+import { boot, until } from "./codex-boot.ts";
 import { configDir } from "../src/token.ts";
 import { createUploads, defaultUploadsDir } from "../src/uploads.ts";
 
@@ -198,5 +199,36 @@ describe("defaultUploadsDir", () => {
     const env = { APPDATA: "C:\\R", XDG_CONFIG_HOME: undefined };
     expect(defaultUploadsDir(env, "win32", configDir(env, "win32", () => false))).toBe(join(configDir(env, "win32", () => false), "uploads"));
     expect(defaultUploadsDir({ XDG_CONFIG_HOME: "/x/cfg" }, "linux")).toBe(join("/x/cfg", "claude-ui", "uploads"));
+  });
+});
+
+describe("files attached before the first prompt", { tags: ["regression"] }, () => {
+  const old = (dir: string) => {
+    for (const f of readdirSync(dir)) utimesSync(join(dir, f), 1, 1);
+    utimesSync(dir, 1, 1);
+  };
+  it.each(["opencode", "codex", "claude"] as const)("%s: stay with their session over a restart, and go with it", async (engine) => {
+    const root = realpathSync(tmp());
+    const on = { root, uploadDir: join(root, "uploads"), opencode: {} };
+    const a = await boot(on);
+    const attach = async (draft: string) => (await a.request({ type: "fs.upload", draft, name: "a.txt", data: "eA==" })).result.path as string;
+    const file = await attach(T);
+    const abandoned = await attach("b".repeat(64));
+    const id = (await a.request({ type: "session.create", cwd: a.project, engine, draft: T })).result.session.id as string;
+    await a.request({ type: "session.subscribe", sessionId: id, sinceSeq: 0 });
+    if (engine === "codex") (await a.prompt(id, file), await a.idle(id));
+    const exported = async (d: typeof a) => (await d.request({ type: "uploads.export", sessionId: id, paths: [file] })).result;
+    if (engine !== "claude") expect(await exported(a)).toMatchObject({ files: [{ name: "a.txt" }], skipped: [] });
+    a.close();
+    for (const f of readdirSync(on.uploadDir)) old(join(on.uploadDir, f));
+    // The fake OpenCode forgets its sessions at its end.
+    const stored = { sessions: [{ id, directory: a.project, title: "One", time: { created: 1, updated: 1 } }] };
+    const b = await boot({ ...on, ...(engine === "opencode" && { opencode: stored }), ...(engine === "claude" && { transcripts: [id] }) });
+    await until(() => !existsSync(abandoned));
+    await new Promise((r) => setTimeout(r, 200));
+    expect(existsSync(file)).toBe(true);
+    if (engine === "claude") return;
+    expect(await b.request({ type: "session.delete", sessionId: id })).toMatchObject({ type: "reply" });
+    expect(existsSync(file)).toBe(false);
   });
 });

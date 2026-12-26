@@ -4,7 +4,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { boot, script, THREAD, toolCall, TURN, until, type Line } from "./codex-boot.ts";
+import { alive, boot, script, THREAD, toolCall, TURN, until, type Line } from "./codex-boot.ts";
 
 type Daemon = Awaited<ReturnType<typeof boot>>;
 const CHILD = "00000000-0000-7000-8000-0000000000c1";
@@ -200,6 +200,40 @@ describe("a Fork run of a Codex session", () => {
     // Its turn is linked: the session can be deleted.
     expect(await del(d, id)).toMatchObject({ type: "reply" });
     expect(threads(d)).toEqual([]);
+  });
+
+  it("Codex turned on only by its setting: it stays on while a fork works; turned off while a stopped fork is still watched, nothing starts Codex and the fork is kept", { timeout: 30_000 }, async () => {
+    const { d, id } = await start(hangs, { codex: "switch", settings: { codex: { enabled: true } }, env: { FAKE_CODEX_FORK_START_MS: "20000" }, call: script(callFork({ answer: { status: "stopped", text: "" } })) });
+    const off = () => d.request({ type: "settings.set", patch: { codex: { enabled: false } } });
+    const { threadId: fork } = await forkTurn(d);
+    await until(() => !!card(d, id));
+    expect(await off()).toMatchObject({ type: "error", code: "codex_busy" });
+    await stop(d, id);
+    await d.idle(id);
+    expect(forFork(d, fork)).toEqual(["turn/start"]);
+    expect(await off()).toMatchObject({ type: "reply" });
+    await until(() => d.servers().every((pid) => !alive(pid)));
+    const calls = d.log().length;
+    // Longer than the watcher waits between two interrupts.
+    await new Promise((r) => setTimeout(r, 3_500));
+    expect(d.log()).toHaveLength(calls);
+    expect(JSON.parse(readFileSync(join(d.root, "sessions.json"), "utf8"))[id].codexForks).toMatchObject({ [fork]: { callId: "f1" } });
+    expect(threads(d).map((t) => t.id).sort()).toEqual([id, fork].sort());
+    await d.request({ type: "settings.set", patch: { codex: { enabled: true } } });
+    expect(await del(d, id)).toMatchObject({ type: "reply" });
+    expect(threads(d)).toEqual([]);
+  });
+
+  it("a fork that is called after another daemon turned Codex off says that it is off", async () => {
+    const { d, id } = await start(works, { codex: "switch", settings: { codex: { enabled: true } }, mode: "plan" });
+    const ask = () => d.parts(id).find((p) => p.type === "permission_request" && p.toolUseId === "f1");
+    await until(() => !!ask());
+    // Its settings file is shared: this daemon gets no `settings.set`.
+    d.appSettings.set({ codex: { enabled: false } });
+    await d.respond(ask(), "allow");
+    await until(() => !!answer(d));
+    expect(answer(d)).toEqual({ success: false, text: "Codex is turned off in Settings › Engines." });
+    expect(d.sent("thread/fork")).toEqual([]);
   });
 
   it("a subagent that the fork left running is stopped with it", async () => {

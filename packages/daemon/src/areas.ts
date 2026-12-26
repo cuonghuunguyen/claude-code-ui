@@ -9,6 +9,7 @@ import { createTerminalArea } from "./area-terminal.ts";
 import { createConfigArea } from "./area-config.ts";
 import { createSessionsArea } from "./area-sessions.ts";
 import { createProjectArea } from "./area-project.ts";
+import { offRefusal } from "./engine-off.ts";
 import type { DaemonContext } from "./daemon-context.ts";
 import { createDispatch, type ClientType, type Connection, type DispatchedType, type Handlers } from "./dispatch.ts";
 
@@ -37,6 +38,6 @@ export function connectAreas(ctx: DaemonContext, conn: Connection) {
   const sessions = createSessionsArea(ctx, conn);
   // Every dispatched type has a handler: a missing key is a typecheck error.
   ({ ...engine.handlers, ...settings.handlers, ...git.handlers, ...worktree.handlers, ...files.handlers, ...terminal.handlers, ...config.handlers, ...project.handlers, ...sessions.handlers }) satisfies Handlers<DispatchedType>;
-  return createDispatch([engine, settings, git, worktree, files, terminal, config, project, sessions]);
+  return createDispatch([engine, settings, git, worktree, files, terminal, config, project, sessions], (msg) => offRefusal(msg, ctx.offOf));
 }
 export type { Handlers };

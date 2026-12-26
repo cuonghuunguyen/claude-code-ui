@@ -55,6 +55,8 @@
     mainShown?: boolean;
     /** No tab is open: the "open or create a session" card. */
     empty?: boolean;
+    /** The text of that card for a session that cannot be shown now. */
+    emptyText?: string;
     /** Split view: `split` carries the drawn ratio. */
     split?: Split;
     splitShown?: boolean;
@@ -131,6 +133,7 @@
     changes = 0,
     mainShown = true,
     empty = false,
+    emptyText,
     split,
     splitShown = false,
     onResizeSplit = () => {},
@@ -277,7 +280,7 @@
             {/if}
             {#if empty}
               <div class={`${CARD} flex-1`}>
-                <div class="m-auto text-muted-foreground">{t("app.main.openOrCreate")}</div>
+                <div class="m-auto px-4 text-center text-muted-foreground" data-testid="main-empty">{emptyText ?? t("app.main.openOrCreate")}</div>
               </div>
             {/if}
           {/if}

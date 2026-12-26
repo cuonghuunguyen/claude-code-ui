@@ -11,6 +11,7 @@ import type { CodexServer } from "./codex-server.ts";
 import { toolVerdict, type ToolClass } from "./codex-modes.ts";
 import { DAEMON_SERVER, STOPPED_CALL } from "./daemon-mcp.ts";
 import { isAside } from "./aside.ts";
+import { visualizeSystem } from "./visualize.ts";
 import { mcpKeys } from "./opencode-shared.ts";
 import { READ_TOOLS } from "./orchestration.ts";
 import type { Session, SessionOpts } from "./session.ts";
@@ -59,7 +60,7 @@ async function linked<T>(server: McpServer, use: (client: Client) => Promise<T>)
 }
 
 /**
- * What a `thread/start` in `cwd` gets for the daemon's tools; `{}` while all are off. Codex keeps them with the thread and takes none later. Every
+ * What a `thread/start` in `cwd` gets for the daemon's tools and for inline visualizations; `{}` while all are off. Codex keeps them with the thread and takes none later. Every
  * `thread/start` of a session needs them. The user's own developer instructions go first: ours would replace them.
  */
 export async function toolParams(server: CodexServer, cwd: string, opts: SessionOpts): Promise<{ dynamicTools?: object[]; developerInstructions?: string }> {
@@ -75,9 +76,11 @@ export async function toolParams(server: CodexServer, cwd: string, opts: Session
       instructions.push(client.getInstructions() ?? "");
     });
   }
-  if (!dynamicTools.length) return {};
+  const visualize = visualizeSystem(opts.visualizePlugin?.(), "codex");
+  if (visualize) instructions.push(visualize);
+  if (!instructions.length) return {};
   const { config } = await server.request<{ config?: Json }>("config/read", { cwd });
-  return { dynamicTools, developerInstructions: [config?.developer_instructions, ...instructions].filter(Boolean).join("\n\n") };
+  return { ...(dynamicTools.length && { dynamicTools }), developerInstructions: [config?.developer_instructions, ...instructions].filter(Boolean).join("\n\n") };
 }
 
 type Call = { id: string; key: ToolKey; tool: string; name: string; turn: string | undefined; abort: AbortController; card?: string; /** Set once the tool runs. */ work?: Promise<void>; /** Set once a Stop waits for `work`. */ ending?: Promise<void>; done: (a: ToolAnswer) => void };

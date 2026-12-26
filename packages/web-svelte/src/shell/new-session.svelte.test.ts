@@ -636,7 +636,7 @@ it("engine chip is first in the chip row, labelled, and starts at the given engi
 
 it("keyboard opens the engine chip and picks OpenCode; effort picker hides, session.create carries the engine", async () => {
   const onStart = vi.fn(async () => {});
-  const { el, box } = await render({ onStart });
+  const { el, box } = await render({ onStart, engines: ["claude", "opencode"] });
   const chip = el.querySelector<HTMLElement>('[data-testid="engine-chip"]')!;
   expect(chip.getAttribute("aria-label")).toBe("Engine: Claude");
   expect(el.querySelector('[data-testid="effort-select"]')).not.toBeNull();

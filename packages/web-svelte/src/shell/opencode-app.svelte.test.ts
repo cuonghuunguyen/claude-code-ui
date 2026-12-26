@@ -18,7 +18,11 @@ const oc = (modes: string[]) => ({ engine: "opencode", capabilities: OPENCODE_CA
 const claude = { engine: "claude", capabilities: ALL_CAPABILITIES, permissionModes: ["default"] };
 let list: Record<string, unknown> = {};
 let settings: Record<string, unknown> = {};
-let opts: { onProvidersChanged?: (engine: "opencode") => void; onSettingsChanged?: (m: unknown) => void; onPlanUsage?: (u: unknown) => void; onCodexAccount?: (r: unknown) => void } = {};
+let opts: { onProvidersChanged?: (engine: "opencode") => void; onSettingsChanged?: (m: unknown) => void; onPlanUsage?: (u: unknown) => void; onCodexAccount?: (r: unknown) => void; onSessionsChanged?: (m: object) => void } = {};
+/** The daemon refuses to open a session with this error. */
+let closed: Error | undefined;
+/** Request types the daemon refuses with this error. */
+let refuses: { types: string[]; error: Error } | undefined;
 /** Error messages the next `models.list` replies of an Engine other than Claude reject with, in order. */
 const modelFailures: string[] = [];
 const sent: { type: string; [k: string]: unknown }[] = [];
@@ -32,11 +36,13 @@ vi.mock("@web/client.ts", async (orig) => ({
     return {
       request: async (m: { type: string; sessionId?: string }) => {
         sent.push(m);
+        if (refuses?.types.includes(m.type)) throw refuses.error;
         if (m.type === "session.list") return list;
         if (m.type === "settings.get") return { settings };
         if (m.type === "fs.search") return { paths: [] };
         if (m.type === "mcp.list") return { servers: [] };
         if (m.type === "session.agents") return { agents: [] };
+        if (m.type === "session.subscribe" && closed) throw closed;
         if (m.type === "session.subscribe") return { logEpoch: "e1", seq: 0, session: (list.sessions as SessionListItem[]).find((s) => s.id === m.sessionId) };
         if (m.type === "models.list") {
           const failure = (m as { engine?: string }).engine ? modelFailures.shift() : undefined;
@@ -70,6 +76,7 @@ const modelRequests = () => sent.filter((m) => m.type === "models.list" && m.eng
 beforeEach(() => {
   sent.length = 0;
   modelFailures.length = 0;
+  closed = refuses = undefined;
   localStorage.clear();
   document.hasFocus = () => true;
   settings = { orchestration: {}, labels: { projects: {}, sides: {} }, sessions: { engine: "claude" } };
@@ -107,6 +114,117 @@ it("an OpenCode session asks for its models once and again after a provider chan
   await settle();
   await opts.onPlanUsage!({ plan: "pro", windows: [{ kind: "session", label: "Session", percent: 10, active: true }], status: "allowed" }); await settleDom();
   expect(el.querySelector('[data-testid="plan-meter"]')).not.toBeNull();
+});
+
+it("the tab of a Codex session stays over a page load while Codex is off; one of a deleted session goes", async () => {
+  const codex = "00000000-0000-7000-8000-000000000001";
+  const tabs = () => [...el.querySelectorAll<HTMLElement>('[data-testid="tab"]')].map((t) => t.dataset.tabId);
+  const stored = JSON.stringify([CLAUDE, codex, "99999999-2222-3333-4444-555555555555"]);
+  localStorage.setItem("claude-ui.tabs", stored);
+  await mount(tabHash(CLAUDE));
+  expect(tabs()).toEqual([CLAUDE, codex]);
+  root.unmount(); await settleDom();
+  el.remove();
+  // With Codex on, the list says all: this session is gone.
+  list = { ...list, engines: [claude, oc(["default"]), { engine: "codex", capabilities: CODEX_CAPABILITIES, permissionModes: ["default"] }] };
+  localStorage.setItem("claude-ui.tabs", stored);
+  await mount(tabHash(CLAUDE));
+  expect(tabs()).toEqual([CLAUDE]);
+});
+
+it("a Codex session opened while Codex is off says so in its place, keeps its title, and opens by itself when Codex is on", async () => {
+  const codex = "00000000-0000-7000-8000-000000000001";
+  const on = { sessions: [{ ...item(CLAUDE, "claude"), id: codex, engine: "codex", title: "Codex chat", capabilities: CODEX_CAPABILITIES }], projects: ["/p/demo"], engines: [claude, { engine: "codex", capabilities: CODEX_CAPABILITIES, permissionModes: ["default"] }] };
+  const off = { ...on, sessions: [], engines: [claude] };
+  const turn = async (next: object) => {
+    list = next as typeof list;
+    await act(() => opts.onSessionsChanged!({}));
+    await settle();
+  };
+  const empty = () => el.querySelector('[data-testid="main-empty"]')?.textContent;
+  const title = () => el.querySelector(`[data-tab-id="${codex}"]`)?.textContent;
+  localStorage.setItem("claude-ui.tabs", JSON.stringify([codex]));
+  closed = Object.assign(new Error("Codex is turned off in Settings › Engines."), { code: "engine_off" });
+  list = off;
+  await mount(tabHash(codex));
+  expect(empty()).toContain("Codex is off");
+  closed = undefined;
+  await turn(on);
+  expect(empty()).toBeUndefined();
+  expect(el.querySelector('[data-testid="prompt-box"]')).not.toBeNull();
+  expect(el.textContent).not.toContain("Codex is turned off");
+  await turn(off);
+  expect(title()).toContain("Codex chat");
+});
+
+it("a loaded tab of a Codex session stays while Codex is off, also in a worktree; it says so, sends nothing and keeps the text, and goes on when Codex is on", async () => {
+  const [codex, inTree] = ["00000000-0000-7000-8000-000000000001", "00000000-0000-7000-8000-000000000002"];
+  const row = (id: string, title: string, cwd = "/p/demo") => ({ ...item(CLAUDE, "claude"), id, cwd, engine: "codex", title, capabilities: CODEX_CAPABILITIES });
+  const engine = { engine: "codex", capabilities: CODEX_CAPABILITIES, permissionModes: ["default"] };
+  const on = { sessions: [row(codex, "Codex chat"), row(inTree, "In a worktree", "/p/demo/.claude/worktrees/feat"), item(CLAUDE, "claude")], projects: ["/p/demo"], engines: [claude, engine] };
+  const turn = async (next: object) => {
+    list = next as typeof list;
+    await act(() => opts.onSessionsChanged!({}));
+    await settle();
+  };
+  const tabs = () => [...el.querySelectorAll<HTMLElement>('[data-testid="tab"]')].map((t) => t.dataset.tabId);
+  const box = () => el.querySelector<HTMLTextAreaElement>(`[data-session-id="${codex}"] textarea`)!;
+  const type = async (text: string) => {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box(), text);
+      box().dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await settle();
+  };
+  const enter = async () => (await act(async () => void box().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))), await settle());
+  const prompts = () => sent.filter((m) => /^session\.(prompt|enqueue|bash)$|^aside/.test(m.type));
+  localStorage.setItem("claude-ui.tabs", JSON.stringify([codex, inTree]));
+  list = on;
+  await mount(tabHash(codex));
+  await type("not lost");
+
+  await turn({ ...on, sessions: [item(CLAUDE, "claude")], engines: [claude] });
+  expect(tabs()).toEqual([codex, inTree]);
+  expect(el.textContent).toContain("Codex is off. Turn it on in Settings › Engines");
+  await enter();
+  expect(box().value).toBe("not lost");
+  const key = (k: string) => act(async () => void box().dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })));
+  await type("/btw why?");
+  await enter();
+  expect(box().value).toBe("/btw why?");
+  // Bash mode: `!` in an empty box, Backspace leaves it.
+  await type("");
+  await key("!");
+  await type("ls");
+  await enter();
+  expect(box().value).toBe("ls");
+  expect(prompts()).toEqual([]);
+  await type("");
+  await key("Backspace");
+  await type("not lost");
+
+  await turn(on);
+  expect(el.textContent).not.toContain("Codex is off.");
+  expect(box().value).toBe("not lost");
+  await enter();
+  expect(prompts()).toMatchObject([{ type: "session.prompt", sessionId: codex, text: "not lost" }]);
+});
+
+it("a Codex session of another computer with Codex on is not called off while Codex is off here", async () => {
+  const codex = "00000000-0000-7000-8000-000000000001";
+  const engine = { engine: "codex", capabilities: CODEX_CAPABILITIES, permissionModes: ["default"] };
+  localStorage.setItem("claude-ui.tabs", JSON.stringify([codex]));
+  list = { sessions: [{ ...item(CLAUDE, "claude"), id: codex, cwd: "/p/side", engine: "codex", title: "Codex chat", capabilities: CODEX_CAPABILITIES }], projects: ["/p/side"], engines: [claude], sideEngines: { "ssh:box": [claude, engine] }, cwdSides: { "/p/side": "ssh:box" }, sides: [{ id: "local", label: "Local", state: "ready" }, { id: "ssh:box", label: "Box", state: "ready" }] };
+  await mount(tabHash(codex));
+  expect(el.querySelector('textarea[aria-label="Prompt"]')).not.toBeNull();
+  expect(el.textContent).not.toContain("Codex is off");
+  root.unmount(); await settleDom();
+  el.remove();
+  // It cannot be opened: the reason is shown, not hidden behind another one.
+  closed = Object.assign(new Error("Box is not ready"), { code: "side_not_ready" });
+  await mount(tabHash(codex));
+  expect(document.body.textContent).toContain("Box is not ready");
+  expect(el.textContent).not.toContain("Codex is off");
 });
 
 // A click on the trigger toggles the popup: it opens it only when it is closed.
@@ -158,8 +276,15 @@ it("a failed Codex model list shows the error and Retry, without Connect; anothe
   await settle();
   expect(requests()).toHaveLength(3);
   expect(document.querySelector('[data-testid="models-retry"]')).toBeNull();
+  // Turned on in Settings.
+  modelFailures.push("models_failed: off");
+  await act(() => opts.onSettingsChanged!({ settings: { ...settings, codex: { path: "/good/codex", enabled: false } } }));
+  await settle();
+  await act(() => opts.onSettingsChanged!({ settings: { ...settings, codex: { path: "/good/codex", enabled: true } } }));
+  await settle();
+  expect(requests()).toHaveLength(5);
   // Another login can have other models; a stopped Codex and a repeated state say nothing about it.
-  for (const [state, n] of [["signedOut", 4], ["signedOut", 4], ["stopped", 4], ["chatgpt", 5]] as const) {
+  for (const [state, n] of [["signedOut", 6], ["signedOut", 6], ["stopped", 6], ["chatgpt", 7]] as const) {
     await act(() => opts.onCodexAccount!({ account: { state } }));
     await settle();
     expect(requests(), state).toHaveLength(n);
@@ -241,4 +366,39 @@ it("a Claude session has no /fork", async () => {
   await slash("/");
   expect(rows().some((r) => r.startsWith("/mcp"))).toBe(true);
   expect(rows().some((r) => r.startsWith("/fork"))).toBe(false);
+});
+
+it("while Codex is off the settings of its session cannot be changed; the reason of a refused delete, with the name of the session, goes when Codex is on again", async () => {
+  const codex = "00000000-0000-7000-8000-000000000001";
+  const row = { ...item(CLAUDE, "claude"), id: codex, engine: "codex", title: "Codex chat", permissionModes: ["default", "plan"], capabilities: CODEX_CAPABILITIES };
+  const on = { sessions: [row, item(CLAUDE, "claude")], projects: ["/p/demo"], engines: [claude, { engine: "codex", capabilities: CODEX_CAPABILITIES, permissionModes: ["default", "plan"] }] };
+  const turn = async (next: object) => {
+    list = next as typeof list;
+    await act(() => opts.onSessionsChanged!({}));
+    await settle();
+  };
+  const settings = () => ["mode-select", "session-model"].map((id) => el.querySelector<HTMLButtonElement>(`[data-session-id="${codex}"] [data-testid="${id}"]`)!.disabled);
+  const button = (label: string, role = "button") => [...document.querySelectorAll<HTMLElement>(role)].filter((b) => b.textContent?.trim() === label).at(-1)!;
+  const OFF = "Codex is turned off in Settings › Engines.";
+  localStorage.setItem("claude-ui.tabs", JSON.stringify([codex]));
+  list = on;
+  await mount(tabHash(codex));
+  expect(settings()).toEqual([false, false]);
+  await turn({ ...on, sessions: [item(CLAUDE, "claude")], engines: [claude] });
+  expect(settings()).toEqual([true, true]);
+  await act(async () => void el.querySelector(`[data-session-id="${codex}"] textarea`)!.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true, cancelable: true })));
+  expect(sent.filter((m) => m.type.startsWith("session.set"))).toEqual([]);
+
+  refuses = { types: ["session.delete"], error: Object.assign(new Error(OFF), { code: "engine_off" }) };
+  await act(async () => void el.querySelector(`[data-tab-id="${codex}"]`)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: 5, clientY: 5 })));
+  await settle();
+  await act(async () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((i) => i.textContent?.startsWith("Delete"))!.click());
+  await settle();
+  expect(document.querySelector('[role="alertdialog"]')!.textContent).toContain("Codex chat");
+  await act(async () => button("Delete").click());
+  await settle();
+  expect(el.textContent).toContain(OFF);
+  await turn(on);
+  expect(el.textContent).not.toContain(OFF);
+  expect(settings()).toEqual([false, false]);
 });
