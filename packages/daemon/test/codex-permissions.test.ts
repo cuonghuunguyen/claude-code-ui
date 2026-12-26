@@ -1114,15 +1114,22 @@ describe("Codex reports a turn late", () => {
       const mail = () => s.raw("item/started", { turnId: "t1", item: { type: "subAgentActivity", id: "done", kind: "completed", agentThreadId: CHILD } });
       /** The subagent ends; `id`: Codex starts this turn for it. */
       const ends = (id?: string) => {
-        mail();
         s.raw("turn/completed", { turn: { id: "child-turn", status: "completed" } }, CHILD);
+        mail();
         if (id) s.report(id);
+      };
+      /** Codex takes the mode it was told: `RULES_MS` after its answer it is asked again. */
+      const taken = async () => {
+        s.of("thread/settings/update").at(-1)!.resolve({});
+        await vi.advanceTimersByTimeAsync(500);
+        s.of("thread/settings/update").at(-1)!.resolve({});
+        await s.flush();
       };
       const states = () => s.parts.filter((p) => p.type === "session_state").map((p) => (p.working ? "working" : p.state));
       const results = () => s.parts.filter((p) => p.type === "turn_result" || p.type === "turn_interrupted").map((p) => p.id);
       const say = (turnId: string, text: string) => s.raw("item/completed", { turnId, item: { type: "agentMessage", id: text, text } });
       const updates = () => s.of("thread/settings/update").map((c) => c.params.approvalPolicy);
-      return { ...s, mail, ends, states, results, say, updates };
+      return { ...s, mail, ends, taken, states, results, say, updates };
     }
 
     it("is a turn of the session: it shows its state, answer and end, takes a message and has Stop; the session never looks idle before it", async () => {
@@ -1202,18 +1209,19 @@ describe("Codex reports a turn late", () => {
     });
 
     it("never runs in a wider mode: it is stopped while Codex has not taken the stricter one, also shortly after its answer", async () => {
-      for (const answer of ["none", "refused", "taken", "taken long ago"]) {
+      for (const answer of ["none", "refused", "taken", "not confirmed", "confirmed"]) {
         const s = await later();
         const changed = s.session.setPermissionMode("default");
         await s.settleChild();
         const update = s.of("thread/settings/update")[0]!;
         if (answer === "refused") update.reject(new Error("no"));
+        else if (answer === "confirmed") await s.taken();
         else if (answer !== "none") update.resolve({});
-        await vi.advanceTimersByTimeAsync(answer === "taken long ago" ? 500 : 400);
+        await vi.advanceTimersByTimeAsync(answer === "not confirmed" ? 5_000 : 400);
         await changed;
         const before = s.interrupted().length;
         s.report("r1");
-        const runs = answer === "taken long ago";
+        const runs = answer === "confirmed";
         expect([answer, s.interrupted().slice(before), s.session.currentState()]).toEqual([answer, runs ? [] : ["r1"], runs ? "running" : "idle"]);
         expect(s.notices().includes(REFUSED)).toBe(!runs);
       }
@@ -1236,6 +1244,8 @@ describe("Codex reports a turn late", () => {
       s.raw("thread/closed", {});
       s.report("r1");
       expect([s.interrupted(), s.session.currentState()]).toEqual([["r1"], "idle"]);
+      // The notice claims no wider mode.
+      expect(s.notices().at(-1)).toMatch(/its permission mode is not known/);
     });
 
     it("a prompt that is sent when it starts is answered: in that turn, or in the next one", async () => {
@@ -1253,6 +1263,7 @@ describe("Codex reports a turn late", () => {
         await s.flush();
         s.ends("r1");
         s.say("r1", "report");
+        s.raw("thread/tokenUsage/updated", { turnId: "r1", tokenUsage: { last: { inputTokens: 100, cachedInputTokens: 0, outputTokens: 50, totalTokens: 150 } } });
         if (!joined) {
           s.notify("turn/completed", "r1", "completed");
           expect(s.session.currentState()).toBe("running");
@@ -1261,7 +1272,8 @@ describe("Codex reports a turn late", () => {
         s.of("turn/start")[1]!.resolve({ turn: { id: joined ? "r1" : "t2" } });
         await s.flush();
         s.notify("turn/completed", joined ? "r1" : "t2", "completed");
-        expect(s.results()).toEqual(["turn:t1", joined ? "turn:r1" : "turn:t2"]);
+        // Each turn has its own end, with its own tokens.
+        expect(s.parts.filter((p) => p.type === "turn_result").map((p) => [p.id, p.usage.inputTokens])).toEqual([["turn:t1", 0], ["turn:r1", 100], ...(joined ? [] : [["turn:t2", 0]])]);
         expect([s.session.currentState(), s.interrupted(), s.notices()]).toEqual(["idle", [], []]);
       }
       // The answer to the request comes last.
@@ -1273,6 +1285,47 @@ describe("Codex reports a turn late", () => {
       s.of("turn/start")[1]!.resolve({ turn: { id: "r1" } });
       await s.flush();
       expect(s.results()).toEqual(["turn:t1", "turn:r1"]);
+    });
+
+    it("a prompt that Codex refuses in that moment leaves the turn running, and Stop ends it", async () => {
+      const s = await later();
+      s.session.prompt("second");
+      await s.flush();
+      s.ends("r1");
+      s.of("turn/start")[1]!.reject(new Error("no"));
+      await s.flush();
+      expect([s.session.currentState(), s.notices()]).toEqual(["running", ["no"]]);
+      void s.session.interrupt();
+      expect(s.interrupted()).toEqual(["r1"]);
+      s.notify("turn/completed", "r1", "interrupted");
+      expect([s.results().at(-1), s.session.currentState()]).toEqual(["interrupted:r1", "idle"]);
+    });
+
+    it("a ! command that is sent when it starts runs in it: the session ends with it, and Stop stops it", async () => {
+      for (const stop of [false, true]) {
+        const s = await later();
+        s.session.bash("ls");
+        await s.flush();
+        s.ends("r1");
+        s.of("thread/shellCommand")[0]!.resolve({});
+        await s.flush();
+        expect(s.session.currentState()).toBe("running");
+        if (stop) void s.session.interrupt();
+        expect(s.interrupted()).toEqual(stop ? ["r1"] : []);
+        s.notify("turn/completed", "r1", stop ? "interrupted" : "completed");
+        expect([s.results().at(-1), s.session.currentState(), s.notices()]).toEqual([stop ? "interrupted:r1" : "turn:r1", "idle", []]);
+      }
+    });
+
+    it("the session stays at work when a subagent ends just before the turn and Codex tells that only after it", async () => {
+      const s = await later();
+      await begin(s, "t2", "second");
+      s.raw("turn/completed", { turn: { id: "child-turn", status: "completed" } }, CHILD);
+      s.notify("turn/completed", "t2", "completed");
+      expect([s.states().at(-1), s.session.releaseQuery()]).toEqual(["working", false]);
+      s.mail();
+      s.report("r1", "t2");
+      expect(s.states().slice(-2)).toEqual(["working", "running"]);
     });
 
     it("a prompt does not run with the wider mode of such a turn: it waits for its end, or is stopped with it when it joined", async () => {
@@ -1307,6 +1360,18 @@ describe("Codex reports a turn late", () => {
       expect(s.interrupted()).toEqual(["child-turn", "r1"]);
       expect(s.notices().slice(-2)).toEqual([REFUSED, "Your prompt joined that turn. Send it again."]);
       expect([s.results().at(-1), s.session.currentState()]).toEqual(["interrupted:r1", "running"]);
+
+      // The answer names that turn before Codex began it.
+      s = await narrowed();
+      s.session.prompt("second");
+      await vi.advanceTimersByTimeAsync(3_000);
+      s.of("turn/start")[1]!.resolve({ turn: { id: "r1" } });
+      await s.flush();
+      s.report("r1");
+      expect(s.interrupted()).toEqual(["child-turn", "r1"]);
+      expect(s.notices().slice(-2)).toEqual([REFUSED, "Your prompt joined that turn. Send it again."]);
+      s.notify("turn/completed", "r1", "interrupted");
+      expect([s.results().at(-1), s.session.currentState()]).toEqual(["interrupted:r1", "idle"]);
     });
 
     it("Stop also ends it while the answer to a prompt is on its way", async () => {
@@ -1348,7 +1413,7 @@ describe("Codex reports a turn late", () => {
       const narrower = await later();
       void narrower.session.setPermissionMode("default");
       await narrower.settleChild();
-      narrower.of("thread/settings/update")[0]!.resolve({});
+      await narrower.taken();
       await vi.advanceTimersByTimeAsync(4_000);
       narrower.report("r1");
       start(narrower, "item");
