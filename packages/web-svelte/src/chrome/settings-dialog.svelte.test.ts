@@ -60,6 +60,23 @@ describe("Settings dialog", () => {
     expect(localStorage.getItem("claude-ui.settingsGroup")).toBe("orchestration");
   });
 
+  it("below md: a change of another property keeps the opened group (its parent passes all of them as one object)", async () => {
+    let calls = 0;
+    const request = async (m: Request) => (m.type === "settings.get" && calls++, { settings: SETTINGS, daemon: { host: "box" } });
+    let all = $state.raw<Record<string, unknown>>({ open: true, changed: 0, request, onClose: () => {} });
+    app = mount(SettingsDialog, { target: document.body, props: { get open() { return all.open as boolean; }, get changed() { return all.changed as number; }, get codexAccount() { return all.codexAccount as undefined; }, request: request as never, onClose: () => {} } });
+    await vi.waitFor(() => expect(calls).toBe(1));
+    flushSync();
+    document.querySelector<HTMLElement>('[data-testid="settings-group-engines"]')!.click();
+    flushSync();
+    const shown = () => !document.querySelector('[data-testid="settings-panel"]')!.classList.contains("max-md:hidden");
+    expect(shown()).toBe(true);
+    all = { ...all, codexAccount: { account: { state: "signedOut" } } };
+    flushSync();
+    expect(shown()).toBe(true);
+    expect(calls).toBe(1);
+  });
+
   it("arrow keys move through the groups (roving tabindex), Home and End jump", async () => {
     const { q } = await render();
     const key = (k: string) => (document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true })), flushSync());

@@ -46,6 +46,7 @@ export function connect(opts: Opts): Client {
     if (m.type === "account_usage") return opts.onAccountUsage?.(m.key, m.usage);
     if (m.type === "settings_changed") return opts.onSettingsChanged?.(m);
     if (m.type === "opencode.providersChanged") return opts.onProvidersChanged?.("opencode");
+    if (m.type === "codex.account") return opts.onCodexAccount?.({ account: m.account, login: m.login });
     if (m.type === "config.changed") return opts.onConfigChanged?.(m);
     if (m.type === "update_available" || m.type === "update_state") return opts.onUpdate?.(m);
     if (m.type === "daemon_stale") return opts.onStale?.(m.note);

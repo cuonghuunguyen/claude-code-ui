@@ -134,6 +134,7 @@ export default {
   "session.queue.deleteLabel": "Xóa: {label}",
   "session.queue.delete": "Xóa",
   "session.queue.notRun": "Chưa chạy: {error}",
+  "session.queue.notSent": "Chưa gửi: {error}",
   // todo-dock.tsx
   "session.todo.completed": "Hoàn tất",
   "session.todo.inProgress": "Đang làm",

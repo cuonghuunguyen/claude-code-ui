@@ -2,8 +2,8 @@
 // The whole shell with a fake daemon: connect, session list, tabs, /clear, list versions (port of packages/web/src/app.test.tsx, tab-switch.test.tsx).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionListItem } from "@claude-ui/protocol";
-import { clearDrafts } from "@web/drafts.ts";
-import { emit, renderApp, replies, resetFakeDaemon, sent, sessionsChanged, setStatus, settle, tabIds } from "./app-test-utils.svelte.ts";
+import { clearDrafts, loadDraft, loadDraftImages, saveDraft, saveDraftImages } from "@web/drafts.ts";
+import { emit, reconnect, renderApp, replies, resetFakeDaemon, sent, sessionsChanged, setStatus, settle, tabIds } from "./app-test-utils.svelte.ts";
 
 vi.mock("@web/client.ts", async (orig) => ({ ...(await orig<typeof import("@web/client.ts")>()), connect: (await import("./app-fake-daemon.ts")).fakeConnect }));
 
@@ -95,6 +95,107 @@ describe("connect and open", () => {
     await settle();
     expect(q(`[data-tab-id="${ID}"]`)).toBeNull();
     expect(page.el.textContent).not.toContain("no longer exists");
+  });
+
+  describe("the unsent message of a session the daemon no longer knows", { tags: ["regression"] }, () => {
+    const IMAGE = "data:image/png;base64,AAAA";
+    const newTab = () => q('[data-testid="new-session-tab"]')!;
+    const newText = () => newTab().querySelector("textarea")!.value;
+    const toast = () => q('[data-testid="toast"]');
+    const button = (name: string) => [...toast()!.querySelectorAll("button")].find((b) => b.textContent!.trim() === name);
+    /** The daemon restarts and has lost `ids`. */
+    const lose = async (...ids: string[]) => {
+      const left = [session, second].filter((s) => !ids.includes(s.id));
+      replies["session.subscribe"] = (m: { sessionId: string }) => (ids.includes(m.sessionId) ? Promise.reject(Object.assign(new Error("no session"), { code: "unknown_session" })) : { logEpoch: "e2", session: left.find((s) => s.id === m.sessionId) });
+      replies["session.list"] = { sessions: left, projects: ["/p/demo", "/p/other"] };
+      reconnect();
+      await settle();
+      for (const id of ids) expect(q(`[data-tab-id="${id}"]`)).toBeNull();
+    };
+    const both = async (hash: string) => {
+      replies["session.list"] = { sessions: [session, second], projects: ["/p/demo", "/p/other"] };
+      replies["session.subscribe"] = (m: { sessionId: string }) => ({ logEpoch: "e1", session: m.sessionId === B ? second : session });
+      localStorage.setItem("claude-ui.tabs", JSON.stringify([ID, B]));
+      await mountPage(hash);
+    };
+
+    it("moves with its images to the empty new-session box", async () => {
+      saveDraft(ID, "keep me");
+      saveDraftImages(ID, [IMAGE]);
+      await mountPage();
+      await lose(ID);
+      expect(page.el.textContent).toContain("no longer exists");
+      await vi.waitFor(() => expect(newText()).toBe("keep me"));
+      expect(newTab().querySelector(`img[src="${IMAGE}"]`)).not.toBeNull();
+      expect(toast()!.textContent).toContain("A session of demo no longer exists. Its unsent message is now in the new-session box.");
+      expect([loadDraft(ID), loadDraftImages(ID)]).toEqual(["", []]);
+    });
+
+    it("of a background tab moves without leaving the shown session; the toast opens it in its project", async () => {
+      saveDraft(B, "from beta");
+      saveDraftImages(B, [IMAGE]);
+      await both(`#${ID}`);
+      await lose(B);
+      expect(location.hash).toBe(`#${ID}`);
+      expect(toast()!.textContent).toContain("A session of other no longer exists");
+      button("Open")!.click();
+      await settle();
+      expect(newText()).toBe("from beta");
+      expect(newTab().querySelector(`img[src="${IMAGE}"]`)).not.toBeNull();
+      await enter(newTab().querySelector("textarea")!);
+      expect(sent).toContainEqual(expect.objectContaining({ type: "session.create", cwd: "/p/other" }));
+    });
+
+    it("moves to an open, empty new-session tab, which takes its project", async () => {
+      saveDraft(B, "from beta");
+      saveDraftImages(B, [IMAGE]);
+      await both(`#${ID}`);
+      q('[data-testid="tab-new"]')!.click();
+      await settle();
+      expect(newText()).toBe("");
+      await lose(B);
+      expect(newText()).toBe("from beta");
+      expect(newTab().querySelector(`img[src="${IMAGE}"]`)).not.toBeNull();
+      await enter(newTab().querySelector("textarea")!);
+      expect(sent).toContainEqual(expect.objectContaining({ type: "session.create", cwd: "/p/other" }));
+    });
+
+    it.each(["a text", "an image", "a shell command"])("stays under its key when the new-session box holds %s, which keeps its project", async (what) => {
+      saveDraft(B, "from beta");
+      if (what === "an image") saveDraftImages("new", [IMAGE]);
+      await both(`#${ID}`);
+      q('[data-testid="tab-new"]')!.click();
+      await settle();
+      const mine = what === "an image" ? "" : "mine";
+      if (what === "a shell command") await typeInto(newTab().querySelector("textarea")!, "!");
+      if (mine) await typeInto(newTab().querySelector("textarea")!, mine);
+      await lose(B);
+      expect(newText()).toBe(mine);
+      expect(loadDraft(B)).toBe("from beta");
+      expect(toast()!.textContent).toContain("A session of other no longer exists. Its unsent message was not moved");
+      const writeText = vi.fn(async () => {});
+      vi.stubGlobal("navigator", Object.assign(Object.create(navigator), { clipboard: { writeText } }));
+      button("Copy")!.click();
+      vi.unstubAllGlobals();
+      expect(writeText).toHaveBeenCalledWith("from beta");
+      await enter(newTab().querySelector("textarea")!);
+      expect(sent).toContainEqual(expect.objectContaining({ type: "session.create", cwd: "/p/demo" }));
+    });
+
+    it("of two sessions: one moves, the other stays, each with its toast", async () => {
+      saveDraft(ID, "from demo");
+      saveDraft(B, "from beta");
+      await both(`#${ID}`);
+      await lose(ID, B);
+      const moved = loadDraft("new");
+      expect(["from demo", "from beta"]).toContain(moved);
+      const [first, next] = moved === "from demo" ? ["demo", "other"] : ["other", "demo"];
+      expect(loadDraft(moved === "from demo" ? B : ID)).toBe(moved === "from demo" ? "from beta" : "from demo");
+      expect(toast()!.textContent).toContain(`A session of ${first} no longer exists`);
+      toast()!.querySelector<HTMLElement>('[aria-label="Dismiss"]')!.click();
+      await settle(400);
+      expect(toast()!.textContent).toContain(`A session of ${next} no longer exists. Its unsent message was not moved`);
+    });
   });
 
   it("the phone tab switcher is a popup that picks the tab", async () => {

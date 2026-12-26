@@ -489,6 +489,9 @@ export class Session {
   sync() {
     return this.run.sync();
   }
+  ready(text: string, images: string[]) {
+    return this.run.ready?.(text, images);
+  }
   /** The turn that runs is a keep-warm tick (set by the orchestration): its idle carries `keepWarm`, once. */
   keepWarmTurn = false;
   working() {

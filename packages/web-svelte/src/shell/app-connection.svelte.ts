@@ -1,6 +1,8 @@
 // Connection slice: the socket, the session list, the settings projection, the follows (App.tsx 359-410, 432-436, 448-449, 459, 536-569, 587-610, 625-645, 862-998, 1053-1071, 1146-1161, 1557, 1618-1740, 2091-2101, 2231-2242).
-import { ALL_CAPABILITIES, DEFAULT_ENGINE, LOCAL_SIDE, engineCapabilities, type ListResult, type ModelsResult, type SessionInfo, type SessionListItem, type SettingsResult, type SubscribeResult, type UpdateCheckResult, type FsReadResult, type FsMediaResult, type PlanUsage, type RecentProject, type Worktree, type Engine, type PermissionMode } from "@claude-ui/protocol";
-import { clearDrafts } from "@web/drafts.ts";
+import { ALL_CAPABILITIES, DEFAULT_ENGINE, LOCAL_SIDE, engineCapabilities, type ListResult, type ModelsResult, type SessionInfo, type SessionListItem, type SettingsResult, type SubscribeResult, type UpdateCheckResult, type FsReadResult, type FsMediaResult, type PlanUsage, type CodexAccountResult, type RecentProject, type Worktree, type Engine, type PermissionMode } from "@claude-ui/protocol";
+import { clearDrafts, loadDraft, loadDraftImages, NEW_TAB_DRAFT, saveDraft, saveDraftImages } from "@web/drafts.ts";
+import { announceDraft, flushDrafts } from "@web/use-draft.ts";
+import { t } from "@/lib/runes/i18n.svelte";
 import { clearSaved } from "@web/editor-persist.ts";
 import { forgetArtifactSelection } from "@web/artifact-selection.ts";
 import { hashId, without } from "@web/app-shell.ts";
@@ -14,10 +16,10 @@ import { accountScopeOf } from "@web/project-settings.ts";
 import { pushSubscription, sendSubscription } from "@web/push.ts";
 import { sideLookup } from "@web/side-info.ts";
 import { openAssistantTarget } from "@web/assistant-open.ts";
-import { FOCUS_TAB, setAssistantCwd, staleTabs } from "@web/tabs.ts";
+import { FOCUS_TAB, NEW_TAB, projectName, setAssistantCwd, staleTabs } from "@web/tabs.ts";
 import { ownerOf } from "@web/pane-ref.ts";
 import { agentLinks, sameLinks, type AgentLinks } from "@web/workers.ts";
-import { projectCwd } from "@web/sessions.ts";
+import { projectCwd, projectOf } from "@web/sessions.ts";
 import { createSessionFollow, type Effect } from "@web/session-follow.ts";
 import { applySettingsChanged, fromSettingsGet, publishSettings, type SettingsView } from "@web/settings-projection.ts";
 import type { UpdateInfo } from "@web/update.ts";
@@ -25,7 +27,7 @@ import { nextUpdate, undismissUpdate } from "@/chrome/update.ts";
 import { labels } from "@/lib/runes/labels.svelte";
 import { flushSync, untrack } from "svelte";
 import type { Hydrated } from "@web/view-cache.ts";
-import type { App, Client, ConnSlice } from "./app-types.ts";
+import type { App, Client, ConnSlice, ToastInput } from "./app-types.ts";
 import { watch } from "./runes.svelte.ts";
 import type { ModelInfo } from "@claude-ui/protocol";
 import type { ModelFooterProps } from "@/composer/toolbar.types.ts";
@@ -63,6 +65,10 @@ export function createConn(app: App): ConnSlice {
   let configChanged = $state.raw<Record<string, number>>({});
   let reloadFailed = $state.raw<Set<string>>(new Set());
   let reposSeq = $state.raw(0);
+  /** The last word of the daemon on the login of Codex (Settings › Engines). */
+  let codexAccount = $state.raw<CodexAccountResult>();
+  /** The last push said "signed out". */
+  let codexOut: boolean | undefined;
   let plan = $state.raw<PlanUsage | null>(null);
   let accountUsage = $state.raw<Record<string, PlanUsage | null>>({});
   let update = $state.raw<UpdateInfo>();
@@ -122,7 +128,15 @@ export function createConn(app: App): ConnSlice {
     refreshList: () => refreshList(),
     replied: (id, r) => followReplied(id, r),
     dropped: (id) => followDropped(id),
-    gone: (id) => forget(id),
+    gone: (id) => {
+      const shown = app.ws.store.get().active === id;
+      const cwd = app.ws.sessionOf(id)?.cwd;
+      const moved = rescueDraft(id, cwd, shown);
+      forget(id);
+      if (!moved || !shown) return;
+      app.send.newSession(cwd);
+      error = t("app.main.sessionGone");
+    },
     failed: (ids, message) => followFailed(ids, message),
     error: (message) => (error = message),
   });
@@ -234,12 +248,54 @@ export function createConn(app: App): ConnSlice {
     if (failedTabs.has(id)) failedTabs = new Set([...failedTabs].filter((x) => x !== id));
   }
 
+  /** Toasts about drafts: one after the other, each names its project. */
+  let draftToasts = $state.raw<ToastInput[]>([]);
+  $effect(() => {
+    const [next, ...rest] = draftToasts;
+    if (!next || app.ui.toast) return;
+    draftToasts = rest;
+    app.ui.setToast(next);
+  });
+  /**
+   * The unsent message of a session the daemon no longer has (a restart drops one without a turn): moved to the new-session box when that holds
+   * nothing, else kept under its key. Never joined with another text. True: moved.
+   */
+  function rescueDraft(id: string, cwd: string | undefined, shown: boolean): boolean {
+    flushDrafts();
+    // A box saves its images in an effect.
+    flushSync();
+    const text = loadDraft(id);
+    const images = loadDraftImages(id);
+    if (!text && !images.length) return false;
+    // A command of the bash mode is only in the box; a first message on its way can come back to it. A Popup window has no such box.
+    const used = !cwd || app.popup || loadDraft(NEW_TAB_DRAFT) || loadDraftImages(NEW_TAB_DRAFT).length || app.send.newPrompt?.value.trim() || app.send.optimistic[NEW_TAB]?.length;
+    const project = cwd ? projectName(projectOf(cwd, worktrees)) : t("app.main.unknownProject");
+    if (used) {
+      const message = t("app.main.draftKept", { project });
+      draftToasts = [...draftToasts, text ? { message, action: { label: t("app.prompt.copy"), onClick: () => app.ui.copyText(text, "message") } } : message];
+      return false;
+    }
+    app.send.draftCwd = cwd;
+    saveDraft(NEW_TAB_DRAFT, text);
+    saveDraftImages(NEW_TAB_DRAFT, images);
+    saveDraft(id, "");
+    saveDraftImages(id, []);
+    announceDraft(NEW_TAB_DRAFT);
+    const message = t("app.main.draftMoved", { project });
+    draftToasts = [...draftToasts, shown ? message : { message, action: { label: t("app.back.open"), onClick: () => app.send.newSession(cwd) } }];
+    return true;
+  }
+
   /** `deleted`: removed on purpose (this or another tab), so no "no longer exists" error. */
   function forget(sessionId: string, deleted = false) {
     // Gone from the daemon: nothing of it stays in the view cache.
     app.cache.remove(sessionId);
     // An Aside deleted elsewhere (another tab closed it): its popup goes.
-    if (app.asides.asides.some((x) => x.id === sessionId)) app.asides.asides = app.asides.asides.filter((x) => x.id !== sessionId);
+    if (app.asides.asides.some((x) => x.id === sessionId)) {
+      app.asides.asides = app.asides.asides.filter((x) => x.id !== sessionId);
+      // Its Popup window is that popup. A window the browser does not let close says that it is gone; so does one whose Aside a restart dropped, which can hold an unsent message.
+      if (deleted && app.popup?.aside) window.close();
+    }
     follows.drop(sessionId, { unsubscribe: false });
     app.send.optimistic = without(app.send.optimistic, sessionId);
     list = list.filter((s) => s.id !== sessionId);
@@ -264,6 +320,12 @@ export function createConn(app: App): ConnSlice {
 
   const globalKey = () => accountScopeOf({ overrides: undefined, cwdSides, worktrees, account: settingsView?.claudeAccount ?? "", accounts: settingsView?.claudeAccounts ?? [] }, undefined).key;
 
+  /** Asks for the model list of Codex again. One nobody asked for starts no Codex. */
+  function retryCodexModels() {
+    const src = sourceOf("codex");
+    if (catalogue.error(src) || catalogue.list(src).length) catalogue.retry(src);
+  }
+
   /** The connection and everything hanging off it; returns the teardown. */
   function connectApp(): () => void {
     const c = connect({
@@ -278,6 +340,15 @@ export function createConn(app: App): ConnSlice {
       onPlanUsage: (u) => (app.cmds.noteStatus(globalKey(), u), (plan = u)),
       onAccountUsage: (key, u) => (app.cmds.noteStatus(key, u), (accountUsage = { ...accountUsage, [key]: u })),
       onProvidersChanged: catalogue.providersChanged,
+      onCodexAccount: (r) => {
+        codexAccount = r;
+        const state = r.account?.state;
+        if (!state || state === "stopped") return;
+        // Codex can list other models with another login. The first push can be the first change, too.
+        const out = state === "signedOut";
+        if (out !== codexOut) retryCodexModels();
+        codexOut = out;
+      },
       onSettingsChanged: (m) => {
         const path = settingsView?.codexPath;
         publishSettings(m.settings, "changed");
@@ -285,8 +356,7 @@ export function createConn(app: App): ConnSlice {
         settingsChanged += 1;
         reposSeq += 1;
         // Another Codex binary: its model list, or the error of it, is of the old one. A list nobody asked for starts no Codex.
-        const src = sourceOf("codex");
-        if (settingsView.codexPath !== path && (catalogue.error(src) || catalogue.list(src).length)) catalogue.retry(src);
+        if (settingsView.codexPath !== path) retryCodexModels();
       },
       onUpdate: (m) => (update = nextUpdate(update, m)),
       onStale: (note) => {
@@ -521,6 +591,9 @@ export function createConn(app: App): ConnSlice {
     },
     get plan() {
       return plan;
+    },
+    get codexAccount() {
+      return codexAccount;
     },
     get accountUsage() {
       return accountUsage;

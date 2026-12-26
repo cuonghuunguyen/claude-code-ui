@@ -233,6 +233,22 @@ describe("Codex rewind", () => {
     expect((await rewind(d, id, "cli-ask-1")).type).toBe("reply");
     expect(asked(d, id)).toEqual(["one"]);
   });
+
+  it.each(["the next prompt", "the rewind panel"])("a failed turn of another Codex, found by %s, tells the 401 without its address", { tags: ["regression"] }, async (by) => {
+    const a = await boot({ script: "plain" });
+    const id = await a.session();
+    await run(a, id, "one");
+    stored(a, ([t]) => t.turns.push(cliTurn(1)));
+    const d = await restart(a, id, { script: "plain" });
+    await until(() => asked(d, id).length === 2);
+    const error = { message: "unexpected status 401 Unauthorized, url: https://api.example.com/v1?k=1", codexErrorInfo: { httpConnectionFailed: { httpStatusCode: 401 } } };
+    stored(d, ([t]) => t.turns.push({ ...cliTurn(2), status: "failed", error }));
+    if (by === "the next prompt") await d.prompt(id, "two");
+    else expect(await preview(d, id, "cli-ask-1")).toMatchObject({ type: "error", message: expect.stringContaining("The turns of this session changed") });
+    await until(() => notices(d, id).length > 0);
+    expect(notices(d, id)).toContain("The model provider refused the login of Codex (401).");
+    expect(JSON.stringify(d.inbox)).not.toContain("api.example.com");
+  });
 });
 
 describe("Codex slash commands", () => {

@@ -57,6 +57,8 @@ export type EngineCapabilities = {
   effort: boolean;
   rewind: boolean;
   fork: boolean;
+  /** Fork from a prompt (`session.fork` with `messageId`). Absent = false. */
+  forkAt?: boolean;
   steering: boolean;
   slashCommands: boolean;
   planMeter: boolean;
@@ -190,6 +192,17 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "opencode.status" }
   /** Binary and version of Codex, never starts its app-server (runs `codex --version`). Reply CodexStatus. Refused (`unknown_type`) by a daemon without the Codex engine. */
   | { type: "codex.status" }
+  /** The login of Codex. Without `start` a stopped app-server stays stopped (`stopped`). Reply CodexAccountResult. */
+  | { type: "codex.account"; start?: true }
+  /**
+   * `browser` and `device`: Codex signs in through a page. `browser` = the page calls back to the machine of Codex (`codex_login_remote` for a browser elsewhere), `device` = a page and a code, for any browser. Reply CodexLogin; the end comes as `codex.account` with `login`. A new sign-in ends the one before.
+   * `apiKey`: hands the key to Codex, which stores it; the daemon never logs or keeps `key`. Reply CodexAccountResult.
+   */
+  | ({ type: "codex.login" } & ({ method: "browser" | "device" } | { method: "apiKey"; key: string }))
+  /** Ends a sign-in that waits; one that is over is no error. Reply `{}`. */
+  | { type: "codex.loginCancel"; loginId: string }
+  /** Codex removes its saved login. Reply CodexAccountResult; error `codex_busy` while a Codex session runs. */
+  | { type: "codex.logout" }
   /** Stops OpenCode's server (the next use starts it again) and drops its cached model data; broadcasts opencode.providersChanged. Reply `{}`; error `opencode_busy` while a turn runs, an OAuth login waits or a session is created. */
   | { type: "opencode.restart" }
   /** Providers of the OpenCode server with their login methods (starts the server). Reply OpenCodeProvidersResult. */
@@ -366,7 +379,7 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "aside.open"; sessionId: string; text: string }
   /** Quick compact (docs/spec.md "Quick compact"): digests the session into a new one on the same Engine, or in place (the reply's `session.id` is the source's) when its `quickCompactInPlace` flag is set. A new session archives the source session (at once, or when its background tasks end: reply `source`). Reply QuickCompactResult; errors unknown_session, quick_compact_busy (a turn or background task runs, a terminal CLI has the session open; `message` is the reason), quick_compact_unavailable, quick_compact_failed. */
   | { type: "session.quickCompact"; sessionId: string }
-  /** /fork (GH-1310, OpenCode): a new session with the history before user message `messageId` (all of it without one), the settings of this one. Reply SessionForkResult; errors unknown_session, fork_unavailable, fork_failed, bad_request. */
+  /** /fork (GH-1310, `forkAt`): a new session with the history before user message `messageId` (all of it without one), the settings of this one. Reply SessionForkResult; errors unknown_session, fork_unavailable, fork_failed, bad_request. */
   | { type: "session.fork"; sessionId: string; messageId?: string }
   /** /share and /unshare (GH-1310, OpenCode 1): turns the session's share link on (an existing link is reused) or off. Reply SessionShareResult (`url` when on); errors unknown_session, bad_request, share_unsupported, share_failed (`message` is OpenCode's, e.g. "Sharing is disabled in configuration"). */
   | { type: "session.share"; sessionId: string; on: boolean }
@@ -750,6 +763,8 @@ export type ServerMessage =
   | { type: "terminal.opened"; cwd: string; terminal: TerminalInfo }
   /** To every connection when OpenCode read a changed provider set (after a login or logout): its model list is stale. */
   | { type: "opencode.providersChanged" }
+  /** To every connection when the login of Codex changed, Codex ended, or a sign-in through a page ended. */
+  | ({ type: "codex.account" } & CodexAccountResult)
   /** To every connection of this daemon after `settings.set`. */
   | { type: "settings_changed"; settings: Settings; jiraToken?: boolean; jiraTokens?: string[]; claudeAccounts?: ClaudeAccountInfo[] }
   /** On connect: this daemon runs older code than is on disk (a source checkout changed after the start, or a newer install waits for a restart). `note` says which. */
@@ -838,6 +853,12 @@ export type OpenCodeAuthMethod = { type: "api" | "oauth"; label: string; prompts
 export type OpenCodeProvider = { id: string; name: string; connected: boolean; source?: "env" | "config" | "custom" | "api"; methods: OpenCodeAuthMethod[]; unavailable?: string };
 /** codex.status: `missing` no binary, `old` below CODEX_MIN, `failed` the last start failed, `stopped` found and not started, `running`. */
 export type CodexStatus = { state: "running" | "stopped" | "missing" | "old" | "failed"; version?: string; path?: string; message?: string };
+/** `signedOut`: Codex needs a login and has none. `provider`: the configured model provider needs none of Codex's. `other`: a login claude-ui does not name (Bedrock, Google Cloud). `stopped`: Codex does not run, the login is not known. */
+export type CodexAccount = { state: "stopped" | "signedOut" | "apiKey" | "provider" | "other" } | { state: "chatgpt"; email?: string; plan?: string };
+/** `account` absent: it could not be read. `login`: the last sign-in through a page; `ok` absent = it waits. No address, code or key is ever in it. */
+export type CodexAccountResult = { account?: CodexAccount; login?: { id: string; ok?: boolean; error?: string } };
+/** codex.login with a page: `code` is what the user enters there (`device`). Sent to the asking connection only. */
+export type CodexLogin = { loginId: string; url: string; code?: string };
 /** opencode.providers, and the login and logout requests that end with a changed list. */
 export type OpenCodeProvidersResult = { providers: OpenCodeProvider[] };
 /** opencode.login with an OAuth method: open `url`; `auto` = OpenCode finishes by itself, `code` = the user pastes a code. */

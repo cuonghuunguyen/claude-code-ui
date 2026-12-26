@@ -2,7 +2,8 @@
 import { existsSync } from "node:fs";
 import { EFFORTS, gapReason, type Effort, type PermissionMode } from "@claude-ui/protocol";
 import { EngineError, isModel, type CatalogueContext, type EngineCatalogue } from "./engine-catalogue.ts";
-import { CODEX_CAPABILITIES, CODEX_COMMANDS, CODEX_SUPPORT, createCodexEngine, defaults, GONE, levelsOf, LOCKED, OPEN_ELSEWHERE, pages, readChildren, readTurns, type CodexHistory } from "./codex-engine.ts";
+import { createCodexAccounts } from "./codex-account.ts";
+import { CHILD_KINDS, CODEX_CAPABILITIES, CODEX_COMMANDS, CODEX_SUPPORT, createCodexEngine, defaults, EMPTY, FORKED, GONE, levelsOf, LOCKED, OPEN_ELSEWHERE, pages, promptsOf, readChildren, readTurns, type CodexEngine, type CodexHistory } from "./codex-engine.ts";
 import { START_POLICY, THREAD_CONFIG } from "./codex-modes.ts";
 import { CodexError, type CodexServer } from "./codex-server.ts";
 import { toolParams } from "./codex-tools.ts";
@@ -12,7 +13,6 @@ import { Session, type SessionOpts, type SessionSettings } from "./session.ts";
 export const CODEX_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 export const isCodexId = (id: string) => CODEX_ID.test(id);
 
-const NOT_YET = "Not in this version of claude-ui yet.";
 const failure = (err: unknown) =>
   LOCKED.test((err as Error).message) ? new EngineError("codex_failed", OPEN_ELSEWHERE) : err instanceof CodexError ? new EngineError(err.code, err.message) : err;
 const NEW = "New session";
@@ -26,14 +26,20 @@ const PAGE = 100;
 /** Newest first: older sessions than these are not listed. */
 const MAX_PAGES = 20;
 
-type Thread = { id: string; cwd: string; name?: string | null; preview?: string; updatedAt: number; parentThreadId?: string | null };
+type Thread = { id: string; cwd: string; name?: string | null; preview?: string; updatedAt: number; forkedFromId?: string | null; parentThreadId?: string | null; modelProvider?: string };
 type Row = { id: string; cwd: string; title: string; updated: number; archived: boolean };
 
 /** `owns`: the id is a Codex one: it has the shape, and no Claude transcript has it. */
 export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer, owns: (id: string) => boolean): EngineCatalogue {
   /** Each session this daemon listed, created or opened. */
   const meta = new Map<string, { cwd: string; title: string }>();
-  const engine = createCodexEngine(
+  const accounts = createCodexAccounts(
+    server,
+    (r) => ctx.broadcast({ type: "codex.account", ...r }),
+    () => [...ctx.liveSessions()].some((s) => s.info().engine === engine.name && (s.info().state !== "idle" || s.working())),
+    () => ctx.signedIn(engine.name),
+  );
+  const engine: CodexEngine = createCodexEngine(
     server,
     (id, { title }) => {
       const m = meta.get(id);
@@ -41,14 +47,16 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
       ctx.broadcast({ type: "sessions.changed" });
     },
     { get: (id) => ctx.settings.get(id)?.codexSubagents, set: (id, codexSubagents) => ctx.saveSettings(() => ctx.settings.set(id, { codexSubagents })) },
+    accounts,
   );
-  /** Created here and in no list of Codex yet. */
+  /** Created here, without a turn that Codex took: a prompt it refused counts for nothing. */
   const fresh = new Set<string>();
+  server.onGlobal("turn/started", (p) => void fresh.delete(p.threadId));
   /** Codex takes a name or the archive for a thread without a turn, but never lists it. */
   const needsTurn = (id: string) => {
-    if (fresh.has(id) && !ctx.session(id)?.transcript().length) throw new Error("Send a prompt first: Codex keeps no session without one.");
+    if (fresh.has(id)) throw new Error("Send a prompt first: Codex keeps no session without one.");
   };
-  const unavailable = async () => ({ unavailable: NOT_YET });
+  const refuse = (err: unknown) => Promise.reject(failure(err));
   const call = <T>(method: string, params: object) => server.request<T>(method, params).catch((err) => Promise.reject(failure(err)));
   /** Codex is used here. Otherwise nothing starts it. */
   const wanted = (ids: Iterable<string>) => server.running() || ctx.appSettings.get().sessions.engine === "codex" || [...ids].some((id) => isCodexId(id) && owns(id));
@@ -61,9 +69,79 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
 
   async function forget(id: string) {
     // One without a turn has no file: an app-server started since does not know it.
-    await server.request("thread/delete", { threadId: id }).catch((err) => (GONE.test((err as Error).message) ? undefined : Promise.reject(failure(err))));
+    await server.request("thread/delete", { threadId: id }).catch(async (err) => {
+      const { message } = err as Error;
+      if (GONE.test(message)) return;
+      throw FORKED.test(message) ? new EngineError("codex_failed", blockText(await forksOf(id))) : failure(err);
+    });
     meta.delete(id);
     fresh.delete(id);
+  }
+
+  /**
+   * The sessions that hold a turn made in `id` or in a subagent of it: Codex then deletes nothing of it. Ids are ordered by time, so a turn of a thread was made
+   * there when it is younger than the thread. A fork that took all of another fork holds that one too, also when no turn was made there. Codex tells the source of a fork only when the fork is read, and not once a fork between them is gone: that one
+   * still starts with the same turn.
+   */
+  async function forksOf(id: string): Promise<{ title: string; sub: boolean }[]> {
+    if (!(await read(id))) return [];
+    const every = async (params: object) => (await Promise.all([false, true].map((archived) => pages(server, "thread/list", { archived, modelProviders: [], limit: PAGE, ...params }, MAX_PAGES)))).flat() as Thread[];
+    const turnIds = (threadId: string, max?: number) => pages(server, "thread/turns/list", { threadId, itemsView: "notLoaded", sortDirection: "asc", limit: max ?? PAGE }, max).then((turns) => turns.map((t): string => t.id), (): string[] => []);
+    const family = new Map((await Promise.all([id, ...(await every({ ancestorThreadId: id, sourceKinds: CHILD_KINDS })).map((t) => t.id)].map(async (threadId) => [threadId, await turnIds(threadId)] as const))));
+    const found: { title: string; sub: boolean }[] = [];
+    // An Aside that is not kept is deleted with its owner.
+    const later = (await every({ sourceKinds: SOURCES })).filter((t) => t.id > id && !ctx.settings.get(t.id)?.ownerId);
+    const look = async (t: Thread) => {
+      const from = await server.request<{ thread: Thread }>("thread/read", { threadId: t.id }).then((r) => r.thread.forkedFromId, () => undefined);
+      const [first] = await turnIds(t.id, 1);
+      if (!first) return;
+      const near = [...family].filter(([threadId, turns]) => from === threadId || turns[0] === first);
+      if (!near.length) return;
+      const held = await turnIds(t.id);
+      const of = near.find(([threadId, turns]) => {
+        const edge = turns.filter((turn) => turn < threadId).at(-1);
+        return held.some((turn) => (from === threadId ? turn < t.id && (turn > threadId || turn === edge) : turn > threadId && turns.includes(turn)));
+      });
+      if (of) found.push({ title: titleOf(t), sub: of[0] !== id });
+    };
+    for (let at = 0; at < later.length; at += PAGE) await Promise.all(later.slice(at, at + PAGE).map(look));
+    return found;
+  }
+
+  function blockText(forks: { title: string; sub: boolean }[]) {
+    const [first] = forks;
+    if (!first) return "Codex cannot delete this session: another session was forked from it and needs its history. Archive this session instead.";
+    const more = forks.length - 1;
+    return `Codex cannot delete this session: "${first.title}"${more ? ` and ${more} more ${more === 1 ? "session" : "sessions"}` : ""} ${more ? "were" : "was"} forked from ${first.sub ? "a subagent of it" : "it"} and ${more ? "need" : "needs"} its history. Delete ${more ? "the forks" : "the fork"} first, or archive this session.`;
+  }
+
+  /**
+   * A fork of a session, of its whole turns: those before the turn that the prompt `before` started, else before the running one. Read-only like a new
+   * thread until its first turn. `none`: what the user reads when no turn is left.
+   */
+  async function forkThread(owner: Session, name: string | undefined, o: { before?: string; none?: string } = {}): Promise<{ id: string } | { unavailable: string }> {
+    const { id: threadId, cwd } = owner;
+    const stored = await read(threadId);
+    const source = stored ? titleOf(stored) : NEW;
+    const turns = await readTurns(server, threadId).catch((err) => (GONE.test((err as Error).message) || EMPTY.test((err as Error).message) ? [] : Promise.reject(failure(err))));
+    const last = turns.at(-1);
+    let at = last?.status === "inProgress" ? turns.length - 1 : turns.length;
+    if (o.before) {
+      at = turns.findIndex((turn) => promptsOf(turn).includes(o.before!));
+      if (at < 0) return { unavailable: "Codex never read this message; there is nothing to fork from." };
+      if (promptsOf(turns[at]!)[0] !== o.before) return { unavailable: "This message joined a running turn. Codex forks whole turns: fork from the prompt that started it." };
+    } else if (!at) return { unavailable: o.none ?? "The session has no messages to fork yet" };
+    const { thread } = await call<{ thread: Thread }>("thread/fork", { threadId, cwd, excludeTurns: true, ...START_POLICY, config: THREAD_CONFIG, ...(at < turns.length && { beforeTurnId: turns[at]!.id }) });
+    const { id } = thread;
+    const title = name ?? `${source} (fork)`;
+    try {
+      await call("thread/name/set", { threadId: id, name: title });
+    } catch (err) {
+      // Not usable: it is not left behind.
+      await forget(id).catch(() => {});
+      throw err;
+    }
+    return { id };
   }
 
   /** A stored thread that is a session of the user's in an allowed folder. */
@@ -72,6 +150,7 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
     const r = await server.request<{ thread: Thread }>("thread/read", { threadId: id }).catch((err) => (GONE.test((err as Error).message) ? undefined : Promise.reject(failure(err))));
     const cwd = r && !r.thread.parentThreadId ? ctx.allowed(r.thread.cwd) : undefined;
     if (!cwd) return undefined;
+    accounts.learn(id, r!.thread.modelProvider);
     meta.set(id, { cwd, title: titleOf(r!.thread) });
     return { ...r!.thread, cwd };
   }
@@ -131,9 +210,10 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
   /** A session on a new thread, known here and saved; undefined when the folder is being removed. */
   async function make(cwd: string, settings: () => Parameters<EngineCatalogue["create"]>[1]): Promise<Session | undefined> {
     const tools = await toolParams(server, cwd, ctx.sessionOpts(settings())).catch((err) => Promise.reject(failure(err)));
-    const result = await call<{ thread?: { id?: unknown } }>("thread/start", { cwd, ...START_POLICY, config: THREAD_CONFIG, ...tools });
+    const result = await call<{ thread?: { id?: unknown }; modelProvider?: unknown }>("thread/start", { cwd, ...START_POLICY, config: THREAD_CONFIG, ...tools });
     const id = result?.thread?.id;
     if (typeof id !== "string" || !isCodexId(id)) throw new EngineError("codex_failed", "Codex started a thread without an id claude-ui knows");
+    accounts.learn(id, result.modelProvider);
     if (ctx.isRemoving(cwd) || !existsSync(cwd)) {
       await forget(id);
       return undefined;
@@ -207,8 +287,18 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
       await call(archived ? "thread/archive" : "thread/unarchive", { threadId: id });
     },
     delete: (id) => forget(id),
-    forkForAside: unavailable,
-    fork: unavailable,
+    deleteBlock: async (id) => {
+      const forks = await forksOf(id);
+      return forks.length ? blockText(forks) : undefined;
+    },
+    forkForAside: async (owner, title) => {
+      const fork = await forkThread(owner, title, { none: "An aside needs a message in this session first" });
+      return "id" in fork ? { ...fork, mode: "dontAsk" } : fork;
+    },
+    fork: (owner, opts) => forkThread(owner, opts?.title, { before: opts?.before }),
+    // A leftover Aside does not start Codex.
+    deferCleanup: () => !server.running(),
+    onServerUp: (cb) => server.onUp(cb),
     quickCompact: async () => ({ unavailable: gapReason(CODEX_SUPPORT.quickCompact)! }),
     commands: async () => CODEX_COMMANDS,
     agents: async () => ({ agents: [] }),
@@ -227,7 +317,13 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
         ...shown.map((m) => ({ value: m.model, displayName: m.displayName, description: m.description, supportsAutoMode: true, ...effort(m) })),
       ];
     },
-    requests: { "codex.status": async (_msg, reply) => reply(await server.check()) },
+    requests: {
+      "codex.status": async (_msg, reply) => reply(await server.check()),
+      "codex.account": async (msg, reply) => reply(await accounts.read({ start: (msg as { start?: unknown }).start === true }).catch(refuse)),
+      "codex.login": async (msg, reply, _fail, at) => reply(await accounts.login(msg as Parameters<typeof accounts.login>[0], { local: !!at?.local }).catch(refuse)),
+      "codex.loginCancel": async (msg, reply) => (await accounts.cancel((msg as { loginId?: unknown }).loginId), reply({})),
+      "codex.logout": async (_msg, reply) => reply(await accounts.logout().catch(refuse)),
+    },
     settingsChanged: (before, after) => {
       if (before.codex.path === after.codex.path) return;
       answered = false;

@@ -1,5 +1,5 @@
 // The shell state, split in slices (docs: development-docs/GH-1153/shell-design.md). Every slice is built by app-<slice>.svelte.ts.
-import type { ArtifactPreviewResult, Engine, EngineCapabilities, GitRepo, ListResult, ModelInfo, PermissionMode, PlanUsage, RecentProject, SearchHit, SessionInfo, SessionListItem, SessionState, SlashCommand, UpdateCheckResult, Worktree, WorktreeStatusResult } from "@claude-ui/protocol";
+import type { ArtifactPreviewResult, Engine, EngineCapabilities, GitRepo, ListResult, ModelInfo, PermissionMode, PlanUsage, CodexAccountResult, RecentProject, SearchHit, SessionInfo, SessionListItem, SessionState, SlashCommand, UpdateCheckResult, Worktree, WorktreeStatusResult } from "@claude-ui/protocol";
 import type { connect, ConnectionStatus, Request } from "@web/client.ts";
 import type { createSessionFollow, Effect } from "@web/session-follow.ts";
 import type { createWorkspaceLayout, WorkspaceState } from "@web/workspace-layout.ts";
@@ -81,7 +81,7 @@ export interface ConnSlice { // S1, app-connection.svelte.ts
   readonly computerAwake: SettingsView["computerAwake"]; readonly chromeOn: boolean | undefined; readonly visualizeOn: boolean;
   readonly claudeAccount: string; readonly claudeAccounts: NonNullable<SettingsView["claudeAccounts"]>; readonly claudeEnvToken: boolean; readonly appEditors: SettingsView["appEditors"];
   readonly settingsChanged: number; readonly configChanged: Record<string, number>; reloadFailed: Set<string>; reposSeq: number;
-  readonly plan: PlanUsage | null; readonly accountUsage: Record<string, PlanUsage | null>;
+  readonly plan: PlanUsage | null; readonly accountUsage: Record<string, PlanUsage | null>; readonly codexAccount: CodexAccountResult | undefined;
   update: UpdateInfo | undefined; readonly updateShown: number; stale: string | undefined; dismissStale(): void;
   readonly sideOf: ReturnType<typeof sideLookup>; readonly sideState: { of: (cwd: string) => NonNullable<ListResult["sides"]>[number] | undefined; act: (side: string, setup?: "needed" | "updateRemote") => void };
   sideArg(cwd: string): { side?: string };

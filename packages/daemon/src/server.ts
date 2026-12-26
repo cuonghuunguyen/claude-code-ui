@@ -644,7 +644,7 @@ export function createDaemon(opts: {
     // The raw setting, not the key: a removed account (unknown id now) differs from Default, and its Sessions still run on its token.
     const raw = (settings: Settings, cwd: string) => projectOverrides(settings, cwd).account ?? settings.claude.account;
     for (const s of sessions.values()) {
-      if (!s.live() || raw(before, s.cwd) === raw(after, s.cwd)) continue;
+      if (s.info().engine !== "claude" || !s.live() || raw(before, s.cwd) === raw(after, s.cwd)) continue;
       if (!s.releaseQuery()) s.staleLogin = true;
       else console.log(`session ${s.id}: Project Claude account changed, CLI closed`);
     }
@@ -764,6 +764,7 @@ export function createDaemon(opts: {
   const claudeLoginChanged = () => {
     modelCaches.clear();
     for (const s of sessions.values()) {
+      if (s.info().engine !== "claude") continue;
       if (!s.releaseQuery()) s.staleLogin = true;
       else console.log(`session ${s.id}: Claude login changed, CLI closed`);
     }
@@ -1562,7 +1563,14 @@ export function createDaemon(opts: {
     // A quick compact in place stops the CLI and rewrites the transcript: a prompt now would run on the old chain.
     if (s.quickCompacting()) return { code: "session_busy", message: "Quick compact running" };
     // Sync before prompt: the prompt continues after the terminal CLI's turns (a running turn is steered as is).
-    if (s.info().state === "idle") await s.sync();
+    if (s.info().state === "idle") {
+      await s.sync();
+      try {
+        await s.ready(text, images);
+      } catch (err) {
+        return { code: err instanceof EngineError ? err.code : "prompt_failed", message: (err as Error).message };
+      }
+    }
     if (!s.isLive()) return notLive();
     // The compact may have started while the sync ran.
     if (s.quickCompacting()) return { code: "session_busy", message: "Quick compact running" };
@@ -1704,6 +1712,7 @@ export function createDaemon(opts: {
     agents: (cwd) => queuedQuery((q) => q.supportedAgents(), opts.query, { cwd, persistSession: false, env: claudeEnvFor(cwd) }).then((l) => l.map((a) => a.name)),
     models: () => knownModels(),
     openCodeModels: () => openCodeCatalogue().models(),
+    ...(opts.codex && { codexModels: async (cwd: string) => (await catalogues.byName("codex")?.models(cwd)) ?? [] }),
     remove: async (id, stillWanted) => {
       const err = await deleteSessionById(id, false, stillWanted);
       if (err?.code !== "unknown_session") return err;
@@ -1762,6 +1771,11 @@ export function createDaemon(opts: {
     broadcast,
     liveSessions: () => sessions.values(),
     session: (id) => sessions.get(id),
+    signedIn: (engine) => {
+      const ids = [...sessions.values()].filter((s) => s.info().engine === engine).map((s) => s.id);
+      for (const id of ids) queue.kick(id);
+      orchestration.repeatNotices(ids);
+    },
     restoreSlot,
     allowBypass: opts.allowBypass,
   };
@@ -1998,7 +2012,7 @@ export function createDaemon(opts: {
       origins,
       // A worker of a listed coordinator shows under it, also when the user removed the worker's project.
       // An Aside is not listed (the OpenCode catalogues name every fork).
-      sessions: all2.filter((s) => !read().linked.get(s.id)?.ownerId && (topIds.has(s.id) || (s.coordinatorId && topIds.has(s.coordinatorId)))).sort((a, b) => b.lastActivity - a.lastActivity),
+      sessions: all2.filter((s) => !read().linked.get(s.id)?.ownerId && !asideOf(s.id) && (topIds.has(s.id) || (s.coordinatorId && topIds.has(s.coordinatorId)))).sort((a, b) => b.lastActivity - a.lastActivity),
       permissionModes: catalogues.byName(DEFAULT_ENGINE)?.entry().permissionModes ?? [],
     };
   }
@@ -2069,15 +2083,36 @@ export function createDaemon(opts: {
 
   /** session.delete, also the web app's Remove and worker_remove: the error to report, or undefined once the session is gone. */
   async function deleteSessionById(id: string, force = false, stillWanted?: () => boolean): Promise<{ code: string; message: string } | undefined> {
-    // A restore already in flight would put the session back after the delete; let it finish, then close it below.
-    for (const q of restoreQueue) if (q.id === id) q.background = false;
-    await restoring.get(id);
-    const at = await locate(id);
-    if (stillWanted && !stillWanted()) return { code: "cancelled", message: "cancelled" };
-    if (!at) return { code: "unknown_session", message: `no session ${id}` };
-    const state = at.live?.info().state;
-    // `force` (an Aside overlay closing): Session.close() ends the CLI and abandons its pending requests.
-    if (!force && (state === "running" || state === "needs_input")) return { code: "session_running", message: "stop the session before deleting it" };
+    const find = async () => {
+      // A restore already in flight would put the session back after the delete; let it finish, then close it below.
+      for (const q of restoreQueue) if (q.id === id) q.background = false;
+      await restoring.get(id);
+      const at = await locate(id);
+      if (stillWanted && !stillWanted()) return { code: "cancelled", message: "cancelled" };
+      if (!at) return { code: "unknown_session", message: `no session ${id}` };
+      const state = at.live?.info().state;
+      // `force` (an Aside overlay closing): Session.close() ends the CLI and abandons its pending requests.
+      return !force && (state === "running" || state === "needs_input") ? { code: "session_running", message: "stop the session before deleting it" } : at;
+    };
+    let at = await find();
+    if ("code" in at) return at;
+    const owner = catalogues.ownerOf(id, at.live);
+    if (owner?.deleteBlock) {
+      const block = () => owner.deleteBlock!(id).then((message) => (message ? { code: "delete_failed", message } : undefined), (e: Error) => ({ code: "delete_failed", message: e.message }));
+      let err = await block();
+      if (err) return err;
+      const asides = [...settings.entries()].filter(([, l]) => l.ownerId === id).map(([aside]) => aside);
+      for (const aside of asides) {
+        // Kept meanwhile: a session of the user's.
+        const mine = () => settings.get(aside)?.ownerId === id;
+        err = mine() ? await deleteSessionById(aside, true, mine) : undefined;
+        if (err && err.code !== "unknown_session" && err.code !== "cancelled") return err;
+      }
+      if (asides.length && (err = await block())) return err;
+      // It can have started a turn, or been closed or opened, since.
+      at = await find();
+      if ("code" in at) return at;
+    }
     // The CLI exits first: it writes session metadata on exit, which would recreate the transcript. A failed delete keeps the transcript.
     autoContinue.cancel(id);
     queue.drop(id);
@@ -2178,6 +2213,8 @@ export function createDaemon(opts: {
       for (const [id] of [...settings.entries()]) {
         if (deferred && !deferredAsides.has(id)) continue;
         const l = settings.get(id);
+        // Codex is switched off in this daemon: nobody here knows the thread, and the link stays for the next one.
+        if (!opts.codex && isCodexId(id)) continue;
         if (!l?.ownerId || sessions.has(id) || (isPoint(id) && !!pointRecord(id))) {
           deferredAsides.delete(id);
           continue;
