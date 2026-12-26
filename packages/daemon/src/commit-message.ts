@@ -1,6 +1,6 @@
 // Claude writes a commit message for the checked files (docs/spec.md, Commit box; wire `git.commitMessage`): one
-// tool-less turn (model `git.commitMessageModel`, default Haiku) on the user's subscription login. OpenCode runs the same prompt through the
-// catalogue's `oneShot` (area-git.ts); a Claude login error is `generate_auth`, the one case that falls back to it (GH-984). The diff comes from `gitCommitDiff`; nothing is logged.
+// tool-less turn (model `git.commitMessageModel`, default Haiku) on the user's subscription login. OpenCode and Codex run the same prompt through their
+// catalogue's `oneShot` (area-git.ts); a Claude login error is `generate_auth`, the one case that falls back, to OpenCode only (GH-984). The diff comes from `gitCommitDiff`; nothing is logged.
 import { tmpdir } from "node:os";
 import { query as sdkQuery, type SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { WorktreeError } from "./git.ts";

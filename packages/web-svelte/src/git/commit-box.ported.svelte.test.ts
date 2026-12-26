@@ -195,6 +195,23 @@ it("engine OpenCode without a model: Generate is off, the hint links to Settings
   setCommitGenerator(settingsOf({}));
 });
 
+it("engine Codex: Generate names it and needs no model, the reply says Codex wrote it, its error shows as it is", async () => {
+  setCommitGenerator(settingsOf({ commitMessageEngine: "codex" }));
+  const answers: unknown[] = [{ message: "fix: z", engine: "codex" }, Object.assign(new Error("Codex is turned off"), { code: "engine_off" })];
+  mount({ checked: ["/p/a.txt"], generate: async () => { const a = answers.shift(); if (a instanceof Error) throw a; return a; } });
+  expect(generate().getAttribute("aria-label")).toBe("Generate commit message with Codex");
+  expect(document.querySelector("[data-testid=commit-generate-nomodel]")).toBeNull();
+  generate().click(); await settle();
+  await flush();
+  expect((byId("commit-message") as HTMLTextAreaElement).value).toBe("fix: z");
+  expect(byId("commit-generated-with").textContent?.trim()).toBe("Generated with Codex");
+  generate().click(); await settle();
+  await flush();
+  expect(document.querySelector("[data-testid=commit-generated-with]")).toBeNull();
+  expect(byId("commit-generate-error").textContent?.trim()).toBe("Codex is turned off");
+  setCommitGenerator(settingsOf({}));
+});
+
 it("a fallback reply says Generated with OpenCode; the daemon's commit_model_missing shows the same hint as the settings do", async () => {
   setCommitGenerator(settingsOf({}));
   const answers: unknown[] = [{ message: "fix: y", engine: "opencode", fellBack: true }, Object.assign(new Error("Pick an OpenCode model"), { code: "commit_model_missing" })];

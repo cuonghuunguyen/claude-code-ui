@@ -88,9 +88,10 @@ export const SECTIONS = {
     id: "commitMessage",
     title: "settings.section.commitMessage",
     rows: [
-      { sec: "git", key: "commitMessageEngine", kind: "select", options: [{ value: "claude", label: "settings.git.engine.claude" }, { value: "opencode", label: "settings.git.engine.opencode" }] },
+      { sec: "git", key: "commitMessageEngine", kind: "select", options: [{ value: "claude", label: "settings.git.engine.claude" }, { value: "opencode", label: "settings.git.engine.opencode" }, { value: "codex", label: "settings.git.engine.codex" }] },
       { sec: "git", key: "commitMessageModel", kind: "line", placeholder: "haiku" },
       { sec: "git", key: "commitMessageOpenCodeModel", kind: "line", placeholder: "provider/model" },
+      { sec: "git", key: "commitMessageCodexModel", kind: "line" },
       { sec: "git", key: "commitMessageInstruction", kind: "text" },
       { sec: "git", key: "commitMessageWarm", kind: "switch" },
     ],
@@ -135,5 +136,6 @@ export function overriddenRows(o: ProjectOverrides): Set<string> {
   if (o.commitMessage?.engine) rows.add("git.commitMessageEngine");
   if (o.commitMessage?.model) rows.add("git.commitMessageModel");
   if (o.commitMessage?.openCodeModel) rows.add("git.commitMessageOpenCodeModel");
+  if (o.commitMessage?.codexModel) rows.add("git.commitMessageCodexModel");
   return rows;
 }

@@ -167,6 +167,24 @@ it("commit message generator rows save under commitMessage and keep the other fi
   expect(patches()[1]).toEqual({ local: { "/p": { commitMessage: { engine: "opencode", openCodeModel: "deepseek/flash-1" } } } });
 });
 
+it("Codex writes commit messages only where it is on; a stored choice stays visible, with a warning, while it is off", async () => {
+  const on = await setup({ engines: ["claude", "opencode", "codex"] });
+  await choose("project-commit-engine", "codex");
+  typeInto(q<HTMLInputElement>("project-commit-codex-input")!, "gpt-x");
+  await enter("project-commit-codex-input");
+  expect(on.patches().at(-1)).toEqual({ local: { "/p": { commitMessage: { engine: "codex", codexModel: "gpt-x" } } } });
+  expect(q("project-commit-engine-warning")).toBeNull();
+  await setup();
+  expect(q("project-commit-codex-input")).toBeNull();
+  expect(q("project-commit-engine-warning")).toBeNull();
+  await openSelect(q("project-commit-engine-select")!);
+  expect(q("project-commit-engine-opencode")).not.toBeNull();
+  expect(q("project-commit-engine-codex")).toBeNull();
+  await setup({ overrides: { local: { "/p": { commitMessage: { engine: "codex" } } } } });
+  expect(q("project-commit-engine-select")!.textContent).toContain("Codex");
+  expect(q("project-commit-engine-warning")!.textContent).toContain("Codex is off");
+});
+
 it("a text field saves on Enter, empty unsets it, the placeholder is the global value", async () => {
   const { patches } = await setup();
   const input = q<HTMLInputElement>("project-inline-model-input")!;

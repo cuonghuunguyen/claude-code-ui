@@ -16,10 +16,10 @@ afterEach(() => {
 
 const SETTINGS = { orchestration: { enabled: false, workerCap: 4, workerMode: "coordinator", workerNotifications: true, closeFinished: true }, sessions: { defaultMode: "auto", engine: "claude" }, opencode: { path: "", autoModel: "", autoAllow: [], autoBlock: [], autoEnvironment: [], autoReplaceDefaults: false, autoSkipPermissions: [], autoOnlyPermissions: [], autoUnsure: "ask", autoModeLog: true, autoModeLogMaxMB: 20 }, codex: { path: "", enabled: false }, usageLimit: { autoContinue: true }, focus: { nextForYou: false }, notifications: { desktop: true }, power: { keepAwake: false }, performance: { monitor: true }, chrome: { enabled: false }, chat: { visualize: true }, terminalAccess: { enabled: true }, inlineTask: { enabled: true, model: "haiku", openCodeModel: "" }, fork: { enabled: true }, claude: { account: "" }, history: { enabled: true, exclude: [] }, jira: { url: "", email: "", template: "{type}/{key}-{summary}", jql: "" }, git: { autoRepositoryDetection: true, repositoryScanIgnoredFolders: [], scanRepositories: [], ignoredRepositories: [], detectSubmodules: true, ignoreSubmodules: false, commitMessageInstruction: "", commitMessageInstructions: {}, commitMessageWarm: false, commitMessageEngine: "claude", commitMessageModel: "haiku", commitMessageOpenCodeModel: "" }, launcher: { port: 4280, roots: [], tailscale: false, lan: false, allowBypass: false, updateCheck: true, osNotify: true, open: true }, labels: { projects: {}, sides: {} }, projects: { overrides: {} }, editor: { command: "", name: "" }, back: { marks: {} }, discussion: { byOwner: {} }, app: { icon: "", name: "" } } as unknown as Settings;
 
-type Extra = { project?: { cwd: string; name: string; side?: string }; sides?: SideInfo[]; sideEngines?: object; codexAccounts?: object; /** The daemon is an older one: it knows no Codex of a Side. */ olderDaemon?: true; overrides?: Settings["projects"]["overrides"]; onProjectSettings?: () => void; /** Answers a request instead of the daemon of this file. */ answer?: (m: Request) => unknown; codex?: object; codexForced?: true };
-async function render({ project, overrides, onProjectSettings, answer, codex, codexForced, sides, sideEngines, codexAccounts, olderDaemon }: Extra = {}) {
+type Extra = { project?: { cwd: string; name: string; side?: string }; sides?: SideInfo[]; sideEngines?: object; codexAccounts?: object; /** The daemon is an older one: it knows no Codex of a Side. */ olderDaemon?: true; overrides?: Settings["projects"]["overrides"]; onProjectSettings?: () => void; /** Answers a request instead of the daemon of this file. */ answer?: (m: Request) => unknown; codex?: object; git?: object; codexForced?: true };
+async function render({ project, overrides, onProjectSettings, answer, codex, git, codexForced, sides, sideEngines, codexAccounts, olderDaemon }: Extra = {}) {
   localStorage.removeItem("claude-ui.settingsGroup");
-  let settings = { ...SETTINGS, projects: { overrides: overrides ?? {} }, ...(codex && { codex }) } as Settings;
+  let settings = { ...SETTINGS, projects: { overrides: overrides ?? {} }, ...(codex && { codex }), ...(git && { git: { ...SETTINGS.git, ...git } }) } as Settings;
   const calls: Request[] = [];
   const request = vi.fn(async (msg: Request) => {
     calls.push(msg);
@@ -166,6 +166,29 @@ describe("Settings dialog", () => {
     row.click();
     flushSync();
     expect(sets(calls)).toEqual([]);
+  });
+
+  it("Codex writes commit messages only while it is on: the choice and its model show then, a stored choice warns while it is off", async () => {
+    const on = await render({ codex: { path: "", enabled: true }, answer: status });
+    on.pick("files");
+    await openSelect(on.q("settings-git-commitMessageEngine")!);
+    await pickItem(on.q("settings-git-commitMessageEngine-codex")!);
+    await vi.waitFor(() => expect(sets(on.calls)).toEqual([{ git: { commitMessageEngine: "codex" } }]));
+    await vi.waitFor(() => expect(document.getElementById("settings-git-commitMessageWarm-hint")?.textContent).toContain("The engine is Codex"));
+    expect(on.q("settings-git-codexOff")).toBeNull();
+    const model = on.q("settings-git-commitMessageCodexModel") as HTMLInputElement;
+    type(model, "gpt-x");
+    blur(model);
+    await vi.waitFor(() => expect(sets(on.calls).at(-1)).toEqual({ git: { commitMessageCodexModel: "gpt-x" } }));
+    unmount(app!);
+    const off = await render({ codex: { path: "", enabled: false }, git: { commitMessageEngine: "codex" }, answer: status });
+    off.pick("files");
+    expect(off.q("settings-git-commitMessageEngine")!.textContent).toContain("Codex");
+    expect(off.q("settings-git-codexOff")!.textContent).toContain("Codex is off");
+    expect(off.q("settings-git-commitMessageCodexModel")).toBeNull();
+    await openSelect(off.q("settings-git-commitMessageEngine")!);
+    expect(off.q("settings-git-commitMessageEngine-claude")).not.toBeNull();
+    expect(off.q("settings-git-commitMessageEngine-codex")).toBeNull();
   });
 
   describe("Codex of the Sides", () => {

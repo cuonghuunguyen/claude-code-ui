@@ -1106,7 +1106,7 @@ describe("Codex reports a turn late", () => {
   });
 
   describe("a turn that Codex starts for the end of a background subagent", { tags: ["user-visible"] }, () => {
-    const REFUSED = "Codex started a turn for the result of a subagent, with a wider permission mode than this session has now. It was stopped. The model reads the result with your next prompt.";
+    const REFUSED = "Codex started a turn for the result of a subagent, with a wider permission mode than this session has now. It was stopped. The model gets the result during your next prompt, or only with the one after it.";
     /** Turn t1 ended, its subagent runs. Without a mode: the one of the stub, bypass. */
     async function later(mode?: "default" | "plan") {
       const s = open();
@@ -1378,6 +1378,43 @@ describe("Codex reports a turn late", () => {
       expect([s.states().at(-1), s.interrupted()]).toEqual(["idle", []]);
     });
 
+    it.each(["over", "stopped at its start"])("a ! command that joined one which was %s ends, also when the next one already runs", { tags: ["regression"] }, async (how) => {
+      const s = await later();
+      const refused = how !== "over";
+      if (refused) {
+        void s.session.setPermissionMode("default");
+        await s.settleChild();
+      }
+      s.session.bash("ls");
+      await s.flush();
+      s.report("r1");
+      s.notify("turn/completed", "r1", refused ? "interrupted" : "completed");
+      if (refused) void s.session.setPermissionMode("bypassPermissions");
+      s.report("r2");
+      s.raw("item/started", { turnId: "r1", item: { type: "commandExecution", id: "cmd", command: "ls", source: "userShell" } });
+      expect(s.session.currentState()).toBe("running");
+      s.notify("turn/completed", "r2", "completed");
+      expect([s.session.currentState(), s.results().at(-1)]).toEqual(["idle", "turn:r2"]);
+      expect(s.notices().filter((n) => n.startsWith("Your command ran in that turn"))).toHaveLength(refused ? 1 : 0);
+    });
+
+    it("a prompt that was answered in one which is over ends without a second end or a notice, also when the next one was stopped at its start", { tags: ["regression"] }, async () => {
+      const s = await later();
+      s.session.prompt("second");
+      await s.flush();
+      s.ends("r1");
+      s.say("r1", "Answer of both.");
+      s.notify("turn/completed", "r1", "completed");
+      void s.session.setPermissionMode("default");
+      s.report("r2");
+      const told = s.notices();
+      s.of("turn/start")[1]!.resolve({ turn: { id: "r1" } });
+      await s.flush();
+      s.notify("turn/completed", "r2", "interrupted");
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect([s.session.currentState(), s.results(), s.notices()]).toEqual(["idle", ["turn:t1", "turn:r1"], told]);
+    });
+
     it("two of them before Codex answers a prompt: each turn ends, whichever the prompt joined", { tags: ["regression"] }, async () => {
       for (const at of ["r1", "r2", "t2"]) {
         const s = await later();
@@ -1424,6 +1461,20 @@ describe("Codex reports a turn late", () => {
       expect(s.interrupted()).toEqual(["r1", "t2"]);
     });
 
+    it("a session that closes while a prompt waits for it says nothing when the prompt joined it and Codex ended it already", { tags: ["regression"] }, async () => {
+      const s = await later();
+      s.session.prompt("second");
+      await s.flush();
+      s.ends("r1");
+      void s.session.close();
+      await s.flush();
+      s.of("turn/start")[1]!.resolve({ turn: { id: "r1" } });
+      await s.flush();
+      s.of("turn/interrupt").at(-1)!.reject(new Error("Codex refused the request: no active turn to interrupt"));
+      await s.flush();
+      expect(s.notices()).toEqual([]);
+    });
+
     it("during a rewind it is stopped, and the notice blames no permission mode", { tags: ["regression"] }, async () => {
       const s = await later();
       s.ends();
@@ -1431,7 +1482,7 @@ describe("Codex reports a turn late", () => {
       void s.session.rewind(s.parts.find((p) => p.type === "user_text").id, "conversation").catch(() => {});
       s.report("r1");
       expect(s.interrupted()).toEqual(["r1"]);
-      expect(s.notices()).toEqual(["Codex started a turn for the result of a subagent during the rewind. It was stopped. The model reads the result with your next prompt."]);
+      expect(s.notices()).toEqual(["Codex started a turn for the result of a subagent during the rewind. It was stopped. The model gets the result during your next prompt, or only with the one after it."]);
     });
 
     it("runs again after a wider mode that Codex refused was taken back", { tags: ["regression"] }, async () => {
