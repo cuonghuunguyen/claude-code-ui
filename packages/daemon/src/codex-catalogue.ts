@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { EFFORTS, gapReason, type Effort, type PermissionMode } from "@claude-ui/protocol";
 import { EngineError, isModel, type CatalogueContext, type EngineCatalogue } from "./engine-catalogue.ts";
 import { createCodexAccounts } from "./codex-account.ts";
+import { createCodexConfig } from "./codex-config.ts";
 import { CHILD_KINDS, CODEX_CAPABILITIES, CODEX_COMMANDS, CODEX_SUPPORT, createCodexEngine, defaults, EMPTY, FORKED, GONE, levelsOf, LOCKED, OPEN_ELSEWHERE, pages, promptsOf, readChildren, readTurns, type CodexEngine, type CodexHistory } from "./codex-engine.ts";
 import { validLinks, type ForkLinks } from "./codex-run.ts";
 import { createCodexUsage } from "./codex-usage.ts";
@@ -64,6 +65,7 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
     accounts,
     { get: (id) => ctx.settings.get(id)?.codexForks, set: (id, codexForks) => ctx.saveSettings(() => ctx.settings.set(id, { codexForks })), all: allForks },
   );
+  const config = createCodexConfig(server, { changed: (kind, cwd) => ctx.broadcast({ type: "config.changed", kind, cwd }), runsIn: (id, cwd) => ctx.session(id)?.cwd === cwd });
   /** Created here, without a turn that Codex took: a prompt it refused counts for nothing. */
   const fresh = new Set<string>();
   server.onGlobal("turn/started", (p) => void fresh.delete(p.threadId));
@@ -209,7 +211,7 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
   async function restore(id: string): Promise<Session | undefined> {
     const thread = await read(id);
     if (!thread || ctx.isRemoving(thread.cwd)) return undefined;
-    const turns = await readTurns(server, id);
+    const [turns] = await Promise.all([readTurns(server, id), config.learn(thread.cwd)]);
     const history: CodexHistory = { turns, children: await readChildren(server, id, turns, allForks()) };
     const saved = ctx.settings.get(id);
     const opts = ctx.sessionOpts({ model: isModel(saved?.model) ? saved.model : undefined, permissionMode: modeOf(saved?.permissionMode), effort: effortOf(saved?.effort) });
@@ -283,6 +285,7 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
 
   return {
     engine,
+    config,
     listScope: "folders",
     ownsId: isCodexId,
     isLocal: async (id) => meta.has(id),

@@ -53,8 +53,11 @@ export class CodexAgents {
   /** Child thread → the mapper of its stored turns: it knows which are shown. */
   private readonly stored = new Map<string, CodexMapper>();
 
+  /** `redact`: see CodexMapper. */
+  constructor(private readonly redact: (text: string) => string) {}
+
   /** A mapper for the items of a thread, whose subagent items make cards here. */
-  mapper = (threadId: string) => new CodexMapper((item, completed, status) => (item.type === "dynamicToolCall" ? this.fork(threadId, item, completed, status) : this.item(threadId, item, completed)));
+  mapper = (threadId: string) => new CodexMapper(this.redact, (item, completed, status) => (item.type === "dynamicToolCall" ? this.fork(threadId, item, completed, status) : this.item(threadId, item, completed)));
 
   /** A call of the `fork` tool in the thread `owner`. The turn of the fork ends its card; the call does when it has none. */
   private fork(owner: string, item: Json, completed: boolean, state: ToolStatus): Part[] {
@@ -123,7 +126,7 @@ export class CodexAgents {
     card.part = { ...part, status, endedAt: Math.max(at, part.startedAt) };
     const { id, parentId } = part;
     const isError = status === "error" || status === "denied";
-    return [card.part, { type: "tool_result", id: `${id}:result`, toolUseId: id, output, isError, ...(parentId && { parentId }) }];
+    return [card.part, { type: "tool_result", id: `${id}:result`, toolUseId: id, output: isError ? this.redact(output) : output, isError, ...(parentId && { parentId }) }];
   }
 
   /** A turn of the child began: a later one runs in the same card. */

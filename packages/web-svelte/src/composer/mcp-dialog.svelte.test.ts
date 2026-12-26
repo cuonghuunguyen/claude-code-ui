@@ -279,9 +279,14 @@ it("polls every 5 s while a server is connecting", async () => {
 it("add form: validation texts, transports, project scope warning, submit and its banner", async () => {
   const d = await render({ "mcp.add": (m) => ((m as { name: string }).name === "dup" ? Promise.reject(new Error("MCP server dup already exists in local config")) : {}) });
   const id = (x: string) => document.getElementById(x)!;
+  const inView = vi.fn(function (this: HTMLElement) { return trim(this.textContent); });
+  HTMLElement.prototype.scrollIntoView = inView as never;
   await click(q("mcp-add"));
   expect(d.text()).toContain("Add MCP server");
   await click(d.button("Add server"));
+  await click(d.button("Add server"));
+  // The button can be far below the error: each try brings it into view.
+  expect(inView.mock.results.map((r) => r.value)).toEqual(["Enter a server name.", "Enter a server name."]);
   expect(trim(q("banner-error")!.textContent)).toBe("Enter a server name.");
   await typeIn(id("mcp-add-name"), "my tools");
   await click(d.button("Add server"));
@@ -309,6 +314,8 @@ it("add form: validation texts, transports, project scope warning, submit and it
   await typeIn(id("mcp-add-command"), "x");
   await click(d.button("Add server"));
   expect(trim(q("banner-error")!.textContent)).toBe("MCP server dup already exists in local config");
+  expect(inView.mock.results.at(-1)!.value).toBe("MCP server dup already exists in local config");
+  delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView;
 });
 
 it("Esc closes the dialog and returns the focus to the prompt box", async () => {
@@ -381,6 +388,36 @@ it("with the mcpAuth gap a server that needs sign-in shows the reason and no Aut
   await click(d.row("linked"));
   expect(q("mcp-clearAuth")).toBeNull();
   expect(q("mcp-reconnect")).not.toBeNull();
+});
+
+it("an Engine with own texts: neutral words, no paste field for a sign-in, no switch and no Remove for a server of the project", async () => {
+  const caps: ConfigCapabilities = { mcpScopes: ["user"], mcpTransports: ["stdio", "http"], skillStates: ["on", "off"], texts: {}, gaps: { mcpClearAuth: "no clear", mcpReadOnly: "Codex lets claude-ui change only your user configuration." } };
+  const servers: McpServerInfo[] = [
+    { name: "ours", status: "unchecked", scope: "project", config: { type: "stdio", command: "node" } },
+    { name: "web", status: "needs-auth", scope: "user", config: { type: "http", url: "https://x/mcp" } },
+  ];
+  const open = vi.spyOn(window, "open").mockReturnValue(null);
+  const d = await render({ "mcp.authenticate": () => ({ requiresUserAction: true, authUrl: "https://auth.example.com/a" }) }, { engine: "codex", config: caps, servers });
+  let seen = d.text();
+  await click(d.row("ours"));
+  expect(d.text()).toContain("Not checked");
+  for (const b of ["mcp-disable", "mcp-remove"]) expect(q(b)).toBeNull();
+  expect(trim(q("mcp-remove-gap")?.textContent)).toBe(caps.gaps.mcpReadOnly);
+  seen += d.text();
+  await click(d.button("← Back to list"));
+  await click(d.row("web"));
+  await click(q("mcp-authenticate"));
+  expect(q("mcp-auth-wait")).not.toBeNull();
+  expect(q("mcp-callback")).toBeNull();
+  expect(document.querySelector('a[href="https://auth.example.com/a"]')).not.toBeNull();
+  seen += d.text();
+  await click(d.button("← Back to list"));
+  await click(q("mcp-add"));
+  expect([...document.querySelectorAll<HTMLElement>('[role="group"][aria-label="Scope"] button')].map((b) => nows(b.textContent))).toEqual([nows("UserYou, in every project")]);
+  seen += d.text();
+  expect(seen).not.toMatch(/opencode|claude(?!-ui)/i);
+  expect(document.querySelector('a[href*="claude.com"]')).toBeNull();
+  open.mockRestore();
 });
 
 it("a failed save whose change had arrived: the note goes once a list shows it", async () => {

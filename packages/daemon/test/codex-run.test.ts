@@ -184,7 +184,7 @@ describe("a Fork run of a Codex session", () => {
     expect(result(d, id)).toMatchObject({ output: "", isError: false });
   });
 
-  it("a stopped fork whose turn begins very late: the turn of the session goes on after 3 s, and the fork is still interrupted", { tags: ["regression"] }, async () => {
+  it("a stopped fork whose turn begins very late: the turn of the session goes on after 3 s, and the fork is still interrupted", { tags: ["regression"], timeout: 30_000 }, async () => {
     const { d, id } = await start(hangs, { env: { FAKE_CODEX_FORK_START_MS: "5000" }, call: script(callFork({ answer: { status: "stopped", text: "" } })) });
     const { threadId: fork } = await forkTurn(d);
     await until(() => !!card(d, id));
@@ -200,7 +200,7 @@ describe("a Fork run of a Codex session", () => {
     // Its turn is linked: the session can be deleted.
     expect(await del(d, id)).toMatchObject({ type: "reply" });
     expect(threads(d)).toEqual([]);
-  }, 30_000);
+  });
 
   it("a subagent that the fork left running is stopped with it", async () => {
     const fork = script([note("item/completed", { item: { type: "subAgentActivity", id: "spawn", kind: "started", agentThreadId: CHILD, agentPath: "/root/reader", startedAtMs: 1 } }), note("turn/started", { threadId: CHILD, turn: { id: "ct", rootTurnId: TURN } }), say("Two notes."), ended("completed", TURN),
@@ -250,6 +250,18 @@ describe("the login of Codex and a Fork run", () => {
     for (const x of [live, d]) {
       expect(result(x, id)).toMatchObject({ isError: true, output: expect.stringContaining("bad key [redacted]") });
       expect(JSON.stringify([x.inbox, x.answers()])).not.toContain(KEY);
+    }
+  });
+
+  it("the error of a fork that did not run is redacted as Codex stored it, live and after a restart", async () => {
+    const stored = { ...callFork({ success: false }).at(-2)! } as any;
+    stored.params = { item: { ...stored.params.item, contentItems: [{ type: "inputText", text: `Codex refused the request: bad key ${KEY}` }] } };
+    const { d: live, id } = await start(script([], { method: "thread/compact/start" }), { call: script([...toolCall("claude_ui", "fork", args, "f1").slice(0, 1), stored, say("parent goes on")]) });
+    await live.idle(id);
+    const d = await again(live, id);
+    for (const x of [live, d]) {
+      expect(result(x, id)).toMatchObject({ isError: true, output: "Codex refused the request: bad key [redacted]" });
+      expect(JSON.stringify(x.inbox)).not.toContain(KEY);
     }
   });
 

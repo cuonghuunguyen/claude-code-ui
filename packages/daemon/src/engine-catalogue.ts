@@ -38,7 +38,7 @@ export type EngineRequest = (msg: ClientMessage, reply: (result: unknown) => voi
 
 /** The config dialogs of a non-Claude Engine (ADR 0012). `mcp` replies McpListResult, McpAuthResult or {} and takes every `mcp.*` request, `skills` every `skills.*` request; a missing control is a capability gap, never an emulation. Throws EngineError for a failure the user must see. */
 export type EngineConfig = {
-  mcp(msg: Extract<ClientMessage, { type: `mcp.${string}` }>, cwd: string, ctx: { /** The request comes from a browser on the daemon machine (ADR 0011). */ local: boolean }): Promise<unknown>;
+  mcp(msg: Extract<ClientMessage, { type: `mcp.${string}` }>, cwd: string, ctx: { /** The request comes from a browser on the daemon machine (ADR 0011). */ local: boolean; /** And a page opened there calls back to this machine: not for the Hub of a WSL Side. Absent = `local`. */ page?: boolean }): Promise<unknown>;
   /** `skills.list` replies SkillsResult, `skills.setState` SkillsSetStateResult. */
   skills(msg: Extract<ClientMessage, { type: `skills.${string}` }>, cwd: string): Promise<unknown>;
   /** Takes every `plugins.*` and `marketplace.*` request; replies PluginsListResult or PluginWriteResult. */
