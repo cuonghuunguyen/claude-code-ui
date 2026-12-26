@@ -7,7 +7,7 @@ import { ASSISTANT_NOTICE, type Event } from "@claude-ui/protocol";
 import { ToolError } from "../daemon-mcp.ts";
 import { MAX_WAIT_MS, ORCHESTRATION_LIMITS, waitingForUser } from "../orchestration.ts";
 import type { Session } from "../session.ts";
-import { cut, replay } from "../session-text.ts";
+import { cut, replay, turnError } from "../session-text.ts";
 import type { Access } from "./access.ts";
 import { BATCH, eachItem, exactlyOne } from "./batch.ts";
 import type { AssistantDeps } from "./deps.ts";
@@ -17,7 +17,7 @@ const UNKNOWN = "unknown project or session";
 export const WATCH_EVENT_TYPES = ["turn_end", "question", "permission", "error", "stalled"] as const;
 type EventType = (typeof WATCH_EVENT_TYPES)[number];
 /** What session_wait returns per event. `title`: the session's title when it is read. */
-export type WatchEvent = { sessionId: string; type: EventType; at: number; result?: string; summary?: string; reason?: string; interrupted?: true; isError?: boolean };
+export type WatchEvent = { sessionId: string; type: EventType; at: number; result?: string; summary?: string; reason?: string; interrupted?: true; isError?: boolean; /** Why the turn failed, when the Engine tells it outside the reply (Codex, OpenCode). */ error?: string };
 type Queued = WatchEvent & { cwd: string };
 type Waiter = { assistant: string; match: (e: WatchEvent) => boolean; done: (r: { events: Queued[] } | Error) => void };
 
@@ -153,10 +153,18 @@ export function createWatch(deps: AssistantDeps, access: Pick<Access, "levelOf" 
   const resultOf = (s: Session) => {
     let text = lastText.get(s.id);
     if (text === undefined) {
-      // Watched mid-turn: the reply started before the watch.
-      for (const p of replay(s, true).values()) if (p.type === "assistant_text") text = p.text;
+      // Watched mid-turn: the reply started before the watch. A turn without a reply has none, not the one of the turn before.
+      for (const p of replay(s, true).values()) {
+        if (p.type === "assistant_text") text = p.text;
+        else if (p.type === "user_text") text = undefined;
+      }
     }
     return cut(text ?? "", WATCH_LIMITS.result);
+  };
+
+  const failure = (s: Session) => {
+    const why = turnError(s);
+    return why === undefined ? {} : { error: cut(why, WATCH_LIMITS.result) };
   };
 
   /** Follows every tracked session's live events (server.ts track). */
@@ -177,7 +185,7 @@ export function createWatch(deps: AssistantDeps, access: Pick<Access, "levelOf" 
     if (p.type === "assistant_text" && !p.parentId) return void lastText.set(s.id, p.text);
     if (p.type === "user_text" && !p.parentId) return void lastText.delete(s.id);
     if (p.type === "turn_result") {
-      emit(s, assistant, "turn_end", { result: resultOf(s), ...(p.isError && { isError: true }) });
+      emit(s, assistant, "turn_end", { result: resultOf(s), ...(p.isError && { isError: true, ...failure(s) }) });
       lastText.delete(s.id);
     } else if (p.type === "turn_interrupted") {
       emit(s, assistant, "turn_end", { result: resultOf(s), interrupted: true });
@@ -365,7 +373,7 @@ export function createWatch(deps: AssistantDeps, access: Pick<Access, "levelOf" 
     },
     {
       name: "session_wait",
-      description: `Wait for events of watched sessions: turn_end (\`result\`: first ${WATCH_LIMITS.result} characters of the reply), question and permission (\`summary\`: what the session asks; only the user answers it, tell them where), error, stalled (\`reason\`; a report only). Returns the unread events at once, else waits up to timeoutMs (default ${WATCH_LIMITS.defaultWaitMs}, max ${MAX_WAIT_MS}); an empty list on timeout. Call it after a notice, once per notice, never in a loop.`,
+      description: `Wait for events of watched sessions: turn_end (\`result\`: first ${WATCH_LIMITS.result} characters of the reply; \`error\`: why a turn failed), question and permission (\`summary\`: what the session asks; only the user answers it, tell them where), error, stalled (\`reason\`; a report only). Returns the unread events at once, else waits up to timeoutMs (default ${WATCH_LIMITS.defaultWaitMs}, max ${MAX_WAIT_MS}); an empty list on timeout. Call it after a notice, once per notice, never in a loop.`,
       shape: {
         sessionIds: z.array(z.string().min(1).max(200)).max(50).optional(),
         types: z.array(z.enum(WATCH_EVENT_TYPES)).max(WATCH_EVENT_TYPES.length).optional(),
