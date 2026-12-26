@@ -18,11 +18,12 @@
 // The account requests follow the schema of Codex 0.179.0; they are not recorded: no login was ever run.
 // FAKE_CODEX_ACCOUNT: the first `account/read` answer as JSON (default: signed out). FAKE_CODEX_PROVIDER: the model provider of new and resumed threads (default "mock").
 // FAKE_CODEX_LOGINS: a JSON list, one entry per `account/login/start`, the last one for all after it: {error} it fails with this text ("{URL}", "{CODE}" and "{KEY}" are
-// filled in), {ms} how long it takes (default 50), {hold: true} it never completes, {early: true} it completes before the answer of the start, {url} the address.
+// filled in), {ms} how long it takes (default 50), {hold: true} it never completes, {early: true} it completes before the answer of the start, {url} the address, {quiet: true} no `account/updated` follows.
+// FAKE_CODEX_LIMITS: a JSON list with the `rateLimits` of each `account/rateLimits/read`, the last one for all after it; {error} = it fails with this text.
 // FAKE_CODEX_LOGOUT_MS: how long `account/logout` takes. FAKE_CODEX_CONFIG: a JSON object added to the config of `config/read`, or "error": the second read fails (the first one is of the new thread).
 // FAKE_CODEX_STDERR: printed before the exit of FAKE_CODEX_EXIT_ON. FAKE_CODEX_VERSION_ERROR: `--version` prints it on stderr and fails.
 // A server request of a script with `open: true` next to `msg` is not waited for: the lines after it come at once.
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
@@ -106,7 +107,13 @@ const readDb = () => {
     if (env.FAKE_CODEX_DATA) db = JSON.parse(readFileSync(env.FAKE_CODEX_DATA, "utf8"));
   } catch {}
 };
-const writeDb = () => env.FAKE_CODEX_DATA && writeFileSync(env.FAKE_CODEX_DATA, JSON.stringify(db));
+/** By rename: a test that reads the file meanwhile gets it whole. */
+const writeDb = () => {
+  if (!env.FAKE_CODEX_DATA) return;
+  const next = `${env.FAKE_CODEX_DATA}.${process.pid}`;
+  writeFileSync(next, JSON.stringify(db));
+  renameSync(next, env.FAKE_CODEX_DATA);
+};
 const cwds = new Map();
 /** Keeps what a played message says about the thread. */
 function store({ method, params }) {
@@ -263,7 +270,7 @@ function playedBy({ id, method, params, result }) {
     play.waits = undefined;
     const answer = play.lines.find((l) => l.from === "server" && !l.msg.method && l.msg.id === recorded);
     if (answer) play.lines.splice(play.lines.indexOf(answer), 1);
-    send({ id, result: answer ? put(answer.msg).result : {} });
+    send({ result: {}, ...(answer && put(answer.msg)), id });
     step();
     return true;
   }
@@ -279,14 +286,19 @@ function playedBy({ id, method, params, result }) {
 /** The account of `account/read`, and the running sign-in. */
 let account = env.FAKE_CODEX_ACCOUNT ? JSON.parse(env.FAKE_CODEX_ACCOUNT) : { account: null, requiresOpenaiAuth: true };
 const logins = env.FAKE_CODEX_LOGINS ? JSON.parse(env.FAKE_CODEX_LOGINS) : [{}];
+const limits = env.FAKE_CODEX_LIMITS ? JSON.parse(env.FAKE_CODEX_LIMITS) : [{ error: "no limits" }];
 let login;
-const signIn = (next) => {
+const signIn = (next, quiet) => {
   account = { account: next, requiresOpenaiAuth: true };
-  send({ method: "account/updated", params: { authMode: next?.type ?? null, planType: next?.planType ?? null, reason: null } });
+  if (!quiet) send({ method: "account/updated", params: { authMode: next?.type ?? null, planType: next?.planType ?? null, reason: null } });
 };
 /** True when it was an account request. */
 function accountRequest({ id, method, params }) {
   if (method === "account/read") return send({ id, result: account }), true;
+  if (method === "account/rateLimits/read") {
+    const next = account.account?.type !== "chatgpt" ? { error: "codex account authentication required to read rate limits" } : limits.length > 1 ? limits.shift() : limits[0];
+    return send(next.error ? { id, error: { code: -32600, message: next.error } } : { id, result: { rateLimits: next, rateLimitsByLimitId: null, ordinaryUsageAllowed: null } }), true;
+  }
   if (method === "account/logout") return setTimeout(() => (send({ id, result: {} }), signIn(null)), Number(env.FAKE_CODEX_LOGOUT_MS ?? 0)), true;
   if (method === "account/login/cancel") {
     const found = login?.loginId === params.loginId;
@@ -310,7 +322,7 @@ function accountRequest({ id, method, params }) {
     login = undefined;
     const error = plan.error?.replaceAll("{URL}", url).replaceAll("{CODE}", code) ?? null;
     send({ method: "account/login/completed", params: { loginId, success: !error, error } });
-    if (!error) signIn({ type: "chatgpt", email: "alice@example.com", planType: "plus", workspaceName: null });
+    if (!error) signIn({ type: "chatgpt", email: "alice@example.com", planType: "plus", workspaceName: null }, plan.quiet);
   };
   if (plan.early) complete();
   send({ id, result: params.type === "chatgpt" ? { type: "chatgpt", loginId, authUrl: url } : { type: "chatgptDeviceCode", loginId, verificationUrl: url, userCode: code } });
@@ -355,7 +367,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     return send({ id, result: s.result });
   }
   if (method === "thread/unsubscribe") released.add(params.threadId);
-  if (method === "thread/unsubscribe" || method === "turn/interrupt" || method === "thread/backgroundTerminals/clean") return send({ id, result: {} });
+  if (method === "thread/unsubscribe" || method === "turn/interrupt" || method === "thread/backgroundTerminals/clean" || method === "thread/inject_items") return send({ id, result: {} });
   // As the real one: the thread is unloaded, then deleted. Slow, and logged when done: a turn must wait for it.
   if (method === "thread/delete") {
     if (env.FAKE_CODEX_DELETE_ERROR) return send({ id, error: { code: -32600, message: env.FAKE_CODEX_DELETE_ERROR } });

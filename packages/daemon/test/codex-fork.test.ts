@@ -6,7 +6,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ORCHESTRATION_NOTICE } from "@claude-ui/protocol";
-import { boot, script, THREAD, toolCall, until } from "./codex-boot.ts";
+import { boot, script, THREAD, TURN, toolCall, until } from "./codex-boot.ts";
 
 type Daemon = Awaited<ReturnType<typeof boot>>;
 const CHILD = "00000000-0000-7000-8000-0000000000c1";
@@ -336,6 +336,42 @@ describe("Codex fork", () => {
     const cleared = () => d.events(id).find((p) => p.type === "session_cleared");
     await until(() => !!cleared());
     expect((await d.list()).sessions.find((s) => s.workerName === "w1").coordinatorId).toBe(cleared()!.sessionId);
+  });
+});
+
+describe("a fork or an aside of a session with a subagent", () => {
+  const said = note("item/completed", { threadId: CHILD, item: { type: "agentMessage", id: "step", text: "deep" } });
+  const runs = script([spawned, childTurn[0]!, said, note("turn/completed", { turn: { id: TURN, status: "completed", items: [], error: null } })], { open: true });
+
+  it("shows the card and its steps, stops nothing in the source, and its delete keeps the subagent", async () => {
+    const d = await boot({ script: `${runs},plain,plain` });
+    const id = await d.session();
+    await run(d, id, "one");
+    const running = () => d.parts(id).find((p) => p.type === "subagent").status;
+    expect(running()).toBe("running");
+    const a = await aside(d, id);
+    const f = (await fork(d, id)).result.session.id as string;
+    await subscribe(d, f);
+    for (const sid of [a, f]) {
+      const parts = d.parts(sid);
+      expect(parts.filter((p) => p.type === "subagent" || p.id === "step").map((p) => [p.type, p.parentId])).toEqual([["subagent", undefined], ["assistant_text", "spawn"]]);
+      expect(parts.find((p) => p.type === "subagent").status).not.toBe("running");
+      expect(await d.request({ type: "session.stopSubagent", sessionId: sid, subagentId: "spawn" })).toMatchObject({ type: "error" });
+      await d.request({ type: "session.interrupt", sessionId: sid });
+      // A mode change deletes subagents of a wider mode: never one of the source.
+      await setMode(d, sid, "plan");
+    }
+    await run(d, f, "in the fork");
+    expect(await d.request({ type: "aside.close", sessionId: a })).toMatchObject({ type: "reply" });
+    expect((await del(d, id)).message).toContain("was forked from it");
+    expect(running()).toBe("running");
+    expect(await del(d, f)).toMatchObject({ type: "reply" });
+    expect(running()).toBe("running");
+    expect(ids(d)).toEqual([id, CHILD]);
+    expect(d.sent("turn/interrupt")).toEqual([]);
+    expect(await del(d, id)).toMatchObject({ type: "reply" });
+    expect(d.sent("turn/interrupt")).toMatchObject([{ threadId: CHILD }]);
+    expect(ids(d)).toEqual([]);
   });
 });
 

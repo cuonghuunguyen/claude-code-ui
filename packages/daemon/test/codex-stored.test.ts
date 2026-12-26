@@ -213,7 +213,7 @@ describe("the subagents of a stored Codex session", { tags: ["contract"] }, () =
     await setMode(d, CLI, "plan");
     await until(() => texts(d, CLI).length === 2);
     const asked = new Set(d.log().map((l) => l.msg?.method).filter(Boolean));
-    for (const m of ["initialize", "initialized", "thread/list", "thread/read", "thread/turns/list"]) asked.delete(m);
+    for (const m of ["initialize", "initialized", "thread/list", "thread/read", "thread/turns/list", "account/read"]) asked.delete(m);
     expect([...asked]).toEqual([]);
   });
 
@@ -355,7 +355,7 @@ describe("the subagents of a stored Codex session", { tags: ["contract"] }, () =
       },
     };
     const records = o.records && { get: () => o.records!.saved, set: (_: string, v: unknown) => void (o.records!.saved = v) };
-    const session = Session.restore(CLI, tmpdir(), [], { engine: createCodexEngine(server as never, undefined, records as never), permissionMode: o.mode, allowBypass: true } as never);
+    const session = Session.restore(CLI, tmpdir(), { turns: [], children: [] } as never, { engine: createCodexEngine(server as never, undefined, records as never), permissionMode: o.mode, allowBypass: true } as never);
     const say = (method: string, id: string, threadId = CHILD) => handler.notify(method, { turn: { id, status: "completed", rootTurnId: "own" } }, threadId);
     const item = (method: string, params: object, threadId = CLI, turnId = "own") => handler.notify(method, { threadId, turnId, item: { type: "collabAgentToolCall", id: "spawn", tool: "spawnAgent", senderThreadId: threadId, ...params } }, threadId);
     const spawn = (id = CHILD, threadId = CLI) => item("item/completed", { receiverThreadIds: [id] }, threadId);

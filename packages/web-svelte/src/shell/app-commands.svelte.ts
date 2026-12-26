@@ -89,6 +89,8 @@ export function createCmds(app: App): CmdsSlice {
   // ---- account scope of the shown session / draft project (GH-900): the plan meter, the account switcher.
   const acctView = $derived({ overrides: app.conn.settingsView?.projectOverrides, cwdSides: app.conn.cwdSides, worktrees: app.conn.worktrees, account: app.conn.claudeAccount, accounts: app.conn.claudeAccounts });
   const acct = $derived(accountScopeOf(acctView, app.send.shownCwd));
+  /** The shown engine runs on the Claude account; else its limits are those of its own login. */
+  const claudeLogin = $derived(app.send.shownCaps.account);
   const projectScope = $derived(!!acct.project && Object.keys(app.conn.accountUsage).length > 0);
   const acctShownKey = $derived(projectScope ? acct.key : app.conn.globalKey());
   const accountName = (key: string) => (key === "" ? t("app.plan.accountDefaultShort") : key === "cli" ? t("app.plan.accountCli") : (app.conn.claudeAccounts.find((a) => a.id === key)?.name ?? key));
@@ -98,16 +100,18 @@ export function createCmds(app: App): CmdsSlice {
       .catch((e: Error) => setError(e.message));
   const setGlobalAccount = (id: string) => void client().request({ type: "settings.set", patch: { claude: { account: id } } }).catch((e: Error) => setError(e.message));
   const planProject = $derived<PlanProject | undefined>(
-    projectScope
+    projectScope && claudeLogin
       ? { name: projectName(acct.project!), account: accountName(acct.key), globalName: accountName(app.conn.globalKey()), onGlobal: () => setProjectAccount(acct.project!, undefined), onSettings: () => (app.actions.projectSettings = { open: true, cwd: acct.project! }) }
       : undefined,
   );
-  const meterUsage = $derived<PlanUsage | null>(projectScope ? (app.conn.accountUsage[acct.key] ?? null) : app.conn.plan);
+  /** Only the Hub's login is known here: a session of a Side can run on another one. */
+  const ownUsage = $derived(app.send.shownEngine && app.conn.sideOf.sideOf(app.send.shownCwd ?? "") === LOCAL_SIDE ? app.conn.engineUsage[app.send.shownEngine] : undefined);
+  const meterUsage = $derived<PlanUsage | null>(!claudeLogin ? (ownUsage ?? null) : projectScope ? (app.conn.accountUsage[acct.key] ?? null) : app.conn.plan);
   // The Project's account as the radio list checks it: Default without an env token is the CLI login.
   const projectAccount = $derived(overridesOf(app.conn.settingsView?.projectOverrides, app.conn.cwdSides, app.send.shownCwd, app.conn.worktrees).account);
   const switcherActive = $derived(projectAccount === "" && !app.conn.claudeEnvToken ? "cli" : projectAccount);
   const meterSwitcher = $derived<PlanAccounts | undefined>(
-    !app.send.shownCaps.account
+    !claudeLogin
       ? undefined
       : {
           accounts: app.conn.claudeAccounts,
@@ -128,9 +132,9 @@ export function createCmds(app: App): CmdsSlice {
   function noteStatus(key: string, u: PlanUsage | null) {
     if (u?.status === "rejected" && planStatus[key] !== "rejected" && key === acctShownKey)
       offer("switchAccount", { accounts: (app.conn.claudeEnvToken ? 1 : 0) + 1 + app.conn.claudeAccounts.length }, () => {
-        // The plan meter's popover holds the switcher; without a meter, Settings opens on the Claude account group.
+        // The plan meter's popover holds the switcher; without it (no meter, or the one of another engine) Settings opens on the Claude account group.
         const meter = document.querySelector<HTMLElement>('[data-testid="plan-meter"]');
-        if (meter) meter.click();
+        if (meter && claudeLogin) meter.click();
         else openSettingsGroup("engines");
       });
     planStatus[key] = u?.status;
@@ -403,7 +407,7 @@ export function createCmds(app: App): CmdsSlice {
               mode: view?.permissionMode ?? shown.permissionMode,
               modes: modesOf(shown.permissionModes, view?.model ?? shown.model, conn.modelsOf(engineOf(shown), shown.cwd), capabilitiesOf(shown)),
               capabilities: capabilitiesOf(shown),
-              running: view?.state === "running" || view?.state === "needs_input" || (view?.state === "idle" && !!view.working && !view.externalTurn && engineOf(shown) === "opencode"),
+              running: view?.state === "running" || view?.state === "needs_input" || (view?.state === "idle" && !!view.working && !view.externalTurn && !!capabilitiesOf(shown).idleStop),
               prompts: timeline(view!).flatMap((i) => (i.kind === "part" && i.part.type === "user_text" && !((ws.isCoordinator(shown.id) || !!conn.list.find((x) => x.id === shown.id)?.assistant) && noticeMarker(i.part.text)) && !quickCompactOf(i.part.text) && !continuedOf(i.part.text) && foldedTag(i.part.text) !== "handoff" ? [{ id: i.part.id, text: promptPreview(i.part.text) }] : [])),
             }
           : undefined,

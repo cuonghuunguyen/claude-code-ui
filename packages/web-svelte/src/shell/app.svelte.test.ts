@@ -75,6 +75,7 @@ let settingsChanged: (m: unknown) => void = () => {};
 let slept: (m: unknown) => void = () => {};
 let planUsage: (u: unknown) => void = () => {};
 let accountUsage: (key: string, u: unknown) => void = () => {};
+let engineUsage: (engine: string, u: unknown) => void = () => {};
 const sent: { type: string }[] = [];
 vi.mock("@web/client.ts", async (orig) => ({
   ...(await orig<typeof import("@web/client.ts")>()),
@@ -84,6 +85,7 @@ vi.mock("@web/client.ts", async (orig) => ({
     slept = opts.onSlept ?? (() => {});
     planUsage = (opts as { onPlanUsage?: (u: unknown) => void }).onPlanUsage ?? (() => {});
     accountUsage = (opts as { onAccountUsage?: (k: string, u: unknown) => void }).onAccountUsage ?? (() => {});
+    engineUsage = (opts as { onEngineUsage?: (e: string, u: unknown) => void }).onEngineUsage ?? (() => {});
     settingsChanged = opts.onSettingsChanged ?? (() => {});
     sessionsChanged = opts.onSessionsChanged ?? (() => {});
     reconnect = opts.onOpen ?? (() => {});
@@ -6907,6 +6909,78 @@ describe("plan meter of a Project that overrides the Claude account (GH-900)", (
       expect(toastText(), "global account limited, Project Session shown").not.toContain("Another account");
       await accountUsage("b2", use(100, "Beta", "rejected")); await settleDom();
       expect(toastText()).toContain("Another account is available. Switch?");
+    } finally {
+      restore();
+    }
+  });
+});
+
+// GH-1364: Codex has one login of its own; its limits are never those of a Claude account.
+describe("plan meter of a Codex session", () => {
+  const use = (percent: number, plan: string, status = "allowed") => ({ plan, windows: [{ kind: "session", label: "Current session", percent, resetsAt: null, severity: "normal", active: true }], status, ...(status === "rejected" && { statusLimit: "Current session" }) });
+  const codex = { ...session, id: "00000000-0000-7000-8000-0000000000c1", title: "Codex one", engine: "codex", capabilities: { permissionModes: ["default"], effort: true, rewind: true, fork: false, steering: true, slashCommands: true, planMeter: true, account: false, contextUsage: true, shell: true } };
+  const SETTINGS = { settings: { orchestration: {}, claude: { account: "a1" }, projects: { overrides: { local: { "/p/demo": { account: "b2" } } } } }, claudeAccounts: [{ id: "a1", name: "Alpha" }, { id: "b2", name: "Beta" }], daemon: { host: "h" } };
+  const subscribe = (m: { sessionId: string }) => ({ logEpoch: "e1", session: m.sessionId === codex.id ? codex : session });
+  const meterEl = () => el.querySelector<HTMLElement>('[data-testid="plan-meter"]');
+  /** The app with both tabs, the one of `id` shown. */
+  const open = async (id: string, more: Record<string, unknown> = {}) => {
+    const restore = await remount({ "settings.get": SETTINGS, "session.list": { sessions: [session, codex], projects: ["/p/demo"], ...more }, "session.subscribe": subscribe });
+    location.hash = `#${id}`;
+    localStorage.setItem("claude-ui.tabs", JSON.stringify([ID, codex.id]));
+    await rerender();
+    await planUsage(use(10, "max")); await settleDom();
+    await accountUsage("a1", use(10, "max")); await settleDom();
+    await accountUsage("b2", use(70, "max")); await settleDom();
+    return () => ((location.hash = `#${ID}`), restore());
+  };
+
+  it("each tab shows the limits of its own engine; the Codex popup has no Claude account", async () => {
+    const restore = await open(codex.id);
+    try {
+      expect(meterEl(), "no Codex limits known").toBeNull();
+      await engineUsage("codex", use(42, "plus")); await settleDom();
+      expect(collapse(meterEl()!.textContent)).toBe("42%");
+      expect(meterEl()!.getAttribute("aria-label")).not.toContain("Beta");
+      meterEl()!.click(); await settleDom();
+      expect(document.querySelector('[data-testid="plan-usage"]')?.textContent).toContain("Plus plan");
+      expect(document.querySelector('[data-testid="plan-accounts"], [data-testid="plan-project"], [data-testid="plan-account"]')).toBeNull();
+      await engineUsage("codex", null); await settleDom();
+      expect(meterEl(), "signed out").toBeNull();
+    } finally {
+      restore();
+    }
+    const back = await open(ID);
+    try {
+      await engineUsage("codex", use(42, "plus")); await settleDom();
+      expect(squash(meterEl()!.textContent)).toBe("70%Beta");
+    } finally {
+      back();
+    }
+  });
+
+  it("the offer to switch the Claude account opens Settings, not the Codex popup", async () => {
+    // An offer of an earlier test counts.
+    localStorage.clear();
+    resetPageForTests();
+    const restore = await open(codex.id);
+    try {
+      await engineUsage("codex", use(100, "plus", "rejected")); await settleDom();
+      expect(document.body.textContent, "a Codex limit offers no Claude account").not.toContain("Another account is available");
+      await accountUsage("b2", use(100, "max", "rejected")); await settleDom();
+      const toast = [...document.querySelectorAll<HTMLElement>('[data-testid="toast"]')].find((t) => t.textContent?.includes("Another account is available"))!;
+      toast.querySelector<HTMLElement>("button")!.click(); await settleDom();
+      expect(document.querySelector('[data-testid="plan-usage"]')).toBeNull();
+      await vi.waitFor(() => expect(document.querySelector('[data-testid="settings-dialog"], [data-testid="settings"]')).not.toBeNull());
+    } finally {
+      restore();
+    }
+  });
+
+  it("a Codex session of a Side does not show the limits of this machine's login", async () => {
+    const restore = await open(codex.id, { cwdSides: { [codex.cwd]: "docker:box" } });
+    try {
+      await engineUsage("codex", use(42, "plus")); await settleDom();
+      expect(meterEl()).toBeNull();
     } finally {
       restore();
     }

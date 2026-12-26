@@ -71,6 +71,7 @@ export function createConn(app: App): ConnSlice {
   let codexOut: boolean | undefined;
   let plan = $state.raw<PlanUsage | null>(null);
   let accountUsage = $state.raw<Record<string, PlanUsage | null>>({});
+  let engineUsage = $state.raw<Partial<Record<Engine, PlanUsage | null>>>({});
   let update = $state.raw<UpdateInfo>();
   let updateShown = $state.raw(0);
   let stale = $state.raw<string>();
@@ -346,6 +347,7 @@ export function createConn(app: App): ConnSlice {
       },
       onPlanUsage: (u) => (app.cmds.noteStatus(globalKey(), u), (plan = u)),
       onAccountUsage: (key, u) => (app.cmds.noteStatus(key, u), (accountUsage = { ...accountUsage, [key]: u })),
+      onEngineUsage: (engine, u) => (engineUsage = { ...engineUsage, [engine]: u }),
       onProvidersChanged: catalogue.providersChanged,
       onCodexAccount: (r) => {
         codexAccount = r;
@@ -604,6 +606,9 @@ export function createConn(app: App): ConnSlice {
     },
     get accountUsage() {
       return accountUsage;
+    },
+    get engineUsage() {
+      return engineUsage;
     },
     get update() {
       return update;

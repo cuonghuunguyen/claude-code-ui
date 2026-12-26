@@ -3,7 +3,8 @@ import { existsSync } from "node:fs";
 import { CODEX_ID, EFFORTS, gapReason, type Effort, type PermissionMode } from "@claude-ui/protocol";
 import { EngineError, isModel, type CatalogueContext, type EngineCatalogue, type EngineRequest, type Settings } from "./engine-catalogue.ts";
 import { createCodexAccounts } from "./codex-account.ts";
-import { CHILD_KINDS, CODEX_CAPABILITIES, CODEX_COMMANDS, CODEX_SUPPORT, createCodexEngine, defaults, EMPTY, FORKED, GONE, levelsOf, LOCKED, OPEN_ELSEWHERE, pages, promptsOf, readTurns, type CodexEngine } from "./codex-engine.ts";
+import { CHILD_KINDS, CODEX_CAPABILITIES, CODEX_COMMANDS, CODEX_SUPPORT, createCodexEngine, defaults, EMPTY, FORKED, GONE, levelsOf, LOCKED, OPEN_ELSEWHERE, pages, promptsOf, readChildren, readTurns, type CodexEngine, type CodexHistory } from "./codex-engine.ts";
+import { createCodexUsage } from "./codex-usage.ts";
 import { START_POLICY, THREAD_CONFIG } from "./codex-modes.ts";
 import { CODEX_OFF, CodexError, type CodexServer } from "./codex-server.ts";
 import { toolParams } from "./codex-tools.ts";
@@ -35,9 +36,17 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
   const off = () => (isOff() ? { code: "engine_off", message: CODEX_OFF } : undefined);
   const accounts = createCodexAccounts(
     server,
-    (r) => ctx.broadcast({ type: "codex.account", ...r }),
+    (r) => {
+      if (r.account) usage.account(r.account);
+      ctx.broadcast({ type: "codex.account", ...r });
+    },
     busy,
     () => ctx.signedIn(engine.name),
+  );
+  const usage = createCodexUsage(
+    server,
+    async () => (await accounts.read({ start: false })).account,
+    (u) => ctx.broadcast({ type: "engine_usage", engine: engine.name, usage: u }),
   );
   const engine: CodexEngine = createCodexEngine(
     server,
@@ -161,9 +170,10 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
     const thread = await read(id);
     if (!thread || ctx.isRemoving(thread.cwd)) return undefined;
     const turns = await readTurns(server, id);
+    const history: CodexHistory = { turns, children: await readChildren(server, id, turns) };
     const saved = ctx.settings.get(id);
     const opts = ctx.sessionOpts({ model: isModel(saved?.model) ? saved.model : undefined, permissionMode: modeOf(saved?.permissionMode), effort: effortOf(saved?.effort) });
-    return ctx.track(Session.restore(id, thread.cwd, turns as never, { ...opts, engine, idleSince: thread.updatedAt * 1000 }));
+    return ctx.track(Session.restore(id, thread.cwd, history as never, { ...opts, engine, idleSince: thread.updatedAt * 1000 }));
   }
 
   /** Codex answered a list once. */
@@ -333,6 +343,7 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
       ];
     },
     requests: Object.fromEntries(Object.entries(requests).map(([type, request]) => [type, whileOn(request!)])),
+    usage: () => (isOff() ? null : (usage.refresh(), usage.current())),
     settingsChanged: (before, after) => {
       const was = isOff(before);
       const is = isOff(after);

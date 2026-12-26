@@ -78,6 +78,8 @@ export type EngineCapabilities = {
   deniedRetry?: boolean;
   /** A share link of the session (OpenCode 1; `/share`, `/unshare`, GH-1310). Absent = false. */
   share?: boolean;
+  /** Stop on an idle session ends its background work (subagents, commands). Absent = false. */
+  idleStop?: boolean;
   /** Primary agents to choose from (OpenCode): the agent chooser; Shift+Tab cycles agents. Absent = false. */
   agents?: boolean;
   /** The Engine's models come from providers the user connects in Settings: the model list is fetched per Side when a session shows, dropped on a provider change, and the picker offers Connect. Absent = false. */
@@ -92,9 +94,9 @@ export const ALL_CAPABILITIES: EngineCapabilities = { permissionModes: PERMISSIO
 /** The session's flags; absent (a daemon before Engines) = ALL_CAPABILITIES. */
 export const capabilitiesOf = (s: { capabilities?: EngineCapabilities; engine?: Engine }): EngineCapabilities =>
   engineCapabilities({ engine: engineOf(s), capabilities: s.capabilities ?? ALL_CAPABILITIES });
-/** The flags of an `engines` row or a session. Wire compatibility: a daemon built before `providers` sends OpenCode without it, and OpenCode always had providers. */
+/** The flags of an `engines` row or a session. Wire compatibility: a daemon built before `providers` or `idleStop` sends OpenCode without it, and OpenCode always had both. */
 export const engineCapabilities = (e: { engine: Engine; capabilities: EngineCapabilities }): EngineCapabilities =>
-  e.engine === "opencode" && e.capabilities.providers === undefined ? { ...e.capabilities, providers: true } : e.capabilities;
+  e.engine === "opencode" && (e.capabilities.providers === undefined || e.capabilities.idleStop === undefined) ? { ...e.capabilities, providers: e.capabilities.providers ?? true, idleStop: e.capabilities.idleStop ?? true } : e.capabilities;
 /** The modes offered now, of `modes` (the Engine's own): auto only when the model has `supportsAutoMode`, bypass only when the daemon config enables it. */
 export const permissionModesFor = ({ allowBypass, supportsAuto, modes = PERMISSION_MODES }: { allowBypass?: boolean; supportsAuto?: boolean; modes?: PermissionMode[] }) =>
   modes.filter((m) => (m === "bypassPermissions" ? allowBypass : m === "auto" ? supportsAuto : true));
@@ -755,6 +757,8 @@ export type ServerMessage =
   | { type: "plan_usage"; usage: PlanUsage | null }
   /** Plan usage of one Claude account (GH-900): `key` = `""` Default, `"cli"` (CLI login) or a token account id. One per account in use, on connect and on each change; `plan_usage` stays the global account's. */
   | { type: "account_usage"; key: string; usage: PlanUsage | null }
+  /** Plan usage of the login of an Engine with one login of its own (Codex), on connect and on each change. `usage` null: none known, or no plan limits. Never a Claude account's. */
+  | { type: "engine_usage"; engine: Engine; usage: PlanUsage | null }
   /** Output of an attached terminal. */
   | { type: "terminal.output"; terminalId: string; data: string }
   /** The terminal's shell exited (or it was closed); sent to every attached connection. The terminal is gone. */

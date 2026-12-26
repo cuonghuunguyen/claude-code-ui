@@ -333,6 +333,16 @@ it("send button sends; while a turn runs with nothing typed it is a stop button"
   expect(onQueue).not.toHaveBeenCalled();
 });
 
+it.each([["codex", true], ["opencode", undefined], ["claude", false]] as const)("idle with background work, %s: Stop shows only when it ends that work", async (engine, idleStop) => {
+  const onInterrupt = vi.fn();
+  const session = { id: "s1", cwd: "/tmp", state: "idle", model: "default", permissionMode: "default", effort: "default", permissionModes: ["default"], engine, capabilities: { ...ALL_CAPABILITIES, idleStop } } as ComponentProps<typeof SessionPane>["session"];
+  const { byId } = await render({ onInterrupt, session, view: { ...emptySession(), working: true } });
+  const button = byId("prompt-toolbar")!.querySelector<HTMLButtonElement>("button[data-state]")!;
+  expect(button.dataset.state).toBe(engine === "claude" ? "idle" : "running");
+  button.click(); await settle();
+  expect(onInterrupt).toHaveBeenCalledTimes(engine === "claude" ? 0 : 1);
+});
+
 it("send button follows the session state: label, tooltip, spinner, needs input, disconnected", async () => {
   const onInterrupt = vi.fn();
   const { byId, box, rerender } = await render({ onInterrupt });

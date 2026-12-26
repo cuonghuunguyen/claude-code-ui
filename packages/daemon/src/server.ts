@@ -2857,6 +2857,8 @@ export function createDaemon(opts: {
       if (usage !== undefined) send(ws, { type: "account_usage", key, usage });
       if (t.age() > PLAN_STALE_MS) void t.reread();
     }
+    // Also null: a page that was connected before a restart can hold the limits of another login.
+    for (const c of catalogues.all) if (c.usage) send(ws, { type: "engine_usage", engine: c.engine.name, usage: c.usage() });
     updater?.messages().forEach((m) => send(ws, m));
     const stale = opts.buildInfo?.stale();
     if (stale) send(ws, { type: "daemon_stale", note: stale });

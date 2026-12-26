@@ -1537,8 +1537,8 @@ export function createRouter(opts: {
       return send(m);
     }
     // Plan usage is the local accounts'; a side's would overwrite it.
-    // The Codex login shown is the local one, too.
-    if (m.type === "plan_usage" || m.type === "account_usage" || m.type === "codex.account") return;
+    // The Codex login and its limits shown are the local ones, too.
+    if (m.type === "plan_usage" || m.type === "account_usage" || m.type === "engine_usage" || m.type === "codex.account") return;
     // The browser's connection has the Hub's identity and epoch (GH-771); a side's hello would replace it.
     if (m.type === "daemon_hello") return;
     // The Side's whole settings never reach the browser (they would replace the Hub's): its Back marks and Discussions join the Hub's view.
