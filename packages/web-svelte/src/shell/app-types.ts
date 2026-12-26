@@ -116,7 +116,9 @@ export interface WsSlice { // S1, app-workspace.svelte.ts
   scrollKeys: Record<string, number>; bumpScroll(id: string): void;
   refocus: string | undefined;
   open(id: string | undefined, keepHash?: boolean): void; openUi(id: string | undefined): void; afterOpen(before: string | undefined): void;
-  close(id: string): boolean | void; closeTabs(gone: Set<string>): void; follow(from: string, to: string): void; openRun(sessionId: string, id?: string): Promise<void>;
+  close(id: string): boolean | void; closeTabs(gone: Set<string>): void;
+  /** Tabs of left workspaces whose panes stay mounted. */
+  readonly kept: string[]; keep(ids: string[]): void; unkeep(gone: (id: string) => boolean): void; follow(from: string, to: string): void; openRun(sessionId: string, id?: string): Promise<void>;
   sessionOf(id: string): SessionInfo | undefined; cwdOfOwner(o: string): string | undefined; ownerTitle(o: string): string; isCoordinator(id: string): boolean;
   viewOf(id: string): SessionView | undefined; loadingTab(id: string): boolean; existsTab(id: string): boolean;
   focusShownPrompt(id?: string): void;
@@ -131,9 +133,9 @@ export interface SendSlice { // S1, app-send.svelte.ts
   flushClearQueue(from: string, to: string): void;
   configure(msg: ConfigureMsg): Promise<void>; respond(requestId: string, answer: PermissionAnswer): Promise<void>;
   answer(requestId: string, answers: Record<string, string>, choices?: Record<string, string[]>): Promise<void>;
-  createSession(cwd: string, opts: StartOptions, first: FirstMessage): Promise<void>; newSession(cwd?: string): void;
+  createSession(cwd: string, opts: StartOptions, first: FirstMessage): Promise<void>; newSession(cwd?: string, added?: boolean): void;
   newPrompt: HTMLTextAreaElement | null;
-  draftCwd: string | undefined; pick: DraftPick; defaultMode: PermissionMode;
+  draftCwd: string | undefined; readonly sendCwd: string | undefined; pick: DraftPick; defaultMode: PermissionMode;
   readonly draftShown: boolean; readonly startable: string[]; readonly draftProject: string | undefined;
   /** The engines the new-session tab offers for its folder; empty until the first list. */
   readonly offeredEngines: Engine[];
@@ -155,7 +157,7 @@ export interface TabsSlice { // S2, app-tabs.svelte.ts
   readonly seen: Record<string, Seen>; readonly unread: ReadonlySet<string>; readonly used: Record<string, number>;
   revealSeq: number;
   groupOfTab(id: string): string; tabInfo(id: string): TabInfo; paneTitle(ref: string): string; tabLabel(id: string): string;
-  closeFromList(id: string): void; closeGroup(ids: string[], asked?: boolean): { id: string; at: number }[];
+  closeFromList(id: string): void; closeUndo(): void; closeGroup(ids: string[], asked?: boolean): { id: string; at: number }[];
   closeSeveral(ids: string[], message?: (n: number, title: string | undefined) => string, onUndo?: () => void): void;
   requestCloseGroup(key: string, ids: string[]): void;
   closingGroup: { ids: string[]; name: string } | undefined; readonly lastClosingGroup: { ids: string[]; name: string };
@@ -358,7 +360,13 @@ export interface CacheSlice { // S10, app-cache.svelte.ts
 export interface WorkspacesSlice { // app-workspaces.svelte.ts (GH-157): which projects show
   readonly supported: boolean; readonly list: import("@claude-ui/protocol").Workspace[]; readonly id: string; readonly current: import("@claude-ui/protocol").Workspace | undefined; readonly projects: string[];
   readonly ready: boolean;
-  has(cwd: string): boolean; switchTo(id: string): void; /** Saves the whole list; the slice has it when this resolves. */
+  has(cwd: string): boolean; switchTo(id: string, open?: string): void;
+  /** The workspace whose tabs `app.ws` holds. */
+  readonly stored: string;
+  /** A tab or folder outside the open workspace opens: true when the window switched. */
+  reach(tab: string): boolean; reachCwd(cwd: string): void;
+  /** The stored tabs of every workspace; `edit` changes those that are not shown. */
+  saved(): import("@web/workspace-tabs.ts").SavedTabs[]; edit(f: (m: typeof import("@web/workspace-edit.ts")) => void): void; /** Counts the edits done: storage changed. */ readonly edits: number; /** Saves the whole list; the slice has it when this resolves. */
   set(list: import("@claude-ui/protocol").Workspace[]): Promise<void>; join(cwd: string): Promise<void>;
   /** The dialog is open; no id = a new workspace. */
   editing: { id?: string } | undefined; deleting: string | undefined;

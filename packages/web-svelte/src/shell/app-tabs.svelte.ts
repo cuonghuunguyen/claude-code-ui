@@ -43,6 +43,8 @@ export function createTabs(app: App): TabsSlice {
   const lastClosing = sticky(() => closingGroup);
   /** The Undo toast of the last cleanup close: a following close while it shows joins it (one toast, Undo restores every set). */
   let undoToast: { key: number; parts: UndoPart[] } | undefined;
+  /** The toast that offers Undo of the last tab close. */
+  let undoKey: number | undefined;
 
   $effect(() => {
     const sync = () => (mergeOn = loadSidebarView().merge);
@@ -130,7 +132,9 @@ export function createTabs(app: App): TabsSlice {
   watch(
     () => [app.ws.tabs, app.ws.closedTabs],
     () => {
-      const keep = new Set([...app.ws.tabs, ...app.ws.closedTabs.map((c) => c.id), ...(app.bubble?.target ? [app.bubble.target] : [])]);
+      // Tabs of the other workspaces keep their stamps too.
+      const all = [{ tabs: app.ws.tabs, closed: app.ws.closedTabs }, ...app.workspaces.saved()];
+      const keep = new Set([...all.flatMap((s) => [...s.tabs, ...s.closed.map((c) => c.id)]), ...(app.bubble?.target ? [app.bubble.target] : [])]);
       used = pruneUsed(seedUsed(used, app.ws.tabs, Date.now()), keep);
       shownActivity = pruneShownActivity(shownActivity, keep);
     },
@@ -219,6 +223,7 @@ export function createTabs(app: App): TabsSlice {
         },
       },
     });
+    undoKey = app.ui.toastKey;
   }
 
   /** Closes the tabs of a group in one step; each lands on the closed stack in strip order, so Reopen closed tab brings the last one back first. Returns what closed, with the old indexes. */
@@ -227,6 +232,7 @@ export function createTabs(app: App): TabsSlice {
     const editors = app.panels.editors;
     editors.discard(ids.flatMap((id) => (kindOf(id) === "file" && editors.get().tabs[pathOf(id)!]?.item ? [pathOf(id)!] : [])));
     const before = app.ws.store.get().active;
+    app.ws.unkeep((x) => ids.includes(x));
     const { closed } = app.ws.store.dispatch({ type: "closeMany", ids });
     app.ws.afterOpen(before);
     return closed!;
@@ -271,7 +277,7 @@ export function createTabs(app: App): TabsSlice {
         },
       },
     });
-    undoToast = { key: app.ui.toastKey, parts };
+    undoToast = { key: (undoKey = app.ui.toastKey), parts };
   }
 
   // ---- Clean up tabs
@@ -446,6 +452,10 @@ export function createTabs(app: App): TabsSlice {
     paneTitle,
     tabLabel,
     closeFromList,
+    /** Takes the tab Undo off the screen (a switch of workspace); other messages stay. */
+    closeUndo() {
+      if (app.ui.toast && app.ui.toast.key === undoKey) app.ui.closeToast();
+    },
     closeGroup,
     closeSeveral,
     requestCloseGroup,

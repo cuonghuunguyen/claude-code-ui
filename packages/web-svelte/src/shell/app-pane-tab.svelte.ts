@@ -58,10 +58,14 @@ export function createPaneTab(app: App): PaneTabSlice {
   );
   // A file tab that left the strip without Move to Files (its owner was removed or deleted) hands its file back to Files with the draft.
   watch(
-    () => [app.ws.tabs, app.panels.editorTabs],
+    () => [app.ws.tabs, app.panels.editorTabs, app.workspaces.edits],
     () => {
       const refs = new Set(app.ws.tabs.map((tab) => pathOf(tab)));
-      for (const tab of Object.values(app.panels.editorTabs)) if (tab.item && !refs.has(tab.path)) app.panels.editors.toFiles(tab.path);
+      const left = Object.values(app.panels.editorTabs).filter((tab) => tab.item && !refs.has(tab.path));
+      if (!left.length) return;
+      // A file tab of another workspace stays a tab there.
+      const elsewhere = new Set(app.workspaces.saved().flatMap((s) => s.tabs.map((tab) => pathOf(tab))));
+      for (const tab of left) if (!elsewhere.has(tab.path)) app.panels.editors.toFiles(tab.path);
     },
   );
 

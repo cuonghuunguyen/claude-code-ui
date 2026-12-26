@@ -522,9 +522,10 @@ export default {
   "workspace.choose": "Chọn dự án…",
   "workspace.delete": "Xóa không gian làm việc",
   "workspace.deleteTitle": "Xóa {name}?",
-  "workspace.deleteBody": "Dự án và phiên vẫn được giữ.",
+  "workspace.deleteBody": "Dự án và phiên vẫn được giữ. Các tab đã lưu của nó bị xóa.",
   "workspace.errorDeleted": "Không gian làm việc này đã bị xóa. Hãy đóng hộp thoại.",
   "workspace.searched": "Chỉ tìm trong các dự án của {name}.",
   "workspace.showAll": "Hiện tất cả",
+  "workspace.switched": "Đã chuyển sang {name}",
   "workspace.deletedHere": "{name} đã bị xóa. Đang hiện tất cả dự án.",
 } satisfies Partial<Messages>;

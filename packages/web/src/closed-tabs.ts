@@ -4,18 +4,18 @@ export const MAX_CLOSED = 10;
 
 export type ClosedTab = { id: string; at: number };
 
-export function loadClosed(): ClosedTab[] {
+export function loadClosed(at = ""): ClosedTab[] {
   try {
-    const v: unknown = JSON.parse(localStorage.getItem(KEY) ?? "[]");
+    const v: unknown = JSON.parse(localStorage.getItem(KEY + at) ?? "[]");
     return Array.isArray(v) ? v.filter((t): t is ClosedTab => !!t && typeof t.id === "string" && Number.isInteger(t.at)).slice(-MAX_CLOSED) : [];
   } catch {
     return [];
   }
 }
 
-export function saveClosed(stack: ClosedTab[]) {
+export function saveClosed(stack: ClosedTab[], at = "") {
   try {
-    localStorage.setItem(KEY, JSON.stringify(stack));
+    localStorage.setItem(KEY + at, JSON.stringify(stack));
   } catch {
     // Storage blocked: the stack lasts for this page.
   }

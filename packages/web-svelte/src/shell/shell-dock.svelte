@@ -25,6 +25,8 @@
   const pn = app.panels;
   const specOf = keymap();
   const panes = $derived(pn.areaPanes(area));
+  // The docked sessions, and the hidden ones of left workspaces.
+  const docked = $derived([...app.docks.dockedHere(area), ...app.ws.kept.filter((id) => !app.ws.tabs.includes(id) && app.ws.docked[id] === area)]);
   // The pane tabs of the side panel carry the terminal toggle unless the terminal lives there; React `extra={terminalToggle}` (false: none).
   const terminalToggle = $derived(areaOf(pn.layout, "terminal") !== "side");
   /** GH-1243: the pane this area shows, opened in its own Popup window (wide screens only). */
@@ -100,6 +102,6 @@
     </div>
   </div>
 {/if}
-{#each app.docks.dockedHere(area) as id (app.ws.tabKeys[id] ?? id)}
+{#each docked as id (app.ws.tabKeys[id] ?? id)}
   <ShellDockedBody {id} {area} />
 {/each}
