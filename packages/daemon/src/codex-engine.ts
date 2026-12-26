@@ -928,7 +928,8 @@ class CodexSession implements EngineSession, ThreadHandler {
       this.notice(`narrow:${randomUUID()}`, "The background terminals of this session ran with a wider permission mode; they were ended.");
       work.push(this.cleanTerminals(this.id, this.own).catch((err: Error) => this.notice(`stop_failed:${randomUUID()}`, `Could not end the terminals in Codex: ${err.message}`)));
     }
-    const wide = [...this.children].filter(this.wider);
+    // A run has the stricter mode of its turn and the session already, and is over with its turn.
+    const wide = [...this.children].filter((c) => !this.runOf(c[0]) && this.wider(c));
     work.push(Promise.all(wide.map(([threadId, child]) => this.stopWide(threadId, child))).then(() => this.deleteWide()));
     // One limit for all: a Codex that does not answer must not hold the prompt. A child that is still known is interrupted when it runs.
     await atMost(NARROW_WAIT_MS, Promise.all(work));
@@ -1050,13 +1051,13 @@ class CodexSession implements EngineSession, ThreadHandler {
     // A request outside every turn has no mode to judge it by: refused.
     const own = threadId === this.id;
     const runner: Runner & Partial<Child> = own ? this.own : this.child(threadId);
-    const { run } = runner;
+    const run = own ? undefined : this.runOf(threadId);
     let turnMode = run?.mode ?? this.turn?.mode ?? this.lastTurnMode;
     if (!turnMode || run?.over) return false;
     // A child can be of an earlier turn than the last one: what only full access accepts unasked is asked for it.
-    if (!own && !run && turnMode === "bypassPermissions") turnMode = "default";
+    if (!own && !runner.run && turnMode === "bypassPermissions") turnMode = "default";
     const name = own ? undefined : this.agents.nameOf(threadId);
-    const sub = own ? undefined : name ? `${run ? "Fork" : "Subagent"} "${name}" asks` : "A subagent asks";
+    const sub = own ? undefined : name ? `${runner.run ? "Fork" : "Subagent"} "${name}" asks` : "A subagent asks";
     const titled = (...parts: (string | false | undefined | null)[]) => parts.filter(Boolean).join(" · ") || undefined;
     /** What the card cannot show is not asked: declined, and the user is told. */
     const refuse = (text: string, answer: unknown = { decision: "decline" }) => {
@@ -1270,7 +1271,7 @@ class CodexSession implements EngineSession, ThreadHandler {
     this.loaded = false;
     this.codexTurn = undefined;
     this.spawning.clear();
-    for (const run of this.runs.values()) run.settle({ status: "error", error: err.message });
+    for (const run of this.runs.values()) (run.settle({ status: "error", error: err.message }), run.finished());
     // The next process can load them again, with the rights they had.
     for (const threadId of [...this.children.keys()]) this.unloaded(threadId);
     this.asks.clear();
@@ -1356,6 +1357,7 @@ class CodexSession implements EngineSession, ThreadHandler {
         this.dropAsks(threadId);
         await Promise.all(this.agents.below(threadId).map((id) => this.children.has(id) && (this.dropAsks(id), this.stopChild(id, this.children.get(id)!))));
       },
+      shut: (threadId) => this.unloaded(threadId),
       drop: (threadId) => this.forget(threadId),
       links: { get: (id) => validLinks(this.forks?.get(id)), set: (id, l) => this.forks?.set(id, l) },
     };
@@ -1567,6 +1569,9 @@ class CodexSession implements EngineSession, ThreadHandler {
     await this.interrupt().catch(() => {});
     clearTimeout(this.turn?.stopTimer);
     this.turn = undefined;
+    // From now on nobody here hears of them.
+    for (const run of this.runs.values()) run.release();
+    this.emitAll(this.agents.endForks());
     this.detach?.();
     const held = this.server.running() && this.loaded;
     this.loaded = false;

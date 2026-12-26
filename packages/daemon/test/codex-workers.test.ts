@@ -488,6 +488,20 @@ describe("a Codex worker", () => {
     expect(await c.list()).toMatchObject({ live: false });
   });
 
+  it("closed before Codex tells that its fork began: the fork is interrupted all the same", { tags: ["regression"] }, async () => {
+    const call = script(toolCall("claude_ui", "fork", { description: "Read notes", prompt: "Read notes.txt" }, "f1"));
+    const d = await start({ env: { FAKE_CODEX_FORK_START_MS: "3000" }, script: [call, script([], { open: true })] });
+    const c = await claude(d);
+    await c.start();
+    await until(() => d.sent("turn/start").length === 2);
+    const fork = d.sent("turn/start")[1].threadId;
+    expect(await c.call("worker_close", { name: "w1" })).toEqual({ name: "w1", closed: true });
+    const sent = () => d.log().filter((l) => l.msg?.params?.threadId === fork).map((l) => l.msg!.method);
+    expect(sent()).toEqual(["turn/start"]);
+    await until(() => sent().includes("thread/unsubscribe"));
+    expect(sent()).toEqual(["turn/start", "turn/interrupt", "thread/backgroundTerminals/clean", "thread/unsubscribe"]);
+  });
+
   it("after a /clear its subagent runs on in the old session; close ends only the new one", async () => {
     const runs = script([...childRuns, note("turn/completed", { turn: { id: TURN, status: "completed", items: [], error: null } })], { open: true });
     const d = await start({ orchestration: { closeFinished: false }, script: [runs, say("two")] });

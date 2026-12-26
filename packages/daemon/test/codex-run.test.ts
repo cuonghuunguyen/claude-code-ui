@@ -96,6 +96,8 @@ describe("a Fork run of a Codex session", () => {
     ["default", undefined, "workspace-write"],
     ["bypassPermissions", undefined, "danger-full-access"],
     ["bypassPermissions", "plan", "read-only"],
+    ["default", "plan", "read-only"],
+    ["plan", "default", "read-only"],
     ["plan", "bypassPermissions", "read-only"],
   ])("a turn in %s, the session now in %s: the fork has the stricter rights", async (mode, now, sandbox) => {
     const { d, id } = await start(works, { mode, call: script([{ method: "item/commandExecution/requestApproval", params: { itemId: "c0", command: "/bin/zsh -lc 'ls'" } }, ...callFork()]) });
@@ -114,6 +116,9 @@ describe("a Fork run of a Codex session", () => {
     // Until its turn starts it may do nothing.
     expect(d.sent("thread/fork")[0]).toMatchObject({ threadId: id, attachToSource: true, sandbox: "read-only", approvalPolicy: "on-request" });
     await d.idle(id);
+    // It has the stricter mode already: nothing stops it for its mode.
+    expect(card(d, id).status).toBe("done");
+    expect(stopsOf(d, attached(d).id)).toBe(0);
   });
 
   it("asks in the session, under its card, and cannot use the tools of claude-ui", async () => {
@@ -153,6 +158,49 @@ describe("a Fork run of a Codex session", () => {
     expect(card(d, id).status).toBe("stopped");
     expect([stopsOf(d, attached(d).id), stopsOf(d, id)]).toEqual([1, 1]);
   });
+
+  /** What the daemon sent about the fork, from its turn/start on. */
+  const forFork = (d: Daemon, fork: string) => d.log().filter((l) => l.msg?.params?.threadId === fork && l.msg.method).map((l) => l.msg!.method);
+  const stopBy = (d: Daemon, id: string, how: string) => (how === "Stop agent" ? stop(d, id) : d.request({ type: "session.interrupt", sessionId: id }));
+
+  it.each(["Stop agent", "Stop"])("%s before Codex tells that the fork's turn began: it is interrupted once it began, and only then let go", { tags: ["regression"] }, async (how) => {
+    const { d, id } = await start(hangs, { env: { FAKE_CODEX_FORK_START_MS: "400" } });
+    const { threadId: fork } = await forkTurn(d);
+    await until(() => !!card(d, id));
+    await stopBy(d, id, how);
+    await d.idle(id);
+    await until(() => forFork(d, fork).includes("thread/unsubscribe"));
+    expect(forFork(d, fork).filter((m) => m !== "thread/backgroundTerminals/clean")).toEqual(["turn/start", "turn/interrupt", "thread/unsubscribe"]);
+    expect(card(d, id).status).toBe("stopped");
+    expect(threads(d).find((t) => t.id === fork).turns[0].status).toBe("interrupted");
+  });
+
+  it("Stop while the fork is made: the card is stopped and shows no text that is for the model", async () => {
+    const { d, id } = await start(works, { env: { FAKE_CODEX_HANG_ON: "thread/fork" } });
+    await until(() => d.sent("thread/fork").length === 1);
+    await d.request({ type: "session.interrupt", sessionId: id });
+    await d.idle(id);
+    expect(card(d, id).status).toBe("stopped");
+    expect(result(d, id)).toMatchObject({ output: "", isError: false });
+  });
+
+  it("a stopped fork whose turn begins very late: the turn of the session goes on after 3 s, and the fork is still interrupted", { tags: ["regression"] }, async () => {
+    const { d, id } = await start(hangs, { env: { FAKE_CODEX_FORK_START_MS: "5000" }, call: script(callFork({ answer: { status: "stopped", text: "" } })) });
+    const { threadId: fork } = await forkTurn(d);
+    await until(() => !!card(d, id));
+    await stop(d, id);
+    await d.idle(id);
+    expect(answer(d)).toMatchObject({ status: "stopped" });
+    expect(card(d, id).status).toBe("stopped");
+    expect(forFork(d, fork)).toEqual(["turn/start"]);
+    await until(() => forFork(d, fork).includes("thread/unsubscribe"));
+    expect(forFork(d, fork)).toEqual(["turn/start", "turn/interrupt", "thread/backgroundTerminals/clean", "thread/unsubscribe"]);
+    expect(card(d, id).status).toBe("stopped");
+    expect(d.state(id)).toBe("idle");
+    // Its turn is linked: the session can be deleted.
+    expect(await del(d, id)).toMatchObject({ type: "reply" });
+    expect(threads(d)).toEqual([]);
+  }, 30_000);
 
   it("a subagent that the fork left running is stopped with it", async () => {
     const fork = script([note("item/completed", { item: { type: "subAgentActivity", id: "spawn", kind: "started", agentThreadId: CHILD, agentPath: "/root/reader", startedAtMs: 1 } }), note("turn/started", { threadId: CHILD, turn: { id: "ct", rootTurnId: TURN } }), say("Two notes."), ended("completed", TURN),
@@ -237,7 +285,7 @@ describe("delete of a Codex session with Fork runs", () => {
     const { d, id } = await ran();
     change(d, (rows) => other(rows, id));
     const before = threads(d).map((t) => t.id);
-    expect(await del(d, id)).toMatchObject({ type: "error", message: expect.stringMatching(/another Codex.*Archive/) });
+    expect(await del(d, id)).toMatchObject({ type: "error", message: expect.stringMatching(/no proof.*Archive/) });
     expect(threads(d).map((t) => t.id)).toEqual(before);
   });
 

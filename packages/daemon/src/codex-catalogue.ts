@@ -33,7 +33,7 @@ type Row = { id: string; cwd: string; title: string; updated: number; archived: 
 
 /** `thread/delete` of a thread with an attached one: Codex says this before it looks at anything else. */
 const ATTACHED = /while attached thread/i;
-const FOREIGN = "Codex cannot delete this session: another Codex attached a thread to it, or used a fork run of it. claude-ui does not delete what another Codex made. Archive this session instead.";
+const FOREIGN = "Codex cannot delete this session: a thread is attached to it, and claude-ui has no proof that it made all of that thread. It can be of another Codex. Archive this session instead.";
 
 /** `owns`: the id is a Codex one: it has the shape, and no Claude transcript has it. */
 export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer, owns: (id: string) => boolean): EngineCatalogue {

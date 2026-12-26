@@ -71,13 +71,17 @@ export function createSessionSettings({ file, max = MAX_SETTINGS, now = Date.now
   // Insertion order = last change order: the oldest entries go first past `max`.
   const store = createJsonFile<Stored>(file, (raw) => (raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Stored) : {}), "session settings");
   const remove = (ids: string[]) => store.change((d) => ids.forEach((id) => delete d[id]));
-  /** Puts `entry` last (most recently changed) and drops the oldest entries past `max`; an entry with open detached questions stays (GH-1077: its answer must still be claimable and restorable). */
+  /**
+   * An entry that holds what nothing else knows; it goes with its session. Open detached questions (GH-1077: the answer must still be claimable and restorable); Codex: the proof that a
+   * subagent or a Fork run was made here, which a delete and a stricter mode need; an Aside that is not kept (its owner deletes it) or is read-only.
+   */
+  const needed = (e: Entry) => !!e.questions?.length || [e.codexForks, e.codexSubagents].some((r) => Object.keys(r ?? {}).length > 0) || !!e.ownerId || !!e.readOnly;
+  /** Puts `entry` last (most recently changed) and drops the oldest entries past `max`; those that are `needed` stay and do not count. */
   const touch = (d: Stored, id: string, entry: Entry) => {
     delete d[id];
     d[id] = entry;
-    const ids = Object.keys(d);
-    const over = ids.length - max;
-    if (over > 0) for (const old of ids.filter((k) => !d[k]!.questions?.length).slice(0, over)) delete d[old];
+    const ids = Object.keys(d).filter((k) => !needed(d[k]!));
+    for (const old of ids.slice(0, Math.max(0, ids.length - max))) delete d[old];
   };
   return {
     get: (id: string): Entry | undefined => store.get()[id],

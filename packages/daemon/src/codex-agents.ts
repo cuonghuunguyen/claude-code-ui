@@ -68,7 +68,8 @@ export class CodexAgents {
       out.push(card.part);
     }
     if (!completed || card.ran || card.part.status !== "running") return out;
-    const { status, text } = forkAnswer(item);
+    // A Stop puts a sentence for the model around the answer: no result to show.
+    const { status, text } = state === "stopped" ? { status: state, text: "" } : forkAnswer(item);
     return this.close(card, state === "denied" ? state : status, text, item.completedAtMs ?? Date.now());
   }
 
@@ -79,9 +80,9 @@ export class CodexAgents {
     if (card) this.cards.set(threadId, card);
   }
 
-  /** The turn ended: a `fork` call without a run has no other end. */
+  /** The turn of the calls ended: so did each fork. */
   endForks(): Part[] {
-    return [...this.forks.values()].flatMap((c) => (c.part.status === "running" && !c.ran ? this.close(c, "stopped", "", Date.now()) : []));
+    return [...this.forks.values()].flatMap((c) => (c.part.status === "running" ? this.close(c, "stopped", c.text ?? "", Date.now()) : []));
   }
 
   /** A subagent item of the thread `owner`: the parts of the card, or the row it is shown as; undefined: the row of any other item. */

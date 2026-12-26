@@ -10,6 +10,7 @@
 // {id, cwd, name, preview, source, updatedAt, archived, parentThreadId, turns, locked, modelProvider}; `locked`: another Codex has it open. One with a
 // `modelProvider` is of another provider than the configured one. A fork has `forkedFromId`, and its copied turns name their thread in `of`: that one is not deleted.
 // An attached fork has `attachedToThreadId` and only its own turns; it is listed only by that field, and its source is not deleted before it.
+// FAKE_CODEX_FORK_START_MS: how long after the answer to its `turn/start` an attached fork reports that the turn began; until then it takes no interrupt, as the real one.
 // FAKE_CODEX_FAIL_ON=<method>: that request is refused.
 // FAKE_CODEX_REVERT_ERROR: it fails with this message, after 300 ms.
 // A `turn/steer` during a turn is accepted; the recording's own one, when it has one, gives the rest (its message is read later). Without a running turn it is refused as by the real one.
@@ -205,7 +206,7 @@ const put = (msg) => {
 };
 
 function step() {
-  while (play && !play.waits && play.lines.length) {
+  while (play && !play.held && !play.waits && play.lines.length) {
     const { from, msg, open } = play.lines.shift();
     if (from === "client") {
       // Stop sends `clean` without a `list` before it.
@@ -217,10 +218,18 @@ function step() {
       if (msg.method === "warning" && msg.params.message.startsWith("Under-development features")) continue;
       const out = put(msg);
       store(out);
-      send(out);
+      // A client that let go of the thread hears nothing of it.
+      if (!released.has(play.threadId)) send(out);
       if (msg.method === "turn/completed" && out.params.turn.id === play.turnId) play.ended = true;
       if (msg.id !== undefined && !open) play.waits = { answer: out.id };
-    } else if (msg.id === play.request) send({ ...put(msg), id: play.id });
+    } else if (msg.id === play.request) {
+      send({ ...put(msg), id: play.id });
+      if (env.FAKE_CODEX_FORK_START_MS && db.find((t) => t.id === play.threadId)?.attachedToThreadId) {
+        const later = play;
+        later.held = true;
+        setTimeout(() => ((later.held = false), (play = later), step()), Number(env.FAKE_CODEX_FORK_START_MS));
+      }
+    }
   }
 }
 
@@ -280,6 +289,7 @@ function playedBy({ id, method, params, result }) {
   }
   if (method === "turn/interrupt" && params.threadId === play.threadId) {
     const { threadId, turnId } = play;
+    if (play.held) return send({ id, error: { code: -32600, message: "no active turn to interrupt" } }), true;
     plays.delete(threadId);
     send({ id, result: {} });
     send({ method: "turn/completed", params: { threadId, turn: { id: turnId, status: "interrupted", items: [], error: null, durationMs: 1 } } });
