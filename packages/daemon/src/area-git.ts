@@ -178,10 +178,14 @@ export function createGitArea(ctx: GitAreaContext): Area<GitTypes> {
         const settings = appSettings.get();
         const eff = commitMessageSettings(settings, msg.project ?? cwd);
         const cut = d.cut ? { truncated: true as const } : {};
-        // OpenCode: one temporary tool-less session. It never falls back to Claude.
-        const viaOpenCode = async (model: string): Promise<string> => {
-          const oneShot = catalogues.byName("opencode")?.oneShot;
-          if (!oneShot) throw new WorktreeError("generate_failed", "OpenCode is not available");
+        // OpenCode or Codex: one temporary tool-less session. It never falls back to another Engine.
+        const viaEngine = async (engine: "opencode" | "codex", model: string): Promise<string> => {
+          const name = engine === "codex" ? "Codex" : "OpenCode";
+          const catalogue = catalogues.byName(engine);
+          const oneShot = catalogue?.oneShot;
+          if (!oneShot) throw new WorktreeError("generate_failed", `${name} is not available`);
+          const off = catalogue.off?.();
+          if (off) throw new GitRequestError(off.code, off.message);
           const run = new AbortController();
           let timedOut = false;
           const timer = setTimeout(() => ((timedOut = true), run.abort()), generateConfig.timeout);
@@ -190,11 +194,11 @@ export function createGitArea(ctx: GitAreaContext): Area<GitTypes> {
           if (ctl.signal.aborted) run.abort();
           try {
             const text = unfence(await oneShot({ cwd, system: COMMIT_SYSTEM, text: prompt, model, signal: run.signal }));
-            if (!text) throw new WorktreeError("generate_failed", "OpenCode returned no message");
+            if (!text) throw new WorktreeError("generate_failed", `${name} returned no message`);
             return text;
           } catch (e) {
             if (e instanceof WorktreeError) throw e;
-            if (timedOut) throw new WorktreeError("timeout", "OpenCode did not answer in time");
+            if (timedOut) throw new WorktreeError("timeout", `${name} did not answer in time`);
             if (ctl.signal.aborted) throw new WorktreeError("cancelled", "cancelled");
             throw new WorktreeError("generate_failed", (e as Error).message);
           } finally {
@@ -202,9 +206,10 @@ export function createGitArea(ctx: GitAreaContext): Area<GitTypes> {
             ctl.signal.removeEventListener("abort", stop);
           }
         };
+        if (eff.engine === "codex") return { message: await viaEngine("codex", eff.codexModel), engine: "codex", ...cut };
         if (eff.engine === "opencode") {
           if (!eff.openCodeModel) throw new GitRequestError("commit_model_missing", "Pick an OpenCode model in Settings › Files & Git › Commit message");
-          return { message: await viaOpenCode(eff.openCodeModel), engine: "opencode", ...cut };
+          return { message: await viaEngine("opencode", eff.openCodeModel), engine: "opencode", ...cut };
         }
         // The warm process runs on the global account, engine and model only.
         const warm = account.global && warmWanted(settings) && eff.model === (settings.git.commitMessageModel || DEFAULT_COMMIT_MODEL);
@@ -213,9 +218,9 @@ export function createGitArea(ctx: GitAreaContext): Area<GitTypes> {
           return { message, engine: "claude", ...cut };
         } catch (e) {
           if (!(e instanceof WorktreeError) || e.code !== "generate_auth") throw e;
-          // Claude is not logged in: the one case that falls back, and only to a set OpenCode model.
+          // Claude is not logged in: the one case that falls back, and only to a set OpenCode model. Never to or from Codex: that would send the code to a company the user did not choose.
           if (!eff.openCodeModel) throw new WorktreeError("generate_failed", e.message);
-          return { message: await viaOpenCode(eff.openCodeModel), engine: "opencode", fellBack: true, ...cut };
+          return { message: await viaEngine("opencode", eff.openCodeModel), engine: "opencode", fellBack: true, ...cut };
         }
       })));
     } finally {

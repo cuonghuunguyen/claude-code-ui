@@ -13,6 +13,7 @@
   import ChevronLeftIcon from "@lucide/svelte/icons/chevron-left";
   import FolderCogIcon from "@lucide/svelte/icons/folder-cog";
   import type { Request } from "@web/client.ts";
+  import { engineName } from "@web/engine-name.ts";
   import { isImeKey } from "@web/ime.ts";
   import type { Key } from "@web/i18n.ts";
   import { onDaemonMachine } from "@web/open-external-menu.ts";
@@ -160,7 +161,10 @@
   const rk = (sec: string, key: string, part: "label" | "hint") => t(`settings.row.${sec}.${key}.${part}` as Key);
   /** The select option's text: its catalog key, or the value itself for a setting value of VS Code's Git extension (true, subFolders, openEditors). */
   const optionLabel = (o?: { value: string; label?: Key }) => o && (o.label ? t(o.label) : o.value);
-  const known = (r: Row) => !!settings?.[r.sec];
+  const codexOn = $derived(!!settings?.codex?.enabled || !!daemon?.codexForced);
+  const known = (r: Row) => !!settings?.[r.sec] && (r.key !== "commitMessageCodexModel" || codexOn);
+  /** Codex is a choice only while it is on. */
+  const choices = (r: Extract<Row, { kind: "select" }>) => (r.key === "commitMessageEngine" && !codexOn ? r.options.filter((o) => o.value !== "codex") : r.options);
   const jiraOverridden = $derived((["url", "email", "template", "jql"] as const).filter((k) => overrides.jira?.[k]).map((k) => t(`jira.${k}` as Key)).join(", "));
 
   // One entry per group, in list order; `category` puts it under a heading. A group holds one or more sections.
@@ -217,8 +221,8 @@
     {@const id = `settings-${r.sec}-${r.key}`}
     {@const label = rk(r.sec, r.key, "label")}
     <!-- The warm process is Claude only. -->
-    {@const warmOff = r.sec === "git" && r.key === "commitMessageWarm" && settings.git.commitMessageEngine === "opencode"}
-    {@const hint = warmOff ? t("settings.git.warmOpenCode") : rk(r.sec, r.key, "hint")}
+    {@const warmOff = r.sec === "git" && r.key === "commitMessageWarm" && (settings.git.commitMessageEngine ?? "claude") !== "claude"}
+    {@const hint = warmOff ? t("settings.git.warmOther", { engine: engineName(settings.git.commitMessageEngine) }) : rk(r.sec, r.key, "hint")}
     {@const value = (settings[r.sec] as Record<string, unknown>)[r.key]}
     {@const patch = (v: unknown) => ({ [r.sec]: { [r.key]: v } }) as SettingsPatch}
     {@const marked = overriddenIn.has(`${r.sec}.${r.key}`)}
@@ -235,17 +239,20 @@
           {#if r.sec === "git" && r.key === "commitMessageOpenCodeModel" && settings.git.commitMessageEngine === "opencode" && !settings.git.commitMessageOpenCodeModel}
             <span class="block text-warning text-xs" data-testid="settings-git-modelMissing">{t("settings.git.modelMissing")}</span>
           {/if}
+          {#if r.key === "commitMessageEngine" && value === "codex" && !codexOn}
+            <span class="block text-warning text-xs" data-testid="settings-git-codexOff">{t("settings.git.codexOff")}</span>
+          {/if}
           {#if marked}<OverriddenMarker id="{id}-overridden" onOpen={openProject} />{/if}
         </div>
         {#if r.kind === "switch"}
           <Switch on={value === true} {label} held={saving || warmOff} onToggle={(on) => void save(patch(on))} title={label} describedBy={described} testId={id} />
         {:else if r.kind === "select"}
-          <Select value={String(value)} items={r.options.map((o) => ({ value: o.value, label: optionLabel(o) ?? o.value }))} onValueChange={(v) => v && void save(patch(r.parse ? r.parse(v) : v))}>
+          <Select value={String(value)} items={choices(r).map((o) => ({ value: o.value, label: optionLabel(o) ?? o.value }))} onValueChange={(v) => v && void save(patch(r.parse ? r.parse(v) : v))}>
             <SelectTrigger {id} aria-describedby={described} aria-label={label} data-testid={id} class="w-44 max-md:data-[size=default]:h-11">
               <SelectValue>{#snippet children(v)}{optionLabel(r.options.find((o) => o.value === v)) ?? v}{/snippet}</SelectValue>
             </SelectTrigger>
             <SelectContent>
-              {#each r.options as o (o.value)}
+              {#each choices(r) as o (o.value)}
                 <SelectItem value={o.value} label={optionLabel(o)} data-testid="{id}-{o.value}">
                   {optionLabel(o)}
                 </SelectItem>

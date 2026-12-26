@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from "svelte";
-  import { assistantProviderLabel, assistantProvidersOf, DEFAULT_COMMIT_INSTRUCTION, DEFAULT_ENGINE, EFFORTS, jiraIsCloud, LOCAL_SIDE, SESSION_MODES, WORKER_ENGINES, type ClaudeAccountInfo, type Effort, type Engine, type Label, type ModelInfo, type ProjectOverrides, type Settings, type SettingsResult } from "@claude-ui/protocol";
+  import { assistantProviderLabel, assistantProvidersOf, DEFAULT_COMMIT_INSTRUCTION, DEFAULT_ENGINE, EFFORTS, jiraIsCloud, LOCAL_SIDE, SESSION_MODES, type ClaudeAccountInfo, type Effort, type Engine, type Label, type ModelInfo, type ProjectOverrides, type Settings, type SettingsResult } from "@claude-ui/protocol";
   import type { Request } from "@web/client.ts";
   import { ENGINE_NAME } from "@web/engine-name.ts";
   import { setLabels, withLabel } from "@web/labels.ts";
@@ -291,7 +291,7 @@
               {p}
               value={o.commitMessage?.engine}
               globalValue={ENGINE_NAME[git.commitMessageEngine ?? "claude"]}
-              options={engines.filter((e) => (WORKER_ENGINES as readonly Engine[]).includes(e)).map((e) => ({ value: e, label: ENGINE_NAME[e] }))}
+              options={[...new Set([...engines, ...(o.commitMessage?.engine ? [o.commitMessage.engine] : [])])].map((e) => ({ value: e, label: ENGINE_NAME[e] }))}
               onChange={(v) => ui.save("project-commit-engine", { commitMessage: { engine: v as Engine | undefined } })}
             />
           {/snippet}
@@ -306,6 +306,13 @@
             <TextField {ui} id="project-commit-opencode" value={o.commitMessage?.openCodeModel} globalValue={git.commitMessageOpenCodeModel ?? ""} onSave={(v) => ui.save("project-commit-opencode", { commitMessage: { openCodeModel: v } })} {p} />
           {/snippet}
         </Row>
+        {#if engines.includes("codex")}
+          <Row {ui} id="project-commit-codex" label={t("projectSettings.commitCodex.label")} hint={t("projectSettings.commitCodex.hint")} set={o.commitMessage?.codexModel !== undefined} reset={{ commitMessage: { codexModel: undefined } }}>
+            {#snippet children(p)}
+              <TextField {ui} id="project-commit-codex" value={o.commitMessage?.codexModel} globalValue={git.commitMessageCodexModel ?? ""} onSave={(v) => ui.save("project-commit-codex", { commitMessage: { codexModel: v } })} {p} />
+            {/snippet}
+          </Row>
+        {/if}
         <InstructionSetting
           id="project-commit-instruction"
           label={t("projectSettings.commit.label")}

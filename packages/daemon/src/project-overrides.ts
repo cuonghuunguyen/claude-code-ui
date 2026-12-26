@@ -84,8 +84,8 @@ export function jiraOriginsInUse(settings: Settings): string[] {
 }
 
 /** The commit message generator of the Project at `cwd` (GH-984): the fields its overrides set over the global `git.commitMessage*` ones. `model` is never blank. */
-export function commitMessageSettings(settings: Settings, cwd: string): { engine: Engine; model: string; openCodeModel: string } {
+export function commitMessageSettings(settings: Settings, cwd: string): { engine: Engine; model: string; openCodeModel: string; /** "" = the one of Codex's configuration. */ codexModel: string } {
   const o = projectOverrides(settings, cwd).commitMessage;
   const g = settings.git;
-  return { engine: o?.engine ?? g.commitMessageEngine, model: o?.model || g.commitMessageModel || "haiku", openCodeModel: o?.openCodeModel || g.commitMessageOpenCodeModel };
+  return { engine: o?.engine ?? g.commitMessageEngine, model: o?.model || g.commitMessageModel || "haiku", openCodeModel: o?.openCodeModel || g.commitMessageOpenCodeModel, codexModel: o?.codexModel || g.commitMessageCodexModel };
 }

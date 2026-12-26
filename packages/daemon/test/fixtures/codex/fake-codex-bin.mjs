@@ -94,7 +94,7 @@ function start(method, id, params) {
   if (!answered?.turn && started) ids.push([started, turnId]);
   turns++;
   let t = db.find((x) => x.id === params.threadId);
-  if (!t && cwds.has(params.threadId)) db.push((t = { id: params.threadId, cwd: cwds.get(params.threadId), preview: params.input?.[0]?.text ?? "", updatedAt: 1, turns: [], ...(env.FAKE_CODEX_PROVIDER && { modelProvider: env.FAKE_CODEX_PROVIDER }) }));
+  if (!t && cwds.has(params.threadId) && !ephemeral.has(params.threadId)) db.push((t = { id: params.threadId, cwd: cwds.get(params.threadId), preview: params.input?.[0]?.text ?? "", updatedAt: 1, turns: [], ...(env.FAKE_CODEX_PROVIDER && { modelProvider: env.FAKE_CODEX_PROVIDER }) }));
   // A turn without an end reads as interrupted.
   t?.turns.push({ id: turnId, status: "interrupted", error: null, completedAt: null, items: params.input ? [{ type: "userMessage", id: v7(), clientId: params.clientUserMessageId, content: params.input }] : [] });
   writeDb();
@@ -119,6 +119,8 @@ const writeDb = () => {
   renameSync(next, env.FAKE_CODEX_DATA);
 };
 const cwds = new Map();
+/** Threads that are in no list and no file. */
+const ephemeral = new Set();
 /** Keeps what a played message says about the thread; a played `account/updated` signs out. */
 function store({ method, params }) {
   if (method === "account/updated") account = { ...account, account: null };
@@ -371,6 +373,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     const threadId = v7();
     cwd = params.cwd;
     cwds.set(threadId, cwd);
+    if (params.ephemeral) ephemeral.add(threadId);
     const answer = { id, result: { ...result, cwd: params.cwd, thread: { ...result.thread, id: threadId, sessionId: threadId, cwd: params.cwd } } };
     if (threads++ && env.FAKE_CODEX_START_MS) return void setTimeout(send, Number(env.FAKE_CODEX_START_MS), answer);
     return send(answer);

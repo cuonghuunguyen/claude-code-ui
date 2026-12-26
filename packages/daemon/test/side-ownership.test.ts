@@ -9,6 +9,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { ClientMessage, ServerMessage } from "@claude-ui/protocol";
 import { createRouter, createSides, dockerSide, type SideProcess } from "../src/sides.ts";
 import { createListVersions } from "../src/list-versions.ts";
+import { parseSettings } from "../src/settings.ts";
 
 const LOCAL = "11111111-1111-4111-8111-111111111111";
 const A1 = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -951,4 +952,18 @@ describe("GH-771: daemon_hello and snapshot refs through the hub", () => {
     expect(r.find((m) => m.type === "reply")).toMatchObject({ result: { snapshot } });
     expect(t.sides.sessionSide.get(A1)).toBe("docker:a");
   });
+});
+
+it("Generate for a Side is refused while Codex is chosen there: the Side would send the code to another engine (contract)", { tags: ["contract"] }, async () => {
+  const a = fakeSide((m) => (m.type === "git.commitMessage" ? { message: "m" } : m.type === "session.list" ? EMPTY : null));
+  let settings = parseSettings({ git: { commitMessageEngine: "codex" }, projects: { overrides: { "docker:a": { "/own": { commitMessage: { engine: "claude" } } }, local: { "/p": { commitMessage: { engine: "claude" } } } } } });
+  const t = await setup(a, undefined, undefined, { router: { localCall: async (m) => ({ type: "reply", reqId: m.reqId, result: m.type === "settings.get" ? { settings } : m.type === "session.list" ? EMPTY : {} }) } });
+  const ask = (project: string) => t.req({ type: "git.commitMessage", side: "docker:a", cwd: project, paths: ["a"], project });
+  expect(await ask("/p")).toEqual([expect.objectContaining({ type: "error", code: "side_unsupported", message: expect.stringContaining("Codex cannot write commit messages") })]);
+  expect(frames(a, "git.commitMessage")).toEqual([]);
+  expect(await ask("/own")).toEqual([expect.objectContaining({ type: "reply", result: { message: "m" } })]);
+  settings = parseSettings({ projects: { overrides: { "docker:a": { "/own": { commitMessage: { engine: "codex" } } } } } });
+  expect(await ask("/own")).toEqual([expect.objectContaining({ type: "error", code: "side_unsupported" })]);
+  expect(await ask("/p")).toEqual([expect.objectContaining({ type: "reply" })]);
+  expect(frames(a, "git.commitMessage")).toHaveLength(2);
 });

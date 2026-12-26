@@ -131,7 +131,7 @@ async function atMost(ms: number, ...work: Promise<unknown>[]) {
  * began, and tells nothing of a thread that was let go: so a stopped run lets go of it only when its turn is over. When that takes longer than RUN_STOP_MS,
  * or the session closes, the caller gets its answer and `stopLater` goes on.
  */
-export async function runThread(host: RunHost, o: ThreadRun, run: Run, start: () => Promise<{ turn: { id: string } }>): Promise<RunEnd> {
+export async function runThread<O extends Pick<ThreadRun, "threadId" | "signal" | "timeoutMs">>(host: Pick<RunHost, "server" | "stop" | "shut"> & { open: (o: O, run: Run) => void }, o: O, run: Run, start: () => Promise<{ turn: { id: string } }>): Promise<RunEnd> {
   const stop = () => run.settle({ status: "stopped" });
   const timer = setTimeout(() => run.settle({ status: "limit", limit: "time" }), o.timeoutMs);
   o.signal.addEventListener("abort", stop, { once: true });

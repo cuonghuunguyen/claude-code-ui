@@ -25,7 +25,7 @@ export const PERMISSION_MODES: PermissionMode[] = ["default", "acceptEdits", "pl
 /** The agent runtimes a session can run on (ADR 0012); the engine of a session follows its id (UUID version 4 = claude, `ses_` = opencode, UUID version 7 = codex). */
 export const ENGINES = ["claude", "opencode", "codex"] as const;
 export type Engine = (typeof ENGINES)[number];
-/** The Engines of the commit message generator, and of workers while Codex is off (orchestration.ts adds it). */
+/** The Engines of workers while Codex is off (orchestration.ts adds it). */
 export const WORKER_ENGINES = ["claude", "opencode"] as const satisfies readonly Engine[];
 /** The Engine of a session or draft that names none (an older daemon, a Claude-only request). */
 export const DEFAULT_ENGINE: Engine = "claude";
@@ -1397,7 +1397,7 @@ export type ProjectOverrides = {
   account?: string;
   inlineTask?: { model?: string; openCodeModel?: string };
   /** Commit message generator of the Project (GH-984); a field not set inherits `git.commitMessage*`. */
-  commitMessage?: { engine?: Engine; model?: string; openCodeModel?: string };
+  commitMessage?: { engine?: Engine; model?: string; openCodeModel?: string; codexModel?: string };
   history?: { enabled?: boolean };
   jira?: { url?: string; email?: string; jql?: string; template?: string };
   /** Whether the Assistant has access to this Project (docs/spec.md "Assistant: access"); `full` after the user switched it or approved a request, else (unset, `none`) no access. */
@@ -1454,6 +1454,8 @@ export type Settings = { orchestration: { enabled: boolean; /** Live workers of 
     commitMessageModel: string;
     /** `provider/model` for Generate on OpenCode, also the fallback when Claude is not logged in; `""` = not set. */
     commitMessageOpenCodeModel: string;
+    /** A Codex model for Generate on Codex; `""` = the one of Codex's configuration. */
+    commitMessageCodexModel: string;
   };
   /** Custom names and icons (GH-515), shared by every browser. Key: project cwd, or side id (`local`, `wsl:<distro>`, `docker:<name>`). A patch replaces the whole map. */
   labels: { projects: Record<string, Label>; sides: Record<string, Label> };

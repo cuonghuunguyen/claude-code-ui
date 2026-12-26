@@ -1,7 +1,7 @@
 // @module-tag user-visible
 import { flushSync } from "svelte";
 import { afterEach, expect, it, vi } from "vitest";
-import type { ModelInfo, ProjectOverrides, Settings } from "@claude-ui/protocol";
+import type { Engine, ModelInfo, ProjectOverrides, Settings } from "@claude-ui/protocol";
 import type { Request } from "@web/client.ts";
 import { jiraOf, jiraOriginOf } from "@web/project-settings.ts";
 import ProjectSettingsDialog from "./project-settings-dialog.svelte";
@@ -16,7 +16,7 @@ const MODELS: ModelInfo[] = [
   { value: "deepseek/v4", displayName: "DeepSeek V4", description: "", group: "DeepSeek" },
 ];
 
-async function setup({ side = "local", overrides = {}, refuse, tokens, hold, refuseWhen, projectPatch }: { projectPatch?: boolean; side?: string; overrides?: Settings["projects"]["overrides"]; refuse?: string; tokens?: string[]; hold?: string; refuseWhen?: string } = {}) {
+async function setup({ side = "local", overrides = {}, refuse, tokens, hold, refuseWhen, projectPatch, engines = ["claude", "opencode"] }: { engines?: Engine[]; projectPatch?: boolean; side?: string; overrides?: Settings["projects"]["overrides"]; refuse?: string; tokens?: string[]; hold?: string; refuseWhen?: string } = {}) {
   let release = () => {};
   const held = new Promise<void>((r) => (release = r));
   let saved = tokens;
@@ -48,7 +48,7 @@ async function setup({ side = "local", overrides = {}, refuse, tokens, hold, ref
   });
   const loadModels = vi.fn();
   view?.unmount();
-  view = render(ProjectSettingsDialog, { open: true, cwd: "/p", name: "proj", side, engines: ["claude", "opencode"], modelsOf: () => MODELS, loadModels, request, onClose: () => {} });
+  view = render(ProjectSettingsDialog, { open: true, cwd: "/p", name: "proj", side, engines, modelsOf: () => MODELS, loadModels, request, onClose: () => {} });
   await settle();
   const requests = (type: string) => calls.filter((c) => c.type === type);
   const patches = () => calls.filter((c) => c.type === "settings.set" && (c as { patch: { projects?: unknown } }).patch.projects).map((c) => (c as { patch: { projects: Settings["projects"] } }).patch.projects.overrides);
@@ -165,6 +165,21 @@ it("commit message generator rows save under commitMessage and keep the other fi
   typeInto(q<HTMLInputElement>("project-commit-opencode-input")!, "deepseek/flash-1");
   await enter("project-commit-opencode-input");
   expect(patches()[1]).toEqual({ local: { "/p": { commitMessage: { engine: "opencode", openCodeModel: "deepseek/flash-1" } } } });
+});
+
+it("Codex writes commit messages only where it is on; a stored choice stays visible while it is off", async () => {
+  const on = await setup({ engines: ["claude", "opencode", "codex"] });
+  await choose("project-commit-engine", "codex");
+  typeInto(q<HTMLInputElement>("project-commit-codex-input")!, "gpt-x");
+  await enter("project-commit-codex-input");
+  expect(on.patches().at(-1)).toEqual({ local: { "/p": { commitMessage: { engine: "codex", codexModel: "gpt-x" } } } });
+  await setup();
+  expect(q("project-commit-codex-input")).toBeNull();
+  await openSelect(q("project-commit-engine-select")!);
+  expect(q("project-commit-engine-opencode")).not.toBeNull();
+  expect(q("project-commit-engine-codex")).toBeNull();
+  await setup({ overrides: { local: { "/p": { commitMessage: { engine: "codex" } } } } });
+  expect(q("project-commit-engine-select")!.textContent).toContain("Codex");
 });
 
 it("a text field saves on Enter, empty unsets it, the placeholder is the global value", async () => {

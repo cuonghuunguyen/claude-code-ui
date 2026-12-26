@@ -6,7 +6,7 @@ import { expect, it, vi } from "vitest";
 import { createSecrets } from "../src/secrets.ts";
 import { checkPatch, createSettings, DEFAULTS, parseSettings, sideSettings } from "../src/settings.ts";
 
-const GIT = { autoRepositoryDetection: true, repositoryScanIgnoredFolders: ["node_modules"], scanRepositories: [], ignoredRepositories: [], detectSubmodules: true, ignoreSubmodules: false, commitMessageInstruction: "", commitMessageInstructions: {}, commitMessageWarm: false, commitMessageEngine: "claude", commitMessageModel: "haiku", commitMessageOpenCodeModel: "" };
+const GIT = { autoRepositoryDetection: true, repositoryScanIgnoredFolders: ["node_modules"], scanRepositories: [], ignoredRepositories: [], detectSubmodules: true, ignoreSubmodules: false, commitMessageInstruction: "", commitMessageInstructions: {}, commitMessageWarm: false, commitMessageEngine: "claude", commitMessageModel: "haiku", commitMessageOpenCodeModel: "", commitMessageCodexModel: "" };
 const file = () => join(mkdtempSync(join(tmpdir(), "settings-")), "settings.json");
 
 it("defaults with no file: orchestration off, cap 4, coordinator does not answer permissions (the user opts in)", () => {
@@ -586,15 +586,27 @@ it("opencode.autoModeLogMaxMB refuses 0, 1001 and 2.5; autoModeLog takes only a 
   expect(s.set({ opencode: { autoModeLog: false, autoModeLogMaxMB: 1000 } }).opencode).toMatchObject({ autoModeLog: false, autoModeLogMaxMB: 1000 });
 });
 
-it("codex.path: empty or absolute; a Side gets neither it nor the default engine codex; codex writes no commit messages", () => {
+it("codex.path: empty or absolute; a Side gets neither it nor the default engine codex", () => {
   const s = createSettings({ file: file() });
   expect(s.set({ codex: { path: "/opt/codex" } }).codex.path).toBe("/opt/codex");
   expect(() => s.set({ codex: { path: "codex" } })).toThrow(/Codex binary path/);
-  expect(() => s.set({ git: { commitMessageEngine: "codex" } })).toThrow(/Commit message generator engine/);
-  expect(() => s.set({ projects: { overrides: { local: { "/p": { commitMessage: { engine: "codex" } } } } } })).toThrow();
   const side = sideSettings(s.set({ sessions: { engine: "codex" } }), "ssh:box") as Record<string, Record<string, unknown>>;
   expect(side.codex).toBeUndefined();
   expect(side.sessions).toEqual({ defaultMode: "auto", coldCacheCompact: "always" });
+});
+
+it("commit messages by Codex: the model has no spaces; a Side gets neither the engine nor the model, global or of its Project (contract)", () => {
+  const s = createSettings({ file: file() });
+  for (const v of ["a b", "x\n", "x".repeat(201)]) expect(() => s.set({ git: { commitMessageCodexModel: v } }), v).toThrow("Commit message generator Codex model must be");
+  const own = { commitMessage: { engine: "codex" as const, model: "opus", codexModel: "m" } };
+  const all = s.set({ git: { commitMessageEngine: "codex", commitMessageCodexModel: "gpt-x" }, projects: { overrides: { "ssh:box": { "/p": own, "/q": { commitMessage: { engine: "codex", codexModel: "m" } }, "/r": { commitMessage: { engine: "opencode" } } } } } });
+  expect(all.git).toMatchObject({ commitMessageEngine: "codex", commitMessageCodexModel: "gpt-x" });
+  expect(all.projects.overrides["ssh:box"]!["/p"]).toEqual(own);
+  const side = sideSettings(all, "ssh:box");
+  expect(side.git).toMatchObject({ commitMessageModel: "haiku" });
+  expect(side.projects).toEqual({ overrides: { local: { "/p": { commitMessage: { model: "opus" } }, "/r": { commitMessage: { engine: "opencode" } } } } });
+  expect(JSON.stringify(side)).not.toMatch(/codex/i);
+  expect(sideSettings(s.set({ git: { commitMessageEngine: "opencode" } }), "ssh:box").git).toMatchObject({ commitMessageEngine: "opencode" });
 });
 
 it("a Project override with engine codex is sent to a Side without its engine, model and effort", { tags: ["regression"] }, () => {

@@ -52,6 +52,8 @@ function refused(info: unknown): boolean {
 export type SessionLogin = {
   /** The model provider of a thread, from Codex's answer. */
   learn(threadId: string, provider: unknown): void;
+  /** The thread is gone. */
+  forget(threadId: string): void;
   /** Throws when it is certain that a turn of the thread would fail for the login. All that is unknown refuses nothing. */
   check(threadId: string, cwd: string): Promise<void>;
   /** A text of Codex without credentials. */
@@ -67,7 +69,7 @@ export type CodexAccounts = SessionLogin & {
   logout(): Promise<CodexAccountResult>;
 };
 
-export function createCodexAccounts(server: CodexServer, emit: (r: CodexAccountResult) => void, busy: () => boolean, /** Codex was signed out and is not any more. */ signedIn: () => void): CodexAccounts {
+export function createCodexAccounts(server: CodexServer, emit: (r: CodexAccountResult) => void, /** Why the login cannot go now. */ busy: () => string | false, /** Codex was signed out and is not any more. */ signedIn: () => void): CodexAccounts {
   const providers = new Map<string, string>();
   let known: CodexAccount | undefined;
   let reading: Promise<CodexAccount> | undefined;
@@ -229,7 +231,8 @@ export function createCodexAccounts(server: CodexServer, emit: (r: CodexAccountR
     },
     logout: () =>
       oneByOne(async () => {
-        if (busy()) throw new EngineError("codex_busy", "A Codex session is running. Stop it first.");
+        const why = busy();
+        if (why) throw new EngineError("codex_busy", why);
         await endPending("The sign-in was cancelled.");
         // The cache goes before a waiting prompt reads it.
         leaving = server.request("account/logout", {}).then(changed).finally(() => (leaving = undefined));
@@ -240,6 +243,7 @@ export function createCodexAccounts(server: CodexServer, emit: (r: CodexAccountR
         return r;
       }),
     learn: (threadId, provider) => void (typeof provider === "string" && providers.set(threadId, provider)),
+    forget: (threadId) => void providers.delete(threadId),
     async check(threadId, cwd) {
       if (providers.get(threadId) !== OPENAI) return;
       await leaving?.catch(() => {});

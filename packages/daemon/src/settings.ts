@@ -4,9 +4,9 @@ import { isAbsolute } from "node:path";
 import { createJsonFile } from "./json-file.ts";
 import { marksOk } from "./back-marks.ts";
 import { discussionsOk, sanitizeDiscussions } from "./discussions.ts";
-import { ASSISTANT_PROVIDER_KEY, COLD_CACHE_COMPACT_MODES, EFFORTS, ENGINES, WORKER_ENGINES, parseEditorCommand, PROJECT_OVERRIDES_SIDES_MAX, APP_ICON_MAX, COMMIT_INSTRUCTION_MAX, AUTO_REPOSITORY_DETECTION, DEFAULT_BRANCH_TEMPLATE, jiraUrlProblem, JIRA_HTTPS_RULE, LABEL_EMOJI_MAX, LABEL_ENTRIES_MAX, LABEL_ICON_MAX, LABEL_NAME_MAX, SESSION_MODES, WORKER_MODES, type BackMark, type Discussion, type LastUsed, type ProjectOverrides, type Settings, type SettingsPatch } from "@claude-ui/protocol";
+import { ASSISTANT_PROVIDER_KEY, COLD_CACHE_COMPACT_MODES, EFFORTS, ENGINES, parseEditorCommand, PROJECT_OVERRIDES_SIDES_MAX, APP_ICON_MAX, COMMIT_INSTRUCTION_MAX, AUTO_REPOSITORY_DETECTION, DEFAULT_BRANCH_TEMPLATE, jiraUrlProblem, JIRA_HTTPS_RULE, LABEL_EMOJI_MAX, LABEL_ENTRIES_MAX, LABEL_ICON_MAX, LABEL_NAME_MAX, SESSION_MODES, WORKER_MODES, type BackMark, type Discussion, type LastUsed, type ProjectOverrides, type Settings, type SettingsPatch } from "@claude-ui/protocol";
 
-export const DEFAULTS: Settings = { orchestration: { enabled: false, workerCap: 4, workerMode: "coordinator", workerNotifications: true, closeFinished: true }, sessions: { defaultMode: "auto", engine: "claude", coldCacheCompact: "always" }, opencode: { path: "", autoModel: "", autoAllow: [], autoBlock: [], autoEnvironment: [], autoReplaceDefaults: false, autoSkipPermissions: [], autoOnlyPermissions: [], autoUnsure: "ask", autoModeLog: true, autoModeLogMaxMB: 20 }, codex: { path: "", enabled: false }, usageLimit: { autoContinue: true }, focus: { nextForYou: false }, notifications: { desktop: true }, power: { keepAwake: false }, performance: { monitor: true }, chrome: { enabled: false }, chat: { visualize: true }, terminalAccess: { enabled: true }, inlineTask: { enabled: true, model: "haiku", openCodeModel: "" }, fork: { enabled: true }, claude: { account: "" }, history: { enabled: true, exclude: ["**/node_modules/**", "**/.git/**"] }, jira: { url: "", email: "", template: DEFAULT_BRANCH_TEMPLATE, jql: "" }, git: { autoRepositoryDetection: true, repositoryScanIgnoredFolders: ["node_modules"], scanRepositories: [], ignoredRepositories: [], detectSubmodules: true, ignoreSubmodules: false, commitMessageInstruction: "", commitMessageInstructions: {}, commitMessageWarm: false, commitMessageEngine: "claude", commitMessageModel: "haiku", commitMessageOpenCodeModel: "" }, launcher: { port: 4280, roots: [], tailscale: false, lan: false, allowBypass: false, updateCheck: true, osNotify: true, open: true }, labels: { projects: {}, sides: {} }, projects: { overrides: {}, lastUsed: {} }, editor: { command: "", name: "" }, back: { marks: {} }, discussion: { byOwner: {} }, app: { icon: "", name: "" }, workspaces: { list: [] } };
+export const DEFAULTS: Settings = { orchestration: { enabled: false, workerCap: 4, workerMode: "coordinator", workerNotifications: true, closeFinished: true }, sessions: { defaultMode: "auto", engine: "claude", coldCacheCompact: "always" }, opencode: { path: "", autoModel: "", autoAllow: [], autoBlock: [], autoEnvironment: [], autoReplaceDefaults: false, autoSkipPermissions: [], autoOnlyPermissions: [], autoUnsure: "ask", autoModeLog: true, autoModeLogMaxMB: 20 }, codex: { path: "", enabled: false }, usageLimit: { autoContinue: true }, focus: { nextForYou: false }, notifications: { desktop: true }, power: { keepAwake: false }, performance: { monitor: true }, chrome: { enabled: false }, chat: { visualize: true }, terminalAccess: { enabled: true }, inlineTask: { enabled: true, model: "haiku", openCodeModel: "" }, fork: { enabled: true }, claude: { account: "" }, history: { enabled: true, exclude: ["**/node_modules/**", "**/.git/**"] }, jira: { url: "", email: "", template: DEFAULT_BRANCH_TEMPLATE, jql: "" }, git: { autoRepositoryDetection: true, repositoryScanIgnoredFolders: ["node_modules"], scanRepositories: [], ignoredRepositories: [], detectSubmodules: true, ignoreSubmodules: false, commitMessageInstruction: "", commitMessageInstructions: {}, commitMessageWarm: false, commitMessageEngine: "claude", commitMessageModel: "haiku", commitMessageOpenCodeModel: "", commitMessageCodexModel: "" }, launcher: { port: 4280, roots: [], tailscale: false, lan: false, allowBypass: false, updateCheck: true, osNotify: true, open: true }, labels: { projects: {}, sides: {} }, projects: { overrides: {}, lastUsed: {} }, editor: { command: "", name: "" }, back: { marks: {} }, discussion: { byOwner: {} }, app: { icon: "", name: "" }, workspaces: { list: [] } };
 
 /**
  * `patch`: a stricter rule for a new value only; a stored value that fails it is kept (and refused at use), never emptied.
@@ -103,7 +103,7 @@ const overridesOk = (o: unknown): o is ProjectOverrides => {
   };
   const groups: Record<string, Record<string, (v: unknown) => boolean>> = {
     inlineTask: { model: overrideText(CHECKS.inlineTask.model), openCodeModel: overrideText(CHECKS.inlineTask.openCodeModel) },
-    commitMessage: { engine: CHECKS.git.commitMessageEngine.valid, model: overrideText(CHECKS.git.commitMessageModel), openCodeModel: overrideText(CHECKS.git.commitMessageOpenCodeModel) },
+    commitMessage: { engine: CHECKS.git.commitMessageEngine.valid, model: overrideText(CHECKS.git.commitMessageModel), openCodeModel: overrideText(CHECKS.git.commitMessageOpenCodeModel), codexModel: overrideText(CHECKS.git.commitMessageCodexModel) },
     history: { enabled: CHECKS.history.enabled.valid },
     jira: { url: overrideText({ ...CHECKS.jira.url, valid: CHECKS.jira.url.patch ?? CHECKS.jira.url.valid }), email: overrideText(CHECKS.jira.email), jql: overrideText(CHECKS.jira.jql), template: overrideText(CHECKS.jira.template) },
   };
@@ -236,9 +236,10 @@ const CHECKS: { [S in keyof Settings]: { [K in keyof Settings[S]]: Check } } = {
     commitMessageInstruction: { valid: (v) => instruction(v, 0), label: "Commit message instruction", rule: `at most ${COMMIT_INSTRUCTION_MAX} characters` },
     commitMessageInstructions: instructions("Commit message instructions per project"),
     commitMessageWarm: bool("Keep commit message generator warm"),
-    commitMessageEngine: { valid: (v) => (WORKER_ENGINES as readonly unknown[]).includes(v), label: "Commit message generator engine", rule: `one of ${WORKER_ENGINES.join(", ")}` },
+    commitMessageEngine: { valid: (v) => (ENGINES as readonly unknown[]).includes(v), label: "Commit message generator engine", rule: `one of ${ENGINES.join(", ")}` },
     commitMessageModel: { valid: (v) => typeof v === "string" && v.length >= 1 && v.length <= 200 && !/[\0-\x1f\x7f]/.test(v), label: "Commit message generator model", rule: "1 to 200 characters" },
     commitMessageOpenCodeModel: { valid: (v) => typeof v === "string" && v.length <= 200 && !/[\0-\x1f]/.test(v) && (v === "" || /^[^/\s]+\/\S+$/.test(v)), label: "Commit message generator OpenCode model", rule: "empty or provider/model of at most 200 characters" },
+    commitMessageCodexModel: { valid: (v) => typeof v === "string" && v.length <= 200 && !/[\0-\x1f\x7f\s]/.test(v), label: "Commit message generator Codex model", rule: "empty or a model name of at most 200 characters without spaces" },
   },
   launcher: {
     port: intIn("Port", 1, 65535),
@@ -332,7 +333,7 @@ export function sideSettings(settings: Settings, sideId: string, current?: Pick<
   const projects = Object.fromEntries(
     Object.entries(own)
       // An engine codex goes like the global one (below), with the model and effort picked for it.
-      .map(([cwd, o]) => [cwd, pruneOverrides({ ...o, account: undefined, assistantAccess: undefined, ...(o.engine === "codex" && { engine: undefined, model: undefined, effort: undefined }) })] as const)
+      .map(([cwd, o]) => [cwd, pruneOverrides({ ...o, account: undefined, assistantAccess: undefined, ...(o.engine === "codex" && { engine: undefined, model: undefined, effort: undefined }), ...(o.commitMessage && { commitMessage: withoutCodex(o.commitMessage, "engine", "codexModel") }) })] as const)
       .filter((e): e is [string, ProjectOverrides] => !!e[1]),
   );
   const patch: SettingsPatch = {
@@ -342,6 +343,7 @@ export function sideSettings(settings: Settings, sideId: string, current?: Pick<
   };
   // A daemon without Codex refuses the whole patch for an unknown engine.
   if (settings.sessions?.engine === "codex") patch.sessions = { defaultMode: settings.sessions.defaultMode, coldCacheCompact: settings.sessions.coldCacheCompact };
+  if (settings.git) patch.git = withoutCodex(settings.git, "commitMessageEngine", "commitMessageCodexModel");
   if (!current) return patch;
   const hubLocal = Object.hasOwn(settings.labels.sides, "local") ? settings.labels.sides.local : undefined;
   const hubFor = Object.hasOwn(settings.labels.sides, sideId) ? settings.labels.sides[sideId] : undefined;
@@ -352,6 +354,8 @@ export function sideSettings(settings: Settings, sideId: string, current?: Pick<
   if ((settings.app.name || settings.app.icon) && same(current.app, settings.app)) patch.app = { ...DEFAULTS.app };
   return patch;
 }
+/** The commit message settings `o` for a daemon without Codex. The Hub refuses Generate there while Codex is chosen (sides.ts). */
+const withoutCodex = <T extends object>(o: T, engine: keyof T, model: keyof T): Partial<T> => ({ ...Object.fromEntries(Object.entries(o).filter(([k, v]) => k !== model && !(k === engine && v === "codex"))) }) as Partial<T>;
 const same = (a: unknown, b: unknown) => (Array.isArray(a) ? Array.isArray(b) && a.length === b.length && a.every((x, i) => x === b[i]) : isObj(a) ? JSON.stringify(a) === JSON.stringify(b) : a === b);
 // Entries are replaced, never mutated: a shallow copy of a map is enough.
 const copy = (v: unknown) => (Array.isArray(v) ? [...v] : isObj(v) ? { ...v } : v);

@@ -24,6 +24,7 @@ import { MEDIA_PIECE_TIMEOUT_MS } from "./media.ts";
 import type { Push } from "./push.ts";
 import { logPrefix, MAX_SIDE_LINE_CHARS, parseSideFrame, schemaOverlap, SIDE_SCHEMA, type Schema } from "./side-frame.ts";
 import { routeOf, type Route } from "./side-routes.ts";
+import { commitMessageSettings } from "./project-overrides.ts";
 import { sideSettings } from "./settings.ts";
 import { marksOk } from "./back-marks.ts";
 import { discussionsOk } from "./discussions.ts";
@@ -1612,6 +1613,12 @@ export function createRouter(opts: {
   sides.addRouter(router);
   sides.ready().forEach((id) => router.attach(id));
 
+  /** Codex is chosen for this folder, and `sideSettings` kept that from the Side: the Side would send the code to the Engine it knows, which the user did not choose. */
+  async function codexCommit(id: string, { cwd, project }: Extract<ClientMessage, { type: "git.commitMessage" }>) {
+    const r = await opts.localCall({ type: "settings.get", reqId: "" } as ClientMessage);
+    const s = r.type === "reply" ? (r.result as Partial<SettingsResult> | null)?.settings : undefined;
+    return !!s?.git && commitMessageSettings({ ...s, projects: { ...s.projects, overrides: { [LOCAL_SIDE]: s.projects.overrides[id] ?? {} } } }, project ?? cwd).engine === "codex";
+  }
   /** The hub's app settings (but its launcher options, its Claude account and other Sides' project overrides) on a Hub it started: a coordinator there gets the same orchestration settings. */
   async function syncSettings(id: string, settings?: Settings) {
     if (!settings) {
@@ -1883,6 +1890,8 @@ export function createRouter(opts: {
             }
             return send({ type: "error", reqId: msg.reqId, code: "side_unsupported", message: `Opening in an app is not available for files in ${kindName(id)}` });
           case "forward":
+            if (msg.type === "git.commitMessage" && (await codexCommit(id, msg)))
+              return send({ type: "error", reqId: msg.reqId, code: "side_unsupported", message: `Codex cannot write commit messages in ${kindName(id)}. Choose another engine for this project in its settings.` });
             return forward(id, rest as ClientMessage);
         }
       }
