@@ -735,7 +735,7 @@ export type CreateWorktreeOptions = {
   allowed: (path: string) => boolean;
   /** Claude config dir, for user settings `worktree.*`. */
   claudeDir: string;
-  /** Runs under the repository lock once the worktree is ready (GH-79 part 5: the worker's session and link). A returned promise is awaited. When it throws or rejects, the new worktree and its branch are removed and the error is rethrown. */
+  /** Runs under the repository lock once the worktree is ready (GH-79 part 5: the worker's session and link). A returned promise is awaited. When it throws or rejects, the new worktree and its branch are removed (what could not be is named in the error) and the error is rethrown. */
   onCreated?: (r: { path: string; branch: string }) => unknown;
 };
 
@@ -859,9 +859,11 @@ async function finishCreate(main: string, path: string, branch: string, settings
       try {
         await o.onCreated({ path, branch });
       } catch (e) {
-        await run(main, ["worktree", "remove", "--force", "--", path]).catch((x) => console.warn(`worktree: rollback of ${path} failed: ${x.message}`));
-        if (ours) await run(main, ["branch", "-D", "--", branch]).catch((x) => console.warn(`worktree: rollback of branch ${branch} failed: ${x.message}`));
+        const left: string[] = [];
+        await run(main, ["worktree", "remove", "--force", "--", path]).catch((x) => (left.push(`worktree ${path}`), console.warn(`worktree: rollback of ${path} failed: ${x.message}`)));
+        if (ours) await run(main, ["branch", "-D", "--", branch]).catch((x) => (left.push(`branch ${branch}`), console.warn(`worktree: rollback of branch ${branch} failed: ${x.message}`)));
         await run(main, ["worktree", "prune"]).catch(() => {});
+        if (left.length && e instanceof Error) e.message += ` Not removed: ${left.join(", ")}.`;
         throw e;
       }
     return { path, branch };

@@ -491,7 +491,7 @@ export function createDaemon(opts: {
     },
     daemonTools: {
       definitions: () => ({ orchestration: orchestration.definitions(), [DAEMON_SERVER]: daemonMcp.mcpServerFor("", "codex") }),
-      server: (id: string, key: ToolKey) => (key === DAEMON_SERVER ? daemonMcp.mcpServerFor(id, "codex") : orchestration.mcpServerFor(id)),
+      tools: (id: string, key: ToolKey) => (key === DAEMON_SERVER ? daemonMcp.toolsFor(id, "codex") : orchestration.toolsFor(id)),
     },
     agent: (id: string) => settings.get(id)?.agent,
     disallowedTools: (id: string) => asideDisallowed(settings.get(id)),
@@ -1704,8 +1704,8 @@ export function createDaemon(opts: {
     agents: (cwd) => queuedQuery((q) => q.supportedAgents(), opts.query, { cwd, persistSession: false, env: claudeEnvFor(cwd) }).then((l) => l.map((a) => a.name)),
     models: () => knownModels(),
     openCodeModels: () => openCodeCatalogue().models(),
-    remove: async (id) => {
-      const err = await deleteSessionById(id);
+    remove: async (id, stillWanted) => {
+      const err = await deleteSessionById(id, false, stillWanted);
       if (err?.code !== "unknown_session") return err;
       // Nothing to delete (transcript gone, not loaded): the worker's link still lists it and holds its name.
       if (settings.get(id)) saveSettings(() => settings.delete([id]));
@@ -2067,11 +2067,12 @@ export function createDaemon(opts: {
   const folderInUse = (id: string) => [...sessions.values()].some((s) => s.uploadOwner === id);
 
   /** session.delete, also the web app's Remove and worker_remove: the error to report, or undefined once the session is gone. */
-  async function deleteSessionById(id: string, force = false): Promise<{ code: string; message: string } | undefined> {
+  async function deleteSessionById(id: string, force = false, stillWanted?: () => boolean): Promise<{ code: string; message: string } | undefined> {
     // A restore already in flight would put the session back after the delete; let it finish, then close it below.
     for (const q of restoreQueue) if (q.id === id) q.background = false;
     await restoring.get(id);
     const at = await locate(id);
+    if (stillWanted && !stillWanted()) return { code: "cancelled", message: "cancelled" };
     if (!at) return { code: "unknown_session", message: `no session ${id}` };
     const state = at.live?.info().state;
     // `force` (an Aside overlay closing): Session.close() ends the CLI and abandons its pending requests.

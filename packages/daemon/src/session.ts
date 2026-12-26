@@ -38,7 +38,7 @@ import { claudeEngine, ClaudeSession, type Options, type Query, type QueryFn, ty
 import type { Engine, EngineSession, Reply, Restored } from "./engine.ts";
 import { DeniedRetryError } from "./denied-retry.ts";
 import type { McpEngine, PermissionBatch } from "./daemon-mcp.ts";
-import type { ToolKey, ToolServers } from "./codex-tools.ts";
+import type { ToolKey, ToolList, ToolServers } from "./codex-tools.ts";
 import { answerPrompt, DETACHED_RESULT } from "./coordinator-question.ts";
 
 // The SDK-facing code lives in claude-engine.ts; these names stay importable from here.
@@ -130,8 +130,8 @@ export type SessionOpts = Partial<Omit<SessionSettings, "agent">> & {
   /** MCP servers of each new query of session `id` (orchestration.ts: a coordinator's server); read at every query start. */
   /** `engine`: the OpenCode engine asks which servers its route attaches (a tool group may be Claude-only); default Claude. */
   mcpServers?: (id: string, engine?: McpEngine) => Options["mcpServers"];
-  /** The daemon's tools for an engine that sends their calls to the daemon (codex-tools.ts): what a new thread is told, and a fresh server for one call of session `id` (undefined: off). */
-  daemonTools?: { definitions: () => ToolServers; server: (id: string, key: ToolKey) => ToolServers[ToolKey] };
+  /** The daemon's tools for an engine that sends their calls to the daemon (codex-tools.ts): what a new thread is told, and the tools of session `id` (undefined: off). */
+  daemonTools?: { definitions: () => ToolServers; tools: (id: string, key: ToolKey) => ToolList };
   /** The claude-ui MCP server's OpenCode side (daemon-mcp.ts): rules of the session's own server in a mode block, and the MCP client timeout. */
   /** The Assistant's own server for an OpenCode session (same shape as `daemonMcp`). */
   assistantMcp?: { openCodeRules: (name: string, ask: "ask" | "allow" | "deny") => { permission: string; pattern: string; action: "allow" | "ask" | "deny" }[]; timeoutMs: () => number };

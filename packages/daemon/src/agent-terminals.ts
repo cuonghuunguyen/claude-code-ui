@@ -2,7 +2,7 @@
 // commands in the terminals of the Terminal panel that belong to its project, and opens (and closes again) terminals of its own.
 import { isAbsolute, relative, resolve as resolvePath } from "node:path";
 import { z } from "zod";
-import { ToolError, type DaemonTool, type DaemonToolCtx, type DaemonToolGroup } from "./daemon-mcp.ts";
+import { checkLive, ToolError, type DaemonTool, type DaemonToolCtx, type DaemonToolGroup } from "./daemon-mcp.ts";
 import type { Terminals } from "./terminals.ts";
 import { plainText, redactSecrets } from "./terminal-text.ts";
 
@@ -185,6 +185,7 @@ export function createAgentTerminals(deps: AgentTerminalsDeps): DaemonToolGroup 
       if (!a.command.trim() || /[\x00-\x08\x0a-\x1f\x7f]/.test(a.command) || Buffer.byteLength(a.command) > COMMAND_MAX_BYTES)
         throw new ToolError(`The command must be one line of 1 to ${COMMAND_MAX_BYTES} bytes without control characters: one line only; join commands with && or ;.`);
       const { term } = await resolve(cwd, a.terminal);
+      checkLive(signal);
       if (running.has(term.id)) throw new ToolError(`Another terminal_run is waiting on ${term.title}: wait for it, or use terminal_read.`);
       running.add(term.id);
       try {
@@ -195,7 +196,6 @@ export function createAgentTerminals(deps: AgentTerminalsDeps): DaemonToolGroup 
         let quiet: NodeJS.Timeout | undefined;
         const deadline = setTimeout(finish, a.waitMs ?? RUN_WAIT_DEFAULT_MS, "deadline");
         const onAbort = () => finish("deadline");
-        if (signal?.aborted) finish("deadline");
         signal?.addEventListener("abort", onAbort, { once: true });
         let detach: (() => void) | undefined;
         try {
@@ -230,11 +230,12 @@ export function createAgentTerminals(deps: AgentTerminalsDeps): DaemonToolGroup 
     description: `Open a new terminal in the Terminal panel of this project (same shell and environment as one the user opens; the user sees it appear and can type in it) and return its id for terminal_run. cwd: a folder of the project (default: the project folder), title: its tab name. At most ${AGENT_TERMINALS_MAX} terminals opened by agents per project.`,
     shape: { cwd: z.string().min(1).optional(), title: z.string().optional() },
     permission: "allow",
-    async run({ cwd }: DaemonToolCtx, a: { cwd?: string; title?: string }) {
+    async run({ cwd, signal }: DaemonToolCtx, a: { cwd?: string; title?: string }) {
       guard();
       const scope = await visible(cwd);
       const dir = a.cwd === undefined ? cwd : resolvePath(cwd, a.cwd);
       const nested = (await deps.worktrees(cwd).catch(() => null)) ?? [];
+      checkLive(signal);
       const here = real(dir);
       const inNested = nested.map((w) => real(w.path)).some((w) => w !== scope.root && within(scope.root, w) && within(w, here));
       if (!within(scope.root, here) || inNested) throw new ToolError(`The folder ${a.cwd ?? dir} is not inside this project (${scope.root}): a terminal can open in the project folder or below, not in another worktree.`);
@@ -258,9 +259,10 @@ export function createAgentTerminals(deps: AgentTerminalsDeps): DaemonToolGroup 
     description: "Close a terminal that an agent opened with terminal_open (id or title from terminal_list). A terminal the user opened is refused.",
     shape: { terminal: z.string().min(1) },
     permission: "allow",
-    async run({ cwd }: DaemonToolCtx, a: { terminal: string }) {
+    async run({ cwd, signal }: DaemonToolCtx, a: { terminal: string }) {
       guard();
       const { term } = await resolve(cwd, a.terminal);
+      checkLive(signal);
       if (!mine.has(term.id)) throw new ToolError(`${term.title} is the user's terminal: you did not open it, so you cannot close it.`);
       mine.delete(term.id);
       running.delete(term.id);

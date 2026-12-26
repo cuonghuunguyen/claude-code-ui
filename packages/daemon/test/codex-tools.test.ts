@@ -2,7 +2,11 @@
 // @module-tag slow
 // The daemon's tools in a Codex session (docs/spec.md "Codex engine"): the daemon judges every call, and a refused or ended call never runs.
 import { execFileSync } from "node:child_process";
-import { describe, expect, it } from "vitest";
+import { existsSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
+import { CodexMapper } from "../src/codex-parts.ts";
+import { ToolCalls } from "../src/codex-tools.ts";
 import { boot, script, THREAD, toolCall, TURN, until, type Line } from "./codex-boot.ts";
 import { calls as queries } from "./fake-query.ts";
 
@@ -17,6 +21,7 @@ const workers = async (d: Daemon) => (await d.list()).sessions.filter((s) => s.e
 const terminals = async (d: Daemon) => (await d.request({ type: "terminal.list", cwd: d.project })).result.terminals as { title: string }[];
 const calls = (d: Daemon, id: string) => d.parts(id).filter((p) => p.type === "tool_call");
 const cards = (d: Daemon, id: string) => d.parts(id).filter((p) => p.type === "permission_request");
+const OFF = "These tools are turned off for this session.";
 const text = (answer: any) => answer.contentItems[0].text as string;
 /** `cwd` of a worker: the fake puts the project in. */
 const worker = (extra: object = {}) => ({ name: "w1", engine: "claude", cwd: "/work/proj", prompt: "go", ...extra });
@@ -61,6 +66,19 @@ describe("daemon tools in a Codex session", () => {
     expect(queries.filter((q) => q.cwd === d.project && q.permissionMode).map((q) => q.permissionMode)).toEqual(["acceptEdits"]);
   });
 
+  it("a call allowed after its tools were turned off is refused, and so is the next one", async () => {
+    const run = (id: string) => toolCall("claude_ui", "terminal_run", { terminal: "x", command: "ls" }, id);
+    const d = await start({ script: script([...run("c1"), ...run("c2")]) });
+    const id = await d.session();
+    await d.prompt(id);
+    const card = await d.card(id);
+    d.appSettings.set({ terminalAccess: { enabled: false } });
+    await d.respond(card, "allow");
+    await d.idle(id);
+    expect(d.answers().map((a) => [a.success, text(a)])).toEqual([[false, OFF], [false, OFF]]);
+    expect(cards(d, id)).toHaveLength(1);
+  });
+
   it("a call allowed after a change to Don't ask is refused", async () => {
     const d = await start({ script: script(startWorker()) });
     const id = await d.session();
@@ -102,6 +120,7 @@ describe("daemon tools in a Codex session", () => {
     const d = await start({
       script: script([
         ...toolCall("claude_ui", "terminal_run", { terminal: "x", command: "ls" }, "c1"),
+        ...toolCall("orchestration", "no_such_tool", {}, "c3"),
         ...["constructor", "__proto__", "mcp__orchestration"].flatMap((ns, n) => toolCall(ns, "worker_start", worker(), `n${n}`)),
         ...toolCall("orchestration", "worker_start", ["w1"], "c2"),
       ]),
@@ -110,7 +129,7 @@ describe("daemon tools in a Codex session", () => {
     d.appSettings.set({ terminalAccess: { enabled: false } });
     await d.prompt(id);
     await d.idle(id);
-    expect(d.answers().map((a) => a.success)).toEqual([false, false, false, false, false]);
+    expect(d.answers().map((a) => a.success)).toEqual([false, false, false, false, false, false]);
     expect(text(d.answers()[0])).toContain("turned off");
     expect(cards(d, id)).toEqual([]);
   });
@@ -146,6 +165,58 @@ describe("daemon tools in a Codex session", () => {
     await until(() => d.answers().length === 2);
     expect(d.answers().map((a) => a.success)).toEqual([false, false]);
     expect(await terminals(d)).toEqual([]);
+  });
+
+  it("a call stopped while git makes its worktree leaves nothing, and Codex reads that before the turn is interrupted", { tags: ["regression"] }, async () => {
+    const d = await start({ script: script(startWorker("c1", {}, { cwd: undefined, project: "/work/proj", branch: "late" })) });
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: d.project, encoding: "utf8" });
+    git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "one");
+    // Git holds the new worktree until `go` exists.
+    const [held, go] = [join(d.root, "held"), join(d.root, "go")];
+    writeFileSync(join(d.project, ".git", "hooks", "post-checkout"), `#!/bin/sh\n: > "${held}"\nwhile [ ! -f "${go}" ]; do sleep 0.05; done\n`, { mode: 0o755 });
+    const id = await d.session();
+    await d.prompt(id);
+    await d.respond(await d.card(id), "allow");
+    await until(() => existsSync(held));
+    const stop = d.request({ type: "session.interrupt", sessionId: id });
+    writeFileSync(go, "");
+    await stop;
+    await d.idle(id);
+    await until(() => !existsSync(join(d.project, ".claude", "worktrees", "late")));
+    expect(d.answers()).toMatchObject([{ success: false }]);
+    expect(text(d.answers()[0])).toBe("The call was stopped before it took effect.");
+    const order = d.log().filter((l) => l.msg?.result?.contentItems || l.msg?.method === "turn/interrupt").map((l) => l.msg!.method ?? "answer");
+    expect(order).toEqual(["answer", "turn/interrupt"]);
+    expect(await workers(d)).toEqual([]);
+    expect(git("branch", "--list", "late")).toBe("");
+  });
+
+  it("a second call with the id of an open one is refused; the first keeps its card", { tags: ["regression"] }, async () => {
+    const [begin, call] = startWorker("c1");
+    // The question keeps the turn open.
+    const question = { method: "item/tool/requestUserInput", params: { itemId: "q", questions: [{ id: "a", header: "H", question: "Q?", options: [] }] } };
+    const d = await start({ script: script([begin!, { ...call!, open: true }, startWorker("c1", {}, { name: "w2" })[1]!, question]) });
+    const id = await d.session();
+    await d.prompt(id);
+    await d.card(id, 1, "question");
+    await d.respond(await d.card(id), "allow");
+    await until(() => d.answers().length === 2);
+    expect(cards(d, id)).toHaveLength(1);
+    const byId = d.log().filter((l) => l.msg?.result?.contentItems).map((l) => [l.msg!.id, l.msg!.result.success]);
+    expect(byId).toEqual([[1, false], [0, true]]);
+    expect((await workers(d)).map((w) => w.workerName)).toEqual(["w1"]);
+  });
+
+  it("worker_start over the worker limit asks nobody: the tool returns the limit", { tags: ["regression"] }, async () => {
+    const d = await start({ settings: { orchestration: { enabled: true, workerCap: 1, closeFinished: false } }, script: script([...startWorker("c1"), ...startWorker("c2", {}, { name: "w2" })]) });
+    const id = await d.session();
+    await d.prompt(id);
+    await d.respond(await d.card(id), "allow");
+    await d.idle(id);
+    expect(cards(d, id)).toHaveLength(1);
+    expect(d.answers().map((a) => a.success)).toEqual([true, false]);
+    expect(text(d.answers()[1])).toMatch(/cap|limit/i);
+    expect(calls(d, id).at(-1)).toMatchObject({ id: "c2" });
   });
 
   it("two calls at once each get their own card and answer", async () => {
@@ -199,5 +270,80 @@ describe("daemon tools in a Codex session", () => {
     expect(JSON.stringify([...d.sent("turn/start"), ...d.sent("turn/steer")])).toContain("Worker w1: turn end");
     expect(d.answers()[2]).toMatchObject({ success: true });
     expect(text(d.answers()[2])).toContain('"turn_end"');
+  });
+
+  it("a turn that ends without reading the event gets the notice once more, in a turn of its own", { tags: ["regression"] }, async () => {
+    // The second turn is the notice's; it reads nothing. The third is the repeated notice's.
+    const d = await start({ script: `${script(startWorker())},${script([])},${script([])},${script([])}` });
+    const id = await d.session("bypassPermissions");
+    await d.prompt(id);
+    const notices = () => [...d.sent("turn/start"), ...d.sent("turn/steer")].filter((p) => JSON.stringify(p.input).includes("Worker w1: turn end"));
+    await until(() => notices().length === 2);
+    await d.idle(id);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(notices()).toHaveLength(2);
+    // Each turn runs and ends on its own: none starts while the one before still ends.
+    expect(d.events(id).flatMap((p) => (p.type === "session_state" ? [p.state] : p.type === "turn_result" ? ["end"] : [])).join(" ")).toMatch(/^(idle )?running end idle running end idle running end idle$/);
+    expect(d.state(id)).toBe("idle");
+  });
+});
+
+describe("a stopped call that works already", { tags: ["regression"] }, () => {
+  /** `ToolCalls` of one running turn with one tool, `worker_send`, that runs `handler`. */
+  const host = (handler: (args: unknown, extra: { signal: AbortSignal }) => Promise<unknown>, opts: object = {}) => {
+    const mapper = new CodexMapper();
+    const emitted: any[] = [];
+    let asked: any;
+    const session = { id: "S", emit: (p: any) => emitted.push(p), cancel: () => {}, request: (r: any) => (asked = r) };
+    const tools = new ToolCalls({
+      session: session as never,
+      opts: { mcpServers: () => ({ orchestration: {} }), toolPolicy: () => "allow", daemonTools: { definitions: () => ({}), tools: () => [{ name: "worker_send", handler }] }, ...opts } as never,
+      mapper,
+      mode: () => "default",
+      turnMode: () => "default",
+      settled: () => {},
+    });
+    const item = { type: "dynamicToolCall", id: "c", namespace: "orchestration", tool: "worker_send", arguments: {}, status: "inProgress" };
+    mapper.event("item/started", { item });
+    tools.begin();
+    const reply = vi.fn();
+    tools.request({ callId: "c", namespace: "orchestration", tool: "worker_send", arguments: {}, turnId: "T" }, "S", reply);
+    const results = () => emitted.filter((p) => p.type === "tool_result").map((p) => p.output);
+    /** Codex ends an interrupted call without an answer. */
+    const complete = () => mapper.event("item/completed", { item: { ...item, status: "failed", contentItems: null } });
+    return { tools, reply, results, complete, asked: () => asked };
+  };
+  const ok = (text: string) => ({ content: [{ type: "text", text }] });
+
+  it("says that it took effect, with its result, in the answer and on the card", async () => {
+    // A handler past its effect: it returns when it is aborted, as terminal_run does.
+    const h = host((_a, { signal }) => new Promise((r) => signal.addEventListener("abort", () => r(ok("delivered")))));
+    await h.tools.endAll();
+    const said = "The call was stopped, but it had taken effect already. Its result:\ndelivered";
+    expect(h.reply.mock.calls).toEqual([[{ contentItems: [{ type: "inputText", text: said }], success: true }]]);
+    expect(h.complete().find((p) => p.type === "tool_result")).toMatchObject({ output: said });
+  });
+
+  it("does not hold the Stop when it does not end: the answer says that the effect is not known, the card gets the result later", async () => {
+    let finish!: (r: unknown) => void;
+    const h = host(() => new Promise((r) => (finish = r)));
+    await h.tools.endAll();
+    expect(h.reply).toHaveBeenCalledTimes(1);
+    expect(h.reply.mock.calls[0]![0]).toMatchObject({ success: false });
+    expect(text(h.reply.mock.calls[0]![0])).toContain("may have taken effect");
+    h.complete();
+    finish(ok("delivered"));
+    await vi.waitFor(() => expect(h.results().at(-1)).toContain("delivered"));
+    expect(h.reply).toHaveBeenCalledTimes(1);
+  });
+
+  it("an error after Allow is the answer of the call", async () => {
+    let broken = false;
+    const h = host(async () => ok("ran"), { toolPolicy: () => { if (broken) throw new Error("settings unreadable"); } });
+    await vi.waitFor(() => expect(h.asked()).toBeDefined());
+    broken = true;
+    h.asked().reply({ kind: "allow" });
+    await vi.waitFor(() => expect(h.reply).toHaveBeenCalled());
+    expect(h.reply.mock.calls).toEqual([[{ contentItems: [{ type: "inputText", text: "settings unreadable" }], success: false }]]);
   });
 });

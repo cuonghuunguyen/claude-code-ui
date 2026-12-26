@@ -120,6 +120,8 @@ class CodexSession implements EngineSession, ThreadHandler {
   private mode: PermissionMode;
   private effort: Effort;
   private turn?: Turn;
+  /** `finish()` runs: a prompt sent by a listener of its events (the repeated notice of a worker) waits for its end. */
+  private finishing = false;
   /** The turn before: the user stopped it here, Codex may not have. */
   private last?: Turn;
   /** The turns that ended here, by Codex's id: a subagent or an end of one can still be reported. */
@@ -185,7 +187,7 @@ class CodexSession implements EngineSession, ThreadHandler {
   bashCwdPinned = () => false;
 
   prompt(text: string, images: string[] = []): string {
-    if (!this.turn && (this.session.currentState() !== "idle" || this.session.pendingCount())) throw new Error("Answer the open request of the subagent first");
+    if (!this.turn && !this.finishing && (this.session.currentState() !== "idle" || this.session.pendingCount())) throw new Error("Answer the open request of the subagent first");
     const id = randomUUID();
     this.mapper.own.add(id);
     this.session.emit({ type: "user_text", id, text, images, at: Date.now() });
@@ -205,6 +207,7 @@ class CodexSession implements EngineSession, ThreadHandler {
 
   /** Sends what waits: to the running turn when it takes messages, else the first one as the next turn, once no card of a subagent is open. */
   private pump() {
+    if (this.finishing) return;
     const turn = this.turn;
     if (!turn) {
       if (this.session.pendingCount()) return;
@@ -395,7 +398,7 @@ class CodexSession implements EngineSession, ThreadHandler {
           // The prompt before, in the turn that this one took for its own: Codex started it late.
           if (turn?.sent && !turn.stopped && this.last?.message && p.item.clientId === this.last.message.id) void this.joinedOld(turn);
         }
-        if (method === "item/completed" && p.item?.type === "dynamicToolCall") this.tools.end(p.item.id);
+        if (method === "item/completed" && p.item?.type === "dynamicToolCall") void this.tools.end(p.item.id);
         const working = this.working();
         this.record(method, p, turn?.mode ?? this.lastTurnMode);
         this.emitAll(this.mapper.event(method, p));
@@ -588,10 +591,20 @@ class CodexSession implements EngineSession, ThreadHandler {
   private finish(turn: Turn, durationMs?: number) {
     if (this.turn !== turn) return;
     this.turn = undefined;
+    this.finishing = true;
+    try {
+      this.settleTurn(turn, durationMs);
+    } finally {
+      this.finishing = false;
+    }
+    this.pump();
+  }
+
+  private settleTurn(turn: Turn, durationMs?: number) {
     this.last = turn;
     this.remember(turn);
     clearTimeout(turn.stopTimer);
-    this.tools.endAll();
+    void this.tools.endAll();
     this.emitAll(this.mapper.endTurn());
     const lost = this.settleMessages(turn);
     const key = turn.id ?? randomUUID();
@@ -603,7 +616,6 @@ class CodexSession implements EngineSession, ThreadHandler {
     if (turn.limit && !turn.stopped) this.opts.onLimitStop?.(this.id, undefined, true);
     else this.opts.onTurnEnded?.(this.id);
     for (const m of lost) this.unread(m);
-    this.pump();
   }
 
   /** The turn ended: what the model did not read goes with the next turn, or is lost (returned) after a Stop or a failure. */
@@ -807,7 +819,7 @@ class CodexSession implements EngineSession, ThreadHandler {
       if (!isStricter(this.mode, turn.mode)) for (const m of this.waiting.splice(0)) this.joining.set(m.id, m);
       turn.stopped = true;
     }
-    this.tools.endAll();
+    const calls = this.tools.endAll();
     // First: a request answered after the turn ended is not sent. A child's can wait while no turn runs.
     this.session.interruptPending();
     const working = this.working();
@@ -818,7 +830,8 @@ class CodexSession implements EngineSession, ThreadHandler {
       return this.refresh(working);
     }
     if (!turn.sent) return this.finish(turn);
-    await Promise.all([children, this.stopTurn(turn)]);
+    // Codex passes no answer on after the interrupt: what the calls did goes first.
+    await Promise.all([children, calls ? calls.then(() => (this.turn === turn ? this.stopTurn(turn) : undefined)) : this.stopTurn(turn)]);
   }
 
   private stopTurn(turn: Turn) {

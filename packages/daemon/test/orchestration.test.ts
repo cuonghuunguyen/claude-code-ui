@@ -1054,6 +1054,18 @@ describe("orchestration", () => {
     }
   });
 
+  it("a worker_remove stopped while the session is looked up deletes nothing", { tags: ["regression"] }, async () => {
+    enable();
+    const coord = await coordinator();
+    await call(coord, "worker_start", { name: "rm-stop", cwd: dirB, prompt: "hi" });
+    await call(coord, "worker_close", { name: "rm-stop" });
+    const ctl = new AbortController();
+    const removed = call(coord, "worker_remove", { name: "rm-stop" }, { signal: ctl.signal });
+    ctl.abort();
+    expect(await removed).toEqual({ error: "The call was stopped before it took effect." });
+    expect((await call(coord, "worker_list")).workers).toMatchObject([{ name: "rm-stop" }]);
+  });
+
   it("worker_remove refuses a running worker and a worker waiting for input, and tells the coordinator to close it first", async () => {
     enable();
     const coord = await coordinator();

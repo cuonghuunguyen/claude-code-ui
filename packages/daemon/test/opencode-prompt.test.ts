@@ -1,7 +1,8 @@
 // @module-tag user-visible
 // @module-tag slow
 // OpenCode prompting over the daemon's WebSocket: a real daemon, the fake `opencode` binary, scripted turns cut from a real recording (fixtures/opencode/turn-*.json).
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -1648,6 +1649,34 @@ describe("OpenCode orchestration", { timeout: TEST_MS }, () => {
     // OpenCode connects again (restart, dispose): a new initialize replaces the MCP session.
     const again = await mcpClient(body.config.url, bearer);
     expect(json(await again.callTool({ name: "worker_list", arguments: {} })).workers).toHaveLength(1);
+  });
+
+  it("a worker_start that is stopped while it makes the worktree leaves no worktree, branch or worker", { tags: ["regression"] }, async () => {
+    const d = await boot({ script: ["text"] });
+    await on(d);
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: d.project, encoding: "utf8" });
+    git("init", "-q", "-b", "main");
+    git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "one");
+    // Git holds the new worktree until `go` exists.
+    const held = join(d.root, "held");
+    const go = join(d.root, "go");
+    writeFileSync(join(d.project, ".git", "hooks", "post-checkout"), `#!/bin/sh\n: > "${held}"\nwhile [ ! -f "${go}" ]; do sleep 0.05; done\n`, { mode: 0o755 });
+    const s = await d.open();
+    const { url, headers } = (await attached(d, s.id)).config;
+    const c = await mcpClient(url, headers.authorization);
+    const ctl = new AbortController();
+    const call = c.callTool({ name: "worker_start", arguments: { name: "w1", project: d.project, branch: "late", prompt: "do it" } }, undefined, { signal: ctl.signal });
+    call.catch(() => {});
+    await until(() => existsSync(held));
+    ctl.abort();
+    await expect(call).rejects.toThrow();
+    // The cancel is a request of its own; a later one is answered after it.
+    await c.callTool({ name: "worker_list", arguments: {} });
+    writeFileSync(go, "");
+    await until(() => !existsSync(join(d.project, ".claude", "worktrees", "late")));
+    await until(() => git("branch", "--list", "late") === "");
+    expect(json(await c.callTool({ name: "worker_list", arguments: {} })).workers).toEqual([]);
+    expect(d.requests("POST", "/session").filter((r) => r.path === "/session")).toHaveLength(1);
   });
 
   it("/clear in a coordinator: the workers and the tools go to the new session; the old session's tools connection is dropped and a prompt there makes a fresh one that sees no workers", async () => {

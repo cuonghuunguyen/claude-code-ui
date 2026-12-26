@@ -314,6 +314,13 @@ describe("createWorktree / removeWorktree / worktreeStatus", () => {
   const warnSpy = () => vi.spyOn(console, "warn").mockImplementation(() => {});
   const warned = (spy: ReturnType<typeof warnSpy>) => spy.mock.calls.map((c) => String(c[0]));
 
+  it("names the worktree and branch that the rollback could not remove", { tags: ["regression"] }, async () => {
+    const { main, opts } = origin();
+    // Without its `.git` file git does not take the folder for a worktree.
+    const broken = createWorktree(main, { ...opts, name: "stuck", branch: "stuck", onCreated: (x) => { rmSync(join(x.path, ".git")); throw new Error("boom"); } });
+    await expect(broken).rejects.toThrow(/^boom Not removed: worktree .*stuck, branch stuck\.$/);
+  });
+
   it("copies the gitignored files .worktreeinclude lists, before onCreated, and never a tracked or unignored file", async () => {
     const { main, opts } = plain();
     put(join(main, ".gitignore"), ".env\nsecrets/\nconfig/*.local\nnode_modules/\ntracked.env\n");

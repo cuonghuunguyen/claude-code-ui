@@ -14,6 +14,13 @@ export type McpEngine = "claude" | "opencode" | "codex";
 /** A tool's own error: its text goes back to the agent as a tool error result. */
 export class ToolError extends Error {}
 
+/** The error of a call that was stopped while its tool waited. */
+export const STOPPED_CALL = "The call was stopped before it took effect.";
+/** A tool with an effect asks this after its last wait, right before the effect: a Stop aborts `signal`, it does not end the handler. */
+export function checkLive(signal: AbortSignal | undefined) {
+  if (signal?.aborted) throw new ToolError(STOPPED_CALL);
+}
+
 /** The rows of a batch tool's approval card (permission_request.batch). */
 export type PermissionBatch = NonNullable<Extract<Part, { type: "permission_request" }>["batch"]>;
 export type DaemonToolCtx = { sessionId: string; cwd: string; signal?: AbortSignal; /** Claude: the SDK tool_use id of this call. */ toolUseId?: string };
@@ -78,8 +85,9 @@ export function createDaemonMcp(deps: { /** The MCP server name (tools show as `
       ),
     );
   }
+  const groupsOf = (engine: McpEngine) => active().filter((g) => (g.engines ?? ["claude", "opencode"]).includes(engine));
   const build = (id: string, engine: McpEngine) => {
-    const groups = active().filter((g) => (g.engines ?? ["claude", "opencode"]).includes(engine));
+    const groups = groupsOf(engine);
     if (!groups.length) return undefined;
     return createSdkMcpServer({ name: serverName, version: "1.0.0", instructions: groups.map((g) => g.instructions).join("\n\n"), tools: tools(id, groups) });
   };
@@ -90,8 +98,10 @@ export function createDaemonMcp(deps: { /** The MCP server name (tools show as `
       const server = build(id, engine);
       return server && { [serverName]: server };
     },
-    /** A new server instance for session `id`: one per MCP client session of its OpenCode route, one per call of a Codex session. */
+    /** A new server instance for session `id`: one per MCP client session of its OpenCode route. */
     mcpServerFor: (id: string, engine: McpEngine = "opencode") => build(id, engine)?.instance,
+    /** The tools of session `id` without a server, for a caller that needs the result of a call it stopped: MCP drops that one. */
+    toolsFor: (id: string, engine: McpEngine) => tools(id, groupsOf(engine)),
     /** "allow" for a tool that needs no permission; keyed on the server's source: a configured server of the same name never gets it. */
     toolPolicy(toolName: string, mcpServer?: Source): "allow" | undefined {
       if (!own(mcpServer) || !toolName.startsWith(prefix)) return undefined;

@@ -115,8 +115,18 @@ const spawnSide = async (): Promise<SideProcess> => {
   const exit = new EventEmitter();
   const running = runSide({ ready: { schema: [1, 1], version: "1.0.0" }, input: stdin, output: stdout, accept: side.accept, onEnd: () => exit.emit("exit", 0) });
   hostPush = running.push;
+  stdin.on("data", (d) => {
+    for (const [, type] of String(d).matchAll(/"m":\{[^{}]*?"type":"([\w.]+)"/g)) {
+      hubSent.push(type!);
+      if (type === onHubSends?.type) onHubSends!.then();
+    }
+  });
   return (pipe = { stdin, stdout, stderr: new PassThrough(), kill: () => stdin.end(), on: (e, l) => exit.on(e, l) });
 };
+/** The types of the requests that the Hub sent the Side. */
+const hubSent: string[] = [];
+/** Runs when the Hub sends the Side a request of this type. */
+let onHubSends: { type: string; then: () => void } | undefined;
 /** The pipe of the Side's current process: killing it is a pipe drop (the Side's daemon keeps running, as an SSH Side does). */
 let pipe: SideProcess;
 const hubPushes: PushPayload[] = [];
@@ -192,6 +202,22 @@ describe("a Hub coordinator drives workers on a Side", () => {
     expect((await wait({ names: ["w2"] })).events[0]).toMatchObject({ type: "turn_end", result: "done: hello" });
     expect(await run("worker_remove", { name: "w2" })).toEqual({ name: "w2", removed: true });
   }, 40000);
+
+  it.each(["worktree.create", "session.create", "session.subscribe"])("a worker_start stopped during %s leaves nothing on the Side", { tags: ["regression"], timeout: 40000 }, async (step) => {
+    const ctl = new AbortController();
+    const branch = `late-${step.replace(".", "-")}`;
+    hubSent.length = 0;
+    onHubSends = { type: step, then: () => ctl.abort() };
+    const r = (await tools.find((t) => t.name === "worker_start")!.handler({ name: "late", project: repo, branch, prompt: "late", side: LABEL } as never, { signal: ctl.signal })) as { content: { text: string }[]; isError?: boolean };
+    onHubSends = undefined;
+    expect(hubSent.includes("session.create")).toBe(step !== "worktree.create");
+    expect(ctl.signal.aborted).toBe(true);
+    expect(r).toMatchObject({ isError: true, content: [{ text: "The call was stopped before it took effect." }] });
+    expect(runs.some((x) => x.texts.includes("late"))).toBe(false);
+    expect((await run("worker_list", {})).workers).toEqual([]);
+    expect(execFileSync("git", ["worktree", "list"], { cwd: repo, encoding: "utf8" })).not.toContain(branch);
+    expect(execFileSync("git", ["branch", "--list", branch], { cwd: repo, encoding: "utf8" })).toBe("");
+  });
 
   it("a permission request of a worker goes to the user, not the coordinator: pushed, listed as waiting, answered from a browser through the Hub", async () => {
     hubPushes.length = 0;

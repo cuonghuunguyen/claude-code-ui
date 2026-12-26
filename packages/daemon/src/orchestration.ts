@@ -4,6 +4,7 @@
 import { AGENT_COMMAND_REFUSAL, matchAutoModeCommand } from "./auto-mode-commands.ts";
 import { statSync } from "node:fs";
 import { createSdkMcpServer, tool, type McpSdkServerConfigWithInstance } from "@anthropic-ai/claude-agent-sdk";
+import { checkLive, STOPPED_CALL, ToolError as DaemonToolError } from "./daemon-mcp.ts";
 import { z } from "zod";
 import { EFFORTS, WORKER_ENGINES, ORCHESTRATION_KEEPWARM, ORCHESTRATION_NOTICE, type AgentInfo, type Engine, type Event, type ModelInfo, type Part, type PermissionMode, type SessionListItem, type SessionState, type Settings, type Worktree, type WorktreeCreateResult } from "@claude-ui/protocol";
 import { basename } from "node:path";
@@ -121,7 +122,7 @@ export type WorkerEvent = {
 };
 
 type Result = { content: { type: "text"; text: string }[]; isError?: boolean };
-class ToolError extends Error {
+class ToolError extends DaemonToolError {
   constructor(
     message: string,
     /** Reported to the web app (worker.close / worker.remove error code). */
@@ -187,8 +188,8 @@ export type OrchestrationDeps = {
   openCodeModels?: () => Promise<ModelInfo[]>;
   /** The note of a daemon that runs older code than is on disk (build-info.ts); worker_start and worker_list carry it as daemonNote. */
   buildNote?: () => string | undefined;
-  /** Deletes a session as the web app's Remove does (session.delete); the error when it cannot. A worker whose transcript is gone is just unlisted. Never touches a worktree or branch. */
-  remove: (id: string) => Promise<{ code: string; message: string } | undefined>;
+  /** Deletes a session as the web app's Remove does (session.delete); the error when it cannot. A worker whose transcript is gone is just unlisted. Never touches a worktree or branch. `stillWanted` false right before the delete: nothing is deleted (code `cancelled`). */
+  remove: (id: string, stillWanted?: () => boolean) => Promise<{ code: string; message: string } | undefined>;
   /** Agent type names (`supportedAgents()` of a throwaway CLI) available in `cwd`: built-ins, project, user and plugin agents (`plugin:agent`). */
   agents: (cwd: string) => Promise<string[]>;
   /** Names of OpenCode's primary agents (not hidden, not subagents) in `cwd` (`GET /agent`): the `agent` of an OpenCode worker. */
@@ -393,9 +394,16 @@ export function createOrchestration(deps: OrchestrationDeps) {
     }
   };
   const sideLabel = (id: string) => deps.remote?.workers.sides().find((x) => x.id === id)?.label ?? id;
+  /** Throws when the call was stopped before the prompt went out. */
+  const promptLocal = async (s: Session, text: string, signal?: AbortSignal): Promise<string | undefined> => {
+    let stopped = false;
+    const err = await deps.prompt(s, text, () => !(stopped = !!signal?.aborted));
+    if (err && stopped) throw new ToolError(STOPPED_CALL);
+    return err;
+  };
   /** Sends `text` to a worker as session.prompt does; the reason when it cannot. */
-  const promptTo = async (s: Handle, text: string): Promise<string | undefined> => {
-    if (!isRemote(s)) return deps.prompt(s as Session, text);
+  const promptTo = async (s: Handle, text: string, signal?: AbortSignal): Promise<string | undefined> => {
+    if (!isRemote(s)) return promptLocal(s as Session, text, signal);
     try {
       await deps.remote!.workers.call(s.side, { type: "session.prompt", sessionId: s.id, text });
       // A prompt resumes a worker that was reported ended: it is live again, so a later drop of its Side is reported.
@@ -880,7 +888,7 @@ export function createOrchestration(deps: OrchestrationDeps) {
       try {
         return ok(await run(parsed.data, (extra ?? {}) as { signal?: AbortSignal }));
       } catch (err) {
-        if (err instanceof ToolError) return fail(err.message);
+        if (err instanceof DaemonToolError) return fail(err.message);
         console.error(`orchestration: ${n} failed:`, err);
         return fail(`${n} failed: ${(err as Error).message}`);
       }
@@ -890,8 +898,9 @@ export function createOrchestration(deps: OrchestrationDeps) {
     new ToolError(`Worker ${n} still runs background work (a subagent or a shell command); its CLI stays open. Wait for its turn_end, or ask it with worker_send to stop that work, then try again. If nothing runs there any more, call worker_stop first.`, "background_running");
 
   /** worker_close and the web app's Close worker. */
-  async function closeWorker(coordinator: string, n: string, silent = false) {
+  async function closeWorker(coordinator: string, n: string, silent = false, signal?: AbortSignal) {
     const s = await worker(coordinator, n);
+    checkLive(signal);
     if (isRemote(s)) {
       // The Side runs the worker's own close (its workers, interrupt, CLI): same checks and error codes.
       if (silent) quiet.add(s.id);
@@ -911,6 +920,7 @@ export function createOrchestration(deps: OrchestrationDeps) {
         if (!(await settled(s, stopWait))) throw new ToolError(`Worker ${n} did not stop within ${stopWait / 1000} s; try worker_close again.`, "stop_timeout");
         // A foreground run the interrupt ended may still count as work: Stop on the idle session drops it (claude-engine.ts resetWorking).
         if (s.working()) await s.interrupt();
+        if (signal?.aborted) throw new ToolError(`Worker ${n} was interrupted; the call was stopped before its CLI closed.`);
       } finally {
         quiet.delete(s.id);
       }
@@ -931,7 +941,7 @@ export function createOrchestration(deps: OrchestrationDeps) {
   }
 
   /** worker_remove and the web app's Remove worker. */
-  async function removeWorker(coordinator: string, n: string) {
+  async function removeWorker(coordinator: string, n: string, signal?: AbortSignal) {
     const w = workers(coordinator).find((x) => x.name === n);
     if (!w) throw new ToolError(`No worker named ${n}. worker_list lists them.`, "unknown_worker");
     if (!w.side) refuseHeldElsewhere(w, n);
@@ -955,7 +965,8 @@ export function createOrchestration(deps: OrchestrationDeps) {
       dropRemote(w.id, true);
       return;
     }
-    const err = await deps.remove(w.id);
+    const err = await deps.remove(w.id, () => !signal?.aborted);
+    if (err?.code === "cancelled") throw new ToolError(STOPPED_CALL);
     if (err) throw new ToolError(err.code === "session_running" ? busy : `Worker ${n} was not removed: ${err.message}`, err.code);
   }
   /** A worker on a Side is gone there: the Hub's link, subscription and state go. `deleted`: its session was deleted on the Side. */
@@ -986,9 +997,9 @@ export function createOrchestration(deps: OrchestrationDeps) {
     mode: PermissionMode;
     note: string | undefined;
     cur: () => string;
-    coordinator: string;
+    signal?: AbortSignal;
   }) {
-    const { a, side, t, key, engine, agent, model, mode, note, cur } = o;
+    const { a, side, t, key, engine, agent, model, mode, note, cur, signal } = o;
     const calls = deps.remote!.workers;
     let worktree: WorktreeCreateResult | undefined;
     let created: string | undefined;
@@ -1002,6 +1013,7 @@ export function createOrchestration(deps: OrchestrationDeps) {
           throw e instanceof ToolError ? new ToolError(`Worktree not created: ${e.message}`) : e;
         }
         dir = worktree.path;
+        checkLive(signal);
       } else dir = t.cwd;
       const folder = dir;
       const made = await guard(() =>
@@ -1023,6 +1035,7 @@ export function createOrchestration(deps: OrchestrationDeps) {
       reserved.delete(`${cur()}\0${a.name}`);
       deps.changed?.();
       try {
+        checkLive(signal);
         prompting = true;
         const before = w.activity().progress;
         const err = await promptTo(w, a.prompt);
@@ -1054,7 +1067,13 @@ export function createOrchestration(deps: OrchestrationDeps) {
       await calls.call(side, { type: "session.delete", sessionId: id }).catch((e: Error) => left.push(`session ${id} (${e.message})`));
     }
     if (worktree) await calls.call(side, { type: "worktree.remove", cwd: worktree.repo, path: worktree.path, deleteBranch: true }).catch((e: Error) => left.push(`worktree ${worktree.path} (${e.message})`));
-    if (left.length && cause instanceof ToolError) cause.message += ` Not removed on ${sideLabel(side)}: ${left.join(", ")}.`;
+    if (left.length && cause instanceof DaemonToolError) cause.message += ` Not removed on ${sideLabel(side)}: ${left.join(", ")}.`;
+  }
+
+  /** A worker_start was stopped before the worker had its prompt: its session goes, or the error names it. */
+  async function undoStopped(s: Session): Promise<never> {
+    const err = await deps.remove(s.id).catch((e: Error) => e);
+    throw new ToolError(STOPPED_CALL + (err ? ` Not removed: session ${s.id} (${err.message}).` : ""));
   }
 
   /** The coordinator's tools, bound to its session ID, or to a binding a /clear moves to the new session (handOver). */
@@ -1081,7 +1100,7 @@ export function createOrchestration(deps: OrchestrationDeps) {
           engine: z.enum(WORKER_ENGINES).optional(),
           side: z.string().min(1).max(200).optional(),
         },
-        async (a) => {
+        async (a, { signal }) => {
           let coordinator = cur();
           const refusal = refused.get(`${coordinator}\0${a.name}`);
           refused.delete(`${coordinator}\0${a.name}`);
@@ -1118,13 +1137,17 @@ export function createOrchestration(deps: OrchestrationDeps) {
           const approved = carded.delete(`${key}\0${mode}`);
           if ((RANK[mode] ?? 0) > (RANK[cm] ?? 0) && !approved)
             throw new ToolError(`A worker above the coordinator's mode needs the user's worker_start card; remove the allow rule or start it in ${cm}.`);
+          checkLive(signal);
           // No await from the checks to the reservation (or, for cwd, to the link): parallel calls see this worker.
           reserved.add(key);
-          if (side) return startRemote({ a, side, t, key, engine, agent, model, mode, note, cur, coordinator });
+          if (side) return startRemote({ a, side, t, key, engine, agent, model, mode, note, cur, signal });
           let s: Session | undefined;
           let branch: string | undefined;
           let cwd: string | undefined;
+          let failure: string | undefined;
+          // The worker with its first prompt: a new worktree goes again when this throws, so a call stopped before the prompt leaves nothing.
           const link = async (dir: string) => {
+            checkLive(signal);
             s = await deps.create(dir, { model, permissionMode: mode, effort: a.effort as SessionSettings["effort"] | undefined }, engine);
             try {
               deps.links.set(s.id, { coordinatorId: cur(), name: a.name, cwd: dir, port: deps.port(), ...(agent && { agent }), ...(a.keepOpen && { keepOpen: true as const }) });
@@ -1141,6 +1164,16 @@ export function createOrchestration(deps: OrchestrationDeps) {
             reserved.delete(key);
             reserved.delete(`${cur()}\0${a.name}`);
             cwd = dir;
+            const before = s.activity().progress;
+            try {
+              failure = matchAutoModeCommand(a.prompt) ? AGENT_COMMAND_REFUSAL : await promptLocal(s, a.prompt, signal);
+            } catch (e) {
+              if (signal?.aborted) await undoStopped(s);
+              failure = (e as Error).message;
+            } finally {
+              starting.delete(s.id);
+            }
+            if (!failure) armNoStart(s, before);
           };
           try {
             if (t.kind === "new") branch = (await deps.createWorktree(t.projectPath, { name: t.branch, branch: t.branch, base: t.base, onCreated: (r) => link(r.path) })).branch;
@@ -1153,14 +1186,7 @@ export function createOrchestration(deps: OrchestrationDeps) {
             reserved.delete(key);
             reserved.delete(`${cur()}\0${a.name}`);
           }
-          try {
-            const before = s!.activity().progress;
-            const err = matchAutoModeCommand(a.prompt) ? AGENT_COMMAND_REFUSAL : await deps.prompt(s!, a.prompt);
-            if (err) throw new ToolError(`Worker ${a.name} was created but its first prompt failed: ${err}`);
-            armNoStart(s!, before);
-          } finally {
-            starting.delete(s!.id);
-          }
+          if (failure) throw new ToolError(`Worker ${a.name} was created but its first prompt failed: ${failure}`);
           const daemonNote = deps.buildNote?.();
           const where = t.kind === "new" ? { project: t.project, worktree: basename(cwd!) } : { ...(t.entry && { project: t.entry.project }), ...(t.entry && !t.entry.main && { worktree: t.entry.worktree }) };
           return { name: a.name, sessionId: s!.id, engine, cwd, ...where, ...(branch && { branch }), ...(agent && { agent }), mode, ...(a.keepOpen && { keepOpen: true }), ...(note && { modeNote: note }), ...(daemonNote && { daemonNote }) };
@@ -1170,9 +1196,10 @@ export function createOrchestration(deps: OrchestrationDeps) {
         "worker_send",
         "Send text to a worker: steers its running turn, or starts a new turn when idle or closed.",
         { name, text: text("text") },
-        async (a) => {
+        async (a, { signal }) => {
           let coordinator = cur();
           const s = await worker(coordinator, a.name);
+          checkLive(signal);
           coordinator = cur(); // a /clear during the await moved the tree
           // No await from the cap check to the mark: parallel sends to closed workers see each other.
           const start = !s.live() && !starting.has(s.id);
@@ -1185,7 +1212,7 @@ export function createOrchestration(deps: OrchestrationDeps) {
           let err: string | undefined;
           const before = s.activity().progress;
           try {
-            err = matchAutoModeCommand(a.text) ? AGENT_COMMAND_REFUSAL : await promptTo(s, a.text);
+            err = matchAutoModeCommand(a.text) ? AGENT_COMMAND_REFUSAL : await promptTo(s, a.text, signal);
           } finally {
             if (start) starting.delete(s.id);
           }
@@ -1345,9 +1372,10 @@ export function createOrchestration(deps: OrchestrationDeps) {
         "worker_stop",
         "Interrupt a worker's running turn; its pending requests, escalated too, are cancelled.",
         { name },
-        async (a) => {
+        async (a, { signal }) => {
           const coordinator = cur();
           const s = await worker(coordinator, a.name);
+          checkLive(signal);
           quiet.add(s.id);
           try {
             await guard(() => s.interrupt());
@@ -1362,8 +1390,8 @@ export function createOrchestration(deps: OrchestrationDeps) {
         "worker_close",
         "Close a worker's CLI process (it stops counting toward the cap). Finished workers close by themselves unless kept open. Refused while an idle worker runs background work (a subagent or a shell command); a running worker is interrupted first, which also stops its background subagents.",
         { name },
-        async (a) => {
-          await closeWorker(cur(), a.name, true);
+        async (a, { signal }) => {
+          await closeWorker(cur(), a.name, true, signal);
           return { name: a.name, closed: true };
         },
       ),
@@ -1371,8 +1399,9 @@ export function createOrchestration(deps: OrchestrationDeps) {
         "worker_keep_open",
         "Keep a worker's CLI open after its turns (true), or let it close when a turn ends settled (false).",
         { name, keepOpen: z.boolean() },
-        async (a) => {
+        async (a, { signal }) => {
           const s = await worker(cur(), a.name);
+          checkLive(signal);
           if (isRemote(s)) await guard(() => deps.remote!.workers.call(s.side, { type: "worker.keepOpen", sessionId: s.id, keepOpen: a.keepOpen }));
           deps.links.set(s.id, { keepOpen: a.keepOpen || undefined }, ["keepOpen"]);
           return { name: a.name, keepOpen: a.keepOpen };
@@ -1382,8 +1411,8 @@ export function createOrchestration(deps: OrchestrationDeps) {
         "worker_remove",
         "Delete a worker's session and transcript for good; only when the user is done with it. A running or waiting worker is refused: worker_close it first.",
         { name },
-        async (a) => {
-          await removeWorker(cur(), a.name);
+        async (a, { signal }) => {
+          await removeWorker(cur(), a.name, signal);
           return { name: a.name, removed: true };
         },
       ),
@@ -1439,6 +1468,11 @@ export function createOrchestration(deps: OrchestrationDeps) {
     },
     /** The server of no session, for the names and descriptions of its tools (Codex is told them when a thread starts); undefined while orchestration is off. */
     definitions: () => (deps.settings().enabled ? createSdkMcpServer({ name: SERVER, version: "1.0.0", instructions: INSTRUCTIONS, tools: tools("") }).instance : undefined),
+    /** The tools of session `id` without a server (a Codex session), as `mcpServerFor`. */
+    toolsFor(id: string) {
+      const binding = bindings.get(id);
+      return binding && deps.settings().enabled ? tools(binding) : undefined;
+    },
     /** A new MCP server instance for session `id`'s OpenCode route (one per MCP client session), on the binding `mcpServers(id)` made; undefined while orchestration is off or no binding exists. */
     mcpServerFor(id: string) {
       const binding = bindings.get(id);

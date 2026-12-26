@@ -4,13 +4,14 @@ import { randomUUID } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { SdkMcpToolDefinition } from "@anthropic-ai/claude-agent-sdk";
 import type { PermissionMode } from "@claude-ui/protocol";
 import type { CodexMapper } from "./codex-parts.ts";
 import type { CodexServer } from "./codex-server.ts";
 import { toolVerdict, type ToolClass } from "./codex-modes.ts";
-import { DAEMON_SERVER } from "./daemon-mcp.ts";
+import { DAEMON_SERVER, STOPPED_CALL } from "./daemon-mcp.ts";
 import { mcpKeys } from "./opencode-shared.ts";
-import { MAX_WAIT_MS, READ_TOOLS } from "./orchestration.ts";
+import { READ_TOOLS } from "./orchestration.ts";
 import type { Session, SessionOpts } from "./session.ts";
 
 type Json = Record<string, any>;
@@ -22,12 +23,16 @@ const NAMESPACES = {
 } as const;
 export type ToolKey = (typeof NAMESPACES)[keyof typeof NAMESPACES]["key"];
 export type ToolServers = Partial<Record<ToolKey, McpServer>>;
+/** A session's tools of one group, called without MCP: that protocol drops the result of a call that was stopped. */
+export type ToolList = SdkMcpToolDefinition<any>[] | undefined;
 type ToolAnswer = { contentItems: { type: "inputText"; text: string }[]; success: boolean };
 
 /** The tools that change nothing beyond the caller's own workers. A tool that is not here is at least `act`. */
 const READ_CLASS = new Set([...READ_TOOLS, ...["terminal_list", "terminal_read"].map((t) => `mcp__${DAEMON_SERVER}__${t}`)]);
 
 const answer = (text: string, success = false): ToolAnswer => ({ contentItems: [{ type: "inputText", text }], success });
+/** How long a Stop waits for the calls that work: each says what it did before Codex ends the turn. */
+const SETTLE_MS = 1000;
 const isObject = (v: unknown): v is Json => !!v && typeof v === "object" && !Array.isArray(v);
 const keyOf = (namespace: unknown): ToolKey | undefined => (typeof namespace === "string" && Object.hasOwn(NAMESPACES, namespace) ? NAMESPACES[namespace as keyof typeof NAMESPACES].key : undefined);
 
@@ -72,14 +77,7 @@ export async function toolParams(server: CodexServer, cwd: string, opts: Session
   return { dynamicTools, developerInstructions: [config?.developer_instructions, ...instructions].filter(Boolean).join("\n\n") };
 }
 
-async function runTool(server: McpServer, name: string, args: Json, signal: AbortSignal): Promise<ToolAnswer> {
-  return linked(server, async (client) => {
-    const r = await client.callTool({ name, arguments: args }, undefined, { signal, timeout: MAX_WAIT_MS + 60_000 });
-    return answer((r.content as Json[]).map((c) => c.text ?? JSON.stringify(c)).join("\n"), !r.isError);
-  });
-}
-
-type Call = { id: string; key: ToolKey; tool: string; name: string; turn: string | undefined; abort: AbortController; card?: string; done: (a: ToolAnswer) => void };
+type Call = { id: string; key: ToolKey; tool: string; name: string; turn: string | undefined; abort: AbortController; card?: string; /** Set once the tool runs. */ work?: Promise<void>; /** Set once a Stop waits for `work`. */ ending?: Promise<void>; done: (a: ToolAnswer) => void };
 type Host = {
   session: Session;
   opts: SessionOpts;
@@ -92,7 +90,7 @@ type Host = {
   settled: () => void;
 };
 
-/** The calls of one session. A call that was refused, stopped or ended never runs later. */
+/** The calls of one session. A call that was refused, stopped or ended does not start later; one that works already says what it did. */
 export class ToolCalls {
   /** The servers of the running turn. */
   private keys = new Set<string>();
@@ -113,7 +111,9 @@ export class ToolCalls {
     if (threadId !== session.id) return refuse("A subagent cannot use the tools of claude-ui; let the main thread call them.");
     const key = keyOf(p.namespace);
     if (!key || typeof p.tool !== "string") return refuse("Unknown tool.");
-    if (!this.keys.has(key) || !opts.daemonTools?.server(session.id, key)) return refuse("These tools are turned off for this session.");
+    const tools = this.keys.has(key) && opts.daemonTools?.tools(session.id, key);
+    if (!tools || tools.length === 0) return refuse("These tools are turned off for this session.");
+    if (!tools.some((t) => t.name === p.tool)) return refuse("Unknown tool.");
     if (this.o.turnMode(p.turnId) === undefined || this.open.has(id)) return refuse("The turn of this call is over.");
     if (!isObject(p.arguments)) return refuse("Invalid input: the arguments must be an object.");
     const call: Call = {
@@ -128,21 +128,36 @@ export class ToolCalls {
     void this.judge(call, p.arguments).catch((err: Error) => call.done(answer(err.message)));
   }
 
-  /** Codex or a Stop ended the call: its card goes, its work is aborted. */
-  end(id: string) {
+  /** Codex or a Stop ended the call: its card goes, its work is aborted. The promise, for a call that works already: it was answered. */
+  end(id: string): Promise<void> | undefined {
     const call = this.open.get(id);
     if (!call) return;
-    call.done(answer("The call was stopped."));
     call.abort.abort();
+    if (call.work) return (call.ending ??= this.settle(call, call.work));
+    call.done(answer(STOPPED_CALL));
     if (call.card) this.o.session.cancel(call.card, "stopped");
   }
 
-  /** The turn stopped or ended. */
-  endAll() {
-    for (const id of [...this.open.keys()]) {
+  private async settle(call: Call, work: Promise<void>) {
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([work, new Promise((r) => (timer = setTimeout(r, SETTLE_MS)))]);
+    clearTimeout(timer);
+    if (this.open.get(call.id) === call) this.say(call, answer("The call was stopped while it worked. It may have taken effect: check it, for example with worker_list or terminal_list."));
+  }
+
+  /** The turn stopped or ended. The promise, when calls work already: all were answered. */
+  endAll(): Promise<unknown> | undefined {
+    const ending = [...this.open.keys()].flatMap((id) => {
       this.o.mapper.stop(id);
-      this.end(id);
-    }
+      return this.end(id) ?? [];
+    });
+    return ending.length ? Promise.all(ending) : undefined;
+  }
+
+  /** The answer of a call that was stopped, also on its card: Codex does not send it back. */
+  private say(call: Call, a: ToolAnswer) {
+    for (const part of this.o.mapper.answered(call.id, a.contentItems[0]!.text)) this.o.session.emit(part);
+    call.done(a);
   }
 
   /** By both modes as they are now; undefined: the call is over. Asked again after every wait. */
@@ -183,17 +198,32 @@ export class ToolCalls {
         if (r.kind === "deny") return this.deny(call, `The user refused this call.${r.message ? ` The user says: ${r.message}` : ""}`);
         if (r.kind !== "allow") return this.end(call.id);
         // After `onAllow`, which the session calls right after this: worker_start needs it. The input is the one of the card.
-        queueMicrotask(() => {
-          const last = this.verdict(call);
-          if (last && last !== "decline") void this.run(call, shown);
-        });
+        queueMicrotask(() => void this.allowed(call, shown).catch((err: Error) => call.done(answer(err.message))));
       },
     });
   }
 
-  private async run(call: Call, input: Json) {
-    const server = this.o.opts.daemonTools?.server(this.o.session.id, call.key);
-    if (!server) return call.done(answer("These tools are turned off for this session."));
-    call.done(await runTool(server, call.tool, input, call.abort.signal).catch((err: Error) => answer(err.message)));
+  private async allowed(call: Call, input: Json) {
+    const last = this.verdict(call);
+    if (last && last !== "decline") await this.run(call, input);
+  }
+
+  private run(call: Call, input: Json) {
+    return (call.work = this.work(call, input));
+  }
+
+  private async work(call: Call, input: Json) {
+    const { signal } = call.abort;
+    let a: ToolAnswer;
+    try {
+      const tool = this.o.opts.daemonTools?.tools(this.o.session.id, call.key)?.find((t) => t.name === call.tool);
+      if (!tool) return call.done(answer("These tools are turned off for this session."));
+      const r = await tool.handler(input, { signal });
+      a = answer((r.content as Json[]).map((c) => c.text ?? JSON.stringify(c)).join("\n"), !r.isError);
+    } catch (err) {
+      a = answer((err as Error).message);
+    }
+    if (!signal.aborted) return call.done(a);
+    this.say(call, a.success ? answer(`The call was stopped, but it had taken effect already. Its result:\n${a.contentItems[0]!.text}`, true) : a);
   }
 }

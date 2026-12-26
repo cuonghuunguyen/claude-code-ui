@@ -96,6 +96,8 @@ export class CodexMapper {
   private readonly retryRefused = new Set<string>();
   private readonly denials = new Map<string, ToolCall["denial"]>();
   private readonly stopping = new Set<string>();
+  /** Answers of stopped calls of daemon tools: Codex keeps none for a call that it interrupted. */
+  private readonly answers = new Map<string, string>();
   private readonly background = new Set<string>();
 
   event(method: string, p: Json): Part[] {
@@ -137,6 +139,17 @@ export class CodexMapper {
   /** The user or the mode refused a retry without sandbox: the call ran once, it is not denied. */
   ran(itemId: string) {
     this.retryRefused.add(itemId);
+  }
+
+  /** What a stopped call of a daemon tool did: it shows on its card, at once when the call ended before. */
+  answered(itemId: string, text: string): Part[] {
+    this.answers.set(itemId, text);
+    return this.running.has(itemId) ? [] : this.result(itemId);
+  }
+
+  private result(itemId: string): Part[] {
+    const output = this.answers.get(itemId);
+    return output === undefined || !this.calls.has(itemId) ? [] : [{ type: "tool_result", id: `${itemId}:result`, toolUseId: itemId, output, isError: false }];
   }
 
   /** Stop: a command that ends now was stopped, it did not fail. */
@@ -184,7 +197,7 @@ export class CodexMapper {
         if (item.source !== "userShell") out.push(...this.again(id));
       } else {
         this.running.delete(id);
-        out.push(...this.again(id).map((c): Part => (this.refused.has(id) ? c : ({ ...c, status: "stopped" }) as Part)));
+        out.push(...this.again(id).map((c): Part => (this.refused.has(id) ? c : ({ ...c, status: "stopped" }) as Part)), ...this.result(id));
       }
     }
     return out;
@@ -299,7 +312,7 @@ export class CodexMapper {
         calls = [{ id, tool: `mcp__${item.server}__${item.tool}`, input: item.arguments ?? {}, result: item.result ? (item.result.content ?? []).map((c: Json) => c.text ?? JSON.stringify(c)).join("\n") : failureOf(item) }];
         break;
       case "dynamicToolCall":
-        calls = [{ id, tool: toolName(item.namespace, item.tool), input: item.arguments ?? {}, result: (item.contentItems ?? []).map((c: Json) => c.text ?? JSON.stringify(c)).join("\n") }];
+        calls = [{ id, tool: toolName(item.namespace, item.tool), input: item.arguments ?? {}, result: this.answers.get(id) ?? (item.contentItems ?? []).map((c: Json) => c.text ?? JSON.stringify(c)).join("\n") }];
         break;
       case "webSearch":
         calls = [{ id, tool: "WebSearch", input: { query: item.query ?? "" }, result: "" }];
