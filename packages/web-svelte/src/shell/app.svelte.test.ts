@@ -1948,18 +1948,26 @@ const say = (seq: number, part: object) => act(async () => emit({ type: "event",
 
 afterEach(() => void delete (Range.prototype as { getBoundingClientRect?: unknown }).getBoundingClientRect);
 
+/** Selects the "Alpha beta" paragraph until the floating Quote button shows. The markdown renders late and a re-render drops the selection: select again only then, as each selection change restarts the button's delay. */
+const selectUntilQuoteButton = (paragraph: () => Element | null | undefined) =>
+  vi.waitFor(() => {
+    const p = paragraph()!;
+    expect(p?.textContent).toBe("Alpha beta");
+    const selection = document.getSelection()!;
+    if (selection.anchorNode !== p || selection.isCollapsed) {
+      selection.selectAllChildren(p);
+      document.dispatchEvent(new Event("selectionchange"));
+    }
+    const button = document.querySelector<HTMLElement>('[data-testid="quote-button"]');
+    expect(button).not.toBeNull();
+    return button!;
+  }, { timeout: 10_000 });
+
 it("Quote: selecting assistant text and clicking the floating Quote puts it in the prompt box as a blockquote, focused, caret at the end", async () => {
   Range.prototype.getBoundingClientRect = () => new DOMRect(100, 200, 80, 20);
   await say(1, { type: "assistant_text", id: "a1", text: "Alpha beta", streaming: false });
-  // The markdown renders in two steps: select in the final paragraph.
-  await act(async () => void (await new Promise((r) => setTimeout(r, 400))));
-  const p = el.querySelector('[data-testid="assistant-text"] p')!;
-  document.getSelection()!.selectAllChildren(p);
-  await act(async () => {
-    document.dispatchEvent(new Event("selectionchange"));
-    await new Promise((r) => setTimeout(r, 160));
-  });
-  document.querySelector<HTMLElement>('[data-testid="quote-button"]')!.click(); await settleDom();
+  const button = await selectUntilQuoteButton(() => el.querySelector('[data-testid="assistant-text"] p'));
+  button.click(); await settleDom();
   const box = el.querySelector("textarea")!;
   expect(box.value).toBe("> Alpha beta\n\n");
   expect(box.selectionStart).toBe(box.value.length);
@@ -5305,16 +5313,7 @@ describe("Aside overlay (GH-465)", () => {
     Range.prototype.getBoundingClientRect = () => new DOMRect(100, 200, 80, 20);
     await typeInto("/btw which file?");
     await emit({ type: "event", sessionId: AS, seq: 1, part: { type: "assistant_text", id: "a1", text: "Alpha beta", streaming: false } }); await settleDom();
-    // Markdown renders late and a re-render drops the selection: select again until the button shows.
-    for (let i = 0; i < 40 && !document.querySelector('[data-testid="quote-button"]'); i++) {
-      const p = popup()?.querySelector('[data-testid="assistant-text"] p');
-      if (p) document.getSelection()!.selectAllChildren(p);
-      await act(async () => {
-        document.dispatchEvent(new Event("selectionchange"));
-        await new Promise((r) => setTimeout(r, 160));
-      });
-    }
-    document.querySelector<HTMLElement>('[data-testid="quote-button"]')!.click(); await settleDom();
+    (await selectUntilQuoteButton(() => popup()?.querySelector('[data-testid="assistant-text"] p'))).click(); await settleDom();
     expect(popup()!.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')!.value).toBe("> Alpha beta\n\n");
     expect(el.querySelector<HTMLTextAreaElement>('[data-testid="session-area"] textarea[aria-label="Prompt"]')!.value).toBe("");
   });
@@ -6217,17 +6216,7 @@ describe("GH-401 docked session", () => {
     await remount();
     el.querySelector<HTMLElement>(`[data-docked-tab="${S3}"]`)!.click(); await settleDom();
     await emit({ type: "event", sessionId: S3, seq: 1, part: { type: "assistant_text", id: "a1", text: "Alpha beta", streaming: false } }); await settleDom();
-    // The timeline renders its markdown late (slower under load) and a re-render replaces the selected node, which drops the selection and the button
-    // with it: select again until the button shows (the button needs the selection to survive its 150 ms delay).
-    for (let i = 0; i < 40 && !document.querySelector('[data-testid="quote-button"]'); i++) {
-      const p = inDock('[data-testid="assistant-text"] p');
-      if (p) document.getSelection()!.selectAllChildren(p);
-      await act(async () => {
-        document.dispatchEvent(new Event("selectionchange"));
-        await new Promise((r) => setTimeout(r, 160));
-      });
-    }
-    document.querySelector<HTMLElement>('[data-testid="quote-button"]')!.click(); await settleDom();
+    (await selectUntilQuoteButton(() => inDock('[data-testid="assistant-text"] p'))).click(); await settleDom();
     expect((prompt(S3) as HTMLTextAreaElement).value).toBe("> Alpha beta\n\n");
     const main = el.querySelector<HTMLTextAreaElement>('[data-testid="session-area"] textarea[aria-label="Prompt"]')!;
     expect(main.value).toBe("");
@@ -6301,11 +6290,16 @@ describe("GH-401 docked session", () => {
       await openDockedFile();
       expect(document.querySelector("[data-testid=send-selection]")).toBeNull();
       await EditorView.findFromDOM(fileDlg()!.querySelector<HTMLElement>(".cm-editor")!)!.dispatch({ selection: { anchor: 0, head: 1 } }); await settleDom();
-      await ((await new Promise((r) => setTimeout(r, 200)))); await settleDom();
-      document.querySelector<HTMLElement>(`[data-testid=selection-menu-${id}]`)!.click(); await settleDom();
+      const item = await vi.waitFor(() => {
+        const shown = document.querySelector<HTMLElement>(`[data-testid=selection-menu-${id}]`);
+        expect(shown).not.toBeNull();
+        return shown!;
+      }, { timeout: 10_000 });
+      item.click(); await settleDom();
       expect((prompt(S3) as HTMLTextAreaElement).value).toContain(expected);
       expect(el.querySelector<HTMLTextAreaElement>('[data-testid="session-area"] textarea[aria-label="Prompt"]')!.value).toBe("");
-      expect(fileDlg()).toBeNull();
+      // The closing dialog stays in the DOM until its exit ends.
+      await vi.waitFor(() => expect(fileDlg()).toBeNull(), { timeout: 10_000 });
       await remount({ list: withOtherCwd });
     }
     coords.mockRestore();
