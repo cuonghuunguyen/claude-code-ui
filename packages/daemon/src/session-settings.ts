@@ -1,6 +1,6 @@
 // sessions.json: each session's model, permission mode and effort for a restore after a restart (docs/spec.md "Sessions").
 import { createJsonFile } from "./json-file.ts";
-import type { ContinuedLink, Part } from "@claude-ui/protocol";
+import type { ContinuedLink, Part, PermissionMode } from "@claude-ui/protocol";
 import type { SessionSettings } from "./session.ts";
 import type { QuestionClaim } from "./coordinator-question.ts";
 
@@ -28,6 +28,8 @@ export type Link = { coordinatorId?: string; name?: string; cwd?: string; port?:
   forkOf?: { sessionId: string; callId: string; prefix: number };
   /** OpenCode inline task (docs/spec.md "Inline tasks"): the OpenCode session that is the inline run of `callId` of session `sessionId`. The list hides it; it is deleted with its parent; its steps show under the call after a reload. */
   inlineOf?: { sessionId: string; callId: string; /** Call ids of the inline session the user denied (OpenCode stores them as aborted). */ denied?: string[] };
+  /** Codex: the subagent threads this session started → the modes whose policy each can have. One that is missing here is of another Codex. */
+  codexSubagents?: Record<string, PermissionMode[]>;
   /** Quick compact into a new session while a background task runs: archive this source session when its last background task ends (compact-archive.ts). Cleared by an archive op or a user prompt. */
   archiveWhenIdle?: true;
   /** GH-574: worker_start / worker_keep_open keepOpen: no auto-close after a turn. */

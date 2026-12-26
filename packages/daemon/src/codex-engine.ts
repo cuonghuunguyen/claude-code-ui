@@ -74,7 +74,15 @@ type Runner = {
  * A child thread: `turnId` while its turn runs. `modes`: those whose policy it can have. Codex keeps the one of the spawn for all its turns;
  * loaded again after it was `unloaded`, it can also have the one of that turn (multi-agent v1).
  */
-type Child = Runner & { turnId?: string; readonly modes: Set<PermissionMode>; unloaded?: true };
+type Child = Runner & {
+  turnId?: string;
+  readonly modes: Set<PermissionMode>;
+  unloaded?: true;
+  /** History of another Codex, or above such a one: never deleted, interrupted instead. */
+  foreign?: true;
+  /** The turn whose stop the user was told. */
+  told?: string;
+};
 
 /** The model and effort the user configured for `cwd`: read per turn, the user may edit `config.toml`. */
 async function defaults(server: CodexServer, cwd: string): Promise<{ model: string; effort: string | null }> {
@@ -100,6 +108,12 @@ export async function pages(server: CodexServer, method: string, params: Json, m
 
 /** The stored turns of a thread, oldest first. It loads nothing: another Codex keeps the thread. */
 export const readTurns = (server: CodexServer, threadId: string) => pages(server, "thread/turns/list", { threadId, itemsView: "full", sortDirection: "asc", limit: 50 });
+
+/** The saved children of a session that claude-ui started, with their modes: `Child.modes`. */
+export type ChildRecords = {
+  get(sessionId: string): Record<string, PermissionMode[]> | undefined;
+  set(sessionId: string, children: Record<string, PermissionMode[]>): void;
+};
 
 /** What Codex says about a session's thread while it is open. */
 export type ThreadChange = (id: string, change: { title?: string; archived?: boolean }) => void;
@@ -142,6 +156,7 @@ class CodexSession implements EngineSession, ThreadHandler {
     /** The stored turns of a restored session. */
     private readonly turns?: Json[],
     private readonly changed?: ThreadChange,
+    private readonly records?: ChildRecords,
   ) {
     this.loaded = !turns;
     this.model = opts.model ?? "default";
@@ -235,16 +250,34 @@ class CodexSession implements EngineSession, ThreadHandler {
     this.opts.onLiveChange?.(this.id);
   }
 
-  /**
-   * The stored subagents this object has no record of: of a run before a restart or a close, or of another Codex. Their mode is not known, so they
-   * count as the widest. A failure fails the prompt.
-   */
+  /** Every stored subagent, before the first turn. A failure fails the prompt. */
   private async learnChildren() {
-    for (const archived of [false, true])
-      for (const t of await pages(this.server, "thread/list", { ancestorThreadId: this.id, archived, sourceKinds: CHILD_KINDS, modelProviders: [], limit: 100 })) {
-        this.server.adopt(t.id, t.parentThreadId ?? this.id);
-        if (!this.children.has(t.id)) this.children.set(t.id, { mapper: new CodexMapper(), modes: new Set(["bypassPermissions"]), unloaded: true });
+    const rows: Json[] = [];
+    for (const archived of [false, true]) rows.push(...(await pages(this.server, "thread/list", { ancestorThreadId: this.id, archived, sourceKinds: CHILD_KINDS, modelProviders: [], limit: 100 })));
+    for (const t of rows) {
+      this.server.adopt(t.id, t.parentThreadId ?? this.id);
+      if (!this.children.has(t.id)) this.know(t.id, false);
+    }
+    // Codex deletes a thread with all that is below it.
+    const parents = new Map<string, string>(rows.map((t) => [t.id, t.parentThreadId]));
+    for (const t of rows) {
+      if (!this.children.get(t.id)?.foreign) continue;
+      for (let up = this.children.get(parents.get(t.id)!), id = t.id; up && !up.foreign; up = this.children.get(parents.get(id)!)) {
+        up.foreign = true;
+        id = parents.get(id)!;
       }
+    }
+  }
+
+  /**
+   * Adds a child. `started`: this session started it, for all stored ones are known. Else only the record proves that claude-ui did: without one it is
+   * of another Codex, and its mode, not known, counts as the widest.
+   */
+  private know(threadId: string, started: boolean): Child {
+    const saved = this.records?.get(this.id)?.[threadId];
+    const child: Child = { mapper: new CodexMapper(), modes: new Set(saved ?? (started ? [] : ["bypassPermissions"])), unloaded: true, ...(!saved && !started && { foreign: true }) };
+    this.children.set(threadId, child);
+    return child;
   }
 
   notify(method: string, p: Json, threadId: string) {
@@ -307,9 +340,9 @@ class CodexSession implements EngineSession, ThreadHandler {
   }
 
   private childNotify(threadId: string, method: string, p: Json) {
-    if (method === "thread/closed" || method === "thread/deleted") return this.forget(threadId);
+    if (method === "thread/deleted") return this.forget(threadId);
     // Codex unloads a finished child by itself (v2 keeps 3), and loads it when the model uses it again: it stays known.
-    if (method === "thread/status/changed" && p.status?.type === "notLoaded") return this.unloaded(threadId);
+    if (method === "thread/closed" || (method === "thread/status/changed" && p.status?.type === "notLoaded")) return this.unloaded(threadId);
     const working = this.working();
     const child = this.child(threadId);
     switch (method) {
@@ -337,6 +370,8 @@ class CodexSession implements EngineSession, ThreadHandler {
   private forget(threadId: string) {
     const working = this.working();
     this.children.delete(threadId);
+    const { [threadId]: gone, ...rest } = this.records?.get(this.id) ?? {};
+    if (gone) this.records!.set(this.id, rest);
     this.refresh(working);
   }
 
@@ -345,18 +380,19 @@ class CodexSession implements EngineSession, ThreadHandler {
     const child = this.children.get(threadId);
     if (!child) return;
     const working = this.working();
-    this.children.set(threadId, { mapper: new CodexMapper(), modes: child.modes, unloaded: true });
+    this.children.set(threadId, { mapper: new CodexMapper(), modes: child.modes, unloaded: true, ...(child.foreign && { foreign: true }) });
     this.refresh(working);
   }
 
   private child(threadId: string): Child {
-    // Before the stored children are read, one that is not known can be of any mode.
-    const mode = this.loaded ? (this.lastTurnMode ?? this.mode) : "bypassPermissions";
-    let child = this.children.get(threadId);
-    if (!child) this.children.set(threadId, (child = { mapper: new CodexMapper(), modes: new Set([mode]) }));
+    const child = this.children.get(threadId) ?? this.know(threadId, this.loaded);
     if (child.unloaded) {
       child.unloaded = undefined;
-      child.modes.add(mode);
+      const mode = this.lastTurnMode ?? this.mode;
+      if (!child.modes.has(mode)) {
+        child.modes.add(mode);
+        if (!child.foreign) this.records?.set(this.id, { ...this.records.get(this.id), [threadId]: [...child.modes] });
+      }
     }
     return child;
   }
@@ -421,15 +457,28 @@ class CodexSession implements EngineSession, ThreadHandler {
     return atMost(NARROW_WAIT_MS, this.narrowNext);
   }
 
+  /** Wider than the mode that holds. */
+  private widerMode = (mode: PermissionMode | undefined) => !!mode && isStricter(this.turn && !this.turn.bash ? this.turn.mode : this.mode, mode);
+  private wider = (child: Child) => [...child.modes].some(this.widerMode);
+
+  /** Ends what a child of another Codex runs. A very fast command can be over by then. */
+  private async stopForeign(threadId: string, child: Child) {
+    if (!child.turnId && !child.mapper.runningCommands().length) return;
+    if (!child.told || child.told !== child.turnId) this.notice(`narrow:${randomUUID()}`, "A subagent was stopped: its history is of another Codex, and it may have a wider permission mode than this session. Ask for a new subagent instead.");
+    child.told = child.turnId;
+    await this.stopChild(threadId, child);
+  }
+
   private async narrowNow() {
-    const wider = (mode: PermissionMode | undefined) => !!mode && isStricter(this.turn && !this.turn.bash ? this.turn.mode : this.mode, mode);
     const work: Promise<unknown>[] = [];
-    if (this.own.mapper.runningCommands().some((c) => wider(this.started.get(c.itemId)))) {
+    if (this.own.mapper.runningCommands().some((c) => this.widerMode(this.started.get(c.itemId)))) {
       this.notice(`narrow:${randomUUID()}`, "The background terminals of this session ran with a wider permission mode; they were ended.");
       work.push(this.cleanTerminals(this.id, this.own).catch((err: Error) => this.notice(`stop_failed:${randomUUID()}`, `Could not end the terminals in Codex: ${err.message}`)));
     }
-    const children = [...this.children].filter(([, child]) => [...child.modes].some(wider));
+    const wide = [...this.children].filter(([, child]) => this.wider(child));
+    const children = wide.filter(([, child]) => !child.foreign);
     work.push(
+      ...wide.filter(([, child]) => child.foreign).map(([threadId, child]) => this.stopForeign(threadId, child)),
       Promise.all(children.map(([threadId, child]) => this.deleteChild(threadId, child))).then((done) => {
         const n = done.filter(Boolean).length;
         if (n) this.notice(`narrow:${randomUUID()}`, `Codex deleted ${n} subagent${n === 1 ? "" : "s"} that ran, or may have run, with a wider permission mode, with ${n === 1 ? "its" : "their"} history. What this session shows stays.`);
@@ -806,13 +855,13 @@ class CodexSession implements EngineSession, ThreadHandler {
   compactInPlace = async () => gap(CODEX_SUPPORT, "quickCompactInPlace");
 }
 
-export const createCodexEngine = (server: CodexServer, changed?: ThreadChange): Engine => {
+export const createCodexEngine = (server: CodexServer, changed?: ThreadChange, records?: ChildRecords): Engine => {
   const engine: Engine = {
     name: "codex",
     support: CODEX_SUPPORT,
     capabilities: CODEX_CAPABILITIES,
     permissionModes: codexModes,
-    open: (session: Session, opts: SessionOpts, restored?: Restored) => new CodexSession(server, engine, session, opts, restored?.history as Json[] | undefined, changed),
+    open: (session: Session, opts: SessionOpts, restored?: Restored) => new CodexSession(server, engine, session, opts, restored?.history as Json[] | undefined, changed, records),
   };
   return engine;
 };

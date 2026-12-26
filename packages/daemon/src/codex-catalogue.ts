@@ -32,11 +32,15 @@ type Row = { id: string; cwd: string; title: string; updated: number; archived: 
 export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer, owns: (id: string) => boolean): EngineCatalogue {
   /** Each session this daemon listed, created or opened. */
   const meta = new Map<string, { cwd: string; title: string }>();
-  const engine = createCodexEngine(server, (id, { title }) => {
-    const m = meta.get(id);
-    if (m && title) meta.set(id, { ...m, title });
-    ctx.broadcast({ type: "sessions.changed" });
-  });
+  const engine = createCodexEngine(
+    server,
+    (id, { title }) => {
+      const m = meta.get(id);
+      if (m && title) meta.set(id, { ...m, title });
+      ctx.broadcast({ type: "sessions.changed" });
+    },
+    { get: (id) => ctx.settings.get(id)?.codexSubagents, set: (id, codexSubagents) => ctx.saveSettings(() => ctx.settings.set(id, { codexSubagents })) },
+  );
   /** Created here and in no list of Codex yet. */
   const fresh = new Set<string>();
   /** Codex takes a name or the archive for a thread without a turn, but never lists it. */

@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createCodexEngine } from "../src/codex-engine.ts";
 import { Session } from "../src/session.ts";
-import { alive, boot, script, until } from "./codex-boot.ts";
+import { alive, boot, script, THREAD, until } from "./codex-boot.ts";
 
 type Daemon = Awaited<ReturnType<typeof boot>>;
 const id7 = (n: number) => `01a2ae61-37c6-7953-82d1-${String(n).padStart(12, "0")}`;
@@ -177,36 +177,108 @@ describe("Codex stored sessions", () => {
 
 describe("the subagents of a stored Codex session", { tags: ["contract"] }, () => {
   const order = (d: Daemon) => d.log().filter((l) => l.done || ["turn/start", "thread/resume"].includes(l.msg?.method ?? "")).map((l) => l.done ?? l.msg!.method);
-
-  it.each(["default", "plan", "acceptEdits", "auto"])("%s: a subagent of unknown rights is deleted before the first turn", async (mode) => {
-    const d = await withThreads((d) => [cliThread(d), child(d)], { allowBypass: true });
+  const note = (method: string, params: object) => ({ notify: true as const, method, params });
+  const spawned = note("item/completed", { item: { type: "collabAgentToolCall", id: "spawn", tool: "spawnAgent", status: "completed", senderThreadId: THREAD, receiverThreadIds: [CHILD] } });
+  const childTurn = note("turn/started", { threadId: CHILD, turn: { id: "ct" } });
+  const childDone = note("turn/completed", { threadId: CHILD, turn: { id: "ct", status: "completed" } });
+  const saved = (d: Daemon) => JSON.parse(readFileSync(join(d.root, "sessions.json"), "utf8"));
+  const notices = (d: Daemon, id: string) => d.parts(id).filter((p) => p.type === "notice").map((p) => p.text);
+  const STOPPED = "A subagent was stopped: its history is of another Codex, and it may have a wider permission mode than this session. Ask for a new subagent instead.";
+  /** The CLI's session with a subagent, opened in `mode`; the first turn uses the subagent. */
+  const cli = async (mode: string, o: Parameters<typeof boot>[0] = {}) => {
+    const d = await withThreads((d) => [cliThread(d), child(d)], { allowBypass: true, script: script([childTurn]), ...o });
     writeFileSync(join(d.root, "sessions.json"), JSON.stringify({ [CLI]: { model: "default", permissionMode: mode, effort: "default" } }));
     await listed(d, CLI);
     await open(d, CLI);
-    // A listed or opened session takes nothing from Codex.
-    expect(d.sent("thread/delete")).toEqual([]);
-    await d.prompt(CLI);
-    await until(() => d.sent("turn/start").length === 1);
-    expect(order(d)).toEqual(["thread/resume", "thread/delete", "turn/start"]);
-    expect(d.sent("thread/delete")).toEqual([{ threadId: CHILD }]);
-    expect(d.parts(CLI).filter((p) => p.type === "notice").map((p) => p.text)).toEqual([expect.stringContaining("Codex deleted 1 subagent")]);
+    return d;
+  };
+  /** A session of claude-ui whose turn in `mode` started a subagent, after a restart of the daemon. */
+  const restarted = async (mode: string, extra: (d: Daemon, id: string) => object[] = () => []) => {
+    const a = await boot({ script: script([spawned, childTurn, childDone]), allowBypass: true });
+    const id = await a.session(mode);
+    await a.prompt(id);
+    await a.idle(id);
+    write(a, [...threads(a), child(a, id), ...extra(a, id)]);
+    a.close();
+    const d = await boot({ root: a.root, allowBypass: true });
+    await listed(d, id);
+    await open(d, id);
+    return { d, id };
+  };
+  const setMode = (d: Daemon, sessionId: string, mode: string) => d.request({ type: "session.setPermissionMode", sessionId, mode });
+
+  it("a CLI session that is listed, opened and read changes nothing in Codex", async () => {
+    const d = await cli("default");
+    await setMode(d, CLI, "plan");
+    await until(() => texts(d, CLI).length === 2);
+    const asked = new Set(d.log().map((l) => l.msg?.method).filter(Boolean));
+    for (const m of ["initialize", "initialized", "thread/list", "thread/read", "thread/turns/list"]) asked.delete(m);
+    expect([...asked]).toEqual([]);
   });
 
-  it("bypass keeps it; a stricter mode chosen later deletes it", async () => {
-    const d = await withThreads((d) => [cliThread(d), child(d)], { allowBypass: true });
-    writeFileSync(join(d.root, "sessions.json"), JSON.stringify({ [CLI]: { model: "default", permissionMode: "bypassPermissions", effort: "default" } }));
-    await listed(d, CLI);
-    await open(d, CLI);
+  it.each(["default", "plan", "dontAsk", "acceptEdits", "auto"])("%s: a subagent of the CLI is never deleted; one the model uses is interrupted, with the reason", async (mode) => {
+    const d = await cli(mode);
+    await d.prompt(CLI);
+    await until(() => d.sent("turn/interrupt").length > 0 && notices(d, CLI).length > 0);
+    await d.idle(CLI);
+    expect(d.sent("turn/interrupt")).toContainEqual({ threadId: CHILD, turnId: "ct" });
+    expect(notices(d, CLI)).toEqual([STOPPED]);
+    expect(d.sent("thread/delete")).toEqual([]);
+    expect(threads(d).map((t) => t.id)).toContain(CHILD);
+  });
+
+  it("bypass lets the model use a subagent of the CLI; a stricter mode stops it and keeps its history", async () => {
+    const d = await cli("bypassPermissions");
     await d.prompt(CLI);
     await d.idle(CLI);
+    expect(d.sent("turn/interrupt")).toEqual([]);
+    await setMode(d, CLI, "acceptEdits");
+    await until(() => notices(d, CLI).length > 0);
+    expect(notices(d, CLI)).toEqual([STOPPED]);
+    expect(d.sent("turn/interrupt")).toContainEqual({ threadId: CHILD, turnId: "ct" });
     expect(d.sent("thread/delete")).toEqual([]);
-    await d.request({ type: "session.setPermissionMode", sessionId: CLI, mode: "acceptEdits" });
+  });
+
+  it("a subagent of the CLI that Codex closed and loaded again is still not deleted", async () => {
+    const d = await cli("bypassPermissions", { script: script([childTurn, childDone, note("thread/closed", { threadId: CHILD }), childTurn, childDone]) });
+    await d.prompt(CLI);
+    await d.idle(CLI);
+    await setMode(d, CLI, "default");
+    expect(d.sent("thread/delete")).toEqual([]);
+  });
+
+  it("a wider subagent of claude-ui is deleted before the first turn after a restart; the record of it goes too", async () => {
+    const { d, id } = await restarted("bypassPermissions");
+    expect(saved(d)[id].codexSubagents).toEqual({ [CHILD]: ["bypassPermissions"] });
+    await setMode(d, id, "default");
+    // Not before the prompt: an opened session takes nothing from Codex.
+    expect(d.sent("thread/delete")).toEqual([]);
+    await d.prompt(id);
+    await until(() => d.sent("turn/start").length === 2);
+    expect(order(d).slice(-3)).toEqual(["thread/resume", "thread/delete", "turn/start"]);
     expect(d.sent("thread/delete")).toEqual([{ threadId: CHILD }]);
+    expect(notices(d, id)).toEqual([expect.stringContaining("Codex deleted 1 subagent")]);
+    expect(saved(d)[id].codexSubagents).toEqual({});
+  });
+
+  it("a subagent of claude-ui with the mode of the session stays after a restart", async () => {
+    const { d, id } = await restarted("acceptEdits");
+    await d.prompt(id);
+    await until(() => d.sent("turn/start").length === 2);
+    expect(d.sent("thread/list").some((p) => p.ancestorThreadId === id)).toBe(true);
+    expect(d.sent("thread/delete")).toEqual([]);
+  });
+
+  it("a wider subagent of claude-ui with a subagent of the CLI below it is not deleted: Codex would delete both", async () => {
+    const { d, id } = await restarted("bypassPermissions", (d) => [{ ...child(d, CHILD), id: id7(3) }]);
+    await setMode(d, id, "default");
+    await d.prompt(id);
+    await until(() => d.sent("turn/start").length === 2);
+    expect(d.sent("thread/delete")).toEqual([]);
   });
 
   it("a stopped app-server does not make a known subagent wider: one of the same mode stays", async () => {
-    const spawned = { notify: true as const, method: "item/completed", params: { item: { type: "collabAgentToolCall", id: "spawn", tool: "spawnAgent", status: "completed", senderThreadId: "00000000-0000-7000-8000-000000000001", receiverThreadIds: [CHILD] } } };
-    const d = await boot({ script: script([spawned, { notify: true, method: "turn/started", params: { threadId: CHILD, turn: { id: "ct" } } }, { notify: true, method: "turn/completed", params: { threadId: CHILD, turn: { id: "ct", status: "completed" } } }]), allowBypass: true });
+    const d = await boot({ script: script([spawned, childTurn, childDone]), allowBypass: true });
     const id = await d.session();
     await d.prompt(id);
     await d.idle(id);
@@ -243,13 +315,15 @@ describe("the subagents of a stored Codex session", { tags: ["contract"] }, () =
     expect(session.currentState()).toBe("idle");
   });
 
-  it("one that is heard of before they are read counts as the widest", async () => {
-    // The session was closed and opened again; its old subagent still talks on the same app-server.
+  it("one that is heard of before they are read is interrupted, not deleted", async () => {
+    // The session was closed and opened again; its old subagent still runs on the same app-server.
     const { calls, session, handler } = stub(() => Promise.resolve({ data: [] }));
-    handler().notify("turn/completed", { turn: { id: "t" } }, CHILD);
+    handler().notify("turn/started", { turn: { id: "t" } }, CHILD);
+    await tick();
+    expect(calls).toContain("turn/interrupt");
     session.prompt("a");
     await tick();
-    expect(calls.indexOf("thread/delete")).toBeGreaterThan(-1);
-    expect(calls.indexOf("thread/delete")).toBeLessThan(calls.indexOf("turn/start"));
+    expect(calls).toContain("turn/start");
+    expect(calls).not.toContain("thread/delete");
   });
 });
