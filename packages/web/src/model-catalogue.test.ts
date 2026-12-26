@@ -46,7 +46,18 @@ describe("model catalogue", () => {
     expect(c.list(b)).toHaveLength(0);
   });
 
-  it("an Engine without providers is never fetched", () => {
+  it("an Engine with its own list and no providers is fetched once (GH-1361)", async () => {
+    const fetch = vi.fn(async () => [model("mock-model")]);
+    const c = createModelCatalogue({ fetch });
+    const codex = { engine: "codex" as const, capabilities: { ...ALL_CAPABILITIES, modelList: "onDemand" as const }, cwd: "/a" };
+    c.load(codex);
+    c.load({ ...codex, cwd: "/b" });
+    await tick();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(c.list(codex).map((m) => m.value)).toEqual(["mock-model"]);
+  });
+
+  it("an Engine without either is never fetched", () => {
     const fetch = vi.fn();
     const c = createModelCatalogue({ fetch });
     c.load({ engine: "claude", capabilities: ALL_CAPABILITIES });

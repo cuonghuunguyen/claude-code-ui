@@ -25,7 +25,7 @@ afterEach(() => {
 
 const holder = $state.raw<{ view: SessionView | undefined }>({ view: undefined });
 
-async function render(v: SessionView | undefined, p: { output?: (id: string) => Promise<ShellOutputResult>; kill?: (id: string) => Promise<unknown>; stopRun?: (id: string) => Promise<unknown>; showRun?: (id: string) => void; engine?: "claude" | "opencode" } = {}) {
+async function render(v: SessionView | undefined, p: { output?: (id: string) => Promise<ShellOutputResult>; kill?: (id: string) => Promise<unknown>; stopRun?: (id: string) => Promise<unknown>; showRun?: (id: string) => void; engine?: "claude" | "opencode" | "codex" } = {}) {
   const output = p.output ?? (async () => ({ output: "", truncated: false }));
   const kill = p.kill ?? (async () => ({}));
   const state = $state({ view: v });
@@ -119,16 +119,17 @@ it("Kill asks first, then sends the call's toolUseId; a failed kill shows its er
   expect(q("shell-told")).toBeNull();
 });
 
-it("after a successful Kill the dialog says Claude will be told on the next message", async () => {
+it.each([[undefined, "Claude"], ["codex", "Codex"]] as const)("Kill says that the session's engine (%s) is told", async (engine, name) => {
   const kill = vi.fn(async () => ({}));
-  const { draw } = await render(view(bash("a", { command: "ping localhost" }, "running")), { kill });
+  const { draw } = await render(view(bash("a", { command: "ping localhost" }, "running")), { kill, engine });
   await click(q("shell-row"));
   await click(q("shell-kill"));
+  expect(q("shell-kill-dialog")?.textContent).toContain(`${name} gets notified.`);
   await click(q("shell-kill-confirm"));
   expect(kill).toHaveBeenCalledWith("a");
   expect(q("shell-told")).toBeNull();
   await draw(view(bash("a", { command: "ping localhost" }, "stopped")));
-  expect(trim(q("shell-told")?.textContent)).toBe("Claude will be told on your next message.");
+  expect(trim(q("shell-told")?.textContent)).toBe(`${name} will be told on your next message.`);
 });
 
 it("a finished shell has no Kill button; output not available shows an error", async () => {

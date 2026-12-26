@@ -1,0 +1,86 @@
+// @module-tag user-visible
+// Codex items as Parts (codex-parts.ts): the live events of the recordings and the same turns read back.
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import type { Part } from "@claude-ui/protocol";
+import { CodexMapper, commandText, toEdit } from "../src/codex-parts.ts";
+
+type Msg = { from: string; msg: { method?: string; params?: any } };
+const recording = (name: string): Msg[] => readFileSync(new URL(`./fixtures/codex/rec-${name}.jsonl`, import.meta.url), "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((l) => l.msg);
+const byId = (parts: Part[]) => new Map(parts.map((p) => [p.id, p]));
+
+describe("Codex parts", () => {
+  it.each(["shell", "edit", "deny", "mcp", "plan", "bg-shell"])("%s: the history gives the parts of the live run", (name) => {
+    const live = new CodexMapper();
+    const parts: Part[] = [];
+    const items: unknown[] = [];
+    for (const { from, msg } of recording(name)) {
+      if (from !== "server" || !msg.method || msg.params?.item === undefined) {
+        if (from === "server" && msg.method === "turn/completed") parts.push(...live.endTurn());
+        else if (from === "server" && msg.method) parts.push(...live.event(msg.method, msg.params));
+        continue;
+      }
+      if (msg.method === "item/completed") items.push(msg.params.item);
+      parts.push(...live.event(msg.method, msg.params));
+    }
+    const stored = new CodexMapper().history([{ id: "t", status: "completed", items }]);
+    const shown = byId(parts);
+    expect([...byId(stored).keys()].sort()).toEqual([...shown.keys()].sort());
+    for (const p of stored) expect(shown.get(p.id)).toMatchObject(p.type === "tool_call" ? { tool: p.tool, input: p.input, status: p.status } : p.type === "user_text" ? { text: p.text } : p);
+  });
+
+  it("unwraps the shell of a command and turns a diff into old and new text", () => {
+    expect(commandText({ command: "/bin/zsh -lc 'echo '\\''a'\\'''" })).toBe("echo 'a'");
+    expect(commandText({ command: `/bin/bash -lc "echo 'a' \\$x"` })).toBe("echo 'a' $x");
+    // Codex's `commandActions` shortens a command: never the text.
+    expect(commandText({ command: "/bin/zsh -lc 'cat a | tee b'", commandActions: [{ command: "cat a" }] } as never)).toBe("cat a | tee b");
+    expect(commandText({ command: "/bin/zsh -lc 'cd /tmp && cat a'", commandActions: [{ command: "cat a" }] } as never)).toBe("cd /tmp && cat a");
+    // Not exactly one quoted script of a shell: shown as it is.
+    for (const raw of ["/bin/zsh -lc 'a' 'b'", "/bin/zsh -lc 'a'; rm b", `/bin/zsh -lc "a $(b)"`, "write_stdin --session-id 1 'x'"]) expect(commandText({ command: raw })).toBe(raw);
+    // The diff of a moved file names the new path after the hunks.
+    expect(toEdit("@@ -1 +1 @@\n-a\n+b\n\n\nMoved to: /p/new")).toEqual({ old_string: "a", new_string: "b" });
+    expect(toEdit("--- a\n+++ b\n@@ -1,3 +1,3 @@\n same\n-old\n+new\n tail\n")).toEqual({ old_string: "same\nold\ntail", new_string: "same\nnew\ntail" });
+  });
+
+  it.each([{ type: "collabAgentToolCall", tool: "spawnAgent", prompt: "look" }, { type: "subAgentActivity", kind: "started" }])("a subagent's row has the name other engines give it: $type", (item) => {
+    const parts = new CodexMapper().history([{ id: "t", status: "completed", items: [{ id: "a", status: "completed", ...item }] }]);
+    const { type: _, ...input } = item;
+    expect(parts.find((p) => p.type === "tool_call")).toMatchObject({ tool: "Agent", input });
+  });
+
+  it("an added, deleted, updated and moved file each show as one call", () => {
+    const parts = new CodexMapper().history([
+      {
+        id: "t",
+        status: "completed",
+        items: [
+          {
+            type: "fileChange",
+            id: "f",
+            status: "completed",
+            changes: [
+              { path: "/p/a", kind: { type: "add" }, diff: "x\n" },
+              { path: "/p/b", kind: { type: "delete" }, diff: "y\n" },
+              { path: "/p/c", kind: { type: "update", move_path: "/p/d" }, diff: "@@ -1 +1 @@\n-1\n+2\n" },
+            ],
+          },
+        ],
+      },
+    ]);
+    expect(parts.filter((p) => p.type === "tool_call").map((p) => [p.id, p.tool, p.input])).toEqual([
+      ["f", "Write", { file_path: "/p/a", content: "x\n" }],
+      ["f:1", "Edit", { file_path: "/p/b", old_string: "y\n", new_string: "" }],
+      ["f:2", "Edit", { file_path: "/p/d", old_string: "1", new_string: "2" }],
+    ]);
+    expect(parts.filter((p) => p.type === "tool_result").map((p) => p.output)).toEqual(["File created successfully at: /p/a", "Deleted /p/b", "Moved /p/c to /p/d"]);
+  });
+
+  it("shows an item it does not know, and an interrupted turn", () => {
+    const parts = new CodexMapper().history([{ id: "t", status: "interrupted", items: [{ type: "somethingNew", id: "n", detail: 1 }] }]);
+    expect(parts).toEqual([
+      expect.objectContaining({ type: "tool_call", tool: "somethingNew", input: { detail: 1 }, status: "done" }),
+      expect.objectContaining({ type: "tool_result" }),
+      { type: "turn_interrupted", id: "interrupted:t" },
+    ]);
+  });
+});

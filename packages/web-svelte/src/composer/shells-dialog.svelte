@@ -3,6 +3,7 @@
   import ArrowLeftIcon from "@lucide/svelte/icons/arrow-left";
   import type { Engine, ShellOutputResult } from "@claude-ui/protocol";
   import { duration } from "@web/duration.ts";
+  import { ENGINE_NAME } from "@web/engine-name.ts";
   import { inlineTasksOf, isRunningShell, shellInput, shellsOf, shellStatus, type Shell } from "@web/shells.ts";
   import type { SessionView } from "@web/store.ts";
   import Banner from "@/components/app/config-dialog-banner.svelte";
@@ -18,7 +19,7 @@
   type Props = {
     open: boolean;
     view?: SessionView;
-    /** The session's engine: who is told of a stopped inline run. */
+    /** The session's engine: who is told of a stopped shell or inline run. */
     engine?: Engine;
     onClose: () => void;
     output: (toolUseId: string) => Promise<ShellOutputResult>;
@@ -38,7 +39,7 @@
   let confirm = $state(false);
   let killing = $state(false);
   let killError = $state<string>();
-  // The shells this dialog killed: the CLI starts no turn for a killed shell, Claude is told with the next message.
+  // The shells this dialog killed: the CLI starts no turn for a killed shell, the model is told with the next message.
   let told = $state<string[]>([]);
   const shells = $derived(view ? shellsOf(view) : []);
   const inline = $derived(view ? inlineTasksOf(view) : []);
@@ -129,7 +130,7 @@
       {shellStatus(call.status)}{#if call.exitCode !== undefined}{` · ${t("files.shell.exitCode", { code: call.exitCode })}`}{/if}{#if runTime(call, now)}{` · ${runTime(call, now)}`}{/if}
       {#if !running && told.includes(call.toolUseId)}
         <span data-testid="shell-told" class="block">
-          {t("files.shell.told")}
+          {t("files.shell.told", { engine: ENGINE_NAME[engine] })}
         </span>
       {/if}
     </div>
@@ -145,7 +146,7 @@
     <ConfirmDialog
       open={confirm}
       title={t("files.shell.killTitle")}
-      description={t("files.shell.killBody", { command: shellInput(call).command ?? "" })}
+      description={t("files.shell.killBody", { command: shellInput(call).command ?? "", engine: ENGINE_NAME[engine] })}
       confirm={t("files.shell.kill")}
       destructive
       testId="shell-kill"

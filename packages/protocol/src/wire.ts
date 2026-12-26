@@ -25,7 +25,7 @@ export const PERMISSION_MODES: PermissionMode[] = ["default", "acceptEdits", "pl
 /** The agent runtimes a session can run on (ADR 0012); the engine of a session follows its id (UUID version 4 = claude, `ses_` = opencode, UUID version 7 = codex). */
 export const ENGINES = ["claude", "opencode", "codex"] as const;
 export type Engine = (typeof ENGINES)[number];
-/** The Engines that can run a prompt nobody watches: workers, the Assistant's session_start, the commit message generator. Codex cannot run a prompt yet. */
+/** The Engines that can run a prompt nobody watches: workers, the Assistant's session_start, the commit message generator. Codex is not one of them yet. */
 export const WORKER_ENGINES = ["claude", "opencode"] as const satisfies readonly Engine[];
 /** The Engine of a session or draft that names none (an older daemon, a Claude-only request). */
 export const DEFAULT_ENGINE: Engine = "claude";
@@ -76,6 +76,8 @@ export type EngineCapabilities = {
   agents?: boolean;
   /** The Engine's models come from providers the user connects in Settings: the model list is fetched per Side when a session shows, dropped on a provider change, and the picker offers Connect. Absent = false. */
   providers?: boolean;
+  /** The model list is asked from the Engine when a session or draft of it shows (`providers` does so too). Absent = the list that comes with the connection. */
+  modelList?: "onDemand";
   /** What the config dialogs (MCP servers, skills, plugins) can do on this Engine. Absent = Claude's full set. */
   config?: ConfigCapabilities;
 };
