@@ -1,6 +1,6 @@
 # Engine OpenCode
 
-Một phiên có thể chạy trên [OpenCode](https://opencode.ai) thay cho Claude. Ô prompt, dòng thời gian, quyền, tua lại và phần còn lại của ứng dụng hoạt động như nhau.
+Một phiên có thể chạy trên [OpenCode](https://opencode.ai) thay cho Claude. Ô prompt, dòng thời gian, quyền, tua lại và phần còn lại của ứng dụng hoạt động như nhau. Engine thứ ba là [Codex](codex) (thử nghiệm).
 
 ![Tab phiên mới với engine OpenCode và bộ chọn model đang mở](/screenshots/opencode.png)
 

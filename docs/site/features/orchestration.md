@@ -61,6 +61,14 @@ Or use the Plugins dialog. The reviewer needs the `pr-review` skill; acceptance 
 
 </details>
 
+## Codex {#codex}
+
+With [Codex](codex) on (experimental), a Codex session can be a coordinator, and every coordinator can start a Codex worker (`worker_start` with `engine: "codex"`).
+
+- A Codex worker has no agent type and cannot run in **Don't ask**.
+- A Codex session gets the worker tools only when it is created with orchestration on.
+- Codex workers on a side are not possible yet.
+
 ## Good to know
 
 - A worker is a normal session. You can open it, type in it and answer its requests yourself. The first answer wins.

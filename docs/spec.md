@@ -310,7 +310,7 @@ Rules:
   - Errors: the Hub puts the name of the Side (the user's, else its label) before a `codex_*` or `engine_off` error of it, shortens it to 2,000 characters and does not send the user to the path setting, which is of the Hub's machine.
   - Model lists are per Side. Codex workers on a Side are refused (see Workers above).
   - Settings › Engines › Codex: with a Side that offers Codex, "Where" chooses the machine for the state, the account and (this computer only) the path; at first the machine of the shown project. While Codex is off at the Hub the list has only Sides that offer it. A connected Side without Codex is named below the list. Two machines with the same name show their own labels too. A chosen Side that drops stays chosen, with the text that it is not connected and without controls: nothing meant for it goes to another machine, and the code of a waiting sign-in shows again when it is back.
-- MCP servers and skills: see "Config dialogs". Plugins are not in claude-ui yet.
+- MCP servers, skills and plugins: see "Config dialogs".
 - Assistant: it starts and drives Codex sessions (`session_start {engine: "codex"}`, then the same tools as for the other engines; see "Assistant: drive"), and `setup_check` tells what Codex needs. It does not run on Codex: access to a Project is granted per engine and model provider ("Assistant: access"), and Codex has one login and no provider list to grant; and its tools rely on the approval cards of the Assistant's own MCP server, which Codex gets no address of.
 - Web: the Engine chip offers only the engines of the folder's daemon (no Codex for the Assistant); a stored choice of an engine that is not offered starts on an offered one.
 

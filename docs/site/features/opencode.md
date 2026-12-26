@@ -1,6 +1,6 @@
 # OpenCode engine
 
-A session can run on [OpenCode](https://opencode.ai) instead of Claude. The prompt box, timeline, permissions, Rewind and the rest of the app work the same way.
+A session can run on [OpenCode](https://opencode.ai) instead of Claude. The prompt box, timeline, permissions, Rewind and the rest of the app work the same way. A third engine is [Codex](codex) (experimental).
 
 ![The new-session tab with the OpenCode engine and its model picker open](/screenshots/opencode.png)
 

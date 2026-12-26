@@ -62,7 +62,7 @@ const SIDEBAR: [string, [string, string][]][] = [
   ["Many sessions", [["Projects & worktrees", "/features/projects"], ["Focus page", "/features/focus"], ["Notifications", "/features/notifications"], ["Orchestration (workers)", "/features/orchestration"], ["Assistant", "/features/assistant"]]],
   ["Workspace & layout", [["Sessions & tabs", "/features/sessions"], ["Panes & layout", "/features/panes"], ["Split view", "/features/split-view"], ["Context menus", "/features/context-menus"], ["Clean up", "/features/clean-up"], ["Command palette", "/features/palette"], ["Keep screen awake", "/features/keep-awake"]]],
   ["Code & git", [["Files", "/features/files"], ["Changes & diffs", "/features/changes"], ["Git operations", "/features/git"], ["Git graph", "/features/git-graph"], ["Terminal", "/features/terminal"]]],
-  ["Setup & access", [["Phone & remote access", "/features/remote-access"], ["WSL, Docker & SSH", "/features/wsl-docker"], ["MCP, skills & plugins", "/features/config-dialogs"], ["Addons", "/features/addons"], ["Addon parts", "/features/addon-parts"], ["OpenCode engine", "/features/opencode"], ["Inline visualizations", "/features/visualize"], ["Updates", "/features/updates"], ["Desktop app (experimental)", "/features/desktop"]]],
+  ["Setup & access", [["Phone & remote access", "/features/remote-access"], ["WSL, Docker & SSH", "/features/wsl-docker"], ["MCP, skills & plugins", "/features/config-dialogs"], ["Addons", "/features/addons"], ["Addon parts", "/features/addon-parts"], ["OpenCode engine", "/features/opencode"], ["Codex engine (experimental)", "/features/codex"], ["Inline visualizations", "/features/visualize"], ["Updates", "/features/updates"], ["Desktop app (experimental)", "/features/desktop"]]],
   ["Reference", [["Keyboard shortcuts", "/reference/shortcuts"], ["Settings", "/reference/settings"], ["CLI flags", "/reference/cli"], ["Troubleshooting & FAQ", "/reference/troubleshooting"], ["Privacy", "/reference/privacy"]]],
 ];
 const sidebar = (prefix: string, l: Labels): DefaultTheme.SidebarItem[] =>
@@ -115,6 +115,7 @@ const VI: Labels = {
   Addons: "Addon",
   "Addon parts": "Phần giao diện của addon",
   "OpenCode engine": "Engine OpenCode",
+  "Codex engine (experimental)": "Engine Codex (thử nghiệm)",
   "Inline visualizations": "Hình minh họa trong trò chuyện",
   Updates: "Cập nhật",
   "Desktop app (experimental)": "Ứng dụng desktop (thử nghiệm)",

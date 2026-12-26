@@ -10,8 +10,9 @@ import { scene as permissions } from "./scenes/permissions.ts";
 import { scene as settings } from "./scenes/settings.ts";
 import { scene as git } from "./scenes/git.ts";
 import { scene as opencode } from "./scenes/opencode.ts";
+import { scene as codex } from "./scenes/codex.ts";
 import { scene as discussion } from "./scenes/discussion.ts";
 
-export const SCENES: Record<string, Scene> = { permissions, focus, "new-session": newSession, files, terminal, sessions: sessionsScene, "group-menu": groupMenu, settings, git, opencode, discussion };
+export const SCENES: Record<string, Scene> = { permissions, focus, "new-session": newSession, files, terminal, sessions: sessionsScene, "group-menu": groupMenu, settings, git, opencode, codex, discussion };
 
 export { TIKTOK } from "./tiktok.ts";

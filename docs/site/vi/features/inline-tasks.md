@@ -2,7 +2,7 @@
 
 Tác vụ nội tuyến (inline task) là một công việc cỡ vừa mà Claude chạy ngay trong một lần gọi tool. Một model nhỏ với ngữ cảnh tối thiểu làm việc bằng các tool được cấp và chỉ trả về kết quả. Ngữ cảnh của phiên chỉ tăng thêm đúng phần kết quả, không tăng theo từng đầu ra trung gian.
 
-Tác vụ nội tuyến không phải là một phiên: nó không có mục trong danh sách phiên và không có transcript riêng. Nó hiện dưới dạng một thẻ ngay dưới lần gọi tool `inline_task`.
+Tác vụ nội tuyến không phải là một phiên: nó không có mục trong danh sách phiên và không có transcript riêng. Nó hiện dưới dạng một thẻ ngay dưới lần gọi tool `inline_task`. Tác vụ nội tuyến chạy được trong phiên Claude Code, OpenCode và [Codex](codex) (thử nghiệm).
 
 ## Khi nào dùng {#when-to-use}
 
@@ -62,6 +62,7 @@ Agent có thể chạy tác vụ nội tuyến ở nền (`run_in_background`), 
 - Trong phiên Claude, tác vụ chạy thường (không ở nền) đang chạy có thể chuyển sang nền: nút **Chạy ở nền** trên thẻ, hoặc Ctrl+Shift+B. Lần gọi trả về ngay và tác vụ chạy tiếp như tác vụ nền. Tác vụ chạy thường chạm mốc 10 phút cũng chuyển sang nền như vậy thay vì dừng; khi đó giới hạn tổng là 30 phút.
 - Giới hạn thời gian: 30 phút. Phiên được tính là đang làm việc khi tác vụ chạy, nên không bị đóng khi rảnh và bản cập nhật chờ tác vụ xong.
 - Phiên OpenCode (OpenCode 1 và 2) hỗ trợ chạy nền giống vậy. Khác biệt: thông báo kết quả đến model dưới dạng tin nhắn ẩn; sau khi đóng phiên hoặc `/clear`, lần khôi phục sau ghi "Daemon đã dừng khi tác vụ này đang chạy." thay cho nguyên nhân.
+- Phiên Codex cũng hỗ trợ chạy nền. Khác biệt: thông báo kết quả không hiện thành tin nhắn; đổi sang chế độ chặt hơn sẽ dừng tác vụ có `Bash`; phiên tạo trước bản cập nhật này không có `inline_task_output` và `inline_task_stop`.
 
 ## Tác vụ được dùng gì {#what-it-can-use}
 
@@ -94,6 +95,7 @@ Trong **Cài đặt › Phiên › Tính năng**:
 | Cho agent chạy tác vụ nội tuyến | Bật | Tắt: các lượt bắt đầu sau đó không có tool `inline_task` |
 | Model Claude | `haiku` | Model cho phiên Claude Code |
 | Model OpenCode | trống | `provider/model` cho phiên OpenCode. Trống: `small_model` của OpenCode, nếu không có thì model của phiên |
+| Model Codex | trống | Model cho phiên Codex. Trống: model của phiên. Dòng này hiện khi Codex đang bật |
 
 ## Cần biết {#good-to-know}
 
@@ -109,3 +111,12 @@ Tác vụ nội tuyến hoạt động trong phiên OpenCode, với các hạn c
 - Giới hạn lượt được áp dụng bằng cách dừng tác vụ sau lượt, không phải do model.
 - Nếu không ghép được lần gọi với lần gọi đang chạy, tác vụ vẫn chạy và trả kết quả, nhưng thẻ không có các bước.
 - Ở chế độ **Ask before edits**, tác vụ nội tuyến của phiên OpenCode 1 hỏi trước một bước `Bash` hoặc sửa tệp mà agent đã cấp, như chính phiên sẽ làm. Yêu cầu hiện trong phiên như mọi yêu cầu khác.
+
+## Phiên Codex {#codex-sessions}
+
+Trong phiên [Codex](codex) (thử nghiệm):
+
+- Tác vụ bắt đầu mới: không có lịch sử, `AGENTS.md`, skill, tìm kiếm web, app hay plugin.
+- Không có `Bash`, nó chạy trong sandbox không ghi được gì và không có mạng; thay đổi bằng `Write` và `Edit` đi qua chế độ quyền. Có `Bash`, nó theo quy tắc của chế độ như phiên, nên cũng sửa được tệp.
+- Tác vụ chạy thường chạm mốc 10 phút thì dừng.
+- Thẻ vẫn giữ các bước sau khi khởi động lại.

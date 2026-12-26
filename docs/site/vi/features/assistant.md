@@ -37,6 +37,10 @@
 - Assistant không bao giờ trả lời câu hỏi, duyệt kế hoạch hay yêu cầu quyền của một phiên. Các yêu cầu đó hiện trong cuộc trò chuyện Assistant, ở thanh **Waiting for you in watched sessions**, và bạn trả lời ở đó hoặc trong phiên.
 - Phần đầu Assistant hiện **Watching N**. Mở nó để xem các phiên được theo dõi và bấm **Unwatch**, hoặc **Unwatch all**. Trên phiên được theo dõi, chip **Watched** ở phần đầu và mục menu **Stop Assistant watch** làm điều tương tự.
 
+## Phiên Codex {#codex}
+
+Khi [Codex](codex) (thử nghiệm) đang bật, Assistant khởi động và điều khiển được phiên Codex, và bước kiểm tra thiết lập của nó báo khi Codex chưa cài, quá cũ hoặc chưa đăng nhập. Bản thân Assistant chỉ chạy trên Claude hoặc OpenCode.
+
 ## Cần biết {#good-to-know}
 
 - Assistant có thư mục riêng trong [thư mục cấu hình](../reference/cli#files) và chỉ đọc cài đặt, skill, plugin và máy chủ MCP cấp người dùng của Claude, không đọc `CLAUDE.md` của dự án.

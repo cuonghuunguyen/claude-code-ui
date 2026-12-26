@@ -61,6 +61,17 @@ claude-code-ui quay về phiên bản trước và thông báo điều đó. Xem
 
 Nó in ra thứ còn thiếu: Tailscale chưa cài hoặc chưa đăng nhập, MagicDNS hoặc chứng chỉ HTTPS đang tắt, máy chưa được duyệt, hoặc Funnel đang bật. Trên Linux không có quyền root, chạy `sudo tailscale set --operator=$USER` một lần. Trên Windows có WSL, chạy `--tailscale` trên Windows, không phải trong WSL.
 
+### Codex (thử nghiệm) {#codex}
+
+Xem [Engine Codex](../features/codex). Engine này chưa từng được kiểm tra với tài khoản Codex thật.
+
+- **Không thấy `codex`, hoặc quá cũ:** cài 0.179.0 trở lên bằng `npm install -g @openai/codex@latest`, hoặc đặt đường dẫn trong **Cài đặt › Engine › Codex (thử nghiệm)**.
+- **Codex chưa đăng nhập:** đăng nhập ở đó. Nội dung prompt vẫn còn trong ô prompt.
+- **Đã đăng nhập bằng Codex CLI nhưng claude-ui không thấy:** tắt rồi bật lại **Dùng Codex**.
+- **Phiên đang mở trong một Codex khác:** đóng phiên trong Codex kia rồi gửi lại.
+- **Không tắt được Codex:** một phiên Codex còn đang chạy hoặc đang chờ bạn trả lời, đang tải một plugin hoặc marketplace, hoặc đang viết nội dung commit. Dừng hoặc chờ xong.
+- **Phiên cũ không có công cụ worker, terminal hoặc fork:** tạo phiên mới.
+
 ## Hỏi đáp {#faq}
 
 ### Phiên có dừng khi tôi đóng trình duyệt không? {#do-sessions-stop-when-i-close-the-browser}

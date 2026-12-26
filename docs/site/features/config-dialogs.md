@@ -34,6 +34,14 @@ Lists every command and skill. Each skill has a **state**:
 - **Plugins** tab: installed and available plugins. Install, turn on or off, **Update plugin**, **Uninstall**.
 - **Marketplaces** tab: add or remove plugin catalogs, or refresh one.
 
+## Codex sessions {#codex-sessions}
+
+In a [Codex](codex) session (experimental), `/mcp`, `/skills` and `/plugins` open the same dialogs for Codex.
+
+- **MCP servers:** add (stdio or HTTP), turn on or off, reconnect, sign in, remove. claude-ui writes only your user `config.toml`. A server of the project's `.codex/config.toml` is shown but cannot be changed here. Sign-in works only in a browser on the computer of Codex, and there is no **Clear sign-in**. Opening the dialog starts your MCP programs, as Codex does.
+- **Skills:** on or off per skill. A skill goes into a prompt as `$name`.
+- **Plugins:** installed plugins (switch, **Uninstall**), plugins to install, marketplaces from GitHub, Git or a folder. Nothing is installed or updated without a click. The online catalogue of an account is not listed. There is no update of one plugin: updating a Git marketplace updates its installed plugins. Codex also updates its Git marketplaces by itself when it starts.
+
 ## Scopes
 
 Where a setting is saved:

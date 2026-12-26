@@ -31,10 +31,12 @@ Anthropic ships Claude Code as a CLI, IDE extensions, a desktop app and Claude C
 
 | Project | What it is | License | Package / command |
 | --- | --- | --- | --- |
-| **claude-code-ui** (this one) | Local daemon + web app; many sessions, phone, worktrees, orchestration, WSL and Docker sides | MIT | npm `claude-code-ui`, command `claude-ui` |
+| **claude-code-ui** (this one) | Local daemon + web app; many sessions, phone, worktrees, orchestration, WSL and Docker sides; also runs OpenCode and, experimentally, Codex | MIT | npm `claude-code-ui`, command `claude-ui` |
 | [CloudCLI](https://github.com/siteboon/claudecodeui) (also called "Claude Code UI", repo `claudecodeui`) | Web and mobile UI for Claude Code and other coding CLIs (OpenCode, Cursor CLI, Codex) | AGPL-3.0 | see its README |
 | [opcode](https://github.com/winfunc/opcode) (formerly Claudia) | Desktop GUI app and toolkit for Claude Code | AGPL-3.0 | desktop app |
 | [claude-code-webui](https://github.com/sugyan/claude-code-webui) | Web chat interface for the Claude CLI | MIT | see its README |
+
+Other UIs also run Codex. In claude-code-ui the [Codex engine](../features/codex) is experimental and has never been tested with a real Codex account.
 
 The names are close. If you read about "Claude Code UI" elsewhere, check the repository: this project is [cuonghuunguyen/claude-code-ui](https://github.com/cuonghuunguyen/claude-code-ui).
 

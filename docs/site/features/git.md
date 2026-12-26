@@ -25,6 +25,8 @@ In [Changes](changes), mode **Uncommitted**, a commit box sits above the file li
 
 **Settings › Files & Git › Commit message** picks the engine that writes the message: Claude (default, model `haiku`) or OpenCode (needs an OpenCode model). A Project can override the engine and both models in its Project settings; this works on Sides and worktrees too. OpenCode writes in a temporary session without tools; the session is deleted afterwards. If Claude is not logged in and an OpenCode model is set, OpenCode writes the message once and the box shows "Generated with OpenCode". With the engine OpenCode and no model, the commit box shows a hint with a link to the setting.
 
+The engine can also be [Codex](codex) (experimental), while Codex is on. It writes in one temporary thread without tools, MCP servers, skills or `AGENTS.md`, and sends the diff to OpenAI or the model provider of your Codex configuration. The box then says "Generated with Codex". When Codex fails, no other engine takes over, and Codex never takes over for another. For a project on a [side](wsl-docker), the Codex of that side writes the message, with its login. **Generate commit message** is refused when your computer and the side do not agree about Codex for the project, for example on an older side. This has never been checked with a real Codex account.
+
 ## Roll back changes
 
 **Rollback** puts files back to the last commit.

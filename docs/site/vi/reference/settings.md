@@ -185,6 +185,20 @@ Cho [engine OpenCode](../features/opencode).
 | Nhật ký quyết định chế độ tự động | Bật theo mặc định. Ghi mỗi quyết định của [chế độ tự động](../features/permissions#tune-opencode-auto-mode) trong phiên OpenCode và câu trả lời của bạn trên các thẻ của nó, cho `/auto-mode-eval` và `/auto-mode-improve`. Chỉ lưu trên máy này, trong thư mục `auto-mode-log` của thư mục cấu hình daemon. Có thể chứa lệnh và nội dung tệp từ các phiên của bạn. Tắt: không ghi thêm, các tệp cũ vẫn còn. |
 | Giới hạn dung lượng nhật ký (MB) | Từ 1 đến 1000, mặc định 20. Quá giới hạn, nhật ký mở tệp mới và giữ tệp trước đó. |
 
+### Codex (thử nghiệm) {#codex}
+
+Cho [engine Codex](../features/codex). Engine này chưa từng được kiểm tra với tài khoản Codex thật.
+
+| Cài đặt | Tác dụng |
+| --- | --- |
+| **Dùng Codex** | Bật engine ngay. Mặc định tắt. Khi tắt, các phiên Codex được ẩn và không có gì bị xóa. |
+| Đường dẫn `codex` | Nơi tìm `codex` (0.179.0 trở lên). Để trống: `codex` trong PATH. |
+| **Tài khoản** | Hiện đăng nhập của Codex, đăng nhập và đăng xuất ([Đăng nhập](../features/codex#sign-in)). claude-ui không giữ key hay thông tin đăng nhập. |
+
+Model của [inline task](../features/inline-tasks) trong phiên Codex là **Model Codex** ở **Cài đặt › Phiên › Tính năng**; dự án có thể đặt riêng. Nó cũng áp dụng trên [side](../features/wsl-docker) biết cài đặt này.
+
+Khi Codex đang bật, nó cũng là một **Engine viết nội dung commit** trong **Cài đặt › Tệp & Git**, với dòng riêng **Model Codex viết nội dung commit** (để trống: model mặc định của Codex). Xem [Engine viết nội dung commit](../features/git#commit-message-engine).
+
 ## Jira {#jira}
 
 Một kết nối Jira cho tab **Ticket** của [Tạo worktree](../features/projects#create-a-worktree). Mẫu tên nhánh và Bộ lọc ticket nằm trong khối **Nâng cao** đang thu gọn ở cuối.
@@ -217,7 +231,7 @@ Các cài đặt giống tiện ích mở rộng Git của VS Code, cùng tên v
 
 | Cài đặt | Chức năng |
 | --- | --- |
-| Engine viết nội dung commit | `claude` (mặc định) hoặc `opencode`: engine nào viết nội dung commit ([Engine viết nội dung commit](../features/git#commit-message-engine)). Dự án có thể ghi đè. |
+| Engine viết nội dung commit | `claude` (mặc định), `opencode` hoặc `codex` (khi Codex đang bật): engine nào viết nội dung commit ([Engine viết nội dung commit](../features/git#commit-message-engine)). Dự án có thể ghi đè. |
 | Model viết nội dung commit (Claude) | Model Claude dùng. Mặc định `haiku`. Để trống: dùng mặc định. |
 | Model viết nội dung commit (OpenCode) | Model OpenCode dùng, dạng `provider/model`. Cần cho engine `opencode`, và cho phương án dự phòng khi Claude chưa đăng nhập. |
 | Chỉ dẫn viết nội dung commit | Điều Claude được yêu cầu khi viết nội dung commit cho các tệp đã chọn ([Thao tác Git](../features/git#commit-message-instruction)). Để trống: dùng chỉ dẫn có sẵn. |

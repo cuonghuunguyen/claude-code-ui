@@ -2,7 +2,7 @@
 
 An inline task is a mid-size job that Claude runs inside one tool call. A small model with a minimized context does the work with the tools it is granted and returns only the result. Your session's context grows by the result, not by every intermediate output.
 
-An inline task is not a session: it has no entry in the session list and no transcript of its own. It appears as a card under the `inline_task` tool call.
+An inline task is not a session: it has no entry in the session list and no transcript of its own. It appears as a card under the `inline_task` tool call. Inline tasks work in Claude Code, OpenCode and [Codex](codex) (experimental) sessions.
 
 ## When to use it
 
@@ -60,6 +60,7 @@ The agent can start an inline task in the background (`run_in_background`), for 
 - In a Claude session, a running foreground task can be moved to the background: the **Run in background** button on its card, or Ctrl+Shift+B. The call returns at once and the task goes on as a background task. A foreground task that reaches 10 minutes moves the same way instead of stopping; its total limit is then 30 minutes.
 - Time limit: 30 minutes. The session counts as working while the task runs, so it is not closed when idle and an update waits for it.
 - OpenCode sessions (OpenCode 1 and 2) support background runs the same way. Differences: the result notice reaches the model as a hidden message; after a close or `/clear`, a later restore says "The daemon stopped while this ran." instead of the cause.
+- Codex sessions support background runs too. Differences: the result notice is not shown as a message; a change to a stricter mode stops a task that has `Bash`; a session created before this update has no `inline_task_output` and `inline_task_stop`.
 
 ## What the task can use
 
@@ -92,6 +93,7 @@ In **Settings › Sessions › Features**:
 | Let the agent run inline tasks | On | Off: turns that start later have no `inline_task` tool |
 | Claude model | `haiku` | Model for Claude Code sessions |
 | OpenCode model | empty | `provider/model` for OpenCode sessions. Empty: OpenCode's `small_model`, else the session's model |
+| Codex model | empty | Model for Codex sessions. Empty: the session's model. The row shows while Codex is on |
 
 ## Good to know
 
@@ -107,3 +109,12 @@ Inline tasks work in OpenCode sessions with these gaps:
 - The turn limit is enforced after the turn by stopping the task, not by the model.
 - If the call cannot be matched to the running call, the task still runs and returns its result, but the card has no steps.
 - In **Ask before edits**, an inline task of an OpenCode 1 session asks before a `Bash` or edit step the agent granted, as the session itself would. The request shows in the session like any other.
+
+## Codex sessions {#codex-sessions}
+
+In a [Codex](codex) session (experimental):
+
+- The task starts fresh: no history, no `AGENTS.md`, no skills, no web search, no apps or plugins.
+- Without `Bash` it runs in a sandbox that writes nothing and has no network; `Write` and `Edit` changes go through the permission mode. With `Bash` it has the rules of the mode, as the session, so it can also change files.
+- A foreground task that reaches 10 minutes stops.
+- The card keeps its steps after a restart.

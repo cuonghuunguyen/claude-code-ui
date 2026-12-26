@@ -60,6 +60,14 @@ Hoặc dùng hộp thoại Plugin. Reviewer cần skill `pr-review`; nghiệm th
 
 </details>
 
+## Codex {#codex}
+
+Khi [Codex](codex) đang bật (thử nghiệm), một phiên Codex làm coordinator được, và mọi coordinator đều khởi động được worker Codex (`worker_start` với `engine: "codex"`).
+
+- Worker Codex không có loại agent và không chạy được ở chế độ **Không hỏi**.
+- Phiên Codex chỉ có các công cụ worker khi được tạo lúc điều phối đang bật.
+- Chưa tạo được worker Codex trên side.
+
 ## Cần biết {#good-to-know}
 
 - Worker là một phiên bình thường. Bạn có thể mở nó, nhập vào đó và tự trả lời các yêu cầu của nó. Câu trả lời đầu tiên được chấp nhận.

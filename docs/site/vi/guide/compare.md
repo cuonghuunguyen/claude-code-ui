@@ -31,10 +31,12 @@ Anthropic phát hành Claude Code dưới dạng CLI, extension cho IDE, ứng d
 
 | Dự án | Là gì | Giấy phép | Gói / lệnh |
 | --- | --- | --- | --- |
-| **claude-code-ui** (dự án này) | Daemon cục bộ + ứng dụng web; nhiều phiên, điện thoại, worktree, điều phối, môi trường WSL và Docker | MIT | npm `claude-code-ui`, lệnh `claude-ui` |
+| **claude-code-ui** (dự án này) | Daemon cục bộ + ứng dụng web; nhiều phiên, điện thoại, worktree, điều phối, môi trường WSL và Docker; còn chạy OpenCode và, ở mức thử nghiệm, Codex | MIT | npm `claude-code-ui`, lệnh `claude-ui` |
 | [CloudCLI](https://github.com/siteboon/claudecodeui) (còn gọi là "Claude Code UI", repo `claudecodeui`) | Giao diện web và di động cho Claude Code và các CLI lập trình khác (OpenCode, Cursor CLI, Codex) | AGPL-3.0 | xem README của dự án |
 | [opcode](https://github.com/winfunc/opcode) (trước đây là Claudia) | Ứng dụng desktop và bộ công cụ cho Claude Code | AGPL-3.0 | ứng dụng desktop |
 | [claude-code-webui](https://github.com/sugyan/claude-code-webui) | Giao diện chat trên web cho Claude CLI | MIT | xem README của dự án |
+
+Các giao diện khác cũng chạy Codex. Trong claude-code-ui, [engine Codex](../features/codex) đang thử nghiệm và chưa từng được kiểm tra với tài khoản Codex thật.
 
 Các tên rất giống nhau. Nếu bạn đọc về "Claude Code UI" ở đâu đó, hãy kiểm tra repository: dự án này là [cuonghuunguyen/claude-code-ui](https://github.com/cuonghuunguyen/claude-code-ui).
 

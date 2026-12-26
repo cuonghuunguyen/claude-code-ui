@@ -11,7 +11,7 @@ Trả lời ngắn cho những câu hỏi hay gặp nhất về claude-code-ui. 
 
 ### Có giao diện web hay GUI nào cho Claude Code không? {#is-there-a-web-ui-or-gui-for-claude-code}
 
-Có. claude-code-ui là giao diện web miễn phí, mã nguồn mở (MIT) cho Claude Code. Chạy `npm install -g claude-code-ui`, khởi động `claude-ui`, mở đường link nó in ra, và bạn dùng Claude Code ngay trong trình duyệt: phiên trong các tab, yêu cầu cấp quyền thành nút bấm, cây tệp, diff, đồ thị git và terminal cạnh khung chat. Mọi thứ chạy trên máy của bạn. Đây là dự án không chính thức, không liên kết với Anthropic.
+Có. claude-code-ui là giao diện web miễn phí, mã nguồn mở (MIT) cho Claude Code. Chạy `npm install -g claude-code-ui`, khởi động `claude-ui`, mở đường link nó in ra, và bạn dùng Claude Code ngay trong trình duyệt: phiên trong các tab, yêu cầu cấp quyền thành nút bấm, cây tệp, diff, đồ thị git và terminal cạnh khung chat. Mọi thứ chạy trên máy của bạn. Một phiên cũng có thể chạy trên [OpenCode](../features/opencode) hoặc, ở mức thử nghiệm, trên [Codex](../features/codex) (chưa từng kiểm tra với tài khoản Codex thật). Đây là dự án không chính thức, không liên kết với Anthropic.
 
 ### claude-code-ui chính xác là gì? {#what-exactly-is-claude-code-ui}
 
@@ -69,7 +69,7 @@ Có. Nó hoạt động như Claude Code: cùng yêu cầu cấp quyền và ch�
 
 ### Mã của tôi có đi qua máy chủ bên thứ ba không? {#does-my-code-go-through-a-third-party-server}
 
-Không. claude-code-ui không có máy chủ, tài khoản hay telemetry. Prompt của bạn gửi tới Anthropic, giống như với CLI `claude`. Lời gọi duy nhất khác là kiểm tra phiên bản trên npm, tắt được bằng `--no-update-check`. Xem [Quyền riêng tư](../reference/privacy).
+Không. claude-code-ui không có máy chủ, tài khoản hay telemetry. Prompt của bạn gửi tới Anthropic, giống như với CLI `claude`. Phiên dùng engine khác gửi prompt tới nhà cung cấp model của engine đó (OpenAI với [Codex](../features/codex), thử nghiệm). Lời gọi duy nhất khác là kiểm tra phiên bản trên npm, tắt được bằng `--no-update-check`. Xem [Quyền riêng tư](../reference/privacy).
 
 ### Mở nó ra mạng có an toàn không? {#is-it-safe-to-expose-it-on-the-network}
 

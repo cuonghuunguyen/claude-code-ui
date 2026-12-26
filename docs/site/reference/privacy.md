@@ -14,6 +14,7 @@
 | What | Where to | Why |
 | --- | --- | --- |
 | Your prompts and code context | Anthropic | That is how Claude works, same as the `claude` CLI |
+| Prompts and code context of a [Codex](../features/codex) session, and the diff of a commit message written by Codex (experimental) | OpenAI, or the model provider of your Codex configuration | That is how Codex works, same as the `codex` CLI. |
 | "What is the latest version?" | npm (`registry.npmjs.org`) | The [update check](../features/updates). Nothing about you is sent. Off with `--no-update-check`. |
 | Push notifications | Your browser's push service (Google, Apple, Mozilla) | Only if you turn push on. End-to-end encrypted: the push service cannot read them. |
 
@@ -34,5 +35,7 @@
 ## Login
 
 claude-code-ui uses your Claude subscription login (`claude login`), not an API key. It is a personal tool: one user, on their own machine, with their own subscription.
+
+The [Codex engine](../features/codex) (experimental) has its own login, ChatGPT or an API key. Codex stores it in its `CODEX_HOME`; claude-ui keeps no key and no login. It has never been tested with a real Codex account.
 
 Design decisions: [docs/adr](https://github.com/cuonghuunguyen/claude-code-ui/tree/main/docs/adr).
