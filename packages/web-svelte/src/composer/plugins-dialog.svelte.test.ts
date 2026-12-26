@@ -565,6 +565,18 @@ it("with Codex flags a marketplace says that its update changes the plugins; one
   expect(all("marketplace-remove-confirm")).toHaveLength(1);
 });
 
+it.each([
+  [["a@acme", "b@acme"], "Remove acme? These plugins are uninstalled: a@acme, b@acme."],
+  [["a", "b", "c", "d", "e", "f", "g"], "Remove acme? These plugins are uninstalled: a, b, c, d, e and 2 more."],
+  [[], "Remove acme? No plugin is uninstalled."],
+  [undefined, "Remove acme? Its plugins are uninstalled."],
+])("the question before a marketplace is removed names the plugins that go: %j", async (uninstalls, question) => {
+  await codex({ "plugins.list": () => ({ installed: [], available: [], marketplaces: [{ name: "acme", source: "git", url: "https://git.example.com/acme.git", official: false, ...(uninstalls && { uninstalls }) }] }) });
+  await click(q("plugins-tab-marketplaces"));
+  await click(q("marketplace-row")!.querySelector('[aria-label="Remove marketplace"]'));
+  expect(trim(q("marketplace-remove-confirm")!.querySelector("span")!.textContent)).toBe(question);
+});
+
 it("with Codex flags a refused install brings its reason into view", async () => {
   const inView = vi.fn(function (this: HTMLElement) { return trim(this.textContent); });
   HTMLElement.prototype.scrollIntoView = inView as never;

@@ -1605,6 +1605,8 @@ export type MarketplaceInfo = { name: string; source: string; repo?: string; url
   removeGap?: string;
   /** false: it has nothing to refresh. */
   updatable?: false;
+  /** The ids of the installed plugins that its removal uninstalls. Absent: not known. */
+  uninstalls?: string[];
 };
 /** `errors`: marketplaces that could not be read. `off`: the Engine loads no plugin; the text says why. */
 export type PluginsListResult = { installed: InstalledPlugin[]; available: AvailablePlugin[]; marketplaces: MarketplaceInfo[]; errors?: { path: string; message: string }[]; off?: string };

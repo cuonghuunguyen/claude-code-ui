@@ -104,6 +104,13 @@
   const typed = $derived(!!gaps.pluginCatalog);
   const scopes = $derived(config ? INSTALL_SCOPES.filter((s) => config.pluginRemoveScopes?.includes(s.scope)) : INSTALL_SCOPES);
   const marketKey = (m: MarketplaceInfo) => `${m.name}\0${m.path ?? ""}`;
+  /** Names the plugins that go, at most five. */
+  const removeQuestion = ({ name, uninstalls }: MarketplaceInfo) => {
+    if (!uninstalls) return t("session.pluginsDialog.removeConfirm", { name });
+    if (!uninstalls.length) return t("session.pluginsDialog.removeNone", { name });
+    const plugins = uninstalls.slice(0, 5).join(", ");
+    return uninstalls.length > 5 ? t("session.pluginsDialog.removeMany", { name, plugins, count: uninstalls.length - 5 }) : t("session.pluginsDialog.removeNamed", { name, plugins });
+  };
   /** Rows of the available list of an Engine with its own dialog: a marketplace can have thousands, and the search finds the others. */
   const ROWS_MAX = 200;
 
@@ -458,7 +465,7 @@
                 {#if !gaps.pluginStatus}<span aria-hidden="true" class={cn("size-2 shrink-0 rounded-full", p.enabled ? "bg-success" : "bg-faint/50")} data-testid="plugin-dot"></span>{/if}
                 <span class="min-w-0 [overflow-wrap:anywhere]">{p.id}</span>
               </div>
-              {#if p.description}<p class="text-muted-foreground text-xs leading-4">{p.description}</p>{/if}
+              {#if p.description}<p class="text-muted-foreground text-xs leading-4 [overflow-wrap:anywhere]">{p.description}</p>{/if}
               {#if p.mcpServers?.length}
                 <div class="flex flex-wrap gap-1">
                   {#each p.mcpServers as s (s)}
@@ -520,9 +527,9 @@
                 <span class="min-w-0 font-medium text-[13px] [overflow-wrap:anywhere]">{p.name}</span>
                 {#if p.installCount > 0}<span class="text-muted-foreground text-xs">{t("session.pluginsDialog.installs", { n: (loc.locale, formatInstalls(p.installCount)) })}</span>{/if}
               </div>
-              {#if p.description}<p class="text-muted-foreground text-xs leading-4">{p.description}</p>{/if}
+              {#if p.description}<p class="text-muted-foreground text-xs leading-4 [overflow-wrap:anywhere]">{p.description}</p>{/if}
               <p class={cn("flex items-center gap-1 text-muted-foreground text-xs", p.marketplaceSource && "flex-wrap gap-y-0")}>
-                {t("session.pluginsDialog.from", { name: p.marketplaceName })}{#if p.marketplaceSource}<span class="min-w-0 break-all" data-testid="plugin-marketplace">({p.marketplaceSource})</span>{/if}
+                <span class="min-w-0 [overflow-wrap:anywhere]">{t("session.pluginsDialog.from", { name: p.marketplaceName })}</span>{#if p.marketplaceSource}<span class="min-w-0 break-all" data-testid="plugin-marketplace">({p.marketplaceSource})</span>{/if}
                 {#if p.official}<Official />{/if}
               </p>
               {#if p.sourceUrl || p.source}
@@ -613,7 +620,7 @@
           <li class="flex min-h-11 flex-wrap items-center gap-3 rounded-md px-3 py-2 hover:bg-secondary/50" data-testid="marketplace-row">
             <div class="flex min-w-0 flex-1 flex-col gap-0.5">
               <span class="flex items-center gap-1 font-medium text-[13px]">
-                {m.name}
+                <span class="min-w-0 [overflow-wrap:anywhere]">{m.name}</span>
                 {#if m.official}<Official />{/if}
               </span>
               <span class="min-w-0 break-all text-muted-foreground text-xs">
@@ -640,7 +647,7 @@
             <!-- Removing a marketplace uninstalls its plugins, so it asks first. -->
             {#if confirmRemove === m.name && !m.removeGap}
               <div class="flex w-full flex-wrap items-center gap-2" data-testid="marketplace-remove-confirm">
-                <span class="text-sm">{t("session.pluginsDialog.removeConfirm", { name: m.name })}</span>
+                <span class="min-w-0 text-sm [overflow-wrap:anywhere]">{(loc.locale, removeQuestion(m))}</span>
                 <Button variant="destructive" class="max-md:h-11" {@attach focusOnMount} onclick={() => void removeMarketplace(m.name)}>
                   {t("session.pluginsDialog.remove")}
                 </Button>

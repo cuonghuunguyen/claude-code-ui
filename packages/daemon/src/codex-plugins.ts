@@ -146,6 +146,13 @@ export function createCodexPlugins({ server, call, configured, write, changed, h
     return { markets, byId, errors: (r?.marketplaceLoadErrors ?? []) as Json[] };
   }
 
+  /**
+   * The plugins that go with a marketplace of the user. Only those that Codex lists for it: one that it does not list can be of a marketplace of the same name in another project.
+   * That one stays in the list, where the user can uninstall it.
+   */
+  const goesWith = (name: string, now: Configured, { byId }: Pick<Awaited<ReturnType<typeof installedNow>>, "byId">) =>
+    Object.keys(now.ownPlugins).filter((id) => marketplaceOf(id) === name && byId.has(id) && !!marketOf(name, byId.get(id)!.market.path, now).configured);
+
   async function list(cwd: string, available: boolean): Promise<PluginsListResult> {
     const now = await configured(cwd);
     const marketplaces: MarketplaceInfo[] = Object.entries(now.marketplaces).map(([name, m]) => {
@@ -154,6 +161,7 @@ export function createCodexPlugins({ server, call, configured, write, changed, h
     });
     if (now.pluginsOff) return { installed: [], available: [], marketplaces, off: OFF };
     const here = await installedNow(cwd);
+    for (const m of marketplaces) m.uninstalls = goesWith(m.name, now, here);
     // Only what is on this computer: the online catalogue needs an account and the network.
     const all = available ? await call("plugin/list", { cwds: [cwd], marketplaceKinds: ["local"] }) : undefined;
     const markets = (all?.marketplaces ?? here.markets) as Json[];
@@ -297,12 +305,10 @@ export function createCodexPlugins({ server, call, configured, write, changed, h
   async function removeMarketplace(cwd: string, name: string): Promise<PluginWriteResult> {
     const now = await configured(cwd);
     entryOf(now, name);
-    const { byId } = now.pluginsOff ? { byId: new Map<string, { market: Json }>() } : await installedNow(cwd);
-    // Codex keeps running a plugin whose marketplace is gone, and no longer lists it: the plugins go first. Only those that Codex lists for this marketplace: one that it does not list
-    // can be of a marketplace of the same name in another project. It stays in the list, where the user can uninstall it.
-    const named = Object.keys(now.ownPlugins).filter((id) => marketplaceOf(id) === name);
-    const own = named.filter((id) => byId.has(id) && marketOf(name, byId.get(id)!.market.path, now).configured);
-    const kept = named.filter((id) => !own.includes(id));
+    const here = now.pluginsOff ? { byId: new Map() } : await installedNow(cwd);
+    // Codex keeps running a plugin whose marketplace is gone, and no longer lists it: the plugins go first.
+    const own = goesWith(name, now, here);
+    const kept = Object.keys(now.ownPlugins).filter((id) => marketplaceOf(id) === name && !own.includes(id));
     await change(async () => {
       for (const pluginId of own) await call("plugin/uninstall", { pluginId });
       await call("marketplace/remove", { marketplaceName: name });

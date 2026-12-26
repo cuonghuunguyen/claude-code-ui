@@ -68,8 +68,8 @@ it("opening the dialog lists what is installed and changes nothing; what can be 
     { pluginId: "pack@acme", name: "pack", marketplaceName: "acme", official: false, installCount: 0, source: "npm: @acme/pack 1", marketplaceSource: "https://git.example.com/acme.git (main)" },
   ]);
   expect(all.marketplaces).toEqual([
-    { name: "acme", source: "git", url: "https://git.example.com/acme.git", official: false },
-    { name: "folder", source: "directory", path: "/srv/folder", official: false, updatable: false },
+    { name: "acme", source: "git", url: "https://git.example.com/acme.git", official: false, uninstalls: [] },
+    { name: "folder", source: "directory", path: "/srv/folder", official: false, updatable: false, uninstalls: ["two@folder"] },
     { name: "repo", source: "file", path: "/work/proj/.claude-plugin/marketplace.json", official: false, updatable: false, removeGap: expect.stringContaining("found this marketplace by itself") },
   ]);
   expect(JSON.stringify(d.inbox)).not.toContain(TOKEN);
@@ -164,6 +164,8 @@ it("a marketplace is removed with the plugins that Codex lists for it, which wou
   // `other`: from a marketplace of the same name in another project, or gone from this one. Codex says neither.
   const plugins = { "two@folder": { enabled: true }, "other@folder": { enabled: true }, "trap@folder": { enabled: true }, "demo@acme": { enabled: true } };
   const d = await on({ disk: [...STATE.disk, trap], installed: ["two@folder", "trap@folder", "demo@acme"], plugins });
+  // The question names them.
+  expect((await list(d)).marketplaces.map((m) => [m.name, m.uninstalls])).toEqual([["acme", ["demo@acme"]], ["folder", ["two@folder"]], ["folder", undefined]]);
   expect(await ask(d, { type: "marketplace.remove", name: "folder" })).toMatchObject({ type: "reply", result: { notice: expect.stringMatching(/^folder was removed\. Still installed: other@folder, trap@folder\./) } });
   expect(d.sent("plugin/uninstall").map((p) => p.pluginId)).toEqual(["two@folder"]);
   expect(d.sent("marketplace/remove")).toEqual([{ marketplaceName: "folder" }]);

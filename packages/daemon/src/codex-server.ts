@@ -70,6 +70,8 @@ export type CodexServer = {
    * `config/read`, so no turn starts meanwhile (measured), and nothing can cancel it.
    */
   alone<T>(method: string, params: unknown, timeoutMs: number): Promise<T>;
+  /** A process of `alone` runs. */
+  helping(): boolean;
   running(): boolean;
   /** The environment of the process. */
   env(): NodeJS.ProcessEnv;
@@ -455,6 +457,7 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
         void own.close().finally(() => helpers.delete(own));
       }
     },
+    helping: () => helpers.size > 0,
     running: () => !!proc?.ready,
     onUp: (cb) => void upListeners.push(cb),
     env,
