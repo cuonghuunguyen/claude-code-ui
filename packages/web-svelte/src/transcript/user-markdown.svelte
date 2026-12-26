@@ -1,9 +1,14 @@
+<script lang="ts" module>
+  // The painter and its language list (30 KB) are not in the entry chunk: they load with the code plugin (markdown-plugins.ts).
+  const painter = lazyModule(() => import("@web/user-code-paint.ts"));
+</script>
+
 <script lang="ts">
-  import { codeOf, unwatchBlock, watchBlock } from "@web/user-code-paint.ts";
   import { AddonsContext } from "@/lib/context";
   import { addonFenceRenderers } from "@/markdown/addon-renderers";
   import { markdownPlugins } from "@/markdown/markdown-plugins.svelte";
   import MessageResponse from "@/markdown/message-response.svelte";
+  import { lazyModule } from "@/lib/runes/lazy-module.svelte";
   import { keyOf, USER_REHYPE_PLUGINS, USER_REMARK_PLUGINS, userCodeFor } from "./user-markdown.ts";
 
   interface Props {
@@ -20,7 +25,10 @@
   // whose code changed is watched again).
   const scan = () => {
     queued = false;
-    if (!root) return;
+    // Not loaded yet: the effect below scans again once it is.
+    const paint = painter.current;
+    if (!root || !paint) return;
+    const { codeOf, unwatchBlock, watchBlock } = paint;
     for (const el of watched.keys()) if (!root.contains(el)) (unwatchBlock(el), watched.delete(el));
     for (const el of root.querySelectorAll<HTMLElement>('[data-streamdown="code-block"]')) {
       const lines = el.querySelector("code");
@@ -33,7 +41,7 @@
     }
   };
   const unwatchAll = () => {
-    for (const el of watched.keys()) unwatchBlock(el);
+    for (const el of watched.keys()) painter.current?.unwatchBlock(el);
     watched.clear();
   };
   const deferred = new Set<string>();
@@ -46,6 +54,7 @@
   const codePlugin = $derived(loaded.code && userCodeFor(loaded.code, deferred, onDeferred));
   const plugins = $derived({ ...loaded, ...(codePlugin && { code: codePlugin }), ...(renderers.length && { renderers }) });
   $effect(() => {
+    if (!codePlugin) return;
     scan();
     return unwatchAll;
   });
