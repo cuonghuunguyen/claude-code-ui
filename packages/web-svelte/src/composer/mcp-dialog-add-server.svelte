@@ -18,10 +18,10 @@
   let { config, onSubmit, onBack, onBusy }: Props = $props();
 
   let form = $state<AddForm>({ name: "", transport: "stdio", command: "", args: "", env: "", url: "", headers: "" });
-  // OpenCode: Project first and the default (a User server is in a file that affects every project), User described by its file.
+  // An Engine with own texts keeps the neutral ones. OpenCode: Project first and the default (a User server is in a file that affects every project), User described by its file.
   const scopes = $derived(
     SCOPES.filter((o) => !config || config.mcpScopes.includes(o.value))
-      .map((o) => (config && o.value === "project" ? { ...o, description: t("session.mcp.scopeOption.projectHintOpenCode") } : config && o.value === "user" ? { ...o, description: t("session.mcp.scopeOption.userHintOpenCode") } : o))
+      .map((o) => (config && !config.texts && o.value === "project" ? { ...o, description: t("session.mcp.scopeOption.projectHintOpenCode") } : config && !config.texts && o.value === "user" ? { ...o, description: t("session.mcp.scopeOption.userHintOpenCode") } : o))
       .sort((a, b) => (config ? Number(b.value === "project") - Number(a.value === "project") : 0)),
   );
   const transports = $derived(TRANSPORTS.filter((o) => !config || config.mcpTransports.includes(o.value)));

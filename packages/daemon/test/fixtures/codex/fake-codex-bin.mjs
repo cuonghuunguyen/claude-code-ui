@@ -20,11 +20,13 @@
 // filled in), {ms} how long it takes (default 50), {hold: true} it never completes, {early: true} it completes before the answer of the start, {url} the address.
 // FAKE_CODEX_LOGOUT_MS: how long `account/logout` takes. FAKE_CODEX_CONFIG: a JSON object added to the config of `config/read`, or "error": the second read fails (the first one is of the new thread).
 // FAKE_CODEX_STDERR: printed before the exit of FAKE_CODEX_EXIT_ON. FAKE_CODEX_VERSION_ERROR: `--version` prints it on stderr and fails.
+// MCP servers and skills: see fake-codex-config.mjs.
 // A server request of a script with `open: true` next to `msg` is not waited for: the lines after it come at once.
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
+import { createConfig } from "./fake-codex-config.mjs";
 
 const env = process.env;
 const log = (entry) => env.FAKE_CODEX_LOG && appendFileSync(env.FAKE_CODEX_LOG, `${JSON.stringify(entry)}\n`);
@@ -297,6 +299,7 @@ function accountRequest({ id, method, params }) {
   if (!plan.early) login = { loginId, timer: plan.hold ? undefined : setTimeout(complete, plan.ms ?? 50) };
   return true;
 }
+const configRequest = createConfig({ env, send });
 let ready = false;
 let configs = 0;
 createInterface({ input: process.stdin }).on("line", (line) => {
@@ -315,7 +318,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     return send({ id, result: resultOf(method) });
   }
   if (!ready) return send({ id, error: { code: -32600, message: "Not initialized" } });
-  if (accountRequest(msg)) return;
+  if (accountRequest(msg) || configRequest(msg)) return;
   if (method === "thread/start") {
     const result = { ...resultOf(method), ...(env.FAKE_CODEX_PROVIDER && { modelProvider: env.FAKE_CODEX_PROVIDER }) };
     const threadId = v7();

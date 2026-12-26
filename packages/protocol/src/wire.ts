@@ -38,7 +38,7 @@ export const CODEX_MIN = "0.179.0";
 /** Oldest OpenCode 2 this daemon works with: its API was checked against 2.3.0. */
 export const OPENCODE2_MIN = "2.3.0";
 /** Config dialog controls an Engine lacks (ADR 0012): each gap hides its control and shows the reason text in its place. */
-export type ConfigGap = "mcpTools" | "mcpAuth" | "mcpRemoveScope" | "skillTokens" | "pluginSwitch" | "pluginUpdate" | "pluginCatalog" | "pluginRemoveScope" | "pluginStatus" | "marketplaces";
+export type ConfigGap = "mcpTools" | "mcpAuth" | "mcpRemoveScope" | "mcpClearAuth" | "mcpReadOnly" | "skillTokens" | "pluginSwitch" | "pluginUpdate" | "pluginCatalog" | "pluginRemoveScope" | "pluginStatus" | "marketplaces";
 export type ConfigCapabilities = {
   /** Scopes `mcp.add` and `mcp.remove` write. */
   mcpScopes: ConfigScope[];
@@ -49,6 +49,15 @@ export type ConfigCapabilities = {
   /** States the skill button cycles through. */
   skillStates: SkillState[];
   gaps: Partial<Record<ConfigGap, string>>;
+  /** false: the Engine has no Plugins dialog. */
+  plugins?: false;
+  /** `mcp.list` starts the servers: only the dialog asks for it. */
+  mcpListStarts?: true;
+  /**
+   * Texts and signs of the Engine in the dialogs. Absent = OpenCode, whose texts the web has, translated (also an older daemon or Side). Present: every other text is neutral,
+   * and without `signInCallback` no redirect address is asked for.
+   */
+  texts?: { /** Before the name of a skill in a prompt; default `/`. */ skillPrefix?: string; /** What to paste after a sign-in on another computer. */ signInCallback?: string };
 };
 /** What an Engine supports for its sessions (ADR 0012); web hides or disables a control by these, never by engine name. */
 export type EngineCapabilities = {
@@ -1517,7 +1526,8 @@ export type McpStatus = "connected" | "failed" | "needs-auth" | "pending" | "dis
  */
 export type McpServerInfo = {
   name: string;
-  status: McpStatus | (string & {});
+  /** `unchecked`: the Engine tells the status only in a session (Codex, a server of the project). */
+  status: McpStatus | "unchecked" | (string & {});
   scope?: string;
   source?: string;
   error?: string;
@@ -1537,7 +1547,7 @@ export type McpAddConfig =
 /** Claude Code's `skillOverrides` values; the dialog labels them On / Name only / User only / Off. OpenCode's `permission.skill` actions: `allow` = On, `ask` = Ask, `deny` = Off. */
 export type SkillState = "on" | "name-only" | "user-invocable-only" | "off" | "ask";
 /** `get_skills_dialog` `handles` as the CLI sends it (snake_case), passed back unchanged to `edit-skill-overrides`. */
-export type SkillHandles = { unqualified_name?: string; aliases?: string[]; bare_name_reserved?: boolean };
+export type SkillHandles = { unqualified_name?: string; aliases?: string[]; bare_name_reserved?: boolean; /** Codex: the file of the skill, its key (two skills can have one name). */ path?: string };
 /**
  * One skill of the "Slash commands" dialog (`get_skills_dialog`). `source`: user, project, plugin, built-in, claude.ai sync, ... (open set).
  * `lockedBy`: why the state cannot be changed: plugin, author, policy, flag, reserved-name (open set). `advertised`: listed as a command.
@@ -1556,7 +1566,8 @@ export type SkillRow = {
 };
 /** session.shellOutput: `truncated` when the file holds more than `output`. */
 export type ShellOutputResult = { output: string; truncated: boolean };
-export type SkillsResult = { skills: SkillRow[] };
+/** `errors`: skill files the Engine could not read. */
+export type SkillsResult = { skills: SkillRow[]; errors?: { path: string; message: string }[] };
 /** `confirmed` false: saved, but the session's dialog still shows the previous state after 5 reads. */
 export type SkillsSetStateResult = SkillsResult & { confirmed: boolean };
 /** Scope of an installed plugin as `claude plugin list --json` reports it; `managed` and `synced` are not install targets. */

@@ -180,7 +180,8 @@ export function createCmds(app: App): CmdsSlice {
   const project = () => app.send.project;
   const projectSession = () => app.send.projectSession;
   const openMcp = (server?: string) => void (project() && (mcp = { open: true, cwd: project()!, sessionId: projectSession(), server }));
-  const openPlugins = () => void (project() && (plugins = { open: true, cwd: project()!, sessionId: projectSession() }));
+  const canPlugins = () => app.send.shownCaps.config?.plugins !== false;
+  const openPlugins = () => void (!canPlugins() ? setToast(t("engine.unsupported")) : project() && (plugins = { open: true, cwd: project()!, sessionId: projectSession() }));
   const openSkills = () => void (project() && (skillsDialog = { open: true, cwd: project()!, sessionId: projectSession() }));
   /** Shells list (GH-442) of session `sessionId`. */
   const openShells = (sessionId = projectSession()) => void (sessionId && (shellsDialog = { open: true, sessionId }));
@@ -297,7 +298,7 @@ export function createCmds(app: App): CmdsSlice {
     d === "mcp" ? openMcp() : d === "plugins" ? openPlugins() : d === "addons" ? openAddons() : d === "resume" ? openResume(arg) : d === "shells" ? openShells() : d === "skills" ? openSkills() : openSessionCommand(d, arg, sessionId);
   // The dialog lists the commands of its session (none on the new-session tab), plus the ones the web app handles itself.
   const dialogSession = $derived(skillsDialog?.sessionId ? app.conn.views[skillsDialog.sessionId] : undefined);
-  const skillsCommands = $derived<SlashCommand[]>(dialogSession?.commands.length ? withDialogCommands(dialogSession.commands, [], app.asides.compactGateFor(skillsDialog!.sessionId!) !== "unsupported") : []);
+  const skillsCommands = $derived<SlashCommand[]>(dialogSession?.commands.length ? withDialogCommands(dialogSession.commands, [], app.asides.compactGateFor(skillsDialog!.sessionId!) !== "unsupported").filter((c) => canPlugins() || c.name !== "plugins") : []);
   /** A command row was clicked: `/name ` goes into the prompt box, a command without arguments is sent (a dialog command opens its dialog). */
   function runCommand(r: ReturnType<typeof choose>) {
     if ("text" in r) return void (app.send.insert = r.text.trimEnd());
@@ -310,7 +311,7 @@ export function createCmds(app: App): CmdsSlice {
   }
   const mcpRows = async (): Promise<PaletteItem[]> => {
     const cwd = project();
-    if (!cwd) return [];
+    if (!cwd || app.send.shownCaps.config?.mcpListStarts) return [];
     const r = await client().request<McpListResult>({ type: "mcp.list", cwd, ...(projectSession() && { sessionId: projectSession() }) });
     return paletteOrder(r.servers).map((x) => ({
       id: `mcp:${x.name}`,
@@ -537,7 +538,7 @@ export function createCmds(app: App): CmdsSlice {
       openMcp: project() ? () => openMcp() : undefined,
       openSkills: project() ? openSkills : undefined,
       openShells: shown && !draftShown ? () => openShells(shown.id) : undefined,
-      openPlugins: project() ? openPlugins : undefined,
+      openPlugins: project() && canPlugins() ? openPlugins : undefined,
       openAddons,
       newProject: () => ((ui.drawer = false), (actions.openingProject = "new")),
       cloneRepo: () => ((ui.drawer = false), (actions.openingProject = "clone")),

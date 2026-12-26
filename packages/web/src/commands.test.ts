@@ -1,6 +1,6 @@
 // @module-tag user-visible
 import { describe, expect, it } from "vitest";
-import { ASIDE_COMMAND, QUICK_COMPACT_COMMAND, isQuickCompact, activeCommand, asideOf, choose, insertSlash, dialogArg, dialogOf, matchCommands, openCodeCommands, rowOf, sessionCwd, withDialogCommands } from "./commands.ts";
+import { ASIDE_COMMAND, QUICK_COMPACT_COMMAND, isQuickCompact, activeCommand, asideOf, choose, insertSlash, dialogArg, dialogOf, matchCommands, noPluginsRow, openCodeCommands, rowOf, sessionCwd, withDialogCommands } from "./commands.ts";
 
 const cmd = (name: string, argumentHint = "") => ({ name, description: `${name} desc`, argumentHint });
 const all = [cmd("review", "<pr>"), cmd("compact"), cmd("code-review"), cmd("init")];
@@ -103,6 +103,9 @@ describe("dialog commands", () => {
     expect([isQuickCompact(" /quick-compact "), isQuickCompact("/quick-compact now")]).toEqual([true, false]);
     expect(withDialogCommands([cmd("init")]).map((r) => r.name)).toEqual(["init", "mcp", "skills", "plugins", "addons", "tasks", "resume", "btw", "quick-compact"]);
     expect(withDialogCommands([cmd("plugins")]).filter((r) => r.name === "plugins").map((r) => r.description)).toEqual(["plugins desc"]);
+    // An Engine without the dialog: one row with the reason, also for the other names.
+    expect(withDialogCommands([], [noPluginsRow()]).filter((r) => r.name === "plugins")).toEqual([expect.objectContaining({ unavailable: "Not supported by this session's engine" })]);
+    expect(rowOf("/marketplace", [], [noPluginsRow()])?.unavailable).toBeTruthy();
     expect(matchCommands(withDialogCommands([]), "/market")!.map((c) => c.name)).toEqual(["plugins"]);
   });
 });

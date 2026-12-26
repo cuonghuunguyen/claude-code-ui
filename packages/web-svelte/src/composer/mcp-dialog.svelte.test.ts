@@ -383,6 +383,36 @@ it("with the mcpAuth gap a server that needs sign-in shows the reason and no Aut
   expect(q("mcp-reconnect")).not.toBeNull();
 });
 
+it("an Engine with own texts: neutral words, no paste field for a sign-in, no switch and no Remove for a server of the project", async () => {
+  const caps: ConfigCapabilities = { mcpScopes: ["user"], mcpTransports: ["stdio", "http"], skillStates: ["on", "off"], texts: {}, gaps: { mcpClearAuth: "no clear", mcpReadOnly: "Codex lets claude-ui change only your user configuration." } };
+  const servers: McpServerInfo[] = [
+    { name: "ours", status: "unchecked", scope: "project", config: { type: "stdio", command: "node" } },
+    { name: "web", status: "needs-auth", scope: "user", config: { type: "http", url: "https://x/mcp" } },
+  ];
+  const open = vi.spyOn(window, "open").mockReturnValue(null);
+  const d = await render({ "mcp.authenticate": () => ({ requiresUserAction: true, authUrl: "https://auth.example.com/a" }) }, { engine: "codex", config: caps, servers });
+  let seen = d.text();
+  await click(d.row("ours"));
+  expect(d.text()).toContain("Not checked");
+  for (const b of ["mcp-disable", "mcp-remove"]) expect(q(b)).toBeNull();
+  expect(trim(q("mcp-remove-gap")?.textContent)).toBe(caps.gaps.mcpReadOnly);
+  seen += d.text();
+  await click(d.button("← Back to list"));
+  await click(d.row("web"));
+  await click(q("mcp-authenticate"));
+  expect(q("mcp-auth-wait")).not.toBeNull();
+  expect(q("mcp-callback")).toBeNull();
+  expect(document.querySelector('a[href="https://auth.example.com/a"]')).not.toBeNull();
+  seen += d.text();
+  await click(d.button("← Back to list"));
+  await click(q("mcp-add"));
+  expect([...document.querySelectorAll<HTMLElement>('[role="group"][aria-label="Scope"] button')].map((b) => nows(b.textContent))).toEqual([nows("UserYou, in every project")]);
+  seen += d.text();
+  expect(seen).not.toMatch(/opencode|claude(?!-ui)/i);
+  expect(document.querySelector('a[href*="claude.com"]')).toBeNull();
+  open.mockRestore();
+});
+
 it("a failed save whose change had arrived: the note goes once a list shows it", async () => {
   let servers = structuredClone(SERVERS);
   const d = await render({

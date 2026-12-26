@@ -213,7 +213,7 @@ describe("the subagents of a stored Codex session", { tags: ["contract"] }, () =
     await setMode(d, CLI, "plan");
     await until(() => texts(d, CLI).length === 2);
     const asked = new Set(d.log().map((l) => l.msg?.method).filter(Boolean));
-    for (const m of ["initialize", "initialized", "thread/list", "thread/read", "thread/turns/list"]) asked.delete(m);
+    for (const m of ["initialize", "initialized", "thread/list", "thread/read", "thread/turns/list", "config/read"]) asked.delete(m);
     expect([...asked]).toEqual([]);
   });
 

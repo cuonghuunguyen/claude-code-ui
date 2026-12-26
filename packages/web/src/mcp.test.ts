@@ -1,7 +1,7 @@
 // @module-tag user-visible
 import { describe, expect, it } from "vitest";
 import type { McpServerInfo } from "@claude-ui/protocol";
-import { actionsFor, buildAdd, canRemove, errorLine, groupServers, paletteOrder, safeAuthUrl, scopeLabel, type AddForm } from "./mcp.ts";
+import { actionsFor, buildAdd, canRemove, errorLine, groupServers, paletteOrder, removeGap, safeAuthUrl, scopeLabel, statusLabel, type AddForm } from "./mcp.ts";
 
 const s = (name: string, status: string, scope?: string, type = "stdio", extra: Partial<McpServerInfo> = {}): McpServerInfo => ({ name, status, scope, config: { type }, ...extra });
 
@@ -37,6 +37,19 @@ describe("MCP servers dialog logic", () => {
     expect(actionsFor(s("x", "disabled", "user"))).toEqual(["enable"]);
     expect(actionsFor(s("x", "pending", "user"))).toEqual(["disable"]);
     expect(actionsFor(s("x", "pending", "user"), true)).toEqual([]);
+  });
+
+  it("offers for an Engine that writes only its user configuration no change of another server, with the reason, and no clear-authentication", () => {
+    const caps = { mcpScopes: ["user" as const], mcpTransports: [], skillStates: [], gaps: { mcpClearAuth: "no clear", mcpReadOnly: "only yours" } };
+    expect(actionsFor(s("x", "connected", "user", "http"), false, caps)).toEqual(["reconnect", "disable"]);
+    expect(removeGap(s("x", "connected", "user"), caps)).toBeUndefined();
+    for (const x of [s("x", "connected", "project", "http"), s("x", "connected", "managed"), s("x", "connected", "dynamic", "stdio", { source: "plugin" })]) {
+      expect(actionsFor(x, false, caps)).toEqual(["reconnect"]);
+      expect(removeGap(x, caps)).toBe("only yours");
+    }
+    expect(actionsFor(s("x", "needs-auth", "project", "http"), false, caps)).toEqual(["authenticate"]);
+    for (const status of ["disabled", "pending", "unchecked"]) expect(actionsFor(s("x", status, "project"), false, caps)).toEqual([]);
+    expect(statusLabel("unchecked")).toBe("Not checked");
   });
 
   it("offers Remove only for local, user and project servers that no plugin owns", () => {
