@@ -2,6 +2,7 @@
 import { isDeepStrictEqual } from "node:util";
 import type { Part, ToolStatus } from "@claude-ui/protocol";
 import { toolName } from "./codex-tools.ts";
+import { INLINE_STOPPED, INLINE_TOOL } from "./inline-types.ts";
 import { FORK_TOOL } from "./opencode-fork.ts";
 
 type Json = Record<string, any>;
@@ -94,6 +95,9 @@ export type AgentRow = { tool: string; input: Json };
 export const SUBAGENT_ITEMS = new Set(["collabAgentToolCall", "subAgentActivity"]);
 /** A call of the `fork` tool: its card is the run (docs/spec.md "Fork runs"). */
 export const isFork = (item: Json) => item.type === "dynamicToolCall" && toolName(item.namespace, item.tool) === FORK_TOOL;
+
+/** A call of the `inline_task` tool: the call shows the run (docs/spec.md "Inline tasks"). */
+export const isInline = (item: Json) => item.type === "dynamicToolCall" && toolName(item.namespace, item.tool) === INLINE_TOOL;
 
 const stamp = (turn: Json) => `${turn.id}:${turn.status}:${turn.items?.length}`;
 
@@ -310,6 +314,21 @@ export class CodexMapper {
     return item.type === "commandExecution" && item.exitCode ? "error" : "done";
   }
 
+  /** The answer of a daemon tool. */
+  private answer(item: Json, status: ToolStatus): string {
+    const text = this.answers.get(item.id) ?? (item.contentItems ?? []).map((c: Json) => c.text ?? JSON.stringify(c)).join("\n");
+    if (!isInline(item)) return text;
+    // Codex keeps no answer of a call that it interrupted; the page reads the result as JSON.
+    if (!text) return status === "stopped" ? INLINE_STOPPED : text;
+    // Codex keeps the answer for the model: an old one can hold a credential that is known only now.
+    try {
+      const r = JSON.parse(text) as Json;
+      return typeof r?.error === "string" ? JSON.stringify({ ...r, error: this.redact(r.error) }) : text;
+    } catch {
+      return this.redact(text);
+    }
+  }
+
   private item(item: Json, completed: boolean, ended = false): Part[] {
     const id: string = item.id;
     switch (item.type) {
@@ -362,7 +381,7 @@ export class CodexMapper {
         calls = [{ id, tool: `mcp__${item.server}__${item.tool}`, input: item.arguments ?? {}, result: item.result ? (item.result.content ?? []).map((c: Json) => c.text ?? JSON.stringify(c)).join("\n") : this.redact(failureOf(item)) }];
         break;
       case "dynamicToolCall":
-        calls = [{ id, tool: toolName(item.namespace, item.tool), input: item.arguments ?? {}, result: this.answers.get(id) ?? (item.contentItems ?? []).map((c: Json) => c.text ?? JSON.stringify(c)).join("\n") }];
+        calls = [{ id, tool: toolName(item.namespace, item.tool), input: item.arguments ?? {}, result: this.answer(item, status) }];
         break;
       case "webSearch":
         calls = [{ id, tool: "WebSearch", input: { query: item.query ?? "" }, result: "" }];

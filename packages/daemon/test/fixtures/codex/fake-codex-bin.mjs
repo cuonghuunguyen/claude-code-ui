@@ -10,7 +10,7 @@
 // {id, cwd, name, preview, source, updatedAt, archived, parentThreadId, turns, locked, modelProvider}; `locked`: another Codex has it open. One with a
 // `modelProvider` is of another provider than the configured one. A fork has `forkedFromId`, and its copied turns name their thread in `of`: that one is not deleted.
 // An attached fork has `attachedToThreadId` and only its own turns; it is listed only by that field, and its source is not deleted before it.
-// FAKE_CODEX_FORK_START_MS: how long after the answer to its `turn/start` an attached fork reports that the turn began; until then it takes no interrupt, as the real one.
+// FAKE_CODEX_FORK_START_MS: how long after the answer to its `turn/start` an attached fork, or the thread of an inline task (started with `baseInstructions`), reports that the turn began; until then it takes no interrupt, as the real one.
 // FAKE_CODEX_FAIL_ON=<method>: that request is refused.
 // FAKE_CODEX_REVERT_ERROR: it fails with this message, after 300 ms.
 // A `turn/steer` during a turn is accepted; the recording's own one, when it has one, gives the rest (its message is read later). Without a running turn it is refused as by the real one.
@@ -119,6 +119,7 @@ const writeDb = () => {
   renameSync(next, env.FAKE_CODEX_DATA);
 };
 const cwds = new Map();
+const inlines = new Set();
 /** Keeps what a played message says about the thread; a played `account/updated` signs out. */
 function store({ method, params }) {
   if (method === "account/updated") account = { ...account, account: null };
@@ -226,7 +227,7 @@ function step() {
       if (msg.id !== undefined && !open) play.waits = { answer: out.id };
     } else if (msg.id === play.request) {
       send({ ...put(msg), id: play.id });
-      if (env.FAKE_CODEX_FORK_START_MS && db.find((t) => t.id === play.threadId)?.attachedToThreadId) {
+      if (env.FAKE_CODEX_FORK_START_MS && (inlines.has(play.threadId) || db.find((t) => t.id === play.threadId)?.attachedToThreadId)) {
         const later = play;
         later.held = true;
         setTimeout(() => ((later.held = false), (play = later), step()), Number(env.FAKE_CODEX_FORK_START_MS));
@@ -371,6 +372,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     const threadId = v7();
     cwd = params.cwd;
     cwds.set(threadId, cwd);
+    if (params.baseInstructions) inlines.add(threadId);
     const answer = { id, result: { ...result, cwd: params.cwd, thread: { ...result.thread, id: threadId, sessionId: threadId, cwd: params.cwd } } };
     if (threads++ && env.FAKE_CODEX_START_MS) return void setTimeout(send, Number(env.FAKE_CODEX_START_MS), answer);
     return send(answer);

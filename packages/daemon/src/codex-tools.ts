@@ -13,6 +13,7 @@ import { DAEMON_SERVER, STOPPED_CALL } from "./daemon-mcp.ts";
 import { isAside } from "./aside.ts";
 import { visualizeSystem } from "./visualize.ts";
 import { mcpKeys } from "./opencode-shared.ts";
+import { INLINE_STOPPED, INLINE_TOOL } from "./inline-types.ts";
 import { READ_TOOLS } from "./orchestration.ts";
 import type { Session, SessionOpts } from "./session.ts";
 
@@ -21,7 +22,7 @@ type Json = Record<string, any>;
 /** Codex's tool groups and the daemon's server behind each. The key is the name Codex knows: it takes no `-` and reserves `mcp__`. */
 const NAMESPACES = {
   orchestration: { key: "orchestration", description: "Tools of claude-ui to start and drive worker sessions." },
-  claude_ui: { key: DAEMON_SERVER, description: "Tools of claude-ui: the terminals of this project and a fork of this conversation." },
+  claude_ui: { key: DAEMON_SERVER, description: "Tools of claude-ui: the terminals of this project, inline tasks and a fork of this conversation." },
 } as const;
 export type ToolKey = (typeof NAMESPACES)[keyof typeof NAMESPACES]["key"];
 export type ToolServers = Partial<Record<ToolKey, McpServer>>;
@@ -148,7 +149,7 @@ export class ToolCalls {
     let timer: NodeJS.Timeout | undefined;
     await Promise.race([work, new Promise((r) => (timer = setTimeout(r, SETTLE_MS)))]);
     clearTimeout(timer);
-    if (this.open.get(call.id) === call) this.say(call, answer("The call was stopped while it worked. It may have taken effect: check it, for example with worker_list or terminal_list."));
+    if (this.open.get(call.id) === call) this.say(call, call.name === INLINE_TOOL ? answer(INLINE_STOPPED, true) : answer("The call was stopped while it worked. It may have taken effect: check it, for example with worker_list or terminal_list."));
   }
 
   /** The turn stopped or ended. The promise, when calls work already: all were answered. */
@@ -230,6 +231,8 @@ export class ToolCalls {
       a = answer((err as Error).message);
     }
     if (!signal.aborted) return call.done(a);
+    // Its result says itself that it was stopped, and what it did; the page reads it as JSON.
+    if (call.name === INLINE_TOOL) return this.say(call, a);
     this.say(call, a.success ? answer(`The call was stopped, but it had taken effect already. Its result:\n${a.contentItems[0]!.text}`, true) : a);
   }
 }
