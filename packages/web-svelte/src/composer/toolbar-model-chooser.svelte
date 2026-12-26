@@ -17,13 +17,14 @@
     onChange: (v: string) => void;
     testId: string;
     class?: string;
+    disabled?: boolean;
     /** GH-679: below the list, pinned outside the scroll area, also while the search finds nothing; gets a function that closes the popup. */
     footer?: Snippet<[() => void]>;
     /** `/models` (GH-1310): each new number opens the popup. */
     openSeq?: number;
   }
 
-  let { label, value, items, onChange, testId, class: className = "", footer, openSeq }: Props = $props();
+  let { label, value, items, onChange, testId, class: className = "", disabled = false, footer, openSeq }: Props = $props();
   let open = $state(false);
   // The text of the search field (bits-ui does not filter: the matching rows are rendered here).
   let search = $state("");
@@ -39,7 +40,7 @@
   // Only a request that arrives after this mounted opens it: a chooser that mounts again (model change, layout switch) must not open by itself.
   let seen = untrack(() => openSeq);
   $effect(() => {
-    if (openSeq !== undefined && openSeq !== seen) untrack(() => ((seen = openSeq), (open = true)));
+    if (openSeq !== undefined && openSeq !== seen) untrack(() => ((seen = openSeq), (open = !disabled)));
   });
   const setOpen = (o: boolean) => {
     open = o;
@@ -49,9 +50,9 @@
 </script>
 
 {#if items.length < SEARCH_FROM}
-  <Chooser {label} {value} {items} {onChange} {testId} class={className} {footer} {openSeq} />
+  <Chooser {label} {value} {items} {onChange} {testId} class={className} {disabled} {footer} {openSeq} />
 {:else}
-  <Combobox {open} onOpenChange={setOpen} {value} inputValue={search} onValueChange={(v) => v && v !== value && onChange(v)}>
+  <Combobox {open} onOpenChange={setOpen} bind:value={() => value, () => {}} {disabled} inputValue={search} onValueChange={(v) => v && v !== value && onChange(v)}>
     <ComboboxTrigger aria-expanded={open} aria-label={`${visible}, ${label}`} title={`${label}: ${current?.label ?? value}`} data-testid={testId} class="{GHOST} flex min-w-0 items-center justify-between {className}">
       <span class="truncate">
         {#if current?.trigger}

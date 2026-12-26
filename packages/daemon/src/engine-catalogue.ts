@@ -1,6 +1,6 @@
 // The Engine catalogue (CONTEXT.md "Engine catalogue", ADR 0012): everything about the stored sessions of one Engine outside a live run.
 // The `Engine` (engine.ts) is the live run; `catalogue.engine` reaches it. server.ts knows only this interface and the registry.
-import type { ClientMessage, Engine as EngineName, EngineCapabilities, ModelInfo, PermissionMode, PlanUsage, ServerMessage, SessionListItem, SlashCommand } from "@claude-ui/protocol";
+import type { ClientMessage, Engine as EngineName, EngineCapabilities, ModelInfo, PermissionMode, PlanUsage, ServerMessage, SettingsPatch, SessionListItem, SlashCommand } from "@claude-ui/protocol";
 import type { Engine } from "./engine.ts";
 import type { Session, SessionSettings } from "./session.ts";
 import type { Link, SessionSettingsStore } from "./session-settings.ts";
@@ -50,6 +50,13 @@ export interface EngineCatalogue {
   readonly config?: EngineConfig;
   /** The live run of this Engine's sessions. */
   readonly engine: Engine;
+  /**
+   * Why this Engine is turned off now; undefined or absent = it is on. While it is off nothing starts it, it has no `engines` row and its sessions are not
+   * listed; all that is saved of them stays, and `keep` says so.
+   */
+  off?(): { code: string; message: string } | undefined;
+  /** Why the settings cannot change like this now; asked before they are saved. */
+  refuseSettings?(patch: SettingsPatch): { code: string; message: string } | undefined;
   /**
    * How the store is listed. `roots`: one global scan; its items come first and seed the project list.
    * `folders`: asked per folder, after the project list, for the shown folders.
@@ -129,7 +136,7 @@ export type CatalogueContext = {
   /** The sessions this daemon holds. */
   liveSessions(): Iterable<Session>;
   session(id: string): Session | undefined;
-  /** The Engine has a login again: what its sessions were refused for it goes out (queued messages, notices of workers). */
+  /** The Engine has a login again or was turned on: what its sessions were refused for it goes out (queued messages, notices of workers). */
   signedIn(engine: EngineName): void;
   /** Restores run a few at a time (a page reconnecting after a restart would starve the event loop). */
   restoreSlot<T>(id: string, background: boolean, fn: () => Promise<T>): Promise<T>;

@@ -2,7 +2,7 @@
   // New-session tab (OpenCode empty state): prompt box, model, and the project chip; the first prompt creates the session.
   import { untrack } from "svelte";
   import type { Worktree, ModelInfo, PermissionMode, Engine, EngineCapabilities, SlashCommand, AgentsResult, AgentInfo } from "@claude-ui/protocol";
-  import { WORKER_ENGINES } from "@claude-ui/protocol";
+  import { DEFAULT_ENGINE } from "@claude-ui/protocol";
   import type { DialogName } from "@web/commands.ts";
   import type { RequestError } from "@web/client.ts";
   import { NEW_TAB_DRAFT } from "@web/drafts.ts";
@@ -73,7 +73,7 @@
     onInserted?: () => void;
   }
 
-  let { projects, worktrees = {}, cwd, onCwd, onNewWorktree, worktreeJob, models, draft, onDraft, modes, caps, onOpenEngineSettings, engines = WORKER_ENGINES, modelFooter, onOpenProject, onNewProject, onCloneRepo, onOpenPath, onUpload, onSearch, onCommands, onAgents, commandsRev, onStart, onDialog, inputRef = $bindable(null), connected = true, insert, onInserted }: Props = $props();
+  let { projects, worktrees = {}, cwd, onCwd, onNewWorktree, worktreeJob, models, draft, onDraft, modes, caps, onOpenEngineSettings, engines = [DEFAULT_ENGINE], modelFooter, onOpenProject, onNewProject, onCloneRepo, onOpenPath, onUpload, onSearch, onCommands, onAgents, commandsRev, onStart, onDialog, inputRef = $bindable(null), connected = true, insert, onInserted }: Props = $props();
 
   type ShownError = Error & { shown?: boolean };
   const engine = $derived(draftEngine(draft));

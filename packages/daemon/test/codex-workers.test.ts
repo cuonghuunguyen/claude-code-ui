@@ -598,26 +598,90 @@ describe("a Codex worker", () => {
     }
     await until(() => warned.mock.calls.filter(([m]) => String(m).includes(LOGIN)).length === 2);
     warned.mockRestore();
-    const before = d.sent("turn/start").length;
+    const sent = () => [...d.sent("turn/start"), ...d.sent("turn/steer")];
+    const before = new Set(sent().map((p) => p.clientUserMessageId));
     await signIn(d);
     await until(() => read().length === 4 && d.state(id) === "idle");
     await new Promise((r) => setTimeout(r, 300));
     expect(read()).toEqual(["w1", "w1", "w2", "w2"]);
-    expect([...d.sent("turn/start").slice(before), ...d.sent("turn/steer")].map((p) => p.input[0].text)).toEqual([expect.stringContaining("Call worker_wait")]);
+    expect(sent().filter((p) => !before.has(p.clientUserMessageId)).map((p) => p.input[0].text)).toEqual([expect.stringContaining("Call worker_wait")]);
   });
 
-  it("does not exist while Codex is off: the tool is as before and says why", { tags: ["contract"] }, async () => {
-    const d = await start({ codex: false });
-    const c = await claude(d);
-    const error = "Codex is off: it is experimental and needs CLAUDE_UI_EXPERIMENTAL_CODEX=1 at the start of claude-ui. Use claude or opencode.";
-    expect((await c.start()).error).toContain(error);
-    expect((await c.card()).title).toBe(`Start worker w1: ${error.replace(/\.$/, "")}, the call will fail`);
-    const tool = (x: Daemon) => x.daemon.orchestration.tools(c.id).find((t) => t.name === "worker_start")!;
-    const engines = (x: Daemon) => (tool(x).inputSchema as any).engine.unwrap().options;
-    expect(engines(d)).toEqual(WORKER_ENGINES);
-    expect(tool(d).description).not.toMatch(/codex/i);
-    const on = await start();
-    expect(engines(on)).toEqual([...WORKER_ENGINES, "codex"]);
-    expect(tool(on).description).toMatch(/codex/);
+  const OFF = "Codex is turned off in Settings › Engines, and only the user turns it on. Use claude or opencode.";
+  const flip = (d: Daemon, enabled: boolean) => d.request({ type: "settings.set", patch: { codex: { enabled } } });
+
+  it("does not exist while Codex is off: the tool is as before and says why; the switch acts on the next load of the tools", { tags: ["contract"] }, async () => {
+    const tool = (x: Daemon, id: string) => x.daemon.orchestration.tools(id).find((t) => t.name === "worker_start")!;
+    const engines = (x: Daemon, id: string) => (tool(x, id).inputSchema as any).engine.unwrap().options;
+    for (const codex of [false, "switch"] as const) {
+      const d = await start({ codex });
+      const c = await claude(d);
+      expect((await c.start()).error).toContain(OFF);
+      expect((await c.card()).title).toBe(`Start worker w1: ${OFF.replace(/\.$/, "")}, the call will fail`);
+      expect(engines(d, c.id)).toEqual(WORKER_ENGINES);
+      expect(tool(d, c.id).description).not.toMatch(/codex/i);
+      if (!codex) continue;
+      const loadedOff = tool(d, c.id);
+      await flip(d, true);
+      expect(engines(d, c.id)).toEqual([...WORKER_ENGINES, "codex"]);
+      expect(tool(d, c.id).description).toMatch(/codex/);
+      const call = async (t: typeof loadedOff) => ((await t.handler({ name: "w1", engine: "codex", project: d.project, prompt: "go" } as never, {})) as any).content[0].text;
+      expect(await call(loadedOff)).toContain("Codex was turned on after your tools were loaded.");
+      const loadedOn = tool(d, c.id);
+      await flip(d, false);
+      expect(await call(loadedOn)).toBe(OFF);
+      expect(d.sent("thread/start")).toEqual([]);
+    }
+  });
+
+  it("answers each tool with the reason while Codex is off, also after a restart, stays listed, and works again after", async () => {
+    const OPEN = "Worker w1 cannot be opened: Codex is turned off in Settings › Engines.";
+    const settled = async (c: Awaited<ReturnType<typeof claude>>, d: Daemon, id: string) => {
+      const begin = Date.now();
+      expect(await c.call("worker_send", { name: "w1", text: "again" })).toEqual({ error: expect.stringContaining("Codex is turned off in Settings › Engines.") });
+      for (const [tool, args] of [["worker_close", {}], ["worker_keep_open", { keepOpen: true }]] as const) expect((await c.call(tool, { name: "w1", ...args })).error, tool).toContain("Codex is turned off in Settings › Engines.");
+      expect((await c.call("worker_remove", { name: "w1" })).error).toContain("Codex is turned off in Settings › Engines.");
+      expect(await c.list()).toMatchObject({ sessionId: id });
+      expect(await c.call("worker_wait", { timeoutMs: 1 })).toMatchObject({ events: [] });
+      expect(Date.now() - begin).toBeLessThan(5000);
+    };
+    const a = await start({ codex: "switch", script: [say("one")] });
+    await flip(a, true);
+    const before = await claude(a);
+    const w = await before.start();
+    await before.event();
+    expect(await flip(a, false)).toMatchObject({ type: "reply" });
+    await settled(before, a, w.sessionId);
+    a.daemon.close();
+
+    const d = await start({ codex: "switch", root: a.root, transcripts: [before.id], script: [say("two")] });
+    const c = tools(d, before.id);
+    await settled(c, d, w.sessionId);
+    expect(await c.call("worker_read", { name: "w1" })).toEqual({ error: OPEN });
+    await flip(d, true);
+    expect(await c.call("worker_send", { name: "w1", text: "again" })).toMatchObject({ delivered: "new turn" });
+    expect(await c.event()).toMatchObject({ type: "turn_end", result: "two" });
+  });
+
+  it("a Codex coordinator gets one notice for what it missed while Codex was off", async () => {
+    const wait = (n: number) => script(toolCall("orchestration", "worker_wait", { timeoutMs: 0 }, `c${n}`));
+    const d = await start({ codex: "switch", script: [1, 2, 3, 4].map(wait) });
+    await flip(d, true);
+    const id = await d.session("auto");
+    await d.prompt(id);
+    await d.idle(id);
+    const w = (await tools(d, id).start({ engine: "claude" })).sessionId;
+    const read = () => d.answers().flatMap((a) => JSON.parse(a.contentItems[0].text).events);
+    await until(() => read().length === 1 && d.state(id) === "idle");
+    expect(await flip(d, false)).toMatchObject({ type: "reply" });
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await d.request({ type: "session.subscribe", sessionId: w, sinceSeq: 0 });
+    await d.prompt(w, "again");
+    await until(() => warned.mock.calls.some(([m]) => String(m).includes("Codex is turned off")));
+    warned.mockRestore();
+    await flip(d, true);
+    await until(() => read().length === 2 && d.state(id) === "idle");
+    await new Promise((r) => setTimeout(r, 300));
+    expect(read()).toHaveLength(2);
   });
 });

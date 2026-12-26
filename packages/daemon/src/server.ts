@@ -290,8 +290,8 @@ export function createDaemon(opts: {
   secrets?: Secrets;
   /** Test seam: `command` replaces the PATH lookup of `opencode` (argv prefix), `env` is added to the OpenCode child's environment. */
   opencode?: { command?: string[]; env?: () => NodeJS.ProcessEnv; startTimeoutMs?: number; /** How long `session.list` waits for OpenCode (default 3 s). */ listWaitMs?: number; /** How long the MCP servers dialog waits for OpenCode before it shows the servers as pending (default 3 s). */ mcpWaitMs?: number };
-  /** The Codex engine (docs/spec.md "Codex engine", experimental): present = registered. `command` and `env` are test seams, as for `opencode`. */
-  codex?: { command?: string[]; env?: NodeJS.ProcessEnv; timeoutMs?: number };
+  /** The Codex engine (docs/spec.md "Codex engine", experimental): present = registered. `switch`: on only while the setting `codex.enabled` is. `command` and `env` are test seams, as for `opencode`. */
+  codex?: { switch?: boolean; command?: string[]; env?: NodeJS.ProcessEnv; timeoutMs?: number };
   /** Test seam: replaces the built-in Claude and OpenCode catalogues (fake Engines need no process). */
   catalogues?: (ctx: CatalogueContext) => EngineCatalogue[];
   /** Test seam (GH-447): the fetch of the Jira client. */
@@ -996,7 +996,7 @@ export function createDaemon(opts: {
   const sleepWatch = opts.watchSleep && createSleepWatch({ now: opts.watchSleep.now, running: () => localWas || !!opts.sides?.anyRunning(), onSleep: (s) => ((slept = s), broadcast({ type: "daemon_slept", ...s })) });
   const sleepTimer = sleepWatch && setInterval(sleepWatch.check, opts.watchSleep!.everyMs ?? SLEEP_CHECK_MS);
   sleepTimer?.unref();
-  const daemonInfo = () => ({ host: opts.host ?? osHostname(), ...(opts.buildInfo?.version && { version: opts.buildInfo.version }), ...(opts.desktopForcedOff && { desktopForcedOff: true as const }), ...(usesOauthToken(process.env) && { claudeEnvToken: true as const }), ...(opts.keepAwake && { keepAwake: opts.keepAwake.status() }), ...(opts.shortcut && { shortcut: { installed: opts.shortcut.installed() } }), ...(opts.openExternal && { editors: [...[...opts.openExternal.editors().keys()].map((id) => ({ id: id as EditorId | "custom", label: EDITORS[id].label })), ...(appSettings.get().editor.command ? [{ id: "custom" as const, label: editorLabel(appSettings.get().editor) }] : [])] }) });
+  const daemonInfo = () => ({ host: opts.host ?? osHostname(), ...(opts.buildInfo?.version && { version: opts.buildInfo.version }), ...(opts.desktopForcedOff && { desktopForcedOff: true as const }), ...(opts.codex && !opts.codex.switch && { codexForced: true as const }), ...(usesOauthToken(process.env) && { claudeEnvToken: true as const }), ...(opts.keepAwake && { keepAwake: opts.keepAwake.status() }), ...(opts.shortcut && { shortcut: { installed: opts.shortcut.installed() } }), ...(opts.openExternal && { editors: [...[...opts.openExternal.editors().keys()].map((id) => ({ id: id as EditorId | "custom", label: EDITORS[id].label })), ...(appSettings.get().editor.command ? [{ id: "custom" as const, label: editorLabel(appSettings.get().editor) }] : [])] }) });
   /** Session a connection shows while its tab is focused and visible. */
   const focused = new Map<Conn, string>();
   /** Sessions a connection's page shows in-app notification cards for (GH-158): its one channel, so no push or desktop notification goes out for them. */
@@ -1499,7 +1499,10 @@ export function createDaemon(opts: {
   const hhmm = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   const nextLine = (m: BackMark) => /^Next:\s*(.+)$/im.exec(m.brief?.text ?? "")?.[1]?.trim();
   /** remindedAt first (a crash then loses the notification, never sends it twice), then one push (grouped for several) for the sessions no page covers with an in-app card. */
-  async function fireBack(items: Due[]) {
+  async function fireBack(all: Due[]) {
+    // A session whose Engine is off is not shown: its reminder waits until it is.
+    const items = all.filter((i) => !offOf(i.sessionId));
+    if (!items.length) return;
     const now = clock();
     const fired = new Set<string>();
     appSettings.changeMarks((marks) => {
@@ -1556,8 +1559,13 @@ export function createDaemon(opts: {
     return s;
   }
 
+  /** Why the Engine of the session is turned off; undefined = it is on. */
+  const offOf = (id: string, live = sessions.get(id)) => catalogues.ownerOf(id, live)?.off?.();
+
   /** session.prompt's checks and send; the reason when the prompt is not taken. `images`: checked with imageBlock(). */
   async function sendPrompt(s: Session, text: string, images: string[] = [], stillWanted?: () => boolean, out?: PromptResult): Promise<{ code: string; message: string } | undefined> {
+    const off = offOf(s.id, s);
+    if (off) return off;
     const notLive = () => ({ code: "session_not_live", message: `session ${s.id} is ${s.info().state}` });
     if (!s.isLive()) return notLive();
     // A quick compact in place stops the CLI and rewrites the transcript: a prompt now would run on the old chain.
@@ -1579,6 +1587,9 @@ export function createDaemon(opts: {
     // The web app holds the prompt while it shows the external turn; this covers a client that has not seen it yet.
     if (s.externalTurnRunning()) return { code: "external_turn", message: "A terminal CLI turn is running in this session" };
     if (s.bashRunning()) return { code: "bash_running", message: "A shell command is running in this session; stop it first" };
+    // Turned off since: what waits stays, and goes out when it is on again.
+    const offNow = offOf(s.id, s);
+    if (offNow) return offNow;
     try {
       if (s.prompt(text, images) === undefined && out) {
         out.local = true;
@@ -1593,12 +1604,16 @@ export function createDaemon(opts: {
   /** session.bash's checks and run; the reason when the command does not run now. `session_busy`/`external_turn`: it can be queued. */
   async function runBash(s: Session, command: string): Promise<{ code: string; message: string } | undefined> {
     if (!allowed(s.cwd)) return { code: "cwd_not_allowed", message: `outside the allowlisted roots: ${s.cwd}` };
+    const off = offOf(s.id, s);
+    if (off) return off;
     const notLive = () => ({ code: "session_not_live", message: `session ${s.id} is ${s.info().state}` });
     if (!s.isLive()) return notLive();
     if (s.info().state === "idle") await s.sync();
     if (!s.isLive()) return notLive();
     if (s.externalTurnRunning()) return { code: "external_turn", message: "A terminal CLI turn is running in this session" };
     if (!s.takesQueued()) return { code: "session_busy", message: "A shell command cannot run during a turn; it runs when the turn ends" };
+    const offNow = offOf(s.id, s);
+    if (offNow) return offNow;
     try {
       s.bash(command);
     } catch (e) {
@@ -1687,6 +1702,7 @@ export function createDaemon(opts: {
     ...(opts.orchestrationLimits && { limits: opts.orchestrationLimits }),
     sessions,
     find: findSession,
+    refusal: (id) => (offOf(id) ?? refusals.get(id))?.message,
     create: createSessionAt,
     // A notice during a quick compact in place waits in the session queue (sent when the compact ends): a refused one would be sent again only with the next worker event.
     prompt: async (s, text, stillWanted) => {
@@ -1712,6 +1728,7 @@ export function createDaemon(opts: {
     agents: (cwd) => queuedQuery((q) => q.supportedAgents(), opts.query, { cwd, persistSession: false, env: claudeEnvFor(cwd) }).then((l) => l.map((a) => a.name)),
     models: () => knownModels(),
     openCodeModels: () => openCodeCatalogue().models(),
+    codexOff: () => !opts.codex || !!catalogues.byName("codex")?.off?.(),
     ...(opts.codex && { codexModels: async (cwd: string) => (await catalogues.byName("codex")?.models(cwd)) ?? [] }),
     remove: async (id, stillWanted) => {
       const err = await deleteSessionById(id, false, stillWanted);
@@ -1779,6 +1796,11 @@ export function createDaemon(opts: {
     restoreSlot,
     allowBypass: opts.allowBypass,
   };
+  function codexCatalogue({ switch: switched, ...o }: NonNullable<typeof opts.codex>) {
+    const isOff = (s = appSettings.get()) => !!switched && !s.codex.enabled;
+    const server = createCodexServer({ ...o, path: () => appSettings.get().codex.path, off: isOff, version: opts.buildInfo?.version });
+    return createCodexCatalogue(catalogueCtx, server, (id) => catalogues.ownerOf(id)?.engine.name === "codex", isOff);
+  }
   const catalogues = createCatalogues(
     opts.catalogues?.(catalogueCtx) ?? [
       createClaudeCatalogue(catalogueCtx, {
@@ -1825,7 +1847,7 @@ export function createDaemon(opts: {
           },
         },
       }),
-      ...(opts.codex ? [createCodexCatalogue(catalogueCtx, createCodexServer({ ...opts.codex, path: () => catalogueCtx.appSettings.get().codex.path, version: opts.buildInfo?.version }), (id) => catalogues.ownerOf(id)?.engine.name === "codex")] : []),
+      ...(opts.codex ? [codexCatalogue(opts.codex)] : []),
     ],
   );
   /** The Assistant (assistant/index.ts): its sessions' own MCP server, user settings scope and notes; its tool slices read `deps`. */
@@ -1957,7 +1979,7 @@ export function createDaemon(opts: {
       }
     // Sessions whose stored data was never seen in this run (no prompt sent, or its first prompt failed before the CLI wrote one).
     for (const s of sessions.values())
-      if (!items.has(s.id) && !read().linked.get(s.id)?.ownerId) items.set(s.id, { ...s.info(), title: "New session", lastActivity: s.createdAt, archived: false, transcript: false, ...(!s.live() && { live: false as const }), ...read().links(s.id) });
+      if (!items.has(s.id) && !offOf(s.id, s) && !read().linked.get(s.id)?.ownerId) items.set(s.id, { ...s.info(), title: "New session", lastActivity: s.createdAt, archived: false, transcript: false, ...(!s.live() && { live: false as const }), ...read().links(s.id) });
     const listed = [...items.values()];
     // Upgrade from "every transcript cwd is a project": the projects with saved claude-ui state stay, once.
     if (!projects.seeded)
@@ -2004,7 +2026,7 @@ export function createDaemon(opts: {
     // Assistant sessions list whatever the Project list (the folder is no Project).
     const topIds = new Set(all2.filter((s) => shown.has(trim(s.cwd)) || s.assistant).map((s) => s.id));
     return {
-      engines: catalogues.all.map((c) => c.entry()),
+      engines: catalogues.all.filter((c) => !c.off?.()).map((c) => c.entry()),
       projects: open,
       recentProjects: projects.recent(listed.filter((s) => !s.assistant && !isAssistantDir(s.cwd))).filter((r) => !shown.has(r.cwd)),
       assistant: { cwd: assistantDir },
@@ -2060,8 +2082,8 @@ export function createDaemon(opts: {
       p = owner
         .restore(id, background)
         .catch((err) => {
-          // A session of the other OpenCode version: the user is told, not shown "no session".
-          if (err instanceof EngineError && err.code === "opencode_version_mismatch") refusals.set(id, { code: err.code, message: err.message });
+          // A session of the other OpenCode version or of an Engine that is off: the user is told, not shown "no session".
+          if (err instanceof EngineError && (err.code === "opencode_version_mismatch" || err.code === "engine_off")) refusals.set(id, { code: err.code, message: err.message });
           else console.error(`restoring session ${id} failed:`, err);
           return undefined;
         })
@@ -2078,6 +2100,8 @@ export function createDaemon(opts: {
     return at && { ...at, live };
   }
 
+  /** The upload folder of a session, by its name. */
+  const uploadOwnerOf = (id: string) => settings.get(id)?.uploads ?? sessions.get(id)?.uploadOwner ?? id;
   /** A live session whose CLI reads the folder of `id` (itself or, after /clear, its parent's folder). */
   const folderInUse = (id: string) => [...sessions.values()].some((s) => s.uploadOwner === id);
 
@@ -2087,6 +2111,9 @@ export function createDaemon(opts: {
       // A restore already in flight would put the session back after the delete; let it finish, then close it below.
       for (const q of restoreQueue) if (q.id === id) q.background = false;
       await restoring.get(id);
+      // Nothing of it goes: its Engine would keep the session.
+      const off = offOf(id);
+      if (off) return off;
       const at = await locate(id);
       if (stillWanted && !stillWanted()) return { code: "cancelled", message: "cancelled" };
       if (!at) return { code: "unknown_session", message: `no session ${id}` };
@@ -2134,6 +2161,8 @@ export function createDaemon(opts: {
     }
     caches.delete(id);
     // The folder of a session whose CLI a /clear heir still uses stays with the heir.
+    const attached = settings.get(id)?.uploads;
+    if (attached) await uploads.remove(attached).catch((e) => console.error(`session ${id}: removing its uploads failed:`, e));
     if (!folderInUse(id)) await uploads.remove(id).catch((e) => console.error(`session ${id}: removing its uploads failed:`, e));
     if (settings.get(id)) saveSettings(() => settings.delete([id]));
     briefs.delete(id);
@@ -2708,6 +2737,7 @@ export function createDaemon(opts: {
   const ctx: DaemonContext = {
     findSession,
     restoreRefusal: (id: string) => refusals.get(id),
+    offOf: (id: string) => offOf(id),
     locate,
     titleOf,
     list,
@@ -2804,6 +2834,7 @@ export function createDaemon(opts: {
     fsOps,
     replaceUndo,
     uploads,
+    uploadOwnerOf,
     terminals,
     config,
     plugins,
@@ -2968,7 +2999,8 @@ export function createDaemon(opts: {
           const now = Date.now();
           for (const s of sessions.values()) {
             // An Aside whose popup is gone (browser closed, reload): thrown away, not only its CLI closed.
-            if (asideOf(s.id) && !pointRecord(s.id) && !holds.get(s.id) && now - (touched.get(s.id) ?? 0) >= idleCloseMs && !["running", "needs_input"].includes(s.info().state)) {
+            // Not while its Engine is off: the delete would be refused, each minute again.
+            if (asideOf(s.id) && !offOf(s.id, s) && !pointRecord(s.id) && !holds.get(s.id) && now - (touched.get(s.id) ?? 0) >= idleCloseMs && !["running", "needs_input"].includes(s.info().state)) {
               console.log(`session ${s.id}: aside without a popup for ${Math.round(idleCloseMs / 60_000)} min, deleted`);
               void deleteSessionById(s.id, true).then(
                 (err) => console.log(`session ${s.id}: aside delete ${err ? `failed: ${err.message}` : "done"}`),
@@ -2988,7 +3020,7 @@ export function createDaemon(opts: {
   const sweepMs = opts.uploadSweepMs ?? UPLOAD_SWEEP_MS;
   const sweepUploads = () =>
     uploads
-      .sweep(async (id) => sessions.has(id) || restoring.has(id) || uploads.hasDraftId(id) || folderInUse(id) || (await history.getSessionInfo(id).catch(() => true)) !== undefined)
+      .sweep(async (id) => sessions.has(id) || (isCodexId(id) && !!settings.get(id)) || settings.entries().some(([, l]) => l.uploads === id) || restoring.has(id) || uploads.hasDraftId(id) || folderInUse(id) || (await history.getSessionInfo(id).catch(() => true)) !== undefined)
       .then((gone) => gone.length && console.log(`uploads: removed ${gone.length} orphaned folder(s)`))
       .catch((e) => console.error("uploads: sweep failed:", e));
   const firstSweep = sweepMs > 0 ? setTimeout(() => void sweepUploads(), opts.uploadSweepFirstMs ?? 60_000).unref() : undefined;

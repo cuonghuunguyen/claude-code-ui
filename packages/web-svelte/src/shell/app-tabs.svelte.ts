@@ -16,7 +16,7 @@ import { autoCloseDue, autoCloseTargets, cleanupMenu as buildCleanupMenu, cleanu
 import { loadTabCompact, loadTabGrouping, saveTabCompact, saveTabGrouping, tabGroup, type TabGrouping } from "@web/tab-grouping.ts";
 import type { TabCommand } from "@web/tab-menu.ts";
 import { loadUsed, pruneUsed, saveUsed, seedUsed, stampUsed } from "@web/tab-used.ts";
-import { NEW_TAB, isAssistantCwd, keysFinal as tabKeysFinal, closeTargets, projectName } from "@web/tabs.ts";
+import { NEW_TAB, isAssistantCwd, isHidden, keysFinal as tabKeysFinal, closeTargets, projectName } from "@web/tabs.ts";
 import { artifactTitle } from "@web/tools.ts";
 import { isUnread, loadSeen, loadShownActivity, pruneShownActivity, saveSeen, saveShownActivity, seenNow, tabUnread, type Seen } from "@web/unread.ts";
 import { reopenable, stripOf } from "@web/workspace-layout.ts";
@@ -55,9 +55,10 @@ export function createTabs(app: App): TabsSlice {
   const tabMerge = $derived<MergeContext | undefined>(mergeOn ? { origins: app.conn.origins, sideOf: (cwd) => app.conn.sideState.of(cwd)?.id ?? LOCAL_SIDE, sideOrder: app.conn.sides?.map((x) => x.id) ?? [], worktrees: app.conn.worktrees } : undefined);
 
   const groupOfTab = (id: string) => (id === NEW_TAB ? "" : tabGroup(app.ws.sessionOf(ownerOf(id))?.cwd, grouping, app.conn.worktrees, tabMerge).key);
+  const hidden = (id: string) => isHidden(id, app.conn.enginesOf());
   // The stored list stays grouped by the Tab grouping setting (also once the session cwds arrive), so close, next/previous tab and moves all use the order the strip draws.
   // Regrouped only once every tab's key is final: on partial keys the unknown tabs gather in one group and the damaged order is stored (GH-196).
-  const keysFinal = $derived(tabKeysFinal(app.ws.tabs, app.conn.listShown, (id) => !!app.ws.sessionOf(id), app.conn.failedTabs));
+  const keysFinal = $derived(tabKeysFinal(app.ws.tabs, app.conn.listShown, (id) => !!app.ws.sessionOf(id) || hidden(id), app.conn.failedTabs));
   groupedTabs(
     () => app.ws.tabs,
     (tabs) => void app.ws.store.dispatch({ type: "reorder", tabs }),
@@ -300,7 +301,7 @@ export function createTabs(app: App): TabsSlice {
         const owner = app.conn.list.find((s) => s.id === ownerOf(id));
         // A file tab with unsaved edits is a draft: no rule closes it (GH-399).
         const fileTab = kindOf(id) === "file" ? editors.get().tabs[pathOf(id)!] : undefined;
-        return { id, unread: false, draft: !!fileTab && isDirty(fileTab), listed: !!owner || isStandalone(id), archived: !!owner?.archived, worker: false, transcript: false, busy: false, loading: !follows.listFresh(), lastUsed: usedAt(id) };
+        return { id, unread: false, draft: !!fileTab && isDirty(fileTab), listed: !!owner || isStandalone(id) || hidden(ownerOf(id)), archived: !!owner?.archived, worker: false, transcript: false, busy: false, loading: !follows.listFresh(), lastUsed: usedAt(id) };
       }
       const item = app.conn.list.find((s) => s.id === id);
       const v = follows.views()[id];
@@ -314,7 +315,7 @@ export function createTabs(app: App): TabsSlice {
       // Disconnected or resubscribing: the view may be of an earlier daemon run, the new one is on its way.
       const stale = !!v && (app.conn.status !== "connected" || follows.resyncing(id));
       const read = item && (v || closed) ? tabUnread(v, seen[id], item.lastActivity, shownAt(id)) : undefined;
-      return { id, state: busyList ? item.state : (tabState(v) ?? item?.state), loading: !follows.listFresh() || (!!item && !failed && (stale || (!v && !closed))), unknown: failed || (!!item && (!!v || closed) && read === undefined), unread: unread.current.has(id) || read === true, draft: drafts.has(id), listed: !!item, archived: !!item?.archived, worker: !!item?.coordinatorId, transcript: !!item?.transcript, busy: !!v?.queue?.items.length || v?.continueAt !== undefined, lastUsed: usedAt(id) };
+      return { id, state: busyList ? item.state : (tabState(v) ?? item?.state), loading: !follows.listFresh() || (!!item && !failed && (stale || (!v && !closed))), unknown: failed || (!!item && (!!v || closed) && read === undefined), unread: unread.current.has(id) || read === true, draft: drafts.has(id), listed: !!item || hidden(id), archived: !!item?.archived, worker: !!item?.coordinatorId, transcript: !!item?.transcript, busy: !!v?.queue?.items.length || v?.continueAt !== undefined, lastUsed: usedAt(id) };
     });
   }
   const cleanupCtx = (): CleanupContext => {

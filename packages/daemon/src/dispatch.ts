@@ -42,8 +42,8 @@ export type DispatchedType = Exclude<ClientType, (typeof ANSWERED_BEFORE_DISPATC
 /** Any area: its handlers, whatever types it owns (the exhaustive check is `connectAreas`). */
 export type AnyArea = { handlers: { readonly [type: string]: (msg: never, r: Respond) => unknown }; close?(): void };
 
-/** One lookup table over the handlers of all areas of a connection. A type two areas handle throws. */
-export function createDispatch(areas: readonly AnyArea[]) {
+/** One lookup table over the handlers of all areas of a connection. A type two areas handle throws. `refuse`: asked before each handler. */
+export function createDispatch(areas: readonly AnyArea[], refuse?: (msg: ClientMessage) => { code: string; message: string } | undefined) {
   const table = new Map<string, Handler<ClientType>>();
   for (const a of areas)
     for (const [type, h] of Object.entries(a.handlers) as [string, Handler<ClientType>][]) {
@@ -60,6 +60,8 @@ export function createDispatch(areas: readonly AnyArea[]) {
         fail: (code, message, size) => ((answered = true), out({ type: "error", reqId: msg.reqId, code, message, size })),
       };
       if (!h) return r.fail("unknown_type", `unknown message type ${(msg as { type?: string }).type}`);
+      const why = refuse?.(msg);
+      if (why) return r.fail(why.code, why.message);
       try {
         await h(msg as never, r);
       } catch (err) {

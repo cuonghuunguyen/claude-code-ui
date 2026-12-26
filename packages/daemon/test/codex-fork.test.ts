@@ -182,6 +182,31 @@ describe("Codex aside", () => {
     await until(() => ids(d).length === 1 && !links(d)[a]);
   });
 
+  it("left open, it stays an aside while Codex is switched off, also over a restart, and goes when Codex runs again; no fork or aside is made meanwhile", async () => {
+    const flip = (x: Daemon, enabled: boolean) => x.request({ type: "settings.set", patch: { codex: { enabled } } });
+    const d = await boot({ codex: "switch", settings: { codex: { enabled: true } }, script: "plain,plain" });
+    const id = await d.session();
+    await run(d, id, "one");
+    const a = await aside(d, id);
+    expect(await flip(d, false)).toMatchObject({ type: "reply" });
+    const message = "Codex is turned off in Settings › Engines.";
+    expect(await fork(d, id)).toMatchObject({ type: "error", message });
+    expect(await d.request({ type: "aside.open", sessionId: id, text: "and?" })).toMatchObject({ type: "error", message });
+    for (const type of ["aside.close", "aside.keep"]) expect(await d.request({ type, sessionId: a })).toMatchObject({ type: "error", message });
+    expect(ids(d).sort()).toEqual([id, a].sort());
+    d.close();
+    const next = await boot({ root: d.root, codex: "switch" });
+    await next.list();
+    // The cleanup of the start probes the port of the link first.
+    await new Promise((r) => setTimeout(r, 500));
+    expect(links(d)[a]).toMatchObject({ ownerId: id });
+    expect(ids(d).sort()).toEqual([id, a].sort());
+    await flip(next, true);
+    for (let i = 0; i < 100 && !(await listed(next)).length; i++) await new Promise((r) => setTimeout(r, 50));
+    expect(await listed(next)).toEqual([id]);
+    await until(() => ids(d).length === 1 && !links(d)[a]);
+  });
+
   it("kept while its owner is deleted, it stays, and so does the owner, still open", async () => {
     const d = await boot({ script: "plain,plain,plain,plain" });
     const id = await d.session();

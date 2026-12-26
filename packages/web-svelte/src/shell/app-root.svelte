@@ -10,6 +10,7 @@
   import Slots from "@/components/app/slots.svelte";
   import OnFirstOpen from "@/components/app/lazy-dialog.svelte";
   import { AddonApiContext, AddonCommandContext, AddonStatusContext, AddonsContext, AvatarColors, ClaudeLoginContext, OpenExternalContext, RunInTerminalContext, QuickCompactSourceContext, SideLabel, SideState, VisualizeContext, VisualizeReadContext } from "@/lib/context";
+  import { t } from "@/lib/runes/i18n.svelte";
   import { AppContext } from "./app-context.ts";
   import { parsePopupUrl } from "@web/popup-window.ts";
   import { enabledAddons } from "@web/addons.ts";
@@ -139,6 +140,7 @@
     loadingMain={app.ws.loadingMain}
     mainShown={app.ws.mainShown}
     empty={app.ws.activeId !== NEW_TAB && app.ws.activeId !== FOCUS_TAB && !app.ws.mainShown}
+    emptyText={app.ws.activeId && app.conn.engineOff(app.ws.activeId) ? t("app.main.codexOff") : undefined}
     phase={app.ws.phase}
     justFinished={app.ws.justFinished}
     split={app.ws.split ? { ...app.ws.split, ratio: app.split.drawnRatio } : undefined}
