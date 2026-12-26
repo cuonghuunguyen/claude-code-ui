@@ -645,7 +645,7 @@
         {onAside}
         {onQuickCompact}
         {models}
-        modelFooter={modelsError !== undefined || onModelsConnect ? { error: modelsError, onRetry: () => onModelsRetry?.(), onConnect: () => onModelsConnect?.() } : undefined}
+        modelFooter={modelsError !== undefined || onModelsConnect ? { error: modelsError, onRetry: () => onModelsRetry?.(), onConnect: onModelsConnect } : undefined}
         model={view.model ?? session.model}
         {onModel}
         effort={view.effort ?? session.effort}

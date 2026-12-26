@@ -7,7 +7,7 @@ type State = { lists: Record<string, ModelInfo[] | undefined>; errors: Record<st
 const NO_MODELS: ModelInfo[] = [];
 
 /**
- * Model lists per Engine (ADR 0012), no React. An Engine without `providers` has the daemon's list sent with the connection (`setDaemonList`);
+ * Model lists per Engine (ADR 0012), no React. An Engine without `providers` has the daemon's list sent with the connection (`setDaemonList`), or with `modelList` its own, fetched the first time it shows;
  * one with `providers` is fetched the first time a session or draft of it shows in a folder, dropped on a provider change, and kept per folder (`engine@side:cwd`, GH-1214);
  * without a folder it is the Engine's (`engine`).
  */
@@ -21,7 +21,7 @@ export function createModelCatalogue({ fetch }: { fetch(engine: Engine, cwd?: st
 
   const load = (src: ModelSource) => {
     const key = keyOf(src);
-    if (!src.capabilities.providers || requested.has(key)) return;
+    if (!(src.capabilities.providers || src.capabilities.modelList) || requested.has(key)) return;
     requested.add(key);
     // The folder's own OpenCode instance lists its models (project providers), on this machine and on a Side: `cwd` routes the request.
     fetch(src.engine, src.cwd).then(

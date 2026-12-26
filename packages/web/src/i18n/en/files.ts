@@ -407,10 +407,10 @@ export default {
   "files.shell.gone": "This shell is not in the session any more.",
   "files.shell.kill": "Kill",
   "files.shell.killing": "Killing…",
-  "files.shell.told": "Claude will be told on your next message.",
+  "files.shell.told": "{engine} will be told on your next message.",
   "files.shell.killFailed": "Could not kill: {error}",
   "files.shell.killTitle": "Kill shell?",
-  "files.shell.killBody": "\"{command}\" stops now. Claude gets notified.",
+  "files.shell.killBody": "\"{command}\" stops now. {engine} gets notified.",
   "files.shell.outputUnavailable": "Output not available: {error}",
   "files.shell.truncated": "Showing the last 30,000 characters.",
   // terminal-panel.tsx

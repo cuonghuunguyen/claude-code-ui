@@ -409,10 +409,10 @@ export default {
   "files.shell.gone": "Shell này không còn trong phiên.",
   "files.shell.kill": "Dừng",
   "files.shell.killing": "Đang dừng…",
-  "files.shell.told": "Claude sẽ được báo ở tin nhắn tiếp theo của bạn.",
+  "files.shell.told": "{engine} sẽ được báo ở tin nhắn tiếp theo của bạn.",
   "files.shell.killFailed": "Không dừng được: {error}",
   "files.shell.killTitle": "Dừng shell?",
-  "files.shell.killBody": "\"{command}\" sẽ dừng ngay. Claude được thông báo.",
+  "files.shell.killBody": "\"{command}\" sẽ dừng ngay. {engine} được thông báo.",
   "files.shell.outputUnavailable": "Không có kết quả: {error}",
   "files.shell.truncated": "Hiển thị 30.000 ký tự cuối.",
   // terminal-panel.tsx

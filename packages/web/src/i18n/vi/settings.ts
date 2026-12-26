@@ -35,7 +35,7 @@ export default {
   "settings.section.features": "Tính năng",
   "settings.section.commitMessage": "Commit message",
   "settings.advanced": "Nâng cao ({n})",
-  "settings.codex.experimental": "Thử nghiệm: tạo được phiên, chưa gửi được prompt.",
+  "settings.codex.experimental": "Thử nghiệm: hiện chỉ có trò chuyện.",
   "settings.engine.path.label": "Đường dẫn file chạy {engine}",
   "settings.engine.path.hint": "Để trống: tìm `{binary}` trong PATH",
   "settings.opencode.autoModel.label": "Mô hình phân loại của chế độ tự động",

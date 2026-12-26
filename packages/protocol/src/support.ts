@@ -34,7 +34,7 @@ const _everyFlagHasAFeature: [UnmappedFlags] extends [never] ? true : never = tr
 void _everyFlagHasAFeature;
 
 /** The capabilities of an adapter: every boolean flag derives from the table (`FLAG_OF`); the adapter writes only data. */
-export const capabilitiesFromSupport = (table: SupportTable, rest: Pick<EngineCapabilities, "permissionModes" | "config">): EngineCapabilities => {
+export const capabilitiesFromSupport = (table: SupportTable, rest: Pick<EngineCapabilities, "permissionModes" | "config" | "modelList">): EngineCapabilities => {
   const flags = Object.fromEntries(Object.entries(FLAG_OF).map(([f, flag]) => [flag, isSupported(table[f as Feature])]));
   return { ...rest, ...flags } as EngineCapabilities;
 };

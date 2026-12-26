@@ -34,7 +34,19 @@ export type CodexServerOptions = {
   version?: string;
 };
 
+type Json = Record<string, any>;
+/** What a session does with the messages of its thread and of its child threads; `threadId` names which. */
+export type ThreadHandler = {
+  notify(method: string, params: Json, threadId: string): void;
+  /** A request of the server. False = not handled: it is refused. `reply` answers it, at most once. */
+  ask(method: string, params: Json, reply: (result: unknown) => void, threadId: string, requestId: number | string): boolean;
+  /** The process ended or was stopped: a resume is needed before the next turn. */
+  ended(err: CodexError): void;
+};
+
 export type CodexServer = {
+  /** The messages of the thread and of its children go to `h`; the returned function ends that. */
+  attach(threadId: string, h: ThreadHandler): () => void;
   /** Starts the process when needed. Rejects with CodexError. */
   request<T>(method: string, params: unknown): Promise<T>;
   running(): boolean;
@@ -54,6 +66,8 @@ type Proc = {
   /** The handshake is done. */
   ready: boolean;
   stopping: boolean;
+  /** The sessions were told that it ended. */
+  told: boolean;
   ended: Promise<void>;
 };
 
@@ -69,6 +83,88 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
   let closed = false;
   let lastError: string | undefined;
   let version: string | undefined;
+
+  const handlers = new Map<string, ThreadHandler>();
+  /** Child thread → parent thread. */
+  const parents = new Map<string, string>();
+  /** `turn/started` of a thread nobody owns yet: a child's can come before the parent names it. */
+  const orphans = new Map<string, Json>();
+
+  function owner(threadId: unknown): ThreadHandler | undefined {
+    let id = typeof threadId === "string" ? threadId : undefined;
+    for (let i = 0; id && i < 20; i++) {
+      const h = handlers.get(id);
+      if (h) return h;
+      id = parents.get(id);
+    }
+    return undefined;
+  }
+
+  /** A child thread is named by the parent's items or by its own `thread/started`. */
+  function learn(method: string, params: Json) {
+    const child = (id: unknown, parent: unknown) => {
+      if (typeof id !== "string" || typeof parent !== "string" || id === parent || handlers.has(id)) return;
+      // A child that gives its parent a task names it too: the first parent stays while it leads to a session, else the two form a loop.
+      if (!owner(id)) parents.set(id, parent);
+      const held = orphans.get(id);
+      const h = held && owner(id);
+      if (!h) return;
+      orphans.delete(id);
+      h.notify("turn/started", held, id);
+    };
+    if (method === "thread/started") child(params.thread?.id, params.thread?.parentThreadId);
+    else if (params.item?.type === "collabAgentToolCall") for (const id of params.item.receiverThreadIds ?? []) child(id, params.item.senderThreadId);
+    else if (params.item?.type === "subAgentActivity") child(params.item.agentThreadId, params.threadId);
+  }
+
+  /** The answer to a request nobody handles: always a no, never an accept. */
+  function refuse(p: Proc, id: number | string, method: string) {
+    const result =
+      method === "item/commandExecution/requestApproval" || method === "item/fileChange/requestApproval"
+        ? { decision: "decline" }
+        : method === "mcpServer/elicitation/request"
+          ? { action: "decline", content: null, _meta: null }
+          : method === "applyPatchApproval" || method === "execCommandApproval"
+            ? { decision: "denied" }
+            : method === "item/permissions/requestApproval"
+              ? { permissions: {}, scope: "turn" }
+              : undefined;
+    send(p, result ? { id, result } : { id, error: { code: -32601, message: "Not supported by this version of claude-ui" } });
+  }
+
+  function dispatch(p: Proc, method: string, params: Json, id: number | string | undefined) {
+    let handled = false;
+    try {
+      if (id === undefined) {
+        learn(method, params);
+        const threadId = params.threadId ?? params.thread?.id;
+        const h = owner(threadId);
+        if (h) h.notify(method, params, threadId);
+        else if (method === "turn/started") orphans.set(threadId, params);
+        else if (method === "turn/completed") orphans.delete(threadId);
+        return;
+      }
+      let answered = false;
+      const reply = (result: unknown) => {
+        if (answered || proc !== p) return;
+        answered = true;
+        send(p, { id, result });
+      };
+      handled = !!owner(params.threadId)?.ask(method, params, reply, params.threadId, id);
+    } catch (err) {
+      console.warn(`codex ${method}: ${(err as Error).message}`);
+    }
+    if (id !== undefined && !handled) refuse(p, id, method);
+  }
+
+  /** Once per process, to every session. */
+  function ended(p: Proc, err: CodexError) {
+    if (p.told) return;
+    p.told = true;
+    parents.clear();
+    orphans.clear();
+    for (const h of [...handlers.values()]) h.ended(err);
+  }
 
   const stopped = () => new CodexError("codex_failed", "Codex stopped: claude-ui is stopping");
 
@@ -128,7 +224,7 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
   }
 
   function receive(p: Proc, line: string) {
-    let msg: { id?: number | string; method?: string; result?: unknown; error?: { message?: string } };
+    let msg: { id?: number | string; method?: string; params?: Json; result?: unknown; error?: { message?: string } };
     try {
       msg = JSON.parse(line);
     } catch {
@@ -136,8 +232,8 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
     }
     if (!msg || typeof msg !== "object") return;
     if (msg.method !== undefined) {
-      // A request of the server must get an answer; notifications are dropped (no turn runs yet).
-      if (msg.id !== undefined) send(p, { id: msg.id, error: { code: -32601, message: "Not supported by this version of claude-ui" } });
+      // Of a process that was dropped nothing counts.
+      if (proc === p) dispatch(p, msg.method, msg.params ?? {}, msg.id);
       return;
     }
     const waiting = p.pending.get(msg.id as number);
@@ -151,7 +247,7 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
     const run = invocation(cmd[0]!, [...cmd.slice(1), "app-server"]);
     const child = spawn(run.file, run.args, { env: env(), stdio: ["pipe", "pipe", "pipe"], windowsHide: true, windowsVerbatimArguments: run.verbatim });
     let done!: () => void;
-    const p: Proc = { child, pending: new Map(), nextId: 0, stderr: "", ready: false, stopping: false, ended: new Promise<void>((r) => (done = r)) };
+    const p: Proc = { child, pending: new Map(), nextId: 0, stderr: "", ready: false, stopping: false, told: false, ended: new Promise<void>((r) => (done = r)) };
     let over = false;
     const end = (why?: string) => {
       if (over) return;
@@ -164,6 +260,7 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
       if (proc === p) proc = undefined;
       for (const w of p.pending.values()) w.reject(err);
       p.pending.clear();
+      ended(p, err);
       done();
     };
     // `close` comes after the last stderr; a grandchild that keeps the pipes open must not hold the end back.
@@ -171,7 +268,10 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
     child.on("close", (code, signal) => end(how(code, signal)));
     child.on("exit", (code, signal) => {
       // At once: the next request starts a new process, also before `close`.
-      if (proc === p) proc = undefined;
+      if (proc === p) {
+        proc = undefined;
+        ended(p, new CodexError("codex_failed", `Codex stopped: ${how(code, signal)}`));
+      }
       setTimeout(() => end(how(code, signal)), 500).unref();
     });
     child.on("error", (err) => end(err.message));
@@ -239,10 +339,15 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
     lastError = undefined;
     version = undefined;
     for (const child of probes) child.kill();
+    if (p) ended(p, new CodexError("codex_failed", "Codex was stopped"));
     return p ? stop(p) : Promise.resolve();
   }
 
   return {
+    attach(threadId, h) {
+      handlers.set(threadId, h);
+      return () => void (handlers.get(threadId) === h && handlers.delete(threadId));
+    },
     request: async <T>(method: string, params: unknown) => ask<T>(await ensure(), method, params),
     running: () => !!proc?.ready,
     async check() {

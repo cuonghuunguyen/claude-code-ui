@@ -1,16 +1,21 @@
-// The Codex Engine (docs/spec.md "Codex engine"): experimental. A session is an empty thread of the app-server; it cannot run a prompt yet.
-import { capabilitiesFromSupport, type Effort, type PermissionMode, type SupportTable } from "@claude-ui/protocol";
-import { gap, type Engine, type EngineSession } from "./engine.ts";
+// The Codex Engine (docs/spec.md "Codex engine"): experimental. A session is a thread of the daemon's app-server.
+import { randomUUID } from "node:crypto";
+import { capabilitiesFromSupport, permissionModesFor, type Effort, type Part, type PermissionMode, type Question, type SupportTable, type TokenUsage } from "@claude-ui/protocol";
+import { gap, type Engine, type EngineSession, type Reply, type Restored } from "./engine.ts";
 import { DeniedRetryError } from "./denied-retry.ts";
-import type { Session, SessionSettings } from "./session.ts";
-import type { CodexServer } from "./codex-server.ts";
+import type { Session, SessionOpts, SessionSettings } from "./session.ts";
+import type { CodexServer, ThreadHandler } from "./codex-server.ts";
+import { CODEX_MODES, isStricter, policyOf, START_POLICY, THREAD_CONFIG, verdictOf } from "./codex-modes.ts";
+import { CodexMapper, commandText, hunksOf } from "./codex-parts.ts";
+
+type Json = Record<string, any>;
 
 const LATER = "Not in this version of claude-ui yet.";
 const later = { gap: LATER };
 
 export const CODEX_SUPPORT: SupportTable = {
-  shell: later, permissions: later, questions: later, interrupt: later, subagents: later, inlineTask: later, forkRun: later, rewind: later, steering: later, effort: later,
-  aside: later, contextUsage: later, planMeter: later, slashCommands: later, quickCompactInPlace: later,
+  shell: "supported", permissions: "supported", questions: "supported", interrupt: "supported", contextUsage: "supported",
+  subagents: later, inlineTask: later, forkRun: later, rewind: later, steering: later, effort: later, aside: later, planMeter: later, slashCommands: later, quickCompactInPlace: later,
   deniedRetry: { gap: "Codex only tells its reviewer about the user's approval; the reviewer can deny the call again." },
   backgroundSubagents: { gap: "Codex starts no turn of the parent when a background subagent ends." },
   fileRewind: { gap: "Codex's revert changes the conversation only; it does not restore files." },
@@ -20,69 +25,731 @@ export const CODEX_SUPPORT: SupportTable = {
   quickCompactKeepsTasks: { gap: "thread/revert restarts the thread and ends its background commands." },
   share: { gap: "Codex has no share link for a session." },
 };
-const MODES: PermissionMode[] = ["default"];
-export const CODEX_CAPABILITIES = capabilitiesFromSupport(CODEX_SUPPORT, { permissionModes: MODES });
-export const CODEX_NO_PROMPT = "Codex sessions cannot run prompts in this version of claude-ui yet.";
+export const CODEX_CAPABILITIES = capabilitiesFromSupport(CODEX_SUPPORT, { permissionModes: CODEX_MODES, modelList: "onDemand" });
 
-/** A value this Engine has no choice of yet: only the default is accepted. */
-const only = (value: string, what: string) => {
-  if (value !== "default") throw new Error(`${what} ${value} is not available for a Codex session`);
+/** Every Codex model takes Codex's own reviewer (auto mode). */
+export const codexModes = (o: { allowBypass?: boolean }) => permissionModesFor({ ...o, supportsAuto: true, modes: CODEX_MODES });
+
+const MODE_NOTICE = "Permission mode changed: it applies from the next prompt. Stop the turn to apply it now.";
+/** A Stop without Codex's `turn/completed` ends the turn here. */
+const STOP_WAIT_MS = 10_000;
+/** The longest a stricter mode holds the next prompt while Codex ends what runs wider. */
+const NARROW_WAIT_MS = 3_000;
+const LIMITS = new Set(["usageLimitExceeded", "rateLimitExceeded"]);
+/** A resume of a thread that Codex keeps no more. */
+const GONE = /no rollout found|not loaded/i;
+const APPROVAL_KINDS = new Set(["command", "humanCommand", "writeStdin"]);
+
+/** Waits for the work, not longer than `ms`; the work goes on. */
+async function atMost(ms: number, work: Promise<unknown>): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([work, new Promise((r) => (timer = setTimeout(r, ms)))]).finally(() => clearTimeout(timer));
+}
+
+type Turn = {
+  id?: string;
+  mode: PermissionMode;
+  at: number;
+  bash?: true;
+  /** `turn/start` is on its way or done: a Stop must interrupt it. */
+  sent?: true;
+  stopped?: true;
+  /** `turn/interrupt` was sent. */
+  interrupted?: true;
+  usage: TokenUsage;
+  failed?: true;
+  limit?: true;
+  stopTimer?: NodeJS.Timeout;
 };
 
-class CodexSession implements EngineSession {
-  staleLogin = false;
-  constructor(private readonly server: CodexServer) {}
+/** A thread and what it runs: the session's own, or a child's. */
+type Runner = {
+  readonly mapper: CodexMapper;
+};
+/**
+ * A child thread: `turnId` while its turn runs. `modes`: those whose policy it can have. Codex keeps the one of the spawn for all its turns;
+ * loaded again after it was `unloaded`, it can also have the one of that turn (multi-agent v1).
+ */
+type Child = Runner & { turnId?: string; readonly modes: Set<PermissionMode>; unloaded?: true };
 
-  begin() {}
-  settings = (): SessionSettings => ({ model: "default", permissionMode: "default", effort: "default" });
+/** The model and effort the user configured for `cwd`: read per turn, the user may edit `config.toml`. */
+async function defaults(server: CodexServer, cwd: string): Promise<{ model: string; effort: string | null }> {
+  const { config } = await server.request<{ config?: Json }>("config/read", { cwd });
+  let model = config?.model as string | undefined;
+  if (!model) model = (await server.request<{ data: Json[] }>("model/list", {})).data.find((m) => m.isDefault)?.model;
+  if (!model) throw new Error("Codex names no default model; set `model` in its config.toml or choose one here");
+  return { model, effort: config?.model_reasoning_effort ?? null };
+}
+
+class CodexSession implements EngineSession, ThreadHandler {
+  staleLogin = false;
+  private readonly own: Runner = { mapper: new CodexMapper() };
+  /** Running command of the own thread → the mode its turn started in. */
+  private readonly started = new Map<string, PermissionMode>();
+  private readonly mapper = this.own.mapper;
+  private readonly children = new Map<string, Child>();
+  /** Stop: a child that starts from now on is interrupted. Until the next turn. */
+  private halted = false;
+  /** The last run of `narrowNow()`: they run one after the other. */
+  private narrowing = Promise.resolve();
+  /** The run that waits for its turn: every call until then shares it. */
+  private narrowNext: Promise<void> | undefined;
+  /** Children whose `thread/delete` runs. */
+  private readonly deleting = new Set<string>();
+  /** How often the process ended: an answer of before counts for nothing. */
+  private ends = 0;
+  private model: string;
+  private mode: PermissionMode;
+  private turn?: Turn;
+  /** The mode of the last turn: a child of it can ask after it ended. */
+  private lastTurnMode?: PermissionMode;
+  /** The app-server holds the thread: no resume is needed. A created thread is held. */
+  private loaded = true;
+  private detach?: () => void;
+  /** JSON-RPC request id → card id of the requests that wait for the user. */
+  private readonly asks = new Map<number | string, string>();
+  private received = 0;
+  private receivedAt = 0;
+
+  constructor(
+    private readonly server: CodexServer,
+    private readonly engine: Engine,
+    private readonly session: Session,
+    private readonly opts: SessionOpts,
+  ) {
+    this.model = opts.model ?? "default";
+    const wanted = opts.permissionMode ?? "default";
+    this.mode = engine.permissionModes({ allowBypass: opts.allowBypass }).includes(wanted) ? wanted : "default";
+  }
+
+  private get id() {
+    return this.session.id;
+  }
+
+  private emitAll(parts: Part[]) {
+    for (const p of parts) this.session.emit(p);
+  }
+
+  private notice(id: string, text: string) {
+    this.session.emit({ type: "notice", id, level: "warning", text });
+  }
+
+  begin() {
+    this.detach = this.server.attach(this.id, this);
+  }
+
+  settings = (): SessionSettings => ({ model: this.model, permissionMode: this.mode, effort: "default" });
   subscribed() {}
   beforeStateEvent() {}
   idle() {}
   bashCwdPinned = () => false;
-  prompt = (): string => {
-    throw new Error(CODEX_NO_PROMPT);
-  };
+
+  prompt(text: string, images: string[] = []): string {
+    if (this.turn || this.session.currentState() !== "idle") throw new Error("Wait for the turn to end");
+    const id = randomUUID();
+    this.mapper.own.add(id);
+    this.session.emit({ type: "user_text", id, text, images, at: Date.now() });
+    const input = [...(text ? [{ type: "text", text }] : []), ...images.map((url) => ({ type: "image", url }))];
+    void this.run({}, async (turn) => {
+      const d = await defaults(this.server, this.session.cwd);
+      const model = this.model === "default" ? d.model : this.model;
+      if (this.turn !== turn || turn.stopped) return;
+      turn.sent = true;
+      const r = await this.server.request<{ turn?: { id?: string } }>("turn/start", { threadId: this.id, clientUserMessageId: id, input, ...policyOf(turn.mode, model, d.effort) });
+      turn.id ??= r?.turn?.id;
+      // A Stop while the request was on its way.
+      if (turn.stopped && this.turn === turn) await this.sendInterrupt(turn);
+    });
+    return id;
+  }
+
+  /** A turn of `send`, started on a loaded thread; a failure ends it with a notice. */
+  private async run(o: { bash?: true }, send: (turn: Turn) => Promise<void>) {
+    const turn: Turn = { ...o, mode: this.mode, at: Date.now(), usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0 } };
+    this.turn = turn;
+    this.halted = false;
+    this.lastTurnMode = turn.mode;
+    this.session.setState("running");
+    try {
+      await this.ensureLoaded();
+      if (this.turn !== turn) return;
+      // A command of a wider mode does not stay for this turn's model to type into.
+      if (!o.bash) await this.narrow();
+      if (this.turn !== turn) return;
+      await send(turn);
+    } catch (err) {
+      if (this.turn !== turn) return;
+      const message = (err as Error).message;
+      this.notice(`error:${randomUUID()}`, /active writer/i.test(message) ? "This session is open in another Codex. Close it there and send again." : message);
+      turn.failed = true;
+      this.finish(turn);
+    }
+  }
+
+  private async ensureLoaded() {
+    if (this.loaded) return;
+    const ends = this.ends;
+    try {
+      await this.server.request("thread/resume", { threadId: this.id, cwd: this.session.cwd, excludeTurns: true, ...START_POLICY, config: THREAD_CONFIG });
+    } catch (err) {
+      if (!GONE.test((err as Error).message)) throw err;
+      throw new Error("Codex no longer has this session: it keeps none without a completed prompt. Create a new session.");
+    }
+    if (ends !== this.ends) return;
+    this.loaded = true;
+    this.opts.onLiveChange?.(this.id);
+  }
+
+  notify(method: string, p: Json, threadId: string) {
+    this.received++;
+    this.receivedAt = Date.now();
+    // Also of a child's request.
+    if (method === "serverRequest/resolved") {
+      const card = this.asks.get(p.requestId);
+      this.asks.delete(p.requestId);
+      if (card) this.session.cancel(card, "answered elsewhere");
+      return;
+    }
+    // A child's turns and items are not shown in this version; its turn end does not end ours.
+    if (threadId !== this.id) return this.childNotify(threadId, method, p);
+    const turn = this.turn;
+    switch (method) {
+      case "turn/started":
+        if (turn && !turn.id) turn.id = p.turn.id;
+        // A Stop that came before the turn had an id.
+        if (turn?.stopped) void this.sendInterrupt(turn);
+        return;
+      case "turn/completed": {
+        if (!turn || (turn.id && turn.id !== p.turn.id)) return;
+        turn.id = p.turn.id;
+        if (p.turn.status === "interrupted") turn.stopped = true;
+        if (p.turn.status === "failed") {
+          turn.failed = true;
+          this.fail(turn, p.turn.error);
+        }
+        return this.finish(turn, p.turn.durationMs);
+      }
+      case "error": {
+        if (p.willRetry || !turn) return;
+        turn.id ??= p.turnId;
+        return this.fail(turn, p.error);
+      }
+      case "warning":
+        return this.notice(`warning:${randomUUID()}`, p.message);
+      case "thread/tokenUsage/updated":
+        return this.usage(p);
+      case "thread/closed":
+        this.loaded = false;
+        return;
+      case "item/commandExecution/terminalInteraction":
+        return this.typed(this.own, p);
+      default: {
+        const working = this.working();
+        this.record(method, p, turn?.mode ?? this.lastTurnMode);
+        this.emitAll(this.mapper.event(method, p));
+        this.refresh(working);
+      }
+    }
+  }
+
+  private childNotify(threadId: string, method: string, p: Json) {
+    if (method === "thread/closed" || method === "thread/deleted") return this.forget(threadId);
+    // Codex unloads a finished child by itself (v2 keeps 3), and loads it when the model uses it again: it stays known.
+    if (method === "thread/status/changed" && p.status?.type === "notLoaded") return this.unloaded(threadId);
+    const working = this.working();
+    const child = this.child(threadId);
+    switch (method) {
+      case "turn/started":
+        child.turnId = p.turn.id;
+        if (this.halted) void this.stopChild(threadId, child);
+        else void this.narrow();
+        break;
+      case "turn/completed":
+        child.turnId = undefined;
+        child.mapper.endTurn();
+        break;
+      case "item/commandExecution/terminalInteraction":
+        this.typed(child, p);
+        break;
+      case "item/autoApprovalReview/completed":
+        if (p.review?.status === "denied") this.notice(`review:${p.reviewId}`, `Codex's reviewer denied a call of a subagent: ${p.review.rationale ?? "no reason"}`);
+        break;
+      default:
+        child.mapper.event(method, p);
+    }
+    this.refresh(working);
+  }
+
+  private forget(threadId: string) {
+    const working = this.working();
+    this.children.delete(threadId);
+    this.refresh(working);
+  }
+
+  /** Nothing of it runs. */
+  private unloaded(threadId: string) {
+    const child = this.children.get(threadId);
+    if (!child) return;
+    const working = this.working();
+    this.children.set(threadId, { mapper: new CodexMapper(), modes: child.modes, unloaded: true });
+    this.refresh(working);
+  }
+
+  private child(threadId: string): Child {
+    const mode = this.lastTurnMode ?? this.mode;
+    let child = this.children.get(threadId);
+    if (!child) this.children.set(threadId, (child = { mapper: new CodexMapper(), modes: new Set([mode]) }));
+    if (child.unloaded) {
+      child.unloaded = undefined;
+      child.modes.add(mode);
+    }
+    return child;
+  }
+
+  private record(method: string, p: Json, mode: PermissionMode | undefined) {
+    if (method === "item/started" && p.item.type === "commandExecution" && p.item.source !== "userShell") this.started.set(p.item.id, mode ?? this.mode);
+  }
+
+  /** The session's state says whether anything still runs: told again when that changes without a turn. */
+  private refresh(was: boolean) {
+    if (!this.turn && was !== this.working() && this.session.currentState() === "idle") this.session.setState("idle");
+  }
+
+  /** Text Codex typed into a running terminal without asking (docs/spec.md "Codex engine"). */
+  private typed(runner: Runner, p: Json) {
+    if (!p.stdin) return;
+    const id = `${p.itemId}:stdin:${randomUUID()}`;
+    const command = (runner.mapper.call(p.itemId)?.input as Json | undefined)?.command;
+    const terminal = [command, runner !== this.own && "(of a subagent)"].filter(Boolean).join(" ");
+    this.session.emit({ type: "tool_call", id, toolUseId: id, tool: "TerminalInput", input: { terminal, stdin: p.stdin }, status: "done" });
+    this.session.emit({ type: "tool_result", id: `${id}:result`, toolUseId: id, output: "", isError: false });
+  }
+
+  private runners(): [string, Runner | Child][] {
+    return [[this.id, this.own], ...this.children];
+  }
+
+  private async cleanTerminals(threadId: string, runner: Runner) {
+    for (const c of runner.mapper.runningCommands()) {
+      runner.mapper.stop(c.itemId);
+      this.started.delete(c.itemId);
+    }
+    await this.server.request("thread/backgroundTerminals/clean", { threadId });
+  }
+
+  private async stopChild(threadId: string, child: Child) {
+    const turnId = child.turnId;
+    if (!turnId && !child.mapper.runningCommands().length) return;
+    try {
+      if (turnId) await this.server.request("turn/interrupt", { threadId, turnId });
+      await this.cleanTerminals(threadId, child);
+    } catch (err) {
+      this.notice(`stop_failed:${randomUUID()}`, `Could not stop a subagent in Codex: ${(err as Error).message}`);
+    }
+  }
+
+  private async stopChildren() {
+    await Promise.all([...this.children].map(([threadId, child]) => this.stopChild(threadId, child)));
+  }
+
+  /**
+   * Ends what was started in a mode that allows more than the one that holds: the turn's while one runs (a mode change applies from
+   * the next prompt), else the session's.
+   */
+  private narrow(): Promise<void> {
+    this.narrowNext ??= this.narrowing = this.narrowing
+      .catch(() => {})
+      .then(() => {
+        this.narrowNext = undefined;
+        return this.narrowNow();
+      });
+    return atMost(NARROW_WAIT_MS, this.narrowNext);
+  }
+
+  private async narrowNow() {
+    const wider = (mode: PermissionMode | undefined) => !!mode && isStricter(this.turn && !this.turn.bash ? this.turn.mode : this.mode, mode);
+    const work: Promise<unknown>[] = [];
+    if (this.own.mapper.runningCommands().some((c) => wider(this.started.get(c.itemId)))) {
+      this.notice(`narrow:${randomUUID()}`, "The background terminals of this session ran with a wider permission mode; they were ended.");
+      work.push(this.cleanTerminals(this.id, this.own).catch((err: Error) => this.notice(`stop_failed:${randomUUID()}`, `Could not end the terminals in Codex: ${err.message}`)));
+    }
+    const children = [...this.children].filter(([, child]) => [...child.modes].some(wider));
+    work.push(
+      Promise.all(children.map(([threadId, child]) => this.deleteChild(threadId, child))).then((done) => {
+        const n = done.filter(Boolean).length;
+        if (n) this.notice(`narrow:${randomUUID()}`, `Codex deleted ${n} subagent${n === 1 ? "" : "s"} that ran, or may have run, with a wider permission mode, with ${n === 1 ? "its" : "their"} history. What this session shows stays.`);
+      }),
+    );
+    // One limit for all: a Codex that does not answer must not hold the prompt. A child that is still known is interrupted when it runs.
+    await atMost(NARROW_WAIT_MS, Promise.all(work));
+  }
+
+  /**
+   * A finished child too: the model can use it again, with the policy of its spawn, also after Codex unloaded it. `thread/archive` is not
+   * enough: an unloaded child then still runs with that policy. True when this call deleted it.
+   */
+  private async deleteChild(threadId: string, child: Child): Promise<boolean> {
+    if (child.turnId || child.mapper.runningCommands().length) this.notice(`narrow:${randomUUID()}`, "A subagent that ran, or may have run, with a wider permission mode was stopped.");
+    await this.stopChild(threadId, child);
+    if (this.deleting.has(threadId)) return false;
+    this.deleting.add(threadId);
+    try {
+      await this.server.request("thread/delete", { threadId });
+      this.forget(threadId);
+      return true;
+    } catch (err) {
+      // It stays known: its next turn is interrupted. Codex deletes the children of a child with it: such a one is gone already.
+      const gone = GONE.test((err as Error).message);
+      if (this.children.has(threadId) && !gone) this.notice(`narrow_failed:${threadId}`, `Could not delete a subagent in Codex that ran, or may have run, with a wider permission mode; it is interrupted if it runs again: ${(err as Error).message}`);
+      return gone && !this.children.has(threadId);
+    } finally {
+      this.deleting.delete(threadId);
+    }
+  }
+
+  private fail(turn: Turn, error: Json | undefined) {
+    if (!error) return;
+    if (LIMITS.has(error.codexErrorInfo)) turn.limit = true;
+    this.notice(`error:${turn.id}`, error.message ?? "The turn failed.");
+  }
+
+  private usage(p: Json) {
+    const u = p.tokenUsage;
+    const last = u.last;
+    // A resume repeats the last usage of an older turn.
+    if (this.turn && p.turnId === this.turn.id) {
+      const sum = this.turn.usage;
+      sum.inputTokens += last.inputTokens - last.cachedInputTokens;
+      sum.outputTokens += last.outputTokens;
+      sum.cacheReadTokens += last.cachedInputTokens;
+      sum.cacheCreationTokens += last.cacheWriteInputTokens ?? 0;
+    }
+    const max: number | undefined = u.modelContextWindow;
+    if (!max) return;
+    const used: number = last.totalTokens;
+    this.session.emit({ type: "context_usage", id: "context_usage", usage: { totalTokens: used, maxTokens: max, percentage: Math.round((used / max) * 100), categories: [{ name: "Used", tokens: used, kind: "used" }, { name: "Free", tokens: Math.max(max - used, 0), kind: "free" }] } });
+  }
+
+  private finish(turn: Turn, durationMs?: number) {
+    if (this.turn !== turn) return;
+    this.turn = undefined;
+    clearTimeout(turn.stopTimer);
+    this.emitAll(this.mapper.endTurn());
+    const key = turn.id ?? randomUUID();
+    if (turn.stopped) this.session.emit({ type: "turn_interrupted", id: `interrupted:${key}` });
+    else if (!turn.bash) this.session.emit({ type: "turn_result", id: `turn:${key}`, durationMs: durationMs ?? Date.now() - turn.at, usage: turn.usage, isError: !!turn.failed });
+    this.session.setState("idle");
+    void this.narrow();
+    // After idle, like claude-engine: the queue hold of onLimitStop lands before the queue's deferred kick.
+    if (turn.limit && !turn.stopped) this.opts.onLimitStop?.(this.id, undefined, true);
+    else this.opts.onTurnEnded?.(this.id);
+  }
+
+  ask(method: string, p: Json, reply: (result: unknown) => void, threadId: string, requestId: number | string): boolean {
+    // A request outside every turn has no mode to judge it by: refused.
+    let turnMode = this.turn?.mode ?? this.lastTurnMode;
+    if (!turnMode) return false;
+    const own = threadId === this.id;
+    const runner: Runner = own ? this.own : this.child(threadId);
+    // A child can be of an earlier turn than the last one: what only full access accepts unasked is asked for it.
+    if (!own && turnMode === "bypassPermissions") turnMode = "default";
+    const sub = own ? undefined : "A subagent asks";
+    const titled = (...parts: (string | false | undefined | null)[]) => parts.filter(Boolean).join(" · ") || undefined;
+    /** What the card cannot show is not asked: declined, and the user is told. */
+    const refuse = (text: string, answer: unknown = { decision: "decline" }) => {
+      this.notice(`refused:${randomUUID()}`, text);
+      reply(answer);
+      return true;
+    };
+    /** Declines and marks the own call; a refusal nobody chose and nothing shows gets a notice. */
+    const denied = (itemId: string, auto: boolean, what: string) => {
+      const parts = own ? runner.mapper.deny(itemId) : [];
+      this.emitAll(parts);
+      if (auto && !parts.length) this.notice(`refused:${randomUUID()}`, `The permission mode declined ${what}.`);
+    };
+    switch (method) {
+      case "item/commandExecution/requestApproval": {
+        const itemId: string = p.itemId;
+        const kind: string = p.kind ?? "command";
+        if (!APPROVAL_KINDS.has(kind)) return refuse(`Codex asked for an approval claude-ui does not know (${kind}); declined.`);
+        const stdin = kind === "writeStdin";
+        const retry = String(p.approvalId ?? "").startsWith("sandbox-retry:");
+        // The card shows the request: the call of the item can be an earlier command, or a shortened one.
+        const command: string | undefined = typeof p.command === "string" && p.command ? (stdin ? p.command : commandText(p)) : undefined;
+        const input = command ? { command, ...(p.cwd && { cwd: p.cwd }) } : stdin ? undefined : (runner.mapper.call(itemId)?.input as Json | undefined);
+        if (!input?.command) return refuse("Codex asked to run a command it did not send; declined.");
+        const title = titled(
+          sub,
+          stdin && "Codex types into a running terminal",
+          p.reason,
+          input.cwd && input.cwd !== this.session.cwd && `Runs in ${input.cwd}`,
+          p.additionalPermissions && `Also allows: ${JSON.stringify(p.additionalPermissions)}`,
+          p.networkApprovalContext && `Network access: ${JSON.stringify(p.networkApprovalContext)}`,
+        );
+        const refused = (auto: boolean) => {
+          // The first run did execute, and typing is no call of its own: neither shows as denied.
+          if (retry) runner.mapper.ran(itemId);
+          if (retry || stdin) {
+            if (auto) this.notice(`refused:${randomUUID()}`, `The permission mode declined ${stdin ? "typing into a terminal" : "a retry without sandbox"}.`);
+          } else denied(itemId, auto, "a command");
+        };
+        const toolUseId = stdin ? `${itemId}:stdin:${randomUUID()}` : itemId;
+        this.approve("command", turnMode, { toolUseId, tool: "Bash", input, title, refused }, reply, requestId);
+        return true;
+      }
+      case "item/fileChange/requestApproval": {
+        const changes = runner.mapper.changes(p.itemId);
+        if (!changes.length) return refuse("Codex asked to change files it did not name; declined.");
+        if (p.grantRoot) return refuse(`Codex asked for write access to the folder ${p.grantRoot}; claude-ui grants none. Declined.`);
+        const [first] = changes;
+        const moved: string | undefined = first!.kind?.move_path ?? undefined;
+        const single = changes.length === 1 && !moved && (first!.kind?.type !== "update" || (first!.diff.match(/^@@/gm)?.length ?? 0) <= 1);
+        const names = changes.map((c) => (c.kind?.move_path ? `${c.path} -> ${c.kind.move_path}` : c.path));
+        const call = single ? runner.mapper.call(p.itemId)! : undefined;
+        const patch = () =>
+          changes.map((c) => `*** ${c.kind?.move_path ? "Move" : c.kind?.type === "add" ? "Add" : c.kind?.type === "delete" ? "Delete" : "Update"}: ${c.kind?.move_path ? `${c.path} -> ${c.kind.move_path}` : c.path}\n${c.kind?.move_path ? hunksOf(c.diff) : c.diff}`).join("\n");
+        const title = titled(
+          sub,
+          changes.length > 1 ? `Codex asks to change ${changes.length} files: ${names.join(", ")}` : moved ? `Move ${first!.path} to ${moved}` : first!.kind?.type === "delete" && `Delete ${first!.path}`,
+          p.reason,
+        );
+        this.approve("file", turnMode, { toolUseId: p.itemId, tool: call?.tool ?? "ApplyPatch", input: call?.input ?? { command: patch() }, title, refused: (auto) => denied(p.itemId, auto, "a file change") }, reply, requestId);
+        return true;
+      }
+      case "mcpServer/elicitation/request": {
+        const meta = p._meta;
+        const answer = (action: "accept" | "decline") => reply({ action, content: null, _meta: null });
+        const declined = { action: "decline", content: null, _meta: null };
+        if (meta?.codex_approval_kind !== "mcp_tool_call") return refuse(`The MCP server ${p.serverName} asked for input; claude-ui cannot show it yet.`, declined);
+        if (!meta.tool_name) return refuse(`Codex asked to call a tool of the MCP server ${p.serverName} without naming it; declined.`, declined);
+        const tool = `mcp__${p.serverName}__${meta.tool_name}`;
+        const itemId = runner.mapper.mcpCall(tool, meta.tool_params);
+        const input = meta.tool_params ?? (itemId ? runner.mapper.call(itemId)?.input : undefined);
+        if (input === undefined) return refuse(`Codex asked to call ${tool} without its arguments; declined.`, declined);
+        const toolUseId = itemId ?? randomUUID();
+        const refused = (auto: boolean) => denied(toolUseId, auto, `a call of ${tool}`);
+        this.approve("mcp", turnMode, { toolUseId, tool, input, title: titled(sub, p.message), refused }, (r) => answer((r as { decision: string }).decision === "accept" ? "accept" : "decline"), requestId);
+        return true;
+      }
+      case "item/tool/requestUserInput":
+        if (turnMode === "dontAsk" || this.mode === "dontAsk") {
+          this.notice(`question:${randomUUID()}`, "Codex asked a question; the mode Don't ask answered it with nothing.");
+          reply({ answers: {} });
+        } else this.question(p, reply, requestId);
+        return true;
+      case "item/permissions/requestApproval":
+        this.notice(`permissions:${randomUUID()}`, "Codex asked for more permissions; claude-ui grants none. Choose another permission mode.");
+        reply({ permissions: {}, scope: "turn" });
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  private approve(
+    kind: "command" | "file" | "mcp",
+    turnMode: PermissionMode,
+    c: { toolUseId: string; tool: string; input: unknown; title?: string; refused: (auto: boolean) => void },
+    reply: (result: unknown) => void,
+    requestId: number | string,
+  ) {
+    const decline = (auto: boolean) => {
+      c.refused(auto);
+      reply({ decision: "decline" });
+    };
+    const verdict = verdictOf(kind, turnMode, this.mode);
+    if (verdict === "decline") return decline(true);
+    if (verdict === "accept") return reply({ decision: "accept" });
+    // Its own id per request: a retry without sandbox asks again for the same item.
+    const id = `codex:${randomUUID()}`;
+    this.asks.set(requestId, id);
+    this.session.request({
+      part: { type: "permission_request", id, requestId: id, toolUseId: c.toolUseId, tool: c.tool, input: c.input, ...(c.title && { title: c.title }), noEdit: true, suggestions: [], settled: false, at: Date.now() },
+      reply: (r) => {
+        const answeredElsewhere = !this.asks.delete(requestId);
+        if (answeredElsewhere) return;
+        // `accept` only, never for the session: a grant for a file or a command rule outlives the mode.
+        if (r.kind === "allow") return reply({ decision: "accept" });
+        if (r.kind === "deny" && r.message) this.notice(`refusal:${randomUUID()}`, "Codex takes no text with a refusal: your message was not sent. Send it as a prompt.");
+        decline(false);
+      },
+    });
+  }
+
+  private question(p: Json, reply: (result: unknown) => void, requestId: number | string) {
+    const asked: Json[] = p.questions ?? [];
+    if (asked.some((q) => q.isSecret)) {
+      this.notice(`secret:${randomUUID()}`, "Codex asked for a secret; claude-ui does not collect secrets.");
+      return reply({ answers: {} });
+    }
+    const texts = new Map<string, string>();
+    const questions: Question[] = asked.map((q) => {
+      const text = texts.has(q.question) ? `${q.question} (${q.header})` : q.question;
+      texts.set(text, q.id);
+      return { question: text, header: q.header, options: (q.options ?? []).map((o: Json) => ({ label: o.label, description: o.description ?? "" })), multiSelect: false, ...(!q.options?.length && { input: { type: "text" as const } }) };
+    });
+    const id = `codex:${randomUUID()}`;
+    this.asks.set(requestId, id);
+    this.session.request({
+      part: { type: "question", id, requestId: id, toolUseId: p.itemId, questions, settled: false, at: Date.now() },
+      reply: (r: Reply) => {
+        if (!this.asks.delete(requestId)) return;
+        const answers = r.kind === "answer" ? r.answers : {};
+        reply({ answers: Object.fromEntries(Object.entries(answers).flatMap(([text, answer]) => (texts.has(text) ? [[texts.get(text)!, { answers: [answer] }]] : []))) });
+      },
+    });
+  }
+
+  private async sendInterrupt(turn: Turn) {
+    if (!turn.id || turn.interrupted) return;
+    turn.interrupted = true;
+    const commands = this.mapper.runningCommands();
+    for (const c of commands) this.mapper.stop(c.itemId);
+    try {
+      await this.server.request("turn/interrupt", { threadId: this.id, turnId: turn.id });
+      // An interrupt ends the turn, not its commands.
+      if (commands.length) await this.server.request("thread/backgroundTerminals/clean", { threadId: this.id });
+    } catch (err) {
+      this.notice(`stop_failed:${randomUUID()}`, `Could not stop the turn in Codex: ${(err as Error).message}`);
+    }
+  }
+
+  async interrupt() {
+    this.halted = true;
+    const turn = this.turn;
+    if (turn?.stopped) return this.stopChildren();
+    if (turn) turn.stopped = true;
+    // First: a request answered after the turn ended is not sent. A child's can wait while no turn runs.
+    this.session.interruptPending();
+    const working = this.working();
+    const children = this.stopChildren();
+    if (!turn) {
+      await children;
+      if (this.mapper.runningCommands().length) await this.cleanTerminals(this.id, this.own);
+      return this.refresh(working);
+    }
+    if (!turn.sent) return this.finish(turn);
+    turn.stopTimer = setTimeout(() => {
+      this.notice(`stop_timeout:${randomUUID()}`, "Codex did not confirm the Stop; the turn is ended here.");
+      this.finish(turn);
+    }, STOP_WAIT_MS);
+    turn.stopTimer.unref();
+    await Promise.all([children, this.sendInterrupt(turn)]);
+  }
+
+  ended(err: Error) {
+    this.ends++;
+    this.loaded = false;
+    this.children.clear();
+    this.asks.clear();
+    this.session.cancelAll("Codex stopped");
+    const turn = this.turn;
+    this.emitAll(this.mapper.lost());
+    if (turn) {
+      this.notice(`crash:${randomUUID()}`, `${err.message}. Send a prompt to continue.`);
+      turn.failed = true;
+      this.finish(turn);
+    } else if (this.session.currentState() === "idle") this.session.setState("idle");
+    this.opts.onLiveChange?.(this.id);
+  }
+
   localDraft = async () => undefined;
-  setModel = async (model: string) => only(model, "Model");
-  setPermissionMode = async (mode: PermissionMode) => only(mode, "Permission mode");
-  setEffort = async (effort: Effort) => only(effort, "Effort");
+
+  setModel = async (model: string) => {
+    if (model !== "default") {
+      const { data } = await this.server.request<{ data: Json[] }>("model/list", {});
+      if (!data.some((m) => m.model === model)) throw new Error(`Model ${model} is not available for a Codex session`);
+    }
+    this.model = model;
+    this.session.emit({ type: "session_model", id: "session_model", model });
+    this.opts.onSettings?.(this.settings(), this.id, ["model"]);
+  };
+
+  setPermissionMode = async (mode: PermissionMode) => {
+    if (!this.engine.permissionModes({ allowBypass: this.opts.allowBypass }).includes(mode)) throw new Error(`permission mode ${mode} is not enabled`);
+    if (mode === this.mode) return;
+    this.mode = mode;
+    this.session.emit({ type: "session_permission_mode", id: "session_permission_mode", mode });
+    this.opts.onSettings?.(this.settings(), this.id, ["permissionMode"]);
+    if (this.turn && !this.turn.bash) this.notice(`mode:${randomUUID()}`, MODE_NOTICE);
+    await this.narrow();
+  };
+
+  setEffort = async (effort: Effort) => {
+    if (effort !== "default") gap(CODEX_SUPPORT, "effort");
+  };
+
   setAgent = async () => gap(CODEX_SUPPORT, "agents");
   refreshAgents = async () => gap(CODEX_SUPPORT, "agents");
-  interrupt = async () => {};
   inlineTask = async () => gap(CODEX_SUPPORT, "inlineTask");
   forkRun = async () => gap(CODEX_SUPPORT, "forkRun");
   stopSubagent = async () => gap(CODEX_SUPPORT, "subagents");
-  backgroundShell = async () => gap(CODEX_SUPPORT, "shell");
+  /** Codex cannot move a running command to the background. */
+  backgroundShell = async () => false;
   allowDenied = (): string | undefined => {
     throw new DeniedRetryError("unsupported", (CODEX_SUPPORT.deniedRetry as { gap: string }).gap);
   };
   alwaysAllowDenied = async () => this.allowDenied();
-  stopShell = async () => gap(CODEX_SUPPORT, "shell");
-  shellOutput = async () => gap(CODEX_SUPPORT, "shell");
+
+  stopShell = async (id: string) => {
+    if (!this.mapper.runningCommands().some((c) => c.itemId === id)) return false;
+    const { data } = await this.server.request<{ data: Json[] }>("thread/backgroundTerminals/list", { threadId: this.id });
+    const found = data.find((t) => t.itemId === id);
+    if (!found) return false;
+    this.mapper.stop(id);
+    await this.server.request("thread/backgroundTerminals/terminate", { threadId: this.id, processId: found.processId });
+    return true;
+  };
+
+  shellOutput = async (toolUseId: string) => {
+    // Codex sends the output as it comes: none yet is empty.
+    const output = this.mapper.output(toolUseId) ?? (this.mapper.call(toolUseId) && "");
+    return output === undefined ? undefined : { output, truncated: false };
+  };
+
   previewRewind = async () => gap(CODEX_SUPPORT, "rewind");
   rewind = async () => gap(CODEX_SUPPORT, "rewind");
   sync = async () => {};
-  close = async () => {};
-  activity = () => ({ received: 0, at: 0, progress: 0 });
+
+  close = async () => {
+    await this.interrupt().catch(() => {});
+    clearTimeout(this.turn?.stopTimer);
+    this.turn = undefined;
+    this.detach?.();
+    if (this.server.running() && this.loaded) await this.server.request("thread/unsubscribe", { threadId: this.id }).catch(() => {});
+  };
+
+  activity = () => ({ received: this.received, at: this.receivedAt, progress: this.received });
   live = () => this.server.running();
   reloadPlugins = async () => undefined;
   restartQuery() {}
   releaseQuery = () => false;
   externalTurnRunning = () => false;
-  untitled = () => true;
-  bash = () => gap(CODEX_SUPPORT, "shell");
-  bashRunning = () => false;
-  working = () => false;
-  takesQueued = () => true;
+  untitled = () => false;
+
+  /** `thread/shellCommand` runs without sandbox or question: the user typed the command. */
+  bash(command: string) {
+    void this.run({ bash: true }, async (turn) => {
+      turn.sent = true;
+      await this.server.request("thread/shellCommand", { threadId: this.id, command });
+    });
+  }
+
+  bashRunning = () => !!this.turn?.bash;
+  working = () => !this.turn && this.runners().some(([, r]) => ("turnId" in r && !!r.turnId) || r.mapper.runningCommands().length > 0);
+  takesQueued = () => !this.turn && this.session.pendingCount() === 0;
   compactBlock = () => LATER;
   quickCompacting = () => false;
   compactInPlace = async () => gap(CODEX_SUPPORT, "quickCompactInPlace");
 }
 
-export const createCodexEngine = (server: CodexServer): Engine => ({
-  name: "codex",
-  support: CODEX_SUPPORT,
-  capabilities: CODEX_CAPABILITIES,
-  permissionModes: () => [...MODES],
-  open: (_session: Session) => new CodexSession(server),
-});
+export const createCodexEngine = (server: CodexServer): Engine => {
+  const engine: Engine = {
+    name: "codex",
+    support: CODEX_SUPPORT,
+    capabilities: CODEX_CAPABILITIES,
+    permissionModes: codexModes,
+    open: (session: Session, opts: SessionOpts, _restored?: Restored) => new CodexSession(server, engine, session, opts),
+  };
+  return engine;
+};

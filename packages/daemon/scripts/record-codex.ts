@@ -218,6 +218,22 @@ const SCENARIOS: Record<string, (r: Run) => Promise<unknown>> = {
   },
   // Codex's own reviewer answers the approvals: one allowed, one denied.
   "auto-review": async (r) => r.turn((await r.start({ approvalsReviewer: "auto_review" })).id, "mock: shell! touch allowed.txt\nmock: shell! touch mock-deny.txt\nmock: say The reviewer decided."),
+  // The turn parameters of the daemon's modes (codex-modes.ts).
+  permission: async (r) => {
+    r.answers["item/commandExecution/requestApproval"] = accept;
+    await r.turn((await r.start({ approvalPolicy: "untrusted" })).id, "mock: shell touch conformance.txt\nmock: say Done.");
+  },
+  // Accepted, failed in the sandbox, asked again without it.
+  retry: async (r) => {
+    r.answers["item/commandExecution/requestApproval"] = accept;
+    await r.turn((await r.start({ approvalPolicy: "untrusted" })).id, "mock: shell touch ../outside.txt\nmock: say Done.");
+  },
+  plan: async (r) => r.turn((await r.start()).id, "mock: say Intro.\\n<proposed_plan>\\n# Plan\\n- do it\\n</proposed_plan>", { collaborationMode: { mode: "plan", settings: { model: "mock-model", reasoning_effort: "medium", developer_instructions: null } } }),
+  // A command that outlives its turn.
+  "bg-shell": async (r) => {
+    const t = await r.turn((await r.start()).id, 'mock: tool exec_command {"cmd":"sleep 2; echo late","yield_time_ms":300}\nmock: say over');
+    await r.until("the end of the command", (m) => m.method === "item/completed" && m.params.item.type === "commandExecution", t.from);
+  },
   fail: async (r) => r.turn((await r.start()).id, "mock: fail rate_limit_exceeded Too many requests"),
 };
 

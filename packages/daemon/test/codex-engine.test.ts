@@ -1,106 +1,16 @@
 // @module-tag user-visible
 // @module-tag slow
 // The Codex engine over the daemon's WebSocket: a real daemon and the fake `codex` binary (fixtures/codex/fake-codex-bin.mjs).
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import type { AddressInfo } from "node:net";
+import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
-import WebSocket from "ws";
-import { CODEX_MIN, TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type ServerMessage } from "@claude-ui/protocol";
-import { transcriptFile } from "../src/claude-catalogue.ts";
-import { createProjects } from "../src/projects.ts";
-import { createSettings } from "../src/settings.ts";
-import { createDaemon } from "../src/server.ts";
-import { fakeQuery } from "./fake-query.ts";
+import { describe, expect, it } from "vitest";
+import { CODEX_MIN } from "@claude-ui/protocol";
+import { createCodexEngine } from "../src/codex-engine.ts";
+import { Session } from "../src/session.ts";
+import { alive, BIN, boot, script, until } from "./codex-boot.ts";
 
-const BIN = fileURLToPath(new URL("./fixtures/codex/fake-codex-bin.mjs", import.meta.url));
-const token = "t0ken-for-tests_abcdefghijklmnopqrstuvwxyz0";
 const V7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const alive = (pid: number) => {
-  try {
-    return process.kill(pid, 0);
-  } catch {
-    return false;
-  }
-};
-const until = async (cond: () => boolean, ms = 15_000) => {
-  for (let i = 0; i < ms / 25 && !cond(); i++) await new Promise((r) => setTimeout(r, 25));
-  expect(cond()).toBe(true);
-};
-
-const cleanups: (() => void)[] = [];
-afterEach(() => cleanups.splice(0).forEach((c) => c()));
-
-async function boot(o: { codex?: false; env?: Record<string, string>; transcripts?: string[] } = {}) {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "cx-")));
-  const project = join(root, "project");
-  const other = join(root, "other");
-  mkdirSync(project);
-  mkdirSync(other);
-  const projectsDir = join(root, "claude", "projects");
-  for (const id of o.transcripts ?? []) {
-    const file = transcriptFile(projectsDir, project, id);
-    mkdirSync(join(file, ".."), { recursive: true });
-    writeFileSync(file, "");
-  }
-  const logFile = join(root, "fake.log");
-  const env: Record<string, string> = { FAKE_CODEX_LOG: logFile, ...o.env };
-  const appSettings = createSettings();
-  /** Claude session ids the daemon asked the SDK about. */
-  const asked: string[] = [];
-  const projects = createProjects();
-  projects.open(project);
-  projects.open(other);
-  const http = createDaemon({
-    webRoot: root,
-    roots: [root],
-    query: fakeQuery as never,
-    token,
-    projects,
-    appSettings,
-    settingsFile: join(root, "sessions.json"),
-    claudeDir: join(root, "claude"),
-    projectsDir,
-    uploadSweepMs: 0,
-    history: {
-      listSessions: (async () => []) as never,
-      getSessionInfo: (async (id: string) => (asked.push(id), o.transcripts?.includes(id) ? { sessionId: id, cwd: project, summary: "From Claude", lastModified: 1 } : undefined)) as never,
-      getSessionMessages: (async () => []) as never,
-    },
-    opencode: { command: [process.execPath, join(root, "no-opencode")] },
-    ...(o.codex !== false && { codex: { command: [process.execPath, BIN], env } }),
-  });
-  await new Promise<void>((r) => http.listen(0, "127.0.0.1", r));
-  const port = (http.address() as AddressInfo).port;
-  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, [WS_PROTOCOL, `${TOKEN_PROTOCOL_PREFIX}${token}`], { origin: `http://127.0.0.1:${port}` });
-  const inbox: ServerMessage[] = [];
-  ws.on("message", (d) => inbox.push(JSON.parse(String(d))));
-  await new Promise((r) => ws.once("open", r));
-  let n = 0;
-  const request = async (msg: object) => {
-    const reqId = `r${++n}`;
-    ws.send(JSON.stringify({ ...msg, reqId }));
-    await until(() => inbox.some((m) => (m.type === "reply" || m.type === "error") && m.reqId === reqId));
-    return inbox.find((m) => (m.type === "reply" || m.type === "error") && m.reqId === reqId) as unknown as { type: "reply" | "error"; result: any; code: string; message: string };
-  };
-  const log = () => {
-    try {
-      return readFileSync(logFile, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l) as { pid: number; argv?: string[]; msg?: { method?: string; params?: any } });
-    } catch {
-      return [];
-    }
-  };
-  /** The pids of the app-servers started so far. */
-  const servers = () => log().filter((l) => l.argv?.includes("app-server")).map((l) => l.pid);
-  const sent = (method: string) => log().filter((l) => l.msg?.method === method).map((l) => l.msg!.params);
-  const close = () => (ws.close(), http.close());
-  cleanups.push(close);
-  const create = (cwd = project) => request({ type: "session.create", cwd, engine: "codex" });
-  const list = async () => (await request({ type: "session.list" })).result as { sessions: any[]; engines: any[] };
-  return { root, project, other, env, asked, appSettings, request, create, list, log, servers, sent, close };
-}
 
 describe("Codex engine", () => {
   it("starts nothing until a Codex session is created", async () => {
@@ -114,8 +24,8 @@ describe("Codex engine", () => {
     const created = await d.create();
     const id = created.result.session.id as string;
     expect(id).toMatch(V7);
-    expect(created.result.session).toMatchObject({ engine: "codex", state: "idle", permissionMode: "default", permissionModes: ["default"] });
-    expect(d.sent("thread/start")).toEqual([{ cwd: d.project, sandbox: "read-only" }]);
+    expect(created.result.session).toMatchObject({ engine: "codex", state: "idle", permissionMode: "default", permissionModes: ["default", "acceptEdits", "plan", "auto", "dontAsk"] });
+    expect(d.sent("thread/start")).toEqual([{ cwd: d.project, sandbox: "read-only", approvalPolicy: "on-request", approvalsReviewer: "user", config: { "features.default_mode_request_user_input": true, suppress_unstable_features_warning: true } }]);
     expect((await d.list()).sessions.find((s) => s.id === id)).toMatchObject({ engine: "codex", title: "New session", cwd: d.project });
     expect((await d.request({ type: "session.subscribe", sessionId: id, sinceSeq: 0 })).type).toBe("reply");
   });
@@ -196,22 +106,123 @@ describe("Codex engine", () => {
     const d = await boot();
     await d.create();
     const [pid] = d.servers();
-    // The fake as a binary of its own.
+    // The fake as a binary of its own, with its own version: only that shows the new binary runs.
     const win = process.platform === "win32";
     const wrapper = join(d.root, win ? "codex.cmd" : "codex");
-    writeFileSync(wrapper, win ? `@"${process.execPath}" "${BIN}" %*\r\n` : `#!/bin/sh\nexec "${process.execPath}" "${BIN}" "$@"\n`, { mode: 0o755 });
+    writeFileSync(wrapper, win ? `@set FAKE_CODEX_VERSION=0.199.0\r\n@"${process.execPath}" "${BIN}" %*\r\n` : `#!/bin/sh\nFAKE_CODEX_VERSION=0.199.0 exec "${process.execPath}" "${BIN}" "$@"\n`, { mode: 0o755 });
     await d.request({ type: "settings.set", patch: { codex: { path: wrapper } } });
     await until(() => !alive(pid!));
     expect((await d.create()).type).toBe("reply");
     expect(d.servers()).toHaveLength(2);
-    expect((await d.request({ type: "codex.status" })).result).toMatchObject({ state: "running", path: wrapper });
+    expect((await d.request({ type: "codex.status" })).result).toMatchObject({ state: "running", path: wrapper, version: "0.199.0" });
   });
 
-  it("refuses a prompt and keeps the session", async () => {
-    const d = await boot();
-    const id = (await d.create()).result.session.id;
-    expect(await d.request({ type: "session.prompt", sessionId: id, text: "hello" })).toMatchObject({ type: "error", code: "prompt_failed", message: "Codex sessions cannot run prompts in this version of claude-ui yet." });
-    expect((await d.list()).sessions.some((s) => s.id === id)).toBe(true);
+  it("streams a prompt: text, thinking, context usage, idle", async () => {
+    const d = await boot({ script: "plain" });
+    const id = await d.session();
+    await d.prompt(id, "Say something.");
+    await d.idle(id);
+    expect(d.parts(id).map((p) => p.type)).toEqual(expect.arrayContaining(["user_text", "thinking", "assistant_text", "context_usage", "turn_result"]));
+    expect(d.parts(id).filter((p) => p.type === "user_text").map((p) => p.text)).toEqual(["Say something."]);
+    expect(d.parts(id).find((p) => p.type === "assistant_text")).toMatchObject({ text: "Rivers carry water to the sea.", streaming: false });
+    expect(d.events(id).some((p) => p.type === "assistant_text" && p.streaming)).toBe(true);
+    expect(d.parts(id).find((p) => p.type === "turn_result")).toMatchObject({ isError: false, usage: { inputTokens: 1000, cacheReadTokens: 200, outputTokens: 40 } });
+  });
+
+  it("sends the configured model and effort, lists the models and takes another for the next turn", async () => {
+    const d = await boot({ script: "plain,plain", env: { FAKE_CODEX_EFFORT: "low" } });
+    const id = await d.session();
+    await d.prompt(id);
+    await d.idle(id);
+    expect(d.sent("turn/start")[0]).toMatchObject({ model: "mock-model", collaborationMode: { settings: { model: "mock-model", reasoning_effort: "low" } } });
+    // The web asks for the list only when the engine says so.
+    expect((await d.list()).engines.find((e) => e.engine === "codex").capabilities.modelList).toBe("onDemand");
+    const models = (await d.request({ type: "models.list", engine: "codex" })).result.models;
+    expect(models.map((m: { value: string }) => m.value)).toEqual(["default", "mock-model", "mock-code"]);
+    await d.request({ type: "session.setModel", sessionId: id, model: "mock-code" });
+    expect(await d.request({ type: "session.setModel", sessionId: id, model: "nope" })).toMatchObject({ type: "error" });
+    await d.prompt(id);
+    await until(() => d.sent("turn/start").length === 2);
+    expect(d.sent("turn/start")[1].model).toBe("mock-code");
+  });
+
+  it("a crash during a turn ends it with a notice; the next prompt resumes the thread read-only", async () => {
+    const d = await boot({ script: "allow" });
+    const id = await d.session();
+    await d.prompt(id);
+    await d.card(id);
+    process.kill(d.servers()[0]!, "SIGKILL");
+    await until(() => d.state(id) === "idle");
+    expect(d.parts(id).find((p) => p.type === "permission_request")).toMatchObject({ settled: true });
+    expect(d.parts(id).find((p) => p.type === "notice")?.text).toContain("Codex stopped");
+    await d.prompt(id);
+    await until(() => d.sent("turn/start").length === 2);
+    expect(d.sent("thread/resume")).toEqual([expect.objectContaining({ threadId: id, sandbox: "read-only", approvalPolicy: "on-request", approvalsReviewer: "user", excludeTurns: true })]);
+  });
+
+  it("Stop ends the turn and its command", async () => {
+    const d = await boot({ script: "interrupt-shell" });
+    const id = await d.session("acceptEdits");
+    await d.prompt(id);
+    await until(() => d.parts(id).some((p) => p.type === "tool_call" && p.status === "running"));
+    await d.request({ type: "session.interrupt", sessionId: id });
+    await d.idle(id);
+    await until(() => d.parts(id).some((p) => p.type === "tool_call" && p.status === "stopped"));
+    expect(d.sent("thread/backgroundTerminals/clean")).toEqual([{ threadId: id }]);
+    expect(d.parts(id).some((p) => p.type === "turn_interrupted")).toBe(true);
+    expect(d.events(id).some((p) => p.type === "tool_call" && p.shell === "background")).toBe(false);
+  });
+
+  it("a command that outlives its turn shows as background work until it ends", async () => {
+    const d = await boot({ script: "bg-shell" });
+    const id = await d.session("acceptEdits");
+    await d.prompt(id);
+    await until(() => d.parts(id).some((p) => p.type === "tool_call" && p.status === "done"));
+    expect(d.events(id).some((p) => p.type === "tool_call" && p.shell === "background" && p.status === "running")).toBe(true);
+    expect(d.events(id).some((p) => p.type === "session_state" && p.working)).toBe(true);
+    await until(() => !d.events(id).filter((p) => p.type === "session_state").at(-1).working);
+    expect(d.parts(id).find((p) => p.type === "tool_result")).toMatchObject({ output: "late\n", isError: false });
+  });
+
+  it("the output of a running command that printed nothing yet is empty, not an error", async () => {
+    const d = await boot({ script: script([{ notify: true, method: "item/started", params: { item: { type: "commandExecution", id: "c1", status: "inProgress", command: "sleep 9" } } }]) });
+    const id = await d.session();
+    await d.prompt(id);
+    await d.idle(id);
+    expect((await d.request({ type: "session.shellOutput", sessionId: id, toolUseId: "c1" })).result).toEqual({ output: "", truncated: false });
+    expect(await d.request({ type: "session.shellOutput", sessionId: id, toolUseId: "other" })).toMatchObject({ type: "error", code: "no_output" });
+  });
+
+  it("bash mode runs the command and shows its output", async () => {
+    const d = await boot({ script: "bash" });
+    const id = await d.session();
+    expect((await d.request({ type: "session.bash", sessionId: id, command: "echo from the user" })).type).toBe("reply");
+    await until(() => d.parts(id).some((p) => p.type === "bash" && p.status === "done") && d.state(id) === "idle");
+    expect(d.parts(id).find((p) => p.type === "bash")).toMatchObject({ command: "echo from the user", stdout: "from the user\n", exitCode: 0 });
+  });
+
+  it("a failed turn shows Codex's message and the session takes the next prompt", async () => {
+    const d = await boot({ script: "fail,plain" });
+    const id = await d.session();
+    await d.prompt(id);
+    await d.idle(id);
+    expect(d.parts(id).filter((p) => p.type === "notice").map((p) => p.text)).toEqual(["rate limit exceeded: Too many requests"]);
+    expect(d.parts(id).find((p) => p.type === "turn_result")).toMatchObject({ isError: true });
+    // A usage limit (the recording's) holds the queue.
+    expect(d.events(id).some((p) => p.type === "limit_stop" && p.stopped)).toBe(true);
+    await d.prompt(id);
+    await until(() => d.parts(id).some((p) => p.type === "assistant_text"));
+  });
+
+  it("a question of Codex is answered and the turn goes on", async () => {
+    const d = await boot({ script: "question" });
+    const id = await d.session();
+    await d.prompt(id);
+    const q = await d.card(id, 1, "question");
+    expect(q.questions).toEqual([{ question: "Red or blue?", header: "Colour", options: [{ label: "Red", description: "The colour red." }, { label: "Blue", description: "The colour blue." }], multiSelect: false }]);
+    await d.request({ type: "question.respond", requestId: q.requestId, answers: { "Red or blue?": "Red" } });
+    await d.idle(id);
+    expect(d.answers()).toEqual([{ answers: { colour: { answers: ["Red"] } } }]);
   });
 
   it("deletes a session; rename and archive are refused", async () => {
@@ -242,5 +253,34 @@ describe("Codex engine", () => {
     expect(await d.create()).toMatchObject({ type: "error", code: "bad_request", message: "no engine codex" });
     expect(await d.request({ type: "codex.status" })).toMatchObject({ type: "error", code: "unknown_type" });
     expect((await d.request({ type: "session.subscribe", sessionId: claude7, sinceSeq: 0 })).result.session.engine).toBe("claude");
+  });
+});
+
+describe("Codex session after the process ended", () => {
+  // A stubbed server: the answer of a process that is gone must not count.
+  it("resumes again when the process ended while a resume was on its way", { tags: ["regression"] }, async () => {
+    let handler!: { ended(err: Error): void };
+    let release!: (v: unknown) => void;
+    const calls: string[] = [];
+    const server = {
+      attach: (_: string, h: never) => ((handler = h), () => {}),
+      running: () => true,
+      request: (method: string) => {
+        calls.push(method);
+        if (method === "thread/resume" && calls.length === 1) return new Promise((r) => (release = r));
+        return Promise.resolve(method === "config/read" ? { config: { model: "m" } } : {});
+      },
+    };
+    const session = new Session(tmpdir(), { engine: createCodexEngine(server as never) }, { id: "00000000-0000-7000-8000-000000000001" });
+    const tick = () => new Promise((r) => setTimeout(r, 20));
+    handler.ended(new Error("crash"));
+    session.prompt("a");
+    await tick();
+    handler.ended(new Error("Codex was stopped"));
+    release({});
+    await tick();
+    session.prompt("b");
+    await tick();
+    expect(calls).toEqual(["thread/resume", "thread/resume", "config/read", "turn/start"]);
   });
 });

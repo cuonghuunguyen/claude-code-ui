@@ -4,7 +4,7 @@
 //
 // The model does what the prompt says. A directive is a line `mock: <verb> <argument>`:
 //   mock: think <text>     a reasoning summary
-//   mock: say <text>       answer text
+//   mock: say <text>       answer text (`\n` in the text of say and slow is a line break)
 //   mock: slow <text>      answer text, word by word with a pause (for interrupt)
 //   mock: shell <command>  a shell call in the sandbox
 //   mock: shell! <command> a shell call that asks to run outside the sandbox
@@ -27,7 +27,8 @@ type Step = { verb: string; arg: string };
 
 /** A subagent of multi-agent v2 gets its task as an `agent_message` with an `encrypted_content` part; from the mock model it is the plain text the parent sent. */
 const textOf = (item: Json): string => (typeof item.content === "string" ? item.content : (item.content ?? []).map((c: Json) => c.text ?? c.encrypted_content ?? "").join("\n"));
-const stepsOf = (text: string): Step[] => [...text.matchAll(/^\s*mock: (\S+) ?(.*)$/gm)].map((m) => ({ verb: m[1]!, arg: m[2]! }));
+const TEXT_VERBS = new Set(["say", "slow"]);
+const stepsOf = (text: string): Step[] => [...text.matchAll(/^\s*mock: (\S+) ?(.*)$/gm)].map((m) => ({ verb: m[1]!, arg: TEXT_VERBS.has(m[1]!) ? m[2]!.replaceAll("\\n", "\n") : m[2]! }));
 const TOOL_VERBS = new Set(["shell", "shell!", "write", "tool", "js"]);
 
 /** The verdict of Codex's own approval reviewer (`approvalsReviewer: "auto_review"`, a second request with an output schema): deny a command that names `mock-deny`, allow the rest. */
