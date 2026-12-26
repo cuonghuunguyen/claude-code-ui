@@ -4,6 +4,7 @@ import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
 import { CODEX_MIN, type CodexStatus } from "@claude-ui/protocol";
 import { createCodexRedact, type CodexRedact } from "./codex-redact.ts";
+import { killProcessTree, trackTree, untrackTree } from "./git-runner.ts";
 import { invocation, lookup, olderThan, parseVersion } from "./opencode-server.ts";
 
 export type CodexErrorCode = "codex_missing" | "codex_old" | "codex_failed";
@@ -39,6 +40,8 @@ export type CodexServerOptions = {
   timeoutMs?: number;
   /** `clientInfo.version` of `initialize`. */
   version?: string;
+  /** A process of `alone`: what it started (git, npm) is killed with it. With plugins on, its start would update every Git marketplace and its plugins (measured); an install, add or update works without. */
+  helper?: true;
 };
 
 type Json = Record<string, any>;
@@ -60,6 +63,11 @@ export type CodexServer = {
   adopt(threadId: string, parentId: string): void;
   /** Starts the process when needed. Rejects with CodexError. */
   request<T>(method: string, params: unknown, /** Default: that of the server. */ timeoutMs?: number): Promise<T>;
+  /**
+   * As `request`, in a process of its own that ends with the answer: for what can wait for the network. In the process of the sessions such a request holds back every
+   * `config/read`, so no turn starts meanwhile (measured), and nothing can cancel it.
+   */
+  alone<T>(method: string, params: unknown, timeoutMs: number): Promise<T>;
   running(): boolean;
   /** The environment of the process. */
   env(): NodeJS.ProcessEnv;
@@ -105,6 +113,8 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
   let starting: Promise<Proc> | undefined;
   /** The running `--version` calls: a stop ends them too. */
   const probes = new Set<ChildProcess>();
+  /** The processes of `alone`. */
+  const helpers = new Set<CodexServer>();
   /** Bumped by reset() and close(): a start of before is dropped. */
   let gen = 0;
   let closed = false;
@@ -313,14 +323,16 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
   }
 
   function launch(cmd: string[]): Proc {
-    const run = invocation(cmd[0]!, [...cmd.slice(1), "app-server"]);
-    const child = spawn(run.file, run.args, { env: env(), stdio: ["pipe", "pipe", "pipe"], windowsHide: true, windowsVerbatimArguments: run.verbatim });
+    const run = invocation(cmd[0]!, [...cmd.slice(1), "app-server", ...(o.helper ? ["-c", "features.plugins=false"] : [])]);
+    const child = spawn(run.file, run.args, { env: env(), stdio: ["pipe", "pipe", "pipe"], windowsHide: true, windowsVerbatimArguments: run.verbatim, ...(o.helper && { detached: process.platform !== "win32" }) });
+    if (o.helper) trackTree(child.pid);
     let done!: () => void;
     const p: Proc = { child, pending: new Map(), nextId: 0, stderr: "", stderrLine: "", ready: false, stopping: false, told: false, ended: new Promise<void>((r) => (done = r)) };
     let over = false;
     const end = (why?: string) => {
       if (over) return;
       over = true;
+      if (o.helper) untrackTree(child.pid);
       child.stdin?.destroy();
       keepStderr(p, "\n");
       const tail = p.stderr.trim().replace(/\s+/g, " ") || why || "no output";
@@ -360,7 +372,7 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
   function stop(p: Proc): Promise<void> {
     p.stopping = true;
     p.child.stdin?.end();
-    const term = setTimeout(() => p.child.kill("SIGTERM"), KILL_AFTER_MS);
+    const term = setTimeout(() => (o.helper && p.child.pid ? killProcessTree(p.child.pid) : p.child.kill("SIGTERM")), KILL_AFTER_MS);
     const kill = setTimeout(() => p.child.kill("SIGKILL"), 2 * KILL_AFTER_MS);
     return p.ended.finally(() => (clearTimeout(term), clearTimeout(kill)));
   }
@@ -421,6 +433,19 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
     },
     adopt: (threadId, parentId) => void (!owner(threadId) && threadId !== parentId && parents.set(threadId, parentId)),
     request: async <T>(method: string, params: unknown, timeoutMs?: number) => ask<T>(await ensure(), method, params, timeoutMs),
+    async alone<T>(method: string, params: unknown, waitMs: number) {
+      if (closed) throw stopped();
+      const own = createCodexServer({ ...o, helper: true });
+      helpers.add(own);
+      try {
+        return await own.request<T>(method, params, waitMs);
+      } catch (err) {
+        // That process knows none of the credentials of this one.
+        throw err instanceof CodexError ? new CodexError(err.code, redact.text(err.message)) : err;
+      } finally {
+        void own.close().finally(() => helpers.delete(own));
+      }
+    },
     running: () => !!proc?.ready,
     onUp: (cb) => void upListeners.push(cb),
     env,
@@ -444,6 +469,9 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
       }
     },
     reset: drop,
-    close: () => ((closed = true), drop()),
+    close: async () => {
+      closed = true;
+      await Promise.all([drop(), ...[...helpers].map((h) => h.close())]);
+    },
   };
 }

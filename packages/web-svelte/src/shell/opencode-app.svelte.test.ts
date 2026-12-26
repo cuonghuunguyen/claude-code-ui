@@ -166,7 +166,7 @@ it("a failed Codex model list shows the error and Retry, without Connect; anothe
   }
 });
 
-it("the palette of a Codex session has MCP servers and no Plugins, and a search there starts no MCP server", async () => {
+it("the palette of a Codex session has MCP servers and Plugins, and a search there starts no MCP server", async () => {
   const codex = "00000000-0000-7000-8000-000000000001";
   list = { ...list, sessions: [item(CLAUDE, "claude"), { ...item(CLAUDE, "claude"), id: codex, engine: "codex", title: "Codex chat", capabilities: CODEX_CAPABILITIES }] };
   const rows = async (query: string) => {
@@ -183,7 +183,7 @@ it("the palette of a Codex session has MCP servers and no Plugins, and a search 
   await open("Codex chat");
   await settle();
   expect(await rows("MCP servers")).toContain("MCP servers");
-  expect(await rows("plugins")).not.toContain("Manage plugins");
+  expect(await rows("plugins")).toContain("Manage plugins");
   expect(sent.filter((m) => m.type === "mcp.list")).toEqual([]);
   await open("Claude chat");
   await settle();

@@ -49,8 +49,8 @@ export type ConfigCapabilities = {
   /** States the skill button cycles through. */
   skillStates: SkillState[];
   gaps: Partial<Record<ConfigGap, string>>;
-  /** false: the Engine has no Plugins dialog. */
-  plugins?: false;
+  /** Set: the list of what can be installed also changes installed plugins, so the user asks for it (`plugins.list` with `available`); the text says what it does. */
+  pluginListUpdates?: string;
   /** `mcp.list` starts the servers: only the dialog asks for it. */
   mcpListStarts?: true;
   /** A missing sign-in always has the status `needs-auth`: a server that failed offers none. */
@@ -639,9 +639,10 @@ export type ClientMessage = { reqId: string; side?: string } & (
   // Manage Plugins dialog (docs/spec.md "Config dialogs: plugins"): `claude plugin …` in `cwd`; each write then reloads plugins in
   // every live query and broadcasts `config.changed` (kind plugins). `engine`: the Engine of the shown session or new-session tab (absent = claude); OpenCode edits the plugin list of the project's opencode.json.
   /** Reply PluginsListResult. */
-  | { type: "plugins.list"; cwd: string; engine?: Engine }
-  /** Reply PluginWriteResult. */
-  | { type: "plugins.install"; cwd: string; engine?: Engine; pluginId: string; scope: ConfigScope }
+  /** `available`: also what can be installed, on an Engine with `pluginListUpdates`; the others always list it. */
+  | { type: "plugins.list"; cwd: string; engine?: Engine; available?: boolean }
+  /** `handle`: of the row the user saw (AvailablePlugin). Reply PluginWriteResult. */
+  | { type: "plugins.install"; cwd: string; engine?: Engine; pluginId: string; scope: ConfigScope; handle?: string }
   /** `scope`: the installed row's (the CLI uninstalls from user scope otherwise). */
   | { type: "plugins.uninstall"; cwd: string; engine?: Engine; pluginId: string; scope?: PluginScope }
   | { type: "plugins.setEnabled"; cwd: string; engine?: Engine; pluginId: string; enabled: boolean }
@@ -653,11 +654,11 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "plugins.restart"; cwd: string; engine?: Engine; sessionId: string }
   /** Reply MarketplacesResult. */
   | { type: "marketplace.list"; cwd: string; engine?: Engine }
-  /** `source`: GitHub repo, URL or path. Reply `{}`. */
+  /** `source`: GitHub repo, URL or path. Reply MarketplaceWriteResult. */
   | { type: "marketplace.add"; cwd: string; engine?: Engine; source: string }
   /** Uninstalls its plugins too. Reply PluginWriteResult. */
   | { type: "marketplace.remove"; cwd: string; engine?: Engine; name: string }
-  /** Refreshes its catalog. Reply `{}`. */
+  /** Refreshes its catalog; Codex updates its installed plugins too. Reply MarketplaceWriteResult. */
   | { type: "marketplace.update"; cwd: string; engine?: Engine; name: string }
   // Addons (docs/spec.md "Addons"): Hub only, never routed to a Side. Each write broadcasts `config.changed` (kind addons, cwd "").
   /** Reply AddonsListResult. Re-reads local-folder addons. */
@@ -1586,15 +1587,29 @@ export type PluginScope = ConfigScope | "managed" | "synced" | (string & {});
  */
 export type InstalledPlugin = { id: string; version?: string; scope: PluginScope; enabled: boolean; projectPath?: string; description?: string; mcpServers?: string[]; updatable: boolean };
 /** A marketplace plugin not installed in this project. `official`: from `anthropics/claude-plugins-official`. */
-export type AvailablePlugin = { pluginId: string; name: string; description?: string; marketplaceName: string; official: boolean; sourceUrl?: string; installCount: number };
+export type AvailablePlugin = { pluginId: string; name: string; description?: string; marketplaceName: string; official: boolean; sourceUrl?: string; installCount: number } & {
+  /** Codex: where the files come from, as text: a path, an npm package, or the rest of `sourceUrl`. */
+  source?: string;
+  /** Codex: the address or the file of its marketplace; two marketplaces can have one name. */
+  marketplaceSource?: string;
+  /** Codex: goes back with `plugins.install`, which is refused when the source is another one by then. */
+  handle?: string;
+};
 /** `claude plugin marketplace list --json` row. `source`: github (repo), git / url (url), directory / file (path), npm (package). */
-export type MarketplaceInfo = { name: string; source: string; repo?: string; url?: string; path?: string; package?: string; official: boolean };
-export type PluginsListResult = { installed: InstalledPlugin[]; available: AvailablePlugin[]; marketplaces: MarketplaceInfo[] };
+export type MarketplaceInfo = { name: string; source: string; repo?: string; url?: string; path?: string; package?: string; official: boolean } & {
+  /** Why it cannot be removed here. */
+  removeGap?: string;
+  /** false: it has nothing to refresh. */
+  updatable?: false;
+};
+/** `errors`: marketplaces that could not be read. `off`: the Engine loads no plugin; the text says why. */
+export type PluginsListResult = { installed: InstalledPlugin[]; available: AvailablePlugin[]; marketplaces: MarketplaceInfo[]; errors?: { path: string; message: string }[]; off?: string };
 export type MarketplacesResult = { marketplaces: MarketplaceInfo[] };
+export type MarketplaceWriteResult = { /** What happened, when it is not the usual thing. */ notice?: string };
 /** `failed`: sessions whose `reloadPlugins()` threw (restart them); `errorCount`: plugin load errors summed. */
 export type ReloadResult = { reloaded: number; failed: string[]; errorCount: number };
-/** `applied: false` (OpenCode): saved, but the folder was busy so it is not loaded yet. */
-export type PluginWriteResult = { reload: ReloadResult; applied?: boolean };
+/** `applied: false` (OpenCode): saved, but the folder was busy so it is not loaded yet. `notice`: what is left to do. */
+export type PluginWriteResult = { reload: ReloadResult; applied?: boolean; notice?: string };
 export type PluginUpdateFailure = "timeout" | "policy" | "disabled" | "needs_consent" | "not_installed" | "not_found" | "network" | "other";
 /** ok: `message` = the CLI's result line (e.g. already at the latest version); `reload` when the update needs one. */
 export type PluginUpdateResult = { outcome: "ok"; message?: string; reload?: ReloadResult } | { outcome: "failed"; kind: PluginUpdateFailure; message: string };

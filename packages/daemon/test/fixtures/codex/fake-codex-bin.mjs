@@ -22,7 +22,7 @@
 // FAKE_CODEX_LIMITS: a JSON list with the `rateLimits` of each `account/rateLimits/read`, the last one for all after it; {error} = it fails with this text.
 // FAKE_CODEX_LOGOUT_MS: how long `account/logout` takes. FAKE_CODEX_CONFIG: a JSON object added to the config of `config/read`, or "error": the second read fails (the first one is of the new thread).
 // FAKE_CODEX_STDERR: printed before the exit of FAKE_CODEX_EXIT_ON. FAKE_CODEX_VERSION_ERROR: `--version` prints it on stderr and fails.
-// MCP servers and skills: see fake-codex-config.mjs.
+// MCP servers and skills: see fake-codex-config.mjs; plugins: fake-codex-plugins.mjs.
 // A server request of a script with `open: true` next to `msg` is not waited for: the lines after it come at once.
 import { appendFileSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";

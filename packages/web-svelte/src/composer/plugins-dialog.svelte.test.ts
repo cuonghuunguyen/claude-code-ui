@@ -34,7 +34,7 @@ const nows = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, "");
 const trim = (s: string | null | undefined) => (s ?? "").trim();
 
 type Handler = (msg: Request) => unknown;
-async function render(handlers: Record<string, Handler> = {}, props: { reloadFailed?: boolean; sessionId?: string; engine?: "opencode"; config?: ConfigCapabilities; onNotice?: (text: string) => void } = { sessionId: "s1" }) {
+async function render(handlers: Record<string, Handler> = {}, props: { reloadFailed?: boolean; sessionId?: string; engine?: "opencode" | "codex"; config?: ConfigCapabilities; onNotice?: (text: string) => void } = { sessionId: "s1" }) {
   const calls: Request[] = [];
   const request = vi.fn(async (msg: Request) => {
     calls.push(msg);
@@ -499,4 +499,86 @@ it("a config change keeps the open dialog: no reload from scratch, the note and 
   await settle();
   expect(q("switch-note")!.textContent).toContain("boom");
   expect(document.activeElement).toBe(focused);
+});
+
+const CODEX: ConfigCapabilities = {
+  mcpScopes: ["user"],
+  pluginRemoveScopes: ["user"],
+  mcpTransports: ["stdio", "http"],
+  skillStates: ["on", "off"],
+  pluginListUpdates: "Codex reads its marketplaces again.",
+  gaps: { pluginUpdate: "Codex updates a plugin together with its marketplace." },
+};
+const CX_LIST: PluginsListResult = {
+  installed: [{ id: "left@gone", scope: "user", enabled: true, description: "No marketplace", updatable: false }],
+  available: [
+    { pluginId: "far@acme", name: "far", marketplaceName: "acme", official: false, installCount: 0, sourceUrl: "https://git.example.com/far.git", source: "sub, v1", marketplaceSource: "https://git.example.com/acme.git", handle: "h1" },
+    { pluginId: "trap@acme", name: "trap", marketplaceName: "acme", official: false, installCount: 0, source: "javascript:alert(1)", marketplaceSource: "/p/marketplace.json", handle: "h2" },
+  ],
+  marketplaces: [
+    { name: "acme", source: "git", url: "https://git.example.com/acme.git", official: false },
+    { name: "acme", source: "file", path: "/p/marketplace.json", official: false, removeGap: "Codex found it", updatable: false },
+  ],
+  errors: [{ path: "/p/broken.json", message: "invalid <b>file</b>" }],
+};
+const codex = (handlers: Record<string, Handler> = {}) =>
+  render({ "plugins.list": (m) => ({ ...structuredClone(CX_LIST), ...(!(m as { available?: boolean }).available && { available: [] }) }), ...handlers }, { engine: "codex", config: CODEX, sessionId: "s1" });
+
+it("with Codex flags the list of what can be installed comes only after a click, and an install shows source and marketplace first", async () => {
+  const d = await codex({ "plugins.install": () => ({ ...OK, notice: "Installed. Some apps need a sign-in." }) });
+  expect(d.calls).toEqual([{ type: "plugins.list", cwd: "/p", engine: "codex" }]);
+  expect(all("plugin-available")).toHaveLength(0);
+  expect(d.text()).toContain("Codex reads its marketplaces again.");
+  expect(q("plugins-spec")).toBeNull();
+  expect(q("plugins-errors")!.textContent).toBe("/p/broken.json: invalid <b>file</b>");
+  await click(q("plugins-browse"));
+  expect(d.calls.at(-1)).toEqual({ type: "plugins.list", cwd: "/p", engine: "codex", available: true });
+  const [far, trap] = all("plugin-available");
+  expect(nows(far!.textContent)).toContain("fromacme(https://git.example.com/acme.git)Source:https://git.example.com/far.gitsub,v1");
+  expect(nows(trap!.textContent)).toContain("fromacme(/p/marketplace.json)Source:javascript:alert(1)");
+  expect(trap!.querySelector("a")).toBeNull();
+  await click(far!.querySelector("button"));
+  const scopes = q("plugin-scopes")!;
+  expect(scopes.textContent).not.toContain("Anthropic");
+  expect(scopes.textContent).toContain("programs that run");
+  expect([...scopes.querySelectorAll("button")].map((b) => nows(b.textContent))).toEqual(["InstallforyouYou,ineveryproject", "Cancel"]);
+  expect(d.calls.some((c) => c.type === "plugins.install")).toBe(false);
+  await click(scopes.querySelector("button"));
+  expect(d.calls).toContainEqual({ type: "plugins.install", cwd: "/p", engine: "codex", pluginId: "far@acme", scope: "user", handle: "h1" });
+  expect(trim(q("banner-success")!.textContent)).toBe("Installed. Some apps need a sign-in.");
+  // No file of another Engine is named, and Codex can install it again: no question.
+  await click(d.button("Uninstall left@gone"));
+  expect(q("plugin-uninstall-confirm")).toBeNull();
+  expect(d.calls).toContainEqual({ type: "plugins.uninstall", cwd: "/p", engine: "codex", pluginId: "left@gone", scope: "user" });
+});
+
+it("with Codex flags a marketplace says that its update changes the plugins; one that Codex found itself has no buttons", async () => {
+  const d = await codex({ "marketplace.update": () => ({ notice: "acme is up to date." }) });
+  await click(q("plugins-tab-marketplaces"));
+  const [mine, found] = all("marketplace-row");
+  expect(found!.querySelector("button")).toBeNull();
+  expect(found!.textContent).toContain("Codex found it");
+  await click(mine!.querySelector('[aria-label="Update marketplace and its installed plugins"]'));
+  expect(d.calls).toContainEqual({ type: "marketplace.update", cwd: "/p", engine: "codex", name: "acme" });
+  expect(trim(q("banner-success")!.textContent)).toBe("acme is up to date.");
+  await click(mine!.querySelector('[aria-label="Remove marketplace"]'));
+  expect(all("marketplace-remove-confirm")).toHaveLength(1);
+});
+
+it("with Codex flags a refused install brings its reason into view", async () => {
+  const inView = vi.fn(function (this: HTMLElement) { return trim(this.textContent); });
+  HTMLElement.prototype.scrollIntoView = inView as never;
+  await codex({ "plugins.install": () => Promise.reject(new Error("fatal: no such host")) });
+  await click(q("plugins-browse"));
+  await click(all("plugin-available")[0]!.querySelector("button"));
+  await click(q("plugin-scopes")!.querySelector("button"));
+  expect(inView.mock.results.at(-1)!.value).toBe("fatal: no such host");
+  delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView;
+});
+
+it("says that the Engine loads no plugins", async () => {
+  const d = await codex({ "plugins.list": () => ({ installed: [], available: [], marketplaces: [], off: "Plugins are off in Codex." }) });
+  expect(trim(q("banner-warning")!.textContent)).toBe("Plugins are off in Codex.");
+  expect(q("plugins-browse")).toBeNull();
+  expect(d.button("Add plugin")).toBeUndefined();
 });
