@@ -3,7 +3,9 @@ import { existsSync } from "node:fs";
 import { EFFORTS, gapReason, type Effort, type PermissionMode } from "@claude-ui/protocol";
 import { EngineError, isModel, type CatalogueContext, type EngineCatalogue } from "./engine-catalogue.ts";
 import { createCodexAccounts } from "./codex-account.ts";
+import { createCodexConfig } from "./codex-config.ts";
 import { CHILD_KINDS, CODEX_CAPABILITIES, CODEX_COMMANDS, CODEX_SUPPORT, createCodexEngine, defaults, EMPTY, FORKED, GONE, levelsOf, LOCKED, OPEN_ELSEWHERE, pages, promptsOf, readChildren, readTurns, startedBy, type CodexEngine, type CodexHistory } from "./codex-engine.ts";
+import { createCodexUsage } from "./codex-usage.ts";
 import { START_POLICY, THREAD_CONFIG } from "./codex-modes.ts";
 import { CodexError, type CodexServer } from "./codex-server.ts";
 import { toolParams } from "./codex-tools.ts";
@@ -35,9 +37,17 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
   const meta = new Map<string, { cwd: string; title: string }>();
   const accounts = createCodexAccounts(
     server,
-    (r) => ctx.broadcast({ type: "codex.account", ...r }),
+    (r) => {
+      if (r.account) usage.account(r.account);
+      ctx.broadcast({ type: "codex.account", ...r });
+    },
     () => [...ctx.liveSessions()].some((s) => s.info().engine === engine.name && (s.info().state !== "idle" || s.working())),
     () => ctx.signedIn(engine.name),
+  );
+  const usage = createCodexUsage(
+    server,
+    async () => (await accounts.read({ start: false })).account,
+    (u) => ctx.broadcast({ type: "engine_usage", engine: engine.name, usage: u }),
   );
   const engine: CodexEngine = createCodexEngine(
     server,
@@ -49,6 +59,7 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
     { get: (id) => ctx.settings.get(id)?.codexSubagents, set: (id, codexSubagents) => ctx.saveSettings(() => ctx.settings.set(id, { codexSubagents })) },
     accounts,
   );
+  const config = createCodexConfig(server, { changed: (kind, cwd) => ctx.broadcast({ type: "config.changed", kind, cwd }), runsIn: (id, cwd) => ctx.session(id)?.cwd === cwd });
   /** Created here, without a turn that Codex took: a prompt it refused counts for nothing. */
   const fresh = new Set<string>();
   server.onGlobal("turn/started", (p) => void fresh.delete(p.threadId));
@@ -159,7 +170,7 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
   async function restore(id: string): Promise<Session | undefined> {
     const thread = await read(id);
     if (!thread || ctx.isRemoving(thread.cwd)) return undefined;
-    const turns = await readTurns(server, id);
+    const [turns] = await Promise.all([readTurns(server, id), config.learn(thread.cwd)]);
     const history: CodexHistory = { turns, children: await readChildren(server, id, turns) };
     const saved = ctx.settings.get(id);
     const opts = ctx.sessionOpts({ model: isModel(saved?.model) ? saved.model : undefined, permissionMode: modeOf(saved?.permissionMode), effort: effortOf(saved?.effort) });
@@ -233,6 +244,7 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
 
   return {
     engine,
+    config,
     listScope: "folders",
     ownsId: isCodexId,
     isLocal: async (id) => meta.has(id),
@@ -324,6 +336,7 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
       "codex.loginCancel": async (msg, reply) => (await accounts.cancel((msg as { loginId?: unknown }).loginId), reply({})),
       "codex.logout": async (_msg, reply) => reply(await accounts.logout().catch(refuse)),
     },
+    usage: () => (usage.refresh(), usage.current()),
     settingsChanged: (before, after) => {
       if (before.codex.path === after.codex.path) return;
       answered = false;

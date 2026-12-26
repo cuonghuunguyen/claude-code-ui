@@ -36,8 +36,11 @@ export class CodexAgents {
   /** Child thread → the mapper of its stored turns: it knows which are shown. */
   private readonly stored = new Map<string, CodexMapper>();
 
+  /** `redact`: see CodexMapper. */
+  constructor(private readonly redact: (text: string) => string) {}
+
   /** A mapper for the items of a thread, whose subagent items make cards here. */
-  mapper = (threadId: string) => new CodexMapper((item, completed) => this.item(threadId, item, completed));
+  mapper = (threadId: string) => new CodexMapper(this.redact, (item, completed) => this.item(threadId, item, completed));
 
   /** A subagent item of the thread `owner`: the parts of the card, or the row it is shown as; undefined: the row of any other item. */
   private item(owner: string, item: Json, completed: boolean): Part[] | AgentRow | undefined {

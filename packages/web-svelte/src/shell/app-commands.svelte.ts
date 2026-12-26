@@ -89,6 +89,8 @@ export function createCmds(app: App): CmdsSlice {
   // ---- account scope of the shown session / draft project (GH-900): the plan meter, the account switcher.
   const acctView = $derived({ overrides: app.conn.settingsView?.projectOverrides, cwdSides: app.conn.cwdSides, worktrees: app.conn.worktrees, account: app.conn.claudeAccount, accounts: app.conn.claudeAccounts });
   const acct = $derived(accountScopeOf(acctView, app.send.shownCwd));
+  /** The shown engine runs on the Claude account; else its limits are those of its own login. */
+  const claudeLogin = $derived(app.send.shownCaps.account);
   const projectScope = $derived(!!acct.project && Object.keys(app.conn.accountUsage).length > 0);
   const acctShownKey = $derived(projectScope ? acct.key : app.conn.globalKey());
   const accountName = (key: string) => (key === "" ? t("app.plan.accountDefaultShort") : key === "cli" ? t("app.plan.accountCli") : (app.conn.claudeAccounts.find((a) => a.id === key)?.name ?? key));
@@ -98,16 +100,18 @@ export function createCmds(app: App): CmdsSlice {
       .catch((e: Error) => setError(e.message));
   const setGlobalAccount = (id: string) => void client().request({ type: "settings.set", patch: { claude: { account: id } } }).catch((e: Error) => setError(e.message));
   const planProject = $derived<PlanProject | undefined>(
-    projectScope
+    projectScope && claudeLogin
       ? { name: projectName(acct.project!), account: accountName(acct.key), globalName: accountName(app.conn.globalKey()), onGlobal: () => setProjectAccount(acct.project!, undefined), onSettings: () => (app.actions.projectSettings = { open: true, cwd: acct.project! }) }
       : undefined,
   );
-  const meterUsage = $derived<PlanUsage | null>(projectScope ? (app.conn.accountUsage[acct.key] ?? null) : app.conn.plan);
+  /** Only the Hub's login is known here: a session of a Side can run on another one. */
+  const ownUsage = $derived(app.send.shownEngine && app.conn.sideOf.sideOf(app.send.shownCwd ?? "") === LOCAL_SIDE ? app.conn.engineUsage[app.send.shownEngine] : undefined);
+  const meterUsage = $derived<PlanUsage | null>(!claudeLogin ? (ownUsage ?? null) : projectScope ? (app.conn.accountUsage[acct.key] ?? null) : app.conn.plan);
   // The Project's account as the radio list checks it: Default without an env token is the CLI login.
   const projectAccount = $derived(overridesOf(app.conn.settingsView?.projectOverrides, app.conn.cwdSides, app.send.shownCwd, app.conn.worktrees).account);
   const switcherActive = $derived(projectAccount === "" && !app.conn.claudeEnvToken ? "cli" : projectAccount);
   const meterSwitcher = $derived<PlanAccounts | undefined>(
-    !app.send.shownCaps.account
+    !claudeLogin
       ? undefined
       : {
           accounts: app.conn.claudeAccounts,
@@ -128,9 +132,9 @@ export function createCmds(app: App): CmdsSlice {
   function noteStatus(key: string, u: PlanUsage | null) {
     if (u?.status === "rejected" && planStatus[key] !== "rejected" && key === acctShownKey)
       offer("switchAccount", { accounts: (app.conn.claudeEnvToken ? 1 : 0) + 1 + app.conn.claudeAccounts.length }, () => {
-        // The plan meter's popover holds the switcher; without a meter, Settings opens on the Claude account group.
+        // The plan meter's popover holds the switcher; without it (no meter, or the one of another engine) Settings opens on the Claude account group.
         const meter = document.querySelector<HTMLElement>('[data-testid="plan-meter"]');
-        if (meter) meter.click();
+        if (meter && claudeLogin) meter.click();
         else openSettingsGroup("engines");
       });
     planStatus[key] = u?.status;
@@ -180,7 +184,8 @@ export function createCmds(app: App): CmdsSlice {
   const project = () => app.send.project;
   const projectSession = () => app.send.projectSession;
   const openMcp = (server?: string) => void (project() && (mcp = { open: true, cwd: project()!, sessionId: projectSession(), server }));
-  const openPlugins = () => void (project() && (plugins = { open: true, cwd: project()!, sessionId: projectSession() }));
+  const canPlugins = () => app.send.shownCaps.config?.plugins !== false;
+  const openPlugins = () => void (!canPlugins() ? setToast(t("engine.unsupported")) : project() && (plugins = { open: true, cwd: project()!, sessionId: projectSession() }));
   const openSkills = () => void (project() && (skillsDialog = { open: true, cwd: project()!, sessionId: projectSession() }));
   /** Shells list (GH-442) of session `sessionId`. */
   const openShells = (sessionId = projectSession()) => void (sessionId && (shellsDialog = { open: true, sessionId }));
@@ -297,7 +302,7 @@ export function createCmds(app: App): CmdsSlice {
     d === "mcp" ? openMcp() : d === "plugins" ? openPlugins() : d === "addons" ? openAddons() : d === "resume" ? openResume(arg) : d === "shells" ? openShells() : d === "skills" ? openSkills() : openSessionCommand(d, arg, sessionId);
   // The dialog lists the commands of its session (none on the new-session tab), plus the ones the web app handles itself.
   const dialogSession = $derived(skillsDialog?.sessionId ? app.conn.views[skillsDialog.sessionId] : undefined);
-  const skillsCommands = $derived<SlashCommand[]>(dialogSession?.commands.length ? withDialogCommands(dialogSession.commands, [], app.asides.compactGateFor(skillsDialog!.sessionId!) !== "unsupported") : []);
+  const skillsCommands = $derived<SlashCommand[]>(dialogSession?.commands.length ? withDialogCommands(dialogSession.commands, [], app.asides.compactGateFor(skillsDialog!.sessionId!) !== "unsupported").filter((c) => canPlugins() || c.name !== "plugins") : []);
   /** A command row was clicked: `/name ` goes into the prompt box, a command without arguments is sent (a dialog command opens its dialog). */
   function runCommand(r: ReturnType<typeof choose>) {
     if ("text" in r) return void (app.send.insert = r.text.trimEnd());
@@ -310,7 +315,7 @@ export function createCmds(app: App): CmdsSlice {
   }
   const mcpRows = async (): Promise<PaletteItem[]> => {
     const cwd = project();
-    if (!cwd) return [];
+    if (!cwd || app.send.shownCaps.config?.mcpListStarts) return [];
     const r = await client().request<McpListResult>({ type: "mcp.list", cwd, ...(projectSession() && { sessionId: projectSession() }) });
     return paletteOrder(r.servers).map((x) => ({
       id: `mcp:${x.name}`,
@@ -537,7 +542,7 @@ export function createCmds(app: App): CmdsSlice {
       openMcp: project() ? () => openMcp() : undefined,
       openSkills: project() ? openSkills : undefined,
       openShells: shown && !draftShown ? () => openShells(shown.id) : undefined,
-      openPlugins: project() ? openPlugins : undefined,
+      openPlugins: project() && canPlugins() ? openPlugins : undefined,
       openAddons,
       newProject: () => ((ui.drawer = false), (actions.openingProject = "new")),
       cloneRepo: () => ((ui.drawer = false), (actions.openingProject = "clone")),

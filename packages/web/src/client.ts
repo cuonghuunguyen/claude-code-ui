@@ -47,6 +47,8 @@ export function connect(opts: {
   onPlanUsage?: (u: PlanUsage | null) => void;
   /** Plan usage of one Claude account (`key`: `""` Default, `"cli"`, a token account id), on connect and on each change; the meter of a Project that overrides the account reads it (GH-900). */
   onAccountUsage?: (key: string, u: PlanUsage | null) => void;
+  /** Plan usage of the login of an Engine other than Claude, on connect and on each change; null = none to show. */
+  onEngineUsage?: (engine: Engine, u: PlanUsage | null) => void;
   /** A config write (e.g. an MCP server added) in a project: an open config dialog of it refreshes. */
   onConfigChanged?: (m: Extract<ServerMessage, { type: "config.changed" }>) => void;
   /** OpenCode read a changed provider set (login, logout): its model list is stale. */
@@ -163,6 +165,7 @@ export function connect(opts: {
     if (m.type === "sessions.changed") return opts.onSessionsChanged?.(m), false;
     if (m.type === "plan_usage") return opts.onPlanUsage?.(m.usage), false;
     if (m.type === "account_usage") return opts.onAccountUsage?.(m.key, m.usage), false;
+    if (m.type === "engine_usage") return opts.onEngineUsage?.(m.engine, m.usage), false;
     if (m.type === "config.changed") return opts.onConfigChanged?.(m), false;
     if (m.type === "settings_changed") return opts.onSettingsChanged?.(m), false;
     if (m.type === "opencode.providersChanged") return opts.onProvidersChanged?.("opencode"), false;

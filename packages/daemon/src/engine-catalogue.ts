@@ -1,6 +1,6 @@
 // The Engine catalogue (CONTEXT.md "Engine catalogue", ADR 0012): everything about the stored sessions of one Engine outside a live run.
 // The `Engine` (engine.ts) is the live run; `catalogue.engine` reaches it. server.ts knows only this interface and the registry.
-import type { ClientMessage, Engine as EngineName, EngineCapabilities, ModelInfo, PermissionMode, ServerMessage, SessionListItem, SlashCommand } from "@claude-ui/protocol";
+import type { ClientMessage, Engine as EngineName, EngineCapabilities, ModelInfo, PermissionMode, PlanUsage, ServerMessage, SessionListItem, SlashCommand } from "@claude-ui/protocol";
 import type { Engine } from "./engine.ts";
 import type { Session, SessionSettings } from "./session.ts";
 import type { Link, SessionSettingsStore } from "./session-settings.ts";
@@ -38,7 +38,7 @@ export type EngineRequest = (msg: ClientMessage, reply: (result: unknown) => voi
 
 /** The config dialogs of a non-Claude Engine (ADR 0012). `mcp` replies McpListResult, McpAuthResult or {} and takes every `mcp.*` request, `skills` every `skills.*` request; a missing control is a capability gap, never an emulation. Throws EngineError for a failure the user must see. */
 export type EngineConfig = {
-  mcp(msg: Extract<ClientMessage, { type: `mcp.${string}` }>, cwd: string, ctx: { /** The request comes from a browser on the daemon machine (ADR 0011). */ local: boolean }): Promise<unknown>;
+  mcp(msg: Extract<ClientMessage, { type: `mcp.${string}` }>, cwd: string, ctx: { /** The request comes from a browser on the daemon machine (ADR 0011). */ local: boolean; /** And a page opened there calls back to this machine: not for the Hub of a WSL Side. Absent = `local`. */ page?: boolean }): Promise<unknown>;
   /** `skills.list` replies SkillsResult, `skills.setState` SkillsSetStateResult. */
   skills(msg: Extract<ClientMessage, { type: `skills.${string}` }>, cwd: string): Promise<unknown>;
   /** Takes every `plugins.*` and `marketplace.*` request; replies PluginsListResult or PluginWriteResult. */
@@ -105,6 +105,8 @@ export interface EngineCatalogue {
   onServerUp?(cb: () => void): void;
   /** The app settings changed (`settings.set`). */
   settingsChanged?(before: Settings, after: Settings): void;
+  /** The plan limits of the Engine's own login; null = none known, or none apply. Never starts the Engine's server. Absent = the Engine has none, or (Claude) one per account. */
+  usage?(): PlanUsage | null;
   /** Requests only this Engine answers (its provider login, its server restart). */
   requests?: Partial<Record<ClientMessage["type"], EngineRequest>>;
   close(): Promise<void>;

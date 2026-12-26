@@ -24,7 +24,7 @@ export const LOGIN_ENV = ["OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN
 const OPENAI = "openai";
 
 /** A web page the user can open: https, or http on this computer. */
-function isPage(url: unknown): url is string {
+export function isPage(url: unknown): url is string {
   if (typeof url !== "string" || !URL.canParse(url)) return false;
   const u = new URL(url);
   return u.protocol === "https:" || (u.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname));

@@ -269,6 +269,8 @@
     void load();
   };
 
+  /** An Engine with own texts takes a pasted address only when it says so. */
+  const canPaste = $derived(!opened && (!config?.texts || !!config.texts.signInCallback));
   const view = $derived(
     servers.map((s) => {
       const on = saves.wanted.get(keyOf(s.name));
@@ -297,7 +299,7 @@
   </a>
 {/snippet}
 
-<ConfigDialog title={t("session.mcpDialog.title")} {open} {onClose} busy={formBusy || busy?.action === "remove"} testId="mcp-dialog" {footer}>
+<ConfigDialog title={t("session.mcpDialog.title")} {open} {onClose} busy={formBusy || busy?.action === "remove"} testId="mcp-dialog" footer={config?.texts ? undefined : footer}>
   {#if loading}<p class="text-muted-foreground text-sm">{t("session.mcpDialog.loading")}</p>{/if}
   {#if retrying && !adding}<p class="text-muted-foreground text-sm">{t("session.mcpDialog.retrying")}</p>{/if}
   {#if !loading && !retrying && !adding && empty}
@@ -430,8 +432,8 @@
           </div>
           {#if opened}<span data-testid="mcp-sign-in-opened">{t("session.mcpDialog.signInOpened")}</span>{/if}
           <!-- The CLI's redirect listener is on the daemon machine: a phone's redirect fails, so its URL is pasted here. -->
-          {#if !opened}<strong class="font-medium">{t(config ? "session.mcpDialog.callbackHintOpenCode" : "session.mcpDialog.callbackHint")}</strong>{/if}
-          {#if !opened}
+          {#if canPaste}
+            <strong class="font-medium">{config?.texts?.signInCallback ?? t(config ? "session.mcpDialog.callbackHintOpenCode" : "session.mcpDialog.callbackHint")}</strong>
             <div class="flex gap-2">
               <input
                 type="text"

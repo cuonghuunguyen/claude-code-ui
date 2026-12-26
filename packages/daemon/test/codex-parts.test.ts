@@ -11,7 +11,7 @@ const byId = (parts: Part[]) => new Map(parts.map((p) => [p.id, p]));
 
 describe("Codex parts", () => {
   it.each(["shell", "edit", "deny", "mcp", "plan", "bg-shell", "compact"])("%s: the history gives the parts of the live run", (name) => {
-    const live = new CodexMapper();
+    const live = new CodexMapper((text) => text);
     const parts: Part[] = [];
     const turns: { id: string; status: string; items: unknown[] }[] = [];
     for (const { from, msg } of recording(name)) {
@@ -25,7 +25,7 @@ describe("Codex parts", () => {
       if (msg.method === "item/completed") turns.at(-1)!.items.push(msg.params.item);
       parts.push(...live.event(msg.method, msg.params));
     }
-    const stored = new CodexMapper().history(turns);
+    const stored = new CodexMapper((text) => text).history(turns);
     const shown = byId(parts);
     expect([...byId(stored).keys()].sort()).toEqual([...shown.keys()].sort());
     if (name === "compact") expect(stored.filter((p) => p.type === "compaction")).toMatchObject([{ trigger: "manual" }]);
@@ -46,13 +46,13 @@ describe("Codex parts", () => {
   });
 
   it.each([{ type: "collabAgentToolCall", tool: "spawnAgent", prompt: "look" }, { type: "subAgentActivity", kind: "started" }])("a subagent's row has the name other engines give it: $type", (item) => {
-    const parts = new CodexMapper().history([{ id: "t", status: "completed", items: [{ id: "a", status: "completed", ...item }] }]);
+    const parts = new CodexMapper((text) => text).history([{ id: "t", status: "completed", items: [{ id: "a", status: "completed", ...item }] }]);
     const { type: _, ...input } = item;
     expect(parts.find((p) => p.type === "tool_call")).toMatchObject({ tool: "Agent", input });
   });
 
   it("an added, deleted, updated and moved file each show as one call", () => {
-    const parts = new CodexMapper().history([
+    const parts = new CodexMapper((text) => text).history([
       {
         id: "t",
         status: "completed",
@@ -80,13 +80,13 @@ describe("Codex parts", () => {
 
   it("a daemon tool's call has the name other engines give it; a tool of another group never looks like one", () => {
     const call = (id: string, namespace: string | null) => ({ type: "dynamicToolCall", id, namespace, tool: "worker_list", arguments: { a: 1 }, status: "completed", success: true, contentItems: [{ type: "inputText", text: "[]" }] });
-    const parts = new CodexMapper().history([{ id: "t", status: "completed", items: [call("a", "orchestration"), call("b", "other"), call("c", null)] }]);
+    const parts = new CodexMapper((text) => text).history([{ id: "t", status: "completed", items: [call("a", "orchestration"), call("b", "other"), call("c", null)] }]);
     expect(parts.filter((p) => p.type === "tool_call").map((p) => p.tool)).toEqual(["mcp__orchestration__worker_list", "other/worker_list", "worker_list"]);
     expect(parts.slice(0, 2)).toMatchObject([{ input: { a: 1 }, status: "done" }, { type: "tool_result", output: "[]", isError: false }]);
   });
 
   it("shows an item it does not know, and an interrupted turn", () => {
-    const parts = new CodexMapper().history([{ id: "t", status: "interrupted", items: [{ type: "somethingNew", id: "n", detail: 1 }] }]);
+    const parts = new CodexMapper((text) => text).history([{ id: "t", status: "interrupted", items: [{ type: "somethingNew", id: "n", detail: 1 }] }]);
     expect(parts).toEqual([
       expect.objectContaining({ type: "tool_call", tool: "somethingNew", input: { detail: 1 }, status: "done" }),
       expect.objectContaining({ type: "tool_result" }),

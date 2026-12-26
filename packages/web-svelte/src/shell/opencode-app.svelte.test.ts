@@ -34,6 +34,8 @@ vi.mock("@web/client.ts", async (orig) => ({
         sent.push(m);
         if (m.type === "session.list") return list;
         if (m.type === "settings.get") return { settings };
+        if (m.type === "fs.search") return { paths: [] };
+        if (m.type === "mcp.list") return { servers: [] };
         if (m.type === "session.agents") return { agents: [] };
         if (m.type === "session.subscribe") return { logEpoch: "e1", seq: 0, session: (list.sessions as SessionListItem[]).find((s) => s.id === m.sessionId) };
         if (m.type === "models.list") {
@@ -162,6 +164,31 @@ it("a failed Codex model list shows the error and Retry, without Connect; anothe
     await settle();
     expect(requests(), state).toHaveLength(n);
   }
+});
+
+it("the palette of a Codex session has MCP servers and no Plugins, and a search there starts no MCP server", async () => {
+  const codex = "00000000-0000-7000-8000-000000000001";
+  list = { ...list, sessions: [item(CLAUDE, "claude"), { ...item(CLAUDE, "claude"), id: codex, engine: "codex", title: "Codex chat", capabilities: CODEX_CAPABILITIES }] };
+  const rows = async (query: string) => {
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "k", code: "KeyK", ctrlKey: true, bubbles: true })); await settleDom();
+    const input = document.querySelector<HTMLInputElement>('[data-testid="palette"] input')!;
+    input.value = query;
+    input.dispatchEvent(new Event("input", { bubbles: true })); await settleDom();
+    await settle();
+    const text = document.querySelector('[data-testid="palette"]')!.textContent!;
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await settleDom();
+    return text;
+  };
+  await mount("");
+  await open("Codex chat");
+  await settle();
+  expect(await rows("MCP servers")).toContain("MCP servers");
+  expect(await rows("plugins")).not.toContain("Manage plugins");
+  expect(sent.filter((m) => m.type === "mcp.list")).toEqual([]);
+  await open("Claude chat");
+  await settle();
+  expect(await rows("plugins")).toContain("Manage plugins");
+  expect(sent.filter((m) => m.type === "mcp.list")).not.toEqual([]);
 });
 
 it("the OpenCode model picker links to Settings › OpenCode; a Claude session's picker has no link (GH-679)", async () => {

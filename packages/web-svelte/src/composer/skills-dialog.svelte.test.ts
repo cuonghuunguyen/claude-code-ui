@@ -211,6 +211,42 @@ it("with OpenCode flags the state button cycles On, Ask, Off and no token count 
   expect(d.calls.filter((c) => c.type === "skills.setState").at(-1)).toMatchObject({ name: "denied", state: "on" });
 });
 
+it("two skills with one name (Codex) switch alone; the list names the files it could not read; no word of OpenCode", async () => {
+  const config = { mcpScopes: ["user"], mcpTransports: [], skillStates: ["on", "off"], texts: { skillPrefix: "$" }, gaps: {} } as const;
+  let rows = [skill("mine", { displayName: "mine (project)", handles: { path: "/p/mine/SKILL.md" } }), skill("mine", { displayName: "mine (user)", handles: { path: "/u/mine/SKILL.md" } })];
+  let confirmed = true;
+  let release = () => {};
+  const d = await render(
+    {
+      "skills.list": () => ({ skills: rows, errors: [{ path: "/p/bad/SKILL.md", message: "missing field `description`" }] }),
+      "skills.setState": async (m) => {
+        await new Promise<void>((r) => (release = r));
+        const { state, handles } = m as unknown as SkillRow;
+        rows = rows.map((r) => (r.handles!.path === handles!.path ? { ...r, state } : r));
+        return { skills: rows, confirmed };
+      },
+    },
+    [cmd("compact", "Compact")],
+    { engine: "codex", config: config as never },
+  );
+  const states = () => all("skills-state").map((b) => b.getAttribute("aria-label"));
+  expect(states()).toEqual(["$mine (project): On", "$mine (user): On"]);
+  expect(q("skills-errors")!.textContent).toBe("/p/bad/SKILL.md: missing field `description`");
+  await click(d.state("$mine (user): On"));
+  // Also while it is saved.
+  expect(states()).toEqual(["$mine (project): On", "$mine (user): Off"]);
+  expect(d.calls.at(-1)).toMatchObject({ type: "skills.setState", state: "off", handles: { path: "/u/mine/SKILL.md" } });
+  release();
+  await settle();
+  expect(states()).toEqual(["$mine (project): On", "$mine (user): Off"]);
+  confirmed = false;
+  await click(d.state("$mine (project): On"));
+  release();
+  await settle();
+  expect(d.text()).toContain("old state");
+  expect(d.text()).not.toMatch(/opencode/i);
+});
+
 it("an unconfirmed note goes when the list shows the new state", async () => {
   let saved = SKILLS;
   const d = await render({ "skills.list": () => ({ skills: saved }), "skills.setState": () => { saved = SKILLS.map((s) => (s.name === "probe" ? { ...s, state: "name-only" } : s)); return { skills: SKILLS, confirmed: false }; } });

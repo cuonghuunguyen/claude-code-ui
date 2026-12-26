@@ -81,7 +81,7 @@ export interface ConnSlice { // S1, app-connection.svelte.ts
   readonly computerAwake: SettingsView["computerAwake"]; readonly chromeOn: boolean | undefined; readonly visualizeOn: boolean;
   readonly claudeAccount: string; readonly claudeAccounts: NonNullable<SettingsView["claudeAccounts"]>; readonly claudeEnvToken: boolean; readonly appEditors: SettingsView["appEditors"];
   readonly settingsChanged: number; readonly configChanged: Record<string, number>; reloadFailed: Set<string>; reposSeq: number;
-  readonly plan: PlanUsage | null; readonly accountUsage: Record<string, PlanUsage | null>; readonly codexAccount: CodexAccountResult | undefined;
+  readonly plan: PlanUsage | null; readonly accountUsage: Record<string, PlanUsage | null>; readonly engineUsage: Partial<Record<Engine, PlanUsage | null>>; readonly codexAccount: CodexAccountResult | undefined;
   update: UpdateInfo | undefined; readonly updateShown: number; stale: string | undefined; dismissStale(): void;
   readonly sideOf: ReturnType<typeof sideLookup>; readonly sideState: { of: (cwd: string) => NonNullable<ListResult["sides"]>[number] | undefined; act: (side: string, setup?: "needed" | "updateRemote") => void };
   sideArg(cwd: string): { side?: string };

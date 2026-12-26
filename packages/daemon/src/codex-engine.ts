@@ -8,6 +8,7 @@ import { clearSession, LOCAL_COMMANDS } from "./opencode-engine.ts";
 import type { Session, SessionOpts, SessionSettings } from "./session.ts";
 import { mapLimit } from "./session-scan.ts";
 import type { SessionLogin } from "./codex-account.ts";
+import { CODEX_CONFIG, learnSecrets } from "./codex-config.ts";
 import type { CodexServer, ThreadHandler } from "./codex-server.ts";
 import { CODEX_MODES, isStricter, policyOf, START_POLICY, THREAD_CONFIG, verdictOf } from "./codex-modes.ts";
 import { CodexAgents, type StoredChild } from "./codex-agents.ts";
@@ -21,8 +22,8 @@ const later = { gap: LATER };
 
 export const CODEX_SUPPORT: SupportTable = {
   shell: "supported", permissions: "supported", questions: "supported", interrupt: "supported", contextUsage: "supported", steering: "supported", effort: "supported",
-  rewind: "supported", slashCommands: "supported", aside: "supported", forkAt: "supported", subagents: "supported", backgroundSubagents: "supported", idleStop: "supported",
-  inlineTask: later, forkRun: later, planMeter: later,
+  rewind: "supported", slashCommands: "supported", aside: "supported", forkAt: "supported", subagents: "supported", backgroundSubagents: "supported", idleStop: "supported", planMeter: "supported",
+  inlineTask: later, forkRun: later,
   deniedRetry: { gap: "Codex only tells its reviewer about the user's approval; the reviewer can deny the call again." },
   fileRewind: { gap: "Codex's revert changes the conversation only; it does not restore files." },
   agents: { gap: "Codex has no primary agents to run a session as." },
@@ -33,7 +34,7 @@ export const CODEX_SUPPORT: SupportTable = {
   quickCompactKeepsTasks: { gap: "thread/revert restarts the thread and ends its background commands." },
   share: { gap: "Codex has no share link for a session." },
 };
-export const CODEX_CAPABILITIES = capabilitiesFromSupport(CODEX_SUPPORT, { permissionModes: CODEX_MODES, modelList: "onDemand" });
+export const CODEX_CAPABILITIES = capabilitiesFromSupport(CODEX_SUPPORT, { permissionModes: CODEX_MODES, modelList: "onDemand", config: CODEX_CONFIG });
 
 /** Every Codex model takes Codex's own reviewer (auto mode). */
 export const codexModes = (o: { allowBypass?: boolean }) => permissionModesFor({ ...o, supportsAuto: true, modes: CODEX_MODES });
@@ -178,6 +179,7 @@ type Child = Runner & {
 /** The model and effort the user configured for `cwd`: read per turn, the user may edit `config.toml`. */
 export async function defaults(server: CodexServer, cwd: string | undefined): Promise<{ model: string; effort: string | null }> {
   const { config } = await server.request<{ config?: Json }>("config/read", { cwd });
+  if (cwd) learnSecrets(server, cwd, config?.mcp_servers);
   let model = config?.model as string | undefined;
   if (!model) model = (await server.request<{ data: Json[] }>("model/list", {})).data.find((m) => m.isDefault)?.model;
   if (!model) throw new Error("Codex names no default model; set `model` in its config.toml or choose one here");
@@ -256,7 +258,7 @@ export const startedBy = (turn: Json, id: string) => promptsOf(turn)[0] === id &
 
 class CodexSession implements EngineSession, ThreadHandler {
   staleLogin = false;
-  private readonly agents = new CodexAgents();
+  private readonly agents: CodexAgents;
   private readonly own: Runner;
   /** Running command of the own thread → the mode its turn started in. */
   private readonly started = new Map<string, PermissionMode>();
@@ -342,6 +344,7 @@ class CodexSession implements EngineSession, ThreadHandler {
     private readonly records?: ChildRecords,
     private readonly login?: SessionLogin,
   ) {
+    this.agents = new CodexAgents((text) => server.redact.text(text));
     this.mapper = this.agents.mapper(session.id);
     this.own = { mapper: this.mapper };
     this.loaded = !restored;

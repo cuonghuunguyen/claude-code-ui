@@ -40,6 +40,9 @@ export const tokenText = (n: number) => (n < 20 ? "< 20" : `~${n}`);
 /** An Engine that reports no token count shows the source alone. */
 export const skillMeta = (s: SkillRow) => (s.tokens === undefined ? s.source : t("session.skills.meta", { source: s.source, tokens: tokenText(s.tokens) }));
 
+/** Two skills can have one name: then their files differ. */
+export const skillKey = (s: SkillRow) => s.handles?.path ?? s.name;
+
 /** `command`: the picker's command; `skill`: its get_skills_dialog row. Inert rows have no command. */
 export type Row = { id: string; label: string; description: string; command?: SlashCommand; skill?: SkillRow };
 
@@ -52,9 +55,9 @@ function skillOf(c: SlashCommand, advertised: SkillRow[]) {
 /**
  * Every command, then the skills that are no command (state Off or User only, not advertised, or no command list: the
  * new-session tab) as inert rows. Commands without a skill come first, then skills by source and name. `filter` matches the
- * name, description and source, case-insensitive, ignoring a leading `/`.
+ * name, description and source, case-insensitive, ignoring a leading `/` or `prefix`: what stands before a skill that is no command.
  */
-export function buildRows(commands: SlashCommand[], skills: SkillRow[], filter = ""): Row[] {
+export function buildRows(commands: SlashCommand[], skills: SkillRow[], filter = "", prefix = "/"): Row[] {
   const advertised = skills.filter((s) => s.advertised);
   const used = new Set<SkillRow>();
   const bySource = (a: SkillRow | undefined, b: SkillRow | undefined, an: string, bn: string) =>
@@ -67,11 +70,12 @@ export function buildRows(commands: SlashCommand[], skills: SkillRow[], filter =
   joined.sort((a, b) => bySource(a.skill, b.skill, a.command.name, b.command.name));
   const inert = skills.filter((s) => !used.has(s));
   // Two hidden skills with one display name (different plugins) show their full names.
-  const label = (s: SkillRow) => `/${inert.some((o) => o !== s && o.displayName === s.displayName) ? s.name : s.displayName}`;
+  const label = (s: SkillRow) => `${prefix}${inert.some((o) => o !== s && o.displayName === s.displayName) ? s.name : s.displayName}`;
   const extra = inert
     .sort((a, b) => bySource(a, b, a.name, b.name))
-    .map((skill) => ({ id: `skill:${skill.name}`, label: label(skill), description: skill.description, skill }) satisfies Row);
-  const q = filter.trim().replace(/^\//, "").toLowerCase();
+    .map((skill) => ({ id: `skill:${skillKey(skill)}`, label: label(skill), description: skill.description, skill }) satisfies Row);
+  const typed = filter.trim();
+  const q = (typed.startsWith("/") || typed.startsWith(prefix) ? typed.slice(1) : typed).toLowerCase();
   const rows: Row[] = [...joined, ...extra];
   return q ? rows.filter((r) => [r.label.slice(1), r.description, r.skill?.source, ...(r.command?.aliases ?? [])].some((t) => t?.toLowerCase().includes(q))) : rows;
 }

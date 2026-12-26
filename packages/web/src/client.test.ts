@@ -433,14 +433,14 @@ describe("batched apply of received messages (GH-760)", { tags: ["regression"] }
     d.stop();
   });
 
-  it("account_usage reaches onAccountUsage with its key, in order, and is no unknown reply (GH-900)", async () => {
+  it("account_usage and engine_usage reach their own callback, in order, and are no unknown reply (GH-900)", async () => {
     const log: string[] = [];
     const err = vi.spyOn(console, "error").mockImplementation(() => {});
     const usage = { plan: "pro", windows: [], status: "allowed" };
-    const d = await daemon((s) => [{ type: "plan_usage", usage }, { type: "account_usage", key: "a1", usage }, { type: "account_usage", key: "cli", usage: null }].forEach((m) => s.send(JSON.stringify(m))));
-    const c = connect({ url: d.url, token: "t", wakeEvents: noWake, onEvents: () => {}, onPlanUsage: () => log.push("plan"), onAccountUsage: (k, u) => log.push(`${k}:${u ? "usage" : "null"}`) });
-    await until(() => log.length === 3);
-    expect(log).toEqual(["plan", "a1:usage", "cli:null"]);
+    const d = await daemon((s) => [{ type: "plan_usage", usage }, { type: "account_usage", key: "a1", usage }, { type: "account_usage", key: "cli", usage: null }, { type: "engine_usage", engine: "codex", usage }].forEach((m) => s.send(JSON.stringify(m))));
+    const c = connect({ url: d.url, token: "t", wakeEvents: noWake, onEvents: () => {}, onPlanUsage: () => log.push("plan"), onAccountUsage: (k, u) => log.push(`${k}:${u ? "usage" : "null"}`), onEngineUsage: (e, u) => log.push(`${e}:${u ? "usage" : "null"}`) });
+    await until(() => log.length === 4);
+    expect(log).toEqual(["plan", "a1:usage", "cli:null", "codex:usage"]);
     expect(err).not.toHaveBeenCalled();
     err.mockRestore();
     c.close();

@@ -31,7 +31,7 @@ export const PROOFS: Record<Feature, Proof> = {
   share: { flagOnly: "Sharing is a catalogue call to OpenCode's share service, not a Session behaviour." },
   aside: { flagOnly: "The Aside is a forked Session the daemon opens (aside.open, the catalogue's forkForAside), not a call of the running EngineSession." },
   forkAt: { flagOnly: "Fork from a prompt is a catalogue call (fork), not a call of the running EngineSession." },
-  planMeter: { flagOnly: "Plan usage is read per Claude account by the daemon (plan-usage.ts), not by a Session." },
+  planMeter: { flagOnly: "Usage is read per engine login by the daemon (plan-usage.ts, codex-usage.ts), not by a Session." },
   account: { flagOnly: "The account is a daemon setting chosen when a query starts, not a Session behaviour." },
   providers: { flagOnly: "Provider sign-in and the model list are catalogue calls per Side, not a Session behaviour." },
   quickCompact: { flagOnly: "Quick compact is a catalogue call (quickCompact), not a Session behaviour." },

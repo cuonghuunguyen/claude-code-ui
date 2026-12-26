@@ -79,6 +79,9 @@ export const DIALOG_COMMANDS: CommandRow[] = [
   { name: "resume", get description() { return t("app.slash.resume"); }, argumentHint: "", dialog: "resume", always: true },
 ];
 
+/** The row of `/plugins` for an Engine without that dialog: it gives the reason instead of the dialog. */
+export const noPluginsRow = (): CommandRow => ({ ...DIALOG_COMMANDS.find((d) => d.dialog === "plugins")!, unavailable: t("engine.unsupported") });
+
 /** What decides which OpenCode rows are available and how they read. */
 export type OpenCodeRowsCtx = { variants: boolean; agents: boolean; share: boolean; prompts: number; empty: boolean; thinking: boolean; timestamps: boolean };
 
@@ -127,7 +130,7 @@ const has = (commands: SlashCommand[], name: string) => commands.some((c) => c.n
 /** `quickCompact`: false when the Engine has none. The picker's rows: the session's commands plus the dialog commands (a CLI row of the same name gives way to `always` ones) plus `extra` rows that a session command of the same name or alias beats. */
 export const withDialogCommands = (commands: SlashCommand[], extra: CommandRow[] = [], quickCompact = true): (SlashCommand & { unavailable?: string })[] => [
   ...commands.filter((c) => c.name !== ASIDE_COMMAND.name && c.name !== QUICK_COMPACT_COMMAND.name && !DIALOG_COMMANDS.some((d) => d.always && d.name === c.name)),
-  ...DIALOG_COMMANDS.filter((d) => d.always || !has(commands, d.name)),
+  ...DIALOG_COMMANDS.filter((d) => (d.always || !has(commands, d.name)) && !extra.some((x) => x.name === d.name)),
   ...extra.filter((d) => !has(commands, d.name) && !(d.aliases ?? []).some((a) => has(commands, a))),
   ASIDE_COMMAND,
   ...(quickCompact ? [QUICK_COMPACT_COMMAND] : []),
