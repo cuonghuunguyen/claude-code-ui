@@ -9,6 +9,8 @@ export type Reach = "everywhere" | "own" | "none";
 
 /** Shorter ones are hidden only as whole words, in a text about their server. */
 export const LONG = 8;
+/** A longer value is hidden as a whole only: what stands in it is not looked for, so no text is searched for thousands of values. */
+export const VALUE_MAX = 8192;
 /** Whole parts of a name: `AUTHOR`, `KEYCLOAK` and `MONKEY` are none. */
 const NAME_PARTS = new Set("key keys auth authorization authentication token cookie cookies pass dbpass passcode pwd pat dsn jwt bearer credential credentials creds sig signature pin otp".split(" "));
 /** These say it inside of a part too: `PGPASSWORD`, `authtoken`. */
@@ -28,13 +30,15 @@ const isRandom = (v: string) =>
   piecesOf(v).some((p) => p.length >= 32 || (/\d/.test(p) && ((p.length >= 16 && /[A-Za-z]/.test(p)) || (p.length >= 12 && /[a-z]/.test(p) && /[A-Z]/.test(p)))));
 const isPath = (v: string) => /^(?:~|\.{0,2})?\/[\w./ @+-]*$|^[A-Za-z]:\\/.test(v);
 const isAddress = (v: string) => /^[a-z][a-z\d+.-]*:\/\//i.test(v);
+/** A host, or an address without user info and query. */
+const isPlace = (v: string) => /^(?:[a-z\d-]{1,63}\.){1,9}[a-z]{2,}(?::\d+)?$/.test(v) || (isAddress(v) && !/[@?#]/.test(v)) || isPath(v);
 
 export function reachOf(place: Place, name: string, value: string): Reach {
   if (!value.trim()) return "none";
   const named = namesCredential(name);
   const remote = place === "header" || place === "query";
   if (value.length >= LONG) {
-    if (named && !isWord(value) && (!isPath(value) || isRandom(value))) return "everywhere";
+    if (named && !isWord(value) && (!isPlace(value) || isRandom(value))) return "everywhere";
     if (!named && remote && !isOrdinary(value)) return "everywhere";
     // The credentials of an address are looked at one by one.
     if (!named && !remote && isRandom(value) && !isPath(value) && !isAddress(value)) return "everywhere";
@@ -53,21 +57,30 @@ function plain(v: string) {
   }
 }
 
-/** `v` and what stands in it: the token after `Bearer`, `name=value` pairs, user info and query of an address. */
-function inside([place, name, value]: Value): Value[] {
+/** `name=value` or `name: value`, also with quotes and a scheme. Not the `:` of an address. */
+const PAIR = /(?<![\w.-])([\w.-]{1,64})["']?\s?[=:]\s?["']?(?!\/\/)(?:(?:Bearer|Basic|Token)\s)?([^\s"';,&(){}]+)/gi;
+
+/** A value and what stands in it, in the usual forms: `name=value` and `name: value` (also in JSON), an address, `user:password`, words in quotes. */
+function inside([place, name, value]: Value, depth = 0): Value[] {
   const out: Value[] = [[place, name, value]];
-  if (isAddress(value) && URL.canParse(value)) {
-    const u = new URL(value);
+  if (value.length > VALUE_MAX || depth > 3) return out;
+  // One host is enough: an address with several does not parse.
+  const address = value.replace(/(@[^,/?#@\s]*),[^/?#\s]*/, "$1");
+  if (isAddress(address) && URL.canParse(address)) {
+    const u = new URL(address);
     const add = (n: string, v: string) => out.push(["query", n, v], ["query", n, plain(v)]);
     add("", u.username);
     add("password", u.password);
     for (const p of [...u.search.slice(1).split("&"), u.hash.slice(1)]) add(p.includes("=") ? p.slice(0, p.indexOf("=")) : "", p.slice(p.indexOf("=") + 1));
     return out;
   }
-  const whole = /^([\w.-]+)=(.*)$/s.exec(value);
-  if (whole) out.push(...inside([place, whole[1]!, whole[2]!]));
-  else for (const [, n, v] of value.matchAll(/([\w.-]+)=([^\s;&,"']+)/g)) out.push([place, n!, v!]);
-  for (const part of value.split(/[\s,;]+/)) if (part.length >= LONG && part !== value) out.push([place, name, part]);
+  // Under a name like DSN or AUTH the name before the `:` is a user's.
+  const [, password] = (namesCredential(name) && /^[^\s:@/]{1,64}:([^\s@]+)(?:@|$)/.exec(value)) || [];
+  if (password) out.push([place, name, password]);
+  const whole = /^([\w.-]{1,64})=(.*)$/s.exec(value);
+  if (whole) out.push(...inside([place, whole[1]!, whole[2]!], depth + 1));
+  for (const [, n, v] of value.matchAll(PAIR)) out.push([place, n!, v!]);
+  for (const part of value.split(/[\s,;"'{}[\]()]+/)) if (part.length >= LONG && part !== value) out.push([place, name, part]);
   return out;
 }
 

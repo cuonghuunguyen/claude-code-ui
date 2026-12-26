@@ -3,7 +3,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
-import { createCodexRedact } from "../src/codex-redact.ts";
+import { createCodexRedact, hideForms, TEXT_MAX } from "../src/codex-redact.ts";
 import { acquireLogBuffer } from "../src/log-buffer.ts";
 import { boot, OTHER_HOST, script, until } from "./codex-boot.ts";
 
@@ -149,6 +149,33 @@ it.each([
   ["a key that was shortened", "Incorrect API key provided: sk-proj-canary***wxyz"],
 ])("the redaction finds %s", (_name, text) => {
   expect(createCodexRedact().text(text)).not.toMatch(/canary/i);
+});
+
+it.each(["a://", "a://?", "a://b:c", "a://b@", "a+", "token-", "token:", "token=x ", '"token":', '"token":"', '\\"token\\":\\"', "\\", "cookie: ", "authorization", "user_code:", "device-code: Some(", "sk-", 'invalid type: string "', 'invalid type: string "\\', "Bearer ", "-----BEGIN PRIVATE KEY-----", "eyJaaaaaaaaaa", "eyJaaaaaaaaaa.", "ghp_", "\x1b]", "\x1b[0", "a\b", "a", "-", "@", " "])(
+  "300 KB of %j do not block the daemon",
+  (part) => {
+    const text = part.repeat(300_000 / part.length);
+    const redact = createCodexRedact();
+    redact.add(CODE);
+    for (const run of [hideForms, redact.text]) {
+      const t = performance.now();
+      run(text);
+      expect(performance.now() - t).toBeLessThan(1000);
+    }
+  },
+);
+
+it("a very long text is cut, and no half of a credential stays at the cut", () => {
+  const redact = createCodexRedact();
+  redact.add(REFRESH);
+  const usual = "a line of an error\n".repeat(500);
+  expect(redact.text(usual)).toBe(usual);
+  for (let n = 0; n <= REFRESH.length; n++) {
+    const out = redact.text(`${"x ".repeat(TEXT_MAX / 2)}${REFRESH.slice(n)} ${REFRESH} `.repeat(3));
+    expect(out.length).toBeLessThanOrEqual(TEXT_MAX + 2);
+    expect(out.endsWith("…")).toBe(true);
+    expect(redact.text(`${"x".repeat(TEXT_MAX - n)}${REFRESH}${" y".repeat(TEXT_MAX)}`)).not.toContain("canary");
+  }
 });
 
 it("a known value is hidden in each form until it is forgotten; other text stays", () => {

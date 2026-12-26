@@ -115,6 +115,14 @@ it("two pages add one name at the same time: one gets it, the other is told", as
   expect(await servers(d)).toMatchObject([{ name: "same", config: { command: "first" } }]);
 });
 
+it("many quick clicks are all saved: each write waits for the one before", async () => {
+  const names = ["a", "b", "c", "d", "e", "f"];
+  const d = await on({ user: Object.fromEntries(names.map((n) => [n, { command: "node" }])) });
+  const all = await Promise.all(names.map((name) => ask(d, { type: "mcp.toggle", name, enabled: false })));
+  expect(all.map((r) => r.type)).toEqual(names.map(() => "reply"));
+  expect((await servers(d)).map((s) => s.status)).toEqual(names.map(() => "disabled"));
+});
+
 it.each([
   ["an add does not replace a server of that name", stdio("x"), {}, { x: { command: "cli" } }, "already_exists", ["cli"]],
   ["an add keeps a server of another name", stdio("x"), {}, { y: { command: "cli" } }, undefined, ["cli", "npx"]],
