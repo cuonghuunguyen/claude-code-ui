@@ -1,7 +1,7 @@
 // The Codex Engine (docs/spec.md "Codex engine"): experimental. A session is a thread of the daemon's app-server.
 import { randomUUID } from "node:crypto";
 import { capabilitiesFromSupport, EFFORTS, ORCHESTRATION_KEEPWARM, ORCHESTRATION_NOTICE, permissionModesFor, type Effort, type EffortLevel, type Part, type PermissionMode, type Question, type SupportTable, type TokenUsage } from "@claude-ui/protocol";
-import { gap, type Engine, type EngineSession, type Reply, type Restored } from "./engine.ts";
+import { BackgroundRunningError, gap, type Engine, type EngineSession, type Reply, type Restored } from "./engine.ts";
 import { DeniedRetryError } from "./denied-retry.ts";
 import type { Session, SessionOpts, SessionSettings } from "./session.ts";
 import type { CodexServer, ThreadHandler } from "./codex-server.ts";
@@ -197,6 +197,8 @@ class CodexSession implements EngineSession, ThreadHandler {
   private lastTurnMode?: PermissionMode;
   /** The app-server holds the thread and its children are known: no resume is needed. True for a created thread, not for a restored one. */
   private loaded: boolean;
+  /** The last `thread/unsubscribe`: a resume waits for its answer. */
+  private releasing?: Promise<unknown>;
   private detach?: () => void;
   /** JSON-RPC request id → card id of the requests that wait for the user. */
   private readonly asks = new Map<number | string, string>();
@@ -400,6 +402,7 @@ class CodexSession implements EngineSession, ThreadHandler {
 
   private async ensureLoaded() {
     if (this.loaded) return;
+    await this.releasing;
     const ends = this.ends;
     const resume = () => this.server.request("thread/resume", { threadId: this.id, cwd: this.session.cwd, excludeTurns: true, ...START_POLICY, config: THREAD_CONFIG });
     try {
@@ -662,7 +665,13 @@ class CodexSession implements EngineSession, ThreadHandler {
     const turnId = child.turnId;
     if (!turnId && !child.mapper.runningCommands().length) return;
     try {
-      if (turnId) await this.server.request("turn/interrupt", { threadId, turnId });
+      if (turnId) {
+        await this.server.request("turn/interrupt", { threadId, turnId });
+        // Codex answers when the turn is over; the session must not count as working until its `turn/completed` comes.
+        const working = this.working();
+        if (child.turnId === turnId) child.turnId = undefined;
+        this.refresh(working);
+      }
       await this.cleanTerminals(threadId, child);
     } catch (err) {
       this.notice(`stop_failed:${randomUUID()}`, `Could not stop a subagent in Codex: ${(err as Error).message}`);
@@ -1154,11 +1163,28 @@ class CodexSession implements EngineSession, ThreadHandler {
   };
 
   activity = () => ({ received: this.received, at: this.receivedAt, progress: this.received });
-  /** A restored session is not live before its first turn: a worker's event then starts one, which has the tools. */
-  live = () => this.server.running() && this.loaded;
+  /** Codex stores the thread: it had a turn. One without is lost when Codex unloads it. */
+  private stored = () => !!this.turns || this.mapper.shown.size > 0;
+  /**
+   * Codex holds the thread for this session, as a CLI process does for a Claude session: not before its first turn, not after a release. A restored
+   * coordinator is not live either: an event of a worker then starts a turn, which has the tools.
+   */
+  live = () => this.server.running() && this.loaded && (!!this.turn || this.stored());
   reloadPlugins = async () => undefined;
-  restartQuery() {}
-  releaseQuery = () => false;
+  restartQuery() {
+    if (!this.live()) return;
+    if (this.turn) throw new Error("session is running: interrupt the turn first");
+    if (this.working()) throw new BackgroundRunningError();
+    if (!this.releaseQuery()) throw new Error("session is busy: try again when its current step ends");
+  }
+  /** All sessions share one process: closing one lets go of its thread, which Codex unloads 60 s later. The next prompt resumes it. */
+  releaseQuery() {
+    if (!this.live() || this.turn || this.finishing || this.session.pendingCount() || this.working()) return false;
+    this.loaded = false;
+    this.releasing = this.server.request("thread/unsubscribe", { threadId: this.id }).catch(() => {});
+    this.opts.onLiveChange?.(this.id);
+    return true;
+  }
   externalTurnRunning = () => false;
   untitled = () => false;
 

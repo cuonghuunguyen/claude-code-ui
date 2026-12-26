@@ -1,0 +1,271 @@
+// @module-tag user-visible
+// @module-tag slow
+// Workers on Codex (docs/spec.md "Orchestration", "Codex engine"): a real daemon and the fake `codex` binary.
+import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { WORKER_ENGINES } from "@claude-ui/protocol";
+import { boot, script, THREAD, toolCall, until, type Line } from "./codex-boot.ts";
+
+type Daemon = Awaited<ReturnType<typeof start>>;
+type Boot = NonNullable<Parameters<typeof boot>[0]>;
+const SERVER = { name: "orchestration", source: "sdk" };
+const START = { sandbox: "read-only", approvalPolicy: "on-request", approvalsReviewer: "user" };
+const note = (method: string, params: object): Line => ({ notify: true, method, params });
+let n = 0;
+const say = (text: string, ...more: Line[]) => script([...more, note("item/completed", { item: { type: "agentMessage", id: `m${++n}`, text } })]);
+const git = (d: Daemon, ...args: string[]) => execFileSync("git", args, { cwd: d.project, encoding: "utf8" });
+
+/** A daemon with orchestration on, in a repository with one commit. `script`: one entry per turn, in the order they start. */
+async function start(o: Omit<Boot, "script" | "settings"> & { script?: string[]; orchestration?: object } = {}) {
+  const { script: scripts, orchestration, ...rest } = o;
+  const d = await boot({ allowBypass: true, ...rest, settings: { orchestration: { enabled: true, ...orchestration } }, ...(scripts && { script: scripts.join(",") }) });
+  if (!existsSync(join(d.project, ".git"))) {
+    execFileSync("git", ["init", "-q", "-b", "main", d.project]);
+    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "one"], { cwd: d.project });
+  }
+  return d;
+}
+/** A Claude session as coordinator, driven by its tools. */
+async function claude(d: Daemon, mode = "default") {
+  const id: string = (await d.request({ type: "session.create", cwd: d.project, engine: "claude" })).result.session.id;
+  await d.request({ type: "session.setPermissionMode", sessionId: id, mode });
+  return tools(d, id);
+}
+function tools(d: Daemon, id: string) {
+  const call = async (name: string, args: object = {}, extra: object = {}) => {
+    const r = (await d.daemon.orchestration.tools(id).find((t) => t.name === name)!.handler(args as never, extra)) as { content: { text: string }[]; isError?: boolean };
+    return r.isError ? { error: r.content[0]!.text } : JSON.parse(r.content[0]!.text);
+  };
+  const worker = (extra: object = {}) => ({ name: "w1", engine: "codex", project: d.project, prompt: "go", ...extra });
+  return {
+    id,
+    call,
+    card: async (extra: object = {}) => (await d.daemon.orchestration.permissionCard(id, "mcp__orchestration__worker_start", worker(extra), SERVER))!,
+    start: (extra: object = {}, more: object = {}) => call("worker_start", worker(extra), more),
+    list: async (n = "w1") => (await call("worker_list")).workers.find((w: { name: string }) => w.name === n),
+    /** The next event of a worker. */
+    event: async (n = "w1") => (await call("worker_wait", { names: [n], timeoutMs: 8000 })).events[0],
+  };
+}
+const threads = async (d: Daemon) => (await d.list()).sessions.filter((s) => s.engine === "codex");
+const answer = (d: Daemon, n: number) => d.answers()[n].contentItems[0].text as string;
+
+describe("a Codex worker", () => {
+  it("of a Claude coordinator runs in a new worktree with its mode, model and effort, and its result comes as an event", async () => {
+    const d = await start({ script: [say("RESULT: succeeded")] });
+    const c = await claude(d, "acceptEdits");
+    const args = { branch: "feat", mode: "plan", model: "mock-model", effort: "low" };
+    expect((await c.card(args)).title).toMatch(/^Start Codex worker w1 in plan mode/);
+    const w = await c.start(args);
+    const cwd = join(d.project, ".claude", "worktrees", "feat");
+    expect(w).toMatchObject({ name: "w1", engine: "codex", mode: "plan", cwd, branch: "feat" });
+    expect(await c.event()).toMatchObject({ type: "turn_end", result: "RESULT: succeeded", isError: false });
+    expect(d.sent("thread/start")).toEqual([expect.objectContaining({ ...START, cwd })]);
+    expect(d.sent("turn/start")).toEqual([expect.objectContaining({ threadId: w.sessionId, sandboxPolicy: { type: "readOnly", networkAccess: false }, collaborationMode: { mode: "plan", settings: expect.objectContaining({ model: "mock-model", reasoning_effort: "low" }) } })]);
+    expect((await d.list()).sessions.find((s) => s.id === w.sessionId)).toMatchObject({ engine: "codex", coordinatorId: c.id, workerName: "w1", permissionMode: "plan" });
+    expect(await c.call("worker_remove", { name: "w1" })).toMatchObject({ removed: true });
+    expect(await threads(d)).toEqual([]);
+  });
+
+  it("of a Codex coordinator needs no engine, runs on the same app-server at the same time, and its events go to its coordinator", async () => {
+    const begin = toolCall("orchestration", "worker_start", { name: "w1", cwd: "/work/proj", prompt: "go" }, "c1");
+    const d = await start({ script: [script([...begin, ...toolCall("orchestration", "worker_wait", {}, "c2")]), say("RESULT: ok"), script([])] });
+    const id = await d.session("acceptEdits");
+    await d.prompt(id);
+    const card = await d.card(id);
+    expect(card.title).toMatch(/^Start Codex worker w1 in acceptEdits mode/);
+    await d.respond(card, "allow");
+    await until(() => d.answers().length === 2);
+    expect(JSON.parse(answer(d, 0))).toMatchObject({ engine: "codex", mode: "acceptEdits" });
+    expect(JSON.parse(answer(d, 1)).events).toMatchObject([{ name: "w1", type: "turn_end", result: "RESULT: ok" }]);
+    await d.idle(id);
+    expect(d.servers()).toHaveLength(1);
+    expect((await threads(d)).filter((s) => s.id !== id)).toMatchObject([{ coordinatorId: id, permissionMode: "acceptEdits" }]);
+  });
+
+  it.each([
+    ["an agent", { agent: "reviewer" }, "Codex has no agent types: put the role in the prompt."],
+    ["a side", { side: "Ubuntu" }, "Codex workers run on this computer only: leave side out, or pass engine claude or opencode."],
+    ["an unknown model", { model: "opus" }, "Unknown model opus. Valid values: default, mock-model, mock-code."],
+    ["an effort that the model lacks", { model: "mock-code", effort: "high" }, "Effort high is not available for model mock-code. Valid values: default, low."],
+  ])("with %s is refused before anything exists, and the card says so", async (_what, extra, error) => {
+    const d = await start();
+    const c = await claude(d);
+    expect((await c.card({ branch: "feat", ...extra })).title).toBe(`Start Codex worker w1: ${error.replace(/\.$/, "")}, the call will fail`);
+    expect(await c.start({ branch: "feat", ...extra })).toEqual({ error });
+    expect(d.sent("thread/start")).toEqual([]);
+    expect(git(d, "branch", "--list", "feat")).toBe("");
+  });
+
+  it("never gets more rights than its coordinator without the user's card; bypass gives auto, Don't ask is refused", async () => {
+    const d = await start({ script: [say("a"), say("b")] });
+    const c = await claude(d);
+    expect((await c.start({ mode: "auto" })).error).toMatch(/needs the user's worker_start card/);
+    expect(d.sent("thread/start")).toEqual([]);
+    const card = await c.card({ mode: "auto" });
+    expect(card.title).toMatch(/^Start Codex worker w1 in auto mode/);
+    card.onAllow!();
+    expect(await c.start({ mode: "auto" })).toMatchObject({ mode: "auto" });
+    const wide = await claude(d, "bypassPermissions");
+    expect(await wide.start()).toMatchObject({ mode: "auto" });
+    for (const t of d.sent("turn/start")) expect(t).toMatchObject({ approvalsReviewer: "auto_review", sandboxPolicy: { type: "workspaceWrite" } });
+    const strict = await claude(d, "dontAsk");
+    expect(await strict.start()).toEqual({ error: "A Codex worker in dontAsk could only read. Pass mode: plan, default, acceptEdits or auto." });
+    expect((await strict.card()).title).toContain("the call will fail");
+  });
+
+  it("frees its place under the worker cap when it is closed, and worker_send takes it back, read-only until its turn starts", async () => {
+    const d = await start({ orchestration: { workerCap: 1, closeFinished: false }, script: [say("one"), say("two"), say("three")] });
+    const c = await claude(d, "acceptEdits");
+    const w = await c.start();
+    expect(await c.event()).not.toHaveProperty("closed");
+    expect(await c.list()).toMatchObject({ state: "idle", live: true });
+    expect((await c.start({ name: "w2" })).error).toMatch(/^Worker cap reached/);
+    const told = () => d.inbox.filter((m) => (m as { type: string }).type === "sessions.changed").length;
+    const before = told();
+    expect(await c.call("worker_close", { name: "w1" })).toEqual({ name: "w1", closed: true });
+    expect(await c.list()).toMatchObject({ live: false });
+    await until(() => told() > before);
+    expect(await c.start({ name: "w2" })).toMatchObject({ name: "w2" });
+    await c.event("w2");
+    expect((await c.call("worker_send", { name: "w1", text: "again" })).error).toMatch(/Worker cap reached/);
+    await c.call("worker_close", { name: "w2" });
+    expect(await c.call("worker_send", { name: "w1", text: "again" })).toMatchObject({ delivered: "new turn" });
+    expect(await c.event()).toMatchObject({ type: "turn_end", result: "three" });
+    const order = d.log().filter((l) => l.msg?.params?.threadId === w.sessionId && /unsubscribe|resume|turn\/start/.test(l.msg?.method ?? "")).map((l) => l.msg!.method);
+    expect(order).toEqual(["turn/start", "thread/unsubscribe", "thread/resume", "turn/start"]);
+    expect(d.sent("thread/resume")).toEqual([expect.objectContaining(START)]);
+    expect(await c.list()).toMatchObject({ live: true });
+  });
+
+  it("is closed after its turn with Close finished workers; keepOpen keeps it", async () => {
+    const d = await start({ orchestration: { workerCap: 2, closeFinished: true }, script: [say("one"), say("two"), say("three")] });
+    const c = await claude(d);
+    const w = await c.start();
+    expect(await c.event()).toMatchObject({ type: "turn_end", closed: true, result: "one" });
+    expect(await c.list()).toMatchObject({ live: false });
+    await c.start({ name: "w2", keepOpen: true });
+    expect(await c.event("w2")).not.toHaveProperty("closed");
+    expect(await c.list("w2")).toMatchObject({ live: true });
+    expect(await c.start({ name: "w3" })).toMatchObject({ name: "w3" });
+    expect(d.sent("thread/unsubscribe")[0]).toEqual({ threadId: w.sessionId });
+  });
+
+  it("is closed in the middle of its first turn, and when its first prompt failed", async () => {
+    const d = await start({ orchestration: { workerCap: 1, closeFinished: false }, script: [script([], { open: true }), "bash", say("after")] });
+    const c = await claude(d);
+    await c.start();
+    await until(() => d.sent("turn/start").length === 1);
+    expect(await c.call("worker_close", { name: "w1" })).toEqual({ name: "w1", closed: true });
+    expect(await c.list()).toMatchObject({ state: "idle", live: false });
+    // This recording has no turn: Codex refuses it, so the thread is not stored and must not be released.
+    const w = await c.start({ name: "w2" });
+    await until(() => d.sent("turn/start").length === 2);
+    await c.event("w2");
+    await c.call("worker_close", { name: "w2" });
+    expect(await c.list("w2")).toMatchObject({ live: false });
+    expect(d.sent("thread/unsubscribe").map((p) => p.threadId)).not.toContain(w.sessionId);
+    expect(await c.call("worker_send", { name: "w2", text: "again" })).toMatchObject({ delivered: "new turn" });
+    expect(await c.event("w2")).toMatchObject({ result: "after" });
+  });
+
+  it("whose subagent runs is closed with it: the stopped subagent is no background work", async () => {
+    const child = "00000000-0000-7000-8000-0000000000c1";
+    const spawned = note("item/completed", { item: { type: "collabAgentToolCall", id: "spawn", tool: "spawnAgent", status: "completed", senderThreadId: THREAD, receiverThreadIds: [child] } });
+    const d = await start({ script: [script([spawned, note("turn/started", { threadId: child, turn: { id: "ct" } })], { open: true })] });
+    const c = await claude(d);
+    const w = await c.start();
+    await until(() => d.sent("turn/start").length === 1);
+    await new Promise((r) => setTimeout(r, 200));
+    // This Codex answers the interrupt of the subagent; the end of its turn never comes.
+    expect(await c.call("worker_close", { name: "w1" })).toEqual({ name: "w1", closed: true });
+    expect(d.sent("turn/interrupt")).toContainEqual({ threadId: child, turnId: "ct" });
+    expect(d.sent("thread/unsubscribe")).toEqual([{ threadId: w.sessionId }]);
+    expect(await c.list()).toMatchObject({ live: false });
+  });
+
+  it("with a command that still runs stays open: worker_close says so, Close finished workers waits", async () => {
+    const command = { type: "commandExecution", id: "k1", status: "inProgress", command: "sleep 9", commandActions: [], cwd: "/work/proj" };
+    const d = await start({ orchestration: { closeFinished: true }, script: [say("bg", note("item/started", { item: command }))] });
+    const c = await claude(d);
+    await c.start();
+    expect(await c.event()).not.toHaveProperty("closed");
+    expect((await c.call("worker_close", { name: "w1" })).error).toMatch(/still runs background work/);
+    expect(await c.list()).toMatchObject({ live: true });
+    expect(d.sent("thread/unsubscribe")).toEqual([]);
+  });
+
+  it("survives a daemon restart: worker_send resumes it in its mode, and its coordinator gets the result", async () => {
+    const a = await start({ script: [say("one")] });
+    const before = await claude(a);
+    const w = await before.start({ mode: "plan" });
+    await before.event();
+    a.daemon.close();
+    const d = await start({ root: a.root, transcripts: [before.id], script: [say("two")] });
+    const c = tools(d, before.id);
+    expect(await c.list()).toMatchObject({ sessionId: w.sessionId, live: false });
+    expect(await c.call("worker_send", { name: "w1", text: "again" })).toMatchObject({ delivered: "new turn" });
+    expect(await c.event()).toMatchObject({ type: "turn_end", result: "two" });
+    expect(d.sent("turn/start").at(-1)).toMatchObject({ threadId: w.sessionId, sandboxPolicy: { type: "readOnly" } });
+    expect((await c.call("worker_read", { name: "w1" })).entries.join("\n")).toMatch(/one[\s\S]*two/);
+    expect(await c.call("worker_close", { name: "w1" })).toMatchObject({ closed: true });
+    expect(await c.call("worker_remove", { name: "w1" })).toMatchObject({ removed: true });
+  });
+
+  it("starts workers of its own with the user's card in its own session, and its worker cannot start any", async () => {
+    const begin = (name: string) => toolCall("orchestration", "worker_start", { name, cwd: "/work/proj", prompt: "go" }, `c-${name}`);
+    const d = await start({ script: [script(begin("w2")), script(begin("w3"))] });
+    const c = await claude(d);
+    const w = await c.start();
+    await d.request({ type: "session.subscribe", sessionId: w.sessionId, sinceSeq: 0 });
+    const card = await d.card(w.sessionId);
+    expect(card.title).toMatch(/^Start Codex worker w2 in default mode.*, started by worker w1$/);
+    expect(await c.list()).toMatchObject({ state: "needs_input", waitingForUser: [{ kind: "permission" }] });
+    await d.respond(card, "allow");
+    await until(() => d.answers().length === 2);
+    expect(d.answers().map((x) => x.success).sort()).toEqual([false, true]);
+    expect(JSON.stringify(d.answers())).toMatch(/depth limit reached: you are a worker at depth 2/);
+    expect((await d.list()).sessions.map((s) => s.workerName).filter(Boolean).sort()).toEqual(["w1", "w2"]);
+  });
+
+  it("whose worker_start is stopped at any check leaves no session, thread, worktree or branch", async () => {
+    const d = await start({ script: [say("one")] });
+    const c = await claude(d);
+    let started = 0;
+    for (let n = 1; n < 12 && !started; n++) {
+      let reads = 0;
+      const signal = { get aborted() { return ++reads >= n; }, addEventListener() {}, removeEventListener() {} };
+      const r = await c.start({ branch: "feat" }, { signal });
+      if (!r.error) started = n;
+      else {
+        expect(r.error).toBe("The call was stopped before it took effect.");
+        expect(await c.list()).toBeUndefined();
+        expect(await threads(d)).toEqual([]);
+        expect(git(d, "branch", "--list", "feat")).toBe("");
+        expect(existsSync(join(d.project, ".claude", "worktrees", "feat"))).toBe(false);
+        expect(d.sent("turn/start")).toEqual([]);
+      }
+    }
+    // Some of them came after the thread existed, and one came after the prompt.
+    expect(d.sent("thread/start").length).toBeGreaterThan(1);
+    expect(d.sent("thread/delete").length).toBe(d.sent("thread/start").length - 1);
+    expect(started).toBeGreaterThan(2);
+  });
+
+  it("does not exist while Codex is off: the tool is as before and says why", { tags: ["contract"] }, async () => {
+    const d = await start({ codex: false });
+    const c = await claude(d);
+    const error = "Codex is off: it is experimental and needs CLAUDE_UI_EXPERIMENTAL_CODEX=1 at the start of claude-ui. Use claude or opencode.";
+    expect((await c.start()).error).toContain(error);
+    expect((await c.card()).title).toBe(`Start worker w1: ${error.replace(/\.$/, "")}, the call will fail`);
+    const tool = (x: Daemon) => x.daemon.orchestration.tools(c.id).find((t) => t.name === "worker_start")!;
+    const engines = (x: Daemon) => (tool(x).inputSchema as any).engine.unwrap().options;
+    expect(engines(d)).toEqual(WORKER_ENGINES);
+    expect(tool(d).description).not.toMatch(/codex/i);
+    const on = await start();
+    expect(engines(on)).toEqual([...WORKER_ENGINES, "codex"]);
+    expect(tool(on).description).toMatch(/codex/);
+  });
+});

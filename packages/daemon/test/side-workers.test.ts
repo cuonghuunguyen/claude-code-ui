@@ -136,7 +136,7 @@ const midCoordinator = randomUUID();
 writeFileSync(join(cfg, "hub-sessions.json"), JSON.stringify({ [midCoordinator]: { coordinatorId: randomUUID(), name: "mid", cwd: hubRoot, saved: Date.now() } }));
 const hubSettings = createSettings({ file: join(cfg, "hub-settings.json") });
 hubSettings.set({ orchestration: { enabled: true, closeFinished: true }, terminalAccess: { enabled: false }, inlineTask: { enabled: false }, fork: { enabled: false } });
-const hubD = createDaemon({ webRoot, token, roots: [hubRoot], appSettings: hubSettings, query: workerQuery as never, projects: createProjects(), settingsFile: join(cfg, "hub-sessions.json"), history, listCache: false, modelListWaitMs: 0, sides: hub, push: { publicKey: "", subscribe: () => false, send: async () => {} } });
+const hubD = createDaemon({ webRoot, token, roots: [hubRoot], appSettings: hubSettings, query: workerQuery as never, projects: createProjects(), settingsFile: join(cfg, "hub-sessions.json"), history, listCache: false, modelListWaitMs: 0, sides: hub, codex: { command: [process.execPath, "no-codex"] }, push: { publicKey: "", subscribe: () => false, send: async () => {} } });
 await new Promise<void>((r) => hubD.listen(0, "127.0.0.1", () => r()));
 const hubPort = (hubD.address() as AddressInfo).port;
 afterAll(() => void (hubD.close(), side.close(), hub.close()));
@@ -181,6 +181,14 @@ describe("a Hub coordinator drives workers on a Side", () => {
     expect(await run("worker_remove", { name: "w1" })).toEqual({ name: "w1", removed: true });
     expect((await run("worker_list", {})).workers).toEqual([]);
   }, 40000);
+
+  it("refuses a Codex worker on the Side, named or found by its path, before the Side hears of it", async () => {
+    const before = hubSent.length;
+    const error = expect.stringMatching(/^Codex workers run on this computer only/);
+    expect(await run("worker_start", { name: "cx", project: repo, prompt: "hi", engine: "codex", side: LABEL })).toEqual({ error });
+    expect(await run("worker_start", { name: "cx", project: repo, prompt: "hi", engine: "codex" })).toEqual({ error });
+    expect(hubSent.slice(before).filter((t) => /worker\.start|session\.create/.test(t))).toEqual([]);
+  });
 
   it("a Hub browser hears that a worker removed by worker_remove is deleted, so its tab closes", async () => {
     const ws = new WebSocket(`ws://127.0.0.1:${hubPort}/ws`, [WS_PROTOCOL, `${TOKEN_PROTOCOL_PREFIX}${token}`], { origin: `http://127.0.0.1:${hubPort}` });

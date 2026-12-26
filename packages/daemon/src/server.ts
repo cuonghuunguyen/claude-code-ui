@@ -1704,6 +1704,7 @@ export function createDaemon(opts: {
     agents: (cwd) => queuedQuery((q) => q.supportedAgents(), opts.query, { cwd, persistSession: false, env: claudeEnvFor(cwd) }).then((l) => l.map((a) => a.name)),
     models: () => knownModels(),
     openCodeModels: () => openCodeCatalogue().models(),
+    ...(opts.codex && { codexModels: async (cwd: string) => (await catalogues.byName("codex")?.models(cwd)) ?? [] }),
     remove: async (id, stillWanted) => {
       const err = await deleteSessionById(id, false, stillWanted);
       if (err?.code !== "unknown_session") return err;

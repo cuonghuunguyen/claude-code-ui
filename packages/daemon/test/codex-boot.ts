@@ -28,8 +28,8 @@ export const until = async (cond: () => boolean, ms = 15_000) => {
   expect(cond()).toBe(true);
 };
 
-const cleanups: (() => void)[] = [];
-afterEach(() => cleanups.splice(0).forEach((c) => c()));
+const cleanups: (() => unknown)[] = [];
+afterEach(() => Promise.all(cleanups.splice(0).map((c) => c())));
 
 export async function boot(o: { codex?: false; env?: Record<string, string>; transcripts?: string[]; script?: string; allowBypass?: boolean; settings?: SettingsPatch; /** The folder of an earlier boot: the daemon after a restart. */ root?: string } = {}) {
   const root = o.root ?? realpathSync(mkdtempSync(join(tmpdir(), "cx-")));
@@ -96,7 +96,9 @@ export async function boot(o: { codex?: false; env?: Record<string, string>; tra
   const servers = () => log().filter((l) => l.argv?.includes("app-server")).map((l) => l.pid);
   const sent = (method: string) => log().filter((l) => l.msg?.method === method).map((l) => l.msg!.params);
   const close = () => (ws.close(), http.close());
-  cleanups.push(close);
+  // The daemon logs the end of the connection: after the last test, vitest reports that as an error.
+  const closed = new Promise<void>((r) => ws.once("close", () => setTimeout(r, 20)));
+  cleanups.push(() => (close(), closed));
   const create = (cwd = project) => request({ type: "session.create", cwd, engine: "codex" });
   const list = async () => (await request({ type: "session.list" })).result as { sessions: any[]; engines: any[] };
   /** The parts of the session's events so far, the last state of each id, in order of first appearance. */
@@ -124,7 +126,7 @@ export async function boot(o: { codex?: false; env?: Record<string, string>; tra
   const respond = (part: { requestId: string }, decision: "allow" | "allow_always" | "deny", message?: string) => request({ type: "permission.respond", requestId: part.requestId, decision, ...(message && { message }) });
   /** The answers the daemon gave to the app-server's requests. */
   const answers = () => log().filter((l) => l.msg && !l.msg.method && l.msg.id !== undefined).map((l) => l.msg!.result ?? l.msg!.error);
-  return { root, inbox, project, other, env, asked, appSettings, request, create, list, log, servers, sent, close, parts, events, session, state, prompt, idle, card, respond, answers };
+  return { daemon: http, root, inbox, project, other, env, asked, appSettings, request, create, list, log, servers, sent, close, parts, events, session, state, prompt, idle, card, respond, answers };
 }
 
 export const THREAD = "00000000-0000-7000-8000-000000000001";

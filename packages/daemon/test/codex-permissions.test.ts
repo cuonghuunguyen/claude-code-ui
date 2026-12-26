@@ -547,4 +547,46 @@ describe("Codex reports a turn late", () => {
       expect(s.session.currentState()).toBe(user ? "running" : "idle");
     }
   });
+
+  it("lets go of its thread only when nothing runs and nothing waits; the next prompt waits for that and resumes it", { tags: ["contract"] }, async () => {
+    const s = open();
+    const refuses = (error: string | RegExp) => {
+      expect(s.session.releaseQuery()).toBe(false);
+      expect(() => s.session.restartQuery()).toThrow(error);
+      expect(s.session.live()).toBe(true);
+    };
+    // A thread without a turn is not stored: Codex would lose it.
+    expect(s.session.live()).toBe(false);
+    s.session.restartQuery();
+    expect(s.session.releaseQuery()).toBe(false);
+    await begin(s, "t1");
+    refuses("session is running");
+    // Not while the end of the turn is told: a message that waits starts the next turn right after it.
+    const during: boolean[] = [];
+    const off = s.session.subscribe(s.session.seq(), (e) => void (e.part.type === "session_state" && during.push(s.session.releaseQuery())));
+    s.notify("turn/completed", "t1", "completed");
+    off();
+    expect(during).toEqual([false]);
+    // The card of a subagent whose turn Codex did not name.
+    s.childAsks();
+    refuses("session is busy");
+    s.session.interruptPending();
+    s.child("t1");
+    refuses("Background work");
+    s.raw("turn/completed", { turn: { id: "child-turn", status: "completed" } }, CHILD);
+    expect(s.session.releaseQuery()).toBe(true);
+    expect(s.session.live()).toBe(false);
+    expect(s.session.releaseQuery()).toBe(false);
+    expect(s.of("thread/unsubscribe").map((c) => c.params)).toEqual([{ threadId: T }]);
+    s.session.prompt("again");
+    await s.flush();
+    expect(s.of("thread/resume")).toEqual([]);
+    s.of("thread/unsubscribe")[0]!.reject(new Error("gone"));
+    await s.flush();
+    expect(s.of("thread/resume")).toHaveLength(1);
+    s.of("thread/resume")[0]!.resolve({});
+    await s.flush();
+    expect(texts(s)).toEqual(["first", "again"]);
+    expect(s.session.live()).toBe(true);
+  });
 });

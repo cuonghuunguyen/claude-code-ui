@@ -47,6 +47,10 @@ const scripts = env.FAKE_CODEX_SCRIPT ? env.FAKE_CODEX_SCRIPT.split(",") : [];
 const isTurn = (m) => m.method === "turn/start" || m.method === "thread/shellCommand";
 /** The recording being played: its remaining lines, what it waits for and the ids to put in. */
 let play;
+/** The last one of each thread: turns of two threads run at the same time. `base` keeps the ids of their requests apart. */
+const plays = new Map();
+/** Threads without a client: as the real one, a turn needs a `thread/resume` first. */
+const released = new Set();
 let turns = 0;
 /** The folder of the last thread. */
 let cwd;
@@ -75,7 +79,9 @@ function start(method, id, params) {
   // A turn without an end reads as interrupted.
   t?.turns.push({ id: turnId, status: "interrupted", error: null, completedAt: null, items: params.input ? [{ type: "userMessage", id: v7(), clientId: params.clientUserMessageId, content: params.input }] : [] });
   writeDb();
-  play = { lines, ids, request: request.id, id, turnId, threadId: params.threadId, waits: undefined };
+  const base = [...plays.values()].some((p) => p.threadId !== params.threadId && !p.ended) ? turns * 1000 : 0;
+  play = { lines, ids, request: request.id, id, turnId, threadId: params.threadId, waits: undefined, base, cwd: cwds.get(params.threadId) ?? cwd };
+  plays.set(params.threadId, play);
   step();
 }
 
@@ -148,8 +154,9 @@ function stored(method, params) {
 const put = (msg) => {
   let text = JSON.stringify(msg);
   for (const [from, to] of play.ids) if (from && to) text = text.replaceAll(JSON.stringify(from), JSON.stringify(to));
-  if (cwd) text = text.replaceAll("/work/proj", JSON.stringify(cwd).slice(1, -1));
-  return JSON.parse(text);
+  if (play.cwd) text = text.replaceAll("/work/proj", JSON.stringify(play.cwd).slice(1, -1));
+  const out = JSON.parse(text);
+  return out.method && out.id !== undefined ? { ...out, id: out.id + play.base } : out;
 };
 
 function step() {
@@ -167,17 +174,24 @@ function step() {
       store(out);
       send(out);
       if (msg.method === "turn/completed" && out.params.turn.id === play.turnId) play.ended = true;
-      if (msg.id !== undefined && !open) play.waits = { answer: msg.id };
+      if (msg.id !== undefined && !open) play.waits = { answer: out.id };
     } else if (msg.id === play.request) send({ ...put(msg), id: play.id });
   }
 }
 
-/** True when the message was for the recording being played. */
-function played({ id, method, params, result }) {
-  if (!play) return false;
+/** True when the message was for a recording being played: the one of its thread, else (an answer, a subagent) any. */
+function played(msg) {
+  const own = plays.get(msg.params?.threadId);
+  for (const p of own ? [own] : [...plays.values()]) {
+    play = p;
+    if (playedBy(msg)) return true;
+  }
+  return false;
+}
+function playedBy({ id, method, params, result }) {
   if (!method) {
     if (play.waits?.answer !== id) return false;
-    const want = play.lines.find((l) => l.from === "client" && !l.msg.method && l.msg.id === id)?.msg.result;
+    const want = play.lines.find((l) => l.from === "client" && !l.msg.method && l.msg.id === id - play.base)?.msg.result;
     if (want && answerKeys(want) !== answerKeys(result)) {
       process.stderr.write(`fake codex: recorded answer ${answerKeys(want)}, got ${answerKeys(result)}\n`, () => process.exit(1));
       return true;
@@ -201,7 +215,8 @@ function played({ id, method, params, result }) {
     const refused = { id, error: { code: -32600, message: ["late", "closed"].includes(env.FAKE_CODEX_STEER) ? "no active turn to steer" : env.FAKE_CODEX_STEER } };
     if (env.FAKE_CODEX_STEER && env.FAKE_CODEX_STEER !== "late") {
       send(refused);
-      setTimeout(step, 100);
+      const steered = play;
+      setTimeout(() => ((play = steered), step()), 100);
       return true;
     }
     if (env.FAKE_CODEX_STEER !== "late") send({ id, result: { turnId: play.turnId } });
@@ -220,7 +235,7 @@ function played({ id, method, params, result }) {
   }
   if (method === "turn/interrupt" && params.threadId === play.threadId) {
     const { threadId, turnId } = play;
-    play = undefined;
+    plays.delete(threadId);
     send({ id, result: {} });
     send({ method: "turn/completed", params: { threadId, turn: { id: turnId, status: "interrupted", items: [], error: null, durationMs: 1 } } });
     return true;
@@ -259,6 +274,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     for (const [m, p] of s.notes ?? []) send({ method: m, params: p });
     return send({ id, result: s.result });
   }
+  if (method === "thread/unsubscribe") released.add(params.threadId);
   if (method === "thread/unsubscribe" || method === "turn/interrupt" || method === "thread/backgroundTerminals/clean") return send({ id, result: {} });
   // As the real one: the thread is unloaded, then deleted. Slow, and logged when done: a turn must wait for it.
   if (method === "thread/delete") {
@@ -274,12 +290,13 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   if (method === "turn/steer") return send({ id, error: { code: -32600, message: "no active turn to steer" } });
   if (method === "thread/backgroundTerminals/list") return send({ id, result: { data: [] } });
   if (method === "thread/resume" && env.FAKE_CODEX_RESUME_ERROR) return send({ id, error: { code: -32600, message: env.FAKE_CODEX_RESUME_ERROR } });
-  if (method === "thread/resume") { cwd = params.cwd; return send({ id, result: { thread: { id: params.threadId } } }); }
+  if (method === "thread/resume") { released.delete(params.threadId); cwd = params.cwd; cwds.set(params.threadId, cwd); return send({ id, result: { thread: { id: params.threadId } } }); }
   if (method === "config/read") return send({ id, result: { config: { model: "mock-model", model_reasoning_effort: env.FAKE_CODEX_EFFORT ?? "high", developer_instructions: env.FAKE_CODEX_INSTRUCTIONS ?? null }, origins: {} } });
   if (method === "model/list") {
     const row = (model, efforts, extra) => ({ id: model, model, displayName: model, description: "No real model.", hidden: false, isDefault: false, supportedReasoningEfforts: efforts.map((reasoningEffort) => ({ reasoningEffort, description: reasoningEffort })), defaultReasoningEffort: "medium", inputModalities: ["text", "image"], ...extra });
     return send({ id, result: { data: [row("mock-model", ["low", "medium", "high", "ultra"], { isDefault: true }), row("mock-code", ["low"]), row("mock-hidden", [], { hidden: true })], nextCursor: null } });
   }
+  if (isTurn(msg) && released.has(params.threadId)) return send({ id, error: { code: -32600, message: `thread not found: ${params.threadId}` } });
   if (isTurn(msg)) return start(method, id, params);
   send({ id, error: { code: -32600, message: `Unknown method ${method}` } });
 });
