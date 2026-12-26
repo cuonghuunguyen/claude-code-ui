@@ -1365,8 +1365,14 @@ describe("Codex reports a turn late", () => {
       expect(s.session.currentState()).toBe("running");
       shell(s, "item/started");
       expect(s.states().at(-1)).toBe("working");
+      // The next command is sent before Codex tells the end of this one.
+      s.session.bash("ls");
+      await s.flush();
       shell(s, "item/completed");
-      expect(s.states().at(-1)).toBe("idle");
+      expect(s.states().at(-1)).toBe("running");
+      s.notify("turn/started", "cmd");
+      s.notify("turn/completed", "cmd", "completed");
+      expect([s.states().at(-1), s.interrupted()]).toEqual(["idle", []]);
     });
 
     it("two of them before Codex answers a prompt: each turn ends, whichever the prompt joined", { tags: ["regression"] }, async () => {

@@ -936,7 +936,8 @@ class CodexSession implements EngineSession, ThreadHandler {
           // The prompt before, in the turn that this one took for its own: Codex started it late.
           if (turn?.sent && !turn.stopped && this.last?.message && p.item.clientId === this.last.message.id) void this.joinedOld(turn);
         }
-        if (p.item?.source === "userShell") {
+        // Its start only: the end of an earlier command can come after its turn, when the next one was sent.
+        if (method === "item/started" && p.item.source === "userShell") {
           const old = this.past.get(p.turnId);
           if (this.next?.bash && p.turnId === turn?.id) this.next = undefined;
           // The command joined a turn that was stopped at its start: it ends with that one.
