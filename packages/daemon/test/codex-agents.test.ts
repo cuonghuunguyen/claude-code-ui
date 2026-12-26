@@ -1,0 +1,151 @@
+// @module-tag user-visible
+// @module-tag slow
+// Subagents of a Codex session (docs/spec.md "Codex engine", "Subagents"): cards, their steps, Stop agent, with a real daemon and the fake `codex` binary.
+import { describe, expect, it } from "vitest";
+import { boot, script, THREAD, TURN, until, type Line } from "./codex-boot.ts";
+
+type Daemon = Awaited<ReturnType<typeof boot>>;
+const A = "00000000-0000-7000-8000-0000000000a1";
+const B = "00000000-0000-7000-8000-0000000000b1";
+const C = "00000000-0000-7000-8000-0000000000c1";
+const note = (method: string, params: object): Line => ({ notify: true, method, params });
+const item = (threadId: string, i: object, method = "item/completed") => note(method, { threadId, item: { status: "completed", ...i } });
+/** Multi-agent v2: `parent` starts `child`. */
+const spawn = (child: string, name: string, parent = THREAD) => item(parent, { type: "subAgentActivity", id: `spawn-${name}`, kind: "started", agentThreadId: child, agentPath: `/root/${name}`, startedAtMs: 1000 });
+const turn = (threadId: string, id = `turn-${threadId}`) => note("turn/started", { threadId, turn: { id, rootTurnId: TURN } });
+const say = (threadId: string, id: string, text: string) => item(threadId, { type: "agentMessage", id, text });
+const done = (threadId: string, o: object = {}, id = `turn-${threadId}`) => note("turn/completed", { threadId, turn: { id, status: "completed", items: [], error: null, ...o } });
+const call = (threadId: string, id: string, method = "item/started") => item(threadId, { type: "commandExecution", id, status: method === "item/started" ? "inProgress" : "completed", source: "unifiedExecStartup", command: "/bin/zsh -lc 'ls'", aggregatedOutput: "x", exitCode: 0 }, method);
+const askFor = (threadId: string, itemId: string): Line => ({ method: "item/commandExecution/requestApproval", params: { threadId, itemId, command: "/bin/zsh -lc 'ls'" } });
+const client = (method: string): Line => ({ client: true, method, params: {} });
+
+const start = async (lines: Line[], o: { open?: true } = {}, mode?: string) => {
+  const d = await boot({ script: script(lines, o), allowBypass: true });
+  const id = await d.session(mode);
+  await d.prompt(id);
+  if (!o.open) await d.idle(id);
+  return { d, id };
+};
+const cards = (d: Daemon, id: string) => d.parts(id).filter((p) => p.type === "subagent");
+const card = (d: Daemon, id: string, name: string) => cards(d, id).find((p) => p.description === name);
+const result = (d: Daemon, id: string, of: string) => d.parts(id).find((p) => p.type === "tool_result" && p.toolUseId === of);
+const stop = (d: Daemon, sessionId: string, subagentId: string) => d.request({ type: "session.stopSubagent", sessionId, subagentId });
+
+describe("Codex subagents", () => {
+  it("multi-agent v1: the card comes with the thread, named by the prompt; the prompt and the wait are no steps, the answer is the result", async () => {
+    const d = await boot({ script: "subagent-v1" });
+    const id = await d.session();
+    await d.prompt(id);
+    const ask = await d.card(id);
+    expect(ask.title).toContain('Subagent "mock: shell! touch child.txt" asks');
+    await d.respond(ask, "allow");
+    await until(() => cards(d, id)[0]?.status === "done");
+    await d.prompt(id);
+    await until(() => d.parts(id).filter((p) => p.type === "turn_result").length === 2);
+    const [run, ...others] = cards(d, id);
+    expect(others).toEqual([]);
+    expect(run).toMatchObject({ description: "mock: shell! touch child.txt", id: run.toolUseId });
+    expect(run.parentId).toBeUndefined();
+    expect(d.parts(id).filter((p) => p.parentId === run.id).map((p) => [p.type, p.tool ?? p.text ?? ""])).toEqual([["tool_call", "Bash"], ["tool_result", ""], ["assistant_text", "The child is done."]]);
+    expect(result(d, id, run.id)).toMatchObject({ output: "The child is done.", isError: false });
+    expect(d.parts(id).filter((p) => p.type === "tool_call" && !p.parentId)).toEqual([]);
+  });
+
+  it("a subagent used again runs in the same card; the message to it is a row", async () => {
+    const { d, id } = await start([spawn(A, "reader"), turn(A), say(A, "m1", "one"), done(A), item(THREAD, { type: "subAgentActivity", id: "again", kind: "interacted", agentThreadId: A }), turn(A, "t2"), say(A, "m2", "two"), done(A, {}, "t2")]);
+    expect(d.events(id).filter((p) => p.type === "subagent").map((p) => [p.id, p.status, !!p.endedAt])).toEqual([["spawn-reader", "running", false], ["spawn-reader", "done", true], ["spawn-reader", "running", false], ["spawn-reader", "done", true]]);
+    expect(result(d, id, "spawn-reader").output).toBe("two");
+    expect(d.parts(id).find((p) => p.id === "again")).toMatchObject({ tool: "SendMessage", input: { to: "reader" } });
+  });
+
+  it("a failed subagent shows its error; a spawn that failed shows as a row", async () => {
+    const { d, id } = await start([spawn(A, "reader"), turn(A), say(A, "m1", "half"), done(A, { status: "failed", error: { message: "No tokens left" } }), item(THREAD, { type: "collabAgentToolCall", id: "none", tool: "spawnAgent", status: "failed", prompt: "x", receiverThreadIds: [] })]);
+    expect(card(d, id, "reader").status).toBe("error");
+    expect(result(d, id, "spawn-reader")).toMatchObject({ output: "No tokens left", isError: true });
+    expect(d.parts(id).find((p) => p.type === "turn_result").isError).toBe(false);
+    expect(d.parts(id).find((p) => p.id === "none")).toMatchObject({ tool: "Agent", status: "error" });
+  });
+
+  it("steps that come before Codex names the thread are shown, also those of a subagent below it", async () => {
+    // A turn without a known root names nobody.
+    const early = (threadId: string) => note("turn/started", { threadId, turn: { id: `turn-${threadId}`, rootTurnId: "other" } });
+    const { d, id } = await start([early(A), say(A, "m1", "early"), spawn(B, "inner", A), early(B), say(B, "m2", "deep"), spawn(A, "reader"), done(B), done(A)]);
+    expect(cards(d, id).map((p) => [p.id, p.parentId, p.status])).toEqual([["spawn-reader", undefined, "done"], ["spawn-inner", "spawn-reader", "done"]]);
+    expect(d.parts(id).filter((p) => p.type === "assistant_text").map((p) => [p.text, p.parentId])).toEqual([["early", "spawn-reader"], ["deep", "spawn-inner"]]);
+  });
+
+  it("a turn that Codex reports before the spawn has its own card, which gets the name", async () => {
+    const { d, id } = await start([turn(A), say(A, "m1", "first"), spawn(A, "reader"), say(A, "m2", "then"), done(A)]);
+    const [run, ...others] = cards(d, id);
+    expect([run.description, run.status, others]).toEqual(["reader", "done", []]);
+    expect(d.parts(id).filter((p) => p.type === "assistant_text").map((p) => [p.text, p.parentId])).toEqual([["first", run.id], ["then", run.id]]);
+  });
+
+  it("a denied call of a subagent shows as denied under its card; what Codex's reviewer denied is told in the session", async () => {
+    const { d, id } = await start([spawn(A, "reader"), turn(A), note("item/autoApprovalReview/completed", { threadId: A, reviewId: "r", review: { status: "denied", rationale: "risky" } }), call(A, "c1"), askFor(A, "c1")], {}, "dontAsk");
+    expect(d.parts(id).filter((p) => p.type === "notice" && p.text.includes("risky")).map((p) => p.parentId)).toEqual([undefined]);
+    expect(d.answers()).toEqual([{ decision: "decline" }]);
+    expect(d.parts(id).find((p) => p.id === "c1")).toMatchObject({ status: "denied", parentId: "spawn-reader" });
+  });
+
+  it("a subagent that asks after the turn keeps the session at \"needs input\"; the answer leads to idle, still working", { tags: ["regression"] }, async () => {
+    const d = await boot({ script: script([spawn(A, "reader"), turn(A), call(A, "c1"), { ...askFor(A, "c1"), open: true }]) });
+    const id = await d.session();
+    await d.prompt(id);
+    const ask = await d.card(id);
+    await until(() => d.parts(id).some((p) => p.type === "turn_result"));
+    const { state, capabilities } = (await d.list()).sessions.find((s) => s.id === id);
+    expect([state, capabilities.idleStop]).toEqual(["needs_input", true]);
+    await d.respond(ask, "allow");
+    await until(() => d.state(id) === "idle");
+    expect(d.events(id).filter((p) => p.type === "session_state").at(-1)).toMatchObject({ state: "idle", working: true });
+  });
+
+  it("a card whose subagent ended is closed; the session is idle", async () => {
+    const { d, id } = await start([spawn(A, "reader"), turn(A), call(A, "c1"), { ...askFor(A, "c1"), open: true }, call(A, "c1", "item/completed"), done(A, { status: "interrupted" })]);
+    expect(d.parts(id).find((p) => p.type === "permission_request")).toMatchObject({ settled: true, decision: "cancelled" });
+    expect(d.events(id).filter((p) => p.type === "session_state").at(-1).working).toBeFalsy();
+  });
+
+  it("Stop agent ends the run and what it started, closes its request and tells the thread that waits; the turn goes on", async () => {
+    const lines = [spawn(C, "other"), turn(C), spawn(A, "reader"), turn(A), spawn(B, "inner", A), turn(B), call(B, "c1"), { ...askFor(B, "c1"), open: true as const }];
+    const { d, id } = await start([...lines, client("turn/interrupt"), client("turn/interrupt"), call(B, "c1", "item/completed"), done(B, { status: "interrupted" }), done(A, { status: "interrupted" }), client("thread/inject_items"), askFor(THREAD, "end")], { open: true });
+    await d.card(id);
+    expect((await stop(d, id, "spawn-reader")).type).toBe("reply");
+    await d.card(id, 2);
+    expect(d.sent("turn/interrupt")).toEqual([{ threadId: B, turnId: `turn-${B}` }, { threadId: A, turnId: `turn-${A}` }]);
+    expect(cards(d, id).map((p) => [p.description, p.status])).toEqual([["other", "running"], ["reader", "stopped"], ["inner", "stopped"]]);
+    expect(d.parts(id).find((p) => p.type === "permission_request")).toMatchObject({ settled: true, decision: "cancelled" });
+    expect(d.answers()).toEqual([{ decision: "decline" }]);
+    // The card first: nobody can allow the command while the interrupt is on its way.
+    const log = d.log().map((l) => l.msg);
+    expect(log.findIndex((m) => m?.result?.decision)).toBeLessThan(log.findIndex((m) => m?.method === "turn/interrupt"));
+    expect(d.sent("thread/inject_items")).toMatchObject([{ threadId: id, items: [{ role: "user", content: [{ text: expect.stringContaining('stopped the subagent "reader"') }] }] }]);
+    expect(await stop(d, id, "spawn-reader")).toMatchObject({ type: "error", code: "unknown_subagent" });
+    expect(d.sent("turn/interrupt")).toHaveLength(2);
+  });
+
+  it("Stop agent of a nested subagent tells the one that started it", async () => {
+    const { d, id } = await start([spawn(A, "reader"), turn(A), spawn(B, "inner", A), turn(B), client("turn/interrupt"), done(B, { status: "interrupted" }), client("thread/inject_items"), askFor(THREAD, "end")], { open: true });
+    await until(() => cards(d, id).length === 2);
+    await stop(d, id, "spawn-inner");
+    await d.card(id);
+    expect(d.sent("turn/interrupt")).toEqual([{ threadId: B, turnId: `turn-${B}` }]);
+    expect(d.sent("thread/inject_items").map((p) => p.threadId)).toEqual([A]);
+  });
+
+  it("the background command of a subagent has its output and its Stop", async () => {
+    const { d, id } = await start([spawn(A, "reader"), turn(A), call(A, "c1"), note("item/commandExecution/outputDelta", { threadId: A, itemId: "c1", delta: "tick\n" }), done(A)]);
+    expect(d.parts(id).find((p) => p.id === "c1")).toMatchObject({ status: "running", shell: "background", parentId: "spawn-reader" });
+    expect((await d.request({ type: "session.shellOutput", sessionId: id, toolUseId: "c1" })).result).toMatchObject({ output: "tick\n" });
+    await d.request({ type: "session.stopShell", sessionId: id, toolUseId: "c1" });
+    expect(d.sent("thread/backgroundTerminals/list")).toEqual([{ threadId: A }]);
+  });
+
+  it("an app-server that ends leaves no card and no step running", async () => {
+    const { d, id } = await start([spawn(A, "reader"), turn(A), call(A, "c1")]);
+    process.kill(d.servers()[0]!, "SIGKILL");
+    await until(() => card(d, id, "reader").status === "stopped");
+    expect(d.parts(id).find((p) => p.id === "c1").status).toBe("stopped");
+  });
+});

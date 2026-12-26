@@ -81,12 +81,17 @@ function fileCall(change: Json): { tool: string; input: Json; done: string } {
 
 const failureOf = (item: Json) => item.error?.message ?? item.error ?? "The call failed.";
 
+/** The row of an item about a subagent. */
+export type AgentRow = { tool: string; input: Json };
 /** Items about a subagent: their row has the name other engines give it. */
 const SUBAGENT_ITEMS = new Set(["collabAgentToolCall", "subAgentActivity"]);
 
 const stamp = (turn: Json) => `${turn.id}:${turn.status}:${turn.items?.length}`;
 
 export class CodexMapper {
+  /** `onAgent`: shows an item about a subagent itself (codex-agents.ts), or gives its row. Without it: the row `Agent`. */
+  constructor(private readonly onAgent?: (item: Json, completed: boolean) => Part[] | AgentRow | undefined) {}
+
   /** Prompts sent here: their `user_text` is shown already. */
   readonly own = new Set<string>();
   /** Turns that are shown and over: a later read of the thread leaves them out. */
@@ -312,6 +317,8 @@ export class CodexMapper {
       case "functionCallOutput":
         return [];
     }
+    const agent = SUBAGENT_ITEMS.has(item.type) ? this.onAgent?.(item, completed) : undefined;
+    if (Array.isArray(agent)) return agent;
     const status = this.status(item, completed, ended);
     if (status === "running") this.running.set(id, item);
     else this.running.delete(id);
@@ -345,7 +352,7 @@ export class CodexMapper {
       default: {
         // An item this version does not know is shown, never dropped.
         const { id: _, type, status: __, startedAtMs: ___, completedAtMs: ____, ...rest } = item;
-        calls = [{ id, tool: SUBAGENT_ITEMS.has(type) ? "Agent" : String(type), input: rest, result: "" }];
+        calls = [{ id, tool: agent?.tool ?? (SUBAGENT_ITEMS.has(type) ? "Agent" : String(type)), input: agent?.input ?? rest, result: "" }];
       }
     }
     const background = this.background.has(id);

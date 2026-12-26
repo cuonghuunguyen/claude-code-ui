@@ -307,8 +307,8 @@
   const modesNow = $derived(modesOf(session.permissionModes, view.model ?? session.model, models, caps));
   // Waiting for a permission answer is part of the running turn.
   const turnRunning = $derived(view.state === "running" || view.state === "needs_input");
-  // Idle while a background subagent of an OpenCode session runs (GH-1014; Claude's idle Stop does not end background work): Stop, Esc and the Stop button end it; the box still takes prompts.
-  const backgroundOnly = $derived(view.state === "idle" && !!view.working && !view.externalTurn && engine === "opencode");
+  // Idle while background work runs that a Stop ends (GH-1014; Claude's idle Stop does not): Stop, Esc and the Stop button end it; the box still takes prompts.
+  const backgroundOnly = $derived(view.state === "idle" && !!view.working && !view.externalTurn && !!caps.idleStop);
   const isClearing = $derived(clearing(view, pending) || quickCompacting);
   // A bash mode command runs: Stop and Esc kill it.
   const shellRunning = $derived(bashRunning(view));

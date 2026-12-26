@@ -20,6 +20,8 @@ const TIMEOUT_MS = 20_000;
 /** A stop: end of stdin, then SIGTERM after this, then SIGKILL after this again. */
 const KILL_AFTER_MS = 2000;
 const STDERR_KEPT = 2048;
+/** The messages kept of a turn whose session is not known yet. */
+const ORPHAN_MAX = 200;
 const INSTALL = `"npm install -g @openai/codex"`;
 
 export type CodexServerOptions = {
@@ -91,8 +93,8 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
   const handlers = new Map<string, ThreadHandler>();
   /** Child thread → parent thread. */
   const parents = new Map<string, string>();
-  /** `turn/started` of a thread nobody owns yet: a child's can come before the parent names it. */
-  const orphans = new Map<string, Json>();
+  /** The running turn of a thread nobody owns yet, from its `turn/started` on: a child's can come before the parent names it. */
+  const orphans = new Map<string, { method: string; params: Json }[]>();
 
   function owner(threadId: unknown): ThreadHandler | undefined {
     let id = typeof threadId === "string" ? threadId : undefined;
@@ -104,21 +106,29 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
     return undefined;
   }
 
-  /** A child thread is named by the parent's items or by its own `thread/started`. */
-  function learn(method: string, params: Json) {
+  /** A child thread is named by the parent's items or by its own `thread/started`. Returns those that the message names. */
+  function learn(method: string, params: Json): string[] {
+    const named: string[] = [];
     const child = (id: unknown, parent: unknown) => {
       if (typeof id !== "string" || typeof parent !== "string" || id === parent || handlers.has(id)) return;
       // A child that gives its parent a task names it too: the first parent stays while it leads to a session, else the two form a loop.
       if (!owner(id)) parents.set(id, parent);
-      const held = orphans.get(id);
-      const h = held && owner(id);
-      if (!h) return;
-      orphans.delete(id);
-      h.notify("turn/started", held, id);
+      named.push(id);
     };
     if (method === "thread/started") child(params.thread?.id, params.thread?.parentThreadId);
     else if (params.item?.type === "collabAgentToolCall") for (const id of params.item.receiverThreadIds ?? []) child(id, params.item.senderThreadId);
     else if (params.item?.type === "subAgentActivity") child(params.item.agentThreadId, params.threadId);
+    return named;
+  }
+
+  /** The thread has a session now: it gets what came before, then what its own children sent. */
+  function release(threadId: string) {
+    const held = orphans.get(threadId);
+    const h = held && owner(threadId);
+    if (!h) return;
+    orphans.delete(threadId);
+    for (const { method, params } of held) h.notify(method, params, threadId);
+    for (const [child, parent] of [...parents]) if (parent === threadId) release(child);
   }
 
   /** A child's turn names the turn of the session it works for. After a Stop that is the only thing that ties it: Codex then sends no item about the spawn. */
@@ -148,13 +158,16 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
     let handled = false;
     try {
       if (id === undefined) {
-        learn(method, params);
+        const named = learn(method, params);
         const threadId = params.threadId ?? params.thread?.id;
         if (method === "turn/started") adoptByTurn(threadId, params.turn?.rootTurnId);
         const h = owner(threadId);
         if (h) h.notify(method, params, threadId);
-        else if (method === "turn/started") orphans.set(threadId, params);
+        else if (method === "turn/started") orphans.set(threadId, [{ method, params }]);
         else if (method === "turn/completed") orphans.delete(threadId);
+        else if ((orphans.get(threadId)?.length ?? ORPHAN_MAX) < ORPHAN_MAX) orphans.get(threadId)!.push({ method, params });
+        // After the message that names it: that one tells what it is.
+        for (const id of named) release(id);
         return;
       }
       let answered = false;

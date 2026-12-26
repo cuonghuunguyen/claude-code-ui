@@ -99,7 +99,7 @@ SCENARIOS.push(
   {
     name: "subagent run with child tool calls",
     feature: "subagents",
-    fixtures: { claude: "rec-subagent", opencode1: "rec-subagent", opencode2: "rec-subagent" },
+    fixtures: { claude: "rec-subagent", opencode1: "rec-subagent", opencode2: "rec-subagent", codex: "subagent" },
     async play(run) {
       run.start("have a subagent read notes.txt");
       // The answer of the session itself comes after the card ended (OpenCode 2: in a second turn after the subagent reported; its first turn already has a text before that).
@@ -116,6 +116,18 @@ SCENARIOS.push(
           { kind: "user_text", child: false },
           { kind: "subagent", status: "done" },
           { kind: "tool", tool: "Read", status: "done", child: true },
+          { kind: "tool_result", error: false, child: true },
+          { kind: "assistant_text", child: true },
+          { kind: "assistant_text", child: false },
+        ],
+      },
+      {
+        // Codex reads a file with a command.
+        adapters: ["codex"],
+        steps: [
+          { kind: "user_text", child: false },
+          { kind: "subagent", status: "done" },
+          { kind: "tool", tool: "Bash", status: "done", child: true },
           { kind: "tool_result", error: false, child: true },
           { kind: "assistant_text", child: true },
           { kind: "assistant_text", child: false },
