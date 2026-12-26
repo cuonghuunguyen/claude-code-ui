@@ -90,7 +90,8 @@ export interface EngineSession {
   stopShell(id: string): Promise<boolean>;
   shellOutput(toolUseId: string): Promise<{ output: string; truncated: boolean } | undefined>;
   previewRewind(userMessageId: string): Promise<RewindPreview>;
-  rewind(userMessageId: string, mode: RewindMode): Promise<void>;
+  /** `lastTurn`: `RewindPreview.lastTurn` of the preview the user confirmed. */
+  rewind(userMessageId: string, mode: RewindMode, lastTurn?: string): Promise<void>;
   sync(): Promise<void>;
   close(): Promise<void>;
   activity(): { received: number; at: number; progress: number };

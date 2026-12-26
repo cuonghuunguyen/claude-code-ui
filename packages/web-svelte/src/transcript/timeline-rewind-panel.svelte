@@ -25,6 +25,8 @@
       await rewind(mode);
     } catch (e) {
       error = (e as Error).message;
+      // Of now: a turn can be new since.
+      if (preview?.lastTurn) preview = await loadPreview().catch(() => preview);
       busy = false;
     }
   };

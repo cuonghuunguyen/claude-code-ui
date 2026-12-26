@@ -62,7 +62,7 @@ describe("Codex rewind", () => {
     const turn = (n: number) => d.parts(id).filter((p) => p.type === "turn_result")[n].id.replace("turn:", "");
     const used = () => d.events(id).filter((p) => p.type === "context_usage").at(-1).usage.totalTokens;
     expect(used()).toBe(700);
-    expect((await preview(d, id, second!)).result).toEqual({ filesChanged: [], insertions: 0, deletions: 0, conversation: true, modes: ["conversation"], filesKept: true });
+    expect((await preview(d, id, second!)).result).toEqual({ filesChanged: [], insertions: 0, deletions: 0, conversation: true, modes: ["conversation"], filesKept: true, lastTurn: turn(2) });
     for (const mode of ["code", "both"]) expect(await rewind(d, id, second!, mode)).toMatchObject({ type: "error", code: "rewind_failed", message: expect.stringContaining("files stay") });
     expect(d.sent("thread/revert")).toEqual([]);
     expect((await rewind(d, id, second!)).type).toBe("reply");
@@ -197,7 +197,9 @@ describe("Codex rewind", () => {
     await d.prompt(id, "three");
     await until(() => d.sent("turn/interrupt").length === 1);
     expect(d.sent("turn/interrupt")).toEqual([{ threadId: CHILD, turnId: "child-turn" }]);
-    expect(asked(await restart(d, id), id)).toEqual(["one", "three"]);
+    const last = await restart(d, id);
+    await until(() => asked(last, id).length > 1);
+    expect(asked(last, id)).toEqual(["one", "three"]);
   });
 
   it("turns of the Codex CLI are shown before a rewind can cut them; its own prompts are cut points", async () => {
@@ -235,6 +237,9 @@ describe("Codex slash commands", () => {
     const id = await d.session();
     await d.prompt(id, "/compact");
     await until(() => notices(d, id).includes("Nothing to compact yet"));
+    // As the first message of a new session it says so too: the web app drops its bubble.
+    const first = (text: string) => d.request({ type: "session.create", cwd: d.project, engine: "codex", first: { once: text, permissionMode: "default", text, images: [] } });
+    expect((await first("/compact")).result.first).toEqual({ taken: true, local: true });
     await run(d, id, "one");
     await d.prompt(id, " /compact ");
     await until(() => turns(d, id) === 2 && d.state(id) === "idle");

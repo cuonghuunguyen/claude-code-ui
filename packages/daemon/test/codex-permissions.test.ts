@@ -594,26 +594,32 @@ describe("Codex reports a turn late", () => {
     expect(s.interrupted()).toEqual(["child-turn"]);
   });
 
-  it("a message sent during /compact waits for the next turn, also after a Stop", async () => {
+  it("a message sent during /compact waits for the next turn; a Stop drops it with a notice, as in every turn", async () => {
     const s = open();
     await begin(s, "t1");
     s.notify("turn/completed", "t1", "completed");
-    for (const [n, id, status] of [[1, "c1", "completed"], [2, "c2", "interrupted"]] as const) {
+    const compact = async (id: string, text: string) => {
       s.session.prompt("/compact");
       await s.flush();
       s.notify("turn/started", id);
-      s.session.prompt(`during ${id}`);
-      if (status === "interrupted") void s.session.interrupt();
+      s.session.prompt(text);
       await s.flush();
-      expect(s.of("turn/start")).toHaveLength(n);
-      s.notify("turn/completed", id, status);
-      await s.flush();
-      s.notify("turn/started", `after ${id}`);
-      s.notify("turn/completed", `after ${id}`, "completed");
-    }
-    expect(texts(s)).toEqual(["first", "during c1", "during c2"]);
-    expect(s.of("turn/steer")).toEqual([]);
+    };
+    await compact("c1", "goes next");
+    expect(s.of("turn/start")).toHaveLength(1);
+    s.notify("turn/completed", "c1", "completed");
+    await s.flush();
+    s.notify("turn/started", "t2");
+    s.notify("turn/completed", "t2", "completed");
     expect(s.notices()).toEqual([]);
+    await compact("c2", "delete everything");
+    void s.session.interrupt();
+    await s.flush();
+    s.notify("turn/completed", "c2", "interrupted");
+    await s.flush();
+    expect(texts(s)).toEqual(["first", "goes next"]);
+    expect(s.of("turn/steer")).toEqual([]);
+    expect(s.notices()).toEqual(['Codex did not read "delete everything" before the turn ended. Send it again.']);
   });
 
   it.each([false, true])("a /compact that Codex starts after it was given up is interrupted (Stop pressed: %s)", async (stop) => {
@@ -681,7 +687,7 @@ describe("Codex reports a turn late", () => {
       await s.flush();
     };
     const settled = (p: Promise<unknown>) => p.then(() => "ok", (e: Error) => e.message);
-    const rewind = (n: number) => settled(s.session.rewind(ids[n]!, "conversation"));
+    const rewind = (n: number, lastTurn?: string) => settled(s.session.rewind(ids[n]!, "conversation", lastTurn));
     const preview = (n: number) => settled(s.session.previewRewind(ids[n]!));
     /** The texts on screen. */
     const shown = () => {
@@ -712,9 +718,6 @@ describe("Codex reports a turn late", () => {
     await s.read();
     expect(await again).toBe(CHANGED);
     // Shown once, now they can be cut.
-    const cut = s.rewind(1);
-    await s.read();
-    expect(await cut).toBe(CHANGED);
     const last = s.rewind(1);
     await s.read();
     s.of("thread/revert")[0]!.resolve({});
@@ -724,16 +727,54 @@ describe("Codex reports a turn late", () => {
 
   it("a turn made here after the preview is not cut without a new confirm", async () => {
     const s = await two();
-    const first = s.preview(0);
+    const first = s.session.previewRewind(s.ids[0]!);
     await s.read();
-    expect(await first).toBe("ok");
+    const { lastTurn } = await first;
+    expect(lastTurn).toBe("t2");
     await begin(s, "t3", "third");
     s.notify("turn/completed", "t3", "completed");
     s.stored.push({ id: "t3", status: "completed", items: [{ type: "userMessage", id: "u3", clientId: s.of("turn/start")[2]!.params.clientUserMessageId }] });
-    const cut = s.rewind(0);
+    // Another tab asks and gets the new turn: that is no confirm of this one.
+    const second = s.preview(0);
+    await s.read();
+    expect(await second).toBe("ok");
+    const cut = s.rewind(0, lastTurn);
     await s.read();
     expect(await cut).toBe(CHANGED);
     expect(s.of("thread/revert")).toEqual([]);
+    const again = s.rewind(0, "t3");
+    await s.read();
+    s.of("thread/revert")[0]!.resolve({});
+    expect(await again).toBe("ok");
+  });
+
+  it("a preview during a turn shows nothing of it and refuses nothing", async () => {
+    const s = await two();
+    await begin(s, "t3", "third");
+    const item = { type: "agentMessage", id: "a3", text: "half" };
+    s.stored.push({ id: "t3", status: "interrupted", completedAt: null, items: [{ type: "userMessage", id: "u3", clientId: s.of("turn/start")[2]!.params.clientUserMessageId }, item] });
+    const n = s.parts.length;
+    const seen = s.preview(1);
+    await s.read();
+    expect(await seen).toBe("ok");
+    expect(s.parts).toHaveLength(n);
+  });
+
+  it("a cut that Codex does late keeps the prompts sent meanwhile that Codex has not stored yet", async () => {
+    const s = await two();
+    const lost = s.rewind(1);
+    await s.read();
+    s.of("thread/revert")[0]!.reject(TIMEOUT);
+    await s.read();
+    expect(await lost).toBe(TIMEOUT.message);
+    await begin(s, "t3", "third");
+    await s.session.setPermissionMode("default");
+    s.session.prompt("waits for the stricter mode");
+    s.stored.pop();
+    s.raw("thread/reverted", {});
+    await s.read();
+    s.raw("item/completed", { turnId: "t3", item: { type: "agentMessage", id: "a3", text: "answer 3" } });
+    expect(s.shown()).toEqual(["first", "third", "waits for the stricter mode", "answer 3"]);
   });
 
   it("a turn that another Codex was killed in can be cut, once it is shown", async () => {

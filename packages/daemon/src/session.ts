@@ -480,8 +480,8 @@ export class Session {
   previewRewind(userMessageId: string): Promise<RewindPreview> {
     return this.run.previewRewind(userMessageId);
   }
-  rewind(userMessageId: string, mode: RewindMode) {
-    return this.run.rewind(userMessageId, mode);
+  rewind(userMessageId: string, mode: RewindMode, lastTurn?: string) {
+    return this.run.rewind(userMessageId, mode, lastTurn);
   }
   sync() {
     return this.run.sync();

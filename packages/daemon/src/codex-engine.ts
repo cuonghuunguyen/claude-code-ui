@@ -218,8 +218,6 @@ class CodexSession implements EngineSession, ThreadHandler {
   private received = 0;
   private receivedAt = 0;
   private rewinding = false;
-  /** The cuts the user was asked about: prompt id → the turns. */
-  private readonly offered = new Map<string, string>();
   /** A cut Codex did not answer yet: it can be done. */
   private cutting?: Cut;
   /** Makes the new session of a `/clear`. */
@@ -1049,8 +1047,8 @@ class CodexSession implements EngineSession, ThreadHandler {
     const turn = this.turn;
     if (turn?.stopped) return this.stopChildren();
     if (turn) {
-      // They belong to the stopped turn; one that waits for a stricter mode or for the end of a compaction runs next.
-      if (!turn.compact && !isStricter(this.mode, turn.mode)) for (const m of this.waiting.splice(0)) this.joining.set(m.id, m);
+      // They belong to the stopped turn; one that waits for a stricter mode runs next.
+      if (!isStricter(this.mode, turn.mode)) for (const m of this.waiting.splice(0)) this.joining.set(m.id, m);
       turn.stopped = true;
     }
     // First: a request answered after the turn ended is not sent. A child's can wait while no turn runs.
@@ -1183,11 +1181,10 @@ class CodexSession implements EngineSession, ThreadHandler {
   previewRewind = async (id: string): Promise<RewindPreview> => {
     const { cut, changed } = await this.cutAt(id);
     if (changed) throw new Error(TURNS_CHANGED);
-    this.offered.set(id, cut.join());
-    return { filesChanged: [], insertions: 0, deletions: 0, conversation: true, modes: ["conversation"], filesKept: true };
+    return { filesChanged: [], insertions: 0, deletions: 0, conversation: true, modes: ["conversation"], filesKept: true, lastTurn: cut.at(-1) };
   };
 
-  rewind = async (id: string, mode: RewindMode) => {
+  rewind = async (id: string, mode: RewindMode, lastTurn?: string) => {
     if (mode !== "conversation") throw new Error("Codex rewinds the conversation only; files stay as they are");
     if (this.turn || this.rewinding || this.clearing || this.session.currentState() !== "idle") throw new Error(BUSY);
     this.rewinding = true;
@@ -1195,10 +1192,7 @@ class CodexSession implements EngineSession, ThreadHandler {
       await this.ensureLoaded();
       if (this.codexTurn) await this.stopOld(this.codexTurn, AGAIN_NOTICE);
       const cut = await this.cutAt(id);
-      const turns = cut.cut.join();
-      const offered = this.offered.get(id) ?? turns;
-      this.offered.set(id, turns);
-      if (cut.changed || offered !== turns) throw new Error(TURNS_CHANGED);
+      if (cut.changed || (lastTurn && lastTurn !== cut.cut.at(-1))) throw new Error(TURNS_CHANGED);
       // A subagent of a cut turn goes on and writes files; Codex ends the commands.
       if (this.working()) throw new Error("Background work still runs (a subagent or a command). Stop it first, then rewind.");
       await this.revert(cut);
@@ -1243,7 +1237,9 @@ class CodexSession implements EngineSession, ThreadHandler {
     // The view drops all that is below the prompt. Codex keeps the end of the turn before, when that one still ran, and turns made since the cut.
     const last = cut.kept.at(-1);
     const end = tail.findIndex((p) => p.id === `turn:${last}` || p.id === `interrupted:${last}`);
-    const since = new Set(turns.filter((turn) => !cut.kept.includes(turn.id)).flatMap((turn) => [...promptsOf(turn), ...(turn.items ?? []).map((i: Json) => i.id)]));
+    // Those of here that Codex has not stored yet.
+    const open = [this.turn?.message, ...this.joining.values(), ...this.waiting].flatMap((m) => m?.id ?? []);
+    const since = new Set([...open, ...turns.filter((turn) => !cut.kept.includes(turn.id)).flatMap((turn) => [...promptsOf(turn), ...(turn.items ?? []).map((i: Json) => i.id)])]);
     const from = tail.findIndex((p) => since.has(p.id));
     // The end of a turn is an event for a coordinator: not told twice.
     this.emitAll(tail.filter((p, n) => p.type !== "turn_result" && p.type !== "turn_interrupted" && ((from >= 0 && n >= from) || (n < end && p.type !== "user_text"))));

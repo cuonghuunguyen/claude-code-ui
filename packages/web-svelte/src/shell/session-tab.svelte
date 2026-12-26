@@ -105,7 +105,7 @@
   onCancelContinue={() => request({ type: "session.cancelContinue", sessionId: s.id }).catch((e) => (app.conn.error = (e as Error).message))}
   onInterrupt={() => request({ type: "session.interrupt", sessionId: s.id }).catch((e) => (app.conn.error = (e as Error).message))}
   onRewindPreview={(userMessageId) => request<RewindPreview>({ type: "session.rewindPreview", sessionId: s.id, userMessageId })}
-  onRewind={(userMessageId, mode) => request({ type: "session.rewind", sessionId: s.id, userMessageId, mode })}
+  onRewind={(userMessageId, mode, lastTurn) => request({ type: "session.rewind", sessionId: s.id, userMessageId, mode, ...(lastTurn && { lastTurn }) })}
   onMedia={(partId, index) => request<MediaResult>({ type: "session.media", sessionId: s.id, partId, index }).then((r) => r.dataUrl)}
   onFileImage={(path, cwd) => app.conn.fileImage(path, cwd, s.id)}
   onArtifactPreview={(partId) => request<ArtifactPreviewResult>({ type: "artifact.preview", sessionId: s.id, partId })}
