@@ -5,10 +5,11 @@ import { gap, type Engine, type EngineSession, type Reply, type Restored } from 
 import { DeniedRetryError } from "./denied-retry.ts";
 import { clearSession, LOCAL_COMMANDS } from "./opencode-engine.ts";
 import type { Session, SessionOpts, SessionSettings } from "./session.ts";
+import { mapLimit } from "./session-scan.ts";
 import type { CodexServer, ThreadHandler } from "./codex-server.ts";
 import { CODEX_MODES, isStricter, policyOf, START_POLICY, THREAD_CONFIG, verdictOf } from "./codex-modes.ts";
-import { CodexAgents } from "./codex-agents.ts";
-import { commandText, hunksOf, type CodexMapper } from "./codex-parts.ts";
+import { CodexAgents, type StoredChild } from "./codex-agents.ts";
+import { SUBAGENT_ITEMS, commandText, hunksOf, type CodexMapper } from "./codex-parts.ts";
 import { ToolCalls } from "./codex-tools.ts";
 
 type Json = Record<string, any>;
@@ -166,6 +167,17 @@ const childThreads = async (server: CodexServer, id: string): Promise<Json[]> =>
   return rows;
 };
 
+/** The subagents of these stored turns, with their own turns; only read. Never rejects: a card without steps says so. */
+export async function readChildren(server: CodexServer, id: string, turns: Json[]): Promise<StoredChild[]> {
+  if (!turns.some((turn) => turn.items?.some((i: Json) => SUBAGENT_ITEMS.has(i.type)))) return [];
+  const failed = (err: Error) => void console.error(`reading the subagents of ${id} failed:`, err.message);
+  const rows = (await childThreads(server, id).catch(failed)) ?? [];
+  return mapLimit(rows, 4, async (t) => ({ id: t.id, parent: t.parentThreadId ?? id, turns: (await readTurns(server, t.id).catch(failed)) ?? undefined }));
+}
+
+/** What a stored session is opened with. */
+export type CodexHistory = { turns: Json[]; children: StoredChild[] };
+
 /** A saved child whose spawn was seen here: `Child.modes`, `Child.seen`. */
 export type ChildRecord = { modes: PermissionMode[]; turns: string[] };
 /** The saved children of a session. */
@@ -248,14 +260,13 @@ class CodexSession implements EngineSession, ThreadHandler {
     private readonly engine: CodexEngine,
     private readonly session: Session,
     private readonly opts: SessionOpts,
-    /** The stored turns of a restored session. */
-    private readonly turns?: Json[],
+    private readonly stored?: CodexHistory,
     private readonly changed?: ThreadChange,
     private readonly records?: ChildRecords,
   ) {
     this.mapper = this.agents.mapper(session.id);
     this.own = { mapper: this.mapper };
-    this.loaded = !turns;
+    this.loaded = !stored;
     this.model = opts.model ?? "default";
     this.effort = opts.effort ?? "default";
     const wanted = opts.permissionMode ?? "default";
@@ -285,12 +296,12 @@ class CodexSession implements EngineSession, ThreadHandler {
   begin() {
     this.detach = this.server.attach(this.id, this);
     this.session.emit({ type: "commands", id: "commands", commands: CODEX_COMMANDS });
-    this.show(this.turns ?? []);
+    this.show(this.stored?.turns ?? [], this.stored?.children ?? []);
   }
 
   /** The stored turns that are not shown yet. */
-  private show(turns: Json[]) {
-    this.emitAll(this.agents.history(this.mapper.history(turns)));
+  private show(turns: Json[], children: StoredChild[]) {
+    this.emitAll(this.agents.history(this.mapper.history(turns), children));
   }
 
   settings = (): SessionSettings => ({ model: this.model, permissionMode: this.mode, effort: this.effort });
@@ -1266,8 +1277,9 @@ class CodexSession implements EngineSession, ThreadHandler {
   private async cutAt(id: string): Promise<Cut> {
     const turns = await readTurns(this.server, this.id);
     if (this.settleCut(turns)) throw new Error("Codex did the last rewind after all; the session shows it now.");
+    const children = this.mapper.unseen(turns).length ? await readChildren(this.server, this.id, turns) : [];
     const changed = !this.turn && this.mapper.unseen(turns).length > 0;
-    if (changed) this.show(turns);
+    if (changed) this.show(turns, children);
     const at = turns.findIndex((turn) => promptsOf(turn).includes(id));
     if (at < 0) throw new Error("Codex never read this message; there is nothing to rewind to.");
     if (promptsOf(turns[at]!)[0] !== id) throw new Error("This message joined a running turn. Codex rewinds whole turns: rewind to the prompt that started it.");
@@ -1367,9 +1379,10 @@ class CodexSession implements EngineSession, ThreadHandler {
     if (this.turn || this.rewinding || (this.loaded && !this.cutting)) return;
     // A failure is told by the resume of the prompt.
     const turns = await readTurns(this.server, this.id).catch(() => undefined);
+    const children = turns && this.mapper.unseen(turns).length ? await readChildren(this.server, this.id, turns) : [];
     if (!turns || this.turn || this.rewinding) return;
     this.settleCut(turns);
-    if (!this.loaded) this.show(turns);
+    if (!this.loaded) this.show(turns, children);
   };
 
   close = async () => {
@@ -1416,7 +1429,7 @@ export const createCodexEngine = (server: CodexServer, changed?: ThreadChange, r
     support: CODEX_SUPPORT,
     capabilities: CODEX_CAPABILITIES,
     permissionModes: codexModes,
-    open: (session: Session, opts: SessionOpts, restored?: Restored) => new CodexSession(server, engine, session, opts, restored?.history as Json[] | undefined, changed, records),
+    open: (session: Session, opts: SessionOpts, restored?: Restored) => new CodexSession(server, engine, session, opts, restored?.history as CodexHistory | undefined, changed, records),
   };
   return engine;
 };

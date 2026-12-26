@@ -84,7 +84,7 @@ const failureOf = (item: Json) => item.error?.message ?? item.error ?? "The call
 /** The row of an item about a subagent. */
 export type AgentRow = { tool: string; input: Json };
 /** Items about a subagent: their row has the name other engines give it. */
-const SUBAGENT_ITEMS = new Set(["collabAgentToolCall", "subAgentActivity"]);
+export const SUBAGENT_ITEMS = new Set(["collabAgentToolCall", "subAgentActivity"]);
 
 const stamp = (turn: Json) => `${turn.id}:${turn.status}:${turn.items?.length}`;
 

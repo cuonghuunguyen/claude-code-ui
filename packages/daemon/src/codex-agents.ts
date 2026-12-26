@@ -1,4 +1,4 @@
-// The subagents of a Codex session as cards (docs/spec.md "Codex engine", "Subagents"): each child thread is one run. Only what is shown: which child
+// The subagents of a Codex session as cards (docs/spec.md "Codex engine", "Subagents"): each child thread is one run, live and read back. Only what is shown: which child
 // may run, is stopped or deleted is decided in codex-engine.ts.
 import type { Part, ToolStatus } from "@claude-ui/protocol";
 import { CodexMapper, type AgentRow } from "./codex-parts.ts";
@@ -12,6 +12,9 @@ type Card = {
   /** The last answer of its running or last turn. */
   text?: string;
 };
+
+/** A stored child thread; without `turns` they could not be read. */
+export type StoredChild = { id: string; parent: string; turns?: Json[] };
 
 const NAME_MAX = 80;
 const UNREAD = "The steps of this subagent could not be read.";
@@ -30,6 +33,8 @@ export class CodexAgents {
   private readonly cards = new Map<string, Card>();
   /** Child thread → the thread that started it. */
   private readonly parents = new Map<string, string>();
+  /** Child thread → the mapper of its stored turns: it knows which are shown. */
+  private readonly stored = new Map<string, CodexMapper>();
 
   /** A mapper for the items of a thread, whose subagent items make cards here. */
   mapper = (threadId: string) => new CodexMapper((item, completed) => this.item(threadId, item, completed));
@@ -85,8 +90,10 @@ export class CodexAgents {
     return [card.part];
   }
 
+  /** `turn` of the child ended just now: a later read of the thread leaves it out. */
   ended(threadId: string, turn: Json): Part[] {
     if (!this.cards.has(threadId)) return [];
+    this.storedMapper(threadId).shown.add(turn.id);
     return this.end(threadId, turn, Date.now());
   }
 
@@ -117,12 +124,40 @@ export class CodexAgents {
     return card?.part.status === "running" ? this.close(card, "stopped", card.text ?? "", Date.now()) : [];
   }
 
-  /** `parts` of the stored turns of the session: their subagents run no more. */
-  history(parts: Part[]): Part[] {
-    return parts.flatMap((p) => {
-      const card = p.type === "subagent" ? this.cards.get(this.threadOf(p.id)!) : undefined;
-      return card?.part.status === "running" ? this.close(card, "done", UNREAD, card.part.startedAt) : [p];
-    });
+  /** `parts` of the stored turns of the session, with the stored steps of each subagent right after its card: a page of the history holds both. */
+  history(parts: Part[], children: StoredChild[]): Part[] {
+    const left = new Map(children.map((c) => [c.id, c]));
+    for (const c of children) this.adopt(c.id, c.parent);
+    const expand = (list: Part[]): Part[] =>
+      list.flatMap((p): Part[] => {
+        const threadId = p.type === "subagent" ? this.threadOf(p.id) : undefined;
+        if (!threadId) return [p];
+        const child = left.get(threadId);
+        left.delete(threadId);
+        if (child?.turns?.length) return steps(child, child.turns);
+        const card = this.cards.get(threadId)!;
+        return card.part.status === "running" ? this.close(card, "done", UNREAD, card.part.startedAt) : [p];
+      });
+    const steps = ({ id }: StoredChild, turns: Json[]): Part[] => {
+      const mapper = this.storedMapper(id);
+      if (!mapper.unseen(turns).length) return [];
+      // The error of a failed turn shows on the card.
+      const inner = expand(this.under(id, mapper.history(turns).filter((p) => p.type !== "notice")));
+      const last = turns.at(-1)!;
+      const at = Math.max((last.completedAt ?? last.startedAt ?? 0) * 1000, ...(last.items ?? []).map((i: Json) => i.completedAtMs ?? 0));
+      const [card, result] = this.end(id, last, at);
+      return [card!, ...inner, result!];
+    };
+    const out = expand(parts);
+    // Used again since. A child without a card was started in a turn that a rewind cut.
+    for (const c of left.values()) if (c.turns?.length && this.cards.has(c.id)) out.push(...steps(c, c.turns));
+    return out;
+  }
+
+  private storedMapper(threadId: string): CodexMapper {
+    const mapper = this.stored.get(threadId) ?? this.mapper(threadId);
+    this.stored.set(threadId, mapper);
+    return mapper;
   }
 
   threadOf(cardId: string): string | undefined {

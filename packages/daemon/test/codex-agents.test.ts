@@ -1,6 +1,8 @@
 // @module-tag user-visible
 // @module-tag slow
-// Subagents of a Codex session (docs/spec.md "Codex engine", "Subagents"): cards, their steps, Stop agent, with a real daemon and the fake `codex` binary.
+// Subagents of a Codex session (docs/spec.md "Codex engine", "Subagents"): cards, their steps, Stop agent and the same after a restart, with a real daemon and the fake `codex` binary.
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { boot, script, THREAD, TURN, until, type Line } from "./codex-boot.ts";
 
@@ -147,5 +149,60 @@ describe("Codex subagents", () => {
     process.kill(d.servers()[0]!, "SIGKILL");
     await until(() => card(d, id, "reader").status === "stopped");
     expect(d.parts(id).find((p) => p.id === "c1").status).toBe("stopped");
+  });
+});
+
+describe("Codex subagents after a restart", { tags: ["contract"] }, () => {
+  const shown = (d: Daemon, id: string) =>
+    Object.fromEntries(d.parts(id).filter((p) => p.parentId || p.type === "subagent" || p.toolUseId?.startsWith("spawn")).map((p) => [`${p.type}:${p.id}`, [p.parentId, p.status, p.description, p.text, p.output]]));
+  const runs = [
+    spawn(A, "reader"), turn(A), call(A, "c1"), call(A, "c1", "item/completed"), spawn(B, "inner", A), turn(B), say(B, "m2", "deep"), done(B), say(A, "m1", "read"), done(A),
+    spawn(C, "broken"), turn(C), done(C, { status: "failed", error: { message: "No tokens left" } }), say(THREAD, "end", "all ended"),
+  ];
+  const again = async (first: Daemon, id: string, change: (threads: any[]) => any[] = (t) => t) => {
+    first.close();
+    const file = join(first.root, "threads.json");
+    writeFileSync(file, JSON.stringify(change(JSON.parse(readFileSync(file, "utf8")))));
+    const before = first.log().length;
+    const d = await boot({ root: first.root, script: script([]) });
+    expect((await d.request({ type: "session.subscribe", sessionId: id, sinceSeq: 0 })).type).toBe("reply");
+    await until(() => d.parts(id).some((p) => p.id === "end"));
+    return { d, sent: () => new Set(d.log().slice(before).map((l) => l.msg?.method).filter(Boolean)) };
+  };
+
+  it("the cards, steps and results are those of the live run, in the page of their turn; opening only reads", async () => {
+    const { d: live, id } = await start(runs);
+    const { d, sent } = await again(live, id);
+    expect(shown(d, id)).toEqual(shown(live, id));
+    expect(d.parts(id).filter((p) => ["spawn-reader", "c1", "spawn-inner", "m2", "m1", "spawn-broken", "end"].includes(p.id)).map((p) => p.id)).toEqual(["spawn-reader", "c1", "spawn-inner", "m2", "m1", "spawn-broken", "end"]);
+    expect([...sent()].filter((m) => !["initialize", "initialized", "thread/list", "thread/read", "thread/turns/list"].includes(m!))).toEqual([]);
+    // The next prompt reads the thread again: nothing shows twice.
+    const n = d.events(id).filter((p) => p.type === "subagent").length;
+    await d.prompt(id);
+    await d.idle(id);
+    expect(d.events(id).filter((p) => p.type === "subagent")).toHaveLength(n);
+  });
+
+  it("a turn of another Codex is shown without the steps that were shown before; a subagent of a turn that was cut has no card", async () => {
+    const { d: live, id } = await start(runs);
+    const shownCards = () => live.events(id).filter((p) => p.type === "subagent").length;
+    const before = shownCards();
+    const file = join(live.root, "threads.json");
+    const threads: any[] = JSON.parse(readFileSync(file, "utf8"));
+    const root = threads.find((t) => t.id === id);
+    root.turns.push({ id: "cli", status: "completed", completedAt: 9, items: [{ type: "userMessage", id: "cli-ask", content: [{ type: "text", text: "ask" }] }, { type: "agentMessage", id: "cli-answer", text: "answer" }] });
+    writeFileSync(file, JSON.stringify(threads));
+    await live.request({ type: "session.rewindPreview", sessionId: id, userMessageId: "cli-ask" });
+    await until(() => live.parts(id).some((p) => p.id === "cli-answer"));
+    expect(shownCards()).toBe(before);
+    const { d } = await again(live, id, (all) => all.map((t) => (t.id === id ? { ...t, turns: t.turns.map((x: any) => ({ ...x, items: x.items.filter((i: any) => i.id !== "spawn-broken") })) } : t)));
+    expect(cards(d, id).map((p) => p.description)).toEqual(["reader", "inner"]);
+  });
+
+  it("a subagent whose steps Codex no longer has keeps its card and says so; one that never ended is stopped", async () => {
+    const { d: live, id } = await start(runs);
+    const { d } = await again(live, id, (threads) => threads.filter((t) => t.id !== A && t.id !== B).map((t) => (t.id === C ? { ...t, turns: [{ id: "x", status: "inProgress", completedAt: null, items: [] }] } : t)));
+    expect(cards(d, id).map((p) => [p.id, p.status])).toEqual([["spawn-reader", "done"], ["spawn-broken", "stopped"]]);
+    expect(result(d, id, "spawn-reader").output).toBe("The steps of this subagent could not be read.");
   });
 });
