@@ -22,15 +22,19 @@ export type ModelInfo = {
 
 /** All permission modes, in picker order. Shift+Tab cycles them without dontAsk (Claude Code's order). */
 export const PERMISSION_MODES: PermissionMode[] = ["default", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions"];
-/** The agent runtimes a session can run on (ADR 0012); the engine of a session follows its id (UUID = claude, `ses_` = opencode). */
-export const ENGINES = ["claude", "opencode"] as const;
+/** The agent runtimes a session can run on (ADR 0012); the engine of a session follows its id (UUID version 4 = claude, `ses_` = opencode, UUID version 7 = codex). */
+export const ENGINES = ["claude", "opencode", "codex"] as const;
 export type Engine = (typeof ENGINES)[number];
+/** The Engines that can run a prompt nobody watches: workers, the Assistant's session_start, the commit message generator. Codex cannot run a prompt yet. */
+export const WORKER_ENGINES = ["claude", "opencode"] as const satisfies readonly Engine[];
 /** The Engine of a session or draft that names none (an older daemon, a Claude-only request). */
 export const DEFAULT_ENGINE: Engine = "claude";
 /** The Engine a session runs on; absent (an older daemon) = DEFAULT_ENGINE. */
 export const engineOf = (s: { engine?: Engine }): Engine => s.engine ?? DEFAULT_ENGINE;
 /** Oldest OpenCode this daemon works with: its API was checked against 1.18.34. Raise when a later feature needs newer endpoints. */
 export const OPENCODE_MIN = "1.18.0";
+/** Oldest Codex this daemon works with: the only version its app-server protocol was run against. */
+export const CODEX_MIN = "0.179.0";
 /** Oldest OpenCode 2 this daemon works with: its API was checked against 2.3.0. */
 export const OPENCODE2_MIN = "2.3.0";
 /** Config dialog controls an Engine lacks (ADR 0012): each gap hides its control and shows the reason text in its place. */
@@ -98,7 +102,7 @@ export const ASSISTANT_NOTICE = "[claude-ui assistant notice]";
 /** The providers an Assistant access without `assistantProviders` covers. */
 export const ASSISTANT_PROVIDER_DEFAULT = ["claude"] as const;
 /** The access key of the engine and model an Assistant runs on: `claude`, `opencode/<providerID>`; undefined when unknown (OpenCode `default` model). */
-export const assistantProviderKey = (engine: Engine, model: string): string | undefined => (engine === "claude" ? "claude" : model !== "default" && model.includes("/") ? `opencode/${model.split("/")[0]}` : undefined);
+export const assistantProviderKey = (engine: Engine, model: string): string | undefined => (engine === "claude" ? "claude" : engine === "opencode" && model !== "default" && model.includes("/") ? `opencode/${model.split("/")[0]}` : undefined);
 /** A valid key of `ProjectOverrides.assistantProviders`. */
 export const ASSISTANT_PROVIDER_KEY = /^(claude|opencode\/[A-Za-z0-9._@-]{1,100})$/;
 /** The name of an access key for the user. */
@@ -171,10 +175,15 @@ export type ClientMessage = { reqId: string; side?: string } & (
   /**
    * `permissionMode` / `effort`: the new session's own settings instead of the Engine's start mode (a Hub starting a worker on this Side, docs/spec.md "Orchestration"). From a browser, `effort` is the effort the client sets next (session.setEffort), not applied here: recorded with Engine and model as the Project's last choice (Settings `projects.lastUsed`).
    * `worker`: the session is a worker of the Hub's coordinator (a Side link is written before the reply); errors `bad_request` (name, mode), `orchestration_off`.
-   * `draft`: the new-session tab's upload token (fs.upload `draft`); the session gets the id, and with it the folder, of those uploads; one claim per token. A `draft` already used by a loaded session of the same `cwd` and Engine returns that session and creates none (a retry after a lost reply). */
-  | { type: "session.create"; cwd: string; model?: string; draft?: string; engine?: Engine; permissionMode?: PermissionMode; effort?: Effort; worker?: CreateWorker }
+   * `draft`: the new-session tab's upload token (fs.upload `draft`); the session gets the id, and with it the folder, of those uploads; one claim per token. A `draft` already used by a loaded session of the same `cwd` and Engine returns that session and creates none (a retry after a lost reply).
+   * `first`: the first message and its start settings; the daemon applies them and sends it before the reply (see FirstSend, CreateResult). Not with `worker`. An older daemon ignores the field. */
+  | { type: "session.create"; cwd: string; model?: string; draft?: string; engine?: Engine; permissionMode?: PermissionMode; effort?: Effort; worker?: CreateWorker; first?: FirstSend }
+  /** The session of `session.create` with `cwd` whose `first.once` is `once`: waits while it runs, never creates or restores. For a create whose reply was lost. Reply FirstSendResult. */
+  | { type: "session.firstSend"; cwd: string; once: string }
   /** Binary and version of OpenCode, never starts its server. Reply OpenCodeStatus. */
   | { type: "opencode.status" }
+  /** Binary and version of Codex, never starts its app-server (runs `codex --version`). Reply CodexStatus. Refused (`unknown_type`) by a daemon without the Codex engine. */
+  | { type: "codex.status" }
   /** Stops OpenCode's server (the next use starts it again) and drops its cached model data; broadcasts opencode.providersChanged. Reply `{}`; error `opencode_busy` while a turn runs, an OAuth login waits or a session is created. */
   | { type: "opencode.restart" }
   /** Providers of the OpenCode server with their login methods (starts the server). Reply OpenCodeProvidersResult. */
@@ -276,6 +285,8 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "session.list"; since?: string }
   /** Every session ID this daemon has (live, or a transcript inside its roots), added project or not; the hub's lookup of an unlisted ID (GH-328), which names no ID. Reply SessionIdsResult. */
   | { type: "session.ids" }
+  /** Hub to Side only: a session as text for the Assistant's `session_read` and `usage` (docs/spec.md "Assistant: observe"); the Hub checked the access. An Assistant session or an Aside is `unknown_session`. Reply SessionReadResult. */
+  | { type: "session.read"; sessionId: string; mode?: "tail" | "summary" | "usage"; lastN?: number; part?: string; offset?: number }
   /** Adds a directory inside the roots to the known projects (kept across daemon restarts). */
   | { type: "project.open"; cwd: string }
   /** Removes a project from the list; files and transcripts stay. */
@@ -486,6 +497,8 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "git.blame"; cwd: string; path: string; exact?: true }
   /** Changes tab git modes (docs/spec.md "Layout"): the working tree (staged, unstaged, untracked) against HEAD (`base: "head"`) or against the merge base of HEAD and `ref` (`base: "branch"`; full ref under refs/heads or refs/remotes; omitted: the default branch). Reply GitDiffResult. */
   | { type: "git.diff"; cwd: string; base: "head" | "branch" | "commit"; ref?: string; exact?: true; fresh?: true }
+  /** Hub to Side only: the Assistant's `git_status` / `git_diff` of a Side's folder. `within`: the Project or worktree folder the Hub checked, `cwd` must be inside it (`bad_request`); `denied`: folders of Projects without access the Hub knows, `granted`: the Projects with access. One of `denied`, or a stored Project of the Side that is not in `granted`, in the same repository: `no_access`. Reply GitReadResult. */
+  | { type: "git.read"; cwd: string; what: "status" | "diff"; within: string; denied: string[]; granted: string[]; file?: string; staged?: boolean }
   /** Graph tab Fetch: `git fetch --all` in `cwd`'s repository (docs/spec.md "Layout", Graph tab). Reply GitRemoteResult; `remote` null outside a git work tree. */
   | { type: "git.fetch"; cwd: string; exact?: true; /** Fetch only the default branch's remote with `--prune` (Clean up). */ defaultRemote?: boolean }
   /** Branch menu data (docs/spec.md "Layout", Graph tab): where push/pull go and the exact git argv of each; `ref` a full refs/heads/ name. Reply GitBranchResult. */
@@ -765,7 +778,12 @@ export type SessionsSearchResult = { scannedFiles: number; scannedBytes: number;
 export const MIN_SEARCH_CHARS = 2;
 export const MAX_SEARCH_CHARS = 200;
 
-export type CreateResult = { session: SessionInfo };
+/** `first`: the outcome of `session.create.first` (`error`: the session exists, its first message was not sent). Absent: no `first` in the request, or an older daemon that ignored it. */
+export type CreateResult = { session: SessionInfo; first?: { taken: true } | { error: { code: string; message: string } } };
+/** The first message of a new session with its start settings, sent with `session.create`. `once`: names this message; a repeat with the same `cwd` gets the first outcome. `permissionMode`: the message is sent only in this mode. */
+export type FirstSend = { once: string; permissionMode: PermissionMode; agent?: string } & ({ text: string; images: string[] } | { command: string });
+/** `session.firstSend`: the session whose first message with this key was taken; absent: none. */
+export type FirstSendResult = { session?: SessionInfo };
 /** `from`: the Aside question's user_text part id: the popup subscribes from it (only the Aside's own messages). */
 /** Reply of `session.prompt`: `local` = the Engine ran the text as one of its own commands and echoes nothing. */
 /** `draft`: the prompt `/undo` took back (its shown text and image URLs); only the client that sent `/undo` gets it. */
@@ -812,6 +830,8 @@ export type OpenCodeAuthPrompt = { type: "text"; key: string; message: string; p
 export type OpenCodeAuthMethod = { type: "api" | "oauth"; label: string; prompts?: OpenCodeAuthPrompt[] };
 /** `source`: where the connection comes from; only `api` and `custom` (OAuth, plugin) can be logged out. `unavailable`: why `methods` is empty (OpenCode 2: a login only OpenCode's own app can run). */
 export type OpenCodeProvider = { id: string; name: string; connected: boolean; source?: "env" | "config" | "custom" | "api"; methods: OpenCodeAuthMethod[]; unavailable?: string };
+/** codex.status: `missing` no binary, `old` below CODEX_MIN, `failed` the last start failed, `stopped` found and not started, `running`. */
+export type CodexStatus = { state: "running" | "stopped" | "missing" | "old" | "failed"; version?: string; path?: string; message?: string };
 /** opencode.providers, and the login and logout requests that end with a changed list. */
 export type OpenCodeProvidersResult = { providers: OpenCodeProvider[] };
 /** opencode.login with an OAuth method: open `url`; `auto` = OpenCode finishes by itself, `code` = the user pastes a code. */
@@ -840,6 +860,14 @@ export const TOKEN_PROTOCOL_PREFIX = "token.";
 
 /** Reply to `session.ids`. */
 export type SessionIdsResult = { ids: string[] };
+/** Reply to `session.read`: tail, one reply part, summary or usage. */
+export type SessionReadResult =
+  | { sessionId: string; state: SessionState; entries: string[] }
+  | { sessionId: string; state: SessionState; part: string; text: string; offset: number; total: number; nextOffset?: number }
+  | { state: SessionState; firstPrompt: string; lastResult: string; todos: { content: string; status: string }[]; turns: number; costUsd: number }
+  | { turns: number; costUsd: number; inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheCreationTokens: number };
+/** Reply to `git.read`; `read` null outside a git work tree. */
+export type GitReadResult = { read: { branch: string; ahead: number; behind: number; files: { path: string; status: string }[]; truncated?: true } | { diff: string; truncated?: true } | null };
 
 /**
  * `projects`: added project cwds only (project.open, a created session, a deep link), newest activity first.
@@ -1337,7 +1365,7 @@ export type ProjectRef = { side: string; cwd: string };
 export type LastUsed = { engine: Engine; model?: string; effort?: Effort };
 /** Most Side ids in `projects.overrides` (and in `projects.lastUsed`). */
 export const PROJECT_OVERRIDES_SIDES_MAX = 20;
-export type Settings = { orchestration: { enabled: boolean; /** Live workers of one root coordinator's tree, every depth, plus its worker_start calls in flight. */ workerCap: number; workerMode: WorkerModeSetting; /** Off: a worker's finished and error notify nobody but its coordinator; a worker's permission request or question still notifies the user. */ workerNotifications: boolean; /** GH-574: a worker whose turn ends settled loses its CLI (worker_send resumes it). */ closeFinished: boolean }; /** New session mode when Claude settings set none; `auto` on a model without auto support runs in `default`. */ sessions: { defaultMode: (typeof SESSION_MODES)[number]; /** The Engine of the last session created: the new-session tab starts with it. */ engine: Engine; /** A prompt to a session whose cache has expired and whose context is large: Ask (offer Quick compact), Always (compact, then send), Never. */ coldCacheCompact: (typeof COLD_CACHE_COMPACT_MODES)[number] }; /** OpenCode engine (docs/spec.md "OpenCode engine"): `path` of its binary, "" = look it up on PATH. */ opencode: { path: string; /** Model that decides OpenCode permission asks in Auto mode (`provider/model`); "" = the session's own model. */ autoModel: string; /** Auto mode policy (GH-1234), global per daemon, read at each ask. Extra bullets for the allow section of the classifier's policy; the classifier sees them as the user's own rules. */ autoAllow: string[]; /** Extra block rules; each is a "Custom rule" category on the card. */ autoBlock: string[]; /** Extra environment bullets (trusted hosts, buckets, registries, deploy targets). */ autoEnvironment: string[]; /** On: the three lists above replace the default rules instead of extending them. */ autoReplaceDefaults: boolean; /** OpenCode permission names (exact) never decided by Auto mode: the ask shows its card. */ autoSkipPermissions: string[]; /** When not empty, only these permission names are decided by Auto mode. */ autoOnlyPermissions: string[]; /** `ask`: an unsure classifier hands the ask to the user; `block`: it blocks (counts toward the block limits). */ autoUnsure: "ask" | "block"; /** GH-1205: record each auto mode decision and the answers on its cards (daemon config folder), for /auto-mode-eval and /auto-mode-improve. */ autoModeLog: boolean; /** Size limit of the decision log in MB (1 to 1000); past it the log rotates once. */ autoModeLogMaxMB: number }; usageLimit: { autoContinue: boolean }; focus: { /** Claude predicts the next prompt after a turn (SDK promptSuggestions); applies to sessions started or resumed after the change. */ nextForYou: boolean }; notifications: { desktop: boolean };
+export type Settings = { orchestration: { enabled: boolean; /** Live workers of one root coordinator's tree, every depth, plus its worker_start calls in flight. */ workerCap: number; workerMode: WorkerModeSetting; /** Off: a worker's finished and error notify nobody but its coordinator; a worker's permission request or question still notifies the user. */ workerNotifications: boolean; /** GH-574: a worker whose turn ends settled loses its CLI (worker_send resumes it). */ closeFinished: boolean }; /** New session mode when Claude settings set none; `auto` on a model without auto support runs in `default`. */ sessions: { defaultMode: (typeof SESSION_MODES)[number]; /** The Engine of the last session created: the new-session tab starts with it. */ engine: Engine; /** A prompt to a session whose cache has expired and whose context is large: Ask (offer Quick compact), Always (compact, then send), Never. */ coldCacheCompact: (typeof COLD_CACHE_COMPACT_MODES)[number] }; /** OpenCode engine (docs/spec.md "OpenCode engine"): `path` of its binary, "" = look it up on PATH. */ opencode: { path: string; /** Model that decides OpenCode permission asks in Auto mode (`provider/model`); "" = the session's own model. */ autoModel: string; /** Auto mode policy (GH-1234), global per daemon, read at each ask. Extra bullets for the allow section of the classifier's policy; the classifier sees them as the user's own rules. */ autoAllow: string[]; /** Extra block rules; each is a "Custom rule" category on the card. */ autoBlock: string[]; /** Extra environment bullets (trusted hosts, buckets, registries, deploy targets). */ autoEnvironment: string[]; /** On: the three lists above replace the default rules instead of extending them. */ autoReplaceDefaults: boolean; /** OpenCode permission names (exact) never decided by Auto mode: the ask shows its card. */ autoSkipPermissions: string[]; /** When not empty, only these permission names are decided by Auto mode. */ autoOnlyPermissions: string[]; /** `ask`: an unsure classifier hands the ask to the user; `block`: it blocks (counts toward the block limits). */ autoUnsure: "ask" | "block"; /** GH-1205: record each auto mode decision and the answers on its cards (daemon config folder), for /auto-mode-eval and /auto-mode-improve. */ autoModeLog: boolean; /** Size limit of the decision log in MB (1 to 1000); past it the log rotates once. */ autoModeLogMaxMB: number }; /** Codex engine (docs/spec.md "Codex engine"): `path` of its binary, "" = look it up on PATH. */ codex: { path: string }; usageLimit: { autoContinue: boolean }; focus: { /** Claude predicts the next prompt after a turn (SDK promptSuggestions); applies to sessions started or resumed after the change. */ nextForYou: boolean }; notifications: { desktop: boolean };
   /** Keep computer awake (GH-523): the Hub holds an OS sleep inhibitor while a session runs. */
   power: { keepAwake: boolean };
   /** Performance monitor (GH-272): measures the daemon; off stops every observer and the sampling. */

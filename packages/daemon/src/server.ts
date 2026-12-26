@@ -42,6 +42,8 @@ import { createCatalogues, EngineError, type CatalogueContext, type CatalogueLis
 import type { HolderClient } from "./cli-holder-client.ts";
 import { ARCHIVED_TAG, createClaudeCatalogue, transcriptFile, type History } from "./claude-catalogue.ts";
 import { createOpenCodeCatalogues } from "./opencode-catalogues.ts";
+import { createCodexCatalogue, isCodexId } from "./codex-catalogue.ts";
+import { createCodexServer } from "./codex-server.ts";
 import { createProjects, trim, type Projects } from "./projects.ts";
 import { claudeEnv, setClaudeToken } from "./claude-env.ts";
 import { historySettings, inlineTaskSettings, jiraSettings, projectFolderOf, projectOverrides } from "./project-overrides.ts";
@@ -287,6 +289,8 @@ export function createDaemon(opts: {
   secrets?: Secrets;
   /** Test seam: `command` replaces the PATH lookup of `opencode` (argv prefix), `env` is added to the OpenCode child's environment. */
   opencode?: { command?: string[]; env?: () => NodeJS.ProcessEnv; startTimeoutMs?: number; /** How long `session.list` waits for OpenCode (default 3 s). */ listWaitMs?: number; /** How long the MCP servers dialog waits for OpenCode before it shows the servers as pending (default 3 s). */ mcpWaitMs?: number };
+  /** The Codex engine (docs/spec.md "Codex engine", experimental): present = registered. `command` and `env` are test seams, as for `opencode`. */
+  codex?: { command?: string[]; env?: NodeJS.ProcessEnv; timeoutMs?: number };
   /** Test seam: replaces the built-in Claude and OpenCode catalogues (fake Engines need no process). */
   catalogues?: (ctx: CatalogueContext) => EngineCatalogue[];
   /** Test seam (GH-447): the fetch of the Jira client. */
@@ -1780,6 +1784,7 @@ export function createDaemon(opts: {
         dropGone,
         modelListWaitMs: opts.modelListWaitMs,
         holderReady: opts.holder?.ready,
+        ...(opts.codex && { foreignId: isCodexId }),
       }),
       createOpenCodeCatalogues(catalogueCtx, {
         server: opts.opencode,
@@ -1801,6 +1806,7 @@ export function createDaemon(opts: {
           },
         },
       }),
+      ...(opts.codex ? [createCodexCatalogue(catalogueCtx, createCodexServer({ ...opts.codex, path: () => catalogueCtx.appSettings.get().codex.path, version: opts.buildInfo?.version }))] : []),
     ],
   );
   /** The Assistant (assistant/index.ts): its sessions' own MCP server, user settings scope and notes; its tool slices read `deps`. */
@@ -1985,7 +1991,8 @@ export function createDaemon(opts: {
       worktrees,
       origins,
       // A worker of a listed coordinator shows under it, also when the user removed the worker's project.
-      sessions: all2.filter((s) => topIds.has(s.id) || (s.coordinatorId && topIds.has(s.coordinatorId))).sort((a, b) => b.lastActivity - a.lastActivity),
+      // An Aside is not listed (the OpenCode catalogues name every fork).
+      sessions: all2.filter((s) => !read().linked.get(s.id)?.ownerId && (topIds.has(s.id) || (s.coordinatorId && topIds.has(s.coordinatorId)))).sort((a, b) => b.lastActivity - a.lastActivity),
       permissionModes: catalogues.byName(DEFAULT_ENGINE)?.entry().permissionModes ?? [],
     };
   }

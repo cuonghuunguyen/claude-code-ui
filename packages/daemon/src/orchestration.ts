@@ -5,7 +5,7 @@ import { AGENT_COMMAND_REFUSAL, matchAutoModeCommand } from "./auto-mode-command
 import { statSync } from "node:fs";
 import { createSdkMcpServer, tool, type McpSdkServerConfigWithInstance } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
-import { EFFORTS, ENGINES, ORCHESTRATION_KEEPWARM, ORCHESTRATION_NOTICE, type AgentInfo, type Engine, type Event, type ModelInfo, type Part, type PermissionMode, type SessionListItem, type SessionState, type Settings, type Worktree, type WorktreeCreateResult } from "@claude-ui/protocol";
+import { EFFORTS, WORKER_ENGINES, ORCHESTRATION_KEEPWARM, ORCHESTRATION_NOTICE, type AgentInfo, type Engine, type Event, type ModelInfo, type Part, type PermissionMode, type SessionListItem, type SessionState, type Settings, type Worktree, type WorktreeCreateResult } from "@claude-ui/protocol";
 import { basename } from "node:path";
 import { MAX_READ, MAX_TEXT, PAGE, cut, partText, readMore, replay } from "./session-text.ts";
 import { WorktreeError, type CreateWorktreeOptions } from "./git.ts";
@@ -376,7 +376,10 @@ export function createOrchestration(deps: OrchestrationDeps) {
   const unknownModel = (m: string | undefined, list = deps.models()) => m !== undefined && list.length > 0 && !modelRow(m, list);
   const coordMode = (id: string): PermissionMode => deps.sessions.get(id)?.info().permissionMode ?? "default";
   /** The worker's Engine: `given`, else the coordinator's own. */
-  const engineOf = (id: string, given: unknown): Engine => ((ENGINES as readonly unknown[]).includes(given) ? (given as Engine) : (deps.sessions.get(id)?.info().engine ?? "claude"));
+  const engineOf = (id: string, given: unknown): Engine => {
+    const e = (WORKER_ENGINES as readonly unknown[]).includes(given) ? (given as Engine) : deps.sessions.get(id)?.info().engine;
+    return e && (WORKER_ENGINES as readonly Engine[]).includes(e) ? e : "claude";
+  };
   /** A call to a Side as a tool error. */
   const guard = async <T>(f: () => Promise<T> | T): Promise<T> => {
     try {
@@ -1072,7 +1075,7 @@ export function createOrchestration(deps: OrchestrationDeps) {
           mode: z.enum(MODES).optional(),
           effort: z.enum(EFFORTS as [string, ...string[]]).optional(),
           keepOpen: z.boolean().optional(),
-          engine: z.enum(ENGINES).optional(),
+          engine: z.enum(WORKER_ENGINES).optional(),
           side: z.string().min(1).max(200).optional(),
         },
         async (a) => {

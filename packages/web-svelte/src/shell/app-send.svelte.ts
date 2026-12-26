@@ -1,17 +1,18 @@
 // Send slice: prompts, optimistic bubbles, /clear queue, configure, respond, first send, the new-session draft (App.tsx 398-408, 448, 461-463, 522-524, 688-691, 762-765, 857-858, 1079-1117, 1119-1143, 1879-1967, 2111-2142, 2387-2392, 2436-2450, 2492-2496, 2987-2999, 3407-3424, 3438-3474, 3895).
 import { untrack } from "svelte";
-import { ALL_CAPABILITIES, SESSION_MODES, capabilitiesOf, engineCapabilities, engineOf, permissionModesFor, type CreateResult, type DefaultModeResult, type Engine, type FsSearchResult, type PermissionMode, type PromptResult, type RespondResult, type SearchHit, type SessionInfo, type SetModelResult, type UploadResult } from "@claude-ui/protocol";
+import { ALL_CAPABILITIES, ENGINES, SESSION_MODES, capabilitiesOf, engineCapabilities, engineOf, permissionModesFor, type CreateResult, type DefaultModeResult, type Engine, type FirstSendResult, type FsSearchResult, type PermissionMode, type PromptResult, type RespondResult, type SearchHit, type SessionInfo, type SetModelResult, type UploadResult } from "@claude-ui/protocol";
 import type { Request } from "@web/client.ts";
 import { clearing } from "@web/clear.ts";
 import { coldReason } from "@web/cold-cache-reason.ts";
-import { NEW_TAB_DRAFT, saveDraft } from "@web/drafts.ts";
+import { NEW_TAB_DRAFT, loadDraft, saveDraft } from "@web/drafts.ts";
 import { sessionDiffChoice } from "@web/diff-mode.ts";
 import { firstSendMarks } from "@web/first-send.ts";
 import { NEW_DRAFT, autoUnavailable, defaultDraftCwd, draftStartMode, type DraftPick, type FirstMessage, type StartOptions } from "@web/new-session.ts";
 import { addPending, dropPending, movePending, pendingKey, promptedIds, pruneEchoed, type Pending } from "@web/optimistic.ts";
 import { ownerOf } from "@web/pane-ref.ts";
+import { withoutPasteIds } from "@web/pasted-text.ts";
 import type { PermissionAnswer } from "@web/permission-logic.ts";
-import { assistantDraftStart, draftStart, lastUsedOf, overridesOf } from "@web/project-settings.ts";
+import { assistantDraftStart, draftStart, offeredStart, lastUsedOf, overridesOf } from "@web/project-settings.ts";
 import { readDataUrl } from "@web/read-images.ts";
 import { offer, streak } from "@web/recommendations.ts";
 import { shownState, type SessionView } from "@web/store.ts";
@@ -37,6 +38,8 @@ export function createSend(app: App): SendSlice {
   let newPrompt = $state.raw<HTMLTextAreaElement | null>(null);
   /** A session whose first prompt failed: the retry from the new-session tab sends to it instead of creating another. */
   let unprompted: FirstSendState = {};
+  /** Counts the first sends whose reply was lost before a session id came. */
+  let lost = $state(0);
   /** GH-281: the new-session tab's uploads belong to this token until session.create claims them; the next draft gets a new one. */
   let draftUpload = draftToken();
   /** Prompts sent while a session's /clear runs: they go to the session the tab follows to (or back to this one when the /clear ends without), keyed by the session they were typed in. */
@@ -82,7 +85,11 @@ export function createSend(app: App): SendSlice {
   // Under the overrides, the Project's last choice (daemon Settings projects.lastUsed), then the global last Engine.
   // The Assistant draft picks its Engine like New session but starts on the Assistant folder's own last choice, else Claude: never the global last Engine or a Project's overrides.
   const lastOfDraft = $derived(lastUsedOf(app.conn.settingsView?.projectLastUsed, app.conn.cwdSides, draftProject, app.conn.worktrees));
-  const start = $derived(isAssistantCwd(draftProject) ? assistantDraftStart(pick, lastOfDraft) : draftStart(draftOverrides, app.conn.lastEngine, pick, lastOfDraft));
+  const wanted = $derived(isAssistantCwd(draftProject) ? assistantDraftStart(pick, lastOfDraft) : draftStart(draftOverrides, app.conn.lastEngine, pick, lastOfDraft));
+  // The engines the draft's folder offers: its daemon's `engines` rows. The Assistant cannot run on Codex (no prompts yet). Empty until the first list.
+  const offeredEngines = $derived(app.conn.enginesOf(draftProject).map((e) => e.engine).filter((e) => ENGINES.includes(e) && (!isAssistantCwd(draftProject) || e !== "codex")));
+  // A stored choice of an engine that is not offered (Codex switched off) starts on an offered one; the setting stays.
+  const start = $derived(offeredStart(wanted, offeredEngines));
   const draftEngine = $derived(start.engine);
   const engineEntry = $derived(app.conn.enginesOf(draftProject).find((e) => e.engine === draftEngine));
   // An Engine whose modes include auto (it depends on the model): the start modes follow the model and the daemon config; another: the modes it lists.
@@ -98,7 +105,7 @@ export function createSend(app: App): SendSlice {
   const shownCaps = $derived((draftShown ? engineEntry?.capabilities : app.ws.shown ? capabilitiesOf(app.ws.shown) : undefined) ?? ALL_CAPABILITIES);
   const shownCwd = $derived(draftShown ? draftProject : app.ws.shown?.cwd);
   // The settings default applies only where the draft's model offers it (auto needs support); else Ask.
-  const draft = $derived<StartOptions>({ ...pick, engine: draftEngine, model: start.model, effort: start.effort, mode: pick.mode ?? draftStartMode(draftModes, defaultMode) });
+  const draft = $derived<StartOptions>({ ...pick, engine: draftEngine, model: start.model, effort: start.effort, mode: (start === wanted ? pick.mode : undefined) ?? draftStartMode(draftModes, defaultMode) });
   const project = $derived(draftShown ? draftProject : app.ws.shown?.cwd);
   const projectSession = $derived(draftShown ? undefined : app.ws.shown?.id);
   const shownList = $derived(shownEngine ? app.conn.modelsOf(shownEngine, shownCwd) : undefined);
@@ -145,14 +152,51 @@ export function createSend(app: App): SendSlice {
       const u = unprompted;
       // Only while the user is on the new-session tab: it does not pull them away from what they moved to (it opens when they come back).
       const view = u.sent && u.current && app.ws.activeId === NEW_TAB ? app.conn.views[u.current.id] : undefined;
-      if (!u.current || !view || ![...view.parts.values()].some((p) => p.type === "user_text" || p.type === "bash")) return;
-      const session = u.current;
-      unprompted = {};
-      finishFirstSend(session);
-      // The new-session box unmounts and saves its restored text on the way: the draft is dropped after that.
-      requestAnimationFrame(() => saveDraft(NEW_TAB_DRAFT, ""));
+      // Only the lost message: the session may hold others.
+      if (!u.current || !u.first || !view || ![...view.parts.values()].some((p) => (p.type === "user_text" && "text" in u.first! && looks(p.text) === looks(u.first.text)) || (p.type === "bash" && "command" in u.first! && looks(p.command) === looks(u.first.command)))) return;
+      openLost(u.current, u.first);
     },
   );
+  // The reply of the one request was lost, so no session id either: the daemon is asked by the message's key, once per connection.
+  // An older daemon answers with an error and nothing happens.
+  watch(
+    () => [lost, app.conn.status, app.ws.activeId],
+    () => {
+      const u = unprompted;
+      if (!u.sent || u.current || app.conn.status !== "connected" || app.ws.activeId !== NEW_TAB) return;
+      let stale = false;
+      client()
+        .request<FirstSendResult>({ type: "session.firstSend", cwd: u.cwd!, once: u.once! })
+        .then(
+          ({ session }) => {
+            // `sent` reset: a retry started.
+            if (stale || unprompted !== u || !u.sent || u.current) return;
+            if (!session) return void (u.sent = undefined);
+            // Opening closes the new-session box, which never saves a command: an edited one stays, the session is in the list.
+            const typed = newPrompt?.value.trim();
+            if (u.first && "command" in u.first && typed && typed !== u.first.command.trim()) return;
+            app.conn.follows.sent(session.id);
+            app.conn.infos = { ...app.conn.infos, [session.id]: session };
+            void app.conn.refreshList();
+            // No create reply claimed the token.
+            draftUpload = rotateDraftToken();
+            openLost(session, u.first);
+          },
+          () => {},
+        );
+      return () => void (stale = true);
+    },
+  );
+  /** Opens the session of a first send whose reply was lost. A text edited since then stays in the draft. */
+  function openLost(session: SessionInfo, first?: FirstMessage) {
+    unprompted = {};
+    finishFirstSend(session);
+    // The new-session box unmounts and saves its text on the way, in the form it was sent: dropped after that, only when it is the sent message.
+    requestAnimationFrame(() => {
+      if (first && looks(loadDraft(NEW_TAB_DRAFT)) === looks("command" in first ? first.command : first.text)) saveDraft(NEW_TAB_DRAFT, "");
+    });
+  }
+  const looks = (text: string) => withoutPasteIds(text).trim();
   watch(
     () => [shownEngine, shownCwd, app.conn.status, shownList],
     () => {
@@ -356,6 +400,7 @@ export function createSend(app: App): SendSlice {
       done = true;
     } catch (e) {
       optimistic = dropPending(optimistic, NEW_TAB, key);
+      if (unprompted.sent && !unprompted.current) lost++;
       // The new-session card shows again after this render; its prompt box got the text back.
       requestAnimationFrame(() => newPrompt?.focus());
       // Silence from the daemon: check the socket now (a dead one is redialed) and say what happened.
@@ -389,10 +434,13 @@ export function createSend(app: App): SendSlice {
 
   // A model without auto support takes the draft out of auto mode, like the daemon does for a session.
   function changeDraft(d: StartOptions) {
+    // The draft shows a fallback engine (offeredStart): nothing picked for the other one carries over.
+    const fell = start !== wanted;
+    const picked = fell ? undefined : pick.mode;
     if (d.engine !== draft.engine) {
       // Another Engine has its own models, modes and effort levels.
       const offered = modesFor(d.engine!, "default");
-      pick = { engine: d.engine, mode: pick.mode && offered.includes(pick.mode) ? pick.mode : undefined };
+      pick = { engine: d.engine, mode: picked && offered.includes(picked) ? picked : undefined };
       return;
     }
     const list = app.conn.modelsOf(draftEngine, draftProject);
@@ -400,10 +448,12 @@ export function createSend(app: App): SendSlice {
     if (lost) app.ui.setToast(autoUnavailable(list, d.model));
     // A field the user did not change stays as picked (absent: the Project's value or Default), so a change of mode does not pin the Project's values (GH-894).
     // A picked model or effort belongs to the Engine it was picked for: it pins that Engine, so a project switch cannot send it to another one.
-    const kept = { engine: d.model !== draft.model || d.effort !== draft.effort ? draft.engine : pick.engine, model: d.model === draft.model ? pick.model : d.model, effort: d.effort === draft.effort ? pick.effort : d.effort };
+    // A pick on a fallback pins the engine too, else the draft stays a fallback and drops the pick.
+    const pins = fell || d.model !== draft.model || d.effort !== draft.effort;
+    const kept = { engine: pins ? draft.engine : pick.engine, model: d.model !== draft.model ? d.model : fell ? undefined : pick.model, effort: d.effort !== draft.effort ? d.effort : fell ? undefined : pick.effort };
     // The mode of the draft before this pick: `draft` is derived and shows the new pick once `pick` is set.
     const modeBefore = draft.mode;
-    pick = lost ? { ...d, ...kept, mode: "default" } : { ...d, ...kept, mode: d.mode === modeBefore ? pick.mode : d.mode };
+    pick = lost ? { ...d, ...kept, mode: "default" } : { ...d, ...kept, mode: d.mode === modeBefore ? picked : d.mode };
     // GH-722: the same other mode picked three times in a row in a new session suggests it as the Default permission mode.
     const mode = lost ? undefined : d.mode;
     if (mode && mode !== modeBefore && (SESSION_MODES as readonly string[]).includes(mode))
@@ -467,6 +517,9 @@ export function createSend(app: App): SendSlice {
     },
     get startable() {
       return startable;
+    },
+    get offeredEngines() {
+      return offeredEngines;
     },
     get draftProject() {
       return draftProject;

@@ -734,7 +734,7 @@ export default {
   "app.main.projectSearchEmpty": "No projects match",
   "app.main.engine": "Engine",
   "app.main.engineNamed": "Engine: {name}",
-  "app.main.openOpenCodeSettings": "Open OpenCode settings",
+  "app.main.openEngineSettings": "Open {engine} settings",
   "app.main.openProjectEllipsis": "Open project…",
   "app.main.newProjectEllipsis": "New project…",
   "app.main.cloneRepoEllipsis": "Clone repository…",

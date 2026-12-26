@@ -148,7 +148,7 @@ it("startSession sends the draft token and the effort (recorded as the Project's
   const request = vi.fn(async (msg: Record<string, unknown>) => (requests.push(msg), { session: { id: "s1", cwd: "/p/a", model: "default", permissionMode: "default", effort: "default" } }));
   const opts = { model: "default", mode: "default", effort: "default" } as const;
   await startSession(request as never, {}, "/p/a", { ...opts, draft: T }, { text: "hi", images: [] });
-  expect(requests[0]).toEqual({ type: "session.create", cwd: "/p/a", model: "default", effort: "default", draft: T });
+  expect(requests[0]).toEqual({ type: "session.create", cwd: "/p/a", model: "default", effort: "default", draft: T, first: { text: "hi", images: [], once: expect.any(String), permissionMode: "default" } });
   requests.length = 0;
   await startSession(request as never, {}, "/p/a", opts, { text: "hi", images: [] });
   expect(requests[0]).not.toHaveProperty("draft");
@@ -168,6 +168,45 @@ it("startSession spends the draft token as soon as session.create replied, befor
   order.length = 0;
   await expect(startSession(request as never, created, "/p/a", opts, { text: "hi", images: [] }, () => {}, () => order.push("spent"))).rejects.toThrow("disconnected");
   expect(order).toEqual(["session.prompt"]);
+});
+
+it("a daemon that takes the first message with session.create gets one request; after first.error the retry sends to the kept session", async () => {
+  const info = { id: "s1", cwd: "/p/a", model: "default", permissionMode: "plan", effort: "high" };
+  const sent: Record<string, unknown>[] = [];
+  let fail = false;
+  const request = vi.fn(async (msg: Record<string, unknown>) => {
+    sent.push(msg);
+    return { session: info, ...(msg.type === "session.create" && { first: fail ? { error: { code: "set_failed", message: "mode not applied" } } : { taken: true } }) };
+  });
+  const opts = { model: "default", mode: "plan", effort: "high", agent: "docs" } as const;
+  const created: { current?: never; once?: string } = {};
+  await startSession(request as never, created, "/p/a", opts, { text: "hi", images: [] });
+  expect(sent).toEqual([{ type: "session.create", cwd: "/p/a", model: "default", effort: "high", first: { text: "hi", images: [], once: expect.any(String), permissionMode: "plan", agent: "docs" } }]);
+  expect(created).toEqual({});
+  fail = true;
+  sent.length = 0;
+  await expect(startSession(request as never, created, "/p/a", { ...opts, agent: undefined }, { text: "hi", images: [] })).rejects.toThrow("mode not applied");
+  const once = (sent[0]!.first as { once: string }).once;
+  expect(created.current).toMatchObject({ id: "s1" });
+  sent.length = 0;
+  await startSession(request as never, created, "/p/a", { ...opts, agent: undefined }, { text: "hi", images: [] });
+  expect(sent).toEqual([{ type: "session.prompt", sessionId: "s1", text: "hi", images: [], once }]);
+});
+
+it("an edited message gets a new once key, and the key is never the draft token", { tags: ["regression"] }, async () => {
+  const draft = "d".repeat(64);
+  const keys: string[] = [];
+  const request = vi.fn(async (msg: { first?: { once: string } }) => {
+    keys.push(msg.first!.once);
+    throw new Error("timed out");
+  });
+  const created = {};
+  const opts = { model: "default", mode: "default", effort: "default", draft } as const;
+  for (const text of ["one", "one", "two"]) await expect(startSession(request as never, created, "/p/a", opts, { text, images: [] })).rejects.toThrow("timed out");
+  await expect(startSession(request as never, created, "/p/b", opts, { text: "two", images: [] })).rejects.toThrow("timed out");
+  expect(keys[1]).toBe(keys[0]);
+  expect(new Set(keys).size).toBe(3);
+  expect(keys).not.toContain(draft);
 });
 
 it('"!" in the first prompt box is bash mode: Enter starts the session with the command and the chosen mode; no project, no bash mode', async () => {
@@ -605,10 +644,10 @@ it("startSession sends the engine in session.create", async () => {
   expect(request.mock.calls[0]![0]).toMatchObject({ type: "session.create", engine: "opencode" });
 });
 
-it("an opencode_missing create error shows inline under the chips with a button to the OpenCode settings", async () => {
-  const onOpenOpenCodeSettings = vi.fn();
+it("an opencode_missing create error shows inline under the chips with a button to the engine settings", async () => {
+  const onOpenEngineSettings = vi.fn();
   const onStart = vi.fn(async () => void (await Promise.reject(Object.assign(new Error("OpenCode not found. Set its path in Settings > OpenCode."), { code: "opencode_missing" }))));
-  const { el, box } = await render({ engine: "opencode", onStart, onOpenOpenCodeSettings });
+  const { el, box } = await render({ engine: "opencode", onStart, onOpenEngineSettings });
   expect(el.querySelector('[data-testid="engine-error"]')).toBeNull();
   await type(box, "hi");
   await key(box, { key: "Enter" });
@@ -621,7 +660,7 @@ it("an opencode_missing create error shows inline under the chips with a button 
   expect(box.value).toBe("hi");
   el.querySelector<HTMLElement>('[data-testid="engine-error-settings"]')!.click(); await settle();
   // The Engine of the failed start, not the one the draft shows now.
-  expect(onOpenOpenCodeSettings).toHaveBeenCalledWith("opencode");
+  expect(onOpenEngineSettings).toHaveBeenCalledWith("opencode");
   // Another error code keeps the old path: no engine error block.
   unmount();
   const other = vi.fn(async () => void (await Promise.reject(Object.assign(new Error("boom"), { code: "other" }))));
@@ -635,4 +674,17 @@ it("draftStartMode: config when offered, else the default setting when offered, 
   expect(draftStartMode(["config", "default", "acceptEdits"], "acceptEdits")).toBe("config");
   expect(draftStartMode(["default", "acceptEdits", "plan"], "acceptEdits")).toBe("acceptEdits");
   expect(draftStartMode(["default", "acceptEdits"], "auto")).toBe("default");
+});
+
+it("the engine chooser offers only the engines it is given; a Codex start error names Codex on the button", async () => {
+  const onOpenEngineSettings = vi.fn();
+  const onStart = vi.fn(async () => void (await Promise.reject(Object.assign(new Error("Codex is not installed."), { code: "codex_missing" }))));
+  const { el, box } = await render({ engine: "codex", engines: ["claude", "codex"], onStart, onOpenEngineSettings });
+  const chip = el.querySelector<HTMLElement>('[data-testid="engine-chip"]')!;
+  chip.focus(); await settle();
+  await key(chip, { key: "ArrowDown" });
+  expect([...document.querySelectorAll('[data-testid^="engine-"][role="option"]')].map((i) => i.getAttribute("data-testid"))).toEqual(["engine-claude", "engine-codex"]);
+  await type(box, "hi");
+  await key(box, { key: "Enter" });
+  expect(el.querySelector('[data-testid="engine-error-settings"]')!.textContent).toContain("Open Codex settings");
 });

@@ -58,6 +58,9 @@ export function pasteTagId(sessionId?: string): string {
 const escapeTags = (t: string) => t.replace(/<(\\*)(?=\/?pasted_content)/gi, "<\\$1");
 const unescapeTags = (t: string) => t.replace(/<\\(\\*)(?=\/?pasted_content)/gi, "<$1");
 
+/** A sent or stored message without its block ids, which are random per send: equal for two messages that look the same. */
+export const withoutPasteIds = (t: string) => t.replace(/(<\/?pasted_content) id="[0-9a-f]{4}">/g, "$1>");
+
 /** Replace each token that has an entry by the CLI's pasted_content block. Typed text is escaped even without a paste, so it never reads back as a block. */
 export function expandPastes(text: string, pastes: Pastes, tagId: string): string {
   const refs = pasteRefs(text).filter((r) => pastes[r.id] !== undefined);

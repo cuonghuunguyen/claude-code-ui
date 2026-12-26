@@ -17,7 +17,7 @@ export type WorktreeTypes = Extract<ClientType, `worktree.${string}`>;
 export type FilesTypes = Exclude<Extract<ClientType, `fs.${string}`>, "fs.upload"> | Extract<ClientType, `history.${string}` | "media.read">;
 export type TerminalTypes = Extract<ClientType, `terminal.${string}`>;
 export type ConfigTypes = Extract<ClientType, `mcp.${string}` | `plugins.${string}` | `marketplace.${string}` | `skills.${string}`>;
-export type EngineTypes = Extract<ClientType, `opencode.${string}`>;
+export type EngineTypes = Extract<ClientType, `opencode.${string}` | `codex.${string}`>;
 export type ProjectTypes = "project.create" | "project.clone" | "project.cloneCancel";
 export type SettingsTypes = "settings.get" | "settings.set" | "settings.project" | "launcher.shortcut" | Extract<ClientType, `jira.${string}` | `claude.account.${string}` | `perf.${string}` | `push.${string}` | `addons.${string}` | `update.${string}`>;
 

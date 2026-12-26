@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
 import { basename, sep } from "node:path";
 import { z } from "zod";
-import { ASSISTANT_ORIGIN, EFFORTS, ENGINES, type Effort, type PermissionMode } from "@claude-ui/protocol";
+import { ASSISTANT_ORIGIN, EFFORTS, WORKER_ENGINES, type Effort, type PermissionMode } from "@claude-ui/protocol";
 import { AGENT_COMMAND_REFUSAL, matchAutoModeCommand } from "../auto-mode-commands.ts";
 import { ToolError } from "../daemon-mcp.ts";
 import { BackgroundRunningError } from "../engine.ts";
@@ -146,12 +146,12 @@ export const driveTools: AssistantToolSet = (deps, access) => {
         model: z.string().trim().min(1).max(100).optional(),
         effort: z.enum(EFFORTS as [Effort, ...Effort[]]).optional(),
         mode: z.enum(MODES).optional(),
-        engine: z.enum(ENGINES).optional(),
+        engine: z.enum(WORKER_ENGINES).optional(),
         watch: z.boolean().optional(),
       },
       permission: "ask",
       title: (_c, i) => `Start session in ${String(i.project ?? i.worktree ?? i.cwd ?? "")}: ${head(String(i.prompt ?? ""))}`,
-      run: async (ctx, a: { project?: string; worktree?: string; cwd?: string; prompt: string; model?: string; effort?: Effort; mode?: (typeof MODES)[number]; engine?: "claude" | "opencode"; watch?: boolean }) => {
+      run: async (ctx, a: { project?: string; worktree?: string; cwd?: string; prompt: string; model?: string; effort?: Effort; mode?: (typeof MODES)[number]; engine?: (typeof WORKER_ENGINES)[number]; watch?: boolean }) => {
         const dir = await startDir(a);
         if (unknownModel(a.model)) throw new ToolError(`Unknown model ${a.model}. Valid values: ${deps.models().map((r) => r.value).join(", ")}.`);
         if (matchAutoModeCommand(a.prompt)) throw new ToolError(AGENT_COMMAND_REFUSAL);

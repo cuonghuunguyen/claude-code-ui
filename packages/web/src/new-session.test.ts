@@ -1,6 +1,6 @@
 // @module-tag user-visible
 import { describe, expect, it } from "vitest";
-import { defaultDraftCwd } from "./new-session.ts";
+import { defaultDraftCwd, isEngineStartError } from "./new-session.ts";
 
 const A = "/cfg/assistant";
 const startable = ["/p/x", "/p/y", A];
@@ -19,4 +19,9 @@ describe("defaultDraftCwd (generic New session never starts in the Assistant fol
     expect(defaultDraftCwd({ activeCwd: "/p/y", startable, assistantCwd: A, current: "/p/x" })).toBe("/p/y");
     expect(defaultDraftCwd({ startable, assistantCwd: A, current: "/p/x" })).toBe("/p/x");
   });
+});
+
+it("a Codex start error is an engine start error", () => {
+  for (const code of ["codex_missing", "codex_old", "codex_failed"]) expect(isEngineStartError(code)).toBe(true);
+  expect(isEngineStartError("other")).toBe(false);
 });

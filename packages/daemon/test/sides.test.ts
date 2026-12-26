@@ -1006,6 +1006,18 @@ describe.skipIf(process.platform === "win32")("docker sides", () => {
     c.ws.close();
   });
 
+  it("a first message with session.create runs on the side; session.firstSend asks the same side", async () => {
+    const c = await client(await dport());
+    await c.request({ type: "side.start", side: "docker:dev" });
+    await c.request({ type: "project.open", cwd: dockRoot, side: "docker:dev" });
+    await c.request({ type: "session.list" });
+    const made = await c.request({ type: "session.create", cwd: dockRoot, first: { once: "side1", permissionMode: "acceptEdits", text: "on the side", images: [] } });
+    expect(made.result.first).toEqual({ taken: true });
+    const found = await c.request({ type: "session.firstSend", cwd: dockRoot, once: "side1" });
+    expect(found.result.session.id).toBe(made.result.session.id);
+    c.ws.close();
+  });
+
   it("a host project and a container project each route to their own side on a POSIX hub", { tags: ["regression"] }, async () => {
     const c = await client(await dport());
     await c.request({ type: "project.open", cwd: localRoot, side: "local" });
@@ -1225,6 +1237,22 @@ describe("call", () => {
     expect(got).toEqual(["a@r", "b@r"]);
     expect(r).toEqual({ type: "reply", reqId: "r", result: { scannedFiles: 2 } });
     expect(await (await make()).call("wsl:Ubuntu", { type: "sessions.search", query: "q", reqId: "r" } as never)).toMatchObject({ type: "sessions.search.result", sessionId: "a" });
+  });
+
+  it("an abort after the answer sends no second close frame", { tags: ["regression"] }, async () => {
+    let sent = "";
+    const s = createSides({ targets: [wslSide("Ubuntu")], discoverMs: 0, discover: async () => [], spawn: () => {
+      const side = scriptedSide(() => ({}));
+      side.stdin.on("data", (d) => (sent += d));
+      return side;
+    } });
+    await s.refresh();
+    await s.start("wsl:Ubuntu");
+    const ctl = new AbortController();
+    await s.call("wsl:Ubuntu", { type: "session.list", reqId: "r" } as never, 1000, undefined, ctl.signal);
+    ctl.abort();
+    await new Promise((r) => setImmediate(r));
+    expect(sent.split("\n").filter((l) => l && (JSON.parse(l) as { x?: number }).x === 1)).toHaveLength(1);
   });
 
   it("a side that is not ready answers side_not_ready; one that stays silent answers side_timeout", async () => {

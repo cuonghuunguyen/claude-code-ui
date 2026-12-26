@@ -1,6 +1,11 @@
 // How a session's timeline reads as text for another session: worker_read (orchestration.ts) and session_read (assistant/observe.ts).
-import type { Part } from "@claude-ui/protocol";
+import type { Part, SessionReadResult } from "@claude-ui/protocol";
+import { ToolError } from "./daemon-mcp.ts";
 import type { Session } from "./session.ts";
+
+const FIRST_PROMPT = 500;
+const LAST_RESULT = 1500;
+const READ_TOOL = "session_read";
 
 /** Longest text field in a tool result (result text, a part in worker_read, a permission input). */
 export const MAX_TEXT = 4000;
@@ -42,4 +47,53 @@ export function partText(p: Part, name: string, tool = "worker_read"): string[] 
     default:
       return [];
   }
+}
+
+/** The Assistant's `session_read` (tail, one reply part, summary) and `usage` of one session: this computer and, for the Hub, a Side. */
+export function readSession(s: Pick<Session, "id" | "info" | "subscribe">, a: { mode?: "tail" | "summary" | "usage"; lastN?: number; part?: string; offset?: number }): SessionReadResult {
+  const state = s.info().state;
+  const parts = replay(s, true);
+  const all = [...parts.values()];
+  const results = all.filter((p): p is Extract<Part, { type: "turn_result" }> => p.type === "turn_result");
+  const sum = (f: (p: (typeof results)[number]) => number) => results.reduce((n, p) => n + f(p), 0);
+  const costUsd = Math.round(sum((p) => p.costUsd ?? 0) * 1e6) / 1e6;
+  if (a.mode === "usage") {
+    return {
+      turns: results.length,
+      costUsd,
+      inputTokens: sum((p) => p.usage.inputTokens),
+      outputTokens: sum((p) => p.usage.outputTokens),
+      cacheReadTokens: sum((p) => p.usage.cacheReadTokens),
+      cacheCreationTokens: sum((p) => p.usage.cacheCreationTokens),
+    };
+  }
+  if (a.part !== undefined) {
+    const p = parts.get(a.part);
+    if (p?.type !== "assistant_text") throw new ToolError(`Session ${s.id} has no reply part ${a.part}. session_read lists replies.`);
+    const o = a.offset ?? 0;
+    return { sessionId: s.id, state, part: a.part, text: p.text.slice(o, o + PAGE), offset: o, total: p.text.length, ...(o + PAGE < p.text.length && { nextOffset: o + PAGE }) };
+  }
+  const lastOf = <T extends Part["type"]>(type: T) => all.filter((p): p is Extract<Part, { type: T }> => p.type === type).at(-1);
+  if (a.mode === "summary") {
+    const first = all.find((p): p is Extract<Part, { type: "user_text" }> => p.type === "user_text");
+    const last = lastOf("assistant_text");
+    const todos = lastOf("todo_update");
+    return {
+      state,
+      firstPrompt: cut(first?.text ?? "", FIRST_PROMPT),
+      lastResult: cut(last?.text ?? "", LAST_RESULT, last && `read them: ${READ_TOOL} ${JSON.stringify({ sessionId: s.id, part: last.id, offset: LAST_RESULT })}`),
+      todos: (todos?.items ?? []).map((t) => ({ content: cut(t.content, 200), status: t.status })),
+      turns: results.length + all.filter((p) => p.type === "turn_interrupted").length,
+      costUsd,
+    };
+  }
+  const lines = all.flatMap((p) => partText(p, s.id, READ_TOOL)).slice(-(a.lastN ?? 20));
+  // Newest last; the oldest lines go first when the total is too long.
+  let total = 0;
+  const kept: string[] = [];
+  for (const l of lines.reverse()) {
+    if ((total += l.length) > MAX_READ) break;
+    kept.unshift(l);
+  }
+  return { sessionId: s.id, state, entries: kept };
 }

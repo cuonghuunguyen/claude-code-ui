@@ -1,7 +1,7 @@
 // @module-tag user-visible
 import { describe, expect, it } from "vitest";
 import type { ProjectOverrides } from "@claude-ui/protocol";
-import { assistantDraftStart, accountKeyOf, accountScopeOf, draftStart, jiraOf, lastUsedOf, jiraOriginOf, jiraTokenFor, overridesOf, setOverride } from "./project-settings.ts";
+import { assistantDraftStart, accountKeyOf, accountScopeOf, draftStart, jiraOf, lastUsedOf, jiraOriginOf, jiraTokenFor, offeredStart, overridesOf, setOverride } from "./project-settings.ts";
 
 const map = (side: string, cwd: string, o: ProjectOverrides) => ({ [side]: { [cwd]: o } });
 
@@ -143,5 +143,17 @@ describe("accountKeyOf (GH-900)", () => {
     expect(accountKeyOf(view(map("local", "/p", { account: "cli" }), { account: "" }), "/p")).toBe("cli");
     expect(accountKeyOf(view(map("local", "/p", { account: "gone" })), "/p")).toBe("");
     expect(accountKeyOf(view({}, { account: "gone" }), "/p")).toBe("");
+  });
+});
+
+describe("offeredStart", () => {
+  const start = { engine: "codex" as const, model: "m", effort: "high" as const };
+  it("keeps an offered engine, and any engine while nothing is listed yet", () => {
+    expect(offeredStart(start, ["claude", "codex"])).toBe(start);
+    expect(offeredStart(start, [])).toBe(start);
+  });
+  it("an engine that is not offered falls back to Claude, else the first offered one, without the model and effort of the old one", () => {
+    expect(offeredStart(start, ["opencode", "claude"])).toEqual({ engine: "claude", model: "default", effort: "default" });
+    expect(offeredStart(start, ["opencode"])).toEqual({ engine: "opencode", model: "default", effort: "default" });
   });
 });
