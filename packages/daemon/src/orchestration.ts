@@ -687,6 +687,8 @@ export function createOrchestration(deps: OrchestrationDeps) {
     if (p.type === "session_state" && p.state === "running") open.set(s.id, Date.now());
     // A keep-warm tick is the daemon's own turn: the wait it interrupts goes on.
     if (p.type === "session_state" && (p.state === "running" || p.state === "needs_input") && !warming.has(s.id)) waiting.delete(s.id);
+    // The answer to a subagent that asked without a turn: the worker waits (again).
+    if (p.type === "session_state" && p.state === "idle" && p.working && isLocal(s) && linkOf(s.id)?.coordinatorId && !waiting.has(s.id)) markWaiting(s);
     if (p.type === "turn_result" || p.type === "turn_interrupted" || (p.type === "session_state" && p.state !== "running" && p.state !== "needs_input")) {
       // A CLI that ended in the middle of a turn: no result will come.
       if (p.type === "session_state" && p.state === "closed" && open.has(s.id) && !quiet.has(s.id) && !stallOf(s.id)) stall(s, "ended_without_result");

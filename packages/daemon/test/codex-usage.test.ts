@@ -57,7 +57,7 @@ describe("whose limits", () => {
     const server = {
       running: () => state.running,
       onGlobal: (method: string, f: (p: object) => void) => void on.set(method, f),
-      onStart: (f: () => void) => void (start = f),
+      onUp: (f: () => void) => void (start = f),
       onEnd: (f: () => void) => void (end = f),
       request: (method: string) => {
         expect(method).toBe("account/rateLimits/read");
@@ -144,13 +144,13 @@ describe("whose limits", () => {
     expect(t.percent()).toBe(81);
   });
 
-  it("five turn ends in one minute read once; a failed read keeps the last value", async () => {
+  it("five turn ends in one minute, also of subagents, read once; a failed read keeps the last value", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     const t = make();
     t.start();
     await t.answer({ primary: five(10) });
     await vi.advanceTimersByTimeAsync(60_000);
-    for (let i = 0; i < 5; i++) (t.push("turn/completed", { threadId: "t1" }), await vi.advanceTimersByTimeAsync(10_000));
+    for (let i = 0; i < 5; i++) (t.push("turn/completed", { threadId: `subagent-${i}` }), await vi.advanceTimersByTimeAsync(10_000));
     expect(t.reads).toHaveLength(2);
     t.reads[1]!.reject(new Error("no network"));
     await t.settle();
@@ -160,6 +160,40 @@ describe("whose limits", () => {
     await t.answer({ primary: five(12) });
     expect(t.percent()).toBe(12);
     error.mockRestore();
+  });
+
+  it.each<[string, string, object]>([
+    ["interrupted", "thread/status/changed", { status: { type: "idle" } }],
+    ["unloaded", "thread/status/changed", { status: { type: "notLoaded" } }],
+    ["closed", "thread/closed", {}],
+    ["deleted", "thread/deleted", {}],
+  ])("a subagent of before the login change that ended without `turn/completed` (%s) holds no update back", async (_name, method, params) => {
+    const t = make();
+    t.start();
+    await t.answer({ primary: five(10) });
+    t.push("turn/started", { threadId: "child" });
+    t.push("thread/status/changed", { threadId: "child", status: { type: "active" } });
+    t.change(BOB);
+    await t.answer({ primary: five(5) });
+    t.push("account/rateLimits/updated", { rateLimits: { primary: five(82) } });
+    expect(t.percent()).toBe(5);
+    t.push(method, { threadId: "child", ...params });
+    t.push("account/rateLimits/updated", { rateLimits: { primary: five(6) } });
+    expect(t.percent()).toBe(6);
+  });
+
+  it("an old turn whose end is never told: an update asks Codex instead, once a minute", async () => {
+    const t = make();
+    t.start();
+    await t.answer({ primary: five(10) });
+    t.push("turn/started", { threadId: "child" });
+    t.change(BOB);
+    await t.answer({ primary: five(5) });
+    await vi.advanceTimersByTimeAsync(60_000);
+    for (let i = 0; i < 3; i++) (t.push("account/rateLimits/updated", { rateLimits: { primary: five(82) } }), await t.settle());
+    expect(t.reads).toHaveLength(3);
+    await t.answer({ primary: five(7) });
+    expect(t.percent()).toBe(7);
   });
 
   it("an update of another limit is not mixed in", async () => {

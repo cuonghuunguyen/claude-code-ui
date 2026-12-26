@@ -23,7 +23,13 @@ it("no credential reaches a file, a log, a status, a transcript or another page"
   // What the Assistant's logs_read returns.
   const buffer = acquireLogBuffer();
   const failed = { message: `stream error: https://api.example.com/v1/responses?api=${QUERY}#${QUERY} {"refresh_token":"${REFRESH}"}`, codexErrorInfo: "other" };
-  const turn = script([{ notify: true, method: "warning", params: { message: `config: Authorization: Bearer ${ACCESS}` } }], { failed });
+  const child = "00000000-0000-7000-8000-0000000000c1";
+  const agent = [
+    { notify: true as const, method: "item/completed", params: { item: { type: "subAgentActivity", id: "spawn", kind: "started", agentThreadId: child, agentPath: "/root/reader", startedAtMs: 1 } } },
+    { notify: true as const, method: "turn/started", params: { threadId: child, turn: { id: "ct" } } },
+    { notify: true as const, method: "turn/completed", params: { threadId: child, turn: { id: "ct", status: "failed", items: [], error: failed } } },
+  ];
+  const turn = script([...agent, { notify: true, method: "warning", params: { message: `config: Authorization: Bearer ${ACCESS}` } }], { failed });
   const env = {
     FAKE_CODEX_SCRIPT: turn,
     FAKE_CODEX_STATE: URL_STATE,
@@ -51,6 +57,8 @@ it("no credential reaches a file, a log, a status, a transcript or another page"
     await d.idle(id);
     const notices = d.parts(id).filter((p) => p.type === "notice").map((p) => p.text);
     expect.soft(notices, "the texts stay readable").toEqual(["config: Authorization: [redacted]", expect.stringContaining("stream error: https://api.example.com/v1/responses?[redacted]")]);
+
+    expect.soft(d.parts(id).find((p) => p.type === "tool_result"), "the error of a subagent").toMatchObject({ toolUseId: "spawn", output: expect.stringContaining("stream error: https://api.example.com/v1/responses?[redacted]") });
 
     const waiting = await login("device");
     expect.soft(await d.request({ type: "models.list", engine: "codex", cwd: d.project }), "crash").toMatchObject({ type: "error" });

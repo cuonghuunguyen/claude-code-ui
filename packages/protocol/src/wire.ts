@@ -57,6 +57,8 @@ export type EngineCapabilities = {
   effort: boolean;
   rewind: boolean;
   fork: boolean;
+  /** Fork from a prompt (`session.fork` with `messageId`). Absent = false. */
+  forkAt?: boolean;
   steering: boolean;
   slashCommands: boolean;
   planMeter: boolean;
@@ -74,6 +76,8 @@ export type EngineCapabilities = {
   deniedRetry?: boolean;
   /** A share link of the session (OpenCode 1; `/share`, `/unshare`, GH-1310). Absent = false. */
   share?: boolean;
+  /** Stop on an idle session ends its background work (subagents, commands). Absent = false. */
+  idleStop?: boolean;
   /** Primary agents to choose from (OpenCode): the agent chooser; Shift+Tab cycles agents. Absent = false. */
   agents?: boolean;
   /** The Engine's models come from providers the user connects in Settings: the model list is fetched per Side when a session shows, dropped on a provider change, and the picker offers Connect. Absent = false. */
@@ -88,9 +92,9 @@ export const ALL_CAPABILITIES: EngineCapabilities = { permissionModes: PERMISSIO
 /** The session's flags; absent (a daemon before Engines) = ALL_CAPABILITIES. */
 export const capabilitiesOf = (s: { capabilities?: EngineCapabilities; engine?: Engine }): EngineCapabilities =>
   engineCapabilities({ engine: engineOf(s), capabilities: s.capabilities ?? ALL_CAPABILITIES });
-/** The flags of an `engines` row or a session. Wire compatibility: a daemon built before `providers` sends OpenCode without it, and OpenCode always had providers. */
+/** The flags of an `engines` row or a session. Wire compatibility: a daemon built before `providers` or `idleStop` sends OpenCode without it, and OpenCode always had both. */
 export const engineCapabilities = (e: { engine: Engine; capabilities: EngineCapabilities }): EngineCapabilities =>
-  e.engine === "opencode" && e.capabilities.providers === undefined ? { ...e.capabilities, providers: true } : e.capabilities;
+  e.engine === "opencode" && (e.capabilities.providers === undefined || e.capabilities.idleStop === undefined) ? { ...e.capabilities, providers: e.capabilities.providers ?? true, idleStop: e.capabilities.idleStop ?? true } : e.capabilities;
 /** The modes offered now, of `modes` (the Engine's own): auto only when the model has `supportsAutoMode`, bypass only when the daemon config enables it. */
 export const permissionModesFor = ({ allowBypass, supportsAuto, modes = PERMISSION_MODES }: { allowBypass?: boolean; supportsAuto?: boolean; modes?: PermissionMode[] }) =>
   modes.filter((m) => (m === "bypassPermissions" ? allowBypass : m === "auto" ? supportsAuto : true));
@@ -375,7 +379,7 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "aside.open"; sessionId: string; text: string }
   /** Quick compact (docs/spec.md "Quick compact"): digests the session into a new one on the same Engine, or in place (the reply's `session.id` is the source's) when its `quickCompactInPlace` flag is set. A new session archives the source session (at once, or when its background tasks end: reply `source`). Reply QuickCompactResult; errors unknown_session, quick_compact_busy (a turn or background task runs, a terminal CLI has the session open; `message` is the reason), quick_compact_unavailable, quick_compact_failed. */
   | { type: "session.quickCompact"; sessionId: string }
-  /** /fork (GH-1310, OpenCode): a new session with the history before user message `messageId` (all of it without one), the settings of this one. Reply SessionForkResult; errors unknown_session, fork_unavailable, fork_failed, bad_request. */
+  /** /fork (GH-1310, `forkAt`): a new session with the history before user message `messageId` (all of it without one), the settings of this one. Reply SessionForkResult; errors unknown_session, fork_unavailable, fork_failed, bad_request. */
   | { type: "session.fork"; sessionId: string; messageId?: string }
   /** /share and /unshare (GH-1310, OpenCode 1): turns the session's share link on (an existing link is reused) or off. Reply SessionShareResult (`url` when on); errors unknown_session, bad_request, share_unsupported, share_failed (`message` is OpenCode's, e.g. "Sharing is disabled in configuration"). */
   | { type: "session.share"; sessionId: string; on: boolean }

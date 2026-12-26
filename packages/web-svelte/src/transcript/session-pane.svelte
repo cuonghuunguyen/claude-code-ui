@@ -307,8 +307,8 @@
   const modesNow = $derived(modesOf(session.permissionModes, view.model ?? session.model, models, caps));
   // Waiting for a permission answer is part of the running turn.
   const turnRunning = $derived(view.state === "running" || view.state === "needs_input");
-  // Idle while a background subagent of an OpenCode session runs (GH-1014; Claude's idle Stop does not end background work): Stop, Esc and the Stop button end it; the box still takes prompts.
-  const backgroundOnly = $derived(view.state === "idle" && !!view.working && !view.externalTurn && engine === "opencode");
+  // Idle while background work runs that a Stop ends (GH-1014; Claude's idle Stop does not): Stop, Esc and the Stop button end it; the box still takes prompts.
+  const backgroundOnly = $derived(view.state === "idle" && !!view.working && !view.externalTurn && !!caps.idleStop);
   const isClearing = $derived(clearing(view, pending) || quickCompacting);
   // A bash mode command runs: Stop and Esc kill it.
   const shellRunning = $derived(bashRunning(view));
@@ -352,9 +352,9 @@
     });
   });
   const items = $derived(timeline(view, undefined, { thinking: thinkingShown.current }));
-  // OpenCode session commands (GH-1310): slash rows the web app runs itself.
+  // OpenCode session commands (GH-1310): slash rows the web app runs itself. Another Engine that forks from a prompt gets `/fork` only.
   const extraCommands = $derived(
-    engine === "opencode" && onDialog
+    (engine === "opencode" || caps.forkAt) && onDialog
       ? openCodeCommands({
           variants: effortOptions(models, view.model ?? session.model, caps).length > 0,
           agents: !!caps.agents,
@@ -363,7 +363,7 @@
           empty: view.order.length === 0 && !view.older,
           thinking: thinkingShown.current,
           timestamps: timestampsShown.current,
-        })
+        }).filter((c) => engine === "opencode" || c.dialog === "fork")
       : undefined,
   );
   const baseItems = $derived<SignalItem[]>(signalOnly ? signalItems(items, (c) => awaitingPermission(view).has(c.toolUseId)) : items);

@@ -292,7 +292,11 @@ export function createConn(app: App): ConnSlice {
     // Gone from the daemon: nothing of it stays in the view cache.
     app.cache.remove(sessionId);
     // An Aside deleted elsewhere (another tab closed it): its popup goes.
-    if (app.asides.asides.some((x) => x.id === sessionId)) app.asides.asides = app.asides.asides.filter((x) => x.id !== sessionId);
+    if (app.asides.asides.some((x) => x.id === sessionId)) {
+      app.asides.asides = app.asides.asides.filter((x) => x.id !== sessionId);
+      // Its Popup window is that popup. A window the browser does not let close says that it is gone; so does one whose Aside a restart dropped, which can hold an unsent message.
+      if (deleted && app.popup?.aside) window.close();
+    }
     follows.drop(sessionId, { unsubscribe: false });
     app.send.optimistic = without(app.send.optimistic, sessionId);
     list = list.filter((s) => s.id !== sessionId);

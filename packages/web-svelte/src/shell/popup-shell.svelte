@@ -120,6 +120,8 @@
       {:else}
         <SessionTab id={sid} {s} {v} pend={app.send.optimistic[sid]} o={{ active: true }} />
       {/if}
+    {:else if popup.aside && !aside && !page.kept}
+      <p class="m-auto text-muted-foreground text-sm">{t("app.main.sessionGone")}</p>
     {:else}
       <SessionSkeleton session={s} place={s && worktreeName(s.cwd, app.conn.worktrees)} />
     {/if}
@@ -144,7 +146,7 @@
     <Icon class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
     <h1 class="min-w-0 flex-1 truncate font-medium text-sm" data-testid="popup-title">{header}</h1>
     {#if aside}
-      <Badge variant="secondary">{t("session.asideOverlay.readOnly")}</Badge>
+      {#if aside.readOnly}<Badge variant="secondary">{t("session.asideOverlay.readOnly")}</Badge>{/if}
       <Button type="button" variant="secondary" size="sm" class="max-md:h-11" onclick={() => void page.keep()}>{t("session.asideOverlay.keep")}</Button>
     {/if}
     {#if docks}<ShellDockToggles />{/if}

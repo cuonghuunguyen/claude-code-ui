@@ -21,6 +21,10 @@ const TIMEOUT_MS = 20_000;
 /** A stop: end of stdin, then SIGTERM after this, then SIGKILL after this again. */
 const KILL_AFTER_MS = 2000;
 const STDERR_KEPT = 2048;
+/** The messages kept of a turn whose session is not known yet. */
+const ORPHAN_MAX = 200;
+/** The threads without a session whose turn ended, that are kept. */
+const ORPHANS_ENDED_MAX = 20;
 /** The longest line of stderr that is kept. */
 const STDERR_LINE = 64 * 1024;
 const INSTALL = `"npm install -g @openai/codex"`;
@@ -61,8 +65,6 @@ export type CodexServer = {
   env(): NodeJS.ProcessEnv;
   /** Each notification `method`, of any thread or none. The returned function ends it. */
   onGlobal(method: string, cb: (params: Json) => void): () => void;
-  /** The process is ready, once per process. */
-  onStart(cb: () => void): void;
   /** The process ended or was stopped, once per process. */
   onEnd(cb: () => void): () => void;
   /** Every text of Codex that is shown, logged or kept goes through it. */
@@ -71,6 +73,8 @@ export type CodexServer = {
   check(): Promise<CodexStatus>;
   /** Stops the process and forgets the version and the last error (the path changed). */
   reset(): Promise<void>;
+  /** `cb` runs each time a process is up. */
+  onUp(cb: () => void): void;
   /** Stops the process; later requests fail. Ends its stdin before the first await. Never rejects. */
   close(): Promise<void>;
 };
@@ -95,7 +99,6 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
   const timeoutMs = o.timeoutMs ?? TIMEOUT_MS;
   const redact = createCodexRedact();
   const globals = new Map<string, Set<(params: Json) => void>>();
-  const starters = new Set<() => void>();
   const enders = new Set<() => void>();
   const env = () => ({ ...process.env, ...o.env });
   let proc: Proc | undefined;
@@ -111,8 +114,9 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
   const handlers = new Map<string, ThreadHandler>();
   /** Child thread → parent thread. */
   const parents = new Map<string, string>();
-  /** `turn/started` of a thread nobody owns yet: a child's can come before the parent names it. */
-  const orphans = new Map<string, Json>();
+  const upListeners: (() => void)[] = [];
+  /** The last turn of a thread nobody owns yet, from its `turn/started` on: a child's can come, and end, before the parent names it. */
+  const orphans = new Map<string, { method: string; params: Json }[]>();
 
   function owner(threadId: unknown): ThreadHandler | undefined {
     let id = typeof threadId === "string" ? threadId : undefined;
@@ -124,21 +128,37 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
     return undefined;
   }
 
-  /** A child thread is named by the parent's items or by its own `thread/started`. */
-  function learn(method: string, params: Json) {
+  /** A child thread is named by the parent's items or by its own `thread/started`. Returns those that the message names. */
+  function learn(method: string, params: Json): string[] {
+    const named: string[] = [];
     const child = (id: unknown, parent: unknown) => {
       if (typeof id !== "string" || typeof parent !== "string" || id === parent || handlers.has(id)) return;
       // A child that gives its parent a task names it too: the first parent stays while it leads to a session, else the two form a loop.
       if (!owner(id)) parents.set(id, parent);
-      const held = orphans.get(id);
-      const h = held && owner(id);
-      if (!h) return;
-      orphans.delete(id);
-      h.notify("turn/started", held, id);
+      named.push(id);
     };
     if (method === "thread/started") child(params.thread?.id, params.thread?.parentThreadId);
     else if (params.item?.type === "collabAgentToolCall") for (const id of params.item.receiverThreadIds ?? []) child(id, params.item.senderThreadId);
     else if (params.item?.type === "subAgentActivity") child(params.item.agentThreadId, params.threadId);
+    return named;
+  }
+
+  /** The thread has a session now: it gets what came before, then what its own children sent. */
+  function release(threadId: string) {
+    const held = orphans.get(threadId);
+    const h = held && owner(threadId);
+    if (!h) return;
+    orphans.delete(threadId);
+    for (const { method, params } of held) h.notify(method, params, threadId);
+    for (const [child, parent] of [...parents]) if (parent === threadId) release(child);
+  }
+
+  /** The end of a turn nobody owns: kept only for a thread that no parent named yet. The others are of a session that closed: it reads them again when it opens. */
+  function hold(threadId: string, end: { method: string; params: Json }) {
+    if (parents.has(threadId)) return void orphans.delete(threadId);
+    orphans.get(threadId)?.push(end);
+    const ended = [...orphans].filter(([, held]) => held.some((m) => m.method === "turn/completed"));
+    if (ended.length > ORPHANS_ENDED_MAX) orphans.delete(ended[0]![0]);
   }
 
   /** A child's turn names the turn of the session it works for. After a Stop that is the only thing that ties it: Codex then sends no item about the spawn. */
@@ -168,14 +188,17 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
     let handled = false;
     try {
       if (id === undefined) {
-        learn(method, params);
+        const named = learn(method, params);
         const threadId = params.threadId ?? params.thread?.id;
         for (const cb of globals.get(method) ?? []) cb(params);
         if (method === "turn/started") adoptByTurn(threadId, params.turn?.rootTurnId);
         const h = owner(threadId);
         if (h) h.notify(method, params, threadId);
-        else if (method === "turn/started") orphans.set(threadId, params);
-        else if (method === "turn/completed") orphans.delete(threadId);
+        else if (method === "turn/started") orphans.set(threadId, [{ method, params }]);
+        else if (method === "turn/completed") hold(threadId, { method, params });
+        else if ((orphans.get(threadId)?.length ?? ORPHAN_MAX) < ORPHAN_MAX) orphans.get(threadId)!.push({ method, params });
+        // After the message that names it: that one tells what it is.
+        for (const id of named) release(id);
         return;
       }
       let answered = false;
@@ -358,7 +381,7 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
       p.ready = true;
       version = found.version;
       lastError = undefined;
-      for (const cb of starters) cb();
+      for (const cb of upListeners) cb();
       return p;
     } catch (err) {
       if (p) void stop(p);
@@ -399,13 +422,13 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
     adopt: (threadId, parentId) => void (!owner(threadId) && threadId !== parentId && parents.set(threadId, parentId)),
     request: async <T>(method: string, params: unknown) => ask<T>(await ensure(), method, params),
     running: () => !!proc?.ready,
+    onUp: (cb) => void upListeners.push(cb),
     env,
     onGlobal(method, cb) {
       const set = globals.get(method) ?? new Set();
       globals.set(method, set.add(cb));
       return () => void set.delete(cb);
     },
-    onStart: (cb) => void starters.add(cb),
     onEnd: (cb) => (enders.add(cb), () => void enders.delete(cb)),
     redact,
     async check() {

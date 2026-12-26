@@ -32,6 +32,6 @@ Each feature of the table has one proof, listed in `packages/daemon/test/conform
 
 - a scenario: the same recorded turns through every adapter, compared with one reference sequence;
 - a check: a test that the engine's behaviour follows its table entry (Allow and retry, agents, effort, context usage), for a feature no recording shows or one that has no Part of its own;
-- "flag only", with the reason the feature has no behaviour of an Engine session to run (`aside`, `planMeter`, `account`, `providers`, `slashCommands`, `quickCompact`: the daemon or the catalogue does it, not a Session).
+- "flag only", with the reason the feature has no behaviour of an Engine session to run (`aside`, `planMeter`, `account`, `providers`, `slashCommands`, `quickCompact`, `forkAt`: the daemon or the catalogue does it, not a Session; `idleStop`: only the web app reads it).
 
 The suite fails when a `supported` feature's scenario or check fails, and when a proof names no scenario or check (a meta test). A `gap` skips the scenario and states the reason in the test name; the method of a gap throws the table's reason (`gap()`), so no `EngineSession` method is optional and none is a silent no-op. A new Engine adapter fills a table and passes the suite; a feature added to the table needs an entry for every adapter and a proof.

@@ -128,7 +128,7 @@ export function createCodexUsage(server: CodexServer, accountOf: () => Promise<C
       .finally(() => of === gen && (reading = false));
   }
 
-  server.onStart(refresh);
+  server.onUp(refresh);
   server.onEnd(() => {
     running.clear();
     drop();
@@ -137,12 +137,18 @@ export function createCodexUsage(server: CodexServer, accountOf: () => Promise<C
   server.onGlobal("account/login/completed", (p) => p.success && drop());
   server.onGlobal("account/updated", () => (drop(), refresh()));
   server.onGlobal("account/rateLimits/updated", ({ rateLimits: update }) => {
-    if (!limits || !update || old.size || (update.limitId && limits.limitId && update.limitId !== limits.limitId)) return;
+    // A read names the login, so the numbers are at most a minute late, also when the end of an old turn is never told.
+    if (old.size) return refresh();
+    if (!limits || !update || (update.limitId && limits.limitId && update.limitId !== limits.limitId)) return;
     limits = merge(limits, update);
     show();
   });
+  /** An interrupted subagent, or a closed thread, can end without `turn/completed`. */
+  const ended = (threadId: string) => (running.delete(threadId), old.delete(threadId));
+  server.onGlobal("thread/status/changed", (p) => p.status?.type !== "active" && ended(p.threadId));
+  for (const method of ["thread/closed", "thread/deleted"]) server.onGlobal(method, (p) => ended(p.threadId));
   server.onGlobal("turn/started", (p) => (running.add(p.threadId), old.delete(p.threadId)));
-  server.onGlobal("turn/completed", (p) => (running.delete(p.threadId), old.delete(p.threadId), refresh()));
+  server.onGlobal("turn/completed", (p) => (ended(p.threadId), refresh()));
 
   return { account, current, refresh };
 }

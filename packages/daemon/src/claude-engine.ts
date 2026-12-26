@@ -1887,8 +1887,9 @@ export const CLAUDE_FORKS_ITSELF = "Claude runs a fork run with its own Agent to
 /** What Claude has: every feature of the table except the ones it has no use for (primary agents, providers). */
 export const CLAUDE_SUPPORT: SupportTable = {
   shell: "supported", permissions: "supported", questions: "supported", interrupt: "supported", deniedRetry: "supported", subagents: "supported", backgroundSubagents: "supported", inlineTask: "supported", forkRun: "supported", rewind: "supported", fileRewind: "supported", steering: "supported",
-  effort: "supported", aside: "supported", agents: { gap: "Claude has no primary agents to choose." }, contextUsage: "supported", planMeter: "supported", account: "supported", providers: { gap: "Claude models come from the Claude login, not from providers." }, slashCommands: "supported", quickCompact: "supported", quickCompactInPlace: "supported", quickCompactKeepsTasks: { gap: "The compact stops the CLI, which ends its in-process background tasks." },
+  effort: "supported", aside: "supported", forkAt: { gap: "Claude Code forks a whole session only." }, agents: { gap: "Claude has no primary agents to choose." }, contextUsage: "supported", planMeter: "supported", account: "supported", providers: { gap: "Claude models come from the Claude login, not from providers." }, slashCommands: "supported", quickCompact: "supported", quickCompactInPlace: "supported", quickCompactKeepsTasks: { gap: "The compact stops the CLI, which ends its in-process background tasks." },
   share: { gap: "Claude sessions have no share link." },
+  idleStop: { gap: "Claude Code's Stop does not end background work." },
 };
 /** No `config`: Claude has the full set of the config dialogs. */
 export const CLAUDE_CAPABILITIES: EngineCapabilities = capabilitiesFromSupport(CLAUDE_SUPPORT, { permissionModes: PERMISSION_MODES });
