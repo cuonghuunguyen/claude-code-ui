@@ -271,9 +271,11 @@ export function groupByCwd(items: SessionListItem[], query: string | ParsedQuery
  * Workers (coordinatorId) of a coordinator listed in the same view (archived flag) by coordinator ID, by name; every other session
  * in `top`. A worker of a worker (depth 2 and more) is listed under the root coordinator in the list, named `parent › child`.
  */
-export function nestWorkers(items: SessionListItem[], archived: boolean) {
+export function nestWorkers(items: SessionListItem[], archived: boolean, shown?: (s: SessionListItem) => boolean) {
   const byId = new Map(items.filter((s) => s.archived === archived).map((s) => [s.id, s]));
-  const nested = (s: SessionListItem) => !!s.coordinatorId && byId.has(s.coordinatorId);
+  // `shown` (a Workspace): a worker stays in its own project when no coordinator above it shows.
+  const visible = (s: SessionListItem | undefined, depth = 0): boolean => !!s && (shown!(s) || (depth < 20 && visible(byId.get(s.coordinatorId ?? ""), depth + 1)));
+  const nested = (s: SessionListItem) => !!s.coordinatorId && byId.has(s.coordinatorId) && (!shown || visible(byId.get(s.coordinatorId)));
   const top: SessionListItem[] = [];
   const workers = new Map<string, SessionListItem[]>();
   /** The name chain of each nested row, to sort by segment: a child stays right under its parent. */

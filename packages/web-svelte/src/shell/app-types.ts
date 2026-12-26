@@ -357,6 +357,7 @@ export interface CacheSlice { // S10, app-cache.svelte.ts
 
 export interface WorkspacesSlice { // app-workspaces.svelte.ts (GH-157): which projects show
   readonly supported: boolean; readonly list: import("@claude-ui/protocol").Workspace[]; readonly id: string; readonly current: import("@claude-ui/protocol").Workspace | undefined; readonly projects: string[];
+  readonly ready: boolean;
   has(cwd: string): boolean; switchTo(id: string): void; /** Saves the whole list; the slice has it when this resolves. */
   set(list: import("@claude-ui/protocol").Workspace[]): Promise<void>; join(cwd: string): Promise<void>;
   /** The dialog is open; no id = a new workspace. */

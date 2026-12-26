@@ -26,11 +26,19 @@ export function createWorkspaces(app: App): WorkspacesSlice {
     if (draft && !has(draft)) app.send.draftCwd = undefined;
   }
 
+  /** The open workspace this window removes: no "deleted elsewhere" message, settings_changed may come before the reply. */
+  let leaving: string | undefined;
   async function set(next: Workspace[]) {
-    const r = await app.conn.request<SettingsResult>({ type: "settings.set", patch: { workspaces: { list: next } } });
-    // The caller's next line sees the list; settings_changed may come later.
-    const v = view();
-    if (v) app.conn.settingsView = { ...v, workspaces: r.settings.workspaces.list };
+    if (chosen !== ALL && !next.some((w) => w.id === chosen)) leaving = chosen;
+    try {
+      const r = await app.conn.request<SettingsResult>({ type: "settings.set", patch: { workspaces: { list: next } } });
+      // The caller's next line sees the list; settings_changed may come later.
+      const v = view();
+      if (v) app.conn.settingsView = { ...v, workspaces: r.settings.workspaces.list };
+    } catch (e) {
+      leaving = undefined;
+      throw e;
+    }
   }
 
   watch(
@@ -42,7 +50,7 @@ export function createWorkspaces(app: App): WorkspacesSlice {
       cached = next;
       saveCached(next);
       if (chosen !== ALL && !next.some((w) => w.id === chosen)) switchTo(ALL);
-      if (gone) app.ui.setToast(t("workspace.deletedHere", { name: gone.name }));
+      if (gone && gone.id !== leaving) app.ui.setToast(t("workspace.deletedHere", { name: gone.name }));
     },
   );
 
@@ -62,15 +70,23 @@ export function createWorkspaces(app: App): WorkspacesSlice {
     get projects() {
       return projects;
     },
+    /** settings.get answered: until then the list is this browser's cache and must not be written back. */
+    get ready() {
+      return view() !== undefined;
+    },
     has,
     switchTo,
     set,
     async join(cwd) {
       if (!current || has(cwd)) return;
+      const { id } = current;
       try {
-        await set(joined(list, current.id, cwd));
+        const from = view() ? list : (await app.conn.request<SettingsResult>({ type: "settings.get" })).settings.workspaces?.list;
+        const next = from && joined(from, id, cwd, app.conn.projects, app.conn.worktrees);
+        if (next && next !== from) await set(next);
       } catch (e) {
-        app.conn.error = (e as Error).message;
+        // A toast: the new session that follows clears the error line.
+        app.ui.setToast((e as Error).message);
       }
     },
     get editing() {

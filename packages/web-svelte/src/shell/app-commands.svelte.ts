@@ -427,8 +427,8 @@ export function createCmds(app: App): CmdsSlice {
             items: [{ id: ALL, name: t("workspace.all") }, ...app.workspaces.list],
             current: app.workspaces.id,
             switchTo: (id: string) => app.workspaces.switchTo(id),
-            create: () => (app.workspaces.editing = {}),
-            edit: app.workspaces.current ? () => (app.workspaces.editing = { id: app.workspaces.id }) : undefined,
+            create: app.workspaces.ready ? () => (app.workspaces.editing = {}) : undefined,
+            edit: app.workspaces.current && app.workspaces.ready ? () => (app.workspaces.editing = { id: app.workspaces.id }) : undefined,
           }
         : undefined,
       selectTab: (id) => ws.open(id),

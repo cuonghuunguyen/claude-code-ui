@@ -31,21 +31,22 @@
   let name = $state(workspace?.name ?? "");
   // svelte-ignore state_referenced_locally
   let icon = $state(workspace?.icon ?? "");
-  // svelte-ignore state_referenced_locally
-  let ticked = $state.raw(new Set(workspace ? projects.filter((p) => memberOf(workspace!, p, worktrees)) : preticked));
+  // Only what the user changed: the saved list and the rows may change while the dialog is open (another client, a Side that comes back).
+  let changed = $state.raw<ReadonlyMap<string, boolean>>(new Map());
+  const ticked = $derived(new Set(projects.filter((p) => changed.get(p) ?? (workspace ? memberOf(workspace, p, worktrees) : preticked.includes(p)))));
   let filter = $state("");
   let error = $state("");
   let busy = $state(false);
   let nameEl = $state<HTMLInputElement>();
   const rows = $derived(projects.filter((p) => !filter.trim() || `${projectName(p)} ${p}`.toLowerCase().includes(filter.trim().toLowerCase())));
 
-  const tick = (cwd: string, on: boolean) => (ticked = new Set(on ? [...ticked, cwd] : [...ticked].filter((p) => p !== cwd)));
+  const tick = (cwd: string, on: boolean) => (changed = new Map([...changed, [cwd, on]]));
 
-  /** The ticked rows, and the old members that have no row (a Side that is off, a removed project). */
+  /** The saved members less the unticked rows, and the other ticked rows. A member without a row stays. */
   function members() {
-    const on = projects.filter((p) => ticked.has(p));
-    const kept = (workspace?.projects ?? []).filter((p) => !covers(projects, p) || covers(on, p));
-    return [...kept, ...on.filter((p) => !covers(kept, p))];
+    const off = projects.filter((p) => changed.get(p) === false);
+    const kept = (workspace?.projects ?? []).filter((p) => !covers(off, p));
+    return [...kept, ...projects.filter((p) => ticked.has(p) && !covers(kept, p))];
   }
 
   async function save() {

@@ -24,9 +24,11 @@ export function workspaceFor(list: Workspace[], current: string, cwds: string[],
   return here && has(here) ? current : (list.find(has)?.id ?? ALL);
 }
 
-/** `list` with `cwd` in workspace `id`; the same list when nothing changes. */
-export function joined(list: Workspace[], id: string, cwd: string) {
+/** `list` with `cwd` in workspace `id`; the same list when nothing changes. A worktree is stored as its repository's listed project: its folder may go. */
+export function joined(list: Workspace[], id: string, cwd: string, projects: string[] = [], worktrees: Worktrees = {}) {
   const w = list.find((x) => x.id === id);
+  const root = rootOf(cwd, worktrees);
+  if (projects.includes(root)) cwd = root;
   if (!w || w.projects.includes(cwd)) return list;
   return list.map((x) => (x === w ? { ...w, projects: [...w.projects, cwd] } : x));
 }

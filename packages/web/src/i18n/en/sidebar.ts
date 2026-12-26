@@ -521,5 +521,8 @@ export default {
   "workspace.delete": "Delete workspace",
   "workspace.deleteTitle": "Delete {name}?",
   "workspace.deleteBody": "Its projects and sessions stay.",
+  "workspace.errorDeleted": "This workspace was deleted. Close the dialog.",
+  "workspace.searched": "Searched only the projects of {name}.",
+  "workspace.showAll": "Show all",
   "workspace.deletedHere": "{name} was deleted. Showing all projects.",
 } as const;

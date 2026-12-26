@@ -72,7 +72,8 @@
       list={app.conn.list}
       projects={app.workspaces.projects}
       inWorkspace={app.workspaces.current?.name}
-      onEditWorkspace={() => (app.workspaces.editing = { id: app.workspaces.id })}
+      onEditWorkspace={app.workspaces.ready ? () => (app.workspaces.editing = { id: app.workspaces.id }) : undefined}
+      onShowAll={() => app.workspaces.switchTo("all")}
       worktrees={app.conn.worktrees}
       origins={app.conn.origins}
       {sideOrder}

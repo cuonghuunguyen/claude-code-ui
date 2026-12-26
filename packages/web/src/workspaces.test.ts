@@ -38,4 +38,11 @@ describe("workspaces", () => {
     expect(saveCheck(list, { name: " backend " })).toBe("duplicate");
     expect(saveCheck(list, { id: "a", name: "BACKEND" })).toBeUndefined();
   });
+
+  it("a project added as a worktree is stored as its listed repository, so it stays after the worktree is deleted", { tags: ["regression"] }, () => {
+    const list = [ws("a", [])];
+    const next = joined(list, "a", "/work/app/.claude/worktrees/x", ["/work/app"], worktrees)[0]!;
+    expect(next.projects).toEqual(["/work/app"]);
+    expect(memberOf(next, "/work/app", {})).toBe(true);
+  });
 });

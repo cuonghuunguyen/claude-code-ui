@@ -33,9 +33,9 @@
       </div>
     </MenuRadioGroup>
     <MenuSeparator class="my-1 h-px bg-border" />
-    <MenuItem class={ITEM} onclick={() => (app.workspaces.editing = {})} data-testid="workspace-new">{t("workspace.new")}</MenuItem>
+    <MenuItem class={ITEM} disabled={!app.workspaces.ready} onclick={() => (app.workspaces.editing = {})} data-testid="workspace-new">{t("workspace.new")}</MenuItem>
     {#if app.workspaces.current}
-      <MenuItem class={ITEM} onclick={() => (app.workspaces.editing = { id: app.workspaces.id })} data-testid="workspace-edit"><span class="truncate">{t("workspace.edit", { name: app.workspaces.current.name })}</span></MenuItem>
+      <MenuItem class={ITEM} disabled={!app.workspaces.ready} onclick={() => (app.workspaces.editing = { id: app.workspaces.id })} data-testid="workspace-edit"><span class="truncate">{t("workspace.edit", { name: app.workspaces.current.name })}</span></MenuItem>
     {/if}
   </MenuContent>
 </Menu>

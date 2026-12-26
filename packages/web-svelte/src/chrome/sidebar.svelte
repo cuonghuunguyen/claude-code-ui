@@ -25,7 +25,7 @@
   import { count, offer, scrolledFar } from "@web/recommendations.ts";
   import type { SessionAction } from "@web/session-action.ts";
   import { addTag, parseSessionQuery, type FilterTag, type ParsedQuery } from "@web/session-filters.ts";
-  import { attentionOnly, attentionWorkers, byDay, classicGroup, collapseKeys, displayTitle, groupByCwd, groupKey, isWorkerKey, limitSessions, loadCollapsed, loadExpandedWorkers, loadSidebarView, MORE, needsAttention, nestWorkers, removableWorktree, revealKeys, rowKey, saveCollapsed, saveExpandedWorkers, saveSidebarView, SHOWN, sortGroups, timeAgo, VIEW_EVENT, workerKey, worktreeName, type FilterContext, type MergeContext, type SessionGroup, type SidebarView, type WorktreeRow } from "@web/sessions.ts";
+  import { attentionOnly, attentionWorkers, byDay, classicGroup, collapseKeys, displayTitle, groupByCwd, groupKey, isWorkerKey, limitSessions, loadCollapsed, loadExpandedWorkers, loadSidebarView, MORE, needsAttention, nestWorkers, projectCwd, removableWorktree, revealKeys, rowKey, saveCollapsed, saveExpandedWorkers, saveSidebarView, SHOWN, sortGroups, timeAgo, VIEW_EVENT, workerKey, worktreeName, type FilterContext, type MergeContext, type SessionGroup, type SidebarView, type WorktreeRow } from "@web/sessions.ts";
   import { groupEntries, groupSessions, idleTargets, workerCounts, workerEntries } from "@web/sidebar-menus.ts";
   import type { QuickCompactGate } from "@web/store.ts";
   import { projectName } from "@web/tabs.ts";
@@ -58,6 +58,7 @@
     /** Name of the open workspace (`projects` are its members); none = All. */
     inWorkspace?: string;
     onEditWorkspace?: () => void;
+    onShowAll?: () => void;
     /** Git worktrees of each project (session.list); a repository with linked ones shows a row per worktree. */
     worktrees?: Record<string, Worktree[]>;
     /** Repository key of each project with an origin (session.list `origins`) and the Side ids in the daemon's order: the projects of one repository merge into one group. */
@@ -120,7 +121,7 @@
   }
 
 
-  let { list, projects, worktrees, origins, sideOrder, engines, state: stateOf, compactGate, titleLoading, unread, activeId, onOpen, onNew, onRemove, onNewWorktree, onRemoveWorktree, onWarmWorktree, removing, onCleanUp, onEditProject, onProjectSettings, onOpenProject, renaming, renamingFromMenu, onAction, onRenamed, search, reveal: revealSeq, openTabs, onWorkers, onCopy, onArchiveIdle, assistantCwd, onNewAssistant, inWorkspace, onEditWorkspace }: Props = $props();
+  let { list, projects, worktrees, origins, sideOrder, engines, state: stateOf, compactGate, titleLoading, unread, activeId, onOpen, onNew, onRemove, onNewWorktree, onRemoveWorktree, onWarmWorktree, removing, onCleanUp, onEditProject, onProjectSettings, onOpenProject, renaming, renamingFromMenu, onAction, onRenamed, search, reveal: revealSeq, openTabs, onWorkers, onCopy, onArchiveIdle, assistantCwd, onNewAssistant, inWorkspace, onEditWorkspace, onShowAll }: Props = $props();
 
   const emptyId = $props.id();
   const loc = locale();
@@ -218,7 +219,10 @@
     if (focusId) listEl?.querySelector<HTMLElement>(`[data-session-id="${CSS.escape(focusId)}"]`)?.focus();
     focusId = undefined;
   });
-  const nested = $derived(nestWorkers(list, archived));
+  // In a Workspace a worker is not hidden with a coordinator of another project.
+  const shownCwds = $derived(inWorkspace ? new Set(projects.flatMap((p) => [p, ...(worktrees?.[p] ?? []).map((w) => w.path)])) : undefined);
+  const shownRow = $derived(shownCwds && ((s: SessionListItem) => !!s.assistant || shownCwds.has(projectCwd(s.cwd))));
+  const nested = $derived(nestWorkers(list, archived, shownRow));
   // The pinned Assistant group: its sessions (newest first, same archived view as the projects); a text search narrows them by title, a tag search hides them.
   const ASSISTANT_KEY = "assistant";
   const assistantSessions = $derived.by(() => {
@@ -378,7 +382,7 @@
   const activeKeys = $derived.by(() => {
     if (!activeSession) return undefined;
     const a = activeSession.archived;
-    const nv = nestWorkers(list, a);
+    const nv = nestWorkers(list, a, shownRow);
     return revealKeys(activeSession.id, groupByCwd(nv.top, "", projects, a, worktrees, nv.workers, merge), nv.workers, a);
   });
   const revealActive = (focus: boolean, ring = false) => {
@@ -619,7 +623,7 @@
     {@render header()}
     <p class="px-1.5 text-muted-foreground text-sm">{inWorkspace ? t("workspace.empty", { name: inWorkspace }) : t("sidebar.noProjects")}</p>
     {#if inWorkspace}
-      <Button variant="secondary" size="sm" class="mx-1.5 self-start max-md:h-11" onclick={onEditWorkspace} data-testid="empty-edit-workspace">{t("workspace.choose")}</Button>
+      <Button variant="secondary" size="sm" class="mx-1.5 self-start max-md:h-11" disabled={!onEditWorkspace} onclick={onEditWorkspace} data-testid="empty-edit-workspace">{t("workspace.choose")}</Button>
     {/if}
     <Button variant="secondary" size="sm" class="mx-1.5 self-start max-md:h-11" onclick={onOpenProject} data-testid="empty-open-project">
       <FolderPlusIcon /> {t("sidebar.addProject")}
@@ -661,8 +665,11 @@
       {/if}
       {#if !groups.length}
         <p class="px-1.5 text-muted-foreground text-sm">
-          {#if searching}{emptySearch(query, archived, projects)}{:else if archived}{t("sidebar.noArchived")}{:else if filtering}{t("sidebar.noAttentionShowAll")}{:else}{t("sidebar.allArchived")}{/if}
+          {#if searching}{emptySearch(query, archived, projects)}{#if inWorkspace}{" "}{t("workspace.searched", { name: inWorkspace })}{/if}{:else if archived}{t("sidebar.noArchived")}{:else if filtering}{t("sidebar.noAttentionShowAll")}{:else}{t("sidebar.allArchived")}{/if}
         </p>
+        {#if searching && inWorkspace}
+          <Button variant="secondary" size="sm" class="mx-1.5 self-start max-md:h-11" onclick={onShowAll} data-testid="search-show-all">{t("workspace.showAll")}</Button>
+        {/if}
       {/if}
       {#each groups as g (groupKey(g))}
         {@const open = isOpen(groupKey(g))}

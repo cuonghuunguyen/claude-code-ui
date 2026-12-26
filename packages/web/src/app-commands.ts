@@ -16,7 +16,8 @@ export type CommandContext = {
     items: { id: string; name: string; icon?: string }[];
     current: string;
     switchTo: (id: string) => void;
-    create: () => void;
+    /** None before the daemon's list arrived. */
+    create?: () => void;
     /** None on All. */
     edit?: () => void;
   };
@@ -209,7 +210,7 @@ export function appCommands(c: CommandContext): PaletteItem[] {
         t("app.cmd.workspaceChoose"),
         c.workspaces.items.map((w) => ({ id: `workspace:${w.id}`, ...grp("shortcut.prefix.workspace.switch"), title: w.icon ? `${w.icon} ${w.name}` : w.name, checked: w.id === c.workspaces!.current, run: () => c.workspaces!.switchTo(w.id) })),
       ),
-    c.workspaces && cmd("workspace.new", `${t("shortcut.workspace.new")}…`, c.workspaces.create),
+    c.workspaces?.create && cmd("workspace.new", `${t("shortcut.workspace.new")}…`, c.workspaces.create),
     c.workspaces?.edit && cmd("workspace.edit", `${t("shortcut.workspace.edit")}…`, c.workspaces.edit),
     c.newWorktree && cmd("worktree.new", t("app.cmd.worktreeNew"), c.newWorktree),
     c.cleanUp && cmd("cleanup.open", t("app.cmd.cleanupOpen"), c.cleanUp),
