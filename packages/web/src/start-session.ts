@@ -2,17 +2,19 @@ import type { CreateResult, SessionInfo, SetModelResult } from "@claude-ui/proto
 import type { connect } from "./client.ts";
 import { FIRST_SEND_TIMEOUT_MS, maybeTaken, type FirstSendMarks } from "./first-send.ts";
 import type { FirstMessage, StartOptions } from "./new-session.ts";
-import { draftToken } from "./upload-owner.ts";
+import { withoutPasteIds } from "./pasted-text.ts";
+import { newDraftToken } from "./upload-owner.ts";
 
 type Client = ReturnType<typeof connect>;
 
-/** The first send in progress or failed: the session made (reused by the retry), its `once` key and whether the daemon may have taken the message. */
-export type FirstSendState = { current?: SessionInfo; once?: string; sent?: boolean };
+/** The first send in progress or failed: the session made (reused by the retry), the `once` key of `first` in `cwd` and whether the daemon may have taken it. */
+export type FirstSendState = { current?: SessionInfo; once?: string; cwd?: string; first?: FirstMessage; sent?: boolean };
 
 /**
- * Creates the session (or reuses `created`: one in `cwd` whose first prompt failed), applies mode and effort, sends the first prompt
- * or runs the first bash mode command. Rejects when it was not taken; `created` then keeps the session for the retry.
- * Every request has the first-send timeout. The prompt or command carries one `once` key per session: a retry after a lost reply is not run twice.
+ * Creates the session with its first prompt or bash mode command in one request (`session.create.first`). To a reused `created` session
+ * (one in `cwd` whose first message failed), or after a daemon that ignored `first`: applies mode and effort, then sends it.
+ * Rejects when it was not taken; `created` then keeps the session for the retry.
+ * Every request has the first-send timeout. One `once` key per message and folder: a retry after a lost reply is not run twice.
  */
 export async function startSession(
   request: Client["request"],
@@ -27,13 +29,39 @@ export async function startSession(
 ): Promise<SessionInfo> {
   const reused = created.current?.cwd === cwd;
   const timeoutMs = FIRST_SEND_TIMEOUT_MS;
-  let session = reused
-    ? created.current!
-    : (await request<CreateResult>({ type: "session.create", cwd, model, ...(engine && { engine }), ...(effort !== undefined && { effort }), ...(draft && { draft }) }, { timeoutMs, onSent: () => marks?.mark("firstSend.sent") })).session;
-  if (!reused && draft) onDraftClaimed();
+  // Not draftToken(): a duplicated browser tab holds the same one, and its other message would count as a repeat.
+  // The same message as before (as the user sees it) keeps its key and goes with its exact text.
+  const look = (m?: FirstMessage) => JSON.stringify(m, (k, v) => (k === "text" ? withoutPasteIds(v) : v));
+  if (created.once && created.cwd === cwd && look(created.first) === look(first)) first = created.first!;
+  else Object.assign(created, { once: newDraftToken(), cwd, first });
+  const once = created.once!;
+  const taken = () => {
+    marks?.mark("firstSend.taken");
+    created.current = created.once = created.cwd = created.first = created.sent = undefined;
+  };
+  const sending = async <T>(p: Promise<T>) => {
+    try {
+      return await p;
+    } catch (e) {
+      if (maybeTaken(e)) created.sent = true;
+      throw e;
+    }
+  };
+  // A session kept for another folder is not this message's: a lost reply must not open it.
+  if (!reused) created.current = undefined;
+  const made = reused
+    ? undefined
+    : await sending(request<CreateResult>({ type: "session.create", cwd, model, ...(engine && { engine }), ...(effort !== undefined && { effort }), ...(draft && { draft }), first: { ...first, once, permissionMode: mode, ...(agent && { agent }) } }, { timeoutMs, onSent: () => marks?.mark("firstSend.sent") }));
+  let session = made ? made.session : created.current!;
+  if (made && draft) onDraftClaimed();
   created.current = session;
   onInfo(session);
   marks?.mark("firstSend.info");
+  if (made?.first) {
+    if ("error" in made.first) throw Object.assign(new Error(made.first.error.message), { code: made.first.error.code });
+    taken();
+    return session;
+  }
   // Before the first prompt, mode and effort become the query's start options; on failure the prompt is not sent.
   // The model is compared after any create: a repeated create (lost reply) returns the session as it was made.
   for (const msg of [
@@ -47,19 +75,14 @@ export async function startSession(
       onInfo(session);
     }
   // A command starts the query too (Session.bash), so mode and effort are set before it as well.
-  const once = (created.once ??= draftToken());
-  try {
-    await request(
+  await sending(
+    request(
       "command" in first
         ? { type: "session.bash", sessionId: session.id, command: first.command, once }
         : { type: "session.prompt", sessionId: session.id, text: first.text, images: first.images, once },
       { timeoutMs },
-    );
-  } catch (e) {
-    if (maybeTaken(e)) created.sent = true;
-    throw e;
-  }
-  marks?.mark("firstSend.taken");
-  created.current = created.once = created.sent = undefined;
+    ),
+  );
+  taken();
   return session;
 }

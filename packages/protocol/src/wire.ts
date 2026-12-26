@@ -175,8 +175,11 @@ export type ClientMessage = { reqId: string; side?: string } & (
   /**
    * `permissionMode` / `effort`: the new session's own settings instead of the Engine's start mode (a Hub starting a worker on this Side, docs/spec.md "Orchestration"). From a browser, `effort` is the effort the client sets next (session.setEffort), not applied here: recorded with Engine and model as the Project's last choice (Settings `projects.lastUsed`).
    * `worker`: the session is a worker of the Hub's coordinator (a Side link is written before the reply); errors `bad_request` (name, mode), `orchestration_off`.
-   * `draft`: the new-session tab's upload token (fs.upload `draft`); the session gets the id, and with it the folder, of those uploads; one claim per token. A `draft` already used by a loaded session of the same `cwd` and Engine returns that session and creates none (a retry after a lost reply). */
-  | { type: "session.create"; cwd: string; model?: string; draft?: string; engine?: Engine; permissionMode?: PermissionMode; effort?: Effort; worker?: CreateWorker }
+   * `draft`: the new-session tab's upload token (fs.upload `draft`); the session gets the id, and with it the folder, of those uploads; one claim per token. A `draft` already used by a loaded session of the same `cwd` and Engine returns that session and creates none (a retry after a lost reply).
+   * `first`: the first message and its start settings; the daemon applies them and sends it before the reply (see FirstSend, CreateResult). Not with `worker`. An older daemon ignores the field. */
+  | { type: "session.create"; cwd: string; model?: string; draft?: string; engine?: Engine; permissionMode?: PermissionMode; effort?: Effort; worker?: CreateWorker; first?: FirstSend }
+  /** The session of `session.create` with `cwd` whose `first.once` is `once`: waits while it runs, never creates or restores. For a create whose reply was lost. Reply FirstSendResult. */
+  | { type: "session.firstSend"; cwd: string; once: string }
   /** Binary and version of OpenCode, never starts its server. Reply OpenCodeStatus. */
   | { type: "opencode.status" }
   /** Binary and version of Codex, never starts its app-server (runs `codex --version`). Reply CodexStatus. Refused (`unknown_type`) by a daemon without the Codex engine. */
@@ -282,6 +285,8 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "session.list"; since?: string }
   /** Every session ID this daemon has (live, or a transcript inside its roots), added project or not; the hub's lookup of an unlisted ID (GH-328), which names no ID. Reply SessionIdsResult. */
   | { type: "session.ids" }
+  /** Hub to Side only: a session as text for the Assistant's `session_read` and `usage` (docs/spec.md "Assistant: observe"); the Hub checked the access. An Assistant session or an Aside is `unknown_session`. Reply SessionReadResult. */
+  | { type: "session.read"; sessionId: string; mode?: "tail" | "summary" | "usage"; lastN?: number; part?: string; offset?: number }
   /** Adds a directory inside the roots to the known projects (kept across daemon restarts). */
   | { type: "project.open"; cwd: string }
   /** Removes a project from the list; files and transcripts stay. */
@@ -492,6 +497,8 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "git.blame"; cwd: string; path: string; exact?: true }
   /** Changes tab git modes (docs/spec.md "Layout"): the working tree (staged, unstaged, untracked) against HEAD (`base: "head"`) or against the merge base of HEAD and `ref` (`base: "branch"`; full ref under refs/heads or refs/remotes; omitted: the default branch). Reply GitDiffResult. */
   | { type: "git.diff"; cwd: string; base: "head" | "branch" | "commit"; ref?: string; exact?: true; fresh?: true }
+  /** Hub to Side only: the Assistant's `git_status` / `git_diff` of a Side's folder. `within`: the Project or worktree folder the Hub checked, `cwd` must be inside it (`bad_request`); `denied`: folders of Projects without access the Hub knows, `granted`: the Projects with access. One of `denied`, or a stored Project of the Side that is not in `granted`, in the same repository: `no_access`. Reply GitReadResult. */
+  | { type: "git.read"; cwd: string; what: "status" | "diff"; within: string; denied: string[]; granted: string[]; file?: string; staged?: boolean }
   /** Graph tab Fetch: `git fetch --all` in `cwd`'s repository (docs/spec.md "Layout", Graph tab). Reply GitRemoteResult; `remote` null outside a git work tree. */
   | { type: "git.fetch"; cwd: string; exact?: true; /** Fetch only the default branch's remote with `--prune` (Clean up). */ defaultRemote?: boolean }
   /** Branch menu data (docs/spec.md "Layout", Graph tab): where push/pull go and the exact git argv of each; `ref` a full refs/heads/ name. Reply GitBranchResult. */
@@ -771,7 +778,12 @@ export type SessionsSearchResult = { scannedFiles: number; scannedBytes: number;
 export const MIN_SEARCH_CHARS = 2;
 export const MAX_SEARCH_CHARS = 200;
 
-export type CreateResult = { session: SessionInfo };
+/** `first`: the outcome of `session.create.first` (`error`: the session exists, its first message was not sent). Absent: no `first` in the request, or an older daemon that ignored it. */
+export type CreateResult = { session: SessionInfo; first?: { taken: true } | { error: { code: string; message: string } } };
+/** The first message of a new session with its start settings, sent with `session.create`. `once`: names this message; a repeat with the same `cwd` gets the first outcome. `permissionMode`: the message is sent only in this mode. */
+export type FirstSend = { once: string; permissionMode: PermissionMode; agent?: string } & ({ text: string; images: string[] } | { command: string });
+/** `session.firstSend`: the session whose first message with this key was taken; absent: none. */
+export type FirstSendResult = { session?: SessionInfo };
 /** `from`: the Aside question's user_text part id: the popup subscribes from it (only the Aside's own messages). */
 /** Reply of `session.prompt`: `local` = the Engine ran the text as one of its own commands and echoes nothing. */
 /** `draft`: the prompt `/undo` took back (its shown text and image URLs); only the client that sent `/undo` gets it. */
@@ -848,6 +860,14 @@ export const TOKEN_PROTOCOL_PREFIX = "token.";
 
 /** Reply to `session.ids`. */
 export type SessionIdsResult = { ids: string[] };
+/** Reply to `session.read`: tail, one reply part, summary or usage. */
+export type SessionReadResult =
+  | { sessionId: string; state: SessionState; entries: string[] }
+  | { sessionId: string; state: SessionState; part: string; text: string; offset: number; total: number; nextOffset?: number }
+  | { state: SessionState; firstPrompt: string; lastResult: string; todos: { content: string; status: string }[]; turns: number; costUsd: number }
+  | { turns: number; costUsd: number; inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheCreationTokens: number };
+/** Reply to `git.read`; `read` null outside a git work tree. */
+export type GitReadResult = { read: { branch: string; ahead: number; behind: number; files: { path: string; status: string }[]; truncated?: true } | { diff: string; truncated?: true } | null };
 
 /**
  * `projects`: added project cwds only (project.open, a created session, a deep link), newest activity first.

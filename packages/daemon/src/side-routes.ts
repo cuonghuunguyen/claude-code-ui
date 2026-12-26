@@ -39,6 +39,7 @@ const NAMED: Route = { by: "named" };
 
 export const ROUTES: { readonly [T in ClientMessage["type"]]: Route } = {
   "session.create": PATH,
+  "session.firstSend": PATH,
   "opencode.status": HUB,
   "opencode.restart": HUB,
   "opencode.providers": HUB,
@@ -82,6 +83,9 @@ export const ROUTES: { readonly [T in ClientMessage["type"]]: Route } = {
   "models.list": PATH,
   "session.list": FAN_OUT,
   "session.ids": HUB,
+  // Hub to Side only: the Assistant reads a Side, the Hub checks the access first.
+  "session.read": HUB,
+  "git.read": HUB,
   "project.open": PATH,
   "project.remove": PATH,
   "project.create": PATH,

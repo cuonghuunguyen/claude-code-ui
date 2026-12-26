@@ -1339,8 +1339,10 @@ export function createSides(opts: {
       return new Promise((resolve) => {
         let timer: NodeJS.Timeout | undefined;
         let conn: Conn | undefined;
+        const abort = () => done(fail("aborted", "aborted"));
         const done = (m: ServerMessage) => {
           clearTimeout(timer);
+          signal?.removeEventListener("abort", abort);
           conn?.close();
           resolve(m);
         };
@@ -1351,10 +1353,10 @@ export function createSides(opts: {
         });
         if (!conn) return resolve(fail("side_not_ready", `${label} is not running`));
         timer = setTimeout(() => done(fail("side_timeout", `${label} did not answer in ${timeoutMs} ms`)), timeoutMs);
+        // An aborted caller closes the connection (the Side stops its scan). Listened before the send: an answer may arrive inside it.
+        signal?.addEventListener("abort", abort, { once: true });
         conn.send({ ...msg, reqId } as ClientMessage);
-        // An aborted caller closes the connection (the Side stops its scan).
-        if (signal?.aborted) done(fail("aborted", "aborted"));
-        else signal?.addEventListener("abort", () => done(fail("aborted", "aborted")), { once: true });
+        if (signal?.aborted) abort();
       });
     },
     learn,

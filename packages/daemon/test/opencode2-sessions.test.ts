@@ -982,6 +982,8 @@ describe("OpenCode 2 sessions: rename, archive, delete and Aside", { timeout: TE
     const writes = d.log().filter((l) => l.type === "request" && l.path.startsWith(`/api/session/${session.id}`) && (l.method === "PATCH" ? !!l.body.permissions : l.path.endsWith("/prompt")));
     expect(writes.map((l) => l.method)).toEqual(["PATCH", "POST"]);
     expect(writes[0]!.body.permissions).toEqual([...modeRules("default"), ...BUILD, ...MCP, { action: "edit", resource: "*", effect: "deny" }]);
+    // An open Aside is not listed (GH-1352).
+    expect((await d.ok({ type: "session.list" })).sessions.map((s: any) => s.id)).toEqual(["ses_own"]);
     await d.ok({ type: "aside.close", sessionId: session.id });
     await until(() => d.requests("DELETE", `/api/session/${session.id}`).length > 0);
     expect((await d.ok({ type: "session.list" })).sessions.map((s: any) => s.id)).toEqual(["ses_own"]);

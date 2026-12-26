@@ -143,6 +143,20 @@ describe("OpenCode prompting", { timeout: TEST_MS }, () => {
     expect(await d.ok({ type: "plugins.reload", cwd: d.project })).toEqual({ reloaded: 0, failed: [], errorCount: 0 });
   });
 
+  it("session.create with a first message sets agent and mode before the prompt; the start mode `config` is accepted", async () => {
+    const d = await boot({ script: ["text", "text"] });
+    const create = (once: string, extra: object) => d.ok({ type: "session.create", cwd: d.project, engine: "opencode", first: { once, text: "hello", images: [], ...extra } });
+    const made = await create("oc1", { permissionMode: "acceptEdits", agent: "docs" });
+    expect(made).toMatchObject({ first: { taken: true }, session: { permissionMode: "acceptEdits", agent: "docs" } });
+    const path = `/session/${made.session.id}`;
+    await until(() => d.requests("POST", `${path}/prompt_async`).length === 1);
+    expect(d.requests("POST", `${path}/prompt_async`)[0]!.body.agent).toBe("docs");
+    const order = d.log().filter((l) => l.type === "request" && ((l.method === "PATCH" && l.path === path) || l.path === `${path}/prompt_async`)).map((l) => l.method);
+    expect(order[0]).toBe("PATCH");
+    expect(order.at(-1)).toBe("POST");
+    expect(await create("oc2", { permissionMode: "config" })).toMatchObject({ first: { taken: true }, session: { permissionMode: "config" } });
+  }, TEST_MS);
+
   it("a prompt streams reasoning and text, ends with a turn result and sends the message id, agent, text and image", async () => {
     const d = await boot({ script: ["text"] });
     const s = await d.open();
@@ -1354,6 +1368,8 @@ describe("OpenCode Aside and session management", { timeout: TEST_MS }, () => {
     expect(block).toContainEqual({ permission: "edit", pattern: "*", action: "deny" });
     expect(d.requests("PATCH", `/session/${session.id}`).findIndex((r) => r.body.permission)).toBeGreaterThan(-1);
     expect(link(d, session.id)).toMatchObject({ ownerId: "ses_own", readOnly: true });
+    // An open Aside is not listed (GH-1352).
+    expect((await d.ok({ type: "session.list" })).sessions.map((s: any) => s.id)).toEqual(["ses_own"]);
     await d.ok({ type: "aside.close", sessionId: session.id });
     // Not awaited by the daemon call above: wait for the request to arrive.
     await until(() => d.requests("DELETE", `/session/${session.id}`).length > 0);
