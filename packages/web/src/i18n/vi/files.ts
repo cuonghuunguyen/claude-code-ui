@@ -212,7 +212,7 @@ export default {
   "files.changes.generateWith": "Tạo nội dung commit bằng {engine}",
   "files.changes.generateNoModel": "Chọn model OpenCode để tạo nội dung commit.",
   "files.changes.generateOpenSettings": "Mở cài đặt",
-  "files.changes.generatedWithOpenCode": "Đã tạo bằng OpenCode",
+  "files.changes.generatedWith": "Đã tạo bằng {engine}",
   "files.changes.checkAll": "Chọn tất cả tệp",
   "files.changes.checkFolder": "Đưa mọi file trong {path} vào commit",
   "files.changes.checkFile": "Đưa {path} vào commit",

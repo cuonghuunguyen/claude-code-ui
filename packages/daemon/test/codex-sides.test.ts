@@ -1,5 +1,6 @@
 // @module-tag user-visible contract
 // Codex on a Side (docs/spec.md "Codex engine", "Sides"): the Side runs its own Codex with its own login; a real Hub and a real Side, each with its own fake.
+import { execFileSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -8,7 +9,7 @@ import { PassThrough } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
 import { createSides, runSide, wslSide, type SideProcess } from "../src/sides.ts";
 import { codexPluginLimits } from "../src/codex-plugins.ts";
-import { boot, script, until } from "./codex-boot.ts";
+import { boot, script, until, type Line } from "./codex-boot.ts";
 
 const SIDE = "wsl:Ubuntu";
 type Daemon = Awaited<ReturnType<typeof boot>>;
@@ -146,6 +147,63 @@ describe.skipIf(process.platform === "win32")("Codex on a Side", () => {
       codexPluginLimits.slowMs = slowMs;
       sides.close();
       rmSync(root, { recursive: true });
+    }
+  });
+
+  /** The Hub chose Codex with a model for commit messages, and a changed file is on the Side. */
+  async function committing(...args: Parameters<typeof pair>) {
+    const p = await pair(...args);
+    execFileSync("git", ["init", "-q", "-b", "main"], { cwd: p.side.project });
+    writeFileSync(join(p.side.project, "a.txt"), "changed line\n");
+    const git = { commitMessageEngine: "codex", commitMessageCodexModel: "mock-code" };
+    expect(await p.hub.request({ type: "settings.set", patch: { codex: { enabled: true }, git } })).toMatchObject({ type: "reply" });
+    await until(() => p.side.appSettings.get().codex.enabled && p.side.appSettings.get().git.commitMessageCodexModel === "mock-code");
+    return { ...p, generate: () => p.hub.request({ type: "git.commitMessage", cwd: p.side.project, project: p.side.project, side: SIDE, paths: ["a.txt"] }) };
+  }
+  const says: Line = { notify: true, method: "item/completed", params: { item: { type: "agentMessage", id: "m", text: "feat: from the Side", phase: "final_answer" } } };
+
+  it("the Side's own Codex writes a commit message there, on the model of the Hub's settings, then on the one of the Project", async () => {
+    const one = script([says]);
+    const { side, sides, hub, generate } = await committing({}, { script: `${one},${one}` });
+    try {
+      expect(await generate()).toMatchObject({ type: "reply", result: { message: "feat: from the Side", engine: "codex" } });
+      await hub.request({ type: "settings.set", patch: { projects: { overrides: { [SIDE]: { [side.project]: { commitMessage: { codexModel: "gateway-model" } } } } } } });
+      await until(() => !!side.appSettings.get().projects.overrides.local?.[side.project]?.commitMessage);
+      expect(await generate()).toMatchObject({ type: "reply" });
+      expect(side.sent("thread/start").map((p) => p.model)).toEqual(["mock-code", "gateway-model"]);
+      expect(hub.log(), "the Hub's Codex").toEqual([]);
+    } finally {
+      sides.close();
+    }
+  });
+
+  it("a commit message that the Side's Codex cannot write fails with the name of the Side; no other engine or machine writes it", async () => {
+    const { side, sides, hub, generate } = await committing({ FAKE_CODEX_PROVIDER: "openai", FAKE_CODEX_ACCOUNT: JSON.stringify({ account: null, requiresOpenaiAuth: true }) }, { script: script([says]) });
+    try {
+      expect(await generate()).toMatchObject({ type: "error", code: "codex_failed", message: expect.stringMatching(/^WSL: Ubuntu: Codex is not signed in/) });
+      side.appSettings.set({ codex: { enabled: false } });
+      expect(await generate()).toMatchObject({ type: "error", code: "engine_off", message: expect.stringMatching(/^WSL: Ubuntu: Codex is turned off/) });
+      expect(side.sent("turn/start")).toEqual([]);
+      expect(hub.log(), "the Hub's Codex").toEqual([]);
+    } finally {
+      sides.close();
+    }
+  });
+
+  it("the Hub's Codex off does not cut a commit message on the Side; the Side goes off when it is stopped", async () => {
+    const { side, sides, hub, generate } = await committing({}, { script: script([], { open: true }) });
+    try {
+      const pending = generate();
+      await until(() => side.sent("turn/start").length === 1);
+      expect(await hub.request({ type: "settings.set", patch: { codex: { enabled: false }, chat: { visualize: false } } })).toMatchObject({ type: "reply" });
+      await until(() => !side.appSettings.get().chat.visualize);
+      expect(side.appSettings.get().codex.enabled).toBe(true);
+      expect(side.sent("turn/interrupt")).toEqual([]);
+      await hub.request({ type: "git.commitMessageCancel", cwd: side.project, side: SIDE });
+      expect(await pending).toMatchObject({ type: "error", code: "cancelled" });
+      await until(() => !side.appSettings.get().codex.enabled);
+    } finally {
+      sides.close();
     }
   });
 });

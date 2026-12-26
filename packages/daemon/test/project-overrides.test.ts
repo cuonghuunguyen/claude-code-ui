@@ -80,10 +80,10 @@ describe("readers", () => {
   });
 
   it("commit message generator: Project fields replace the global ones, a Worktree uses its main checkout, a blank model is haiku", () => {
-    const s = parseSettings({ git: { commitMessageEngine: "claude", commitMessageModel: "sonnet", commitMessageOpenCodeModel: "a/b" }, projects: { overrides: { local: { "/a": { commitMessage: { engine: "opencode" } }, "/b": { commitMessage: { model: "opus", openCodeModel: "c/d" } } } } } });
-    expect(commitMessageSettings(s, "/a")).toEqual({ engine: "opencode", model: "sonnet", openCodeModel: "a/b" });
-    expect(commitMessageSettings(s, "/b")).toEqual({ engine: "claude", model: "opus", openCodeModel: "c/d" });
-    expect(commitMessageSettings(s, "/c")).toEqual({ engine: "claude", model: "sonnet", openCodeModel: "a/b" });
+    const s = parseSettings({ git: { commitMessageEngine: "claude", commitMessageModel: "sonnet", commitMessageOpenCodeModel: "a/b", commitMessageCodexModel: "gpt" }, projects: { overrides: { local: { "/a": { commitMessage: { engine: "opencode" } }, "/b": { commitMessage: { model: "opus", openCodeModel: "c/d", codexModel: "own" } } } } } });
+    expect(commitMessageSettings(s, "/a")).toEqual({ engine: "opencode", model: "sonnet", openCodeModel: "a/b", codexModel: "gpt" });
+    expect(commitMessageSettings(s, "/b")).toEqual({ engine: "claude", model: "opus", openCodeModel: "c/d", codexModel: "own" });
+    expect(commitMessageSettings(s, "/c")).toEqual({ engine: "claude", model: "sonnet", openCodeModel: "a/b", codexModel: "gpt" });
     const main = tmp();
     git(main, "init", "-q", "-b", "main");
     git(main, "commit", "-q", "--allow-empty", "-m", "init");
