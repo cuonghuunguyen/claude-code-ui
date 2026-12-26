@@ -2,6 +2,7 @@
 import { createJsonFile } from "./json-file.ts";
 import type { ContinuedLink, Part } from "@claude-ui/protocol";
 import type { ChildRecord } from "./codex-engine.ts";
+import type { ForkLinks } from "./codex-run.ts";
 import type { SessionSettings } from "./session.ts";
 import type { QuestionClaim } from "./coordinator-question.ts";
 
@@ -29,8 +30,12 @@ export type Link = { coordinatorId?: string; name?: string; cwd?: string; port?:
   forkOf?: { sessionId: string; callId: string; prefix: number };
   /** OpenCode inline task (docs/spec.md "Inline tasks"): the OpenCode session that is the inline run of `callId` of session `sessionId`. The list hides it; it is deleted with its parent; its steps show under the call after a reload. */
   inlineOf?: { sessionId: string; callId: string; /** Call ids of the inline session the user denied (OpenCode stores them as aborted). */ denied?: string[] };
+  /** The upload folder of a session whose Engine chooses the id (OpenCode, Codex): the one of the files attached before it was created. Absent: the folder named like the session. */
+  uploads?: string;
   /** Codex: the subagent threads this session started (codex-engine.ts). One that is missing here is of another Codex. */
   codexSubagents?: Record<string, ChildRecord>;
+  /** Codex: the threads of this session's Fork runs (codex-run.ts), deleted with it. A thread attached to it that is missing here is of another Codex. */
+  codexForks?: ForkLinks;
   /** Quick compact into a new session while a background task runs: archive this source session when its last background task ends (compact-archive.ts). Cleared by an archive op or a user prompt. */
   archiveWhenIdle?: true;
   /** GH-574: worker_start / worker_keep_open keepOpen: no auto-close after a turn. */
@@ -68,13 +73,17 @@ export function createSessionSettings({ file, max = MAX_SETTINGS, now = Date.now
   // Insertion order = last change order: the oldest entries go first past `max`.
   const store = createJsonFile<Stored>(file, (raw) => (raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Stored) : {}), "session settings");
   const remove = (ids: string[]) => store.change((d) => ids.forEach((id) => delete d[id]));
-  /** Puts `entry` last (most recently changed) and drops the oldest entries past `max`; an entry with open detached questions stays (GH-1077: its answer must still be claimable and restorable). */
+  /**
+   * An entry that holds what nothing else knows; it goes with its session. Open detached questions (GH-1077: the answer must still be claimable and restorable); Codex: the proof that a
+   * subagent or a Fork run was made here, which a delete and a stricter mode need; an Aside that is not kept (its owner deletes it) or is read-only.
+   */
+  const needed = (e: Entry) => !!e.questions?.length || [e.codexForks, e.codexSubagents].some((r) => Object.keys(r ?? {}).length > 0) || !!e.ownerId || !!e.readOnly;
+  /** Puts `entry` last (most recently changed) and drops the oldest entries past `max`; those that are `needed` stay and do not count. */
   const touch = (d: Stored, id: string, entry: Entry) => {
     delete d[id];
     d[id] = entry;
-    const ids = Object.keys(d);
-    const over = ids.length - max;
-    if (over > 0) for (const old of ids.filter((k) => !d[k]!.questions?.length).slice(0, over)) delete d[old];
+    const ids = Object.keys(d).filter((k) => !needed(d[k]!));
+    for (const old of ids.slice(0, Math.max(0, ids.length - max))) delete d[old];
   };
   return {
     get: (id: string): Entry | undefined => store.get()[id],

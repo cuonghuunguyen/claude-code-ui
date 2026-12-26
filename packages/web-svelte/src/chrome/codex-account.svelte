@@ -15,12 +15,14 @@
 
   type Props = {
     request: <T>(m: Request) => Promise<T>;
+    /** What the status line above says. */
+    running: boolean;
     /** The daemon's last push: also a change made by another page. */
     pushed?: CodexAccountResult;
-    /** Codex started or ended. */
+    /** The status line may be old. */
     onChanged?: () => void;
   };
-  let { request, pushed, onChanged }: Props = $props();
+  let { request, running, pushed, onChanged }: Props = $props();
 
   type Method = "browser" | "device" | "apiKey";
   /** The browser sign-in calls back to the machine of Codex. */
@@ -78,12 +80,10 @@
 
   function take(next: CodexAccount | undefined) {
     if (!next) return;
-    const was = account?.state;
     account = next;
     error = undefined;
     // Signed in on another page after a failure here.
     if (next.state !== "signedOut" && next.state !== "stopped") failure = undefined;
-    if (was && (was === "stopped") !== (next.state === "stopped")) onChanged?.();
   }
   const ended = (why?: string) => ((waiting = undefined), (failure = why && !signedIn ? t("settings.codex.account.failed", { error: why }) : undefined));
 
@@ -107,6 +107,11 @@
       .finally(() => ((loading = false), void refocus("account-show")));
   };
   void load();
+  // This block and the status line are asked for at different moments, and Codex can start or end in between: then both are asked again.
+  const stopped = $derived(account && account.state === "stopped");
+  $effect(() => {
+    if (stopped !== undefined && stopped === running) untrack(() => (void load(), onChanged?.()));
+  });
   $effect(() => {
     const r = pushed;
     if (r) untrack(() => apply(r));

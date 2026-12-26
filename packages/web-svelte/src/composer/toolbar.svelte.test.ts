@@ -196,3 +196,29 @@ it("a slash command opens a chooser once: one that mounts again later does not o
 function key(el: Element, k: string) {
   el.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true }));
 }
+
+it.each([[1440, 3], [1440, 9], [390, 3]])("a choice the session does not take leaves each chooser at its value (width %d, %d models)", async (width, n) => {
+  const back = phone(width < 640);
+  try {
+    const on = { onModel: vi.fn(), onMode: vi.fn(), onEffort: vi.fn(), onAgent: vi.fn() };
+    const models = Array.from({ length: n }, (_, i) => ({ value: `m${i}`, displayName: `Model ${i}`, description: "", supportsEffort: true, supportedEffortLevels: ["low", "high"] }));
+    const q = render({ caps: { ...OPENCODE, effort: true }, models, model: "m0", effort: "high", ...on });
+    if (width < 640) (q("session-settings")!.click(), await tick());
+    const ids = ["mode-select", "agent-select", "session-model", "effort-select"];
+    const shown = () => ids.map((id) => text(q(id)!));
+    const before = shown();
+    for (const id of ids) {
+      // Twice: the second pick of the same row is a choice again.
+      for (let i = 0; i < 2; i++) {
+        q(id)!.click();
+        await vi.waitFor(() => expect(options().length).toBeGreaterThan(1));
+        await pick(options().find((o) => o.getAttribute("aria-selected") !== "true")!);
+        await vi.waitFor(() => expect(options()).toEqual([]));
+      }
+      expect(shown()).toEqual(before);
+    }
+    expect(Object.entries(on).map(([k, f]) => [k, f.mock.calls.length])).toEqual(Object.keys(on).map((k) => [k, 2]));
+  } finally {
+    back();
+  }
+});

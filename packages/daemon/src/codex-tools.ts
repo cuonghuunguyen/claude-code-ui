@@ -11,6 +11,7 @@ import type { CodexServer } from "./codex-server.ts";
 import { toolVerdict, type ToolClass } from "./codex-modes.ts";
 import { DAEMON_SERVER, STOPPED_CALL } from "./daemon-mcp.ts";
 import { isAside } from "./aside.ts";
+import { visualizeSystem } from "./visualize.ts";
 import { mcpKeys } from "./opencode-shared.ts";
 import { READ_TOOLS } from "./orchestration.ts";
 import type { Session, SessionOpts } from "./session.ts";
@@ -20,7 +21,7 @@ type Json = Record<string, any>;
 /** Codex's tool groups and the daemon's server behind each. The key is the name Codex knows: it takes no `-` and reserves `mcp__`. */
 const NAMESPACES = {
   orchestration: { key: "orchestration", description: "Tools of claude-ui to start and drive worker sessions." },
-  claude_ui: { key: DAEMON_SERVER, description: "Tools of claude-ui for the terminals of this project." },
+  claude_ui: { key: DAEMON_SERVER, description: "Tools of claude-ui: the terminals of this project and a fork of this conversation." },
 } as const;
 export type ToolKey = (typeof NAMESPACES)[keyof typeof NAMESPACES]["key"];
 export type ToolServers = Partial<Record<ToolKey, McpServer>>;
@@ -31,6 +32,8 @@ type ToolAnswer = { contentItems: { type: "inputText"; text: string }[]; success
 /** The tools that change nothing beyond the caller's own workers. A tool that is not here is at least `act`. */
 const READ_CLASS = new Set([...READ_TOOLS, ...["terminal_list", "terminal_read"].map((t) => `mcp__${DAEMON_SERVER}__${t}`)]);
 
+/** A group has tools of several settings: a missing one is not told from an unknown one. */
+const OFF = "This tool is turned off or unknown in this session.";
 const answer = (text: string, success = false): ToolAnswer => ({ contentItems: [{ type: "inputText", text }], success });
 /** How long a Stop waits for the calls that work: each says what it did before Codex ends the turn. */
 const SETTLE_MS = 1000;
@@ -57,7 +60,7 @@ async function linked<T>(server: McpServer, use: (client: Client) => Promise<T>)
 }
 
 /**
- * What a `thread/start` in `cwd` gets for the daemon's tools; `{}` while all are off. Codex keeps them with the thread and takes none later. Every
+ * What a `thread/start` in `cwd` gets for the daemon's tools and for inline visualizations; `{}` while all are off. Codex keeps them with the thread and takes none later. Every
  * `thread/start` of a session needs them. The user's own developer instructions go first: ours would replace them.
  */
 export async function toolParams(server: CodexServer, cwd: string, opts: SessionOpts): Promise<{ dynamicTools?: object[]; developerInstructions?: string }> {
@@ -73,9 +76,11 @@ export async function toolParams(server: CodexServer, cwd: string, opts: Session
       instructions.push(client.getInstructions() ?? "");
     });
   }
-  if (!dynamicTools.length) return {};
+  const visualize = visualizeSystem(opts.visualizePlugin?.(), "codex");
+  if (visualize) instructions.push(visualize);
+  if (!instructions.length) return {};
   const { config } = await server.request<{ config?: Json }>("config/read", { cwd });
-  return { dynamicTools, developerInstructions: [config?.developer_instructions, ...instructions].filter(Boolean).join("\n\n") };
+  return { ...(dynamicTools.length && { dynamicTools }), developerInstructions: [config?.developer_instructions, ...instructions].filter(Boolean).join("\n\n") };
 }
 
 type Call = { id: string; key: ToolKey; tool: string; name: string; turn: string | undefined; abort: AbortController; card?: string; /** Set once the tool runs. */ work?: Promise<void>; /** Set once a Stop waits for `work`. */ ending?: Promise<void>; done: (a: ToolAnswer) => void };
@@ -114,8 +119,7 @@ export class ToolCalls {
     const key = keyOf(p.namespace);
     if (!key || typeof p.tool !== "string") return refuse("Unknown tool.");
     const tools = this.keys.has(key) && opts.daemonTools?.tools(session.id, key);
-    if (!tools || tools.length === 0) return refuse("These tools are turned off for this session.");
-    if (!tools.some((t) => t.name === p.tool)) return refuse("Unknown tool.");
+    if (!tools || !tools.some((t) => t.name === p.tool)) return refuse(OFF);
     if (this.o.turnMode(p.turnId) === undefined || this.open.has(id)) return refuse("The turn of this call is over.");
     if (!isObject(p.arguments)) return refuse("Invalid input: the arguments must be an object.");
     const call: Call = {
@@ -219,8 +223,8 @@ export class ToolCalls {
     let a: ToolAnswer;
     try {
       const tool = this.o.opts.daemonTools?.tools(this.o.session.id, call.key)?.find((t) => t.name === call.tool);
-      if (!tool) return call.done(answer("These tools are turned off for this session."));
-      const r = await tool.handler(input, { signal });
+      if (!tool) return call.done(answer(OFF));
+      const r = await tool.handler(input, { signal, _meta: { "claudecode/toolUseId": call.id } });
       a = answer((r.content as Json[]).map((c) => c.text ?? JSON.stringify(c)).join("\n"), !r.isError);
     } catch (err) {
       a = answer((err as Error).message);

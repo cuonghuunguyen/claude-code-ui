@@ -65,6 +65,8 @@
     /** OpenCode subagents the `@` picker lists above files. */
     subagents?: AgentInfo[];
     onAgent?: (agent: string) => void;
+    /** Model, effort, mode and agent cannot be changed now (Shift+Tab too). */
+    settingsDisabled?: boolean;
     agentsFailed?: boolean;
     onRetryAgents?: () => void;
     /** Stores a non-image attachment in the daemon; resolves to its absolute path. */
@@ -115,7 +117,7 @@
     inputRef?: HTMLTextAreaElement | null /* bindable: ref -> $bindable element */;
   }
 
-  let { cwd, commands, models, modelFooter, model, onModel, effort, onEffort, mode, modes, caps, onMode, agent, agentList, subagents, onAgent, agentsFailed, onRetryAgents, onUpload, onPrompt, onColdSetting, onQueue, takeBack, onTaken, onBash, onSearch, insert, onInserted, treeRing, draft, draftKey, pasteTag, state: sendState = "idle", onInterrupt, usage, stats, todos, agents, label, placeholder, autoFocus, disabled, blocked, blockedIcon, queueing, inputRef = $bindable(null), onDialog, extraCommands = [], onAside, onQuickCompact }: Props = $props();
+  let { cwd, commands, models, modelFooter, model, onModel, effort, onEffort, mode, modes, caps, onMode, agent, agentList, subagents, onAgent, settingsDisabled, agentsFailed, onRetryAgents, onUpload, onPrompt, onColdSetting, onQueue, takeBack, onTaken, onBash, onSearch, insert, onInserted, treeRing, draft, draftKey, pasteTag, state: sendState = "idle", onInterrupt, usage, stats, todos, agents, label, placeholder, autoFocus, disabled, blocked, blockedIcon, queueing, inputRef = $bindable(null), onDialog, extraCommands = [], onAside, onQuickCompact }: Props = $props();
 
   /** An error whose message the screen already shows elsewhere (the prompt box adds no line for it). */
   type ShownError = Error & { shown?: boolean };
@@ -542,6 +544,7 @@
     // Claude Code: Shift+Tab cycles the permission mode; an Engine with agents (OpenCode) cycles its agents.
     if (e.key === "Tab" && e.shiftKey) {
       e.preventDefault();
+      if (settingsDisabled) return;
       // Never the permission cycle here, also while the list is unknown or failed: then the agents known so far (the current one, build and plan).
       if (caps?.agents && onAgent) {
         const names = agentList?.length ? agentList.map((a) => a.name) : [...new Set([agent ?? "build", "build", "plan"])];
@@ -737,6 +740,7 @@
       {onpaste}
     ></textarea>
     <PromptToolbar
+      {settingsDisabled}
       openPicker={pickerRequest}
       {models}
       {modelFooter}

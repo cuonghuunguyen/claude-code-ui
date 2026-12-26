@@ -120,6 +120,7 @@
   signalOnly={app.send.signalOnly}
   onAnswer={(requestId, answers, choices) => app.send.answer(requestId, answers, choices)}
   connected={app.conn.connected}
+  off={app.conn.engineOff(id) ? t("app.prompt.blockedOff") : undefined}
   onGitStatus={() => (app.conn.connected ? request<GitStatusResult>({ type: "git.status", cwd: s.cwd }).then((r) => (noteRefs(s.cwd, r.status?.refs), r.status)) : Promise.reject(down()))}
   {...o}
 />

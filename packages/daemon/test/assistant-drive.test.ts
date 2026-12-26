@@ -129,6 +129,17 @@ describe("session_send", () => {
   });
 });
 
+it("each tool that changes a session is refused with the reason while its engine is off; a stop is not", async () => {
+  const { call, sent, owner, calls, deps } = setup({ sessions: target("a", FULL) });
+  Object.assign(owner, { off: () => ({ code: "engine_off", message: "Codex is turned off in Settings › Engines." }) });
+  for (const [tool, args] of Object.entries({ session_send: { text: "go" }, session_command: { command: "/compact" }, session_configure: { mode: "plan" }, session_fork: {}, session_rename: { title: "x" }, session_archive: { archived: true }, session_delete: {} }))
+    await expect(call(tool, { sessionId: "a", ...args }), tool).rejects.toThrow("Codex is turned off in Settings › Engines.");
+  expect(sent).toEqual([]);
+  expect(calls).toEqual({});
+  for (const f of [owner.rename, owner.archive, owner.fork, deps.deleteSessionById]) expect(f).not.toHaveBeenCalled();
+  await call("session_interrupt", { sessionId: "a" });
+});
+
 describe("session_send, regression: the driven session's state", () => {
   it("cancels a scheduled automatic continue, as a user's send does", async () => {
     const { call, calls } = setup({ sessions: target("a", FULL) });

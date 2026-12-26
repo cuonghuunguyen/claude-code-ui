@@ -149,9 +149,11 @@ export function createAlerts(app: App): AlertsSlice {
     // The card as it is now: one that moved on to its session's next request says that request, not the settled one.
     const card = notify.cards.find((c) => c.sessionId === n.card.sessionId && (c.kind === n.card.kind || (!!c.requestId && !!n.card.requestId))) ?? n.card;
     const s = app.conn.list.find((x) => x.id === card.sessionId);
-    const d = describeCard(card, app.conn.views[card.sessionId], s?.cwd ?? "");
+    // Deleted, or hidden with its Engine: nothing is said of it any more.
+    if (!s) return undefined;
+    const d = describeCard(card, app.conn.views[card.sessionId], s.cwd);
     const keys = specOf("notifications.focus");
-    return cardText({ kind: d.kind, title: s?.title ? displayTitle(s.title) : t("app.palette.untitled"), body: d.summary }) + (n.hint && keys ? ` ${t("app.main.notificationsHint", { key: keyText(keys) })}` : "");
+    return cardText({ kind: d.kind, title: s.title ? displayTitle(s.title) : t("app.palette.untitled"), body: d.summary }) + (n.hint && keys ? ` ${t("app.main.notificationsHint", { key: keyText(keys) })}` : "");
   });
   // The note holds for the count it was said with; another count takes over with the plain count text.
   watch(

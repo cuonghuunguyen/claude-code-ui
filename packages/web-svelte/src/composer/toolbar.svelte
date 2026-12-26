@@ -21,6 +21,8 @@
 
   /** Prompt box toolbar (OpenCode prompt input v2): attach, model, effort, permission mode; context meter, send / stop on the right. */
   interface Props {
+    /** The settings of the session (model, effort, mode, agent) cannot be changed now. */
+    settingsDisabled?: boolean;
     models: ModelInfo[];
     /** OpenCode's model list: a footer in the model picker with the link to its providers and, after a failed load, the error with Retry (GH-679). */
     modelFooter?: ModelFooterProps;
@@ -65,7 +67,7 @@
     openPicker?: { which: "models" | "variants" | "agents"; seq: number };
   }
 
-  let { models: modelList, modelFooter, caps, model, onModel, effort: effortProp, onEffort, mode, modes, onMode, agent, agentList, onAgent, agentsFailed, onRetryAgents, onAttach, agents, usage, stats, state: sendState, hasInput, onSend, onQueue, sendMode, shell, onStop, onFocusLost, openPicker }: Props = $props();
+  let { settingsDisabled, models: modelList, modelFooter, caps, model, onModel, effort: effortProp, onEffort, mode, modes, onMode, agent, agentList, onAgent, agentsFailed, onRetryAgents, onAttach, agents, usage, stats, state: sendState, hasInput, onSend, onQueue, sendMode, shell, onStop, onFocusLost, openPicker }: Props = $props();
 
   let file: HTMLInputElement | null = $state(null);
   const phone = phoneRune();
@@ -137,12 +139,13 @@
         {onRetryAgents}
         modelFooter={modelFooter ? footer : undefined}
         openSeq={openPicker?.seq}
+        disabled={settingsDisabled}
       />
     {:else}
-      {#if showAgents}<AgentPicker agent={agent ?? DEFAULT_AGENT} agents={agentList ?? []} onAgent={onAgent!} onRetry={agentsFailed ? onRetryAgents : undefined} openSeq={openPicker?.which === "agents" ? openPicker.seq : undefined} />{/if}
-      <ModePicker {mode} {modes} {onMode} cycles={!showAgents} />
-      <ModelChooser label={t("app.toolbar.model")} testId="session-model" value={model} onChange={onModel} items={modelItems} class="max-w-55" footer={modelFooter ? footer : undefined} openSeq={openPicker?.which === "models" ? openPicker.seq : undefined} />
-      {#if efforts.length > 0}<EffortPicker {efforts} {effort} {onEffort} openSeq={openPicker?.which === "variants" ? openPicker.seq : undefined} />{/if}
+      {#if showAgents}<AgentPicker disabled={settingsDisabled} agent={agent ?? DEFAULT_AGENT} agents={agentList ?? []} onAgent={onAgent!} onRetry={agentsFailed ? onRetryAgents : undefined} openSeq={openPicker?.which === "agents" ? openPicker.seq : undefined} />{/if}
+      <ModePicker disabled={settingsDisabled} {mode} {modes} {onMode} cycles={!showAgents} />
+      <ModelChooser disabled={settingsDisabled} label={t("app.toolbar.model")} testId="session-model" value={model} onChange={onModel} items={modelItems} class="max-w-55" footer={modelFooter ? footer : undefined} openSeq={openPicker?.which === "models" ? openPicker.seq : undefined} />
+      {#if efforts.length > 0}<EffortPicker disabled={settingsDisabled} {efforts} {effort} {onEffort} openSeq={openPicker?.which === "variants" ? openPicker.seq : undefined} />{/if}
     {/if}
     {@render agents?.()}
   </div>

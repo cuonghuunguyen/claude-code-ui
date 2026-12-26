@@ -61,12 +61,12 @@ describe("filterValues", () => {
     expect(filterValues("status", "att", ctx, [])).toEqual([{ value: "attention", label: "needs attention" }]);
   });
   it("engine: Codex only when an engines row or a listed session names it", () => {
-    expect(filterValues("engine", "", { ...ctx, engines: ["claude", "codex"] }, []).map((v) => v.label)).toEqual(["Claude", "OpenCode", "Codex"]);
+    expect(filterValues("engine", "", { ...ctx, engines: ["claude", "opencode", "codex"] }, []).map((v) => v.label)).toEqual(["Claude", "OpenCode", "Codex"]);
   });
   it("the hint of @engine names the offered engines, short enough for the sidebar in each language", async () => {
     expect(filterDesc("engine")).toBe("Claude, OpenCode");
     await setLocalePref("vi");
-    expect(filterDesc("engine", ["codex"])).toBe("Claude, OpenCode, Codex");
+    expect(filterDesc("engine", ["claude", "opencode", "codex"])).toBe("Claude, OpenCode, Codex");
     await setLocalePref("system");
   });
   it("hides a value already tagged", () => {

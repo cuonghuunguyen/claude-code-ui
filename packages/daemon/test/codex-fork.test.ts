@@ -12,7 +12,7 @@ type Daemon = Awaited<ReturnType<typeof boot>>;
 const CHILD = "00000000-0000-7000-8000-0000000000c1";
 const CHILD_TURN = "00000000-0000-7000-8000-0000000000c2";
 const READ_ONLY = { approvalPolicy: "on-request", sandboxPolicy: { type: "readOnly", networkAccess: false } };
-const NOT_KEPT = "These tools are turned off for this session.";
+const NOT_KEPT = "This tool is turned off or unknown in this session.";
 const note = (method: string, params: object) => ({ notify: true as const, method, params });
 const ask = { method: "item/commandExecution/requestApproval", params: { itemId: "c1", command: "/bin/zsh -lc 'touch a'" } };
 const spawned = note("item/completed", { item: { type: "collabAgentToolCall", id: "spawn", tool: "spawnAgent", status: "completed", senderThreadId: THREAD, receiverThreadIds: [CHILD] } });
@@ -177,6 +177,31 @@ describe("Codex aside", () => {
     off.close();
     expect(links(d)[a]).toMatchObject({ ownerId: id });
     const next = await boot({ root: d.root });
+    for (let i = 0; i < 100 && !(await listed(next)).length; i++) await new Promise((r) => setTimeout(r, 50));
+    expect(await listed(next)).toEqual([id]);
+    await until(() => ids(d).length === 1 && !links(d)[a]);
+  });
+
+  it("left open, it stays an aside while Codex is switched off, also over a restart, and goes when Codex runs again; no fork or aside is made meanwhile", async () => {
+    const flip = (x: Daemon, enabled: boolean) => x.request({ type: "settings.set", patch: { codex: { enabled } } });
+    const d = await boot({ codex: "switch", settings: { codex: { enabled: true } }, script: "plain,plain" });
+    const id = await d.session();
+    await run(d, id, "one");
+    const a = await aside(d, id);
+    expect(await flip(d, false)).toMatchObject({ type: "reply" });
+    const message = "Codex is turned off in Settings › Engines.";
+    expect(await fork(d, id)).toMatchObject({ type: "error", message });
+    expect(await d.request({ type: "aside.open", sessionId: id, text: "and?" })).toMatchObject({ type: "error", message });
+    for (const type of ["aside.close", "aside.keep"]) expect(await d.request({ type, sessionId: a })).toMatchObject({ type: "error", message });
+    expect(ids(d).sort()).toEqual([id, a].sort());
+    d.close();
+    const next = await boot({ root: d.root, codex: "switch" });
+    await next.list();
+    // The cleanup of the start probes the port of the link first.
+    await new Promise((r) => setTimeout(r, 500));
+    expect(links(d)[a]).toMatchObject({ ownerId: id });
+    expect(ids(d).sort()).toEqual([id, a].sort());
+    await flip(next, true);
     for (let i = 0; i < 100 && !(await listed(next)).length; i++) await new Promise((r) => setTimeout(r, 50));
     expect(await listed(next)).toEqual([id]);
     await until(() => ids(d).length === 1 && !links(d)[a]);

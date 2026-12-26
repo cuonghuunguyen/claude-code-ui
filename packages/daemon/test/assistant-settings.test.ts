@@ -99,6 +99,7 @@ describe("settings_set", () => {
     await expect(call("settings_set", { patch: { opencode: { autoReplaceDefaults: true } } })).rejects.toThrow("opencode.autoReplaceDefaults");
     await expect(call("settings_set", { patch: { opencode: { path: "/bin/sh" } } })).rejects.toThrow("opencode.path");
     await expect(call("settings_set", { patch: { codex: { path: "/bin/sh" } } })).rejects.toThrow("codex.path");
+    await expect(call("settings_set", { patch: { codex: { enabled: true } } })).rejects.toThrow("codex.enabled");
     await expect(call("settings_set", { patch: { editor: { command: "rm" } } })).rejects.toThrow("editor");
     await expect(call("settings_set", { patch: { projects: { overrides: { local: { [NONE]: { assistantAccess: "full" } } } } } })).rejects.toThrow("project_settings_set");
     expect(JSON.stringify(appSettings.get())).toBe(before);

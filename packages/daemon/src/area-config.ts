@@ -21,6 +21,9 @@ export function createConfigArea(ctx: ConfigAreaContext, conn: Pick<Connection, 
     const s = "sessionId" in msg && typeof msg.sessionId === "string" ? sessions.get(msg.sessionId) : undefined;
     // The Engine of the request: the live session's, else the one the client shows, else Claude (an older client). Only OpenCode answers config requests besides Claude.
     const engine = (s ? s.info().engine : undefined) ?? ("engine" in msg ? msg.engine : undefined) ?? "claude";
+    // Without a session ID the dispatch does not see the Engine: a read would start a turned off one.
+    const off = catalogues.byName(engine)?.off?.();
+    if (off) return res.fail(off.code, off.message);
     const plugin = !msg.type.startsWith("mcp.") && !msg.type.startsWith("skills.");
     if (plugin && engine !== "claude")
       try {

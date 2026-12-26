@@ -2,12 +2,12 @@
 // started on first use, started again by the next use after it ended, stopped with the daemon. A killed daemon closes its stdin, so it ends by itself.
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
-import { CODEX_MIN, type CodexStatus } from "@claude-ui/protocol";
+import { CODEX_MIN, CODEX_OFF, type CodexStatus } from "@claude-ui/protocol";
 import { createCodexRedact, type CodexRedact } from "./codex-redact.ts";
 import { killProcessTree, trackTree, untrackTree } from "./git-runner.ts";
 import { invocation, lookup, olderThan, parseVersion } from "./opencode-server.ts";
 
-export type CodexErrorCode = "codex_missing" | "codex_old" | "codex_failed";
+export type CodexErrorCode = "engine_off" | "codex_missing" | "codex_old" | "codex_failed";
 /** A problem the user can act on; `code` goes to the wire as the error code. */
 export class CodexError extends Error {
   constructor(
@@ -33,6 +33,8 @@ const INSTALL = `"npm install -g @openai/codex"`;
 export type CodexServerOptions = {
   /** Settings `codex.path`: "" = look `codex` up on PATH. */
   path: () => string;
+  /** Codex is turned off: no process starts, `--version` included, and every request fails with `engine_off`. */
+  off?: () => boolean;
   /** Test seam: the argv prefix used while `path()` is "" (replaces the PATH lookup). */
   command?: string[];
   /** Test seam: added to the daemon's environment for the child. */
@@ -255,6 +257,7 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
 
   /** The binary and its version; throws CodexError. */
   async function probe(): Promise<{ cmd: string[]; version: string }> {
+    if (o.off?.()) throw new CodexError("engine_off", CODEX_OFF);
     const cmd = argv();
     const run = invocation(cmd[0]!, [...cmd.slice(1), "--version"]);
     const out = await new Promise<string>((resolve, reject) => {
@@ -409,6 +412,7 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
 
   function ensure(): Promise<Proc> {
     if (closed) return Promise.reject(stopped());
+    if (o.off?.()) return Promise.reject(new CodexError("engine_off", CODEX_OFF));
     if (proc?.ready) return Promise.resolve(proc);
     if (starting) return starting;
     const run: Promise<Proc> = start().finally(() => {
