@@ -1,7 +1,7 @@
 // The fake `codex` binary of the daemon tests: `--version` and `app-server`, which answers with the results recorded in rec-plain.jsonl.
 // Env: FAKE_CODEX_VERSION, FAKE_CODEX_LOG (appends {pid, argv}, each message and {pid, done} for a finished `thread/delete`), FAKE_CODEX_EXIT_ON=<method> (a stderr line, exit 1),
 // FAKE_CODEX_HANG_ON=<method> (no answer), FAKE_CODEX_HOLD_PIPES (a child of the app-server keeps its pipes open for 2 s after it).
-// FAKE_CODEX_SCRIPT=<rec,rec>: each `turn/start` or `thread/shellCommand` plays the next recording (a name of this folder, or a path) from that request on, up to
+// FAKE_CODEX_SCRIPT=<rec,rec>: each `turn/start`, `thread/shellCommand` or `thread/compact/start` plays the next recording (a name of this folder, or a path) from that request on, up to
 // the next one. It holds at a recorded server request until the client answers it (another decision ends the process with a stderr line), and at a recorded client
 // request until the same method comes. A `turn/interrupt` the recording does not have ends the turn as interrupted.
 // FAKE_CODEX_RESUME_ERROR: `thread/resume` fails with this message. FAKE_CODEX_RESUME_MS: how long it takes. A `/work/proj` of a recording is the cwd of the thread.
@@ -9,8 +9,10 @@
 // FAKE_CODEX_DATA=<file>: the stored threads as JSON (in memory without it), read again for each request, so a test can write what another Codex does. A thread:
 // {id, cwd, name, preview, source, updatedAt, archived, parentThreadId, turns, locked, modelProvider}; `locked`: another Codex has it open. One with a
 // `modelProvider` is of another provider than the configured one.
+// FAKE_CODEX_REVERT_ERROR: it fails with this message, after 300 ms.
 // A `turn/steer` during a turn is accepted; the recording's own one, when it has one, gives the rest (its message is read later). Without a running turn it is refused as by the real one.
 // FAKE_CODEX_STEER=late|closed: every `turn/steer` is refused because the turn ended; late: after `turn/completed`, closed: before it. Another value: refused with it as the message.
+// FAKE_CODEX_START_MS: how long each `thread/start` after the first one takes.
 // FAKE_CODEX_EFFORT: the configured `model_reasoning_effort` (default "high"). FAKE_CODEX_INSTRUCTIONS: the configured `developer_instructions`.
 // A server request of a script with `open: true` next to `msg` is not waited for: the lines after it come at once.
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
@@ -44,7 +46,7 @@ if (env.FAKE_CODEX_HOLD_PIPES) spawn(process.execPath, ["-e", "setTimeout(() => 
 const send = (msg) => process.stdout.write(`${JSON.stringify(msg)}\n`);
 const load = (name) => readFileSync(name.includes("/") ? name : new URL(`./rec-${name}.jsonl`, import.meta.url), "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((l) => l.msg);
 const scripts = env.FAKE_CODEX_SCRIPT ? env.FAKE_CODEX_SCRIPT.split(",") : [];
-const isTurn = (m) => m.method === "turn/start" || m.method === "thread/shellCommand";
+const isTurn = (m) => m.method === "turn/start" || m.method === "thread/shellCommand" || m.method === "thread/compact/start";
 /** The recording being played: its remaining lines, what it waits for and the ids to put in. */
 let play;
 /** The last one of each thread: turns of two threads run at the same time. `base` keeps the ids of their requests apart. */
@@ -52,6 +54,7 @@ const plays = new Map();
 /** Threads without a client: as the real one, a turn needs a `thread/resume` first. */
 const released = new Set();
 let turns = 0;
+let threads = 0;
 /** The folder of the last thread. */
 let cwd;
 const answerKeys = (r) => JSON.stringify([r?.decision, r?.action, r?.answers, r?.success]);
@@ -104,7 +107,8 @@ function store({ method, params }) {
   if (made.length || sub) writeDb();
   const turn = db.find((t) => t.id === params?.threadId)?.turns.at(-1);
   if (!turn) return;
-  if (method === "item/completed" && params.item.type !== "userMessage") turn.items.push(params.item);
+  // Its own prompt is stored at the start.
+  if (method === "item/completed" && !(params.item.type === "userMessage" && params.item.clientId === turn.items[0]?.clientId)) turn.items.push(params.item);
   else if (method === "turn/completed") Object.assign(turn, { status: params.turn.status, error: params.turn.error, completedAt: 1 });
   else return;
   writeDb();
@@ -123,7 +127,7 @@ function stored(method, params) {
   switch (method) {
     case "thread/list": {
       const kind = (x) => (x.parentThreadId ? "subAgent" : (x.source ?? "vscode"));
-      const rows = db.filter((x) => !!x.archived === !!params.archived && (x.turns.length || x.parentThreadId) && (!x.modelProvider || params.modelProviders?.length === 0) && (!params.cwd || params.cwd.includes(x.cwd)) && (!params.sourceKinds || params.sourceKinds.includes(kind(x))) && (!params.ancestorThreadId || under(x, params.ancestorThreadId)));
+      const rows = db.filter((x) => !!x.archived === !!params.archived && (!x.modelProvider || params.modelProviders?.length === 0) && (!params.cwd || params.cwd.includes(x.cwd)) && (!params.sourceKinds || params.sourceKinds.includes(kind(x))) && (!params.ancestorThreadId || under(x, params.ancestorThreadId)));
       return { result: page(rows.map(row), params) };
     }
     case "thread/read":
@@ -264,7 +268,9 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     const threadId = v7();
     cwd = params.cwd;
     cwds.set(threadId, cwd);
-    return send({ id, result: { ...result, cwd: params.cwd, thread: { ...result.thread, id: threadId, sessionId: threadId, cwd: params.cwd } } });
+    const answer = { id, result: { ...result, cwd: params.cwd, thread: { ...result.thread, id: threadId, sessionId: threadId, cwd: params.cwd } } };
+    if (threads++ && env.FAKE_CODEX_START_MS) return void setTimeout(send, Number(env.FAKE_CODEX_START_MS), answer);
+    return send(answer);
   }
   readDb();
   const s = stored(method, params);
@@ -286,6 +292,17 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       send({ id, result: {} });
       send({ method: "thread/deleted", params: { threadId: params.threadId } });
     }, Number(env.FAKE_CODEX_DELETE_MS ?? 200));
+  }
+  if (method === "thread/revert") {
+    if (env.FAKE_CODEX_REVERT_ERROR) return void setTimeout(send, 300, { id, error: { code: -32600, message: env.FAKE_CODEX_REVERT_ERROR } });
+    const t = db.find((x) => x.id === params.threadId);
+    const at = (t?.turns ?? []).findIndex((t) => t.id === params.beforeTurnId);
+    if (at < 0) return send({ id, error: { code: -32600, message: `turn not found: ${params.beforeTurnId}` } });
+    t.turns = t.turns.slice(0, at);
+    writeDb();
+    for (const type of ["notLoaded", "idle"]) send({ method: "thread/status/changed", params: { threadId: params.threadId, status: { type } } });
+    send({ id, result: {} });
+    return send({ method: "thread/reverted", params: { threadId: params.threadId } });
   }
   if (method === "turn/steer") return send({ id, error: { code: -32600, message: "no active turn to steer" } });
   if (method === "thread/backgroundTerminals/list") return send({ id, result: { data: [] } });

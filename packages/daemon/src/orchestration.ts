@@ -962,7 +962,8 @@ export function createOrchestration(deps: OrchestrationDeps) {
     try {
       if (s.live()) s.restartQuery();
     } catch (e) {
-      if (!(e instanceof BackgroundRunningError)) throw e;
+      // A rewind of the user runs, for example.
+      if (!(e instanceof BackgroundRunningError)) throw new ToolError(`Worker ${n} was not closed: ${(e as Error).message}`, "worker_busy");
       // An interrupted turn was quiet, so nothing watches this worker yet.
       if (isLocal(s) && !waiting.has(s.id)) markWaiting(s);
       throw backgroundBusy(n);

@@ -411,6 +411,7 @@ export function createSend(app: App): SendSlice {
         () => void (draftUpload = rotateDraftToken()),
         perfMarks,
       );
+      if (unprompted.local) optimistic = dropPending(optimistic, NEW_TAB, key);
       finishFirstSend(session, from);
       done = true;
     } catch (e) {

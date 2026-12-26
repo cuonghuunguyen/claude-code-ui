@@ -1,4 +1,4 @@
-import type { CreateResult, SessionInfo, SetModelResult } from "@claude-ui/protocol";
+import type { CreateResult, PromptResult, SessionInfo, SetModelResult } from "@claude-ui/protocol";
 import type { connect } from "./client.ts";
 import { FIRST_SEND_TIMEOUT_MS, maybeTaken, type FirstSendMarks } from "./first-send.ts";
 import type { FirstMessage, StartOptions } from "./new-session.ts";
@@ -8,7 +8,7 @@ import { newDraftToken } from "./upload-owner.ts";
 type Client = ReturnType<typeof connect>;
 
 /** The first send in progress or failed: the session made (reused by the retry), the `once` key of `first` in `cwd` and whether the daemon may have taken it. */
-export type FirstSendState = { current?: SessionInfo; once?: string; cwd?: string; first?: FirstMessage; sent?: boolean };
+export type FirstSendState = { current?: SessionInfo; once?: string; cwd?: string; first?: FirstMessage; sent?: boolean; /** The Engine ran the taken message as its own command: nothing echoes it. */ local?: boolean };
 
 /**
  * Creates the session with its first prompt or bash mode command in one request (`session.create.first`). To a reused `created` session
@@ -35,7 +35,8 @@ export async function startSession(
   if (created.once && created.cwd === cwd && look(created.first) === look(first)) first = created.first!;
   else Object.assign(created, { once: newDraftToken(), cwd, first });
   const once = created.once!;
-  const taken = () => {
+  const taken = (local?: boolean) => {
+    created.local = local;
     marks?.mark("firstSend.taken");
     created.current = created.once = created.cwd = created.first = created.sent = undefined;
   };
@@ -59,7 +60,7 @@ export async function startSession(
   marks?.mark("firstSend.info");
   if (made?.first) {
     if ("error" in made.first) throw Object.assign(new Error(made.first.error.message), { code: made.first.error.code });
-    taken();
+    taken(made.first.local);
     return session;
   }
   // Before the first prompt, mode and effort become the query's start options; on failure the prompt is not sent.
@@ -75,14 +76,14 @@ export async function startSession(
       onInfo(session);
     }
   // A command starts the query too (Session.bash), so mode and effort are set before it as well.
-  await sending(
-    request(
+  const r = await sending(
+    request<PromptResult | undefined>(
       "command" in first
         ? { type: "session.bash", sessionId: session.id, command: first.command, once }
         : { type: "session.prompt", sessionId: session.id, text: first.text, images: first.images, once },
       { timeoutMs },
     ),
   );
-  taken();
+  taken(r?.local);
   return session;
 }

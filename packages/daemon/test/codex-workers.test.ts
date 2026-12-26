@@ -245,6 +245,79 @@ describe("a Codex worker", () => {
     expect(await c.start({ name: "w2" })).toMatchObject({ name: "w2" });
   });
 
+  it("counts under the worker cap while the user rewinds it, and cannot be closed until that ends", async () => {
+    const d = await start({ env: { FAKE_CODEX_RESUME_MS: "600" }, orchestration: { workerCap: 1, closeFinished: false }, script: [say("one"), say("two")] });
+    const c = await claude(d, "acceptEdits");
+    const { sessionId } = await c.start();
+    await c.event();
+    await c.call("worker_close", { name: "w1" });
+    await d.request({ type: "session.subscribe", sessionId, sinceSeq: 0 });
+    const userMessageId = d.parts(sessionId).find((p) => p.type === "user_text").id;
+    const cut = d.request({ type: "session.rewind", sessionId, userMessageId, mode: "conversation" });
+    await until(() => d.sent("thread/resume").length === 1);
+    expect(await c.list()).toMatchObject({ state: "idle", live: true });
+    expect((await c.start({ name: "w2" })).error).toMatch(/^Worker cap reached/);
+    expect((await c.call("worker_close", { name: "w1" })).error).toContain("session is busy: try again");
+    expect(await d.request({ type: "worker.close", sessionId })).toMatchObject({ type: "error", message: expect.stringContaining("session is busy") });
+    expect(await cut).toMatchObject({ type: "reply" });
+    expect(d.sent("thread/unsubscribe")).toHaveLength(1);
+    // Without a turn left it is closed and resumed like before.
+    expect(await c.call("worker_close", { name: "w1" })).toEqual({ name: "w1", closed: true });
+    expect(await c.list()).toMatchObject({ live: false });
+    expect(await c.call("worker_send", { name: "w1", text: "again" })).toMatchObject({ delivered: "new turn" });
+    expect(await c.event()).toMatchObject({ type: "turn_end", result: "two" });
+  });
+
+  it.each(["closed", "live"])("that was %s stays a worker after a /clear: the new session has its own thread, place under the cap and close", async (was) => {
+    const d = await start({ orchestration: { workerCap: 1, closeFinished: false }, script: [say("one"), say("two"), say("three")] });
+    const c = await claude(d, "acceptEdits");
+    const { sessionId: old } = await c.start();
+    await c.event();
+    if (was === "closed") await c.call("worker_close", { name: "w1" });
+    await d.request({ type: "session.subscribe", sessionId: old, sinceSeq: 0 });
+    await d.prompt(old, "/clear");
+    await until(() => d.parts(old).some((p) => p.type === "session_cleared"));
+    const heir: string = d.parts(old).find((p) => p.type === "session_cleared").sessionId;
+    expect(await c.list()).toMatchObject({ sessionId: heir, state: "idle", live: false });
+    expect(d.sent("thread/start")[1].dynamicTools).toEqual(d.sent("thread/start")[0].dynamicTools);
+    // Its thread is new: no place under the cap yet, nothing to resume.
+    expect(await c.start({ name: "w2" })).toMatchObject({ name: "w2" });
+    await c.event("w2");
+    expect((await c.call("worker_send", { name: "w1", text: "again" })).error).toMatch(/Worker cap reached/);
+    await c.call("worker_close", { name: "w2" });
+    expect(await c.call("worker_send", { name: "w1", text: "again" })).toMatchObject({ delivered: "new turn" });
+    expect(await c.event()).toMatchObject({ type: "turn_end", result: "three" });
+    expect(await c.list()).toMatchObject({ sessionId: heir, live: true });
+    expect(await c.call("worker_close", { name: "w1" })).toEqual({ name: "w1", closed: true });
+    expect(await c.list()).toMatchObject({ live: false });
+    await until(() => d.sent("thread/unsubscribe").some((p) => p.threadId === heir));
+    const of = (method: string, id: string) => d.sent(method).filter((p) => p.threadId === id).length;
+    expect([of("thread/unsubscribe", old), of("thread/unsubscribe", heir), of("thread/resume", old), of("thread/resume", heir)]).toEqual([was === "closed" ? 1 : 0, 1, 0, 0]);
+  });
+
+  it("wakes its coordinator with the event also when the user rewound that one after a restart", { tags: ["regression"] }, async () => {
+    const begin = toolCall("orchestration", "worker_start", { name: "w1", cwd: "/work/proj", prompt: "go" }, "c1");
+    const a = await start({ script: [script([...begin, ...toolCall("orchestration", "worker_wait", {}, "c2")]), say("one"), script([])] });
+    const id = await a.session("bypassPermissions");
+    await a.prompt(id);
+    await until(() => a.answers().length === 2);
+    await a.idle(id);
+    await a.prompt(id, "second");
+    await a.idle(id);
+    const w = JSON.parse(answer(a, 0)).sessionId as string;
+    a.close();
+    const d = await start({ root: a.root, script: [say("two"), script(toolCall("orchestration", "worker_wait", {}, "c3"))] });
+    await d.request({ type: "session.subscribe", sessionId: id, sinceSeq: 0 });
+    const userMessageId = d.parts(id).filter((p) => p.type === "user_text").at(-1).id;
+    expect(await d.request({ type: "session.rewind", sessionId: id, userMessageId, mode: "conversation" })).toMatchObject({ type: "reply" });
+    await d.request({ type: "session.subscribe", sessionId: w, sinceSeq: 0 });
+    await d.prompt(w, "more");
+    // The log goes on over the restart.
+    await until(() => d.answers().length === 3);
+    expect(d.sent("turn/start").slice(3).map((p) => p.threadId)).toEqual([w, id]);
+    expect(JSON.parse(answer(d, 2)).events).toMatchObject([{ name: "w1", type: "turn_end", result: "two" }]);
+  });
+
   it("is closed after its turn with Close finished workers; keepOpen keeps it", async () => {
     const d = await start({ orchestration: { workerCap: 2, closeFinished: true }, script: [say("one"), say("two"), say("three")] });
     const c = await claude(d);

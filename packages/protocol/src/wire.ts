@@ -62,6 +62,8 @@ export type EngineCapabilities = {
   planMeter: boolean;
   account: boolean;
   contextUsage: boolean;
+  /** Quick compact exists. Absent = true (a daemon before the flag). */
+  quickCompact?: boolean;
   /** Quick compact keeps the session ID (docs/spec.md "Quick compact"): workers and background tasks keep reporting. Absent = false (a new session). */
   quickCompactInPlace?: boolean;
   /** An in-place quick compact leaves background tasks running (they keep reporting to the session): a running one does not disable it. Absent = false. */
@@ -399,7 +401,7 @@ export type ClientMessage = { reqId: string; side?: string } & (
   /** "Start with Claude UI" (`start`: the hub starts the side with itself) and "Update automatically" (`update`) of a side; reply `{}`; error `unknown_side`, `bad_request`. */
   | { type: "side.prefs"; side: string; start?: boolean; update?: boolean }
   | { type: "session.rewindPreview"; sessionId: string; userMessageId: string }
-  | { type: "session.rewind"; sessionId: string; userMessageId: string; mode: RewindMode }
+  | { type: "session.rewind"; sessionId: string; userMessageId: string; mode: RewindMode; /** Of the `RewindPreview` the user confirmed. */ lastTurn?: string }
   /** @-mention autocomplete: fuzzy matches under `cwd` (a session's cwd, inside the roots). */
   | { type: "fs.search"; cwd: string; query: string }
   /** Find in files (docs/spec.md "Wire protocol"): git grep over the cwd's files, one reply FsGrepResult. A new one on the connection cancels the running one; a blank query only cancels. `includeIgnored` undefined: false in a git repository, true elsewhere. */
@@ -781,7 +783,7 @@ export const MIN_SEARCH_CHARS = 2;
 export const MAX_SEARCH_CHARS = 200;
 
 /** `first`: the outcome of `session.create.first` (`error`: the session exists, its first message was not sent). Absent: no `first` in the request, or an older daemon that ignored it. */
-export type CreateResult = { session: SessionInfo; first?: { taken: true } | { error: { code: string; message: string } } };
+export type CreateResult = { session: SessionInfo; first?: { taken: true; /** As `PromptResult.local`. */ local?: true } | { error: { code: string; message: string } } };
 /** The first message of a new session with its start settings, sent with `session.create`. `once`: names this message; a repeat with the same `cwd` gets the first outcome. `permissionMode`: the message is sent only in this mode. */
 export type FirstSend = { once: string; permissionMode: PermissionMode; agent?: string } & ({ text: string; images: string[] } | { command: string });
 /** `session.firstSend`: the session whose first message with this key was taken; absent: none. */
@@ -1027,7 +1029,7 @@ export type RecentProject = { cwd: string; sessionCount: number; lastActivity: n
 export type ProjectOpenResult = { cwd: string };
 export type FsListResult = { entries: FsEntry[] };
 /** Dry run of a code rewind: files it would restore (empty = no code options); `conversation` false for the first prompt. */
-export type RewindPreview = { filesChanged: string[]; insertions: number; deletions: number; conversation: boolean; /** The modes the engine offers; absent = all the preview allows. */ modes?: RewindMode[] };
+export type RewindPreview = { filesChanged: string[]; insertions: number; deletions: number; conversation: boolean; /** The modes the engine offers; absent = all the preview allows. */ modes?: RewindMode[]; /** The Engine never restores files: a rewind leaves them as they are. */ filesKept?: true; /** The last turn the rewind would cut (Codex). `session.rewind` with it is refused when there is a newer one. */ lastTurn?: string };
 /** Paths relative to the searched cwd, best first; folders end with `/`. */
 export type FsSearchResult = { paths: string[] };
 /** One line of a file: a match line has `ranges` ([start, end) UTF-16 offsets in `text`, possibly empty), a context line has none. A gap in `n` is a break between groups. */

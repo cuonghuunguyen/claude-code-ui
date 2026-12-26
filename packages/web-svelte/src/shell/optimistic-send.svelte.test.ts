@@ -110,6 +110,22 @@ describe("first prompt", () => {
     expect(visible('[data-testid="user-message"][data-pending]')).toHaveLength(0);
   });
 
+  it("a first message that the Engine runs as its own command (/compact) leaves no bubble and no Thinking", async () => {
+    replies["session.create"] = { session: info, first: { taken: true, local: true } };
+    replies["session.subscribe"] = { logEpoch: "e1", seq: 0, session: info, title: "New session" };
+    replies["session.list"] = { sessions: [item(NEW, "New session", false)], projects: ["/p/demo"] };
+    replies["session.commands"] = { commands: [] };
+    await mountPage("#new");
+    await type("/compact");
+    await enter();
+    await settle();
+    emit({ type: "event", sessionId: NEW, seq: 1, part: { type: "notice", id: "n1", level: "warning", text: "Nothing to compact yet" } });
+    await settle();
+    expect(document.body.textContent).toContain("Nothing to compact yet");
+    expect(visible('[data-testid="user-message"]')).toHaveLength(0);
+    expect(visible('[data-testid="thinking"]')).toHaveLength(0);
+  });
+
   it("rejected: the new-session card comes back with the text and the error", async () => {
     replies["session.create"] = { session: info };
     replies["session.prompt"] = () => Promise.reject(new Error("boom"));

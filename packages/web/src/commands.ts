@@ -124,13 +124,13 @@ export const sessionCwd = (id: string, list: readonly { id: string; cwd: string 
 
 const has = (commands: SlashCommand[], name: string) => commands.some((c) => c.name === name || c.aliases?.includes(name));
 
-/** The picker's rows: the session's commands plus the dialog commands (a CLI row of the same name gives way to `always` ones) plus `extra` rows that a session command of the same name or alias beats. */
-export const withDialogCommands = (commands: SlashCommand[], extra: CommandRow[] = []): (SlashCommand & { unavailable?: string })[] => [
+/** `quickCompact`: false when the Engine has none. The picker's rows: the session's commands plus the dialog commands (a CLI row of the same name gives way to `always` ones) plus `extra` rows that a session command of the same name or alias beats. */
+export const withDialogCommands = (commands: SlashCommand[], extra: CommandRow[] = [], quickCompact = true): (SlashCommand & { unavailable?: string })[] => [
   ...commands.filter((c) => c.name !== ASIDE_COMMAND.name && c.name !== QUICK_COMPACT_COMMAND.name && !DIALOG_COMMANDS.some((d) => d.always && d.name === c.name)),
   ...DIALOG_COMMANDS.filter((d) => d.always || !has(commands, d.name)),
   ...extra.filter((d) => !has(commands, d.name) && !(d.aliases ?? []).some((a) => has(commands, a))),
   ASIDE_COMMAND,
-  QUICK_COMPACT_COMMAND,
+  ...(quickCompact ? [QUICK_COMPACT_COMMAND] : []),
 ];
 
 /** The row a prompt is for, when the web app handles it itself (see `dialogOf`). */

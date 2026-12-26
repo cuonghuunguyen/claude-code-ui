@@ -807,6 +807,7 @@ export default {
   "app.rewindPanel.checking": "Checking file changes…",
   "app.rewindPanel.restore": "Restore code changes {count} file(s), +{insertions} −{deletions}:",
   "app.rewindPanel.nothing": "Nothing to rewind: first message and no file changes.",
+  "app.rewindPanel.filesKept": "Files stay as they are. Only the conversation goes back.",
   "app.rewindPanel.cancel": "Cancel",
   // tabs-bar.tsx
   "app.tabs.closeShort": "Close",

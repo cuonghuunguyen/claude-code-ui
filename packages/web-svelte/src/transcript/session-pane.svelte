@@ -175,7 +175,7 @@
     onArtifactPreview?: ArtifactPreviewLoader;
     /** Open in tab of an Artifact card: opens the artifact tab of the part (GH-400). */
     onArtifactTab?: (partId: string) => void;
-    onRewind: (userMessageId: string, mode: RewindMode) => Promise<unknown>;
+    onRewind: (userMessageId: string, mode: RewindMode, lastTurn?: string) => Promise<unknown>;
     onRespond: (requestId: string, answer: PermissionAnswer) => void;
     onAnswer: (requestId: string, answers: Record<string, string>, choices?: Record<string, string[]>) => void;
     /** The daemon is reachable; otherwise the send button is disabled. */
@@ -325,6 +325,19 @@
   escapeStops({ stops: () => escStops, active: () => active, aside: () => aside, docked: () => docked, sessionId: () => session.id, onEscape: () => (current ? stopRun(current.id) : onInterrupt()) });
 
   let rewinding = $state<string>();
+  // The preview the user reads and confirms. A turn closes the panel for its time: with `lastTurn` the panel comes back with the same one, so a rewind over that turn is refused.
+  let asked: { id: string; preview: Promise<RewindPreview> } | undefined;
+  const openRewind = (id?: string) => {
+    if (id !== rewinding) asked = undefined;
+    rewinding = id;
+  };
+  const rewindPreview = (id: string): Promise<RewindPreview> => {
+    if (asked?.id === id) return asked.preview;
+    const mine = (asked = { id, preview: onRewindPreview(id) });
+    const drop = () => void (asked === mine && (asked = undefined));
+    mine.preview.then((p) => p.lastTurn || drop(), drop);
+    return mine.preview;
+  };
   /** A rewind request is in flight (the daemon takes no shell command meanwhile). */
   let rewindRunning = $state(false);
   // Palette Rewind: the timeline scrolls to the message first (it can be outside the rendered window), then its panel opens.
@@ -334,7 +347,7 @@
     if (!id) return;
     untrack(() => {
       reveal = { key: id };
-      rewinding = id;
+      openRewind(id);
       onRewindShown?.();
     });
   });
@@ -445,8 +458,11 @@
     // stops the rewind with a notice in the panel: the image would be lost for good.
     const images = mode === "code" ? [] : await restoreImages(prompt.images, prompt.id, onMedia);
     rewindRunning = true;
+    // The next confirm is one for a new preview.
+    const confirmed = asked;
+    asked = undefined;
     try {
-      await onRewind(prompt.id, mode);
+      await onRewind(prompt.id, mode, (await confirmed?.preview)?.lastTurn);
     } finally {
       rewindRunning = false;
     }
@@ -515,8 +531,8 @@
     {onBack}
     {onNotice}
     {rewinding}
-    onRewinding={(id) => (rewinding = id)}
-    {onRewindPreview}
+    onRewinding={openRewind}
+    onRewindPreview={rewindPreview}
     onRewindRun={rewindRun}
   />
 {/snippet}

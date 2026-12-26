@@ -175,12 +175,13 @@ export function createAsides(app: App): AsidesSlice {
   /** Quick compact gate of a session: from its live view, else its list state; the Engine decides whether a background task disables it or only asks. */
   const compactGateFor = (id: string, listState?: string) => {
     const caps = capabilitiesOf(app.conn.list.find((x) => x.id === id) ?? app.conn.infos[id] ?? {});
-    return quickCompactGate(app.conn.follows.views()[id], listState, !!caps.quickCompactInPlace, !!caps.quickCompactKeepsTasks);
+    return quickCompactGate(app.conn.follows.views()[id], listState, !!caps.quickCompactInPlace, !!caps.quickCompactKeepsTasks, caps.quickCompact);
   };
   /** Quick compact entry (menu, slash command): refused while a turn runs; asks first when a background task would keep reporting to the source. */
   async function requestQuickCompact(sourceId: string) {
     const gate = compactGateFor(sourceId, app.conn.list.find((x) => x.id === sourceId)?.state);
     if (gate === "turn") throw new Error(t("app.quickCompact.turnRunning"));
+    if (gate === "unsupported") throw new Error(t("engine.unsupported"));
     if (gate === "task") throw new Error(t("app.quickCompact.taskRunning"));
     if (gate === "background") return void (compactConfirm = sourceId);
     return quickCompact(sourceId);

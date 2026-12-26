@@ -187,7 +187,7 @@
   const addonRows = $derived(sessionKey ? commandRows(enabledAddons(addons.current.addons), commands) : []);
   const listed = $derived(addonRows.length ? [...commands, ...addonRows] : commands);
   // Dialog commands are actions, not text: only when the slash is the whole prompt.
-  const matches = $derived(token && matchCommands((onDialog || onAside || onQuickCompact) && token.lead ? withDialogCommands(listed, onDialog ? extraCommands : []) : listed, text, caret));
+  const matches = $derived(token && matchCommands((onDialog || onAside || onQuickCompact) && token.lead ? withDialogCommands(listed, onDialog ? extraCommands : [], caps?.quickCompact) : listed, text, caret));
   const mention = $derived(dismissed || bash || matches ? undefined : activeMention(text, caret));
   const mentionQuery = $derived(mention?.query);
   // Only results for the query being typed, so Enter never picks a stale path.

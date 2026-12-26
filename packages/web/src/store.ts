@@ -87,10 +87,11 @@ export const shownState = (s: SessionView | undefined) => ((s?.externalTurn || s
  * Quick compact gate of a session: "turn" while a turn runs or waits for input (the digest would miss it); when idle but a background task of the session still runs:
  * "task" for an Engine that compacts in place but ends the tasks (`inPlace` without `keepsTasks`: the Claude CLI stops), nothing for one whose tasks survive the compact
  * in place (`keepsTasks`: they keep reporting to the same session), "background" for one that makes a new session (that task keeps reporting here: the caller confirms);
- * undefined otherwise. "turn" and "task" disable Quick compact. `listState` covers a session with no view yet.
+ * undefined otherwise. "turn" and "task" disable Quick compact; "unsupported" (the Engine has none) hides it. `listState` covers a session with no view yet.
  */
-export type QuickCompactGate = "turn" | "task" | "background";
-export function quickCompactGate(s: SessionView | undefined, listState?: string, inPlace?: boolean, keepsTasks?: boolean): QuickCompactGate | undefined {
+export type QuickCompactGate = "turn" | "task" | "background" | "unsupported";
+export function quickCompactGate(s: SessionView | undefined, listState?: string, inPlace?: boolean, keepsTasks?: boolean, supported = true): QuickCompactGate | undefined {
+  if (!supported) return "unsupported";
   const state = s?.state ?? listState;
   if (state === "running" || state === "needs_input" || s?.externalTurn) return "turn";
   if (!s?.working) return undefined;
