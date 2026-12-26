@@ -249,7 +249,7 @@ it.each([
   expect(d.sent("skills/config/write")).toEqual([]);
 });
 
-it("a dialog starts a stopped Codex once; a session list starts no MCP server; there is no Plugins dialog yet", async () => {
+it("a dialog starts a stopped Codex once; a session list starts no MCP server", async () => {
   const d = await on({ user: { good: { command: "node" } } });
   await d.list();
   expect(d.servers()).toEqual([]);
@@ -259,5 +259,4 @@ it("a dialog starts a stopped Codex once; a session list starts no MCP server; t
   await d.list();
   expect(d.servers()).toHaveLength(1);
   expect(d.sent("mcpServerStatus/list")).toHaveLength(1);
-  expect(await ask(d, { type: "plugins.list" })).toMatchObject({ type: "error", code: "config_unsupported" });
 });

@@ -361,7 +361,9 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
     refuseSettings: (patch) => {
       const now = ctx.appSettings.get();
       const next = { ...now, codex: { ...now.codex, ...patch.codex } };
-      return !isOff(now) && isOff(next) && busy() ? { code: "codex_busy", message: "A Codex session is running. Stop it first." } : undefined;
+      if (isOff(now) || !isOff(next)) return undefined;
+      if (busy()) return { code: "codex_busy", message: "A Codex session is running. Stop it first." };
+      return server.helping() ? { code: "codex_busy", message: "Codex is downloading a plugin or marketplace. Wait until that is done." } : undefined;
     },
     config,
     listScope: "folders",
