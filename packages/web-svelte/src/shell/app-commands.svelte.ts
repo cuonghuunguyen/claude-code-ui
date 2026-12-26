@@ -404,7 +404,7 @@ export function createCmds(app: App): CmdsSlice {
               mode: view?.permissionMode ?? shown.permissionMode,
               modes: modesOf(shown.permissionModes, view?.model ?? shown.model, conn.modelsOf(engineOf(shown), shown.cwd), capabilitiesOf(shown)),
               capabilities: capabilitiesOf(shown),
-              running: view?.state === "running" || view?.state === "needs_input" || (view?.state === "idle" && !!view.working && !view.externalTurn && engineOf(shown) === "opencode"),
+              running: view?.state === "running" || view?.state === "needs_input" || (view?.state === "idle" && !!view.working && !view.externalTurn && !!capabilitiesOf(shown).idleStop),
               prompts: timeline(view!).flatMap((i) => (i.kind === "part" && i.part.type === "user_text" && !((ws.isCoordinator(shown.id) || !!conn.list.find((x) => x.id === shown.id)?.assistant) && noticeMarker(i.part.text)) && !quickCompactOf(i.part.text) && !continuedOf(i.part.text) && foldedTag(i.part.text) !== "handoff" ? [{ id: i.part.id, text: promptPreview(i.part.text) }] : [])),
             }
           : undefined,
@@ -520,7 +520,7 @@ export function createCmds(app: App): CmdsSlice {
       setEffort: (effort) => (draftShown ? (send.pick = { ...send.pick, effort, engine: send.draftEngine }) : void send.configure({ type: "session.setEffort", sessionId: shown!.id, effort })),
       setMode: (mode) => (draftShown ? (send.pick = { ...send.pick, mode }) : void send.configure({ type: "session.setPermissionMode", sessionId: shown!.id, mode: mode as PermissionMode })),
       rewind: (id) => ((send.rewindTo = id), pn.showSession()),
-      forkAt: shown && ownerOnScreen && !draftShown && engineOf(shown) === "opencode" ? (id) => void forkSession(shown.id, id) : undefined,
+      forkAt: shown && ownerOnScreen && !draftShown && capabilitiesOf(shown).forkAt ? (id) => void forkSession(shown.id, id) : undefined,
       jumpTo: shown && ownerOnScreen && !draftShown ? (id) => ((send.revealHit = { sessionId: shown.id, hit: { messageId: id, role: "user", snippet: "" }, query: "" }), pn.showSession()) : undefined,
       stop: () => void client().request({ type: "session.interrupt", sessionId: shown!.id }).catch((e: Error) => setError(e.message)),
       openFocus: () => ws.open(FOCUS_TAB),

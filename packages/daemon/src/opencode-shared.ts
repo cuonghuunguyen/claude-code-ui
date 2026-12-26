@@ -1,6 +1,6 @@
 // What the OpenCode 1 and OpenCode 2 adapters share (ADR 0015): the daemon's MCP servers a session attaches to OpenCode (their names, which apply, their
 // timeouts), the permission cards of their tools and the wait for a running call. Only code that is the same for both versions lives here.
-import { ASIDE_NO_WORKERS } from "./aside.ts";
+import { isAside } from "./aside.ts";
 import { ASSISTANT_SERVER, DAEMON_SERVER, type McpEngine } from "./daemon-mcp.ts";
 import { MAX_WAIT_MS } from "./orchestration.ts";
 import type { SessionOpts } from "./session.ts";
@@ -15,7 +15,7 @@ export const ORCHESTRATION = { name: "orchestration", source: "sdk" };
 
 /** The servers that apply to session `id`: the ones `mcpServers` binds to it (orchestration on, a claude-ui tool group enabled); an unkept Aside gets no orchestration. */
 export function mcpKeys(opts: SessionOpts, id: string, engine: McpEngine = "opencode"): McpServerKey[] {
-  const noWorkers = !!opts.disallowedTools?.(id)?.some((t) => ASIDE_NO_WORKERS.includes(t));
+  const noWorkers = isAside(opts, id);
   return Object.keys(opts.mcpServers?.(id, engine) ?? {}).filter((k): k is McpServerKey => (MCP_KEYS as string[]).includes(k) && !(k === "orchestration" && noWorkers));
 }
 /** OpenCode's MCP client timeout for a server's calls (`worker_wait` waits up to MAX_WAIT_MS). */

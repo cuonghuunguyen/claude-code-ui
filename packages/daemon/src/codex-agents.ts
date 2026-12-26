@@ -1,0 +1,185 @@
+// The subagents of a Codex session as cards (docs/spec.md "Codex engine", "Subagents"): each child thread is one run, live and read back. Only what is shown: which child
+// may run, is stopped or deleted is decided in codex-engine.ts.
+import type { Part, ToolStatus } from "@claude-ui/protocol";
+import { CodexMapper, type AgentRow } from "./codex-parts.ts";
+
+type Json = Record<string, any>;
+type SubagentPart = Extract<Part, { type: "subagent" }>;
+type Card = {
+  part: SubagentPart & { parentId?: string };
+  /** The name the parent gave it; without one its spawn was not seen. */
+  name?: string;
+  /** The last answer of its running or last turn. */
+  text?: string;
+};
+
+/** A stored child thread; without `turns` they could not be read. */
+export type StoredChild = { id: string; parent: string; turns?: Json[] };
+
+const NAME_MAX = 80;
+const UNREAD = "The steps of this subagent could not be read.";
+/** What the user already reads on the card itself, or in the row of its spawn. */
+const SILENT = new Set(["wait", "closeAgent", "resumeAgent", "completed", "interrupted"]);
+const STEPS = new Set<Part["type"]>(["assistant_text", "thinking", "tool_call", "tool_result", "subagent"]);
+
+/** v2 names a subagent by its task, v1 only by its prompt. */
+const nameOf = (item: Json): string | undefined => {
+  const name = item.agentPath?.split("/").at(-1) || item.prompt?.split("\n").find((l: string) => l.trim())?.trim();
+  return name && (name.length > NAME_MAX ? `${name.slice(0, NAME_MAX)}…` : name);
+};
+
+export class CodexAgents {
+  /** Child thread → its card. */
+  private readonly cards = new Map<string, Card>();
+  /** Child thread → the thread that started it. */
+  private readonly parents = new Map<string, string>();
+  /** Child thread → the mapper of its stored turns: it knows which are shown. */
+  private readonly stored = new Map<string, CodexMapper>();
+
+  /** A mapper for the items of a thread, whose subagent items make cards here. */
+  mapper = (threadId: string) => new CodexMapper((item, completed) => this.item(threadId, item, completed));
+
+  /** A subagent item of the thread `owner`: the parts of the card, or the row it is shown as; undefined: the row of any other item. */
+  private item(owner: string, item: Json, completed: boolean): Part[] | AgentRow | undefined {
+    const kind: string = item.tool ?? item.kind;
+    if (item.status === "failed") return undefined;
+    const threadId: string | undefined = item.agentThreadId ?? item.receiverThreadIds?.[0];
+    if (kind === "spawnAgent" || kind === "started") {
+      // v1 names the thread only at the end; without one it started none.
+      if (!threadId) return completed ? undefined : [];
+      return this.spawned(owner, threadId, item);
+    }
+    if (kind === "sendInput" || kind === "interacted") return { tool: "SendMessage", input: { to: (threadId && this.nameOf(threadId)) ?? "subagent", ...(item.prompt && { message: item.prompt }) } };
+    return SILENT.has(kind) ? [] : undefined;
+  }
+
+  private spawned(owner: string, threadId: string, item: Json): Part[] {
+    this.adopt(threadId, owner);
+    const card = this.cards.get(threadId);
+    if (card?.name) return [];
+    const name = nameOf(item);
+    // Its turn can come before the item: the card it got then is named now.
+    const part = card ? card.part : this.open(threadId, item.id, item.startedAtMs).part;
+    const parentId = this.cards.get(owner)?.part.id;
+    this.cards.set(threadId, { ...card, name, part: { ...part, ...(name && { description: name }), ...(parentId && { parentId }) } });
+    return [this.cards.get(threadId)!.part];
+  }
+
+  private open(threadId: string, id = `agent:${threadId}`, startedAt = Date.now()): Card {
+    const parentId = this.cards.get(this.parents.get(threadId) ?? "")?.part.id;
+    const card: Card = { part: { type: "subagent", id, toolUseId: id, description: "Subagent", status: "running", startedAt, ...(parentId && { parentId }) } };
+    this.cards.set(threadId, card);
+    return card;
+  }
+
+  private close(card: Card, status: ToolStatus, output: string, at: number): Part[] {
+    const { endedAt: _, ...part } = card.part;
+    card.part = { ...part, status, endedAt: Math.max(at, part.startedAt) };
+    const { id, parentId } = part;
+    return [card.part, { type: "tool_result", id: `${id}:result`, toolUseId: id, output, isError: status === "error", ...(parentId && { parentId }) }];
+  }
+
+  /** A turn of the child began: a later one runs in the same card. */
+  started(threadId: string): Part[] {
+    const known = this.cards.get(threadId);
+    const card = known ?? this.open(threadId);
+    card.text = undefined;
+    if (known?.part.status === "running") return [];
+    const { endedAt: _, ...part } = card.part;
+    card.part = { ...part, status: "running" };
+    return [card.part];
+  }
+
+  /** `turn` of the child ended just now: a later read of the thread leaves it out. */
+  ended(threadId: string, turn: Json): Part[] {
+    if (!this.cards.has(threadId)) return [];
+    this.storedMapper(threadId).shown.add(turn.id);
+    return this.end(threadId, turn, Date.now());
+  }
+
+  private end(threadId: string, turn: Json, at: number): Part[] {
+    const card = this.cards.get(threadId)!;
+    if (turn.status === "failed") return this.close(card, "error", turn.error?.message ?? "The turn failed.", at);
+    return this.close(card, turn.status === "completed" ? "done" : "stopped", card.text ?? "", at);
+  }
+
+  /** The parts of a child as steps of its card. Its prompt and the end of its turns show on the card; a notice is never hidden in one. */
+  under(threadId: string, parts: Part[]): Part[] {
+    const known = this.cards.get(threadId);
+    const steps = parts.some((p) => STEPS.has(p.type));
+    const card = known ?? (steps ? this.open(threadId) : undefined);
+    const out: Part[] = card && !known ? [card.part] : [];
+    for (const p of parts) {
+      if (p.type === "notice") out.push(p);
+      if (!card || !STEPS.has(p.type)) continue;
+      if (p.type === "assistant_text" && !p.streaming) card.text = p.text;
+      out.push({ ...p, parentId: card.part.id });
+    }
+    return out;
+  }
+
+  /** Nothing of the child runs any more: a running card ends as stopped. */
+  settle(threadId: string): Part[] {
+    const card = this.cards.get(threadId);
+    return card?.part.status === "running" ? this.close(card, "stopped", card.text ?? "", Date.now()) : [];
+  }
+
+  /** `parts` of the stored turns of the session, with the stored steps of each subagent right after its card: a page of the history holds both. */
+  history(parts: Part[], children: StoredChild[]): Part[] {
+    const left = new Map(children.map((c) => [c.id, c]));
+    for (const c of children) this.adopt(c.id, c.parent);
+    const expand = (list: Part[]): Part[] =>
+      list.flatMap((p): Part[] => {
+        const threadId = p.type === "subagent" ? this.threadOf(p.id) : undefined;
+        if (!threadId) return [p];
+        const child = left.get(threadId);
+        left.delete(threadId);
+        if (child?.turns?.length) return steps(child, child.turns);
+        const card = this.cards.get(threadId)!;
+        return card.part.status === "running" ? this.close(card, "done", UNREAD, card.part.startedAt) : [p];
+      });
+    const steps = ({ id }: StoredChild, turns: Json[]): Part[] => {
+      const mapper = this.storedMapper(id);
+      if (!mapper.unseen(turns).length) return [];
+      // The error of a failed turn shows on the card.
+      const inner = expand(this.under(id, mapper.history(turns).filter((p) => p.type !== "notice")));
+      const last = turns.at(-1)!;
+      const at = Math.max((last.completedAt ?? last.startedAt ?? 0) * 1000, ...(last.items ?? []).map((i: Json) => i.completedAtMs ?? 0));
+      const [card, result] = this.end(id, last, at);
+      return [card!, ...inner, result!];
+    };
+    const out = expand(parts);
+    // Used again since. A child without a card was started in a turn that a rewind cut.
+    for (const c of left.values()) if (c.turns?.length && this.cards.has(c.id)) out.push(...steps(c, c.turns));
+    return out;
+  }
+
+  private storedMapper(threadId: string): CodexMapper {
+    const mapper = this.stored.get(threadId) ?? this.mapper(threadId);
+    this.stored.set(threadId, mapper);
+    return mapper;
+  }
+
+  threadOf(cardId: string): string | undefined {
+    return [...this.cards].find(([, c]) => c.part.id === cardId)?.[0];
+  }
+
+  nameOf(threadId: string): string | undefined {
+    return this.cards.get(threadId)?.name;
+  }
+
+  parentOf(threadId: string): string | undefined {
+    return this.parents.get(threadId);
+  }
+
+  adopt(threadId: string, parent: string) {
+    this.parents.set(threadId, parent);
+  }
+
+  /** The thread and all below it, the deepest first. */
+  below(threadId: string, seen = new Set<string>()): string[] {
+    if (seen.has(threadId)) return [];
+    seen.add(threadId);
+    return [...[...this.parents].filter(([, parent]) => parent === threadId).flatMap(([id]) => this.below(id, seen)), threadId];
+  }
+}

@@ -810,6 +810,12 @@ export class Session {
     if (state === "idle") this.run.idle();
   }
 
+  /** Engine use: the turn ended. A card that stays open (a subagent that outlives the turn asks) keeps `needs_input`: lists and notifications show it. Its answer leads to idle. */
+  turnOver() {
+    if (this.pending.size) this.askedIdle = true;
+    else this.setState("idle");
+  }
+
   private bump() {
     this.epoch++;
     this.epochAt = performance.now();

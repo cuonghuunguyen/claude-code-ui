@@ -211,3 +211,34 @@ it("the OpenCode model picker links to Settings › OpenCode; a Claude session's
   await pickerOpen();
   expect(document.querySelector('[data-testid="models-connect"]')).toBeNull();
 });
+
+const slash = async (text: string) => {
+  const box = el.querySelector<HTMLTextAreaElement>('textarea[aria-label="Prompt"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box, text);
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await settle();
+};
+const rows = () => [...document.querySelectorAll('[role="option"]')].map((o) => o.textContent ?? "");
+it("/fork in a Codex session lists its prompts and forks before the picked one, without the other OpenCode rows", async () => {
+  const CX = "01a2ae61-37c6-7953-82d1-000000000001";
+  list = { ...list, sessions: [{ ...item(CX, "opencode"), engine: "codex", capabilities: CODEX_CAPABILITIES, title: "Codex chat" }, item(CLAUDE, "claude")] };
+  await mount(tabHash(CX));
+  await act(async () => (opts as { onEvents?: (es: unknown[]) => void }).onEvents!([{ type: "event", sessionId: CX, seq: 1, part: { type: "user_text", id: "u1", text: "make it blue", images: [] } }]));
+  await settle();
+  await slash("/");
+  expect(rows().filter((r) => /^\/(fork|models|undo|share|timeline)/.test(r))).toEqual([expect.stringMatching(/^\/fork/)]);
+  await slash("/fork");
+  await act(async () => void el.querySelector('textarea[aria-label="Prompt"]')!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+  await settle();
+  await act(async () => [...document.querySelectorAll<HTMLElement>('[data-testid="palette"] [role="option"]')].find((o) => o.textContent?.includes("make it blue"))!.click());
+  expect(sent.find((m) => m.type === "session.fork")).toEqual({ type: "session.fork", sessionId: CX, messageId: "u1" });
+});
+
+it("a Claude session has no /fork", async () => {
+  await mount(tabHash(CLAUDE));
+  await slash("/");
+  expect(rows().some((r) => r.startsWith("/mcp"))).toBe(true);
+  expect(rows().some((r) => r.startsWith("/fork"))).toBe(false);
+});

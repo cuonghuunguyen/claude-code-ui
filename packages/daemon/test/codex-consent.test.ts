@@ -246,7 +246,7 @@ describe("Stop and a stricter mode reach what runs", () => {
     await until(() => d.parts(id).filter((p) => p.type === "turn_result").length === 2);
     expect(d.sent("turn/interrupt")).toEqual([]);
     expect(d.parts(id).filter((p) => p.type === "notice").map((p) => p.text)).toEqual(["Codex deleted 1 subagent that ran, or may have run, with a wider permission mode, with its history. What this session shows stays."]);
-    expect(d.parts(id).filter((p) => p.type === "tool_call").map((p) => p.id)).toEqual(["spawn"]);
+    expect(d.parts(id).filter((p) => p.type === "subagent").map((p) => p.id)).toEqual(["spawn"]);
   });
 
   it("a subagent Codex unloaded by itself is deleted too: loaded again it can have its old mode", async () => {

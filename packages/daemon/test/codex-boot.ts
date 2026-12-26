@@ -35,7 +35,7 @@ export const until = async (cond: () => boolean, ms = 15_000) => {
 const cleanups: (() => unknown)[] = [];
 afterEach(() => Promise.all(cleanups.splice(0).map((c) => c())));
 
-export async function boot(o: { codex?: false; env?: Record<string, string>; transcripts?: string[]; script?: string; allowBypass?: boolean; idleCloseMs?: number; settings?: SettingsPatch; /** The fake `opencode` with these agents (none: its own) and one text turn per prompt; without it OpenCode is missing. */ opencode?: { agents?: object[] }; /** The folder of an earlier boot: the daemon after a restart. */ root?: string } = {}) {
+export async function boot(o: { codex?: false; env?: Record<string, string>; transcripts?: string[]; script?: string; allowBypass?: boolean; idleCloseMs?: number; settings?: SettingsPatch; /** The fake `opencode` with these agents (none: its own) and one text turn per prompt; without it OpenCode is missing. */ opencode?: { agents?: object[] }; /** The folder of an earlier boot: the daemon after a restart. */ root?: string; port?: number } = {}) {
   const root = o.root ?? realpathSync(mkdtempSync(join(tmpdir(), "cx-")));
   const project = join(root, "project");
   const other = join(root, "other");
@@ -81,7 +81,7 @@ export async function boot(o: { codex?: false; env?: Record<string, string>; tra
     opencode: o.opencode ? { command: [process.execPath, OPENCODE], env: () => ({ FAKE_OPENCODE_DATA: opencodeData }) } : { command: [process.execPath, join(root, "no-opencode")] },
     ...(o.codex !== false && { codex: { command: [process.execPath, BIN], env } }),
   });
-  await new Promise<void>((r) => http.listen(0, "127.0.0.1", r));
+  await new Promise<void>((r) => http.listen(o.port ?? 0, "127.0.0.1", r));
   const port = (http.address() as AddressInfo).port;
   const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, [WS_PROTOCOL, `${TOKEN_PROTOCOL_PREFIX}${token}`], { origin: `http://127.0.0.1:${port}` });
   /** A second connection: `host` = the name its browser uses. */
@@ -145,12 +145,12 @@ export async function boot(o: { codex?: false; env?: Record<string, string>; tra
   const respond = (part: { requestId: string }, decision: "allow" | "allow_always" | "deny", message?: string) => request({ type: "permission.respond", requestId: part.requestId, decision, ...(message && { message }) });
   /** The answers the daemon gave to the app-server's requests. */
   const answers = () => log().filter((l) => l.msg && !l.msg.method && l.msg.id !== undefined).map((l) => l.msg!.result ?? l.msg!.error);
-  return { daemon: http, root, inbox, connect, project, other, env, asked, appSettings, request, create, list, log, servers, sent, close, parts, events, session, state, prompt, idle, card, respond, answers };
+  return { daemon: http, root, port, inbox, connect, project, other, env, asked, appSettings, request, create, list, log, servers, sent, close, parts, events, session, state, prompt, idle, card, respond, answers };
 }
 
 export const THREAD = "00000000-0000-7000-8000-000000000001";
 export const TURN = "00000000-0000-7000-8000-000000000002";
-export type Line = { method: string; params: object; /** A notification: no answer is waited for. */ notify?: true; /** The turn waits here until the daemon sends `method`. */ client?: true; /** A request whose answer is not waited for. */ open?: true };
+export type Line = { method: string; params: object; /** A notification: no answer is waited for. */ notify?: true; /** The turn waits here until the daemon sends `method`. */ client?: true; /** Codex refuses that request. */ error?: string; /** A request whose answer is not waited for. */ open?: true };
 
 /** A script of the fake: a turn that sends `lines` and waits for the answer to each request (of any decision). Thread and turn ids are the recording's placeholders. `open`: the turn does not complete. `method`: the request that starts it. `failed`: it ends with this error. */
 export function script(lines: Line[], o: { open?: true; method?: "thread/compact/start" | "thread/shellCommand"; failed?: object } = {}): string {
@@ -159,7 +159,7 @@ export function script(lines: Line[], o: { open?: true; method?: "thread/compact
     { from: "client", msg: { id: 900, method: o.method ?? "turn/start", params: { threadId: THREAD, clientUserMessageId: "client-prompt" } } },
     { from: "server", msg: { id: 900, result: { turn: { id: TURN } } } },
     { from: "server", msg: { method: "turn/started", params: { threadId: THREAD, turn: { id: TURN } } } },
-    ...lines.map((l) => (l.client ? { from: "client", msg: { id: 900 + ++id, method: l.method, params: l.params } } : { from: "server", ...(l.open && { open: true }), msg: { ...(!l.notify && { id: id++ }), method: l.method, params: { threadId: THREAD, turnId: TURN, ...l.params } } })),
+    ...lines.flatMap((l): object[] => (l.client ? [{ from: "client", msg: { id: 900 + ++id, method: l.method, params: l.params } }, ...(l.error ? [{ from: "server", msg: { id: 900 + id, result: undefined, error: { code: -32600, message: l.error } } }] : [])] : [{ from: "server", ...(l.open && { open: true }), msg: { ...(!l.notify && { id: id++ }), method: l.method, params: { threadId: THREAD, turnId: TURN, ...l.params } } }])),
     ...(o.open ? [] : [{ from: "server", msg: { method: "turn/completed", params: { threadId: THREAD, turn: { id: TURN, status: o.failed ? "failed" : "completed", items: [], error: o.failed ?? null, durationMs: 1 } } } }]),
   ];
   const file = join(mkdtempSync(join(tmpdir(), "cxs-")), "script.jsonl");
