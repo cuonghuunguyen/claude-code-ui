@@ -67,6 +67,8 @@ export type InlineResult = {
 };
 /** The result of a stopped run whose own result is not known. */
 export const INLINE_STOPPED = JSON.stringify({ status: "stopped", text: "", filesChanged: [] });
+/** The same for a failed call that has no answer. */
+export const INLINE_LOST = JSON.stringify({ status: "error", error: "Codex ended before it kept the result.", text: "", filesChanged: [] });
 /** Live progress of a background run, pushed by the runner after each message (GH-1075). */
 export type InlineProgress = { model: string; turns: number; tokens: InlineResult["tokens"]; steps: string[] };
 /** What `inline_task_output` returns for one run of the calling session: progress while it runs, plus the result once it ended. */

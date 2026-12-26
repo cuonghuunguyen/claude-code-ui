@@ -2,7 +2,7 @@
 import { isDeepStrictEqual } from "node:util";
 import type { Part, ToolStatus } from "@claude-ui/protocol";
 import { toolName } from "./codex-tools.ts";
-import { INLINE_STOPPED, INLINE_TOOL } from "./inline-types.ts";
+import { INLINE_LOST, INLINE_STOPPED, INLINE_TOOL } from "./inline-types.ts";
 import { FORK_TOOL } from "./opencode-fork.ts";
 
 type Json = Record<string, any>;
@@ -318,8 +318,8 @@ export class CodexMapper {
   private answer(item: Json, status: ToolStatus): string {
     const text = this.answers.get(item.id) ?? (item.contentItems ?? []).map((c: Json) => c.text ?? JSON.stringify(c)).join("\n");
     if (!isInline(item)) return text;
-    // Codex keeps no answer of a call that it interrupted; the page reads the result as JSON.
-    if (!text) return status === "stopped" ? INLINE_STOPPED : text;
+    // Codex keeps no answer of a call that it interrupted, or that ran when it crashed; the page reads the result as JSON.
+    if (!text) return status === "stopped" ? INLINE_STOPPED : status === "error" ? INLINE_LOST : text;
     // Codex keeps the answer for the model: an old one can hold a credential that is known only now.
     try {
       const r = JSON.parse(text) as Json;

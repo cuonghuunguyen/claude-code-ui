@@ -244,6 +244,13 @@ describe("an inline task of a Codex session", () => {
     expect(JSON.parse(readFileSync(join(d.root, "sessions.json"), "utf8"))[id]?.codexForks ?? {}).toEqual({});
   });
 
+  it("Codex crashed while it ran: after a restart the card says why there is no result", async () => {
+    const { d: live, id } = await start(works);
+    await live.idle(id);
+    const d = await again(live, id, (rows) => Object.assign(rows.find((t) => t.id === id).turns[0].items.find((i: any) => i.id === "i1"), { status: "failed", success: false, contentItems: null }));
+    expect(JSON.parse(output(d, id))).toMatchObject({ status: "error", error: "Codex ended before it kept the result." });
+  });
+
   it("its error is redacted, live and after a restart", async () => {
     const failed = { message: `bad key ${KEY}`, codexErrorInfo: "other" };
     const { d: live, id } = await start(script([], { failed }), { call: script(callInline({}, { answer: { status: "error", error: `bad key ${KEY}`, text: "" } })) });
@@ -307,6 +314,45 @@ describe("delete of a Codex session with inline tasks", () => {
     const d = await again(live, id, (rows) => other(rows.find((t) => t.id === run)));
     expect(await del(d, id)).toMatchObject({ type: "reply" });
     expect(threads(d).map((t) => t.id)).toEqual([run]);
+  });
+
+  /** The daemon after a restart; another Codex deleted the session meanwhile. */
+  async function withoutSession(o: { change?: (run: any) => void; entry?: object; folder?: string } = {}) {
+    const { d: live, id } = await start(works);
+    await live.idle(id);
+    live.close();
+    const run = threads(live).find((t) => t.id !== id);
+    o.change?.(run);
+    writeFileSync(join(live.root, "threads.json"), JSON.stringify([run]));
+    const file = join(live.root, "sessions.json");
+    const saved = JSON.parse(readFileSync(file, "utf8"));
+    writeFileSync(file, JSON.stringify({ ...saved, [id]: { ...saved[id], ...o.entry } }));
+    return { d: await boot({ root: live.root, script: "plain" }), id, run: run.id as string, entry: () => JSON.parse(readFileSync(file, "utf8"))[id] };
+  }
+
+  it("the session was deleted by another Codex: the list finds that, and the threads of its tasks go", async () => {
+    const { d, id, entry } = await withoutSession();
+    await d.list();
+    await until(() => !entry());
+    expect(threads(d)).toEqual([]);
+    expect((await d.list()).sessions.filter((s) => s.id === id)).toEqual([]);
+  });
+
+  it("the session was deleted by another Codex, and one used the thread of its task: that one stays and is a session", async () => {
+    const { d, run, entry } = await withoutSession({ change: (t) => void t.turns.push({ id: "cli", status: "completed", items: [] }) });
+    await d.list();
+    await until(() => !entry());
+    expect(threads(d).map((t) => t.id)).toEqual([run]);
+    expect((await d.list()).sessions.map((s) => s.id)).toEqual([run]);
+  });
+
+  it("the session and its threads are not there (another CODEX_HOME): the links stay", async () => {
+    const { d, id, run, entry } = await withoutSession();
+    const rows = readFileSync(join(d.root, "threads.json"), "utf8");
+    writeFileSync(join(d.root, "threads.json"), "[]");
+    expect(await d.request({ type: "session.subscribe", sessionId: id, sinceSeq: 0 })).toMatchObject({ type: "error" });
+    expect(entry().codexForks).toHaveProperty(run);
+    writeFileSync(join(d.root, "threads.json"), rows);
   });
 });
 

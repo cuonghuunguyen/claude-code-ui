@@ -1737,7 +1737,9 @@ export function createDaemon(opts: {
       const err = await deleteSessionById(id, false, stillWanted);
       if (err?.code !== "unknown_session") return err;
       // Nothing to delete (transcript gone, not loaded): the worker's link still lists it and holds its name.
-      if (settings.get(id)) saveSettings(() => settings.delete([id]));
+      // Links to runs that Codex still has stay: only they prove that a run was made here, and hide it.
+      const runs = settings.get(id)?.codexForks;
+      if (settings.get(id)) saveSettings(() => (settings.delete([id]), runs && Object.keys(runs).length && settings.set(id, { codexForks: runs })));
       broadcast({ type: "sessions.changed", deleted: id });
       return undefined;
     },

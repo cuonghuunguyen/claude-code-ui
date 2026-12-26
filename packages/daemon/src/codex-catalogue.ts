@@ -121,21 +121,57 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
   }
 
   /**
-   * Deletes the threads of the inline tasks of a session that is gone. One that another Codex used, or has open, is not all ours: it stays, and is a session
-   * from now on. A failure does not undo the delete of the session.
+   * Deletes the threads of the runs of a session that is gone, each only with the proof that all of it was made here. Another one stays (`kept`), also one
+   * that another Codex has open: that of an inline task is a session from now on. A failure does not undo the delete of the session.
    */
-  async function forgetInlines(links: ForkLinks) {
-    await Promise.all(
-      Object.entries(links).filter(([, l]) => l.inline).map(async ([threadId, link]) => {
+  const forgetRuns = (links: ForkLinks) =>
+    Promise.all(
+      Object.entries(links).map(async ([threadId, link]): Promise<"deleted" | "kept" | "gone" | "failed"> => {
         try {
           const turns = await turnIdsOf(threadId).catch((err: Error) => (EMPTY.test(err.message) ? [] : Promise.reject(err)));
-          if (turns.every((turn) => link.turns.includes(turn))) await server.request("thread/delete", { threadId });
+          if (!turns.every((turn) => link.turns.includes(turn)) || (await attachedTo(threadId)).length) return "kept";
+          await server.request("thread/delete", { threadId });
+          return "deleted";
         } catch (err) {
           const { message } = err as Error;
-          if (!GONE.test(message)) console.error(`deleting an inline task of a Codex session failed:`, message);
+          if (GONE.test(message)) return "gone";
+          console.error("deleting a run of a Codex session failed:", message);
+          return LOCKED.test(message) ? "kept" : "failed";
         }
       }),
     );
+
+  /** Codex does not know the session: another Codex deleted it. Its runs go too, then their links. */
+  async function lost(id: string) {
+    const saved = ctx.settings.get(id);
+    const links = validLinks(saved?.codexForks);
+    if (!Object.keys(links).length || ctx.session(id)) return;
+    const ends = await forgetRuns(links);
+    // No thread there: this can be another CODEX_HOME. The links are the only proof, so they stay.
+    if (ends.includes("failed") || ends.every((e) => e === "gone")) return;
+    // A worker stays in the list of its coordinator until that one removes it.
+    ctx.saveSettings(() => (saved?.coordinatorId ? ctx.settings.set(id, { codexForks: undefined }) : ctx.settings.delete([id])));
+    if (ends.includes("kept")) ctx.broadcast({ type: "sessions.changed" });
+  }
+
+  const stored = (id: string) =>
+    server.request<{ thread: Thread }>("thread/read", { threadId: id }).catch(async (err) => {
+      if (!GONE.test((err as Error).message)) throw failure(err);
+      await lost(id);
+      return undefined;
+    });
+
+  /** Sessions with runs that a list lacked: asked for once, until a list has them again. */
+  const asked = new Set<string>();
+  async function findLost(listed: ReadonlyMap<string, unknown>) {
+    for (const id of listed.keys()) asked.delete(id);
+    for (const [id, l] of ctx.settings.entries()) {
+      if (listed.has(id) || asked.has(id) || ctx.session(id) || !Object.keys(validLinks(l.codexForks)).length) continue;
+      // It starts no Codex.
+      if (isOff() || !server.running()) return;
+      asked.add(id);
+      await stored(id).catch(() => asked.delete(id));
+    }
   }
 
   async function forget(id: string) {
@@ -149,7 +185,7 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
     });
     meta.delete(id);
     fresh.delete(id);
-    await forgetInlines(links);
+    await forgetRuns(links);
   }
 
   /**
@@ -224,7 +260,7 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
   async function read(id: string): Promise<(Thread & { cwd: string }) | undefined> {
     if (isOff()) throw new EngineError("engine_off", CODEX_OFF);
     if (!wanted(ctx.settings.entries().map(([k]) => k))) return undefined;
-    const r = await server.request<{ thread: Thread }>("thread/read", { threadId: id }).catch((err) => (GONE.test((err as Error).message) ? undefined : Promise.reject(failure(err))));
+    const r = await stored(id);
     const cwd = r && !isInlineThread(id) && !r.thread.parentThreadId && !r.thread.attachedToThreadId ? ctx.allowed(r.thread.cwd) : undefined;
     if (!cwd) return undefined;
     accounts.learn(id, r!.thread.modelProvider);
@@ -268,6 +304,7 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
     const reading = readList(folders).then(
       (rows) => {
         answered = true;
+        void findLost(new Map(rows.map((r) => [r.id, r])));
         for (const r of rows) (meta.set(r.id, { cwd: r.cwd, title: r.title }), fresh.delete(r.id));
         return (last = rows);
       },
