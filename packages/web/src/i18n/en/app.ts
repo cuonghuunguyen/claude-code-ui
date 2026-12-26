@@ -714,6 +714,7 @@ export default {
   "app.main.settings": "Settings",
   "app.main.splitHidden": "Split hidden — widen the window or hide a panel",
   "app.main.closeSplit": "Close split",
+  "app.main.codexOff": "This is a Codex session, and Codex is off. Nothing of it is deleted. Turn on Codex in Settings › Engines to open it.",
   "app.main.openOrCreate": "Open or create a session to start.",
   "app.main.bottomPanel": "Bottom panel",
   "app.main.restorePanel": "Restore panel",

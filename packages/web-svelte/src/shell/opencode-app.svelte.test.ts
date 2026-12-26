@@ -18,7 +18,9 @@ const oc = (modes: string[]) => ({ engine: "opencode", capabilities: OPENCODE_CA
 const claude = { engine: "claude", capabilities: ALL_CAPABILITIES, permissionModes: ["default"] };
 let list: Record<string, unknown> = {};
 let settings: Record<string, unknown> = {};
-let opts: { onProvidersChanged?: (engine: "opencode") => void; onSettingsChanged?: (m: unknown) => void; onPlanUsage?: (u: unknown) => void; onCodexAccount?: (r: unknown) => void } = {};
+let opts: { onProvidersChanged?: (engine: "opencode") => void; onSettingsChanged?: (m: unknown) => void; onPlanUsage?: (u: unknown) => void; onCodexAccount?: (r: unknown) => void; onSessionsChanged?: (m: object) => void } = {};
+/** The daemon refuses to open a session with this error. */
+let closed: Error | undefined;
 /** Error messages the next `models.list` replies of an Engine other than Claude reject with, in order. */
 const modelFailures: string[] = [];
 const sent: { type: string; [k: string]: unknown }[] = [];
@@ -35,6 +37,7 @@ vi.mock("@web/client.ts", async (orig) => ({
         if (m.type === "session.list") return list;
         if (m.type === "settings.get") return { settings };
         if (m.type === "session.agents") return { agents: [] };
+        if (m.type === "session.subscribe" && closed) throw closed;
         if (m.type === "session.subscribe") return { logEpoch: "e1", seq: 0, session: (list.sessions as SessionListItem[]).find((s) => s.id === m.sessionId) };
         if (m.type === "models.list") {
           const failure = (m as { engine?: string }).engine ? modelFailures.shift() : undefined;
@@ -68,6 +71,7 @@ const modelRequests = () => sent.filter((m) => m.type === "models.list" && m.eng
 beforeEach(() => {
   sent.length = 0;
   modelFailures.length = 0;
+  closed = undefined;
   localStorage.clear();
   document.hasFocus = () => true;
   settings = { orchestration: {}, labels: { projects: {}, sides: {} }, sessions: { engine: "claude" } };
@@ -105,6 +109,47 @@ it("an OpenCode session asks for its models once and again after a provider chan
   await settle();
   await opts.onPlanUsage!({ plan: "pro", windows: [{ kind: "session", label: "Session", percent: 10, active: true }], status: "allowed" }); await settleDom();
   expect(el.querySelector('[data-testid="plan-meter"]')).not.toBeNull();
+});
+
+it("the tab of a Codex session stays over a page load while Codex is off; one of a deleted session goes", async () => {
+  const codex = "00000000-0000-7000-8000-000000000001";
+  const tabs = () => [...el.querySelectorAll<HTMLElement>('[data-testid="tab"]')].map((t) => t.dataset.tabId);
+  const stored = JSON.stringify([CLAUDE, codex, "99999999-2222-3333-4444-555555555555"]);
+  localStorage.setItem("claude-ui.tabs", stored);
+  await mount(tabHash(CLAUDE));
+  expect(tabs()).toEqual([CLAUDE, codex]);
+  root.unmount(); await settleDom();
+  el.remove();
+  // With Codex on, the list says all: this session is gone.
+  list = { ...list, engines: [claude, oc(["default"]), { engine: "codex", capabilities: CODEX_CAPABILITIES, permissionModes: ["default"] }] };
+  localStorage.setItem("claude-ui.tabs", stored);
+  await mount(tabHash(CLAUDE));
+  expect(tabs()).toEqual([CLAUDE]);
+});
+
+it("a Codex session opened while Codex is off says so in its place, keeps its title, and opens by itself when Codex is on", async () => {
+  const codex = "00000000-0000-7000-8000-000000000001";
+  const on = { sessions: [{ ...item(CLAUDE, "claude"), id: codex, engine: "codex", title: "Codex chat", capabilities: CODEX_CAPABILITIES }], projects: ["/p/demo"], engines: [claude, { engine: "codex", capabilities: CODEX_CAPABILITIES, permissionModes: ["default"] }] };
+  const off = { ...on, sessions: [], engines: [claude] };
+  const turn = async (next: object) => {
+    list = next as typeof list;
+    await act(() => opts.onSessionsChanged!({}));
+    await settle();
+  };
+  const empty = () => el.querySelector('[data-testid="main-empty"]')?.textContent;
+  const title = () => el.querySelector(`[data-tab-id="${codex}"]`)?.textContent;
+  localStorage.setItem("claude-ui.tabs", JSON.stringify([codex]));
+  closed = Object.assign(new Error("Codex is turned off in Settings › Engines."), { code: "engine_off" });
+  list = off;
+  await mount(tabHash(codex));
+  expect(empty()).toContain("Codex is off");
+  closed = undefined;
+  await turn(on);
+  expect(empty()).toBeUndefined();
+  expect(el.querySelector('[data-testid="prompt-box"]')).not.toBeNull();
+  expect(el.textContent).not.toContain("Codex is turned off");
+  await turn(off);
+  expect(title()).toContain("Codex chat");
 });
 
 // A click on the trigger toggles the popup: it opens it only when it is closed.
@@ -156,8 +201,15 @@ it("a failed Codex model list shows the error and Retry, without Connect; anothe
   await settle();
   expect(requests()).toHaveLength(3);
   expect(document.querySelector('[data-testid="models-retry"]')).toBeNull();
+  // Turned on in Settings.
+  modelFailures.push("models_failed: off");
+  await act(() => opts.onSettingsChanged!({ settings: { ...settings, codex: { path: "/good/codex", enabled: false } } }));
+  await settle();
+  await act(() => opts.onSettingsChanged!({ settings: { ...settings, codex: { path: "/good/codex", enabled: true } } }));
+  await settle();
+  expect(requests()).toHaveLength(5);
   // Another login can have other models; a stopped Codex and a repeated state say nothing about it.
-  for (const [state, n] of [["signedOut", 4], ["signedOut", 4], ["stopped", 4], ["chatgpt", 5]] as const) {
+  for (const [state, n] of [["signedOut", 6], ["signedOut", 6], ["stopped", 6], ["chatgpt", 7]] as const) {
     await act(() => opts.onCodexAccount!({ account: { state } }));
     await settle();
     expect(requests(), state).toHaveLength(n);

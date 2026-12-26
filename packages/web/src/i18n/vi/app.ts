@@ -716,6 +716,7 @@ export default {
   "app.main.settings": "Cài đặt",
   "app.main.splitHidden": "Chia màn hình bị ẩn — hãy mở rộng cửa sổ hoặc ẩn một bảng",
   "app.main.closeSplit": "Đóng chia màn hình",
+  "app.main.codexOff": "Đây là phiên Codex và Codex đang tắt. Không có gì của phiên bị xóa. Hãy bật Codex trong Cài đặt › Engine để mở phiên.",
   "app.main.openOrCreate": "Hãy mở hoặc tạo một phiên để bắt đầu.",
   "app.main.bottomPanel": "Bảng dưới",
   "app.main.restorePanel": "Khôi phục bảng",

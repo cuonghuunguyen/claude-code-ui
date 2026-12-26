@@ -58,6 +58,10 @@ export function writeSettings(ctx: SettingsAreaContext, conn: Pick<Connection, "
     if (picked !== undefined && picked !== "" && picked !== "cli" && !secrets.claudeAccounts().some((a) => a.id === picked)) return { code: "bad_settings", message: "Claude account: unknown account" };
     const unknown = overrideAccounts(patch?.projects?.overrides ?? {}).find((a) => a !== "" && a !== "cli" && !secrets.claudeAccounts().some((x) => x.id === a));
     if (unknown !== undefined) return { code: "bad_settings", message: "Claude account: unknown account" };
+    for (const c of ctx.catalogues.all) {
+      const no = patch && c.refuseSettings?.(patch);
+      if (no) return no;
+    }
     const before = appSettings.get().claude.account;
     const settingsBefore = appSettings.get();
     const settings = write();

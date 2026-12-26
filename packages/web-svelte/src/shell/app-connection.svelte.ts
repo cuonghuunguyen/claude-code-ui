@@ -16,7 +16,7 @@ import { accountScopeOf } from "@web/project-settings.ts";
 import { pushSubscription, sendSubscription } from "@web/push.ts";
 import { sideLookup } from "@web/side-info.ts";
 import { openAssistantTarget } from "@web/assistant-open.ts";
-import { FOCUS_TAB, NEW_TAB, projectName, setAssistantCwd, staleTabs } from "@web/tabs.ts";
+import { FOCUS_TAB, NEW_TAB, projectName, isHidden, setAssistantCwd, staleTabs } from "@web/tabs.ts";
 import { ownerOf } from "@web/pane-ref.ts";
 import { agentLinks, sameLinks, type AgentLinks } from "@web/workers.ts";
 import { projectCwd, projectOf } from "@web/sessions.ts";
@@ -178,6 +178,11 @@ export function createConn(app: App): ConnSlice {
       const first = restored !== undefined;
       app.ws.closeTabs(new Set(list.filter((s) => !listed.has(s.id) && !listedProjects.includes(projectCwd(s.cwd)) && !(first && s.id === shownHashId())).map((s) => s.id)));
     }
+    // Codex was turned off or on: a session that is hidden now keeps its title for its tab, one that failed to open meanwhile is asked again.
+    const next = listedEngines ?? engines;
+    const kept = list.filter((s) => isHidden(s.id, next));
+    if (kept.length) titles = { ...titles, ...Object.fromEntries(kept.map((s) => [s.id, s.title])) };
+    const back = [...failedTabs].filter((id) => isHidden(id, engines) && !isHidden(id, next));
     list = sessions.map((s) => ({ ...s, title: cleanTitle(s.title) }));
     projects = listedProjects;
     assistantCwd = reply.assistant?.cwd;
@@ -193,7 +198,8 @@ export function createConn(app: App): ConnSlice {
     if (gen !== undefined) listLoaded = true;
     else listCached = true;
     if (permissionModes) newModes = permissionModes;
-    if (listedEngines) engines = listedEngines;
+    engines = next;
+    if (back.length) (error = undefined), follows.resubscribe(back);
     sideEngines = listedSideEngines ?? {};
   }
 
@@ -219,7 +225,7 @@ export function createConn(app: App): ConnSlice {
       }
       if (restored) {
         // The page-load hash session is left out: its project may be removed (not listed); its own subscribe forgets it when unknown.
-        for (const id of new Set(staleTabs(restored.filter((id) => id !== shownHashId()), new Set(sessions.map((s) => s.id))).map(ownerOf))) forget(id);
+        for (const id of new Set(staleTabs(restored.filter((id) => id !== shownHashId()), new Set(sessions.map((s) => s.id))).map(ownerOf))) if (!isHidden(id, engines)) forget(id);
         restored = undefined;
       }
       // A side that became ready asks its failed follows again; live sessions are followed so their unread markers update (background: no hold on the CLI).
@@ -239,7 +245,8 @@ export function createConn(app: App): ConnSlice {
   }
   /** One toast and one state update for a burst of failed subscribes (a stopped side fails every one of its sessions at once). */
   function followFailed(ids: string[], message: string) {
-    error = message;
+    // A hidden session says why in its own place.
+    if (!engines.length || !ids.every((x) => isHidden(x, engines))) error = message;
     if (!ids.every((x) => failedTabs.has(x))) failedTabs = new Set([...failedTabs, ...ids]);
   }
   /** The session has no view any more. */
@@ -346,13 +353,13 @@ export function createConn(app: App): ConnSlice {
         codexOut = out;
       },
       onSettingsChanged: (m) => {
-        const path = settingsView?.codexPath;
+        const codex = settingsView?.codexSetup;
         publishSettings(m.settings, "changed");
         settingsView = applySettingsChanged(settingsView, m);
         settingsChanged += 1;
         reposSeq += 1;
-        // Another Codex binary: its model list, or the error of it, is of the old one. A list nobody asked for starts no Codex.
-        if (settingsView.codexPath !== path) retryCodexModels();
+        // Another Codex binary, or turned on: its model list, or the error of it, is of the old one. A list nobody asked for starts no Codex.
+        if (settingsView.codexSetup !== codex) retryCodexModels();
       },
       onUpdate: (m) => (update = nextUpdate(update, m)),
       onStale: (note) => {

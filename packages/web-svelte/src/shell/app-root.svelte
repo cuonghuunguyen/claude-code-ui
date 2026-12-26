@@ -2,7 +2,7 @@
   // The app: the shell state of `createApp()` rendered through the frame `App.svelte` (App.tsx App(), 4093-5178).
   // Root contexts hold stable values (a getter object, a forwarder): a context set at init never changes later.
   import { untrack } from "svelte";
-  import { avatarColors, NEW_TAB, FOCUS_TAB } from "@web/tabs.ts";
+  import { avatarColors, isHidden, NEW_TAB, FOCUS_TAB } from "@web/tabs.ts";
   import App from "../App.svelte";
   import PaneFallback from "@/components/app/lazy-dialog-pane-fallback.svelte";
   import Backdrop from "@/components/app/backdrop.svelte";
@@ -10,6 +10,7 @@
   import Slots from "@/components/app/slots.svelte";
   import OnFirstOpen from "@/components/app/lazy-dialog.svelte";
   import { AddonApiContext, AddonCommandContext, AddonStatusContext, AddonsContext, AvatarColors, ClaudeLoginContext, OpenExternalContext, RunInTerminalContext, QuickCompactSourceContext, SideLabel, SideState, VisualizeContext, VisualizeReadContext } from "@/lib/context";
+  import { t } from "@/lib/runes/i18n.svelte";
   import { AppContext } from "./app-context.ts";
   import { parsePopupUrl } from "@web/popup-window.ts";
   import { enabledAddons } from "@web/addons.ts";
@@ -139,6 +140,7 @@
     loadingMain={app.ws.loadingMain}
     mainShown={app.ws.mainShown}
     empty={app.ws.activeId !== NEW_TAB && app.ws.activeId !== FOCUS_TAB && !app.ws.mainShown}
+    emptyText={app.ws.activeId && isHidden(app.ws.activeId, app.conn.enginesOf()) ? t("app.main.codexOff") : undefined}
     phase={app.ws.phase}
     justFinished={app.ws.justFinished}
     split={app.ws.split ? { ...app.ws.split, ratio: app.split.drawnRatio } : undefined}

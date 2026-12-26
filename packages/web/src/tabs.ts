@@ -1,4 +1,5 @@
 // Tabs bar (docs/spec.md "Layout"): open sessions as browser-like tabs, plus one new-session tab. Order persists per browser.
+import { CODEX_ID, type Engine } from "@claude-ui/protocol";
 import { projectLabel } from "./labels.ts";
 import { t } from "./i18n.ts";
 import { baseName } from "./paths.ts";
@@ -132,6 +133,9 @@ export function replaceTab(tabs: string[], old: string, id: string) {
   if (at < 0) return openTab(tabs, id);
   return tabs.includes(id) ? tabs.filter((t) => t !== old) : tabs.map((t, i) => (i === at ? id : t));
 }
+
+/** A session of Codex while the daemon offers no Codex: it is not listed, but it is still there. Its tab stays. */
+export const isHidden = (id: string, engines: readonly { engine: Engine }[]) => CODEX_ID.test(id) && !engines.some((e) => e.engine === "codex");
 
 /** Session tabs the daemon does not list, e.g. never prompted before a daemon restart. */
 export const staleTabs = (tabs: string[], known: Set<string>) => tabs.filter((id) => id !== NEW_TAB && !isStandalone(id) && !known.has(ownerOf(id)));

@@ -6,7 +6,7 @@ import { CODEX_MIN, type CodexStatus } from "@claude-ui/protocol";
 import { createCodexRedact, type CodexRedact } from "./codex-redact.ts";
 import { invocation, lookup, olderThan, parseVersion } from "./opencode-server.ts";
 
-export type CodexErrorCode = "codex_missing" | "codex_old" | "codex_failed";
+export type CodexErrorCode = "engine_off" | "codex_missing" | "codex_old" | "codex_failed";
 /** A problem the user can act on; `code` goes to the wire as the error code. */
 export class CodexError extends Error {
   constructor(
@@ -17,6 +17,7 @@ export class CodexError extends Error {
   }
 }
 
+export const CODEX_OFF = "Codex is turned off in Settings › Engines.";
 const TIMEOUT_MS = 20_000;
 /** A stop: end of stdin, then SIGTERM after this, then SIGKILL after this again. */
 const KILL_AFTER_MS = 2000;
@@ -28,6 +29,8 @@ const INSTALL = `"npm install -g @openai/codex"`;
 export type CodexServerOptions = {
   /** Settings `codex.path`: "" = look `codex` up on PATH. */
   path: () => string;
+  /** Codex is turned off: no process starts, `--version` included, and every request fails with `engine_off`. */
+  off?: () => boolean;
   /** Test seam: the argv prefix used while `path()` is "" (replaces the PATH lookup). */
   command?: string[];
   /** Test seam: added to the daemon's environment for the child. */
@@ -219,6 +222,7 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
 
   /** The binary and its version; throws CodexError. */
   async function probe(): Promise<{ cmd: string[]; version: string }> {
+    if (o.off?.()) throw new CodexError("engine_off", CODEX_OFF);
     const cmd = argv();
     const run = invocation(cmd[0]!, [...cmd.slice(1), "--version"]);
     const out = await new Promise<string>((resolve, reject) => {
@@ -367,6 +371,7 @@ export function createCodexServer(o: CodexServerOptions): CodexServer {
 
   function ensure(): Promise<Proc> {
     if (closed) return Promise.reject(stopped());
+    if (o.off?.()) return Promise.reject(new CodexError("engine_off", CODEX_OFF));
     if (proc?.ready) return Promise.resolve(proc);
     if (starting) return starting;
     const run: Promise<Proc> = start().finally(() => {

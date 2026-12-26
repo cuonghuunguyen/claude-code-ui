@@ -193,10 +193,14 @@ export function createClaudeCatalogue(ctx: CatalogueContext, d: ClaudeDeps): Eng
     return permissionModesFor({ allowBypass: ctx.allowBypass, supportsAuto: d.supportsAuto(model, cwd) }).find((m) => m === mode);
   };
 
-  /** The Claude sessions with an id of another Engine's shape: read from the transcript file names at once, so a restore before the first list finds them. */
+  /** The Claude sessions with an id of another Engine's shape: read from the transcript file names when such an id first comes, so a restore before the first list finds them. */
   const known7 = new Set<string>();
+  let read7 = false;
   const note = (id: string) => void (d.foreignId?.(id) && known7.add(id));
-  if (d.foreignId) {
+  function foreign(id: string): boolean {
+    if (!d.foreignId?.(id) || known7.has(id)) return false;
+    if (read7) return true;
+    read7 = true;
     const names = (dir: string) => {
       try {
         return readdirSync(dir);
@@ -205,6 +209,7 @@ export function createClaudeCatalogue(ctx: CatalogueContext, d: ClaudeDeps): Eng
       }
     };
     for (const folder of names(d.projectsDir)) for (const file of names(join(d.projectsDir, folder))) if (file.endsWith(".jsonl")) note(file.slice(0, -".jsonl".length));
+    return !known7.has(id);
   }
 
   async function list(lctx: ListCtx): Promise<CatalogueList> {
@@ -249,7 +254,7 @@ export function createClaudeCatalogue(ctx: CatalogueContext, d: ClaudeDeps): Eng
   return {
     engine: claudeEngine,
     listScope: "roots",
-    ownsId: (id) => UUID.test(id) && (!d.foreignId?.(id) || known7.has(id)),
+    ownsId: (id) => UUID.test(id) && !foreign(id),
     isLocal: async (id) => UUID.test(id) && !!ctx.allowed((await history.getSessionInfo(id).catch(() => undefined))?.cwd),
     knownIds: async () => {
       const ok = new Map<string, boolean>();

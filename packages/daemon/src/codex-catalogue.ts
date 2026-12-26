@@ -1,16 +1,14 @@
 // The Codex catalogue (docs/spec.md "Codex engine"): creates, lists, restores, renames, archives and deletes the threads of the daemon's app-server, also those of the Codex CLI.
 import { existsSync } from "node:fs";
-import { EFFORTS, gapReason, type Effort, type PermissionMode } from "@claude-ui/protocol";
-import { EngineError, isModel, type CatalogueContext, type EngineCatalogue } from "./engine-catalogue.ts";
+import { CODEX_ID, EFFORTS, gapReason, type Effort, type PermissionMode } from "@claude-ui/protocol";
+import { EngineError, isModel, type CatalogueContext, type EngineCatalogue, type EngineRequest, type Settings } from "./engine-catalogue.ts";
 import { createCodexAccounts } from "./codex-account.ts";
 import { CODEX_CAPABILITIES, CODEX_COMMANDS, CODEX_SUPPORT, createCodexEngine, defaults, GONE, levelsOf, LOCKED, OPEN_ELSEWHERE, pages, readTurns, type CodexEngine } from "./codex-engine.ts";
 import { START_POLICY, THREAD_CONFIG } from "./codex-modes.ts";
-import { CodexError, type CodexServer } from "./codex-server.ts";
+import { CODEX_OFF, CodexError, type CodexServer } from "./codex-server.ts";
 import { toolParams } from "./codex-tools.ts";
 import { Session, type SessionOpts, type SessionSettings } from "./session.ts";
 
-/** A Codex thread id is a UUID of version 7. A Claude transcript can have one too: the Claude catalogue keeps those (claude-catalogue.ts `foreignId`). */
-export const CODEX_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 export const isCodexId = (id: string) => CODEX_ID.test(id);
 
 const NOT_YET = "Not in this version of claude-ui yet.";
@@ -30,14 +28,16 @@ const MAX_PAGES = 20;
 type Thread = { id: string; cwd: string; name?: string | null; preview?: string; updatedAt: number; parentThreadId?: string | null; modelProvider?: string };
 type Row = { id: string; cwd: string; title: string; updated: number; archived: boolean };
 
-/** `owns`: the id is a Codex one: it has the shape, and no Claude transcript has it. */
-export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer, owns: (id: string) => boolean): EngineCatalogue {
+/** `owns`: the id is a Codex one: it has the shape, and no Claude transcript has it. `isOff`: Codex is turned off with these settings (default: the ones of now). */
+export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer, owns: (id: string) => boolean, isOff: (settings?: Settings) => boolean): EngineCatalogue {
   /** Each session this daemon listed, created or opened. */
   const meta = new Map<string, { cwd: string; title: string }>();
+  const busy = () => [...ctx.liveSessions()].some((s) => s.info().engine === engine.name && (["running", "needs_input"].includes(s.info().state) || s.working()));
+  const off = () => (isOff() ? { code: "engine_off", message: CODEX_OFF } : undefined);
   const accounts = createCodexAccounts(
     server,
     (r) => ctx.broadcast({ type: "codex.account", ...r }),
-    () => [...ctx.liveSessions()].some((s) => s.info().engine === engine.name && (s.info().state !== "idle" || s.working())),
+    busy,
     () => ctx.signedIn(engine.name),
   );
   const engine: CodexEngine = createCodexEngine(
@@ -50,6 +50,8 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
     { get: (id) => ctx.settings.get(id)?.codexSubagents, set: (id, codexSubagents) => ctx.saveSettings(() => ctx.settings.set(id, { codexSubagents })) },
     accounts,
   );
+  /** Run when Codex is turned on. */
+  const ups: (() => void)[] = [];
   /** Created here, without a turn that Codex took: a prompt it refused counts for nothing. */
   const fresh = new Set<string>();
   server.onGlobal("turn/started", (p) => void fresh.delete(p.threadId));
@@ -61,7 +63,7 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
   const unavailable = async () => ({ unavailable: NOT_YET });
   const call = <T>(method: string, params: object) => server.request<T>(method, params).catch((err) => Promise.reject(failure(err)));
   /** Codex is used here. Otherwise nothing starts it. */
-  const wanted = (ids: Iterable<string>) => server.running() || ctx.appSettings.get().sessions.engine === "codex" || [...ids].some((id) => isCodexId(id) && owns(id));
+  const wanted = (ids: Iterable<string>) => !isOff() && (server.running() || ctx.appSettings.get().sessions.engine === "codex" || [...ids].some((id) => isCodexId(id) && owns(id)));
 
   const titleOf = (t: Thread) => t.name || t.preview?.split("\n").find((l) => l.trim())?.trim().slice(0, 80) || NEW;
   /** The saved mode when this daemon offers it, else `default`: never a wider one. */
@@ -78,6 +80,7 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
 
   /** A stored thread that is a session of the user's in an allowed folder. */
   async function read(id: string): Promise<(Thread & { cwd: string }) | undefined> {
+    if (isOff()) throw new EngineError("engine_off", CODEX_OFF);
     if (!wanted(ctx.settings.entries().map(([k]) => k))) return undefined;
     const r = await server.request<{ thread: Thread }>("thread/read", { threadId: id }).catch((err) => (GONE.test((err as Error).message) ? undefined : Promise.reject(failure(err))));
     const cwd = r && !r.thread.parentThreadId ? ctx.allowed(r.thread.cwd) : undefined;
@@ -162,8 +165,23 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
   /** `/clear`: a new session with the settings of the cleared one. Not tracked here: `onCleared` tracks it. */
   engine.createHeir = make;
 
+  const requests: NonNullable<EngineCatalogue["requests"]> = {
+    "codex.status": async (_msg, reply) => reply(await server.check()),
+    "codex.account": async (msg, reply) => reply(await accounts.read({ start: (msg as { start?: unknown }).start === true }).catch(refuse)),
+    "codex.login": async (msg, reply, _fail, at) => reply(await accounts.login(msg as Parameters<typeof accounts.login>[0], { local: !!at?.local }).catch(refuse)),
+    "codex.loginCancel": async (msg, reply) => (await accounts.cancel((msg as { loginId?: unknown }).loginId), reply({})),
+    "codex.logout": async (_msg, reply) => reply(await accounts.logout().catch(refuse)),
+  };
+  const whileOn = (request: EngineRequest): EngineRequest => async (msg, reply, fail, at) => (isOff() ? fail("engine_off", CODEX_OFF) : request(msg, reply, fail, at));
+
   return {
     engine,
+    off,
+    refuseSettings: (patch) => {
+      const now = ctx.appSettings.get();
+      const next = { ...now, codex: { ...now.codex, ...patch.codex } };
+      return !isOff(now) && isOff(next) && busy() ? { code: "codex_busy", message: "A Codex session is running. Stop it first." } : undefined;
+    },
     listScope: "folders",
     ownsId: isCodexId,
     isLocal: async (id) => meta.has(id),
@@ -180,12 +198,12 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
       const folders = lctx.folders ?? [];
       const rows = folders.length && wanted(linked.keys()) ? await listThreads(folders) : [];
       return {
-        // Deleted since the last answer: not in `meta`.
+        // `meta` knows what changed since the last answer: a deleted session is not in it, a new name is.
         items: rows.filter((r) => meta.has(r.id)).map((r) => {
           const saved = linked.get(r.id);
           const open = ctx.session(r.id);
           const info = open?.info() ?? { id: r.id, cwd: r.cwd, state: "closed" as const, model: saved?.model ?? "default", permissionMode: modeOf(saved?.permissionMode), effort: effortOf(saved?.effort), permissionModes: engine.permissionModes({ allowBypass: ctx.allowBypass }), capabilities: CODEX_CAPABILITIES, engine: engine.name };
-          return { ...info, title: r.title, lastActivity: r.updated, archived: r.archived, transcript: true, ...(!open?.live() && { live: false as const }), ...links(r.id) };
+          return { ...info, title: meta.get(r.id)!.title, lastActivity: r.updated, archived: r.archived, transcript: true, ...(!open?.live() && { live: false as const }), ...links(r.id) };
         }),
         // A list of folders proves no delete.
         keep: owns,
@@ -218,6 +236,9 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
       await call(archived ? "thread/archive" : "thread/unarchive", { threadId: id });
     },
     delete: (id) => forget(id),
+    // Off: the link of a leftover Aside stays, else its thread would stay in Codex for ever.
+    deferCleanup: () => isOff(),
+    onServerUp: (cb) => void ups.push(cb),
     forkForAside: unavailable,
     fork: unavailable,
     quickCompact: async () => ({ unavailable: gapReason(CODEX_SUPPORT.quickCompact)! }),
@@ -238,18 +259,20 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
         ...shown.map((m) => ({ value: m.model, displayName: m.displayName, description: m.description, supportsAutoMode: true, ...effort(m) })),
       ];
     },
-    requests: {
-      "codex.status": async (_msg, reply) => reply(await server.check()),
-      "codex.account": async (msg, reply) => reply(await accounts.read({ start: (msg as { start?: unknown }).start === true }).catch(refuse)),
-      "codex.login": async (msg, reply, _fail, at) => reply(await accounts.login(msg as Parameters<typeof accounts.login>[0], { local: !!at?.local }).catch(refuse)),
-      "codex.loginCancel": async (msg, reply) => (await accounts.cancel((msg as { loginId?: unknown }).loginId), reply({})),
-      "codex.logout": async (_msg, reply) => reply(await accounts.logout().catch(refuse)),
-    },
+    requests: Object.fromEntries(Object.entries(requests).map(([type, request]) => [type, whileOn(request!)])),
     settingsChanged: (before, after) => {
-      if (before.codex.path === after.codex.path) return;
+      const was = isOff(before);
+      const is = isOff(after);
+      if (before.codex.path === after.codex.path && was === is) return;
       answered = false;
       failedAt = 0;
       void server.reset();
+      if (was === is) return;
+      ctx.broadcast({ type: "sessions.changed" });
+      if (is) return;
+      // What waited: leftover Asides, queued messages and worker notices.
+      for (const cb of ups) cb();
+      ctx.signedIn(engine.name);
     },
     close: () => server.close(),
   };
