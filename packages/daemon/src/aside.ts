@@ -7,6 +7,9 @@ export const ASIDE_NO_EDIT = ["Edit", "Write", "NotebookEdit"];
 /** Removed while the Aside is not kept: an Aside starts no workers (the orchestration MCP server's tools). */
 export const ASIDE_NO_WORKERS = ["mcp__orchestration"];
 
+/** Whether session `id` is an Aside that is not kept. */
+export const isAside = (opts: { disallowedTools?: (id: string) => string[] | undefined }, id: string) => !!opts.disallowedTools?.(id)?.some((t) => ASIDE_NO_WORKERS.includes(t));
+
 /** `disallowedTools` of a session's CLI by its link (session-settings.ts); undefined: none. */
 export const asideDisallowed = (link: { ownerId?: string; readOnly?: true } | undefined) => {
   const list = [...(link?.readOnly ? ASIDE_NO_EDIT : []), ...(link?.ownerId ? ASIDE_NO_WORKERS : [])];

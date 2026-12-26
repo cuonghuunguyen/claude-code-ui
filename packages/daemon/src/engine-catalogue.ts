@@ -78,8 +78,8 @@ export interface EngineCatalogue {
   delete(id: string, at: { cwd: string; transcript: boolean }): Promise<void>;
   /** Why the session cannot be deleted: a fork of it that is a session of the user's needs its history. Asked before anything is closed. Defined = the Engine deletes no session with a fork, so its Asides are deleted before it. */
   deleteBlock?(id: string): Promise<string | undefined>;
-  /** A fork of the session for an Aside, or the reason there is none. Throws when the fork failed. */
-  forkForAside(owner: Session, title: string): Promise<{ id: string } | { unavailable: string }>;
+  /** A fork of the session for an Aside, or the reason there is none. `mode`: the mode in which this Engine changes nothing; the Aside starts in it (absent: in `default`, without the edit tools until its mode changes). Throws when the fork failed. */
+  forkForAside(owner: Session, title: string): Promise<{ id: string; mode?: PermissionMode } | { unavailable: string }>;
   /** A fork of the whole session as a new session (the Assistant's session_fork); absent = the Engine cannot. Throws when the fork failed. */
   /** Share link on (the URL; an existing one is reused) or off (undefined). Absent = the Engine cannot. Throws OpenCode's message on a failure. */
   share?(id: string, cwd: string, on: boolean): Promise<string | undefined>;

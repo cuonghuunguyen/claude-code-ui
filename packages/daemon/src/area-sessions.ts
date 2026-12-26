@@ -952,7 +952,7 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
       id = fork.id;
       const oi = owner.info();
       // Right after the fork, no await between: a list scan reads the link after its transcript scan.
-      saveSettings(() => settings.set(id!, { ownerId: owner.id, readOnly: true, port: port(), model: oi.model, permissionMode: "default", effort: oi.effort, ...extra }));
+      saveSettings(() => settings.set(id!, { ownerId: owner.id, ...(!fork.mode && { readOnly: true }), port: port(), model: oi.model, permissionMode: fork.mode ?? "default", effort: oi.effort, ...extra }));
       const s = await findSession(id);
       if (!s) throw new Error("the fork could not be restored");
       const from = s.prompt(prompt) ?? "";
@@ -1060,7 +1060,8 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     return err ? r.fail(err.code, err.message) : r.reply({});
   };
   const asideKeep = async (msg: Msg<"aside.keep">, r: Respond) => {
-    if (typeof msg.sessionId !== "string" || !asideOf(msg.sessionId)) return r.fail("not_an_aside", "this session is not an aside");
+    // `deleting`: with its owner; it can no longer be kept.
+    if (typeof msg.sessionId !== "string" || !asideOf(msg.sessionId) || deleting.has(msg.sessionId)) return r.fail("not_an_aside", "this session is not an aside");
     saveSettings(() => settings.set(msg.sessionId, { ownerId: undefined }, ["ownerId"]));
     broadcast({ type: "sessions.changed" });
     return r.reply({});

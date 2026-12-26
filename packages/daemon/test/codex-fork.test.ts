@@ -66,7 +66,7 @@ const heirOf = async (d: Daemon, id: string) => {
 const answers = (d: Daemon) => d.answers().map((a) => a.contentItems?.[0].text ?? a.decision);
 
 describe("Codex aside", () => {
-  it("is a read-only fork that asks nothing and has no tools of claude-ui; a picked mode ends that, also the one it shows", async () => {
+  it("is a read-only fork that asks nothing and has no tools of claude-ui; it shows Don't ask, and a picked mode ends that", async () => {
     const tools = [...toolCall("orchestration", "worker_list", {}, "t1"), ...toolCall("claude_ui", "terminal_list", {}, "t2")];
     const d = await boot({ allowBypass: true, settings: { orchestration: { enabled: true } }, script: ["plain", script([ask, ...tools]), script([ask])].join() });
     const id = await d.session("bypassPermissions");
@@ -78,10 +78,11 @@ describe("Codex aside", () => {
     expect(answers(d)).toEqual(["decline", NOT_KEPT, NOT_KEPT]);
     expect(d.parts(a).filter((p) => p.type === "permission_request")).toEqual([]);
     expect(d.parts(a).find((p) => p.type === "tool_call" && p.id === "c1") ?? d.parts(a).find((p) => p.type === "notice")).toBeTruthy();
-    expect(await d.request({ type: "session.bash", sessionId: a, command: "touch b" })).toMatchObject({ type: "error", message: "This aside is read-only. Choose a permission mode to run commands." });
+    expect(await d.request({ type: "session.bash", sessionId: a, command: "touch b" })).toMatchObject({ type: "error", message: "This aside is read-only. Choose another permission mode to run commands." });
     expect(d.sent("thread/shellCommand")).toEqual([]);
     expect(await listed(d)).toEqual([id]);
-    // `default` is what it shows already.
+    // What the picker shows: every other mode is a change.
+    expect((await subscribe(d, a)).result.session).toMatchObject({ permissionMode: "dontAsk" });
     expect(await setMode(d, a, "default")).toMatchObject({ type: "reply" });
     await d.prompt(a, "now do it");
     await d.respond(await d.card(a), "allow");
@@ -98,7 +99,6 @@ describe("Codex aside", () => {
     const a = (await d.request({ type: "aside.open", sessionId: id, text: "why?" })).result.session.id as string;
     await subscribe(d, a);
     await until(() => turnsOf(d, a).length === 1);
-    // Also the mode it shows.
     const told = () => d.parts(a).filter((p) => p.type === "notice" && /mode/.test(p.text)).map((p) => p.text);
     await setMode(d, a, "default");
     expect(told()).toHaveLength(1);
@@ -124,11 +124,14 @@ describe("Codex aside", () => {
     d.close();
     const next = await boot({ root: d.root, settings, script: script(toolCall("orchestration", "worker_list", {}, "t1")) });
     for (let i = 0; i < 100 && !(await listed(next)).includes(a); i++) await new Promise((r) => setTimeout(r, 50));
-    expect((await next.list()).sessions.find((s) => s.id === a)).toMatchObject({ title: "why?" });
+    expect((await next.list()).sessions.find((s) => s.id === a)).toMatchObject({ title: "why?", permissionMode: "dontAsk" });
     await subscribe(next, a);
     await run(next, a, "go on");
     expect(turnsOf(next, a).at(-1)).toMatchObject(READ_ONLY);
     expect(next.answers()).toMatchObject([{ success: true }]);
+    await setMode(next, a, "default");
+    await run(next, a, "and now");
+    expect(turnsOf(next, a).at(-1)).toMatchObject({ approvalPolicy: "untrusted", sandboxPolicy: { type: "workspaceWrite" } });
     // Now it is a fork that holds its owner.
     expect((await del(next, id)).message).toContain('"why?" was forked from it');
     // It holds nothing of the aside: a later fork of the owner does not either.
@@ -158,6 +161,41 @@ describe("Codex aside", () => {
     await until(() => ids(d).length === 1);
     expect(ids(d)).toEqual([id]);
     await until(() => !links(d)[second]);
+  });
+
+  it("left open, it stays an aside when a daemon without Codex runs in between", async () => {
+    const d = await boot({ script: "plain,plain" });
+    const id = await d.session();
+    await run(d, id, "one");
+    const a = await aside(d, id);
+    d.close();
+    await until(() => d.servers().length === 1);
+    const off = await boot({ root: d.root, codex: false });
+    await off.list();
+    // The cleanup of the start probes the port of the link first.
+    await new Promise((r) => setTimeout(r, 500));
+    off.close();
+    expect(links(d)[a]).toMatchObject({ ownerId: id });
+    const next = await boot({ root: d.root });
+    for (let i = 0; i < 100 && !(await listed(next)).length; i++) await new Promise((r) => setTimeout(r, 50));
+    expect(await listed(next)).toEqual([id]);
+    await until(() => ids(d).length === 1 && !links(d)[a]);
+  });
+
+  it("kept while its owner is deleted, it stays, and so does the owner, still open", async () => {
+    const d = await boot({ script: "plain,plain,plain,plain" });
+    const id = await d.session();
+    await run(d, id, "one");
+    const first = await aside(d, id);
+    const second = await aside(d, id, "and?");
+    const deleted = del(d, id);
+    await until(() => d.sent("thread/delete").length === 1);
+    expect(await d.request({ type: "aside.keep", sessionId: first })).toMatchObject({ code: "not_an_aside" });
+    expect(await d.request({ type: "aside.keep", sessionId: second })).toMatchObject({ type: "reply" });
+    expect(await deleted).toMatchObject({ code: "delete_failed", message: expect.stringContaining('"and?" was forked from it') });
+    expect(ids(d)).toEqual([id, second]);
+    expect(d.sent("thread/delete")).toEqual([{ threadId: first }]);
+    await run(d, id, "two");
   });
 
   it("a rewind and a /clear of its owner leave it; deleting the owner deletes it", async () => {

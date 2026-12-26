@@ -278,7 +278,10 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
       const forks = await forksOf(id);
       return forks.length ? blockText(forks) : undefined;
     },
-    forkForAside: (owner, title) => forkThread(owner, title, { none: "An aside needs a message in this session first" }),
+    forkForAside: async (owner, title) => {
+      const fork = await forkThread(owner, title, { none: "An aside needs a message in this session first" });
+      return "id" in fork ? { ...fork, mode: "dontAsk" } : fork;
+    },
     fork: (owner, opts) => forkThread(owner, opts?.title, { before: opts?.before }),
     // A leftover Aside does not start Codex.
     deferCleanup: () => !server.running(),

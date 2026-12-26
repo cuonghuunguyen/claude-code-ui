@@ -291,6 +291,8 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   if (method === "thread/delete") {
     if (env.FAKE_CODEX_DELETE_ERROR) return send({ id, error: { code: -32600, message: env.FAKE_CODEX_DELETE_ERROR } });
     return void setTimeout(() => {
+      // Read again by a request meanwhile.
+      stored(method, params);
       writeDb();
       log({ pid: process.pid, done: method });
       send({ method: "thread/status/changed", params: { threadId: params.threadId, status: { type: "notLoaded" } } });
