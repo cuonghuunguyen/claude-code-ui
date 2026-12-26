@@ -1,19 +1,22 @@
 <script lang="ts">
-  import { type CodexStatus, type Settings, type SettingsPatch } from "@claude-ui/protocol";
+  import { type CodexAccountResult, type CodexStatus, type Settings, type SettingsPatch } from "@claude-ui/protocol";
   import type { Request } from "@web/client.ts";
   import { ENGINE_NAME } from "@web/engine-name.ts";
   import { isImeKey } from "@web/ime.ts";
   import { Button } from "@/components/ui/button";
   import { t } from "@/lib/runes/i18n.svelte";
+  import CodexAccount from "./codex-account.svelte";
 
   type Props = {
     codex: Settings["codex"];
+    /** The last push about the login. */
+    account?: CodexAccountResult;
     saving: boolean;
     /** `quiet`: a refusal throws and is not shown in the dialog banner (the caller shows it). */
     save: (patch: SettingsPatch, field?: string, rethrow?: boolean, quiet?: boolean) => Promise<void>;
     request: <T>(m: Request) => Promise<T>;
   };
-  let { codex, saving, save, request }: Props = $props();
+  let { codex, account, saving, save, request }: Props = $props();
 
   let draft = $state<string>();
   // The daemon alone judges the path: its refusal shows under the field.
@@ -81,4 +84,7 @@
     <p class="min-w-0 flex-1 break-words text-sm" role="status" data-testid="settings-codex-status">{text}</p>
     <Button variant="secondary" size="sm" onclick={() => void check()} class="max-md:h-11" data-testid="settings-codex-check">{t("settings.engine.check")}</Button>
   </div>
+  {#if status && ["running", "stopped", "failed"].includes(status.state)}
+    <CodexAccount {request} pushed={account} onChanged={() => void check()} />
+  {/if}
 </section>

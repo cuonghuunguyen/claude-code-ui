@@ -118,6 +118,11 @@ it("a failed bash item shows why it did not run", () => {
   expect(rows[1]!.textContent).not.toContain("Not run");
 });
 
+it("a refused message shows why it was not sent", { tags: ["regression"] }, () => {
+  const el = render({ items: [{ ...item("a", "hi"), error: "Codex is not signed in." }], onSendNow: noop, onEdit: noop, onDelete: noop });
+  expect(el.querySelector('li [role="alert"]')!.textContent).toBe("Not sent: Codex is not signed in.");
+});
+
 it("a queued message with a pasted block shows '[Pasted text +K lines]', not the tags", () => {
   const text = 'go\n\n<pasted_content id="9f3a">\na\nb\nc\nd\n</pasted_content id="9f3a">\n';
   const el = render({ items: [item("a", text)], onSendNow: noop, onEdit: noop, onDelete: noop });

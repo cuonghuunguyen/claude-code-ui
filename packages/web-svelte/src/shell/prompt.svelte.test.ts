@@ -9,7 +9,7 @@ import { applyEvent, emptySession, type SessionView } from "@web/store.ts";
 import { shortModel } from "@web/toolbar-logic.ts";
 import { saveSendMode } from "@web/send-mode.ts";
 import QuestionPanel from "@/composer/question.svelte";
-import { clearDrafts, saveDraft } from "@web/drafts.ts";
+import { clearDrafts, saveDraft, saveDraftImages } from "@web/drafts.ts";
 import { announceDraft, flushDrafts } from "@web/use-draft.ts";
 import { collapsePasted, pasteTagId, splitPasted } from "@web/pasted-text.ts";
 
@@ -1754,4 +1754,21 @@ it("GH-707: a drop on the prompt box inside the pane clears the ring and inserts
   await treeDrop(d.byId("prompt-box")!, dropped);
   expect(d.byId("prompt-box")!.className).not.toMatch(/(^| )ring-ring( |$)/);
   expect(d.box.value).toBe("@src/a.ts @lib/ ");
+});
+
+it("a draft announcement keeps a change of the images that is not saved yet, and shows images another writer stored", { tags: ["regression"] }, async () => {
+  const [A, B] = ["data:image/png;base64,AAAA", "data:image/png;base64,BBBB"];
+  saveDraftImages("s1", [A]);
+  const d = await render();
+  const shown = () => [...d.el.querySelectorAll("img")].map((i) => i.getAttribute("src")).filter((x) => x === A || x === B);
+  expect(shown()).toEqual([A]);
+  // In one tick: the box saves in an effect, after the announcement.
+  d.el.querySelector<HTMLElement>('[aria-label^="Remove image"]')!.click();
+  announceDraft("s1");
+  await settle();
+  expect(shown()).toEqual([]);
+  saveDraftImages("s1", [B]);
+  announceDraft("s1");
+  await settle();
+  expect(shown()).toEqual([B]);
 });

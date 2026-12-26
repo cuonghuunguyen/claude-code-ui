@@ -18,7 +18,7 @@ const oc = (modes: string[]) => ({ engine: "opencode", capabilities: OPENCODE_CA
 const claude = { engine: "claude", capabilities: ALL_CAPABILITIES, permissionModes: ["default"] };
 let list: Record<string, unknown> = {};
 let settings: Record<string, unknown> = {};
-let opts: { onProvidersChanged?: (engine: "opencode") => void; onSettingsChanged?: (m: unknown) => void; onPlanUsage?: (u: unknown) => void } = {};
+let opts: { onProvidersChanged?: (engine: "opencode") => void; onSettingsChanged?: (m: unknown) => void; onPlanUsage?: (u: unknown) => void; onCodexAccount?: (r: unknown) => void } = {};
 /** Error messages the next `models.list` replies of an Engine other than Claude reject with, in order. */
 const modelFailures: string[] = [];
 const sent: { type: string; [k: string]: unknown }[] = [];
@@ -133,7 +133,7 @@ it("a failed OpenCode model list shows the error and Retry in the model picker; 
   expect(document.body.textContent).toContain("OpenCode");
 });
 
-it("a failed Codex model list shows the error and Retry, without Connect; another codex.path asks again", async () => {
+it("a failed Codex model list shows the error and Retry, without Connect; another codex.path and another login ask again", async () => {
   const codex = "00000000-0000-7000-8000-000000000001";
   const at = (path: string) => ({ ...settings, codex: { path } });
   settings = at("/bad/codex");
@@ -156,6 +156,12 @@ it("a failed Codex model list shows the error and Retry, without Connect; anothe
   await settle();
   expect(requests()).toHaveLength(3);
   expect(document.querySelector('[data-testid="models-retry"]')).toBeNull();
+  // Another login can have other models; a stopped Codex and a repeated state say nothing about it.
+  for (const [state, n] of [["signedOut", 4], ["signedOut", 4], ["stopped", 4], ["chatgpt", 5]] as const) {
+    await act(() => opts.onCodexAccount!({ account: { state } }));
+    await settle();
+    expect(requests(), state).toHaveLength(n);
+  }
 });
 
 it("the OpenCode model picker links to Settings › OpenCode; a Claude session's picker has no link (GH-679)", async () => {

@@ -54,6 +54,8 @@ export function checkRemoteWorker(w: unknown, mode: PermissionMode | undefined):
   if (mode !== undefined && (mode === "bypassPermissions" || mode === "dontAsk")) return `a worker does not run in ${mode}`;
   return undefined;
 }
+const CODEX_DONT_ASK = "A Codex worker in dontAsk could only read. Pass mode: plan, default, acceptEdits or auto.";
+const CODEX_OFF = "Codex is off: it is experimental and needs CLAUDE_UI_EXPERIMENTAL_CODEX=1 at the start of claude-ui. Use claude or opencode.";
 const EVENT_TYPES = ["denied", "turn_end", "error", "stalled", "unreachable", "back", "ended"] as const;
 /** A new turn whose CLI sent no message at all after this long: the prompt was lost. */
 const NO_START_MS = 120_000;
@@ -186,6 +188,8 @@ export type OrchestrationDeps = {
   models: () => ModelInfo[];
   /** The models of OpenCode's connected providers (`provider/model`); an OpenCode worker's model must be one of them. */
   openCodeModels?: () => Promise<ModelInfo[]>;
+  /** The models of Codex for sessions in `cwd`; absent while Codex is off (`CLAUDE_UI_EXPERIMENTAL_CODEX`): then no worker runs on it. */
+  codexModels?: (cwd: string) => Promise<ModelInfo[]>;
   /** The note of a daemon that runs older code than is on disk (build-info.ts); worker_start and worker_list carry it as daemonNote. */
   buildNote?: () => string | undefined;
   /** Deletes a session as the web app's Remove does (session.delete); the error when it cannot. A worker whose transcript is gone is just unlisted. Never touches a worktree or branch. `stillWanted` false right before the delete: nothing is deleted (code `cancelled`). */
@@ -382,11 +386,17 @@ export function createOrchestration(deps: OrchestrationDeps) {
   /** `${coordinator}\0${name}\0${mode}` of worker_start cards the user allowed (not denied or cancelled), consumed by the next worker_start of that name: a worker above its coordinator's mode needs one. */
   const carded = new Set<string>();
   const unknownModel = (m: string | undefined, list = deps.models()) => m !== undefined && list.length > 0 && !modelRow(m, list);
-  const coordMode = (id: string): PermissionMode => deps.sessions.get(id)?.info().permissionMode ?? "default";
+  /** The coordinator's mode as a worker inherits it. Plan of OpenCode is its agent `plan`; `permissionMode` then names the mode below it. */
+  const coordMode = (id: string): PermissionMode => {
+    const s = deps.sessions.get(id)?.info();
+    return s?.engine === "opencode" && s.agent === "plan" ? "plan" : (s?.permissionMode ?? "default");
+  };
+  /** The engines a worker of this daemon can run on. */
+  const engines: readonly Engine[] = deps.codexModels ? [...WORKER_ENGINES, "codex"] : WORKER_ENGINES;
   /** The worker's Engine: `given`, else the coordinator's own. */
   const engineOf = (id: string, given: unknown): Engine => {
-    const e = (WORKER_ENGINES as readonly unknown[]).includes(given) ? (given as Engine) : deps.sessions.get(id)?.info().engine;
-    return e && (WORKER_ENGINES as readonly Engine[]).includes(e) ? e : "claude";
+    const e = (engines as readonly unknown[]).includes(given) ? (given as Engine) : deps.sessions.get(id)?.info().engine;
+    return e && engines.includes(e) ? e : "claude";
   };
   /** A call to a Side as a tool error. */
   const guard = async <T>(f: () => Promise<T> | T): Promise<T> => {
@@ -472,16 +482,24 @@ export function createOrchestration(deps: OrchestrationDeps) {
     const n = liveChildren(c);
     if (n >= max) throw new ToolError(`Children limit reached: ${n} of your workers run, the most one coordinator may run. Close one with worker_close first.`);
   };
-  /** The agent type as the CLI knows it: exact name, else the one `*:name` plugin agent. Tool errors for lookup failure, unknown, ambiguous. */
-  const resolveAgent = async (given: string, cwd: string, openCode = false, side?: string) => {
-    let list: string[];
+  /** The names of the agent types (OpenCode: its primary agents) in `cwd`; a tool error when they cannot be read. */
+  const agentNames = async (cwd: string, openCode = false, side?: string): Promise<string[]> => {
     try {
-      list = side
+      return side
         ? (await deps.remote!.workers.call<{ agents: AgentInfo[] }>(side, { type: "session.agents", cwd, engine: openCode ? "opencode" : "claude" })).agents.map((x) => x.name)
         : await (openCode ? (deps.openCodeAgents?.(cwd) ?? Promise.resolve([])) : deps.agents(cwd));
     } catch (e) {
       throw new ToolError(`Agent types could not be read in ${cwd}: ${(e as Error).message}`);
     }
+  };
+  const wantsPlan = (c: string, given: PermissionMode | undefined) => (requestedMode(given).mode ?? coordMode(c)) === "plan";
+  /** OpenCode runs plan as its agent `plan`; where the configuration has none, a prompt would run as another agent. */
+  const checkPlan = async (cwd: string, side?: string) => {
+    if (!(await agentNames(cwd, true, side)).includes("plan")) throw new ToolError(`OpenCode has no plan agent in ${cwd}, so a worker cannot run in plan there. Pass another mode, or engine claude.`);
+  };
+  /** The agent type as the CLI knows it: exact name, else the one `*:name` plugin agent. Tool errors for lookup failure, unknown, ambiguous. */
+  const resolveAgent = async (given: string, cwd: string, openCode = false, side?: string) => {
+    const list = await agentNames(cwd, openCode, side);
     if (list.includes(given)) return given;
     // OpenCode agents have no plugin form.
     if (openCode) throw new ToolError(`Unknown agent ${given}. OpenCode agents here: ${list.join(", ") || "none"}.`);
@@ -489,6 +507,17 @@ export function createOrchestration(deps: OrchestrationDeps) {
     if (hits.length === 1) return hits[0]!;
     if (hits.length > 1) throw new ToolError(`Agent type ${given} is ambiguous: ${hits.join(", ")}. Use the qualified name.`);
     throw new ToolError(`Unknown agent type ${given}. Agent types here: ${list.slice(0, 50).join(", ") || "none"}.`);
+  };
+  /** What a worker_start on Codex cannot have; a tool error. `dir`: the folder whose Codex configuration counts. */
+  const checkCodex = async (a: { agent?: unknown; model?: unknown; effort?: unknown }, side: unknown, dir: () => string) => {
+    if (a.agent) throw new ToolError("Codex has no agent types: put the role in the prompt.");
+    if (side) throw new ToolError("Codex workers run on this computer only: leave side out, or pass engine claude or opencode.");
+    const models = await deps.codexModels!(dir()).catch((e: Error) => Promise.reject(new ToolError(`Codex models could not be read: ${e.message}`)));
+    const model = a.model ?? "default";
+    const row = models.find((m) => m.value === model);
+    if (!row) throw new ToolError(`Unknown model ${model}. Valid values: ${models.map((m) => m.value).join(", ")}.`);
+    const levels = ["default", ...(row.supportedEffortLevels ?? [])];
+    if (a.effort !== undefined && !levels.includes(a.effort as string)) throw new ToolError(`Effort ${a.effort} is not available for model ${model}. Valid values: ${levels.join(", ")}.`);
   };
   /** The sync limits of a worker_start by `c`: worker cap, tree depth, children (the name check is the handler's). Throws a ToolError. */
   const checkLimits = (c: string) => {
@@ -631,6 +660,14 @@ export function createOrchestration(deps: OrchestrationDeps) {
       const last = q.at(-1);
       // Not `id` itself: a coordinator that was just closed stays closed.
       if (last && c !== id && rootOf(c) === root) notify(c, last);
+    }
+  }
+
+  /** Notices that these coordinators could not take: sent again. */
+  function repeatNotices(ids: string[]) {
+    for (const id of ids) {
+      const last = queues.get(id)?.at(-1);
+      if (last) notify(id, last);
     }
   }
 
@@ -933,7 +970,8 @@ export function createOrchestration(deps: OrchestrationDeps) {
     try {
       if (s.live()) s.restartQuery();
     } catch (e) {
-      if (!(e instanceof BackgroundRunningError)) throw e;
+      // A rewind of the user runs, for example.
+      if (!(e instanceof BackgroundRunningError)) throw new ToolError(`Worker ${n} was not closed: ${(e as Error).message}`, "worker_busy");
       // An interrupted turn was quiet, so nothing watches this worker yet.
       if (isLocal(s) && !waiting.has(s.id)) markWaiting(s);
       throw backgroundBusy(n);
@@ -1094,12 +1132,13 @@ export function createOrchestration(deps: OrchestrationDeps) {
   }
 
   /** The coordinator's tools, bound to its session ID, or to a binding a /clear moves to the new session (handOver). */
+  const CODEX_TEXT = deps.codexModels ? " Codex workers take `model` from Codex's own list and no `agent` (put the role in the prompt) or `side`; in mode default the user is asked for every command, so pass acceptEdits or auto for work without questions." : "";
   function tools(binding: string | { id: string }) {
     const cur = () => (typeof binding === "string" ? binding : binding.id);
     return [
       def(
         "worker_start",
-        "Start a worker: a new session that runs `prompt` as its first turn. `engine`: claude or opencode (absent = your own engine); OpenCode workers take `model` as provider/model and `agent` as one of OpenCode's primary agents (`build`, `plan`, custom ones). One target: `worktree` (existing worktree of an added project, folder name or path; add `project` if ambiguous), `project` (main checkout; name or path), `project` + `branch` (new branch and worktree) with optional `base` (default: origin's default branch), or `cwd` (directory in the allowed roots). `agent`: agent type (plugin agents as plugin:agent; OpenCode: a primary agent name); an explicit `model` wins. `mode`: absent = Settings worker mode, or your own mode when that is coordinator; else default, acceptEdits, plan, auto (without model support: default, see `modeNote`). `keepOpen`: keep the CLI after each turn. The user approves this call. worker_close keeps the worktree and branch.",
+        `Start a worker: a new session that runs \`prompt\` as its first turn. \`engine\`: claude${deps.codexModels ? ", opencode or codex" : " or opencode"} (absent = your own engine); OpenCode workers take \`model\` as provider/model and \`agent\` as one of OpenCode's primary agents (\`build\`, \`plan\`, custom ones).${CODEX_TEXT} One target: \`worktree\` (existing worktree of an added project, folder name or path; add \`project\` if ambiguous), \`project\` (main checkout; name or path), \`project\` + \`branch\` (new branch and worktree) with optional \`base\` (default: origin's default branch), or \`cwd\` (directory in the allowed roots). \`agent\`: agent type (plugin agents as plugin:agent; OpenCode: a primary agent name); an explicit \`model\` wins. \`mode\`: absent = Settings worker mode, or your own mode when that is coordinator; else default, acceptEdits, plan, auto (without model support: default, see \`modeNote\`). \`keepOpen\`: keep the CLI after each turn. The user approves this call. worker_close keeps the worktree and branch.`,
         {
           name,
           cwd: z.string().min(1).max(4096).optional(),
@@ -1114,7 +1153,7 @@ export function createOrchestration(deps: OrchestrationDeps) {
           mode: z.enum(MODES).optional(),
           effort: z.enum(EFFORTS as [string, ...string[]]).optional(),
           keepOpen: z.boolean().optional(),
-          engine: z.enum(WORKER_ENGINES).optional(),
+          engine: z.enum(engines, { error: (i) => (i.input === "codex" ? CODEX_OFF : undefined) }).optional(),
           side: z.string().min(1).max(200).optional(),
         },
         async (a, { signal }) => {
@@ -1132,7 +1171,13 @@ export function createOrchestration(deps: OrchestrationDeps) {
           checkLimits(coordinator);
           const engine = engineOf(coordinator, a.engine);
           const openCode = engine === "opencode";
+          const codex = engine === "codex";
+          // Before the lookups: a Side's name may be unknown here.
+          if (codex && a.side !== undefined && a.side !== "hub") await checkCodex(a, a.side, () => "");
           const { side, resolved: t } = await locate(a);
+          if (codex) await checkCodex(a, side, () => targetDir(t));
+          const planned = openCode && wantsPlan(coordinator, a.mode);
+          if (planned) await checkPlan(targetDir(t), side?.id);
           const agent = a.agent ? await resolveAgent(a.agent, targetDir(t), openCode, side?.id) : undefined;
           // A Side lists its own models: they differ from the Hub's (its login, its OpenCode providers).
           const remoteModels = side ? (await guard(() => deps.remote!.workers.call<{ models: ModelInfo[] }>(side.id, { type: "models.list", engine, cwd: targetDir(t) }))).models : undefined;
@@ -1142,17 +1187,21 @@ export function createOrchestration(deps: OrchestrationDeps) {
           const key = `${coordinator}\0${a.name}`;
           if (reserved.has(key) || workers(coordinator).some((w) => w.name === a.name)) throw new ToolError(`A worker named ${a.name} exists already.`);
           checkLimits(coordinator);
-          const model = openCode ? a.model : normModel(a.model, models);
+          const model = openCode || codex ? a.model : normModel(a.model, models);
           const known = ocModels ?? models;
-          if (ocModels ? model !== undefined && !ocModels.some((r) => r.value === model) : unknownModel(model, models)) throw new ToolError(`Unknown model ${a.model}. Valid values: ${known.map((r) => r.value).join(", ")}.`);
+          if (!codex && (ocModels ? model !== undefined && !ocModels.some((r) => r.value === model) : unknownModel(model, models))) throw new ToolError(`Unknown model ${a.model}. Valid values: ${known.map((r) => r.value).join(", ")}.`);
           const cm = coordMode(coordinator);
           const req = requestedMode(a.mode);
           // OpenCode's auto mode (GH-1195) is the daemon's classifier: any OpenCode model has it.
-          const { mode, note } = workerMode(cm, req.mode, openCode || !!modelRow(model, models)?.supportsAutoMode, known.length > 0, req.fromSetting, openCode);
+          const { mode, note } = workerMode(cm, req.mode, openCode || codex || !!modelRow(model, models)?.supportsAutoMode, known.length > 0, req.fromSetting, openCode);
+          if (codex && mode === "dontAsk") throw new ToolError(CODEX_DONT_ASK);
           if (openCode && !OPENCODE_MODES.includes(mode)) throw new ToolError(`OpenCode workers run in ${OPENCODE_MODES.join(", ")}: pass mode.`);
+          if (openCode && mode === "plan" && !planned) throw new ToolError("Your permission mode changed to plan during the call. Call worker_start again.");
           // A rule for worker_start skips the card: a mode above the coordinator's passes only with the user's card.
           const approved = carded.delete(`${key}\0${mode}`);
-          if ((RANK[mode] ?? 0) > (RANK[cm] ?? 0) && !approved)
+          // Plan on top of OpenCode's dontAsk does not raise the ceiling.
+          const own = deps.sessions.get(coordinator)?.info().permissionMode ?? cm;
+          if ((RANK[mode] ?? 0) > Math.min(RANK[cm] ?? 0, RANK[own] ?? 0) && !approved)
             throw new ToolError(`A worker above the coordinator's mode needs the user's worker_start card; remove the allow rule or start it in ${cm}.`);
           checkLive(signal);
           // No await from the checks to the reservation (or, for cwd, to the link): parallel calls see this worker.
@@ -1454,6 +1503,7 @@ export function createOrchestration(deps: OrchestrationDeps) {
     treeBusy,
     /** The idle close dropped the CLI of session `id`: see wake. */
     released: wake,
+    repeatNotices,
     /** `live` of session `id` changed (GH-852): a CLI that closed while its worker waited is reported. */
     liveChanged(id: string) {
       const s = deps.sessions.get(id);
@@ -1576,21 +1626,28 @@ export function createOrchestration(deps: OrchestrationDeps) {
       const req = requestedMode(given);
       const cm = coordMode(sessionId);
       // OpenCode workers: the handler checks the model against OpenCode's list; auto is the daemon's classifier (GH-1195).
-      const openCode = engineOf(sessionId, input.engine) === "opencode";
+      const engine = engineOf(sessionId, input.engine);
+      const openCode = engine === "opencode";
+      const codex = engine === "codex";
       const name = typeof input.name === "string" ? input.name : "?";
+      const failing = (e: Error) => ({ input, title: `Start ${openCode ? "OpenCode " : codex ? "Codex " : ""}worker ${name}: ${e.message.replace(/\.$/, "")}, the call will fail` });
+      if (input.engine === "codex" && !codex) return Promise.resolve(failing(new Error(CODEX_OFF)));
       // Async: the target lookup reads the worktree list (git, stamped cache; a Side's session.list). A lookup error says the call will fail; a shape error leaves the title bare (the handler refuses it).
       return (async () => {
         let where = "";
         let on: { id: string; label: string } | undefined;
         try {
           checkShape(input as TargetInput);
+          if (codex && input.side !== undefined && input.side !== "hub") await checkCodex(input, input.side, () => "");
           const found = await locate(input as TargetInput & { side?: string });
           on = found.side;
           where = targetLabel(found.resolved) + (on ? ` on ${on.label}` : "");
+          if (codex) await checkCodex(input, on, () => targetDir(found.resolved));
+          if (openCode && wantsPlan(sessionId, given)) await checkPlan(targetDir(found.resolved), on?.id);
         } catch (e) {
-          if (e instanceof TargetError && e.code !== "shape") return { input, title: `Start worker ${name}: ${e.message.replace(/\.$/, "")}, the call will fail` };
+          if (e instanceof TargetError && e.code !== "shape") return failing(e);
           // A tool error (side not running, older Side, ambiguous name) reads the same: the handler repeats it.
-          if (e instanceof ToolError) return { input, title: `Start worker ${name}: ${e.message.replace(/\.$/, "")}, the call will fail` };
+          if (e instanceof ToolError) return failing(e);
         }
         // A Side's models decide `auto` support and the unknown-model check of a Side worker.
         let models = deps.models();
@@ -1600,12 +1657,13 @@ export function createOrchestration(deps: OrchestrationDeps) {
             .then((r) => r.models)
             .catch(() => []);
         }
-        const model = openCode ? undefined : normModel(typeof input.model === "string" ? input.model : undefined, models);
+        const model = openCode || codex ? undefined : normModel(typeof input.model === "string" ? input.model : undefined, models);
         if (unknownModel(model, models)) return { input, title: `Start worker ${name}: unknown model ${model}, the call will fail` };
-        const { mode, wanted, note } = workerMode(cm, req.mode, openCode || !!modelRow(model, models)?.supportsAutoMode, openCode || models.length > 0, req.fromSetting, openCode);
+        const { mode, wanted, note } = workerMode(cm, req.mode, openCode || codex || !!modelRow(model, models)?.supportsAutoMode, openCode || models.length > 0, req.fromSetting, openCode);
+        if (codex && mode === "dontAsk") return failing(new Error(CODEX_DONT_ASK));
         const chain = linkOf(sessionId)?.coordinatorId ? chainOf(sessionId) : [];
         const as = typeof input.agent === "string" ? ` as ${input.agent}` : "";
-        const title = `Start ${openCode ? "OpenCode " : ""}worker ${name}${as} in ${mode} mode${note ? ` (${note})` : ""}${where}${chain.length ? `, started by worker ${chain.join(" › ")}` : ""}`;
+        const title = `Start ${openCode ? "OpenCode " : codex ? "Codex " : ""}worker ${name}${as} in ${mode} mode${note ? ` (${note})` : ""}${where}${chain.length ? `, started by worker ${chain.join(" › ")}` : ""}`;
         return { input: (MODES as readonly string[]).includes(wanted) ? { ...input, mode: wanted } : input, title, onAllow: () => void carded.add(`${resolve(sessionId)}\0${name}\0${mode}`) };
       })();
     },

@@ -955,6 +955,8 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
       saveSettings(() => settings.set(id!, { ownerId: owner.id, ...(!fork.mode && { readOnly: true }), port: port(), model: oi.model, permissionMode: fork.mode ?? "default", effort: oi.effort, ...extra }));
       const s = await findSession(id);
       if (!s) throw new Error("the fork could not be restored");
+      // As sendPrompt does: refused, the fork goes and the text stays with the user.
+      await s.ready(prompt, []);
       const from = s.prompt(prompt) ?? "";
       return { session: s.info(), from };
     } catch (e) {

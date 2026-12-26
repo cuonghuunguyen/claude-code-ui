@@ -2,7 +2,8 @@
 import { existsSync } from "node:fs";
 import { EFFORTS, gapReason, type Effort, type PermissionMode } from "@claude-ui/protocol";
 import { EngineError, isModel, type CatalogueContext, type EngineCatalogue } from "./engine-catalogue.ts";
-import { CHILD_KINDS, CODEX_CAPABILITIES, CODEX_COMMANDS, CODEX_SUPPORT, createCodexEngine, defaults, EMPTY, FORKED, GONE, levelsOf, LOCKED, OPEN_ELSEWHERE, pages, promptsOf, readTurns } from "./codex-engine.ts";
+import { createCodexAccounts } from "./codex-account.ts";
+import { CHILD_KINDS, CODEX_CAPABILITIES, CODEX_COMMANDS, CODEX_SUPPORT, createCodexEngine, defaults, EMPTY, FORKED, GONE, levelsOf, LOCKED, OPEN_ELSEWHERE, pages, promptsOf, readTurns, type CodexEngine } from "./codex-engine.ts";
 import { START_POLICY, THREAD_CONFIG } from "./codex-modes.ts";
 import { CodexError, type CodexServer } from "./codex-server.ts";
 import { toolParams } from "./codex-tools.ts";
@@ -25,14 +26,20 @@ const PAGE = 100;
 /** Newest first: older sessions than these are not listed. */
 const MAX_PAGES = 20;
 
-type Thread = { id: string; cwd: string; name?: string | null; preview?: string; updatedAt: number; forkedFromId?: string | null; parentThreadId?: string | null };
+type Thread = { id: string; cwd: string; name?: string | null; preview?: string; updatedAt: number; forkedFromId?: string | null; parentThreadId?: string | null; modelProvider?: string };
 type Row = { id: string; cwd: string; title: string; updated: number; archived: boolean };
 
 /** `owns`: the id is a Codex one: it has the shape, and no Claude transcript has it. */
 export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer, owns: (id: string) => boolean): EngineCatalogue {
   /** Each session this daemon listed, created or opened. */
   const meta = new Map<string, { cwd: string; title: string }>();
-  const engine = createCodexEngine(
+  const accounts = createCodexAccounts(
+    server,
+    (r) => ctx.broadcast({ type: "codex.account", ...r }),
+    () => [...ctx.liveSessions()].some((s) => s.info().engine === engine.name && (s.info().state !== "idle" || s.working())),
+    () => ctx.signedIn(engine.name),
+  );
+  const engine: CodexEngine = createCodexEngine(
     server,
     (id, { title }) => {
       const m = meta.get(id);
@@ -40,13 +47,16 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
       ctx.broadcast({ type: "sessions.changed" });
     },
     { get: (id) => ctx.settings.get(id)?.codexSubagents, set: (id, codexSubagents) => ctx.saveSettings(() => ctx.settings.set(id, { codexSubagents })) },
+    accounts,
   );
-  /** Created here and in no list of Codex yet. */
+  /** Created here, without a turn that Codex took: a prompt it refused counts for nothing. */
   const fresh = new Set<string>();
+  server.onGlobal("turn/started", (p) => void fresh.delete(p.threadId));
   /** Codex takes a name or the archive for a thread without a turn, but never lists it. */
   const needsTurn = (id: string) => {
-    if (fresh.has(id) && !ctx.session(id)?.transcript().length) throw new Error("Send a prompt first: Codex keeps no session without one.");
+    if (fresh.has(id)) throw new Error("Send a prompt first: Codex keeps no session without one.");
   };
+  const refuse = (err: unknown) => Promise.reject(failure(err));
   const call = <T>(method: string, params: object) => server.request<T>(method, params).catch((err) => Promise.reject(failure(err)));
   /** Codex is used here. Otherwise nothing starts it. */
   const wanted = (ids: Iterable<string>) => server.running() || ctx.appSettings.get().sessions.engine === "codex" || [...ids].some((id) => isCodexId(id) && owns(id));
@@ -140,6 +150,7 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
     const r = await server.request<{ thread: Thread }>("thread/read", { threadId: id }).catch((err) => (GONE.test((err as Error).message) ? undefined : Promise.reject(failure(err))));
     const cwd = r && !r.thread.parentThreadId ? ctx.allowed(r.thread.cwd) : undefined;
     if (!cwd) return undefined;
+    accounts.learn(id, r!.thread.modelProvider);
     meta.set(id, { cwd, title: titleOf(r!.thread) });
     return { ...r!.thread, cwd };
   }
@@ -198,9 +209,10 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
   /** A session on a new thread, known here and saved; undefined when the folder is being removed. */
   async function make(cwd: string, settings: () => Parameters<EngineCatalogue["create"]>[1]): Promise<Session | undefined> {
     const tools = await toolParams(server, cwd, ctx.sessionOpts(settings())).catch((err) => Promise.reject(failure(err)));
-    const result = await call<{ thread?: { id?: unknown } }>("thread/start", { cwd, ...START_POLICY, config: THREAD_CONFIG, ...tools });
+    const result = await call<{ thread?: { id?: unknown }; modelProvider?: unknown }>("thread/start", { cwd, ...START_POLICY, config: THREAD_CONFIG, ...tools });
     const id = result?.thread?.id;
     if (typeof id !== "string" || !isCodexId(id)) throw new EngineError("codex_failed", "Codex started a thread without an id claude-ui knows");
+    accounts.learn(id, result.modelProvider);
     if (ctx.isRemoving(cwd) || !existsSync(cwd)) {
       await forget(id);
       return undefined;
@@ -304,7 +316,13 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
         ...shown.map((m) => ({ value: m.model, displayName: m.displayName, description: m.description, supportsAutoMode: true, ...effort(m) })),
       ];
     },
-    requests: { "codex.status": async (_msg, reply) => reply(await server.check()) },
+    requests: {
+      "codex.status": async (_msg, reply) => reply(await server.check()),
+      "codex.account": async (msg, reply) => reply(await accounts.read({ start: (msg as { start?: unknown }).start === true }).catch(refuse)),
+      "codex.login": async (msg, reply, _fail, at) => reply(await accounts.login(msg as Parameters<typeof accounts.login>[0], { local: !!at?.local }).catch(refuse)),
+      "codex.loginCancel": async (msg, reply) => (await accounts.cancel((msg as { loginId?: unknown }).loginId), reply({})),
+      "codex.logout": async (_msg, reply) => reply(await accounts.logout().catch(refuse)),
+    },
     settingsChanged: (before, after) => {
       if (before.codex.path === after.codex.path) return;
       answered = false;

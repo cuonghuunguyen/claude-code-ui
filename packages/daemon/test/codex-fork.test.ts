@@ -231,6 +231,28 @@ describe("Codex aside", () => {
   });
 });
 
+it("while Codex is signed out an aside and its prompts are refused with the reason, and the first one leaves no thread; a fork is made, its prompt is refused", { tags: ["regression"] }, async () => {
+  const d = await boot({ env: { FAKE_CODEX_PROVIDER: "openai", FAKE_CODEX_LOGINS: "[{}]", FAKE_CODEX_ACCOUNT: JSON.stringify({ account: { type: "apiKey" }, requiresOpenaiAuth: true }) } });
+  const id = await d.session();
+  await run(d, id, "one");
+  const open = await aside(d, id);
+  expect(await d.request({ type: "codex.logout" })).toMatchObject({ type: "reply" });
+  const [before, saved, sent] = [ids(d), links(d), d.sent("turn/start").length];
+  const message = "Codex is not signed in. Sign in in Settings › Engines › Codex.";
+  expect(await d.request({ type: "aside.open", sessionId: id, text: "why?" })).toMatchObject({ code: "aside_failed", message });
+  expect(ids(d)).toEqual(before);
+  expect(links(d)).toEqual(saved);
+  expect(await d.request({ type: "session.prompt", sessionId: open, text: "and?" })).toMatchObject({ code: "codex_signed_out", message });
+  const f = (await fork(d, id)).result.session.id as string;
+  expect(await listed(d)).toContain(f);
+  expect(await d.request({ type: "session.prompt", sessionId: f, text: "go" })).toMatchObject({ code: "codex_signed_out", message });
+  expect(d.sent("turn/start")).toHaveLength(sent);
+  await d.request({ type: "codex.login", method: "apiKey", key: "mock-key-1234" });
+  await aside(d, id);
+  await subscribe(d, f);
+  await run(d, f, "go");
+});
+
 describe("Codex fork", () => {
   it("holds the turns before a prompt, or all; while a turn runs all but that one, which goes on", async () => {
     const d = await boot({ script: ["plain", "plain", script([ask])].join() });
@@ -284,6 +306,11 @@ describe("Codex fork", () => {
     await until(() => turnsOf(d, id).length >= 2);
     expect(turnsOf(d, id)[1].input[0].text).toContain(ORCHESTRATION_NOTICE);
     expect(turnsOf(d, f)).toHaveLength(1);
+    await until(() => d.state(id) === "idle");
+    await d.prompt(id, "/clear");
+    const cleared = () => d.events(id).find((p) => p.type === "session_cleared");
+    await until(() => !!cleared());
+    expect((await d.list()).sessions.find((s) => s.workerName === "w1").coordinatorId).toBe(cleared()!.sessionId);
   });
 });
 
