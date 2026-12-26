@@ -1565,7 +1565,7 @@ export function createDaemon(opts: {
     if (s.info().state === "idle") {
       await s.sync();
       try {
-        await s.ready();
+        await s.ready(text);
       } catch (err) {
         return { code: err instanceof EngineError ? err.code : "prompt_failed", message: (err as Error).message };
       }

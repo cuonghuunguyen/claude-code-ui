@@ -67,7 +67,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-async function render(props: { unread?: string[]; copy?: boolean; sideState?: ContextValue<typeof SideState>; reveal?: number; activeId?: string | null; list?: SessionListItem[]; renaming?: string; projects?: string[]; worktrees?: Record<string, Worktree[]>; side?: (cwd: string) => { label: string; short: string } | undefined; origins?: Record<string, string>; sideOrder?: string[]; settings?: boolean; openTabs?: Set<string>; state?: (s: SessionListItem) => SessionState; compactGate?: (s: SessionListItem) => "turn" | "task" | "background" | undefined; cleanUp?: boolean; removing?: (path: string) => boolean } = {}) {
+async function render(props: { unread?: string[]; copy?: boolean; sideState?: ContextValue<typeof SideState>; reveal?: number; activeId?: string | null; list?: SessionListItem[]; renaming?: string; projects?: string[]; worktrees?: Record<string, Worktree[]>; side?: (cwd: string) => { label: string; short: string } | undefined; origins?: Record<string, string>; sideOrder?: string[]; settings?: boolean; openTabs?: Set<string>; state?: (s: SessionListItem) => SessionState; compactGate?: (s: SessionListItem) => "turn" | "task" | "background" | "unsupported" | undefined; cleanUp?: boolean; removing?: (path: string) => boolean } = {}) {
   const el = document.createElement("div");
   document.body.append(el);
   root = createRoot(el);
@@ -204,8 +204,8 @@ it("Quick compact from the actions menu returns the focus to the shown prompt bo
   }
 });
 
-it("Quick compact is disabled with its reason on a second line while a turn runs or, on an in-place Engine, a background task runs; a new-session Engine keeps it enabled (it confirms)", async () => {
-  const { el, onAction } = await render({ compactGate: (s) => (s.id === "a" ? "turn" : s.id === "c" ? "task" : s.id === "d" ? "background" : undefined) });
+it("Quick compact is disabled with its reason on a second line while a turn runs or, on an in-place Engine, a background task runs; a new-session Engine keeps it enabled (it confirms), an Engine without it hides it", async () => {
+  const { el, onAction } = await render({ compactGate: (s) => (s.id === "a" ? "turn" : s.id === "c" ? "task" : s.id === "d" ? "background" : s.id === "e" ? "unsupported" : undefined), list: [...LIST, { ...LIST[0]!, id: "e", title: "On Codex" }] });
   const open = async (title: string) => {
     await pointerOpen(el.querySelector<HTMLElement>(`[data-testid="session-menu"][aria-label="Actions for ${title}"]`)!);
     return document.querySelector<HTMLElement>('[role="menu"] [data-testid="action-quick-compact"]')!;
@@ -222,6 +222,8 @@ it("Quick compact is disabled with its reason on a second line while a turn runs
   const bg = await open("Refactor");
   expect(bg.getAttribute("aria-disabled")).toBeNull();
   expect(bg.querySelector('[data-testid="quick-compact-reason"]')).toBeNull();
+  expect(await open("On Codex")).toBeNull();
+  expect(document.querySelector('[role="menu"] [data-testid="action-rename"]')).not.toBeNull();
 });
 
 it("a session with no transcript yet (never prompted) offers no Rename or Archive: the SDK has nothing to write to", async () => {

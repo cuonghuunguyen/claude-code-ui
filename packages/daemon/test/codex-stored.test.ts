@@ -151,7 +151,7 @@ describe("Codex stored sessions", () => {
     expect(d.parts(CLI).some((p) => p.type === "turn_interrupted")).toBe(false);
     await d.prompt(CLI, "mine");
     await until(() => d.parts(CLI).some((p) => p.type === "notice"));
-    expect(d.parts(CLI).find((p) => p.type === "notice").text).toBe("This session is open in another Codex. Close it there and send again.");
+    expect(d.parts(CLI).find((p) => p.type === "notice").text).toBe("This session is open in another Codex. Close it there and try again.");
     expect(await d.request({ type: "session.archive", sessionId: CLI, archived: true })).toMatchObject({ type: "error", message: expect.stringContaining("open in another Codex") });
     write(d, [cliThread(d, { turns: [say(10, "one"), say(20, "two"), say(30, "three")] })]);
     await d.prompt(CLI, "again");

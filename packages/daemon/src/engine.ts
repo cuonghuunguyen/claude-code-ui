@@ -90,10 +90,11 @@ export interface EngineSession {
   stopShell(id: string): Promise<boolean>;
   shellOutput(toolUseId: string): Promise<{ output: string; truncated: boolean } | undefined>;
   previewRewind(userMessageId: string): Promise<RewindPreview>;
-  rewind(userMessageId: string, mode: RewindMode): Promise<void>;
+  /** `lastTurn`: `RewindPreview.lastTurn` of the preview the user confirmed. */
+  rewind(userMessageId: string, mode: RewindMode, lastTurn?: string): Promise<void>;
   sync(): Promise<void>;
   /** Before a prompt of an idle session: throws why the Engine cannot run it now. The prompt is then not taken and stays with its sender. Absent: it always can. */
-  ready?(): Promise<void>;
+  ready?(text: string): Promise<void>;
   close(): Promise<void>;
   activity(): { received: number; at: number; progress: number };
   /** The runtime process of the session runs (Claude: its CLI query). */

@@ -1,13 +1,12 @@
 // The Codex catalogue (docs/spec.md "Codex engine"): creates, lists, restores, renames, archives and deletes the threads of the daemon's app-server, also those of the Codex CLI.
 import { existsSync } from "node:fs";
-import { EFFORTS, type Effort, type PermissionMode } from "@claude-ui/protocol";
+import { EFFORTS, gapReason, type Effort, type PermissionMode } from "@claude-ui/protocol";
 import { EngineError, isModel, type CatalogueContext, type EngineCatalogue } from "./engine-catalogue.ts";
 import { createCodexAccounts } from "./codex-account.ts";
-import { CODEX_CAPABILITIES, createCodexEngine, defaults, GONE, levelsOf, LOCKED, pages, readTurns } from "./codex-engine.ts";
+import { CODEX_CAPABILITIES, CODEX_COMMANDS, CODEX_SUPPORT, createCodexEngine, defaults, GONE, levelsOf, LOCKED, OPEN_ELSEWHERE, pages, readTurns, type CodexEngine } from "./codex-engine.ts";
 import { START_POLICY, THREAD_CONFIG } from "./codex-modes.ts";
 import { CodexError, type CodexServer } from "./codex-server.ts";
 import { toolParams } from "./codex-tools.ts";
-import type { Engine } from "./engine.ts";
 import { Session, type SessionOpts, type SessionSettings } from "./session.ts";
 
 /** A Codex thread id is a UUID of version 7. A Claude transcript can have one too: the Claude catalogue keeps those (claude-catalogue.ts `foreignId`). */
@@ -16,7 +15,7 @@ export const isCodexId = (id: string) => CODEX_ID.test(id);
 
 const NOT_YET = "Not in this version of claude-ui yet.";
 const failure = (err: unknown) =>
-  LOCKED.test((err as Error).message) ? new EngineError("codex_failed", "This session is open in another Codex. Close it there and try again.") : err instanceof CodexError ? new EngineError(err.code, err.message) : err;
+  LOCKED.test((err as Error).message) ? new EngineError("codex_failed", OPEN_ELSEWHERE) : err instanceof CodexError ? new EngineError(err.code, err.message) : err;
 const NEW = "New session";
 /** The threads that are sessions of the user's: no subagents. */
 const SOURCES = ["cli", "vscode", "exec", "appServer"];
@@ -40,7 +39,7 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
     (r) => ctx.broadcast({ type: "codex.account", ...r }),
     () => [...ctx.liveSessions()].some((s) => s.info().engine === engine.name && (s.info().state !== "idle" || s.working())),
   );
-  const engine: Engine = createCodexEngine(
+  const engine: CodexEngine = createCodexEngine(
     server,
     (id, { title }) => {
       const m = meta.get(id);
@@ -138,6 +137,30 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
     return last;
   }
 
+  /** A session on a new thread, known here and saved; undefined when the folder is being removed. */
+  async function make(cwd: string, settings: () => Parameters<EngineCatalogue["create"]>[1]): Promise<Session | undefined> {
+    const tools = await toolParams(server, cwd, ctx.sessionOpts(settings())).catch((err) => Promise.reject(failure(err)));
+    const result = await call<{ thread?: { id?: unknown }; modelProvider?: unknown }>("thread/start", { cwd, ...START_POLICY, config: THREAD_CONFIG, ...tools });
+    const id = result?.thread?.id;
+    if (typeof id !== "string" || !isCodexId(id)) throw new EngineError("codex_failed", "Codex started a thread without an id claude-ui knows");
+    accounts.learn(id, result.modelProvider);
+    if (ctx.isRemoving(cwd) || !existsSync(cwd)) {
+      await forget(id);
+      return undefined;
+    }
+    const opts: SessionOpts = { ...ctx.sessionOpts(settings()), engine };
+    const s = new Session(cwd, opts, { id });
+    meta.set(id, { cwd, title: NEW });
+    fresh.add(id);
+    // Saved now: a restart needs the mode, and the entry makes the next list ask Codex. No `fields`: only a session without an entry is saved.
+    opts.onSettings?.(s.run.settings() as SessionSettings, id, []);
+    ctx.addProject(cwd);
+    return s;
+  }
+
+  /** `/clear`: a new session with the settings of the cleared one. Not tracked here: `onCleared` tracks it. */
+  engine.createHeir = make;
+
   return {
     engine,
     listScope: "folders",
@@ -147,24 +170,9 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
     entry: () => ({ engine: engine.name, capabilities: CODEX_CAPABILITIES, permissionModes: engine.permissionModes({ allowBypass: ctx.allowBypass }) }),
     startMode: async () => "default",
     create: async (cwd, initial) => {
-      const opts: SessionOpts = { ...ctx.sessionOpts(initial), engine };
       // The mode, the model and the effort go with each turn.
-      const tools = await toolParams(server, cwd, opts).catch((err) => Promise.reject(failure(err)));
-      const result = await call<{ thread?: { id?: unknown }; modelProvider?: unknown }>("thread/start", { cwd, ...START_POLICY, config: THREAD_CONFIG, ...tools });
-      const id = result?.thread?.id;
-      if (typeof id !== "string" || !isCodexId(id)) throw new EngineError("codex_failed", "Codex started a thread without an id claude-ui knows");
-      accounts.learn(id, result.modelProvider);
-      if (ctx.isRemoving(cwd) || !existsSync(cwd)) {
-        await forget(id);
-        return undefined;
-      }
-      const s = ctx.track(new Session(cwd, opts, { id }));
-      meta.set(id, { cwd, title: NEW });
-      fresh.add(id);
-      // Saved now: a restart needs the mode, and the entry makes the next list ask Codex. No `fields`: only a session without an entry is saved.
-      opts.onSettings?.(s.run.settings() as SessionSettings, id, []);
-      ctx.addProject(cwd);
-      return s;
+      const s = await make(cwd, () => initial);
+      return s && ctx.track(s);
     },
     list: async (lctx) => {
       const { linked, links } = lctx.read();
@@ -211,8 +219,8 @@ export function createCodexCatalogue(ctx: CatalogueContext, server: CodexServer,
     delete: (id) => forget(id),
     forkForAside: unavailable,
     fork: unavailable,
-    quickCompact: unavailable,
-    commands: async () => [],
+    quickCompact: async () => ({ unavailable: gapReason(CODEX_SUPPORT.quickCompact)! }),
+    commands: async () => CODEX_COMMANDS,
     agents: async () => ({ agents: [] }),
     models: async (cwd) => {
       const { data } = await call<{ data: { model: string; displayName: string; description: string; hidden: boolean; isDefault: boolean }[] }>("model/list", {});

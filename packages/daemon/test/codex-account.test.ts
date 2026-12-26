@@ -146,6 +146,9 @@ it("a signed-out prompt is refused with the way out and stays with the user; aft
   expect(d.sent("turn/start")).toEqual([]);
   const { result } = await d.request({ type: "session.create", cwd: d.project, engine: "codex", first: { text: "go", once: "k1", permissionMode: "default" } });
   expect(result.first).toEqual({ error: { code: "codex_signed_out", message: SIGNED_OUT } });
+  // A new session needs no login.
+  expect(await send(d, id, "/clear")).toMatchObject({ type: "reply" });
+  expect(await send(d, id, "/compact")).toMatchObject(REFUSED);
   await ended(d, (await d.request({ type: "codex.login", method: "device" })).result.loginId);
   await d.prompt(id, "again");
   await until(() => d.sent("turn/start").length === 1);

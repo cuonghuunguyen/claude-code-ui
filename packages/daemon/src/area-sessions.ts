@@ -159,8 +159,8 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
       // OpenCode maps plan to its plan agent.
       if (now.permissionMode !== first.permissionMode && !(first.permissionMode === "plan" && isSupported(s.support.agents) && now.agent === "plan"))
         return { error: { code: "set_failed", message: "The permission mode was not applied; the message was not sent" } };
-      const { err } = "command" in first ? await bashOnce(s, first.command, first.once) : await promptOnce(s, first.text, first.images ?? [], first.once);
-      return err ? { error: err } : { taken: true };
+      const { err, reply } = "command" in first ? await bashOnce(s, first.command, first.once) : await promptOnce(s, first.text, first.images ?? [], first.once);
+      return err ? { error: err } : { taken: true, ...((reply as PromptResult | undefined)?.local && { local: true as const }) };
     } catch (e) {
       return { error: { code: e instanceof UnsupportedError ? e.code : "set_failed", message: (e as Error).message } };
     }
@@ -1082,7 +1082,7 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     if (msg.type === "session.rewind" && !REWIND_MODES.includes(msg.mode)) return r.fail("bad_mode", `unknown rewind mode ${msg.mode}`);
     if (msg.type === "session.rewind") autoContinue.cancel(s.id);
     try {
-      return r.reply(msg.type === "session.rewind" ? (await s.rewind(msg.userMessageId, msg.mode), {}) : await s.previewRewind(msg.userMessageId));
+      return r.reply(msg.type === "session.rewind" ? (await s.rewind(msg.userMessageId, msg.mode, msg.lastTurn), {}) : await s.previewRewind(msg.userMessageId));
     } catch (err) {
       return r.fail("rewind_failed", (err as Error).message);
     }

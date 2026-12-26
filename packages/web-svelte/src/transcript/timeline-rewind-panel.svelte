@@ -25,6 +25,8 @@
       await rewind(mode);
     } catch (e) {
       error = (e as Error).message;
+      // Of now: a turn can be new since.
+      if (preview?.lastTurn) preview = await loadPreview().catch(() => preview);
       busy = false;
     }
   };
@@ -47,6 +49,7 @@
       </ul>
     </div>
   {/if}
+  {#if preview?.filesKept}<p class="text-muted-foreground" data-testid="rewind-files-kept">{t("app.rewindPanel.filesKept")}</p>{/if}
   {#if preview && !options.length}<p class="text-muted-foreground">{t("app.rewindPanel.nothing")}</p>{/if}
   {#if error}<p class="text-destructive">{error}</p>{/if}
   <div class="flex flex-wrap gap-2">
